@@ -8,7 +8,9 @@
   and that the hooks are executable (`git ls-files -s tools/git-hooks` shows 100755).
 - Never run `git clean -x/-X` or `git stash --all`: `assets/` is gitignored and would be
   deleted or moved (the guard hook blocks them).
-- No remote yet; CI (`.github/workflows/ci.yml`) has not run anywhere.
+- Remote: `origin` on GitHub, default branch `main`. Push only when the user asks. CI runs
+  `.github/workflows/ci.yml`; its name-check job needs the repository secret
+  `OPENSH_FORBIDDEN_NAMES` (skipped if unset).
 - Never bypass hooks (`--no-verify`).
 - Small, focused commits; imperative subject (`formats: parse .tga headers`).
 - Never commit `assets/`, build output, or anything derived from original data or binaries.
