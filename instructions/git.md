@@ -21,5 +21,8 @@
 - Line endings: LF, enforced by `.gitattributes`.
 - Otherwise stage files explicitly (`git add <paths>`), not `git add -A`/`git add .`; check `git status` first. The
   user may temporarily remove `.claude/settings.json` (the asset hook) — never commit that.
+- If a commit message mentions a protected folder name (e.g. the word for the data folder)
+  the guard hook may read it as a path and block a heredoc commit: write the message to a
+  file in `tools/local/` and use `git commit -F <file>`, then delete the file.
 - Never commit in the same step as a command that might fail: check its output first. Put
   follow-up commands on the same `&&` chain, never on new lines after a heredoc.
