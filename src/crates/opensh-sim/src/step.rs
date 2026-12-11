@@ -1,11 +1,11 @@
 //! One simulation tick in the fixed system order of ADR 0016:
-//! orders → AI → physics → weapons → damage → sensors → TDC, then attention (reads the tick's
-//! events, changes no state).
+//! orders → AI (helmsmen, then escorts) → physics → weapons → ASW (depth charges) → damage →
+//! sensors → TDC → crew, then attention (reads the tick's events, changes no state).
 
-use crate::command::Order;
+use crate::command::{Command, Order};
 use crate::event::SimEvent;
 use crate::state::SimState;
-use crate::{ai, attention, damage, physics, sensors, tdc, weapons};
+use crate::{ai, asw, attention, crew, damage, physics, sensors, tdc, weapons};
 
 /// Advances `state` by one tick. `orders` are applied first (in the given order, then by
 /// the systems in order); events of the tick are appended to `events`.
@@ -13,6 +13,8 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
     let first = events.len();
     let mut all: Vec<Order> = orders.to_vec();
     ai::update(state, &mut all, events);
+    asw::orders(state, &mut all, events);
+    asw::expand_orders(state, &mut all);
     for order in &all {
         if !state.units.get(order.unit.index()).is_some_and(|u| u.alive) {
             continue;
@@ -20,12 +22,19 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
         physics::apply_order(state, *order);
         weapons::apply_order(state, *order, events);
         tdc::apply_order(state, *order, events);
+        sensors::acoustic::apply_order(state, *order, events);
+        if let Command::Crew(command) = order.command {
+            // A refusal is recorded on the crew (`Crew::last_refusal()`), not an error.
+            let _ = crew::apply_command(state, order.unit, command);
+        }
     }
     physics::update(state, events);
     weapons::update(state, events);
+    asw::update(state, events);
     damage::update(state, events);
     sensors::update(state, events);
     tdc::update(state);
+    crew::update(state, first, events);
     attention::update(state, first, events);
     state.tick = state.tick.next();
 }

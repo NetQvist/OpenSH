@@ -7,12 +7,14 @@
 //! the detection time t growing linearly with range (`Sim.cfg`: at sensitivity × range
 //! the time doubles); at 1 the contact is gained. A held contact is kept while in range and
 //! lost after the precise-contact decay time (`Contacts.cfg`) out of range; within the
-//! tracking-bonus time (`Sensors.cfg`) it is re-acquired almost at once. Hydrophone, radar
-//! and sonar come later.
+//! tracking-bonus time (`Sensors.cfg`) it is re-acquired almost at once. Hydrophone and
+//! active sonar: [`acoustic`]. Radar comes later.
 //!
 //! With a modelled sea (`SimState::sea`) the sea state comes from the waves, a periscope
 //! is blind while a wave covers its head, a boat below the surface is seen while its
 //! tower breaks the surface, and crests hide low targets ([`wave_masking`]).
+
+pub mod acoustic;
 
 use glam::DVec3;
 use opensh_formats::ini::{Comments, Ini};
@@ -226,6 +228,8 @@ struct Track {
     last_seen: Tick,
     /// Last known position.
     last_position: DVec3,
+    /// Velocity when last detected (horizontal, m/s; acoustic sensors).
+    last_velocity: DVec3,
     /// When the contact was last lost (tracking bonus), if ever.
     lost_at: Option<Tick>,
 }
@@ -241,6 +245,8 @@ pub struct SensorState {
     positions: Vec<DVec3>,
     /// Deepest reference-point depth with the periscope above water (submarines).
     periscope_limit: Vec<f64>,
+    /// Hydrophone and active sonar.
+    pub acoustic: acoustic::AcousticState,
 }
 
 impl SensorState {
@@ -253,6 +259,7 @@ impl SensorState {
             _ => 0.0,
         };
         self.periscope_limit.push(limit);
+        self.acoustic.on_spawn(class);
     }
 
     /// The contacts an observer currently holds, in target order, with bearing and range
@@ -274,6 +281,16 @@ impl SensorState {
                 }
             })
             .collect()
+    }
+
+    /// The last visual fix of `target` held by `observer`.
+    pub fn visual_fix(&self, observer: UnitId, target: UnitId) -> Option<acoustic::Fix> {
+        let t = self.tracks.get(observer.index())?.get(target.index())?;
+        t.held.then_some(acoustic::Fix {
+            position: t.last_position,
+            velocity: t.last_velocity,
+            at: t.last_seen,
+        })
     }
 
     /// True if `observer` holds `target`.
@@ -471,6 +488,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 Some(time) => {
                     track.last_seen = tick;
                     track.last_position = tb.position;
+                    track.last_velocity = tb.forward() * tb.speed;
                     if !track.held {
                         let bonus = track
                             .lost_at
@@ -503,6 +521,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
         }
     }
+    acoustic::update(state, events);
 }
 
 #[cfg(test)]

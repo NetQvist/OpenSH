@@ -28,6 +28,7 @@ provenance and checks.
 | `game-rules.md` | Overview and index of the rule tables; mission-file resolutions. |
 | `rules-sim.md` | Simulation constants, contacts, crew AI, air strikes, effects. |
 | `rules-sensors.md` | Sensor detection coefficients. |
+| `asw-library.md` | Anti-submarine library: acoustic sets, depth charges, launchers, escort fits. |
 | `rules-realism.md` | Difficulty presets and realism percentage. |
 | `rules-career.md` | Renown, ranks, medals, time, academy. |
 | `rules-crew.md` | Crew ranks, morale/fatigue, compartments, crew rosters. |

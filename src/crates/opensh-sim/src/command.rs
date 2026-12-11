@@ -57,6 +57,17 @@ pub enum Command {
     /// A TDC order: target data, torpedo settings, tube selection, fire along the
     /// solution (`tdc`).
     Tdc(TdcCommand),
+    /// Rig for silent running (true) or secure from it (false): less radiated noise;
+    /// rigging also slows the engines to ahead slow if faster (`sensors::acoustic`).
+    SilentRunning(bool),
+    /// Send one active sonar ping along a true bearing (compass radians); needs a sonar.
+    SonarPing {
+        /// Direction of the beam.
+        bearing: f64,
+    },
+    /// A crew order on the crew page (man a compartment, send men to rest, move men);
+    /// a refusal is kept in the crew's `last_refusal()` (`crew`).
+    Crew(crate::crew::CrewCommand),
 }
 
 /// A command addressed to a unit.

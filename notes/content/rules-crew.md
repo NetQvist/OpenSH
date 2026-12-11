@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed for keys/values and for the rank/experience/hit-point ladder cross-check (three independent files agree); Likely for the meaning of morale/fatigue coefficients and of the compartment efficiency intervals; compartment-index naming Unknown |
-| **Provenance** | `[CREW_0..8] [COMPARTMENT] [FATIGUE_COEF]` of `data/Cfg/Basic.cfg`, the twelve `data/Cfg/crew_config_<II|VII|IX|XXI>_<1..3>.cfg`, of `assets/{stock,oae,gwx}`; compared with `notes/manual/crew-and-damage.md`, `notes/observed/career-menus.md` (Barracks) and `stations.md`. Person names in the rosters are not recorded. |
+| **Status** | Confirmed for keys/values and for the rank/experience/hit-point ladder cross-check (three independent files agree); compartment ids Confirmed (menu strings, GWX comments) and the roster/qualification mapping Likely; `[COMPARTMENT]` keyed by slot count Likely; Likely for the meaning of morale/fatigue coefficients; Type VII slot counts from the crew-page layout Confirmed (template = Type VII Likely), other types Unknown |
+| **Provenance** | `[CREW_0..8] [COMPARTMENT] [FATIGUE_COEF] [SUBMARINE0..3]` of `data/Cfg/Basic.cfg`, the twelve `data/Cfg/crew_config_<II|VII|IX|XXI>_<1..3>.cfg` (36 files, all checked), menu strings of `data/Menu/en_menu.txt`, of `assets/{stock,oae,gwx}`; compared with `notes/manual/crew-and-damage.md`, `notes/observed/career-menus.md` (Barracks) and `stations.md`. Person names in the rosters are not recorded. |
 | **Files** | `Basic.cfg`; 12 `crew_config_*.cfg` per set (about 54 KB each, 121 `[CREW_MEMBER_N]` slots each). |
 
 ## Crew rank table: `[CREW_0]` .. `[CREW_8]` (stock)
@@ -98,14 +98,88 @@ Interval 1 none, to Interval 2 minimal, to Interval 3 normal, beyond high (Likel
 quantity is the sum of `QualEffect` of the men present; a compartment of N unit-weight men is
 exactly "normal"). **New** versus the manual (which gives no thresholds).
 
-Index to compartment-name mapping is not safe: the `[SUBMARINEn]` tables use compartment ids 0 tower
-watch, 1 radio/sonar, 2 command room, 3 diesel engines, 4 electric engines, 5 bow torpedo room, 6
-bow quarters, 7 stern quarters, 8 stern torpedo room, 9 deck gun, 10 flak (types VII/IX), but the
-rosters put 5 men in id 0, 2 in id 1, 6 in id 2, and 12-14 men in id 5, more than the `NumberOfCrew`
-of those indices in several files (e.g. 12 men in id 5 against 10; 6 in id 8 against 3). So either
-the two tables number compartments differently or `NumberOfCrew` is a nominal "needed" count
-rather than a slot count. The only external datum: manual p. 22 says the Type VII bow torpedo room
-has 15 crew slots (= `NumberOfCrew0`). Mapping Unknown.
+**Resolved (2026-12-12): the table is keyed by slot count, not by compartment.** The 13
+`NumberOfCrew` values are 13 *distinct* numbers (1-10, 12, 14, 15), and sorted by them
+`Interval1` and `Interval2` rise strictly (13/13), `Interval3` too except 14 (14.3 < 16 of 12). A
+table indexed by compartment would have no reason for distinct, monotonic keys; a lookup "for a
+compartment with N slots use these thresholds" has exactly this shape. Read as compartment ids
+it fails: the bridge (id 0, 5 roster men) would need 15, the flak (id 10, 2-4 men) 14, and a
+tier-1 watch would start at None. Confidence: Likely (strong). The file order of the rows carries
+no meaning. Per-type slot counts are not in the config files; the crew page of the menu layout
+gives one template (next section), which OpenSH uses for the Type VII; the other types use a
+guessed table (`documentation/simulation.md`, "Crew").
+
+### Crew places on the crew page (menu layout, 2026-12-12)
+From `Menu/menu_1024_768.ini` (stock), page `Page barracks` (0x67), read from the bytes: each
+compartment has a check box whose text id names it (245 bridge … 256 damage control team, the
+same strings as the compartment ids above) and a box image; crew places are small markers
+(`crew_sign.tga`, 6×20 px) placed inside each box, in the ItemID series
+`0x67000210..0x6700027B`. Counted per box:
+
+| Compartment | Markers | Note |
+|---|---|---|
+| bridge | 4 | |
+| radio/sonar | 2 | the SONAR and RADIO operators (labels observed on screen) |
+| command room | 3 | the three officers' posts, CE / NO / WP (labels observed on screen) |
+| diesel engines | 10 | |
+| electric engines | 10 | plus a second set of 8 at shifted positions (an alternative arrangement) |
+| bow torpedo | 14 | the manual says 15 for the Type VII |
+| bow quarters | 16 | |
+| stern quarters | 16 | |
+| stern torpedo | – | none placed (its box is hidden in the template) |
+| deck casing | 3 | |
+| flak | 6 | |
+| damage control team | – | none placed |
+
+Every working compartment's count (4, 2, 3, 10, 14, 3, 6) is an exact `NumberOfCrew` key of
+`[COMPARTMENT]`, which supports both readings (markers = slots, table keyed by slot count).
+A second series `0x67000110..0x6700011C` (13 items of the same kind: same image, crop and
+flags) sits offset beside the rows (one per box, three in the command room, three unplaced at
+`32,-10`); its role is **unknown** (an earlier reading as one "leader seat" per compartment is
+withdrawn: nothing in the bytes supports it). 14 ordinary markers sit at `0,0,0,0` (spares).
+The page has one template, not one per boat type; OpenSH reads it as the Type VII (Likely).
+Confidence: counts Confirmed from the bytes. The manual's 15 for the bow torpedo room is
+unexplained. What is compared with the intervals stays inferred
+(OpenSH: `QualEffect` for a man holding the compartment's qualification, else 1).
+
+**Compartment numbering (one numbering for rosters, `[SUBMARINEn]` and `[FATIGUE_COEF]`).**
+Ids: 0 bridge (tower watch), 1 radio/sonar, 2 command room, 3 diesel engines, 4 electric engines,
+5 bow torpedo room, 6 bow quarters, 7 stern quarters, 8 stern torpedo room, 9 deck gun, 10 flak,
+11 damage-control team. Evidence:
+- `data/Menu/en_menu.txt` lists compartment names in this order (strings 245-256: bridge, sonar
+  radio, command room, diesel engines, electric engines, bow torpedo, bow quarters, stern
+  quarters, stern torpedo, deck casing, flak, damage control team) and the descriptions in the
+  same order (180-191), the twelfth being the damage-control team. Confirmed.
+- GWX's `[FATIGUE_COEF]` comments name blocks 0..11 the same way (tower, sonar/radio, command
+  room, diesel, electric, bow torp, bow rest, stern rest, stern torp, deckgun, flak, repair
+  station). Confirmed for that table.
+- Roster `NrComp` against qualifications (all 36 rosters): petty officers in id 1 hold
+  qualification 3 (34/34 with one), id 2 officers 4, id 3 qualification 5, ids 5 and 8
+  qualification 6, id 9 qualification 1, id 10 qualification 2; id 1 always holds the two men of
+  the observed SONAR / RADIO slots; id 2 the three officers of the observed command-room
+  portraits plus three seamen. Likely.
+- Qualification ids, from the menu strings 365-373 in order: 0 watchman, 1 gunner, 2 flak
+  gunner, 3 radioman, 4 helmsman, 5 machinist, 6 torpedoman, 7 medic, 8 repair. **Differs** from
+  the manual's list order (torpedoes first); the data order fits the rosters (the bridge officer
+  holds watch + gunner + flak, the diesel-room officer machinist + repair). Confirmed (names),
+  Likely (order = ids).
+- Rank names (strings 160-168) and health states (360-362: normal, wounded, dead =
+  `HealthStatus` 0/1/2) likewise.
+
+Roster placement facts (all 36 rosters): `NrComp = -1` men are not aboard (2-19 per file);
+ids used are 0-6 and 8-10 (never 7 or 11). Tier-1 files put the bow-torpedo crew (the same roster
+slots 53-66 that tier 2/3 put in id 5) in id 4, the electric room. Type II and XXI rosters put
+3-6 men in id 8 although those types have no stern torpedo room in `[SUBMARINEn]`; XXI rosters
+keep the deck-gun slots empty (no deck gun). The `[CREW_MEMBER_n]` slot number is a fixed pool
+position (0-12 officers, 13-16 bridge, 17-19 deck gun, 20-23 flak, 28-29 radio, 30-32 command, 33-52
+diesel, 53-66 bow torpedo/electric, 67-98 quarters, 99-120 stern torpedo; Likely), not a
+compartment. `Index` is non-zero only for officers: 5 (bridge), 3, 13, 8 (command room), 4
+(one file): Likely the officer's post (watch officer, and the three command-room posts).
+
+Game messages bearing on crew rules (menu strings, Confirmed as text): nobody on the bridge or
+guns when submerged; bridge and guns cannot be manned together; guns cannot be manned in rough
+water; the dead are buried (not when submerged); the quarters and compartments can be full;
+"Not enough crew in %s compartment".
 
 ## `[FATIGUE_COEF]` (12 compartment blocks `comp 0..11`)
 Keys `RegularFactor<c><k>`, `SpecificFactor<c><k>` (k = 0 or 1, two per-compartment values) and
@@ -116,6 +190,12 @@ manual: quarters are where crew rest and recover). `BadWeather<c> = 0.02` for ev
 except the quarters. Likely: regular = per-time fatigue, specific = extra when the compartment is
 actively working (diesel running, tubes loading, guns firing), bad weather = additional rate in
 rough sea.
+
+`k` = 0 surfaced, 1 submerged (Likely): stock diesel room specific 0.04 / 0.01 and electric room
+0.01 / 0.04 (the busy engine is the high one); GWX the same pattern (0.01 / 0.00075 and
+0.00075 / 0.01); bridge, deck gun and flak (outside, surfaced only) have `k = 0` only. Block 11
+is the damage-control team (GWX comment "repair station"). The unit of time is not in the data
+(OpenSH guesses per hour: a stock seaman on watch reaches 0.5 in 10 h).
 
 ## Stock vs OAE vs GWX
 - Rank table: both mods raise `FatigueMax` to 0.80 for all ranks, replace `FatigueStep` with small
@@ -129,7 +209,11 @@ rough sea.
 - `[COMPARTMENT]` identical.
 
 ## Open questions
-- Which index of `[COMPARTMENT]` is which room, and whether `NumberOfCrew` is a slot or a "needed"
-  count; what is compared with `Interval1..3`.
-- Selection rule for crew tier 1/2/3 and meaning of `Rank=11/12` in rosters and `Renown` 11/101/1001.
+- The slot count of each compartment for the Type II, IX and XXI, and of the stern torpedo
+  room and damage-control team (not placed in the crew-page template); what exactly is summed
+  and compared with `Interval1..3`.
+- Selection rule for crew tier 1/2/3 (missions give the player boat `CrewRating` 2-3 in stock,
+  0-4 in GWX; OpenSH maps 0-1/2/3-4 to tiers 1/2/3, a guess) and meaning of `Rank=11/12` in
+  rosters and `Renown` 11/101/1001.
+- Time unit of the `[FATIGUE_COEF]` rates; meaning of `MoraleStep` and `FatigueStep`.
 - Units of `Experience` gain per patrol (not in these files).

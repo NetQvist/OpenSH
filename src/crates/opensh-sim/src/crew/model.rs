@@ -1,0 +1,468 @@
+//! The crew model: compartment effect sums and states, crew moves (orders and the manual's
+//! automatic moves), fatigue, wound recovery and morale events.
+
+use super::{
+    COMPARTMENTS, Compartment, CompartmentStatus, Crew, CrewCommand, CrewRefusal, EfficiencyLevel,
+    EfficiencyRow, Health,
+};
+use crate::command::EngineOrder;
+use crate::event::{SimEvent, SimEventKind};
+use crate::physics::SubmarineParams;
+use crate::state::{SimState, UnitId};
+use crate::time::DT;
+
+/// Seconds per unit of the `[FATIGUE_COEF]` rates: the rates are per hour. *(guess: no unit
+/// in the data; per hour a stock seaman on watch, 0.01 + 0.04, reaches his `FatigueMax` 0.5
+/// in 10 h and recovers in the quarters, −0.1, in 5 h.)*
+pub const FATIGUE_RATE_SECONDS: f64 = 3600.0;
+
+/// Hit points a wounded man regains per hour in the quarters. *(guess)*
+pub const WOUND_RECOVERY_HP_PER_HOUR: f64 = 1.0;
+
+/// Douglas (WMO) sea state from which the sea counts as rough: guns cannot be manned and
+/// the `BadWeather` fatigue applies. *(guess: the menu says "rough waters"; WMO 4 = rough,
+/// significant height 2.5 m and more.)*
+pub const ROUGH_SEA_STATE: f64 = 4.0;
+
+/// What the crew needs to know about its boat this tick.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Env {
+    /// On the surface.
+    pub surfaced: bool,
+    /// Engines ordered to turn (telegraph not at stop).
+    pub engines_running: bool,
+    /// Rough sea (see [`ROUGH_SEA_STATE`]).
+    pub rough: bool,
+    /// A bow / stern tube is being reloaded.
+    pub reloading: [bool; 2],
+}
+
+impl Env {
+    /// Reads the boat's state.
+    pub fn of(state: &SimState, unit: UnitId) -> Self {
+        let surfaced = state
+            .bodies
+            .get(unit.index())
+            .is_none_or(SubmarineParams::surfaced);
+        let mut reloading = [false; 2];
+        for t in state.weapons.tubes(unit) {
+            if t.reload_seconds > 0.0 {
+                reloading[usize::from(t.stern)] = true;
+            }
+        }
+        Self {
+            surfaced,
+            engines_running: state.physics.helm(unit).telegraph != EngineOrder::Stop,
+            rough: state
+                .sea
+                .douglas_sea_state()
+                .is_some_and(|s| s >= ROUGH_SEA_STATE),
+            reloading,
+        }
+    }
+}
+
+/// The state of an effect sum against a row's thresholds.
+pub fn level(effect: f64, row: Option<EfficiencyRow>) -> EfficiencyLevel {
+    let Some(row) = row else {
+        return if effect > 0.0 {
+            EfficiencyLevel::Normal
+        } else {
+            EfficiencyLevel::None
+        };
+    };
+    let [a, b, c] = row.intervals;
+    if effect <= 0.0 || effect < a {
+        EfficiencyLevel::None
+    } else if effect < b {
+        EfficiencyLevel::Minimal
+    } else if effect < c {
+        EfficiencyLevel::Normal
+    } else {
+        EfficiencyLevel::High
+    }
+}
+
+impl Crew {
+    /// Recounts the men per compartment (no effect sums).
+    pub(super) fn recount(&mut self) {
+        let mut men = [0u32; COMPARTMENTS];
+        for m in &self.members {
+            if let Some(c) = m.compartment {
+                men[c.id()] += 1;
+            }
+        }
+        for (s, n) in self.status.iter_mut().zip(men) {
+            s.men = n;
+        }
+    }
+
+    /// Recomputes men, effect sums and states of every compartment.
+    pub(super) fn recompute(&mut self) {
+        let mut status = [CompartmentStatus::default(); COMPARTMENTS];
+        for m in &self.members {
+            if let Some(c) = m.compartment {
+                let s = &mut status[c.id()];
+                s.men += 1;
+                s.effect += self.effect(m, c);
+            }
+        }
+        for c in Compartment::ALL {
+            let s = &mut status[c.id()];
+            s.level = level(s.effect, self.row(c));
+        }
+        self.status = status;
+    }
+
+    /// A quarters with a free slot (bow first).
+    pub(super) fn free_quarters(&self) -> Option<Compartment> {
+        [Compartment::BowQuarters, Compartment::SternQuarters]
+            .into_iter()
+            .find(|q| self.free(*q) > 0)
+    }
+
+    fn living_in(&self, c: Compartment) -> u32 {
+        self.members
+            .iter()
+            .filter(|m| m.alive() && m.compartment == Some(c))
+            .count() as u32
+    }
+
+    fn put(&mut self, member: u16, c: Compartment) {
+        if let Some(m) = self.members.get_mut(usize::from(member)) {
+            m.compartment = Some(c);
+        }
+        self.recompute();
+    }
+
+    /// The best healthy man in a source compartment for `to`: qualified first, then the
+    /// larger effect, the lower fatigue, the lower index.
+    fn best_for(&self, to: Compartment, from: impl Fn(Compartment) -> bool) -> Option<u16> {
+        self.members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.health == Health::Healthy && m.compartment.is_some_and(&from))
+            .map(|(i, m)| (i, m.has(to.qualification()), self.effect(m, to), m.fatigue))
+            .max_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then(a.2.total_cmp(&b.2))
+                    .then(b.3.total_cmp(&a.3))
+                    .then(b.0.cmp(&a.0))
+            })
+            .map(|(i, ..)| i as u16)
+    }
+
+    /// Moves men from the sources into `to` until it works at Normal or is full; returns
+    /// how many moved.
+    fn fill(&mut self, to: Compartment, from: impl Fn(Compartment) -> bool + Copy) -> u32 {
+        let mut moved = 0;
+        while self.status(to).level < EfficiencyLevel::Normal && self.free(to) > 0 {
+            let Some(i) = self.best_for(to, from) else {
+                break;
+            };
+            self.put(i, to);
+            moved += 1;
+        }
+        moved
+    }
+
+    /// Sends men to the quarters (bow first); `force` puts them in the bow quarters even
+    /// when full (men who cannot stay where they are).
+    fn send_below(&mut self, members: &[u16], force: bool) -> Result<(), CrewRefusal> {
+        for &i in members {
+            match self.free_quarters() {
+                Some(q) => self.put(i, q),
+                None if force => self.put(i, Compartment::BowQuarters),
+                None => return Err(CrewRefusal::QuartersFull),
+            }
+        }
+        Ok(())
+    }
+
+    fn check_destination(&self, to: Compartment, env: &Env) -> Result<(), CrewRefusal> {
+        if !self.layout.has(to) {
+            return Err(CrewRefusal::NotAccessible);
+        }
+        if to.is_outside() && !env.surfaced {
+            return Err(CrewRefusal::Submerged);
+        }
+        if to.is_gun() && env.rough {
+            return Err(CrewRefusal::RoughWater);
+        }
+        if to == Compartment::Bridge
+            && (self.living_in(Compartment::DeckGun) + self.living_in(Compartment::Flak)) > 0
+        {
+            return Err(CrewRefusal::WatchAndGuns);
+        }
+        if self.free(to) == 0 {
+            return Err(if to.is_quarters() {
+                CrewRefusal::QuartersFull
+            } else {
+                CrewRefusal::CompartmentFull
+            });
+        }
+        Ok(())
+    }
+
+    /// Carries out a crew order.
+    pub fn command(&mut self, command: CrewCommand, env: &Env) -> Result<(), CrewRefusal> {
+        match command {
+            CrewCommand::Man(c) => {
+                if c.is_quarters() {
+                    return Err(CrewRefusal::AlreadyInQuarters);
+                }
+                self.check_destination(c, env)?;
+                if self.fill(c, Compartment::is_quarters) == 0
+                    && self.status(c).level < EfficiencyLevel::Normal
+                {
+                    return Err(CrewRefusal::NoCrewAvailable);
+                }
+                Ok(())
+            }
+            CrewCommand::ToQuarters(c) => {
+                if c.is_quarters() {
+                    return Err(CrewRefusal::AlreadyInQuarters);
+                }
+                if !self.layout.has(c) {
+                    return Err(CrewRefusal::NotAccessible);
+                }
+                let men: Vec<u16> = self
+                    .members_in(c)
+                    .into_iter()
+                    .filter(|&i| self.members[usize::from(i)].alive())
+                    .collect();
+                if men.is_empty() {
+                    return Err(CrewRefusal::NoCrewAvailable);
+                }
+                self.send_below(&men, false)
+            }
+            CrewCommand::MoveCompartment { from, to } => {
+                if from == to {
+                    return Err(CrewRefusal::SameCompartment);
+                }
+                if !self.layout.has(from) {
+                    return Err(CrewRefusal::NotAccessible);
+                }
+                self.check_destination(to, env)?;
+                if to.is_quarters() {
+                    let men: Vec<u16> = self
+                        .members_in(from)
+                        .into_iter()
+                        .filter(|&i| self.members[usize::from(i)].alive())
+                        .collect();
+                    for i in men {
+                        if self.free(to) == 0 {
+                            return Err(CrewRefusal::QuartersFull);
+                        }
+                        self.put(i, to);
+                    }
+                    return Ok(());
+                }
+                if self.fill(to, |c| c == from) == 0 {
+                    return Err(CrewRefusal::NoCrewAvailable);
+                }
+                Ok(())
+            }
+            CrewCommand::MoveMember { member, to } => {
+                let Some(m) = self.members.get(usize::from(member)) else {
+                    return Err(CrewRefusal::NotAccessible);
+                };
+                if !m.alive() || m.compartment.is_none() {
+                    return Err(CrewRefusal::NotAccessible);
+                }
+                if m.compartment == Some(to) {
+                    return Err(CrewRefusal::SameCompartment);
+                }
+                self.check_destination(to, env)?;
+                self.put(member, to);
+                Ok(())
+            }
+            CrewCommand::BuryDead => {
+                if !env.surfaced {
+                    return Err(CrewRefusal::BuryWhileSubmerged);
+                }
+                for m in &mut self.members {
+                    if !m.alive() {
+                        m.compartment = None;
+                    }
+                }
+                self.recompute();
+                Ok(())
+            }
+        }
+    }
+
+    /// The boat went below (or starts submerged): the engine crew moves from the diesel to
+    /// the electric room (manual), the bridge and gun crews go to the quarters (menu: no
+    /// crew outside when submerged).
+    fn on_dive(&mut self) {
+        self.engine_moved.clear();
+        for i in self.members_in(Compartment::DieselEngines) {
+            if self.free(Compartment::ElectricEngines) == 0 {
+                break;
+            }
+            if self.members[usize::from(i)].alive() {
+                self.put(i, Compartment::ElectricEngines);
+                self.engine_moved.push(i);
+            }
+        }
+        let outside: Vec<u16> = [Compartment::Bridge, Compartment::DeckGun, Compartment::Flak]
+            .into_iter()
+            .flat_map(|c| self.members_in(c))
+            .collect();
+        let _ = self.send_below(&outside, true);
+        self.watch_below.clear();
+        self.guns_manned = false;
+    }
+
+    /// The boat surfaced: the men moved to the electric room go back to the diesels
+    /// *(guess: the manual names the dive move only; without the return the diesels would
+    /// stay unmanned)*, and a watch goes up from the quarters if the bridge is empty
+    /// (manual).
+    fn on_surface(&mut self) {
+        for i in std::mem::take(&mut self.engine_moved) {
+            let m = &self.members[usize::from(i)];
+            if m.alive()
+                && m.compartment == Some(Compartment::ElectricEngines)
+                && self.free(Compartment::DieselEngines) > 0
+            {
+                self.put(i, Compartment::DieselEngines);
+            }
+        }
+        if self.status(Compartment::Bridge).men == 0 && self.layout.has(Compartment::Bridge) {
+            self.fill(Compartment::Bridge, Compartment::is_quarters);
+        }
+    }
+
+    /// One tick: morale events, automatic moves, fatigue and wound recovery.
+    pub(super) fn tick(&mut self, env: &Env, unit: UnitId, events: &[SimEvent]) {
+        self.morale_events(unit, events);
+
+        match self.surfaced {
+            None if !env.surfaced => self.on_dive(),
+            Some(was) if was != env.surfaced => {
+                if env.surfaced {
+                    self.on_surface();
+                } else {
+                    self.on_dive();
+                }
+            }
+            _ => {}
+        }
+        self.surfaced = Some(env.surfaced);
+
+        let guns = self.living_in(Compartment::DeckGun) + self.living_in(Compartment::Flak) > 0;
+        if env.surfaced && guns && !self.guns_manned {
+            // Manual: when the guns are used the watch goes to the quarters.
+            let watch: Vec<u16> = self
+                .members_in(Compartment::Bridge)
+                .into_iter()
+                .filter(|&i| self.members[usize::from(i)].alive())
+                .collect();
+            let mut below = Vec::new();
+            for i in watch {
+                if self.send_below(&[i], false).is_err() {
+                    break;
+                }
+                below.push(i);
+            }
+            self.watch_below = below;
+        } else if env.surfaced && !guns && self.guns_manned {
+            // Manual: when the gun crew is sent below the watch returns.
+            for i in std::mem::take(&mut self.watch_below) {
+                let m = &self.members[usize::from(i)];
+                if m.health == Health::Healthy
+                    && m.compartment.is_some_and(Compartment::is_quarters)
+                    && self.free(Compartment::Bridge) > 0
+                {
+                    self.put(i, Compartment::Bridge);
+                }
+            }
+            if self.status(Compartment::Bridge).men == 0 {
+                self.fill(Compartment::Bridge, Compartment::is_quarters);
+            }
+        }
+        self.guns_manned = guns;
+
+        self.fatigue(env);
+        self.recompute();
+    }
+
+    /// Fatigue per man from `[FATIGUE_COEF]`: the regular rate of his compartment, plus the
+    /// specific rate while it works (in the quarters: the recovery), plus the bad-weather
+    /// rate in rough sea when surfaced; `k` = 0 surfaced, 1 submerged. Wounded men in the
+    /// quarters regain hit points.
+    fn fatigue(&mut self, env: &Env) {
+        let hours = DT / FATIGUE_RATE_SECONDS;
+        let k = usize::from(!env.surfaced);
+        let working = |c: Compartment| match c {
+            Compartment::Bridge
+            | Compartment::RadioRoom
+            | Compartment::CommandRoom
+            | Compartment::BowQuarters
+            | Compartment::SternQuarters => true,
+            Compartment::DieselEngines => env.surfaced && env.engines_running,
+            Compartment::ElectricEngines => !env.surfaced && env.engines_running,
+            Compartment::BowTorpedo => env.reloading[0],
+            Compartment::SternTorpedo => env.reloading[1],
+            Compartment::DeckGun => self.guns_firing[0],
+            Compartment::Flak => self.guns_firing[1],
+            Compartment::DamageControl => self.repairing,
+        };
+        let working: [bool; COMPARTMENTS] = Compartment::ALL.map(working);
+        let rules = &self.rules;
+        for m in &mut self.members {
+            let (Some(c), true) = (m.compartment, m.alive()) else {
+                continue;
+            };
+            let rates = rules.fatigue[c.id()];
+            let mut rate = rates.regular(k);
+            if working[c.id()] {
+                rate += rates.specific(k);
+            }
+            if env.rough && env.surfaced && !c.is_quarters() {
+                rate += rates.bad_weather;
+            }
+            let rank = rules.rank(m.grade);
+            m.fatigue = (m.fatigue + rate * hours)
+                .clamp(rank.fatigue_min, rank.fatigue_max.max(rank.fatigue_min));
+            if m.health == Health::Wounded && c.is_quarters() {
+                m.hit_points += WOUND_RECOVERY_HP_PER_HOUR * DT / 3600.0;
+                if m.hit_points >= rank.hit_points {
+                    m.hit_points = rank.hit_points;
+                    m.health = Health::Healthy;
+                }
+            }
+        }
+    }
+
+    /// Morale from the tick's events: a hit by one of the boat's torpedoes (`TorpedoHit`),
+    /// a ship it hit sinking (`SunkShips`).
+    fn morale_events(&mut self, unit: UnitId, events: &[SimEvent]) {
+        for e in events {
+            match e.kind {
+                SimEventKind::TorpedoFired {
+                    shooter, torpedo, ..
+                } if shooter == unit => self.torpedoes.push(torpedo),
+                SimEventKind::TorpedoHit {
+                    torpedo, target, ..
+                } if self.torpedoes.contains(&torpedo) => {
+                    self.torpedoes.retain(|t| *t != torpedo);
+                    if !self.hit.contains(&target) {
+                        self.hit.push(target);
+                    }
+                    self.change_morale(|r| r.torpedo_hit);
+                }
+                SimEventKind::TorpedoDud { torpedo, .. }
+                | SimEventKind::TorpedoRanOut { torpedo } => {
+                    self.torpedoes.retain(|t| *t != torpedo);
+                }
+                SimEventKind::Sunk { unit: sunk } if self.hit.contains(&sunk) => {
+                    self.hit.retain(|t| *t != sunk);
+                    self.change_morale(|r| r.sunk_ships);
+                }
+                _ => {}
+            }
+        }
+    }
+}

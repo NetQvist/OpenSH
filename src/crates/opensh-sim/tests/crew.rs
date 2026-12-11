@@ -1,0 +1,462 @@
+//! Crew: compartment efficiency, fatigue, automatic moves, crew orders and determinism, on
+//! synthetic rules and rosters (no original data).
+
+use opensh_sim::crew::data::RosterEntry;
+use opensh_sim::crew::{
+    self, BoatLayout, Compartment, Crew, CrewCommand, CrewMember, CrewRefusal, CrewRules, CrewType,
+    EfficiencyLevel, EfficiencyRow, FatigueRates, Health, Qualification, RankParams, System,
+};
+use opensh_sim::physics::SubmarineParams;
+use opensh_sim::state::ClassParams;
+use opensh_sim::{
+    Body, Command, Order, Side, SimState, Snapshot, UnitClass, UnitId, UnitKind, step,
+};
+
+/// Rules of our own: three ranks (effect 1, 2, 3), thresholds 0.5 n / 0.7 n / 1.3 n for
+/// n = 1..15 slots, fatigue 0.1/h regular and 0.2/h working everywhere, quarters −0.5/h.
+fn rules() -> CrewRules {
+    let rank = |qual_effect: f64| RankParams {
+        qual_effect,
+        fatigue_max: 0.8,
+        coef_fatigue: 0.5,
+        morale_min: 0.2,
+        morale_max: 0.8,
+        wounded: -0.1,
+        dead: -0.2,
+        torpedo_hit: 0.05,
+        ..RankParams::default()
+    };
+    let mut fatigue = [FatigueRates {
+        regular: [Some(0.1), Some(0.1)],
+        specific: [Some(0.2), Some(0.2)],
+        bad_weather: 0.4,
+    }; 12];
+    for q in [Compartment::BowQuarters, Compartment::SternQuarters] {
+        fatigue[q.id()] = FatigueRates {
+            regular: [None, None],
+            specific: [Some(-0.5), Some(-0.5)],
+            bad_weather: 0.0,
+        };
+    }
+    CrewRules {
+        ranks: vec![rank(1.0), rank(2.0), rank(3.0)],
+        efficiency: (1..=15)
+            .map(|n| EfficiencyRow {
+                crew: n,
+                intervals: [0.5 * n as f64, 0.7 * n as f64, 1.3 * n as f64],
+            })
+            .collect(),
+        fatigue,
+    }
+}
+
+fn man(rules: &CrewRules, grade: u8, qual: Option<Qualification>, at: i64) -> RosterEntry {
+    let kind = if grade == 0 {
+        CrewType::Sailor
+    } else {
+        CrewType::PettyOfficer
+    };
+    let mut member = CrewMember::new("m", kind, grade, &rules.rank(grade));
+    if let Some(q) = qual {
+        member.add_qualification(q);
+    }
+    RosterEntry {
+        member,
+        compartment: at,
+    }
+}
+
+/// A Type VII layout (bridge 6, radio 2, command 6, diesel 10, electric 10, bow torpedo 15,
+/// quarters 14 + 7, stern torpedo 6, deck gun 3, flak 4) with a working start crew.
+fn crew() -> Crew {
+    let r = rules();
+    let mut roster = Vec::new();
+    let mut add = |n: usize, grade: u8, q: Option<Qualification>, c: Compartment| {
+        for _ in 0..n {
+            roster.push(man(&r, grade, q, c.id() as i64));
+        }
+    };
+    add(4, 0, None, Compartment::Bridge);
+    add(2, 0, None, Compartment::RadioRoom);
+    add(5, 0, None, Compartment::CommandRoom);
+    add(
+        2,
+        1,
+        Some(Qualification::Machinist),
+        Compartment::DieselEngines,
+    );
+    add(5, 0, None, Compartment::DieselEngines);
+    add(11, 0, None, Compartment::BowTorpedo);
+    add(4, 0, None, Compartment::SternTorpedo);
+    add(8, 0, None, Compartment::BowQuarters);
+    roster.push(man(&r, 0, None, -1));
+    Crew::new(r, layout(), roster)
+}
+
+/// A boat layout of our own (slot counts are test inputs, not the data's table).
+fn layout() -> BoatLayout {
+    BoatLayout {
+        type_index: 1,
+        label: "VII".into(),
+        capacity: [6, 2, 6, 10, 10, 15, 14, 7, 6, 3, 4, 9],
+    }
+}
+
+struct World {
+    state: SimState,
+    boat: UnitId,
+}
+
+fn world() -> World {
+    let mut state = SimState::new(7);
+    let class = state.add_class(UnitClass {
+        name: "TestBoat".into(),
+        model: "boat.dat".into(),
+        params: ClassParams::Submarine(SubmarineParams::default()),
+    });
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        class,
+        true,
+        Body::default(),
+    );
+    state.crew.assign(boat, crew());
+    World { state, boat }
+}
+
+fn run(w: &mut World, ticks: u64) {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        step(&mut w.state, &[], &mut events);
+    }
+}
+
+/// Puts the boat at a depth and holds it there (physics keeps the ordered depth).
+fn set_depth(w: &mut World, depth: f64) {
+    let order = Order {
+        unit: w.boat,
+        command: Command::Depth(depth),
+    };
+    w.state.bodies[w.boat.index()].position.y = -depth;
+    step(&mut w.state, &[order], &mut Vec::new());
+}
+
+fn c(w: &World) -> &Crew {
+    w.state.crew.get(w.boat).unwrap()
+}
+
+fn level(w: &World, at: Compartment) -> EfficiencyLevel {
+    c(w).status(at).level
+}
+
+#[test]
+fn placement_from_roster() {
+    let crew = crew();
+    assert_eq!(crew.members.len(), 41);
+    assert_eq!(crew.ashore, 1);
+    assert_eq!(crew.status(Compartment::Bridge).men, 4);
+    assert_eq!(crew.status(Compartment::DieselEngines).men, 7);
+    // A boat without a stern room puts its men in the quarters.
+    let r = rules();
+    let mut layout = BoatLayout::full(0);
+    layout.capacity[Compartment::SternTorpedo.id()] = 0;
+    let crew = Crew::new(
+        r.clone(),
+        layout,
+        vec![man(&r, 0, None, Compartment::SternTorpedo.id() as i64)],
+    );
+    assert_eq!(crew.status(Compartment::BowQuarters).men, 1);
+}
+
+#[test]
+fn efficiency_states() {
+    let r = rules();
+    // Radio room: 2 slots → thresholds 1.0 / 1.4 / 2.6.
+    let radio = |men: Vec<RosterEntry>| {
+        Crew::new(r.clone(), BoatLayout::full(1), men).status(Compartment::RadioRoom)
+    };
+    let at = Compartment::RadioRoom.id() as i64;
+    assert_eq!(radio(vec![]).level, EfficiencyLevel::None);
+    assert_eq!(
+        radio(vec![man(&r, 0, None, at)]).level,
+        EfficiencyLevel::Minimal
+    );
+    assert_eq!(
+        radio(vec![man(&r, 0, None, at), man(&r, 0, None, at)]).level,
+        EfficiencyLevel::Normal
+    );
+    // A qualified petty officer counts with his rank's effect (2), an unqualified one 1.
+    let s = radio(vec![
+        man(&r, 2, Some(Qualification::Radio), at),
+        man(&r, 0, None, at),
+    ]);
+    assert_eq!((s.effect, s.level), (4.0, EfficiencyLevel::High));
+    let s = radio(vec![man(&r, 2, Some(Qualification::Gunner), at)]);
+    assert_eq!((s.effect, s.level), (1.0, EfficiencyLevel::Minimal));
+    assert_eq!(EfficiencyLevel::Normal.factor(), 1.0);
+    assert_eq!(EfficiencyLevel::None.factor(), 0.0);
+}
+
+#[test]
+fn efficiency_for_systems() {
+    let w = world();
+    // Diesel: 2 × 2 + 5 = 9 vs 7 / 13 → Normal; electric empty → None; bridge 4 of 6
+    // slots → Minimal.
+    assert_eq!(crew::efficiency(&w.state, w.boat, System::Propulsion), 1.0);
+    assert_eq!(
+        crew::efficiency(&w.state, w.boat, System::ElectricEngines),
+        0.0
+    );
+    assert_eq!(crew::efficiency(&w.state, w.boat, System::Lookouts), 0.5);
+    // A unit without a crew is unaffected.
+    assert_eq!(
+        crew::efficiency(&w.state, UnitId(9), System::BowReload),
+        1.0
+    );
+}
+
+#[test]
+fn fatigue_rates_and_recovery() {
+    let mut w = world();
+    let seconds = 360; // 0.1 h
+    run(&mut w, seconds * 20);
+    let crew = c(&w);
+    let at = |cmp: Compartment| crew.members[usize::from(crew.members_in(cmp)[0])].fatigue;
+    // Command room works all the time: 0.1 + 0.2 per hour.
+    assert!((at(Compartment::CommandRoom) - 0.03).abs() < 1e-9);
+    // Bow torpedo room idle (no reload): regular only.
+    assert!((at(Compartment::BowTorpedo) - 0.01).abs() < 1e-9);
+    // Diesels at stop: regular only.
+    assert!((at(Compartment::DieselEngines) - 0.01).abs() < 1e-9);
+    // Quarters: recovery, never below the minimum.
+    assert_eq!(at(Compartment::BowQuarters), 0.0);
+    // Fatigue lowers the effect: 1 − 0.5 × 0.03 per man.
+    let s = crew.status(Compartment::CommandRoom);
+    assert!((s.effect - 5.0 * (1.0 - 0.5 * 0.03)).abs() < 1e-9);
+    // Clamped at the rank's maximum.
+    run(&mut w, 4 * 3600 * 20);
+    let crew = c(&w);
+    let m = &crew.members[usize::from(crew.members_in(Compartment::CommandRoom)[0])];
+    assert_eq!(m.fatigue, 0.8);
+}
+
+#[test]
+fn rest_in_quarters() {
+    let mut w = world();
+    let tired = c(&w).members_in(Compartment::BowQuarters)[0];
+    w.state.crew.get_mut(w.boat).unwrap().members[usize::from(tired)].fatigue = 0.5;
+    run(&mut w, 360 * 20);
+    let f = c(&w).members[usize::from(tired)].fatigue;
+    assert!((f - 0.45).abs() < 1e-9, "{f}");
+}
+
+#[test]
+fn diving_and_surfacing_move_the_crew() {
+    let mut w = world();
+    let diesel = c(&w).members_in(Compartment::DieselEngines);
+    set_depth(&mut w, 30.0);
+    assert!(!SubmarineParams::surfaced(&w.state.bodies[w.boat.index()]));
+    // Engine crew to the electric room, the watch below.
+    assert_eq!(c(&w).members_in(Compartment::ElectricEngines), diesel);
+    assert_eq!(c(&w).status(Compartment::DieselEngines).men, 0);
+    assert_eq!(c(&w).status(Compartment::Bridge).men, 0);
+    assert_eq!(c(&w).status(Compartment::BowQuarters).men, 12);
+    assert_eq!(crew::efficiency(&w.state, w.boat, System::Propulsion), 1.0);
+    // No one may go on deck submerged.
+    assert_eq!(
+        crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::Bridge)),
+        Err(CrewRefusal::Submerged)
+    );
+    set_depth(&mut w, 0.0);
+    assert!(SubmarineParams::surfaced(&w.state.bodies[w.boat.index()]));
+    assert_eq!(c(&w).members_in(Compartment::DieselEngines), diesel);
+    // A watch from the quarters, enough to work (6 slots → Normal at 4.2).
+    assert_eq!(c(&w).status(Compartment::Bridge).men, 5);
+    assert_eq!(level(&w, Compartment::Bridge), EfficiencyLevel::Normal);
+}
+
+#[test]
+fn starting_submerged_sends_the_watch_below() {
+    let mut w = world();
+    w.state.bodies[w.boat.index()].position.y = -30.0;
+    let order = Order {
+        unit: w.boat,
+        command: Command::Depth(30.0),
+    };
+    step(&mut w.state, &[order], &mut Vec::new());
+    assert_eq!(c(&w).status(Compartment::Bridge).men, 0);
+    assert_eq!(c(&w).status(Compartment::ElectricEngines).men, 7);
+}
+
+#[test]
+fn manning_the_guns_sends_the_watch_below_and_back() {
+    let mut w = world();
+    let watch = c(&w).members_in(Compartment::Bridge);
+    crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::DeckGun)).unwrap();
+    assert_eq!(c(&w).status(Compartment::DeckGun).men, 3);
+    // Not both: watch and guns.
+    assert_eq!(
+        crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::Bridge)),
+        Err(CrewRefusal::WatchAndGuns)
+    );
+    run(&mut w, 1);
+    assert_eq!(c(&w).status(Compartment::Bridge).men, 0);
+    crew::apply_command(
+        &mut w.state,
+        w.boat,
+        CrewCommand::ToQuarters(Compartment::DeckGun),
+    )
+    .unwrap();
+    run(&mut w, 1);
+    assert_eq!(c(&w).members_in(Compartment::Bridge), watch);
+}
+
+#[test]
+fn rough_sea_keeps_the_guns_unmanned() {
+    let mut w = world();
+    w.state
+        .set_sea_state(opensh_ocean::SeaState::wind(20.0, glam::DVec2::X));
+    assert_eq!(
+        crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::Flak)),
+        Err(CrewRefusal::RoughWater)
+    );
+}
+
+#[test]
+fn crew_orders() {
+    let mut w = world();
+    // Compartment to quarters and back to a full room.
+    crew::apply_command(
+        &mut w.state,
+        w.boat,
+        CrewCommand::ToQuarters(Compartment::RadioRoom),
+    )
+    .unwrap();
+    assert_eq!(level(&w, Compartment::RadioRoom), EfficiencyLevel::None);
+    crew::apply_command(
+        &mut w.state,
+        w.boat,
+        CrewCommand::Man(Compartment::RadioRoom),
+    )
+    .unwrap();
+    assert_eq!(c(&w).status(Compartment::RadioRoom).men, 2);
+    assert_eq!(
+        crew::apply_command(
+            &mut w.state,
+            w.boat,
+            CrewCommand::Man(Compartment::RadioRoom)
+        ),
+        Err(CrewRefusal::CompartmentFull)
+    );
+    // Compartment to compartment: as many as needed (stern room, 6 slots: 4.2 → 5 men).
+    crew::apply_command(
+        &mut w.state,
+        w.boat,
+        CrewCommand::MoveCompartment {
+            from: Compartment::BowTorpedo,
+            to: Compartment::SternTorpedo,
+        },
+    )
+    .unwrap();
+    assert_eq!(c(&w).status(Compartment::SternTorpedo).men, 5);
+    assert_eq!(c(&w).status(Compartment::BowTorpedo).men, 10);
+    // One man.
+    let m = c(&w).members_in(Compartment::CommandRoom)[0];
+    let order = CrewCommand::MoveMember {
+        member: m,
+        to: Compartment::ElectricEngines,
+    };
+    crew::apply_command(&mut w.state, w.boat, order).unwrap();
+    assert_eq!(
+        c(&w).members[usize::from(m)].compartment,
+        Some(Compartment::ElectricEngines)
+    );
+    assert_eq!(
+        crew::apply_command(&mut w.state, w.boat, order),
+        Err(CrewRefusal::SameCompartment)
+    );
+    assert_eq!(c(&w).last_refusal(), Some(CrewRefusal::SameCompartment));
+}
+
+#[test]
+fn wounds_deaths_and_burial() {
+    let mut w = world();
+    let crew = w.state.crew.get_mut(w.boat).unwrap();
+    let m = crew.members_in(Compartment::RadioRoom)[0];
+    let morale = crew.members[0].morale;
+    assert_eq!(crew.wound(m, 4.0), Some(Health::Wounded));
+    assert!((crew.members[0].morale - (morale - 0.1)).abs() < 1e-12);
+    assert_eq!(crew.status(Compartment::RadioRoom).effect, 1.5);
+    assert_eq!(crew.kill(m), Some(Health::Dead));
+    // The dead keep their slot until buried.
+    assert_eq!(crew.status(Compartment::RadioRoom).men, 2);
+    assert_eq!(crew.status(Compartment::RadioRoom).effect, 1.0);
+    crew::apply_command(&mut w.state, w.boat, CrewCommand::BuryDead).unwrap();
+    assert_eq!(c(&w).status(Compartment::RadioRoom).men, 1);
+    // A wounded man heals in the quarters (1 hit point per hour).
+    let crew = w.state.crew.get_mut(w.boat).unwrap();
+    let q = crew.members_in(Compartment::BowQuarters)[0];
+    crew.wound(q, 0.5);
+    run(&mut w, 3600 * 20 / 2 + 20);
+    assert_eq!(c(&w).members[usize::from(q)].health, Health::Healthy);
+}
+
+#[test]
+fn snapshot_shows_the_crew() {
+    let w = world();
+    let snap = Snapshot::capture(&w.state);
+    let view = snap.player.unwrap().crew.unwrap();
+    assert_eq!(view.members.len(), 41);
+    let bridge = &view.compartments[0];
+    assert_eq!(bridge.compartment, Compartment::Bridge);
+    assert_eq!((bridge.capacity, bridge.crew.len()), (6, 4));
+    assert_eq!(bridge.level, EfficiencyLevel::Minimal);
+    assert!((bridge.bar - 4.0 / 7.8).abs() < 1e-9);
+    assert_eq!(bridge.fatigue, 0.0);
+}
+
+#[test]
+fn deterministic() {
+    let play = || {
+        let mut w = world();
+        let mut events = Vec::new();
+        for t in 0..4000u32 {
+            let orders: Vec<Order> = match t {
+                100 => vec![Order {
+                    unit: w.boat,
+                    command: Command::Depth(40.0),
+                }],
+                3000 => vec![Order {
+                    unit: w.boat,
+                    command: Command::Depth(0.0),
+                }],
+                _ => vec![],
+            };
+            if t == 50 {
+                let _ =
+                    crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::Flak));
+            }
+            step(&mut w.state, &orders, &mut events);
+        }
+        (Snapshot::capture(&w.state), events)
+    };
+    assert_eq!(play(), play());
+}
+
+#[test]
+fn crew_orders_go_through_the_order_stream() {
+    let mut w = world();
+    let order = |command| Order {
+        unit: w.boat,
+        command: Command::Crew(command),
+    };
+    let man = order(CrewCommand::Man(Compartment::DeckGun));
+    step(&mut w.state, &[man], &mut Vec::new());
+    assert_eq!(c(&w).status(Compartment::DeckGun).men, 3);
+    // A refused order is recorded on the crew, not an error.
+    let bridge = order(CrewCommand::Man(Compartment::Bridge));
+    step(&mut w.state, &[bridge], &mut Vec::new());
+    assert_eq!(c(&w).last_refusal(), Some(CrewRefusal::WatchAndGuns));
+}

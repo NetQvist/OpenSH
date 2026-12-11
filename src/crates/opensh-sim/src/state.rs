@@ -8,7 +8,7 @@
 use glam::DVec3;
 
 use crate::time::Tick;
-use crate::{ai, damage, physics, sea, sensors, tdc, weapons};
+use crate::{ai, asw, crew, damage, physics, sea, sensors, tdc, weapons};
 
 /// A unit's index in every table (spawn order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -145,8 +145,12 @@ pub struct SimState {
     pub sensors: sensors::SensorState,
     /// AI state (helmsmen, waypoints).
     pub ai: ai::AiState,
+    /// Escort AI and depth charges in the water.
+    pub asw: asw::AswState,
     /// The sea (wave field for hull motion and sensors); not modelled by default.
     pub sea: sea::Sea,
+    /// Crews (the player's boat; `crew`).
+    pub crew: crew::CrewState,
 }
 
 impl SimState {
@@ -214,6 +218,8 @@ impl SimState {
         self.damage.on_spawn(id, &class);
         self.sensors.on_spawn(id, &class);
         self.ai.on_spawn(id, &class);
+        self.asw.on_spawn(id, &class);
+        self.crew.on_spawn(id, &class);
         id
     }
 

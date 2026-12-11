@@ -176,6 +176,8 @@ pub struct Helmsman {
     last_course: Option<f64>,
     last_speed: Option<f64>,
     depth_ordered: bool,
+    /// The escort AI steers the unit for now (`asw`); orders resume afterwards.
+    suspended: bool,
 }
 
 impl Helmsman {
@@ -191,6 +193,7 @@ impl Helmsman {
             last_course: None,
             last_speed: None,
             depth_ordered: false,
+            suspended: false,
         }
     }
 }
@@ -218,6 +221,19 @@ impl AiState {
     pub fn clear(&mut self, id: UnitId) {
         if let Some(row) = self.rows.get_mut(id.index()) {
             *row = None;
+        }
+    }
+
+    /// Makes a unit's helmsman give its course and speed again (after the escort AI
+    /// steered the unit; `asw`).
+    pub fn resume(&mut self, id: UnitId) {
+        if let Some(Some(h)) = self.rows.get_mut(id.index())
+            && (h.last_course.is_some() || h.last_speed.is_some())
+            && h.suspended
+        {
+            h.last_course = None;
+            h.last_speed = None;
+            h.suspended = false;
         }
     }
 
@@ -285,6 +301,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         units,
         bodies,
         ai,
+        asw,
         ..
     } = state;
     for (index, row) in ai.rows.iter_mut().enumerate() {
@@ -297,6 +314,10 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         }
         let id = UnitId(index as u32);
         if !classes.get(info.class.0 as usize).is_some_and(steerable) {
+            continue;
+        }
+        if asw.controls(id) {
+            h.suspended = true;
             continue;
         }
         steer(h, id, *tick, *seed, body, orders);

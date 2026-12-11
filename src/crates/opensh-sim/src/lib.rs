@@ -19,14 +19,18 @@
 //! | [`sea`] | the scenario's sea state and wave field (hull motion, sensors) | physics |
 //! | [`mission`] | scenarios from `.mis` files | mission |
 //! | [`ai`] | AI helmsmen: waypoints, later evasion | mission |
+//! | [`asw`] | escort AI, depth-charge patterns and charges | asw |
 //! | [`weapons`] | torpedo tubes, torpedo runs, hits | weapons |
 //! | [`tdc`] | torpedo data computer: target data, firing solution, salvos | weapons |
+//! | [`crew`] | crew, compartments, efficiency, fatigue, crew orders | crew |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
-//! | [`sensors`] | visual detection, contacts | damage |
+//! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
 
 pub mod ai;
+pub mod asw;
 pub mod attention;
 pub mod command;
+pub mod crew;
 pub mod damage;
 pub mod data;
 pub mod event;

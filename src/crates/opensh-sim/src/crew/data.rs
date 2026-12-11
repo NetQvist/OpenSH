@@ -1,0 +1,549 @@
+//! Crew data (`notes/content/rules-crew.md`): the rank table `[CREW_n]`, the efficiency
+//! table `[COMPARTMENT]` and the fatigue rates `[FATIGUE_COEF]` of `data/Cfg/Basic.cfg`, the
+//! boat's compartments from `[SUBMARINEn]`, and the rosters
+//! `data/Cfg/crew_config_<type>_<tier>.cfg`.
+
+use opensh_formats::ini::{Comments, Ini, Section};
+use opensh_vfs::Vfs;
+
+use super::{COMPARTMENTS, Compartment, Crew, CrewMember, CrewType, Health};
+use crate::data::DataError;
+
+/// The file with the crew rules and boat layouts.
+pub const BASIC_CFG: &str = "data/Cfg/Basic.cfg";
+
+/// One rank row `[CREW_n]` (n = grade 0..8: three sailor, three petty officer and three
+/// officer ranks).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RankParams {
+    /// `MoraleMin`: lowest morale.
+    pub morale_min: f64,
+    /// `MoraleMax`: highest morale (a fresh crew starts here).
+    pub morale_max: f64,
+    /// `MoraleStep` (meaning unknown; unused).
+    pub morale_step: f64,
+    /// `FatigueMin`: lowest fatigue.
+    pub fatigue_min: f64,
+    /// `FatigueMax`: highest fatigue.
+    pub fatigue_max: f64,
+    /// `FatigueStep` (meaning unknown; unused).
+    pub fatigue_step: f64,
+    /// `CoefMorale`: weight of missing morale on the man's effect.
+    pub coef_morale: f64,
+    /// `CoefFatigue`: weight of fatigue on the man's effect.
+    pub coef_fatigue: f64,
+    /// `QualEffect`: the man's effect in a compartment that matches his qualification.
+    pub qual_effect: f64,
+    /// `Hp`: hit points when healthy.
+    pub hit_points: f64,
+    /// `Wounded`: morale change of the crew when a man is wounded.
+    pub wounded: f64,
+    /// `Dead`: morale change of the crew when a man dies.
+    pub dead: f64,
+    /// `SunkShips`: morale change when the boat sinks a ship.
+    pub sunk_ships: f64,
+    /// `TorpedoHit`: morale change when one of the boat's torpedoes hits.
+    pub torpedo_hit: f64,
+    /// `Experience`: experience of a man of this rank (promotion threshold).
+    pub experience: f64,
+}
+
+impl Default for RankParams {
+    /// A neutral rank: effect 1, morale 1, no fatigue limit below 1 (tests, missing rows).
+    fn default() -> Self {
+        Self {
+            morale_min: 0.0,
+            morale_max: 1.0,
+            morale_step: 0.0,
+            fatigue_min: 0.0,
+            fatigue_max: 1.0,
+            fatigue_step: 0.0,
+            coef_morale: 0.0,
+            coef_fatigue: 0.0,
+            qual_effect: 1.0,
+            hit_points: 10.0,
+            wounded: 0.0,
+            dead: 0.0,
+            sunk_ships: 0.0,
+            torpedo_hit: 0.0,
+            experience: 0.0,
+        }
+    }
+}
+
+/// One `[COMPARTMENT]` row: the thresholds for a compartment with `crew` slots.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EfficiencyRow {
+    /// `NumberOfCrew<i>`: the slot count this row applies to (the table's key).
+    pub crew: u32,
+    /// `Interval1_<i> Interval2_<i> Interval3_<i>`: effect sums where the compartment
+    /// becomes Minimal, Normal and High.
+    pub intervals: [f64; 3],
+}
+
+/// `[FATIGUE_COEF]` of one compartment. Index 0 = surfaced, 1 = submerged (Likely: the
+/// diesel room has the high working rate at 0, the electric room at 1).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FatigueRates {
+    /// `RegularFactor<c><k>`: fatigue per hour while in the compartment.
+    pub regular: [Option<f64>; 2],
+    /// `SpecificFactor<c><k>`: extra fatigue per hour while the compartment works (in the
+    /// quarters: the recovery, negative).
+    pub specific: [Option<f64>; 2],
+    /// `BadWeather<c>`: extra fatigue per hour in rough sea (surfaced).
+    pub bad_weather: f64,
+}
+
+impl FatigueRates {
+    /// Regular rate for surfaced (`k = 0`) or submerged (`k = 1`); a missing `k = 1` value
+    /// falls back to `k = 0` (bridge and guns give one value only).
+    pub fn regular(&self, k: usize) -> f64 {
+        self.regular[k.min(1)].or(self.regular[0]).unwrap_or(0.0)
+    }
+
+    /// Working (or resting) rate, as [`FatigueRates::regular`].
+    pub fn specific(&self, k: usize) -> f64 {
+        self.specific[k.min(1)].or(self.specific[0]).unwrap_or(0.0)
+    }
+}
+
+/// Crew rules of a data set.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CrewRules {
+    /// Rank rows by grade.
+    pub ranks: Vec<RankParams>,
+    /// Efficiency rows in file order.
+    pub efficiency: Vec<EfficiencyRow>,
+    /// Fatigue rates by compartment id.
+    pub fatigue: [FatigueRates; COMPARTMENTS],
+}
+
+impl CrewRules {
+    /// Reads the three tables from a parsed `Basic.cfg`; missing tables stay empty.
+    pub fn from_ini(ini: &Ini) -> Self {
+        let mut rules = CrewRules::default();
+        for n in 0.. {
+            let Some(s) = ini.section(&format!("CREW_{n}")) else {
+                break;
+            };
+            let f = |k: &str, d: f64| s.get_f64(k).unwrap_or(d);
+            let d = RankParams::default();
+            rules.ranks.push(RankParams {
+                morale_min: f("MoraleMin", d.morale_min),
+                morale_max: f("MoraleMax", d.morale_max),
+                morale_step: f("MoraleStep", d.morale_step),
+                fatigue_min: f("FatigueMin", d.fatigue_min),
+                fatigue_max: f("FatigueMax", d.fatigue_max),
+                fatigue_step: f("FatigueStep", d.fatigue_step),
+                coef_morale: f("CoefMorale", d.coef_morale),
+                coef_fatigue: f("CoefFatigue", d.coef_fatigue),
+                qual_effect: f("QualEffect", d.qual_effect),
+                hit_points: f("Hp", d.hit_points),
+                wounded: f("Wounded", d.wounded),
+                dead: f("Dead", d.dead),
+                sunk_ships: f("SunkShips", d.sunk_ships),
+                torpedo_hit: f("TorpedoHit", d.torpedo_hit),
+                experience: f("Experience", d.experience),
+            });
+        }
+        if let Some(s) = ini.section("COMPARTMENT") {
+            for i in 0.. {
+                let Some(crew) = s.get_i64(&format!("NumberOfCrew{i}")) else {
+                    break;
+                };
+                let iv = |j: u32| s.get_f64(&format!("Interval{j}_{i}"));
+                match (iv(1), iv(2), iv(3)) {
+                    (Some(a), Some(b), Some(c)) if crew > 0 => {
+                        rules.efficiency.push(EfficiencyRow {
+                            crew: crew as u32,
+                            intervals: [a, b, c],
+                        })
+                    }
+                    _ => tracing::warn!(i, "[COMPARTMENT] row without three intervals: skipped"),
+                }
+            }
+        }
+        if let Some(s) = ini.section("FATIGUE_COEF") {
+            for (c, rates) in rules.fatigue.iter_mut().enumerate() {
+                for k in 0..2 {
+                    rates.regular[k] = s.get_f64(&format!("RegularFactor{c}{k}"));
+                    rates.specific[k] = s.get_f64(&format!("SpecificFactor{c}{k}"));
+                }
+                rates.bad_weather = s.get_f64(&format!("BadWeather{c}")).unwrap_or(0.0);
+            }
+        }
+        rules
+    }
+
+    /// Reads `Basic.cfg` of a data set.
+    pub fn load(vfs: &Vfs) -> Result<Self, DataError> {
+        Ok(Self::from_ini(&read_basic(vfs)?))
+    }
+
+    /// The rank row of a grade (clamped to the table; a neutral row if the table is empty).
+    pub fn rank(&self, grade: u8) -> RankParams {
+        self.ranks
+            .get(usize::from(grade))
+            .or(self.ranks.last())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The efficiency row of a compartment with `capacity` slots: the row with that slot
+    /// count, else the next larger one, else the largest (`None` if the table is empty).
+    pub fn row(&self, capacity: u32) -> Option<EfficiencyRow> {
+        let exact = self.efficiency.iter().find(|r| r.crew == capacity);
+        let larger = || {
+            self.efficiency
+                .iter()
+                .filter(|r| r.crew > capacity)
+                .min_by_key(|r| r.crew)
+        };
+        let largest = || self.efficiency.iter().max_by_key(|r| r.crew);
+        exact.or_else(larger).or_else(largest).copied()
+    }
+}
+
+/// Crew slots per compartment and boat type (`[SUBMARINE0..3]`: II, VII, IX, XXI), indexed
+/// by compartment id. The **Type VII row is from the data**: the ordinary crew markers per
+/// compartment on the crew page of the menu layout (`notes/content/rules-crew.md`, "Crew
+/// places on the crew page"); every working compartment's count is an exact `[COMPARTMENT]`
+/// key. The layout has one template, read as the Type VII (Likely). *(guess: the other
+/// types, the stern torpedo room (no markers placed) and the damage-control team (1 + 8,
+/// observed on the crew screen); the data gives no per-type counts.)*
+const CAPACITY: [[u32; COMPARTMENTS]; 4] = [
+    // bridge, radio, command, diesel, electric, bow torp, bow qtrs, stern qtrs, stern torp,
+    // deck gun, flak, damage control
+    [6, 2, 6, 8, 8, 7, 10, 5, 6, 3, 4, 9],
+    [4, 2, 3, 10, 10, 14, 16, 16, 6, 3, 6, 9],
+    [6, 2, 6, 10, 12, 15, 14, 7, 6, 3, 4, 9],
+    [6, 2, 6, 12, 12, 15, 15, 7, 6, 3, 4, 9],
+];
+
+/// Roster type labels of the four `[SUBMARINEn]` sections when the data gives no version
+/// name (the roster file names: `crew_config_<label>_<tier>.cfg`).
+const LABELS: [&str; 4] = ["II", "VII", "IX", "XXI"];
+
+/// Which compartments a boat type has and how many men each holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoatLayout {
+    /// The `[SUBMARINEn]` index `n` (0 = II, 1 = VII, 2 = IX, 3 = XXI).
+    pub type_index: usize,
+    /// Roster label (`II`, `VII`, `IX`, `XXI`).
+    pub label: String,
+    /// Slots per compartment id; 0 = the boat has no such compartment.
+    pub capacity: [u32; COMPARTMENTS],
+}
+
+impl BoatLayout {
+    /// A layout with every compartment of a boat type (`type_index` 0..3, else VII).
+    pub fn full(type_index: usize) -> Self {
+        let t = if type_index < 4 { type_index } else { 1 };
+        Self {
+            type_index: t,
+            label: LABELS[t].to_string(),
+            capacity: CAPACITY[t],
+        }
+    }
+
+    /// Slots of a compartment (0 if the boat has none).
+    pub fn capacity(&self, c: Compartment) -> u32 {
+        self.capacity[c.id()]
+    }
+
+    /// Whether the boat has the compartment.
+    pub fn has(&self, c: Compartment) -> bool {
+        self.capacity(c) > 0
+    }
+
+    /// The layout of a submarine class from `Basic.cfg`: the `[SUBMARINEn]` section whose
+    /// version name (`Name<k>`) ends the class name (longest wins), else the one whose type
+    /// label follows `Type` in the class name, else Type VII. The compartments are the
+    /// section's `Comp<k>` ids, plus both quarters and the damage-control team (rooms
+    /// without equipment).
+    pub fn for_class(basic: &Ini, class_name: &str) -> Self {
+        let sections: Vec<(usize, &Section)> = basic
+            .sections
+            .iter()
+            .filter_map(|s| {
+                let n = s.name.strip_prefix("SUBMARINE")?.parse::<usize>().ok()?;
+                Some((n, s))
+            })
+            .collect();
+        let lower = class_name.to_ascii_lowercase();
+        let mut best: Option<(usize, usize)> = None;
+        for &(n, s) in &sections {
+            for e in &s.entries {
+                if e.key.len() > 4
+                    && e.key[..4].eq_ignore_ascii_case("name")
+                    && e.key[4..].parse::<u32>().is_ok()
+                {
+                    let v = e.value.trim().to_ascii_lowercase();
+                    if !v.is_empty() && lower.ends_with(&v) && best.is_none_or(|(l, _)| v.len() > l)
+                    {
+                        best = Some((v.len(), n));
+                    }
+                }
+            }
+        }
+        let by_name = best.map(|(_, n)| n);
+        let roman = roman_after_type(class_name);
+        let by_type = || {
+            sections
+                .iter()
+                .find(|(_, s)| roman.as_deref().is_some_and(|r| section_label(s) == r))
+                .map(|(n, _)| *n)
+        };
+        let n = by_name.or_else(by_type).unwrap_or_else(|| {
+            tracing::debug!(
+                class_name,
+                "no [SUBMARINEn] for this class: Type VII crew layout"
+            );
+            1
+        });
+        let mut layout = Self::full(n);
+        if let Some((_, s)) = sections.iter().find(|(m, _)| *m == n) {
+            let label = section_label(s);
+            if !label.is_empty() {
+                layout.label = label;
+            }
+            let ids: Vec<usize> = s
+                .entries
+                .iter()
+                .filter(|e| {
+                    e.key.len() > 4
+                        && e.key[..4].eq_ignore_ascii_case("comp")
+                        && e.key[4..].parse::<u32>().is_ok()
+                })
+                .filter_map(|e| e.value.trim().parse::<usize>().ok())
+                .filter(|&id| id < COMPARTMENTS)
+                .collect();
+            if !ids.is_empty() {
+                for c in Compartment::ALL {
+                    let always = c.is_quarters() || c == Compartment::DamageControl;
+                    if !always && !ids.contains(&c.id()) {
+                        layout.capacity[c.id()] = 0;
+                    }
+                }
+            }
+        }
+        layout
+    }
+}
+
+/// The roman type label of a `[SUBMARINEn]` section: the leading `I V X` letters of its
+/// first version name (`IIA` → `II`, `VIIC/41` → `VII`).
+fn section_label(s: &Section) -> String {
+    s.get("Name0")
+        .map(|v| {
+            v.trim()
+                .chars()
+                .take_while(|c| matches!(c, 'I' | 'V' | 'X'))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The roman numeral after `Type` in a class name (`SSTypeIIB` → `II`... see the note: the
+/// longest run of `I V X` letters after the last `type`, minus a trailing version letter).
+fn roman_after_type(class_name: &str) -> Option<String> {
+    let lower = class_name.to_ascii_lowercase();
+    let at = lower.rfind("type")? + 4;
+    let run: String = class_name[at..]
+        .chars()
+        .take_while(|c| matches!(c, 'I' | 'V' | 'X'))
+        .collect();
+    (!run.is_empty()).then_some(run)
+}
+
+/// Path of the roster for a type label and tier 1..3.
+pub fn roster_path(label: &str, tier: u8) -> String {
+    format!("data/Cfg/crew_config_{label}_{tier}.cfg")
+}
+
+/// One roster entry: the man and his `NrComp` (-1 = not aboard).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RosterEntry {
+    /// The man (not yet placed).
+    pub member: CrewMember,
+    /// `NrComp`: compartment id, -1 = not aboard.
+    pub compartment: i64,
+}
+
+/// Reads the named `[CREW_MEMBER_n]` slots of a roster in slot order (empty `Name=` slots
+/// are skipped). Morale, fatigue and hit points come from the file, clamped to the rank.
+pub fn parse_roster(ini: &Ini, rules: &CrewRules) -> Vec<RosterEntry> {
+    let mut slots: Vec<(u32, &Section)> = ini
+        .sections
+        .iter()
+        .filter_map(|s| {
+            let n = s.name.strip_prefix("CREW_MEMBER_")?.parse::<u32>().ok()?;
+            Some((n, s))
+        })
+        .collect();
+    slots.sort_by_key(|(n, _)| *n);
+    let mut out = Vec::new();
+    for (slot, s) in slots {
+        let name = s.get("Name").unwrap_or("").trim();
+        if name.is_empty() {
+            continue;
+        }
+        let int = |k: &str, d: i64| s.get_i64(k).unwrap_or(d);
+        let grade = int("Grad", 0).clamp(0, 255) as u8;
+        let rank = rules.rank(grade);
+        let crew_type = match int("Type", 0) {
+            2 => CrewType::Officer,
+            1 => CrewType::PettyOfficer,
+            _ => CrewType::Sailor,
+        };
+        let mut member = CrewMember::new(name, crew_type, grade, &rank);
+        member.roster_slot = slot;
+        member.post = int("Index", 0).clamp(0, 255) as u8;
+        let n_qual = int("NrQual", 0).clamp(0, 3);
+        for i in 0..n_qual {
+            if let Some(q) = s
+                .get_i64(&format!("Qualification{i}"))
+                .and_then(super::Qualification::from_id)
+            {
+                member.add_qualification(q);
+            }
+        }
+        member.experience = s.get_f64("Experience").unwrap_or(rank.experience);
+        member.renown = s.get_f64("Renown").unwrap_or(0.0);
+        member.patrols = int("Patrols", 0).max(0) as u32;
+        member.morale = s
+            .get_f64("Morale")
+            .unwrap_or(rank.morale_max)
+            .clamp(rank.morale_min, rank.morale_max.max(rank.morale_min));
+        member.fatigue = s
+            .get_f64("Fatigue")
+            .unwrap_or(rank.fatigue_min)
+            .clamp(rank.fatigue_min, rank.fatigue_max.max(rank.fatigue_min));
+        member.hit_points = s
+            .get_f64("HitPoints")
+            .unwrap_or(rank.hit_points)
+            .clamp(0.0, rank.hit_points.max(0.0));
+        member.health = match int("HealthStatus", 0) {
+            2 => Health::Dead,
+            1 => Health::Wounded,
+            _ => Health::Healthy,
+        };
+        out.push(RosterEntry {
+            member,
+            compartment: int("NrComp", -1),
+        });
+    }
+    out
+}
+
+/// Crew tier 1..3 for a mission unit's `CrewRating` (0..4). *(guess: the data has three
+/// rosters per type and the missions give the player boat a rating 0..4; 0-1 → 1, 2 → 2,
+/// 3-4 → 3. Career selection is unknown.)*
+pub fn tier_for_crew_rating(rating: i64) -> u8 {
+    match rating {
+        i64::MIN..=1 => 1,
+        2 => 2,
+        _ => 3,
+    }
+}
+
+/// Loads the crew of a submarine class at a tier (1..3, clamped): the rules, the boat
+/// layout and the roster `crew_config_<type>_<tier>.cfg`, placed with [`Crew::new`].
+pub fn load_crew(vfs: &Vfs, class_name: &str, tier: u8) -> Result<Crew, DataError> {
+    let basic = read_basic(vfs)?;
+    let rules = CrewRules::from_ini(&basic);
+    let layout = BoatLayout::for_class(&basic, class_name);
+    let path = roster_path(&layout.label, tier.clamp(1, 3));
+    let bytes = vfs
+        .read(&path)
+        .map_err(|e| DataError::NotFound(format!("{path}: {e}")))?;
+    let roster = parse_roster(&Ini::parse(&bytes, Comments::Inline), &rules);
+    if roster.is_empty() {
+        return Err(DataError::Invalid {
+            path,
+            message: "no crew member".into(),
+        });
+    }
+    Ok(Crew::new(rules, layout, roster))
+}
+
+fn read_basic(vfs: &Vfs) -> Result<Ini, DataError> {
+    vfs.read(BASIC_CFG)
+        .map(|b| Ini::parse(&b, Comments::Inline))
+        .map_err(|e| DataError::NotFound(format!("{BASIC_CFG}: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ini(text: &str) -> Ini {
+        Ini::parse_str(text, Comments::Inline)
+    }
+
+    #[test]
+    fn rules_tables() {
+        let rules = CrewRules::from_ini(&ini(
+            "[CREW_0]\nQualEffect=1\nFatigueMax=0.4\n[CREW_1]\nQualEffect=2.5\n\
+             [COMPARTMENT]\nNumberOfCrew0=4\nInterval1_0=2\nInterval2_0=3\nInterval3_0=5\n\
+             NumberOfCrew1=8\nInterval1_1=4\nInterval2_1=6\nInterval3_1=9\n\
+             [FATIGUE_COEF]\nRegularFactor30=0.5\nSpecificFactor31=0.25\nBadWeather3=0.125\n\
+             RegularFactor110=0.75\n",
+        ));
+        assert_eq!(rules.ranks.len(), 2);
+        assert_eq!(rules.rank(1).qual_effect, 2.5);
+        assert_eq!(rules.rank(7).qual_effect, 2.5);
+        assert_eq!(rules.rank(0).fatigue_max, 0.4);
+        assert_eq!(rules.row(4).unwrap().intervals, [2.0, 3.0, 5.0]);
+        assert_eq!(rules.row(5).unwrap().crew, 8);
+        assert_eq!(rules.row(20).unwrap().crew, 8);
+        let f = rules.fatigue[3];
+        assert_eq!((f.regular(0), f.regular(1)), (0.5, 0.5));
+        // Only `k = 1` falls back to `k = 0`.
+        assert_eq!((f.specific(0), f.specific(1)), (0.0, 0.25));
+        assert_eq!(f.bad_weather, 0.125);
+        assert_eq!(rules.fatigue[11].regular(0), 0.75);
+        assert_eq!(rules.fatigue[1].regular(0), 0.0);
+    }
+
+    #[test]
+    fn layout_by_version_name_and_type() {
+        let basic = ini(
+            "[SUBMARINE0]\nName0=IIA\nName1=IID\nComp0=0; watch\nComp1=2\nComp2=3\n\
+             [SUBMARINE1]\nName0=VIIB\nName1=VIIC\nComp0=0\nComp1=8\nComp2=9\n",
+        );
+        let l = BoatLayout::for_class(&basic, "SSTypeVIIC");
+        assert_eq!((l.type_index, l.label.as_str()), (1, "VII"));
+        assert!(l.has(Compartment::SternTorpedo) && l.has(Compartment::DeckGun));
+        assert!(l.has(Compartment::BowQuarters) && l.has(Compartment::DamageControl));
+        assert!(!l.has(Compartment::RadioRoom));
+        let l = BoatLayout::for_class(&basic, "SSTypeIIB");
+        assert_eq!((l.type_index, l.label.as_str()), (0, "II"));
+        assert!(!l.has(Compartment::SternTorpedo));
+        let l = BoatLayout::for_class(&basic, "Strange");
+        assert_eq!(l.type_index, 1);
+    }
+
+    #[test]
+    fn roster_entries() {
+        let rules = CrewRules::from_ini(&ini("[CREW_0]\nMoraleMax=0.5\nHp=9\n"));
+        let r = parse_roster(
+            &ini("[CREW_MEMBER_1]\nName=\nNrComp=-1\n\
+                 [CREW_MEMBER_0]\nName=A\nNrComp=3\nType=1\nGrad=0\nNrQual=1\n\
+                 Qualification0=5\nQualification1=2\nMorale=0.9\nHitPoints=9\nIndex=4\n"),
+            &rules,
+        );
+        assert_eq!(r.len(), 1);
+        let m = &r[0].member;
+        assert_eq!(r[0].compartment, 3);
+        assert_eq!(m.crew_type, CrewType::PettyOfficer);
+        assert!(m.has(super::super::Qualification::Machinist));
+        assert!(!m.has(super::super::Qualification::FlakGunner));
+        assert_eq!((m.morale, m.hit_points, m.post), (0.5, 9.0, 4));
+    }
+
+    #[test]
+    fn tiers() {
+        assert_eq!([0, 1, 2, 3, 4].map(tier_for_crew_rating), [1, 1, 2, 3, 3]);
+    }
+}

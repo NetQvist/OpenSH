@@ -1,0 +1,475 @@
+//! Anti-submarine equipment from the original data (owner: asw).
+//!
+//! - Depth charges: `amun_DepthCharge` of `data/Library/DepthCharges.sim` (`fall_speed`,
+//!   `detonate_depth`, `depth_precision`, `explosion_range`, `explosion_impulse`;
+//!   `notes/formats/sim.md`).
+//! - Launchers: `wpn_DCRack` and `wpn_KGun` of `data/Library/DC_R_KG.sim` (ammunition
+//!   per launcher, throw `ranges`, `reload_time`); names from the paired `.dat` nodes,
+//!   which the units' `.eqp` `W` mounts link by name (`notes/formats/eqp.md`).
+//! - Acoustic sets: `obj_Sensor` of `data/Library/AI_Sensors.dat` (AI ships) and
+//!   `SensorData` of `data/Library/Sensors.dat` (the boats); a unit's `.sns` `H`/`N` nodes
+//!   link them by name with date windows (`notes/formats/sns.md`).
+
+use std::collections::BTreeMap;
+
+use opensh_assets::unit::{UnitOptions, select_equipment};
+use opensh_formats::container::ObjectId;
+use opensh_formats::controllers::{self, PropertyTree, Value};
+use opensh_formats::scene::Scene;
+use opensh_vfs::Vfs;
+
+use crate::sensors::acoustic::{AcousticKind, AcousticSet};
+use crate::state::{ClassParams, UnitClass};
+
+/// AI sensor library (`obj_Sensor` bodies).
+pub const AI_SENSORS_DAT: &str = "data/Library/AI_Sensors.dat";
+/// The boats' sensor library (`SensorData` bodies).
+pub const BOAT_SENSORS_DAT: &str = "data/Library/Sensors.dat";
+/// Depth-charge racks and throwers.
+pub const LAUNCHERS_SIM: &str = "data/Library/DC_R_KG.sim";
+/// Their models (node names = `.eqp` link names).
+pub const LAUNCHERS_DAT: &str = "data/Library/DC_R_KG.dat";
+/// The ship-launched depth charge.
+pub const DEPTH_CHARGES_SIM: &str = "data/Library/DepthCharges.sim";
+/// Its model.
+pub const DEPTH_CHARGES_DAT: &str = "data/Library/DepthCharges.dat";
+
+/// One kind of depth charge (SI units).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DepthChargeParams {
+    /// Library node name.
+    pub name: String,
+    /// Sink rate (m/s; `fall_speed`).
+    pub fall_speed: f64,
+    /// Default detonation depth (m; `detonate_depth`; reading Likely).
+    pub default_depth: f64,
+    /// Spread of the actual detonation depth around the setting (± m; `depth_precision`;
+    /// reading Likely).
+    pub depth_precision: f64,
+    /// Radius of effect (m; `explosion_range`).
+    pub explosion_range: f64,
+    /// Charge (`explosion_impulse`; the torpedo warhead is 2000 on the same scale).
+    pub impulse: f64,
+}
+
+impl Default for DepthChargeParams {
+    /// The stock ship depth charge (`Depth_charge` node).
+    fn default() -> Self {
+        Self {
+            name: "Depth_charge".into(),
+            fall_speed: 3.0,
+            default_depth: 25.0,
+            depth_precision: 5.0,
+            explosion_range: 40.0,
+            impulse: 1000.0,
+        }
+    }
+}
+
+/// How a launcher puts charges in the water.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LauncherKind {
+    /// Stern rack: rolls charges off the stern one after another.
+    Rack,
+    /// Thrower (K-gun, Y-gun): throws one charge to the side.
+    Thrower,
+}
+
+/// One depth-charge launcher of a ship.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Launcher {
+    /// Library node name (`DCRack`, `KGun`, `YGun`...).
+    pub name: String,
+    /// Rack or thrower.
+    pub kind: LauncherKind,
+    /// Throw distances (m; `ranges`; empty for racks).
+    pub ranges: Vec<f64>,
+    /// Reload time of a thrower (s; `reload_time`).
+    pub reload: f64,
+    /// Charges carried (`ammo_storage[].amount`).
+    pub ammo: u32,
+    /// The charge.
+    pub charge: DepthChargeParams,
+}
+
+impl Launcher {
+    /// The stock stern rack (`DCRack`: 40 charges).
+    pub fn stock_rack() -> Self {
+        Self {
+            name: "DCRack".into(),
+            kind: LauncherKind::Rack,
+            ranges: Vec::new(),
+            reload: 0.0,
+            ammo: 40,
+            charge: DepthChargeParams::default(),
+        }
+    }
+
+    /// The stock K-gun (`KGun`: 40 charges, 50/75/120 m, 15 s reload).
+    pub fn stock_thrower() -> Self {
+        Self {
+            name: "KGun".into(),
+            kind: LauncherKind::Thrower,
+            ranges: vec![50.0, 75.0, 120.0],
+            reload: 15.0,
+            ammo: 40,
+            charge: DepthChargeParams::default(),
+        }
+    }
+
+    /// The throw distance used in a pattern: the middle setting (m).
+    pub fn throw_range(&self) -> f64 {
+        if self.ranges.is_empty() {
+            0.0
+        } else {
+            self.ranges[self.ranges.len() / 2]
+        }
+    }
+}
+
+/// What a unit carries against submarines.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AswFit {
+    /// Passive set.
+    pub hydrophone: Option<AcousticSet>,
+    /// Active set.
+    pub sonar: Option<AcousticSet>,
+    /// Depth-charge launchers (throwers alternate port, starboard in this order).
+    pub launchers: Vec<Launcher>,
+}
+
+impl AswFit {
+    /// The fit a class gets without its data files: escort types (`UnitType` 0–4) the
+    /// generic AI sets, two stock racks and two stock K-guns *(guess of the mounts; the
+    /// launcher values are the stock data)*; submarines the boat hydrophone; others none.
+    pub fn default_for(class: &UnitClass) -> Self {
+        let (hydrophone, sonar) = crate::sensors::acoustic::default_sets(class);
+        let launchers = match &class.params {
+            ClassParams::Ship(p) if (0..=4).contains(&p.unit_type) => vec![
+                Launcher::stock_rack(),
+                Launcher::stock_rack(),
+                Launcher::stock_thrower(),
+                Launcher::stock_thrower(),
+            ],
+            _ => Vec::new(),
+        };
+        Self {
+            hydrophone,
+            sonar,
+            launchers,
+        }
+    }
+}
+
+/// The libraries, read once per data set.
+#[derive(Debug, Clone, Default)]
+pub struct AswLibrary {
+    /// Acoustic sets by lower-case node name.
+    pub sets: BTreeMap<String, AcousticSet>,
+    /// Launchers by lower-case node name.
+    pub launchers: BTreeMap<String, Launcher>,
+    /// Depth charges by node id.
+    pub charges: BTreeMap<u64, DepthChargeParams>,
+}
+
+impl AswLibrary {
+    /// Reads the libraries; a missing or broken file is logged and leaves its part empty.
+    pub fn load(vfs: &Vfs) -> Self {
+        let mut lib = Self::default();
+        // Mods keep their charges and launchers in other library files: read every
+        // library `.sim` (the stock files first), charges before launchers.
+        let files = vfs.files_in("data/Library");
+        let has_sim = |dat: &str| {
+            let stem = dat.strip_suffix(".dat").unwrap_or(dat);
+            files
+                .iter()
+                .any(|e| e.path.eq_ignore_ascii_case(&format!("{stem}.sim")))
+        };
+        // `.sim` files, and the `.dat` files without one whose name says depth charges
+        // (GWX keeps its charge and launcher controllers in such a `.dat`).
+        let mut sims: Vec<String> = files
+            .iter()
+            .filter(|e| {
+                let name = e.path.to_ascii_lowercase();
+                e.extension() == "sim"
+                    || (e.extension() == "dat"
+                        && (name.contains("depthcharge") || name.contains("/dc_"))
+                        && !has_sim(&e.path))
+            })
+            .map(|e| e.path.clone())
+            .collect();
+        sims.sort_by_key(|p| {
+            !(p.eq_ignore_ascii_case(DEPTH_CHARGES_SIM) || p.eq_ignore_ascii_case(LAUNCHERS_SIM))
+        });
+        let loaded: Vec<(Scene, Option<Scene>)> = sims
+            .iter()
+            .filter_map(|sim| {
+                let bytes = vfs.read(sim).ok()?;
+                // Only files that hold anti-submarine controllers.
+                let text = String::from_utf8_lossy(&bytes);
+                if !(text.contains("amun_DepthCharge")
+                    || text.contains("wpn_DCRack")
+                    || text.contains("wpn_KGun"))
+                {
+                    return None;
+                }
+                match sim.strip_suffix(".sim") {
+                    Some(stem) => scenes(vfs, sim, &format!("{stem}.dat")),
+                    None => scenes(vfs, sim, sim),
+                }
+            })
+            .collect();
+        for (sim, dat) in &loaded {
+            for c in sim
+                .controllers
+                .iter()
+                .filter(|c| c.class == "amun_DepthCharge")
+            {
+                let Some(t) = tree(c) else { continue };
+                let f = |k: &str| t.get(k).and_then(Value::as_f32).map(f64::from);
+                let d = DepthChargeParams::default();
+                lib.charges.entry(c.target.0).or_insert(DepthChargeParams {
+                    name: dat
+                        .as_ref()
+                        .unwrap_or(sim)
+                        .name(c.target)
+                        .unwrap_or("depth charge")
+                        .to_string(),
+                    fall_speed: f("fall_speed").unwrap_or(d.fall_speed),
+                    default_depth: f("detonate_depth").unwrap_or(d.default_depth),
+                    depth_precision: f("depth_precision").unwrap_or(d.depth_precision),
+                    explosion_range: f("explosion_range").unwrap_or(d.explosion_range),
+                    impulse: f("explosion_impulse").unwrap_or(d.impulse),
+                });
+            }
+        }
+        for (sim, dat) in &loaded {
+            for c in &sim.controllers {
+                let kind = match c.class.as_str() {
+                    "wpn_DCRack" => LauncherKind::Rack,
+                    "wpn_KGun" => LauncherKind::Thrower,
+                    _ => continue,
+                };
+                let Some(t) = tree(c) else { continue };
+                let Some(name) = dat.as_ref().unwrap_or(sim).name(c.target) else {
+                    continue;
+                };
+                let storage = t
+                    .get("ammo_storage")
+                    .and_then(Value::as_array)
+                    .unwrap_or(&[]);
+                let ammo = storage
+                    .iter()
+                    .filter_map(|s| s.get("amount")?.as_i32())
+                    .map(|a| a.max(0) as u32)
+                    .sum();
+                let charge = storage
+                    .iter()
+                    .filter_map(|s| s.get("type")?.as_id())
+                    .find_map(|id: ObjectId| lib.charges.get(&id.0).cloned())
+                    .unwrap_or_default();
+                let ranges = t
+                    .get("ranges")
+                    .and_then(|v| match v {
+                        Value::Array(a) => Some(
+                            a.iter()
+                                .filter_map(Value::as_f32)
+                                .map(f64::from)
+                                .collect::<Vec<_>>(),
+                        ),
+                        other => other
+                            .as_floats()
+                            .map(|v| v.into_iter().map(f64::from).collect()),
+                    })
+                    .unwrap_or_default();
+                lib.launchers
+                    .entry(name.to_ascii_lowercase())
+                    .or_insert(Launcher {
+                        name: name.to_string(),
+                        kind,
+                        ranges,
+                        reload: t
+                            .get("reload_time")
+                            .and_then(Value::as_f32)
+                            .map_or(0.0, f64::from),
+                        ammo,
+                        charge,
+                    });
+            }
+        }
+        if let Some((dat, _)) = scenes(vfs, AI_SENSORS_DAT, AI_SENSORS_DAT) {
+            for c in dat.controllers.iter().filter(|c| c.class == "obj_Sensor") {
+                if let (Some(t), Some(name)) = (tree(c), dat.name(c.target))
+                    && let Some(set) = ai_set(&t, name)
+                {
+                    lib.sets.insert(name.to_ascii_lowercase(), set);
+                }
+            }
+        }
+        if let Some((dat, _)) = scenes(vfs, BOAT_SENSORS_DAT, BOAT_SENSORS_DAT) {
+            for c in dat.controllers.iter().filter(|c| c.class == "SensorData") {
+                if let (Some(t), Some(name)) = (tree(c), dat.name(c.target))
+                    && let Some(set) = boat_set(&t, name)
+                {
+                    lib.sets.insert(name.to_ascii_lowercase(), set);
+                }
+            }
+        }
+        lib
+    }
+
+    /// The fit of a unit class on `date` (`YYYYMMDD`) from its `.sns` and `.eqp` (next to
+    /// its model). Missing files or unknown links fall back to [`AswFit::default_for`]
+    /// part by part.
+    pub fn fit(&self, vfs: &Vfs, class: &UnitClass, date: u32) -> AswFit {
+        let default = AswFit::default_for(class);
+        let Some(stem) = class.model.strip_suffix(".dat") else {
+            return default;
+        };
+        let options = UnitOptions {
+            date: Some(date),
+            ..UnitOptions::default()
+        };
+        let mut fit = default.clone();
+        if let Ok(bytes) = vfs.read(&format!("{stem}.sns")) {
+            fit.hydrophone = None;
+            fit.sonar = None;
+            for e in select_equipment(&bytes, &options) {
+                let Some(set) = self.sets.get(&e.link.to_ascii_lowercase()) else {
+                    continue;
+                };
+                match set.kind {
+                    AcousticKind::Hydrophone => fit.hydrophone = Some(set.clone()),
+                    AcousticKind::Sonar => fit.sonar = Some(set.clone()),
+                }
+            }
+            if matches!(class.params, ClassParams::Submarine(_)) && fit.hydrophone.is_none() {
+                fit.hydrophone = default.hydrophone.clone();
+            }
+        }
+        if !matches!(class.params, ClassParams::Ship(_)) {
+            return fit;
+        }
+        if let Ok(bytes) = vfs.read(&format!("{stem}.eqp")) {
+            fit.launchers = select_equipment(&bytes, &options)
+                .into_iter()
+                .filter(|e| e.node.to_ascii_uppercase().starts_with('W'))
+                .filter_map(|e| {
+                    let l = self.launchers.get(&e.link.to_ascii_lowercase()).cloned();
+                    if l.is_none() {
+                        tracing::debug!(link = e.link, "anti-submarine mount not simulated");
+                    }
+                    l
+                })
+                .collect();
+        }
+        fit
+    }
+}
+
+fn scenes(vfs: &Vfs, sim: &str, dat: &str) -> Option<(Scene, Option<Scene>)> {
+    let parse = |path: &str| match vfs.read(path) {
+        Ok(bytes) => match Scene::parse(&bytes) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                tracing::warn!("{path}: {e}");
+                None
+            }
+        },
+        Err(e) => {
+            tracing::warn!("{path}: {e}; anti-submarine defaults used");
+            None
+        }
+    };
+    let s = parse(sim)?;
+    let d = if dat == sim { None } else { parse(dat) };
+    Some((s, d))
+}
+
+fn tree(c: &opensh_formats::scene::Controller) -> Option<PropertyTree> {
+    match controllers::decode(c) {
+        Ok(body) => body.tree().cloned(),
+        Err(e) => {
+            tracing::warn!("{}: {e}", c.class);
+            None
+        }
+    }
+}
+
+fn get_f(t: &PropertyTree, key: &str) -> Option<f64> {
+    t.get(key).and_then(Value::as_f32).map(f64::from)
+}
+
+/// An `obj_Sensor` (AI): `Type` 2 hydrophone, 3 sonar.
+fn ai_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
+    let kind = match t.get("Type").and_then(Value::as_i32)? {
+        2 => AcousticKind::Hydrophone,
+        3 => AcousticKind::Sonar,
+        _ => return None,
+    };
+    Some(AcousticSet {
+        name: name.to_string(),
+        kind,
+        min_range: get_f(t, "MinRange").unwrap_or(0.0),
+        max_range: get_f(t, "MaxRange")?,
+        target_heights: (
+            get_f(t, "MinHeight").unwrap_or(-300.0),
+            get_f(t, "MaxHeight").unwrap_or(0.0),
+        ),
+        sensor_heights: None,
+        bearings: (
+            get_f(t, "MinBearing").unwrap_or(0.0).to_radians(),
+            get_f(t, "MaxBearing").unwrap_or(180.0).to_radians(),
+        ),
+        elevations: (
+            get_f(t, "MinElevation").unwrap_or(0.0).to_radians(),
+            get_f(t, "MaxElevation").unwrap_or(180.0).to_radians(),
+        ),
+        beam: 0.0,
+        raw_sensitivity: get_f(t, "Sensitivity").unwrap_or(0.0),
+        rpm_level: 0.0,
+    })
+}
+
+/// A `SensorData` (boats): `SensorType` 3 hydrophone, 2 sonar.
+fn boat_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
+    let kind = match t.get("SensorType").and_then(Value::as_i32)? {
+        3 => AcousticKind::Hydrophone,
+        2 => AcousticKind::Sonar,
+        _ => return None,
+    };
+    let first = |array: &str, lo: &str, hi: &str, default: (f64, f64)| {
+        t.get(array)
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .map_or(default, |v| {
+                let g = |k: &str| match v.get(k) {
+                    Some(Value::Float(f)) => Some(f64::from(*f)),
+                    Some(Value::Int(i)) => Some(f64::from(*i)),
+                    _ => None,
+                };
+                (g(lo).unwrap_or(default.0), g(hi).unwrap_or(default.1))
+            })
+    };
+    let bearings = first("Bearing", "BearingMin", "BearingMax", (0.0, 180.0));
+    let elevations = first("Elevation", "ElevationMin", "ElevationMax", (0.0, 360.0));
+    Some(AcousticSet {
+        name: name.to_string(),
+        kind,
+        min_range: 0.0,
+        max_range: get_f(t, "MaxRange")?,
+        target_heights: (
+            get_f(t, "MinHeight").unwrap_or(-300.0),
+            get_f(t, "MaxHeight").unwrap_or(0.0),
+        ),
+        sensor_heights: Some((
+            get_f(t, "MinSensorHeight").unwrap_or(-500.0),
+            get_f(t, "MaxSensorHeight").unwrap_or(0.0),
+        )),
+        bearings: (bearings.0.to_radians(), bearings.1.to_radians()),
+        elevations: (elevations.0.to_radians(), elevations.1.to_radians()),
+        beam: get_f(t, "SweepArc").unwrap_or(0.0).to_radians(),
+        raw_sensitivity: 0.0,
+        rpm_level: get_f(t, "RPMDetLevel").unwrap_or(0.0),
+    })
+}

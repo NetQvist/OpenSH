@@ -6,7 +6,7 @@ use crate::command::EngineOrder;
 use crate::physics::{Depths, SubmarineParams};
 use crate::state::{ClassParams, Side, SimState, UnitId, UnitKind};
 use crate::time::Tick;
-use crate::{sensors, tdc, weapons};
+use crate::{asw, crew, damage, sensors, tdc, weapons};
 
 /// The state at one tick, as the outside world may see it.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +19,8 @@ pub struct Snapshot {
     pub player: Option<PlayerView>,
     /// The player's contacts.
     pub contacts: Vec<sensors::ContactView>,
+    /// Depth charges sinking in the water (for rendering).
+    pub depth_charges: Vec<asw::DepthChargeView>,
 }
 
 /// One unit's pose and status.
@@ -87,6 +89,22 @@ pub struct PlayerView {
     pub battery: f64,
     /// A crash dive is in progress.
     pub crash_diving: bool,
+    /// The crew per compartment with efficiency and fatigue (F7 screen); `None` without a
+    /// crew.
+    pub crew: Option<crew::CrewView>,
+    /// Rigged for silent running.
+    pub silent_running: bool,
+    /// Radiated noise for the noise meter: √(noise relative to a ship at the reference
+    /// speed), 0..1 (`sensors::acoustic::radiated_noise`).
+    pub noise: f64,
+    /// Held hydrophone contacts as the sound operator reports them.
+    pub sound_contacts: Vec<sensors::acoustic::SoundContactView>,
+    /// Boat compartments for the damage screen (empty for a ship).
+    pub compartments: Vec<damage::CompartmentView>,
+    /// Boat systems with their health 0..1 (empty for a ship).
+    pub systems: Vec<(damage::BoatSystem, f64)>,
+    /// Current crush depth, keel metres (`None` for a ship).
+    pub crush_depth: Option<f64>,
 }
 
 impl Default for PlayerView {
@@ -108,6 +126,13 @@ impl Default for PlayerView {
             max_speed_submerged: 0.0,
             battery: 1.0,
             crash_diving: false,
+            crew: None,
+            silent_running: false,
+            noise: 0.0,
+            sound_contacts: Vec::new(),
+            compartments: Vec::new(),
+            systems: Vec::new(),
+            crush_depth: None,
         }
     }
 }
@@ -174,6 +199,13 @@ impl Snapshot {
                 max_speed_submerged: submerged_max,
                 battery: state.physics.battery(id),
                 crash_diving: state.physics.crash_diving(id),
+                crew: crew::view(state, id),
+                silent_running: state.sensors.acoustic.silent_running(id),
+                noise: player_noise(state, id),
+                sound_contacts: sensors::acoustic::sound_contacts(state, id),
+                compartments: state.damage.compartment_views(id),
+                systems: state.damage.systems(id),
+                crush_depth: state.damage.crush_depth(id),
             }
         });
         let contacts = match state.player() {
@@ -185,6 +217,24 @@ impl Snapshot {
             units,
             player,
             contacts,
+            depth_charges: state.asw.views(),
         }
     }
+}
+
+/// The noise-meter value of a unit: √(radiated noise), 0..1.
+fn player_noise(state: &SimState, id: UnitId) -> f64 {
+    let body = &state.bodies[id.index()];
+    let submerged = state.units[id.index()].kind == UnitKind::Submarine
+        && body.depth() > sensors::SURFACED_MAX_DEPTH;
+    let keel = body.depth() + state.damage.hull(id).map_or(0.0, |h| h.draft);
+    sensors::acoustic::radiated_noise(
+        &state.sensors.acoustic.config,
+        body.speed,
+        submerged,
+        keel,
+        state.sensors.acoustic.silent_running(id),
+    )
+    .clamp(0.0, 1.0)
+    .sqrt()
 }

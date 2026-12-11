@@ -27,7 +27,7 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Headings | Compass radians: 0 = north, π/2 = east; positive turn rate and rudder = to starboard. |
 | State | `SimState`: unit registry, `bodies` (kinematics), one table per system, dense by `UnitId`. Units are never removed (`alive = false`). |
 | Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
-| Tick order | orders (AI appends its own) → physics → weapons → damage → sensors → attention (`step.rs`; attention only reads the tick's events). |
+| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → physics → weapons → ASW (depth charges) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
 | Randomness | Only from `SimState::seed`, mixed with tick and unit id (no global RNG, no call-order dependence). |
 | Units | SI inside the simulation (m, s, kg, rad, m/s). Knots, feet, degrees only at the data and UI edges. |
@@ -540,7 +540,7 @@ the ships hit, two hits about nine in ten; about 70 % of the ships sunk went dow
 
 | Step | Rule |
 |------|------|
-| Hull | Displaced volume V = mass / 1.025 t/m³. Reserve buoyancy R = 0.35 V for ships, 0.12 V for submarines *(guess)*. Compartments n = round(length / 15 m), 3..16 *(guess)*; each holds (V + R) × 0.85 / n (permeability 0.85). Structural hit points = 6 × (tonnes)^(2/3) for ships (one torpedo breaks up to about 6100 t, two up to 17 000 t, three up to 32 000 t), 30 × (tonnes)^(2/3) for submarines *(guess, calibrated to history)*. Height: cfg `Mast` *(data)*, else 0.15 × length + 8 m (8..45 m) *(guess; stock merchants fit within ±3 m)*; submarines 4.7 m *(historical: VIIC tower top above the waterline)*. |
+| Hull | Displaced volume V = mass / 1.025 t/m³. Reserve buoyancy R = 0.35 V for ships, 0.12 V for submarines *(guess)*. Compartments n = round(length / 15 m), 3..16 *(guess)*; each holds (V + R) × 0.85 / n (permeability 0.85). Structural hit points = 6 × (tonnes)^(2/3) for ships (one torpedo breaks up to about 6100 t, two up to 17 000 t, three up to 32 000 t), 12 × (tonnes)^(2/3) for submarines (see Boat compartments) *(guess, calibrated to history)*. Height: cfg `Mast` *(data)*, else 0.15 × length + 8 m (8..45 m) *(guess; stock merchants fit within ±3 m)*; submarines 4.7 m *(historical: VIIC tower top above the waterline)*. |
 | Hits | This tick's `TorpedoHit` takes the charge of the `Explosion` at its point (weapons emits both; fallback: the torpedo class impulse) and that explosion spares the hit unit. Every other live ship/submarine gets each `Explosion` with falloff: full within 5 m of the hull box, then × (5 / d)², ignored below 20 (e.g. 2000 reaches 50 m; 100 at 100 m does nothing). |
 | Structure | Effective charge adds to the damage; damage ≥ hit points, or a contact hit rolling below 0.05 (magazine, boiler, cargo), breaks the hull: every compartment floods in 180 s *(guess: buoyancy gone in under a minute)*. |
 | Breach | Explosions below 1 m above the sea open 1.6 × ∛charge metres of hull (20 m for a torpedo) around the nearest hull point; inflow 6 m³/s per 2000 charge *(guess)*, shared by the compartments the opening overlaps. Constant inflow until a compartment is full (no pumps yet). |
@@ -549,6 +549,17 @@ the ships hit, two hits about nine in ten; about 70 % of the ships sunk went dow
 | Sinking motion | Founder: over 60 s + 0.02 s/t (60..600 s) the wreck settles to deck awash (freeboard ≈ 0.45 × draught + 1 m), trims 8..20° by the end that flooded (a seeded coin if level) and lists 5..20° to the breached side. Plunge: accelerates down at 0.15 m/s² to 3 m/s, trim steepens to 1.8×. Rest at 150 m (or 50 m below a deeper start) until the sea floor is known. Way decays with 30 s time constant. |
 | Events | `Damaged { integrity }` once per hit unit and tick; integrity = min(1 − damage/hit points, 1 − flooded/R). `Sunk` once. |
 | Randomness | Critical roll, coin flips and trim/list magnitudes from `SimState::seed` hashed with tick, unit id and a per-use salt (`damage::mix`, SplitMix64). |
+| Boat compartments | Submarines get the 8 compartments of `Zones.cfg` (stern torpedo room, electric motors, diesels, aft quarters, control room, radio room, forward quarters, bow torpedo room; `damage::BOAT_COMPARTMENTS`), equal length, capacity weighted by each zone's `Flotability` *(data)*. Hit points 12 × (tonnes)^(2/3) (VIIC ≈ 1100) *(guess; `notes/history/asw.md`: the hull failed only within 3–6 m of a charge)*. |
+| Shock (depth charges) | An `Explosion` with a `DepthChargeDetonated` at the same point hits a submarine as shock: charge × (1 + 0.5 × keel / max depth) *(guess: deeper hulls are more stressed)* with the normal falloff (full within 5 m of the hull box, × (5 / d)², nothing beyond the charge's explosion range). Damage adds to the hull; the nearest compartment takes the charge, its neighbours half. |
+| Leaks | A compartment taking ≥ 50 starts a leak of 0.2 m³/s per 1000 × √(keel / 50 m) *(guess)*, `Leak` event; the crew stops leaks with a 600 s time constant *(guess)*. Pumps (× pump health) remove 0.05 m³/s from the fullest intact compartment *(guess)*. |
+| Compartments | Compartment damage ≥ 2.5 × its `Zones.cfg` hit points (200 → 500) destroys it: it floods in its `FloodingTime` (120 s) *(data)*, `CompartmentDestroyed` *(manual: a destroyed pressure-hull compartment loses the boat)*; the flooding exceeds the reserve buoyancy and the boat is lost. |
+| Systems | 12 boat systems (`damage::BoatSystem`: hydrophone, sonar, diesels, electric motors, batteries, pumps, bow and stern planes, rudder, propellers, bow and stern tubes) live in a compartment with their `Zones.cfg` hit points × 2.5 *(data × guess)*; their compartment's share damages them, `SystemDamaged { health }`. `system_health(id, system)` 0..1; hydrophone and sonar health scale their ranges. |
+| Crush depth | `crush_depth` = the class's max depth × (1 − 0.3 × hull damage share) *(guess)*. Below it the hull takes hit points × (excess / 30 m) per minute, `CrushDepth` every 10 s *(guess)*. |
+
+Boat numbers (`tests/asw.rs`, VIIC-sized stand-in at 60 m, one stock charge at hull depth):
+a charge 8 m off the centreline (4.9 m from the hull) breaks the hull; 15 m leaves 80 %
+integrity, 30 m 96 %, 45 m (beyond the 40 m range) nothing. A charge 4 m off destroys a
+compartment and the boat is lost after 35 s.
 
 Numbers (tests `tests/damage.rs`): a stock-sized small merchant (78 m, 2325 t) hit by one
 torpedo breaks, loses its buoyancy after 39 s and is under water (mast below the surface)
@@ -574,9 +585,9 @@ trim/list direction; whether near misses damage.
 
 ## Sensors
 
-Module `sensors` (`src/crates/opensh-sim/src/sensors.rs`). Visual only (lookouts, bridge,
-periscope); hydrophone, radar and sonar later (the same track machinery takes other range
-and time functions). Constants: `VisualConfig::load(vfs)` reads `data/Cfg/Sim.cfg`
+Module `sensors` (`src/crates/opensh-sim/src/sensors.rs`). Visual (lookouts, bridge,
+periscope) below; hydrophone and active sonar in `sensors::acoustic` (next table); radar
+later (the same track machinery takes other range and time functions). Constants: `VisualConfig::load(vfs)` reads `data/Cfg/Sim.cfg`
 `[Visual]`, `Sensors.cfg` `Visual ...` and `Contacts.cfg` (defaults = stock). Environment:
 `SensorEnvironment { daylight 0..1, visibility m, sea_state 0..9 }`, set by the game in
 `state.sensors.environment` (default: day, 20 km, sea state 2).
@@ -608,6 +619,35 @@ the eye-height factor's form; crew efficiency (mods). Combined weights are clamp
 0..1, so the mods' light factors (5.0) make full darkness (daylight 0) blind: the game must
 pass a small night daylight (moon, stars) until night light is modelled. Real-data check:
 `real_sensors_visual_config` (stock equals the defaults; OAE/GWX values as in the notes).
+
+### Acoustic sensors
+
+Module `sensors::acoustic` (`src/crates/opensh-sim/src/sensors/acoustic.rs`), state in
+`state.sensors.acoustic`. Sets: `AcousticSet` (range, target/sensor heights, bearing and
+elevation windows, `Sensitivity`) from `AI_Sensors.dat` / `Sensors.dat`
+(`notes/content/asw-library.md`); defaults: escorts (`UnitType` 0..4) the generic
+`AI_Hydrophone` + `AI_Sonar`, submarines the boat hydrophone; `asw::equip` puts the dated
+unit fits in. Constants: `AcousticConfig::load(vfs)` (`Sim.cfg` `[Hydrophone]`, `[Sonar]`,
+`Sensors.cfg` families, `Contacts.cfg` classes; defaults = stock).
+
+| Step | Rule |
+|------|------|
+| Noise | `radiated_noise` = max((speed / 15 kt)², 0.001); × 0.5 submerged (electric) *(guess)*; × 2 above the cavitation speed 4 kt × √(1 + keel / 10 m) *(guess)*; × 0.25 rigged for silent running *(guess)*. |
+| Hydrophone | Range = set range × `range factor` × min(1, noise)^(`noise factor` × family) × (1 − `speed` × min(own speed / 15 kt, 2)) × (1 − waves × sea state / 9) × hydrophone health. Bearing and elevation windows of the set; AI sets hear only targets 10 m or more below the sea. Time as visual (`Detection time` 1 s, `Sensitivity` 0.03). |
+| Sonar | Only while pinging (`set_sonar_active`; escorts ping when they hunt). Range = set range × (echo area / `surface` 200 m²)^(0.25 × `aspect`) (side area L × B, end area B²) × (1 − (own speed / 20 kt)⁴) × waves × sonar health, capped at the set range. Elevation window 90..100° → blind closer than ≈ 5.7 × depth difference *(data)*; time 20 s × (1 + r / (0.03 × range)). |
+| Keeping | A held track stays `Decay` 150 s (`Sensors.cfg`) after the last detection; an interrupted track's progress fades over one detection time *(guess)*. Fixes: `hydrophone_fix`, `sonar_fix` (`Fix { position, velocity, at }`); hydrophone fixes are bearing-only for the AI (range drawn 0.6..1.4 ×, `asw`). |
+| Disturbance | Each detonation deafens both sets within 400 m for 60 s *(guess; manual: explosions spoil the acoustics for a while)*. |
+| Player reports | `SoundContact { observer, contact }` when the boat's hydrophone gains a hostile contact and when its description changes (≥ 120 s apart): `SoundContactView { target, bearing (relative), class (Merchant/Warship by unit type), speed (Stationary/Slow/Medium/Fast/VeryFast by `Contacts.cfg` thresholds), closing, range (Short ≤ 1 km / Medium ≤ 3 km / Long) }` — the manual's "Warship, moving fast, moving away, bearing 014, long range". |
+| Pinged | An escort's ping reaching the player (within 1.5 × the sonar range): `Pinged { by, target }`, at most every 180 s *(observed: the report repeats about every 3 game minutes)*. |
+| Player sonar | `Command::SonarPing { bearing }` (one ping): `SonarEcho { bearing, range ± 10 % }` per target in the beam; every hostile hydrophone within 1.5 × range hears it at once. |
+| Silent running | `Command::SilentRunning(bool)`: noise × 0.25; if faster than slow, the boat is put to `Slow` (`asw::expand_orders`). |
+
+Tests: `tests/asw.rs` (2 kt boat heard at 400 m but not 900 m, 7 kt at 1500 m not 2500 m,
+silent 2 kt only at 200 m; sonar gains a stopped boat at 1000 m in ≈ 190 s, not under the
+beam at 200 m nor at 4500 m; player report of a merchant abeam); unit tests in the module.
+
+To measure in the original: hydrophone ranges by speed and depth, the effect of silent
+running, sonar gain time and blind range, how often "pinging us" repeats.
 
 ## Missions
 
@@ -665,6 +705,89 @@ the player and dead units.
 | End | `Hold` (default: keep course and speed), `Stop` (telegraph stop), `Loop` (back to waypoint 0). No waypoints = hold the spawn heading at the initial speed. |
 | Zig-zag | `Route::zigzag`: legs of (course offset, seconds) cycled from the route's first tick; `ZigZag::standard()` is ±30° for 4 minutes each. For merchant evasion later. |
 
+Escorts hunting a submarine are taken over by `asw` (next section): the helmsman is
+suspended while `asw.controls(id)` and resumes its route on return to patrol.
+
 Tests: `tests/ai.rs` (stand-in kinematics for the helmsman alone, plus runs through the real
 tick including the slice merchant crossing the bow) and `tests/mission.rs` (synthetic
 `.mis`, malformed input, frame conversion, slice scenario).
+
+## Escorts and depth charges
+
+Module `asw` (`src/crates/opensh-sim/src/asw/`; data `notes/content/asw-library.md`, history
+`notes/history/asw.md`). `AswState` (in `state.asw`) holds each escort's launchers and
+mind, and the charges in the water. `AswLibrary::load(vfs)` reads every library charge and
+launcher; `asw::equip(vfs, state, date)` gives each spawned escort its dated `.sns`/`.eqp`
+fit (the mission loader should call it); without data `AswFit::default_for` gives escort
+types the generic sets, 2 racks and 2 K-guns *(guess)*. `AswConfig::load(vfs)`: `Sim.cfg`
+`[AI detection]` lost contact time (15 min) *(data)*; the rest below.
+
+| Step | Rule |
+|------|------|
+| Modes | `Patrol` (route, sonar off) → `Investigate` (run to a datum at 10 kt, slow to 5 kt within 800 m, sonar on) → `Search` (star legs through the datum to a circle of 800 m + 1 m/s, 135° apart, 5 kt) → `Attack`. Back to patrol after the lost contact time without a fix. Every step a *guess* unless marked. |
+| Triggers | A fresh fix (≤ 5 s): visual or sonar → Attack (if armed), hydrophone → Investigate; a torpedo hit on own side within 5 km → Investigate at the hit. |
+| Fixes | Best of sonar (exact), visual (exact), hydrophone (bearing exact, range × 0.6..1.4, redrawn every 30 s). |
+| Depth | Set from the range at which the sonar lost the boat under its beam (< 800 m): r × tan 10° + own keel; else the charges' default depth *(data: 25 m)*. |
+| Attack | Approach at 15 kt *(historical)* (≤ 0.8 × max) to the lead point (boat's velocity × time to go); release when the aim is half a pattern length astern; pattern = 10 charges *(historical: 9 or 10)*, racks alternate one every 3 s off the stern, each thrower fires once mid-pattern at its middle throw range (stock 75 m) to its side; every second charge 15 m deeper. `DepthChargesInWater { escort, count }` at release. Then open out to 800 m and re-attack if the fix is ≤ 120 s old, else search from the dead-reckoned datum. Out of charges → search. |
+| Charges | `launch` sets the depth ± the charge's precision *(data: ± 5 m)*, min 2 m; `DepthChargeLaunched`. They sink at the fall speed *(data: 3 m/s)* and detonate at their depth (or on the bottom later): `Explosion` (impulse *(data: 1000)*, `DepthChargeDetonated { position, strength, range }`), acoustic disturbance. Damage: see Damage, shock. |
+| Hedgehog | Not modelled (contact-fused, `Hhog` fits are skipped with a debug log). |
+| Randomness | Precision and hydrophone range draws from `SimState::seed` (`damage::unit_random`). |
+
+Outputs: `asw.escort(id)` → `EscortView { mode, target, datum, depth, attacks, laying }`,
+`asw.ammo(id)`, `asw.views()` (charges for rendering, also `Snapshot::depth_charges`).
+
+`slice_escort_scenario(vfs, seed)` = the slice scenario plus a corvette (`COFlower`, stock
+fit on 1941-06-01: `Type123P`, `Type128A`, 2 K-guns, 2 racks; stand-in without data)
+1500 m ahead of the merchant on its course and speed. `mission::slice_scenario` is unchanged.
+
+Numbers (`tests/asw.rs`): a stopped escort with a boat creeping at 5 kt, 60 m deep, 1000 m
+away: first charge after 353 s, 10 charges, pattern centre 91 m from the boat. Real data
+(`tests/real_asw.rs`, group `real_asw`): stock 2 charges / 4 launchers, OAE 8 / 27, GWX
+3 / 21; all three load the slice escort scenario.
+
+To measure in the original: escort reaction to a hydrophone contact, attack speed, pattern
+count and spacing, how depth settings follow the boat's depth, how long escorts search.
+
+## Crew
+
+Module `crew` (`src/crates/opensh-sim/src/crew/`; data: `notes/content/rules-crew.md`;
+manual: `notes/manual/crew-and-damage.md`). Runs after the TDC in the tick
+(`crew::update`), reading the boat's depth and the tick's torpedo events.
+
+| Item | Rule |
+|------|------|
+| Who | Only units given a `Crew` (`CrewState::assign`); the player's boat via `crew::load_player_crew(vfs, state, crew_rating)`. `crew::efficiency` is 1.0 for every other unit. |
+| Loading | `load_crew(vfs, class, tier)`: rules from `Basic.cfg` (`[CREW_n]`, `[COMPARTMENT]`, `[FATIGUE_COEF]`), layout from the `[SUBMARINEn]` whose version name ends the class name (else the roman type after `Type`, else Type VII), roster `data/Cfg/crew_config_<II\|VII\|IX\|XXI>_<tier>.cfg` *(data)*. Tier from the mission's `CrewRating`: 0-1 → 1, 2 → 2, 3-4 → 3 *(guess)*. |
+| Placement | Named roster slots in slot order; each man in his `NrComp` compartment while it has a free slot; `NrComp = -1` = not aboard (`ashore`); men of a compartment the boat lacks (type II and XXI rosters fill the stern torpedo room) or of a full one go to the quarters, bow first. |
+| Compartments | Ids 0 bridge, 1 radio/sonar, 2 command room, 3 diesel, 4 electric, 5 bow torpedo, 6 bow quarters, 7 stern quarters, 8 stern torpedo, 9 deck gun, 10 flak, 11 damage-control team *(data: one numbering for rosters, `[SUBMARINEn]` and `[FATIGUE_COEF]`)*. A boat has the `Comp<k>` ids of its section plus both quarters and the team. |
+| Slots | **Type VII from the data**: the crew markers on the crew page of the menu layout (`notes/content/rules-crew.md`, "Crew places on the crew page"): bridge 4, radio 2 (sonar, radio), command 3 (CE, NO, WP), diesel 10, electric 10, bow torpedo 14, bow quarters 16, stern quarters 16, deck gun 3, flak 6. Stern torpedo 6 and team 9 (1 + 8, observed) *(guess)*. `[II, IX, XXI]`: bridge 6, radio 2, command 6, diesel 8/10/12, electric 8/12/12, bow torpedo 7/15/15, bow quarters 10/14/15, stern quarters 5/7/7, stern torpedo 6, deck gun 3, flak 4, team 9 *(guess; every value is at least the largest roster crew of the compartment)*. |
+| Effect of a man | `QualEffect` of his rank if he holds the compartment's qualification, else 1 *(guess: key name; manual: specialists raise efficiency)*; × `1 − CoefFatigue·fatigue` × `1 − CoefMorale·(MoraleMax − morale)` *(guess: key names)*; wounded × 0.5 *(guess)*, dead 0. Qualification per compartment: bridge watch, radio radioman, command helmsman, engines machinist, torpedo rooms torpedoman, quarters medic, guns gunner / flak gunner, team repair *(data: roster petty officers carry the matching one)*. |
+| Efficiency | Sum of the men's effect against the `[COMPARTMENT]` row whose `NumberOfCrew` equals the compartment's slots (next larger, else largest): below `Interval1` None, to `Interval2` Minimal, to `Interval3` Normal, else High *(data; key = slot count: Likely)*. `EfficiencyLevel::factor`: None 0, Minimal 0.5, Normal 1, High 1.25 *(guess)*. |
+| Fatigue | Per hour *(guess)*, `k` = 0 surfaced, 1 submerged *(Likely)*: `RegularFactor<c><k>`, + `SpecificFactor<c><k>` while the compartment works, + `BadWeather<c>` surfaced in rough sea; clamped to the rank's `FatigueMin..Max`. Working: bridge, radio, command always; diesel surfaced with the telegraph off stop; electric submerged with it off stop; torpedo rooms while a tube of the room reloads; guns while firing and the team while repairing (hooks `Crew::set_guns_firing`, `set_repairing`). Quarters: their `SpecificFactor` (negative) = rest. Stock: watch 0.05/h, rest −0.1/h. |
+| Rough sea | WMO sea state ≥ 4 *(guess)*: guns cannot be manned, bad-weather fatigue. |
+| Automatic moves | Dive (or start submerged): the diesel crew moves to the electric room while it has slots (manual); bridge and gun crews go to the quarters (menu: nobody outside submerged). Surface: the men moved come back to the diesels *(guess: the manual names the dive only)*; an empty bridge gets a watch from the quarters (manual). Guns manned: the watch goes to the quarters; guns empty again: that watch returns (manual). |
+| Orders | `crew::apply_command(state, unit, CrewCommand)`: `Man(c)` (men from the quarters until Normal or full), `ToQuarters(c)`, `MoveCompartment { from, to }` (as many as needed, or all), `MoveMember { member, to }`, `BuryDead` (surfaced). Refusals (`CrewRefusal`, kept in the view) follow the game's messages: compartment / quarters full, no crew, same compartment, already in quarters, outside while submerged, guns in rough sea, watch and guns together, bury submerged, not accessible. |
+| Morale | Wounded / killed (`Crew::wound`, `kill`): every man aboard changes by his rank's `Wounded` / `Dead`; a hit by one of the boat's torpedoes `TorpedoHit`; a ship it hit sinking `SunkShips`; clamped to `MoraleMin..Max` *(data values, use Likely)*. `MoraleStep`, `FatigueStep` unused (meaning unknown). |
+| Health | `Crew::wound(member, hp)` lowers hit points (0 = dead); the dead keep their slot until buried. Wounded men in the quarters regain 1 hit point per hour *(guess)*. |
+| Snapshot | `PlayerView::crew`: per compartment the men, slots, level, factor, the bar (effect / `Interval3`, 0..1; *guess*: the observed bars are continuous) and mean fatigue; per man rank, qualifications, morale and fatigue as fractions of the rank's maximum, health. |
+
+**Where efficiency applies** (`crew::efficiency(state, unit, System)`, multiply the rate; not
+yet wired, owners of the systems): engine power / speed (`System::Propulsion`: diesel surfaced,
+electric submerged), dive and depth-keeping rate (`Diving`), rudder (`Steering`), tube reload
+time (`BowReload` / `SternReload`: divide the time), visual detection (`Lookouts`: bridge
+surfaced, command room submerged), hydrophone and radio (`Hydrophone`, `Radio`), gun rate and
+accuracy (`DeckGun`, `Flak`), repair speed (`Repair`). A factor of 0 means the system does not
+work (no crew).
+
+**Integration still open.** Crew orders are not a `Command` variant: the physics order
+match is exhaustive and owned elsewhere, so `Command::Crew(CrewCommand)` needs a no-op arm
+there plus a `crew::apply_order` call in `step`; until then the game calls
+`crew::apply_command` between ticks (not in a recorded order stream). The mission loader does
+not call `crew::load_player_crew` yet.
+
+Tests: `tests/crew.rs` (synthetic rules and roster: placement, the four states, system
+factors, fatigue and rest rates, dive/surface and gun moves, rough sea, orders and refusals,
+wounds and burial, snapshot, determinism over 4000 ticks); real data `tests/real_crew.rs`
+(`real_crew`): all 12 rosters of each set load (stock, OAE, GWX; about 50 ms per set), the
+`[COMPARTMENT]` keys are 13 distinct slot counts with rising thresholds, and every stock start
+crew runs the diesels and the command room.

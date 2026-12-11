@@ -209,7 +209,11 @@ pub fn apply_order(state: &mut SimState, order: Order) {
                 row.telegraph_ordered = true;
             }
         }
-        Command::Fire { .. } | Command::Tdc(_) => {}
+        Command::Fire { .. }
+        | Command::Tdc(_)
+        | Command::SilentRunning(_)
+        | Command::SonarPing { .. }
+        | Command::Crew(_) => {}
     }
 }
 
