@@ -23,7 +23,7 @@ add it here in the same change; remove rules that no longer hold.
 | File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
 | Vector/matrix math | `glam` (no hand-written matrix code) | workspace dep |
 | Original → engine frame/units conversion | one place only (ADR 0012) | `opensh-assets` |
-| Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_data.rs` (to become a shared test-support crate once a third crate needs it) | — |
+| Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_formats.rs` (to become a shared test-support crate once a third crate needs it) | — |
 
 ## Layering and boundaries
 - Parsers (`opensh-formats`) are pure: byte slices in, raw file-level model out; no file I/O,

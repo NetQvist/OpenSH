@@ -1,6 +1,7 @@
 # Rust conventions
 
 Design-level conventions (reuse, shared libraries, modern techniques): `code-conventions.md`.
+Test tiers, grouping and when to run them: `testing.md`.
 
 - Cargo workspace root: `src/Cargo.toml`. Crates live in `src/crates/<name>`, named `opensh-*`
   (the executable crate is `opensh`).

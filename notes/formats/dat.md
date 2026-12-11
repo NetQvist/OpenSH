@@ -5,7 +5,7 @@
 | **Status** | Container: Confirmed. `.dat` geometry, materials, nodes, names, index: Confirmed (field meanings partly Likely). Coordinate frame, units, Euler convention, winding, texture lookup: Confirmed (see "Rendering a model"). Normal generation: Likely. Controller payloads: partly. |
 | **Provenance** | Byte inspection only (2026-12-11): every file with the extensions `.dat .sim .zon .dsd .val .cam .anm` under `assets/{stock,oae,gwx}/data` was walked and checked with throw-away inline Python. Geometry round 2 (2026-12-11): whole models assembled (nodes + `.eqp` mounts) and rendered textured with a throw-away software rasteriser under 48 candidate rotation conventions; checked numerically across all three sets and against the user's museum screenshots (`notes/observed/museum.md`) and unit `.cfg` dimensions. No community documentation, no recalled knowledge. |
 | **Files** | `.dat` stock 293 / OAE 622 / GWX 630 (OAE and GWX each have one 0-byte `.dat`). The same container is used by `.sim`, `.zon`, `.dsd`, `.val`, `.cam`, `.anm` (see their notes). |
-| **OpenSH parser** | `opensh-formats::container`, `opensh-formats::scene` — parses every non-empty file of all three sets (stock 736, OAE 1906, GWX 1921); real-data test `scene_all_files` reproduces the stock counts below |
+| **OpenSH parser** | `opensh-formats::container`, `opensh-formats::scene` — parses every non-empty file of all three sets (stock 736, OAE 1906, GWX 1921); real-data test `real_scene_all_files` reproduces the stock counts below |
 
 The container is shared by seven extensions; it is documented here once. Payload notes:
 [sim.md](sim.md), [zon.md](zon.md), [dsd.md](dsd.md), [val.md](val.md), [cam.md](cam.md),

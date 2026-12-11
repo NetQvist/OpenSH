@@ -5,7 +5,7 @@
 | **Status** | Confirmed for the dialect and the unit/roster/names/terrain/env/sound structure (every file parsed); Likely for the meaning of many gameplay keys (inferred from names, ranges and the stock manuals) |
 | **Provenance** | All `*.cfg`, `*.eqp`, `*.sns`, `*.ini`, `*.log` files of `assets/{stock,oae,gwx}/data` read as bytes and parsed with inline Python (no saved scripts on protected paths); key/section catalogues are statistics over every file. Cross-checks against paired files (same base name) and against `notes/manual/` and `notes/observed/` where cited. No outside documentation, no binary analysis. |
 | **Files** | `.cfg`: stock 575 / OAE 2487 / GWX 2287 (5349 files). Folders: root 1 (`Zones.cfg`), `Air`, `Cfg`, `Env`, `Land`, `Menu`, `Museum`, `NavalAcademy`, `Ordnance`, `Roster`, `Sea`, `SingleMissions`, `Sound`, `Submarine`, `Terrain`. Per-folder counts in the table under "Where the files are". |
-| **OpenSH parser** | `opensh-formats::ini` — lenient, records strict-grammar deviations as warnings; finds exactly the 47 non-strict files of the table below (stock 15, OAE 15, GWX 17; test `ini_dialect_all_files`) |
+| **OpenSH parser** | `opensh-formats::ini` — lenient, records strict-grammar deviations as warnings; finds exactly the 47 non-strict files of the table below (stock 15, OAE 15, GWX 17; test `real_ini_all_files`) |
 
 Companion notes: `eqp.md`, `sns.md`, `log.md`, `ini.md`, `txt.md`. UI layout/strings are documented in
 `menu-ini.md` (another agent's note).

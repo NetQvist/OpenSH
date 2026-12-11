@@ -1,6 +1,7 @@
 //! Real-data tests (ADR 0004): run every parser over every file of the data sets named by
 //! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`. Ignored by default; run with
-//! `cargo test -p opensh-formats --release -- --ignored --nocapture`. Expected counts come
+//! `cargo test -p opensh-formats --release -- --ignored --nocapture real_` (or one group,
+//! e.g. `real_tga`). Expected counts come
 //! from `notes/formats/`.
 
 use std::collections::BTreeMap;
@@ -42,7 +43,7 @@ fn data_sets() -> Vec<(&'static str, Vfs)> {
 
 #[test]
 #[ignore]
-fn ini_dialect_all_files() {
+fn real_ini_all_files() {
     for (label, vfs) in data_sets() {
         let mut files = 0;
         let mut strict = 0;
@@ -84,7 +85,7 @@ fn ini_dialect_all_files() {
 
 #[test]
 #[ignore]
-fn tga_all_files() {
+fn real_tga_all_files() {
     for (label, vfs) in data_sets() {
         let mut ok = 0;
         let mut failures = Vec::new();
@@ -107,7 +108,7 @@ fn tga_all_files() {
 
 #[test]
 #[ignore]
-fn container_walk_all_files() {
+fn real_container_walk_all_files() {
     for (label, vfs) in data_sets() {
         let (mut ok, mut empty) = (0, 0);
         let mut variants: BTreeMap<u32, usize> = BTreeMap::new();
@@ -133,7 +134,7 @@ fn container_walk_all_files() {
 
 #[test]
 #[ignore]
-fn scene_all_files() {
+fn real_scene_all_files() {
     for (label, vfs) in data_sets() {
         let mut stats: BTreeMap<&str, usize> = BTreeMap::new();
         let mut failures = Vec::new();

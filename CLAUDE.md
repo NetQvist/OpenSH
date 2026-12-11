@@ -42,6 +42,7 @@ in Rust (x86-64) with wgpu, targeting Vulkan first. Stock data is the initial ta
 - `instructions/paths.md` — relative paths and environment variables only.
 - `instructions/assets.md` — handling the read-only data sets.
 - `instructions/rust-style.md` — Rust conventions, crates, errors, tests.
+- `instructions/testing.md` — test tiers/groups; minimal tests while developing; full suites at milestones.
 - `instructions/code-conventions.md` — code reuse, shared libraries, modern techniques (keep current).
 - `instructions/rendering.md` — wgpu/Vulkan rules.
 - `instructions/documentation-workflow.md` — notes, docs, ADRs, mistakes.md, milestone review.
