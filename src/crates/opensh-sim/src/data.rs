@@ -1,0 +1,446 @@
+//! Unit classes from the original data (owner: physics; torpedo classes: weapons).
+//!
+//! A ship or submarine unit is a folder `data/Sea/<Folder>/` or `data/Submarine/<Folder>/`
+//! with `<Folder>.cfg` (identity, speeds, hull size, boat depths and telegraph table),
+//! `<Folder>.sim` (`unit_Ship` / `unit_Submarine` property trees: masses, power, drag) and
+//! `<Folder>.dat` (model). `.mis` files name units by class id (`Class=`), which is the
+//! cfg's `[Unit] ClassName`, not the folder name (`notes/content/units.md`); a few mod
+//! roster files use an alias stem whose `[UnitClass] ClassName` gives the id
+//! (`notes/content/roster.md`). [`UnitCatalog`] maps all three spellings to folders.
+
+use opensh_formats::controllers::{self, PropertyTree, Value};
+use opensh_formats::ini::{Comments, Ini, Section};
+use opensh_formats::scene::Scene;
+use opensh_vfs::Vfs;
+
+use crate::physics::{
+    Depths, Endurance, HullDims, HydroDrag, KNOT, NAUTICAL_MILE, Propulsion, ShipParams,
+    SubmarineParams, Telegraph, params::HORSEPOWER,
+};
+use crate::state::{ClassParams, UnitClass, UnitKind};
+
+/// Errors while loading unit classes.
+#[derive(Debug, thiserror::Error)]
+pub enum DataError {
+    /// The unit or one of its files is missing.
+    #[error("unit `{0}` not found")]
+    NotFound(String),
+    /// A file is malformed or lacks a required value.
+    #[error("{path}: {message}")]
+    Invalid {
+        /// Virtual path.
+        path: String,
+        /// What is wrong.
+        message: String,
+    },
+}
+
+/// The unit category folders that hold ships and submarines.
+const CATEGORIES: [(&str, UnitKind); 2] = [
+    ("data/Sea", UnitKind::Ship),
+    ("data/Submarine", UnitKind::Submarine),
+];
+
+/// One ship or submarine unit folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitEntry {
+    /// Class id (`[Unit] ClassName`), as `.mis` files use it.
+    pub class_name: String,
+    /// Folder name.
+    pub folder: String,
+    /// Virtual path of the unit cfg.
+    pub cfg: String,
+    /// Ship or submarine (from the category folder).
+    pub kind: UnitKind,
+}
+
+impl UnitEntry {
+    /// Virtual path of a companion file with extension `ext` (same stem as the cfg).
+    fn companion(&self, ext: &str) -> String {
+        let stem = self
+            .cfg
+            .rsplit_once('.')
+            .map_or(self.cfg.as_str(), |(s, _)| s);
+        format!("{stem}.{ext}")
+    }
+}
+
+/// Index of every ship and submarine unit of a data set, sorted by class id.
+#[derive(Debug, Clone, Default)]
+pub struct UnitCatalog {
+    entries: Vec<UnitEntry>,
+}
+
+impl UnitCatalog {
+    /// Scans `data/Sea` and `data/Submarine` (one cfg per unit folder).
+    pub fn build(vfs: &Vfs) -> Self {
+        let mut entries = Vec::new();
+        for (dir, kind) in CATEGORIES {
+            let mut cfgs: Vec<(String, String)> = Vec::new();
+            for e in vfs.files_in(dir) {
+                let parts: Vec<&str> = e.path.split('/').collect();
+                if parts.len() == 4 && e.extension() == "cfg" {
+                    cfgs.push((parts[2].to_string(), e.path.clone()));
+                }
+            }
+            let mut folders: Vec<&str> = cfgs.iter().map(|(f, _)| f.as_str()).collect();
+            folders.dedup();
+            for folder in folders {
+                let in_folder = cfgs.iter().filter(|(f, _)| f == folder);
+                // Prefer `<Folder>.cfg`; else the first cfg with a `[Unit]` section.
+                let named = in_folder
+                    .clone()
+                    .find(|(_, p)| stem_of(p).eq_ignore_ascii_case(folder));
+                let candidates = named.into_iter().chain(in_folder);
+                for (_, path) in candidates {
+                    let Ok(bytes) = vfs.read(path) else { continue };
+                    let ini = Ini::parse(&bytes, Comments::for_extension("cfg"));
+                    let Some(class) = ini.get("Unit", "ClassName") else {
+                        continue;
+                    };
+                    entries.push(UnitEntry {
+                        class_name: class.trim().to_string(),
+                        folder: folder.to_string(),
+                        cfg: path.clone(),
+                        kind,
+                    });
+                    break;
+                }
+            }
+        }
+        entries.sort_by(|a, b| {
+            a.class_name
+                .to_lowercase()
+                .cmp(&b.class_name.to_lowercase())
+                .then(a.cfg.cmp(&b.cfg))
+        });
+        Self { entries }
+    }
+
+    /// All units, sorted by class id.
+    pub fn entries(&self) -> &[UnitEntry] {
+        &self.entries
+    }
+
+    /// The unit with class id or folder name `name` (case-insensitive; class ids first).
+    pub fn find(&self, name: &str) -> Option<&UnitEntry> {
+        let name = name.trim();
+        self.entries
+            .iter()
+            .find(|e| e.class_name.eq_ignore_ascii_case(name))
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .find(|e| e.folder.eq_ignore_ascii_case(name))
+            })
+    }
+
+    /// Like [`find`](Self::find), falling back to a roster file named `name`
+    /// (`data/Roster/<Country>/<Category>/<name>.cfg`) whose `ClassName` is the id.
+    pub fn resolve(&self, vfs: &Vfs, name: &str) -> Option<&UnitEntry> {
+        if let Some(e) = self.find(name) {
+            return Some(e);
+        }
+        let wanted = format!("{}.cfg", name.trim().to_lowercase());
+        for e in vfs.files_in("data/Roster") {
+            let file = e.path.rsplit('/').next().unwrap_or("");
+            if file.to_lowercase() != wanted {
+                continue;
+            }
+            let Ok(bytes) = vfs.read(&e.path) else {
+                continue;
+            };
+            let ini = Ini::parse(&bytes, Comments::for_extension("cfg"));
+            if let Some(class) = ini.get("UnitClass", "ClassName")
+                && let Some(found) = self.find(class)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// Loads the class of unit `name` (class id, folder name or roster alias).
+    pub fn load(&self, vfs: &Vfs, name: &str) -> Result<UnitClass, DataError> {
+        let entry = self
+            .resolve(vfs, name)
+            .ok_or_else(|| DataError::NotFound(name.to_string()))?;
+        load_entry(vfs, entry)
+    }
+}
+
+/// Loads the class of a ship or submarine unit by its unit name as used in `.mis` files
+/// (`Class=` values, i.e. the cfg `ClassName`; folder names and roster aliases work too).
+/// The class's `name` is the class id and `model` the virtual path of its `.dat`.
+///
+/// Builds a [`UnitCatalog`] per call unless `name` is a folder name; loaders of many
+/// classes should build one catalog and use [`UnitCatalog::load`].
+pub fn load_unit_class(vfs: &Vfs, name: &str) -> Result<UnitClass, DataError> {
+    for (dir, kind) in CATEGORIES {
+        let cfg = format!("{dir}/{name}/{name}.cfg");
+        if let Some(e) = vfs.entry(&cfg) {
+            let ini = Ini::parse(
+                &vfs.read(&e.path)
+                    .map_err(|_| DataError::NotFound(name.into()))?,
+                Comments::for_extension("cfg"),
+            );
+            if let Some(class) = ini.get("Unit", "ClassName") {
+                let folder = e.path.split('/').nth(2).unwrap_or(name).to_string();
+                let entry = UnitEntry {
+                    class_name: class.trim().to_string(),
+                    folder,
+                    cfg: e.path.clone(),
+                    kind,
+                };
+                return load_entry(vfs, &entry);
+            }
+        }
+    }
+    UnitCatalog::build(vfs).load(vfs, name)
+}
+
+/// Loads a torpedo class by its torpedo type name (owner: weapons; see `weapons.rs`).
+pub fn load_torpedo_class(vfs: &Vfs, name: &str) -> Result<UnitClass, DataError> {
+    crate::weapons::load_torpedo_class(vfs, name)
+}
+
+/// Loads one catalogued unit.
+pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> {
+    let cfg_bytes = vfs
+        .read(&entry.cfg)
+        .map_err(|_| DataError::NotFound(entry.cfg.clone()))?;
+    let ini = Ini::parse(&cfg_bytes, Comments::for_extension("cfg"));
+    let unit = ini.section("Unit").ok_or_else(|| DataError::Invalid {
+        path: entry.cfg.clone(),
+        message: "no [Unit] section".into(),
+    })?;
+    let sim_path = entry.companion("sim");
+    let tree = read_unit_tree(vfs, &sim_path);
+    let model = {
+        let dat = entry.companion("dat");
+        vfs.entry(&dat).map_or(dat, |e| e.path.clone())
+    };
+    let params = match entry.kind {
+        UnitKind::Submarine => ClassParams::Submarine(submarine_params(&ini, unit, tree.as_ref())),
+        _ => ClassParams::Ship(ship_params(
+            unit,
+            tree.as_ref().map(|t| UnitTree {
+                tree: t,
+                prefix: "",
+            }),
+        )),
+    };
+    Ok(UnitClass {
+        name: entry.class_name.clone(),
+        model,
+        params,
+    })
+}
+
+/// The `unit_Ship` or `unit_Submarine` tree of a `.sim`; `None` (logged) if the file is
+/// missing, unreadable or has none.
+fn read_unit_tree(vfs: &Vfs, path: &str) -> Option<PropertyTree> {
+    let bytes = vfs.read(path).ok()?;
+    let scene = match Scene::parse(&bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("{path}: {e}; using cfg values only");
+            return None;
+        }
+    };
+    let tree = scene.controllers.iter().find_map(|c| {
+        if c.class != "unit_Submarine" && c.class != "unit_Ship" {
+            return None;
+        }
+        controllers::decode(c).ok()?.tree().cloned()
+    });
+    if tree.is_none() {
+        tracing::debug!("{path}: no unit_Ship/unit_Submarine controller");
+    }
+    tree
+}
+
+/// A `unit_Ship` property set, at the top of a tree or embedded under `unit_Ship.`.
+#[derive(Clone, Copy)]
+struct UnitTree<'a> {
+    tree: &'a PropertyTree,
+    prefix: &'static str,
+}
+
+impl UnitTree<'_> {
+    /// A positive float at `path` below the prefix.
+    fn f(&self, path: &str) -> Option<f64> {
+        let v = self.tree.get(&format!("{}{path}", self.prefix))?;
+        let x = f64::from(v.as_f32().or_else(|| v.as_i32().map(|i| i as f32))?);
+        (x.is_finite() && x > 0.0).then_some(x)
+    }
+}
+
+/// A positive float from a tree path (no prefix).
+fn tree_f(tree: &PropertyTree, path: &str) -> Option<f64> {
+    UnitTree { tree, prefix: "" }.f(path)
+}
+
+/// A positive cfg float; tolerates a decimal comma (one mod cfg) and inline comments.
+fn cfg_f(section: &Section, key: &str) -> Option<f64> {
+    let raw = section.get(key)?;
+    let x = raw.trim().replace(',', ".").parse::<f64>().ok()?;
+    (x.is_finite() && x > 0.0).then_some(x)
+}
+
+fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
+    let f = |path: &str| sim.and_then(|s| s.f(path));
+    let length = cfg_f(unit, "Length").unwrap_or(50.0);
+    let beam = cfg_f(unit, "Width")
+        .or_else(|| cfg_f(unit, "Beam"))
+        .unwrap_or(length * 0.14);
+    let draught = cfg_f(unit, "Draft")
+        .or_else(|| f("obj_Hydro.Surfaced.draught"))
+        .unwrap_or(length * 0.06);
+    // Mass: `.sim` `obj_Hydro.mass` (tonnes, equals the displacement of ships), else
+    // `Surfaced.displacement` (submarines), else cfg `Displacement`, else a block
+    // coefficient estimate.
+    let tonnes = f("obj_Hydro.mass")
+        .or_else(|| f("obj_Hydro.Surfaced.displacement"))
+        .or_else(|| cfg_f(unit, "Displacement"))
+        .unwrap_or(0.55 * 1.025 * length * beam * draught);
+    let max_speed = f("Propulsion.max_speed")
+        .or_else(|| cfg_f(unit, "MaxSpeed"))
+        .unwrap_or(0.0);
+    let drag = |state: &str| HydroDrag {
+        lr: f(&format!("obj_Hydro.{state}.drag.LR")).unwrap_or(0.0),
+        ud: f(&format!("obj_Hydro.{state}.drag.UD")).unwrap_or(0.0),
+    };
+    ShipParams {
+        hull: HullDims {
+            length,
+            beam,
+            draught,
+        },
+        mast: cfg_f(unit, "Mast"),
+        mass: tonnes * 1000.0,
+        propulsion: Propulsion {
+            max_speed: max_speed * KNOT,
+            power: f("Propulsion.eng_power").unwrap_or(0.0) * HORSEPOWER,
+            rpm: f("Propulsion.eng_rpm").unwrap_or(0.0),
+        },
+        telegraph: Telegraph::STOCK,
+        rudder_drag: f("Rudders.drag").unwrap_or(0.0),
+        drag_surfaced: drag("Surfaced"),
+        drag_submerged: drag("Submerged"),
+        gc_height: sim
+            .and_then(|s| {
+                s.tree
+                    .get(&format!("{}obj_Hydro.gc_height", s.prefix))
+                    .and_then(Value::as_f32)
+            })
+            .map_or(0.0, f64::from),
+        unit_type: unit
+            .get_i64("UnitType")
+            .and_then(|t| i32::try_from(t).ok())
+            .unwrap_or(-1),
+        ..ShipParams::default()
+    }
+}
+
+fn submarine_params(ini: &Ini, unit: &Section, tree: Option<&PropertyTree>) -> SubmarineParams {
+    // A `unit_Submarine` tree embeds `unit_Ship`; a few mod boats carry a bare `unit_Ship`.
+    let ship_tree = tree.map(|t| UnitTree {
+        tree: t,
+        prefix: if t.class == "unit_Submarine" {
+            "unit_Ship."
+        } else {
+            ""
+        },
+    });
+    let mut ship = ship_params(unit, ship_tree);
+    if let Some(engine) = ini.section("EngineProperties") {
+        for (slot, key) in ship.telegraph.fractions.iter_mut().zip(Telegraph::KEYS) {
+            if let Some(x) = engine.get_f64(key) {
+                *slot = x;
+            }
+        }
+        if let Some(x) = engine.get_f64("BackEmergency") {
+            ship.telegraph.back_emergency = x;
+        }
+    }
+    let sub = |path: &str| tree.and_then(|t| tree_f(t, path));
+    let ship_f = |path: &str| ship_tree.and_then(|s| s.f(path));
+    let electric_speed = sub("E_propulsion.max_speed")
+        .or_else(|| cfg_f(unit, "MaxSpeedSubmerged"))
+        .unwrap_or(0.0);
+    let defaults = Depths::default();
+    let props = ini.section("Properties");
+    let depth = |key: &str, default: f64| props.and_then(|p| cfg_f(p, key)).unwrap_or(default);
+    let endurance = |state: &str| Endurance {
+        range: sub(&format!("Ranges.{state}.miles")).unwrap_or(0.0) * NAUTICAL_MILE,
+        speed: sub(&format!("Ranges.{state}.knots")).unwrap_or(0.0) * KNOT,
+    };
+    let submerged_tonnes =
+        ship_f("obj_Hydro.Submerged.displacement").unwrap_or(ship.mass / 1000.0 * 1.14);
+    SubmarineParams {
+        electric: Propulsion {
+            max_speed: electric_speed * KNOT,
+            power: sub("E_propulsion.eng_power").unwrap_or(0.0) * HORSEPOWER,
+            rpm: sub("E_propulsion.eng_rpm").unwrap_or(0.0),
+        },
+        submerged_mass: submerged_tonnes * 1000.0,
+        depths: Depths {
+            surface: depth("SurfaceDepth", defaults.surface),
+            periscope: depth("PeriscopeDepth", defaults.periscope),
+            snorkel: depth("SnorkelDepth", defaults.snorkel),
+            crash: depth("CrashDepth", defaults.crash),
+            max: depth("MaxDepth", defaults.max),
+            torpedo_launch: depth("TorpLaunchMaxDepth", defaults.torpedo_launch),
+        },
+        range_surfaced: endurance("Surfaced"),
+        range_submerged: endurance("Submerged"),
+        ballast_flood_speed: sub("Ballast.ManBT_flood_speed").unwrap_or(0.0),
+        dive_plane_drag: [
+            sub("Front_diveplane.drag").unwrap_or(0.0),
+            sub("Rear_diveplane.drag").unwrap_or(0.0),
+        ],
+        ship,
+    }
+}
+
+/// File stem of a virtual path.
+fn stem_of(path: &str) -> &str {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.rsplit_once('.').map_or(file, |(s, _)| s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn section(text: &str) -> Ini {
+        Ini::parse_str(text, Comments::for_extension("cfg"))
+    }
+
+    #[test]
+    fn cfg_values_and_telegraph() {
+        let ini = section(
+            "[Unit]\nClassName=SSTest\nMaxSpeed=17.0\nMaxSpeedSubmerged=7.6\nLength=67,4\n\
+             Width=5.3\n[Properties]\nCrashDepth=70;meters\nSurfaceDepth=5.8;meters\n\
+             [EngineProperties]\nAheadSlow=0.2\nBackFull=-0.5\n",
+        );
+        let p = submarine_params(&ini, ini.section("Unit").unwrap(), None);
+        assert!((p.ship.max_speed() - 17.0 * KNOT).abs() < 1e-12);
+        assert!((p.electric.max_speed - 7.6 * KNOT).abs() < 1e-12);
+        assert_eq!(p.ship.hull.length, 67.4);
+        assert_eq!(p.ship.hull.beam, 5.3);
+        assert_eq!(p.depths.crash, 70.0);
+        assert_eq!(p.depths.surface, 5.8);
+        assert_eq!(p.depths.max, 300.0);
+        assert_eq!(p.ship.telegraph.fractions[4], 0.2);
+        assert_eq!(p.ship.telegraph.fractions[0], -0.5);
+        assert_eq!(p.ship.telegraph.fractions[8], 1.0);
+        assert!(p.ship.mass > 0.0 && p.submerged_mass > p.ship.mass);
+    }
+
+    #[test]
+    fn stem() {
+        assert_eq!(stem_of("data/Sea/NX/NX.cfg"), "NX");
+    }
+}

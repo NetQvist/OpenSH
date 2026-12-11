@@ -1,0 +1,319 @@
+//! Mission loading on synthetic `.mis` text (authored here, not copied from the data).
+
+use opensh_core::coords::WorldPos;
+use opensh_sim::data::DataError;
+use opensh_sim::mission::mis::{self, MisError, ObjectiveKind};
+use opensh_sim::mission::{self, build_scenario, mission_frame_position};
+use opensh_sim::physics::{KNOT, ShipParams, SubmarineParams};
+use opensh_sim::state::ClassParams;
+use opensh_sim::{Side, UnitClass, UnitKind};
+
+const SAMPLE: &str = "\r
+[Mission]\r
+Title=Test convoy\r
+MissionType=0\r
+MissionDataType=0\r
+Year=1941\r
+Month=6\r
+Day=1\r
+Hour=12\r
+Minute=30\r
+Fog=1\r
+Clouds=2\r
+Precip=0\r
+WindHeading=90\r
+WindSpeed=7.000000\r
+SeaType=0\r
+Briefing=Line one; with a semicolon|Line two\r
+\r
+[Group 1]\r
+GroupName=Convoy\r
+CommandUnitName=Lead#1\r
+Category=0\r
+\r
+[Group 1.Unit 1]\r
+Name=Lead#1\r
+Class=Freighter\r
+Type=102\r
+Side=1\r
+Commander=0\r
+GameEntryDate=19380101\r
+GameExitDate=19451231\r
+Long=-2400000.000000\r
+Lat=6000000.000000\r
+Height=0.000000\r
+Heading=270.000000\r
+Speed=8.000000\r
+DelayMin=0\r
+\r
+[Group 1.Unit 1.Waypoint 1]\r
+Speed=8.000000\r
+Radius=0.000000\r
+Loop=-1\r
+LoopProbability=100\r
+Long=-2410000.000000\r
+Lat=6000000.000000\r
+Height=0.000000\r
+\r
+[Group 1.Unit 1.Waypoint 2]\r
+Speed=0.000000\r
+Radius=0.000000\r
+Loop=0\r
+LoopProbability=50\r
+Long=-2420000.000000\r
+Lat=6000000.000000\r
+Height=0.000000\r
+\r
+[Group 1.Unit 2]\r
+Name=Follower#1\r
+Class=Freighter\r
+Type=102\r
+Side=1\r
+Long=-2400000.000000\r
+Lat=6001000.000000\r
+Heading=270.000000\r
+Speed=8.000000\r
+\r
+[Unit 1]\r
+Name=Boat\r
+Class=SubClass\r
+Type=200\r
+Side=2\r
+Commander=1\r
+Long=-2401000.000000\r
+Lat=5999000.000000\r
+Height=0.000000\r
+Heading=0.000000\r
+Speed=0.000000\r
+\r
+[Unit 2]\r
+Name=Plane#1\r
+Class=Bomber\r
+Type=301\r
+Side=1\r
+Long=-2400000.000000\r
+Lat=6000000.000000\r
+\r
+[Unit 3]\r
+Name=Ghost#1\r
+Class=Unknown\r
+Type=4\r
+Side=0\r
+Long=-2400500.000000\r
+Lat=6000500.000000\r
+\r
+[Unit 4]\r
+Name=Late#1\r
+Class=Freighter\r
+Type=102\r
+Side=1\r
+GameEntryDate=19430101\r
+Long=-2400500.000000\r
+Lat=6000500.000000\r
+\r
+[Unit 5]\r
+Name=Escort#1\r
+Class=Freighter\r
+Type=102\r
+Side=0\r
+DelayMin=142560\r
+Long=-2400500.000000\r
+Lat=6000500.000000\r
+\r
+[RndGroup 1]\r
+GroupName=Traffic\r
+\r
+[RndGroup 1.Waypoint 1]\r
+Long=0\r
+Lat=0\r
+\r
+[Objective 1]\r
+ObjName=Sink\r
+Obj=0\r
+ObjType=0\r
+RenownAwarded=100\r
+ClassName=Freighter\r
+No=2\r
+\r
+[Trigger 1]\r
+TrigName=T\r
+Type=1\r
+Time=5\r
+\r
+[EditorParams]\r
+InitLongOff=0.000000\r
+InitLatOff=0.000000\r
+ZoomIndex=0\r
+";
+
+fn hand_class(name: &str) -> Result<UnitClass, DataError> {
+    let mut ship = ShipParams::default();
+    ship.propulsion.max_speed = 12.0 * KNOT;
+    let params = match name {
+        "Freighter" => ClassParams::Ship(ship),
+        "SubClass" => ClassParams::Submarine(SubmarineParams {
+            ship,
+            ..SubmarineParams::default()
+        }),
+        _ => return Err(DataError::NotFound(name.to_string())),
+    };
+    Ok(UnitClass {
+        name: name.to_string(),
+        model: format!("data/{name}.dat"),
+        params,
+    })
+}
+
+#[test]
+fn parses_header_groups_units_and_objectives() {
+    let f = mis::parse(SAMPLE.as_bytes()).unwrap();
+    assert_eq!(f.header.title, "Test convoy");
+    assert_eq!((f.header.year, f.header.month, f.header.day), (1941, 6, 1));
+    assert_eq!((f.header.hour, f.header.minute), (12, 30));
+    assert_eq!(f.header.wind_speed, 7.0);
+    assert_eq!(f.groups.len(), 1);
+    assert_eq!(f.groups[0].units.len(), 2);
+    assert_eq!(f.groups[0].command_index(), 0);
+    let lead = &f.groups[0].units[0];
+    assert_eq!(lead.waypoints.len(), 2);
+    assert_eq!(lead.waypoints[1].loop_to, Some(0));
+    assert_eq!(lead.waypoints[1].loop_probability, 50);
+    assert_eq!(lead.waypoints[0].loop_to, None);
+    assert_eq!(f.units.len(), 5);
+    assert!(f.units[0].commander);
+    assert_eq!(
+        f.objectives[0].kind,
+        ObjectiveKind::DestroyClass {
+            class: "Freighter".into(),
+            count: 2
+        }
+    );
+    assert_eq!(f.ignored.get("RndGroup"), Some(&2));
+    assert_eq!(f.ignored.get("Trigger"), Some(&1));
+}
+
+#[test]
+fn builds_scenario_with_player_origin_and_skips() {
+    let f = mis::parse(SAMPLE.as_bytes()).unwrap();
+    let s = build_scenario(&f, 1, hand_class, |_| None);
+    let r = &s.report;
+    assert_eq!(r.spawned, 3, "{r:?}");
+    assert_eq!(r.unsupported, 1);
+    assert_eq!(r.missing_classes.get("Unknown"), Some(&1));
+    assert_eq!(r.out_of_service, 1);
+    assert_eq!(r.delayed, 1);
+    assert_eq!(r.skipped(), 4);
+    assert_eq!(s.start_utc, (1941, 6, 1, 12, 30, 0));
+    // Origin = the player's start: -20 E (= 20 W), 49.991667 N.
+    assert!((s.origin_lat_lon.1 - (-2_401_000.0 / 120_000.0)).abs() < 1e-9);
+    assert!((s.origin_lat_lon.0 - 5_999_000.0 / 120_000.0).abs() < 1e-9);
+
+    let st = &s.state;
+    let player = st.player().unwrap();
+    assert_eq!(st.units[player.index()].kind, UnitKind::Submarine);
+    assert_eq!(st.units[player.index()].side, Side::Axis);
+    assert_eq!(st.bodies[player.index()].position, glam::DVec3::ZERO);
+    assert!(st.ai.helmsman(player).is_none());
+
+    // The lead: 1000 m east and 1000 m north of the player.
+    let lead = st.units.iter().position(|u| u.name == "Lead#1").unwrap();
+    let body = st.bodies[lead];
+    assert!((body.position.x - 1000.0).abs() < 1e-6);
+    assert!((body.position.z + 1000.0).abs() < 1e-6);
+    assert!((body.heading - 270f64.to_radians()).abs() < 1e-12);
+    assert!((body.speed - 8.0 * KNOT).abs() < 1e-12);
+    let h = st.ai.helmsman(opensh_sim::UnitId(lead as u32)).unwrap();
+    assert_eq!(h.route.waypoints.len(), 2);
+    assert_eq!(h.route.waypoints[1].speed, None, "speed 0 keeps the speed");
+    assert_eq!(
+        h.route.waypoints[1].jump.map(|j| (j.to, j.probability)),
+        Some((0, 50))
+    );
+
+    // The follower copies the lead's path, shifted by its station (1000 m further north).
+    let fol = st
+        .units
+        .iter()
+        .position(|u| u.name == "Follower#1")
+        .unwrap();
+    let hf = st.ai.helmsman(opensh_sim::UnitId(fol as u32)).unwrap();
+    let d = hf.route.waypoints[0].position - h.route.waypoints[0].position;
+    assert!((d.x).abs() < 1e-6 && (d.z + 1000.0).abs() < 1e-6, "{d}");
+}
+
+#[test]
+fn frame_conversion_matches_the_map_scale() {
+    let origin = WorldPos::from_mission(-2_400_000.0, 6_000_000.0, 0.0);
+    let p = mission_frame_position(origin, -2_400_000.0 + 1200.0, 6_000_000.0 + 600.0, -30.0);
+    assert!((p.x - 1200.0).abs() < 1e-9);
+    assert!((p.z + 600.0).abs() < 1e-9);
+    assert_eq!(p.y, -30.0);
+    // Across the date line the short way round.
+    let east = WorldPos::from_mission(179.99 * 120_000.0, 0.0, 0.0);
+    let q = mission_frame_position(east, -179.99 * 120_000.0, 0.0, 0.0);
+    assert!((q.x - 2400.0).abs() < 1e-6, "{q}");
+}
+
+#[test]
+fn missing_mission_section_is_an_error() {
+    assert_eq!(
+        mis::parse(b"[Unit 1]\r\nClass=X\r\n").unwrap_err(),
+        MisError::NoMissionSection
+    );
+}
+
+#[test]
+fn malformed_input_never_panics() {
+    let cases: Vec<Vec<u8>> = vec![
+        Vec::new(),
+        b"[Mission]".to_vec(),
+        b"[Mission]\nYear=abc\nMonth=99\nDay=-4\nHour=1e9\n".to_vec(),
+        b"[Mission]\n[Unit x]\n[Unit 1.Waypoint 1]\nLong=nan\n[Group 1.Unit 1.Waypoint 1]\n[...]\n[Unit 2]\nClass=A\nLong=inf\nLat=1\n".to_vec(),
+        b"[Mission]\n[Unit 1]\nClass=Freighter\nType=102\nLong=1\nLat=2\n[Unit 1.Waypoint 1]\nLoop=999999999999\nLong=3\nLat=4\n[Unit 1.Waypoint 2]\nLoop=-7\nLoopProbability=500\nLong=5\n".to_vec(),
+        b"[Mission]\n[Group 9.Unit 3]\nClass=Freighter\nType=102\nLong=0\nLat=0\n[Group 9]\nCommandUnitName=nobody\n".to_vec(),
+        vec![0xFF, 0x00, b'[', b']', b'=', 0x92, b'\n', b'['],
+        SAMPLE.as_bytes()[..SAMPLE.len() / 2].to_vec(),
+    ];
+    for (i, bytes) in cases.iter().enumerate() {
+        if let Ok(f) = mis::parse(bytes) {
+            let s = build_scenario(&f, i as u64, hand_class, |_| None);
+            assert!(
+                s.state.bodies.iter().all(|b| b.position.is_finite()),
+                "case {i}"
+            );
+        }
+    }
+    // Every prefix of the sample.
+    for end in 0..SAMPLE.len() {
+        if let Ok(f) = mis::parse(&SAMPLE.as_bytes()[..end]) {
+            let _ = build_scenario(&f, 0, hand_class, |_| None);
+        }
+    }
+}
+
+#[test]
+fn load_mission_reports_missing_files() {
+    let vfs = opensh_vfs::Vfs::default();
+    assert!(matches!(
+        mission::load_mission(&vfs, "data/none.mis", 0),
+        Err(mission::MissionError::NotFound(_))
+    ));
+}
+
+#[test]
+fn slice_scenario_without_data_uses_stand_ins() {
+    let vfs = opensh_vfs::Vfs::default();
+    let s = mission::slice_scenario(&vfs, 3).unwrap();
+    assert_eq!(s.start_utc, (1941, 6, 1, 12, 0, 0));
+    assert!((s.origin_lat_lon.0 - 50.0).abs() < 1e-12);
+    assert!((s.origin_lat_lon.1 + 20.0).abs() < 1e-12);
+    let st = &s.state;
+    assert_eq!(st.units.len(), 2);
+    let player = st.player().unwrap();
+    assert_eq!(st.class_of(player).name, mission::SLICE_PLAYER_CLASS);
+    let merchant = opensh_sim::UnitId(1);
+    assert_eq!(st.class_of(merchant).name, mission::SLICE_MERCHANT_CLASS);
+    let range = st.bodies[1].position.length();
+    assert!((range - 3000.0).abs() < 1e-6);
+    assert!(st.ai.helmsman(merchant).is_some());
+}

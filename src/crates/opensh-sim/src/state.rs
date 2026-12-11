@@ -1,0 +1,212 @@
+//! The simulation state (ADR 0016): unit registry, kinematic bodies and one table per
+//! system, all dense and indexed by [`UnitId`].
+//!
+//! Frame: `f64` metres in the mission-local tangent frame with the engine axes (ADR 0011):
+//! +X east, +Y up (0 = sea level, negative = below), −Z north. Headings are compass
+//! radians: 0 = north, π/2 = east.
+
+use glam::DVec3;
+
+use crate::time::Tick;
+use crate::{ai, damage, physics, sensors, weapons};
+
+/// A unit's index in every table (spawn order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnitId(pub u32);
+
+impl UnitId {
+    /// The table index.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// Index into [`SimState::classes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ClassId(pub u32);
+
+/// What a unit is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnitKind {
+    /// A submarine (the player's boat or an AI one).
+    Submarine,
+    /// A surface ship (merchant or warship).
+    Ship,
+    /// A running torpedo.
+    Torpedo,
+}
+
+/// Which side a unit fights for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    /// The player's side.
+    Axis,
+    /// The player's enemies.
+    Allies,
+    /// Neutral shipping.
+    Neutral,
+}
+
+/// Static parameters of a unit type, shared by all units of that class.
+#[derive(Debug, Clone)]
+pub struct UnitClass {
+    /// Class name as in the data (e.g. the unit folder name).
+    pub name: String,
+    /// Virtual path of the unit's model (`.dat`) for rendering.
+    pub model: String,
+    /// Kind-specific parameters.
+    pub params: ClassParams,
+}
+
+/// Kind-specific class parameters; each owned by its system module.
+#[derive(Debug, Clone)]
+pub enum ClassParams {
+    /// Surface ship.
+    Ship(physics::ShipParams),
+    /// Submarine.
+    Submarine(physics::SubmarineParams),
+    /// Torpedo.
+    Torpedo(weapons::TorpedoParams),
+}
+
+/// Registry entry of one unit.
+#[derive(Debug, Clone)]
+pub struct UnitInfo {
+    /// Display name (e.g. from the mission).
+    pub name: String,
+    /// What it is.
+    pub kind: UnitKind,
+    /// Side.
+    pub side: Side,
+    /// Its class.
+    pub class: ClassId,
+    /// The player's own boat.
+    pub player: bool,
+    /// False once sunk or (for torpedoes) detonated or run out.
+    pub alive: bool,
+    /// When it was spawned.
+    pub spawned: Tick,
+}
+
+/// Kinematic state: what physics writes and everything else reads.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Body {
+    /// Position of the unit's reference point (metres, mission frame; y = 0 at sea level).
+    pub position: DVec3,
+    /// Compass heading in radians (0 = north, π/2 = east).
+    pub heading: f64,
+    /// Speed through the water along the heading in m/s (negative = astern).
+    pub speed: f64,
+    /// Vertical speed in m/s (positive = up).
+    pub vertical_speed: f64,
+    /// Rate of turn in rad/s (positive = to starboard).
+    pub turn_rate: f64,
+    /// Pitch in radians (positive = bow up).
+    pub pitch: f64,
+    /// Roll in radians (positive = starboard side down).
+    pub roll: f64,
+}
+
+impl Body {
+    /// Unit vector of the heading in the mission frame (north = −Z, east = +X).
+    pub fn forward(&self) -> DVec3 {
+        DVec3::new(self.heading.sin(), 0.0, -self.heading.cos())
+    }
+
+    /// Depth of the reference point below sea level in metres (negative above).
+    pub fn depth(&self) -> f64 {
+        -self.position.y
+    }
+}
+
+/// The whole simulation state.
+#[derive(Debug, Clone, Default)]
+pub struct SimState {
+    /// Current time.
+    pub tick: Tick,
+    /// Seed for all simulation randomness (duds, AI choices); derive per-use streams from
+    /// it and the tick so results never depend on call order across systems.
+    pub seed: u64,
+    /// Unit classes.
+    pub classes: Vec<UnitClass>,
+    /// Unit registry.
+    pub units: Vec<UnitInfo>,
+    /// Kinematic bodies, one per unit.
+    pub bodies: Vec<Body>,
+    /// Physics state (engines, rudder, ballast), one row per unit.
+    pub physics: physics::PhysicsState,
+    /// Weapons state (tubes, torpedo runs).
+    pub weapons: weapons::WeaponsState,
+    /// Damage state (hull, flooding).
+    pub damage: damage::DamageState,
+    /// Sensor state (contacts).
+    pub sensors: sensors::SensorState,
+    /// AI state (helmsmen, waypoints).
+    pub ai: ai::AiState,
+}
+
+impl SimState {
+    /// An empty state with a random seed for the scenario.
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            ..Self::default()
+        }
+    }
+
+    /// Registers a class and returns its id.
+    pub fn add_class(&mut self, class: UnitClass) -> ClassId {
+        self.classes.push(class);
+        ClassId(self.classes.len() as u32 - 1)
+    }
+
+    /// The class of a unit.
+    pub fn class_of(&self, unit: UnitId) -> &UnitClass {
+        &self.classes[self.units[unit.index()].class.0 as usize]
+    }
+
+    /// The player's boat, if any.
+    pub fn player(&self) -> Option<UnitId> {
+        self.units
+            .iter()
+            .position(|u| u.player)
+            .map(|i| UnitId(i as u32))
+    }
+
+    /// Spawns a unit: adds a row to every table (each system initialises its own row from
+    /// the class) and returns the new id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn(
+        &mut self,
+        name: impl Into<String>,
+        kind: UnitKind,
+        side: Side,
+        class: ClassId,
+        player: bool,
+        body: Body,
+    ) -> UnitId {
+        let id = UnitId(self.units.len() as u32);
+        self.units.push(UnitInfo {
+            name: name.into(),
+            kind,
+            side,
+            class,
+            player,
+            alive: true,
+            spawned: self.tick,
+        });
+        self.bodies.push(body);
+        let class = self.classes[class.0 as usize].clone();
+        self.physics.on_spawn(id, &class);
+        self.weapons.on_spawn(id, &class);
+        self.damage.on_spawn(id, &class);
+        self.sensors.on_spawn(id, &class);
+        self.ai.on_spawn(id, &class);
+        id
+    }
+
+    /// Ids of all units, in order.
+    pub fn ids(&self) -> impl Iterator<Item = UnitId> + use<> {
+        (0..self.units.len() as u32).map(UnitId)
+    }
+}

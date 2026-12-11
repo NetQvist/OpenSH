@@ -1,0 +1,241 @@
+//! Class parameters of ships and submarines (filled by `data::load_unit_class` from the unit
+//! `.cfg` and the `unit_Ship`/`unit_Submarine` trees of the `.sim`; `notes/formats/sim.md`,
+//! `notes/formats/cfg.md`, `notes/content/submarines.md`). SI units throughout.
+
+use crate::command::EngineOrder;
+
+/// One knot in m/s.
+pub const KNOT: f64 = 1852.0 / 3600.0;
+/// One nautical mile in metres.
+pub const NAUTICAL_MILE: f64 = 1852.0;
+/// One (metric/shaft) horsepower in watts, for `eng_power` (data values match historical
+/// horsepower figures, e.g. 3200 for the Type VIIC diesels; Likely).
+pub const HORSEPOWER: f64 = 745.7;
+
+/// Main hull dimensions for hit boxes, sensors and effects.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HullDims {
+    /// Length overall in metres (cfg `Length`).
+    pub length: f64,
+    /// Beam in metres (cfg `Width`).
+    pub beam: f64,
+    /// Surfaced draught (keel below the waterline) in metres (cfg `Draft`, else `.sim`
+    /// `Surfaced.draught`, else estimated as 6 % of the length).
+    pub draught: f64,
+}
+
+/// Speed fraction of the maximum per telegraph position (cfg `[EngineProperties]`).
+///
+/// The nine [`EngineOrder`]s map to the cfg keys `BackFull`, `BackStandard`, `BackSlow`,
+/// `AllStop`, `AheadSlow`, `AheadOneThird`, `AheadStandard`, `AheadFull`, `AheadFlank`.
+/// The tenth key `BackEmergency` has no order yet (kept in [`Telegraph::back_emergency`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Telegraph {
+    /// Fractions in [`EngineOrder`] declaration order (full astern … flank).
+    pub fractions: [f64; 9],
+    /// `BackEmergency` (stock −0.66), not reachable through [`EngineOrder`].
+    pub back_emergency: f64,
+}
+
+impl Telegraph {
+    /// The stock table, shared by all eight stock boats; also used for surface ships
+    /// (their cfgs have no `[EngineProperties]`).
+    pub const STOCK: Telegraph = Telegraph {
+        fractions: [-0.53, -0.40, -0.26, 0.0, 0.40, 0.57, 0.80, 0.94, 1.0],
+        back_emergency: -0.66,
+    };
+
+    /// The cfg keys in [`EngineOrder`] declaration order.
+    pub const KEYS: [&'static str; 9] = [
+        "BackFull",
+        "BackStandard",
+        "BackSlow",
+        "AllStop",
+        "AheadSlow",
+        "AheadOneThird",
+        "AheadStandard",
+        "AheadFull",
+        "AheadFlank",
+    ];
+
+    /// The signed fraction of the maximum speed for `order`.
+    pub fn fraction(&self, order: EngineOrder) -> f64 {
+        self.fractions[order_index(order)]
+    }
+}
+
+impl Default for Telegraph {
+    fn default() -> Self {
+        Self::STOCK
+    }
+}
+
+/// Index of an order in [`Telegraph::fractions`].
+pub fn order_index(order: EngineOrder) -> usize {
+    match order {
+        EngineOrder::FullAstern => 0,
+        EngineOrder::HalfAstern => 1,
+        EngineOrder::SlowAstern => 2,
+        EngineOrder::Stop => 3,
+        EngineOrder::Slow => 4,
+        EngineOrder::OneThird => 5,
+        EngineOrder::Standard => 6,
+        EngineOrder::Full => 7,
+        EngineOrder::Flank => 8,
+    }
+}
+
+/// One propulsion plant: maximum speed and power.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Propulsion {
+    /// Maximum speed at `AheadFlank` in m/s.
+    pub max_speed: f64,
+    /// Engine power in watts (0 = unknown; the default time constant is used).
+    pub power: f64,
+    /// Propeller revolutions per minute at maximum (raw `eng_rpm`, for sound/animation).
+    pub rpm: f64,
+}
+
+/// Raw `obj_Hydro` drag factors (`drag.LR` along the hull, `drag.UD` vertical); meaning
+/// Unknown, kept for later models.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HydroDrag {
+    /// `drag.LR`.
+    pub lr: f64,
+    /// `drag.UD`.
+    pub ud: f64,
+}
+
+/// Surface ship parameters (also the surfaced part of a submarine).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShipParams {
+    /// Hull dimensions.
+    pub hull: HullDims,
+    /// Mast height above the waterline in metres (cfg `Mast`; `None` where the cfg has
+    /// none, e.g. stock submarines).
+    pub mast: Option<f64>,
+    /// Mass in kg (surfaced displacement).
+    pub mass: f64,
+    /// Main propulsion (diesels/turbines) with `max_speed` = surfaced flank speed.
+    pub propulsion: Propulsion,
+    /// Telegraph table.
+    pub telegraph: Telegraph,
+    /// Largest rudder angle in radians (tuning constant, not in the data).
+    pub max_rudder: f64,
+    /// Raw `Rudders.drag` (meaning Unknown).
+    pub rudder_drag: f64,
+    /// Raw surfaced `obj_Hydro` drag factors.
+    pub drag_surfaced: HydroDrag,
+    /// Raw submerged `obj_Hydro` drag factors.
+    pub drag_submerged: HydroDrag,
+    /// Height of the centre of gravity (`obj_Hydro.gc_height`, metres; Likely).
+    pub gc_height: f64,
+    /// Unit type code (cfg `UnitType`; `notes/content/units.md`): 0–16 warships and
+    /// props, 100–105 merchants/civilian, 200/203 submarines; −1 if missing.
+    pub unit_type: i32,
+}
+
+impl Default for ShipParams {
+    fn default() -> Self {
+        Self {
+            hull: HullDims {
+                length: 50.0,
+                beam: 8.0,
+                draught: 3.0,
+            },
+            mast: None,
+            mass: 1.0e6,
+            propulsion: Propulsion {
+                max_speed: 10.0 * KNOT,
+                power: 0.0,
+                rpm: 0.0,
+            },
+            telegraph: Telegraph::STOCK,
+            max_rudder: super::model::MAX_RUDDER,
+            rudder_drag: 0.0,
+            drag_surfaced: HydroDrag::default(),
+            drag_submerged: HydroDrag::default(),
+            gc_height: 0.0,
+            unit_type: -1,
+        }
+    }
+}
+
+impl ShipParams {
+    /// True for merchant and civilian types (`UnitType` 100–105: replenishment, tanker,
+    /// cargo, troop transport, coastal vessel, environmental).
+    pub fn is_merchant(&self) -> bool {
+        (100..=105).contains(&self.unit_type)
+    }
+
+    /// True for warship types (`UnitType` 0–13: patrol craft … auxiliary cruiser).
+    pub fn is_warship(&self) -> bool {
+        (0..=13).contains(&self.unit_type)
+    }
+
+    /// Maximum (flank) surfaced speed in m/s.
+    pub fn max_speed(&self) -> f64 {
+        self.propulsion.max_speed
+    }
+}
+
+/// Depths of a submarine, keel depths in metres as the depth gauge shows them
+/// (cfg `[Properties]`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Depths {
+    /// Keel depth when surfaced (`SurfaceDepth`; stock VIIC 5.8).
+    pub surface: f64,
+    /// Periscope depth (`PeriscopeDepth`; stock VIIC 12).
+    pub periscope: f64,
+    /// Snorkel depth (`SnorkelDepth`).
+    pub snorkel: f64,
+    /// Crash-dive depth (`CrashDepth`; stock 70, the manual's crash dive to 70 m).
+    pub crash: f64,
+    /// Deepest depth the helmsman goes to (`MaxDepth`; stock 300).
+    pub max: f64,
+    /// Deepest torpedo launch (`TorpLaunchMaxDepth`).
+    pub torpedo_launch: f64,
+}
+
+impl Default for Depths {
+    fn default() -> Self {
+        Self {
+            surface: 5.8,
+            periscope: 12.0,
+            snorkel: 10.0,
+            crash: 70.0,
+            max: 300.0,
+            torpedo_launch: 20.0,
+        }
+    }
+}
+
+/// Endurance at an economical speed (`Ranges`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Endurance {
+    /// Distance in metres.
+    pub range: f64,
+    /// At this speed in m/s.
+    pub speed: f64,
+}
+
+/// Submarine parameters (from `unit_Submarine` and the boat `.cfg`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SubmarineParams {
+    /// The surface-ship part (diesels, surfaced hull).
+    pub ship: ShipParams,
+    /// Electric propulsion with `max_speed` = submerged flank speed.
+    pub electric: Propulsion,
+    /// Submerged mass in kg (submerged displacement).
+    pub submerged_mass: f64,
+    /// Depths.
+    pub depths: Depths,
+    /// Surfaced endurance (fuel), e.g. VIIC 6500 nm at 12 kt.
+    pub range_surfaced: Endurance,
+    /// Submerged endurance (battery), e.g. VIIC 80 nm at 4 kt.
+    pub range_submerged: Endurance,
+    /// Raw `Ballast.ManBT_flood_speed` (units Unknown).
+    pub ballast_flood_speed: f64,
+    /// Raw `Front_diveplane.drag` / `Rear_diveplane.drag` (meaning Unknown).
+    pub dive_plane_drag: [f64; 2],
+}

@@ -1,0 +1,568 @@
+//! Torpedo tubes, torpedo runs and hits (owner: weapons). Model and open values:
+//! `documentation/simulation.md`, section "Weapons".
+//!
+//! - [`load`]: torpedo classes (`amun_Torpedo` family in the torpedo library `.sim`) and
+//!   submarine torpedo fits (tubes, default load, reload times, launch depth) from the data.
+//! - [`run`]: the motion of a running torpedo and the hull hit test (pure functions).
+//! - This module: the weapons table ([`WeaponsState`]), fire orders and the per-tick update.
+//!
+//! Submarine fits are registered by class name ([`WeaponsState::register_fit`]) before the
+//! boat is spawned; [`WeaponsState::on_spawn`] then loads its tubes. Torpedo classes are
+//! added to [`SimState::classes`] lazily, at the first shot of each type.
+
+pub mod load;
+pub mod run;
+
+use std::collections::HashMap;
+
+use glam::DVec3;
+use opensh_vfs::Vfs;
+
+use crate::command::{Command, Order};
+use crate::data::DataError;
+use crate::event::{SimEvent, SimEventKind};
+use crate::state::{Body, ClassId, ClassParams, SimState, UnitClass, UnitId, UnitKind};
+use crate::time::{DT, TICKS_PER_SECOND};
+
+pub use load::{SubmarineFit, load_submarine_fit, load_torpedo_classes};
+pub use run::{Hull, TorpedoRun};
+
+pub use crate::physics::KNOT;
+
+/// Shallowest running depth in metres (manual: "actual minimum running depth is 3 m").
+pub const MIN_RUNNING_DEPTH: f64 = 3.0;
+/// Deepest depth setting in metres (manual: the TDC depth dial reads 0-25 m).
+pub const MAX_RUNNING_DEPTH: f64 = 25.0;
+/// GUESS: run distance in metres before the pistol is armed (the manual names an arming
+/// distance but gives no figure). To be measured in the original.
+pub const ARMING_DISTANCE: f64 = 250.0;
+/// GUESS: radius of the gyro turn in metres (not in the data). To be measured.
+pub const TURN_RADIUS: f64 = 100.0;
+/// GUESS: depth of the tubes below the boat's reference point in metres.
+pub const TUBE_DEPTH: f64 = 3.0;
+
+/// Motion sub-steps per tick for running torpedoes (ADR 0016: a fixed count).
+pub const SUBSTEPS: u32 = 4;
+
+/// How a torpedo class steers after its straight run (from the controller class).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Guidance {
+    /// `amun_Torpedo`: straight runner (gyro and depth keeper).
+    Straight,
+    /// `amun_FaTorpedo`: ladder pattern with selectable leg lengths in metres.
+    Pattern {
+        /// `Ladder[].leg_length`.
+        legs: Vec<f64>,
+    },
+    /// `amun_LuTorpedo`: programmable pattern after `straight_run` metres (Likely).
+    Programmed {
+        /// `straight_run`.
+        straight_run: f64,
+    },
+    /// `amun_AcousticTorpedo`: homing after `straight_run` metres (Likely).
+    Acoustic {
+        /// `straight_run`.
+        straight_run: f64,
+    },
+}
+
+/// Torpedo class parameters (from `amun_Torpedo` and its wrappers). SI units.
+///
+/// Only the straight run is simulated so far: pattern and homing torpedoes run straight.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TorpedoParams {
+    /// (speed m/s, range m) per speed setting (data: knots and metres).
+    pub speeds: Vec<(f64, f64)>,
+    /// `type`: the torpedo type index of `[TORPEDO_TYPEn]` and the boat loadouts.
+    pub type_index: i32,
+    /// Guidance family.
+    pub guidance: Guidance,
+    /// `depth`: default running depth in metres (Likely; 4 in every set).
+    pub default_depth: f64,
+    /// `max_dive_angle` in radians: steepest pitch while changing depth (Likely).
+    pub max_dive_angle: f64,
+    /// `max_turn_angle` in radians: largest gyro angle (manual: ±90° early, ±135° later).
+    pub max_gyro_angle: f64,
+    /// `Detonating.impulse`: warhead strength in data units (passed on in `Explosion`).
+    pub impulse: f64,
+    /// Turn radius in metres ([`TURN_RADIUS`], a guess).
+    pub turn_radius: f64,
+    /// Arming distance in metres ([`ARMING_DISTANCE`], a guess).
+    pub arming_distance: f64,
+}
+
+impl Default for TorpedoParams {
+    fn default() -> Self {
+        Self {
+            speeds: Vec::new(),
+            type_index: 0,
+            guidance: Guidance::Straight,
+            default_depth: 4.0,
+            max_dive_angle: 20f64.to_radians(),
+            max_gyro_angle: 135f64.to_radians(),
+            impulse: 0.0,
+            turn_radius: TURN_RADIUS,
+            arming_distance: ARMING_DISTANCE,
+        }
+    }
+}
+
+impl TorpedoParams {
+    /// (speed, range) of a speed setting; out-of-range settings use the last one.
+    pub fn setting(&self, index: u8) -> Option<(f64, f64)> {
+        let i = (index as usize).min(self.speeds.len().checked_sub(1)?);
+        Some(self.speeds[i])
+    }
+}
+
+/// One tube as the player's instruments show it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TubeView {
+    /// Tube index.
+    pub index: u8,
+    /// Stern tube (fires astern).
+    pub stern: bool,
+    /// Torpedo class name loaded, if any.
+    pub loaded: Option<String>,
+    /// Seconds until reloaded (0 = ready or empty).
+    pub reload_seconds: f64,
+}
+
+/// Rules that come from the difficulty settings rather than the unit data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WeaponsConfig {
+    /// Chance that an armed torpedo fails to detonate on contact, 0..1. The data has a
+    /// `DudTorpedoes` switch but no rate: 0 until measured.
+    pub dud_chance: f64,
+    /// Factor on reload times (1 = the data's times; `RealisticReload` off may shorten
+    /// them, amount Unknown).
+    pub reload_factor: f64,
+}
+
+impl Default for WeaponsConfig {
+    fn default() -> Self {
+        Self {
+            dud_chance: 0.0,
+            reload_factor: 1.0,
+        }
+    }
+}
+
+/// One tube of a launcher.
+#[derive(Debug, Clone, PartialEq)]
+struct Tube {
+    stern: bool,
+    /// Index into [`Launcher::kinds`].
+    loaded: Option<usize>,
+    /// Torpedo being loaded (index into kinds) and ticks left.
+    reloading: Option<(usize, u32)>,
+}
+
+/// The torpedo system of one boat.
+#[derive(Debug, Clone)]
+struct Launcher {
+    tubes: Vec<Tube>,
+    /// Torpedo classes this boat carries.
+    kinds: Vec<UnitClass>,
+    /// Internal reserves of the bow and stern rooms (indices into kinds).
+    fore_reserve: Vec<usize>,
+    aft_reserve: Vec<usize>,
+    fore_reload_ticks: u32,
+    aft_reload_ticks: u32,
+}
+
+/// Weapons table: one row per unit.
+#[derive(Debug, Clone, Default)]
+pub struct WeaponsState {
+    /// Difficulty-dependent rules.
+    pub config: WeaponsConfig,
+    launchers: Vec<Option<Launcher>>,
+    runs: Vec<Option<TorpedoRun>>,
+    hulls: Vec<Option<Hull>>,
+    fits: HashMap<String, SubmarineFit>,
+}
+
+impl WeaponsState {
+    /// Registers the torpedo fit of a submarine class (by [`UnitClass::name`],
+    /// case-insensitive); boats of that class spawned later get its tubes and load.
+    pub fn register_fit(&mut self, class_name: &str, fit: SubmarineFit) {
+        self.fits.insert(class_name.to_ascii_lowercase(), fit);
+    }
+
+    /// Adds the row of a new unit.
+    pub fn on_spawn(&mut self, id: UnitId, class: &UnitClass) {
+        debug_assert_eq!(id.index(), self.launchers.len());
+        let fit = match class.params {
+            ClassParams::Submarine(_) => self.fits.get(&class.name.to_ascii_lowercase()),
+            _ => None,
+        };
+        let hull = class_hull(class);
+        let launcher = fit.map(|f| Launcher::new(f, self.config.reload_factor));
+        if matches!(class.params, ClassParams::Submarine(_)) && fit.is_none() {
+            tracing::debug!(class = %class.name, "submarine without a registered torpedo fit");
+        }
+        self.launchers.push(launcher);
+        self.runs.push(None);
+        self.hulls.push(hull);
+    }
+
+    /// The tubes of a unit (empty for units without tubes).
+    pub fn tubes(&self, id: UnitId) -> Vec<TubeView> {
+        let Some(Some(l)) = self.launchers.get(id.index()) else {
+            return Vec::new();
+        };
+        l.tubes
+            .iter()
+            .enumerate()
+            .map(|(i, t)| TubeView {
+                index: i as u8,
+                stern: t.stern,
+                loaded: t.loaded.map(|k| l.kinds[k].name.clone()),
+                reload_seconds: t
+                    .reloading
+                    .map_or(0.0, |(_, n)| n as f64 / TICKS_PER_SECOND as f64),
+            })
+            .collect()
+    }
+
+    /// Torpedoes left in the internal reserves of a unit (bow room, stern room).
+    pub fn reserves(&self, id: UnitId) -> (usize, usize) {
+        match self.launchers.get(id.index()) {
+            Some(Some(l)) => (l.fore_reserve.len(), l.aft_reserve.len()),
+            _ => (0, 0),
+        }
+    }
+
+    /// The run state of a torpedo unit.
+    pub fn run(&self, id: UnitId) -> Option<&TorpedoRun> {
+        self.runs.get(id.index())?.as_ref()
+    }
+
+    /// The hull box used for hit tests of a unit.
+    pub fn hull(&self, id: UnitId) -> Option<Hull> {
+        *self.hulls.get(id.index())?
+    }
+
+    /// Overrides the hull box of a unit (until physics provides hull dimensions, and for
+    /// tests).
+    pub fn set_hull(&mut self, id: UnitId, hull: Hull) {
+        self.hulls[id.index()] = Some(hull);
+    }
+}
+
+impl Launcher {
+    fn new(fit: &SubmarineFit, reload_factor: f64) -> Self {
+        let ticks = |s: f64| (s * reload_factor * TICKS_PER_SECOND as f64).round() as u32;
+        let tubes = fit
+            .tubes
+            .iter()
+            .enumerate()
+            .map(|(i, loaded)| Tube {
+                stern: i >= fit.fore_tubes as usize,
+                loaded: *loaded,
+                reloading: None,
+            })
+            .collect();
+        Self {
+            tubes,
+            kinds: fit.kinds.clone(),
+            fore_reserve: fit.fore_reserve.clone(),
+            aft_reserve: fit.aft_reserve.clone(),
+            fore_reload_ticks: ticks(fit.fore_reload_seconds),
+            aft_reload_ticks: ticks(fit.aft_reload_seconds),
+        }
+    }
+
+    /// Starts reloading an empty tube from its room's reserve, preferring `kind`.
+    fn start_reload(&mut self, tube: usize, kind: usize) {
+        let t = &self.tubes[tube];
+        if t.loaded.is_some() || t.reloading.is_some() {
+            return;
+        }
+        let (reserve, ticks) = if t.stern {
+            (&mut self.aft_reserve, self.aft_reload_ticks)
+        } else {
+            (&mut self.fore_reserve, self.fore_reload_ticks)
+        };
+        let pick = reserve
+            .iter()
+            .position(|&k| k == kind)
+            .or(if reserve.is_empty() { None } else { Some(0) });
+        if let Some(p) = pick {
+            let k = reserve.remove(p);
+            self.tubes[tube].reloading = Some((k, ticks.max(1)));
+        }
+    }
+
+    fn tick_reloads(&mut self) {
+        for t in &mut self.tubes {
+            if let Some((k, n)) = t.reloading {
+                if n <= 1 {
+                    t.reloading = None;
+                    t.loaded = Some(k);
+                } else {
+                    t.reloading = Some((k, n - 1));
+                }
+            }
+        }
+    }
+}
+
+/// Hull box of a class from its physics hull dimensions.
+fn class_hull(class: &UnitClass) -> Option<Hull> {
+    match &class.params {
+        ClassParams::Ship(p) => Some(Hull::from_dims(&p.hull)),
+        ClassParams::Submarine(p) => Some(Hull::from_dims(&p.ship.hull)),
+        ClassParams::Torpedo(_) => None,
+    }
+}
+
+/// Applies a fire order: if the tube is loaded and the boat is shallow enough, spawns a
+/// torpedo unit and emits [`SimEventKind::TorpedoFired`]. Other orders are ignored.
+pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent>) {
+    let Command::Fire {
+        tube,
+        course,
+        depth,
+        speed_setting,
+    } = order.command
+    else {
+        return;
+    };
+    let shooter = order.unit;
+    let body = state.bodies[shooter.index()];
+    let Some(Some(launcher)) = state.weapons.launchers.get_mut(shooter.index()) else {
+        return;
+    };
+    let Some(t) = launcher.tubes.get(tube as usize) else {
+        return;
+    };
+    let Some(kind) = t.loaded else {
+        tracing::debug!(?shooter, tube, "fire order ignored: tube not loaded");
+        return;
+    };
+    if let ClassParams::Submarine(sub) =
+        &state.classes[state.units[shooter.index()].class.0 as usize].params
+        && sub.keel_depth(&body) > sub.depths.torpedo_launch
+    {
+        tracing::debug!(
+            ?shooter,
+            tube,
+            keel = sub.keel_depth(&body),
+            "too deep to fire"
+        );
+        return;
+    }
+    let class = launcher.kinds[kind].clone();
+    let ClassParams::Torpedo(params) = &class.params else {
+        return;
+    };
+    let Some((speed, range)) = params.setting(speed_setting) else {
+        return;
+    };
+    let stern = t.stern;
+    launcher.tubes[tube as usize].loaded = None;
+    launcher.start_reload(tube as usize, kind);
+
+    let launch_heading = if stern {
+        body.heading + std::f64::consts::PI
+    } else {
+        body.heading
+    };
+    let gyro = run::wrap_angle(course - launch_heading)
+        .clamp(-params.max_gyro_angle, params.max_gyro_angle);
+    let half_length = state.weapons.hulls[shooter.index()].map_or(0.0, |h| h.length / 2.0);
+    let dir = DVec3::new(launch_heading.sin(), 0.0, -launch_heading.cos());
+    let mut position = body.position + dir * half_length;
+    position.y = -(body.depth().max(0.0) + TUBE_DEPTH);
+    let torpedo_body = Body {
+        position,
+        heading: run::wrap_angle(launch_heading),
+        speed,
+        ..Body::default()
+    };
+    let run = TorpedoRun {
+        shooter,
+        course: run::wrap_angle(launch_heading + gyro),
+        depth: depth.clamp(MIN_RUNNING_DEPTH, MAX_RUNNING_DEPTH),
+        speed,
+        range,
+        travelled: 0.0,
+    };
+    let class_id = torpedo_class_id(state, &class);
+    let side = state.units[shooter.index()].side;
+    let id = state.spawn(
+        class.name.clone(),
+        UnitKind::Torpedo,
+        side,
+        class_id,
+        false,
+        torpedo_body,
+    );
+    state.weapons.runs[id.index()] = Some(run);
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::TorpedoFired {
+            shooter,
+            torpedo: id,
+            tube,
+        },
+    });
+}
+
+/// The registered class id of a torpedo class, adding it at its first use.
+fn torpedo_class_id(state: &mut SimState, class: &UnitClass) -> ClassId {
+    let found = state.classes.iter().position(|c| {
+        c.name == class.name
+            && matches!(c.params, ClassParams::Torpedo(_))
+            && c.model == class.model
+    });
+    match found {
+        Some(i) => ClassId(i as u32),
+        None => state.add_class(class.clone()),
+    }
+}
+
+/// Advances reloads and running torpedoes by one tick; resolves hits and run-outs.
+pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    for l in state.weapons.launchers.iter_mut().flatten() {
+        l.tick_reloads();
+    }
+    for i in 0..state.units.len() {
+        let id = UnitId(i as u32);
+        if !state.units[i].alive || state.units[i].kind != UnitKind::Torpedo {
+            continue;
+        }
+        let Some(mut torpedo) = state.weapons.runs[i].clone() else {
+            continue;
+        };
+        let ClassParams::Torpedo(params) = &state.class_of(id).params else {
+            continue;
+        };
+        let params = params.clone();
+        let mut body = state.bodies[i];
+        let targets = targets(state, id);
+        let outcome = run::advance(&mut body, &mut torpedo, &params, &targets, DT, SUBSTEPS);
+        state.bodies[i] = body;
+        state.weapons.runs[i] = Some(torpedo);
+        let tick = state.tick;
+        match outcome {
+            run::Outcome::Running => {}
+            run::Outcome::RanOut => {
+                state.units[i].alive = false;
+                state.bodies[i].speed = 0.0;
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::TorpedoRanOut { torpedo: id },
+                });
+            }
+            run::Outcome::Contact {
+                target,
+                position,
+                armed,
+            } => {
+                state.units[i].alive = false;
+                state.bodies[i].speed = 0.0;
+                let dud = !armed || roll(state.seed, tick.0, id) < state.weapons.config.dud_chance;
+                if dud {
+                    events.push(SimEvent {
+                        tick,
+                        kind: SimEventKind::TorpedoDud {
+                            torpedo: id,
+                            target,
+                        },
+                    });
+                } else {
+                    events.push(SimEvent {
+                        tick,
+                        kind: SimEventKind::TorpedoHit {
+                            torpedo: id,
+                            target,
+                            position,
+                        },
+                    });
+                    events.push(SimEvent {
+                        tick,
+                        kind: SimEventKind::Explosion {
+                            position,
+                            strength: params.impulse,
+                        },
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Live ships and submarines with a hull, in id order, except the torpedo itself.
+fn targets(state: &SimState, torpedo: UnitId) -> Vec<run::Target> {
+    state
+        .ids()
+        .filter(|&t| t != torpedo)
+        .filter_map(|t| {
+            let u = &state.units[t.index()];
+            if !u.alive || u.kind == UnitKind::Torpedo {
+                return None;
+            }
+            Some(run::Target {
+                id: t,
+                body: state.bodies[t.index()],
+                hull: state.weapons.hulls[t.index()]?,
+            })
+        })
+        .collect()
+}
+
+/// A uniform number in [0, 1) from the scenario seed, the tick and the unit (no call-order
+/// dependence; ADR 0016).
+fn roll(seed: u64, tick: u64, unit: UnitId) -> f64 {
+    let mut x = seed ^ tick.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (u64::from(unit.0) << 32);
+    // splitmix64 finaliser.
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    (x >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Loads a torpedo class by name (called through `data::load_torpedo_class`).
+///
+/// `name` is the torpedo's designation as derived from its library node (e.g. `G7a_TI`,
+/// `G7e_TII`; see [`load::torpedo_designation`]), case-insensitive, or its type index as
+/// decimal text (`"0"`, `"2"`).
+pub fn load_torpedo_class(vfs: &Vfs, name: &str) -> Result<UnitClass, DataError> {
+    let classes = load_torpedo_classes(vfs)?;
+    let by_type = name.trim().parse::<i32>().ok();
+    classes
+        .into_iter()
+        .find(|c| {
+            c.name.eq_ignore_ascii_case(name)
+                || matches!((&c.params, by_type), (ClassParams::Torpedo(p), Some(t)) if p.type_index == t)
+        })
+        .ok_or_else(|| DataError::NotFound(name.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roll_is_uniform_and_deterministic() {
+        let a = roll(7, 100, UnitId(3));
+        assert_eq!(a, roll(7, 100, UnitId(3)));
+        assert_ne!(a, roll(7, 101, UnitId(3)));
+        let mean: f64 = (0..10_000).map(|t| roll(1, t, UnitId(2))).sum::<f64>() / 10_000.0;
+        assert!((mean - 0.5).abs() < 0.02, "{mean}");
+    }
+
+    #[test]
+    fn setting_clamps_to_last() {
+        let p = TorpedoParams {
+            speeds: vec![(15.0, 5000.0), (20.0, 3000.0)],
+            ..TorpedoParams::default()
+        };
+        assert_eq!(p.setting(0), Some((15.0, 5000.0)));
+        assert_eq!(p.setting(9), Some((20.0, 3000.0)));
+        assert_eq!(TorpedoParams::default().setting(0), None);
+    }
+}

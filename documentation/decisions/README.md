@@ -20,3 +20,4 @@ new one. Name: `NNNN-short-title.md`.
 | 0013 | Simulation math: accuracy and performance | Accepted |
 | 0014 | World coordinates: the data's flat map metres, f64 `WorldPos`, f32 local frames | Accepted |
 | 0015 | Ocean wave model: spectrum, FFT cascades, one deterministic field for simulation and rendering | Accepted |
+| 0016 | Simulation core: state tables, fixed tick order, orders, events, snapshots | Accepted |

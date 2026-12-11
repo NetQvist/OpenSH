@@ -1,0 +1,476 @@
+//! Scenarios: single missions from `.mis` files and the built-in slice scenario (owner:
+//! mission; design in `documentation/simulation.md`, "Missions").
+//!
+//! [`load_mission`] reads a mission through the VFS ([`mis::parse`]), picks the mission
+//! frame's origin (the player's start), converts every position with
+//! [`mission_frame_position`], spawns the ships and submarines whose classes load
+//! (`data::load_unit_class`, cached per class name; a missing class skips its units with a
+//! warning) and gives every non-player unit an AI [`Route`].
+
+pub mod mis;
+
+use std::collections::{BTreeMap, HashMap};
+
+use glam::DVec3;
+use opensh_core::coords::{GeoPos, WorldPos};
+use opensh_vfs::{Vfs, VfsError};
+
+use crate::ai::{Jump, PathEnd, Route, Waypoint};
+use crate::data::{self, DataError, UnitCatalog};
+use crate::physics::{KNOT, Propulsion, ShipParams, SubmarineParams};
+use crate::state::{Body, ClassId, ClassParams, Side, SimState, UnitClass, UnitKind};
+use crate::weapons::{self, SubmarineFit};
+
+pub use mis::{MisFile, MisUnit};
+
+/// A loaded scenario: the initial state plus what the world/renderer need.
+#[derive(Debug, Clone)]
+pub struct Scenario {
+    /// Initial simulation state (units spawned, AI waypoints set).
+    pub state: SimState,
+    /// Mission start, UTC: (year, month, day, hour, minute, second). The files' start time
+    /// is taken as UTC (whether it is local time is not known).
+    pub start_utc: (i32, u32, u32, u32, u32, u32),
+    /// Latitude/longitude in degrees of the mission frame's origin.
+    pub origin_lat_lon: (f64, f64),
+    /// Mission title (empty for the built-in scenario).
+    pub title: String,
+    /// Weather at the start.
+    pub weather: Weather,
+    /// What was loaded and what was skipped.
+    pub report: LoadReport,
+}
+
+/// Starting weather from the `[Mission]` header (levels as in the file).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Weather {
+    /// Fog level 0..3.
+    pub fog: i64,
+    /// Cloud cover 0..2.
+    pub clouds: i64,
+    /// Precipitation 0..2.
+    pub precip: i64,
+    /// Wind direction, compass degrees as written (from or towards is not known).
+    pub wind_heading_deg: f64,
+    /// Wind speed, m/s.
+    pub wind_speed: f64,
+}
+
+/// Counts of what a mission load did.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LoadReport {
+    /// Units spawned.
+    pub spawned: usize,
+    /// Classes that failed to load, with the number of units skipped for each.
+    pub missing_classes: BTreeMap<String, usize>,
+    /// Units skipped because their type is not simulated yet (aircraft, land, ordnance).
+    pub unsupported: usize,
+    /// Units skipped because the mission date lies outside their entry/exit dates.
+    pub out_of_service: usize,
+    /// Units skipped because they start delayed (spawned by events; not supported yet).
+    pub delayed: usize,
+    /// Units dropped by the parser (no class or position).
+    pub malformed: usize,
+    /// Sections not used, by kind (random groups, triggers, events, ...).
+    pub ignored_sections: BTreeMap<String, usize>,
+    /// Objectives parsed (not evaluated yet).
+    pub objectives: usize,
+}
+
+impl LoadReport {
+    /// Units skipped for any reason.
+    pub fn skipped(&self) -> usize {
+        self.missing_classes.values().sum::<usize>()
+            + self.unsupported
+            + self.out_of_service
+            + self.delayed
+            + self.malformed
+    }
+}
+
+/// Errors while loading a mission.
+#[derive(Debug, thiserror::Error)]
+pub enum MissionError {
+    /// The file is missing.
+    #[error("mission `{0}` not found")]
+    NotFound(String),
+    /// Malformed or unsupported content.
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// A mission file position (`Long`, `Lat` in map metres, `Height` in metres) in the mission
+/// frame whose origin is `origin` (ADR 0014: map space is flat, so this is the wrapped
+/// difference; `y` = height).
+pub fn mission_frame_position(origin: WorldPos, long: f64, lat: f64, height: f64) -> DVec3 {
+    origin.delta_to(WorldPos::from_mission(long, lat, height))
+}
+
+/// Loads a single mission by virtual path.
+pub fn load_mission(vfs: &Vfs, path: &str, seed: u64) -> Result<Scenario, MissionError> {
+    load_mission_with(vfs, &UnitCatalog::build(vfs), path, seed)
+}
+
+/// [`load_mission`] with a unit catalogue built once (for loading many missions).
+pub fn load_mission_with(
+    vfs: &Vfs,
+    catalog: &UnitCatalog,
+    path: &str,
+    seed: u64,
+) -> Result<Scenario, MissionError> {
+    let bytes = vfs.read(path).map_err(|e| match e {
+        VfsError::NotFound(_) => MissionError::NotFound(path.to_string()),
+        other => MissionError::Invalid(other.to_string()),
+    })?;
+    let file = mis::parse(&bytes).map_err(|e| MissionError::Invalid(format!("{path}: {e}")))?;
+    let year = file.header.year;
+    let scenario = build_scenario(
+        &file,
+        seed,
+        |name| catalog.load(vfs, name),
+        |name| submarine_fit(vfs, name, year),
+    );
+    let r = &scenario.report;
+    tracing::info!(
+        path,
+        spawned = r.spawned,
+        skipped = r.skipped(),
+        missing_classes = r.missing_classes.len(),
+        ignored_sections = r.ignored_sections.values().sum::<usize>(),
+        "mission loaded"
+    );
+    Ok(scenario)
+}
+
+/// Kind of a unit from its mission `Type` code (`notes/formats/mis.md`): ships 0..199,
+/// submarines 200..299; `None` for aircraft, land units and ordnance.
+fn kind_of_type(type_code: i64) -> Option<UnitKind> {
+    match type_code {
+        0..=199 => Some(UnitKind::Ship),
+        200..=299 => Some(UnitKind::Submarine),
+        _ => None,
+    }
+}
+
+fn side_of(code: i64) -> Side {
+    match code {
+        1 => Side::Allies,
+        2 => Side::Axis,
+        _ => Side::Neutral,
+    }
+}
+
+/// The torpedo fit (tubes and load) of a submarine class in `year`; `None` with a warning
+/// if it cannot be loaded (the boat then has no tubes).
+pub fn submarine_fit(vfs: &Vfs, class_name: &str, year: i32) -> Option<SubmarineFit> {
+    weapons::load_submarine_fit(vfs, class_name, year)
+        .inspect_err(|e| {
+            tracing::warn!(class = class_name, error = %e, "submarine fit not loaded; no tubes");
+        })
+        .ok()
+}
+
+/// Adds a class to the state; for a submarine first registers its torpedo fit from
+/// `load_fit`, so that boats spawned with it get their tubes.
+fn add_class_with_fit(
+    state: &mut SimState,
+    class: UnitClass,
+    load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
+) -> ClassId {
+    if matches!(class.params, ClassParams::Submarine(_))
+        && let Some(fit) = load_fit(&class.name)
+    {
+        state.weapons.register_fit(&class.name, fit);
+    }
+    state.add_class(class)
+}
+
+/// Builds a scenario from a parsed mission; `load_class` resolves class names and
+/// `load_fit` the torpedo fits of submarine classes (the VFS loaders in [`load_mission`],
+/// hand-built values in tests). Never fails: whatever cannot be used is counted in the
+/// [`LoadReport`].
+pub fn build_scenario(
+    file: &MisFile,
+    seed: u64,
+    mut load_class: impl FnMut(&str) -> Result<UnitClass, DataError>,
+    mut load_fit: impl FnMut(&str) -> Option<SubmarineFit>,
+) -> Scenario {
+    let h = &file.header;
+    let mut report = LoadReport {
+        malformed: file.dropped_units.len(),
+        ignored_sections: file.ignored.clone(),
+        objectives: file.objectives.len(),
+        ..LoadReport::default()
+    };
+
+    // Origin: the player's start, else the first unit, else 0 E / 0 N.
+    let anchor = file
+        .all_units()
+        .find(|u| u.commander)
+        .or_else(|| file.all_units().next());
+    let origin = anchor.map_or(WorldPos::ORIGIN, |u| {
+        WorldPos::from_mission(u.long, u.lat, 0.0).wrapped()
+    });
+    let geo = origin.to_geo();
+
+    let mut state = SimState::new(seed);
+    let mut classes: HashMap<String, Option<ClassId>> = HashMap::new();
+    let date = h.date_code();
+    let mut player_taken = false;
+
+    let groups = file
+        .groups
+        .iter()
+        .map(|g| (g.units.as_slice(), Some(g.command_index())));
+    let singles = file.units.iter().map(|u| (std::slice::from_ref(u), None));
+    for (units, command) in groups.chain(singles) {
+        let leader = command.and_then(|i| units.get(i));
+        for unit in units {
+            let Some(type_kind) = kind_of_type(unit.type_code) else {
+                report.unsupported += 1;
+                continue;
+            };
+            if (unit.entry_date > 0 && unit.entry_date > date)
+                || (unit.exit_date > 0 && unit.exit_date < date)
+            {
+                report.out_of_service += 1;
+                continue;
+            }
+            if unit.delay_min > 0 {
+                report.delayed += 1;
+                continue;
+            }
+            let class_id = *classes.entry(unit.class.clone()).or_insert_with(|| {
+                match load_class(&unit.class) {
+                    Ok(class) => Some(add_class_with_fit(&mut state, class, &mut load_fit)),
+                    Err(e) => {
+                        tracing::warn!(class = %unit.class, error = %e, "unit class not loaded; its units are skipped");
+                        None
+                    }
+                }
+            });
+            let Some(class_id) = class_id else {
+                *report
+                    .missing_classes
+                    .entry(unit.class.clone())
+                    .or_default() += 1;
+                continue;
+            };
+            // The class decides; the mission's type code only filters.
+            let kind = match &state.classes[class_id.0 as usize].params {
+                ClassParams::Ship(_) => UnitKind::Ship,
+                ClassParams::Submarine(_) => UnitKind::Submarine,
+                ClassParams::Torpedo(_) => {
+                    report.unsupported += 1;
+                    continue;
+                }
+            };
+            if kind != type_kind {
+                tracing::debug!(class = %unit.class, ?kind, ?type_kind, "class kind differs from the mission type code");
+            }
+            let player = unit.commander && kind == UnitKind::Submarine && !player_taken;
+            player_taken |= player;
+
+            let position = mission_frame_position(origin, unit.long, unit.lat, unit.height);
+            let body = Body {
+                position,
+                heading: unit
+                    .heading_deg
+                    .to_radians()
+                    .rem_euclid(std::f64::consts::TAU),
+                speed: unit.speed_kn * KNOT,
+                ..Body::default()
+            };
+            let name = if unit.name.is_empty() {
+                unit.class.clone()
+            } else {
+                unit.name.clone()
+            };
+            let id = state.spawn(name, kind, side_of(unit.side), class_id, player, body);
+            report.spawned += 1;
+            if player {
+                continue;
+            }
+
+            // Group members without their own path follow the command unit's path, keeping
+            // their station (start offset from the command unit).
+            let (path, offset) = match leader {
+                Some(l) if unit.waypoints.is_empty() && !std::ptr::eq(l, unit) => (
+                    &l.waypoints,
+                    position - mission_frame_position(origin, l.long, l.lat, l.height),
+                ),
+                _ => (&unit.waypoints, DVec3::ZERO),
+            };
+            let mut route = route_from(path, origin, offset, unit.speed_kn * KNOT);
+            if kind == UnitKind::Submarine && unit.height < 0.0 {
+                route.depth = Some(-unit.height);
+            }
+            state.ai.set_route(id, route);
+        }
+    }
+
+    Scenario {
+        state,
+        start_utc: (h.year, h.month, h.day, h.hour, h.minute, 0),
+        origin_lat_lon: (geo.lat, geo.lon),
+        title: h.title.clone(),
+        weather: Weather {
+            fog: h.fog,
+            clouds: h.clouds,
+            precip: h.precip,
+            wind_heading_deg: h.wind_heading_deg,
+            wind_speed: h.wind_speed,
+        },
+        report,
+    }
+}
+
+/// An AI route from mission waypoints. A waypoint `Speed` of 0 keeps the current speed
+/// (`documentation/simulation.md`, "Missions"); `Loop` (a 0-based waypoint index) becomes a
+/// jump; the route holds course after the last waypoint.
+fn route_from(
+    waypoints: &[mis::MisWaypoint],
+    origin: WorldPos,
+    offset: DVec3,
+    initial_speed: f64,
+) -> Route {
+    let usable: Vec<&mis::MisWaypoint> = waypoints
+        .iter()
+        .filter(|w| w.long.is_finite() && w.lat.is_finite())
+        .collect();
+    let count = usable.len();
+    let points = usable
+        .iter()
+        .map(|w| {
+            let mut position = mission_frame_position(origin, w.long, w.lat, 0.0) + offset;
+            position.y = 0.0;
+            Waypoint {
+                position,
+                speed: (w.speed_kn > 0.0).then_some(w.speed_kn * KNOT),
+                jump: w.loop_to.and_then(|to| {
+                    let to = usize::try_from(to).ok()?;
+                    (to < count).then_some(Jump {
+                        to,
+                        probability: w.loop_probability.clamp(0, 100) as u8,
+                    })
+                }),
+            }
+        })
+        .collect();
+    let mut route = Route::new(points, initial_speed);
+    route.end = PathEnd::Hold;
+    route
+}
+
+/// Class name of the slice's player boat (stock Type VIIC).
+pub const SLICE_PLAYER_CLASS: &str = "SSTypeVIIC";
+/// Class name of the slice's merchant (stock C2 cargo ship, about 140 m, 6200 t).
+pub const SLICE_MERCHANT_CLASS: &str = "KLS";
+/// Start of the slice scenario, UTC.
+pub const SLICE_START_UTC: (i32, u32, u32, u32, u32, u32) = (1941, 6, 1, 12, 0, 0);
+/// Merchant speed in the slice, knots.
+pub const SLICE_MERCHANT_SPEED_KN: f64 = 8.0;
+
+/// Stand-in classes for the slice while `data::load_unit_class` cannot load them: the
+/// unit folder's model, the `.cfg` `MaxSpeed`/`MaxSpeedSubmerged` (knots) and the hull
+/// length from the unit catalogue (`notes/content/units.md`); everything else default.
+fn slice_fallback_class(vfs: &Vfs, name: &str) -> UnitClass {
+    let submarine = name == SLICE_PLAYER_CLASS;
+    let (model, max_kn, length) = if submarine {
+        ("data/Submarine/NSS_Uboat7c/NSS_Uboat7c.dat", 17.0, 67.0)
+    } else {
+        ("data/Sea/NKLS_/NKLS_.dat", 15.5, 140.5)
+    };
+    let mut ship = ShipParams::default();
+    ship.propulsion.max_speed = max_kn * KNOT;
+    ship.hull.length = length;
+    let params = if submarine {
+        ClassParams::Submarine(SubmarineParams {
+            ship,
+            electric: Propulsion {
+                max_speed: 7.6 * KNOT,
+                ..Propulsion::default()
+            },
+            ..SubmarineParams::default()
+        })
+    } else {
+        ClassParams::Ship(ship)
+    };
+    UnitClass {
+        name: name.to_string(),
+        model: if vfs.exists(model) {
+            model.to_string()
+        } else {
+            String::new()
+        },
+        params,
+    }
+}
+
+/// The built-in slice scenario: the player's Type VIIC and one merchant about 3 km off on a
+/// crossing course, North Atlantic, daylight. Used until mission loading covers the slice,
+/// and by tests.
+///
+/// Origin 50 N 20 W, 1941-06-01 12:00 UTC. The boat lies stopped at the origin, surfaced,
+/// heading north. The merchant starts 3 km away on bearing 045 and steers west (270) at
+/// 8 knots towards a waypoint 60 km on, so it crosses about 2.1 km ahead of the boat's bow
+/// after roughly 8.6 minutes; it holds that course afterwards.
+pub fn slice_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError> {
+    let origin = WorldPos::from_geo(GeoPos::new(-20.0, 50.0, 0.0));
+    let geo = origin.to_geo();
+    let mut state = SimState::new(seed);
+    let mut report = LoadReport::default();
+
+    let class = |state: &mut SimState, name: &str| {
+        let class = data::load_unit_class(vfs, name).unwrap_or_else(|e| {
+            tracing::warn!(class = name, error = %e, "slice class not loaded; using a stand-in");
+            slice_fallback_class(vfs, name)
+        });
+        add_class_with_fit(state, class, &mut |n| {
+            submarine_fit(vfs, n, SLICE_START_UTC.0)
+        })
+    };
+    let boat_class = class(&mut state, SLICE_PLAYER_CLASS);
+    let merchant_class = class(&mut state, SLICE_MERCHANT_CLASS);
+
+    state.spawn(
+        "Player",
+        UnitKind::Submarine,
+        Side::Axis,
+        boat_class,
+        true,
+        Body::default(),
+    );
+
+    let bearing = 45.0_f64.to_radians();
+    let start = DVec3::new(bearing.sin(), 0.0, -bearing.cos()) * 3000.0;
+    let speed = SLICE_MERCHANT_SPEED_KN * KNOT;
+    let heading = 270.0_f64.to_radians();
+    let merchant = state.spawn(
+        "Merchant",
+        UnitKind::Ship,
+        Side::Allies,
+        merchant_class,
+        false,
+        Body {
+            position: start,
+            heading,
+            speed,
+            ..Body::default()
+        },
+    );
+    let far = start + DVec3::new(heading.sin(), 0.0, -heading.cos()) * 60_000.0;
+    state
+        .ai
+        .set_route(merchant, Route::new(vec![Waypoint::new(far, speed)], speed));
+    report.spawned = 2;
+
+    Ok(Scenario {
+        state,
+        start_utc: SLICE_START_UTC,
+        origin_lat_lon: (geo.lat, geo.lon),
+        title: String::new(),
+        weather: Weather::default(),
+        report,
+    })
+}

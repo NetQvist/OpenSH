@@ -1,0 +1,441 @@
+//! AI helmsmen (owner: mission; design in `documentation/simulation.md`, "AI").
+//!
+//! A helmsman steers one AI unit along a [`Route`]: it gives course and telegraph orders
+//! through the normal [`Order`] path (exactly like the player), so physics treats AI and
+//! player units alike. Orders are only emitted when they change. Everything is a pure
+//! function of the state, the tick and [`SimState::seed`], so runs are deterministic.
+
+use glam::DVec3;
+
+use crate::command::{Command, EngineOrder, Order};
+use crate::event::SimEvent;
+use crate::physics::{SubmarineParams, Telegraph};
+use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId};
+use crate::time::{TICKS_PER_SECOND, Tick};
+
+/// Default distance in metres at which a waypoint counts as reached.
+pub const DEFAULT_ARRIVAL_RADIUS: f64 = 250.0;
+/// A waypoint abaft the beam and closer than this many arrival radii also counts as
+/// reached, so a unit whose turning circle is larger than the radius does not circle it.
+const OVERSHOOT_FACTOR: f64 = 4.0;
+/// Course changes smaller than this (radians, about 0.1 degree) are not re-ordered.
+const COURSE_EPSILON: f64 = 0.1_f64 * std::f64::consts::PI / 180.0;
+/// Speeds below this (m/s) mean "stop".
+const STOP_SPEED: f64 = 0.05;
+
+/// Ahead telegraph positions an AI helmsman chooses from.
+const AHEAD: [EngineOrder; 5] = [
+    EngineOrder::Slow,
+    EngineOrder::OneThird,
+    EngineOrder::Standard,
+    EngineOrder::Full,
+    EngineOrder::Flank,
+];
+
+/// One waypoint of a route.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Waypoint {
+    /// Position in the mission frame (metres; `y` is ignored).
+    pub position: DVec3,
+    /// Speed from this waypoint on, m/s (`None` = keep the current speed).
+    pub speed: Option<f64>,
+    /// On arrival, jump back to this waypoint index (0-based) with a probability.
+    pub jump: Option<Jump>,
+}
+
+impl Waypoint {
+    /// A waypoint with a speed and no jump.
+    pub fn new(position: DVec3, speed: f64) -> Self {
+        Self {
+            position,
+            speed: Some(speed),
+            jump: None,
+        }
+    }
+}
+
+/// A conditional jump back along the route (the mission files' `Loop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Jump {
+    /// Target waypoint index (0-based).
+    pub to: usize,
+    /// Chance in percent (0..=100).
+    pub probability: u8,
+}
+
+/// What a helmsman does after the last waypoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PathEnd {
+    /// Keep the last course and speed.
+    #[default]
+    Hold,
+    /// Stop the engines.
+    Stop,
+    /// Start again at the first waypoint.
+    Loop,
+}
+
+/// One leg of a zig-zag pattern.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ZigLeg {
+    /// Offset from the base course, radians (positive = to starboard).
+    pub offset: f64,
+    /// Duration in seconds.
+    pub seconds: f64,
+}
+
+/// A zig-zag pattern: legs repeated in order around the course to the next waypoint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZigZag {
+    /// The legs (an empty list or a zero total duration means no zig-zag).
+    pub legs: Vec<ZigLeg>,
+}
+
+impl ZigZag {
+    /// A simple symmetric pattern: 30 degrees to either side, 4 minutes per leg.
+    pub fn standard() -> Self {
+        let offset = 30.0_f64.to_radians();
+        Self {
+            legs: vec![
+                ZigLeg {
+                    offset,
+                    seconds: 240.0,
+                },
+                ZigLeg {
+                    offset: -offset,
+                    seconds: 240.0,
+                },
+            ],
+        }
+    }
+
+    /// The course offset `elapsed` seconds into the pattern.
+    pub fn offset_at(&self, elapsed: f64) -> f64 {
+        let period: f64 = self.legs.iter().map(|l| l.seconds.max(0.0)).sum();
+        if period.is_nan() || period <= 0.0 {
+            return 0.0;
+        }
+        let mut t = elapsed.max(0.0).rem_euclid(period);
+        for leg in &self.legs {
+            let len = leg.seconds.max(0.0);
+            if t < len {
+                return leg.offset;
+            }
+            t -= len;
+        }
+        self.legs.last().map_or(0.0, |l| l.offset)
+    }
+}
+
+/// What a helmsman follows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route {
+    /// Waypoints in order (may be empty: then the unit holds its course).
+    pub waypoints: Vec<Waypoint>,
+    /// Speed towards the first waypoint, m/s.
+    pub initial_speed: f64,
+    /// Behaviour after the last waypoint.
+    pub end: PathEnd,
+    /// Arrival radius in metres.
+    pub arrival_radius: f64,
+    /// Optional zig-zag around the course to the next waypoint.
+    pub zigzag: Option<ZigZag>,
+    /// Depth to keep (metres, submarines), if any.
+    pub depth: Option<f64>,
+}
+
+impl Route {
+    /// A route with defaults: hold at the end, default arrival radius, no zig-zag.
+    pub fn new(waypoints: Vec<Waypoint>, initial_speed: f64) -> Self {
+        Self {
+            waypoints,
+            initial_speed,
+            end: PathEnd::Hold,
+            arrival_radius: DEFAULT_ARRIVAL_RADIUS,
+            zigzag: None,
+            depth: None,
+        }
+    }
+}
+
+/// A helmsman's progress along its route.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Helmsman {
+    /// The route.
+    pub route: Route,
+    /// Index of the waypoint steered for.
+    pub next: usize,
+    /// True once the route has ended (`Hold` or `Stop`).
+    pub finished: bool,
+    /// Speed of the current leg, m/s.
+    pub leg_speed: f64,
+    /// Waypoints reached so far.
+    pub reached: u32,
+    started: Option<Tick>,
+    hold_course: Option<f64>,
+    last_course: Option<f64>,
+    last_telegraph: Option<EngineOrder>,
+    depth_ordered: bool,
+}
+
+impl Helmsman {
+    fn new(route: Route) -> Self {
+        Self {
+            leg_speed: route.initial_speed,
+            route,
+            next: 0,
+            finished: false,
+            reached: 0,
+            started: None,
+            hold_course: None,
+            last_course: None,
+            last_telegraph: None,
+            depth_ordered: false,
+        }
+    }
+}
+
+/// AI table: one row per unit (`None` = not AI-controlled).
+#[derive(Debug, Clone, Default)]
+pub struct AiState {
+    rows: Vec<Option<Helmsman>>,
+}
+
+impl AiState {
+    /// Adds the row of a new unit.
+    pub fn on_spawn(&mut self, _id: UnitId, _class: &UnitClass) {
+        self.rows.push(None);
+    }
+
+    /// Puts a unit under AI control with a route (replaces any previous one).
+    pub fn set_route(&mut self, id: UnitId, route: Route) {
+        if let Some(row) = self.rows.get_mut(id.index()) {
+            *row = Some(Helmsman::new(route));
+        }
+    }
+
+    /// Releases a unit from AI control.
+    pub fn clear(&mut self, id: UnitId) {
+        if let Some(row) = self.rows.get_mut(id.index()) {
+            *row = None;
+        }
+    }
+
+    /// The helmsman of a unit, if AI-controlled.
+    pub fn helmsman(&self, id: UnitId) -> Option<&Helmsman> {
+        self.rows.get(id.index()).and_then(Option::as_ref)
+    }
+}
+
+/// Compass bearing (radians, `[0, 2π)`) of the horizontal vector `d` (east = +X, north = −Z).
+pub fn bearing_of(d: DVec3) -> f64 {
+    d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU)
+}
+
+/// Signed smallest difference `a - b` of two angles, in `(-π, π]`.
+fn angle_diff(a: f64, b: f64) -> f64 {
+    let d = (a - b).rem_euclid(std::f64::consts::TAU);
+    if d > std::f64::consts::PI {
+        d - std::f64::consts::TAU
+    } else {
+        d
+    }
+}
+
+/// The ahead telegraph order whose nominal speed (`fraction × max_speed` from the class's
+/// table) is nearest `speed`; `Stop` for (near) zero or an unknown maximum.
+pub fn telegraph_for_speed(speed: f64, max_speed: f64, table: &Telegraph) -> EngineOrder {
+    if speed.is_nan() || speed <= STOP_SPEED || max_speed.is_nan() || max_speed <= 0.0 {
+        return EngineOrder::Stop;
+    }
+    let fraction = speed / max_speed;
+    let error = |o: EngineOrder| (table.fraction(o) - fraction).abs();
+    AHEAD.into_iter().fold(
+        AHEAD[0],
+        |best, o| if error(o) < error(best) { o } else { best },
+    )
+}
+
+/// Maximum speed (m/s) in the unit's current state and its telegraph table; `None` for
+/// classes that are not ships or submarines. Submerged boats use their electric motors.
+fn engine_of<'a>(class: &'a UnitClass, body: &Body) -> Option<(f64, &'a Telegraph)> {
+    match &class.params {
+        ClassParams::Ship(p) => Some((p.max_speed(), &p.telegraph)),
+        ClassParams::Submarine(p) if !SubmarineParams::surfaced(body) => {
+            Some((p.electric.max_speed, &p.ship.telegraph))
+        }
+        ClassParams::Submarine(p) => Some((p.ship.max_speed(), &p.ship.telegraph)),
+        ClassParams::Torpedo(_) => None,
+    }
+}
+
+/// A deterministic roll in `0..100` from the seed, tick, unit and waypoint (SplitMix64).
+fn roll_percent(seed: u64, tick: Tick, unit: UnitId, waypoint: usize) -> u8 {
+    let mut z = seed
+        ^ tick.0.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ u64::from(unit.0).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ (waypoint as u64).wrapping_mul(0x1656_67B1_9E37_79F9);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z % 100) as u8
+}
+
+/// Appends the orders AI-controlled units give this tick.
+pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<SimEvent>) {
+    let SimState {
+        tick,
+        seed,
+        classes,
+        units,
+        bodies,
+        ai,
+        ..
+    } = state;
+    for (index, row) in ai.rows.iter_mut().enumerate() {
+        let Some(h) = row else { continue };
+        let (Some(info), Some(body)) = (units.get(index), bodies.get(index)) else {
+            continue;
+        };
+        if !info.alive || info.player {
+            continue;
+        }
+        let id = UnitId(index as u32);
+        let Some(engine) = classes
+            .get(info.class.0 as usize)
+            .and_then(|c| engine_of(c, body))
+        else {
+            continue;
+        };
+        steer(h, id, *tick, *seed, body, engine, orders);
+    }
+}
+
+fn steer(
+    h: &mut Helmsman,
+    id: UnitId,
+    tick: Tick,
+    seed: u64,
+    body: &Body,
+    (max_speed, table): (f64, &Telegraph),
+    orders: &mut Vec<Order>,
+) {
+    let (position, heading) = (body.position, body.heading);
+    let started = *h.started.get_or_insert(tick);
+    let mut emit = |command| orders.push(Order { unit: id, command });
+
+    if !h.depth_ordered {
+        h.depth_ordered = true;
+        if let Some(depth) = h.route.depth {
+            emit(Command::Depth(depth));
+        }
+    }
+
+    // Advance past every waypoint reached (bounded, so a degenerate loop cannot spin).
+    let count = h.route.waypoints.len();
+    let radius = h.route.arrival_radius.max(1.0);
+    for _ in 0..=count {
+        if h.finished || h.next >= count {
+            break;
+        }
+        let wp = h.route.waypoints[h.next];
+        let d = wp.position - position;
+        let dist = d.x.hypot(d.z);
+        let abaft = angle_diff(bearing_of(d), heading).abs() > std::f64::consts::FRAC_PI_2;
+        if dist > radius && !(abaft && dist < radius * OVERSHOOT_FACTOR) {
+            break;
+        }
+        h.reached += 1;
+        if let Some(speed) = wp.speed {
+            h.leg_speed = speed;
+        }
+        let jump = wp
+            .jump
+            .filter(|j| j.to < count && roll_percent(seed, tick, id, h.next) < j.probability);
+        h.next = match jump {
+            Some(j) => j.to,
+            None => h.next + 1,
+        };
+        if h.next >= count {
+            match h.route.end {
+                PathEnd::Loop if count > 0 => h.next = 0,
+                PathEnd::Stop => {
+                    h.finished = true;
+                    h.leg_speed = 0.0;
+                }
+                _ => {
+                    h.finished = true;
+                    h.hold_course = Some(h.last_course.unwrap_or(heading));
+                }
+            }
+        }
+    }
+
+    let course = if !h.finished && h.next < count {
+        let d = h.route.waypoints[h.next].position - position;
+        let base = bearing_of(d);
+        let offset = h.route.zigzag.as_ref().map_or(0.0, |z| {
+            z.offset_at((tick.0.saturating_sub(started.0)) as f64 / f64::from(TICKS_PER_SECOND))
+        });
+        (base + offset).rem_euclid(std::f64::consts::TAU)
+    } else {
+        *h.hold_course.get_or_insert(heading)
+    };
+    if h.last_course
+        .is_none_or(|c| angle_diff(course, c).abs() > COURSE_EPSILON)
+    {
+        h.last_course = Some(course);
+        emit(Command::Course(course));
+    }
+
+    let telegraph = telegraph_for_speed(h.leg_speed, max_speed, table);
+    if h.last_telegraph != Some(telegraph) {
+        h.last_telegraph = Some(telegraph);
+        emit(Command::Telegraph(telegraph));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bearings_follow_the_compass() {
+        assert!((bearing_of(DVec3::new(0.0, 0.0, -1.0)) - 0.0).abs() < 1e-12);
+        assert!(
+            (bearing_of(DVec3::new(1.0, 0.0, 0.0)) - std::f64::consts::FRAC_PI_2).abs() < 1e-12
+        );
+        assert!((bearing_of(DVec3::new(0.0, 0.0, 1.0)) - std::f64::consts::PI).abs() < 1e-12);
+        assert!((angle_diff(0.1, std::f64::consts::TAU - 0.1) - 0.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn telegraph_picks_nearest_fraction() {
+        let t = &Telegraph::STOCK;
+        assert_eq!(telegraph_for_speed(0.0, 10.0, t), EngineOrder::Stop);
+        assert_eq!(telegraph_for_speed(4.0, 10.0, t), EngineOrder::Slow);
+        assert_eq!(telegraph_for_speed(5.5, 10.0, t), EngineOrder::OneThird);
+        assert_eq!(telegraph_for_speed(20.0, 10.0, t), EngineOrder::Flank);
+        assert_eq!(telegraph_for_speed(5.0, 0.0, t), EngineOrder::Stop);
+        assert_eq!(telegraph_for_speed(f64::NAN, 10.0, t), EngineOrder::Stop);
+    }
+
+    #[test]
+    fn zigzag_cycles_through_legs() {
+        let z = ZigZag::standard();
+        assert!(z.offset_at(0.0) > 0.0);
+        assert!(z.offset_at(300.0) < 0.0);
+        assert!(z.offset_at(500.0) > 0.0);
+        assert_eq!(ZigZag { legs: Vec::new() }.offset_at(10.0), 0.0);
+    }
+
+    #[test]
+    fn rolls_are_deterministic_and_spread() {
+        let a = roll_percent(7, Tick(10), UnitId(1), 2);
+        assert_eq!(a, roll_percent(7, Tick(10), UnitId(1), 2));
+        let distinct: std::collections::BTreeSet<u8> = (0..200)
+            .map(|t| roll_percent(7, Tick(t), UnitId(1), 2))
+            .collect();
+        assert!(distinct.len() > 50);
+    }
+}

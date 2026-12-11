@@ -1,0 +1,148 @@
+//! Real-data group `real_torpedoes`: torpedo classes and submarine torpedo fits of every
+//! data set. Run: `OPENSH_DATA=../assets/stock OPENSH_DATA_OAE=../assets/oae
+//! OPENSH_DATA_GWX=../assets/gwx cargo test -p opensh-sim --release --test real_torpedoes
+//! -- --ignored --nocapture`.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use opensh_sim::data::load_torpedo_class;
+use opensh_sim::state::ClassParams;
+use opensh_sim::weapons::{KNOT, load_submarine_fit, load_torpedo_classes};
+use opensh_vfs::Vfs;
+
+fn data_sets() -> Vec<(&'static str, Vfs)> {
+    let mut out = Vec::new();
+    for (label, var) in [
+        ("stock", "OPENSH_DATA"),
+        ("oae", "OPENSH_DATA_OAE"),
+        ("gwx", "OPENSH_DATA_GWX"),
+    ] {
+        if let Some(root) = std::env::var_os(var) {
+            let mut root = PathBuf::from(root);
+            if root.is_relative() {
+                root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(root);
+            }
+            out.push((label, Vfs::new([root]).expect("data root readable")));
+        }
+    }
+    if out.is_empty() {
+        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
+    }
+    out
+}
+
+#[test]
+#[ignore]
+fn real_torpedoes_classes() {
+    for (label, vfs) in data_sets() {
+        let start = Instant::now();
+        let classes = load_torpedo_classes(&vfs).expect("torpedo classes load");
+        // Stock and both mods: 11 torpedo controllers, type indices 0..=10, each once.
+        assert_eq!(classes.len(), 11, "{label}");
+        let mut types = Vec::new();
+        for c in &classes {
+            let ClassParams::Torpedo(p) = &c.params else {
+                panic!("not a torpedo class");
+            };
+            assert!(!p.speeds.is_empty());
+            assert!(p.speeds.iter().all(|&(s, r)| s > 0.0 && r > 0.0));
+            assert!(p.max_gyro_angle > 0.0 && p.impulse > 0.0);
+            types.push(p.type_index);
+            let speeds: Vec<String> = p
+                .speeds
+                .iter()
+                .map(|&(s, r)| format!("{:.1} kn/{r} m", s / KNOT))
+                .collect();
+            println!(
+                "{label} type {:2} {:16} {:?} depth {} gyro {:.0} deg impulse {} {}",
+                p.type_index,
+                c.name,
+                p.guidance,
+                p.default_depth,
+                p.max_gyro_angle.to_degrees(),
+                p.impulse,
+                speeds.join(", ")
+            );
+            let again = load_torpedo_class(&vfs, &c.name).expect("by name");
+            assert_eq!(again.name, c.name);
+        }
+        types.sort();
+        assert_eq!(types, (0..=10).collect::<Vec<_>>(), "{label}");
+        // The slice's torpedoes: steam (type 0) with three settings, electric (type 2).
+        let steam = load_torpedo_class(&vfs, "0").expect("type 0");
+        let ClassParams::Torpedo(p) = &steam.params else {
+            unreachable!()
+        };
+        assert_eq!(p.speeds.len(), 3, "{label}");
+        assert!(load_torpedo_class(&vfs, "2").is_ok());
+        println!(
+            "{label}: {} classes in {:?}",
+            classes.len(),
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn real_torpedoes_submarine_fits() {
+    for (label, vfs) in data_sets() {
+        let start = Instant::now();
+        let mut playable = 0;
+        let units: Vec<String> = vfs
+            .files_in("data/Submarine")
+            .into_iter()
+            .filter(|e| e.extension() == "cfg")
+            .filter_map(|e| {
+                let mut parts = e.path.rsplit('/');
+                let file = parts.next()?;
+                let folder = parts.next()?;
+                file[..file.len() - 4]
+                    .eq_ignore_ascii_case(folder)
+                    .then(|| folder.to_string())
+            })
+            .collect();
+        for unit in &units {
+            let fit = match load_submarine_fit(&vfs, unit, 1941) {
+                Ok(f) => f,
+                Err(e) => {
+                    println!("{label} {unit}: {e}");
+                    continue;
+                }
+            };
+            let loaded = fit.tubes.iter().filter(|t| t.is_some()).count();
+            if loaded > 0 {
+                playable += 1;
+            }
+            println!(
+                "{label} {unit} ({}): tubes {}+{} loaded {loaded}, reserve {}+{}, external {}+{}, \
+                 reload {:.0}/{:.0} s, kinds {:?}",
+                fit.class_name,
+                fit.fore_tubes,
+                fit.aft_tubes,
+                fit.fore_reserve.len(),
+                fit.aft_reserve.len(),
+                fit.fore_external.len(),
+                fit.aft_external.len(),
+                fit.fore_reload_seconds,
+                fit.aft_reload_seconds,
+                fit.kinds
+                    .iter()
+                    .map(|k| k.name.as_str())
+                    .collect::<Vec<_>>()
+            );
+        }
+        // The eight playable boats of every set have a default load.
+        assert!(playable >= 8, "{label}: {playable}");
+        // The slice's boat: 4 bow + 1 stern tube, 6 + 1 internal reserves (notes).
+        let vii = load_submarine_fit(&vfs, "SSTypeVIIC", 1940).expect("VIIC fit");
+        assert_eq!((vii.fore_tubes, vii.aft_tubes), (4, 1), "{label}");
+        assert_eq!(vii.tubes.len(), 5);
+        assert!(vii.tubes.iter().all(Option::is_some));
+        assert_eq!((vii.fore_reserve.len(), vii.aft_reserve.len()), (6, 1));
+        println!("{label}: {} units in {:?}", units.len(), start.elapsed());
+    }
+}

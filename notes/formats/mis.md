@@ -5,7 +5,7 @@
 | **Status** | Confirmed for syntax, section types and key sets (parsed in 302/302 files); Likely for most field meanings; a few fields Unknown (see Open questions). |
 | **Provenance** | Bytes of every `.mis` in `assets/{stock,oae,gwx}` (45 / 19 / 238 files); cross-checked against the unit-class files under `data/Roster/` and against the shipped mission-editor manual notes (`notes/manual/mission-editor-*.md`). No community documentation used. |
 | **Files** | Stock 45, OAE 19, GWX 238 (302 total). Under `data/SingleMissions/<Language>/<Mission>/`, `data/MultiMissions/<Language>/<Mission>/`, `data/NavalAcademy/<Course>/<Language>/<Mission>/`, `data/Campaigns/Campaign/` (3 layer files), `data/Menu/Patterns/` (3), `data/Museum/` (1). |
-| **OpenSH parser** | not yet (planned in `opensh-formats`) |
+| **OpenSH parser** | `opensh-sim::mission::mis` (single missions: header, groups, units, waypoints, objectives; other sections counted). Every stock/OAE/GWX single mission loads (`opensh-sim/tests/real_missions.rs`). Waypoint `Loop` is read as a 0-based waypoint index: every stock `Loop` value is 0 (42/42 ship waypoints with a loop; GWX 81/98). |
 
 ## Syntax (file level)
 

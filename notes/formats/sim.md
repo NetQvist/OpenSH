@@ -540,6 +540,8 @@ No properties; shore-defence marker.
 
 Ship physics: `obj_Hydro` (see there), `Propulsion` (`Propellers` = node-name list, `max_speed`, `max_force`, `eng_power`, `eng_rpm`), `Rudders` (`Objects` node-name list, `drag`, `prop_fact`). Cross-check with the paired unit `.cfg` (all sets, 457 bodies): `Propulsion.max_speed` equals `[Unit] MaxSpeed` (knots) in 355; `Surfaced.draught` equals `Draft` in 168 (many mod bodies hold 0); `Surfaced.displacement` equals `Displacement` in 46.
 
+Units (Likely, stock, 2026-12-11): `obj_Hydro.mass` is in tonnes on ships (it equals the displacement, e.g. 42343 for the largest battleship; submarines hold 0 and put the tonnage in `Surfaced`/`Submerged.displacement`, 761/865 for the VIIC, the manual's figures); `eng_power` is horsepower (VIIC 3200 diesel / 750 electric, destroyers 19000-72100: historical shaft-horsepower magnitudes); `max_speed` is knots. The mods retune `Propulsion.max_speed` without touching the cfg (VIIC: cfg 17.0 in all sets, `.sim` 17.0 / 17.7 / 18.2 in stock / OAE / GWX). Read by `opensh-sim::data` (`documentation/simulation.md`, "Unit data").
+
 457 bodies.
 
 | Property | Type | Values |

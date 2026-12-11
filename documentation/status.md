@@ -33,6 +33,12 @@
 - Auto-exposure (2026-12-11): GPU luminance histogram, trimmed log average, partial
   adaptation (strength 0.6) and eye-like temporal adaptation; no CPU readback in the frame;
   instant (deterministic) without a frame delta time; Manual mode reproduces the old output.
+- Simulation core (2026-12-12): `opensh-sim` (ADR 0016, `simulation.md`): 20 Hz integer
+  ticks, state tables, orders/events/snapshots; physics (telegraph, Nomoto steering, diving,
+  crash dive, battery), torpedoes (tubes and fits from the data, gyro, depth, hits, duds),
+  damage (compartment flooding, founder and plunge), visual sensors (Sim.cfg model),
+  `.mis` missions and AI helmsmen. Every ship/submarine class and single mission of
+  stock/OAE/GWX loads. Constants: data first, then history, then guesses (marked).
 - Ocean wave model (2026-12-11): `opensh-ocean` (ADR 0015): spectrum, own FFT, choppy
   cascades and a direct sampler for the simulation; textbook H_s/T_p verified; 3 × 256²
   evaluates in about 5 ms on 16 threads. Not yet rendered.

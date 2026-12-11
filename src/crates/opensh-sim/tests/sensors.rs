@@ -1,0 +1,200 @@
+//! Sensors: visual detection, contact decay, periscope rule (synthetic scenarios).
+
+use glam::DVec3;
+use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
+use opensh_sim::sensors::SensorEnvironment;
+use opensh_sim::state::ClassParams;
+use opensh_sim::{
+    Body, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId, UnitKind, step,
+};
+
+/// A surfaced or submerged boat at the origin and a stopped small merchant `range` metres
+/// north of it, broadside on (heading east).
+fn scenario(range: f64, boat_depth: f64) -> (SimState, UnitId, UnitId) {
+    let mut state = SimState::new(5);
+    let sub = state.add_class(UnitClass {
+        name: "boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(SubmarineParams::default()),
+    });
+    let ship = state.add_class(UnitClass {
+        name: "small merchant".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 78.3,
+                beam: 10.6,
+                draught: 6.8,
+            },
+            mass: 2.325e6,
+            ..ShipParams::default()
+        }),
+    });
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        sub,
+        true,
+        Body {
+            position: DVec3::new(0.0, -boat_depth, 0.0),
+            ..Body::default()
+        },
+    );
+    let merchant = state.spawn(
+        "merchant",
+        UnitKind::Ship,
+        Side::Allies,
+        ship,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, -range),
+            heading: std::f64::consts::FRAC_PI_2,
+            ..Body::default()
+        },
+    );
+    (state, boat, merchant)
+}
+
+fn run(state: &mut SimState, seconds: f64, events: &mut Vec<SimEvent>) {
+    for _ in 0..(seconds * 20.0).round() as u64 {
+        step(state, &[], events);
+    }
+}
+
+fn first(events: &[SimEvent], gained: bool, observer: UnitId, target: UnitId) -> Option<f64> {
+    events.iter().find_map(|e| match e.kind {
+        SimEventKind::ContactGained {
+            observer: o,
+            target: t,
+        } if gained && o == observer && t == target => Some(e.tick.seconds()),
+        SimEventKind::ContactLost {
+            observer: o,
+            target: t,
+        } if !gained && o == observer && t == target => Some(e.tick.seconds()),
+        _ => None,
+    })
+}
+
+#[test]
+fn ship_at_4_km_seen_in_clear_day() {
+    let (mut state, boat, merchant) = scenario(4000.0, 0.0);
+    let mut events = Vec::new();
+    run(&mut state, 60.0, &mut events);
+    let t = first(&events, true, boat, merchant).expect("detected");
+    eprintln!("small merchant at 4 km, clear day: detected after {t:.2} s");
+    // Expected about 18 s: effective range ≈ 11.3 km, t = 0.5 s × (1 + 4000 / 113).
+    assert!((15.0..=22.0).contains(&t), "detected after {t} s");
+    let c = state.sensors.contacts_of(boat);
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].target, merchant);
+    assert!((c[0].range - 4000.0).abs() < 1.0);
+    assert!(c[0].bearing.abs() < 1e-6 || (c[0].bearing - std::f64::consts::TAU).abs() < 1e-6);
+    assert_eq!(Snapshot::capture(&state).contacts, c);
+}
+
+#[test]
+fn not_seen_at_night_in_poor_visibility() {
+    let (mut state, boat, merchant) = scenario(4000.0, 0.0);
+    state.sensors.environment = SensorEnvironment {
+        daylight: 0.0,
+        visibility: 1500.0,
+        sea_state: 3.0,
+    };
+    let mut events = Vec::new();
+    run(&mut state, 600.0, &mut events);
+    assert!(first(&events, true, boat, merchant).is_none());
+    assert!(state.sensors.contacts_of(boat).is_empty());
+}
+
+#[test]
+fn contact_lost_after_decay_and_reacquired_quickly() {
+    let (mut state, boat, merchant) = scenario(4000.0, 0.0);
+    let mut events = Vec::new();
+    run(&mut state, 30.0, &mut events);
+    assert!(state.sensors.holds(boat, merchant));
+    // The merchant vanishes over the horizon.
+    state.bodies[merchant.index()].position.z = -40_000.0;
+    let gone = state.tick.seconds();
+    run(&mut state, 59.0, &mut events);
+    assert!(
+        state.sensors.holds(boat, merchant),
+        "kept for the decay time"
+    );
+    run(&mut state, 2.0, &mut events);
+    let lost = first(&events, false, boat, merchant).expect("lost");
+    assert!(
+        (lost - gone - 60.0).abs() <= 0.1,
+        "lost {} s after",
+        lost - gone
+    );
+    assert!(state.sensors.contacts_of(boat).is_empty());
+    // Back in sight within the tracking-bonus time: re-acquired almost at once.
+    state.bodies[merchant.index()].position.z = -4000.0;
+    let back = state.tick.seconds();
+    events.clear();
+    run(&mut state, 2.0, &mut events);
+    let again = first(&events, true, boat, merchant).expect("re-acquired");
+    assert!(again - back < 0.5, "re-acquired after {} s", again - back);
+}
+
+#[test]
+fn periscope_rule() {
+    // At periscope depth (reference point 6 m down: keel 11.8 m) the boat sees the ship.
+    let (mut state, boat, merchant) = scenario(3000.0, 6.0);
+    let mut events = Vec::new();
+    run(&mut state, 120.0, &mut events);
+    assert!(state.sensors.holds(boat, merchant), "periscope sees");
+    // ...but the ship does not see the submerged boat.
+    assert!(!state.sensors.holds(merchant, boat));
+    // Deep, the boat sees nothing.
+    let (mut state, boat, merchant) = scenario(3000.0, 30.0);
+    let mut events = Vec::new();
+    run(&mut state, 120.0, &mut events);
+    assert!(first(&events, true, boat, merchant).is_none());
+    // Surfaced, the boat is seen by the ship.
+    let (mut state, boat, merchant) = scenario(3000.0, 0.0);
+    let mut events = Vec::new();
+    run(&mut state, 120.0, &mut events);
+    assert!(state.sensors.holds(merchant, boat));
+}
+
+#[test]
+fn detection_is_deterministic() {
+    let play = || {
+        let (mut state, ..) = scenario(5000.0, 0.0);
+        let mut events = Vec::new();
+        run(&mut state, 90.0, &mut events);
+        (Snapshot::capture(&state), events)
+    };
+    assert_eq!(play(), play());
+}
+
+/// Real data: the visual constants load from every data set; stock equals the defaults.
+#[test]
+#[ignore]
+fn real_sensors_visual_config() {
+    use opensh_sim::sensors::VisualConfig;
+    for (label, var) in [
+        ("stock", "OPENSH_DATA"),
+        ("oae", "OPENSH_DATA_OAE"),
+        ("gwx", "OPENSH_DATA_GWX"),
+    ] {
+        let Some(root) = std::env::var_os(var) else {
+            continue;
+        };
+        let mut root = std::path::PathBuf::from(root);
+        if root.is_relative() {
+            root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(root);
+        }
+        let vfs = opensh_vfs::Vfs::new([root]).expect("data root readable");
+        let c = VisualConfig::load(&vfs);
+        println!("{label}: {c:?}");
+        if label == "stock" {
+            assert_eq!(c, VisualConfig::default());
+        }
+        assert!(c.detection_time > 0.0 && c.contact_decay > 0.0);
+    }
+}

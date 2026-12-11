@@ -144,9 +144,10 @@ impl Vfs {
 
     /// All visible files, sorted by normalised virtual path.
     pub fn files(&self) -> Vec<&Entry> {
-        let mut all: Vec<&Entry> = self.entries.values().collect();
-        all.sort_by_key(|e| normalise(&e.path));
-        all
+        // Keys are already normalised: sort by them instead of normalising per comparison.
+        let mut all: Vec<(&String, &Entry)> = self.entries.iter().collect();
+        all.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        all.into_iter().map(|(_, e)| e).collect()
     }
 
     /// All visible files with the given extension (case-insensitive, without dot),
@@ -165,10 +166,13 @@ impl Vfs {
         if !prefix.is_empty() && !prefix.ends_with('/') {
             prefix.push('/');
         }
-        self.files()
-            .into_iter()
-            .filter(|e| normalise(&e.path).starts_with(&prefix))
-            .collect()
+        let mut found: Vec<(&String, &Entry)> = self
+            .entries
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .collect();
+        found.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        found.into_iter().map(|(_, e)| e).collect()
     }
 }
 

@@ -1,0 +1,267 @@
+//! The run of a torpedo (pure functions): gyro turn, depth keeping, range, and the hit
+//! test against hull boxes. Model: `documentation/simulation.md`, "Weapons".
+
+use std::f64::consts::{PI, TAU};
+
+use glam::DVec3;
+
+use super::TorpedoParams;
+use crate::physics::HullDims;
+use crate::state::{Body, UnitId};
+
+/// A hull as an oriented box around the unit's reference point, which is taken to be the
+/// hull centre at the waterline: ±length/2 along the heading, ±beam/2 across,
+/// from `draught` below to `freeboard` above the reference point. Pitch and roll of the
+/// target are ignored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hull {
+    /// Length in metres.
+    pub length: f64,
+    /// Beam in metres.
+    pub beam: f64,
+    /// Draught in metres (below the reference point).
+    pub draught: f64,
+    /// Height of the box above the reference point in metres.
+    pub freeboard: f64,
+}
+
+impl Hull {
+    /// The box of physics hull dimensions; the height above the reference point is a
+    /// GUESS equal to the draught (torpedoes never run above 3 m depth, so it matters only
+    /// for submerged submarines).
+    pub fn from_dims(dims: &HullDims) -> Self {
+        Self {
+            length: dims.length,
+            beam: dims.beam,
+            draught: dims.draught,
+            freeboard: dims.draught,
+        }
+    }
+}
+
+/// The run state of one torpedo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TorpedoRun {
+    /// The boat that fired it.
+    pub shooter: UnitId,
+    /// Gyro course to turn to (compass radians).
+    pub course: f64,
+    /// Running depth in metres.
+    pub depth: f64,
+    /// Running speed in m/s.
+    pub speed: f64,
+    /// Range of the speed setting in metres.
+    pub range: f64,
+    /// Distance run so far in metres.
+    pub travelled: f64,
+}
+
+/// A unit a torpedo can hit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Target {
+    /// The unit.
+    pub id: UnitId,
+    /// Its pose.
+    pub body: Body,
+    /// Its hull box.
+    pub hull: Hull,
+}
+
+/// What happened to a torpedo in one step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Outcome {
+    /// Still running.
+    Running,
+    /// Range spent.
+    RanOut,
+    /// Touched a hull.
+    Contact {
+        /// The unit touched.
+        target: UnitId,
+        /// Contact point (mission frame).
+        position: DVec3,
+        /// The pistol was armed (run distance at contact ≥ arming distance).
+        armed: bool,
+    },
+}
+
+/// Wraps an angle to (−π, π].
+pub fn wrap_angle(a: f64) -> f64 {
+    let r = a.rem_euclid(TAU);
+    if r > PI { r - TAU } else { r }
+}
+
+/// Advances a torpedo by `dt` seconds in `substeps` equal steps: turn toward the gyro
+/// course at `speed / turn_radius`, change depth at most at `max_dive_angle`, move along the
+/// heading and test the swept segment against every target box (the earliest contact
+/// wins; the shooter is ignored until the torpedo is armed). The last step is shortened so
+/// the run ends exactly at the range.
+pub fn advance(
+    body: &mut Body,
+    run: &mut TorpedoRun,
+    params: &TorpedoParams,
+    targets: &[Target],
+    dt: f64,
+    substeps: u32,
+) -> Outcome {
+    let h = dt / substeps as f64;
+    let max_turn = if params.turn_radius > 0.0 {
+        run.speed / params.turn_radius * h
+    } else {
+        PI
+    };
+    for _ in 0..substeps {
+        let step = (run.speed * h).min(run.range - run.travelled);
+        if step <= 0.0 {
+            return Outcome::RanOut;
+        }
+        let fraction = step / (run.speed * h);
+        let limit = max_turn * fraction;
+        let turn = wrap_angle(run.course - body.heading).clamp(-limit, limit);
+        body.heading = wrap_angle(body.heading + turn);
+        body.turn_rate = turn / h;
+        let max_dz = step * params.max_dive_angle.sin();
+        let dz = (run.depth - body.depth()).clamp(-max_dz, max_dz);
+        let horizontal = (step * step - dz * dz).max(0.0).sqrt();
+        let start = body.position;
+        let end = start + body.forward() * horizontal - DVec3::Y * dz;
+        body.pitch = (-dz).atan2(horizontal);
+        body.vertical_speed = -dz / h;
+        let armed_at = params.arming_distance;
+        let mut best: Option<(f64, UnitId)> = None;
+        for t in targets {
+            let Some(s) = segment_box(start, end, &t.body, &t.hull) else {
+                continue;
+            };
+            // The shooter cannot be hit before the torpedo is armed.
+            if t.id == run.shooter && run.travelled + step * s < armed_at {
+                continue;
+            }
+            if best.is_none_or(|(b, _)| s < b) {
+                best = Some((s, t.id));
+            }
+        }
+        if let Some((s, target)) = best {
+            let position = start + (end - start) * s;
+            let at = run.travelled + step * s;
+            body.position = position;
+            run.travelled = at;
+            return Outcome::Contact {
+                target,
+                position,
+                armed: at >= armed_at,
+            };
+        }
+        body.position = end;
+        run.travelled += step;
+    }
+    if run.travelled >= run.range {
+        Outcome::RanOut
+    } else {
+        Outcome::Running
+    }
+}
+
+/// First parameter s in [0, 1] at which the segment `a → b` lies inside the hull box of a
+/// body, if any (slab test in the hull's frame).
+pub fn segment_box(a: DVec3, b: DVec3, body: &Body, hull: &Hull) -> Option<f64> {
+    let forward = body.forward();
+    let starboard = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let local = |p: DVec3| {
+        let d = p - body.position;
+        DVec3::new(d.dot(starboard), d.y, d.dot(forward))
+    };
+    let (la, lb) = (local(a), local(b));
+    let d = lb - la;
+    let min = DVec3::new(-hull.beam / 2.0, -hull.draught, -hull.length / 2.0);
+    let max = DVec3::new(hull.beam / 2.0, hull.freeboard, hull.length / 2.0);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for axis in 0..3 {
+        let (o, v, lo, hi) = (la[axis], d[axis], min[axis], max[axis]);
+        if v.abs() < 1e-12 {
+            if o < lo || o > hi {
+                return None;
+            }
+        } else {
+            let (mut e, mut x) = ((lo - o) / v, (hi - o) / v);
+            if e > x {
+                std::mem::swap(&mut e, &mut x);
+            }
+            t0 = t0.max(e);
+            t1 = t1.min(x);
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    Some(t0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body_at(x: f64, z: f64, heading: f64) -> Body {
+        Body {
+            position: DVec3::new(x, 0.0, z),
+            heading,
+            ..Body::default()
+        }
+    }
+
+    #[test]
+    fn wrap() {
+        assert!((wrap_angle(3.0 * PI / 2.0) + PI / 2.0).abs() < 1e-12);
+        assert!((wrap_angle(-PI) - PI).abs() < 1e-12);
+    }
+
+    #[test]
+    fn segment_hits_box_side() {
+        // Target heading north at the origin; segment running east at 5 m depth.
+        let hull = Hull {
+            length: 100.0,
+            beam: 10.0,
+            draught: 6.0,
+            freeboard: 5.0,
+        };
+        let t = body_at(0.0, 0.0, 0.0);
+        let s = segment_box(
+            DVec3::new(-20.0, -5.0, 0.0),
+            DVec3::new(0.0, -5.0, 0.0),
+            &t,
+            &hull,
+        )
+        .unwrap();
+        assert!((s - 0.75).abs() < 1e-9, "{s}");
+        // Same track 7 m deep passes under.
+        assert!(
+            segment_box(
+                DVec3::new(-20.0, -7.0, 0.0),
+                DVec3::new(20.0, -7.0, 0.0),
+                &t,
+                &hull
+            )
+            .is_none()
+        );
+        // Turned east: the box is now 100 m along X, 10 m along Z.
+        let e = body_at(0.0, 0.0, PI / 2.0);
+        assert!(
+            segment_box(
+                DVec3::new(0.0, -5.0, -30.0),
+                DVec3::new(0.0, -5.0, -6.0),
+                &e,
+                &hull
+            )
+            .is_none()
+        );
+        assert!(
+            segment_box(
+                DVec3::new(45.0, -5.0, -30.0),
+                DVec3::new(45.0, -5.0, 0.0),
+                &e,
+                &hull
+            )
+            .is_some()
+        );
+    }
+}

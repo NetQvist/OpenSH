@@ -12,6 +12,7 @@ described in `notes/formats/`; docs here link there rather than repeating them.
 | `decisions/` | Architecture decision records. |
 | `rendering.md` | Renderer design, passes, viewer. |
 | `world.md` | `opensh-world`: terrain database, heights, coastlines, sea regions. |
+| `simulation.md` | Simulation core contract and systems (physics, weapons, damage, sensors, missions, AI); value sources. |
 | `ocean.md` | Ocean wave model (`opensh-ocean`): spectrum, cascades, simulation queries, render inputs. |
 | `animation.md` | Keyframe clips from the controller tracks, poses, binding to model nodes, viewer playback. |
 | `astronomy.md` | Sun and moon positions, moon phase, twilight (`opensh-core::astro`). |
