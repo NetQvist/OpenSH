@@ -1,6 +1,6 @@
-//! The renderer: resource upload, the frame (shadow cascades, forward with sky, tonemap)
-//! and the two output targets (offscreen image with readback, window surface) sharing one
-//! drawing path.
+//! The renderer: resource upload, the frame (CPU preparation, then the passes of
+//! [`crate::pass`]) and the two output targets (offscreen image with readback, window
+//! surface) sharing one drawing path.
 
 use std::time::Instant;
 
@@ -9,23 +9,26 @@ use wgpu::util::DeviceExt;
 
 use crate::RenderError;
 use crate::batch::{DrawItem, PassKind, PipelineKey, build_batches};
-use crate::bloom::{BloomSettings, chain_levels, level_size};
+use crate::bloom::{BloomSettings, chain_levels};
 use crate::bounds::Aabb;
 use crate::camera::Camera;
 use crate::context::{AdapterSummary, ContextOptions, GpuContext};
-use crate::gpu::{
-    CASCADE_STRIDE, CascadeUniforms, FrameUniforms, InstanceRaw, MaterialUniforms, TonemapUniforms,
-    interleave,
-};
+use crate::gpu::{FrameUniforms, InstanceRaw, MaterialUniforms, TonemapUniforms, interleave};
 use crate::handle::{Handle, Slots};
 use crate::mipmap;
-use crate::pipelines::{DEPTH_FORMAT, HDR_FORMAT, Pipelines, SHADOW_FORMAT};
+use crate::pass::bloom::BloomPass;
+use crate::pass::forward::ForwardPass;
+use crate::pass::shadow::ShadowPass;
+use crate::pass::tonemap::TonemapPass;
+use crate::pass::{DEPTH_FORMAT, HDR_FORMAT, PassContext};
+use crate::resources::{GpuMaterial, GpuMesh, GpuTexture, SkyLuts};
 use crate::scene::{
     AddressMode, AlphaMode, Background, ColorSpace, Lighting, MaterialDesc, MeshData, SceneDesc,
     SceneError, TextureData,
 };
-use crate::shadow::{MAX_CASCADES, ShadowSettings, fit_cascades};
+use crate::shadow::{ShadowSettings, fit_cascades};
 use crate::surface::WindowSurface;
+use crate::targets::FrameTargets;
 
 /// Marker kind for mesh handles.
 #[derive(Debug)]
@@ -165,49 +168,6 @@ pub struct FrameStats {
     pub cpu_micros: u64,
 }
 
-#[derive(Debug)]
-struct GpuMesh {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    index_count: u32,
-    /// Object-space bounds (for the shadow casters' extent).
-    bounds: Aabb,
-}
-
-#[derive(Debug)]
-struct GpuTexture {
-    view: wgpu::TextureView,
-}
-
-#[derive(Debug)]
-struct GpuMaterial {
-    bind_group: wgpu::BindGroup,
-    pass: PassKind,
-    double_sided: bool,
-}
-
-/// Size-dependent render targets.
-#[derive(Debug)]
-struct Targets {
-    width: u32,
-    height: u32,
-    hdr_msaa: Option<wgpu::TextureView>,
-    hdr: wgpu::TextureView,
-    depth: wgpu::TextureView,
-    /// Bloom mip chain; `None` when bloom is off.
-    bloom: Option<BloomChain>,
-    tonemap_bind_group: wgpu::BindGroup,
-}
-
-/// The bloom chain of one output size.
-#[derive(Debug)]
-struct BloomChain {
-    /// One view per level (level 0 is half the output size).
-    views: Vec<wgpu::TextureView>,
-    /// Source bind groups: 0 = the resolved HDR image, k = level k − 1.
-    sources: Vec<wgpu::BindGroup>,
-}
-
 /// Offscreen output texture plus its readback buffer.
 #[derive(Debug)]
 struct Offscreen {
@@ -219,115 +179,6 @@ struct Offscreen {
     padded_row: u32,
 }
 
-/// The sun's shadow map: one depth layer per cascade.
-#[derive(Debug)]
-struct ShadowMaps {
-    settings: ShadowSettings,
-    /// All layers, for sampling (a 1×1 single layer when shadows are off).
-    array_view: wgpu::TextureView,
-    /// One view per layer, for rendering.
-    layer_views: Vec<wgpu::TextureView>,
-}
-
-impl ShadowMaps {
-    fn new(device: &wgpu::Device, settings: ShadowSettings) -> Self {
-        let settings = settings.clamped();
-        let (size, layers) = if settings.enabled() {
-            (settings.resolution, settings.cascades)
-        } else {
-            (1, 1)
-        };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("shadow map"),
-            size: wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: layers,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: SHADOW_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let array_view = texture.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("shadow map array"),
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
-        let layer_views = if settings.enabled() {
-            (0..layers)
-                .map(|i| {
-                    texture.create_view(&wgpu::TextureViewDescriptor {
-                        label: Some("shadow cascade"),
-                        dimension: Some(wgpu::TextureViewDimension::D2),
-                        base_array_layer: i,
-                        array_layer_count: Some(1),
-                        ..Default::default()
-                    })
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        Self {
-            settings,
-            array_view,
-            layer_views,
-        }
-    }
-}
-
-/// The sky's look-up tables on the GPU (built once on the CPU, `sky::luts`).
-#[derive(Debug)]
-struct SkyLuts {
-    transmittance: wgpu::TextureView,
-    multi_scattering: wgpu::TextureView,
-    sampler: wgpu::Sampler,
-}
-
-impl SkyLuts {
-    fn new(ctx: &GpuContext) -> Self {
-        let luts = crate::sky::luts();
-        let upload = |label: &str, lut: &crate::sky::Lut| {
-            ctx.device
-                .create_texture_with_data(
-                    &ctx.queue,
-                    &wgpu::TextureDescriptor {
-                        label: Some(label),
-                        size: wgpu::Extent3d {
-                            width: lut.width,
-                            height: lut.height,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                        texture_binding_view_dimension: None,
-                    },
-                    wgpu::util::TextureDataOrder::LayerMajor,
-                    &lut.to_rgba16f(),
-                )
-                .create_view(&Default::default())
-        };
-        Self {
-            transmittance: upload("sky transmittance", &luts.transmittance),
-            multi_scattering: upload("sky multiple scattering", &luts.multi_scattering),
-            sampler: ctx.device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("sky lut"),
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            }),
-        }
-    }
-}
-
 /// Offscreen output format (sRGB-encoded RGBA8).
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -336,7 +187,10 @@ const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrg
 pub struct Renderer {
     ctx: GpuContext,
     samples: u32,
-    pipelines: Pipelines,
+    forward: ForwardPass,
+    shadow: ShadowPass,
+    bloom_pass: BloomPass,
+    tonemap: TonemapPass,
     meshes: Slots<MeshKind, GpuMesh>,
     textures: Slots<TextureKind, GpuTexture>,
     materials: Slots<MaterialKind, GpuMaterial>,
@@ -350,18 +204,12 @@ pub struct Renderer {
     overlay_size: (u32, u32),
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
-    shadow: ShadowMaps,
-    shadow_sampler: wgpu::Sampler,
     sky_luts: SkyLuts,
     bloom: BloomSettings,
     /// Linear clamp sampler for the bloom passes and the tonemap's bloom lookup.
     linear_clamp: wgpu::Sampler,
-    /// [`MAX_CASCADES`] cascade matrices at [`CASCADE_STRIDE`].
-    cascade_buffer: wgpu::Buffer,
-    cascade_bind_group: wgpu::BindGroup,
-    tonemap_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
-    targets: Option<Targets>,
+    targets: Option<FrameTargets>,
     offscreen: Option<Offscreen>,
     stats: FrameStats,
 }
@@ -400,7 +248,10 @@ impl Renderer {
             tracing::warn!("MSAA {samples}x not supported for the HDR target; using 1x");
             samples = 1;
         }
-        let pipelines = Pipelines::new(device, samples);
+        let forward = ForwardPass::new(device, samples);
+        let shadow = ShadowPass::new(device, forward.material_layout(), options.shadows);
+        let bloom_pass = BloomPass::new(device);
+        let tonemap = TonemapPass::new(device);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame uniforms"),
@@ -408,49 +259,14 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let shadow = ShadowMaps::new(device, options.shadows);
-        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("shadow"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            compare: Some(wgpu::CompareFunction::LessEqual),
-            ..Default::default()
-        });
         let sky_luts = SkyLuts::new(&ctx);
         let frame_bind_group = Self::frame_bind_group(
             device,
-            &pipelines,
+            forward.frame_layout(),
             &frame_buffer,
-            &shadow.array_view,
-            &shadow_sampler,
+            &shadow,
             &sky_luts,
         );
-        let cascade_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("shadow cascades"),
-            size: CASCADE_STRIDE * MAX_CASCADES as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let cascade_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shadow cascade"),
-            layout: &pipelines.cascade_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &cascade_buffer,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(std::mem::size_of::<CascadeUniforms>() as u64),
-                }),
-            }],
-        });
-        let tonemap_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("tonemap uniforms"),
-            size: std::mem::size_of::<TonemapUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let instance_buffer = Self::create_instance_buffer(device, 256);
         let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat);
         let sampler_clamp = create_sampler(device, wgpu::AddressMode::ClampToEdge);
@@ -462,7 +278,10 @@ impl Renderer {
             overlay_view,
             overlay_size: (0, 0),
             samples,
-            pipelines,
+            forward,
+            shadow,
+            bloom_pass,
+            tonemap,
             meshes: Slots::default(),
             textures: Slots::default(),
             materials: Slots::default(),
@@ -480,8 +299,6 @@ impl Renderer {
             ),
             frame_buffer,
             frame_bind_group,
-            shadow,
-            shadow_sampler,
             sky_luts,
             bloom: options.bloom,
             linear_clamp: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -490,9 +307,6 @@ impl Renderer {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
-            cascade_buffer,
-            cascade_bind_group,
-            tonemap_buffer,
             instance_buffer,
             targets: None,
             offscreen: None,
@@ -513,42 +327,33 @@ impl Renderer {
 
     /// Sun shadow settings in use (clamped to what is supported).
     pub fn shadow_settings(&self) -> ShadowSettings {
-        self.shadow.settings
+        self.shadow.settings()
     }
 
     /// Changes the sun shadow quality; reallocates the shadow map when its size or cascade
     /// count changes.
     pub fn set_shadow_settings(&mut self, settings: ShadowSettings) {
-        let settings = settings.clamped();
-        let old = self.shadow.settings;
-        if (old.cascades, old.resolution, old.enabled())
-            == (settings.cascades, settings.resolution, settings.enabled())
-        {
-            self.shadow.settings = settings;
-            return;
+        if self.shadow.set_settings(&self.ctx.device, settings) {
+            self.frame_bind_group = Self::frame_bind_group(
+                &self.ctx.device,
+                self.forward.frame_layout(),
+                &self.frame_buffer,
+                &self.shadow,
+                &self.sky_luts,
+            );
         }
-        self.shadow = ShadowMaps::new(&self.ctx.device, settings);
-        self.frame_bind_group = Self::frame_bind_group(
-            &self.ctx.device,
-            &self.pipelines,
-            &self.frame_buffer,
-            &self.shadow.array_view,
-            &self.shadow_sampler,
-            &self.sky_luts,
-        );
     }
 
     fn frame_bind_group(
         device: &wgpu::Device,
-        pipelines: &Pipelines,
+        layout: &wgpu::BindGroupLayout,
         frame_buffer: &wgpu::Buffer,
-        shadow_view: &wgpu::TextureView,
-        shadow_sampler: &wgpu::Sampler,
+        shadow: &ShadowPass,
         sky: &SkyLuts,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frame"),
-            layout: &pipelines.frame_layout,
+            layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -556,11 +361,11 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(shadow_view),
+                    resource: wgpu::BindingResource::TextureView(shadow.array_view()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::Sampler(shadow_sampler),
+                    resource: wgpu::BindingResource::Sampler(shadow.sampler()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -739,7 +544,7 @@ impl Renderer {
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(&m.label),
-            layout: &self.pipelines.material_layout,
+            layout: self.forward.material_layout(),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -852,111 +657,17 @@ impl Renderer {
             return;
         }
         let device = &self.ctx.device;
-        let size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let make = |label, format, samples, usage| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size,
-                    mip_level_count: 1,
-                    sample_count: samples,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                })
-                .create_view(&Default::default())
-        };
-        let hdr = make(
-            "hdr",
-            HDR_FORMAT,
-            1,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let hdr_msaa = (self.samples > 1).then(|| {
-            make(
-                "hdr msaa",
-                HDR_FORMAT,
-                self.samples,
-                wgpu::TextureUsages::RENDER_ATTACHMENT,
-            )
-        });
-        let depth = make(
-            "depth",
-            DEPTH_FORMAT,
+        self.targets = Some(FrameTargets::new(
+            device,
+            (width, height),
             self.samples,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
-        let bloom = (levels > 0).then(|| self.bloom_chain(&hdr, width, height, levels));
-        let tonemap_bind_group = self.tonemap_bind_group(&hdr, bloom.as_ref().map(|b| &b.views[0]));
-        self.targets = Some(Targets {
-            width,
-            height,
-            hdr_msaa,
-            hdr,
-            depth,
-            bloom,
-            tonemap_bind_group,
-        });
-    }
-
-    fn bloom_chain(
-        &self,
-        hdr: &wgpu::TextureView,
-        width: u32,
-        height: u32,
-        levels: u32,
-    ) -> BloomChain {
-        let device = &self.ctx.device;
-        let (w0, h0) = level_size(width, height, 0);
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("bloom chain"),
-            size: wgpu::Extent3d {
-                width: w0,
-                height: h0,
-                depth_or_array_layers: 1,
+            levels,
+            |hdr| {
+                self.bloom_pass
+                    .chain(device, hdr, width, height, levels, &self.linear_clamp)
             },
-            mip_level_count: levels,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: HDR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let views: Vec<wgpu::TextureView> = (0..levels)
-            .map(|i| {
-                texture.create_view(&wgpu::TextureViewDescriptor {
-                    label: Some("bloom level"),
-                    base_mip_level: i,
-                    mip_level_count: Some(1),
-                    ..Default::default()
-                })
-            })
-            .collect();
-        let source = |view: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("bloom source"),
-                layout: &self.pipelines.bloom_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.linear_clamp),
-                    },
-                ],
-            })
-        };
-        let sources = std::iter::once(hdr).chain(&views).map(source).collect();
-        BloomChain { views, sources }
+            |hdr, bloom| self.tonemap_bind_group(hdr, bloom),
+        ));
     }
 
     fn tonemap_bind_group(
@@ -964,37 +675,14 @@ impl Renderer {
         hdr: &wgpu::TextureView,
         bloom: Option<&wgpu::TextureView>,
     ) -> wgpu::BindGroup {
-        self.ctx
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("tonemap"),
-                layout: &self.pipelines.tonemap_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(hdr),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self.tonemap_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&self.overlay_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        // Unread when bloom is off (weight 0); any float texture fits.
-                        resource: wgpu::BindingResource::TextureView(
-                            bloom.unwrap_or(&self.white_srgb),
-                        ),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::Sampler(&self.linear_clamp),
-                    },
-                ],
-            })
+        self.tonemap.bind_group(
+            &self.ctx.device,
+            hdr,
+            bloom,
+            &self.overlay_view,
+            &self.white_srgb,
+            &self.linear_clamp,
+        )
     }
 
     fn create_overlay_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
@@ -1052,7 +740,8 @@ impl Renderer {
         self.overlay_size = size;
     }
 
-    /// Records the whole frame (forward + tonemap) into `encoder`, ending in `output`.
+    /// Records the whole frame into `encoder`, ending in `output`: CPU preparation, then
+    /// the pass sequence.
     fn encode_frame(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1097,12 +786,13 @@ impl Renderer {
         let (transforms, batches) = build_batches(&items, camera.position);
         let aspect = width as f32 / height as f32;
         let lighting = &frame.lighting;
+        let shadow_settings = self.shadow.settings();
         let cascades = if lighting.sun_color.max_element() > 0.0 {
             fit_cascades(
                 &camera,
                 aspect,
                 lighting.direction_to_sun,
-                &self.shadow.settings,
+                &shadow_settings,
                 casters,
             )
         } else {
@@ -1126,28 +816,17 @@ impl Renderer {
                 aspect,
                 lighting,
                 &cascades,
-                self.shadow.settings.resolution,
+                shadow_settings.resolution,
             )),
         );
-        for (i, c) in cascades.iter().enumerate() {
-            let u = CascadeUniforms {
-                view_proj: c.view_proj.to_cols_array_2d(),
-                _pad: [[0.0; 4]; 12],
-            };
-            queue.write_buffer(
-                &self.cascade_buffer,
-                i as u64 * CASCADE_STRIDE,
-                bytemuck::bytes_of(&u),
-            );
-        }
-        queue.write_buffer(
-            &self.tonemap_buffer,
-            0,
-            bytemuck::bytes_of(&TonemapUniforms::new(
+        self.shadow.write_cascades(queue, &cascades);
+        self.tonemap.write_uniforms(
+            queue,
+            &TonemapUniforms::new(
                 lighting.exposure,
                 self.overlay_size,
                 (self.bloom.strength, bloom_levels),
-            )),
+            ),
         );
         let raw: Vec<InstanceRaw> = transforms.into_iter().map(InstanceRaw::new).collect();
         let needed = (raw.len() * std::mem::size_of::<InstanceRaw>()) as u64;
@@ -1158,203 +837,28 @@ impl Renderer {
         if !raw.is_empty() {
             queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&raw));
         }
+        self.tonemap.prepare(device, output_format);
 
-        let mut stats = FrameStats::default();
-
-        // Shadow cascades: depth only, opaque and masked casters.
-        for (i, layer) in self
-            .shadow
-            .layer_views
-            .iter()
-            .take(cascades.len())
-            .enumerate()
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("shadow cascade"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: layer,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            pass.set_bind_group(
-                0,
-                &self.cascade_bind_group,
-                &[(i as u64 * CASCADE_STRIDE) as u32],
-            );
-            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-            let mut current: Option<PipelineKey> = None;
-            let mut current_material = None;
-            for b in &batches {
-                let Some(pipeline) = self.pipelines.shadow(b.key) else {
-                    continue;
-                };
-                if current != Some(b.key) {
-                    pass.set_pipeline(pipeline);
-                    current = Some(b.key);
-                    current_material = None;
-                }
-                if b.key.pass == PassKind::Mask && current_material != Some(b.material) {
-                    let m = self.materials.get(b.material).expect("checked above");
-                    pass.set_bind_group(1, &m.bind_group, &[]);
-                    current_material = Some(b.material);
-                }
-                let mesh = self.meshes.get(b.mesh).expect("checked above");
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
-                stats.shadow_draw_calls += 1;
-            }
-            stats.shadow_cascades += 1;
-        }
-
-        // Forward: opaque and masked geometry, then the sky behind it, then blended geometry.
-        let targets = self.targets.as_ref().expect("targets created above");
         let (clear, sky) = match lighting.background {
             Background::Color(c) => (c, false),
             Background::Sky(_) => (glam::Vec3::ZERO, true),
         };
-        {
-            let (view, resolve) = match &targets.hdr_msaa {
-                Some(msaa) => (msaa, Some(&targets.hdr)),
-                None => (&targets.hdr, None),
-            };
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("forward"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: resolve,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(clear.x),
-                            g: f64::from(clear.y),
-                            b: f64::from(clear.z),
-                            a: 1.0,
-                        }),
-                        store: if resolve.is_some() {
-                            wgpu::StoreOp::Discard
-                        } else {
-                            wgpu::StoreOp::Store
-                        },
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            pass.set_bind_group(0, &self.frame_bind_group, &[]);
-            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-            let first_blend = batches
-                .iter()
-                .position(|b| b.key.pass == PassKind::Blend)
-                .unwrap_or(batches.len());
-            let mut current: Option<PipelineKey> = None;
-            let mut current_material = None;
-            for (i, b) in batches.iter().enumerate() {
-                if i == first_blend && sky {
-                    pass.set_pipeline(self.pipelines.sky());
-                    pass.draw(0..3, 0..1);
-                    current = None;
-                }
-                if current != Some(b.key) {
-                    pass.set_pipeline(self.pipelines.forward(b.key));
-                    current = Some(b.key);
-                }
-                if current_material != Some(b.material) {
-                    let m = self.materials.get(b.material).expect("checked above");
-                    pass.set_bind_group(1, &m.bind_group, &[]);
-                    current_material = Some(b.material);
-                }
-                let mesh = self.meshes.get(b.mesh).expect("checked above");
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
-                stats.draw_calls += 1;
-                stats.instances += b.instances.len() as u32;
-                stats.triangles += u64::from(mesh.index_count / 3) * b.instances.len() as u64;
-            }
-            if first_blend == batches.len() && sky {
-                pass.set_pipeline(self.pipelines.sky());
-                pass.draw(0..3, 0..1);
-            }
-        }
-        // Bloom: downsample the resolved image through the chain, then add each level onto
-        // the next larger one.
-        if let Some(chain) = &targets.bloom {
-            let level_pass = |encoder: &mut wgpu::CommandEncoder,
-                              target: &wgpu::TextureView,
-                              load: wgpu::LoadOp<wgpu::Color>,
-                              pipeline: &wgpu::RenderPipeline,
-                              source: &wgpu::BindGroup| {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("bloom"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, source, &[]);
-                pass.draw(0..3, 0..1);
-            };
-            for (i, view) in chain.views.iter().enumerate() {
-                level_pass(
-                    encoder,
-                    view,
-                    wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    self.pipelines.bloom_down(i == 0),
-                    &chain.sources[i],
-                );
-            }
-            for i in (0..chain.views.len() - 1).rev() {
-                level_pass(
-                    encoder,
-                    &chain.views[i],
-                    wgpu::LoadOp::Load,
-                    self.pipelines.bloom_up(),
-                    &chain.sources[i + 2],
-                );
-            }
-            stats.bloom_levels = chain.views.len() as u32;
-        }
-        let tonemap_bg = &targets.tonemap_bind_group;
-        let pipeline = self.pipelines.tonemap(device, output_format);
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("tonemap"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: output,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, tonemap_bg, &[]);
-            pass.draw(0..3, 0..1);
-        }
+        let cx = PassContext {
+            targets: self.targets.as_ref().expect("targets created above"),
+            batches: &batches,
+            meshes: &self.meshes,
+            materials: &self.materials,
+            instances: &self.instance_buffer,
+            frame_bind_group: &self.frame_bind_group,
+        };
+        let mut stats = FrameStats::default();
+
+        // The frame graph: passes in order. Add a pass here and in documentation/rendering.md.
+        self.shadow.record(encoder, &cx, cascades.len(), &mut stats);
+        self.forward.record(encoder, &cx, clear, sky, &mut stats);
+        self.bloom_pass.record(encoder, &cx, &mut stats);
+        self.tonemap.record(encoder, &cx, output, output_format);
+
         stats.cpu_micros = start.elapsed().as_micros() as u64;
         self.stats = stats;
         Ok(())

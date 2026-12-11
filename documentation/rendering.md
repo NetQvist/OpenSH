@@ -64,6 +64,15 @@ towards +X; positive pitch is above the target.
 
 ## Frame and passes
 
+Code layout: each pass is a module under `src/pass/` (`shadow`, `forward` with the sky,
+`bloom`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
+`PassContext` (the frame targets, draw batches, mesh and material slots, instance buffer and
+frame bind group). The size-dependent transient targets live in `FrameTargets`
+(`targets.rs`). `Renderer::encode_frame` first prepares the frame on the CPU (resolve items,
+batches, cascades, uniform writes), then calls the passes as an explicit ordered list (the
+"frame graph"). wgpu inserts the resource barriers between passes, so there is no dynamic
+graph and no target aliasing yet; a new pass is added to that list and to this section.
+
 ```
 build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► bloom chain ─► tonemap pass ─► output
 fit_cascades (CPU)     Depth32F array      opaque, mask, sky, blend          down ×N, up ×N−1  bloom mix,     sRGB RGBA8 (offscreen

@@ -34,9 +34,11 @@ mod batch;
 mod context;
 mod error;
 mod gpu;
-mod pipelines;
+mod pass;
 mod renderer;
+mod resources;
 mod surface;
+mod targets;
 
 pub mod bloom;
 pub mod bounds;

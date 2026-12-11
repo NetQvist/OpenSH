@@ -1,0 +1,157 @@
+//! Tonemap pass: bloom mix, exposure, ACES, the 2D overlay and (for non-sRGB outputs) the
+//! sRGB encode, into the output texture.
+
+use std::collections::HashMap;
+
+use super::{PassContext, is_srgb, sampler_entry, texture_entry, uniform_entry};
+use crate::gpu::TonemapUniforms;
+
+/// The tonemap layout, shader and uniform buffer, with one pipeline per output format
+/// (created on first use).
+#[derive(Debug)]
+pub(crate) struct TonemapPass {
+    layout: wgpu::BindGroupLayout,
+    module: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+    pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    buffer: wgpu::Buffer,
+}
+
+impl TonemapPass {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tonemap"),
+            entries: &[
+                texture_entry(0, false),
+                uniform_entry(1, wgpu::ShaderStages::FRAGMENT),
+                texture_entry(2, false),
+                texture_entry(3, true),
+                sampler_entry(4),
+            ],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("tonemap.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/tonemap.wgsl").into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tonemap"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tonemap uniforms"),
+            size: std::mem::size_of::<TonemapUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            layout,
+            module,
+            pipeline_layout,
+            pipelines: HashMap::new(),
+            buffer,
+        }
+    }
+
+    /// Uploads the per-frame uniforms.
+    pub fn write_uniforms(&self, queue: &wgpu::Queue, uniforms: &TonemapUniforms) {
+        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(uniforms));
+    }
+
+    /// Creates the pipeline for an output format on first use; call before [`Self::record`].
+    pub fn prepare(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
+        self.pipelines.entry(format).or_insert_with(|| {
+            let encode = if is_srgb(format) { 0.0 } else { 1.0 };
+            let constants = [("ENCODE_SRGB", encode)];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("tonemap"),
+                layout: Some(&self.pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &self.module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    },
+                    targets: &[Some(format.into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+    }
+
+    /// The bind group reading the HDR image, the overlay and (when on) the bloom's level 0.
+    /// `fallback` stands in for the bloom when it is off (unread; any float texture fits).
+    pub fn bind_group(
+        &self,
+        device: &wgpu::Device,
+        hdr: &wgpu::TextureView,
+        bloom: Option<&wgpu::TextureView>,
+        overlay: &wgpu::TextureView,
+        fallback: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tonemap"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(hdr),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(overlay),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(bloom.unwrap_or(fallback)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        })
+    }
+
+    /// Records the pass into `output`; [`Self::prepare`] must have run for `format`.
+    pub fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        cx: &PassContext<'_>,
+        output: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("tonemap"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: output,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipelines[&format]);
+        pass.set_bind_group(0, &cx.targets.tonemap_bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}

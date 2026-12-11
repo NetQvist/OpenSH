@@ -1,0 +1,288 @@
+//! Forward pass: opaque and masked geometry, the sky behind it, then blended geometry, into
+//! the HDR target (MSAA resolved).
+
+use std::collections::HashMap;
+
+use glam::Vec3;
+
+use super::{DEPTH_FORMAT, HDR_FORMAT, PassContext, sampler_entry, texture_entry, uniform_entry};
+use crate::batch::{PassKind, PipelineKey};
+use crate::gpu::{InstanceRaw, Vertex};
+use crate::renderer::FrameStats;
+
+/// Group 0 (frame) and group 1 (material) layouts, the forward pipelines and the sky.
+#[derive(Debug)]
+pub(crate) struct ForwardPass {
+    frame_layout: wgpu::BindGroupLayout,
+    material_layout: wgpu::BindGroupLayout,
+    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    sky: wgpu::RenderPipeline,
+}
+
+impl ForwardPass {
+    pub fn new(device: &wgpu::Device, samples: u32) -> Self {
+        let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("frame"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                texture_entry(3, true),
+                texture_entry(4, true),
+                sampler_entry(5),
+            ],
+        });
+        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("material"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                texture_entry(1, true),
+                sampler_entry(2),
+                texture_entry(3, true),
+                sampler_entry(4),
+            ],
+        });
+
+        let forward_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("forward.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(with_frame!("forward.wgsl").into()),
+        });
+        let forward_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("forward"),
+            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
+            immediate_size: 0,
+        });
+        let mut pipelines = HashMap::new();
+        for pass in [PassKind::Opaque, PassKind::Mask, PassKind::Blend] {
+            for double_sided in [false, true] {
+                let key = PipelineKey { pass, double_sided };
+                let p = forward_pipeline(device, &forward_layout, &forward_module, key, samples);
+                pipelines.insert(key, p);
+            }
+        }
+        let sky = sky_pipeline(device, &frame_layout, samples);
+        Self {
+            frame_layout,
+            material_layout,
+            pipelines,
+            sky,
+        }
+    }
+
+    /// Group 0 layout (shared by the forward and sky pipelines).
+    pub fn frame_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.frame_layout
+    }
+
+    /// Group 1 layout (also used by the masked shadow casters).
+    pub fn material_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.material_layout
+    }
+
+    /// Records the pass: `clear` is the background colour (ignored by the sky).
+    pub fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        cx: &PassContext<'_>,
+        clear: Vec3,
+        sky: bool,
+        stats: &mut FrameStats,
+    ) {
+        let targets = cx.targets;
+        let (view, resolve) = match &targets.hdr_msaa {
+            Some(msaa) => (msaa, Some(&targets.hdr)),
+            None => (&targets.hdr, None),
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("forward"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: resolve,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: f64::from(clear.x),
+                        g: f64::from(clear.y),
+                        b: f64::from(clear.z),
+                        a: 1.0,
+                    }),
+                    store: if resolve.is_some() {
+                        wgpu::StoreOp::Discard
+                    } else {
+                        wgpu::StoreOp::Store
+                    },
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, cx.frame_bind_group, &[]);
+        pass.set_vertex_buffer(1, cx.instances.slice(..));
+        let batches = cx.batches;
+        let first_blend = batches
+            .iter()
+            .position(|b| b.key.pass == PassKind::Blend)
+            .unwrap_or(batches.len());
+        let mut current: Option<PipelineKey> = None;
+        let mut current_material = None;
+        for (i, b) in batches.iter().enumerate() {
+            if i == first_blend && sky {
+                pass.set_pipeline(&self.sky);
+                pass.draw(0..3, 0..1);
+                current = None;
+            }
+            if current != Some(b.key) {
+                pass.set_pipeline(&self.pipelines[&b.key]);
+                current = Some(b.key);
+            }
+            if current_material != Some(b.material) {
+                let m = cx.materials.get(b.material).expect("checked above");
+                pass.set_bind_group(1, &m.bind_group, &[]);
+                current_material = Some(b.material);
+            }
+            let mesh = cx.meshes.get(b.mesh).expect("checked above");
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
+            stats.draw_calls += 1;
+            stats.instances += b.instances.len() as u32;
+            stats.triangles += u64::from(mesh.index_count / 3) * b.instances.len() as u64;
+        }
+        if first_blend == batches.len() && sky {
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+
+fn forward_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    key: PipelineKey,
+    samples: u32,
+) -> wgpu::RenderPipeline {
+    let alpha_mode = match key.pass {
+        PassKind::Opaque => 0.0,
+        PassKind::Mask => 1.0,
+        PassKind::Blend => 2.0,
+    };
+    let a2c = key.pass == PassKind::Mask && samples > 1;
+    let constants = [
+        ("ALPHA_MODE", alpha_mode),
+        ("ALPHA_TO_COVERAGE", if a2c { 1.0 } else { 0.0 }),
+    ];
+    let blend =
+        (key.pass == PassKind::Blend).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(&format!("forward {key:?}")),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: (!key.double_sided).then_some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(key.pass != PassKind::Blend),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            alpha_to_coverage_enabled: a2c,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &constants,
+                ..Default::default()
+            },
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn sky_pipeline(
+    device: &wgpu::Device,
+    frame_layout: &wgpu::BindGroupLayout,
+    samples: u32,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("sky.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(with_frame!("sky.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("sky"),
+        bind_group_layouts: &[Some(frame_layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sky"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            // Only where nothing was drawn (cleared depth 0 = far plane).
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(HDR_FORMAT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}

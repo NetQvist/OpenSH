@@ -33,7 +33,7 @@ impl WindowSurface {
             .formats
             .iter()
             .copied()
-            .find(|f| crate::pipelines::is_srgb(*f))
+            .find(|f| crate::pass::is_srgb(*f))
             .or_else(|| caps.formats.first().copied())
             .ok_or_else(|| RenderError::Surface("no supported surface format".into()))?;
         let mut config = surface
