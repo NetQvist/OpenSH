@@ -50,6 +50,13 @@ CASES = [
     ("Bash", "curl -o assets/x.bin http://example.invalid/x", B),
     ("Bash", "cd src && cargo run -p opensh -- --out ../assets/x", B),
     ("Bash", "cd src && cargo run -p opensh -- --data ../assets/stock", A),
+    # timeout only wraps the command: judge the wrapped one
+    ("Bash", "cd src; OPENSH_DATA=../assets/stock OPENSH_DATA_OAE=../assets/oae "
+             "timeout 590 cargo test -p x --release -- --ignored 2>&1 | tail -30", A),
+    ("Bash", "OPENSH_DATA=../assets/stock timeout -k 5 10m cargo.exe test", A),
+    ("Bash", "timeout 10 rm -rf assets/stock", B),
+    ("Bash", "timeout -s KILL 10 cp foo assets/stock/a", B),
+    ("Bash", "timeout assets/stock", B),
     ("Bash", "git checkout -- assets", B),
     ("Bash", "tar -xf /tmp/a.tar -C assets/stock", B),
     ("Bash", "cd src && echo x > ../assets/y", B),

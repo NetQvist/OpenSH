@@ -374,6 +374,14 @@ def first_word(seg: str) -> tuple[str, str]:
             words = words[2:]
             continue
         words = words[1:]
+    # `timeout [opts] DURATION cmd ...` only wraps cmd: judge cmd instead.
+    if words and os.path.basename(words[0].strip("\"'").replace("\\", "/")).lower() in (
+            "timeout", "timeout.exe"):
+        i = 1
+        while i < len(words) and words[i].startswith("-"):
+            i += 2 if words[i] in ("-s", "-k", "--signal", "--kill-after") else 1
+        if i + 1 < len(words) and re.fullmatch(r"\d+(\.\d+)?[smhd]?", words[i]):
+            return first_word(" ".join(words[i + 1:]))
     if not words:
         return "", ""
     return words[0].strip("\"'").lower(), " ".join(words[1:])
@@ -418,7 +426,7 @@ def git_safe(rest: str, cwd: Path) -> bool:
 
 def segment_ok(seg: str, cwd: Path) -> bool:
     cmd, rest = first_word(seg)
-    base = os.path.basename(cmd.replace("\\", "/"))
+    base = re.sub(r"\.exe$", "", os.path.basename(cmd.replace("\\", "/")))
     if not cmd:
         return True
     if re.fullmatch(r"\[(system\.)?environment\]::(getenvironmentvariables?|expandenvironmentvariables)",
@@ -1034,8 +1042,9 @@ def analyse(body: str, cwd: Path, ps: bool) -> str | None:
         if hit or "$" in joined or DYNAMIC in joined:
             for seg in parts:
                 if not segment_ok(strip_redirects(seg), wd):
-                    return ("Command not on the read-only allowlist while touching a "
-                            f"protected path: `{mask_roots(seg)[:80]}` (the command {why}).")
+                    word = mask_roots(first_word(strip_redirects(seg))[0])[:40]
+                    return (f"Command `{word}` not on the read-only allowlist while touching "
+                            f"a protected path: `{mask_roots(seg)[:80]}` (the command {why}).")
     return None
 
 
