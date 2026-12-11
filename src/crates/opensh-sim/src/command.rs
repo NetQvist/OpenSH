@@ -1,6 +1,7 @@
 //! Orders: the only way to steer units (player and AI alike; ADR 0016).
 
 use crate::state::UnitId;
+pub use crate::tdc::TdcCommand;
 
 /// Engine telegraph positions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,6 +31,10 @@ pub enum EngineOrder {
 pub enum Command {
     /// Set the engine telegraph.
     Telegraph(EngineOrder),
+    /// Hold an exact speed through the water (m/s, negative = astern); the engines are set
+    /// to the matching fraction of the current plant's maximum (clamped to the telegraph
+    /// range) and the telegraph shows the nearest step. A `Telegraph` order cancels it.
+    Speed(f64),
     /// Steer to a compass course (radians); the helmsman uses the rudder.
     Course(f64),
     /// Hold the rudder at an angle (radians, positive = starboard); cancels a course.
@@ -49,6 +54,9 @@ pub enum Command {
         /// Speed setting index into the torpedo class's speed table.
         speed_setting: u8,
     },
+    /// A TDC order: target data, torpedo settings, tube selection, fire along the
+    /// solution (`tdc`).
+    Tdc(TdcCommand),
 }
 
 /// A command addressed to a unit.

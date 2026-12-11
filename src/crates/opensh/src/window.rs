@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use opensh_ocean::SeaState;
 use opensh_render::{DrawInstance, FrameDesc, Renderer, WindowSurface};
-use opensh_sim::{EngineOrder, Order, Snapshot, UnitKind};
+use opensh_sim::{EngineOrder, Order, Snapshot, TdcCommand, Tick, UnitKind};
 use opensh_vfs::Vfs;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -24,6 +25,8 @@ use crate::events::EventLog;
 use crate::headless::renderer_options;
 use crate::hud::{self, HudInput};
 use crate::interp::Interpolator;
+use crate::messages::Messages;
+use crate::sea::{self, SeaUpload, SeaWorker};
 use crate::session::{MissionInfo, load_scenario, open_vfs};
 use crate::sim_thread::{SimControl, SimThread, level_at_least, step_compression};
 use crate::sky::SunClock;
@@ -64,9 +67,24 @@ struct App {
     hud_dirty: bool,
     last_frame: Option<Instant>,
     instances: Vec<DrawInstance>,
+    sea: SeaWorker,
+    sea_state: SeaState,
+    sea_upload: SeaUpload,
+    sea_stats: SeaStats,
+    /// Ticks of the two snapshots the interpolator holds (previous, newest).
+    shown_ticks: (Option<Tick>, Option<Tick>),
     frames: u32,
     exit_after: Option<u32>,
     error: Option<anyhow::Error>,
+}
+
+/// Sea cost counters (wall time, summed) for the exit report.
+#[derive(Debug, Default)]
+struct SeaStats {
+    grids: u32,
+    fft: Duration,
+    uploads: u32,
+    upload: Duration,
 }
 
 /// The order a key gives, if any.
@@ -134,10 +152,19 @@ impl App {
         let at = Instruments {
             player,
             heading: boat.heading,
-            depth: self.info.boat.keel_depth(-boat.position.y),
-            periscope_depth: self.info.boat.periscope_depth,
+            depth: player.keel_depth,
+            periscope_depth: crate::session::periscope_depth(player),
             view_bearing: self.view_bearing(&snap),
         };
+        if action == Action::Fire(FireSpec::default()) && player.tdc.is_some() {
+            for command in crate::controls::tdc_fire_commands(&at, &self.fire) {
+                self.sim.send(SimControl::Order(Order {
+                    unit: player.id,
+                    command,
+                }));
+            }
+            return;
+        }
         match to_command(action, &at, &self.fire) {
             Some(command) => self.sim.send(SimControl::Order(Order {
                 unit: player.id,
@@ -146,6 +173,27 @@ impl App {
             None => self
                 .log
                 .push(snap.tick, format!("Cannot do that: {action:?}")),
+        }
+    }
+
+    /// Sends the fire control's tube, depth and speed setting to the TDC (so its solution
+    /// on the HUD is for the selected tube).
+    fn sync_tdc(&mut self) {
+        let Some(id) = self
+            .latest()
+            .and_then(|s| s.player.as_ref().filter(|p| p.tdc.is_some()).map(|p| p.id))
+        else {
+            return;
+        };
+        for command in [
+            TdcCommand::Tube(self.fire.tube),
+            TdcCommand::Depth(self.fire.depth),
+            TdcCommand::SpeedSetting(self.fire.speed),
+        ] {
+            self.sim.send(SimControl::Order(Order {
+                unit: id,
+                command: opensh_sim::Command::Tdc(command),
+            }));
         }
     }
 
@@ -167,6 +215,12 @@ impl App {
             self.log.push(snap.tick, "No contact to point at".into());
             return;
         };
+        if let Some(player) = snap.player.as_ref().filter(|p| p.tdc.is_some()) {
+            self.sim.send(SimControl::Order(Order {
+                unit: player.id,
+                command: opensh_sim::Command::Tdc(TdcCommand::Lock(Some(c.target))),
+            }));
+        }
         match self.view.mode {
             ViewMode::External => self.view.yaw = (-c.bearing) as f32,
             _ => {
@@ -178,6 +232,32 @@ impl App {
                 self.view.look_towards(c.bearing, heading);
             }
         }
+    }
+
+    /// Simulation time of what is shown at `now`: between the two held snapshots by the
+    /// interpolation factor.
+    fn shown_time(&self, now: Instant) -> f64 {
+        match self.shown_ticks {
+            (Some(a), Some(b)) => {
+                let t = self.interp.alpha(now);
+                a.seconds() + (b.seconds() - a.seconds()) * t
+            }
+            (None, Some(b)) => b.seconds(),
+            _ => 0.0,
+        }
+    }
+
+    /// Logs the average sea costs.
+    fn report_sea(&self) {
+        let s = &self.sea_stats;
+        let avg = |d: Duration, n: u32| d.as_secs_f64() * 1e3 / f64::from(n.max(1));
+        tracing::info!(
+            "sea: {} grid sets, FFT {:.2} ms avg (worker thread); {} uploads, set_ocean {:.2} ms avg (render thread)",
+            s.grids,
+            avg(s.fft, s.grids),
+            s.uploads,
+            avg(s.upload, s.uploads)
+        );
     }
 
     fn set_compression(&mut self, up: bool) {
@@ -232,10 +312,20 @@ impl App {
                     .and_then(|s| s.player.as_ref().map(|p| p.tubes.len()))
                     .unwrap_or(0);
                 self.fire.next_tube(count);
+                self.sync_tdc();
             }
-            KeyCode::Home => self.fire.change_depth(1.0),
-            KeyCode::End => self.fire.change_depth(-1.0),
-            KeyCode::Insert => self.fire.next_speed(SPEED_SETTINGS),
+            KeyCode::Home => {
+                self.fire.change_depth(1.0);
+                self.sync_tdc();
+            }
+            KeyCode::End => {
+                self.fire.change_depth(-1.0);
+                self.sync_tdc();
+            }
+            KeyCode::Insert => {
+                self.fire.next_speed(SPEED_SETTINGS);
+                self.sync_tdc();
+            }
             KeyCode::KeyL => self.lock_nearest(),
             KeyCode::NumpadAdd | KeyCode::Equal => self.set_compression(true),
             KeyCode::NumpadSubtract | KeyCode::Minus => self.set_compression(false),
@@ -268,6 +358,9 @@ impl App {
         }
         if let Some(snap) = self.latest() {
             world.prepare(&mut self.renderer, &self.vfs, &snap.units);
+            // The first frame shows the sea, not an empty horizon.
+            self.sea.update(self.sea_state, snap.tick.seconds());
+            self.sea.wait_first(Duration::from_secs(5));
         }
         window.request_redraw();
         self.running = Some(Running {
@@ -283,6 +376,7 @@ impl App {
     fn drain(&mut self) {
         let now = Instant::now();
         for p in self.sim.drain() {
+            self.log.observe(&p.snapshot);
             if !p.events.is_empty() {
                 self.log.extend(&p.events, Some(&p.snapshot));
                 self.hud_dirty = true;
@@ -290,6 +384,7 @@ impl App {
             self.compression = p.compression;
             self.effective = p.effective;
             self.paused = p.paused;
+            self.shown_ticks = (self.shown_ticks.1, Some(p.snapshot.tick));
             self.interp.push(p.snapshot, now);
         }
     }
@@ -303,6 +398,13 @@ impl App {
             return;
         };
         let poses = self.interp.poses(now);
+        // The sea at the interpolated time; the worker's newest grids (≤ one request old).
+        if self.sea.update(self.sea_state, self.shown_time(now))
+            && let Some(g) = self.sea.latest()
+        {
+            self.sea_stats.grids += 1;
+            self.sea_stats.fft += g.cost;
+        }
         let player = snap.player.as_ref().map(|p| p.id);
         let frame = self.view.frame(&poses, player);
         let Some(run) = self.running.as_mut() else {
@@ -311,8 +413,23 @@ impl App {
         // Models of units that appeared since (e.g. a new class) load on first sight.
         run.world
             .prepare(&mut self.renderer, &self.vfs, &snap.units);
-        run.world
-            .draw_list(&snap.units, &poses, &frame, &mut self.instances);
+        run.world.draw_list(
+            &snap.units,
+            &poses,
+            &frame,
+            self.sea.latest(),
+            &mut self.instances,
+        );
+        if let Some(g) = self.sea.latest() {
+            match self.sea_upload.apply(&mut self.renderer, g, frame.origin) {
+                Ok(d) if !d.is_zero() => {
+                    self.sea_stats.uploads += 1;
+                    self.sea_stats.upload += d;
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("sea upload: {e:#}"),
+            }
+        }
         let size = run.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return;
@@ -349,6 +466,7 @@ impl App {
         self.frames += 1;
         if self.exit_after.is_some_and(|n| self.frames >= n) {
             println!("presented {} frames", self.frames);
+            self.report_sea();
             event_loop.exit();
         }
     }
@@ -418,14 +536,23 @@ impl ApplicationHandler for App {
 /// is closed.
 pub fn run(args: &Args) -> Result<()> {
     let vfs = open_vfs(&args.data)?;
-    let scenario = load_scenario(&vfs, args.mission.as_deref(), args.seed)?;
+    let mut scenario = load_scenario(&vfs, args.mission.as_deref(), args.seed)?;
+    // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
+    let weather = sea::scenario_weather(scenario.weather, args.mission.is_some(), args.wind);
+    let sea_state = sea::sea_state(&weather);
+    scenario.state.set_sea_state(sea_state);
+    scenario.state.sea.prepare();
     let info = MissionInfo::of(&scenario)?;
     let mut view = start_view(args)?;
-    view.periscope_height = info.boat.periscope_height();
+    if let Some(p) = Snapshot::capture(&scenario.state).player {
+        view.periscope_height = crate::session::periscope_eye_height(&p);
+    }
     let renderer = Renderer::new(renderer_options(args))?;
     println!("adapter: {}", renderer.adapter_summary());
     let compression = level_at_least(args.compression);
+    let sea = SeaWorker::spawn(scenario.state.seed)?;
     let sim = SimThread::spawn(scenario.state, compression, false)?;
+    let log = EventLog::new(Messages::load(&vfs));
     let event_loop = EventLoop::new()?;
     let mut app = App {
         renderer,
@@ -434,7 +561,7 @@ pub fn run(args: &Args) -> Result<()> {
         sim,
         interp: Interpolator::default(),
         sun: SunClock::new(info),
-        log: EventLog::default(),
+        log,
         compression,
         effective: f64::from(compression),
         paused: false,
@@ -450,6 +577,11 @@ pub fn run(args: &Args) -> Result<()> {
         hud_dirty: true,
         last_frame: None,
         instances: Vec::new(),
+        sea,
+        sea_state,
+        sea_upload: SeaUpload::default(),
+        sea_stats: SeaStats::default(),
+        shown_ticks: (None, None),
         frames: 0,
         exit_after: args.exit_after_frames,
         error: None,

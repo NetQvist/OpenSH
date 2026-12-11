@@ -1,0 +1,184 @@
+//! Attention: events that should slow time compression down (ADR 0010, "event-driven
+//! slow-down"; design in `documentation/simulation.md`, "Attention").
+//!
+//! The simulation decides, the game applies: at the end of every tick [`update`] looks at
+//! the tick's events (and physics reports completed depth orders) and appends a
+//! [`SimEventKind::Attention`] with the highest compression the situation allows. The game
+//! drops its compression to that value if it is higher ([`limit`]). Only situations of the
+//! player's boat raise attention. The simulation never reads the compression itself, so
+//! runs stay identical at any compression.
+
+use crate::event::{SimEvent, SimEventKind};
+use crate::state::{Side, SimState, UnitId};
+use crate::time::Tick;
+
+/// Why the player's attention is wanted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AttentionReason {
+    /// The player gained a contact on a non-Axis unit.
+    EnemyContact {
+        /// The unit seen.
+        target: UnitId,
+    },
+    /// The player's boat was damaged.
+    Damaged,
+    /// An explosion close to the player's boat (under attack, or a hit nearby).
+    Explosion {
+        /// Horizontal distance from the player's boat (metres).
+        distance: f64,
+    },
+    /// Another unit fired a torpedo close to the player's boat.
+    TorpedoLaunched {
+        /// The firing unit.
+        shooter: UnitId,
+        /// The torpedo.
+        torpedo: UnitId,
+    },
+    /// One of the player's torpedoes hit (detonated or dud).
+    TorpedoImpact {
+        /// The torpedo.
+        torpedo: UnitId,
+        /// The unit hit.
+        target: UnitId,
+        /// It detonated (false: dud).
+        detonated: bool,
+    },
+    /// The player's boat or one of its contacts sank.
+    Sunk {
+        /// The unit.
+        unit: UnitId,
+    },
+    /// The player's boat reached its ordered depth (keel depth, metres; 0 = surfaced).
+    DepthReached {
+        /// The depth reached.
+        depth: f64,
+    },
+}
+
+/// Largest compression while an enemy is detected. *Data* (Likely): OAE/GWX `Main.cfg`
+/// `[TIME COMPRESSION] EnemyDetected=8` (`notes/content/rules-career.md`; stock ships no
+/// such file).
+pub const ENEMY_DETECTED: u32 = 8;
+/// Largest compression on critical damage. *Data* (Likely): `Main.cfg` `CriticalDamage=1`;
+/// applied to any hull damage of the player's boat *(guess)*.
+pub const DAMAGED: u32 = 1;
+/// Largest compression when under attack or a torpedo hits near the boat. *Guess*, by
+/// analogy with `CriticalDamage=1` and `AirEnemyDetected=1` (`Main.cfg`).
+pub const UNDER_ATTACK: u32 = 1;
+/// Largest compression when one of the player's torpedoes hits. *Guess*; the data has an
+/// event camera for torpedo impacts (`EventCamera.cfg [TorpedoImpact]`,
+/// `notes/content/rules-sim.md`), so impacts are meant to be watched in real time.
+pub const TORPEDO_IMPACT: u32 = 1;
+/// Largest compression when the boat or one of its contacts sinks. *Guess.*
+pub const SUNK: u32 = 1;
+/// Largest compression when an ordered depth is reached. *Guess*, at the level the data
+/// gives reports (`Main.cfg` `RadioReport=8`).
+pub const ORDER_COMPLETED: u32 = 8;
+
+/// Explosions within this horizontal distance of the player's boat raise attention
+/// (metres). *Guess.*
+pub const EXPLOSION_RANGE: f64 = 2000.0;
+/// Torpedoes fired by other units within this distance raise attention (metres). *Guess*
+/// (a launch this close would be heard on the hydrophone).
+pub const TORPEDO_LAUNCH_RANGE: f64 = 5000.0;
+
+impl AttentionReason {
+    /// The highest time compression the situation allows.
+    pub fn max_compression(&self) -> u32 {
+        match self {
+            Self::EnemyContact { .. } => ENEMY_DETECTED,
+            Self::Damaged => DAMAGED,
+            Self::Explosion { .. } | Self::TorpedoLaunched { .. } => UNDER_ATTACK,
+            Self::TorpedoImpact { .. } => TORPEDO_IMPACT,
+            Self::Sunk { .. } => SUNK,
+            Self::DepthReached { .. } => ORDER_COMPLETED,
+        }
+    }
+
+    /// The event for this reason at `tick`.
+    pub fn event(self, tick: Tick) -> SimEvent {
+        SimEvent {
+            tick,
+            kind: SimEventKind::Attention {
+                reason: self,
+                max_compression: self.max_compression(),
+            },
+        }
+    }
+}
+
+/// The lowest `max_compression` of the attention events in `events`, if any: the game
+/// lowers its compression to this when it is higher.
+pub fn limit(events: &[SimEvent]) -> Option<u32> {
+    events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::Attention {
+                max_compression, ..
+            } => Some(max_compression),
+            _ => None,
+        })
+        .min()
+}
+
+/// Appends attention events for this tick's events `events[first..]` (called last in the
+/// tick, after sensors). Does nothing without a live player boat (except its own sinking).
+pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
+    let Some(player) = state.player() else {
+        return;
+    };
+    let here = state.bodies[player.index()].position;
+    let distance = |p: glam::DVec3| (p.x - here.x).hypot(p.z - here.z);
+    let mut raised = Vec::new();
+    for event in &events[first..] {
+        let reason = match event.kind {
+            SimEventKind::ContactGained { observer, target }
+                if observer == player && state.units[target.index()].side != Side::Axis =>
+            {
+                Some(AttentionReason::EnemyContact { target })
+            }
+            SimEventKind::Damaged { unit, .. } if unit == player => Some(AttentionReason::Damaged),
+            SimEventKind::Explosion { position, .. } if distance(position) <= EXPLOSION_RANGE => {
+                Some(AttentionReason::Explosion {
+                    distance: distance(position),
+                })
+            }
+            SimEventKind::TorpedoFired {
+                shooter, torpedo, ..
+            } if shooter != player
+                && distance(state.bodies[torpedo.index()].position) <= TORPEDO_LAUNCH_RANGE =>
+            {
+                Some(AttentionReason::TorpedoLaunched { shooter, torpedo })
+            }
+            SimEventKind::TorpedoHit {
+                torpedo, target, ..
+            } if shot_by(state, torpedo, player) => Some(AttentionReason::TorpedoImpact {
+                torpedo,
+                target,
+                detonated: true,
+            }),
+            SimEventKind::TorpedoDud { torpedo, target } if shot_by(state, torpedo, player) => {
+                Some(AttentionReason::TorpedoImpact {
+                    torpedo,
+                    target,
+                    detonated: false,
+                })
+            }
+            SimEventKind::Sunk { unit } if unit == player || state.sensors.holds(player, unit) => {
+                Some(AttentionReason::Sunk { unit })
+            }
+            _ => None,
+        };
+        if let Some(r) = reason {
+            raised.push(r.event(event.tick));
+        }
+    }
+    events.extend(raised);
+}
+
+fn shot_by(state: &SimState, torpedo: UnitId, shooter: UnitId) -> bool {
+    state
+        .weapons
+        .run(torpedo)
+        .is_some_and(|r| r.shooter == shooter)
+}

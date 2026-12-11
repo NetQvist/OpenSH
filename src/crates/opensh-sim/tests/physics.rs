@@ -145,6 +145,63 @@ fn telegraph_steps_give_their_fraction() {
 }
 
 #[test]
+fn speed_order_holds_an_exact_speed() {
+    let (mut s, id) = sub_world(Body::default());
+    run(&mut s, &[order(id, Command::Speed(10.0 * KNOT))], 1200.0);
+    let v = s.bodies[id.index()].speed / KNOT;
+    let helm = s.physics.helm(id);
+    println!(
+        "VIIC ordered 10 kt surfaced: {v:.3} kt, telegraph {:?}",
+        helm.telegraph
+    );
+    assert!((v - 10.0).abs() < 0.05, "{v}");
+    // 10 / 17 = 0.59 of flank: the nearest step is one third (0.57).
+    assert_eq!(helm.telegraph, EngineOrder::OneThird);
+    assert_eq!(helm.ordered_speed, Some(10.0 * KNOT));
+
+    // Submerged the same order is a fraction of the electric maximum.
+    run(
+        &mut s,
+        &[
+            order(id, Command::Depth(40.0)),
+            order(id, Command::Speed(3.0 * KNOT)),
+        ],
+        1200.0,
+    );
+    let v = s.bodies[id.index()].speed / KNOT;
+    assert!((v - 3.0).abs() < 0.05, "submerged {v}");
+    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Slow);
+
+    // More than the plant gives: flank. A telegraph order cancels the speed.
+    run(&mut s, &[order(id, Command::Speed(30.0 * KNOT))], 1200.0);
+    let v = s.bodies[id.index()].speed / KNOT;
+    assert!((v - 7.6).abs() < 0.1, "{v}");
+    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Flank);
+    run(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Slow))],
+        1.0,
+    );
+    assert_eq!(s.physics.helm(id).ordered_speed, None);
+}
+
+/// History gives about 0.46 m/s depth change once submerged, speed not stated
+/// (`notes/history/uboat-performance.md`); the model gives that at 3 kt and 0.54 m/s at the
+/// 4 kt economical submerged speed (decision in `documentation/simulation.md`).
+#[test]
+fn submerged_depth_rate_matches_history_at_slow_speed() {
+    let at = |kt: f64| model::max_vertical_speed(kt * KNOT, false);
+    println!(
+        "vertical speed: 3 kt {:.2}, 4 kt {:.2}, standard 6.1 kt {:.2} m/s",
+        at(3.0),
+        at(4.0),
+        at(0.8 * 7.6)
+    );
+    assert!((at(3.0) - 0.46).abs() < 0.02);
+    assert!((at(4.0) - 0.54).abs() < 0.02);
+}
+
+#[test]
 fn acceleration_time_is_plausible() {
     for (name, params, kind, max) in [
         (
@@ -235,14 +292,65 @@ fn turning_circle_of_a_viic_at_flank() {
     let diameter = max_x - min_x;
     let b = s.bodies[id.index()];
     println!(
-        "VIIC turning circle at flank, hard over: {diameter:.0} m (model {:.0} m), \
+        "VIIC turning circle at flank, hard over: {diameter:.0} m (model {:.0} m at {:.1} kt), \
          {:.1}°/s, roll {:.2}°",
-        model::turning_diameter(67.4, model::MAX_RUDDER),
+        model::turning_diameter_at(67.4, model::MAX_RUDDER, b.speed),
+        b.speed / KNOT,
         b.turn_rate.to_degrees(),
         b.roll.to_degrees()
     );
     assert!((200.0..400.0).contains(&diameter), "{diameter}");
     assert!(b.roll < 0.0, "heels outward on the surface");
+}
+
+/// Hard over from a steady straight run at `telegraph`: (seconds to the reciprocal heading,
+/// steady turning diameter, steady speed in the turn / approach speed).
+fn hard_over_trial(telegraph: EngineOrder) -> (f64, f64, f64) {
+    let (mut s, id) = sub_world(Body::default());
+    run(&mut s, &[order(id, Command::Telegraph(telegraph))], 900.0);
+    let approach = s.bodies[id.index()].speed;
+    let mut events = Vec::new();
+    step(
+        &mut s,
+        &[order(id, Command::Rudder(model::MAX_RUDDER))],
+        &mut events,
+    );
+    let mut turned = s.bodies[id.index()].turn_rate * 0.05;
+    let mut t = 0.05;
+    while turned < PI {
+        step(&mut s, &[], &mut events);
+        turned += s.bodies[id.index()].turn_rate * 0.05;
+        t += 0.05;
+        assert!(t < 900.0);
+    }
+    run(&mut s, &[], 600.0);
+    let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut rev = 0.0;
+    while rev < 2.0 * PI {
+        step(&mut s, &[], &mut events);
+        let b = s.bodies[id.index()];
+        rev += b.turn_rate * 0.05;
+        min_x = min_x.min(b.position.x);
+        max_x = max_x.max(b.position.x);
+    }
+    (t, max_x - min_x, s.bodies[id.index()].speed / approach)
+}
+
+/// History (`notes/history/uboat-performance.md`, trim A, 32°): circle 270 m at full (AK)
+/// and 230 m at slow (KF); reciprocal heading after 1 min 10 s (AK) and 2 min 23 s (KF).
+#[test]
+fn turning_matches_the_viic_trials() {
+    let (t_flank, d_flank, loss_flank) = hard_over_trial(EngineOrder::Flank);
+    let (t_slow, d_slow, loss_slow) = hard_over_trial(EngineOrder::Slow);
+    println!(
+        "VIIC hard over: flank {d_flank:.0} m, reciprocal {t_flank:.0} s, speed x{loss_flank:.2}; \
+         slow {d_slow:.0} m, reciprocal {t_slow:.0} s, speed x{loss_slow:.2}"
+    );
+    assert!((d_flank - 270.0).abs() < 10.0, "{d_flank}");
+    assert!((d_slow - 230.0).abs() < 10.0, "{d_slow}");
+    assert!((t_flank - 70.0).abs() < 7.0, "{t_flank}");
+    assert!((t_slow - 143.0).abs() < 15.0, "{t_slow}");
+    assert!(loss_flank < 0.85 && loss_slow < 0.85);
 }
 
 #[test]
@@ -395,6 +503,7 @@ fn deterministic_bit_for_bit() {
                 9000 => vec![order(id, Command::Depth(40.0))],
                 15000 => vec![order(id, Command::Rudder(-0.3))],
                 20000 => vec![order(id, Command::CrashDive)],
+                25000 => vec![order(id, Command::Speed(2.0))],
                 30000 => vec![order(id, Command::Depth(0.0))],
                 _ => Vec::new(),
             };

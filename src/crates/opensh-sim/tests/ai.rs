@@ -1,7 +1,7 @@
 //! AI helmsmen: waypoint following, path ends, zig-zag and determinism.
 //!
 //! Most tests drive the AI with a minimal stand-in for physics (instant turns, speed =
-//! telegraph fraction × maximum), so they test the helmsman alone; `ai_with_physics_*`
+//! the ordered speed), so they test the helmsman alone; `ai_with_physics_*`
 //! runs the real tick and is ignored until physics moves bodies.
 
 use glam::DVec3;
@@ -56,7 +56,9 @@ fn fake_tick(st: &mut SimState) -> Vec<Order> {
         if let Some(c) = helm.ordered_course {
             b.heading = c;
         }
-        b.speed = fraction(helm.telegraph) * MAX;
+        b.speed = helm
+            .ordered_speed
+            .unwrap_or_else(|| fraction(helm.telegraph) * MAX);
         b.position += b.forward() * b.speed * DT;
     }
     st.tick = st.tick.next();
@@ -87,7 +89,7 @@ fn follows_waypoints_and_stops_at_the_end() {
     let h = st.ai.helmsman(id).unwrap();
     assert_eq!(h.reached, 3);
     assert!(h.finished);
-    assert_eq!(st.physics.helm(id).telegraph, EngineOrder::Stop);
+    assert_eq!(st.physics.helm(id).ordered_speed, Some(0.0));
     let end = DVec3::new(2000.0, 0.0, 0.0);
     assert!(
         st.bodies[0].position.distance(end) < 300.0,
@@ -106,7 +108,7 @@ fn holds_course_after_the_last_waypoint() {
     }
     let h = st.ai.helmsman(id).unwrap();
     assert!(h.finished);
-    assert_ne!(st.physics.helm(id).telegraph, EngineOrder::Stop);
+    assert_eq!(st.physics.helm(id).ordered_speed, Some(8.0 * KNOT));
     // Kept going south past the last waypoint.
     assert!(st.bodies[0].position.z > 1000.0);
 }
@@ -150,7 +152,7 @@ fn no_waypoints_holds_initial_course_and_speed() {
     }));
     assert!(first.contains(&Order {
         unit: id,
-        command: Command::Telegraph(EngineOrder::OneThird)
+        command: Command::Speed(8.0 * KNOT)
     }));
     for _ in 0..100 {
         assert!(fake_tick(&mut st).is_empty());

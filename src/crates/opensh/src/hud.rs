@@ -17,7 +17,7 @@ const TITLE: [u8; 4] = [130, 190, 255, 255];
 const WARN: [u8; 4] = [255, 170, 60, 255];
 const PANEL: [u8; 4] = [8, 12, 18, 170];
 /// Event log lines shown.
-const LOG_LINES: usize = 5;
+const LOG_LINES: usize = 4;
 /// Contacts listed.
 const MAX_CONTACTS: usize = 4;
 
@@ -54,6 +54,35 @@ fn range_text(metres: f64) -> String {
     } else {
         format!("{metres:.0} m")
     }
+}
+
+/// The TDC line: lock, target data and the solution's gyro angle and run time. AOB as
+/// the dial shows it: degrees with S (starboard) or P (port).
+fn tdc_line(t: &opensh_sim::tdc::TdcView, snap: &Snapshot) -> String {
+    let lock = t
+        .tdc
+        .lock
+        .and_then(|id| snap.units.get(id.index()))
+        .map_or("no lock".to_string(), |u| format!("lock {}", u.name));
+    let side = if t.aob >= 0.0 { "S" } else { "P" };
+    let solution = match t.solution {
+        Some(s) => format!(
+            "gyro {:+.0}{}  run {:.0} s{}",
+            s.gyro.to_degrees(),
+            if s.gyro_ok { "" } else { " (limit!)" },
+            s.run_time,
+            if s.range_ok { "" } else { " (out of range!)" }
+        ),
+        None if t.torpedo_speed.is_none() => "tube not ready".into(),
+        None => "no solution".into(),
+    };
+    format!(
+        "TDC: {lock}  brg {:.0}  rng {}  AOB {:.0}{side}  spd {:.1} kn  {solution}",
+        deg(t.tdc.bearing),
+        range_text(t.tdc.range),
+        t.aob.abs().to_degrees(),
+        t.tdc.target_speed * MS_TO_KNOTS,
+    )
 }
 
 /// The status lines (one string per line; the first is the clock).
@@ -105,7 +134,7 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
             lines.push(format!(
                 "Depth {:.1} m  Ordered {:.0} m  Telegraph: {}{}",
                 // `+ 0.0` turns −0.0 into 0.0.
-                h.info.boat.keel_depth(-boat.position.y) + 0.0,
+                p.keel_depth + 0.0,
                 p.ordered_depth,
                 telegraph_name(p.telegraph),
                 if boat.alive { "" } else { "  SINKING" }
@@ -132,6 +161,9 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                 "Torpedo: depth {:.0} m, speed setting {}, course = view bearing",
                 h.fire.depth, h.fire.speed
             ));
+            if let Some(t) = &p.tdc {
+                lines.push(tdc_line(t, snap));
+            }
         }
         None => lines.push("no player boat".into()),
     }
@@ -192,12 +224,7 @@ pub fn draw(h: &HudInput<'_>, help: bool, width: u32, height: u32) -> RgbaImage 
             .iter()
             .map(|(tick, text)| {
                 let t = h.info.time_at(tick.seconds());
-                format!(
-                    "{:02}:{:02}:{:02}  {text}",
-                    t.hour,
-                    t.minute,
-                    t.second.floor()
-                )
+                format!("{:02}:{:02} {text}", t.hour, t.minute)
             })
             .collect();
         let w = texts
@@ -211,7 +238,7 @@ pub fn draw(h: &HudInput<'_>, help: bool, width: u32, height: u32) -> RgbaImage 
         c.fill_rect(0, y, w, h_px as u32, PANEL);
         let newest = texts.len() - 1;
         for (i, t) in texts.iter().enumerate() {
-            let color = if i == newest { WARN } else { DIM };
+            let color = if i == newest { WARN } else { TEXT };
             c.text(pad, y + pad + i as i32 * line, t, color, scale);
         }
     }
@@ -290,7 +317,6 @@ mod tests {
         let info = MissionInfo {
             start: UtcDateTime::new(1941, 6, 1, 12, 0, 0.0).unwrap(),
             origin_lat_lon: (50.0, -20.0),
-            boat: crate::session::BoatData::default(),
         };
         let fire = FireControl::default();
         let view = View::default();

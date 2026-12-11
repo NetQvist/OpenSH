@@ -18,6 +18,7 @@ use opensh_vfs::{Vfs, VfsError};
 use crate::ai::{Jump, PathEnd, Route, Waypoint};
 use crate::data::{self, DataError, UnitCatalog};
 use crate::physics::{KNOT, Propulsion, ShipParams, SubmarineParams};
+use crate::sea;
 use crate::state::{Body, ClassId, ClassParams, Side, SimState, UnitClass, UnitKind};
 use crate::weapons::{self, SubmarineFit};
 
@@ -124,12 +125,13 @@ pub fn load_mission_with(
     })?;
     let file = mis::parse(&bytes).map_err(|e| MissionError::Invalid(format!("{path}: {e}")))?;
     let year = file.header.year;
-    let scenario = build_scenario(
+    let mut scenario = build_scenario(
         &file,
         seed,
         |name| catalog.load(vfs, name),
         |name| submarine_fit(vfs, name, year),
     );
+    scenario.state.sea.set_config(sea::WaveConfig::load(vfs));
     let r = &scenario.report;
     tracing::info!(
         path,
@@ -309,18 +311,21 @@ pub fn build_scenario(
         }
     }
 
+    let weather = Weather {
+        fog: h.fog,
+        clouds: h.clouds,
+        precip: h.precip,
+        wind_heading_deg: h.wind_heading_deg,
+        wind_speed: h.wind_speed,
+    };
+    // The sea from the mission's wind; stock wave keys until `load_mission` reads the data.
+    state.sea = sea::Sea::from_weather(&weather, seed, sea::WaveConfig::default());
     Scenario {
         state,
         start_utc: (h.year, h.month, h.day, h.hour, h.minute, 0),
         origin_lat_lon: (geo.lat, geo.lon),
         title: h.title.clone(),
-        weather: Weather {
-            fog: h.fog,
-            clouds: h.clouds,
-            precip: h.precip,
-            wind_heading_deg: h.wind_heading_deg,
-            wind_speed: h.wind_speed,
-        },
+        weather,
         report,
     }
 }
@@ -370,6 +375,16 @@ pub const SLICE_MERCHANT_CLASS: &str = "KLS";
 pub const SLICE_START_UTC: (i32, u32, u32, u32, u32, u32) = (1941, 6, 1, 12, 0, 0);
 /// Merchant speed in the slice, knots.
 pub const SLICE_MERCHANT_SPEED_KN: f64 = 8.0;
+/// Weather of the built-in slice scenario: the mission editor's default wind, 5 m/s
+/// (`notes/manual/mission-editor-mission-parameters.md`), blowing south (heading 180); the
+/// game's stand-in weather for the slice is the same.
+pub const SLICE_WEATHER: Weather = Weather {
+    fog: 0,
+    clouds: 0,
+    precip: 0,
+    wind_heading_deg: 180.0,
+    wind_speed: 5.0,
+};
 
 /// Stand-in classes for the slice while `data::load_unit_class` cannot load them: the
 /// unit folder's model, the `.cfg` `MaxSpeed`/`MaxSpeedSubmerged` (knots) and the hull
@@ -464,13 +479,14 @@ pub fn slice_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError> {
         .ai
         .set_route(merchant, Route::new(vec![Waypoint::new(far, speed)], speed));
     report.spawned = 2;
+    state.sea = sea::Sea::from_weather(&SLICE_WEATHER, seed, sea::WaveConfig::load(vfs));
 
     Ok(Scenario {
         state,
         start_utc: SLICE_START_UTC,
         origin_lat_lon: (geo.lat, geo.lon),
         title: String::new(),
-        weather: Weather::default(),
+        weather: SLICE_WEATHER,
         report,
     })
 }

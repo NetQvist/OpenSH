@@ -239,7 +239,16 @@ impl Runner {
             let n = behind.min(MAX_TICKS_PER_BATCH);
             for _ in 0..n {
                 let orders = std::mem::take(&mut self.orders);
+                let first = self.events.len();
                 step(&mut self.state, &orders, &mut self.events);
+                // Something needs attention: drop to the compression it allows and end the
+                // batch (the change re-anchors the pacing and publishes at once).
+                if let Some(m) = opensh_sim::attention::limit(&self.events[first..])
+                    .filter(|&m| m < self.compression)
+                {
+                    self.handle(SimControl::Compression(m));
+                    break;
+                }
             }
             if behind > MAX_TICKS_PER_BATCH {
                 // Too slow for this compression: drop the backlog (budget, ADR 0010).

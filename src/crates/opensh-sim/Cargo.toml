@@ -11,6 +11,7 @@ glam.workspace = true
 opensh-assets.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
+opensh-ocean.workspace = true
 opensh-vfs.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

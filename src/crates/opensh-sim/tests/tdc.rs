@@ -1,0 +1,359 @@
+//! TDC: target data, locks, dead reckoning, firing solutions and salvos in the full
+//! simulation (synthetic scenarios, no original data).
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use glam::DVec3;
+use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
+use opensh_sim::state::ClassParams;
+use opensh_sim::tdc::{TdcCommand, solve};
+use opensh_sim::weapons::{Guidance, KNOT, SubmarineFit, TorpedoParams};
+use opensh_sim::{
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId,
+    UnitKind, step,
+};
+
+fn torpedo_class() -> UnitClass {
+    UnitClass {
+        name: "G7e_TII".into(),
+        model: "torpedo.dat".into(),
+        params: ClassParams::Torpedo(TorpedoParams {
+            speeds: vec![(30.0 * KNOT, 5000.0)],
+            guidance: Guidance::Straight,
+            ..TorpedoParams::default()
+        }),
+    }
+}
+
+fn fit() -> SubmarineFit {
+    SubmarineFit {
+        unit: "boat".into(),
+        class_name: "TestBoat".into(),
+        fore_tubes: 4,
+        aft_tubes: 1,
+        kinds: vec![torpedo_class()],
+        tubes: vec![Some(0); 5],
+        fore_reserve: vec![0; 6],
+        aft_reserve: vec![0],
+        fore_external: vec![],
+        aft_external: vec![],
+        fore_reload_seconds: 600.0,
+        aft_reload_seconds: 600.0,
+        transfer_seconds: 3960.0,
+    }
+}
+
+/// The player's surfaced boat at the origin heading north (at `boat_speed` m/s), and a
+/// merchant at `position` on `heading` holding `speed` m/s.
+fn scenario(
+    boat_speed: f64,
+    position: DVec3,
+    heading: f64,
+    speed: f64,
+) -> (SimState, UnitId, UnitId) {
+    let mut state = SimState::new(9);
+    let mut sub = SubmarineParams::default();
+    sub.ship.hull = HullDims {
+        length: 67.0,
+        beam: 6.0,
+        draught: 4.8,
+    };
+    let boat_class = state.add_class(UnitClass {
+        name: "TestBoat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(sub),
+    });
+    state.weapons.register_fit("TestBoat", fit());
+    let ship_class = state.add_class(UnitClass {
+        name: "merchant".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 120.0,
+                beam: 16.0,
+                draught: 7.0,
+            },
+            ..ShipParams::default()
+        }),
+    });
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        boat_class,
+        true,
+        Body {
+            speed: boat_speed,
+            ..Body::default()
+        },
+    );
+    let ship = state.spawn(
+        "merchant",
+        UnitKind::Ship,
+        Side::Allies,
+        ship_class,
+        false,
+        Body {
+            position,
+            heading,
+            speed,
+            ..Body::default()
+        },
+    );
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[
+            Order {
+                unit: ship,
+                command: Command::Speed(speed),
+            },
+            Order {
+                unit: ship,
+                command: Command::Course(heading),
+            },
+            Order {
+                unit: boat,
+                command: Command::Speed(boat_speed),
+            },
+            Order {
+                unit: boat,
+                command: Command::Course(0.0),
+            },
+        ],
+        &mut events,
+    );
+    (state, boat, ship)
+}
+
+fn tdc(unit: UnitId, c: TdcCommand) -> Order {
+    Order {
+        unit,
+        command: Command::Tdc(c),
+    }
+}
+
+/// True bearing, range, AOB and speed of `target` from `boat`.
+fn truth(state: &SimState, boat: UnitId, target: UnitId) -> (f64, f64, f64, f64) {
+    let own = state.bodies[boat.index()];
+    let t = state.bodies[target.index()];
+    let rel = solve::plane(t.position) - solve::plane(own.position);
+    let bearing = solve::compass(rel);
+    let aob = opensh_sim::weapons::run::wrap_angle(bearing + PI - t.heading);
+    (bearing, rel.length(), aob, t.speed)
+}
+
+/// The TDC orders that enter the true target data.
+fn enter_truth(state: &SimState, boat: UnitId, target: UnitId) -> Vec<Order> {
+    let (bearing, range, aob, speed) = truth(state, boat, target);
+    vec![
+        tdc(boat, TdcCommand::Bearing(bearing)),
+        tdc(boat, TdcCommand::Range(range)),
+        tdc(boat, TdcCommand::AngleOnBow(aob)),
+        tdc(boat, TdcCommand::TargetSpeed(speed)),
+    ]
+}
+
+/// Steps until a torpedo event ends the run (or `seconds`); returns the events.
+fn run(state: &mut SimState, first: &[Order], seconds: f64) -> Vec<SimEvent> {
+    let mut events = Vec::new();
+    step(state, first, &mut events);
+    for _ in 0..(seconds * 20.0) as u64 {
+        if events.iter().any(|e| {
+            matches!(
+                e.kind,
+                SimEventKind::TorpedoHit { .. }
+                    | SimEventKind::TorpedoRanOut { .. }
+                    | SimEventKind::TorpedoDud { .. }
+            )
+        }) {
+            break;
+        }
+        step(state, &[], &mut events);
+    }
+    events
+}
+
+fn hit(events: &[SimEvent], target: UnitId) -> bool {
+    events
+        .iter()
+        .any(|e| matches!(e.kind, SimEventKind::TorpedoHit { target: t, .. } if t == target))
+}
+
+fn fired(events: &[SimEvent]) -> Vec<UnitId> {
+    events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::TorpedoFired { torpedo, .. } => Some(torpedo),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn manual_data_hits_a_crossing_ship() {
+    // Merchant 1.6 km off the starboard bow steaming west at 8 kn.
+    let (mut state, boat, ship) =
+        scenario(0.0, DVec3::new(900.0, 0.0, -1300.0), 1.5 * PI, 8.0 * KNOT);
+    let mut orders = enter_truth(&state, boat, ship);
+    orders.push(tdc(boat, TdcCommand::Fire));
+    let events = run(&mut state, &orders, 300.0);
+    assert_eq!(fired(&events).len(), 1);
+    assert!(hit(&events, ship), "{events:#?}");
+}
+
+#[test]
+fn stern_tube_hits_a_ship_astern() {
+    let (mut state, boat, ship) =
+        scenario(0.0, DVec3::new(-700.0, 0.0, 1000.0), FRAC_PI_2, 7.0 * KNOT);
+    let mut orders = enter_truth(&state, boat, ship);
+    orders.push(tdc(boat, TdcCommand::Tube(4)));
+    orders.push(tdc(boat, TdcCommand::Fire));
+    let events = run(&mut state, &orders, 300.0);
+    assert!(hit(&events, ship), "{events:#?}");
+}
+
+#[test]
+fn moving_boat_dead_reckons_and_still_hits() {
+    // Data entered once, then 60 s of own and target motion before firing.
+    let (mut state, boat, ship) = scenario(
+        4.0 * KNOT,
+        DVec3::new(1500.0, 0.0, -2500.0),
+        1.5 * PI,
+        7.0 * KNOT,
+    );
+    let orders = enter_truth(&state, boat, ship);
+    let mut events = Vec::new();
+    step(&mut state, &orders, &mut events);
+    for _ in 0..60 * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    let view = Snapshot::capture(&state).player.unwrap().tdc.unwrap();
+    let (_, range, _, _) = truth(&state, boat, ship);
+    assert!(
+        (view.tdc.range - range).abs() < 5.0,
+        "{} vs {range}",
+        view.tdc.range
+    );
+    // The optic input is on, so the bearing stays where it was entered: aim again.
+    let (bearing, _, aob, _) = truth(&state, boat, ship);
+    let events = run(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Bearing(bearing)),
+            tdc(boat, TdcCommand::Fire),
+        ],
+        300.0,
+    );
+    let after = Snapshot::capture(&state).player.unwrap().tdc.unwrap();
+    assert!((opensh_sim::weapons::run::wrap_angle(after.aob - aob)).abs() < 0.02);
+    assert!(hit(&events, ship), "{events:#?}");
+}
+
+#[test]
+fn lock_gives_the_target_data_and_hits() {
+    let (mut state, boat, ship) =
+        scenario(0.0, DVec3::new(900.0, 0.0, -1300.0), 1.5 * PI, 8.0 * KNOT);
+    let mut events = Vec::new();
+    for _ in 0..30 * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    assert!(state.sensors.holds(boat, ship), "contact held");
+    step(
+        &mut state,
+        &[tdc(boat, TdcCommand::Lock(Some(ship)))],
+        &mut events,
+    );
+    let view = Snapshot::capture(&state).player.unwrap().tdc.unwrap();
+    let (bearing, range, aob, speed) = truth(&state, boat, ship);
+    assert_eq!(view.tdc.lock, Some(ship));
+    assert!((view.tdc.bearing - bearing).abs() < 1e-9);
+    assert!((view.tdc.range - range).abs() < 1e-6);
+    assert!((view.aob - aob).abs() < 1e-6);
+    assert!((view.tdc.target_speed - speed).abs() < 1e-6);
+    assert!(view.solution.is_some_and(|s| s.gyro_ok && s.range_ok));
+    let events = run(&mut state, &[tdc(boat, TdcCommand::Fire)], 300.0);
+    assert!(hit(&events, ship), "{events:#?}");
+}
+
+#[test]
+fn lock_needs_a_held_contact() {
+    let (mut state, boat, ship) =
+        scenario(0.0, DVec3::new(900.0, 0.0, -1300.0), 1.5 * PI, 8.0 * KNOT);
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[tdc(boat, TdcCommand::Lock(Some(ship)))],
+        &mut events,
+    );
+    assert_eq!(state.tdc.get(boat).unwrap().lock, None);
+}
+
+#[test]
+fn manual_targeting_lock_gives_the_bearing_only() {
+    let (mut state, boat, ship) =
+        scenario(0.0, DVec3::new(900.0, 0.0, -1300.0), 1.5 * PI, 8.0 * KNOT);
+    state.tdc.config.manual_targeting = true;
+    let mut events = Vec::new();
+    for _ in 0..30 * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    step(
+        &mut state,
+        &[tdc(boat, TdcCommand::Lock(Some(ship)))],
+        &mut events,
+    );
+    let t = *state.tdc.get(boat).unwrap();
+    let (bearing, _, _, _) = truth(&state, boat, ship);
+    assert!((t.bearing - bearing).abs() < 1e-9);
+    assert_eq!((t.range, t.target_speed), (0.0, 0.0));
+}
+
+#[test]
+fn point_and_shoot_without_target_speed() {
+    let (mut state, boat, _) = scenario(0.0, DVec3::new(0.0, 0.0, -20_000.0), 0.0, 0.0);
+    let bearing = 20f64.to_radians();
+    let events = run(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Bearing(bearing)),
+            tdc(boat, TdcCommand::Fire),
+        ],
+        1.0,
+    );
+    let t = fired(&events)[0];
+    let r = state.weapons.run(t).unwrap();
+    assert!((r.course - bearing).abs() < 1e-12, "{}", r.course);
+}
+
+#[test]
+fn salvo_fans_over_the_spread() {
+    let (mut state, boat, _) = scenario(0.0, DVec3::new(0.0, 0.0, -20_000.0), 0.0, 0.0);
+    let events = run(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Bearing(0.0)),
+            tdc(boat, TdcCommand::Salvo(true)),
+            tdc(boat, TdcCommand::SalvoTubes(0b0111)),
+            tdc(boat, TdcCommand::Spread(10f64.to_radians())),
+            tdc(boat, TdcCommand::Depth(6.0)),
+            tdc(boat, TdcCommand::Fire),
+        ],
+        1.0,
+    );
+    let courses: Vec<f64> = fired(&events)
+        .into_iter()
+        .map(|t| {
+            let r = state.weapons.run(t).unwrap();
+            assert_eq!(r.depth, 6.0);
+            opensh_sim::weapons::run::wrap_angle(r.course).to_degrees()
+        })
+        .collect();
+    assert_eq!(courses.len(), 3);
+    for (c, want) in courses.iter().zip([-5.0, 0.0, 5.0]) {
+        assert!((c - want).abs() < 1e-9, "{courses:?}");
+    }
+    // The tubes are empty now: a second salvo fires nothing.
+    let again = run(&mut state, &[tdc(boat, TdcCommand::Fire)], 0.1);
+    assert!(fired(&again).is_empty());
+}

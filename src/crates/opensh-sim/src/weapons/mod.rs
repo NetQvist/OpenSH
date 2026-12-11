@@ -131,6 +131,18 @@ pub struct TubeView {
     pub reload_seconds: f64,
 }
 
+/// A loaded tube as the TDC needs it ([`WeaponsState::loaded`]).
+#[derive(Debug, Clone, Copy)]
+pub struct LoadedTube<'a> {
+    /// Stern tube (fires astern).
+    pub stern: bool,
+    /// Distance of the tube mouth from the reference point along the launch heading (half
+    /// the hull length, as in [`apply_order`]).
+    pub offset: f64,
+    /// The loaded torpedo class.
+    pub params: &'a TorpedoParams,
+}
+
 /// Rules that come from the difficulty settings rather than the unit data.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WeaponsConfig {
@@ -226,6 +238,20 @@ impl WeaponsState {
                     .map_or(0.0, |(_, n)| n as f64 / TICKS_PER_SECOND as f64),
             })
             .collect()
+    }
+
+    /// The torpedo loaded in a tube and where it leaves the boat (for the TDC).
+    pub fn loaded(&self, id: UnitId, tube: u8) -> Option<LoadedTube<'_>> {
+        let l = self.launchers.get(id.index())?.as_ref()?;
+        let t = l.tubes.get(tube as usize)?;
+        let ClassParams::Torpedo(params) = &l.kinds[t.loaded?].params else {
+            return None;
+        };
+        Some(LoadedTube {
+            stern: t.stern,
+            offset: self.hulls[id.index()].map_or(0.0, |h| h.length / 2.0),
+            params,
+        })
     }
 
     /// Torpedoes left in the internal reserves of a unit (bow room, stern room).

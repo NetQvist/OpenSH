@@ -8,7 +8,7 @@
 use glam::DVec3;
 
 use crate::time::Tick;
-use crate::{ai, damage, physics, sensors, weapons};
+use crate::{ai, damage, physics, sea, sensors, tdc, weapons};
 
 /// A unit's index in every table (spawn order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -137,12 +137,16 @@ pub struct SimState {
     pub physics: physics::PhysicsState,
     /// Weapons state (tubes, torpedo runs).
     pub weapons: weapons::WeaponsState,
+    /// Torpedo data computers (submarines).
+    pub tdc: tdc::TdcState,
     /// Damage state (hull, flooding).
     pub damage: damage::DamageState,
     /// Sensor state (contacts).
     pub sensors: sensors::SensorState,
     /// AI state (helmsmen, waypoints).
     pub ai: ai::AiState,
+    /// The sea (wave field for hull motion and sensors); not modelled by default.
+    pub sea: sea::Sea,
 }
 
 impl SimState {
@@ -152,6 +156,13 @@ impl SimState {
             seed,
             ..Self::default()
         }
+    }
+
+    /// Sets the sea state; the wave field keeps [`SimState::seed`] and the data's wave keys
+    /// (`sea::WaveConfig`). The renderer must build its field from the same
+    /// `(sea_state, seed)` (`documentation/simulation.md`, "Sea").
+    pub fn set_sea_state(&mut self, sea_state: opensh_ocean::SeaState) {
+        self.sea = sea::Sea::new(sea_state, self.seed, self.sea.config());
     }
 
     /// Registers a class and returns its id.
@@ -199,6 +210,7 @@ impl SimState {
         let class = self.classes[class.0 as usize].clone();
         self.physics.on_spawn(id, &class);
         self.weapons.on_spawn(id, &class);
+        self.tdc.on_spawn(id, &class);
         self.damage.on_spawn(id, &class);
         self.sensors.on_spawn(id, &class);
         self.ai.on_spawn(id, &class);

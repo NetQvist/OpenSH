@@ -8,9 +8,12 @@ use opensh_render::{ContextOptions, FrameDesc, Renderer, RendererOptions, RgbaIm
 use opensh_sim::Snapshot;
 
 use crate::cli::{Args, start_view};
+use crate::events::EventLog;
 use crate::hud::{self, HudInput};
 use crate::interp::UnitPose;
+use crate::messages::Messages;
 use crate::script;
+use crate::sea::{self, SeaUpload};
 use crate::session::{Session, load_scenario, open_vfs};
 use crate::sky::SunClock;
 use crate::view::View;
@@ -43,13 +46,21 @@ pub fn view_bearing(view: &View, snap: &Snapshot) -> f64 {
 pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let vfs = open_vfs(&args.data)?;
     let scenario = load_scenario(&vfs, args.mission.as_deref(), args.seed)?;
+    let mut scenario = scenario;
+    // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
+    let weather = sea::scenario_weather(scenario.weather, args.mission.is_some(), args.wind);
+    scenario.state.set_sea_state(sea::sea_state(&weather));
+    scenario.state.sea.prepare();
     let mut session = Session::new(scenario)?;
+    session.log = EventLog::new(Messages::load(&vfs));
     let script = match &args.script {
         Some(s) => script::parse(s)?,
         None => Vec::new(),
     };
     let mut view = start_view(args)?;
-    view.periscope_height = session.info.boat.periscope_height();
+    if let Some(p) = Snapshot::capture(&session.state).player {
+        view.periscope_height = crate::session::periscope_eye_height(&p);
+    }
     let start = std::time::Instant::now();
     session.run(&script, ticks, |snap| view_bearing(&view, snap));
     tracing::info!(
@@ -65,7 +76,13 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         None => print!("{dump}"),
     }
     if let Some(out) = &args.screenshot {
-        let image = screenshot(args, &vfs, &session, &view)?;
+        let sea = sea::evaluate(
+            sea::sea_state(&weather),
+            session.state.seed,
+            session.state.tick.seconds(),
+        )?;
+        tracing::info!("sea: {} m/s, grids in {:.1?}", sea.sea.wind.speed, sea.cost);
+        let image = screenshot(args, &vfs, &session, &view, &sea)?;
         save_image(out, &image)?;
         println!("wrote {}", out.display());
     }
@@ -78,6 +95,7 @@ fn screenshot(
     vfs: &opensh_vfs::Vfs,
     session: &Session,
     view: &View,
+    sea: &sea::SeaGrids,
 ) -> Result<RgbaImage> {
     let mut renderer = Renderer::new(renderer_options(args))?;
     tracing::info!("adapter: {}", renderer.adapter_summary());
@@ -87,7 +105,9 @@ fn screenshot(
     let poses = snapshot_poses(&snap);
     let frame = view.frame(&poses, snap.player.as_ref().map(|p| p.id));
     let mut instances = Vec::new();
-    world.draw_list(&snap.units, &poses, &frame, &mut instances);
+    world.draw_list(&snap.units, &poses, &frame, Some(sea), &mut instances);
+    let upload = SeaUpload::default().apply(&mut renderer, sea, frame.origin)?;
+    tracing::info!("set_ocean {upload:.2?}");
     let mut sun = SunClock::new(session.info);
     let lighting = sun.lighting(snap.tick.seconds());
     let hud = HudInput {
@@ -113,7 +133,16 @@ fn screenshot(
         instances: &instances,
         delta_time: None,
     };
-    Ok(renderer.render_image(&desc, args.width, args.height)?)
+    let image = renderer.render_image(&desc, args.width, args.height)?;
+    if let Ok(Some(e)) = renderer.read_exposure() {
+        tracing::info!(
+            "exposure {:+.2} EV (metered log2 luminance {:.2}), sun elevation {:.1} deg",
+            e.exposure_ev,
+            e.metered_log2,
+            sun.sun_elevation_deg()
+        );
+    }
+    Ok(image)
 }
 
 /// Writes an image as PNG or JPEG (by extension), creating the folder.

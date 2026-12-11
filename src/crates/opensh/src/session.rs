@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_core::astro::{JulianDay, UtcDateTime};
-use opensh_sim::mission::{self, Scenario};
-use opensh_sim::state::ClassParams;
+use opensh_sim::mission::{self, Scenario, Weather};
+use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, UnitKind, step};
 use opensh_vfs::Vfs;
 
@@ -22,56 +22,25 @@ pub struct MissionInfo {
     pub start: UtcDateTime,
     /// Latitude and longitude (degrees) of the mission frame's origin.
     pub origin_lat_lon: (f64, f64),
-    /// The player's boat class data.
-    pub boat: BoatData,
-}
-
-/// Static data of the player's boat class, read once at load (snapshots carry no class
-/// parameters).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BoatData {
-    /// Keel depth when surfaced, metres: the reference point (body position) is at sea level
-    /// then, so keel depth = reference depth + this.
-    pub surface_keel: f64,
-    /// Periscope depth (keel depth, metres).
-    pub periscope_depth: f64,
-}
-
-impl Default for BoatData {
-    fn default() -> Self {
-        Self {
-            surface_keel: 0.0,
-            periscope_depth: PERISCOPE_DEPTH,
-        }
-    }
 }
 
 /// Height of the periscope head above the water at periscope depth (our estimate, metres).
 const PERISCOPE_HEAD_ABOVE_WATER: f64 = 1.0;
 
-impl BoatData {
-    /// For the player's boat of `state` (defaults when there is none or it is not a
-    /// submarine).
-    pub fn of(state: &SimState) -> Self {
-        match state.player().map(|p| &state.class_of(p).params) {
-            Some(ClassParams::Submarine(p)) => Self {
-                surface_keel: p.depths.surface,
-                periscope_depth: p.depths.periscope,
-            },
-            _ => Self::default(),
-        }
+/// The player's periscope depth (keel depth, metres): the class's, or [`PERISCOPE_DEPTH`]
+/// when it gives none (not a submarine).
+pub fn periscope_depth(p: &PlayerView) -> f64 {
+    if p.depths.periscope > 0.0 {
+        p.depths.periscope
+    } else {
+        PERISCOPE_DEPTH
     }
+}
 
-    /// Keel depth (what the depth gauge shows) for a reference-point depth.
-    pub fn keel_depth(&self, reference_depth: f64) -> f64 {
-        reference_depth + self.surface_keel
-    }
-
-    /// Height of the periscope head above the reference point: about 1 m above the water
-    /// at periscope depth.
-    pub fn periscope_height(&self) -> f64 {
-        self.periscope_depth - self.surface_keel + PERISCOPE_HEAD_ABOVE_WATER
-    }
+/// Height of the periscope head above the boat's reference point (which is at sea level when
+/// surfaced): about 1 m above the water at periscope depth.
+pub fn periscope_eye_height(p: &PlayerView) -> f64 {
+    periscope_depth(p) - p.depths.surface + PERISCOPE_HEAD_ABOVE_WATER
 }
 
 impl MissionInfo {
@@ -84,7 +53,6 @@ impl MissionInfo {
         Ok(Self {
             start,
             origin_lat_lon: scenario.origin_lat_lon,
-            boat: BoatData::of(&scenario.state),
         })
     }
 
@@ -153,6 +121,8 @@ pub struct Session {
     pub log: EventLog,
     /// Every event so far.
     pub events: Vec<SimEvent>,
+    /// The mission's starting weather (as in the file; see `sea::scenario_weather`).
+    pub weather: Weather,
 }
 
 impl Session {
@@ -165,6 +135,7 @@ impl Session {
             fire: FireControl::default(),
             log: EventLog::default(),
             events: Vec::new(),
+            weather: scenario.weather,
         })
     }
 
@@ -182,6 +153,9 @@ impl Session {
         // Entries already due (e.g. a script for a session that ran before) go first.
         let mut due: Vec<ScriptEntry> = script[..next].to_vec();
         let mut tick_events = Vec::new();
+        if self.log.needs_baseline() {
+            self.log.observe(&Snapshot::capture(&self.state));
+        }
         while self.state.tick.0 < end {
             while next < script.len() && script[next].at <= self.state.tick {
                 due.push(script[next]);
@@ -195,8 +169,18 @@ impl Session {
             due.clear();
             tick_events.clear();
             step(&mut self.state, &orders, &mut tick_events);
-            if !tick_events.is_empty() {
+            // Orders are echoed and arrivals noticed from snapshots: after every order and
+            // once per second.
+            let look = !orders.is_empty()
+                || !tick_events.is_empty()
+                || self
+                    .state
+                    .tick
+                    .0
+                    .is_multiple_of(u64::from(TICKS_PER_SECOND));
+            if look {
                 let snap = Snapshot::capture(&self.state);
+                self.log.observe(&snap);
                 self.log.extend(&tick_events, Some(&snap));
                 self.events.append(&mut tick_events);
             }
@@ -219,8 +203,8 @@ impl Session {
         let at = Instruments {
             player,
             heading: body.heading,
-            depth: self.info.boat.keel_depth(body.depth()),
-            periscope_depth: self.info.boat.periscope_depth,
+            depth: player.keel_depth,
+            periscope_depth: periscope_depth(player),
             view_bearing,
         };
         due.iter()
@@ -305,9 +289,7 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
             p.telegraph,
             p.ordered_course
                 .map_or("none".into(), |c| format!("{:.1}", c.to_degrees())),
-            snap.units
-                .get(p.id.index())
-                .map_or(0.0, |u| info.boat.keel_depth(-u.position.y)),
+            p.keel_depth,
             p.ordered_depth,
             p.rudder.to_degrees()
         );
@@ -358,7 +340,6 @@ mod tests {
         let info = MissionInfo {
             start: UtcDateTime::new(1941, 6, 1, 23, 59, 0.0).unwrap(),
             origin_lat_lon: (50.0, -20.0),
-            boat: BoatData::default(),
         };
         assert_eq!(format_utc(&info.time_at(90.0)), "1941-06-02 00:00:30");
         assert_eq!(format_elapsed(3725.9), "1:02:05");

@@ -1,6 +1,7 @@
 //! What is drawn: one uploaded model per distinct unit model (loaded once, with equipment
 //! for the mission date), one instance per unit at its pose, a placeholder for torpedoes
-//! and the stand-in sea.
+//! and surface markers over submerged torpedoes and boats. The sea itself is the
+//! renderer's ocean pass (`crate::sea`).
 //!
 //! Poses are in the mission frame, which has the engine axes (`documentation/simulation.md`),
 //! so a unit's transform is its heading/pitch/roll rotation and its position relative to the
@@ -10,7 +11,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use glam::{DVec3, Mat4, Quat, Vec3, Vec4};
+use glam::{DVec2, DVec3, Mat4, Quat, Vec3, Vec4};
 use opensh_assets::{AssetCache, UnitOptions, load_unit};
 use opensh_render::import::SceneImporter;
 use opensh_render::primitives::cuboid;
@@ -20,13 +21,20 @@ use opensh_sim::snapshot::UnitView;
 use opensh_vfs::Vfs;
 
 use crate::interp::UnitPose;
-use crate::sea::Sea;
+use crate::sea::SeaGrids;
 use crate::view::ViewFrame;
 
 /// Torpedo placeholder half extents (metres): about 7 m long, 0.53 m across.
 const TORPEDO_HALF: Vec3 = Vec3::new(0.27, 0.27, 3.6);
 /// Placeholder for a unit whose model failed to load.
 const FALLBACK_HALF: Vec3 = Vec3::new(4.0, 4.0, 35.0);
+/// Surface marker over a running torpedo: a pole 5 m tall (stands in for its wake).
+const TORPEDO_MARKER_HALF: Vec3 = Vec3::new(0.3, 2.5, 0.3);
+/// Surface marker over a submerged boat: a pole 10 m tall.
+const BOAT_MARKER_HALF: Vec3 = Vec3::new(0.75, 5.0, 0.75);
+/// Reference-point depth (metres) below which a boat gets a surface marker (at periscope
+/// depth the hull is under water).
+pub const MARKER_DEPTH: f64 = 4.0;
 
 /// Rotation of a unit pose: heading about +Y (compass sense), then pitch (bow up) and roll
 /// (starboard down) about the unit's own axes.
@@ -51,7 +59,8 @@ pub struct World {
     models: HashMap<String, Option<UploadedScene>>,
     torpedo: UploadedScene,
     fallback: UploadedScene,
-    sea: Sea,
+    torpedo_marker: UploadedScene,
+    boat_marker: UploadedScene,
     cache: AssetCache,
     options: UnitOptions,
 }
@@ -97,7 +106,7 @@ pub fn load_model(
 }
 
 impl World {
-    /// Uploads the placeholders and the sea. `date` (`YYYYMMDD`) selects unit equipment.
+    /// Uploads the placeholders and markers. `date` (`YYYYMMDD`) selects unit equipment.
     pub fn new(renderer: &mut Renderer, date: u32) -> Result<Self> {
         let torpedo = renderer.upload_scene(&placeholder(
             "torpedo placeholder",
@@ -113,7 +122,16 @@ impl World {
             models: HashMap::new(),
             torpedo,
             fallback,
-            sea: Sea::new(renderer)?,
+            torpedo_marker: renderer.upload_scene(&placeholder(
+                "torpedo marker",
+                TORPEDO_MARKER_HALF,
+                Vec4::new(1.0, 0.45, 0.05, 1.0),
+            ))?,
+            boat_marker: renderer.upload_scene(&placeholder(
+                "submerged boat marker",
+                BOAT_MARKER_HALF,
+                Vec4::new(1.0, 0.85, 0.1, 1.0),
+            ))?,
             cache: AssetCache::new(),
             options: UnitOptions {
                 date: Some(date),
@@ -155,12 +173,15 @@ impl World {
     }
 
     /// The draw list for a frame: every unit of `units` at its pose in `poses` (live
-    /// torpedoes only; ships stay as wrecks), plus the sea.
+    /// torpedoes only; ships stay as wrecks), plus a marker pole standing on the waves of
+    /// `sea` (flat sea level without) over every running torpedo and every live submarine
+    /// deeper than [`MARKER_DEPTH`], so they can be found under the opaque sea.
     pub fn draw_list(
         &self,
         units: &[UnitView],
         poses: &[UnitPose],
         frame: &ViewFrame,
+        sea: Option<&SeaGrids>,
         out: &mut Vec<DrawInstance>,
     ) {
         out.clear();
@@ -184,8 +205,32 @@ impl World {
                 transform: transform * i.transform,
                 ..*i
             }));
+            let marker = match unit.kind {
+                UnitKind::Torpedo if pose.position.y < 0.0 => {
+                    Some((&self.torpedo_marker, TORPEDO_MARKER_HALF.y))
+                }
+                UnitKind::Submarine if unit.alive && pose.position.y < -MARKER_DEPTH => {
+                    Some((&self.boat_marker, BOAT_MARKER_HALF.y))
+                }
+                _ => None,
+            };
+            if let Some((scene, half_height)) = marker {
+                let wave = sea.map_or(0.0, |s| {
+                    s.height(DVec2::new(pose.position.x, pose.position.z))
+                });
+                // A third of the pole below the local surface.
+                let foot = DVec3::new(
+                    pose.position.x,
+                    wave + f64::from(half_height) / 3.0,
+                    pose.position.z,
+                );
+                let transform = Mat4::from_translation((foot - frame.origin).as_vec3());
+                out.extend(scene.instances.iter().map(|i| DrawInstance {
+                    transform: transform * i.transform,
+                    ..*i
+                }));
+            }
         }
-        out.push(self.sea.instance(frame.origin, frame.camera.position));
     }
 }
 

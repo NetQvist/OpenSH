@@ -31,7 +31,7 @@
 - Renderer frame graph (2026-12-11): one module per pass and an explicit ordered pass list
   (shadow, forward + sky, bloom, tonemap); byte-identical output.
 - Auto-exposure (2026-12-11): GPU luminance histogram, trimmed log average, partial
-  adaptation (strength 0.6) and eye-like temporal adaptation; no CPU readback in the frame;
+  adaptation (strength 0.75) and eye-like temporal adaptation; no CPU readback in the frame;
   instant (deterministic) without a frame delta time; Manual mode reproduces the old output.
 - Ocean surface (2026-12-12): render pass from the `opensh-ocean` grids: camera-centred
   polar grid to 100 km with mip-filtered displacement and curvature drop, Fresnel sky
@@ -46,6 +46,11 @@
   damage (compartment flooding, founder and plunge), visual sensors (Sim.cfg model),
   `.mis` missions and AI helmsmen. Every ship/submarine class and single mission of
   stock/OAE/GWX loads. Constants: data first, then history, then guesses (marked).
+- TDC (2026-12-12): `opensh-sim::tdc` (`simulation.md`, "TDC"): target data with AOB kept
+  through bearing changes, auto-update dead reckoning, contact lock (automatic data unless
+  manual targeting), firing solution with the gyro turn and tube offset, salvos with spread,
+  point and shoot. In the game, Enter fires along the solution, `L` locks, and the HUD shows
+  the solution. Open: notepad tools, attack-map solution line, pattern-torpedo dials.
 - Ocean wave model (2026-12-11): `opensh-ocean` (ADR 0015): spectrum, own FFT, choppy
   cascades and a direct sampler for the simulation; textbook H_s/T_p verified; 3 × 256²
   evaluates in about 5 ms on 16 threads. Not yet rendered.

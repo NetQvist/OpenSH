@@ -1491,6 +1491,7 @@ dependencies = [
  "opensh-assets",
  "opensh-core",
  "opensh-formats",
+ "opensh-ocean",
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",

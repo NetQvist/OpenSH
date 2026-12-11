@@ -2,6 +2,7 @@
 
 use glam::DVec3;
 
+use crate::attention::AttentionReason;
 use crate::state::UnitId;
 use crate::time::Tick;
 
@@ -79,5 +80,13 @@ pub enum SimEventKind {
         observer: UnitId,
         /// Who was seen.
         target: UnitId,
+    },
+    /// Something the player should see: the game lowers time compression to at most
+    /// `max_compression` (ADR 0010; `crate::attention`).
+    Attention {
+        /// Why.
+        reason: AttentionReason,
+        /// Highest time compression the situation allows (1 = real time).
+        max_compression: u32,
     },
 }

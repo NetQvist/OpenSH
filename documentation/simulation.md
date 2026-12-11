@@ -27,7 +27,7 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Headings | Compass radians: 0 = north, π/2 = east; positive turn rate and rudder = to starboard. |
 | State | `SimState`: unit registry, `bodies` (kinematics), one table per system, dense by `UnitId`. Units are never removed (`alive = false`). |
 | Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
-| Tick order | orders (AI appends its own) → physics → weapons → damage → sensors (`step.rs`). |
+| Tick order | orders (AI appends its own) → physics → weapons → damage → sensors → attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
 | Randomness | Only from `SimState::seed`, mixed with tick and unit id (no global RNG, no call-order dependence). |
 | Units | SI inside the simulation (m, s, kg, rad, m/s). Knots, feet, degrees only at the data and UI edges. |
@@ -39,6 +39,7 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
   sinking motion of a wreck through `bodies`).
 - `sensors`: contacts (visual first).
 - `ai`: orders for AI units (waypoints).
+- `attention`: when the game should slow time compression (reads events only).
 
 ## Unit data
 
@@ -95,6 +96,11 @@ runs are equal bit for bit (test `deterministic_bit_for_bit`).
 the controls card's "back emergency" key) has no `EngineOrder` yet. Ships use the stock
 table. The engine throttle follows the telegraph at 0.2 of flank per second *(guess)*. Until the
 first telegraph order a unit keeps its spawn speed (the helm shows the nearest step).
+`Command::Speed(m/s)` holds an exact speed instead: the throttle fraction is speed / the
+current plant's maximum (diesels surfaced, electric submerged, recomputed when the plant
+changes), clamped to the table's range (full astern … flank); `Helm::ordered_speed` keeps it
+and the telegraph shows the nearest step. A `Telegraph` order (or a crash dive) cancels it.
+AI helmsmen use it for leg speeds.
 
 **Speed.** Per unit mass, `dv/dt = D(throttle·v_max) − D(v)` with drag
 `D(v) = κ·v|v| + λ·v`: thrust balances the drag at the ordered speed, so the steady speed is
@@ -104,13 +110,21 @@ a = 0.1 added mass, both *(guess)*); without power data κ gives 90 s to 90 % sp
 *(guess)*. `λ = 1/150 s` *(guess)* lets a stopped ship lose its last knots in minutes. Submarines use diesels/surfaced mass on the
 surface (reference point less than 0.5 m down) and the electric plant/submerged mass
 below; a flat battery gives no thrust. Flooding units get `v_max × damage.speed_factor`.
+Turning adds a drag `κ·c·(r·L)²` (r turn rate, L length, c = 3.0 *(historical calibration,
+below)*): a steady turn at drift ratio L/R runs at `1/√(1 + c·(L/R)²)` of the straight
+speed (VIIC hard over: 0.78 from flank, 0.76 from slow).
 
 **Steering.** Rudder slews at 32° in 7.3 s (4.4°/s) to ±32° (hard over) *(historical:
 notes/history/uboat-performance.md; Type VIIC, used for every ship)*. Turn rate: Nomoto first
-order, `T·ṙ + r = K·δ` with `K = K′·u/L`, `T = T′·L/max(|u|, 0.5)` (public ship-manoeuvring
-model), K′ = 0.89 *(historical calibration: the VIIC's 270 m circle at full speed, 32°)*,
-T′ = 1.5 *(guess)*. Steady turning diameter `2L/(K′·δ)`, independent of speed: 4.0 L at
-hard over (history: the VIIC's circle shrinks from 270 m at full to 230 m at slow). The course helmsman wants the rate
+order, `T·ṙ + r = K·δ` with `K = K′(Fn)·u/L`, `T = T′·L/max(|u|, 0.5)` (public ship-manoeuvring
+model). The gain falls with the Froude number `Fn = u/√(gL)`: `K′(Fn) = K′₀/(1 + β·Fn)`, so
+the steady diameter `2L·(1 + β·Fn)/(K′₀·δ)` shrinks at low speed. K′₀ = 1.17, β = 1.15,
+T′ = 1.0 and the turn drag c = 3.0 are one *historical calibration* to the 1940 VIIC trials
+(`notes/history/uboat-performance.md`, trim A, 32°): circle 270 m entering at full (AK) and
+230 m at slow (KF), reciprocal heading after 70 s (AK) and 143 s (KF); the model gives the
+stock VIIC (17.0 kt flank, slow = 0.40 of it) 269 m / 68 s and 231 m / 145 s (test
+`turning_matches_the_viic_trials`). Submerged the same formula applies (history: 280 m at AK
+to 180 m at KF, port; the model about 230 m at 7.6 kt). The course helmsman wants the rate
 `min(r_max, √(2α|e|), |e|/(0.8·t))` (t = T + rudder travel time, α = r_max/(2t)) and orders
 the rudder for it plus damping on the rate error *(guess: 2, 0.8, 2)*: no overshoot (tests: VIIC and a 140 m
 cargo ship, 2°–135° course changes, < 0.5°).
@@ -123,8 +137,13 @@ renderer: the model origin sits at the surfaced waterline). Ordered depth is cla
 fraction of the main tanks). Tanks flood in 90 s (crash dive 60 s) and blow in 20 s; the
 vertical speed lags 4 s behind (critically damped, no overshoot). All *(guess)*: no
 historical flooding times were found; the crash-dive values are calibrated to the
-manual's 27 s *(data)*, which the historical 25–30 s agrees with; history gives about
-0.46 m/s depth change once submerged (speed not stated) vs the model's 0.7 m/s at standard. Surfacing aims 1 m above
+manual's 27 s *(data)*, which the historical 25–30 s agrees with. History gives about
+0.46 m/s depth change once submerged without a speed; decision (2026-12-12): the model is
+kept, because it gives 0.46 m/s at 3 kt and 0.54 m/s at the 4 kt economical submerged speed
+(the data's `Ranges.Submerged` speed), i.e. at the slow speeds boats normally ran submerged;
+the 0.69 m/s at standard (6.1 kt) is the planes' larger effect at speed, and lowering the
+plane angle would break the crash-dive calibration to the manual's 27 s (test
+`submerged_depth_rate_matches_history_at_slow_speed`). Surfacing aims 1 m above
 sea level so the boat arrives; it never rises above y = 0. `CrashDive` = ordered depth
 `CrashDepth` (manual: to 70 m at flank) + telegraph flank, ends within 1 m of it. While
 damage says a boat is sinking, physics leaves its depth and attitude alone.
@@ -142,7 +161,9 @@ VIIC 80 nm at 4 kt → 20 h at 4 kt, 2.9 h at 7.6 kt *(data)*); recharges on the
 **Type VIIC (stock) in the model** (tests `tests/physics.rs`): flank 17.0 kt surfaced,
 7.6 kt submerged (steady within 2 %); 90 % of flank from rest in 58 s (140 m cargo ship:
 180 s); flank to 0.5 kt with engines stopped in 326 s; turning circle at flank, hard over,
-271 m (3.7°/s, heel 3.3°; history 270 m); course change 90° at flank settles in 71 s; dive at standard to
+269 m at 13.3 kt in the turn (2.9°/s, heel 2.0°; history 270 m), at slow 231 m (history
+230 m); reciprocal heading 68 s from flank, 145 s from slow (history 70 s, 143 s); exact
+ordered speed 10 kt held to 0.01 kt; course change 90° at flank settles in 67 s; dive at standard to
 periscope depth 47 s, to 50 m 127 s; surfacing from 50 m 81 s; crash dive from 12 kt to
 periscope depth 25 s (manual "dive time" 27 s), to 69 m 99 s.
 
@@ -168,9 +189,169 @@ one of these):
 13. Battery: hours at 4 kt and at flank submerged; recharge time on the surface.
 14. Heel in a hard turn surfaced and submerged; pitch when diving.
 
-Open: rudder/plane drag and `drag.LR/UD` are unused (no speed loss in turns); speed
+Open: rudder/plane drag and `drag.LR/UD` are unused (the turn drag is a calibrated
+model, not from them); merchants use the VIIC's turning calibration; speed
 with a flat battery; snorkel, silent running, fuel; `MaxDepth` is a helmsman limit only
 (hull crushing belongs to damage).
+
+## Sea
+
+Modules `sea` (`src/crates/opensh-sim/src/sea.rs`: sea state, wave field, data keys) and
+`physics::waves` (`src/crates/opensh-sim/src/physics/waves.rs`: hull motion). Wave model:
+ADR 0015, `documentation/ocean.md`. Tests: `tests/sea.rs`.
+
+**The sea.** `SimState::sea` (`sea::Sea`) holds the sea state, the field seed and the data's
+wave keys. Missions: `Sea::from_weather` = a fully developed wind sea at `U₁₀` = `WindSpeed`
+blowing towards `WindHeading` (from/to Unknown, ADR 0015; taken as "towards", `x` = sin,
+`z` = −cos of the compass heading); seed = `SimState::seed`. The slice scenario uses
+`SLICE_WEATHER` (5 m/s towards 180°, the game's stand-in). Default (`SimState::new`): not
+modelled, nothing moves with waves and sensors keep the game's sea state.
+`SimState::set_sea_state` replaces it (e.g. the game's `--wind`). The field is built on
+first use (about 20 ms release; `Sea::prepare` builds it up front) and shared read-only by
+clones (`Arc`). The simulation queries a pruned `SurfaceSampler` of 512 components
+(`SIM_SAMPLER_BUDGET`; 85–89 % of the variance at 3–15 m/s: the strongest components are the
+long, high waves that move hulls).
+
+**The renderer must build the identical field:** `WaveField::new(OceanParams::new(sea_state),
+seed)` with `sea_state = state.sea.sea_state()` and `seed = state.sea.seed()` (=
+`SimState::seed`), positions = mission-frame `(x, z)`, time = `Tick::seconds()` of the
+snapshot's tick. With the default `OceanParams` both fields are bit-identical (ADR 0015); a
+different seed, wind direction mapping or cascade set makes the hulls ride invisible waves.
+
+**Data keys** (`sea::WaveConfig::load`, `Sim.cfg [Mech]`; `notes/content/rules-sim.md`):
+
+| Key | Stock / OAE / GWX | Reading in OpenSH |
+|-----|-------------------|-------------------|
+| `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Gain of the hull response: the motion is that fraction of the filtered surface motion (1 = the hull follows the filtered waves fully). Scales heave, pitch and roll, not the sea (ADR 0015). *Data; the reading is an assumption.* |
+| `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | Decay with depth, per metre of reference-point depth: motion × `exp(−0.03·d)` (0.83 at periscope depth, 0.22 at 50 m, 0.05 at 100 m). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. |
+
+**Hull response** (`HullResponse::for_ship`, per class at spawn). From the data: cfg
+`Length`, `Width`, `Draft`, the mass (`obj_Hydro.mass` / surfaced displacement) and
+`obj_Hydro.gc_height`, read as KG, the centre of gravity above the keel (stock submarines
+hold half their draught, merchants about their draught; Likely). Public ship-theory
+approximations *(guess where marked)*: block coefficient `C_b = m/(ρLBT)` (0.35..0.9),
+waterplane `C_wp = (1 + 2C_b)/3`, `KB = T(5/6 − C_b/(3C_wp))` (Morrish), waterplane inertias
+`C_wp²LB³/12` and `C_wp²BL³/12`, `GM = KB + BM − KG` (≥ 0.02 B; no `gc_height`: KG = T for
+ships, T/2 for submarines). Natural periods: heave `2π√((1 + 1.0)m/(ρgC_wpLB))`, pitch with a
+radius of gyration 0.25 L and added inertia 1.0, roll `2π·0.4B/√(g·GM)` *(guesses: added
+mass, gyradii)*; at least 1.5 s. Damping ratios 0.25 heave, 0.25 pitch, 0.08 roll *(guess)*.
+
+| Class (stock) | Heave | Pitch | Roll | GM |
+|---------------|------:|------:|-----:|---:|
+| Type VIIC (67.4 × 5.3 × 4.8 m, 761 t, KG 2.4) | 5.2 s | 5.7 s | 4.4 s | 0.92 m |
+| C2 cargo `KLS` (140.5 × 19.5 × 7.8 m, 14 225 t, KG 6.5) | 7.3 s | 7.2 s | 12.9 s | 1.47 m |
+
+**Motion.** Three centreline stations (stern, midship, bow at −0.4 L, 0, +0.4 L) give the
+surface height and slope (`SurfaceAt::sample_reference`; the horizontal displacement is
+ignored, a second-order height error). Excitations: heave = `(h_a + 2h_m + h_f)/4`; pitch =
+`atan((h_f − h_a)/0.8L)`; roll = `atan` of the mean downward slope to starboard at the three
+stations. Each drives `ẍ + 2ζωẋ + ω²x = ω²·g·e(t)` with the gain `g = Waves amplitude ×
+exp(−attenuation·depth)` (semi-implicit Euler at the 1/20 s tick). The stations are sampled
+at 4 Hz (`SAMPLE_TICKS` = 5, phase spread by unit id) at the position and time of the next
+sample (dead reckoning 0.25 s ahead) and interpolated linearly in between, so the input is
+never late. Pitch ±20° and roll ±40° at most. The long hull's stations average out waves
+shorter than itself: the C2 pitches about 0.4 times as much as the VIIC.
+
+The result is an **offset on the calm-water pose**: `Body` keeps the pose physics and damage
+integrate (depth, surfaced/submerged, hit boxes, sensors read it), `PhysicsState::waves(id)`
+returns the offset (`WavePose`) and the water at midship, and `Snapshot::capture` adds the
+offset to `UnitView` `position.y`, `pitch` and `roll`. `PlayerView::keel_depth` stays the
+calm depth. No offset while damage owns the pose (a sinking unit, a flooding ship).
+
+Numbers (tests `motion_grows_with_wind_and_long_ships_pitch_less`, `real_sea_slice_classes`;
+stock classes, stopped, head sea for pitch, beam sea for roll, seed 11, 300 s; significant
+amplitude = 2 × RMS, max in brackets):
+
+| Wind (`H_s`) | VIIC pitch | VIIC roll | C2 pitch | C2 roll |
+|--------------|-----------:|----------:|---------:|--------:|
+| 5 m/s (0.56 m) | 0.1° (0.2°) | 2.5° (4.2°) | 0.03° (0.05°) | 0.1° (0.2°) |
+| 10 m/s (2.25 m) | 1.4° (2.3°) | 6.2° (10.8°) | 0.6° (0.9°) | 0.7° (1.1°) |
+| 15 m/s (5.05 m) | 2.8° (4.1°) | 6.1° (10.7°) | 1.3° (2.0°) | 5.5° (6.4°) |
+
+Heave (significant): VIIC 0.07 / 0.31 / 0.98 m, C2 0.03 / 0.36 / 0.68 m. The VIIC's roll
+saturates above 10 m/s: in a fully developed sea the wave slope at a period well below the
+peak (its 4.4 s roll period) no longer grows with the wind; the C2's 12.9 s roll meets the
+15 m/s peak (11.2 s). The pruned sampler adds to that (with 2048 components the VIIC rolls
+6.4° / 6.8°).
+
+**Speed loss in waves** (surface ships and surfaced boats; statistical, every unit and tick,
+no point queries): the engines' maximum speed × `1 − 0.9·f·H_s²/L` (at most 60 % loss), `f` =
+1 head to sea, 0.55 abeam, 0.1 running before it *(guess: added resistance grows with the
+wave height squared and falls with the length)*. Stock C2 at flank in 15 m/s: 0.84 of flank
+head to sea, 0.91 abeam, 0.98 before the sea; the VIIC loses about a third head to sea.
+
+**Sensors** (`sensors.rs`; with a modelled sea only):
+- Sea state for the visual waves term = the WMO (Douglas) code of `H_s` (interpolated:
+  5 m/s 2.1, 10 m/s 3.8, 15 m/s 5.5), replacing the game's `SensorEnvironment::sea_state`.
+- Periscope: blind while the water at midship covers the head (`periscope_dipped`); the head
+  stands 1 m above mean sea level at the ordered periscope depth and moves with the boat's
+  depth and heave. A VIIC at periscope depth heading into the sea is under water 0 % of the
+  time at 5 and 10 m/s, 8 % at 15 m/s (test `periscope_dips_in_a_high_sea`).
+- Broaching: a boat below the surface is seen while its tower top (cfg-height above the
+  calm reference point, plus heave) is above the local water (`tower_exposure`); the
+  silhouette height is the exposed part (at most 2.5 m).
+- Crests hide low targets: range × `1 − k·0.6·min(1, H_s/(2·visible height))` (`k` = the
+  visual waves factor, `wave_masking`; *guess* 0.6). At 15 m/s: a surfaced boat (2.5 m) × 0.52,
+  a merchant (9 m) × 0.87.
+- Hydrophone noise from the sea state: later (`[Hydrophone] Waves factor`).
+
+**Cost and degradation policy.** Per sampled unit and tick 4.8 µs (release, 50 units
+around the player at 15 m/s, `stress_sea_50_units`; 3 point queries of 512 components every
+5 ticks plus the shared rotation of the components each tick); a unit not sampled costs
+nothing measurable. The simulation never reads the time compression (ADR 0010), so the
+policy depends on the state only:
+- Sampled: the player's boat, and every unit within 15 km of it (`DETAIL_RANGE`; all units
+  when there is no player). Beyond, the motion dies out with the hull damping (cosmetic,
+  out of sight).
+- Not sampled: boats deep enough that `Waves amplitude × exp(−a·d) × H_s` < 1 cm (about
+  110 m at 5 m/s, 185 m at 15 m/s), calm or unmodelled seas, torpedoes.
+- At ×1024 (20 480 ticks/s) the player alone costs about 0.1 s of CPU per wall second. 50
+  units within 15 km cost about 5 s/s on top of the rest of the tick (sensors alone are
+  2–4 s/s then): the effective compression drops, as ADR 0010 asks (budget, not
+  breakage). Ships near the player are contacts, which drop the compression to ×8 anyway
+  (Attention).
+
+**To measure black-box in the original:** roll and pitch of the boat and of a large
+merchant at wind 5, 10 and 15 m/s, head and beam seas (amplitude and period); whether
+`Waves amplitude` changes them; boat motion at periscope depth and at 50 m (decay with
+depth); periscope dipping and tower broaching at periscope depth in a storm; speed made
+good head to sea in a storm; whether sea state shortens sighting ranges of a surfaced boat.
+
+**Open:** the sim sampler's pruning keeps the strongest components, not the ones a hull
+responds to (a response-weighted selection or a cheaper multi-point query belongs in
+`opensh-ocean`); swell and the wind's from/to; roll damping that grows with amplitude
+(bilge keels); deck wetness; hydrophone and radar waves factors; motion of submerged boats
+from orbital velocities instead of the attenuated surface.
+
+## Attention (time-compression slow-down)
+
+Module `attention` (`src/crates/opensh-sim/src/attention.rs`; ADR 0010 "event-driven
+slow-down"). The simulation decides, the game applies: at the end of each tick
+`attention::update` reads the tick's events and appends `SimEventKind::Attention { reason,
+max_compression }`; physics adds the depth report. The game lowers its compression to
+`attention::limit(events)` (the lowest `max_compression`) when it is higher. Only the
+player's situation counts; the simulation never reads the compression, so runs are equal at
+any compression. Values: *(data)* = OAE/GWX `Main.cfg` `[TIME COMPRESSION]` (stock ships no
+such file; the keys read as the highest compression per situation, Likely;
+`notes/content/rules-career.md`).
+
+| Reason | When | Max |
+|--------|------|----:|
+| `EnemyContact { target }` | the player gains a contact on a non-Axis unit | 8 *(data: `EnemyDetected=8`)* |
+| `Damaged` | the player's boat is damaged | 1 *(data: `CriticalDamage=1`, applied to any damage: guess)* |
+| `Explosion { distance }` | an explosion within 2000 m *(guess)* | 1 *(guess)* |
+| `TorpedoLaunched { shooter, torpedo }` | another unit fires within 5000 m *(guess: hydrophone distance)* | 1 *(guess)* |
+| `TorpedoImpact { torpedo, target, detonated }` | the player's torpedo hits or duds | 1 *(guess; the data's event camera for impacts, `EventCamera.cfg [TorpedoImpact]`, says impacts are watched)* |
+| `Sunk { unit }` | the player's boat or one of its contacts sinks | 1 *(guess)* |
+| `DepthReached { depth }` | a depth order (or crash dive) that moved the boat more than 1 m is reached (0 = surfaced) | 8 *(guess, at the data's report level `RadioReport=8`)* |
+
+Not raised: reaching an ordered course (it completes within about a minute and would undo a
+compression the player just chose for a long leg); proximity of units the player has not
+detected (the manual names proximity to ships or land as a cause; contacts cover ships
+without revealing undetected ones; land has no model yet). The original's values read as
+caps while a situation lasts; OpenSH only drops at the onset (the player may raise it again).
+To measure in the original: which events drop compression, to which level, and whether the
+level is held while the situation lasts. Tests: `tests/attention.rs`.
 
 ## Weapons
 
@@ -239,9 +420,66 @@ a torpedo leaves the tube at, the launch-depth limit, and whether a torpedo set 
 the keel hits with the impact pistol.
 
 **Open:** magnetic pistol and premature detonations; pattern and acoustic guidance;
-salvos and spread; external reserve transfer (surfaced only); torpedo model path is the
+the salvo interval (TDC salvos fire all tubes in one tick); external reserve transfer
+(surfaced only); torpedo model path is the
 whole library `.dat` (`UnitClass::model`), the torpedo's root node name is the class name
 suffix; no event for a refused fire order.
+
+## TDC
+
+Module `tdc` (`src/crates/opensh-sim/src/tdc/`: `mod.rs` table, orders and tick;
+`solve.rs` the firing solution, pure functions). One TDC per submarine; it runs after the
+sensors each tick. Behaviour from the manual (`notes/manual/torpedo-attacks.md`,
+`attack-stations.md`); geometry is our own. Orders: `Command::Tdc(TdcCommand)`; the
+player view carries `PlayerView::tdc` (`TdcView`: dials, AOB, solution for the selected
+tube, torpedo speed).
+
+**Target data.** Bearing (true), range, AOB and speed. The TDC stores the target's true
+course, `course = bearing + 180° − AOB` (AOB signed, positive = the boat is on the
+target's starboard side), so a new bearing changes the AOB and keeps the course (manual
+p. 40: AOB corrected automatically as the optic moves; p. 43: other ships of a convoy on
+the same course get a correct AOB). `Reset` clears range, speed and AOB and the lock;
+torpedo settings stay.
+
+**Auto-update** (default on; the data's command `Toggle_TDC_autoupdate`): each tick the
+believed relative position (bearing, range) moves by (target velocity − own velocity) × DT
+and the range follows. With the **optic input** on (default; manual: the TDC normally takes
+its data from the optic) the bearing is the optic's; off, it is dead-reckoned too. *(Our
+model; the manual only says the AOB is corrected.)*
+
+**Lock.** `Lock(target)` is accepted for a held sensor contact only and drops when the
+contact is lost or dies. While locked, the bearing follows the target. Without the realism
+option `ManualTargetingSystem` (`TdcConfig::manual_targeting`) the TDC also gets the
+target's true range, course and speed every tick (manual: lower difficulty settings acquire
+the data automatically); with it, the player enters range, AOB and speed.
+
+**Solution.** Target speed 0 (after a reset): fire along the bearing ("point and shoot",
+manual p. 40). Otherwise the torpedo leaves the tube mouth (half the hull length ahead,
+astern for a stern tube) on the launch heading, turns on the gyro circle (`TURN_RADIUS`,
+a guess) onto its course and runs straight; the course meeting a target on constant course
+and speed is found by fixed-point iteration (straight-line intercept from the end of the
+turn, then the turn for the new course; converges in a few iterations). The solution has
+the gyro angle, run distance and time, the predicted hit point, and flags for the gyro
+limit (`max_turn_angle`) and the speed setting's range. No solution if the torpedo cannot
+catch the target; firing then goes along the bearing.
+
+**Settings and fire.** Depth dial 0–25 m (default 4 m: the data's default running depth;
+the torpedo runs at ≥ 3 m), speed setting, pistol I/M (stored; magnetic not simulated),
+single tube or salvo (tube bit mask), spread 0–20° *(observed dial,
+`notes/observed/stations.md`)*. `Fire` issues one `Command::Fire` per tube; a salvo of n
+torpedoes is fanned evenly over the spread, centred on each tube's solution.
+
+**Tests:** `tdc::` unit tests (AOB, tubes, intercept, turn) and `tests/tdc.rs` (hits from
+entered data, a stern tube, a moving boat with dead reckoning, a lock; manual targeting;
+point and shoot; salvo fan).
+
+**To measure black-box in the original:** whether auto-update also propagates range and
+bearing, what the lock gives at each realism setting, the default depth, pistol and speed
+dials, the salvo interval, whether the solution accounts for the tube offset and the
+gyro turn, and how a refused or impossible solution is shown.
+
+**Open:** notepad tools (stadimeter range, AOB tool, timed speed) that feed the TDC; the
+attack map's solution line; FaT/LuT pattern dials; the input switch's manual mode UI.
 
 ## Damage
 
@@ -376,7 +614,7 @@ the player and dead units.
 | Item | Rule |
 |------|------|
 | Course | Compass bearing to the next waypoint (+ zig-zag offset). |
-| Speed | The leg speed (route's initial speed, then each reached waypoint's speed) → the ahead telegraph whose `fraction × max speed` (class `Telegraph` table; electric maximum when submerged) is nearest; `Stop` below 0.05 m/s. Exact speeds need a speed command (not in the core contract). |
+| Speed | The leg speed (route's initial speed, then each reached waypoint's speed) as an exact `Command::Speed` (physics shows the nearest telegraph step); 0 below 0.05 m/s. Re-ordered only when it changes. `ai::telegraph_for_speed` remains as a helper. |
 | Arrival | Within `arrival_radius` (default 250 m), or abaft the beam within 4 × that (so a unit with a wide turning circle does not orbit it). |
 | Jumps | A waypoint's `Jump { to, probability }` is taken when a roll < probability; the roll is SplitMix64 of seed, tick, unit and waypoint index (no RNG state). |
 | End | `Hold` (default: keep course and speed), `Stop` (telegraph stop), `Loop` (back to waypoint 0). No waypoints = hold the spawn heading at the initial speed. |

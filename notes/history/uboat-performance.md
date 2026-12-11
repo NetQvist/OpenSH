@@ -58,13 +58,14 @@
 Data values (`../content/submarines.md`) win; history only fills values the data lacks.
 
 - **Used by OpenSH** (no data value): hard-over rudder 32°, rudder rate 32° in 7.3 s,
-  turning circle 270 m at full speed (the model gives the stock VIIC 271 m), tower top
-  4.7 m above the waterline.
+  turning circles 270 m at full and 230 m at slow and the times to the reciprocal heading
+  (70 s, 143 s) as the turning calibration (the model gives the stock VIIC 269 m / 68 s and
+  231 m / 145 s), tower top 4.7 m above the waterline.
 - Crash dive: the stock manual's 27 s to periscope depth is kept; history (about 30 s, 25–30 s)
   agrees.
 - Periscope depth: data 12 m keel depth vs historical 14.8 m (forward periscope).
 - Max depth: data 300 m vs historical 100 m design, 200 m in practice.
-- Model differences: the model's turning circle does not shrink at low speed (history:
-  270 → 230 m), and it reaches the reciprocal heading faster (it has no speed loss in the
-  turn). Its submerged depth change at standard speed (about 0.7 m/s) is above the
-  historical 0.46 m/s (speed not stated in the source).
+- Model differences: submerged turning circles use the surfaced calibration (about 230 m at
+  7.6 kt vs history 280 m at AK to 180 m at KF). Submerged depth change: the model gives the
+  historical 0.46 m/s at 3 kt (0.54 m/s at 4 kt, 0.69 m/s at standard 6.1 kt); the source
+  states no speed, so the model is kept (`documentation/simulation.md`, physics).

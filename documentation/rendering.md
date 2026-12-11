@@ -312,12 +312,30 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   (the viewer's `--exposure`).
 - **Fallback**: an adapter without compute shaders (`DownlevelFlags::COMPUTE_SHADERS`) runs
   manual with a logged warning when auto is requested.
-- **Defaults** (`ExposureSettings::AUTO`), tuned on screenshots of the demo and the stock
-  Type VIIC: compensation −1 EV, EV range −4 … +8, percentiles 0.15 / 0.98, centre weight 2,
-  adaptation strength 0.6, brighten 1/s, darken 3/s. Result: the default noon view meters at
-  0.0 EV (unchanged look from exposure 1, sunlit hull not blown out), the demo +0.1 EV, a low
-  sun facing the camera +0.9 EV, a sunlit hull over a dark sea at 12° sun +1.6 EV, sunset
-  (2°) +3.1 EV, twilight (−3°) +7.1 EV (dark: a dim hull under a pink sky).
+- **Defaults** (`ExposureSettings::AUTO`): compensation +0.25 EV, EV range −4 … +8,
+  percentiles 0.15 / 0.98, centre weight 2, adaptation strength 0.75, brighten 1/s,
+  darken 3/s. Tuned on game screenshots over the real ocean (`documentation/game.md`, 50° N
+  in June, 1280×720, headless, so snapped). The earlier defaults (−1 EV, strength 0.6,
+  tuned over the dark stand-in sea) left noon views dim, because open water reflects little
+  at a high sun and a sea-filled frame meters about 1–2 EV below mid-grey. Exposure in EV
+  before → after; the meter reads the HDR image before exposure, so "before" follows from
+  the same reading (metered log2 luminance in brackets):
+
+  | View | Sun | Before | After |
+  |------|-----|-------:|------:|
+  | external, 160 m, 5 m/s | 58° | −0.30 (−3.64) | +1.13 |
+  | bridge, abeam, 5 m/s | 58° | −0.71 (−2.95) | +0.61 |
+  | periscope, 5 m/s | 58° | −0.89 (−2.65) | +0.38 |
+  | external, 15 m/s | 58° | −0.62 (−3.11) | +0.73 |
+  | bridge, into the sun | 6° | +0.25 (−4.56) | +1.82 |
+  | bridge, into the afterglow | −6° | +5.05 (−12.56) | +7.82 |
+  | external | −14° | +8.00 (−19.86) | +8.00 (limit) |
+
+  Noon over the sea now reads as bright daylight with an unclipped hull; the shown
+  brightness (metered + exposure) is −2.5 at noon, −2.7 at a 6° sun, −4.7 in the afterglow
+  and −11.9 at night, so dusk and night stay darker than day. With the strength at 0.75 a
+  scene 4 EV darker gets 3 EV more exposure (the GPU tests check the formula, not the
+  numbers).
 - **Not reported** in `FrameStats` (that would need a readback); `FrameStats::auto_exposure`
   only says the passes ran. `read_exposure()` reads the state (applied EV, metered log2
   luminance, target EV) for tests and tools.

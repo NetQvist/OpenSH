@@ -115,7 +115,7 @@ The speed bands in the mods show that an "Air" speed band of 8/19/35 kt (stock) 
 aircraft (OAE/GWX change it to 50/100/150), i.e. the stock thresholds are leftovers (our note).
 
 ## Open questions
-- Whether `Waves attenuation` damps by depth or by speed; exact formula combining `Sim.cfg` and
+- Whether `Waves attenuation` damps by depth or by speed (OpenSH assumes depth, `exp(−0.03 d)` per metre: `documentation/simulation.md`, "Sea"); exact formula combining `Sim.cfg` and
   `Sensors.cfg` coefficients (see `rules-sensors.md`).
 - Third CrewAI range limit.
 - Units of the effect/camera floats.

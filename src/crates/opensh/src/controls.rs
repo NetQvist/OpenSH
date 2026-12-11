@@ -9,7 +9,7 @@
 use std::f64::consts::TAU;
 
 use opensh_sim::snapshot::PlayerView;
-use opensh_sim::{Command, EngineOrder};
+use opensh_sim::{Command, EngineOrder, TdcCommand};
 
 /// Telegraph positions from full astern to flank.
 pub const TELEGRAPH_STEPS: [EngineOrder; 9] = [
@@ -188,6 +188,26 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
     })
 }
 
+/// The TDC orders of a plain fire key press: the fire control's tube, depth and speed
+/// setting, the view bearing as the optic input (unless the TDC is locked on a contact,
+/// which then gives the bearing), then fire along the TDC's solution. Empty if the boat
+/// has no TDC.
+pub fn tdc_fire_commands(at: &Instruments<'_>, fire: &FireControl) -> Vec<Command> {
+    let Some(tdc) = at.player.tdc.as_ref() else {
+        return Vec::new();
+    };
+    let mut commands = vec![
+        Command::Tdc(TdcCommand::Tube(fire.tube)),
+        Command::Tdc(TdcCommand::Depth(fire.depth)),
+        Command::Tdc(TdcCommand::SpeedSetting(fire.speed)),
+    ];
+    if tdc.tdc.lock.is_none() {
+        commands.push(Command::Tdc(TdcCommand::Bearing(at.view_bearing)));
+    }
+    commands.push(Command::Tdc(TdcCommand::Fire));
+    commands
+}
+
 /// Short telegraph name for the HUD.
 pub fn telegraph_name(t: EngineOrder) -> &'static str {
     match t {
@@ -256,7 +276,47 @@ mod tests {
             ordered_depth: 20.0,
             rudder: 0.0,
             tubes: Vec::new(),
+            ..PlayerView::default()
         }
+    }
+
+    #[test]
+    fn tdc_fire_sends_settings_bearing_then_fire() {
+        use opensh_sim::tdc::{Tdc, TdcView};
+        let view = |lock| TdcView {
+            tdc: Tdc {
+                lock,
+                ..Tdc::default()
+            },
+            aob: 0.0,
+            solution: None,
+            torpedo_speed: None,
+        };
+        let mut p = player();
+        let fc = FireControl::default();
+        let at = |p: &PlayerView| {
+            tdc_fire_commands(
+                &Instruments {
+                    player: p,
+                    heading: 0.0,
+                    depth: 0.0,
+                    periscope_depth: PERISCOPE_DEPTH,
+                    view_bearing: 1.0,
+                },
+                &fc,
+            )
+        };
+        assert!(at(&p).is_empty(), "no TDC, no orders");
+        p.tdc = Some(view(None));
+        let c = at(&p);
+        assert_eq!(c.len(), 5);
+        assert_eq!(c[3], Command::Tdc(TdcCommand::Bearing(1.0)));
+        assert_eq!(c[4], Command::Tdc(TdcCommand::Fire));
+        p.tdc = Some(view(Some(opensh_sim::UnitId(1))));
+        assert!(
+            !at(&p).contains(&Command::Tdc(TdcCommand::Bearing(1.0))),
+            "lock aims"
+        );
     }
 
     #[test]

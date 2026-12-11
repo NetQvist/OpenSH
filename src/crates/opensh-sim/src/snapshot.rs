@@ -3,9 +3,10 @@
 use glam::DVec3;
 
 use crate::command::EngineOrder;
-use crate::state::{Side, SimState, UnitId, UnitKind};
+use crate::physics::{Depths, SubmarineParams};
+use crate::state::{ClassParams, Side, SimState, UnitId, UnitKind};
 use crate::time::Tick;
-use crate::{sensors, weapons};
+use crate::{sensors, tdc, weapons};
 
 /// The state at one tick, as the outside world may see it.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,13 +36,13 @@ pub struct UnitView {
     pub class: String,
     /// Model path for rendering.
     pub model: String,
-    /// Position (mission frame, metres).
+    /// Position (mission frame, metres), including the wave heave.
     pub position: DVec3,
     /// Compass heading (radians).
     pub heading: f64,
-    /// Pitch (radians, bow up positive).
+    /// Pitch (radians, bow up positive), including the wave pitch.
     pub pitch: f64,
-    /// Roll (radians, starboard down positive).
+    /// Roll (radians, starboard down positive), including the wave roll.
     pub roll: f64,
     /// Speed through the water (m/s).
     pub speed: f64,
@@ -51,13 +52,16 @@ pub struct UnitView {
     pub integrity: f64,
 }
 
-/// What the player's instruments show.
+/// What the player's instruments show, with the class figures the UI needs (so the game
+/// never reads class data).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerView {
     /// The boat.
     pub id: UnitId,
-    /// Current telegraph order.
+    /// Current telegraph order (with an ordered speed: the nearest step).
     pub telegraph: EngineOrder,
+    /// Exact ordered speed (m/s), if one was ordered instead of a telegraph step.
+    pub ordered_speed: Option<f64>,
     /// Ordered course, if steering to one (radians).
     pub ordered_course: Option<f64>,
     /// Ordered depth (metres).
@@ -66,7 +70,57 @@ pub struct PlayerView {
     pub rudder: f64,
     /// Torpedo tubes.
     pub tubes: Vec<weapons::TubeView>,
+    /// The TDC's dials and firing solution (submarines).
+    pub tdc: Option<tdc::TdcView>,
+    /// Keel depth in metres (the depth gauge): reference-point depth + `depths.surface`.
+    pub keel_depth: f64,
+    /// On the surface (diesels; false = electric motors).
+    pub surfaced: bool,
+    /// The class's keel depths (surface, periscope, snorkel, crash, max, torpedo launch);
+    /// all 0 for a player that is not a submarine.
+    pub depths: Depths,
+    /// Flank speed on the surface (m/s).
+    pub max_speed_surfaced: f64,
+    /// Flank speed submerged (m/s; 0 for a ship).
+    pub max_speed_submerged: f64,
+    /// Battery charge 0..1 (1 for a ship).
+    pub battery: f64,
+    /// A crash dive is in progress.
+    pub crash_diving: bool,
 }
+
+impl Default for PlayerView {
+    /// Unit 0, all stop, surfaced, no tubes, no class figures (for tests and placeholders).
+    fn default() -> Self {
+        Self {
+            id: UnitId(0),
+            telegraph: EngineOrder::Stop,
+            ordered_speed: None,
+            ordered_course: None,
+            ordered_depth: 0.0,
+            rudder: 0.0,
+            tubes: Vec::new(),
+            tdc: None,
+            keel_depth: 0.0,
+            surfaced: true,
+            depths: NO_DEPTHS,
+            max_speed_surfaced: 0.0,
+            max_speed_submerged: 0.0,
+            battery: 1.0,
+            crash_diving: false,
+        }
+    }
+}
+
+/// Depths of a player that is not a submarine.
+const NO_DEPTHS: Depths = Depths {
+    surface: 0.0,
+    periscope: 0.0,
+    snorkel: 0.0,
+    crash: 0.0,
+    max: 0.0,
+    torpedo_launch: 0.0,
+};
 
 impl Snapshot {
     /// Builds a snapshot of `state`.
@@ -77,6 +131,8 @@ impl Snapshot {
                 let info = &state.units[id.index()];
                 let body = &state.bodies[id.index()];
                 let class = state.class_of(id);
+                // The calm-water pose plus the wave motion (`physics::waves`).
+                let wave = state.physics.waves(id).pose;
                 UnitView {
                     id,
                     kind: info.kind,
@@ -84,10 +140,10 @@ impl Snapshot {
                     name: info.name.clone(),
                     class: class.name.clone(),
                     model: class.model.clone(),
-                    position: body.position,
+                    position: body.position + DVec3::Y * wave.heave,
                     heading: body.heading,
-                    pitch: body.pitch,
-                    roll: body.roll,
+                    pitch: body.pitch + wave.pitch,
+                    roll: body.roll + wave.roll,
                     speed: body.speed,
                     alive: info.alive,
                     integrity: state.damage.integrity(id),
@@ -96,13 +152,28 @@ impl Snapshot {
             .collect();
         let player = state.player().map(|id| {
             let helm = state.physics.helm(id);
+            let body = &state.bodies[id.index()];
+            let (depths, surfaced_max, submerged_max) = match &state.class_of(id).params {
+                ClassParams::Submarine(p) => (p.depths, p.ship.max_speed(), p.electric.max_speed),
+                ClassParams::Ship(p) => (NO_DEPTHS, p.max_speed(), 0.0),
+                ClassParams::Torpedo(_) => (NO_DEPTHS, 0.0, 0.0),
+            };
             PlayerView {
                 id,
                 telegraph: helm.telegraph,
+                ordered_speed: helm.ordered_speed,
                 ordered_course: helm.ordered_course,
                 ordered_depth: helm.ordered_depth,
                 rudder: helm.rudder,
                 tubes: state.weapons.tubes(id),
+                tdc: tdc::view(state, id),
+                keel_depth: body.depth() + depths.surface,
+                surfaced: SubmarineParams::surfaced(body),
+                depths,
+                max_speed_surfaced: surfaced_max,
+                max_speed_submerged: submerged_max,
+                battery: state.physics.battery(id),
+                crash_diving: state.physics.crash_diving(id),
             }
         });
         let contacts = match state.player() {

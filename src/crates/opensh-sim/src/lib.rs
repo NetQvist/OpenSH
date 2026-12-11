@@ -11,31 +11,38 @@
 //! | [`state`] | `SimState`, unit registry, kinematic bodies, spawning | core |
 //! | [`command`] | `Order` and `Command` (helm, depth, torpedo fire) | core |
 //! | [`event`] | `SimEvent` | core |
+//! | [`attention`] | when to slow time compression (`SimEventKind::Attention`) | core |
 //! | [`snapshot`] | immutable `Snapshot` for render, UI and audio | core |
 //! | [`step`] | the tick: fixed system order | core |
 //! | [`data`] | unit classes from the original data (`.sim`, `.cfg`) | physics |
 //! | [`physics`] | ship and submarine motion, engines, rudder, diving | physics |
+//! | [`sea`] | the scenario's sea state and wave field (hull motion, sensors) | physics |
 //! | [`mission`] | scenarios from `.mis` files | mission |
 //! | [`ai`] | AI helmsmen: waypoints, later evasion | mission |
 //! | [`weapons`] | torpedo tubes, torpedo runs, hits | weapons |
+//! | [`tdc`] | torpedo data computer: target data, firing solution, salvos | weapons |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
 //! | [`sensors`] | visual detection, contacts | damage |
 
 pub mod ai;
+pub mod attention;
 pub mod command;
 pub mod damage;
 pub mod data;
 pub mod event;
 pub mod mission;
 pub mod physics;
+pub mod sea;
 pub mod sensors;
 pub mod snapshot;
 pub mod state;
 pub mod step;
+pub mod tdc;
 pub mod time;
 pub mod weapons;
 
-pub use command::{Command, EngineOrder, Order};
+pub use attention::AttentionReason;
+pub use command::{Command, EngineOrder, Order, TdcCommand};
 pub use event::{SimEvent, SimEventKind};
 pub use snapshot::Snapshot;
 pub use state::{Body, ClassId, Side, SimState, UnitClass, UnitId, UnitInfo, UnitKind};

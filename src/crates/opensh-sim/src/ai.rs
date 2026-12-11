@@ -1,6 +1,6 @@
 //! AI helmsmen (owner: mission; design in `documentation/simulation.md`, "AI").
 //!
-//! A helmsman steers one AI unit along a [`Route`]: it gives course and telegraph orders
+//! A helmsman steers one AI unit along a [`Route`]: it gives course and speed orders
 //! through the normal [`Order`] path (exactly like the player), so physics treats AI and
 //! player units alike. Orders are only emitted when they change. Everything is a pure
 //! function of the state, the tick and [`SimState::seed`], so runs are deterministic.
@@ -9,7 +9,7 @@ use glam::DVec3;
 
 use crate::command::{Command, EngineOrder, Order};
 use crate::event::SimEvent;
-use crate::physics::{SubmarineParams, Telegraph};
+use crate::physics::Telegraph;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId};
 use crate::time::{TICKS_PER_SECOND, Tick};
 
@@ -174,7 +174,7 @@ pub struct Helmsman {
     started: Option<Tick>,
     hold_course: Option<f64>,
     last_course: Option<f64>,
-    last_telegraph: Option<EngineOrder>,
+    last_speed: Option<f64>,
     depth_ordered: bool,
 }
 
@@ -189,7 +189,7 @@ impl Helmsman {
             started: None,
             hold_course: None,
             last_course: None,
-            last_telegraph: None,
+            last_speed: None,
             depth_ordered: false,
         }
     }
@@ -256,17 +256,12 @@ pub fn telegraph_for_speed(speed: f64, max_speed: f64, table: &Telegraph) -> Eng
     )
 }
 
-/// Maximum speed (m/s) in the unit's current state and its telegraph table; `None` for
-/// classes that are not ships or submarines. Submerged boats use their electric motors.
-fn engine_of<'a>(class: &'a UnitClass, body: &Body) -> Option<(f64, &'a Telegraph)> {
-    match &class.params {
-        ClassParams::Ship(p) => Some((p.max_speed(), &p.telegraph)),
-        ClassParams::Submarine(p) if !SubmarineParams::surfaced(body) => {
-            Some((p.electric.max_speed, &p.ship.telegraph))
-        }
-        ClassParams::Submarine(p) => Some((p.ship.max_speed(), &p.ship.telegraph)),
-        ClassParams::Torpedo(_) => None,
-    }
+/// True for classes a helmsman can steer (ships and submarines).
+fn steerable(class: &UnitClass) -> bool {
+    matches!(
+        class.params,
+        ClassParams::Ship(_) | ClassParams::Submarine(_)
+    )
 }
 
 /// A deterministic roll in `0..100` from the seed, tick, unit and waypoint (SplitMix64).
@@ -301,13 +296,10 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
             continue;
         }
         let id = UnitId(index as u32);
-        let Some(engine) = classes
-            .get(info.class.0 as usize)
-            .and_then(|c| engine_of(c, body))
-        else {
+        if !classes.get(info.class.0 as usize).is_some_and(steerable) {
             continue;
-        };
-        steer(h, id, *tick, *seed, body, engine, orders);
+        }
+        steer(h, id, *tick, *seed, body, orders);
     }
 }
 
@@ -317,7 +309,6 @@ fn steer(
     tick: Tick,
     seed: u64,
     body: &Body,
-    (max_speed, table): (f64, &Telegraph),
     orders: &mut Vec<Order>,
 ) {
     let (position, heading) = (body.position, body.heading);
@@ -388,10 +379,16 @@ fn steer(
         emit(Command::Course(course));
     }
 
-    let telegraph = telegraph_for_speed(h.leg_speed, max_speed, table);
-    if h.last_telegraph != Some(telegraph) {
-        h.last_telegraph = Some(telegraph);
-        emit(Command::Telegraph(telegraph));
+    // Exact leg speed (physics shows the nearest telegraph step); below the stop
+    // threshold, all stop.
+    let speed = if h.leg_speed.is_nan() || h.leg_speed <= STOP_SPEED {
+        0.0
+    } else {
+        h.leg_speed
+    };
+    if h.last_speed != Some(speed) {
+        h.last_speed = Some(speed);
+        emit(Command::Speed(speed));
     }
 }
 

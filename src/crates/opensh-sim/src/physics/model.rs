@@ -40,14 +40,26 @@ pub const MAX_RUDDER: f64 = 32.0 * PI / 180.0;
 /// (`notes/history/uboat-performance.md`; the only Type VIIC put-in time found, from a table
 /// headed astern running).
 pub const RUDDER_RATE: f64 = 32.0 / 7.3 * PI / 180.0;
-/// Nomoto gain K′ (non-dimensional): steady turn rate r = K′·(u/L)·δ. Tactical diameter at
-/// hard over 2L/(K′·δmax) ≈ 4.0 L. *Historical calibration*
-/// (`notes/history/uboat-performance.md`): K′ = 0.89 gives the stock Type VIIC (67.4 m)
-/// 271 m at hard over, the 1940 trial's 270 m at full speed (230 m at slow: the real circle
-/// shrinks a little with speed, the model's does not).
-pub const NOMOTO_K: f64 = 0.89;
-/// Nomoto time constant T′ (non-dimensional): T = T′·L/u. *Tuning.*
-pub const NOMOTO_T: f64 = 1.5;
+/// Nomoto gain K′ (non-dimensional) at rest (Froude number 0): steady turn rate
+/// r = K′(Fn)·(u/L)·δ with `K′(Fn) = NOMOTO_K / (1 + TURN_FROUDE_SLOPE·Fn)`, so the steady
+/// turning diameter `2L·(1 + β·Fn)/(K′₀·δ)` grows with the Froude number `Fn = u/√(g·L)`.
+/// *Historical calibration* (`notes/history/uboat-performance.md`, with
+/// [`TURN_FROUDE_SLOPE`], [`TURN_SPEED_LOSS`] and [`NOMOTO_T`]): the stock Type VIIC (67.4 m)
+/// at hard over turns a 270 m circle entering at flank and 230 m entering at slow, as in
+/// the 1940 trials (AK / KF).
+pub const NOMOTO_K: f64 = 1.17;
+/// Growth of the turning diameter with the Froude number (β above). *Historical
+/// calibration* (the VIIC's 270 m at full vs 230 m at slow).
+pub const TURN_FROUDE_SLOPE: f64 = 1.15;
+/// Speed loss in a turn: an added drag `κ·c·(r·L)²` (κ the plant's quadratic drag
+/// coefficient), so a steady turn at drift ratio `L/R` runs at `1/√(1 + c·(L/R)²)` of the
+/// straight speed. *Historical calibration*: the VIIC's 1 min 10 s from flank and 2 min 23 s
+/// from slow to the reciprocal heading, hard over (with [`NOMOTO_K`]; the source gives no
+/// speed in the turn, only that the rpm drops).
+pub const TURN_SPEED_LOSS: f64 = 3.0;
+/// Nomoto time constant T′ (non-dimensional): T = T′·L/u. *Historical calibration* (time
+/// to the reciprocal heading, see [`TURN_SPEED_LOSS`]).
+pub const NOMOTO_T: f64 = 1.0;
 /// Speed floor (m/s) for the turn time constant, so it stays finite at rest.
 pub const MIN_STEER_SPEED: f64 = 0.5;
 /// Helmsman: the swing is checked with an angular deceleration of the hard-over rate over
@@ -90,6 +102,8 @@ pub const BLOW_TIME: f64 = 20.0;
 pub const SURFACE_MARGIN: f64 = 1.0;
 /// Crash dive ends when the keel is this close to the crash depth (m).
 pub const CRASH_REACHED: f64 = 1.0;
+/// An ordered depth counts as reached (attention report) within this many metres.
+pub const DEPTH_REACHED: f64 = 1.0;
 
 /// Largest cosmetic pitch (15°).
 pub const MAX_PITCH: f64 = 15.0 * PI / 180.0;
@@ -107,6 +121,33 @@ pub const ROLL_TAU: f64 = 4.0;
 /// Time for a full battery recharge on the surface (s, 8 h). *Tuning* (no historical
 /// Type VIIC figure found; `notes/history/uboat-performance.md`).
 pub const RECHARGE_TIME: f64 = 8.0 * 3600.0;
+
+/// Involuntary speed loss in waves: share of the maximum speed lost per `H_s²/L` (m) in
+/// head seas. *Guess*, chosen so that in the strongest mission wind (15 m/s, `H_s` 5 m) a
+/// Type VIIC (67 m) loses about a third of its speed head to sea and a 140 m freighter
+/// about a sixth (the added resistance of waves grows with the wave height squared and
+/// falls with the length).
+pub const WAVE_SPEED_LOSS: f64 = 0.9;
+/// Largest speed loss in waves (share of the maximum speed).
+pub const MAX_WAVE_SPEED_LOSS: f64 = 0.6;
+/// Share of the head-sea speed loss left in following seas (beam seas: halfway).
+pub const FOLLOWING_SEA_LOSS: f64 = 0.1;
+
+/// Share of the maximum speed a surface hull of `length` keeps heading `heading` (compass
+/// radians) in a sea of significant height `hs` (m) whose waves travel along `waves`
+/// (world `(x, z)` unit vector; zero = no direction, treated as beam seas):
+/// `1 − c·f·H_s²/L` with the heading weight `f` = 1 head to sea, 0.55 abeam, 0.1 running
+/// before it ([`WAVE_SPEED_LOSS`]).
+pub fn wave_speed_factor(hs: f64, length: f64, heading: f64, waves: glam::DVec2) -> f64 {
+    if hs <= 0.0 {
+        return 1.0;
+    }
+    let forward = glam::DVec2::new(heading.sin(), -heading.cos());
+    let head = (1.0 - forward.dot(waves)) / 2.0;
+    let weight = FOLLOWING_SEA_LOSS + (1.0 - FOLLOWING_SEA_LOSS) * head.clamp(0.0, 1.0);
+    let loss = WAVE_SPEED_LOSS * weight * hs * hs / length.max(1.0);
+    1.0 - loss.min(MAX_WAVE_SPEED_LOSS)
+}
 
 /// Longitudinal dynamics of one plant: per-mass drag `κ·v|v| + λ·v`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -147,8 +188,17 @@ impl SpeedDynamics {
     /// flank). Thrust balances the drag at `throttle·max_speed`, so that is the steady
     /// speed (propeller thrust ∝ rpm², rpm ∝ telegraph fraction).
     pub fn step(&self, v: f64, throttle: f64, dt: f64) -> f64 {
+        self.step_turning(v, throttle, 0.0, 0.0, dt)
+    }
+
+    /// Like [`step`](Self::step) while turning at `rate` (rad/s) with hull length `length`:
+    /// adds the turn drag `κ·c·(r·L)²` against the motion ([`TURN_SPEED_LOSS`]).
+    pub fn step_turning(&self, v: f64, throttle: f64, rate: f64, length: f64, dt: f64) -> f64 {
         let target = throttle * self.max_speed;
-        let next = v + (self.drag(target) - self.drag(v)) * dt;
+        let sweep = rate * length;
+        let turn = self.kappa * TURN_SPEED_LOSS * sweep * sweep * v.signum();
+        let turn = if v == 0.0 { 0.0 } else { turn };
+        let next = v + (self.drag(target) - self.drag(v) - turn) * dt;
         // Never step across the target (exact for small dt; guards stiff units).
         let next = if (v - target) * (next - target) < 0.0 {
             target
@@ -185,9 +235,19 @@ pub fn angle_diff(to: f64, from: f64) -> f64 {
     if d > PI { d - TAU } else { d }
 }
 
-/// Nomoto first-order yaw: steady rate per radian of rudder, `K′·u/L` (1/s).
+/// Froude number `|u|/√(g·L)`.
+pub fn froude(speed: f64, length: f64) -> f64 {
+    speed.abs() / (G * length.max(1.0)).sqrt()
+}
+
+/// Speed-dependent Nomoto gain K′ (non-dimensional), see [`NOMOTO_K`].
+pub fn nomoto_k(speed: f64, length: f64) -> f64 {
+    NOMOTO_K / (1.0 + TURN_FROUDE_SLOPE * froude(speed, length))
+}
+
+/// Nomoto first-order yaw: steady rate per radian of rudder, `K′(Fn)·u/L` (1/s).
 pub fn yaw_gain(speed: f64, length: f64) -> f64 {
-    NOMOTO_K * speed / length.max(1.0)
+    nomoto_k(speed, length) * speed / length.max(1.0)
 }
 
 /// Nomoto time constant `T′·L/u` (s).
@@ -234,10 +294,23 @@ pub fn helm_rudder(error: f64, rate: f64, speed: f64, length: f64, max_rudder: f
     ((wanted + HELM_DAMPING * (wanted - rate)) / gain).clamp(-max_rudder, max_rudder)
 }
 
-/// Tactical (steady) turning-circle diameter at speed `u` and rudder `δ` (m):
-/// `2u/r = 2L/(K′·δ)`, independent of speed.
+/// Steady turning-circle diameter (m) at the turning speed `speed` and rudder `δ`:
+/// `2u/r = 2L/(K′(Fn)·δ)`. The speed is the one in the turn (lower than the approach speed,
+/// see [`TURN_SPEED_LOSS`]).
+pub fn turning_diameter_at(length: f64, rudder: f64, speed: f64) -> f64 {
+    2.0 * length / (nomoto_k(speed, length) * rudder.abs())
+}
+
+/// Steady turning-circle diameter (m) in the low-speed limit (Froude number 0); see
+/// [`turning_diameter_at`].
 pub fn turning_diameter(length: f64, rudder: f64) -> f64 {
-    2.0 * length / (NOMOTO_K * rudder.abs())
+    turning_diameter_at(length, rudder, 0.0)
+}
+
+/// Steady speed ratio in a turn at drift ratio `L/R` (turn rate × length / speed):
+/// `1/√(1 + c·(L/R)²)` (quadratic drag only).
+pub fn turn_speed_ratio(length_over_radius: f64) -> f64 {
+    1.0 / (1.0 + TURN_SPEED_LOSS * length_over_radius * length_over_radius).sqrt()
 }
 
 /// Largest vertical speed (m/s) at speed `u`: ballast plus dive planes, × crash factor.

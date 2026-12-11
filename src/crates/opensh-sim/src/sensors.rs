@@ -9,12 +9,17 @@
 //! lost after the precise-contact decay time (`Contacts.cfg`) out of range; within the
 //! tracking-bonus time (`Sensors.cfg`) it is re-acquired almost at once. Hydrophone, radar
 //! and sonar come later.
+//!
+//! With a modelled sea (`SimState::sea`) the sea state comes from the waves, a periscope
+//! is blind while a wave covers its head, a boat below the surface is seen while its
+//! tower breaks the surface, and crests hide low targets ([`wave_masking`]).
 
 use glam::DVec3;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
 use crate::event::{SimEvent, SimEventKind};
+use crate::physics::WaveView;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
@@ -43,6 +48,9 @@ const SUBMARINE_SILHOUETTE: f64 = 2.5;
 const SHIP_SILHOUETTE: f64 = 0.4;
 /// Largest loss of range at the roughest sea (sea state 9), before the waves factor.
 const WAVES_MAX_LOSS: f64 = 0.5;
+/// Largest loss of range for a target hidden by crests (crest height ≥ its visible
+/// height), before the waves factor. *Guess.*
+const WAVES_MASK_LOSS: f64 = 0.6;
 
 /// Light, weather and sea for detection; set by the game (mission weather, time of day).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,7 +59,8 @@ pub struct SensorEnvironment {
     pub daylight: f64,
     /// Meteorological visibility in metres (fog, rain, haze).
     pub visibility: f64,
-    /// Sea state 0 (calm) .. 9 (phenomenal), WMO scale.
+    /// Sea state 0 (calm) .. 9 (phenomenal), WMO scale. Replaced by the sea's own
+    /// (`sea::Sea::douglas_sea_state`) when the simulation models the sea.
     pub sea_state: f64,
 }
 
@@ -277,15 +286,21 @@ impl SensorState {
 }
 
 /// An observer's eye: height above the water, or `None` if it cannot see (dead, torpedo,
-/// submarine below periscope depth).
-fn eye_height(kind: UnitKind, body: &Body, height: f64, periscope_limit: f64) -> Option<f64> {
+/// submarine below periscope depth, periscope under a wave).
+fn eye_height(
+    kind: UnitKind,
+    body: &Body,
+    height: f64,
+    periscope_limit: f64,
+    wave: &WaveView,
+) -> Option<f64> {
     match kind {
         UnitKind::Ship => Some((0.6 * height).max(BRIDGE_EYE_HEIGHT)),
         UnitKind::Submarine => {
             let depth = body.depth();
             if depth <= SURFACED_MAX_DEPTH {
                 Some(BRIDGE_EYE_HEIGHT)
-            } else if depth <= periscope_limit {
+            } else if depth <= periscope_limit && !periscope_dipped(body, periscope_limit, wave) {
                 Some(PERISCOPE_EYE_HEIGHT)
             } else {
                 None
@@ -295,19 +310,63 @@ fn eye_height(kind: UnitKind, body: &Body, height: f64, periscope_limit: f64) ->
     }
 }
 
-/// A target's silhouette as seen from `from`: (area m², top height m), or `None` if it is
-/// not visible at all (submerged submarine, torpedo, wreck under water).
+/// True while a wave covers the periscope head of a boat at `body` (calm-water pose) with
+/// the wave motion `wave`. The head stands [`PERISCOPE_EYE_HEIGHT`] above mean sea level
+/// at the ordered periscope depth (`periscope_limit` − margin) and moves with the boat's
+/// depth and heave; the water at midship is the wave surface.
+pub fn periscope_dipped(body: &Body, periscope_limit: f64, wave: &WaveView) -> bool {
+    wave.active && periscope_clearance(body, periscope_limit, wave) <= 0.0
+}
+
+/// Height of the periscope head above the local water (m; negative = under water).
+pub fn periscope_clearance(body: &Body, periscope_limit: f64, wave: &WaveView) -> f64 {
+    let scope_depth = periscope_limit - PERISCOPE_MARGIN;
+    PERISCOPE_EYE_HEIGHT + (scope_depth - body.depth()) + wave.pose.heave - wave.surface
+}
+
+/// How far a boat's tower top stands above the local water (m; negative = under water):
+/// the tower top `height` above the calm-water reference point, plus heave, minus the
+/// wave surface at midship. Only meaningful while the waves are sampled at the hull.
+pub fn tower_exposure(body: &Body, height: f64, wave: &WaveView) -> f64 {
+    height + body.position.y + wave.pose.heave - wave.surface
+}
+
+/// Range multiplier for a target whose visible height is `visible` (m) in a sea of
+/// significant height `hs` (m): crests (about `H_s/2` high) hide a low target, so
+/// `1 − k·WAVES_MASK_LOSS·min(1, H_s/(2·visible))` with `k` the visual waves factor
+/// (`Sim.cfg` × `Sensors.cfg`, as for the sea-state term).
+pub fn wave_masking(cfg: &VisualConfig, hs: f64, visible: f64) -> f64 {
+    if hs <= 0.0 {
+        return 1.0;
+    }
+    let kw = (cfg.waves_factor * cfg.family_waves).clamp(0.0, 1.0);
+    let hidden = (hs / (2.0 * visible.max(0.1))).min(1.0);
+    1.0 - kw * WAVES_MASK_LOSS * hidden
+}
+
+/// A target's silhouette as seen from `from`: (area m², top height m, visible height m),
+/// or `None` if it is not visible at all (submerged submarine, torpedo, wreck under
+/// water). A boat below the surface is seen while its tower breaks the waves
+/// ([`tower_exposure`]; only where the waves are sampled).
 fn silhouette(
     kind: UnitKind,
     body: &Body,
     dims: &crate::damage::HullProfile,
     from: DVec3,
     aspect_weight: f64,
-) -> Option<(f64, f64)> {
+    wave: &WaveView,
+) -> Option<(f64, f64, f64)> {
     let (visible, top) = match kind {
         UnitKind::Ship => (SHIP_SILHOUETTE * dims.height, dims.height + body.position.y),
         UnitKind::Submarine if body.depth() <= SURFACED_MAX_DEPTH => {
             (SUBMARINE_SILHOUETTE, dims.height + body.position.y)
+        }
+        UnitKind::Submarine if wave.active => {
+            let exposed = tower_exposure(body, dims.height, wave);
+            if exposed <= 0.0 {
+                return None;
+            }
+            (exposed.min(SUBMARINE_SILHOUETTE), exposed)
         }
         _ => return None,
     };
@@ -321,7 +380,7 @@ fn silhouette(
     let aspect = (bearing - body.heading).sin().abs();
     let seen = side * aspect + end * (1.0 - aspect);
     let area = (1.0 - aspect_weight) * side + aspect_weight * seen;
-    Some((area, top))
+    Some((area, top, visible))
 }
 
 /// Effective visual range (m) of an observer with eye height `eye` against a target of
@@ -361,7 +420,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let n = state.units.len();
     let sensors = &mut state.sensors;
     let cfg = sensors.visual;
-    let env = sensors.environment;
+    let mut env = sensors.environment;
+    if let Some(s) = state.sea.douglas_sea_state() {
+        env.sea_state = s;
+    }
+    let hs = state.sea.significant_height();
     sensors.positions.clear();
     sensors
         .positions
@@ -375,9 +438,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let info = &state.units[o];
         let body = &state.bodies[o];
         let eye = match state.damage.hull(observer) {
-            Some(dims) if info.alive => {
-                eye_height(info.kind, body, dims.height, sensors.periscope_limit[o])
-            }
+            Some(dims) if info.alive => eye_height(
+                info.kind,
+                body,
+                dims.height,
+                sensors.periscope_limit[o],
+                &state.physics.waves(observer),
+            ),
             _ => None,
         };
         for (t, track) in row.iter_mut().enumerate() {
@@ -385,11 +452,19 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             let tb = &state.bodies[t];
             let in_sight = eye.filter(|_| t != o).and_then(|eye| {
                 let dims = state.damage.hull(target)?;
-                let (area, top) =
-                    silhouette(state.units[t].kind, tb, &dims, body.position, cfg.aspect)?;
+                let wave = state.physics.waves(target);
+                let (area, top, visible) = silhouette(
+                    state.units[t].kind,
+                    tb,
+                    &dims,
+                    body.position,
+                    cfg.aspect,
+                    &wave,
+                )?;
                 let d = tb.position - body.position;
                 let range = (d.x * d.x + d.z * d.z).sqrt();
-                let max = visual_range(&cfg, &env, eye, area, top, tb.speed);
+                let max = visual_range(&cfg, &env, eye, area, top, tb.speed)
+                    * wave_masking(&cfg, hs, visible);
                 detection_time(&cfg, range, max)
             });
             match in_sight {

@@ -2,32 +2,40 @@
 //! "Physics").
 //!
 //! Per tick, for every live ship and submarine (torpedoes are moved by `weapons`):
-//! telegraph → engine throttle → speed (thrust against quadratic + linear drag); rudder
+//! telegraph or ordered speed → engine throttle → speed (thrust against quadratic + linear
+//! drag, plus the turn drag); rudder
 //! (rate-limited, set by the course helmsman or held) → turn rate (Nomoto first order);
 //! submarines: depth helmsman → vertical speed (ballast + dive planes, crash dive),
-//! diesel on the surface and electric below, battery; cosmetic pitch and heel.
-//! Plain `f64` arithmetic in unit order: deterministic.
+//! diesel on the surface and electric below, battery; cosmetic pitch and heel; speed loss
+//! in waves; then the wave motion of the hull ([`waves`]: heave, pitch and roll from the
+//! sea, an offset on the calm-water pose). Plain `f64` arithmetic in unit order:
+//! deterministic.
 
 pub mod model;
 pub mod params;
+pub mod waves;
 
 pub use params::{
     Depths, Endurance, HullDims, HydroDrag, KNOT, NAUTICAL_MILE, Propulsion, ShipParams,
     SubmarineParams, Telegraph,
 };
 
+use crate::attention::AttentionReason;
 use crate::command::{Command, EngineOrder, Order};
 use crate::event::SimEvent;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::DT;
 
 use model::SpeedDynamics;
+pub use waves::{HullResponse, WavePose, WaveView};
 
 /// The orders a unit's helm is following (what the player's instruments show).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Helm {
-    /// Telegraph.
+    /// Telegraph (with an ordered speed: the step nearest to it).
     pub telegraph: EngineOrder,
+    /// Exact speed to hold (m/s), if one was ordered (`Command::Speed`).
+    pub ordered_speed: Option<f64>,
     /// Course to hold (radians), if any.
     pub ordered_course: Option<f64>,
     /// Depth to hold (metres).
@@ -40,6 +48,7 @@ impl Default for Helm {
     fn default() -> Self {
         Self {
             telegraph: EngineOrder::Stop,
+            ordered_speed: None,
             ordered_course: None,
             ordered_depth: 0.0,
             rudder: 0.0,
@@ -66,6 +75,10 @@ struct Row {
     /// Orders received before the first update (they win over the spawn defaults).
     telegraph_ordered: bool,
     depth_ordered: bool,
+    /// A depth order is under way; reported once reached (attention, player only).
+    depth_pending: bool,
+    /// Wave motion.
+    waves: waves::WaveRow,
 }
 
 impl Default for Row {
@@ -80,6 +93,8 @@ impl Default for Row {
             ready: false,
             telegraph_ordered: false,
             depth_ordered: false,
+            depth_pending: false,
+            waves: waves::WaveRow::default(),
         }
     }
 }
@@ -92,8 +107,22 @@ pub struct PhysicsState {
 
 impl PhysicsState {
     /// Adds the row of a new unit.
-    pub fn on_spawn(&mut self, _id: UnitId, _class: &UnitClass) {
-        self.rows.push(Row::default());
+    pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
+        let mut row = Row::default();
+        row.waves.response = match &class.params {
+            ClassParams::Ship(p) => Some(HullResponse::for_ship(p, false)),
+            ClassParams::Submarine(p) => Some(HullResponse::for_ship(&p.ship, true)),
+            ClassParams::Torpedo(_) => None,
+        };
+        self.rows.push(row);
+    }
+
+    /// A unit's wave motion and the water around it this tick (all zero in a calm or
+    /// unmodelled sea, for torpedoes and for units whose pose damage owns).
+    pub fn waves(&self, id: UnitId) -> WaveView {
+        self.rows
+            .get(id.index())
+            .map_or_else(WaveView::default, |r| r.waves.view())
     }
 
     /// The helm of a unit.
@@ -133,15 +162,30 @@ impl SubmarineParams {
 
 /// Applies a helm/engine/depth order (fire orders are the weapons module's).
 pub fn apply_order(state: &mut SimState, order: Order) {
-    let crash_depth = match &state.class_of(order.unit).params {
-        ClassParams::Submarine(p) => Some(p.depths.crash),
+    let sub = match &state.class_of(order.unit).params {
+        ClassParams::Submarine(p) => Some(p.clone()),
         _ => None,
+    };
+    let body = state.bodies[order.unit.index()];
+    // A depth order is "pending" (reported when reached) if it moves the boat.
+    let moves = |depth: f64| {
+        sub.as_ref().is_some_and(|p| {
+            let to = depth.clamp(p.depths.surface, p.depths.max);
+            (to - p.keel_depth(&body)).abs() > model::DEPTH_REACHED
+        })
     };
     let row = &mut state.physics.rows[order.unit.index()];
     match order.command {
         Command::Telegraph(t) => {
             row.helm.telegraph = t;
+            row.helm.ordered_speed = None;
             row.telegraph_ordered = true;
+        }
+        Command::Speed(v) => {
+            if v.is_finite() {
+                row.helm.ordered_speed = Some(v);
+                row.telegraph_ordered = true;
+            }
         }
         Command::Course(c) => row.helm.ordered_course = Some(model::wrap_heading(c)),
         Command::Rudder(r) => {
@@ -152,28 +196,35 @@ pub fn apply_order(state: &mut SimState, order: Order) {
             row.helm.ordered_depth = d.max(0.0);
             row.crash = false;
             row.depth_ordered = true;
+            row.depth_pending = moves(row.helm.ordered_depth);
         }
         Command::CrashDive => {
-            if let Some(depth) = crash_depth {
+            if let Some(depth) = sub.as_ref().map(|p| p.depths.crash) {
                 row.helm.ordered_depth = depth;
                 row.helm.telegraph = EngineOrder::Flank;
+                row.helm.ordered_speed = None;
+                row.depth_pending = moves(depth);
                 row.crash = true;
                 row.depth_ordered = true;
                 row.telegraph_ordered = true;
             }
         }
-        Command::Fire { .. } => {}
+        Command::Fire { .. } | Command::Tdc(_) => {}
     }
 }
 
-/// Integrates one tick of motion for every live ship and submarine.
-pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
+/// Integrates one tick of motion for every live ship and submarine. Emits an attention
+/// event when the player's boat reaches an ordered depth.
+pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    let sea = WaveSea::new(state);
+    let clock = waves::SeaClock::new(&state.sea, state.tick);
     for i in 0..state.units.len() {
         let info = &state.units[i];
         if !info.alive || info.kind == UnitKind::Torpedo {
             continue;
         }
         let class = &state.classes[info.class.0 as usize];
+        let player = info.player;
         let id = UnitId(i as u32);
         let hurt = Hurt {
             speed_factor: state.damage.speed_factor(id).clamp(0.0, 1.0),
@@ -183,10 +234,108 @@ pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
         let body = &mut state.bodies[i];
         let row = &mut state.physics.rows[i];
         match &class.params {
-            ClassParams::Ship(p) => step_ship(p, row, body, hurt),
-            ClassParams::Submarine(p) => step_submarine(p, row, body, hurt),
+            ClassParams::Ship(p) => {
+                let hurt = Hurt {
+                    speed_factor: hurt.speed_factor * sea.speed_factor(p, body),
+                    ..hurt
+                };
+                step_ship(p, row, body, hurt);
+                let mode = if hurt.sinking || hurt.flooding {
+                    waves::Mode::Off
+                } else {
+                    sea.mode(body, player)
+                };
+                row.waves.step(i as u32, state.tick, body, mode, &clock);
+            }
+            ClassParams::Submarine(p) => {
+                let hurt = if SubmarineParams::surfaced(body) {
+                    Hurt {
+                        speed_factor: hurt.speed_factor * sea.speed_factor(&p.ship, body),
+                        ..hurt
+                    }
+                } else {
+                    hurt
+                };
+                step_submarine(p, row, body, hurt);
+                let mode = if hurt.sinking {
+                    waves::Mode::Off
+                } else {
+                    sea.mode(body, player)
+                };
+                row.waves.step(i as u32, state.tick, body, mode, &clock);
+                if row.depth_pending && depth_reached(p, row, body) {
+                    row.depth_pending = false;
+                    if player {
+                        let depth = row.helm.ordered_depth.clamp(p.depths.surface, p.depths.max);
+                        let depth = if depth <= p.depths.surface {
+                            0.0
+                        } else {
+                            depth
+                        };
+                        events.push(AttentionReason::DepthReached { depth }.event(state.tick));
+                    }
+                }
+            }
             ClassParams::Torpedo(_) => {}
         }
+    }
+}
+
+/// What physics needs of the sea this tick.
+struct WaveSea {
+    /// Waves to ride.
+    waves: bool,
+    hs: f64,
+    direction: glam::DVec2,
+    amplitude: f64,
+    config: crate::sea::WaveConfig,
+    /// The player's boat position (detail range centre).
+    player: Option<glam::DVec3>,
+}
+
+impl WaveSea {
+    fn new(state: &SimState) -> Self {
+        let config = state.sea.config();
+        Self {
+            waves: state.sea.has_waves(),
+            hs: state.sea.significant_height(),
+            direction: state.sea.wave_direction(),
+            amplitude: config.amplitude,
+            config,
+            player: state.player().map(|p| state.bodies[p.index()].position),
+        }
+    }
+
+    /// Share of the maximum speed kept in this sea (surface hulls).
+    fn speed_factor(&self, p: &ShipParams, body: &Body) -> f64 {
+        model::wave_speed_factor(self.hs, p.hull.length, body.heading, self.direction)
+    }
+
+    /// Whether the unit at `body` is sampled, and with which gain.
+    fn mode(&self, body: &Body, player: bool) -> waves::Mode {
+        if !self.waves {
+            return waves::Mode::Free;
+        }
+        let near = player
+            || self.player.is_none_or(|p| {
+                waves::horizontal_distance(p, body.position) <= waves::DETAIL_RANGE
+            });
+        let gain = self.amplitude * self.config.depth_factor(body.depth());
+        if near && gain * self.hs >= waves::MIN_MOTION {
+            waves::Mode::Sampled(gain)
+        } else {
+            waves::Mode::Free
+        }
+    }
+}
+
+/// True when the boat is at its ordered depth (surfaced for an order to the surface).
+fn depth_reached(p: &SubmarineParams, row: &Row, body: &Body) -> bool {
+    let to = row.helm.ordered_depth.clamp(p.depths.surface, p.depths.max);
+    if to <= p.depths.surface {
+        body.position.y >= 0.0
+    } else {
+        (p.keel_depth(body) - to).abs() < model::DEPTH_REACHED
     }
 }
 
@@ -200,14 +349,7 @@ fn init_row(row: &mut Row, body: &Body, telegraph: &Telegraph, max_speed: f64, k
     if !row.telegraph_ordered && max_speed > 0.0 {
         let fraction = body.speed / max_speed;
         row.throttle = fraction.clamp(-1.0, 1.0);
-        let mut best = (f64::INFINITY, EngineOrder::Stop);
-        for order in ALL_ORDERS {
-            let d = (telegraph.fraction(order) - fraction).abs();
-            if d < best.0 {
-                best = (d, order);
-            }
-        }
-        row.helm.telegraph = best.1;
+        row.helm.telegraph = nearest_step(telegraph, fraction);
     }
     if !row.depth_ordered {
         row.helm.ordered_depth = keel;
@@ -244,7 +386,14 @@ fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
     init_row(row, body, &p.telegraph, p.max_speed(), 0.0);
     let mut dynamics = SpeedDynamics::new(&p.propulsion, p.mass);
     dynamics.max_speed *= hurt.speed_factor;
-    step_engine(&p.telegraph, &dynamics, row, body);
+    step_engine(
+        &p.telegraph,
+        &dynamics,
+        p.max_speed(),
+        p.hull.length,
+        row,
+        body,
+    );
     step_steering(p, row, body);
     // Surface ships have no heave here: height belongs to damage (flooding, sinking).
     advance(body, false);
@@ -274,7 +423,14 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         dynamics.max_speed = 0.0;
     }
     dynamics.max_speed *= hurt.speed_factor;
-    step_engine(&ship.telegraph, &dynamics, row, body);
+    step_engine(
+        &ship.telegraph,
+        &dynamics,
+        max_speed,
+        ship.hull.length,
+        row,
+        body,
+    );
     step_battery(p, row, body, surfaced);
     step_steering(ship, row, body);
     if hurt.sinking {
@@ -324,16 +480,51 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
     step_heel(body, !SubmarineParams::surfaced(body));
 }
 
-/// Throttle follows the telegraph; speed follows the throttle.
-fn step_engine(telegraph: &Telegraph, dynamics: &SpeedDynamics, row: &mut Row, body: &mut Body) {
+/// Throttle follows the telegraph (or the ordered speed as a fraction of the current plant's
+/// undamaged maximum `plant_max`); speed follows the throttle, less the turn drag.
+fn step_engine(
+    telegraph: &Telegraph,
+    dynamics: &SpeedDynamics,
+    plant_max: f64,
+    length: f64,
+    row: &mut Row,
+    body: &mut Body,
+) {
     // Until the first telegraph order the engines keep the spawn speed.
-    let wanted = if row.telegraph_ordered {
-        telegraph.fraction(row.helm.telegraph)
-    } else {
-        row.throttle
+    let wanted = match row.helm.ordered_speed {
+        Some(v) if row.telegraph_ordered => {
+            let fraction = speed_fraction(telegraph, v, plant_max);
+            row.helm.telegraph = nearest_step(telegraph, fraction);
+            fraction
+        }
+        _ if row.telegraph_ordered => telegraph.fraction(row.helm.telegraph),
+        _ => row.throttle,
     };
     row.throttle = model::approach(row.throttle, wanted, model::THROTTLE_RATE * DT);
-    body.speed = dynamics.step(body.speed, row.throttle, DT);
+    body.speed = dynamics.step_turning(body.speed, row.throttle, body.turn_rate, length, DT);
+}
+
+/// The engine fraction for an exact speed `v`: `v / plant_max`, clamped to the telegraph's
+/// range (full astern … flank).
+fn speed_fraction(telegraph: &Telegraph, v: f64, plant_max: f64) -> f64 {
+    if plant_max <= 0.0 {
+        return 0.0;
+    }
+    let lowest = telegraph.fractions.iter().copied().fold(0.0, f64::min);
+    let highest = telegraph.fractions.iter().copied().fold(0.0, f64::max);
+    (v / plant_max).clamp(lowest, highest)
+}
+
+/// The telegraph step whose fraction is nearest `fraction`.
+fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder {
+    let mut best = (f64::INFINITY, EngineOrder::Stop);
+    for order in ALL_ORDERS {
+        let d = (telegraph.fraction(order) - fraction).abs();
+        if d < best.0 {
+            best = (d, order);
+        }
+    }
+    best.1
 }
 
 /// Battery: drains submerged with the cube of the speed (endurance from `Ranges.Submerged`),

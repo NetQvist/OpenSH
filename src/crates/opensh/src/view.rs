@@ -18,7 +18,7 @@ use crate::interp::UnitPose;
 /// metres (our estimate for a medium boat's conning tower).
 pub const BRIDGE_EYE_HEIGHT: f64 = 5.0;
 /// Default periscope head height above the boat's reference point in metres (see
-/// `BoatData::periscope_height`).
+/// `session::periscope_eye_height`).
 pub const PERISCOPE_HEIGHT: f64 = 7.0;
 /// Periscope magnifications (low, high).
 pub const PERISCOPE_ZOOM: (f32, f32) = (1.5, 6.0);

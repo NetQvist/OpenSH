@@ -19,6 +19,9 @@ pub struct Args {
     /// Seed for all simulation randomness.
     #[arg(long, default_value_t = 1)]
     pub seed: u64,
+    /// Wind speed in m/s (0–15), overriding the mission's (sea state; a testing aid).
+    #[arg(long)]
+    pub wind: Option<f64>,
     /// Headless: simulate this many ticks (20 per second) without a window, then print the
     /// final state (and render `--screenshot` if given).
     #[arg(long)]

@@ -73,12 +73,12 @@ impl Default for ExposureSettings {
 }
 
 impl ExposureSettings {
-    /// The default: auto-exposure tuned so the default daylight views keep the look they
-    /// had at exposure 1, while low-sun and dark views get up to a few EV brighter
+    /// The default: auto-exposure tuned so noon over the sea reads as bright daylight
+    /// (about +1 EV over a sea-filled view) while dusk and night stay darker than day
     /// (`documentation/rendering.md`, "Exposure").
     pub const AUTO: Self = Self {
         mode: ExposureMode::Auto,
-        compensation_ev: -1.0,
+        compensation_ev: 0.25,
         min_ev: -4.0,
         max_ev: 8.0,
         brighten_speed: 1.0,
@@ -86,7 +86,7 @@ impl ExposureSettings {
         low_percentile: 0.15,
         high_percentile: 0.98,
         center_weight: 2.0,
-        adaptation_strength: 0.6,
+        adaptation_strength: 0.75,
     };
 
     /// Manual exposure (only `Lighting::exposure`), the other values as in [`Self::AUTO`].

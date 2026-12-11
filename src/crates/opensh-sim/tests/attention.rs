@@ -1,0 +1,297 @@
+//! Attention events (time-compression slow-down) and the player view, on synthetic
+//! scenarios (no original data).
+
+use glam::DVec3;
+use opensh_sim::attention::{self, AttentionReason};
+use opensh_sim::physics::{Endurance, HullDims, KNOT, NAUTICAL_MILE, ShipParams, SubmarineParams};
+use opensh_sim::state::ClassParams;
+use opensh_sim::weapons::{Guidance, SubmarineFit, TorpedoParams};
+use opensh_sim::{
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId,
+    UnitKind, step,
+};
+
+fn torpedo_class() -> UnitClass {
+    UnitClass {
+        name: "G7a_TI".into(),
+        model: "torpedo.dat".into(),
+        params: ClassParams::Torpedo(TorpedoParams {
+            speeds: vec![(30.0 * KNOT, 12_500.0), (40.0 * KNOT, 7500.0)],
+            type_index: 0,
+            guidance: Guidance::Straight,
+            ..TorpedoParams::default()
+        }),
+    }
+}
+
+fn fit() -> SubmarineFit {
+    SubmarineFit {
+        unit: "boat".into(),
+        class_name: "TestBoat".into(),
+        fore_tubes: 4,
+        aft_tubes: 1,
+        kinds: vec![torpedo_class()],
+        tubes: vec![Some(0); 5],
+        fore_reserve: vec![0; 6],
+        aft_reserve: vec![0],
+        fore_external: vec![],
+        aft_external: vec![],
+        fore_reload_seconds: 600.0,
+        aft_reload_seconds: 600.0,
+        transfer_seconds: 3960.0,
+    }
+}
+
+struct World {
+    state: SimState,
+    boat: UnitId,
+    boat_class: opensh_sim::ClassId,
+}
+
+/// The player's boat (default submarine parameters = stock Type VIIC depths) at the origin.
+fn world() -> World {
+    let mut state = SimState::new(3);
+    let mut sub = SubmarineParams::default();
+    sub.ship.hull = HullDims {
+        length: 67.0,
+        beam: 6.0,
+        draught: 4.8,
+    };
+    sub.ship.propulsion.max_speed = 17.0 * KNOT;
+    sub.electric.max_speed = 7.6 * KNOT;
+    sub.submerged_mass = 1.14 * sub.ship.mass;
+    sub.range_submerged = Endurance {
+        range: 80.0 * NAUTICAL_MILE,
+        speed: 4.0 * KNOT,
+    };
+    let boat_class = state.add_class(UnitClass {
+        name: "TestBoat".into(),
+        model: "boat.dat".into(),
+        params: ClassParams::Submarine(sub),
+    });
+    state.weapons.register_fit("TestBoat", fit());
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        boat_class,
+        true,
+        Body::default(),
+    );
+    World {
+        state,
+        boat,
+        boat_class,
+    }
+}
+
+fn add_ship(w: &mut World, side: Side, position: DVec3) -> UnitId {
+    let class = w.state.add_class(UnitClass {
+        name: "Ship".into(),
+        model: "ship.dat".into(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 120.0,
+                beam: 16.0,
+                draught: 7.0,
+            },
+            ..ShipParams::default()
+        }),
+    });
+    w.state.spawn(
+        "ship",
+        UnitKind::Ship,
+        side,
+        class,
+        false,
+        Body {
+            position,
+            heading: std::f64::consts::FRAC_PI_2,
+            ..Body::default()
+        },
+    )
+}
+
+fn run(state: &mut SimState, first: &[Order], seconds: f64) -> Vec<SimEvent> {
+    let mut events = Vec::new();
+    step(state, first, &mut events);
+    for _ in 1..(seconds * 20.0) as u64 {
+        step(state, &[], &mut events);
+    }
+    events
+}
+
+fn reasons(events: &[SimEvent]) -> Vec<(AttentionReason, u32)> {
+    events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::Attention {
+                reason,
+                max_compression,
+            } => Some((reason, max_compression)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn order(unit: UnitId, command: Command) -> Order {
+    Order { unit, command }
+}
+
+#[test]
+fn enemy_contact_slows_to_8_friendly_does_not() {
+    let mut w = world();
+    let enemy = add_ship(&mut w, Side::Allies, DVec3::new(0.0, 0.0, -4000.0));
+    add_ship(&mut w, Side::Axis, DVec3::new(0.0, 0.0, 4000.0));
+    let events = run(&mut w.state, &[], 60.0);
+    let gained = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::ContactGained { observer, .. } if observer == w.boat))
+        .count();
+    assert_eq!(gained, 2, "both ships seen");
+    let r = reasons(&events);
+    assert_eq!(
+        r,
+        vec![(AttentionReason::EnemyContact { target: enemy }, 8)],
+        "only the enemy"
+    );
+    assert_eq!(attention::limit(&events), Some(8));
+    assert_eq!(attention::limit(&[]), None);
+}
+
+#[test]
+fn own_torpedo_hit_slows_to_real_time() {
+    let mut w = world();
+    let ship = add_ship(&mut w, Side::Allies, DVec3::new(0.0, 0.0, -1000.0));
+    let fire = order(
+        w.boat,
+        Command::Fire {
+            tube: 0,
+            course: 0.0,
+            depth: 4.0,
+            speed_setting: 1,
+        },
+    );
+    let events = run(&mut w.state, &[fire], 90.0);
+    let r = reasons(&events);
+    assert!(
+        r.iter().any(|(reason, max)| *max == 1
+            && matches!(reason, AttentionReason::TorpedoImpact { target, detonated: true, .. } if *target == ship)),
+        "{r:?}"
+    );
+    assert!(r.iter().any(|(reason, _)| matches!(reason, AttentionReason::Explosion { distance } if (*distance - 990.0).abs() < 20.0)));
+    // Firing our own torpedo is no alarm.
+    assert!(
+        !r.iter()
+            .any(|(reason, _)| matches!(reason, AttentionReason::TorpedoLaunched { .. }))
+    );
+    assert_eq!(attention::limit(&events), Some(1));
+}
+
+#[test]
+fn enemy_torpedo_launch_nearby_slows_to_real_time() {
+    for (distance, expected) in [(3000.0, true), (8000.0, false)] {
+        let mut w = world();
+        let class = w.boat_class;
+        let enemy = w.state.spawn(
+            "enemy boat",
+            UnitKind::Submarine,
+            Side::Allies,
+            class,
+            false,
+            Body {
+                position: DVec3::new(distance, 0.0, 0.0),
+                ..Body::default()
+            },
+        );
+        let fire = order(
+            enemy,
+            Command::Fire {
+                tube: 0,
+                course: std::f64::consts::PI,
+                depth: 4.0,
+                speed_setting: 0,
+            },
+        );
+        let mut events = Vec::new();
+        step(&mut w.state, &[fire], &mut events);
+        let launched = reasons(&events).into_iter().any(|(r, max)| {
+            max == 1
+                && matches!(r, AttentionReason::TorpedoLaunched { shooter, .. } if shooter == enemy)
+        });
+        assert_eq!(launched, expected, "at {distance} m");
+    }
+}
+
+#[test]
+fn reaching_an_ordered_depth_is_reported_once() {
+    let mut w = world();
+    let boat = w.boat;
+    let events = run(
+        &mut w.state,
+        &[
+            order(boat, Command::Telegraph(opensh_sim::EngineOrder::Standard)),
+            order(boat, Command::Depth(30.0)),
+        ],
+        300.0,
+    );
+    assert_eq!(
+        reasons(&events),
+        vec![(AttentionReason::DepthReached { depth: 30.0 }, 8)]
+    );
+    // Ordering the depth the boat is at reports nothing.
+    let events = run(&mut w.state, &[order(boat, Command::Depth(30.0))], 30.0);
+    assert!(reasons(&events).is_empty());
+    // Surfacing is reported as depth 0.
+    let events = run(&mut w.state, &[order(boat, Command::Depth(0.0))], 300.0);
+    assert_eq!(
+        reasons(&events),
+        vec![(AttentionReason::DepthReached { depth: 0.0 }, 8)]
+    );
+}
+
+#[test]
+fn ai_boats_raise_no_attention() {
+    let mut w = world();
+    let class = w.boat_class;
+    let ai = w.state.spawn(
+        "other boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        class,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, 50_000.0),
+            ..Body::default()
+        },
+    );
+    let events = run(&mut w.state, &[order(ai, Command::Depth(30.0))], 300.0);
+    assert!(reasons(&events).is_empty());
+}
+
+#[test]
+fn player_view_carries_class_figures() {
+    let mut w = world();
+    let boat = w.boat;
+    run(
+        &mut w.state,
+        &[
+            order(boat, Command::Depth(40.0)),
+            order(boat, Command::Speed(5.0 * KNOT)),
+        ],
+        400.0,
+    );
+    let snap = Snapshot::capture(&w.state);
+    let p = snap.player.expect("player");
+    let body = w.state.bodies[boat.index()];
+    assert!((p.keel_depth - (body.depth() + 5.8)).abs() < 1e-12);
+    assert!((p.keel_depth - 40.0).abs() < 0.5, "{}", p.keel_depth);
+    assert!(!p.surfaced);
+    assert_eq!(p.depths, SubmarineParams::default().depths);
+    assert_eq!(p.max_speed_surfaced, 17.0 * KNOT);
+    assert_eq!(p.max_speed_submerged, 7.6 * KNOT);
+    assert_eq!(p.ordered_speed, Some(5.0 * KNOT));
+    assert!(p.battery < 1.0 && p.battery > 0.9, "{}", p.battery);
+    assert!(!p.crash_diving);
+    assert_eq!(p.telegraph, opensh_sim::EngineOrder::OneThird);
+}
