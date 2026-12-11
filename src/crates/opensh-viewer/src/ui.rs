@@ -22,6 +22,8 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("B", "sky / flat background"),
     ("H", "shadows on / off"),
     ("G", "glare (bloom) on / off"),
+    ("X", "auto / manual exposure"),
+    ("; / '", "exposure compensation -0.5 / +0.5 EV (auto mode)"),
     ("", "Animation (models with clips)"),
     ("P", "play / pause the current clip (loops)"),
     (", / .", "previous / next clip (rewinds)"),
@@ -85,6 +87,8 @@ pub struct Ui {
     pub model: String,
     /// Animation status of the shown model, if it has clips.
     pub anim: Option<String>,
+    /// Exposure mode and compensation, e.g. "exposure auto -1.0 EV".
+    pub exposure: String,
     /// One-line message (load result, errors); `warn` colours it.
     pub message: Option<(String, bool)>,
     /// Total number of searchable models (0 = no data roots).
@@ -113,6 +117,11 @@ impl Ui {
             }
             None => {
                 let x = c.text(pad, ty, &self.model, TEXT, scale);
+                let x = if self.exposure.is_empty() {
+                    x
+                } else {
+                    c.text(x, ty, &format!("   {}", self.exposure), DIM, scale)
+                };
                 let x = match &self.anim {
                     Some(a) => c.text(x, ty, &format!("   {a}"), TITLE, scale),
                     None => x,

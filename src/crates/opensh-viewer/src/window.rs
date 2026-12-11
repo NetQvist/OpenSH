@@ -2,7 +2,8 @@
 //! list and the model search (all controls: [`crate::ui::CONTROLS`]).
 //!
 //! Redraws only on input, and continuously while a movement key is held, an animation plays
-//! (`P`, [`crate::anim`]) or with `--exit-after-frames`. Fly movement and animation use the
+//! (`P`, [`crate::anim`]), for a few seconds after any view, light, exposure or model change
+//! (the auto-exposure adapts over time) or with `--exit-after-frames`. Fly movement and animation use the
 //! real frame time, so speeds are in metres per second and clips play in real time whatever
 //! the frame rate. A model chosen in the search loads on a worker
 //! thread ([`crate::worker`]); the window stays responsive and the result arrives as a user
@@ -10,12 +11,13 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use opensh_render::camera::DEFAULT_FOV_Y;
 use opensh_render::{
-    Camera, FlyCamera, FrameDesc, Orbit, Renderer, SceneDesc, UploadedScene, WindowSurface,
+    Camera, ExposureSettings, FlyCamera, FrameDesc, Lighting, Orbit, Renderer, SceneDesc,
+    UploadedScene, WindowSurface,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -30,6 +32,7 @@ use crate::Args;
 use crate::anim::Animator;
 use crate::library::{LoadedModel, ModelIndex, ModelLibrary};
 use crate::light::Sun;
+use crate::light::describe_exposure;
 use crate::ui::{Search, Ui};
 use crate::worker::{Done, LoadWorker};
 
@@ -48,6 +51,8 @@ const FLY_NEAR: f32 = 0.05;
 const MAX_STEP: f32 = 0.1;
 /// Seconds between status-bar updates while an animation plays (the overlay is redrawn on
 /// the CPU, so not every frame).
+/// Seconds of continued redraws after a change, so the auto-exposure can finish adapting.
+const SETTLE_SECONDS: f32 = 4.0;
 const ANIM_STATUS_PERIOD: f32 = 0.2;
 
 const MOVE_KEYS: [KeyCode; 14] = [
@@ -208,6 +213,14 @@ struct App {
     /// Last animation step and last status-bar update while playing.
     anim_clock: Option<Instant>,
     anim_status_at: Option<Instant>,
+    /// Compensation to restore when `X` switches back from manual to auto.
+    auto_compensation: f32,
+    /// Start of the previous frame (for the exposure's adaptation time step).
+    last_frame: Option<Instant>,
+    /// Keep redrawing until then: auto-exposure adapts over time after a change.
+    settle_until: Option<Instant>,
+    /// Camera, lighting and exposure of the previous frame (to detect changes).
+    last_view: Option<(Camera, Lighting, ExposureSettings)>,
     frames: u32,
     exit_after: Option<u32>,
     error: Option<anyhow::Error>,
@@ -252,6 +265,7 @@ impl App {
         run.window.request_redraw();
         self.running = Some(run);
         self.ui.anim = self.anim.as_ref().map(Animator::describe);
+        self.ui.exposure = describe_exposure(&self.renderer.exposure_settings());
         self.ui.dirty = true;
         eprintln!("press F1 in the window for the list of controls");
         Ok(())
@@ -491,6 +505,38 @@ impl App {
                 self.ui.dirty = true;
                 run.window.request_redraw();
             }
+            KeyCode::KeyX => {
+                let mut settings = self.renderer.exposure_settings();
+                let compensation = settings.compensation_ev;
+                settings = if settings.is_auto() {
+                    ExposureSettings::MANUAL
+                } else {
+                    ExposureSettings {
+                        compensation_ev: self.auto_compensation,
+                        ..ExposureSettings::AUTO
+                    }
+                };
+                if !settings.is_auto() {
+                    self.auto_compensation = compensation;
+                }
+                self.set_exposure(settings);
+            }
+            KeyCode::Semicolon | KeyCode::Quote => {
+                let step = if code == KeyCode::Semicolon {
+                    -0.5
+                } else {
+                    0.5
+                };
+                let mut settings = self.renderer.exposure_settings();
+                if settings.is_auto() {
+                    settings.compensation_ev = (settings.compensation_ev + step).clamp(-8.0, 8.0);
+                    self.set_exposure(settings);
+                } else {
+                    self.ui.message = Some(("compensation applies to auto exposure".into(), true));
+                    self.ui.dirty = true;
+                    run.window.request_redraw();
+                }
+            }
             KeyCode::KeyH => {
                 let mut settings = self.renderer.shadow_settings();
                 settings.cascades = if settings.cascades > 0 {
@@ -532,6 +578,16 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Applies new exposure settings and reports them.
+    fn set_exposure(&mut self, settings: ExposureSettings) {
+        self.renderer.set_exposure_settings(settings);
+        let settings = self.renderer.exposure_settings();
+        self.ui.exposure = describe_exposure(&settings);
+        self.ui.message = Some((self.ui.exposure.clone(), false));
+        self.ui.dirty = true;
+        self.redraw();
     }
 
     fn redraw(&self) {
@@ -614,6 +670,8 @@ impl App {
                 self.ui.anim = anim.as_ref().map(Animator::describe);
                 self.anim = anim;
                 self.anim_clock = None;
+                self.renderer.reset_exposure();
+                self.last_view = None;
                 let old = std::mem::replace(&mut run.scene, scene);
                 self.renderer.release_scene(old);
                 run.reset_view(StartView {
@@ -743,10 +801,26 @@ impl App {
                 self.renderer.set_overlay(Some(&image));
             }
         }
+        let now = Instant::now();
+        let delta_time = self
+            .last_frame
+            .map(|t| now.duration_since(t).as_secs_f32().min(MAX_STEP));
+        self.last_frame = Some(now);
         let frame = FrameDesc {
             lighting: self.sun.lighting(),
+            delta_time,
             ..run.scene.frame(run.camera())
         };
+        let view = (
+            frame.camera,
+            frame.lighting,
+            self.renderer.exposure_settings(),
+        );
+        if self.last_view.as_ref() != Some(&view) || animating {
+            self.settle_until = Some(now + Duration::from_secs_f32(SETTLE_SECONDS));
+            self.last_view = Some(view);
+        }
+        let settling = self.settle_until.is_some_and(|t| now < t);
         if let Err(e) = self.renderer.render_to_surface(&mut run.surface, &frame) {
             self.fail(event_loop, e.into());
             return;
@@ -759,7 +833,9 @@ impl App {
                 false
             }
             Some(_) => true,
-            None => animating || (run.mode == Mode::Fly && any_moving(&self.input.keys)),
+            None => {
+                animating || settling || (run.mode == Mode::Fly && any_moving(&self.input.keys))
+            }
         };
         if more {
             run.window.request_redraw();
@@ -823,6 +899,10 @@ pub fn run(
         anim: loaded.anim,
         anim_clock: None,
         anim_status_at: None,
+        auto_compensation: args.exposure_settings().compensation_ev,
+        last_frame: None,
+        settle_until: None,
+        last_view: None,
         frames: 0,
         exit_after: args.exit_after_frames,
         error: None,

@@ -18,8 +18,8 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
 use opensh_render::{
-    BackendChoice, BloomSettings, ContextOptions, FrameDesc, Renderer, RendererOptions, SceneDesc,
-    ShadowSettings, demo,
+    BackendChoice, BloomSettings, ContextOptions, ExposureSettings, FrameDesc, Renderer,
+    RendererOptions, SceneDesc, ShadowSettings, demo,
 };
 
 /// Command-line arguments.
@@ -85,9 +85,15 @@ pub struct Args {
     /// Flat background colour instead of the atmosphere.
     #[arg(long)]
     no_sky: bool,
-    /// Exposure multiplier before tonemapping (a stand-in until auto-exposure).
+    /// Exposure multiplier on top of auto-exposure (the whole exposure with --manual-exposure).
     #[arg(long, default_value_t = 1.0)]
     exposure: f32,
+    /// Fixed exposure (`--exposure` alone) instead of metering the frame.
+    #[arg(long)]
+    manual_exposure: bool,
+    /// Auto-exposure compensation in EV (default: the renderer's, see `ExposureSettings::AUTO`).
+    #[arg(long, allow_negative_numbers = true)]
+    exposure_comp: Option<f32>,
     /// Apparent sun disc radius in degrees (the real sun: 0.27).
     #[arg(long, default_value_t = opensh_render::sky::DEFAULT_SUN_RADIUS_DEG)]
     sun_radius: f32,
@@ -122,6 +128,19 @@ impl Args {
             self.exposure,
             self.sun_radius,
         )
+    }
+
+    /// The exposure control the flags ask for.
+    fn exposure_settings(&self) -> ExposureSettings {
+        let mut settings = if self.manual_exposure {
+            ExposureSettings::MANUAL
+        } else {
+            ExposureSettings::AUTO
+        };
+        if let Some(ev) = self.exposure_comp {
+            settings.compensation_ev = ev;
+        }
+        settings
     }
 
     fn shadow_settings(&self) -> ShadowSettings {
@@ -252,6 +271,7 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let (LoadedModel { scene: desc, anim }, _) = build_scene(args)?;
     let built = t0.elapsed();
     let mut renderer = Renderer::new(renderer_options(args))?;
+    renderer.set_exposure_settings(args.exposure_settings());
     let init = t0.elapsed() - built;
     println!(
         "adapter: {} | MSAA {}x",
@@ -269,6 +289,7 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
             help: true,
             model: args.unit.clone().unwrap_or_else(|| "demo scene".into()),
             anim: anim.as_ref().map(Animator::describe),
+            exposure: light::describe_exposure(&renderer.exposure_settings()),
             ..ui::Ui::default()
         };
         renderer.set_overlay(Some(&ui.draw(args.width, args.height)));
@@ -286,6 +307,19 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let second = t3.elapsed();
     if again != image {
         tracing::warn!("two renders of the same frame differ (non-deterministic output)");
+    }
+    match renderer.read_exposure() {
+        Ok(Some(r)) => tracing::info!(
+            "exposure after the second frame: {:.2} EV (target {:.2} EV), {}",
+            r.exposure_ev,
+            r.target_ev,
+            light::describe_exposure(&renderer.exposure_settings())
+        ),
+        Ok(None) => tracing::info!(
+            "exposure: {} (no metering)",
+            light::describe_exposure(&renderer.exposure_settings())
+        ),
+        Err(e) => tracing::warn!("reading the exposure failed: {e}"),
     }
     let stats = renderer.last_frame_stats();
     save_image(out, &image)?;
@@ -329,7 +363,8 @@ fn main() -> Result<()> {
         Some(out) => screenshot(&args, out),
         None => {
             let (loaded, library) = build_scene(&args)?;
-            let renderer = Renderer::new(renderer_options(&args))?;
+            let mut renderer = Renderer::new(renderer_options(&args))?;
+            renderer.set_exposure_settings(args.exposure_settings());
             println!("adapter: {}", renderer.adapter_summary());
             window::run(&args, renderer, loaded, library)
         }

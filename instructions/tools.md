@@ -11,6 +11,7 @@
 - If a hook or tool behaves wrongly, fix it and extend its self-test.
 - Python on this machine defaults to cp1252: always pass `encoding='utf-8'` to `open()` (or run
   with `PYTHONUTF8=1`), and never open a file for writing before the new content is built.
+  Also pass `newline=''` (read and write) so LF files stay LF.
 - Hook or guard changes must come with new self-test cases.
 - Safety tools are designed adversarially: allowlists over denylists, fail closed on any
   error, and get an independent review that tries to bypass them (lesson from the first

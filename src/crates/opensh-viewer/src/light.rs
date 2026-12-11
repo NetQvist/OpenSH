@@ -3,7 +3,7 @@
 //! cached, since that integrates the sky dome.
 
 use opensh_render::sky::{SkyDesc, sun_direction};
-use opensh_render::{Background, Lighting};
+use opensh_render::{Background, ExposureSettings, Lighting};
 
 /// Sun position and background choice.
 #[derive(Debug, Clone)]
@@ -89,6 +89,15 @@ impl Sun {
     }
 }
 
+/// Overlay text for the exposure control, e.g. "exposure auto -1.0 EV" or "exposure manual".
+pub fn describe_exposure(settings: &ExposureSettings) -> String {
+    if settings.is_auto() {
+        format!("exposure auto {:+.1} EV", settings.compensation_ev)
+    } else {
+        "exposure manual".to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +113,16 @@ mod tests {
         );
         sun.toggle_sky();
         assert!(matches!(sun.lighting().background, Background::Color(_)));
+    }
+
+    #[test]
+    fn exposure_text() {
+        let mut s = ExposureSettings::AUTO;
+        s.compensation_ev = -0.5;
+        assert_eq!(describe_exposure(&s), "exposure auto -0.5 EV");
+        assert_eq!(
+            describe_exposure(&ExposureSettings::MANUAL),
+            "exposure manual"
+        );
     }
 }

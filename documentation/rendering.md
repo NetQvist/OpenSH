@@ -303,10 +303,15 @@ opens. `--fly` starts in fly mode,
 `Lighting::daylight` for its sun. Flags: `--sun-azimuth` (default 150°) and `--sun-elevation`
 (default 40°; negative for twilight), `--sun-radius` (apparent disc radius in degrees),
 `--no-sky` (flat background, same daylight), `--exposure` (multiplier on top of the
-auto-exposure), `--bloom` (strength, 0 = off),
+auto-exposure; the whole exposure with `--manual-exposure`), `--manual-exposure` (no
+metering), `--exposure-comp <EV>` (auto-exposure compensation), `--bloom` (strength, 0 = off),
 `--shadows N` (cascades, 0 = off), `--shadow-resolution`, `--shadow-distance`. Keys: `[`/`]`
 turn the sun by 15°, `-`/`=` lower/raise it by 5°, `B` sky or flat background, `H` shadows
-on/off, `G` glare (bloom) on/off; the current state shows in the overlay.
+on/off, `G` glare (bloom) on/off, `X` auto/manual exposure, `;`/`'` exposure compensation
+-/+0.5 EV; the current state shows in the overlay. The window passes the real frame time
+(capped at 0.1 s) as `delta_time` and keeps redrawing for 4 s after any camera, sun, exposure
+or model change so the auto-exposure can adapt; a model swap calls `reset_exposure`. The
+headless screenshot logs `read_exposure` after its second frame.
 
 **Overlay:** `opensh_render::overlay::OverlayCanvas` draws panels and 8×8 ASCII text
 (`font8x8`, ADR 0011) on the CPU; `Renderer::set_overlay` uploads it once and the tonemap
