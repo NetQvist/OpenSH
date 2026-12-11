@@ -7,9 +7,14 @@ well, and keep the main session's context for coordination and judgement.
 | Model | Use for |
 |-------|---------|
 | **Haiku** | Mechanical, well-specified jobs: file sweeps and listings, grep/search summaries, format conversion, renaming/reformatting notes, checking files against a checklist, simple data extraction from text or tables. |
-| **Sonnet** | Most delegated work: reading and paraphrasing documents/manuals into notes, describing screenshots, inspecting data files and drafting format notes, writing/refactoring well-scoped code and tests, focused reviews. |
-| **Opus** (main session's model) | Only when the job needs it: architecture and ADRs, tricky format reverse-engineering from data, cross-cutting design, ambiguous judgement calls, final review of important changes. Don't set it for subagents by default. |
+| **Sonnet** | Most delegated work: reading and paraphrasing documents/manuals into notes, describing screenshots, inspecting data files and drafting format notes, simple well-scoped code (small parsers of simple formats, CLI wiring, tests), focused reviews. |
+| **Opus** (main session's model) | When the job needs it: architecture and ADRs, **code with advanced structures** (core data models, parsers of complex binary formats, renderer/simulation architecture, concurrency, public APIs other crates build on), tricky format reverse-engineering from data, cross-cutting design, ambiguous judgement calls, final review of important changes. |
 
+- **Structural choices are Opus's**: crate boundaries, module layout, public APIs and type
+  signatures, data models, error types, concurrency and data-flow design. They are made in
+  the main session or by an Opus agent; Sonnet/Haiku agents implement *inside* a given
+  structure (bodies, tests, tooling) and report back if the structure doesn't fit rather
+  than redesigning it.
 - Set the model explicitly on every subagent call (`model: "haiku"` / `"sonnet"`); otherwise
   it inherits the main session's (most expensive) model.
 - When unsure between two levels, try the cheaper one first; escalate if the result is weak.
