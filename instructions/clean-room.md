@@ -1,0 +1,48 @@
+# Clean-room rules
+
+OpenSH must be an independent implementation. Treat these as absolute.
+Decision record: `documentation/decisions/0005-clean-room-sources.md`.
+
+## Forbidden
+- Decompiling, disassembling, debugging-into, or hex-inspecting **code** in original
+  executables, DLLs or other binaries (launchers, patchers, mod tools, hook DLLs included).
+- Using decompiled output, leaked source, or reverse-engineered code produced by others.
+- **All community documentation about the original, for now**: wikis, forum posts,
+  third-party descriptions of the original's proprietary formats, and mod-pack
+  documentation/readmes/tool manuals (they may describe executable patches, memory addresses
+  or hooking).
+- **Recalled or searched knowledge about the original's proprietary formats or internals.**
+  An AI model may "remember" community findings (format layouts, tool behaviour). Do not use
+  that, and do not web-search the original's formats. Every fact about a proprietary format
+  must come from inspecting the data (or black-box observation) and be recorded with that
+  provenance. If you notice you "already know" something, verify it from the data or drop it.
+- Native code plugins (`.act`), executable patchers, hook/loader DLL configs and their logs, and
+  any file describing offsets or memory addresses of the original. Never read them.
+  Mod-pack *data files* (`data/`) are fine.
+- Copying text, art, audio or other copyrighted content into the repository.
+- Naming the original game (see `instructions/naming.md`).
+
+## Allowed
+- Reading and analysing **data files** (models, textures, configs, missions, sounds...) in
+  `assets/` — stock, OAE and GWX — to learn their structure.
+- Running the original as a black box: playing it, screenshots, recording, logging its
+  observable output (its own log files, timing, on-screen behaviour). No debuggers/memory
+  inspection.
+- The stock install's own manuals and readmes.
+- **Public specifications of standard formats and libraries** (TGA, BMP, DDS, WAV, Ogg
+  Vorbis, MP3, WMV/ASF, ZIP, INI conventions, Direct3D/Vulkan/wgpu documentation, general
+  graphics/physics literature). These are not knowledge about the original.
+- **The user's own knowledge and observations**: screenshots, videos, logs of observable
+  output, and descriptions of how the game plays and behaves, from the user's own play.
+  Record these in `notes/` with provenance "user observation (YYYY-MM-DD)". This is
+  black-box, observed behaviour, the core of clean-room work. It must not include knowledge
+  the user got from decompilation, memory inspection or community reverse-engineering
+  documents. If something sounds like that kind of knowledge (addresses, internal function
+  names, exact hidden formulas), ask where it came from.
+
+Use of the user's original install: `instructions/original-install.md`.
+
+## Provenance
+Every note in `notes/` states how the knowledge was obtained ("inspected 40 `.dat` files in
+stock/data/Objects", "observed in-game", "stock manual"). If unsure whether a source is
+allowed, don't use it — ask the user.

@@ -1,0 +1,22 @@
+# Tools
+
+Scripts and helpers for developing OpenSH. Every tool is listed here. Rules: `instructions/tools.md`.
+
+| Path | Purpose |
+|------|---------|
+| `claude-hooks/guard_assets.py` | Claude Code PreToolUse hook (wired in `.claude/settings.json` via `$CLAUDE_PROJECT_DIR`). Keeps `assets/`, `$OPENSH_GAME` and `$OPENSH_PROTECTED` read-only: file tools are blocked by path; shell commands that touch a protected path must consist only of known read-only commands (allowlist; follows `cd`, checks redirects and copy destinations, inspects inline Python). Always blocks `git clean -x/-X` and `git stash --all`. Variables = process ∪ Windows user registry. Fails closed. |
+| `claude-hooks/test_guard_assets.py` | Self-test for the guard hook, including cases for every protected root. Run after any hook change. |
+| `name_check.py` | Forbidden-name checker (see `instructions/naming.md`). Terms come from `$OPENSH_FORBIDDEN_NAMES` (never stored in the repo). Exit 1 = violation, 2 = variable missing. |
+| `git-hooks/pre-commit` | Blocks commits touching `assets/`; runs the name check on staged files; refuses if the terms are missing (`OPENSH_NAME_CHECK_OPTOUT=1` overrides). Finds `python3`/`python`. Tracked as executable. |
+| `git-hooks/commit-msg` | Name check on the commit message, same rules. |
+| `local/` | **Gitignored.** Local-only files (currently empty). |
+
+## Setup after cloning
+1. `git config core.hooksPath tools/git-hooks`
+2. Get the value of `OPENSH_FORBIDDEN_NAMES` from the project owner and set it
+   (`setx` on Windows). Without it the git hooks refuse commits.
+3. Python 3 on PATH. Set `OPENSH_GAME` if an original install is available.
+
+## Commands
+- Full name scan: `python tools/name_check.py --all`
+- Hook self-test: `python tools/claude-hooks/test_guard_assets.py`

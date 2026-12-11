@@ -1,0 +1,20 @@
+# Git
+
+- Hooks: `git config core.hooksPath tools/git-hooks` (blocks `assets/` and forbidden names).
+  Re-run it after every `git init`. Repository reset (only when the user asks): delete
+  `.git`, `git init`, set hooksPath, check `.claude/settings.json` is present and
+  `git status` shows nothing unexpected, `git add .` (the one allowed use, for the initial
+  commit), commit, then verify `git ls-files` has nothing from `assets/` or `tools/local/`
+  and that the hooks are executable (`git ls-files -s tools/git-hooks` shows 100755).
+- Never run `git clean -x/-X` or `git stash --all`: `assets/` is gitignored and would be
+  deleted or moved (the guard hook blocks them).
+- No remote yet; CI (`.github/workflows/ci.yml`) has not run anywhere.
+- Never bypass hooks (`--no-verify`).
+- Small, focused commits; imperative subject (`formats: parse .tga headers`).
+- Never commit `assets/`, build output, or anything derived from original data or binaries.
+- Commit docs/notes/instructions together with the code they describe.
+- Line endings: LF, enforced by `.gitattributes`.
+- Otherwise stage files explicitly (`git add <paths>`), not `git add -A`/`git add .`; check `git status` first. The
+  user may temporarily remove `.claude/settings.json` (the asset hook) — never commit that.
+- Never commit in the same step as a command that might fail: check its output first. Put
+  follow-up commands on the same `&&` chain, never on new lines after a heredoc.

@@ -1,0 +1,12 @@
+# Original game assets and mod packs are copyrighted: never commit them.
+/assets/
+# Rust build output
+/src/target/
+**/*.rs.bk
+# Local tooling
+.claude/settings.local.json
+*.log
+# Local-only files
+/tools/local/
+# Python bytecode
+__pycache__/

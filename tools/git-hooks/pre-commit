@@ -1,0 +1,25 @@
+#!/bin/sh
+# Refuse commits that touch assets/ or contain a forbidden name (terms: $OPENSH_FORBIDDEN_NAMES).
+# Fails closed: if the terms are missing, the commit is refused unless
+# OPENSH_NAME_CHECK_OPTOUT=1 is set for that one command.
+if git diff --cached --name-only | grep -qi '^assets/'; then
+  echo "pre-commit: assets/ must never be committed." >&2; exit 1
+fi
+PY=""
+for p in python3 python; do
+  if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+    PY="$p"; break
+  fi
+done
+[ -n "$PY" ] || { echo "pre-commit: Python 3 not found." >&2; exit 1; }
+"$PY" "$(git rev-parse --show-toplevel)/tools/name_check.py" --staged
+case $? in
+  0) ;;
+  2) if [ "$OPENSH_NAME_CHECK_OPTOUT" = "1" ]; then
+       echo "pre-commit: WARNING name check skipped (opt-out)." >&2
+     else
+       echo "pre-commit: OPENSH_FORBIDDEN_NAMES not set; refusing (set OPENSH_NAME_CHECK_OPTOUT=1 to override once)." >&2
+       exit 1
+     fi ;;
+  *) echo "pre-commit: forbidden name found." >&2; exit 1 ;;
+esac

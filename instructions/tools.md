@@ -1,0 +1,19 @@
+# Tools folder
+
+- All scripts and helpers live in `tools/`, each listed in `tools/README.md`.
+- Repo tooling is Python 3 (stdlib only) or shell; engine-related tools that need parsing
+  should become Rust binaries in the workspace (e.g. `src/crates/opensh-tools`) and reuse
+  `opensh-formats`.
+- Tools never write into `assets/`; output goes to the scratchpad, `src/target/` or a path
+  the user names.
+- `tools/local/` is gitignored for local-only files. Prefer environment variables for
+  private values (e.g. the forbidden names) so tools themselves can be committed.
+- If a hook or tool behaves wrongly, fix it and extend its self-test.
+- Python on this machine defaults to cp1252: always pass `encoding='utf-8'` to `open()` (or run
+  with `PYTHONUTF8=1`), and never open a file for writing before the new content is built.
+- Hook or guard changes must come with new self-test cases.
+- Safety tools are designed adversarially: allowlists over denylists, fail closed on any
+  error, and get an independent review that tries to bypass them (lesson from the first
+  guard, which a review bypassed with ~40 commands).
+- When fixing file encodings, convert only files that are not valid UTF-8, and grep for
+  mojibake (`â€`, `Ã`) afterwards.

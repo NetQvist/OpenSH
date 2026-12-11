@@ -1,0 +1,33 @@
+# Building
+
+Requirements: stable Rust >= 1.95 (x86-64, MSVC on Windows), a Vulkan-capable GPU/driver,
+Python 3 (repo tooling and hooks).
+
+After cloning: `git config core.hooksPath tools/git-hooks` (see `tools/README.md`).
+
+```
+cd src
+cargo build --release
+cargo run -p opensh -- --data <path to data root>
+```
+
+No game data is included. Point `--data` (or `OPENSH_DATA`) at an original install or a mod
+pack root (`decisions/0003-data-roots-and-mods.md`).
+
+## Environment variables
+| Variable | Meaning |
+|----------|---------|
+| `OPENSH_DATA` | Data root for OpenSH (stock or a mod pack). |
+| `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
+| `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
+| `OPENSH_FORBIDDEN_NAMES` | Forbidden terms for `tools/name_check.py` (private; see `instructions/naming.md`). |
+| `OPENSH_PROTECTED` | Optional extra read-only roots for the guard hook (`;`-separated on Windows). |
+
+On Windows set them persistently with `setx NAME "value"`. No path in the repo may be
+absolute (`instructions/paths.md`).
+
+## Tests
+```
+cargo test                                   # fixture tests (what CI runs)
+OPENSH_DATA=<data root> cargo test -- --ignored   # real-data tests
+```

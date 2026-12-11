@@ -1,0 +1,22 @@
+# Rust conventions
+
+- Cargo workspace root: `src/Cargo.toml`. Crates live in `src/crates/<name>`, named `opensh-*`
+  (the executable crate is `opensh`).
+- Edition 2024, MSRV 1.95 (`rust-version` in the workspace), x86-64. No `unsafe` unless justified in a comment and docs.
+- Crate layout and layering per ADR 0006 (`documentation/architecture.md`). Create crates
+  when first needed. A crate depends only on lower layers. Executables stay thin: argument
+  parsing and wiring only; logic goes in libraries.
+- Dependencies: versions in `[workspace.dependencies]`, crates use `dep.workspace = true`;
+  lints via `[workspace.lints]` and `lints.workspace = true`.
+- Adding a new crate: update `documentation/architecture.md` (diagram + table) in the same
+  commit.
+- Parsers: never panic on bad input; return `Result` with descriptive errors (`thiserror` in
+  libraries, `anyhow` in the binary). Libraries log via `log`/`tracing`, never `println!`; executables may print
+  their user-facing output to stdout and errors to stderr.
+- Format parsers get unit tests built from small synthetic byte fixtures we author ourselves
+  (never commit original asset bytes). Tests against real `assets/` are `#[ignore]` integration
+  tests that read the data root from `OPENSH_DATA` and skip cleanly if unset
+  (ADR 0004).
+- Licences of new dependencies must be GPL-3-compatible (ADR 0002).
+- Run `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` before committing.
+- Keep paths case-insensitive when resolving game data (original data was authored on Windows).

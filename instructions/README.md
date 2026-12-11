@@ -1,0 +1,18 @@
+# Instructions index
+
+Scoped rules for working on OpenSH. Each file covers one topic; keep them short and current.
+
+| File | Scope |
+|------|-------|
+| `clean-room.md` | Allowed/forbidden sources, provenance. |
+| `naming.md` | Never naming the original game; the name checker. |
+| `original-install.md` | Using the user's original install for black-box observation. |
+| `paths.md` | Relative paths and environment variables only. |
+| `assets.md` | Read-only research data (stock, OAE, GWX). |
+| `rust-style.md` | Code conventions, workspace structure, dependencies, tests. |
+| `rendering.md` | wgpu / Vulkan rules. |
+| `documentation-workflow.md` | notes/, documentation/, ADRs, mistakes.md, milestone review. |
+| `tools.md` | The tools/ folder and hooks. |
+| `git.md` | Commits and repository hygiene. |
+
+New topic -> new file here + a row in this table + a line in `/CLAUDE.md`.
