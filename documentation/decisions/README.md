@@ -17,3 +17,4 @@ new one. Name: `NNNN-short-title.md`.
 | 0010 | Multithreaded engine, robust high time compression | Accepted |
 | 0011 | Math, GPU and image dependencies; engine frame | Accepted |
 | 0012 | Historical reference sources allowed (amends 0005) | Accepted |
+| 0013 | Simulation math: accuracy and performance | Accepted |

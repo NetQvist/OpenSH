@@ -21,7 +21,7 @@ add it here in the same change; remove rules that no longer hold.
 | Images | `tga::decode` → RGBA8 top-left | `opensh-formats` |
 | Container records, object ids | `container::{Container, Record, ObjectId}` | `opensh-formats` |
 | File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
-| Vector/matrix math | `glam` (no hand-written matrix code) | workspace dep |
+| Vector/matrix math | `glam` (no hand-written matrix code); world positions `DVec3`, local hot math `f32` SIMD types, no fast-math (ADR 0013) | workspace dep |
 | Original → engine frame/units conversion | `frame::{point, direction, local_transform}` (ADR 0011) — nowhere else | `opensh-assets` |
 | Controller bodies → typed values | `controllers::decode` (`PropertyTree::get("A.B")`, `Value::as_*`) | `opensh-formats` |
 | Bounding boxes | `bounds::Aabb` (move to `opensh-core` when it exists) | `opensh-render` |
