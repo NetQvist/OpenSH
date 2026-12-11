@@ -20,4 +20,10 @@ record what really happened, in our own words, with source page and access date.
 | `escort-ships.md` | Escort and light warship classes: trawlers, PT/S-boats, corvettes, sloops, frigates, destroyer escorts, destroyers. |
 | `capital-ships.md` | Battleships, cruisers, carriers (with air groups) and auxiliary cruisers. |
 | `aircraft.md` | Aircraft over the Atlantic and Mediterranean; the air gap and Coastal Command practice. |
+| `asw.md` | Escort anti-submarine practice: ASDIC search and attack, depth charges and patterns, hedgehog, U-boat evasion. |
+| `weather-and-sea.md` | Beaufort and Douglas scales, sea areas by season, ice, daylight in the Arctic, weather limits on U-boat operations. |
+| `navigation-and-radio.md` | Naval grid squares, German time at sea, navigation aids, wolf packs, short signals and radio discipline, Allied HF/DF and Tracking Room. |
+| `campaign-timeline.md` | Dated phases of the U-boat war 1939–45, convoy battles with losses, policy dates, boats at sea. |
+| `harbours-and-defences.md` | Allied harbours, U-boat bases by period, harbour nets and loops, sea forts, defensive minefields, Atlantic air bases. |
+| `convoy-escort-practice.md` | Escort groups and support groups, escort equipment by date, named escort procedures, hunt examples, training. |
 | `visibility.md` | Visual detection at sea: convoy sighting ranges, lookouts, heights of eye. |
