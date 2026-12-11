@@ -16,6 +16,12 @@
 - Phase 1 start (2026-12-11): `opensh-vfs` (overlays, case-insensitive lookup),
   `opensh-formats` (cp1252, INI dialect, TGA, container, scene records) parsing every file
   of stock/OAE/GWX, and the `opensh-inspect` CLI.
+- Phase 1 milestone (2026-12-11): typed controller reader (stock 12328/12328 strict),
+  font/RL/raw parsers, `opensh-assets` (engine frame, normals, materials, texture lookup,
+  `.eqp` mounting; all 64 stock ship/submarine units build), `opensh-render` v1 (wgpu,
+  Vulkan, HDR forward, MSAA, reverse-Z) and `opensh-viewer`. The stock Type VIIC renders
+  headless with tower, deck gun and flak mounted: 39,650 triangles, scene build 0.69 s,
+  frame 1.2 ms (RTX 4090).
 
 ## Next
 Phase 1 of `roadmap.md` (video playback, multiplayer and the mission editor are later
@@ -25,6 +31,7 @@ phases, but the roadmap lists what must be designed for them now).
 1. ~~Survey data formats~~ done; remaining open questions in `notes/formats/README.md`.
 2. ~~`opensh-vfs`~~ done.
 3. ~~First parsers: `.tga`, `.cfg`, the container and scene records~~ done.
-4. `opensh-assets`: unit assembly (transforms, normals, texture lookup, `.eqp` mounting).
-5. `opensh-render` + `opensh-viewer` (wgpu, Vulkan): headless render of a stock U-boat
-   (milestone).
+4. ~~`opensh-assets`: unit assembly~~ done.
+5. ~~`opensh-render` + `opensh-viewer`: headless render of a stock U-boat (milestone)~~ done.
+6. Phase 1 remainder: windowed unit viewing with a unit picker, first ADR 0009 passes
+   (shadows, sky), node animation from the controller tracks; then Phase 2 (world).

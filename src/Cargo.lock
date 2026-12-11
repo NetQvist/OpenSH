@@ -1437,6 +1437,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "glam",
+ "opensh-assets",
  "pollster",
  "thiserror 2.0.21",
  "tracing",
@@ -1459,7 +1460,9 @@ dependencies = [
  "clap",
  "glam",
  "image",
+ "opensh-assets",
  "opensh-render",
+ "opensh-vfs",
  "tracing",
  "tracing-subscriber",
  "winit",

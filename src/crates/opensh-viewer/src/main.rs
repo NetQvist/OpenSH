@@ -8,8 +8,11 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use opensh_assets::{AssetCache, UnitOptions, load_unit};
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
+use opensh_render::import::SceneImporter;
 use opensh_render::{BackendChoice, ContextOptions, Renderer, RendererOptions, SceneDesc, demo};
+use opensh_vfs::Vfs;
 
 /// Command-line arguments.
 #[derive(Debug, Parser)]
@@ -18,6 +21,19 @@ pub struct Args {
     /// Show the procedural demo scene.
     #[arg(long)]
     demo: bool,
+    /// Data root(s), later ones overlay earlier ones. Defaults to `OPENSH_DATA`.
+    #[arg(long)]
+    data: Vec<PathBuf>,
+    /// Unit or model to show: a virtual `.dat` path, e.g. `data/Submarine/<unit>/<unit>.dat`.
+    /// Equipment from the unit's `.eqp` is mounted.
+    #[arg(long)]
+    unit: Option<String>,
+    /// Equipment date as YYYYMMDD (default: everything without a date limit).
+    #[arg(long)]
+    date: Option<u32>,
+    /// Equipment loadout name from the `.eqp`.
+    #[arg(long)]
+    loadout: Option<String>,
     /// Render headless to this image (.png or .jpg/.jpeg) and exit.
     #[arg(long)]
     screenshot: Option<PathBuf>,
@@ -53,7 +69,42 @@ fn build_scene(args: &Args) -> Result<SceneDesc> {
     if args.demo {
         return Ok(demo::demo_scene());
     }
-    bail!("nothing to show: pass --demo (data-driven scenes are not wired yet)")
+    let Some(unit) = &args.unit else {
+        bail!("nothing to show: pass --demo or --unit <data/.../name.dat>");
+    };
+    let mut roots = args.data.clone();
+    if roots.is_empty() {
+        match std::env::var_os("OPENSH_DATA") {
+            Some(r) => roots.push(PathBuf::from(r)),
+            None => bail!("no data root: pass --data <dir> or set OPENSH_DATA"),
+        }
+    }
+    let start = Instant::now();
+    let vfs = Vfs::new(roots).context("opening data roots")?;
+    let mut cache = AssetCache::new();
+    let options = UnitOptions {
+        date: args.date,
+        loadout: args.loadout.clone(),
+        ..UnitOptions::default()
+    };
+    let model =
+        load_unit(&vfs, &mut cache, unit, &options).with_context(|| format!("loading {unit}"))?;
+    let missing = cache.textures.missing();
+    if !missing.is_empty() {
+        tracing::warn!("missing textures: {missing:?}");
+    }
+    let mut importer = SceneImporter::new();
+    importer.add_model(&model, glam::Mat4::IDENTITY);
+    let scene = importer.finish();
+    eprintln!(
+        "loaded {unit}: {} parts, {} triangles, {} meshes, {} textures in {:.2?}",
+        model.parts.len(),
+        model.triangle_count(),
+        scene.meshes.len(),
+        scene.textures.len(),
+        start.elapsed()
+    );
+    Ok(scene)
 }
 
 /// Initial orbit for a scene and aspect ratio.

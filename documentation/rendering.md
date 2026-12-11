@@ -104,7 +104,14 @@ cargo run -p opensh-viewer -- --demo --screenshot ../tools/local/render/demo.png
 cargo run -p opensh-viewer -- --demo --screenshot ../tools/local/render/demo.jpg --yaw 20 --pitch 28 [--distance 9]
 cargo run -p opensh-viewer -- --demo                       # window: drag = orbit, wheel = zoom
 cargo run -p opensh-viewer -- --demo --exit-after-frames 60   # window smoke test
+# a unit from data (equipment mounted from its .eqp; --date YYYYMMDD, --loadout NAME):
+cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Submarine/<unit>/<unit>.dat --date 19410601 --yaw 35 --pitch 12 --screenshot ../tools/local/render/unit.png
 ```
+
+Data scenes go through `opensh_render::import::SceneImporter` (the only module that knows
+`opensh-assets` types): each part's submesh becomes one compacted `MeshData` (one material
+per draw), meshes and textures shared between parts are converted once (`Arc` identity),
+textures are sRGB, mask materials are double-sided.
 
 The extension selects PNG (comparison) or JPG (keeping). The headless run prints adapter,
 MSAA, timings (scene build, GPU init, upload, first and second frame including readback,

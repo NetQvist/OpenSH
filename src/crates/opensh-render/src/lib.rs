@@ -39,6 +39,7 @@ pub mod bounds;
 pub mod camera;
 pub mod demo;
 pub mod handle;
+pub mod import;
 pub mod mipmap;
 pub mod primitives;
 pub mod scene;
