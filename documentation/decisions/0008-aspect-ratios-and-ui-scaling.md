@@ -23,11 +23,15 @@ displays.
   zoom and stadimeter maths behave exactly as at 4:3.
 
 ## 2D interface
-- Layout works in a **4:3 reference canvas** (the original's coordinates). Each element is
+- Layout works in the data set's **reference canvas** (the original's coordinates): 4:3
+  1024x768 for stock, 16:9 1920x1080 for OAE and GWX, which keep the stock file name
+  (`notes/formats/menu-ini.md`, amended 2026-12-12). The canvas is a property of the
+  loaded data (per page where a mod mixes both), never assumed from the file name. Each element is
   scaled **uniformly** by `screen height / reference height` (plus a user UI-scale setting)
   and **anchored** to a screen edge, corner or the centre, so HUD panels sit at the screen
   edges on wide displays instead of floating in a 4:3 box.
-- Full-screen 2D screens (menus, TDC, crew management, nav-map frame) are centred at 4:3;
+- Full-screen 2D screens (menus, TDC, crew management, nav-map frame) are centred at their
+  canvas aspect (4:3 stock, 16:9 for the mods);
   the side areas are filled with matching extended backgrounds (e.g. widened menu
   artwork, darkened/blurred continuation of the background), never black bars by default.
   The navigation map is not a fixed image: it uses the full width and simply shows more
@@ -51,7 +55,8 @@ Preference order for each element:
 - Pixel-exact 1:1 scaling stays available as a setting for purists.
 
 ## Verification
-The headless runner (ADR 0006) renders every UI screen at 4:3, 16:9 and 21:9; screenshots
+The headless runner (ADR 0006) renders every UI screen of every data set at 4:3, 16:9 and
+21:9; screenshots
 are compared against each other and against observations of the original at 4:3.
 
 **Consequences:** `opensh-ui` needs an anchor-based layout system and a vector/SDF drawing

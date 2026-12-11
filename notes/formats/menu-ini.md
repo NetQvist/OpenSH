@@ -7,8 +7,10 @@
 | **Files** | `data/Menu/menu_1024_768.ini` (stock 1.1 MB, OAE 1.28 MB, GWX 1.24 MB); `data/Menu/<lang>_menu.txt` (stock en, de; OAE en; GWX en, de, fr); `data/Menu/<lang>_help.txt`; related: `Menu/MouseCurs/Mouse.cfg`, `Menu/cfg/Dials.cfg`. |
 | **OpenSH parser** | not yet |
 
-The ini file name carries the reference resolution (1024x768). It is the only menu layout
-file in all three data sets (no other resolution variants exist).
+The ini file name carries the stock reference resolution (1024x768). It is the only menu
+layout file in all three data sets (no other resolution variants exist), and the mods keep
+the name, but **OAE and GWX lay their UI out on a 1920x1080 canvas** (see Coordinates). The
+user reported the mods' full-HD UI; confirmed from the bytes 2026-12-12.
 
 ## File format basics (ini)
 - Text, CRLF line endings (52,280 lines stock, all CRLF), Latin-1/cp1252 byte values, begins
@@ -83,6 +85,12 @@ the page id used in item ids (see below).
   percentages exist: this data is pure absolute pixels on 1024x768. Our anchor layout
   (ADR 0008) must map these; full-screen backgrounds are stretched images, not tiling.
 - 3 stock items use exactly `0,0,1024,768`.
+- **Canvas per data set** (all items' `Pos`, parent-relative values counted as stored,
+  2026-12-12): full-canvas sizes — stock 58 items 1024x768; OAE 52 items 1920x1080 (6 still
+  1024x768), GWX 54 items 1920x1080 (4 still 1024x768). Items with x+w > 1100: stock 1, OAE
+  236, GWX 306. So the mods author on a 1920x1080 (16:9) canvas, with some stock-sized
+  leftovers from unchanged pages (Likely: which pages remain 4:3 is not yet tabulated). The
+  canvas must be chosen per data set (or per page), not from the file name.
 
 ### Textures
 - `Materials=<n>` then `Mat <i>=<path>` for i = 0..n-1 and optional `Crop <i>=u,v,w,h`
@@ -165,7 +173,8 @@ Semantics Unknown beyond names.
 - OAE sets SlidingSpeed to 999999, GWX 12000.
 
 ## Implications for OpenSH layout (ADR 0008)
-Data is absolute pixels on a 1024x768 canvas, parent-relative, no anchors. An anchor layer
+Data is absolute pixels on a fixed canvas (stock 1024x768; OAE/GWX 1920x1080, see
+Coordinates), parent-relative, no anchors. An anchor layer
 must be derived: e.g. treat full-screen backgrounds (page-level items covering the canvas)
 as stretch-to-screen or letterboxed; tree nodes positioned relative to the 4:3 content box
 and centred on wider screens, optional anchors for the edges. Fonts are bitmap atlases
@@ -173,6 +182,7 @@ sampled with alpha; scale by integer factors or by filtered resampling of the at
 
 ## Open questions
 - Page `Pos=0,0,0,0` meaning (full screen assumed) and `LoadingMode`.
+- Which OAE/GWX pages still use 1024x768 coordinates, and how the mods expect them shown.
 - Bit meanings of `TextFlags`, `TextPosFlags`, `MatFlags`, `TexFmt`, `Display` 3/4/5, `BmpState`.
 - Draw order (document order within a page assumed; z-order of siblings) and clipping of
   children outside their group.
