@@ -1,0 +1,21 @@
+# Observations of the running original
+
+Black-box observations of the original game (`instructions/original-install.md`). Each note
+states which screenshots it is based on; the screenshots themselves are local only
+(`tools/local/observations/<date>/`, gitignored). Interpretations are marked "(our note)".
+
+## Install state for the 2026-12-11 screenshots
+Stock data set, version shown in the main menu: **v 1.4**; runs with the compatibility fix
+at 1920×1440 (4:3), full screen. English text and keyboard, German voices. No mod-pack
+branding or third-party overlays visible.
+
+| File | Topic |
+|------|-------|
+| `front-end-menus.md` | Main menu and all front-end screens seen: options, profiles, single missions, academy, mission summary. |
+| `loading-screens.md` | Loading screen layouts and progress bar. |
+| `career-menus.md` | Career setup, office, barracks, logs, U-boat screen, difficulty/realism screen. |
+| `hud.md` | In-patrol HUD: stations column, officer portraits, message log, dials, clock, scaling at 4:3. |
+| `stations.md` | Station screens: periscope, attack map (TDC), navigation map, crew management, officer menus. |
+| `interior.md` | 3D interior rooms, crew models, lighting, camera. |
+| `museum.md` | Museum 3D unit viewer: layout, categories, unit stats. |
+| `exterior-rendering.md` | External view as a rendering reference: water, sky, wakes, underwater, models. |

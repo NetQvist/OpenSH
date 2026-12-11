@@ -7,6 +7,8 @@
 - Tooling: guard hook for read-only data, forbidden-name checker + git hooks, CI on GitHub, decision records 0001–0005.
 - Research data: data files and stock manuals only.
 - Original install available for black-box observation via `OPENSH_GAME`.
+- Background research (2026-12-11): gameplay overview from public pages (ADR 0007,
+  `notes/game-overview.md`) and paraphrased notes from the stock manuals (`notes/manual/`).
 
 ## Next
 0. Workspace layout per ADR 0006 (layered libraries, game, viewer and inspector; headless
