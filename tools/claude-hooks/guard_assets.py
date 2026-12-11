@@ -1,4 +1,4 @@
-"""Claude Code PreToolUse hook: keep protected folders read-only.
+r"""Claude Code PreToolUse hook: keep protected folders read-only.
 
 Protected roots: <repo>/assets, and every path in OPENSH_GAME and OPENSH_PROTECTED
 (';'-separated). Each variable is the union of the process environment and, on Windows, the
@@ -10,9 +10,16 @@ Exit 2 blocks the call (stderr is shown to Claude). The hook FAILS CLOSED: any e
 File tools (Write/Edit/MultiEdit/NotebookEdit): blocked if the target resolves under a root.
 
 Shell tools (Bash/PowerShell) use an ALLOWLIST once a command "touches" a protected root:
-  touches = a token resolves under a root (relative to the hook's cwd), or the text names a
-            data variable ($OPENSH_GAME, $OPENSH_PROTECTED, $OPENSH_DATA*), or the cwd itself
-            is inside a root.
+  touches = a token resolves under a root (relative to the hook's cwd), an unquoted glob
+            could match a root or a folder above one, the text names a data variable
+            ($OPENSH_GAME, $OPENSH_PROTECTED, $OPENSH_DATA*), it uses a variable or command
+            substitution the hook cannot resolve, or the cwd itself is (or may be, after
+            `cd $x`) inside a root.
+  Before that, the command is normalised: variables assigned in the command itself, `for`
+  loop values, $PWD and environment variables are expanded (one variant per loop value),
+  braces are expanded, quotes inside words are removed (`"ass"ets`), and Windows path forms
+  are normalised (\\?\, \\host\E$, trailing dots/spaces, :streams). git global options
+  (-C, -c, ...) are parsed before the subcommand.
   A touching command is allowed only if every simple command in it is known to be read-only
   (ls, cat, grep, find without -delete/-exec, Get-ChildItem, pdftotext with an explicit
   output outside the roots, ...), copies only OUT of the
@@ -21,10 +28,15 @@ Shell tools (Bash/PowerShell) use an ALLOWLIST once a command "touches" a protec
 Regardless of touching: `git clean` with -x/-X and `git stash -a/--all` are always blocked
 (assets/ is gitignored, so these would delete or move it).
 
+Second layer: assets/ also carries an NTFS deny-write ACL for the user (instructions/assets.md),
+so a command that slips past this hook still cannot change it.
+
 Known limit: a program started from the command (a script, `cargo run`) is not inspected
 beyond the rules above; our own code and tools must never write to protected paths
 (instructions/assets.md).
 """
+import fnmatch
+import itertools
 import json
 import os
 import re
@@ -34,6 +46,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PROTECTED_VARS = ("OPENSH_GAME", "OPENSH_PROTECTED")
 DATA_VAR_RE = re.compile(r"(?i)\$(\{)?(env:)?OPENSH_(GAME|PROTECTED|DATA\w*)\b")
+DYNAMIC = "\x02"  # marks a variable the hook cannot resolve
+SUBST = "\x01"    # marks a command substitution $(...) / `...`
 
 # ---------------------------------------------------------------- protected roots
 
@@ -69,16 +83,37 @@ ROOTS = load_roots()
 EXTRA = ROOTS[1:]  # used by the self-test
 
 
-def norm_path(tok: str, cwd: Path) -> Path | None:
-    """Resolve a token that may be a path (bash /c/x, C:\\x, ~, relative). None if not a path."""
-    t = tok.strip().strip("\"'")
-    if not t or t.startswith("-") or "://" in t:
-        return None
-    t = re.split(r"[*?\[]", t, maxsplit=1)[0]  # cut globs
+def win_path(t: str) -> str:
+    """Normalise Windows spellings that reach the same file: Git Bash /c/x, \\\\?\\ and \\\\.\\
+    prefixes, admin shares (\\\\host\\E$\\x -> E:\\x, any host, to be safe), trailing dots and
+    spaces in components (Windows strips them) and alternate data streams (x:stream)."""
     if re.match(r"^/[a-zA-Z](/|$)", t):  # Git Bash drive path
         t = t[1] + ":" + (t[2:] or "/")
     if t.startswith("~"):
         t = os.path.expanduser(t)
+    t = t.replace("/", "\\")
+    m = re.match(r"^\\\\[?.]\\(UNC\\)?(.*)$", t, re.I)
+    if m:
+        t = ("\\\\" + m.group(2)) if m.group(1) else m.group(2)
+    m = re.match(r"^\\\\[^\\]+\\([a-zA-Z])\$(\\.*)?$", t)
+    if m:
+        t = m.group(1) + ":" + (m.group(2) or "\\")
+    drive, rest = (t[:2], t[2:]) if re.match(r"^[a-zA-Z]:", t) else ("", t)
+    parts = [p if p in (".", "..") else p.split(":")[0].rstrip(" .") for p in rest.split("\\")]
+    return drive + "\\".join(parts)
+
+
+def norm_path(tok: str, cwd: Path) -> Path | None:
+    """Resolve a token that may be a path (bash /c/x, C:\\x, ~, relative). None if not a path."""
+    t = tok.strip().replace('"', "").replace("'", "")
+    if not t or t.startswith("-") or "://" in t:
+        return None
+    t = win_path(t)
+    t = re.split(r"[*?\[]", t, maxsplit=1)[0]  # cut globs
+    if t.startswith("\\\\"):
+        # Network path (admin shares were already mapped to drives above). Never resolve():
+        # that contacts the host and can hang for ~20 s (e.g. the //host part of a URL).
+        return Path(os.path.normpath(t))
     try:
         p = Path(t)
         if not p.is_absolute():
@@ -98,6 +133,7 @@ def is_protected(p: Path | None) -> bool:
 
 def tokens(text: str) -> list[str]:
     raw = re.findall(r"\"[^\"]*\"|'[^']*'|[^\s;&|<>()]+", text)
+    raw += [p for w in shell_words(text) for p in re.split(r"[;&|<>()]", w)]  # "ass"ets
     out = []
     for t in raw:
         out.append(t)
@@ -105,13 +141,65 @@ def tokens(text: str) -> list[str]:
         out += re.split(r"\s+", inner)          # words inside quoted strings
         out += re.split(r"[=:,]", inner)[1:]    # of=x, -Destination:x, --out=x
         out += re.findall(r"[\w.~$:/\\-]+", inner)  # paths inside quoted code
+        if re.match(r"^-[A-Za-z]", inner):      # glued short option: -oPATH
+            out.append(inner[2:])
     return out
 
 
-def touches(text: str, cwd: Path) -> bool:
-    if DATA_VAR_RE.search(text):
+GLOB_CHARS = re.compile(r"[*?\[]")
+
+
+def glob_may_touch(tok: str, cwd: Path) -> bool:
+    """True if a glob could match a protected root, a path under one, or a folder above one
+    (`as*/x`, `asset[s]`, `*` run from the repo root)."""
+    t = tok.strip().replace('"', "").replace("'", "")
+    if not GLOB_CHARS.search(t) or t.startswith("-") or "://" in t:
+        return False
+    t = win_path(t)
+    if not re.match(r"^([a-zA-Z]:)?\\", t):
+        t = str(cwd) + "\\" + t
+    stack: list[str] = []
+    for c in re.split(r"\\+", t):
+        if c in ("", "."):
+            continue
+        if c == "..":
+            if stack:
+                stack.pop()
+        else:
+            stack.append(c.lower())
+    for r in ROOTS:
+        rc = [c.lower() for c in re.split(r"[\\/]+", str(r)) if c]
+        hit = True
+        for i, pc in enumerate(stack):
+            if i >= len(rc) or pc == "**":
+                break
+            if not fnmatch.fnmatchcase(rc[i], pc):
+                hit = False
+                break
+        if hit:
+            return True
+    return False
+
+
+def glob_words(text: str) -> list[str]:
+    """Words with a glob character outside quotes (quoted globs are not expanded by the
+    shell); quoted parts are kept, without their quotes, as literal text."""
+    masked, _ = mask_quotes(text)
+    saved = QUOTED.findall(text)
+    out = []
+    for w in re.findall(r"[^\s;&|<>()]+", masked):
+        if GLOB_CHARS.search(re.sub(r"\x00\d+\x00", "", w)):
+            out.append(re.sub(r"\x00(\d+)\x00", lambda m: saved[int(m.group(1))][1:-1], w))
+    return out
+
+
+def touches(text: str, cwd: Path, code: bool = False) -> bool:
+    """code=True: text is a program (heredoc body), not shell words, so no glob matching."""
+    if DATA_VAR_RE.search(text) or DYNAMIC in text or SUBST in text:
         return True
-    return any(is_protected(norm_path(t, cwd)) for t in tokens(text))
+    if any(is_protected(norm_path(t, cwd)) for t in tokens(text)):
+        return True
+    return not code and any(glob_may_touch(t, cwd) for t in glob_words(text))
 
 
 # ---------------------------------------------------------------- shell analysis
@@ -144,7 +232,7 @@ PY_WRITE = re.compile(
     r"copy|copy2|copyfile|copytree|chmod|truncate|symlink|link|touch|system|popen)\s*\(|"
     r"subprocess|shutil\.)")
 HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n(.*?)\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
-REDIRECT = re.compile(r"(?<![<>&\d])(?:\d|&)?>[>|]?\s*(\"[^\"]*\"|'[^']*'|[^\s;&|()]+)")
+REDIRECT = re.compile(r"(?<![<>&\d])(?:\d|&)?>[>|]?\s*(&?(?:\"[^\"]*\"|'[^']*'|[^\s;&|()]+))")
 
 
 def strip_heredocs(cmd: str) -> tuple[str, list[str]]:
@@ -164,7 +252,7 @@ def strip_heredocs(cmd: str) -> tuple[str, list[str]]:
 QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 
 
-def statements(body: str) -> list[list[str]]:
+def statements(body: str, ps: bool = False) -> list[list[str]]:
     """Split into statements (;, &&, ||, newline, subshells, blocks), each a list of pipeline
     parts. Quoted strings are kept intact."""
     body = body.replace("\\\n", " ")
@@ -176,7 +264,12 @@ def statements(body: str) -> list[list[str]]:
 
     masked = QUOTED.sub(keep, body)
     masked = re.sub(r"(?m)(^|\s)#[^\n]*", r"\1", masked)         # comments
-    masked = re.sub(r"\$\(|`|\(|\)|\{|\}", "\n", masked)         # subshells / blocks
+    if ps:
+        masked = re.sub(r"`\r?\n", " ", masked)                  # PowerShell line continuation
+        masked = re.sub(r"\$\(", SUBST + "\n", masked)
+    else:
+        masked = re.sub(r"\$\(|`", SUBST + "\n", masked)   # command substitution
+    masked = re.sub(r"\(|\)|\{|\}", "\n", masked)                 # subshells / blocks
     restore = lambda t: re.sub(r"\x00(\d+)\x00", lambda m: saved[int(m.group(1))], t)
     out = []
     for st in re.split(r"&&|\|\||;|\n", masked):
@@ -206,11 +299,39 @@ def first_word(seg: str) -> tuple[str, str]:
     return words[0].strip("\"'").lower(), " ".join(words[1:])
 
 
+GIT_VALUE_GLOBALS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+                     "--config-env"}
+
+
+def git_parse(rest: str) -> tuple[list[tuple[str, str]], str, list[str]]:
+    """Split `git [global options] <sub> [args]` (global options such as -C <dir> or
+    -c k=v come before the subcommand)."""
+    w = shell_words(rest)
+    opts, i = [], 0
+    while i < len(w) and w[i].startswith("-"):
+        name, eq, val = w[i].partition("=")
+        if not eq and name in GIT_VALUE_GLOBALS and i + 1 < len(w):
+            opts.append((name, w[i + 1]))
+            i += 2
+        else:
+            opts.append((name, val))
+            i += 1
+    return opts, (w[i] if i < len(w) else ""), w[i + 1:]
+
+
 def git_safe(rest: str, cwd: Path) -> bool:
-    w = rest.split()
-    sub = w[0] if w else ""
+    opts, sub, args = git_parse(rest)
+    for name, val in opts:
+        if name in ("-C", "--git-dir", "--work-tree"):
+            if re.search(r"[$\x01\x02`]", val):
+                return False
+            p = norm_path(val, cwd)
+            if is_protected(p) or glob_may_touch(val, cwd):
+                return False
+            if name == "-C" and p is not None:
+                cwd = p
     if sub in ("rm", "mv", "checkout", "restore", "clean", "stash", "worktree", "apply"):
-        if any(is_protected(norm_path(t, cwd)) for t in w[1:]):
+        if any(is_protected(norm_path(t, cwd)) or glob_may_touch(t, cwd) for t in args):
             return False
     return True
 
@@ -545,12 +666,15 @@ def pdftotext_ok(rest: str, cwd: Path) -> bool:
 def always_blocked(cmd: str) -> str | None:
     for seg in split_commands(cmd):
         c, rest = first_word(seg)
-        if os.path.basename(c) == "git":
-            w = rest.split()
-            if w[:1] == ["clean"] and any(re.match(r"^-\w*[xX]", a) for a in w[1:]):
+        if os.path.basename(c) in ("git", "git.exe"):
+            opts, sub, w = git_parse(rest)
+            if any(n in ("-c", "--config-env") and v.lower().startswith("alias.")
+                   for n, v in opts):
+                return "git aliases defined on the command line are not allowed."
+            if sub == "clean" and any(re.match(r"^-\w*[xX]", a) for a in w):
                 return "`git clean -x/-X` would delete the gitignored assets/."
-            if w[:1] == ["stash"] and any(a in ("-a", "--all") or re.match(r"^-\w*a", a)
-                                          for a in w[1:]):
+            if sub == "stash" and any(a in ("-a", "--all") or re.match(r"^-\w*a", a)
+                                      for a in w):
                 return "`git stash --all` would move the gitignored assets/."
     return None
 
@@ -583,38 +707,223 @@ def strip_redirects(seg: str) -> str:
     return restore(REDIRECT.sub(" ", masked))
 
 
-def shell_verdict(cmd: str, cwd: Path) -> str | None:
+# ---------------------------------------------------------------- variables and braces
+
+VAR_REF = re.compile(r"(?<!\\)\$(?:\{([^{}]*)\}|(env:[A-Za-z_]\w*)|([A-Za-z_]\w*|[?#@*$!0-9-]))",
+                     re.I)
+# Shell/PowerShell variables that are never a path the command builds (left as they are).
+SPECIAL_VARS = {"?", "#", "@", "*", "$", "!", "-", "_", "psitem", "null", "true", "false",
+                "lastexitcode", "args", "input", "matches", "error", "this", "^"} | set("0123456789")
+MAX_VARIANTS = 16
+
+
+def collect_vars(body: str, ps: bool) -> dict[str, list[str]]:
+    """Values assigned in the command itself: NAME=v (also export/local/declare), $name = v
+    (PowerShell) and `for NAME in words`. A value that is not a plain word is unknown (None)."""
+    found: dict[str, list[str | None]] = {}
+
+    def add(name: str, val: str | None) -> None:
+        if val is not None and (SUBST in val or DYNAMIC in val):
+            val = None
+        found.setdefault(name.lower() if ps else name, []).append(val)
+
+    for parts in statements(body, ps):
+        for part in parts:
+            m = re.match(r"^\s*for\s+([A-Za-z_]\w*)\s+in\s+(.*)$", part, re.S)
+            if m:
+                for v in shell_words(m.group(2)) or [None]:
+                    add(m.group(1), v)
+                continue
+            m = re.match(r"^\s*\$(env:)?([A-Za-z_]\w*)\s*=(?!=)\s*(.*)$", part, re.S | re.I)
+            if m:
+                w = shell_words(m.group(3))
+                add(m.group(2), w[0] if len(w) == 1 else None)
+                continue
+            m = re.match(r"^\s*(?:for|while|until|read)\b(.*)$", part, re.S)
+            if m:  # read x / while read x: unknown values
+                for n in re.findall(r"\b([A-Za-z_]\w*)\b", m.group(1)):
+                    add(n, None)
+                continue
+            words = shell_words(part)
+            while words and words[0] in ("export", "local", "declare", "typeset", "readonly"):
+                words = words[1:]
+                while words and words[0].startswith("-"):
+                    words = words[1:]
+            for w in words:
+                m = re.match(r"^([A-Za-z_]\w*)=(.*)$", w, re.S)
+                if not m:
+                    break
+                add(m.group(1), m.group(2))
+    # resolve values that refer to other variables (a few passes, no recursion)
+    resolved: dict[str, list[str]] = {}
+    for _ in range(4):
+        for name, vals in found.items():
+            if None in vals:
+                continue
+            out = []
+            for v in vals:
+                ok = True
+
+                def sub(m: re.Match) -> str:
+                    nonlocal ok
+                    n = var_name(m)
+                    if n is None or n.upper().startswith("OPENSH_") or (
+                            (n.lower() if ps else n) in found
+                            and (n.lower() if ps else n) not in resolved):
+                        ok = False  # wait until that variable is resolved
+                        return ""
+                    r = lookup(n, resolved, ps)
+                    if r is None or len(r) != 1:
+                        ok = False
+                        return ""
+                    return r[0]
+                v2 = VAR_REF.sub(sub, v)
+                if not ok:
+                    break
+                out.append(v2)
+            else:
+                resolved[name] = out
+    for name, vals in found.items():
+        if name not in resolved:
+            resolved[name] = None  # type: ignore[assignment]
+    return resolved
+
+
+def var_name(m: re.Match) -> str | None:
+    """Plain variable name of a reference; None for ${x:-y} and other operators."""
+    if m.group(1) is not None:
+        inner = m.group(1)
+        return inner if re.fullmatch(r"[A-Za-z_]\w*", inner) else None
+    if m.group(2) is not None:
+        return m.group(2)[4:]
+    return m.group(3)
+
+
+def lookup(name: str, assigned: dict, ps: bool) -> list[str] | None:
+    key = name.lower() if ps else name
+    if key in assigned:
+        return assigned[key]
+    if name.upper() == "PWD":
+        return ["."]
+    if name.upper() == "HOME":
+        return [os.path.expanduser("~")]
+    for k, v in os.environ.items():
+        if k.upper() == name.upper():
+            return [re.sub(r"[;&|<>(){}`$\n]", " ", v)]
+    return None
+
+
+def expand_vars(body: str, assigned: dict, ps: bool) -> list[str]:
+    """Bodies with variables replaced by their values, one per combination of multi-valued
+    (for-loop) variables. OPENSH_* stay as they are (DATA_VAR_RE handles them), special
+    variables stay, anything unresolvable becomes DYNAMIC. Single-quoted text is literal."""
+    multi = sorted(n for n, v in assigned.items() if v is not None and len(v) > 1)
+    combos = list(itertools.islice(itertools.product(*(assigned[n] for n in multi)),
+                                   MAX_VARIANTS + 1))
+    if len(combos) > MAX_VARIANTS:
+        assigned = {n: (None if n in multi else v) for n, v in assigned.items()}
+        multi, combos = [], [()]
+    out = []
+    for combo in combos:
+        choice = dict(zip(multi, combo))
+
+        def sub(m: re.Match) -> str:
+            n = var_name(m)
+            if n is None:
+                return DYNAMIC
+            if n.upper().startswith("OPENSH_"):
+                return "$env:" + n if m.group(2) else "$" + n
+            if m.group(2) is None and n.lower() in SPECIAL_VARS:
+                return m.group(0)
+            key = n.lower() if ps else n
+            if key in choice:
+                return choice[key]
+            r = lookup(n, assigned, ps)
+            return r[0] if r is not None and len(r) == 1 else DYNAMIC
+
+        def outside_single(m: re.Match) -> str:
+            t = m.group(0)
+            return t if t.startswith("'") else VAR_REF.sub(sub, t)
+
+        out.append(re.sub(r"'[^']*'|\"[^\"]*\"|[^'\"]+|['\"]", outside_single, body))
+    return out
+
+
+BRACE = re.compile(r"(?<![$\\])\{([^{}\s]*,[^{}\s]*|[^{}\s]*\.\.[^{}\s]*)\}")
+
+
+def expand_braces(body: str) -> str:
+    """Brace expansion outside quotes: as{s,}ets -> asss assets; {a..z} -> * (a glob)."""
+    masked, restore = mask_quotes(body)
+    for _ in range(10):
+        m = BRACE.search(masked)
+        if not m:
+            break
+        start = max(masked.rfind(c, 0, m.start()) for c in " \t\n;|&") + 1
+        ends = [i for i in (masked.find(c, m.end()) for c in " \t\n;|&") if i >= 0]
+        end = min(ends) if ends else len(masked)
+        pre, post = masked[start:m.start()], masked[m.end():end]
+        alts = ["*"] if ".." in m.group(1) and "," not in m.group(1) else m.group(1).split(",")
+        masked = masked[:start] + " ".join(pre + a + post for a in alts) + masked[end:]
+    return restore(masked)
+
+
+def shell_verdict(cmd: str, cwd: Path, ps: bool = False) -> str | None:
     """Return a reason to block, or None to allow."""
     why = always_blocked(cmd)
     if why:
         return why
     body, code_blocks = strip_heredocs(cmd)
     for code in code_blocks:
-        if touches(code, cwd) and (PY_WRITE.search(code) or PS_DANGER.search(code)):
+        if touches(code, cwd, code=True) and (PY_WRITE.search(code) or PS_DANGER.search(code)):
             return "Inline script writes files and mentions a protected path."
-    # Walk statements, following cd, to find which ones touch a protected path.
+    assigned = collect_vars(body, ps)
+    for variant in expand_vars(body, assigned, ps):
+        why = analyse(expand_braces(variant), cwd, ps)
+        if why:
+            return why
+    return None
+
+
+def analyse(body: str, cwd: Path, ps: bool) -> str | None:
+    # Walk statements, following cd, to find which ones touch a protected path. A cd to a
+    # place the hook cannot know (variable, substitution, glob, `cd -`) is treated as a cd
+    # into a protected root.
+    unknown_dir = ROOTS[0]
     walked = []
     run_cwd = cwd
-    for parts in statements(body):
+    for parts in statements(body, ps):
         walked.append((parts, run_cwd))
         c, rest = first_word(parts[0])
-        if c in ("cd", "set-location", "sl", "pushd") and rest and "$" not in rest:
-            nxt = norm_path(rest.split()[0], run_cwd)
-            if nxt is not None:
-                run_cwd = nxt
+        if c in ("cd", "set-location", "sl", "pushd", "chdir"):
+            words = shell_words(rest)
+            args = [a for a in words if not a.startswith("-")]
+            if "-" in words or re.search(r"[$`*?\[\x01\x02]", rest):
+                run_cwd = unknown_dir
+            elif args:
+                run_cwd = norm_path(args[0], run_cwd) or unknown_dir
+            else:
+                run_cwd = Path.home()
     touched = [is_protected(wd) or any(touches(p, wd) for p in parts) for parts, wd in walked]
     if not any(touched) and not touches(body, cwd):
         return None
+    # xargs takes its arguments from stdin (e.g. a list of protected files made earlier in
+    # the same command), which the hook cannot see: check it like a touching statement.
+    touched = [hit or any(re.match(r"^\s*(\S*[\\/])?xargs(\.exe)?\b", p) for p in parts)
+               for (parts, _), hit in zip(walked, touched)]
     if PS_DANGER.search(body):
         return "PowerShell file-changing call in a command that touches a protected path."
     for target in redirect_targets(body):
-        if target.lower() in ("/dev/null", "$null", "nul") or target.startswith("&"):
+        if target.lower() in ("/dev/null", "$null", "nul") or re.fullmatch(r"&(\d+-?|-)", target):
             continue
-        if DATA_VAR_RE.search(target) or any(is_protected(norm_path(target, wd))
-                                             for _, wd in walked):
+        target = target.lstrip("&")
+        if (DATA_VAR_RE.search(target) or DYNAMIC in target or SUBST in target
+                or any(is_protected(norm_path(target, wd)) or glob_may_touch(target, wd)
+                       for _, wd in walked)):
             return "Output redirected into a protected path."
     for (parts, wd), hit in zip(walked, touched):
-        if hit or "$" in " ".join(parts):
+        joined = " ".join(parts)
+        if hit or "$" in joined or DYNAMIC in joined:
             for seg in parts:
                 if not segment_ok(strip_redirects(seg), wd):
                     return ("Command not on the read-only allowlist while touching a "
@@ -646,7 +955,7 @@ def main() -> None:
         cmd = inp.get("command")
         if not isinstance(cmd, str):
             block("Unreadable command.")
-        why = shell_verdict(cmd, cwd)
+        why = shell_verdict(cmd, cwd, ps=(tool == "PowerShell"))
         if why:
             block(why)
 

@@ -6,14 +6,20 @@
   `src/target/` instead. The same applies to the original install (`$OPENSH_GAME`).
 - A Claude Code hook (`tools/claude-hooks/guard_assets.py`) blocks writes to both; never try to
   work around it (no alternative commands, scripts or tools to get past it).
+- Second layer for `assets/` (not the original install, which the platform's launcher may need
+  to update): an NTFS deny ACL for the user's account (write, append, delete, attributes,
+  inherited by everything inside) plus a deny "delete child" on the repo folder itself, so
+  `assets/` cannot be renamed or removed as a whole. Reads and copies out work normally.
+  Check with `icacls assets` (first line shows `(DENY)`).
 - The hook is an allowlist: once a command touches a protected path, only known read-only
   commands pass. **False positives:** if a genuinely read-only action is blocked, use the
   Read/Glob/Grep tools or a read-only script in the scratchpad, and log the case in
   `mistakes.md` so the hook can be improved. Never rephrase a *write* to get past it.
 - PDFs: `pdftotext <protected pdf> <out>` is allowed when `<out>` is outside the protected
   roots or `-` (stdout). Always name the output: without it, pdftotext writes the `.txt` next
-  to the PDF, so the hook blocks it. Run one plain call per file: inside a shell `for` loop
-  the hook refuses it (it doesn't analyse loop bodies).
+  to the PDF, so the hook blocks it. Loops are fine when the variables are literal in the
+  command (`S=...; for f in a b; do pdftotext "$D/$f.pdf" "$S/$f.txt"; done`); a value the hook
+  cannot resolve (`$(...)`, `read f`) makes the output path unknown, so it is refused.
 - The hook cannot see what a started program does (a script, `cargo run`). Therefore our own
   code and tools must never open protected paths for writing; review for this.
 
@@ -22,10 +28,12 @@ Only the user can approve changing research data (e.g. removing material that is
 under the clean-room rules). Process:
 1. Claude lists the exact files/folders and why, and asks.
 2. The user approves and temporarily disables the hook themselves (moves
-   `.claude/settings.json` out of the project).
+   `.claude/settings.json` out of the project) and lifts the ACL from the repo root:
+   `icacls assets /remove:d %USERNAME%` and `icacls . /remove:d %USERNAME%`.
 3. Claude deletes exactly the approved items and verifies. Removed files are never named or
    recorded anywhere in the project (notes, docs, instructions or commit messages).
-4. Claude restores `.claude/settings.json` if asked (never commit its removal), runs the
+4. The user re-applies the ACL: `icacls assets /deny "%USERNAME%:(OI)(CI)(WD,AD,WEA,WA,DE,DC)"`
+   and `icacls . /deny "%USERNAME%:(DC)"`. Claude restores `.claude/settings.json` if asked (never commit its removal), runs the
    self-test, and probes the live hook with a command that is harmless even if it were not
    blocked: `rm -f` of a file name that does not exist in a protected folder. Never probe with
    a command that would create or change anything.

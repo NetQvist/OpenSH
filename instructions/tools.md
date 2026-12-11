@@ -19,5 +19,8 @@
   program, a message) is not shell syntax, so `>` or `|` there is not a redirect or pipe.
   Analyse such programs with their own rules instead (as for inline Python, awk and sed),
   and remember that "read-only" tools often have write features (sed `w`, awk `print > f`).
+- A guard hook is a second line of defence, not the only one: where the OS can enforce a
+  rule (ACLs on `assets/`), it should. Treat anything the hook cannot resolve (unknown
+  variables, `$(...)`, `cd $x`) as touching protected paths.
 - When fixing file encodings, convert only files that are not valid UTF-8, and grep for
   mojibake (`â€`, `Ã`) afterwards.
