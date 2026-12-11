@@ -1,10 +1,27 @@
-//! Tonemap pass: bloom mix, exposure, ACES, the 2D overlay and (for non-sRGB outputs) the
+//! Tonemap pass: bloom mix, exposure (manual × auto), ACES, the 2D overlay and (for non-sRGB outputs) the
 //! sRGB encode, into the output texture.
 
 use std::collections::HashMap;
 
 use super::{PassContext, is_srgb, sampler_entry, texture_entry, uniform_entry};
 use crate::gpu::TonemapUniforms;
+
+/// What the tonemap pass reads.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TonemapInputs<'a> {
+    /// The resolved HDR image.
+    pub hdr: &'a wgpu::TextureView,
+    /// The bloom chain's level 0 (`None` when bloom is off).
+    pub bloom: Option<&'a wgpu::TextureView>,
+    /// The 2D overlay.
+    pub overlay: &'a wgpu::TextureView,
+    /// Stands in for the bloom when it is off (unread; any float texture fits).
+    pub bloom_fallback: &'a wgpu::TextureView,
+    /// Linear clamp sampler for the bloom lookup.
+    pub sampler: &'a wgpu::Sampler,
+    /// The auto-exposure state (`vec4<f32>`, read as a uniform).
+    pub exposure_state: &'a wgpu::Buffer,
+}
 
 /// The tonemap layout, shader and uniform buffer, with one pipeline per output format
 /// (created on first use).
@@ -27,6 +44,7 @@ impl TonemapPass {
                 texture_entry(2, false),
                 texture_entry(3, true),
                 sampler_entry(4),
+                uniform_entry(5, wgpu::ShaderStages::FRAGMENT),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -90,17 +108,16 @@ impl TonemapPass {
         });
     }
 
-    /// The bind group reading the HDR image, the overlay and (when on) the bloom's level 0.
-    /// `fallback` stands in for the bloom when it is off (unread; any float texture fits).
-    pub fn bind_group(
-        &self,
-        device: &wgpu::Device,
-        hdr: &wgpu::TextureView,
-        bloom: Option<&wgpu::TextureView>,
-        overlay: &wgpu::TextureView,
-        fallback: &wgpu::TextureView,
-        sampler: &wgpu::Sampler,
-    ) -> wgpu::BindGroup {
+    /// The bind group reading the pass inputs.
+    pub fn bind_group(&self, device: &wgpu::Device, inputs: &TonemapInputs<'_>) -> wgpu::BindGroup {
+        let TonemapInputs {
+            hdr,
+            bloom,
+            overlay,
+            bloom_fallback,
+            sampler,
+            exposure_state,
+        } = *inputs;
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tonemap"),
             layout: &self.layout,
@@ -119,11 +136,15 @@ impl TonemapPass {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(bloom.unwrap_or(fallback)),
+                    resource: wgpu::BindingResource::TextureView(bloom.unwrap_or(bloom_fallback)),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: exposure_state.as_entire_binding(),
                 },
             ],
         })

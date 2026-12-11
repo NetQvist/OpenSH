@@ -13,13 +13,17 @@ use crate::bloom::{BloomSettings, chain_levels};
 use crate::bounds::Aabb;
 use crate::camera::Camera;
 use crate::context::{AdapterSummary, ContextOptions, GpuContext};
-use crate::gpu::{FrameUniforms, InstanceRaw, MaterialUniforms, TonemapUniforms, interleave};
+use crate::exposure::{ExposureReading, ExposureSettings};
+use crate::gpu::{
+    ExposureUniforms, FrameUniforms, InstanceRaw, MaterialUniforms, TonemapUniforms, interleave,
+};
 use crate::handle::{Handle, Slots};
 use crate::mipmap;
 use crate::pass::bloom::BloomPass;
+use crate::pass::exposure::ExposurePass;
 use crate::pass::forward::ForwardPass;
 use crate::pass::shadow::ShadowPass;
-use crate::pass::tonemap::TonemapPass;
+use crate::pass::tonemap::{TonemapInputs, TonemapPass};
 use crate::pass::{DEPTH_FORMAT, HDR_FORMAT, PassContext};
 use crate::resources::{GpuMaterial, GpuMesh, GpuTexture, SkyLuts};
 use crate::scene::{
@@ -95,6 +99,9 @@ pub struct FrameDesc<'a> {
     pub lighting: Lighting,
     /// Objects to draw.
     pub instances: &'a [DrawInstance],
+    /// Seconds since the previous frame, for the auto-exposure's adaptation over time.
+    /// `None` snaps the exposure to this frame's target (deterministic headless frames).
+    pub delta_time: Option<f32>,
 }
 
 /// Handles of a [`SceneDesc`] after [`Renderer::upload_scene`].
@@ -121,6 +128,7 @@ impl UploadedScene {
             camera,
             lighting: self.lighting,
             instances: &self.instances,
+            delta_time: None,
         }
     }
 }
@@ -160,6 +168,9 @@ pub struct FrameStats {
     pub shadow_draw_calls: u32,
     /// Bloom chain levels processed (0 = bloom off).
     pub bloom_levels: u32,
+    /// The auto-exposure passes ran (the exposure value itself stays on the GPU; see
+    /// [`Renderer::read_exposure`]).
+    pub auto_exposure: bool,
     /// Instances drawn.
     pub instances: u32,
     /// Triangles submitted.
@@ -190,6 +201,7 @@ pub struct Renderer {
     forward: ForwardPass,
     shadow: ShadowPass,
     bloom_pass: BloomPass,
+    exposure_pass: ExposurePass,
     tonemap: TonemapPass,
     meshes: Slots<MeshKind, GpuMesh>,
     textures: Slots<TextureKind, GpuTexture>,
@@ -206,6 +218,8 @@ pub struct Renderer {
     frame_bind_group: wgpu::BindGroup,
     sky_luts: SkyLuts,
     bloom: BloomSettings,
+    /// Sanitized; `Manual` when the adapter lacks compute shaders.
+    exposure: ExposureSettings,
     /// Linear clamp sampler for the bloom passes and the tonemap's bloom lookup.
     linear_clamp: wgpu::Sampler,
     instance_buffer: wgpu::Buffer,
@@ -251,6 +265,12 @@ impl Renderer {
         let forward = ForwardPass::new(device, samples);
         let shadow = ShadowPass::new(device, forward.material_layout(), options.shadows);
         let bloom_pass = BloomPass::new(device);
+        let compute = ctx
+            .adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS);
+        let exposure_pass = ExposurePass::new(device, compute);
         let tonemap = TonemapPass::new(device);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -281,6 +301,7 @@ impl Renderer {
             forward,
             shadow,
             bloom_pass,
+            exposure_pass,
             tonemap,
             meshes: Slots::default(),
             textures: Slots::default(),
@@ -301,6 +322,7 @@ impl Renderer {
             frame_bind_group,
             sky_luts,
             bloom: options.bloom,
+            exposure: ExposureSettings::default(),
             linear_clamp: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("linear clamp"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -392,6 +414,41 @@ impl Renderer {
     /// changes.
     pub fn set_bloom_settings(&mut self, settings: BloomSettings) {
         self.bloom = settings;
+    }
+
+    /// Exposure settings in use (sanitized; `Manual` if auto-exposure is unsupported).
+    pub fn exposure_settings(&self) -> ExposureSettings {
+        self.exposure
+    }
+
+    /// Changes the exposure control (default: [`ExposureSettings::default`], auto). Without
+    /// compute shaders on the adapter, auto falls back to manual with a warning. Switching
+    /// the mode forgets the adapted exposure (the next auto frame snaps).
+    pub fn set_exposure_settings(&mut self, settings: ExposureSettings) {
+        let mut s = settings.sanitized();
+        if s.is_auto() && !self.exposure_pass.supported() {
+            tracing::warn!("auto-exposure needs compute shaders; using manual exposure");
+            s.mode = crate::exposure::ExposureMode::Manual;
+        }
+        if s.mode != self.exposure.mode {
+            self.exposure_pass.reset(&self.ctx.queue);
+        }
+        self.exposure = s;
+    }
+
+    /// Forgets the adapted exposure, so the next auto frame snaps to its target (after a
+    /// cut or a scene change).
+    pub fn reset_exposure(&mut self) {
+        self.exposure_pass.reset(&self.ctx.queue);
+    }
+
+    /// The auto-exposure state after the last frame (blocking GPU readback: for tests and
+    /// tools, not per frame). `None` in manual mode or before the first auto frame.
+    pub fn read_exposure(&self) -> Result<Option<ExposureReading>, RenderError> {
+        if !self.exposure.is_auto() {
+            return Ok(None);
+        }
+        self.exposure_pass.read(&self.ctx.device, &self.ctx.queue)
     }
 
     /// Bloom chain levels for an output size under the current settings (0 = off).
@@ -666,6 +723,7 @@ impl Renderer {
                 self.bloom_pass
                     .chain(device, hdr, width, height, levels, &self.linear_clamp)
             },
+            |hdr| self.exposure_pass.bind_group(device, hdr),
             |hdr, bloom| self.tonemap_bind_group(hdr, bloom),
         ));
     }
@@ -677,11 +735,14 @@ impl Renderer {
     ) -> wgpu::BindGroup {
         self.tonemap.bind_group(
             &self.ctx.device,
-            hdr,
-            bloom,
-            &self.overlay_view,
-            &self.white_srgb,
-            &self.linear_clamp,
+            &TonemapInputs {
+                hdr,
+                bloom,
+                overlay: &self.overlay_view,
+                bloom_fallback: &self.white_srgb,
+                sampler: &self.linear_clamp,
+                exposure_state: self.exposure_pass.state(),
+            },
         )
     }
 
@@ -820,12 +881,20 @@ impl Renderer {
             )),
         );
         self.shadow.write_cascades(queue, &cascades);
+        let auto_exposure = self.exposure.is_auto();
+        if auto_exposure {
+            self.exposure_pass.write_uniforms(
+                queue,
+                &ExposureUniforms::new(&self.exposure, frame.delta_time),
+            );
+        }
         self.tonemap.write_uniforms(
             queue,
             &TonemapUniforms::new(
                 lighting.exposure,
                 self.overlay_size,
                 (self.bloom.strength, bloom_levels),
+                auto_exposure,
             ),
         );
         let raw: Vec<InstanceRaw> = transforms.into_iter().map(InstanceRaw::new).collect();
@@ -856,6 +925,8 @@ impl Renderer {
         // The frame graph: passes in order. Add a pass here and in documentation/rendering.md.
         self.shadow.record(encoder, &cx, cascades.len(), &mut stats);
         self.forward.record(encoder, &cx, clear, sky, &mut stats);
+        self.exposure_pass
+            .record(encoder, &cx, auto_exposure, &mut stats);
         self.bloom_pass.record(encoder, &cx, &mut stats);
         self.tonemap.record(encoder, &cx, output, output_format);
 

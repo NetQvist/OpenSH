@@ -1,13 +1,14 @@
 // Tonemap pass: HDR (resolved, linear) → display (documentation/rendering.md).
 //
-// Bloom mixed in (energy-conserving), exposure, then the ACES filmic fit by Stephen Hill (RRT+ODT approximation with the
+// Bloom mixed in (energy-conserving), exposure (manual, times the auto-exposure), then the ACES filmic fit by Stephen Hill (RRT+ODT approximation with the
 // sRGB ↔ ACEScg input/output matrices), output linear for an *_srgb target, or encoded to
 // sRGB here when the target format is not an sRGB format.
 
 override ENCODE_SRGB: bool = false;
 
 struct Params {
-    // x: exposure; y, z: overlay width and height in pixels (0 = no overlay).
+    // x: exposure; y, z: overlay width and height in pixels (0 = no overlay); w: 1 = auto
+    // exposure (multiply by 2^exposure_state.x).
     values: vec4<f32>,
     // x: weight of the scene colour, y: weight of the bloom chain (0 = no bloom).
     bloom: vec4<f32>,
@@ -19,6 +20,8 @@ struct Params {
 // Bloom chain level 0 (half resolution; the sum of all levels after upsampling).
 @group(0) @binding(3) var bloom_tex: texture_2d<f32>;
 @group(0) @binding(4) var bloom_samp: sampler;
+// Auto-exposure state (exposure.wgsl): x = exposure in EV; read only when params.values.w = 1.
+@group(0) @binding(5) var<uniform> exposure_state: vec4<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -64,7 +67,11 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let blur = textureSampleLevel(bloom_tex, bloom_samp, uv, 0.0).rgb;
         hdr_color = hdr_color * params.bloom.x + blur * params.bloom.y;
     }
-    var c = aces_fitted(max(hdr_color, vec3<f32>(0.0)) * params.values.x);
+    var exposure = params.values.x;
+    if params.values.w > 0.5 {
+        exposure *= exp2(exposure_state.x);
+    }
+    var c = aces_fitted(max(hdr_color, vec3<f32>(0.0)) * exposure);
     if pos.x < params.values.y && pos.y < params.values.z {
         let o = textureLoad(overlay, vec2<i32>(pos.xy), 0);
         c = mix(c, o.rgb, o.a);

@@ -12,6 +12,8 @@ pub(crate) struct FrameTargets {
     pub depth: wgpu::TextureView,
     /// Bloom mip chain; `None` when bloom is off.
     pub bloom: Option<BloomChain>,
+    /// Auto-exposure input (the resolved HDR image); `None` without compute shaders.
+    pub exposure_bind_group: Option<wgpu::BindGroup>,
     pub tonemap_bind_group: wgpu::BindGroup,
 }
 
@@ -26,14 +28,16 @@ pub(crate) struct BloomChain {
 
 impl FrameTargets {
     /// Creates the targets for a `width`×`height` output. `bloom` builds the chain from the
-    /// resolved HDR view when `levels > 0`; `tonemap_bind_group` builds the final bind group
-    /// from the HDR view and the chain's level 0.
+    /// resolved HDR view when `levels > 0`; `exposure` builds the auto-exposure bind group
+    /// from the HDR view; `tonemap_bind_group` builds the final bind group from the HDR view
+    /// and the chain's level 0.
     pub fn new(
         device: &wgpu::Device,
         (width, height): (u32, u32),
         samples: u32,
         levels: u32,
         bloom: impl FnOnce(&wgpu::TextureView) -> BloomChain,
+        exposure: impl FnOnce(&wgpu::TextureView) -> Option<wgpu::BindGroup>,
         tonemap_bind_group: impl FnOnce(
             &wgpu::TextureView,
             Option<&wgpu::TextureView>,
@@ -80,6 +84,7 @@ impl FrameTargets {
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
         let bloom = (levels > 0).then(|| bloom(&hdr));
+        let exposure_bind_group = exposure(&hdr);
         let tonemap_bind_group = tonemap_bind_group(&hdr, bloom.as_ref().map(|b| &b.views[0]));
         Self {
             width,
@@ -88,6 +93,7 @@ impl FrameTargets {
             hdr,
             depth,
             bloom,
+            exposure_bind_group,
             tonemap_bind_group,
         }
     }

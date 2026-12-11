@@ -3,11 +3,13 @@
 
 use glam::{Mat4, Vec3, Vec4};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y, Orbit};
+use opensh_render::exposure::{ExposureSettings, adapt, target_ev};
 use opensh_render::primitives::{cuboid, quad};
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    AlphaMode, Background, BloomSettings, ColorSpace, Lighting, MaterialDesc, RenderError,
-    Renderer, RendererOptions, SceneDesc, ShadowSettings, SkyDesc, TextureData, TextureRef, demo,
+    AlphaMode, Background, BloomSettings, ColorSpace, FrameDesc, Lighting, MaterialDesc,
+    RenderError, Renderer, RendererOptions, SceneDesc, ShadowSettings, SkyDesc, TextureData,
+    TextureRef, demo,
 };
 
 fn renderer() -> Option<Renderer> {
@@ -61,8 +63,10 @@ fn front_camera() -> Camera {
 #[test]
 fn gpu_render_masked_quad_pixels() {
     let Some(mut r) = renderer() else { return };
-    // Exact pixel comparisons: no glow spilling across edges.
+    // Exact pixel comparisons: no glow spilling across edges, and the same exposure for
+    // the two views (auto-exposure would meter them differently).
     r.set_bloom_settings(BloomSettings::OFF);
+    r.set_exposure_settings(ExposureSettings::MANUAL);
     let scene = r.upload_scene(&masked_quad_scene()).unwrap();
     let img = r
         .render_image(&scene.frame(front_camera()), 64, 64)
@@ -99,9 +103,13 @@ fn gpu_render_demo_deterministic() {
     let scene = r.upload_scene(&desc).unwrap();
     let cam = Orbit::frame(scene.bounds, 0.3, 0.5, DEFAULT_FOV_Y, 16.0 / 9.0)
         .camera(scene.bounds.radius());
+    // Auto-exposure (the default) is on: its histogram must be deterministic too.
+    assert!(r.exposure_settings().is_auto());
     let a = r.render_image(&scene.frame(cam), 160, 90).unwrap();
+    let ea = r.read_exposure().unwrap();
     let b = r.render_image(&scene.frame(cam), 160, 90).unwrap();
     assert_eq!(a, b);
+    assert_eq!(ea, r.read_exposure().unwrap());
     let distinct: std::collections::HashSet<[u8; 4]> = (0..90)
         .flat_map(|y| (0..160).map(move |x| (x, y)))
         .map(|(x, y)| a.pixel(x, y))
@@ -203,6 +211,8 @@ fn shadow_camera() -> Camera {
 }
 
 fn render_shadow_scene(r: &mut Renderer, shadows: ShadowSettings) -> opensh_render::RgbaImage {
+    // Compares lit and shadowed renders pixel by pixel: one fixed exposure for both.
+    r.set_exposure_settings(ExposureSettings::MANUAL);
     r.set_shadow_settings(shadows);
     let scene = r.upload_scene(&shadow_scene()).unwrap();
     r.render_image(&scene.frame(shadow_camera()), 64, 64)
@@ -310,4 +320,142 @@ fn gpu_render_bloom_spreads_the_sun() {
     r.set_bloom_settings(BloomSettings::default());
     let again = r.render_image(&scene.frame(cam), 128, 128).unwrap();
     assert!(again == glare, "two renders with bloom differ");
+}
+
+/// A grey wall filling the view, lit head-on; `scale` multiplies every light.
+fn wall_scene(scale: f32) -> SceneDesc {
+    let l = Lighting::default();
+    let mut s = SceneDesc {
+        lighting: Lighting {
+            direction_to_sun: Vec3::new(0.3, 0.4, 1.0).normalize(),
+            sun_color: l.sun_color * scale,
+            sky_color: l.sky_color * scale,
+            ground_color: l.ground_color * scale,
+            background: Background::Color(Vec3::new(0.35, 0.45, 0.60) * scale),
+            ..l
+        },
+        ..Default::default()
+    };
+    let wall = s.add_mesh(quad(Vec3::ZERO, Vec3::X * 4.0, Vec3::Y * 4.0, 1.0));
+    let mat = s.add_material(MaterialDesc {
+        base_color_factor: Vec4::new(0.5, 0.5, 0.5, 1.0),
+        ..Default::default()
+    });
+    s.add_instance(wall, mat, Mat4::IDENTITY);
+    s
+}
+
+fn mean_luminance(img: &opensh_render::RgbaImage) -> f32 {
+    let n = (img.width * img.height) as f32;
+    img.pixels
+        .chunks_exact(4)
+        .map(|p| luminance([p[0], p[1], p[2], p[3]]))
+        .sum::<f32>()
+        / n
+}
+
+#[test]
+fn gpu_render_exposure_brightens_dark_scenes() {
+    let Some(mut r) = renderer() else { return };
+    r.set_bloom_settings(BloomSettings::OFF);
+    let settings = r.exposure_settings();
+    assert!(settings.is_auto(), "auto-exposure is the default");
+    let bright = r.upload_scene(&wall_scene(1.0)).unwrap();
+    let dark = r.upload_scene(&wall_scene(1.0 / 16.0)).unwrap();
+    let cam = front_camera();
+
+    let bright_img = r.render_image(&bright.frame(cam), 64, 64).unwrap();
+    assert!(r.last_frame_stats().auto_exposure);
+    let bright_ev = r.read_exposure().unwrap().expect("auto frame rendered");
+    let dark_img = r.render_image(&dark.frame(cam), 64, 64).unwrap();
+    let dark_ev = r.read_exposure().unwrap().unwrap();
+    eprintln!("bright {bright_ev:?}\ndark {dark_ev:?}");
+
+    // Every light is 4 EV lower: the meter sees it (to a histogram bin), the exposure makes
+    // up `adaptation_strength` of it, and the GPU agrees with the CPU formula.
+    assert!((bright_ev.metered_log2 - dark_ev.metered_log2 - 4.0).abs() < 0.2);
+    for e in [bright_ev, dark_ev] {
+        assert!((e.target_ev - target_ev(e.metered_log2, &settings)).abs() < 1e-4);
+        assert_eq!(e.exposure_ev, e.target_ev, "no delta time: snapped");
+    }
+    let gained = dark_ev.exposure_ev - bright_ev.exposure_ev;
+    assert!(
+        (gained - 4.0 * settings.adaptation_strength).abs() < 0.2,
+        "{gained}"
+    );
+
+    r.set_exposure_settings(ExposureSettings::MANUAL);
+    assert_eq!(r.read_exposure().unwrap(), None);
+    let dark_manual = r.render_image(&dark.frame(cam), 64, 64).unwrap();
+    assert!(!r.last_frame_stats().auto_exposure);
+    let (b, d, dm) = (
+        mean_luminance(&bright_img),
+        mean_luminance(&dark_img),
+        mean_luminance(&dark_manual),
+    );
+    eprintln!("mean luminance: bright {b}, dark auto {d}, dark manual {dm}");
+    assert!(d > 1.2 * dm, "auto brightens the dark scene: {d} vs {dm}");
+    assert!(d < b, "but it stays darker than the bright one: {d} vs {b}");
+}
+
+#[test]
+fn gpu_render_exposure_manual_is_plain_multiplier() {
+    let Some(mut r) = renderer() else { return };
+    let scene = r.upload_scene(&wall_scene(1.0)).unwrap();
+    let cam = front_camera();
+    r.set_exposure_settings(ExposureSettings::MANUAL);
+    let manual = r.render_image(&scene.frame(cam), 64, 64).unwrap();
+    // Auto pinned to 0 EV multiplies by exactly 1: the same image as manual, so manual
+    // keeps the pre-auto-exposure output bit for bit.
+    r.set_exposure_settings(ExposureSettings {
+        min_ev: 0.0,
+        max_ev: 0.0,
+        ..ExposureSettings::AUTO
+    });
+    let pinned = r.render_image(&scene.frame(cam), 64, 64).unwrap();
+    assert_eq!(r.read_exposure().unwrap().unwrap().exposure_ev, 0.0);
+    assert!(manual == pinned, "manual differs from auto at 0 EV");
+    // The scene's own exposure multiplier still applies in manual mode.
+    r.set_exposure_settings(ExposureSettings::MANUAL);
+    let mut frame = scene.frame(cam);
+    frame.lighting.exposure = 2.0;
+    let brighter = r.render_image(&frame, 64, 64).unwrap();
+    assert!(mean_luminance(&brighter) > mean_luminance(&manual) + 10.0);
+}
+
+#[test]
+fn gpu_render_exposure_adapts_over_time() {
+    let Some(mut r) = renderer() else { return };
+    let settings = r.exposure_settings();
+    let bright = r.upload_scene(&wall_scene(1.0)).unwrap();
+    let dark = r.upload_scene(&wall_scene(1.0 / 16.0)).unwrap();
+    let cam = front_camera();
+    r.render_image(&bright.frame(cam), 64, 64).unwrap();
+    let start = r.read_exposure().unwrap().unwrap();
+    // Into the dark: the exposure rises by one adaptation step, not all the way.
+    let step = |scene: &opensh_render::UploadedScene, r: &mut Renderer| {
+        let frame = FrameDesc {
+            delta_time: Some(0.25),
+            ..scene.frame(cam)
+        };
+        r.render_image(&frame, 64, 64).unwrap();
+        r.read_exposure().unwrap().unwrap()
+    };
+    let e1 = step(&dark, &mut r);
+    let expect = adapt(start.exposure_ev, e1.target_ev, 0.25, &settings);
+    eprintln!("{start:?} -> {e1:?} (expected {expect})");
+    assert!(e1.exposure_ev > start.exposure_ev && e1.exposure_ev < e1.target_ev);
+    assert!((e1.exposure_ev - expect).abs() < 1e-4);
+    let e2 = step(&dark, &mut r);
+    assert!(e2.exposure_ev > e1.exposure_ev && e2.exposure_ev < e2.target_ev);
+    // Back into the light: darkening covers a larger share of the gap per step.
+    let e3 = step(&bright, &mut r);
+    assert!((e3.exposure_ev - adapt(e2.exposure_ev, e3.target_ev, 0.25, &settings)).abs() < 1e-4);
+    let up = (e1.exposure_ev - start.exposure_ev) / (e1.target_ev - start.exposure_ev);
+    let down = (e2.exposure_ev - e3.exposure_ev) / (e2.exposure_ev - e3.target_ev);
+    assert!(down > up, "down {down} vs up {up}");
+    // A reset snaps the next frame.
+    r.reset_exposure();
+    let e4 = step(&dark, &mut r);
+    assert_eq!(e4.exposure_ev, e4.target_ev);
 }

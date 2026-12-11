@@ -30,6 +30,9 @@
   and shadow keys and flags (`documentation/rendering.md`).
 - Renderer frame graph (2026-12-11): one module per pass and an explicit ordered pass list
   (shadow, forward + sky, bloom, tonemap); byte-identical output.
+- Auto-exposure (2026-12-11): GPU luminance histogram, trimmed log average, partial
+  adaptation (strength 0.6) and eye-like temporal adaptation; no CPU readback in the frame;
+  instant (deterministic) without a frame delta time; Manual mode reproduces the old output.
 - Animation v1 (2026-12-11): node keyframe clips from controller tracks (427/576/504 clips
   load and sample in stock/OAE/GWX; pivot and quaternion rules verified against node
   transforms). Units bind their gun traverse/elevation clips through `ExtAnimCtl`; the viewer
@@ -58,7 +61,7 @@ phases, but the roadmap lists what must be designed for them now).
 5. ~~`opensh-render` + `opensh-viewer`: headless render of a stock U-boat (milestone)~~ done.
 6. Phase 1 remainder: ~~try the viewer interactively~~ done; ~~first ADR 0009 passes
    (shadows, sky)~~ done; auto-exposure (the physically based sky makes shaded sides dark at
-   exposure 1); ~~a small frame graph~~ done; node animation from the controller tracks;
+   exposure 1) ~~done~~; ~~a small frame graph~~ done; node animation from the controller tracks;
    Phase 2 (world) started: ~~coordinates, terrain, coastlines~~, ~~astronomy~~ done; ocean.
 7. Vertical slice (Phase 3 start, `documentation/simulation.md`): one VIIC, one merchant,
    torpedoes, played in the `opensh` executable.

@@ -5,6 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec4};
 
 use crate::camera::Camera;
+use crate::exposure::{ExposureSettings, KEY};
 use crate::scene::{Background, Lighting, MeshData};
 use crate::shadow::{Cascade, MAX_CASCADES};
 
@@ -204,8 +205,9 @@ pub(crate) struct TonemapUniforms {
 
 impl TonemapUniforms {
     /// `overlay` is the overlay image size in pixels ((0, 0) = no overlay); `bloom` is the
-    /// strength and the chain's level count (strength 0 or no levels = no bloom).
-    pub fn new(exposure: f32, overlay: (u32, u32), bloom: (f32, u32)) -> Self {
+    /// strength and the chain's level count (strength 0 or no levels = no bloom); with
+    /// `auto_exposure` the metered exposure (state buffer) multiplies `exposure`.
+    pub fn new(exposure: f32, overlay: (u32, u32), bloom: (f32, u32), auto_exposure: bool) -> Self {
         let (strength, levels) = bloom;
         // The upsampled chain holds the sum of all levels; mixing with the average keeps the
         // total energy: scene × (1 − s) + average × s.
@@ -216,8 +218,55 @@ impl TonemapUniforms {
             (1.0, 0.0)
         };
         Self {
-            values: Vec4::new(exposure, overlay.0 as f32, overlay.1 as f32, 0.0).to_array(),
+            values: Vec4::new(
+                exposure,
+                overlay.0 as f32,
+                overlay.1 as f32,
+                if auto_exposure { 1.0 } else { 0.0 },
+            )
+            .to_array(),
             bloom: [scene, blur, 0.0, 0.0],
+        }
+    }
+}
+
+/// `Params` uniform in `exposure.wgsl`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub(crate) struct ExposureUniforms {
+    /// Low and high percentile, log2(KEY), delta time (< 0 = snap).
+    pub meter: [f32; 4],
+    /// Min and max EV, brighten and darken speed.
+    pub limits: [f32; 4],
+    /// Centre weight, adaptation strength, compensation (EV), unused.
+    pub metering: [f32; 4],
+}
+
+impl ExposureUniforms {
+    /// `settings` must be sanitized; `delta_time` `None` snaps to the target.
+    pub fn new(settings: &ExposureSettings, delta_time: Option<f32>) -> Self {
+        let dt = delta_time
+            .filter(|d| d.is_finite())
+            .map_or(-1.0, |d| d.max(0.0));
+        Self {
+            meter: [
+                settings.low_percentile,
+                settings.high_percentile,
+                KEY.log2(),
+                dt,
+            ],
+            limits: [
+                settings.min_ev,
+                settings.max_ev,
+                settings.brighten_speed,
+                settings.darken_speed,
+            ],
+            metering: [
+                settings.center_weight,
+                settings.adaptation_strength,
+                settings.compensation_ev,
+                0.0,
+            ],
         }
     }
 }
@@ -237,6 +286,8 @@ mod tests {
             CASCADE_STRIDE
         );
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 32);
+        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 32);
+        assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
     }
 
     #[test]

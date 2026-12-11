@@ -6,7 +6,7 @@ Design of `opensh-render` (library) and `opensh-viewer` (thin executable). Rules
 
 Status: **v2** — forward HDR renderer with one sun, cascaded sun shadow maps, a physically
 based sky (atmosphere) as background with matching daylight, hemispheric ambient, MSAA,
-bloom, ACES tonemap, offscreen readback and window output sharing one drawing path.
+bloom, histogram auto-exposure, ACES tonemap, offscreen readback and window output sharing one drawing path.
 
 ## Conventions
 
@@ -18,8 +18,8 @@ bloom, ACES tonemap, offscreen readback and window output sharing one drawing pa
 | Camera | Looks along local −Z, up +Y. `Camera { position, rotation: Quat, fov_y, near, far }`. Vertical FOV fixed, horizontal follows the aspect (Hor+, ADR 0008). |
 | Depth | **Reverse-Z**: near → 1, far → 0, `Depth32Float`, compare `Greater`, clear 0. Near precision problems disappear for large view distances (open sea). |
 | Colour | All lighting in linear RGB. Colour textures are `Rgba8UnormSrgb` (decoded by the sampler); `ColorSpace::Linear` textures use `Rgba8Unorm`. The HDR target is `Rgba16Float`; the tonemapper writes to an sRGB target (or encodes itself if the target is not sRGB). |
-| Units | Lighting is in relative linear units (sun ≈ 3, sky ≈ 0.3–0.5, exposure 1). Physical units (lux, EV100) come with auto-exposure. |
-| Determinism | No time-dependent input; batching uses stable sorts. Two renders of the same frame are byte-identical (checked by the viewer and by `gpu_render_demo_deterministic`). |
+| Units | Lighting is in relative linear units (sun ≈ 3, sky ≈ 0.3–0.5). Exposure values are EV = log2 of the multiplier before tonemapping, on top of `Lighting::exposure` ("Exposure"); physical units (lux, EV100) are not used yet. |
+| Determinism | No time-dependent input unless the frame carries a delta time (auto-exposure adaptation); batching uses stable sorts; the exposure histogram uses integer atomics. Two renders of the same frame are byte-identical (checked by the viewer and by `gpu_render_demo_deterministic`). |
 
 ## Scene API
 
@@ -48,14 +48,19 @@ GPU side (`Renderer`):
 | `Renderer::new(RendererOptions)` | Context (backend choice + fallback), pipelines, samplers, sky tables, shadow map (`RendererOptions::shadows`). No window. |
 | `set_shadow_settings(ShadowSettings)` / `shadow_settings()` | Sun shadow quality at run time (reallocates the shadow map when cascades or resolution change). |
 | `set_bloom_settings(BloomSettings)` / `bloom_settings()` | Bloom strength and chain length at run time (`RendererOptions::bloom` at start). |
+| `set_exposure_settings(ExposureSettings)` / `exposure_settings()` | Manual or auto exposure and its tuning ("Exposure"); default `ExposureSettings::AUTO`. |
+| `reset_exposure()` / `read_exposure()` | Forget the adapted exposure (next frame snaps, e.g. after a cut); blocking readback of the exposure state (tests, tools; not per frame). |
 | `add_mesh / add_texture / add_material` → handle | Retained uploads; generational handles (`MeshHandle`, `TextureHandle`, `MaterialHandle`) detect stale use. |
 | `remove_*`, `release_scene` | Free resources (slots are reused; textures stay alive while a material uses them). |
 | `upload_scene(&SceneDesc)` → `UploadedScene` | Validates and uploads a whole scene; keeps handles, instances, lighting, bounds. |
 | `render_image(&FrameDesc, w, h)` → `RgbaImage` | Headless frame + blocking readback (sRGB RGBA8, top-left origin). |
 | `create_surface(target, w, h)` → `WindowSurface`; `render_to_surface` | Window output (any `wgpu::SurfaceTarget`, e.g. `Arc<winit::Window>`); same frame code. |
-| `last_frame_stats()` | Draw calls, instances, triangles, shadow cascades and shadow draw calls, bloom levels, CPU record time. |
+| `last_frame_stats()` | Draw calls, instances, triangles, shadow cascades and shadow draw calls, bloom levels, whether auto-exposure ran, CPU record time. |
 
-`FrameDesc { camera, lighting, instances: &[DrawInstance] }` is all that varies per frame.
+`FrameDesc { camera, lighting, instances: &[DrawInstance], delta_time: Option<f32> }` is all
+that varies per frame; `UploadedScene::frame` sets `delta_time: None` (the exposure snaps to
+the frame's target, so headless frames are deterministic). A window loop passes the seconds
+since its previous frame for eye-like adaptation.
 Camera helpers: `Camera::look_at`, `Orbit { target, yaw, pitch, distance, fov_y }` with
 `Orbit::frame(bounds, yaw, pitch, fov_y, aspect)` (smallest distance at which all box corners
 fit, 5 % margin), `rotate`, `zoom`, `camera(scene_radius)` (near/far from distance and scene
@@ -65,7 +70,7 @@ towards +X; positive pitch is above the target.
 ## Frame and passes
 
 Code layout: each pass is a module under `src/pass/` (`shadow`, `forward` with the sky,
-`bloom`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
+`exposure`, `bloom`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
 `PassContext` (the frame targets, draw batches, mesh and material slots, instance buffer and
 frame bind group). The size-dependent transient targets live in `FrameTargets`
 (`targets.rs`). `Renderer::encode_frame` first prepares the frame on the CPU (resolve items,
@@ -74,9 +79,10 @@ batches, cascades, uniform writes), then calls the passes as an explicit ordered
 graph and no target aliasing yet; a new pass is added to that list and to this section.
 
 ```
-build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► bloom chain ─► tonemap pass ─► output
-fit_cascades (CPU)     Depth32F array      opaque, mask, sky, blend          down ×N, up ×N−1  bloom mix,     sRGB RGBA8 (offscreen
-                       (1 layer each)      Rgba16Float ×4 + Depth32F ×4      Rgba16Float mips  exposure, ACES + readback) or swapchain
+build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► exposure ─► bloom chain ─► tonemap pass ─► output
+fit_cascades (CPU)     Depth32F array      opaque, mask, sky, blend          histogram,  down ×N,      bloom mix,     sRGB RGBA8 (offscreen
+                       (1 layer each)      Rgba16Float ×4 + Depth32F ×4      reduce      up ×N−1       exposure, ACES + readback) or swapchain
+                                                                             (compute)   Rgba16Float
 ```
 
 Group 0 of the forward and sky shaders is the frame (`shaders/frame.wgsl`, prepended to both
@@ -111,8 +117,10 @@ sun, ambient, cascade matrices and splits, sky ray matrix, sky inputs), the shad
      is used instead.
    - Blend (stub): premultiplied "over", no depth write, per-instance back-to-front order;
      no order-independent transparency. Drawn after the sky, so it blends over it.
-4. **Bloom** (`shaders/bloom.wgsl`): see "Bloom".
-5. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure, ACES filmic fit
+4. **Exposure** (`shaders/exposure.wgsl`, compute): see "Exposure". Skipped in manual mode.
+5. **Bloom** (`shaders/bloom.wgsl`): see "Bloom".
+6. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure (`Lighting::exposure`
+   × the auto-exposure state in auto mode), ACES filmic fit
    (S. Hill: input/output matrices + RRT/ODT rational fit), written to an sRGB target. One pipeline per output format,
    created on first use.
 
@@ -162,6 +170,60 @@ default 0.04 and 7 levels; `strength` 0 (`BloomSettings::OFF`) skips every pass.
 - Cost: 7 + 6 small full-screen passes; the Type VIIC frame + readback stayed ≈ 1.2 ms at
   1280×720 on the reference GPU.
 
+## Exposure
+
+Physically based auto-exposure (ADR 0009), as a camera or the eye does it: meter the
+frame's luminance, expose it towards mid-grey, adapt over time (`opensh_render::exposure`,
+`src/pass/exposure.rs`, `shaders/exposure.wgsl`). No CPU readback in the frame path: the
+result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
+
+- **Histogram** (compute, 16×16 threads, one pixel each): luminance (Rec. 709) of the
+  resolved HDR image, before bloom, into 256 bins: bin 0 for everything below 2^−20 (black,
+  NaN), bins 1–255 evenly over log2 luminance −20 … +16 (`HISTOGRAM_MIN_LOG2`,
+  `HISTOGRAM_RANGE_LOG2`: a moonless night to above the capped sun disc on the renderer's
+  scale, 0.14 EV per bin). Each workgroup counts into shared-memory atomics, then adds its
+  non-zero bins to the global histogram. **Centre-weighted** metering: a pixel counts
+  2 + round(2 × `center_weight` × (1 − r²)) (r = distance from the centre over the inscribed
+  ellipse), so the centre counts up to 1 + `center_weight` times the edges; integer weights
+  keep the sums exact and independent of thread order (`center_weight` ≤ 3 keeps a 16384²
+  image below 2^32).
+- **Reduce** (one workgroup): the bins go to shared memory, then one thread walks them in
+  order: the weighted average of log2 luminance between the `low_percentile` and
+  `high_percentile` pixel shares (`trimmed_mean_log2`; drops black sea and the sun disc).
+  Target exposure in EV: `clamp(adaptation_strength × (log2 0.18 − metered) +
+  compensation_ev, min_ev, max_ev)`. With `adaptation_strength` < 1 only part of a
+  brightness change is made up, so dusk and night stay darker than day (as the eye sees
+  them) instead of all scenes ending at the same grey.
+- **Adaptation**: with `FrameDesc::delta_time` = Some(dt), `ev += (target − ev) × (1 −
+  e^(−dt × speed))` in EV, `brighten_speed` (1/s) when the exposure rises (into the dark:
+  slow, like the eye), `darken_speed` when it falls (into the light: fast). With `None`, at
+  the first auto frame and after `reset_exposure` or a mode change, the exposure snaps to
+  the target.
+- **Determinism**: integer atomics and a fixed-order serial walk; the same frame gives the
+  same exposure and byte-identical images run to run (`gpu_render_demo_deterministic`).
+- **CPU copies** of the math in `exposure.rs` (`histogram_bin`, `bin_log2`, `pixel_weight`,
+  `trimmed_mean_log2`, `target_ev`, `adapt`) are what the unit tests check and what the GPU
+  tests compare the readback with; change them together with the shader.
+- **Manual mode** (`ExposureSettings::MANUAL`) records no exposure passes; the tonemap uses
+  `Lighting::exposure` alone, exactly as before auto-exposure
+  (`gpu_render_exposure_manual_is_plain_multiplier`). In auto mode `Lighting::exposure` is an extra multiplier on top
+  (the viewer's `--exposure`).
+- **Fallback**: an adapter without compute shaders (`DownlevelFlags::COMPUTE_SHADERS`) runs
+  manual with a logged warning when auto is requested.
+- **Defaults** (`ExposureSettings::AUTO`), tuned on screenshots of the demo and the stock
+  Type VIIC: compensation −1 EV, EV range −4 … +8, percentiles 0.15 / 0.98, centre weight 2,
+  adaptation strength 0.6, brighten 1/s, darken 3/s. Result: the default noon view meters at
+  0.0 EV (unchanged look from exposure 1, sunlit hull not blown out), the demo +0.1 EV, a low
+  sun facing the camera +0.9 EV, a sunlit hull over a dark sea at 12° sun +1.6 EV, sunset
+  (2°) +3.1 EV, twilight (−3°) +7.1 EV (dark: a dim hull under a pink sky).
+- **Not reported** in `FrameStats` (that would need a readback); `FrameStats::auto_exposure`
+  only says the passes ran. `read_exposure()` reads the state (applied EV, metered log2
+  luminance, target EV) for tests and tools.
+- Cost: two dispatches (8 100 + 1 workgroups at 1920×1080) and a buffer clear; within
+  measurement noise (≤ 0.25 ms) on the reference GPU (`stress_render_exposure_cost`).
+- **Not yet**: physical units (EV100 from lux), a local (per-region) exposure or exposure
+  fusion, metering that ignores the 2D overlay areas, a debug histogram view.
+
 ## Sky
 
 A physically based clear-sky atmosphere (`opensh_render::sky`, `shaders/sky.wgsl`), after
@@ -195,8 +257,8 @@ profile around 25 km).
   height, including twilight. ≈ 0.15 ms per call once the tables exist.
 - **Units**: `SkyDesc::sun_illuminance` defaults to 3.4 (white), which gives a noon sun colour
   close to the v1 default. A clear sky is physically much darker than sunlit surfaces (the
-  shaded side of a hull gets ≈ 5–20 % of the sunlit side); until auto-exposure lands the
-  viewer has `--exposure`.
+  shaded side of a hull gets ≈ 5–20 % of the sunlit side); auto-exposure ("Exposure")
+  brightens such views, `--exposure` in the viewer multiplies on top.
 - **Not yet**: aerial perspective on geometry, clouds, moon and stars, sun position from
   date/time/latitude (comes from the simulation, ADR 0009), a sky-view table for a cheaper
   per-pixel cost on weak GPUs (the cheap path today is `Background::Color`).
@@ -240,7 +302,8 @@ opens. `--fly` starts in fly mode,
 **Light** (viewer `light.rs`): the viewer ignores a scene's own lighting and uses
 `Lighting::daylight` for its sun. Flags: `--sun-azimuth` (default 150°) and `--sun-elevation`
 (default 40°; negative for twilight), `--sun-radius` (apparent disc radius in degrees),
-`--no-sky` (flat background, same daylight), `--exposure`, `--bloom` (strength, 0 = off),
+`--no-sky` (flat background, same daylight), `--exposure` (multiplier on top of the
+auto-exposure), `--bloom` (strength, 0 = off),
 `--shadows N` (cascades, 0 = off), `--shadow-resolution`, `--shadow-distance`. Keys: `[`/`]`
 turn the sun by 15°, `-`/`=` lower/raise it by 5°, `B` sky or flat background, `H` shadows
 on/off, `G` glare (bloom) on/off; the current state shows in the overlay.
@@ -281,20 +344,27 @@ triangles): upload ≈ 3–20 ms, second frame + readback ≈ 2–15 ms, CPU rec
   half red, back face culled), demo determinism, stale handles and bad sizes, the no-adapter
   error, a box's shadow darkens the ground under it and nothing else, shadow determinism,
   the sky background (blue, a vertical gradient), bloom brightens the sky around the sun
-  (and off means no passes; deterministic). The masked-quad test runs with bloom off, as it
-  compares exact pixels. All skip cleanly without an adapter.
+  (and off means no passes; deterministic), auto-exposure (a scene with every light 4 EV
+  lower meters 4 EV darker and gets `adaptation_strength` × 4 EV more exposure, matching the
+  CPU formula; manual is exactly auto pinned at 0 EV; adaptation steps follow `adapt`, and
+  darkening is faster; reset snaps). The masked-quad and shadow tests run in manual
+  exposure (and the masked quad with bloom off), as they compare exact pixels across
+  renders. All skip cleanly without an adapter.
+- Unit tests for the exposure math (bins, trimmed mean, centre weights, target EV,
+  adaptation, sanitising settings).
+- `tests/stress_render.rs` (`#[ignore]`): `stress_render_exposure_cost`, manual vs auto
+  frame time at 1920×1080.
 
 ## Path to ADR 0009
 
 The structure is meant to grow, not be replaced:
 
-- **Passes**: the frame is shadow cascades → forward (with sky) → resolve → bloom →
-  tonemap. Next passes slot in between: depth pre-pass before forward; aerial perspective on
-  geometry; ocean as its own pass; auto-exposure (histogram compute) and colour grading
-  before/inside tonemapping; TAA/upscaling replacing MSAA resolve. A small frame-graph
-  (named transient targets, per-pass bind-group layouts) should replace the hand-written
-  `encode_frame` with the next pass (there are four now: shadows, forward with sky, bloom,
-  tonemap).
+- **Passes**: the frame is shadow cascades → forward (with sky) → resolve → exposure
+  (histogram compute) → bloom → tonemap. Next passes slot in between: depth pre-pass before
+  forward; aerial perspective on geometry; ocean as its own pass; colour grading inside
+  tonemapping; TAA/upscaling replacing MSAA resolve. A small frame-graph (named transient
+  targets, per-pass bind-group layouts) should replace the hand-written `encode_frame` with
+  the next pass (there are five now: shadows, forward with sky, exposure, bloom, tonemap).
 - **Materials**: `MaterialDesc` gets normal/roughness/emissive maps and the legacy → PBR
   mapping lives in `opensh-assets`. Light maps stay a multiplier on diffuse.
 - **Lighting**: `Lighting` becomes sun + moon from simulation state; the hemisphere colours

@@ -342,7 +342,7 @@ impl<T> MaterialDesc<T> {
 
 /// Scene lighting, v1: one directional sun plus a hemispheric ambient term. Values are
 /// relative linear-RGB radiometric units (1.0 = "bright white" before exposure); physical
-/// units come with auto-exposure (ADR 0009).
+/// units (ADR 0009) are not used yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Lighting {
     /// Unit direction from the scene towards the sun (engine frame).
@@ -355,7 +355,8 @@ pub struct Lighting {
     pub ground_color: Vec3,
     /// What empty pixels show.
     pub background: Background,
-    /// Exposure multiplier applied before tonemapping.
+    /// Exposure multiplier applied before tonemapping; with auto-exposure
+    /// ([`crate::ExposureSettings`]) a manual adjustment on top of the metered exposure.
     pub exposure: f32,
 }
 
