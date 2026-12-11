@@ -1,0 +1,411 @@
+//! Visual effects input (`documentation/rendering.md`, "Effects"; ADR 0009 "Ocean" and
+//! "Weather"): ship wakes and torpedo tracks on the sea, explosions and water columns, fire
+//! and smoke.
+//!
+//! Engine-neutral: the caller (the game) describes what is happening this frame in plain
+//! values in the render frame (ADR 0011/0014: local metres, +Y up), and the renderer draws
+//! it. Nothing here accumulates state between frames: every particle is a seeded function
+//! of its age and of [`EffectsFrame::time`], so a frame renders the same whatever came
+//! before it (headless screenshots are byte-identical, and a frame can be re-rendered).
+//!
+//! - Wakes are drawn by the ocean pass (`shaders/ocean.wgsl`): an analytic Kelvin wave
+//!   pattern behind each hull (normal perturbation), bow-wave and side-wash foam, and a
+//!   turbulent foam trail along the recent track that widens and fades with age. Without
+//!   an ocean ([`crate::Renderer::set_ocean`]) wakes are not drawn.
+//! - Explosions, water columns, smoke and flames are camera-facing billboards drawn after
+//!   the forward pass (soft against the depth buffer, lit by sun and sky, emissive in HDR).
+
+pub(crate) mod particles;
+pub(crate) mod sprites;
+pub(crate) mod wake;
+
+use glam::{Vec2, Vec3};
+
+/// Everything the effects show in one frame ([`crate::Renderer::set_effects`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EffectsFrame<'a> {
+    /// Seconds on any fixed clock (simulation time); drives smoke emission and flicker. The
+    /// same time and inputs give the same picture.
+    pub time: f64,
+    /// Wind at about 10 m above the sea (m/s, render frame; only x and z are used): smoke
+    /// drifts with it.
+    pub wind: Vec3,
+    /// Hulls and torpedoes moving through the water.
+    pub wakes: &'a [Wake<'a>],
+    /// Short-lived events: explosions, water columns, splashes.
+    pub points: &'a [PointEffect],
+    /// Continuous smoke sources: funnels and fires.
+    pub smoke: &'a [SmokeEmitter],
+}
+
+/// A hull or torpedo moving through the water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wake<'a> {
+    /// Hull centre at the waterline (render frame, metres); y is ignored for surface hulls.
+    pub position: Vec3,
+    /// Compass heading in radians: 0 = towards −Z, π/2 = towards +X (as
+    /// [`crate::sky::sun_direction`]'s azimuth).
+    pub heading: f32,
+    /// Speed through the water (m/s).
+    pub speed: f32,
+    /// Hull beam (m); for a torpedo its diameter.
+    pub beam: f32,
+    /// Hull length (m).
+    pub length: f32,
+    /// What makes the wake.
+    pub kind: WakeKind,
+    /// Recent track, newest first: hull-centre positions with their age. Empty = a straight
+    /// track along the current heading at the current speed. Points older than the wake's
+    /// lifetime are ignored; at most [`MAX_TRAIL_POINTS`] are used.
+    pub trail: &'a [TrailPoint],
+}
+
+/// One point of a wake's recent track.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrailPoint {
+    /// Hull-centre position (render frame x, z).
+    pub position: Vec2,
+    /// Seconds since the hull was there (> 0).
+    pub age: f32,
+}
+
+/// Kind of wake.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WakeKind {
+    /// A surface hull: Kelvin waves, bow wave, side wash and a foam trail with a white
+    /// propeller wash at the stern.
+    Hull,
+    /// A submerged hull at `depth` metres (keel below the surface): no bow wave; Kelvin
+    /// waves weaken as `e^(−k·depth)`, the pale turbulent band with depth.
+    Submerged {
+        /// Depth of the hull below the surface (m).
+        depth: f32,
+    },
+    /// A bubble track (a torpedo): a narrow white line that appears a few seconds behind
+    /// the source (the bubbles rise first) and widens with age. `visibility` 1 = a
+    /// steam torpedo's exhaust track, about 0.05 = an electric one (only its screw wash).
+    Bubbles {
+        /// Strength of the track (0 … 1).
+        visibility: f32,
+    },
+}
+
+/// A short-lived event at a point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointEffect {
+    /// What happens.
+    pub kind: PointEffectKind,
+    /// Where (render frame, metres); water effects start at the surface below it.
+    pub position: Vec3,
+    /// Seconds since it started (the effect ends by itself; see
+    /// [`PointEffectKind::duration`]).
+    pub age: f32,
+    /// Size: 1 = a torpedo warhead (about 300 kg of explosive); the scale grows with the
+    /// cube root.
+    pub strength: f32,
+    /// Picks the random variation; keep it fixed for the effect's life.
+    pub seed: u32,
+}
+
+/// Kind of [`PointEffect`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PointEffectKind {
+    /// A tall column of spray (torpedo hit beside a hull, depth charge, mine): white
+    /// spray thrown up about 45 m × strength^(1/3), falling back as mist, a base surge.
+    WaterColumn,
+    /// A small splash (a shell or bomb missing): about 18 m × strength^(1/3).
+    ShellSplash,
+    /// A fireball with a flash, then a rising cloud of black smoke.
+    Explosion,
+}
+
+impl PointEffectKind {
+    /// Seconds after which nothing of the effect remains (for strength 1; the caller can
+    /// drop the effect afterwards).
+    pub fn duration(self) -> f32 {
+        match self {
+            Self::WaterColumn => 26.0,
+            Self::ShellSplash => 12.0,
+            Self::Explosion => 40.0,
+        }
+    }
+}
+
+/// A continuous smoke source.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SmokeEmitter {
+    /// Where the smoke leaves (funnel top or fire centre; render frame, metres).
+    pub position: Vec3,
+    /// Velocity of the source (m/s, its ship's): the plume trails behind a moving ship.
+    pub velocity: Vec3,
+    /// Funnel diameter or size of the fire (m).
+    pub size: f32,
+    /// Thickness 0 … 1 (a funnel at cruise ≈ 0.4, full power ≈ 1).
+    pub density: f32,
+    /// What burns.
+    pub kind: SmokeKind,
+    /// Picks the random variation; keep it fixed for the source's life.
+    pub seed: u32,
+}
+
+/// Kind of [`SmokeEmitter`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SmokeKind {
+    /// Grey funnel smoke drifting with the wind.
+    Funnel,
+    /// A burning ship: flames at the base and a thick black column.
+    Fire,
+}
+
+/// Effects quality ([`crate::Renderer::set_effects_settings`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EffectsSettings {
+    /// Wakes on the sea (foam, bow waves, tracks).
+    pub wakes: bool,
+    /// The Kelvin wave pattern of wakes (normal perturbation of the sea).
+    pub kelvin_waves: bool,
+    /// Billboard particles (explosions, splashes, smoke, flames).
+    pub particles: bool,
+    /// Particle count multiplier 0.1 … 1 (fewer, so cheaper).
+    pub particle_density: f32,
+}
+
+impl Default for EffectsSettings {
+    fn default() -> Self {
+        Self {
+            wakes: true,
+            kelvin_waves: true,
+            particles: true,
+            particle_density: 1.0,
+        }
+    }
+}
+
+impl EffectsSettings {
+    /// Every effect off (the frame is exactly as without effects).
+    pub const OFF: Self = Self {
+        wakes: false,
+        kelvin_waves: false,
+        particles: false,
+        particle_density: 1.0,
+    };
+
+    /// Clamped to supported values.
+    pub fn sanitized(self) -> Self {
+        Self {
+            particle_density: if self.particle_density.is_finite() {
+                self.particle_density.clamp(0.1, 1.0)
+            } else {
+                1.0
+            },
+            ..self
+        }
+    }
+}
+
+/// Most trail points used per wake (older ones are dropped).
+pub const MAX_TRAIL_POINTS: usize = wake::MAX_POINTS_PER_WAKE - 2;
+
+/// An owned copy of an [`EffectsFrame`], kept until the next `set_effects`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct EffectsState {
+    pub time: f64,
+    pub wind: Vec3,
+    pub wakes: Vec<OwnedWake>,
+    pub points: Vec<PointEffect>,
+    pub smoke: Vec<SmokeEmitter>,
+}
+
+/// A [`Wake`] with its trail copied.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OwnedWake {
+    pub position: Vec3,
+    pub heading: f32,
+    pub speed: f32,
+    pub beam: f32,
+    pub length: f32,
+    pub kind: WakeKind,
+    pub trail: Vec<TrailPoint>,
+}
+
+fn finite3(v: Vec3) -> bool {
+    v.is_finite()
+}
+
+impl EffectsState {
+    /// Copies the frame, dropping entries with non-finite or meaningless values.
+    pub fn from_frame(frame: &EffectsFrame<'_>) -> Self {
+        let wake_ok = |w: &Wake<'_>| {
+            finite3(w.position)
+                && w.heading.is_finite()
+                && w.speed.is_finite()
+                && w.beam.is_finite()
+                && w.beam > 0.0
+                && w.length.is_finite()
+                && w.length > 0.0
+                && match w.kind {
+                    WakeKind::Hull => true,
+                    WakeKind::Submerged { depth } => depth.is_finite(),
+                    WakeKind::Bubbles { visibility } => visibility.is_finite(),
+                }
+        };
+        Self {
+            time: if frame.time.is_finite() {
+                frame.time
+            } else {
+                0.0
+            },
+            wind: if finite3(frame.wind) {
+                frame.wind
+            } else {
+                Vec3::ZERO
+            },
+            wakes: frame
+                .wakes
+                .iter()
+                .filter(|w| wake_ok(w))
+                .map(|w| OwnedWake {
+                    position: w.position,
+                    heading: w.heading,
+                    speed: w.speed.max(0.0),
+                    beam: w.beam,
+                    length: w.length,
+                    kind: w.kind,
+                    trail: w
+                        .trail
+                        .iter()
+                        .filter(|p| p.position.is_finite() && p.age.is_finite() && p.age > 0.0)
+                        .take(MAX_TRAIL_POINTS)
+                        .copied()
+                        .collect(),
+                })
+                .collect(),
+            points: frame
+                .points
+                .iter()
+                .filter(|p| {
+                    finite3(p.position)
+                        && p.age.is_finite()
+                        && p.age >= 0.0
+                        && p.strength.is_finite()
+                        && p.strength > 0.0
+                })
+                .copied()
+                .collect(),
+            smoke: frame
+                .smoke
+                .iter()
+                .filter(|s| {
+                    finite3(s.position)
+                        && finite3(s.velocity)
+                        && s.size.is_finite()
+                        && s.size > 0.0
+                        && s.density.is_finite()
+                        && s.density > 0.0
+                })
+                .copied()
+                .collect(),
+        }
+    }
+}
+
+/// Unit forward vector (x, z) of a compass heading (0 = −Z, π/2 = +X).
+pub(crate) fn heading_forward(heading: f32) -> Vec2 {
+    Vec2::new(heading.sin(), -heading.cos())
+}
+
+/// Deterministic hash of three integers to 32 bits (a PCG-style mix; no global state).
+pub(crate) fn hash_triple(a: u32, b: u32, c: u32) -> u32 {
+    let mut h = a
+        .wrapping_mul(0x9e37_79b1)
+        .wrapping_add(b.wrapping_mul(0x85eb_ca77))
+        .wrapping_add(c.wrapping_mul(0xc2b2_ae3d))
+        .wrapping_add(0x27d4_eb2f);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^= h >> 15;
+    h
+}
+
+/// Uniform random number in [0, 1) from three integers.
+pub(crate) fn rand3(a: u32, b: u32, c: u32) -> f32 {
+    (hash_triple(a, b, c) >> 8) as f32 * (1.0 / 16_777_216.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heading_convention_matches_sun_azimuth() {
+        let f = heading_forward(0.0);
+        assert!((f - Vec2::new(0.0, -1.0)).length() < 1e-6);
+        let e = heading_forward(std::f32::consts::FRAC_PI_2);
+        assert!((e - Vec2::new(1.0, 0.0)).length() < 1e-6);
+        let s = crate::sky::sun_direction(90.0, 0.0);
+        assert!((Vec2::new(s.x, s.z) - e).length() < 1e-6);
+    }
+
+    #[test]
+    fn rand_is_uniform_ish_and_stable() {
+        let n = 10_000;
+        let mean: f32 = (0..n).map(|i| rand3(7, i, 3)).sum::<f32>() / n as f32;
+        assert!((mean - 0.5).abs() < 0.02, "{mean}");
+        assert_eq!(rand3(1, 2, 3), rand3(1, 2, 3));
+        assert_ne!(rand3(1, 2, 3), rand3(1, 2, 4));
+        assert!((0..1000).all(|i| (0.0..1.0).contains(&rand3(i, 5, 9))));
+    }
+
+    #[test]
+    fn bad_entries_are_dropped() {
+        let trail = [
+            TrailPoint {
+                position: Vec2::new(0.0, 10.0),
+                age: 2.0,
+            },
+            TrailPoint {
+                position: Vec2::new(f32::NAN, 0.0),
+                age: 4.0,
+            },
+        ];
+        let wakes = [
+            Wake {
+                position: Vec3::ZERO,
+                heading: 0.0,
+                speed: 5.0,
+                beam: 6.0,
+                length: 60.0,
+                kind: WakeKind::Hull,
+                trail: &trail,
+            },
+            Wake {
+                position: Vec3::ZERO,
+                heading: f32::INFINITY,
+                speed: 5.0,
+                beam: 6.0,
+                length: 60.0,
+                kind: WakeKind::Hull,
+                trail: &[],
+            },
+        ];
+        let points = [PointEffect {
+            kind: PointEffectKind::Explosion,
+            position: Vec3::ZERO,
+            age: -1.0,
+            strength: 1.0,
+            seed: 0,
+        }];
+        let s = EffectsState::from_frame(&EffectsFrame {
+            time: 1.0,
+            wind: Vec3::ZERO,
+            wakes: &wakes,
+            points: &points,
+            smoke: &[],
+        });
+        assert_eq!(s.wakes.len(), 1);
+        assert_eq!(s.wakes[0].trail.len(), 1);
+        assert!(s.points.is_empty());
+    }
+}

@@ -38,6 +38,7 @@ add it here in the same change; remove rules that no longer hold.
 | Engine-neutral render input, screenshot image | `scene::SceneDesc`, `RgbaImage` | `opensh-render` |
 | Sun/sky lighting, sky radiance, sun direction from degrees | `Lighting::daylight`, `sky::{radiance, sun_at, sun_direction}` (one atmosphere model; `atmosphere.wgsl` mirrors it) | `opensh-render` |
 | Sea surface on screen (wave grids in, world-anchored) | `ocean::{OceanFrame, OceanSettings}` + `Renderer::set_ocean` | `opensh-render` |
+| Wakes, torpedo tracks, explosions, water columns, smoke and fire on screen | `effects::EffectsFrame` + `Renderer::set_effects` | `opensh-render` |
 | Sun shadow quality | `shadow::ShadowSettings` (`Renderer::set_shadow_settings`) | `opensh-render` |
 | Exposure (auto from a luminance histogram, or manual) | `exposure::ExposureSettings` (`Renderer::set_exposure_settings`, `reset_exposure`), `FrameDesc::delta_time` for adaptation | `opensh-render` |
 | Glare around bright pixels | `bloom::BloomSettings` (`Renderer::set_bloom_settings`) | `opensh-render` |

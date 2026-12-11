@@ -1,0 +1,643 @@
+//! Effect particles on the CPU (`documentation/rendering.md`, "Effects", "Particles"):
+//! explosions, water columns, splashes, funnel smoke and fires as camera-facing
+//! billboards.
+//!
+//! **Stateless**: a particle's state is a closed-form function of its age and of seeded
+//! random numbers (`rand3(seed, particle, attribute)`), never integrated frame by frame.
+//! Continuous emitters number their puffs by emission slot `k = ⌊time / interval⌋ − i`, so
+//! a puff keeps its random values for its whole life while time advances. Same inputs,
+//! same particles, on any machine and after any history.
+//!
+//! Motion models (our choices, tuned by eye): spray is ballistic with a slower fall (air
+//! drag on drops); smoke rises with an exponentially decaying buoyant speed and its
+//! horizontal velocity relaxes from the source's velocity to the wind
+//! (`x(a) = x_e + w·a + (v − w)·τ·(1 − e^(−a/τ))`), with a √age random spread
+//! (turbulent diffusion). Lighting inputs: each group (one effect or emitter) shades
+//! itself towards the sun and the sky by summing the coverage of the puffs in between (a
+//! cheap self-shadow, in the spirit of "Opacity shadow maps", Kim and Neumann 2001); the
+//! sky's aerial perspective is evaluated per group (at its centre) with the CPU
+//! atmosphere model.
+
+use std::f32::consts::TAU;
+
+use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
+
+use super::sprites::SpriteLayer;
+use super::{EffectsState, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, rand3};
+use crate::scene::{Background, Lighting};
+
+/// Most particles drawn in one frame (the farthest are dropped beyond it).
+pub(crate) const MAX_PARTICLES: usize = 16_384;
+const G: f32 = 9.81;
+/// Occluders per group for the self-shadow sum.
+const MAX_OCCLUDERS: usize = 64;
+
+/// One billboard in the effects pass's instance buffer (`shaders/effects.wgsl`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub(crate) struct ParticleRaw {
+    /// xyz: centre (render frame); w: diameter (m).
+    pub center_size: [f32; 4],
+    /// rgb: albedo (linear); a: opacity.
+    pub albedo_opacity: [f32; 4],
+    /// rgb: emitted radiance; a: rotation (radians).
+    pub emissive_rotation: [f32; 4],
+    /// rgb: transmittance of the air to the camera; a: sprite layer.
+    pub through_layer: [f32; 4],
+    /// rgb: in-scattered light of the air in front; a: soft-depth distance (m).
+    pub inscatter_soft: [f32; 4],
+    /// x: sun transmittance through the group, y: sky visibility, z: forward scattering
+    /// (0 … 1), w: occlusion (1 = "over", 0 = additive).
+    pub light: [f32; 4],
+}
+
+impl ParticleRaw {
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+        0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+        5 => Float32x4
+    ];
+
+    pub fn layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Self>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
+}
+
+/// A particle before lighting and packing.
+#[derive(Debug, Clone, Copy)]
+struct Particle {
+    pos: Vec3,
+    size: f32,
+    albedo: Vec3,
+    opacity: f32,
+    emissive: Vec3,
+    rotation: f32,
+    layer: SpriteLayer,
+    /// Strength of forward (silver-lining) scattering: spray and thin mist.
+    forward: f32,
+    occlusion: f32,
+    /// How strongly it shadows the rest of its group (optical depth per unit coverage):
+    /// white spray scatters most light on (weak), black smoke absorbs (strong).
+    extinction: f32,
+}
+
+impl Particle {
+    fn new(pos: Vec3, size: f32, layer: SpriteLayer) -> Self {
+        Self {
+            pos,
+            size,
+            albedo: Vec3::splat(0.5),
+            opacity: 1.0,
+            emissive: Vec3::ZERO,
+            rotation: 0.0,
+            layer,
+            forward: 0.0,
+            occlusion: 1.0,
+            extinction: 0.6,
+        }
+    }
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Colour of glowing gas from hot (1) to cooling (0): white-yellow, orange, dark red
+/// (a hand-made ramp along the black-body colours).
+fn fire_color(heat: f32) -> Vec3 {
+    let h = heat.clamp(0.0, 1.0);
+    let red = Vec3::new(1.0, 0.22, 0.03);
+    let orange = Vec3::new(1.0, 0.52, 0.15);
+    let white = Vec3::new(1.0, 0.86, 0.62);
+    if h < 0.5 {
+        red.lerp(orange, h * 2.0)
+    } else {
+        orange.lerp(white, h * 2.0 - 1.0)
+    }
+}
+
+/// Uniform random direction on the unit sphere.
+fn random_dir(seed: u32, j: u32, k: u32) -> Vec3 {
+    let z = 2.0 * rand3(seed, j, k) - 1.0;
+    let phi = TAU * rand3(seed, j, k + 1);
+    let s = (1.0 - z * z).max(0.0).sqrt();
+    Vec3::new(s * phi.cos(), z, s * phi.sin())
+}
+
+fn horizontal(v: Vec3) -> Vec3 {
+    Vec3::new(v.x, 0.0, v.z)
+}
+
+fn scaled(n: u32, density: f32) -> u32 {
+    ((n as f32 * density).ceil() as u32).max(1)
+}
+
+/// Spray, mist and base surge of a water column (`tall` m for strength 1).
+fn water_column(e: &PointEffect, tall: f32, counts: [u32; 3], wind: Vec3, out: &mut Vec<Particle>) {
+    let c = e.strength.cbrt();
+    let height = tall * c;
+    let base = e.position;
+    let seed = e.seed;
+    let age = e.age;
+    let apex_time = (2.0 * height / G).sqrt();
+    // Column spray, thrown up and falling back slower (drag on the drops).
+    for j in 0..counts[0] {
+        let r = |k| rand3(seed, j, k);
+        let h = height * (0.3 + 0.7 * r(0).powf(0.7));
+        let v = (2.0 * G * h).sqrt();
+        let t = age - 0.3 * r(1);
+        if t <= 0.0 {
+            continue;
+        }
+        let t_apex = v / G;
+        let y = if t < t_apex {
+            v * t - 0.5 * G * t * t
+        } else {
+            h - 0.5 * 0.6 * G * (t - t_apex).powi(2)
+        };
+        let ang = TAU * r(2);
+        let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+        let spread = (0.04 + 0.14 * r(3)) * v;
+        let dist = 3.0 * c * r(4) + spread * 2.0 * (1.0 - (-t / 2.0).exp());
+        let size = c * (2.0 + 2.5 * r(5)) * (0.5 + 0.5 * (t / 0.5).min(1.0)) + 0.9 * t;
+        if y < -0.3 * size {
+            continue;
+        }
+        let drift = wind * (t - 1.0).max(0.0) * 0.5;
+        let end = t_apex + 2.5 + 2.0 * r(6);
+        let mut p = Particle::new(
+            base + dir * dist + Vec3::Y * y + drift,
+            size,
+            SpriteLayer::Spray,
+        );
+        p.opacity = 0.9 * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(t_apex, end, t));
+        p.albedo = Vec3::splat(0.82);
+        p.extinction = 0.12;
+        p.forward = 0.6;
+        p.rotation = TAU * r(7);
+        out.push(p);
+    }
+    // Mist from the collapsing column, drifting with the wind.
+    for j in 0..counts[1] {
+        let r = |k| rand3(seed ^ 0x6d69_7374, j, k);
+        let t = age - apex_time * (0.4 + r(0));
+        if t <= 0.0 {
+            continue;
+        }
+        let ang = TAU * r(1);
+        let pos = base
+            + Vec3::new(ang.cos(), 0.0, ang.sin()) * (4.0 * c * r(2))
+            + Vec3::Y * (height * (0.15 + 0.7 * r(3)) - 0.3 * t).max(0.0)
+            + wind * t * 0.8;
+        let mut p = Particle::new(
+            pos,
+            c * (7.0 + 5.0 * r(4)) * (1.0 + 0.12 * t),
+            SpriteLayer::Puff,
+        );
+        p.opacity = 0.35 * smoothstep(0.0, 1.5, t) * (-t / 7.0).exp();
+        p.albedo = Vec3::splat(0.85);
+        p.extinction = 0.12;
+        p.forward = 0.5;
+        p.rotation = TAU * r(5) + 0.02 * t;
+        out.push(p);
+    }
+    // Base surge: a ring of spray rolling out over the water.
+    for j in 0..counts[2] {
+        let r = |k| rand3(seed ^ 0x6261_7365, j, k);
+        let t = age - 0.2;
+        if t <= 0.0 {
+            continue;
+        }
+        let ang = TAU * (j as f32 + 0.3 * r(0)) / counts[2] as f32;
+        let speed = c * (5.0 + 4.0 * r(1));
+        let dist = speed * 3.0 * (1.0 - (-t / 3.0).exp());
+        let pos = base + Vec3::new(ang.cos(), 0.0, ang.sin()) * dist + Vec3::Y * c + wind * t * 0.5;
+        let mut p = Particle::new(
+            pos,
+            c * (4.0 + 3.0 * r(2)) * (1.0 + 0.25 * t),
+            SpriteLayer::Puff,
+        );
+        p.opacity = 0.6 * smoothstep(0.0, 0.3, t) * (-t / 4.0).exp();
+        p.albedo = Vec3::splat(0.85);
+        p.extinction = 0.12;
+        p.forward = 0.4;
+        p.rotation = TAU * r(3);
+        out.push(p);
+    }
+}
+
+/// Flash, fireball and the black smoke cloud of an explosion.
+fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
+    let c = e.strength.cbrt();
+    let base = e.position;
+    let (seed, age) = (e.seed, e.age);
+    let r0 = 9.0 * c;
+    // Flash: a short, very bright additive glow (bloom and exposure react to it).
+    if age < 0.25 {
+        let mut p = Particle::new(base, 3.0 * r0, SpriteLayer::Puff);
+        p.albedo = Vec3::ZERO;
+        p.emissive = Vec3::new(1.0, 0.85, 0.6) * 400.0 * (-age / 0.05).exp();
+        p.occlusion = 0.0;
+        out.push(p);
+    }
+    // Fireball: hot puffs expanding fast, cooling from white-yellow to dark red.
+    for j in 0..scaled(24, density) {
+        let r = |k| rand3(seed, j, k);
+        let t = age;
+        if t > 4.0 {
+            break;
+        }
+        let mut dir = random_dir(seed, j, 0);
+        dir.y = dir.y.abs() * 0.8 + 0.2;
+        let radius = r0 * (1.0 - (-t / 0.12).exp()) * (0.3 + 0.7 * r(2));
+        let pos = base + dir.normalize() * radius + Vec3::Y * (3.0 * c * t);
+        let size = r0 * (0.7 + 0.4 * r(3)) * (0.6 + 0.4 * (t / 0.2).min(1.0)) + 1.5 * t;
+        let heat = (-t / (0.45 + 0.2 * r(4))).exp();
+        let mut p = Particle::new(pos, size, SpriteLayer::Puff);
+        p.albedo = Vec3::splat(0.04);
+        p.emissive = fire_color(heat) * 80.0 * heat.powf(1.5);
+        p.opacity = 1.0 - smoothstep(1.0, 3.0 + r(5), t);
+        p.occlusion = 1.0 - 0.7 * heat;
+        p.rotation = TAU * r(6) + t * (r(7) - 0.5);
+        out.push(p);
+    }
+    // Black smoke rising out of the fireball and drifting off with the wind.
+    for j in 0..scaled(36, density) {
+        let r = |k| rand3(seed ^ 0x736d_6b65, j, k);
+        let t = age - (0.15 + 1.2 * r(0));
+        if t <= 0.0 {
+            continue;
+        }
+        let rise_speed = c * (5.0 + 3.0 * r(1));
+        let rise = rise_speed * 8.0 * (1.0 - (-t / 8.0).exp());
+        let start = random_dir(seed ^ 0x736d_6b65, j, 2) * (0.5 * r0 * r(4));
+        let pos = base + start + Vec3::Y * rise + wind * t * 0.9;
+        let mut p = Particle::new(
+            pos,
+            c * (7.0 + 4.0 * r(5)) * (1.0 + 0.12 * t),
+            SpriteLayer::Puff,
+        );
+        p.albedo = Vec3::splat(0.05);
+        p.extinction = 1.0;
+        p.opacity = 0.85
+            * smoothstep(0.0, 0.5, t)
+            * (-t / 14.0).exp()
+            * (1.0 - smoothstep(30.0, 40.0, age));
+        p.emissive = fire_color(0.5) * 4.0 * (-t / 0.8).exp();
+        p.rotation = TAU * r(6) + 0.03 * t;
+        out.push(p);
+    }
+}
+
+/// Puffs of a continuous source alive at `time`, oldest first: (slot k, age).
+fn emitted(time: f64, interval: f32, life: f32, count: u32) -> impl Iterator<Item = (u32, f32)> {
+    let interval_f64 = f64::from(interval);
+    let now = (time / interval_f64).floor();
+    (0..count).rev().filter_map(move |i| {
+        let k = now - f64::from(i);
+        let age = (time - k * interval_f64) as f32;
+        (age <= life).then_some((k.rem_euclid(4_294_967_296.0) as u32, age))
+    })
+}
+
+/// Horizontal displacement of a puff `a` seconds old relative to where its source is now:
+/// the source moved on at `v`, the puff relaxed from `v` to the wind `w` (time `tau`).
+fn drift(v: Vec3, w: Vec3, a: f32, tau: f32) -> Vec3 {
+    let (v, w) = (horizontal(v), horizontal(w));
+    -v * a + w * a + (v - w) * tau * (1.0 - (-a / tau).exp())
+}
+
+/// Funnel smoke or a fire's flames and smoke column.
+fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
+    let d = s.density.clamp(0.0, 1.5);
+    match s.kind {
+        SmokeKind::Funnel => {
+            let (interval, life) = (0.35, 45.0);
+            let count = scaled((life / interval) as u32, density);
+            for (k, a) in emitted(time, interval / density, life, count) {
+                let r = |j| rand3(s.seed, k, j);
+                let rise_speed = 1.5 + r(0);
+                let rise = rise_speed * 8.0 * (1.0 - (-a / 8.0).exp());
+                let spread = random_dir(s.seed, k, 1) * (0.6 * s.size * a.sqrt());
+                let pos = s.position + drift(s.velocity, wind, a, 3.0) + Vec3::Y * rise + spread;
+                let size = s.size * (1.5 + 0.6 * r(3)) * (1.0 + 0.45 * a).powf(0.8);
+                let mut p = Particle::new(pos, size, SpriteLayer::Puff);
+                p.albedo = Vec3::splat(0.32 - 0.12 * d.min(1.0));
+                p.opacity = (d
+                    * 0.45
+                    * smoothstep(0.0, 1.5, a)
+                    * (-a / 14.0).exp()
+                    * (1.0 - smoothstep(0.8 * life, life, a)))
+                .min(1.0);
+                p.forward = 0.25;
+                p.rotation = TAU * r(4) + a * 0.05 * (r(5) - 0.5);
+                out.push(p);
+            }
+        }
+        SmokeKind::Fire => {
+            // Flames: short-lived licking tongues, mostly additive.
+            let (interval, life) = (0.06, 0.9);
+            let count = scaled((life / interval) as u32, density);
+            let flicker_seed = s.seed ^ 0x666c_616d;
+            for (k, a) in emitted(time, interval / density, life, count) {
+                let r = |j| rand3(flicker_seed, k, j);
+                let off = Vec3::new(r(0) - 0.5, 0.0, r(1) - 0.5) * (0.6 * s.size);
+                let pos = s.position
+                    + off
+                    + Vec3::Y * (a * 5.0 + 0.3 * s.size)
+                    + horizontal(wind) * a * 0.3;
+                let f = a / life;
+                let size = s.size * 0.6 * (1.0 - 0.5 * f) * (0.7 + 0.6 * r(2));
+                let mut p = Particle::new(pos, size, SpriteLayer::Flame);
+                p.albedo = Vec3::ZERO;
+                p.emissive = fire_color(1.0 - f) * 12.0 * (1.0 - f).powf(1.5) * (0.7 + 0.6 * r(3));
+                p.opacity = 0.5 * (1.0 - f) * d.min(1.0);
+                p.occlusion = 0.2;
+                p.rotation = 0.3 * (r(4) - 0.5);
+                out.push(p);
+            }
+            // The black column.
+            let (interval, life) = (0.3, 60.0);
+            let count = scaled((life / interval) as u32, density);
+            for (k, a) in emitted(time, interval / density, life, count) {
+                let r = |j| rand3(s.seed, k, j);
+                let rise_speed = 4.0 + 2.0 * r(0);
+                let rise = rise_speed * 12.0 * (1.0 - (-a / 12.0).exp());
+                let spread = random_dir(s.seed, k, 1) * (0.4 * s.size * a.sqrt());
+                let pos = s.position
+                    + drift(s.velocity, wind, a, 3.0)
+                    + Vec3::Y * (rise + 0.5 * s.size)
+                    + spread;
+                let size = s.size * (0.8 + 0.4 * r(3)) * (1.0 + 0.2 * a).powf(0.9);
+                let mut p = Particle::new(pos, size, SpriteLayer::Puff);
+                p.albedo = Vec3::splat(0.05);
+                p.extinction = 1.0;
+                p.extinction = 1.0;
+                p.opacity = (d * 0.8 * smoothstep(0.0, 1.0, a) * (-a / 25.0).exp()).min(1.0);
+                // Lit from below by the flames while young.
+                p.emissive = fire_color(0.4) * 3.0 * d * (-a / 1.5).exp();
+                p.rotation = TAU * r(4) + a * 0.04 * (r(5) - 0.5);
+                out.push(p);
+            }
+        }
+    }
+}
+
+/// Self-shadowing inside one group: summed coverage of the puffs between each puff and
+/// the sun, and above it (sky), turned into transmittances.
+fn group_light(group: &[Particle], sun: Vec3) -> Vec<(f32, f32)> {
+    // Occluders: large groups use every k-th puff with k times the weight (fixed order,
+    // deterministic), so the cost stays O(n · 64).
+    let stride = group.len().div_ceil(MAX_OCCLUDERS).max(1);
+    let occluders: Vec<(usize, Vec3, f32, f32)> = group
+        .iter()
+        .enumerate()
+        .step_by(stride)
+        .map(|(j, q)| {
+            let coverage = q.opacity * q.occlusion * q.extinction * stride as f32;
+            (j, q.pos, (0.5 * q.size).powi(2), coverage)
+        })
+        .filter(|o| o.3 > 0.0)
+        .collect();
+    group
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let (mut od_sun, mut od_up) = (0.0, 0.0);
+            for &(j, pos, r2, coverage) in &occluders {
+                if i == j {
+                    continue;
+                }
+                let v = pos - p.pos;
+                let len2 = v.length_squared();
+                for (dir, od) in [(sun, &mut od_sun), (Vec3::Y, &mut od_up)] {
+                    let along = v.dot(dir);
+                    if along > 0.0 {
+                        let perp2 = (len2 - along * along).max(0.0);
+                        if perp2 < r2 {
+                            *od += coverage * (1.0 - perp2 / r2);
+                        }
+                    }
+                }
+            }
+            ((-od_sun).exp(), (-0.4 * od_up).exp().max(0.3))
+        })
+        .collect()
+}
+
+/// All particles of the frame, lit, with aerial perspective, sorted back to front and
+/// packed for the GPU (at most [`MAX_PARTICLES`], the nearest kept).
+pub(crate) fn build(
+    state: &EffectsState,
+    density: f32,
+    camera: Vec3,
+    lighting: &Lighting,
+) -> Vec<ParticleRaw> {
+    let wind = horizontal(state.wind);
+    let sun = lighting.direction_to_sun.try_normalize().unwrap_or(Vec3::Y);
+    let sky = match lighting.background {
+        Background::Sky(sky) => Some(sky),
+        Background::Color(_) => None,
+    };
+    let mut particles = Vec::new();
+    // Per particle: sun transmittance, sky visibility, air in-scattering and transmittance.
+    let mut lights = Vec::new();
+    let mut group = Vec::new();
+    let mut flush = |group: &mut Vec<Particle>, particles: &mut Vec<Particle>| {
+        if group.is_empty() {
+            return;
+        }
+        // Aerial perspective once per group, at its centre (a group spans far less than
+        // its distance, where the haze matters).
+        let centre = group.iter().map(|p| p.pos).sum::<Vec3>() / group.len() as f32;
+        let rel = centre - camera;
+        let dist = rel.length();
+        let (inscatter, through) = match &sky {
+            Some(sky) if dist > 1.0 && dist.is_finite() => {
+                crate::sky::aerial(camera.y, rel / dist, dist, sun, sky)
+            }
+            _ => (Vec3::ZERO, Vec3::ONE),
+        };
+        lights.extend(
+            group_light(group, sun)
+                .into_iter()
+                .map(|(sun_t, sky_v)| (sun_t, sky_v, inscatter, through)),
+        );
+        particles.append(group);
+    };
+    for e in &state.points {
+        if e.age > e.kind.duration() * e.strength.cbrt().max(1.0) {
+            continue;
+        }
+        match e.kind {
+            PointEffectKind::WaterColumn => water_column(
+                e,
+                45.0,
+                [
+                    scaled(80, density),
+                    scaled(24, density),
+                    scaled(24, density),
+                ],
+                wind,
+                &mut group,
+            ),
+            PointEffectKind::ShellSplash => water_column(
+                e,
+                18.0,
+                [scaled(32, density), scaled(8, density), scaled(10, density)],
+                wind,
+                &mut group,
+            ),
+            PointEffectKind::Explosion => explosion(e, density, wind, &mut group),
+        }
+        flush(&mut group, &mut particles);
+    }
+    for s in &state.smoke {
+        smoke(s, state.time, density, wind, &mut group);
+        flush(&mut group, &mut particles);
+    }
+    let mut items: Vec<(f32, ParticleRaw)> = particles
+        .iter()
+        .zip(&lights)
+        .filter(|(p, _)| p.opacity > 1e-3 && p.size > 0.0 && p.pos.is_finite())
+        .map(|(p, &(sun_t, sky_v, inscatter, through))| {
+            let dist = p.pos.distance(camera);
+            let raw = ParticleRaw {
+                center_size: p.pos.extend(p.size).to_array(),
+                albedo_opacity: p.albedo.extend(p.opacity.min(1.0)).to_array(),
+                emissive_rotation: p.emissive.extend(p.rotation).to_array(),
+                through_layer: through.extend(p.layer.index()).to_array(),
+                inscatter_soft: inscatter.extend(0.35 * p.size).to_array(),
+                light: [sun_t, sky_v, p.forward, p.occlusion],
+            };
+            (dist, raw)
+        })
+        .collect();
+    if items.len() > MAX_PARTICLES {
+        items.sort_by(|a, b| a.0.total_cmp(&b.0));
+        items.truncate(MAX_PARTICLES);
+    }
+    // Back to front (stable: equal distances keep their generation order).
+    items.sort_by(|a, b| b.0.total_cmp(&a.0));
+    items.into_iter().map(|(_, raw)| raw).collect()
+}
+
+/// Horizontal (x, z) of a vector (tests).
+#[cfg(test)]
+fn xz(v: Vec3) -> glam::Vec2 {
+    glam::Vec2::new(v.x, v.z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Lighting;
+    use crate::sky::{SkyDesc, sun_direction};
+
+    fn state(points: Vec<PointEffect>, smoke: Vec<SmokeEmitter>, time: f64) -> EffectsState {
+        EffectsState {
+            time,
+            wind: Vec3::new(5.0, 0.0, 0.0),
+            wakes: Vec::new(),
+            points,
+            smoke,
+        }
+    }
+
+    fn funnel() -> SmokeEmitter {
+        SmokeEmitter {
+            position: Vec3::new(0.0, 20.0, 0.0),
+            velocity: Vec3::new(0.0, 0.0, -6.0),
+            size: 3.0,
+            density: 0.6,
+            kind: SmokeKind::Funnel,
+            seed: 3,
+        }
+    }
+
+    fn column(age: f32) -> PointEffect {
+        PointEffect {
+            kind: PointEffectKind::WaterColumn,
+            position: Vec3::new(0.0, 0.0, -300.0),
+            age,
+            strength: 1.0,
+            seed: 9,
+        }
+    }
+
+    #[test]
+    fn particles_are_deterministic_and_sorted() {
+        let light = Lighting::daylight(sun_direction(120.0, 30.0), SkyDesc::default());
+        let s = state(vec![column(2.0)], vec![funnel()], 1234.5);
+        let a = build(&s, 1.0, Vec3::new(0.0, 10.0, 50.0), &light);
+        let b = build(&s, 1.0, Vec3::new(0.0, 10.0, 50.0), &light);
+        assert!(!a.is_empty());
+        assert_eq!(a, b);
+        let cam = Vec3::new(0.0, 10.0, 50.0);
+        let d: Vec<f32> = a
+            .iter()
+            .map(|p| Vec3::from_slice(&p.center_size[..3]).distance(cam))
+            .collect();
+        assert!(d.windows(2).all(|w| w[0] >= w[1]), "back to front");
+        // Fewer with a lower density.
+        assert!(build(&s, 0.3, cam, &light).len() < a.len());
+    }
+
+    #[test]
+    fn column_rises_then_ends() {
+        let light = Lighting::daylight(sun_direction(120.0, 30.0), SkyDesc::default());
+        let cam = Vec3::new(0.0, 10.0, 0.0);
+        let top = |age| {
+            build(&state(vec![column(age)], vec![], 0.0), 1.0, cam, &light)
+                .iter()
+                .map(|p| p.center_size[1])
+                .fold(0.0f32, f32::max)
+        };
+        assert!(top(0.5) < top(2.5), "{} {}", top(0.5), top(2.5));
+        assert!(top(2.5) > 25.0 && top(2.5) < 70.0, "{}", top(2.5));
+        assert!(build(&state(vec![column(30.0)], vec![], 0.0), 1.0, cam, &light).is_empty());
+    }
+
+    #[test]
+    fn smoke_trails_downwind_and_is_stable_over_time() {
+        let light = Lighting::daylight(sun_direction(120.0, 30.0), SkyDesc::default());
+        let cam = Vec3::new(0.0, 10.0, 200.0);
+        let at = |t| build(&state(vec![], vec![funnel()], t), 1.0, cam, &light);
+        let p = at(100.0);
+        // Old puffs are downwind (+x) and behind the ship (it moves towards −z).
+        let far = p
+            .iter()
+            .map(|p| Vec3::from_slice(&p.center_size[..3]))
+            .max_by(|a, b| xz(*a).length().total_cmp(&xz(*b).length()))
+            .unwrap();
+        assert!(far.x > 20.0 && far.z > 20.0, "{far}");
+        // A puff keeps its identity: half an interval later the plume changes only a little.
+        let q = at(100.2);
+        assert_eq!(p.len(), q.len());
+    }
+
+    #[test]
+    fn self_shadow_darkens_the_far_side() {
+        let mut a = Particle::new(Vec3::ZERO, 10.0, SpriteLayer::Puff);
+        a.extinction = 1.0;
+        let b = Particle {
+            pos: Vec3::new(0.0, 4.0, 0.0),
+            ..a
+        };
+        let l = group_light(&[a, b], Vec3::Y);
+        assert!(l[0].0 < 0.5 && (l[1].0 - 1.0).abs() < 1e-6, "{l:?}");
+    }
+
+    #[test]
+    fn emitted_slots_are_unique_and_young_first_last() {
+        let v: Vec<_> = emitted(10.25, 0.5, 4.0, 20).collect();
+        assert!(v.iter().all(|&(_, a)| (0.0..=4.0).contains(&a)));
+        assert!(v.windows(2).all(|w| w[0].1 > w[1].1 && w[0].0 < w[1].0));
+        assert_eq!(v.last().unwrap().1, 0.25);
+    }
+}

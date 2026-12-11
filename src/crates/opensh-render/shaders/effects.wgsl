@@ -1,0 +1,126 @@
+// Effects pass (documentation/rendering.md, "Effects"): particles as camera-facing
+// billboards over the resolved HDR image. Group 0 (`frame`) comes from frame.wgsl, which
+// the renderer prepends; DEPTH_TEXTURE_TYPE is replaced by the depth binding's type
+// (multisampled or not).
+//
+// Per particle (src/effects/particles.rs, all CPU-made): centre and size, albedo and
+// opacity, emitted radiance, sprite layer and rotation, the air's transmittance and
+// in-scattering between the particle and the camera (the sky model, CPU), sun and sky
+// visibility through its own group (self-shadow), forward-scattering strength and the
+// occlusion share (1 = "over", 0 = additive).
+//
+// Shading: the sprite's alpha is the coverage, its grey the density detail; a sphere
+// normal across the billboard gives the puff volume (wrapped Lambert); thin spray and mist
+// scatter forward (Henyey-Greenstein, g = 0.6) and glow towards the sun; hot gas emits.
+// Soft particles: the coverage fades over a distance before the scene behind (T. Lorach,
+// "Soft Particles", NVIDIA 2007) and close to the camera.
+
+struct Effects {
+    inv_view_proj: mat4x4<f32>,
+    camera_right: vec4<f32>,
+    camera_up: vec4<f32>,
+    // x, y: output size (pixels), z: camera near distance.
+    viewport: vec4<f32>,
+};
+@group(1) @binding(0) var<uniform> fx: Effects;
+@group(1) @binding(1) var scene_depth: DEPTH_TEXTURE_TYPE;
+@group(1) @binding(2) var sprites: texture_2d_array<f32>;
+@group(1) @binding(3) var sprite_samp: sampler;
+
+const PI: f32 = 3.14159265;
+const HG_G: f32 = 0.6;
+
+struct Instance {
+    @location(0) center_size: vec4<f32>,
+    @location(1) albedo_opacity: vec4<f32>,
+    @location(2) emissive_rotation: vec4<f32>,
+    @location(3) through_layer: vec4<f32>,
+    @location(4) inscatter_soft: vec4<f32>,
+    @location(5) light: vec4<f32>,
+};
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    // Position across the billboard in screen-aligned axes (-1 … 1), for the normal.
+    @location(1) corner: vec2<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) @interpolate(flat) albedo_opacity: vec4<f32>,
+    @location(4) @interpolate(flat) emissive_size: vec4<f32>,
+    @location(5) @interpolate(flat) through_layer: vec4<f32>,
+    @location(6) @interpolate(flat) inscatter_soft: vec4<f32>,
+    @location(7) @interpolate(flat) light: vec4<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
+    // Triangle strip: (-1,-1), (1,-1), (-1,1), (1,1).
+    let c = vec2<f32>(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
+    let angle = inst.emissive_rotation.w;
+    let cs = cos(angle);
+    let sn = sin(angle);
+    let rc = vec2<f32>(c.x * cs - c.y * sn, c.x * sn + c.y * cs);
+    let size = inst.center_size.w;
+    let world = inst.center_size.xyz
+        + (fx.camera_right.xyz * rc.x + fx.camera_up.xyz * rc.y) * (0.5 * size);
+    var out: VsOut;
+    out.clip = frame.view_proj * vec4<f32>(world, 1.0);
+    out.world = world;
+    out.corner = rc;
+    out.uv = vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
+    out.albedo_opacity = inst.albedo_opacity;
+    out.emissive_size = vec4<f32>(inst.emissive_rotation.xyz, size);
+    out.through_layer = inst.through_layer;
+    out.inscatter_soft = inst.inscatter_soft;
+    out.light = inst.light;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let tex = textureSample(sprites, sprite_samp, in.uv, i32(in.through_layer.w + 0.5));
+    let size = in.emissive_size.w;
+    var a = tex.a * in.albedo_opacity.a;
+
+    // Soft against the scene behind (depth 0 = nothing drawn: the sky).
+    let d_part = distance(in.world, frame.camera_pos.xyz);
+    let depth = textureLoad(scene_depth, vec2<i32>(in.clip.xy), 0);
+    if depth > 0.0 {
+        let ndc = vec2<f32>(
+            in.clip.x / fx.viewport.x * 2.0 - 1.0,
+            1.0 - in.clip.y / fx.viewport.y * 2.0,
+        );
+        let p = fx.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+        let d_scene = distance(p.xyz / p.w, frame.camera_pos.xyz);
+        a *= clamp((d_scene - d_part) / max(in.inscatter_soft.w, 0.1), 0.0, 1.0);
+    }
+    // And close to the eye.
+    a *= clamp((d_part - 2.0 * fx.viewport.z) / max(0.5 * size, 0.5), 0.0, 1.0);
+    if a < 1e-4 {
+        discard;
+    }
+
+    // Puff volume: a sphere normal across the billboard.
+    let r2 = dot(in.corner, in.corner);
+    let back = -frame.camera_forward.xyz;
+    let n = normalize(
+        fx.camera_right.xyz * in.corner.x + fx.camera_up.xyz * in.corner.y
+            + back * (sqrt(max(1.0 - r2, 0.0)) + 0.05),
+    );
+    let l = frame.sun_dir.xyz;
+    let wrap = clamp((dot(n, l) + 0.6) / 1.6, 0.0, 1.0);
+    // Forward scattering of thin spray towards the sun (relative to isotropic).
+    let view_dir = (in.world - frame.camera_pos.xyz) / max(d_part, 1e-3);
+    let cos_vl = dot(view_dir, l);
+    let hg = (1.0 - HG_G * HG_G) / pow(1.0 + HG_G * HG_G - 2.0 * HG_G * cos_vl, 1.5);
+    let fwd = in.light.z * (1.0 - 0.5 * tex.a);
+    let sun_term = mix(wrap, min(hg, 8.0) * 0.5, fwd);
+    let e_sun = frame.sun_color.rgb * in.light.x * sun_term;
+    let e_sky = PI * frame.sky_color.rgb * in.light.y * (0.65 + 0.35 * n.y)
+        + PI * frame.ground_color.rgb * 0.3 * max(-n.y, 0.0);
+    let detail = 0.45 + tex.r;
+    let radiance = in.albedo_opacity.rgb / PI * (e_sun + e_sky) * detail
+        + in.emissive_size.rgb * (0.4 + tex.r);
+    let rgb = radiance * in.through_layer.rgb + in.inscatter_soft.rgb;
+    return vec4<f32>(rgb * a, a * in.light.w);
+}

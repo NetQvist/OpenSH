@@ -13,13 +13,17 @@ use wgpu::util::DeviceExt;
 
 use super::{DEPTH_FORMAT, HDR_FORMAT, uniform_entry};
 use crate::camera::Camera;
+use crate::effects::sprites::{FOAM_SIZE, foam_pattern};
+use crate::effects::wake::WakeUniforms;
 use crate::gpu::OceanUniforms;
+use crate::mipmap;
 use crate::ocean::{
     MAP_RADIUS, MAX_OCEAN_CASCADES, OceanFrame, OceanInputError, OceanSettings, PreparedCascade,
     VARIANCE_LEVELS, cascade_offset, foam_threshold, micro_slope_variance, mip_levels, polar_grid,
     whitecap_coverage,
 };
 use crate::renderer::FrameStats;
+use crate::scene::{ColorSpace, SceneError, TextureData};
 
 /// The camera-centred grid on the GPU.
 #[derive(Debug)]
@@ -34,8 +38,8 @@ struct GridMesh {
 /// The wave grids on the GPU: two 2D-array textures (one layer per cascade, full mips).
 #[derive(Debug)]
 struct OceanTextures {
-    displacement: wgpu::Texture,
-    derivatives: wgpu::Texture,
+    displacement: wgpu::TextureView,
+    derivatives: wgpu::TextureView,
     resolution: u32,
     layers: u32,
     bind_group: wgpu::BindGroup,
@@ -70,10 +74,21 @@ pub(crate) struct OceanPass {
     prepared: Vec<PreparedCascade>,
     state: Option<OceanState>,
     half_scratch: Vec<u16>,
+    /// Wakes for the shader (`effects::wake`); count 0 skips every wake term.
+    wake_buffer: wgpu::Buffer,
+    /// Whether the wake buffer holds wakes (so clearing it is written once).
+    wakes_written: bool,
+    /// Foam pattern of wakes: the procedural one or one set by the caller.
+    foam: wgpu::TextureView,
 }
 
 impl OceanPass {
-    pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, samples: u32) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame_layout: &wgpu::BindGroupLayout,
+        samples: u32,
+    ) -> Self {
         let format = if device
             .features()
             .contains(wgpu::Features::FLOAT32_FILTERABLE)
@@ -105,6 +120,8 @@ impl OceanPass {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                uniform_entry(4, wgpu::ShaderStages::FRAGMENT),
+                super::texture_entry(5, true),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -172,6 +189,23 @@ impl OceanPass {
             anisotropy_clamp: 16,
             ..Default::default()
         });
+        let wake_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("wakes"),
+            size: std::mem::size_of::<WakeUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let foam = upload_foam(
+            device,
+            queue,
+            &TextureData {
+                label: "wake foam (procedural)".into(),
+                width: FOAM_SIZE,
+                height: FOAM_SIZE,
+                pixels: foam_pattern(),
+                color_space: ColorSpace::Linear,
+            },
+        );
         Self {
             layout,
             pipeline,
@@ -184,7 +218,103 @@ impl OceanPass {
             prepared: Vec::new(),
             state: None,
             half_scratch: Vec::new(),
+            wake_buffer,
+            wakes_written: false,
+            foam,
         }
+    }
+
+    /// Writes this frame's wakes (`count` = 0: none; written once after wakes were shown).
+    pub fn write_wakes(&mut self, queue: &wgpu::Queue, wakes: &WakeUniforms, count: u32) {
+        if count == 0 && !self.wakes_written {
+            return;
+        }
+        if count == 0 {
+            queue.write_buffer(&self.wake_buffer, 0, bytemuck::bytes_of(&[0.0f32; 4]));
+        } else {
+            queue.write_buffer(&self.wake_buffer, 0, bytemuck::bytes_of(wakes));
+        }
+        self.wakes_written = count > 0;
+    }
+
+    /// Replaces the wake foam pattern (`None`: the procedural one). Any size; it tiles about
+    /// every 9 m in the world, the mean of RGB times alpha is the pattern.
+    pub fn set_foam_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: Option<&TextureData>,
+    ) -> Result<(), SceneError> {
+        self.foam = match texture {
+            Some(t) => {
+                t.validate()?;
+                upload_foam(device, queue, t)
+            }
+            None => upload_foam(
+                device,
+                queue,
+                &TextureData {
+                    label: "wake foam (procedural)".into(),
+                    width: FOAM_SIZE,
+                    height: FOAM_SIZE,
+                    pixels: foam_pattern(),
+                    color_space: ColorSpace::Linear,
+                },
+            ),
+        };
+        if let Some(t) = &mut self.textures {
+            t.bind_group = Self::bind_group(
+                device,
+                &self.layout,
+                (&self.uniforms, &self.wake_buffer),
+                (&t.displacement, &t.derivatives, &self.foam),
+                &self.sampler,
+            );
+        }
+        Ok(())
+    }
+
+    fn bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        (uniforms, wakes): (&wgpu::Buffer, &wgpu::Buffer),
+        (displacement, derivatives, foam): (
+            &wgpu::TextureView,
+            &wgpu::TextureView,
+            &wgpu::TextureView,
+        ),
+        sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ocean"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(displacement),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(derivatives),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wakes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(foam),
+                },
+            ],
+        })
     }
 
     pub fn settings(&self) -> OceanSettings {
@@ -233,6 +363,10 @@ impl OceanPass {
         let mut height_variance = 0.0;
         let mut grid_slope_variance = 0.0;
         let textures = self.textures.as_ref().expect("created above");
+        let (displacement, derivatives) = (
+            textures.displacement.texture(),
+            textures.derivatives.texture(),
+        );
         for (i, c) in frame.cascades.iter().enumerate() {
             let p = &mut self.prepared[i];
             p.prepare(c);
@@ -241,8 +375,8 @@ impl OceanPass {
             height_variance += p.height_variance;
             grid_slope_variance += p.total_slope_variance();
             for (texture, level0, mips) in [
-                (&textures.displacement, c.displacement, &p.displacement_mips),
-                (&textures.derivatives, c.derivatives, &p.derivative_mips),
+                (displacement, c.displacement, &p.displacement_mips),
+                (derivatives, c.derivatives, &p.derivative_mips),
             ] {
                 let levels = std::iter::once(level0).chain(mips.iter().map(Vec::as_slice));
                 for (level, data) in levels.enumerate() {
@@ -294,28 +428,14 @@ impl OceanPass {
                 ..Default::default()
             })
         };
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ocean"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniforms.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view(&displacement)),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&view(&derivatives)),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let (displacement, derivatives) = (view(&displacement), view(&derivatives));
+        let bind_group = Self::bind_group(
+            device,
+            &self.layout,
+            (&self.uniforms, &self.wake_buffer),
+            (&displacement, &derivatives, &self.foam),
+            &self.sampler,
+        );
         self.textures = Some(OceanTextures {
             displacement,
             derivatives,
@@ -447,4 +567,54 @@ fn write_level(
             depth_or_array_layers: 1,
         },
     );
+}
+
+/// Uploads a wake foam pattern with its mip chain (`Rgba8Unorm`, or `…Srgb` for sRGB data).
+fn upload_foam(device: &wgpu::Device, queue: &wgpu::Queue, t: &TextureData) -> wgpu::TextureView {
+    let format = match t.color_space {
+        ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
+        ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(&t.label),
+        size: wgpu::Extent3d {
+            width: t.width,
+            height: t.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: mipmap::mip_count(t.width, t.height),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let mips = mipmap::generate(t.width, t.height, &t.pixels, t.color_space);
+    let levels = std::iter::once((t.width, t.height, t.pixels.as_slice())).chain(
+        mips.iter()
+            .map(|m| (m.width, m.height, m.pixels.as_slice())),
+    );
+    for (level, (w, h, data)) in levels.enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    texture.create_view(&Default::default())
 }

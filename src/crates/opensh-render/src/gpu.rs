@@ -292,6 +292,32 @@ pub(crate) struct OceanUniforms {
     pub micro: [f32; 4],
 }
 
+/// `Effects` uniform in `effects.wgsl` (group 1 of the effects pass).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub(crate) struct EffectsUniforms {
+    /// Clip → world (render frame), to rebuild scene positions from the depth buffer.
+    pub inv_view_proj: [[f32; 4]; 4],
+    /// xyz: camera right (billboard x axis).
+    pub camera_right: [f32; 4],
+    /// xyz: camera up (billboard y axis).
+    pub camera_up: [f32; 4],
+    /// x, y: output size in pixels; z: camera near distance; w unused.
+    pub viewport: [f32; 4],
+}
+
+impl EffectsUniforms {
+    pub fn new(camera: &Camera, width: u32, height: u32) -> Self {
+        let aspect = width as f32 / height as f32;
+        Self {
+            inv_view_proj: camera.view_projection(aspect).inverse().to_cols_array_2d(),
+            camera_right: (camera.rotation * glam::Vec3::X).extend(0.0).to_array(),
+            camera_up: (camera.rotation * glam::Vec3::Y).extend(0.0).to_array(),
+            viewport: [width as f32, height as f32, camera.near, 0.0],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,6 +336,16 @@ mod tests {
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 32);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 368);
+        assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);
+        assert_eq!(
+            std::mem::size_of::<crate::effects::particles::ParticleRaw>(),
+            96
+        );
+        assert_eq!(
+            std::mem::size_of::<crate::effects::wake::WakeUniforms>(),
+            16 + 16 * 4 * crate::effects::wake::MAX_WAKES
+                + 16 * crate::effects::wake::MAX_WAKE_POINTS
+        );
     }
 
     #[test]

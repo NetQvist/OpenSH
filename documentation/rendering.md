@@ -5,8 +5,8 @@ Design of `opensh-render` (library) and `opensh-viewer` (thin executable). Rules
 0008 (aspect ratios), 0009 (modern renderer), 0011 (engine frame, dependencies).
 
 Status: **v2** — forward HDR renderer with one sun, cascaded sun shadow maps, a physically
-based sky (atmosphere) as background with matching daylight, a spectral ocean surface,
-hemispheric ambient, MSAA,
+based sky (atmosphere) as background with matching daylight, a spectral ocean surface with
+wakes, effect particles (explosions, water columns, smoke, fire), hemispheric ambient, MSAA,
 bloom, histogram auto-exposure, ACES tonemap, offscreen readback and window output sharing one drawing path.
 
 ## Conventions
@@ -58,6 +58,8 @@ GPU side (`Renderer`):
 | `create_surface(target, w, h)` → `WindowSurface`; `render_to_surface` | Window output (any `wgpu::SurfaceTarget`, e.g. `Arc<winit::Window>`); same frame code. |
 | `set_ocean(Option<&OceanFrame>)` | Uploads the sea surface's wave grids for the following frames (call every frame with that frame's grids), or removes the sea ("Ocean"). |
 | `set_ocean_settings(OceanSettings)` / `ocean_settings()` / `ocean_texture_format()` | Ocean quality (grid segments, radius, curvature, foam); GPU format of the grids. |
+| `set_effects(Option<&EffectsFrame>)` | Wakes, explosions, water columns, smoke and fire for the following frames (call every frame; "Effects"). |
+| `set_effects_settings(EffectsSettings)` / `effects_settings()` / `set_wake_foam_texture(Option<&TextureData>)` | Effects quality (wakes, Kelvin waves, particles, particle density); the wake foam pattern (procedural by default). |
 | `last_frame_stats()` | Draw calls, instances, triangles (ocean triangles separately too), shadow cascades and shadow draw calls, bloom levels, whether auto-exposure ran, CPU record time. |
 
 `FrameDesc { camera, lighting, instances: &[DrawInstance], delta_time: Option<f32> }` is all
@@ -73,7 +75,7 @@ towards +X; positive pitch is above the target.
 ## Frame and passes
 
 Code layout: each pass is a module under `src/pass/` (`shadow`, `forward` with the sky,
-`ocean` (recorded inside the forward pass), `exposure`, `bloom`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
+`ocean` (recorded inside the forward pass), `effects`, `exposure`, `bloom`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
 `PassContext` (the frame targets, draw batches, mesh and material slots, instance buffer and
 frame bind group). The size-dependent transient targets live in `FrameTargets`
 (`targets.rs`). `Renderer::encode_frame` first prepares the frame on the CPU (resolve items,
@@ -82,10 +84,10 @@ batches, cascades, uniform writes), then calls the passes as an explicit ordered
 graph and no target aliasing yet; a new pass is added to that list and to this section.
 
 ```
-build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► exposure ─► bloom chain ─► tonemap pass ─► output
-fit_cascades (CPU)     Depth32F array      opaque, mask, ocean, sky, blend   histogram,  down ×N,      bloom mix,     sRGB RGBA8 (offscreen
-                       (1 layer each)      Rgba16Float ×4 + Depth32F ×4      reduce      up ×N−1       exposure, ACES + readback) or swapchain
-                                                                             (compute)   Rgba16Float
+build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► effects ─► exposure ─► bloom chain ─► tonemap pass ─► output
+fit_cascades (CPU)     Depth32F array      opaque, mask, ocean, sky, blend   particles  histogram,  down ×N,      bloom mix,     sRGB RGBA8 (offscreen
+effects (CPU)          (1 layer each)      Rgba16Float ×4 + Depth32F ×4      (reads     reduce      up ×N−1       exposure, ACES + readback) or swapchain
+                                                                             depth)     (compute)   Rgba16Float
 ```
 
 Group 0 of the forward, sky and ocean shaders is the frame (`shaders/frame.wgsl`, prepended
@@ -124,9 +126,12 @@ sun, ambient, cascade matrices and splits, sky ray matrix, sky inputs), the shad
      is used instead.
    - Blend (stub): premultiplied "over", no depth write, per-instance back-to-front order;
      no order-independent transparency. Drawn after the sky, so it blends over it.
-4. **Exposure** (`shaders/exposure.wgsl`, compute): see "Exposure". Skipped in manual mode.
-5. **Bloom** (`shaders/bloom.wgsl`): see "Bloom".
-6. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure (`Lighting::exposure`
+4. **Effects** (`shaders/effects.wgsl`): billboard particles over the resolved HDR image,
+   soft against the forward pass's depth (kept only when particles are drawn); see
+   "Effects". Skipped when there are no particles.
+5. **Exposure** (`shaders/exposure.wgsl`, compute): see "Exposure". Skipped in manual mode.
+6. **Bloom** (`shaders/bloom.wgsl`): see "Bloom".
+7. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure (`Lighting::exposure`
    × the auto-exposure state in auto mode), ACES filmic fit
    (S. Hill: input/output matrices + RRT/ODT rational fit), written to an sRGB target. One pipeline per output format,
    created on first use.
@@ -220,11 +225,141 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   67 m box at 150 m). Checked by eye: horizon haze matches the sky, no seams or visible
   tiling at the horizon, glitter path towards a low sun with the box's shadow on the water,
   whitecaps at 15 m/s, almost none at 5 m/s.
+- **Wakes** are part of the ocean shading (see "Effects").
 - **Not yet**: reflections of boats and the coast (screen-space/planar), refraction, foam
-  persistence and wakes, GPU FFT and GPU mips, tile-breaking for the 37.5 m patch at
+  persistence (wake foam is analytic, see "Effects"), GPU FFT and GPU mips, tile-breaking for the 37.5 m patch at
   5 m/s (its regular ripples show faintly at mid distance), underwater, shallow water and
   shorelines, aerial perspective on other geometry, ocean on the `Background::Color` path
   reflects the flat `sky_color`.
+
+## Effects
+
+Wakes, torpedo tracks, explosions, water columns, funnel smoke and fire (ADR 0009 "Ocean":
+foam from wakes, Kelvin wakes, spray; "Weather": wind-driven smoke). Code:
+`opensh_render::effects` (input types, `wake.rs`, `particles.rs`, `sprites.rs`),
+`src/pass/effects.rs`, `shaders/effects.wgsl`, the wake part of `shaders/ocean.wgsl`.
+Observations of the original used for art direction only: `notes/observed/environment.md`
+and `exterior-rendering.md` (white bow wash and stern foam bed at 13 kn, a long narrow pale
+wake, a torpedo's bubble trail, smoke puffs on ships).
+
+**Input** (engine-neutral, render frame, metres; no simulation types). Each frame:
+
+```rust
+renderer.set_effects(Some(&EffectsFrame {
+    time,                 // f64 s on a fixed clock (sim time): smoke emission, flicker
+    wind,                 // Vec3 m/s (x, z used): smoke drift
+    wakes: &[Wake { position, heading, speed, beam, length, kind, trail }],
+    points: &[PointEffect { kind, position, age, strength, seed }],
+    smoke: &[SmokeEmitter { position, velocity, size, density, kind, seed }],
+}));
+```
+
+- `Wake::kind`: `Hull` (surface: Kelvin waves, bow wave, side wash, foam trail),
+  `Submerged { depth }` (no bow wave; waves decay as `e^(−k·depth)`, a fainter band),
+  `Bubbles { visibility }` (torpedo: a white line appearing ≈ 4 s behind the source and
+  widening with age; 1 = steam G7a, ≈ 0.05 = electric G7e, `notes/history/torpedoes.md`).
+  `heading` is compass radians (0 = −Z = north, ADR 0014). `trail` = recent hull-centre
+  positions with ages, newest first (empty: a straight track along the heading).
+- `PointEffectKind`: `WaterColumn` (≈ 45 m × strength^(1/3)), `ShellSplash` (≈ 18 m),
+  `Explosion` (flash, fireball, black smoke); `strength` 1 = a torpedo warhead; `age` in
+  seconds; `duration()` says when it is over. Water effects start at `position.y` (the
+  caller puts it on the sea surface).
+- `SmokeKind`: `Funnel` (grey, drifts), `Fire` (flames + black column); `velocity` is the
+  ship's, so the plume trails behind a moving ship in the relative wind.
+- `set_effects(None)` or `EffectsSettings::OFF` draw frames byte-identical to frames
+  without effects (`gpu_effects_off_leaves_frames_unchanged`); the ocean shots of
+  `ocean_shot` were byte-identical before and after this feature.
+
+**Determinism**: nothing accumulates between frames. Every particle is a closed-form function
+of its age and seeded random numbers (`rand3(seed, particle, attribute)`, integer hashes);
+continuous sources number their puffs by emission slot `⌊time / interval⌋ − i`, so a puff
+keeps its randomness for its life. Same input → same bytes, after any history and on a
+fresh renderer (`gpu_effects_deterministic_without_history`).
+
+**Wakes** (ocean pass; drawn only with a sea; at most 32 wakes, 512 trail points, nearest
+first; positions relative to the camera, exact far from the origin):
+- *Kelvin waves*: analytic stationary-phase pattern behind the bow — the transverse and
+  divergent systems with wave angle `tan θ = (1 ∓ √(1 − 8 tan²α)) / (4 tan α)` inside the
+  19.47° wedge and phase `k₀ r cos(θ − α) / cos²θ`, `k₀ = g/U²` (Lamb, *Hydrodynamics*
+  §256; Lighthill, *Waves in Fluids*, 1978). Added as a slope (normal perturbation) to the
+  wave grids' slopes; amplitude `0.09 U²/g · √(beam/8)` decaying as `√(L/(L+r))`, range
+  15 L (≤ 800 m), an Airy-like fade outside the cusp line, waves shorter than the pixel's
+  long footprint axis faded out (no moiré at grazing views).
+- *Bow wave and side wash*: foam on a crest spreading from the stem (`|y| ≈ hull half-beam +
+  0.3 x`) and along the hull sides, from about 3 kn, decaying over 0.35 L.
+- *Trail*: a polyline of stern positions (the given track shifted by half a length), each
+  with a half width `0.5·beam·(1.1 + 1.6 (d/L)^0.4)` and an intensity `s·(0.55 e^(−a/240 s) +
+  1.5 e^(−d/0.8 L))` (`s` = speed/7 m/s, capped): white propeller wash for the first
+  lengths, then a pale turquoise aerated band (light scattered by bubbles, albedo (0.025,
+  0.075, 0.08)) and a smoother band (sub-grid ripple variance × (1 − 0.6 slick), so the sun
+  glitter shows it) that last minutes. Edges and foam are broken up by a world-anchored
+  foam pattern (procedural bubble cells and streaks, tiling ≈ 9 m with the smallest wave
+  patch; replaceable by a data foam texture with `set_wake_foam_texture`) and by large
+  ≈ 25 m patches. Foam is lit like the whitecaps.
+
+**Particles** (CPU-built billboards, `effects` pass after the forward pass, before exposure
+and bloom; at most 16,384, nearest kept; sorted back to front):
+- Water column: ballistic spray (heights 0.3–1 × H, slower fall for drag), mist from the
+  collapsing column drifting with the wind, a base-surge ring. Explosion: a 0.25 s additive
+  flash (radiance 400), a fireball cooling from white-yellow to dark red (radiance ≈ 80 → 0)
+  and rising black smoke lit from below while young. Funnel: puffs every 0.35 s rising with
+  decaying buoyancy, relaxing from the ship's velocity to the wind
+  (`x = x_e + w a + (v − w) τ (1 − e^(−a/τ))`, τ = 3 s), √age spread, 45 s life. Fire:
+  additive flame tongues (0.9 s) and a thick black column (60 s).
+- Lighting: sprite alpha = coverage, sprite grey = density detail; a sphere normal across
+  the billboard (wrapped Lambert) for volume; forward scattering (Henyey–Greenstein,
+  g = 0.6) for thin spray and mist; per-group **self-shadow**: the coverage of up to 64
+  puffs between each puff and the sun (and above it, for the sky) gives a transmittance
+  (after "Opacity shadow maps", Kim and Neumann 2001; white spray shadows weakly, black
+  smoke strongly); **aerial perspective** per group from the CPU atmosphere model
+  (`sky::aerial`, same as the ocean's 8 steps). HDR emission makes bloom and the
+  auto-exposure react to fire and flashes.
+- **Soft particles** (T. Lorach, "Soft Particles", NVIDIA 2007): no depth attachment; each
+  fragment reads the forward pass's depth (sample 0 with MSAA; stored only when particles
+  are drawn), rebuilds the scene distance and fades over 0.35 × size; also fades near the
+  camera. Premultiplied alpha with an occlusion share (1 = "over", 0 = additive).
+- Sprites: three procedural 128² layers (puff, spray, flame) with mips, made at start-up.
+
+**Quality** (`EffectsSettings`): `wakes`, `kelvin_waves`, `particles`,
+`particle_density` (0.1–1, scales every particle count and emission rate, like the
+original's particle density slider, `notes/observed/front-end-menus.md`).
+
+**Cost** (RTX 4090, Vulkan, 1920×1080, MSAA 4x; 10 wakes, 2 water columns + 1 explosion,
+3 funnels + 2 fires = 1,095 particles; `stress_render_effects_cost` and `effects_shot`):
+frame + readback 2.44 ms without effects, +0.25 ms with the wakes, +0.89 ms with
+everything (quiet machine; with other GPU work running, +0.6 and +1.1–1.4 ms). CPU record
+time with effects ≈ 0.6 ms (particle generation, self-shadow capped at 64 occluders per
+group, aerial perspective per group, sort); without ≈ 0.03 ms.
+
+**Screenshots**: `cargo run --release -p opensh-render --example effects_shot --
+../tools/local/effects` writes wakes (high, low, sunset, bow, stern views, each also
+without effects), torpedo tracks (steam vs electric), a hit (water column + explosion) at
+0.05–15 s at noon and low sun, smoke (funnel and burning ship) and the busy 1080p frame, and
+prints the cost. Checked by eye: white stern wash breaking into patches and a turquoise band
+behind it, bow-wave whiskers and side wash, Kelvin waves faint in a 6 m/s sea (no moiré),
+the steam torpedo's line visible and the electric one not, a white spray column with an
+orange fireball and black smoke, plumes drifting downwind and reddened at a low sun.
+
+**Suggested game mapping** (`opensh` crate, not done here): per `UnitView` of kind `Ship` →
+`Wake { kind: Hull, heading, speed, beam/length from the unit's class or model bounds }`;
+the player's or an AI `Submarine` → `Hull` when surfaced, else `Submerged { depth: keel
+depth }`; `Torpedo` → `Bubbles { visibility: 1.0 }` for steam types, `0.05` for electric
+ones. Trails from a per-unit ring buffer of positions sampled every ≈ 5 s (ages from sim
+time). `SimEventKind::TorpedoHit` → `WaterColumn` at the hit position (on the surface) plus
+an `Explosion` a few metres up; `Explosion { strength }` → `Explosion` (or `WaterColumn` when
+below the surface), strength normalised to a torpedo warhead; the effect is kept with its
+start tick and `age = (now − start)` until `duration()`. Funnel `SmokeEmitter`s per ship with
+a funnel (position from the model's funnel node or above the hull centre, density from the
+engine order), `Fire` while a unit is damaged below about 50 % integrity or sinking. `wind`
+from the weather, `time` = sim time in seconds.
+
+**Not yet**: original effect textures (the data has foam frames, wake streaks and explosion
+masks, `notes/content/missions-and-misc.md`; the foam can already be passed in, the
+particle sprites cannot), lighting of the scene by fire and flashes (no point lights yet),
+shadows of ships on smoke and of smoke on the sea, foam memory when a wake's trail is not
+supplied (a straight track is drawn), wake foam seen from below, spray at the bow and
+rain/snow particles, bioluminescent or night-lit wakes (the original draws them bright at
+night), particle LOD by distance and GPU-side particle generation.
 
 ## Shadows
 
@@ -483,6 +618,14 @@ triangles): upload ≈ 3–20 ms, second frame + readback ≈ 2–15 ms, CPU rec
 - `tests/stress_render.rs` (`#[ignore]`): `stress_render_exposure_cost`, manual vs auto
   frame time at 1920×1080; `stress_render_ocean_cost`, frame time without and with the sea
   per grid quality and the `set_ocean` cost.
+- Effects: unit tests (input sanitising, heading convention, hashes, sprites fade at the
+  rim and the foam tiles, wake widening/decay/depth fade, straight and history trails,
+  camera-relative packing and budgets, particle determinism and back-to-front order, a
+  water column rising and ending, smoke trailing downwind, self-shadow, emission slots);
+  GPU tests `tests/gpu_effects.rs` (`gpu_effects_*`): effects off / empty / cleared give the
+  old frame byte for byte, no hidden state between frames (also on a fresh renderer), wake
+  foam brightens the sea behind a hull and a young fireball saturates, the foam texture is
+  replaceable and bad input rejected; `stress_render_effects_cost`.
 - Ocean: unit tests (input validation, mip downsampling, unresolved variance table, patch
   offsets exact one world wrap away, grid winding and extent, foam threshold quantile,
   Cox–Munk); GPU tests `gpu_render_ocean_*`: the sea renders (noon sky brighter than the sea,
@@ -494,13 +637,13 @@ triangles): upload ≈ 3–20 ms, second frame + readback ≈ 2–15 ms, CPU rec
 
 The structure is meant to grow, not be replaced:
 
-- **Passes**: the frame is shadow cascades → forward (with sky) → resolve → exposure
+- **Passes**: the frame is shadow cascades → forward (with sky) → resolve → effects → exposure
   (histogram compute) → bloom → tonemap. Next passes slot in between: depth pre-pass before
   forward; aerial perspective on geometry; colour grading inside
   tonemapping; TAA/upscaling replacing MSAA resolve. A small frame-graph (named transient
   targets, per-pass bind-group layouts) should replace the hand-written `encode_frame` with
-  the next pass (there are six now: shadows, forward with ocean and sky, exposure, bloom,
-  tonemap).
+  the next pass (there are seven now: shadows, forward with ocean and sky, effects,
+  exposure, bloom, tonemap).
 - **Materials**: `MaterialDesc` gets normal/roughness/emissive maps and the legacy → PBR
   mapping lives in `opensh-assets`. Light maps stay a multiplier on diffuse.
 - **Lighting**: `Lighting` becomes sun + moon from simulation state; the hemisphere colours

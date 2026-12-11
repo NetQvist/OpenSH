@@ -77,11 +77,12 @@ impl FrameTargets {
                 wgpu::TextureUsages::RENDER_ATTACHMENT,
             )
         });
+        // Also sampled by the effects pass (soft particles).
         let depth = make(
             "depth",
             DEPTH_FORMAT,
             samples,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let bloom = (levels > 0).then(|| bloom(&hdr));
         let exposure_bind_group = exposure(&hdr);

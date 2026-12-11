@@ -95,7 +95,9 @@ impl ForwardPass {
     }
 
     /// Records the pass: `clear` is the background colour (ignored by the sky); `ocean`
-    /// (prepared for this frame) is drawn after opaque and masked geometry.
+    /// (prepared for this frame) is drawn after opaque and masked geometry; `keep_depth`
+    /// stores the depth buffer for a later pass (the effects' soft particles).
+    #[allow(clippy::too_many_arguments)]
     pub fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -103,6 +105,7 @@ impl ForwardPass {
         clear: Vec3,
         sky: bool,
         ocean: Option<&OceanPass>,
+        keep_depth: bool,
         stats: &mut FrameStats,
     ) {
         let targets = cx.targets;
@@ -134,7 +137,11 @@ impl ForwardPass {
                 view: &targets.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Discard,
+                    store: if keep_depth {
+                        wgpu::StoreOp::Store
+                    } else {
+                        wgpu::StoreOp::Discard
+                    },
                 }),
                 stencil_ops: None,
             }),

@@ -37,6 +37,22 @@ struct Ocean {
 @group(1) @binding(2) var derivatives_tex: texture_2d_array<f32>;
 @group(1) @binding(3) var ocean_samp: sampler;
 
+// Wakes (src/effects/wake.rs, documentation/rendering.md "Effects"): 4 vec4 per wake and a
+// polyline of trail points per wake, all relative to the camera.
+struct Wakes {
+    // x: wake count (0 = none: every wake term is skipped), y: 1 = Kelvin waves.
+    params: vec4<f32>,
+    // Per wake: [0] bow (x, z), forward (x, z); [1] speed, length, beam, kind (0 hull,
+    // 1 submerged, 2 bubbles); [2] Kelvin amplitude, Kelvin range, bow foam, point count;
+    // [3] first point, bounding circle centre (x, z) and radius.
+    wakes: array<vec4<f32>, 128>,
+    // Trail: (x, z), half width, intensity.
+    points: array<vec4<f32>, 512>,
+};
+@group(1) @binding(4) var<uniform> wakes: Wakes;
+// Foam pattern for wakes (procedural, or a foam texture from the data); tiles in the world.
+@group(1) @binding(5) var foam_tex: texture_2d<f32>;
+
 const TAU: f32 = 6.28318531;
 // Normal-incidence reflectance of water: ((1.33 - 1) / (1.33 + 1))^2.
 const WATER_F0: f32 = 0.02;
@@ -55,6 +71,13 @@ const REFLECTION_STEPS: u32 = 12u;
 const AERIAL_STEPS: u32 = 8u;
 // Cap of the glint radiance (half-float target).
 const GLINT_MAX: f32 = 30000.0;
+// Wakes: foam pattern tile (m), white of wake foam, light scattered by bubbly (aerated)
+// water under it.
+const WAKE_FOAM_TILE: f32 = 9.0;
+const AERATED_ALBEDO: vec3<f32> = vec3<f32>(0.025, 0.075, 0.080);
+const GRAVITY: f32 = 9.81;
+// tan of the Kelvin wedge half-angle, asin(1/3) = 19.47°: 1 / (2 sqrt 2).
+const KELVIN_TAN: f32 = 0.35355339;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -162,6 +185,141 @@ fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
     return s.light * frame.sun_illuminance.rgb;
 }
 
+struct WakeSample {
+    // Slope of the wake's waves (dh/dx, dh/dz).
+    slope: vec2<f32>,
+    // White foam coverage before the pattern (0 … 1+).
+    foam: f32,
+    // Bubbly water under and around the foam (0 … 1).
+    aerated: f32,
+    // Smoothed band (ripples damped by the turbulence) (0 … 1).
+    slick: f32,
+};
+
+// Kelvin ship waves at (x behind the bow, y across) for a hull at wavenumber k0 = g / U²:
+// the two stationary-phase wave systems of the wedge (transverse and divergent), with
+// wave angle tan θ = (1 ∓ sqrt(1 − 8 tan²α)) / (4 tan α) at polar angle α and phase
+// k0 r cos(θ − α) / cos²θ (Lamb, "Hydrodynamics", §256; Lighthill, "Waves in Fluids",
+// 1978, ch. 3.10). Returns the slope (along x, along y); waves shorter than the pixel
+// footprint are faded out, the wedge edge (cusp line) decays like an Airy tail.
+fn kelvin_slope(x: f32, y: f32, k0: f32, amp: f32, hull_len: f32, range: f32, footprint: f32) -> vec2<f32> {
+    if x <= 0.0 {
+        return vec2<f32>(0.0);
+    }
+    let ay = abs(y);
+    let r = sqrt(x * x + y * y);
+    let ta = ay / x;
+    var envelope = amp * sqrt(hull_len / (hull_len + r))
+        * smoothstep(0.0, 0.5 * hull_len, x) * (1.0 - smoothstep(0.7 * range, range, r));
+    if ta > KELVIN_TAN {
+        let o = (ta - KELVIN_TAN) / 0.04;
+        envelope *= exp(-o * o);
+    }
+    let tc = clamp(ta, 1e-4, KELVIN_TAN * 0.999);
+    let disc = sqrt(max(1.0 - 8.0 * tc * tc, 0.0));
+    var slope = vec2<f32>(0.0);
+    var roots = array<vec2<f32>, 2>(
+        // tan θ and weight: transverse, divergent.
+        vec2<f32>((1.0 - disc) / (4.0 * tc), 0.55),
+        vec2<f32>((1.0 + disc) / (4.0 * tc), 0.8),
+    );
+    // Short divergent waves are lower (their slope stays bounded near the track).
+    for (var i = 0; i < 2; i++) {
+        let t = roots[i].x;
+        let sec = sqrt(1.0 + t * t);
+        let k = k0 * (1.0 + t * t);
+        let aa = clamp(1.0 - k * footprint * 0.6, 0.0, 1.0);
+        if aa <= 0.0 {
+            continue;
+        }
+        let phase = k * (x + ay * t) / sec;
+        let s = -envelope * roots[i].y * aa * sin(phase) * k0;
+        slope += s * vec2<f32>(1.0 / sec, sign(y) * t / sec);
+    }
+    return slope;
+}
+
+// Every wake at the surface point `p` (camera-relative x, z; undisplaced, so foam moves
+// with the water). `pattern` is the foam texture value there (0 … 1).
+fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> WakeSample {
+    // `footprint`: the longer axis of the pixel on the surface (grazing views alias first).
+    var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0);
+    let count = u32(wakes.params.x);
+    for (var w = 0u; w < count; w++) {
+        let a = wakes.wakes[4u * w];
+        let b = wakes.wakes[4u * w + 1u];
+        let c = wakes.wakes[4u * w + 2u];
+        let d = wakes.wakes[4u * w + 3u];
+        if distance(p, d.yz) > d.w {
+            continue;
+        }
+        let fwd = a.zw;
+        let side = vec2<f32>(-fwd.y, fwd.x);
+        let q = p - a.xy;
+        let x = -dot(q, fwd);
+        let y = dot(q, side);
+        let speed = b.x;
+        let hull_len = b.y;
+        let beam = b.z;
+        let kind = u32(b.w + 0.5);
+        // Kelvin waves behind the bow.
+        if c.x > 0.0 && wakes.params.y > 0.5 {
+            let k0 = GRAVITY / max(speed * speed, 0.25);
+            let s = kelvin_slope(x, y, k0, c.x, hull_len, c.y, footprint);
+            out.slope += s.x * (-fwd) + s.y * side;
+        }
+        // Bow wave: a breaking crest spreading from the stem, and the wash along the hull.
+        if c.z > 0.0 && x > -0.05 * hull_len && x < 1.3 * hull_len {
+            let ay = abs(y);
+            let hb = 0.5 * beam * sqrt(clamp(x / (0.2 * hull_len), 0.0, 1.0));
+            let crest = hb + max(x, 0.0) * 0.3;
+            let wc = 0.8 + 0.08 * max(x, 0.0);
+            let o = (ay - crest) / wc;
+            var bow = exp(-max(x, 0.0) / (0.35 * hull_len)) * exp(-o * o);
+            if x < hull_len {
+                let ow = (ay - hb - 0.6) / (0.8 + 0.03 * x);
+                bow = max(bow, 0.6 * exp(-ow * ow));
+            }
+            out.foam = max(out.foam, 1.6 * c.z * bow);
+            out.aerated = max(out.aerated, c.z * bow);
+        }
+        // Foam trail along the stern positions.
+        let first = u32(d.x);
+        let n = u32(c.w);
+        var best = 0.0;
+        var core = 0.0;
+        // Ragged, meandering edges from the foam pattern and the large patches.
+        let ragged = 1.0 + 0.4 * (pattern - 0.5) + 0.7 * (patches - 0.5);
+        for (var i = first; i + 1u < first + n; i++) {
+            let p0 = wakes.points[i];
+            let p1 = wakes.points[i + 1u];
+            let ab = p1.xy - p0.xy;
+            let t = clamp(dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+            let dist = distance(p, p0.xy + ab * t);
+            let hw = mix(p0.z, p1.z, t);
+            let rel = dist * ragged / hw;
+            if rel < 2.0 {
+                let intensity = mix(p0.w, p1.w, t);
+                best = max(best, intensity * exp(-2.5 * rel * rel));
+                core = max(core, intensity * exp(-14.0 * rel * rel));
+            }
+        }
+        if kind == 2u {
+            // Bubble track: a white line, little aerated water around it.
+            out.foam = max(out.foam, best + 0.5 * core);
+            out.aerated = max(out.aerated, 0.4 * best);
+            out.slick = max(out.slick, min(best * 2.0, 1.0));
+        } else {
+            // White wash where strong (near the stern), pale aerated water and a smoother
+            // band for much longer.
+            out.foam = max(out.foam, smoothstep(0.7, 1.8, 0.7 * best + 0.6 * core));
+            out.aerated = max(out.aerated, min(best, 1.0));
+            out.slick = max(out.slick, min(best * 3.0, 1.0));
+        }
+    }
+    return out;
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let count = u32(ocean.params.x);
@@ -196,6 +354,20 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let foam_pattern = 0.5 * foam_octave(small, 48, in.ref_xz, footprint)
         + 0.3 * foam_octave(small, 16, in.ref_xz, footprint)
         + 0.2 * foam_octave(mid, 32, in.ref_xz, footprint);
+    // Wake foam pattern, tiling with the smallest cascade's patch (world-anchored).
+    let foam_repeats = max(1.0, round(1.0 / (ocean.cascades[small].x * WAKE_FOAM_TILE)));
+    let foam_texel = textureSample(foam_tex, ocean_samp, cascade_uv(small, in.ref_xz) * foam_repeats);
+    var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0);
+    let footprint_max = max(length(dpdx(in.ref_xz)), length(dpdy(in.ref_xz)));
+    let wake_pattern = dot(foam_texel.rgb, vec3<f32>(1.0 / 3.0)) * foam_texel.a;
+    var wake_patches = 0.5;
+    if wakes.params.x > 0.5 {
+        // Large patches of thicker and thinner foam (tens of metres).
+        wake_patches = foam_octave(mid, 6, in.ref_xz, footprint);
+        wake = sample_wakes(in.ref_xz, footprint_max, wake_pattern, wake_patches);
+        der.x += wake.slope.x;
+        der.y += wake.slope.y;
+    }
 
     let l = frame.sun_dir.xyz;
     let sun_up = max(l.y, 0.0);
@@ -233,7 +405,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let reflected = sky_radiance(r) * fresnel;
 
     // Sun glint: GGX with the unresolved slope variance as roughness (alpha^2).
-    let a2 = clamp(unresolved + ocean.micro.x + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
+    var micro = ocean.micro.x;
+    if wake.slick > 0.0 {
+        // Turbulence damps the ripples: a smoother, glossier band.
+        micro *= 1.0 - 0.6 * wake.slick;
+    }
+    let a2 = clamp(unresolved + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
     let h = normalize(l + v);
     let n_dot_l = max(dot(n, l), 0.0);
     let glint = min(
@@ -248,6 +425,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let towards_sun = pow(clamp(dot(-v, l), 0.0, 1.0), 4.0);
     let through = CREST_COLOR * e_sun * crest * (0.2 + towards_sun);
     var color = reflected + glint + (1.0 - fresnel) * (body + through);
+    if wake.aerated > 0.0 {
+        // Bubbly water scatters light back up: pale turquoise.
+        color += (1.0 - fresnel) * AERATED_ALBEDO / PI * (e_sun * sun_up + e_sky) * wake.aerated;
+    }
 
     // Whitecaps where the surface is most compressed; where the waves are filtered away,
     // their average coverage instead.
@@ -259,6 +440,17 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let foam_light = FOAM_ALBEDO * (0.7 + 0.3 * foam_pattern) / PI
         * (e_sun * max(dot(n, l), 0.0) + e_sky);
     color = mix(color, foam_light, foam * 0.9);
+    if wake.foam > 0.0 {
+        // Wake foam: dense where strong, lacy towards its edges (the pattern decides which
+        // bits survive), lit like the whitecaps.
+        let pattern = wake_pattern;
+        let amount = clamp(wake.foam * (0.55 + 0.9 * wake_patches), 0.0, 1.0);
+        let lacy = clamp((pattern + 0.25 - (1.0 - amount)) * 2.5, 0.0, 1.0);
+        let cover = clamp(max(lacy, amount * amount * amount), 0.0, 1.0) * min(ocean.surface.z, 1.0);
+        let wake_light = FOAM_ALBEDO * (0.75 + 0.25 * pattern) / PI
+            * (e_sun * max(dot(n, l), 0.0) + e_sky);
+        color = mix(color, wake_light, cover * 0.95);
+    }
 
     // Aerial perspective: the sky model along the view ray from the camera.
     if frame.sun_illuminance.w > 0.5 {

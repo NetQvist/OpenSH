@@ -377,6 +377,56 @@ fn multi_scattering_at(luts: &Luts, r: f32, mu_s: f32) -> Vec3 {
     luts.multi_scattering.sample(u, v)
 }
 
+/// Single + multiple scattering along a ray from radius `r` (cosines `mu` of the ray,
+/// `mu_s` of the sun, `nu` between them) over `length` metres in `steps` quadratically
+/// spaced steps: (in-scattered light per unit sun illuminance, transmittance). The CPU
+/// twin of `integrate_scattering` in `atmosphere.wgsl`.
+fn integrate(
+    luts: &Luts,
+    (r, mu, mu_s, nu): (f32, f32, f32, f32),
+    length: f32,
+    steps: u32,
+) -> (Vec3, Vec3) {
+    let (phase_r, phase_m) = (rayleigh_phase(nu), mie_phase(nu));
+    let mut through = Vec3::ONE;
+    let mut light = Vec3::ZERO;
+    for i in 0..steps {
+        // Quadratic step distribution: short steps near the viewer, where the air is densest
+        // for near-horizontal rays.
+        let x0 = i as f32 / steps as f32;
+        let x1 = (i + 1) as f32 / steps as f32;
+        let t = 0.5 * (x0 * x0 + x1 * x1) * length;
+        let dt = (x1 * x1 - x0 * x0) * length;
+        let (r_t, mu_s_t) = advance(r, mu, t, mu_s, nu);
+        let h = r_t - EARTH_RADIUS;
+        let ext = extinction(h);
+        let (dr, dm, _) = densities(h);
+        let single = (RAYLEIGH_SCATTERING * (dr * phase_r)
+            + Vec3::splat(MIE_SCATTERING * dm * phase_m))
+            * transmittance(&luts.transmittance, r_t, mu_s_t);
+        let multiple = scattering(h) * multi_scattering_at(luts, r_t, mu_s_t);
+        let step = (-ext * dt).exp();
+        light += through * (single + multiple) * (Vec3::ONE - step) / ext;
+        through *= step;
+    }
+    (light, through)
+}
+
+/// Aerial perspective between a viewer at `altitude` and a point `distance` metres away
+/// along unit `dir`: (in-scattered radiance, transmittance), as the ocean shader applies
+/// it (8 steps). Used for effect particles, which get it per particle on the CPU.
+pub(crate) fn aerial(
+    altitude: f32,
+    dir: Vec3,
+    distance: f32,
+    sun: Vec3,
+    sky: &SkyDesc,
+) -> (Vec3, Vec3) {
+    let r = EARTH_RADIUS + altitude.clamp(MIN_ALTITUDE, MAX_ALTITUDE);
+    let (light, through) = integrate(luts(), (r, dir.y, sun.y, dir.dot(sun)), distance, 8);
+    (light * sky.sun_illuminance, through)
+}
+
 /// Radiance of the sky (or the ground below the horizon, seen through the air) towards a
 /// viewer at `altitude` metres looking along unit `view`, with the sun along unit `sun`.
 /// The sun's disc itself is not included.
@@ -392,28 +442,7 @@ pub fn radiance(altitude: f32, view: Vec3, sun: Vec3, sky: &SkyDesc) -> Vec3 {
     } else {
         distance_to_top(r, mu)
     };
-    let (phase_r, phase_m) = (rayleigh_phase(nu), mie_phase(nu));
-    let mut through = Vec3::ONE;
-    let mut light = Vec3::ZERO;
-    for i in 0..VIEW_STEPS {
-        // Quadratic step distribution: short steps near the viewer, where the air is densest
-        // for near-horizontal rays.
-        let x0 = i as f32 / VIEW_STEPS as f32;
-        let x1 = (i + 1) as f32 / VIEW_STEPS as f32;
-        let t = 0.5 * (x0 * x0 + x1 * x1) * length;
-        let dt = (x1 * x1 - x0 * x0) * length;
-        let (r_t, mu_s_t) = advance(r, mu, t, mu_s, nu);
-        let h = r_t - EARTH_RADIUS;
-        let ext = extinction(h);
-        let (dr, dm, _) = densities(h);
-        let single = (RAYLEIGH_SCATTERING * (dr * phase_r)
-            + Vec3::splat(MIE_SCATTERING * dm * phase_m))
-            * transmittance(&luts.transmittance, r_t, mu_s_t);
-        let multiple = scattering(h) * multi_scattering_at(luts, r_t, mu_s_t);
-        let step = (-ext * dt).exp();
-        light += through * (single + multiple) * (Vec3::ONE - step) / ext;
-        through *= step;
-    }
+    let (light, through) = integrate(luts, (r, mu, mu_s, nu), length, VIEW_STEPS);
     let mut result = light * sky.sun_illuminance;
     if ground {
         let (_, mu_s_g) = advance(r, mu, length, mu_s, nu);

@@ -139,3 +139,153 @@ fn stress_render_ocean_cost() {
         r.ocean_texture_format()
     );
 }
+
+/// Effects cost at 1920×1080 (`documentation/rendering.md`, "Effects"): a sea with 10
+/// wakes, 3 explosions/water columns and 5 smoke columns (funnels and fires) seen from
+/// 30 m; frame + readback with effects off, wakes only and everything, and the CPU record
+/// time (particle generation, self-shadow, aerial perspective, sort).
+#[test]
+#[ignore]
+fn stress_render_effects_cost() {
+    use glam::{DVec2, Vec3};
+    use opensh_render::camera::Camera;
+    use opensh_render::sky::sun_direction;
+    use opensh_render::{
+        EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, PointEffect,
+        PointEffectKind, SceneDesc, SkyDesc, SmokeEmitter, SmokeKind, Wake, WakeKind,
+    };
+    let mut r = match Renderer::new(RendererOptions::default()) {
+        Ok(r) => r,
+        Err(RenderError::NoAdapter(why)) => {
+            eprintln!("skipping: {why}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let sea = opensh_ocean::SeaState::wind(6.0, DVec2::new(0.8, -0.6));
+    let grids = opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1)
+        .unwrap()
+        .evaluate(100.0, 8);
+    r.set_ocean(Some(&OceanFrame {
+        cascades: grids
+            .cascades
+            .iter()
+            .map(|c| OceanCascade {
+                patch_size: c.patch_size,
+                resolution: c.resolution as u32,
+                displacement: &c.displacement,
+                derivatives: &c.derivatives,
+            })
+            .collect(),
+        origin: DVec2::ZERO,
+        sea_level: 0.0,
+        wind_speed: 6.0,
+    }))
+    .unwrap();
+    let position = |i: usize| {
+        Vec3::new(
+            -400.0 + 90.0 * i as f32,
+            0.0,
+            -300.0 - 60.0 * (i % 4) as f32,
+        )
+    };
+    let wakes: Vec<Wake<'_>> = (0..10)
+        .map(|i| Wake {
+            position: position(i),
+            heading: i as f32 * 0.63,
+            speed: 4.0 + i as f32 * 0.6,
+            beam: 8.0 + (i % 3) as f32 * 3.0,
+            length: 80.0 + (i % 4) as f32 * 20.0,
+            kind: WakeKind::Hull,
+            trail: &[],
+        })
+        .collect();
+    let points: Vec<PointEffect> = (0..3)
+        .map(|i| PointEffect {
+            kind: if i == 1 {
+                PointEffectKind::Explosion
+            } else {
+                PointEffectKind::WaterColumn
+            },
+            position: position(2 + 3 * i),
+            age: 2.0 + i as f32,
+            strength: 1.0,
+            seed: i as u32,
+        })
+        .collect();
+    let smoke: Vec<SmokeEmitter> = (0..5)
+        .map(|i| SmokeEmitter {
+            position: position(2 * i) + Vec3::Y * 20.0,
+            velocity: Vec3::new(0.0, 0.0, -6.0),
+            size: 4.0 + 2.0 * (i % 2) as f32,
+            density: 0.8,
+            kind: if i % 2 == 0 {
+                SmokeKind::Funnel
+            } else {
+                SmokeKind::Fire
+            },
+            seed: 100 + i as u32,
+        })
+        .collect();
+    r.set_effects(Some(&EffectsFrame {
+        time: 1800.0,
+        wind: Vec3::new(6.0, 0.0, -2.0),
+        wakes: &wakes,
+        points: &points,
+        smoke: &smoke,
+    }));
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(200.0, 45.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    let cam = Camera::look_at(
+        Vec3::new(0.0, 30.0, 150.0),
+        Vec3::new(0.0, 20.0, -300.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    let frame = scene.frame(cam);
+    let time = |r: &mut Renderer, settings: EffectsSettings| {
+        r.set_effects_settings(settings);
+        r.render_image(&frame, 1920, 1080).unwrap();
+        let n: u32 = 50;
+        let mut cpu = 0;
+        let t = Instant::now();
+        for _ in 0..n {
+            r.render_image(&frame, 1920, 1080).unwrap();
+            cpu += r.last_frame_stats().cpu_micros;
+        }
+        (
+            t.elapsed().as_secs_f64() * 1e3 / f64::from(n),
+            cpu / u64::from(n),
+        )
+    };
+    let wakes_only = EffectsSettings {
+        particles: false,
+        ..Default::default()
+    };
+    let (mut off, mut wk, mut all) = ((f64::MAX, 0), (f64::MAX, 0), (f64::MAX, 0));
+    for _ in 0..3 {
+        let o = time(&mut r, EffectsSettings::OFF);
+        let w = time(&mut r, wakes_only);
+        let a = time(&mut r, EffectsSettings::default());
+        if o.0 < off.0 {
+            off = o;
+        }
+        if w.0 < wk.0 {
+            wk = w;
+        }
+        if a.0 < all.0 {
+            all = a;
+        }
+    }
+    let s = r.last_frame_stats();
+    eprintln!(
+        "1920x1080, frame + readback (CPU record): off {:.3} ms ({} µs), wakes {:.3} ms ({} µs), \
+         all {:.3} ms ({} µs); {} wakes, {} particles",
+        off.0, off.1, wk.0, wk.1, all.0, all.1, s.wakes, s.effect_particles
+    );
+}

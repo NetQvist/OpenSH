@@ -11,6 +11,7 @@
 //! | [`sky`] | Atmosphere model: sky radiance, [`Lighting::daylight`], sun direction |
 //! | [`bloom`] | Bloom settings |
 //! | [`ocean`] | Sea surface input ([`OceanFrame`]) and quality settings |
+//! | [`effects`] | Wakes, explosions, water columns, smoke and fire ([`EffectsFrame`]) |
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
 //! | [`shadow`] | Sun shadow settings and the cascade fit |
 //! | [`camera`] | Reverse-Z perspective camera, orbit helper, bounding-box framing |
@@ -46,6 +47,7 @@ pub mod bloom;
 pub mod bounds;
 pub mod camera;
 pub mod demo;
+pub mod effects;
 pub mod exposure;
 pub mod handle;
 pub mod import;
@@ -61,6 +63,10 @@ pub use bloom::BloomSettings;
 pub use bounds::Aabb;
 pub use camera::{Camera, FlyCamera, Orbit};
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
+pub use effects::{
+    EffectsFrame, EffectsSettings, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind,
+    TrailPoint, Wake, WakeKind,
+};
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
 pub use ocean::{OceanCascade, OceanFrame, OceanInputError, OceanSettings};

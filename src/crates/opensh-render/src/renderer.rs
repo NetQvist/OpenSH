@@ -13,14 +13,18 @@ use crate::bloom::{BloomSettings, chain_levels};
 use crate::bounds::Aabb;
 use crate::camera::Camera;
 use crate::context::{AdapterSummary, ContextOptions, GpuContext};
+use crate::effects::wake::{self, WakeUniforms};
+use crate::effects::{EffectsFrame, EffectsSettings, EffectsState, particles};
 use crate::exposure::{ExposureReading, ExposureSettings};
 use crate::gpu::{
-    ExposureUniforms, FrameUniforms, InstanceRaw, MaterialUniforms, TonemapUniforms, interleave,
+    EffectsUniforms, ExposureUniforms, FrameUniforms, InstanceRaw, MaterialUniforms,
+    TonemapUniforms, interleave,
 };
 use crate::handle::{Handle, Slots};
 use crate::mipmap;
 use crate::ocean::{OceanFrame, OceanSettings};
 use crate::pass::bloom::BloomPass;
+use crate::pass::effects::EffectsPass;
 use crate::pass::exposure::ExposurePass;
 use crate::pass::forward::ForwardPass;
 use crate::pass::ocean::OceanPass;
@@ -175,6 +179,10 @@ pub struct FrameStats {
     pub auto_exposure: bool,
     /// Triangles of the ocean grid (0 = no ocean drawn); also counted in `triangles`.
     pub ocean_triangles: u64,
+    /// Wakes drawn on the sea.
+    pub wakes: u32,
+    /// Effect particles (billboards) drawn.
+    pub effect_particles: u32,
     /// Instances drawn.
     pub instances: u32,
     /// Triangles submitted.
@@ -208,6 +216,10 @@ pub struct Renderer {
     exposure_pass: ExposurePass,
     tonemap: TonemapPass,
     ocean: OceanPass,
+    effects_pass: EffectsPass,
+    /// The effects of the following frames ([`Self::set_effects`]).
+    effects: EffectsState,
+    effects_settings: EffectsSettings,
     meshes: Slots<MeshKind, GpuMesh>,
     textures: Slots<TextureKind, GpuTexture>,
     materials: Slots<MaterialKind, GpuMaterial>,
@@ -277,7 +289,8 @@ impl Renderer {
             .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS);
         let exposure_pass = ExposurePass::new(device, compute);
         let tonemap = TonemapPass::new(device);
-        let ocean = OceanPass::new(device, forward.frame_layout(), samples);
+        let ocean = OceanPass::new(device, &ctx.queue, forward.frame_layout(), samples);
+        let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame uniforms"),
@@ -310,6 +323,9 @@ impl Renderer {
             exposure_pass,
             tonemap,
             ocean,
+            effects_pass,
+            effects: EffectsState::default(),
+            effects_settings: EffectsSettings::default(),
             meshes: Slots::default(),
             textures: Slots::default(),
             materials: Slots::default(),
@@ -483,6 +499,38 @@ impl Renderer {
     /// it, else `Rgba16Float`).
     pub fn ocean_texture_format(&self) -> wgpu::TextureFormat {
         self.ocean.texture_format()
+    }
+
+    /// Sets (or with `None` clears) the effects drawn in every following frame: wakes on
+    /// the sea, explosions, water columns, smoke and fire (`documentation/rendering.md`,
+    /// "Effects"). Call it each frame with that frame's state; it copies the input (entries
+    /// with non-finite values are dropped). Nothing accumulates between calls: the picture
+    /// is a function of this input alone, so headless frames are deterministic.
+    pub fn set_effects(&mut self, frame: Option<&EffectsFrame<'_>>) {
+        self.effects = frame.map(EffectsState::from_frame).unwrap_or_default();
+    }
+
+    /// Effects quality in use.
+    pub fn effects_settings(&self) -> EffectsSettings {
+        self.effects_settings
+    }
+
+    /// Changes the effects quality (clamped). [`EffectsSettings::OFF`] draws frames exactly
+    /// as without effects.
+    pub fn set_effects_settings(&mut self, settings: EffectsSettings) {
+        self.effects_settings = settings.sanitized();
+    }
+
+    /// Replaces the foam pattern of wakes with a texture (e.g. a foam texture from the
+    /// user's data; it tiles about every 9 m and the mean of RGB × alpha is the pattern), or
+    /// with `None` restores the procedural one.
+    pub fn set_wake_foam_texture(
+        &mut self,
+        texture: Option<&TextureData>,
+    ) -> Result<(), RenderError> {
+        self.ocean
+            .set_foam_texture(&self.ctx.device, &self.ctx.queue, texture)
+            .map_err(RenderError::from)
     }
 
     /// Bloom chain levels for an output size under the current settings (0 = off).
@@ -904,6 +952,30 @@ impl Renderer {
         let device = &self.ctx.device;
         let queue = &self.ctx.queue;
         let ocean = self.ocean.prepare(device, queue, &camera);
+        // Effects: wakes into the ocean's uniforms, particles into the effects pass.
+        let fx = self.effects_settings;
+        let (wake_uniforms, wakes) = if ocean && fx.wakes && !self.effects.wakes.is_empty() {
+            wake::pack(&self.effects.wakes, camera.position, fx.kelvin_waves)
+        } else {
+            (WakeUniforms::default(), 0)
+        };
+        self.ocean.write_wakes(queue, &wake_uniforms, wakes);
+        let particles = if fx.particles {
+            particles::build(
+                &self.effects,
+                fx.particle_density,
+                camera.position,
+                lighting,
+            )
+        } else {
+            Vec::new()
+        };
+        self.effects_pass.prepare(
+            device,
+            queue,
+            &particles,
+            &EffectsUniforms::new(&camera, width, height),
+        );
         let mut frame_uniforms = FrameUniforms::new(
             &camera,
             aspect,
@@ -954,7 +1026,10 @@ impl Renderer {
             instances: &self.instance_buffer,
             frame_bind_group: &self.frame_bind_group,
         };
-        let mut stats = FrameStats::default();
+        let mut stats = FrameStats {
+            wakes,
+            ..Default::default()
+        };
 
         // The frame graph: passes in order. Add a pass here and in documentation/rendering.md.
         self.shadow.record(encoder, &cx, cascades.len(), &mut stats);
@@ -964,8 +1039,10 @@ impl Renderer {
             clear,
             sky,
             ocean.then_some(&self.ocean),
+            self.effects_pass.count() > 0,
             &mut stats,
         );
+        self.effects_pass.record(device, encoder, &cx, &mut stats);
         self.exposure_pass
             .record(encoder, &cx, auto_exposure, &mut stats);
         self.bloom_pass.record(encoder, &cx, &mut stats);

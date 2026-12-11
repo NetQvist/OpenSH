@@ -12,6 +12,7 @@ macro_rules! with_frame {
 }
 
 pub(crate) mod bloom;
+pub(crate) mod effects;
 pub(crate) mod exposure;
 pub(crate) mod forward;
 pub(crate) mod ocean;
