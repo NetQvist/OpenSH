@@ -19,3 +19,5 @@ branding or third-party overlays visible.
 | `interior.md` | 3D interior rooms, crew models, lighting, camera. |
 | `museum.md` | Museum 3D unit viewer: layout, categories, unit stats. |
 | `exterior-rendering.md` | External view as a rendering reference: water, sky, wakes, underwater, models. |
+| `environment.md` | Day/dusk/night/dawn and underwater looks, sampled colours vs the environment colour tables. |
+| `storm.md` | Heavy storm (user screenshots, install not recorded): sea state, rain, foam, haze. |

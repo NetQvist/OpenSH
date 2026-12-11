@@ -1,0 +1,38 @@
+# Data content
+
+What the original's data **contains** (as opposed to how files are encoded, which is in
+`../formats/`). Clean-room, from the data of stock, OAE and GWX; each note states its
+provenance and checks.
+
+## World and units
+| File | Topic |
+|------|-------|
+| `world.md` | World extent, coordinate system (120 km/degree), regions, ports. |
+| `units.md` | All unit folders (sea, air, land, submarine, ordnance), unit type codes, companions. |
+| `submarines.md` | The 8 playable boats (and the manual's 11 versions), AI submarines. |
+| `roster.md` | Countries, classes, hulls, sides and availability by date. |
+| `library.md` | Shared components (Library, Objects/conning towers, Markings, Emblems). |
+
+## Presentation
+| File | Topic |
+|------|-------|
+| `interior-and-crew.md` | Interior rooms per boat, cameras, clickable objects, crew figures, animation sets. |
+| `sound-and-voice.md` | Sound table, speech (roles, voices, languages), music. |
+| `menu-assets.md` | Menu pages, UI asset folders, strings, movies. |
+| `textures.md` | Common texture library (low/normal tiers). |
+| `missions-and-misc.md` | Campaign layers, single/multi missions, academy, museum, editor assets, other folders. |
+
+## Game rules (tuning tables)
+| File | Topic |
+|------|-------|
+| `game-rules.md` | Overview and index of the rule tables; mission-file resolutions. |
+| `rules-sim.md` | Simulation constants, contacts, crew AI, air strikes, effects. |
+| `rules-sensors.md` | Sensor detection coefficients. |
+| `rules-realism.md` | Difficulty presets and realism percentage. |
+| `rules-career.md` | Renown, ranks, medals, time, academy. |
+| `rules-crew.md` | Crew ranks, morale/fatigue, compartments, crew rosters. |
+| `rules-boats.md` | Boat types, prices, torpedoes, towers, guns, equipment upgrades. |
+| `rules-flotillas.md` | Flotillas, bases, start boats, patrol grids, torpedo supply. |
+| `rules-damage-zones.md` | Damage zone table. |
+| `rules-commands.md` | Command table and default key bindings. |
+| `rules-misc.md` | Voice messages, ace scoreboard, localisation, mod tuning file, environment. |

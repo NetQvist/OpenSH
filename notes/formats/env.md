@@ -1,69 +1,160 @@
-# Env/ — sea-region map and environment colour tables
+# Env/ — sea-region map, colour tables, sky dome
 
 | | |
 |-|-|
-| **Status** | Confirmed (`SeaInf.raw`, `SeaInf.bmp`, `Env.cfg`); Unknown-to-Likely (`EnvColors_*.dat`, `SkyColors_*.dat` internals) |
-| **Provenance** | Bytes of every file in `data/Env/` of all three sets; `Env.cfg` text; rendered `SeaInf.raw` as an image; compared with `Maps/Map1` and `TerrainTypes.raw`. |
+| **Status** | Confirmed (`SeaInf.raw`, `SeaInf.bmp`, `Env.cfg`, `EnvColors_*.dat` structure, `SkyColors_*.dat` structure); Likely (colour byte order, which sky tile / weather index is used when); Unknown (selection logic) |
+| **Provenance** | Bytes of every file in `data/Env/` of all three sets (9 files each); `Env.cfg` and `Cfg/Sim.cfg` text; container walk per `dat.md`; property trees parsed (171/171 colour sets); embedded textures decoded and viewed; `SeaInf.raw` rendered; compared with `Maps/Map1`, mission `SeaType` keys (`mis.md`) and `notes/observed/exterior-rendering.md`. |
 | **Files** | `data/Env/`: `Env.cfg`, `SeaInf.raw`, `SeaInf.bmp`, `EnvColors_{Atl,Med,Arct}.dat`, `SkyColors_{Atl,Med,Arct}.dat`: 9 files in each of stock, OAE, GWX. |
 | **OpenSH parser** | not yet |
 
 ## Env.cfg (text)
 INI. `[Environment]`: `SeaTypeImageDimX=4320`, `SeaTypeImageDimY=2160`, `LandIDX=255`,
-`DefaultSeaType=0`, `SeaTypesNo=1`. `[SeaInfo01]`: `StartDate=0101`, `EndDate=1231` (date range, MMDD),
-`SeaInfName=SeaInf.raw`, `Compressed=NO` (a compressed variant is evidently possible; not present).
-`[EnvColors]` and `[SkyColors]`: `SeaType00=..._Atl.dat`, `SeaType80=..._Med.dat`, `SeaType150=..._Arct.dat`,
-i.e. a colour table per **sea type id** where the id is the pixel value in `SeaInf.raw`.
+`DefaultSeaType=0`, `SeaTypesNo=1`. `[SeaInfo01]`: `StartDate=0101`, `EndDate=1231` (MMDD; a
+season-dependent set of sea maps is evidently possible, only one exists), `SeaInfName=SeaInf.raw`,
+`Compressed=NO`. `[EnvColors]` and `[SkyColors]`: `SeaType00=..._Atl.dat`, `SeaType80=..._Med.dat`,
+`SeaType150=..._Arct.dat`: one table per **sea type id** (the pixel value in `SeaInf.raw`).
 Byte-identical in the three sets.
 
+Mission files carry a `SeaType` key with the same ids (0/80/150, `mis.md`). Checked: the sea-map
+value under the player unit's start position (world coordinates = degrees x 120 000, see
+`bfd.md`) equals the mission's `SeaType` in stock 38/40 missions with a sea pixel (the 2 misses
+are the same Mediterranean mission with `SeaType=0`), GWX `SeaType=80` 17/17, GWX `SeaType=150`
+24/36 (others start in the Atlantic or Mediterranean). So the mission value normally agrees with
+the map but is stored explicitly; which one the engine uses is open.
+
 ## SeaInf.raw
-9,331,200 bytes = 4320 x 2160 x 1 byte; same raster convention as `raw.md` (12 px/degree, north
-first, -180..180 deg). Value set (stock; identical in all three sets):
+9,331,200 bytes = 4320 x 2160 x 1 byte; raster convention of `raw.md` (12 px/degree, north
+first, -180..180 deg). Identical in all three sets.
 
 | Value | Meaning | Samples | Extent |
 |-------|---------|---------|--------|
-| 0 | sea type 0, `Atl` colour table (default sea) | 5,297,271 | everywhere between lat 66 N and ~85 S |
-| 80 | sea type 80, `Med` colour table | 36,816 | one blob lon -5.9..36.1 E, lat 30.3..45.8 N: the Mediterranean (the Black Sea is *not* included, it stays 0) |
-| 150 | sea type 150, `Arct` colour table | 911,760 | everything north of lat 66.08 N (rows 0..287 = a hard latitude cutoff, plus sea only), all longitudes |
-| 255 | land (`LandIDX`) | 3,085,353 | continents; 99.91% of these samples are >= 46 (sea level) in `Maps/Map1`; 3.1% of non-255 samples are >= 46 (lakes, coastal differences) |
+| 0 | `Atl` table (default sea) | 5,297,271 | everywhere between lat 66 N and ~85 S |
+| 80 | `Med` table | 36,816 | one blob lon -5.9..36.1 E, lat 30.3..45.8 N: Mediterranean (Black Sea stays 0) |
+| 150 | `Arct` table | 911,760 | all sea north of lat 66.08 N (rows 0..287, hard latitude cut) |
+| 255 | land (`LandIDX`) | 3,085,353 | continents; 99.91 % are >= 46 in `Map1` |
 
-The only latitude cut in the data is at 66 degrees north (the Arctic circle; ~66.1), no cut for the
-Antarctic. Rendered image: land white, Atlantic/Pacific black, Mediterranean dark grey,
-Arctic mid grey: exactly the world outline.
+Note: the Caspian Sea and the Antarctic ice shelves are *not* 255 here (they are sea type 0) and
+carry relief value 49 in `Map1` (`bfd.md`, "46/49 spikes"); large lakes (Great Lakes, Baikal,
+Victoria...) are 255 (land).
 
 ## SeaInf.bmp
-9,332,280 bytes: an uncompressed 8 bit palettised BMP (BITMAPFILEHEADER + 40-byte info header,
-4320 x 2160, 1 plane, 8 bpp, compression 0, 2834 px/m, palette of 256 grey entries i,i,i,
-data offset 1078), then 2 trailing zero bytes. Pixel data = `SeaInf.raw` **flipped vertically**
-(bottom-up as usual for BMP): equal in 100% of samples (9,331,200/9,331,200). It is a viewing
-copy of the raw; `Env.cfg` references only the `.raw`.
+9,332,280 bytes: uncompressed 8-bit palettised BMP, 4320 x 2160, grey palette, bottom-up; pixel data
+= `SeaInf.raw` flipped vertically (100 % equal). A viewing copy; `Env.cfg` references only the raw.
 
-## EnvColors_{Atl,Med,Arct}.dat and SkyColors_{Atl,Med,Arct}.dat
-Not decoded. Both start with the same 4-byte signature `a4 0d 6d 71`, shared with the
-`Forests/*.dat` and `Locations/*.dat|.dsd` files, so they use a common tagged serialisation
-container written by an editing tool (header with a version, a `0x3e8` value, a free text
-"Created/Modified using ..." string, then nested named records). To be documented once as a
-shared container (not here).
-- `EnvColors_*.dat` (stock 8,792 bytes each): readable key names: an `EnvColors` record ->
-  `WeatherTypes` -> 3 `Colors` lists, each with 7 repeated sets (21 in total) of 16 named
-  properties: `SunAltitudeAngle` (float, e.g. 90.0), `CloudsColor`, `FogColor`, `UnderwaterFogColor`,
-  `SunColor`, `SunHaloColor`, `SunLightColor`, `SunReflectColor`, `AmbientLightColor`, `WaterLightColor`,
-  `WaterDarkColor`, `UnderwaterUpColor`, `UnderwaterDownColor`, `ShipWakeAboveWaterColor`,
-  `ShipWakeUnderWaterColor`, `SunLightMultiplication` (colours as 3 bytes RGB). I.e. lighting/fog
-  and water colours as a function of sun altitude, per weather type.
-- `SkyColors_*.dat` (1,074,453 / 1,074,451 bytes stock): a large binary float table (apparently a sky
-  colour/direction grid: triplets of float32 with a repeated constant float). Not analysed.
+## EnvColors_{Atl,Med,Arct}.dat — lighting/fog/water colours by sun altitude
+Container per `dat.md`: signature (variant 2), header 1000, begin marker, **one type-10
+controller header** (sub 0xFFFFFFFF, class `EnvColors`, target 0), **one type-6 body** (8,643
+bytes stock), end marker. The type-6 body is a property tree (`dat.md` kind 1): class name
+`EnvColors`, then properties `u32 len, name\0, value` (len counts name and value):
+
+```
+EnvColors
+  WeatherTypes            array of 3 elements (u32 len + content, no name)
+    element -> property "Colors"  = array of N elements   (N = 7 stock, 6 OAE/GWX)
+      element -> 16 properties (below), always in this order
+```
+
+The 16 properties (all 171 sets in all nine files have exactly these, 171/171):
+
+| # | Name | Value | Notes |
+|---|------|-------|-------|
+| 1 | `SunAltitudeAngle` | f32 degrees | the key of the set (see lists below) |
+| 2-8 | `CloudsColor`, `FogColor`, `UnderwaterFogColor`, `SunColor`, `SunHaloColor`, `SunLightColor`, `SunReflectColor` | 4 bytes colour | |
+| 9-11 | `AmbientLightColor`, `WaterLightColor`, `WaterDarkColor` | 4 bytes colour | |
+| 12 | `UnderwaterUpColor` | 4 bytes colour + f32 | f32 in {0.2, 0.7, 0.8, 0.9} (a factor, meaning Unknown) |
+| 13 | `UnderwaterDownColor` | 4 bytes colour + f32 | f32 in {0.2, 0.5, 0.6, 0.7, 0.9, 1.0} |
+| 14-15 | `ShipWakeAboveWaterColor`, `ShipWakeUnderWaterColor` | 4 bytes colour | |
+| 16 | `SunLightMultiplication` | f32 | stock 5.0 / 3 (4 Med) / 1.0 ... (see below) |
+
+**Colour encoding (Likely)**: 4 bytes, the first is 0 in 2,394/2,394 values, the next three are
+**B, G, R**. Evidence: read as B,G,R the `SunColor` at +2 deg is a pale orange (`ab c5 fa` ->
+RGB 250,197,171) and at -2 deg a saturated red-orange (`1c 4f ff` -> 255,79,28), daylight fog
+is pale blue (208,226,239), water colours are dark teal (38,57,68 for `WaterLightColor`),
+underwater fog teal; read as R,G,B the sun would be blue at sunset. Rendered swatches (scratch
+`envcolors.jpg`) look like a day-to-night progression. Alpha is not stored.
+
+Sun altitude keys (degrees, in file order = descending):
+
+| Set | Weather types x sets | Altitudes | `SunLightMultiplication` (Atl) |
+|-----|---------------------|-----------|--------------------------------|
+| stock (Atl, Med, Arct) | 3 x 7 | 90, 45, 15, 2, -2, -9, -15 | 5, 3, 1, 1, 1, 1, 1 (Med: 5, 4, 2, 1...) |
+| OAE (all three files) | 3 x 6 | 20, 6, 1, -4, -8, -15 | 1.3, 0.9, 0.9, 0.8, 0.8, 0.8 (weather 0; 0.8-1.0 elsewhere) |
+| GWX (all three files) | 3 x 6 | 90, 6, 1, -1, -6, -12 | 1.1, 1.0, 1.0, 1.0, 1.0, 1.0 |
+
+Use (our note): the renderer picks the set bracket by the current sun altitude and blends
+colours between neighbours (the keys are denser around the horizon: dusk/dawn); the engine's
+sun altitude comes from date/time/position. Within one file the three weather types share the
+altitude list. Weather 0 and 1 are **identical** in all three stock files, weather 2 differs
+(stock Atl: grey/dim fog `6b6154`, `SunLightColor` dull, `SunHaloColor` dim at all altitudes);
+in OAE/GWX all three differ and weather 2 has `SunLightColor` = 0 (no direct sun, overcast).
+Which mission value selects the weather index (`Clouds` 0..2, `Precip` 0..2 and `Fog` 0..3 in
+`mis.md`) is Unknown; three levels fit `Clouds`.
+
+Region differences (stock): Atl vs Med differ in 74/336 property values (clouds, fog, sun, water
+colours, `UnderwaterUpColor`, multiplier); Atl vs Arct in 114/336, Med vs Arct in 126/336 (Arct
+also changes ambient, wake and underwater colours: a colder/greyer palette).
+
+## SkyColors_{Atl,Med,Arct}.dat — the sky dome model (not a float table)
+(Correction of the earlier note: the large payload is two embedded textures, not a float table.)
+A normal **model** in the `.dat` container (`dat.md`): one mesh (type 1), one node `SkyColor`
+(type 4), two materials, two embedded TGAs (type 3), four controllers, and the usual 102/1001/1002
+tail. Stock Atl 1,074,453 bytes:
+
+| Part | Content |
+|------|---------|
+| Mesh | **441 vertices, 840 triangles**, 441 UVs, one `TMAP` channel 2. A hemisphere dome of radius ~990 (stock; apex y = 990, rim ring going to y = -109, i.e. slightly below the horizon); structure 21 x 21 vertices (a ring of 20 segments with the seam duplicated, 21 rings; 840 = 20 x 21 x 2). The UVs are a **polar (fisheye) mapping**: u,v lie in 0.016..0.984 around (0.5, 0.5). Stock files have no normals. |
+| Material 1 | colour texture: name `Sky_atl1.tga` (Atl), `cer_medit.tga` (Med), `cer_arctic.tga` (Arct) |
+| Material extra map (type 13, kind `specular`) | name `reflex_atlantic.tga` / `reflex_medit.tga` / `reflex_arctic.tga`: the sea-reflection map (sun glint streaks visible in the picture) |
+| Textures | two embedded TGAs, each **512 x 256, 32 bit uncompressed** (524,332 bytes) |
+| Controllers (type 10 + 6) | `Environment` (empty body), `WaterReflection` {`ClipHeight` -20.0, `Reflection` true, `Refraction` true, `FrustumTest` false, `MinVisDim` 0.1, `MaxVisDim` 0.5}, `Sky` (empty), `Fog` (empty). The empty ones are flags: this model is the environment/sky/fog object. `ClipHeight` -20.0 = clip plane below the water for the reflection pass (units model units, Likely) |
+
+**Texture atlas layout (Confirmed visually, semantics Unknown)**: each 512 x 256 texture is a
+**4 x 2 grid of 128 x 128 tiles**, each tile a circular fisheye sky image (zenith in the centre,
+horizon at the rim); the dome's polar UVs therefore address *one tile* at a time after a
+runtime scale/offset (the raw UVs span the whole texture, which would stretch a tile 4 x 2).
+Stock Atl/Med/Arct: 6 tiles used (top row tiles 0-1, bottom row tiles 0-3); top row tiles 2-3 are
+solid white (255,255,255,255). Tile contents: top row two daylight skies (one with a bright
+sun-side lobe), bottom row: night (near black), dusk blue-grey, and two twilight skies with
+orange/pink horizon glow and a bright sun streak. Alpha varies per tile (night tile alpha ~54 =
+transparent so stars/other layers show, a second tile a horizontal gradient 229..0).
+The `reflex_*` texture has the same 6-tile layout with darker, bluer glint patterns.
+Which tile (and blend of two tiles) is chosen by sun altitude / weather: Unknown (6 tiles vs 7
+altitude keys vs 3 weather types do not map 1:1). OAE's textures are fully populated (8 tiles).
 
 ## Stock vs OAE vs GWX
-- `Env.cfg`, `SeaInf.raw`, `SeaInf.bmp`: identical in all three sets (md5).
-- `EnvColors_*` : stock 8,792 bytes with three different files (Atl/Med/Arct); OAE and GWX 7,654
-  bytes and the three files are **byte-identical to each other** within each set, and OAE ==
-  GWX (18 property sets in total, 6 per list, instead of 21).
-- `SkyColors_*` : stock three differing files (1,074,453; 1,074,451; 1,074,453); OAE 1,079,034
-  (the three identical to each other), GWX 1,078,044 (the three identical). So the mod
-  packs use one common sky/env table for all sea types, while stock has per-region tables.
+- `Env.cfg`, `SeaInf.raw`, `SeaInf.bmp`: identical in all three (md5).
+- `EnvColors_*`: stock 8,792 bytes, three different files; OAE and GWX 7,654 bytes, the three files
+  within each set byte-identical, but OAE != GWX (different altitude keys and colours: 18 sets
+  per file, 6 per weather). So the mods dropped regional colour tables.
+- `SkyColors_*`: stock three different files (1,074,453 / 1,074,451 / 1,074,453). OAE 1,079,034
+  bytes: three identical files, **dome radius ~2500 (x2.5) with per-vertex normals** (28,303-byte
+  mesh), textures 512 x 256 x 4 (+ 495 extra bytes each, a TGA extension block), all 8 tiles used, all
+  use the Atl texture names; GWX 1,078,044 bytes: three identical files, same larger dome mesh
+  as OAE, textures stock-sized, 6 tiles used (darker palette). `ClipHeight` is -21.0 in OAE/GWX.
+- `Cfg/Sim.cfg` `[Visual]` has `Fog factor`, `Light factor`, `Waves factor` (and `Waves factor`
+  for radar/hydrophone/sonar, `Waves amplitude`/`attenuation` in `[Mech]`): stock 1.0/1.0/1.0
+  and amplitude 0.5, attenuation 0.03; OAE fog 0.8, light 1.3, waves 0.8, amplitude 0.7,
+  attenuation 0.06; GWX fog 1.25, light 2.0, waves 1.0, amplitude 0.5 (details `cfg.md`). These scale
+  how fog/light/waves affect detection, not the colours.
+
+## Relation to the observed rendering (`notes/observed/exterior-rendering.md`)
+- Water "dark blue-green/teal, desaturated" matches `WaterLightColor` 26,39,44 / `WaterDarkColor`
+  10,23,23 (stock Atl, high sun) and lighter fog toward the horizon (`FogColor` 208,226,239 at 90
+  deg, 166,176,187 at 45/15 deg): consistent with the observed pale grey-blue haze (our note).
+- Underwater "grey-teal fog" matches `UnderwaterFogColor` 50,84,103 and Up/Down colours with the
+  extra factors; "silvery surface from below" has no obvious counterpart.
+- The sky sheen visible in the water would come from the `reflex_*` map (type-13 `specular`
+  channel), the "no sharp planar reflection" observation fits a texture lookup instead of mirror
+  rendering, but `WaterReflection` with `Reflection=true` suggests a reflection pass exists
+  (our note; Open).
+- Ship wake colours (`ShipWake*Color`: near white above water, greyer below) match the white foam
+  observed.
 
 ## Open questions
-- Is a sea type chosen only by `SeaInf.raw` position, or also by season (`StartDate/EndDate`)? One
-  entry (`[SeaInfo01]`) exists: 01 Jan to 31 Dec.
-- Structure and use of the two `.dat` colour tables (shared container to be documented separately).
+- Selection logic: which of the 3 weather sets, the altitude bracket and the sky tile.
+- Meaning of the f32 factors in `UnderwaterUp/DownColor` and of `SunLightMultiplication`
+  (values > 1 at high sun in stock).
+- Whether the sea map (position) or the mission's `SeaType` selects the table; whether dates
+  (`StartDate/EndDate`) ever select a different sea map.
 - Why the Black Sea is type 0 and why the Arctic starts at a straight latitude line.
+- Day/night units of `SunAltitudeAngle` keys relative to real solar position (assumed degrees).

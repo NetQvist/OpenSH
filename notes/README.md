@@ -6,6 +6,7 @@ and confidence (**Confirmed / Likely / Unknown**).
 | File | Topic |
 |------|-------|
 | `game-overview.md` | Product and gameplay facts (era, modes, crew, realism, target hardware). |
+| `content/README.md` | What the data contains: world, units, roster, presentation assets, game-rule tables. |
 | `observed/README.md` | Black-box observations from screenshots of the running original. |
 | `manual/README.md` | Paraphrased notes from the stock manuals (controls, systems, mission editor). |
 | `data-layout.md` | Directory structure of the data root and the two mod packs. |

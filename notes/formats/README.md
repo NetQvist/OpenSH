@@ -25,7 +25,7 @@ Counts are files; sizes in MB. Extensions are case-insensitive.
 | crd | 2 | 1 | 3 | Opaque bytes (credits) | `crd.md` (undecoded) |
 | bfd / bfi | 1 / 1 | 1 / 1 | 1 / 1 | Binary terrain database + index | `bfd.md` |
 | rl | 162 / 57 | 162 / 57 | 162 / 57 | Binary terrain maps | `rl.md` |
-| raw | 4 / 243 | 4 / 243 | 4 / 243 | Headerless arrays (terrain, sea) | `raw.md`, `env.md` |
+| raw | 4 / 243 | 4 / 243 | 4 / 243 | Headerless arrays (terrain, sea) | `raw.md`, `env.md`, `locations.md`, `forests.md` |
 | off | 14 | 21 | 22 | Binary font metrics | `off.md` |
 | tga | 1127 / 294 | 1959 / 567 | 2211 / 566 | TGA images (standard) | `tga.md` |
 | ogg | 19182 / 317 | 10010 / 198 | 19222 / 437 | Ogg audio (standard) | `media.md` |
@@ -36,9 +36,9 @@ Exact per-set counts are in each note (the table above came from a quick listing
 names contain spaces).
 
 ## Cross-cutting open questions
-- World coordinates: mission positions fit Mercator metres (`mis.md`), terrain is stored as an
-  equirectangular grid at a nominal 120 km/degree (`bfd.md`), models suggest ~10 m per model
-  unit (`dat.md`, Likely). Settle by black-box observation.
+- Resolved: world coordinates are 120 000 m per degree, equirectangular, for missions,
+  terrain and locations (`mis.md`, `env.md`, `../content/world.md`). Still to confirm by
+  black-box timing that in-game distances use it directly.
 - Euler axis order/handedness of node rotations (`dat.md`).
 - Controller property trees are not self-describing: per-class schemas needed (`dat.md`).
 

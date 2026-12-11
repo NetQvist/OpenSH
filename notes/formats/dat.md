@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Container: Confirmed. `.dat` geometry, materials, nodes, names, index: Confirmed (field meanings partly Likely). Controller payloads: partly. |
-| **Provenance** | Byte inspection only (2026-12-11): every file with the extensions `.dat .sim .zon .dsd .val .cam .anm` under `assets/{stock,oae,gwx}/data` was walked and checked with throw-away inline Python; two models rendered as wireframes (scratchpad) for a visual sanity check. No community documentation, no recalled knowledge. |
+| **Status** | Container: Confirmed. `.dat` geometry, materials, nodes, names, index: Confirmed (field meanings partly Likely). Coordinate frame, units, Euler convention, winding, texture lookup: Confirmed (see "Rendering a model"). Normal generation: Likely. Controller payloads: partly. |
+| **Provenance** | Byte inspection only (2026-12-11): every file with the extensions `.dat .sim .zon .dsd .val .cam .anm` under `assets/{stock,oae,gwx}/data` was walked and checked with throw-away inline Python. Geometry round 2 (2026-12-11): whole models assembled (nodes + `.eqp` mounts) and rendered textured with a throw-away software rasteriser under 48 candidate rotation conventions; checked numerically across all three sets and against the user's museum screenshots (`notes/observed/museum.md`) and unit `.cfg` dimensions. No community documentation, no recalled knowledge. |
 | **Files** | `.dat` stock 293 / OAE 622 / GWX 630 (OAE and GWX each have one 0-byte `.dat`). The same container is used by `.sim`, `.zon`, `.dsd`, `.val`, `.cam`, `.anm` (see their notes). |
 | **OpenSH parser** | not yet |
 
@@ -53,7 +53,7 @@ subtype is a format variant:
 |---------|-----------|-------|----------------------|
 | `0x00000002` | `02 00 00 00` | all `.sim .zon .dsd .val .cam` (except 1 OAE `.sim`), most `.dat` (stock 190), 3 OAE `.anm` | Normal "scene" files: header record, type-0 markers, `.dat` usually end with index. |
 | `0x01000002` | `02 00 00 01` | all stock `.anm` (18), `.dat` under `Animations/`, `Library/`, `Terrain/`, `Crew/` (stock 103) | Often **no** header record (type 1000 present in 70/121 stock files), often no type-0 markers (69/121), no index; contain animation tracks, terrain object placements (type 11), state-machine and lip-sync data. |
-| `0x00010002` | `02 00 01 00` | mod packs only: OAE 74, GWX 37 `.dat` | Structure identical to `0x00000002` meshes files (meshes, index). Likely a marker written by a mod tool; meaning Unknown. |
+| `0x00010002` | `02 00 01 00` | mod packs only: OAE 74, GWX 37 `.dat` | Structure identical to `0x00000002` meshes files (meshes, index). Every one of them (111/111) has a 1000 header and ends with the type-31 trailer, so it is a marker written by a mod tool (Likely); a reader treats it like `0x00000002`. |
 
 ### File grammar (Confirmed for variant 2)
 
@@ -83,7 +83,7 @@ Counts: records (files) over stock / OAE / GWX, all extensions. Sizes are payloa
 | 0x716D0DA4 | variant | signature | all | 736 | 0 | Confirmed |
 | 1000 | 0 | header | all | 615+70 | 30–472 | Confirmed (layout Likely) |
 | 0 | 0 / 1 | begin / end of objects | all | 1334 | 0 | Confirmed |
-| 5 | 0 | flag record (meaning Unknown) | .dat | 35 | 0 | Unknown |
+| 5 | 0 | flag record (meaning Unknown; always directly after the begin-of-objects marker) | .dat | 35 | 0 | Unknown |
 | 1 | 101 | mesh | .dat (1 GWX .sim) | 6535 | 21 B – 2.4 MB | Confirmed |
 | 2 | 0 | material | .dat, mod .sim/.val | 1511 | 28–81 | Confirmed (fields partly Likely) |
 | 3 | 0 | embedded texture (a complete .tga file) | .dat, mod .sim/.val | 711 | 0 – 12.6 MB | Confirmed |
@@ -93,7 +93,7 @@ Counts: records (files) over stock / OAE / GWX, all extensions. Sizes are payloa
 | 10 | see below | controller header (class name, target) | all | 17732 | 17–43 | Confirmed |
 | 6 | 0 / 0xFFFFFFFF | controller data | all | 46836 | 28 B – 8.5 MB | Confirmed (framing); payloads per class |
 | 11 | 1 | instance of a node defined in another file | .dat | 50435 | 48 | Confirmed (fields Likely) |
-| 102 | 0 | 6 floats | .dat | 189 | 24 | Unknown |
+| 102 | 0 | saved viewer camera (position, yaw, pitch, roll) | .dat | 189 | 24 | Likely |
 | 1001 | 1 | id → file-offset index | .dat | 187 | 12·k | Confirmed |
 | 1002 | 0 | end of index | .dat | 187 | 0 | Confirmed |
 | 31 | 0xFFFF | mod-tool trailer | all (mods only) | 0 | 0 | Likely |
@@ -130,7 +130,7 @@ mesh records.
 | Offset | Size | Type | Meaning | Confidence | Evidence |
 |--------|------|------|---------|------------|----------|
 | 0 | 8 | id | mesh id (referenced by node offset 16) | Confirmed | node→mesh refs resolve |
-| 8 | 1 | u8 | Unknown; values 0, 2, 4, 6, 8, 14 (stock), also 1, 3, 5, 7 in mods | Unknown | no correlation found with the optional sections |
+| 8 | 1 | u8 | Unknown; values 0, 2, 4, 6, 8, 14 (stock), also 1, 3, 5, 7 in mods. Stock: 0 on 1327/1328 `SHD_` shadow-mesh nodes (and 133 other mesh nodes); 6 on all 658 `reflect_` meshes; ordinary visible meshes 2, 4 or 6 | Unknown | no correlation with `TMAP`, vertex colours or UVs; not needed to draw |
 | 9 | 4 | u32 | vertex count `nv` (max 24 711 stock, 58 760 OAE) | Confirmed | |
 | 13 | 12·nv | f32×3 | vertex positions | Confirmed | all face indices < nv (0 violations) |
 | … | 4 | u32 | face count `nf` | Confirmed | |
@@ -142,7 +142,17 @@ mesh records.
 Face: `v0..v2` vertex indices, `t0..t2` UV indices (separate index into the UV array, so a
 vertex may have several UVs), `m` = index into the owning node's material list (Confirmed:
 max(m) < material count for 6804/6805 stock mesh nodes). Stock: 4 431 278 faces, 44 with a
-repeated vertex. UV values range −498…600 in stock (values outside 0…1 imply wrapping/tiling). Winding order: Unknown.
+repeated vertex. UV values range −498…600 in stock (values outside 0…1 imply wrapping/tiling).
+UV (0,0) is the **top-left** of the image as displayed (after applying the TGA origin bit);
+u to the right, v downwards, repeat addressing (Confirmed by textured renders: limber holes,
+waterline paint, deck planks and camouflage land where they belong on every model tried).
+
+Winding (Confirmed): the outward face normal is `(v2 − v0) × (v1 − v0)` (standard cross
+product on the raw coordinates). Evidence: in mod meshes with `NORM`, the stored normals
+agree in sign with that formula for 4 135 912 / 4 389 834 OAE faces (94 %) and 3 989 279 /
+4 095 606 GWX faces (97 %; per mesh: 1988/2035 and 1935/1977 meshes mostly agree); in stock
+closed-ish meshes (Sea/Submarine/Air/Objects) the signed volume under that orientation is
+positive (outward) for 1407 meshes and inverted for 18.
 
 Tagged sections (4-byte ASCII tag, no length field):
 
@@ -152,36 +162,73 @@ Tagged sections (4-byte ASCII tag, no length field):
 | `NORM` | `nv × f32[3]` | per-vertex normals | Confirmed | mods only (OAE 2035, GWX 1978 meshes, 0 stock); 4 658 125/4 681 835 OAE normals within 1e-3 of unit length (rest mostly zero vectors) |
 
 Order when both are present: `TMAP` then `NORM`. Stock meshes carry no normals: the engine
-must compute them (smoothing information: Unknown — possibly flags in the face byte `m` or
-mesh byte 8).
+must compute them.
 
-Coordinate system (Likely, from two rendered stock ships): +Y up (superstructure at +Y,
-keel at −Y, waterline near y = 0), ship length along Z, beam along X. Ship hulls are about
-15–25 units long. Handedness, units (one unit ≈ 10 m would fit ship sizes) and the bow
-direction are Unknown.
+Smoothing (Likely): there are no smoothing groups or per-face smoothing bits; smoothing is
+encoded by **vertex sharing**. Hard edges are made by splitting vertices (same position,
+different index): in four stock models (submarine, battleship, corvette, aircraft) 80–99 %
+of edges between split vertices are sharper than 30° (median 90°), while edges between
+shared indices have a median dihedral angle of 0.3–13°. Per-vertex normal = **angle-weighted
+average of the unit face normals of all faces using that vertex index**. In 195 mod meshes
+with `NORM` this rule reproduces the stored normal within 1° for 94.8 % of 517 434 vertices
+(area weighting: 61.5 %, plain average 64.2 %), so the mod tool that wrote `NORM` used it;
+for stock (no `NORM`) it is the obvious choice and renders smooth, crease-correct hulls. No
+angle threshold is needed.
+
+Coordinate system: see "Rendering a model" below (Confirmed).
 
 ### 2 — material (Confirmed layout; colour semantics Likely)
 
 | Offset | Size | Type | Meaning | Confidence | Evidence |
 |--------|------|------|---------|------------|----------|
 | 0 | 8 | id | material id | Confirmed | referenced by node material lists |
-| 8 | 1 | u8 | opacity? (255 in 1497/1511 stock) | Likely | |
-| 9 | 3 | u8×3 | colour 1 (mostly grey) | Likely | |
-| 12 | 1 | u8 | flag 0/1 | Unknown | |
-| 13 | 3 | u8×3 | colour 2 | Likely | |
-| 16 | 2 | u8×2 | Unknown (shininess-like values) | Unknown | |
-| 18 | 2 | | mostly 0 | Unknown | |
-| 20 | 4 | u32 | texture flags (bit field; 0 when no texture) | Likely | 0 in 151/167 stock untextured materials |
+| 8 | 1 | u8 | opacity (255 in 1497/1511 stock; 0x23 in 13, 0xFC once) | Likely | |
+| 9 | 3 | u8×3 | diffuse colour R, G, B (stock: `95 95 95` 556, `96 96 96` 454, `FF FF FF` 263, a few real colours such as dark red or blue on harbour buildings) | Likely (RGB order not verified visually) | used as the colour of untextured faces in our renders |
+| 12 | 1 | u8 | flag: 0 (576+580 stock), 1 (185), 255 (3); 1 almost only together with texture-flag bit 15 (176/185) | Unknown | |
+| 13 | 3 | u8×3 | specular colour (`E5 E5 E5` in nearly all) | Likely | |
+| 16 | 1 | u8 | specular level (0–178; commonest 0, 38, 51, 76, 115) | Likely | |
+| 17 | 1 | u8 | glossiness (commonest 25, 12, 63, 128, 64) | Likely | value pairs (16,17) recur as authoring presets |
+| 18 | 1 | u8 | 0, or 255 in 37 stock materials (all opaque-texture materials: texture-flag bits 0, 1, 8 clear, bit 9 set; mostly interiors) | Unknown (self-illumination?) | |
+| 19 | 1 | u8 | 0 | Confirmed | |
+| 20 | 4 | u32 | texture flags (bit field; 0 when no texture) — see below | Likely | 0 in 151/167 stock untextured materials |
 | 24 | 4 | u32 | **size in bytes of the texture file** | Confirmed for embedded | equals the following type-3 payload size in 636/636 stock embedded cases |
 | 28 | 4 | u32 | checksum/hash of the texture? (same value for same file name) | Likely | |
 | 32 | 4 | u32 | 0 | Confirmed | 1344/1344 stock |
 | 36 | var | zstring | texture file name (`.tga`) | Confirmed | 1344/1344 stock names end in `.tga` |
 
 Payload of 28 bytes = no texture (stock 167). If the next record is type 3, the texture is
-embedded; otherwise the name refers to an external file. External lookup: only ~30 % of
-stock external names exist as a `.tga` anywhere in stock `data/` (case-insensitive); the
-rest are probably unused or resolved elsewhere (Open question). For external files the
-size field usually does not match the file on disk.
+embedded; otherwise the name refers to an external file. For external files the size field
+usually does not match the file on disk.
+
+**Texture-flag bits** (stock, 1344 textured materials; all inferred from correlations):
+
+| Bits | Observation | Reading |
+|------|-------------|---------|
+| 2, 3, 4 | set in 1235 / 1342 / 1336 | Unknown (filtering/mip-like defaults) |
+| 0 | 197; texture has 8 alpha bits in 189/196 (vs 430/1135 without) | "texture has an alpha channel" (Likely) |
+| 1 | 141; with bit 15 clear (74 materials) the textures are trees, bushes, palms, chains, nets, crane lattices, scaffolding, propeller blur discs | **alpha cut-out** when bit 1 set and bit 15 clear (Likely; rendering this way gives correct trees/propeller discs and leaves ship hulls, turrets and boats solid) |
+| 15 | 759; the alpha channel of such textures is a continuous grey map (e.g. a battleship's hull atlas), not a mask | alpha is used as a gloss/specular mask, not transparency (Likely) |
+| 8–11 | a 4-bit field: 2 (1138, opaque), 5 (153), 9 (43), 8 (8), 7 (2); values 5/9/8/7 occur almost only with 8-bit-alpha textures | blend mode (Likely; exact modes Unknown) |
+| 5 | 39; never on materials whose faces use UVs outside 0…1 (0/39) | UV clamp (Likely) |
+| 6 | 63 | Unknown |
+| 7, 12–14 | never set | — |
+
+**External texture lookup** (Confirmed by resolution counts): names are bare file names
+(no folders), matched case-insensitively, in this order:
+1. the folder of the `.dat` itself (stock 10, OAE 12, GWX 13 references),
+2. `data/Textures/TNormal/tex/` (OAE 718, GWX 715),
+3. `data/Textures/TLowRes/tex/` (stock 328, GWX 393). Stock ships only 3 files in `TNormal`
+   (2 identical, 1 at a higher resolution than its `TLowRes` twin) and 266 in `TLowRes`, so
+   `TNormal` is the preferred set and `TLowRes` the fallback (order Likely),
+4. a texture **embedded under the same name** in any `.dat` (often the same file: one
+   material embeds it, other materials just name it): stock 551 references, OAE 938, GWX 1232.
+   The engine therefore keeps a global name-keyed texture cache (Likely).
+
+With these rules **891/891 stock** external references resolve (2 more stock references
+name crew textures that live in a crew sub-folder `…/OFF_TGA/`; crew textures are evidently
+swapped at runtime). OAE 40 and GWX 47 references stay unresolved (mod slips, mostly
+`_AO`/`_LM` maps). The stock install's own `data/` holds the same 1127 `.tga` files as
+`assets/stock`, so nothing is missing from our copy.
 
 ### 3 — embedded texture (Confirmed)
 
@@ -202,7 +249,11 @@ without updating it.
 | 28 | 16 | | same as material offsets 20–35 (flags, file size, checksum, 0) | Confirmed |
 | 44 | var | zstring | texture file name | Confirmed |
 
-May be followed by a type-3 embedded texture (stock 73/258).
+May be followed by a type-3 embedded texture (stock 73/258). External names resolve with the
+same lookup as materials. `selfillu` maps are mostly baked light maps (names end in `_LM`,
+interiors) sampled with the second UV set (`TMAP` channel 2); `specular` maps (stock 14) are
+greyscale masks. How they are combined with the base texture is Unknown (our note: a
+multiply of the light map onto the base colour is the natural reading of a baked light map).
 
 ### 4 — node (Confirmed)
 
@@ -213,10 +264,10 @@ Common part (all subtypes):
 | 0 | 8 | id | node id | Confirmed | |
 | 8 | 8 | id | parent node id, 0 = root | Confirmed | non-zero parents resolve to a type-4 node in the same file in all stock nodes |
 | 16 | 8 | id | mesh id, 0 = none | Confirmed | stock all resolve to a type-1 record |
-| 24 | 1 | u8 | flags (0; rarely 2, 64, 128) | Unknown | |
-| 25 | 1 | u8 | flag (1 in 8 497, 0 in 2 106 stock nodes) | Unknown | |
-| 26 | 12 | f32×3 | translation relative to parent | Confirmed | translation-only assembly of a stock ship gives a coherent model |
-| 38 | 12 | f32×3 | rotation, Euler angles in radians | Likely | stock components: 23 690 zero, 6502 multiples of π/2, 1640 other values in [−π, π], 91 outside; axis order Unknown |
+| 24 | 1 | u8 | flags: 0 in 10 633 stock nodes; 64 on the sky and sun nodes of `scene.dat`, 128 on four event-camera nodes, 2 on a net's collision node and a mine | Unknown (special-object kind) | |
+| 25 | 1 | u8 | **initially visible**: 0 on 1308/1328 `SHD_` shadow meshes, 657/658 `reflect_` meshes, and on 139 other meshes that are switched in at runtime (aircraft real propellers while the blur disc is shown, debris pieces, particle material templates `$mat_…`, a collision mesh); 1 otherwise | Likely | |
+| 26 | 12 | f32×3 | translation relative to parent | Confirmed | |
+| 38 | 12 | f32×3 | rotation, Euler angles in radians (rx, ry, rz) — convention in "Rendering a model" | Confirmed | stock components: 23 690 zero, 6502 multiples of π/2, 1640 other values in [−π, π], 91 outside |
 | 50 | 4 | u32 | material count N | Confirmed | |
 | 54 | 8·max(N,1) | id[] | material ids (an all-zero slot when N = 0) | Confirmed | size formula holds for 10 611/10 611 stock subtype-100 nodes |
 | … | 4 | u32 | K = count of per-vertex colours (0 or = mesh vertex count) | Confirmed | K = nv in 63/63 stock nodes with K > 0 |
@@ -280,14 +331,25 @@ Most frequent stock `.dat` classes: `DynamicShadowCast`, `WaterReflection`,
 
 48 bytes: `id(8)` own id, `id(8)` parent node (local type 4 in 50435/50435 stock), `id(8)`
 the instanced node, defined in another `.dat` (resolves in 50429/50435 stock),
-`f32[3]` translation, `f32[3]` rotation (radians). Used heavily in `Terrain/` (vegetation
-and object placement on land tiles, large translations) and `Library/` files. Named by
-type 8.
+`f32[3]` translation, `f32[3]` rotation (radians, same Euler convention as nodes). Used
+heavily in `Terrain/` (vegetation and object placement on land tiles, large translations)
+and `Library/` files. Named by type 8. The rotations are almost all pure headings written in
+the form the convention below produces when Y is the middle angle: in stock, 49 615 / 50 435
+placements have x and z both 0 or both ±π, and every placement has |y| ≤ π/2 (a heading ψ
+beyond ±90° is stored as (π, π − ψ, π)); the terrain analysis found the same in 49 584 /
+50 402 `Terrain/Locations` placements (terrain analysis, 2026-12-11). This independently
+supports an order with the Y rotation in the middle (XYZ or ZYX), consistent with the choice
+below.
 
-### 102 — six floats (Unknown)
+### 102 — saved viewer camera (Likely)
 
-24 bytes, `f32[6]`, after the end-of-objects marker in `.dat` (stock 189). The last three are
-−0.0 in 96/189 files. Shape matches a translation + rotation pair; meaning Unknown.
+24 bytes, `f32[6]`, after the end-of-objects marker in `.dat` (stock 189): **camera position
+(x, y, z), yaw, pitch, roll** of the authoring tool's view, stored with the model. Not a
+bounding box (0/163 stock files match a bbox in either min/max or centre/half-size form).
+Evidence: the view direction `(−sin yaw·cos pitch, sin pitch, cos yaw·cos pitch)` points from
+the stored position to the centre of the model's geometry within 15° in 119/163 stock files
+(median 3.8°) and 266/432 GWX files (median 8.2°); several aircraft files share the same six
+values (a copied scene). Roll was 0 / −0.0 in the files inspected. Not needed for rendering.
 
 ### 1001 — index (Confirmed)
 
@@ -295,6 +357,96 @@ Array of 12-byte entries `id(8), u32 file offset`. Every entry points to the sta
 whose id equals the entry id: stock 25 620/25 620 (targets: 10 167 nodes, 6534 meshes, 6126
 controllers, 1676 type-11, 1117 materials). OAE/GWX: a few hundred entries point to nowhere
 (mod-edited files whose index was not rebuilt) — a reader should not rely on the index.
+
+### Other models in `.dat` form
+
+`data/Env/SkyColors_*.dat` are `.dat` scenes too (a polar-UV sky dome with embedded
+textures and environment controllers); see [env.md](env.md).
+
+## Rendering a model
+
+Everything a renderer needs, verified by assembling and rendering whole stock models
+(submarines with conning towers and deck guns mounted from `.eqp`, battleship, carrier,
+corvette, aircraft, interior panels) and comparing with the user's museum screenshots.
+
+### Frame and units (Confirmed)
+- **+X = starboard (right), +Y = up, +Z = forward (bow / aircraft nose).** Viewed from behind
+  with Y up, X points right and Z away from the viewer: a **left-handed** frame.
+  Evidence: part names with left/right tokens (rudder, propeller, wing, wheel, guns) sit at
+  −X for "L/left" and +X for "R/right" (e.g. all stock submarine rudders/propellers);
+  bow planes, torpedo-door nodes `…F…` and deck guns are at +Z, propellers at −Z; the escort
+  carrier's island is at +X and appears on the starboard side in the museum screenshot
+  (19-22-53, bow to the right, island on the near side), so +X is starboard with no mirroring.
+- **1 unit = 10 m.** Stock `Sea`+`Submarine` units: the main mesh's Z extent × 10 equals the
+  unit `.cfg` `Length` within 5 % in 52/57 units (median ratio 1.001); `Mast` (highest vertex
+  × 10) within 5 % in 33/49 (median 1.010); `Width` median 1.006. Examples: KGV battleship
+  24.7 units vs 244 m, escort carrier 15.2 vs 152 m, Flower corvette 6.03 vs 60.6 m, Type VIIC
+  hull 6.74 vs 67.1 m (manual) / 67.4 m (cfg). Kit houses (~1.3 units) and depots (~6 units)
+  in harbour files fit the same scale.
+- **Waterline at y = 0** for ships and boats (draft ≈ −min y × 10, median ratio 1.04).
+  Interiors are modelled far above the origin (e.g. a control room around y ≈ 300).
+
+### Node transform (Confirmed)
+Each node maps its local coordinates to its parent's: `p_parent = R · p_local + t`, with
+`t` = node offset 26 and `R` from the angles `(rx, ry, rz)` at offset 38:
+
+```
+R = Rz(−rz) · Ry(−ry) · Rx(−rx)          (column vectors; X applied first)
+Rx(a) = [[1,0,0],[0,cos a,−sin a],[0,sin a,cos a]]
+Ry(a) = [[cos a,0,sin a],[0,1,0],[−sin a,0,cos a]]
+Rz(a) = [[cos a,−sin a,0],[sin a,cos a,0],[0,0,1]]
+```
+Equivalently, with row vectors: `p' = p · Rx(rx) · Ry(ry) · Rz(rz)` using the matrices above.
+World = product along the parent chain (root first). Meshes are stored in the node's local
+frame. Sign check: `ry = +π/2` turns the bow (+Z) to −X (port); the twin propeller nodes of
+the Type VII (`ry = ∓0.052` on the port/starboard propeller) then have their shafts converging
+towards the centreline going forward.
+
+Evidence: all 48 combinations of axis order (6) and per-axis sign (8) were tried. Test:
+planar meshes that lie on top of each other (gauge glasses and their click quads, decals) must
+end up coplanar. Over the three sets the chosen convention makes the most such pairs coplanar
+(stock 148, OAE 182, GWX 147 pairs beyond those that agree under every convention; next best
+99 / 135 / 97); 146 pairs are coplanar only under it versus 0 only under the runner-up
+(order Y-X-Z). Type-11 heading storage (above) independently puts Y in the middle. Rendered
+turrets, guns, masts, cranes, carrier aircraft, conning towers and shipyard worker figures
+stand upright and point the right way.
+
+### Assembling a unit (Likely)
+- Skip nodes with byte 25 = 0 (shadow volumes `SHD_…`, reflection proxies `reflect_…`, and
+  hidden runtime alternatives). `cfg#…`, `DMY…`, `@…`, `aud_…` nodes have no mesh (mount
+  points, effect and sound anchors). Interior `Pick_…` quads are click areas, not visible
+  geometry. Nodes driven by `SearchLightEffect`/`ParticleGenerator` controllers are effects,
+  not solid geometry.
+- Equipment from `.eqp` ([eqp.md](eqp.md)) is mounted on the node named `cfg#<NodeName>_…`:
+  a `data/objects/<name>` link mounts all roots of that `.dat`; any other link names a root
+  node in a `Library/*.dat`, whose subtree is mounted. The mounted root's own transform is
+  **replaced** by the mount node's world transform (library roots carry layout positions:
+  e.g. the gun library places each gun side by side; a conning-tower root's offset equals its
+  mount point's). Mounted objects may contain further `cfg#` mount points (tower AA guns).
+
+### Mesh, normals, winding (Confirmed / Likely)
+- Positions are indexed per face; UVs are indexed separately (`t0..t2`), so build
+  render vertices from the (position index, UV index) pair (plus the `TMAP` index for a
+  second UV set).
+- Outward normal of a face = normalize((v2 − v0) × (v1 − v0)). In the left-handed frame
+  above, seen with X right, Y up and Z away from the viewer, front faces therefore run
+  **counter-clockwise on screen (y up)**. Converting to a right-handed frame by negating one
+  axis flips this (front faces then clockwise) — or reverse the index order on load.
+- Vertex normals: angle-weighted average over faces sharing the vertex index (stock); use
+  `NORM` when present (mods).
+
+### Materials and textures (Likely)
+- Face byte `m` indexes the node's material list. Base colour = texture (if any), else the
+  diffuse RGB at material offset 9. Texture lookup: see the material section.
+- Decode TGA honouring the origin bit; UV (0,0) = top-left of the displayed image, repeat
+  addressing (except texture-flag bit 5, likely clamp).
+- Treat the texture alpha as a cut-out mask only when texture-flag bit 1 is set and bit 15 is
+  clear; otherwise draw opaque (alpha with bit 15 is a gloss mask). Blending for flag
+  nibble 5/9 materials is not yet worked out.
+
+Verification renders (throw-away tools, not in the repository): a Type VIIC (1941 tower and
+deck gun mounted), the KGV battleship, the Flower corvette and a dive bomber, textured and
+smooth-shaded; the VIIC matches the museum view (bow left, deck gun forward of the tower).
 
 ## Stock vs OAE vs GWX
 
@@ -307,10 +459,10 @@ controllers, 1676 type-11, 1117 materials). OAE/GWX: a few hundred entries point
 
 ## Open questions
 
-- Mesh byte 8; node bytes 24/25; material colour fields and texture flag bits.
-- Euler-angle axis order and handedness; units (scale of a world unit).
-- Smoothing groups / normal generation for stock meshes (no `NORM`).
-- How external texture names are resolved (many do not exist under `data/`).
-- Meaning of type 5, type 102, the first 8 bytes of the 1000 header, and the
-  `0x00010002` variant.
+- Mesh byte 8; node byte 24 values; material byte 12 and byte 18; texture-flag bits 2–4, 6
+  and the exact blend modes of the bits 8–11 field.
+- How `selfillu` (light map) and `specular` maps combine with the base texture; whether
+  stock alpha in bit-15 materials drives specular strength.
+- Which texture set (`TNormal` / `TLowRes`) the engine prefers under which detail setting.
+- Meaning of type 5 and of the first 8 bytes of the 1000 header.
 - `LipsSyncMng`, `AnimationObject`, `StateMachineClass` bodies; per-class property schemas.

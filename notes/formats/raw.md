@@ -29,7 +29,7 @@ All sizes equal W x H exactly (1 byte per sample). `TerMaps.cfg` lists `Format=r
   sea level** (spike of 21,090 of the 10-px-subsampled stock samples; and see `bfd.md`: coastal
   sea samples peak at 46, land at >= 48), values 0..45 are depth below it (0 = deep ocean = 58% of
   Map2), values 47..249 are land height (maximum seen 249). Histogram has additional spikes at
-  49 (ice/lake surfaces?). Metres per step unknown.
+  49 (below-sea-level land, Caspian and ice shelves: see `bfd.md`, "Relief byte"). Metres per step: compressive, see `bfd.md`.
 - Resampling: **`Map1[y][x] == Map2[5y+2][5x+2]` exactly** in the stock set (4320x2160 samples
   compared, 100% equal): `Map1` is a point sample at the centre of each 5x5 block. Not so in OAE
   (98.4% equal) or GWX (98.9%), see below.

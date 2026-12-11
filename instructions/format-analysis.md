@@ -21,7 +21,11 @@ How to learn the original's file formats clean-room (`clean-room.md`). Results g
 ## Tooling
 - `assets/` is read-only. Read it with inline Python (`python - <<'EOF' … EOF` or
   `python -c`) or `xxd`/`od`/`head`; the guard hook blocks saved scripts that take protected
-  paths, and anything that writes there. Write outputs to the scratchpad or `src/target/`.
+  paths, and anything that writes there. Write outputs to `tools/local/analysis/<topic>/`
+  (durable, gitignored; the session scratchpad can disappear mid-task), never into the repo.
+- Python packages for analysis (e.g. PyMuPDF for rendering/JPG) live in the gitignored venv
+  `tools/local/venv/`; never give it protected paths (extract data with the system Python
+  first). Agents share the brief `tools/local/analysis/brief-common.md`.
 - Reusable inspection code belongs in the Rust `opensh-inspector` later (ADR 0006), not in
   ad-hoc scripts in the repo.
 

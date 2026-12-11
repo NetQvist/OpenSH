@@ -97,7 +97,17 @@ Pixel data end compared with the file end (after the footer and extension area a
 | RLE: extension area + footer | 67 | 164 | 105 |
 | RLE: extension area + footer after a 521-byte gap | 0 | 28 | 29 |
 
-A 521-byte gap equals the 495-byte extension area plus the 26-byte footer. The meaning of that gap is unknown.
+A 521-byte gap equals the 495-byte extension area plus the 26-byte footer, and that is what it
+is: in all 118 cases (OAE + GWX, uncompressed and RLE) the gap starts with an extension-area
+size field of 495 and ends with a complete v2 footer (`TRUEVISION-XFILE.\0`, extension offset
+0). The file was evidently re-saved by a tool that appended a fresh extension area + footer
+after the old pair instead of replacing it. Harmless: read the pixels from the header and
+ignore everything after them.
+
+The 532-byte trailing block (19 files without a valid footer) likewise starts with an
+extension area (size field 495 in 19/19) and ends with the footer signature **without** the
+final NUL, a few bytes out of place, so the standard 26-byte footer test fails. Also harmless
+for pixel decoding. (Checked 2026-12-11 by dumping the blocks.)
 
 ### RLE
 All RLE files decode to exactly width×height pixels (stock 67/67, OAE 1065/1065, GWX 785/785). No RLE stream overruns the file.
@@ -114,7 +124,6 @@ All RLE files decode to exactly width×height pixels (stock 67/67, OAE 1065/1065
 - 11 (OAE) and 3 (GWX) files (uncompressed or RLE) have colour-map type 0 with a non-zero map length, a non-standard combination (the map is not used). Stock has none.
 
 ## Open questions
-- What is the 521-byte block before the extension area (uncompressed and RLE files), and what is the 532-byte trailing block in 19 files with no footer? Could be extra image data or a non-standard developer area; not yet identified.
 - Why does the extension-area size field read 494 in some files (stock all, OAE 64, GWX 66) when the block still spans 495 bytes?
 - One GWX file has 14835 bytes between its extension area and footer: which part is the real image?
 - One GWX file has a 20-byte gap before its extension area.

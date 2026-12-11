@@ -80,11 +80,93 @@ Compared with `Map2` (60 samples/degree) the RS grid is twice as fine but is not
 sampling of it (mean abs diff 0.7 after 2x2 averaging); `Map2` is probably a separately
 resampled product.
 
-### Scale
-`TerMaps.cfg` gives pixel sizes in metres: `Map1` 4320 px x 10,000 m = 43,200 km, `Map2` 21600 x
-2,000 m and `Map3` 216000 x 200 m all give 43,200 km for 360 degrees, i.e. a nominal **120 km per
-degree** in both axes (not the physical ~111 km). Whether the engine converts world metres from
-degrees with this 120,000 m/deg constant is not verified here.
+### Scale and the world coordinate system (settled)
+`TerMaps.cfg` gives pixel sizes in metres: `Map1` 4320 px x 10,000 m, `Map2` 21600 x 2,000 m and `Map3`
+216000 x 200 m all give 43,200 km for 360 degrees: a nominal **120,000 m per degree in both axes**
+(not the physical ~111 km; no cos(latitude) term, the world is a plain equirectangular grid of
+43,200 km x 21,600 km).
+
+**Mission positions use exactly this scale** (this corrects an earlier Mercator reading in
+`mis.md`): mission `Long`/`Lat` values = degrees x 120,000 (plate carree, origin 0 E / 0 N).
+Evidence: (1) 209 `Locations.cfg` positions (degrees, `locations.md`) were compared with all
+mission unit positions of the three sets: scanning the scale s in `Long x s`, the number of
+locations with a mission position within 300 m peaks sharply at s = 120,000 (50 of 209; 0-5 at
+119,000..119,750 and 120,250..121,000), each axis alone peaks the same way; the nearest mission
+position is within 1 km for 144/209 locations (median 682 m). The Mercator formula (R =
+6,378,137 m) and the 111.3 km/deg scale give 0 (<= 500 m) and 1. (2) Player start positions
+fall on a sea pixel of `SeaInf.raw` for 96.6 % of stock mission positions (799 distinct points) when read as
+degrees x 120,000 versus 71.5 % for Mercator and 64.5 % for 111.3 km/deg. (3) The coordinate range seen in
+missions (-18.95 M .. 21.05 M / -8.8 M .. 10.2 M) corresponds to -158..+175 deg and -73..+85 deg
+(inside the map). Confidence: Confirmed for missions and the terrain grid. Whether model
+units are 10 m remains separate (`dat.md`; here: harbour kit houses are 1.2-2.5 units wide, 1.0-1.4 high, which
+only makes sense at ~10 m/unit).
+
+### Relief byte: what the data says (46 / 49 spikes, scale)
+Histogram of `Map1` (stock, 9.3 M samples): 0 = 5.40 M (deep ocean), 49 = 114,227, 46 = 83,400,
+then a broad land continuum with a peak around 218..230 (ice sheets). Mapped geographically (scratch
+`spikes.jpg`):
+- **46 = sea level / shallowest water**: 80,135 of the 83,400 are sea pixels (`SeaInf` != 255) in
+  shallow shelf seas: Baltic and Bothnia margins, Wadden/Danish waters, Kara and Siberian shelf,
+  Sunda/Arafura shelf, Persian Gulf, Yellow Sea. Values 0..45 are deeper shelf/slope, 47..48 are
+  the lowest land.
+- **49 = below-sea-level land and ice shelves, clamped**: 102,823 of 114,227 are `SeaInf` != 255
+  pixels; they form compact regions: the **Caspian Sea** (SeaInf says sea), the **Ross and Ronne ice
+  shelves** (SeaInf says sea), and, as land pixels, depressions (Dutch/German coast, Qattara
+  Depression, Dead Sea, Chott regions). So 49 is a fill value ("at/below sea level, not ocean"), not a
+  height.
+- Large lakes are land (255) with their surface height as value (e.g. Lake Superior 109,
+  Michigan-Huron 108, Great Bear 104, Baikal 145, Tanganyika 164, Victoria 182, Titicaca 232).
+- Highest values: max 252 (Himalaya/Karakoram; area maxima: Himalaya 251, Aconcagua area 241, Alps
+  228, Kilimanjaro 239); polar plateau 221, Greenland ice 226. Nothing above 252.
+- **Metres per step (our note, Low)**: using general world geography as ground truth (not from the data):
+  surface heights ~156/183/456/773/1135/3812 m map to 104/109/145/164/182/232, i.e. the byte rises ~40
+  per e-fold of height above ~sea level (v ~ 46 + 40 ln(1 + h/50 m) fits within ~5-10 steps) so the
+  scale is **strongly compressive (roughly logarithmic), not linear**; 1 step is about 1 m near sea
+  level and ~40 m at 3000 m. The 10 km `Map1` pixel averaging blurs peaks. Settling this needs the
+  engine's own terrain heights (black-box: observed land heights in a harbour scene, `Locations.cfg`
+  `MinBuildingTerrainHeight` = 3 m is a game-unit height).
+
+## Terrain configs
+
+### TerMaps.cfg (stock; OAE/GWX identical to each other)
+`[TerrainMaps]` `MapsNo=3`, `InitialZoom=40000` (metres per pixel, the world-map zoom at start).
+Per map `[Map1]..[Map3]`: `Format` (`raw`, `rle` commented, `data`), `Resolution=W,H,mpp`, `ZoomLevels`
+(list of metres-per-pixel levels, coarsest first: Map1 40000,20000,10000; Map2 4000,2000,1000,500;
+Map3 200,100,50,20,10,5,2,1), `Tiles` (`1,1`; Map2 alt `9,18`; Map3 `360,180`), `File`. So: each
+raster serves a range of zoom levels (our note): Map1 for the whole-world strategic map, Map2 for
+regional zoom down to 500 m/px, Map3 (the BFD) from 200 m/px (map) down to 1 m/px (3D terrain
+detail: the BFD relief samples are 1/120 deg ~ 1 km apart and the mask 200 m, so lower levels are
+interpolated; Likely). OAE/GWX add a fourth Map1 zoom level, 7000. `Map1`/`Map2` files: `raw.md`.
+
+### Terrain.cfg (stock; OAE == GWX)
+`[Terrain]` keys: `TypeImageDimX/Y=2160/1080` (`TerrainTypes.raw`), `DefaultTerrType=0`,
+`TerrTypesNo=11` (declared; 9 types are defined in stock, 10 in OAE/GWX: the count does not match),
+`TexTilesPerKM=3` (terrain texture repeats 3 per km, i.e. one 256 px tile per ~333 m),
+`DetailTextureTileFactor=2` (the detail texture `Tex04` tiles twice as often as the ground
+tiles), `MaxHeightForTex01=5` (vertices up to this height use Tex01, higher use Tex02; units
+metres, Likely), `MinGradientValue=0.15` / `MaxGradientValue=0.3` (slope 0 = horizontal .. 1 =
+vertical: below 0.15 pure level texture, between the two blend to the slope texture Tex03, above
+0.3 pure slope texture), `TransparencyStart=0.7`, `TransparencyEnd=0.9` (0..1; presumably the
+fraction of the terrain draw distance over which the terrain fades out; Unknown).
+`[IdxConversion]`: `IDX n=t` maps a `TerrainTypes.raw` value to a game terrain type 0..8 (33 entries
+in stock: 1-2 -> 2 polar, 3-5 -> 3 tundra, 6-12 and 24-26 -> 0 temperate, 13 and 45 -> 4 grass,
+14-16 -> 5 desert, 20-23 and 36 -> 6 tropical, 30-32 -> 7 savanna, 37 and 40 -> 1 alpine,
+46 -> 2 glacier, 48 -> 8 ice cap); the comment text names vegetation classes. OAE/GWX add `IDX 54=9`.
+`[TerrainTypeDefNN]` blocks (20 in stock, 21 in OAE/GWX): `TerrainType`, `StartDate`/`EndDate`
+(MMDD; a season window, windows of one type tile the year without gaps: e.g. type 0 Jan-Feb winter,
+Mar-Aug summer, Sep-Nov autumn, Dec winter; 31 is used for every month end, e.g. `0231`, `1131`),
+optional `ForestName` (a file in `Forests/`, `forests.md`), `Tex01..Tex04` (relative paths in
+`data/Terrain/Textures/`). Roles (confirmed by the cfg comments and keys): Tex01 sand/stone at low
+height, Tex02 plain texture (grass; snow in winter), Tex03 slope/rock, Tex04 the detail texture
+`Detaile.tga` for every type. Seasons: types 0, 1, 2, 3, 4 have 3-4 seasonal defs, 5-8 one each.
+`ForestName`: type 0 Forest/Forest_autumn/Forest_winter, 1 Alpine/Alpine_winter, 3 Alpine_winter, 6 and 7
+Jungle, none for 2, 4, 5, 8.
+
+Terrain textures (`Textures/`, 29 files stock): 256 x 256 uncompressed TGAs (24 of 16 bit, 4 of 24
+bit) plus `Detaile.tga` 512 x 512 16 bit; families Grass, Ice, Rock (01-12), Sand (01-04),
+Snow, Stone (01-05). OAE: 32 files (adds `HSand01`, `HRock01`, `HRock02` for terrain type 9),
+26 of the stock files re-made as 512 x 512 24 bit; GWX: 32 files, mixed sizes (mostly
+256 x 256), all differ from stock except `Grass.tga`. `Pal/` and `Tmp/` are empty in all sets.
 
 ## Stock vs OAE vs GWX
 - Same index names and cell grid in all three.
@@ -98,9 +180,9 @@ degrees with this 120,000 m/deg constant is not verified here.
 - All entry headers (126x126 / 601x601) are the same in all sets.
 
 ## Open questions
-- Exact height-to-metres mapping of the relief byte (and why 46 and 49 spike); how `RS` and `MK`
+- Exact height-to-metres mapping of the relief byte (compressive, see above); how `RS` and `MK`
   are combined at runtime (mask used as a cut-out of the relief mesh?).
 - Exact placement of RS sample 0 relative to the cell edge (offset 2 vs 3).
-- Whether the nominal 120 km/degree is what the engine's world coordinates use.
+- Meaning of `TransparencyStart/End`; exact use of each `ZoomLevels` entry.
 - The mask is strictly 0/1 in the sampled and token-level checks, although the `.RL2` codec could
   carry 0..255; whether other values are ever meant (e.g. lakes) is unknown.

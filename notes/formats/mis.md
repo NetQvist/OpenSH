@@ -233,18 +233,18 @@ How several triggers combine is not visible in the data.
 
 ## Coordinates
 
-`Long` and `Lat` are projected map coordinates in metres: the stored values behave like a
-spherical Mercator projection with radius 6 378 137 m: `x = R * lon_rad`,
-`y = R * ln(tan(pi/4 + lat_rad/2))`. Evidence (inverting the formula and comparing with plain world geography): the
-mean unit position of the stock Gibraltar mission (147 units) inverts to 6.0 W 36.1 N (the
-Strait); the carrier-sinking mission (7 units) to 15.5 W 47.4 N and the Bismarck mission
-(18 units) to 14.4 W 46.1 N, both North Atlantic. A naive `y / 111.3 km` would be wrong at
-these latitudes. Observed ranges (all sets, positions only):
-`Long` -18.95 M .. +21.05 M (world circumference is 40.07 M, so values beyond +-20.04 M exist:
-the map wraps/extends past 180 degrees), `Lat` -8.8 M .. +10.2 M (about 76 S .. 80 N). `Height`
-is metres: 0 = sea level, negative = depth (submarines -8..-150, ordnance -13..0), aircraft
-up to 5000. The manual says "metres from 0N/0E"; this agrees for x, and y is the Mercator
-northing. Longitude 0 = prime meridian, east positive, north positive.
+`Long` and `Lat` are world coordinates in metres on a plain **equirectangular** grid of
+**120 000 m per degree** on both axes, origin 0 E / 0 N, east and north positive:
+`lon_deg = Long / 120000`, `lat_deg = Lat / 120000` (Confirmed; details and evidence in
+`env.md`/`locations.md` and `notes/content/world.md`): a scale scan against the 209 degree
+positions in `Locations.cfg` peaks sharply at 120 000 (50 locations have a mission position
+within 300 m, 0–5 at neighbouring scales), stock mission positions fall on sea in the terrain
+map 96.6 % of the time (Mercator 71 %), and the terrain maps use the same 120 km/degree.
+An earlier reading as spherical Mercator (R = 6 378 137 m) was superseded: at the latitudes
+first checked (about 36 N) the two give nearly the same northing, which hid the difference.
+Observed ranges (all sets, positions only): `Long` -18.95 M .. +21.05 M (about -158 .. +175
+degrees), `Lat` -8.8 M .. +10.2 M (about -73 .. +85 degrees). `Height` is metres: 0 = sea
+level, negative = depth (submarines -8..-150, ordnance -13..0), aircraft up to 5000.
 
 ## Campaign layers (MissionDataType=1)
 
