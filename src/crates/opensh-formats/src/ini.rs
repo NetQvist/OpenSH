@@ -1,0 +1,388 @@
+//! The shared INI dialect (`notes/formats/cfg.md`, "The shared INI dialect").
+//!
+//! Used by `.cfg .eqp .sns .ini .log` and the `[STRINGS]` `.txt` files. cp1252 text, CRLF
+//! (LF tolerated), `;` comments, `[Section]` headers, `Key=value` lines. Keys and section
+//! names are matched case-insensitively. The parser is lenient (it accepts every file of
+//! the three data sets) and records each deviation from the strict grammar as a
+//! [`Warning`]: duplicate keys (last wins), duplicate sections (merged), keys before the
+//! first section (section `""`), unparseable lines (ignored) and headers with trailing text.
+
+use crate::text::decode_cp1252;
+
+/// How inline `;` comments are treated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comments {
+    /// `.cfg .eqp .sns .ini`: `Key=value ;comment` — strip from the first `;` outside double
+    /// quotes, except in `Text`/`EntryText` values, where `;` is data.
+    Inline,
+    /// `.log`, `.txt`: only whole-line `;` comments; a `;` in a value is data.
+    LineOnly,
+}
+
+impl Comments {
+    /// The comment style for a file extension (without dot, any case).
+    pub fn for_extension(ext: &str) -> Comments {
+        match ext.to_ascii_lowercase().as_str() {
+            "log" | "txt" => Comments::LineOnly,
+            _ => Comments::Inline,
+        }
+    }
+}
+
+/// One `Key=value` line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// Key as written (trimmed).
+    pub key: String,
+    /// Value (trimmed, inline comment removed).
+    pub value: String,
+    /// 1-based line number.
+    pub line: usize,
+}
+
+/// A section with its entries in file order (duplicates kept; lookups take the last).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Section {
+    /// Section name as first written (`""` for keys before any header).
+    pub name: String,
+    /// Entries in file order.
+    pub entries: Vec<Entry>,
+}
+
+impl Section {
+    /// The value of `key` (case-insensitive; last occurrence wins).
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| e.key.eq_ignore_ascii_case(key))
+            .map(|e| e.value.as_str())
+    }
+
+    /// Distinct keys in first-appearance order, each with its effective (last) value.
+    pub fn pairs(&self) -> Vec<(&str, &str)> {
+        let mut out: Vec<(&str, &str)> = Vec::new();
+        for e in &self.entries {
+            if let Some(slot) = out.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&e.key)) {
+                slot.1 = &e.value;
+            } else {
+                out.push((&e.key, &e.value));
+            }
+        }
+        out
+    }
+
+    /// Boolean value: `yes/no`, `true/false` (any case) or a number (non-zero = true).
+    pub fn get_bool(&self, key: &str) -> Option<bool> {
+        self.get(key).and_then(parse_bool)
+    }
+
+    /// Floating-point value.
+    pub fn get_f64(&self, key: &str) -> Option<f64> {
+        self.get(key).and_then(parse_f64)
+    }
+
+    /// Integer value, decimal or `0x` hexadecimal.
+    pub fn get_i64(&self, key: &str) -> Option<i64> {
+        self.get(key).and_then(parse_i64)
+    }
+}
+
+/// Kinds of deviation from the strict grammar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WarningKind {
+    /// A key repeated within a section (the last value wins).
+    DuplicateKey {
+        /// Section name.
+        section: String,
+        /// The repeated key.
+        key: String,
+    },
+    /// A section header repeated (entries are merged into the first).
+    DuplicateSection(String),
+    /// A key before the first section header (stored in section `""`).
+    KeyBeforeSection,
+    /// A header followed by text that is neither blank nor a comment.
+    HeaderTrailingText,
+    /// A line that is not blank, a comment, a header or `key=value` (ignored).
+    BadLine,
+}
+
+/// A deviation from the strict grammar, with its 1-based line number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Warning {
+    /// 1-based line number.
+    pub line: usize,
+    /// What was found.
+    pub kind: WarningKind,
+}
+
+/// A parsed INI document.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ini {
+    /// Sections in first-appearance order (names unique, case-insensitively).
+    pub sections: Vec<Section>,
+    /// Deviations from the strict grammar.
+    pub warnings: Vec<Warning>,
+}
+
+impl Ini {
+    /// Parses cp1252 bytes.
+    pub fn parse(bytes: &[u8], comments: Comments) -> Ini {
+        Ini::parse_str(&decode_cp1252(bytes), comments)
+    }
+
+    /// Parses already decoded text.
+    pub fn parse_str(text: &str, comments: Comments) -> Ini {
+        let mut ini = Ini::default();
+        let mut current: Option<usize> = None;
+        for (i, raw) in text.split('\n').enumerate() {
+            let line_no = i + 1;
+            let line = raw.strip_suffix('\r').unwrap_or(raw).trim();
+            if line.is_empty() || line.starts_with(';') {
+                continue;
+            }
+            if let Some(after) = line.strip_prefix('[')
+                && let Some(close) = after.find(']')
+            {
+                let name = after[..close].trim();
+                let trailing = after[close + 1..].trim();
+                if !trailing.is_empty() && !trailing.starts_with(';') {
+                    ini.warn(line_no, WarningKind::HeaderTrailingText);
+                }
+                current = Some(ini.open_section(name, line_no));
+                continue;
+            }
+            let Some(eq) = line.find('=') else {
+                ini.warn(line_no, WarningKind::BadLine);
+                continue;
+            };
+            let key = line[..eq].trim();
+            if key.is_empty() || key.starts_with('[') || key.starts_with(']') {
+                ini.warn(line_no, WarningKind::BadLine);
+                continue;
+            }
+            let mut value = &line[eq + 1..];
+            if comments == Comments::Inline
+                && !key.eq_ignore_ascii_case("text")
+                && !key.eq_ignore_ascii_case("entrytext")
+            {
+                value = strip_inline_comment(value);
+            }
+            let value = value.trim();
+            let index = match current {
+                Some(i) => i,
+                None => {
+                    ini.warn(line_no, WarningKind::KeyBeforeSection);
+                    let i = ini.open_section("", line_no);
+                    current = Some(i);
+                    i
+                }
+            };
+            let section = &mut ini.sections[index];
+            if section
+                .entries
+                .iter()
+                .any(|e| e.key.eq_ignore_ascii_case(key))
+            {
+                let kind = WarningKind::DuplicateKey {
+                    section: section.name.clone(),
+                    key: key.to_string(),
+                };
+                section.entries.push(Entry {
+                    key: key.to_string(),
+                    value: value.to_string(),
+                    line: line_no,
+                });
+                ini.warn(line_no, kind);
+            } else {
+                section.entries.push(Entry {
+                    key: key.to_string(),
+                    value: value.to_string(),
+                    line: line_no,
+                });
+            }
+        }
+        ini
+    }
+
+    /// The section named `name` (case-insensitive).
+    pub fn section(&self, name: &str) -> Option<&Section> {
+        self.sections
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Shortcut: value of `key` in section `section`.
+    pub fn get(&self, section: &str, key: &str) -> Option<&str> {
+        self.section(section).and_then(|s| s.get(key))
+    }
+
+    /// True if the file follows the strict grammar.
+    pub fn is_strict(&self) -> bool {
+        self.warnings.is_empty()
+    }
+
+    fn warn(&mut self, line: usize, kind: WarningKind) {
+        self.warnings.push(Warning { line, kind });
+    }
+
+    /// Returns the index of the section `name`, creating it if new.
+    fn open_section(&mut self, name: &str, line: usize) -> usize {
+        if let Some(i) = self
+            .sections
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(name))
+        {
+            // The implicit "" section is only opened once, by the first global key.
+            if !name.is_empty() {
+                self.warn(line, WarningKind::DuplicateSection(name.to_string()));
+            }
+            return i;
+        }
+        self.sections.push(Section {
+            name: name.to_string(),
+            entries: Vec::new(),
+        });
+        self.sections.len() - 1
+    }
+}
+
+/// Removes an inline `;` comment that is outside double quotes.
+fn strip_inline_comment(value: &str) -> &str {
+    let mut quoted = false;
+    for (i, c) in value.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ';' if !quoted => return &value[..i],
+            _ => {}
+        }
+    }
+    value
+}
+
+/// `yes/no`, `true/false` (any case), or a number (non-zero = true).
+pub fn parse_bool(s: &str) -> Option<bool> {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("yes") || t.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if t.eq_ignore_ascii_case("no") || t.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        parse_f64(t).map(|v| v != 0.0)
+    }
+}
+
+/// A float, with or without a decimal point (`1`, `1.5`, `.5`, `-2.`).
+pub fn parse_f64(s: &str) -> Option<f64> {
+    s.trim().parse::<f64>().ok()
+}
+
+/// An integer, decimal or `0x` hexadecimal (hex values up to 32 bits, as used for colours,
+/// are returned as their unsigned value).
+pub fn parse_i64(s: &str) -> Option<i64> {
+    let t = s.trim();
+    let (neg, digits) = match t.strip_prefix('-') {
+        Some(d) => (true, d),
+        None => (false, t),
+    };
+    let v = if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
+        i64::from_str_radix(hex, 16).ok()?
+    } else {
+        digits.parse::<i64>().ok()?
+    };
+    Some(if neg { -v } else { v })
+}
+
+/// Splits a comma-separated list, trimming items (empty items are kept).
+pub fn split_list(s: &str) -> Vec<&str> {
+    s.split(',').map(str::trim).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = "; header comment\r\n\
+        [Unit] ;the unit\r\n\
+        ClassName=NDD_Test\r\n\
+        Visual range factor = 1.5\t; tabs and comment\r\n\
+        Destructible=YES\r\n\
+        Color=0x70FF00FF\r\n\
+        Path=170,675 300,675\r\n\
+        Quote=\"a;b\",c ; real comment\r\n\
+        Text=keep ; this\r\n\
+        \r\n\
+        [unit]\r\n\
+        classname=Override\r\n\
+        [Other]\r\n\
+        Empty=\r\n\
+        stray line\r\n\
+        [Hdr] trailing\r\n\
+        =novalue";
+
+    #[test]
+    fn parses_dialect() {
+        let ini = Ini::parse_str(SAMPLE, Comments::Inline);
+        let unit = ini.section("UNIT").unwrap();
+        assert_eq!(unit.name, "Unit");
+        assert_eq!(unit.get("classname"), Some("Override"));
+        assert_eq!(unit.get_f64("visual range factor"), Some(1.5));
+        assert_eq!(unit.get_bool("destructible"), Some(true));
+        assert_eq!(unit.get_i64("color"), Some(0x70FF00FF));
+        assert_eq!(unit.get("Path"), Some("170,675 300,675"));
+        assert_eq!(unit.get("Quote"), Some("\"a;b\",c"));
+        assert_eq!(unit.get("Text"), Some("keep ; this"));
+        assert_eq!(unit.pairs()[0], ("ClassName", "Override"));
+        assert_eq!(ini.get("other", "empty"), Some(""));
+        assert_eq!(ini.sections.len(), 3);
+        let kinds: Vec<_> = ini.warnings.iter().map(|w| (w.line, &w.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (11, &WarningKind::DuplicateSection("unit".into())),
+                (
+                    12,
+                    &WarningKind::DuplicateKey {
+                        section: "Unit".into(),
+                        key: "classname".into()
+                    }
+                ),
+                (15, &WarningKind::BadLine),
+                (16, &WarningKind::HeaderTrailingText),
+                (17, &WarningKind::BadLine),
+            ]
+        );
+    }
+
+    #[test]
+    fn line_only_comments_and_global_keys() {
+        let ini = Ini::parse_str("A=1;2\nB = x\n[S]\nC=3", Comments::LineOnly);
+        assert_eq!(ini.get("", "a"), Some("1;2"));
+        assert_eq!(ini.get("s", "c"), Some("3"));
+        assert_eq!(ini.warnings.len(), 1);
+        assert_eq!(ini.warnings[0].kind, WarningKind::KeyBeforeSection);
+    }
+
+    #[test]
+    fn decodes_cp1252_bytes() {
+        let ini = Ini::parse(b"[S]\r\nName=M\xFCller\r\n", Comments::Inline);
+        assert_eq!(ini.get("s", "name"), Some("Müller"));
+        assert!(ini.is_strict());
+    }
+
+    #[test]
+    fn value_helpers() {
+        assert_eq!(parse_bool("False"), Some(false));
+        assert_eq!(parse_bool("1.0"), Some(true));
+        assert_eq!(parse_bool("maybe"), None);
+        assert_eq!(parse_f64(".5"), Some(0.5));
+        assert_eq!(parse_i64("-12"), Some(-12));
+        assert_eq!(parse_i64("0xFF"), Some(255));
+        assert_eq!(split_list("1, 2,,3"), ["1", "2", "", "3"]);
+        assert_eq!(Comments::for_extension("LOG"), Comments::LineOnly);
+    }
+}

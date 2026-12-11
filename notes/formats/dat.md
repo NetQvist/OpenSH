@@ -5,7 +5,7 @@
 | **Status** | Container: Confirmed. `.dat` geometry, materials, nodes, names, index: Confirmed (field meanings partly Likely). Coordinate frame, units, Euler convention, winding, texture lookup: Confirmed (see "Rendering a model"). Normal generation: Likely. Controller payloads: partly. |
 | **Provenance** | Byte inspection only (2026-12-11): every file with the extensions `.dat .sim .zon .dsd .val .cam .anm` under `assets/{stock,oae,gwx}/data` was walked and checked with throw-away inline Python. Geometry round 2 (2026-12-11): whole models assembled (nodes + `.eqp` mounts) and rendered textured with a throw-away software rasteriser under 48 candidate rotation conventions; checked numerically across all three sets and against the user's museum screenshots (`notes/observed/museum.md`) and unit `.cfg` dimensions. No community documentation, no recalled knowledge. |
 | **Files** | `.dat` stock 293 / OAE 622 / GWX 630 (OAE and GWX each have one 0-byte `.dat`). The same container is used by `.sim`, `.zon`, `.dsd`, `.val`, `.cam`, `.anm` (see their notes). |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::container`, `opensh-formats::scene` — parses every non-empty file of all three sets (stock 736, OAE 1906, GWX 1921); real-data test `scene_all_files` reproduces the stock counts below |
 
 The container is shared by seven extensions; it is documented here once. Payload notes:
 [sim.md](sim.md), [zon.md](zon.md), [dsd.md](dsd.md), [val.md](val.md), [cam.md](cam.md),
@@ -99,6 +99,13 @@ Counts: records (files) over stock / OAE / GWX, all extensions. Sizes are payloa
 | 31 | 0xFFFF | mod-tool trailer | all (mods only) | 0 | 0 | Likely |
 
 ### Object ids and references (Confirmed)
+
+Uniqueness (parser run 2026-12-11, all three sets): mesh, material, node and type-11 ids
+are unique within a file. **Type-13 ids are not**: the same map definition (same id, kind
+and file name) is repeated under every material that uses it (stock 13 files, e.g. interior
+light maps, a torpedo specular map). **Type-10 ids repeat** where a controller block was
+copied (stock 2 library files: particle and gun libraries); each type-6 record directly
+follows its own header, so data belongs to the latest header with that id.
 
 Records of types 1, 2, 4, 6, 10, 11, 13 start with their own 8-byte id; type 8 starts with
 the id it names. References are by id, also **across files**:
@@ -284,6 +291,9 @@ Subtype-specific tail after that:
 ### 8 — name (Confirmed)
 
 `id(8)` + NUL-terminated name filling the rest of the payload exactly (stock 62313/62313).
+Mod-written files sometimes drop the final NUL of a string that ends a record (OAE: one
+name record, five materials whose 36-byte payload ends after the zero word with no name at
+all); read such strings up to NUL **or** the record end.
 
 ### 10 — controller header (Confirmed)
 
@@ -293,6 +303,10 @@ Subtype-specific tail after that:
 | 8 | 8 | id | target: node (mostly), material, mesh, another controller, or 0 | Confirmed |
 | 16 | 1 | u8 | 0 in 17732/17732 stock | Confirmed |
 | 17 | var | zstring | class name (may be empty) | Confirmed |
+
+Animation-track headers (stock: 70 sub 4, 17 sub 5, 1 sub 0) have a 17-byte payload: the
+record ends after byte 16, with **no class name and no NUL** (Confirmed, parser run
+2026-12-11).
 
 Subtype: `0xFFFFFFFF` = named behaviour controller (class name set); `1, 2, 4, 5` = animation
 tracks (empty class name, see [anm.md](anm.md)); `1000` (`StaticObject`), `1001`

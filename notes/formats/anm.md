@@ -5,7 +5,7 @@
 | **Status** | Container Confirmed; track layouts Confirmed (sizes) / Likely (meaning) |
 | **Provenance** | Byte inspection of every `.anm` in `assets/{stock,oae,gwx}/data` and of the animation records inside `.dat` files (2026-12-11). |
 | **Files** | `.anm` stock 18 / OAE 28 / GWX 30. The same track records occur in `.dat` files (stock: 1407 position, 1498 rotation, 1508 transform, 486 morph tracks over `.anm` + `.dat`). |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw) |
 
 Container and the type-10/type-6 controller pair: see [dat.md](dat.md). `.anm` files use
 signature variant `0x01000002` (stock 18/18), usually without type-0 markers.

@@ -29,5 +29,16 @@ absolute (`instructions/paths.md`).
 ## Tests
 ```
 cargo test                                   # fixture tests (what CI runs)
-OPENSH_DATA=<data root> cargo test -- --ignored   # real-data tests
+OPENSH_DATA=<data root> cargo test --release -- --ignored --nocapture   # real-data tests
 ```
+Real-data tests also use `OPENSH_DATA_OAE` / `OPENSH_DATA_GWX` when set; relative roots are
+taken relative to `src/` (e.g. `../assets/stock`). Use `--release`: they read every file of
+each set.
+
+## Inspector
+```
+cargo run -p opensh-inspect -- --data ../assets/stock files --ext dat --dir data/Sea
+cargo run -p opensh-inspect -- --data ../assets/stock scene <virtual path> --full
+```
+Subcommands: `files`, `ini`, `records`, `scene`, `tga` (`--help` for each). Run it through
+`cargo run`: the guard hook refuses other programs given a path below `assets/`.

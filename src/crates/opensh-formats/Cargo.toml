@@ -1,0 +1,17 @@
+[package]
+name = "opensh-formats"
+description = "Parsers for the original game's data formats (clean-room, from notes/formats)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+opensh-vfs.workspace = true
+
+[lints]
+workspace = true

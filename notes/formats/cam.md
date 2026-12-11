@@ -5,7 +5,7 @@
 | **Status** | Container Confirmed; every property tree parses with the schemas below (stock 100%); property meanings Likely or Unknown as stated |
 | **Provenance** | Byte inspection of every `.cam` in `assets/{stock,oae,gwx}/data` (2026-12-11), cross-checked against the paired `.dat` files. |
 | **Files** | stock 32 / OAE 47 (2 empty) / GWX 32 (2 empty) |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw) |
 
 Container, controller records and property-tree encoding: see [dat.md](dat.md).
 

@@ -5,7 +5,7 @@
 | **Status** | Grammar and framing Confirmed. Per-class schemas Confirmed structurally (stock 100% of property-tree bodies parse); value meanings Likely or Unknown as marked per class. |
 | **Provenance** | Byte inspection (2026-12-11) of every `.dat .sim .zon .dsd .val .cam .anm` in `assets/{stock,oae,gwx}/data` with throw-away Python (kept under `tools/local/analysis/controllers/`, gitignored). Schemas were inferred from the data of all three sets, then every body was re-parsed strictly with them. Cross-checks against `.cfg`, `.sdl`, `*_menu.txt` and the manual notes are cited per class. No outside documentation. |
 | **Files** | 180126 type-6 bodies over all sets ; 74184 are property trees of 159 classes, the rest are `LipsSyncMng` (87438), animation tracks/`AnimationObject` and `StateMachineClass`. Home extensions: [sim.md](sim.md), [zon.md](zon.md), [dsd.md](dsd.md), [val.md](val.md), [cam.md](cam.md), [anm.md](anm.md); this note holds the `.dat` classes. |
-| **OpenSH parser** | not yet (the schemas below are the specification for a typed reader) |
+| **OpenSH parser** | headers and raw bodies in `opensh-formats::scene`; typed property-tree reader not yet (the schemas below are its specification) |
 
 The record framing, ids and the type-10 header / type-6 data pairing are in [dat.md](dat.md). This note
 documents what is *inside* type-6 bodies and which classes exist.

@@ -13,12 +13,18 @@
   (`notes/formats/`): shared binary container walks 100%, 3D models decoded (meshes, materials,
   nodes), INI dialect, missions, terrain database, fonts, menu layout, media variants.
 
+- Phase 1 start (2026-12-11): `opensh-vfs` (overlays, case-insensitive lookup),
+  `opensh-formats` (cp1252, INI dialect, TGA, container, scene records) parsing every file
+  of stock/OAE/GWX, and the `opensh-inspect` CLI.
+
 ## Next
 Phase 1 of `roadmap.md` (video playback, multiplayer and the mission editor are later
 phases, but the roadmap lists what must be designed for them now).
 0. Workspace layout per ADR 0006 (layered libraries, game, viewer and inspector; headless
    screenshots). Create crates as they are needed.
 1. ~~Survey data formats~~ done; remaining open questions in `notes/formats/README.md`.
-2. `opensh-vfs`: data root + case-insensitive lookup.
-3. wgpu window with Vulkan backend.
-4. First parsers: `.tga`, `.cfg`, then the main `.dat` model/scene container.
+2. ~~`opensh-vfs`~~ done.
+3. ~~First parsers: `.tga`, `.cfg`, the container and scene records~~ done.
+4. `opensh-assets`: unit assembly (transforms, normals, texture lookup, `.eqp` mounting).
+5. `opensh-render` + `opensh-viewer` (wgpu, Vulkan): headless render of a stock U-boat
+   (milestone).

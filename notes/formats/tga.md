@@ -5,7 +5,7 @@
 | **Status** | Likely (header layout, image types, footer and RLE all parse for every file; the meaning of the extra trailing blocks is unknown) |
 | **Provenance** | Header bytes of every `.tga` file in `assets/stock/data`, `assets/oae/data`, `assets/gwx/data` (2023 + 1127 + 2259 files checked, all parsed). Layout from the public TGA specification (18-byte header, optional 26-byte v2 footer, 495-byte extension area), verified against the bytes. RLE packets were decoded to the full pixel count in every RLE file. |
 | **Files** | `assets/<set>/data/<folder>/…` in all three sets. Stock 1127, OAE 2023, GWX 2259. Top-level folders (same 13 in every set): Air, Crew, Emblems, Land, Library (1 file), Markings, Menu, Misc, MissionEditor, Sea, Submarine, Terrain, Textures. |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::tga` — decodes every file of all three sets to RGBA8 (real-data test `tga_all_files`) |
 
 ## Layout
 

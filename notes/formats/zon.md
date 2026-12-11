@@ -5,7 +5,7 @@
 | **Status** | Container Confirmed; every property tree parses with the schemas below (stock 100%); property meanings Likely or Unknown as stated |
 | **Provenance** | Byte inspection of every `.zon` in `assets/{stock,oae,gwx}/data` (2026-12-11), cross-checked against the paired `.dat` files and the root-level zones config (`data/Zones.cfg`). |
 | **Files** | stock 108 / OAE 338 / GWX 355 |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw) |
 
 Container, record framing, ids and the type-10/type-6 controller records: see [dat.md](dat.md).
 

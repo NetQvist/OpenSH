@@ -19,7 +19,15 @@ A crate depends only on crates in lower layers. `opensh-inspect` needs only laye
 | Crate | Kind | Status |
 |-------|------|--------|
 | `opensh` | bin | skeleton (prints its data root) |
+| `opensh-vfs` | lib, layer 1 | data roots in overlay order (later wins), case-insensitive lookup with `/` or `\` separators, listing; read-only |
+| `opensh-formats` | lib, layer 1 | byte-slice parsers: `text` (cp1252), `ini`, `tga`, `container`, `scene`; never panic, `FormatError` with offsets; real-data tests over all three sets |
+| `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `tga` subcommands over the VFS |
 | all others | lib / bin | planned |
+
+`opensh-formats` keeps the file-level model raw (ids, stored Euler angles, the original
+left-handed 10 m-unit frame); conversion to engine conventions (transforms, normals,
+texture lookup, unit assembly) belongs to `opensh-assets`. Libraries log through
+`tracing`; executables install the subscriber.
 
 Design principles:
 - Like OpenMW, the engine is data-driven and the original data stays the source of truth;
