@@ -10,3 +10,5 @@
 /tools/local/
 # Python bytecode
 __pycache__/
+# IDE state (Visual Studio)
+.vs/
