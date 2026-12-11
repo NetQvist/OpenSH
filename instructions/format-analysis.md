@@ -22,8 +22,6 @@ How to learn the original's file formats clean-room (`clean-room.md`). Results g
 - `assets/` is read-only. Read it with inline Python (`python - <<'EOF' … EOF` or
   `python -c`) or `xxd`/`od`/`head`; the guard hook blocks saved scripts that take protected
   paths, and anything that writes there. Write outputs to the scratchpad or `src/target/`.
-- Avoid `>` / `<` inside shell-quoted awk on protected paths (the hook may read them as
-  redirects); use Python instead.
 - Reusable inspection code belongs in the Rust `opensh-inspector` later (ADR 0006), not in
   ad-hoc scripts in the repo.
 

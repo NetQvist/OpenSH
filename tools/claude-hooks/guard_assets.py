@@ -227,8 +227,8 @@ def segment_ok(seg: str, cwd: Path) -> bool:
     if base == "find":
         return not re.search(r"-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b", rest)
     if base in ("sed", "awk", "sort", "gawk"):
-        if base == "sed" and re.search(r"(^|\s)-\w*i|--in-place", rest):
-            return False
+        if base == "sed":
+            return sed_ok(rest)
         if base == "sort" and re.search(r"(^|\s)(-o|--output)", rest):
             return False
         if base in ("awk", "gawk"):
@@ -267,6 +267,178 @@ def segment_ok(seg: str, cwd: Path) -> bool:
             return True  # heredoc body is inspected separately
         return bool(sp and str(sp).lower().startswith(str(ROOT / "tools").lower()))
     return False
+
+
+def shell_words(rest: str) -> list[str]:
+    """Split into words and remove one level of shell quoting (good enough for option and
+    script parsing; the raw text is checked separately for paths)."""
+    out = []
+    for w in re.findall(r"(?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"'])+", rest):
+        parts = re.findall(r"\"((?:[^\"\\]|\\.)*)\"|'([^']*)'|((?:\\.|[^\s\"'])+)", w)
+        s = ""
+        for dq, sq, bare in parts:
+            if dq:
+                s += re.sub(r"\\([\"\\$`])", r"\1", dq)
+            elif sq:
+                s += sq
+            else:
+                s += re.sub(r"\\(.)", r"\1", bare)
+        out.append(s)
+    return out
+
+
+SED_SIMPLE = set("=dDgGhHlnNpPqQxz#")  # commands without file side effects (# = comment)
+SED_LABEL = set(":btTv")
+
+
+def sed_script_ok(script: str) -> bool:
+    """Accept a sed script only if every command parses and none can write or execute:
+    refuses w/W/e commands, s///w and s///e flags (and anything unparsable)."""
+    s, i, n = script, 0, len(script)
+
+    def skip_regex(j: int, delim: str) -> int:
+        # j points just after the opening delimiter; return index after the closing one
+        while j < n:
+            c = s[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == "\n":
+                return -1
+            if c == delim:
+                return j + 1
+            j += 1
+        return -1
+
+    while i < n:
+        c = s[i]
+        if c in " \t\n;{}!":
+            i += 1
+            continue
+        # address(es)
+        while i < n:
+            c = s[i]
+            if c.isdigit() or c in "$,~+":
+                i += 1
+            elif c == "/":
+                i = skip_regex(i + 1, "/")
+                if i < 0:
+                    return False
+                while i < n and s[i] in "IM":
+                    i += 1
+            elif c == "\\" and i + 1 < n:
+                i = skip_regex(i + 2, s[i + 1])
+                if i < 0:
+                    return False
+            else:
+                break
+        while i < n and s[i] in " \t!":
+            i += 1
+        if i >= n:
+            return False  # address without command
+        c = s[i]
+        if c in "{}":
+            continue
+        if c in SED_SIMPLE:
+            if c == "#":
+                j = s.find("\n", i)
+                i = n if j < 0 else j
+            else:
+                i += 1
+            if c in "qQlL":  # optional exit code / line length
+                while i < n and (s[i].isdigit() or s[i] in " \t"):
+                    i += 1
+            continue
+        if c in SED_LABEL:  # label to end of command
+            j = i + 1
+            while j < n and s[j] not in ";\n":
+                j += 1
+            i = j
+            continue
+        if c in "aic":  # text to end of line
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c in "rR":  # read a file: harmless; file name to end of line
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c in "sy":
+            if i + 1 >= n or s[i + 1] in "\\\n":
+                return False
+            d = s[i + 1]
+            j = skip_regex(i + 2, d)
+            if j < 0:
+                return False
+            j = skip_regex(j, d)
+            if j < 0:
+                return False
+            if c == "s":
+                while j < n and (s[j].isdigit() or s[j] in "gpiImM"):
+                    j += 1
+                if j < n and s[j] not in " \t\n;}":
+                    return False  # w, e or unknown flag
+            i = j
+            continue
+        return False  # w, W, e, F, unknown: refuse
+    return True
+
+
+SED_VALUE_OPTS = {"-l", "--line-length"}
+
+
+def sed_ok(rest: str) -> bool:
+    words = shell_words(rest)
+    scripts, i, explicit = [], 0, False
+    while i < len(words):
+        w = words[i]
+        if w == "--":
+            i += 1
+            break
+        if w.startswith("--"):
+            name, _, val = w.partition("=")
+            # getopt accepts any unambiguous prefix of a long option
+            if len(name) > 2 and any(o.startswith(name) for o in ("--in-place", "--file")):
+                return False
+            if len(name) > 2 and "--expression".startswith(name):
+                if not val:
+                    if i + 1 >= len(words):
+                        return False
+                    val = words[i + 1]
+                    i += 1
+                scripts.append(val)
+                explicit = True
+            i += 1
+            continue
+        if w.startswith("-") and w != "-":
+            flags = w[1:]
+            for k, f in enumerate(flags):
+                if f in "if":
+                    return False
+                if f == "e":
+                    val = flags[k + 1:]
+                    if not val:
+                        if i + 1 >= len(words):
+                            return False
+                        val = words[i + 1]
+                        i += 1
+                    scripts.append(val)
+                    explicit = True
+                    break
+                if f == "l":
+                    if not flags[k + 1:]:
+                        i += 1
+                    break
+                if f not in "nErsuz":
+                    return False
+            i += 1
+            continue
+        break
+    if not explicit:
+        if i >= len(words):
+            return False
+        scripts.append(words[i])
+    return all(sed_script_ok(sc) for sc in scripts)
 
 
 # awk options that take a value. -f (program file: not inspectable) and the gawk options that
