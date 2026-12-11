@@ -318,6 +318,7 @@ mod tests {
             units,
             player: Some(p),
             contacts,
+            depth_charges: Vec::new(),
         }
     }
 

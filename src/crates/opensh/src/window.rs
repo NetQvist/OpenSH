@@ -2,6 +2,7 @@
 //! ([`crate::sim_thread`]), interpolated rendering every frame and keyboard/mouse input
 //! turned into orders ([`crate::controls::CONTROLS`] lists every key).
 
+use std::f64::consts::TAU;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,11 +26,15 @@ use crate::events::EventLog;
 use crate::headless::renderer_options;
 use crate::hud::{self, HudInput};
 use crate::interp::Interpolator;
+use crate::map::{MapOutput, MapScreen, MapState};
 use crate::messages::Messages;
+use crate::periscope::OpticGeometry;
+use crate::recognition_ui::RecognitionBook;
 use crate::sea::{self, SeaUpload, SeaWorker};
 use crate::session::{MissionInfo, load_scenario, open_vfs};
 use crate::sim_thread::{SimControl, SimThread, level_at_least, step_compression};
 use crate::sky::SunClock;
+use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, Button, TargetPick, hit};
 use crate::view::{View, ViewMode, cycle};
 use crate::world::World;
 
@@ -37,6 +42,10 @@ use crate::world::World;
 const HUD_INTERVAL: Duration = Duration::from_millis(100);
 /// Speed settings cycled by `Insert` until the simulation publishes the torpedo's table.
 const SPEED_SETTINGS: usize = 3;
+/// Time compression allowed outside the navigation map (`notes/manual/player-interface.md`).
+const MAX_COMPRESSION_OFF_MAP: u32 = 32;
+/// Chart cell loading per map redraw (the rest loads on the next redraws).
+const MAP_LOAD_BUDGET: Duration = Duration::from_millis(12);
 
 struct Running {
     window: Arc<Window>,
@@ -63,6 +72,13 @@ struct App {
     dragging: bool,
     last_cursor: Option<PhysicalPosition<f64>>,
     shift: bool,
+    ctrl: bool,
+    /// Navigation and attack maps (F5, F6), the plotted course and its navigator.
+    map: MapState,
+    /// Attack stations: notepad, stadimeter, recognition manual.
+    attack: AttackUi,
+    /// Panel buttons as last drawn.
+    buttons: Vec<Button>,
     hud_drawn: Option<Instant>,
     hud_dirty: bool,
     last_frame: Option<Instant>,
@@ -149,6 +165,13 @@ impl App {
         if !boat.alive {
             return;
         }
+        if matches!(
+            action,
+            Action::Course(_) | Action::CourseStep(_) | Action::Rudder(_)
+        ) {
+            // The player takes the helm: the navigator stops following the plotted course.
+            self.map.course.take_helm();
+        }
         let at = Instruments {
             player,
             heading: boat.heading,
@@ -197,41 +220,149 @@ impl App {
         }
     }
 
-    /// Points the view at the nearest contact.
-    fn lock_nearest(&mut self) {
+    /// Applies an attack-station action (keys, panel buttons): sends its TDC orders and
+    /// logs its report. A lock in the external view also turns the camera to the target.
+    fn attack_action(&mut self, action: AttackAction) {
         let Some(snap) = self.latest() else {
             return;
         };
-        let Some(c) = snap
-            .contacts
-            .iter()
-            .filter(|c| {
-                snap.units
-                    .get(c.target.index())
-                    .is_some_and(|u| u.alive && u.kind != UnitKind::Torpedo)
-            })
-            .min_by(|a, b| a.range.total_cmp(&b.range))
-        else {
-            self.log.push(snap.tick, "No contact to point at".into());
+        let Some(player) = snap.player.as_ref() else {
             return;
         };
-        if let Some(player) = snap.player.as_ref().filter(|p| p.tdc.is_some()) {
+        let pick = match self.view.optic() {
+            Some(o) => TargetPick::Crosshair(Some(o.field(self.view.magnification()) / 2.0)),
+            None => TargetPick::Nearest,
+        };
+        let ctx = AttackContext {
+            snap: &snap,
+            view_bearing: self.view_bearing(&snap),
+            pick,
+        };
+        let out = self.attack.apply(action, &ctx, &mut self.fire);
+        for command in out.commands {
             self.sim.send(SimControl::Order(Order {
                 unit: player.id,
-                command: opensh_sim::Command::Tdc(TdcCommand::Lock(Some(c.target))),
+                command,
             }));
         }
-        match self.view.mode {
-            ViewMode::External => self.view.yaw = (-c.bearing) as f32,
-            _ => {
-                let heading = snap
-                    .player
-                    .as_ref()
-                    .and_then(|p| snap.units.get(p.id.index()))
-                    .map_or(0.0, |u| u.heading);
-                self.view.look_towards(c.bearing, heading);
-            }
+        if let Some(text) = out.message {
+            self.log.push(snap.tick, text);
         }
+        if let Some(target) = out.locked
+            && self.view.mode == ViewMode::External
+            && let Some(c) = snap.contacts.iter().find(|c| c.target == target)
+        {
+            self.view.yaw = (-c.bearing) as f32;
+        }
+        self.hud_dirty = true;
+    }
+
+    /// Attack-station keys (optic views, recognition manual, stadimeter); true if used.
+    fn attack_key(&mut self, code: KeyCode) -> bool {
+        if self.attack.stadimeter.is_some() {
+            let step = 0.05f64.to_radians() / f64::from(self.view.magnification());
+            match code {
+                KeyCode::Escape => self.attack_action(AttackAction::StadimeterCancel),
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    let alpha = self.attack.stadimeter;
+                    self.attack_action(AttackAction::Stadimeter(alpha));
+                }
+                KeyCode::ArrowUp => {
+                    self.attack.stadimeter = self.attack.stadimeter.map(|a| a + step)
+                }
+                KeyCode::ArrowDown => {
+                    self.attack.stadimeter = self.attack.stadimeter.map(|a| (a - step).max(0.0))
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        if self.attack.book.open {
+            match code {
+                KeyCode::Escape | KeyCode::KeyN => {
+                    self.attack_action(AttackAction::BookOpen(false))
+                }
+                KeyCode::ArrowLeft => self.attack_action(AttackAction::BookTurn(-1)),
+                KeyCode::ArrowRight => self.attack_action(AttackAction::BookTurn(1)),
+                KeyCode::Space => self.attack_action(AttackAction::Identify),
+                _ => return false,
+            }
+            return true;
+        }
+        match code {
+            KeyCode::KeyN => self.attack_action(AttackAction::BookToggle),
+            KeyCode::KeyL => self.attack_action(AttackAction::ToggleLock),
+            KeyCode::KeyO => self.view.mode = ViewMode::ObsPeriscope,
+            KeyCode::KeyU => self.view.mode = ViewMode::Uzo,
+            KeyCode::KeyB => {
+                self.view.mode = ViewMode::Bridge;
+                self.view.zoomed = true;
+            }
+            KeyCode::ArrowLeft | KeyCode::ArrowRight if self.view.optic().is_some() => {
+                let step: f64 = if self.shift { 10.0 } else { 1.0 };
+                let sign = if code == KeyCode::ArrowLeft {
+                    -1.0
+                } else {
+                    1.0
+                };
+                self.view.look = (self.view.look + sign * step.to_radians()).rem_euclid(TAU);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// While the TDC is locked, an optic follows the target (manual: "lock view to target"),
+    /// from the interpolated poses.
+    fn follow_lock(&mut self, snap: &Snapshot, poses: &[crate::interp::UnitPose]) {
+        if self.view.optic().is_none() {
+            return;
+        }
+        let Some(p) = snap.player.as_ref() else {
+            return;
+        };
+        let Some(target) = p.tdc.and_then(|t| t.tdc.lock) else {
+            return;
+        };
+        let find = |id| poses.iter().find(|q| q.id == id);
+        if let (Some(own), Some(t)) = (find(p.id), find(target)) {
+            let d = t.position - own.position;
+            let bearing = d.x.atan2(-d.z).rem_euclid(TAU);
+            let pitch = self.view.look_pitch;
+            self.view.look_towards(bearing, own.heading);
+            self.view.look_pitch = pitch;
+        }
+    }
+
+    /// Left click: a panel button, the stadimeter's reading, else start dragging the view.
+    fn left_press(&mut self) {
+        let Some(at) = self.last_cursor else {
+            self.dragging = true;
+            return;
+        };
+        if self.attack.stadimeter.is_some() {
+            let alpha = self.attack.stadimeter;
+            self.attack_action(AttackAction::Stadimeter(alpha));
+            return;
+        }
+        match hit(&self.buttons, at.x, at.y) {
+            Some(action) => {
+                let action = if self.shift { action.coarse() } else { action };
+                self.attack_action(action);
+            }
+            None => self.dragging = true,
+        }
+    }
+
+    /// The stadimeter line follows the mouse.
+    fn stadimeter_to(&mut self, y: f64) {
+        let (Some(optic), Some(run)) = (self.view.optic(), self.running.as_ref()) else {
+            return;
+        };
+        let size = run.window.inner_size();
+        let g = OpticGeometry::new(size.width, size.height, optic, self.view.magnification());
+        self.attack.stadimeter = Some(g.elevation_at(y).max(0.0));
+        self.hud_dirty = true;
     }
 
     /// Simulation time of what is shown at `now`: between the two held snapshots by the
@@ -261,8 +392,50 @@ impl App {
     }
 
     fn set_compression(&mut self, up: bool) {
-        self.compression = step_compression(self.compression, up);
+        let next = step_compression(self.compression, up);
+        if next > MAX_COMPRESSION_OFF_MAP && self.map.screen != Some(MapScreen::Navigation) {
+            if let Some(snap) = self.latest() {
+                self.log.push(
+                    snap.tick,
+                    "Time compression above x32 only on the navigation map (F5)".into(),
+                );
+            }
+            return;
+        }
+        self.compression = next;
         self.sim.send(SimControl::Compression(self.compression));
+    }
+
+    /// Leaving the navigation map drops a compression above ×32 to ×32.
+    fn limit_compression_off_map(&mut self) {
+        if self.map.screen != Some(MapScreen::Navigation)
+            && self.compression > MAX_COMPRESSION_OFF_MAP
+        {
+            self.compression = MAX_COMPRESSION_OFF_MAP;
+            self.sim.send(SimControl::Compression(self.compression));
+        }
+    }
+
+    /// Sends a map action's orders for the player's boat and logs its reports.
+    fn apply_map(&mut self, out: MapOutput) {
+        if out == MapOutput::default() {
+            return;
+        }
+        let Some(snap) = self.latest() else {
+            return;
+        };
+        if let Some(player) = snap.player.as_ref() {
+            for command in out.commands {
+                self.sim.send(SimControl::Order(Order {
+                    unit: player.id,
+                    command,
+                }));
+            }
+        }
+        for text in out.reports {
+            self.log.push(snap.tick, text);
+        }
+        self.hud_dirty = true;
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
@@ -276,6 +449,24 @@ impl App {
             return;
         }
         self.hud_dirty = true;
+        if let Some(out) = self.map.key(code, self.ctrl, self.shift) {
+            self.apply_map(out);
+            self.limit_compression_off_map();
+            return;
+        }
+        if self.ctrl {
+            // Ctrl+key belongs to the maps; never fall through to the plain-key orders.
+            return;
+        }
+        if self.map.is_open()
+            && matches!(code, KeyCode::F2 | KeyCode::F3 | KeyCode::F4 | KeyCode::F12)
+        {
+            self.map.close();
+            self.limit_compression_off_map();
+        }
+        if !self.map.is_open() && self.attack_key(code) {
+            return;
+        }
         if let Some(action) = key_action(code, self.shift) {
             self.order(action);
             return;
@@ -326,7 +517,6 @@ impl App {
                 self.fire.next_speed(SPEED_SETTINGS);
                 self.sync_tdc();
             }
-            KeyCode::KeyL => self.lock_nearest(),
             KeyCode::NumpadAdd | KeyCode::Equal => self.set_compression(true),
             KeyCode::NumpadSubtract | KeyCode::Minus => self.set_compression(false),
             KeyCode::Backspace | KeyCode::Pause => {
@@ -405,6 +595,10 @@ impl App {
             self.sea_stats.grids += 1;
             self.sea_stats.fft += g.cost;
         }
+        // The navigator follows the plotted course whether or not a map is shown.
+        let out = self.map.update(&snap);
+        self.apply_map(out);
+        self.follow_lock(&snap, &poses);
         let player = snap.player.as_ref().map(|p| p.id);
         let frame = self.view.frame(&poses, player);
         let Some(run) = self.running.as_mut() else {
@@ -446,10 +640,38 @@ impl App {
                 view_bearing: frame.bearing,
                 log: &self.log,
             };
-            let image = hud::draw(&hud, self.help, size.width, size.height);
+            let mut chart_loading = false;
+            let image = if self.map.is_open() {
+                // The map covers the 3D view; the HUD (without the optics' reticle) on top.
+                let mut view = self.view;
+                view.mode = ViewMode::External;
+                let (hud_w, hud_h) = crate::map::hud_size(size.width, size.height);
+                let hud_image =
+                    hud::draw(&HudInput { view: &view, ..hud }, self.help, hud_w, hud_h);
+                match self.map.draw(
+                    &snap,
+                    &self.info,
+                    size.width,
+                    size.height,
+                    Some(MAP_LOAD_BUDGET),
+                ) {
+                    Some((map, complete)) => {
+                        chart_loading = !complete;
+                        crate::map::compose(map, &hud_image)
+                    }
+                    None => hud_image,
+                }
+            } else {
+                self.attack.book.prepare(&self.vfs);
+                let (image, buttons) =
+                    hud::draw_with(&hud, Some(&self.attack), self.help, size.width, size.height);
+                self.buttons = buttons;
+                image
+            };
             self.renderer.set_overlay(Some(&image));
             self.hud_drawn = Some(now);
-            self.hud_dirty = false;
+            // Chart cells still loading: draw again on the next frame.
+            self.hud_dirty = chart_loading;
         }
         let lighting = self.sun.lighting(snap.tick.seconds());
         let desc = FrameDesc {
@@ -500,15 +722,47 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 self.dragging = false;
                 self.shift = false;
+                self.ctrl = false;
             }
-            WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.shift = m.state().shift_key();
+                self.ctrl = m.state().control_key();
+            }
             WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
+            WindowEvent::MouseInput { state, button, .. } if self.map.is_open() => {
+                let at = self
+                    .last_cursor
+                    .map_or(glam::DVec2::ZERO, |p| glam::DVec2::new(p.x, p.y));
+                let out = match state {
+                    ElementState::Pressed => self.map.mouse_down(button, at),
+                    ElementState::Released => self.map.mouse_up(button, at),
+                };
+                self.apply_map(out);
+                self.limit_compression_off_map();
+                self.dragging = false;
+                self.hud_dirty = true;
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
                 ..
-            } => self.dragging = state == ElementState::Pressed,
+            } => match state {
+                ElementState::Pressed => self.left_press(),
+                ElementState::Released => self.dragging = false,
+            },
+            WindowEvent::CursorMoved { position, .. } if self.map.is_open() => {
+                if self
+                    .map
+                    .mouse_move(glam::DVec2::new(position.x, position.y))
+                {
+                    self.hud_dirty = true;
+                }
+                self.last_cursor = Some(position);
+            }
             WindowEvent::CursorMoved { position, .. } => {
+                if self.attack.stadimeter.is_some() {
+                    self.stadimeter_to(position.y);
+                }
                 if self.dragging
                     && let Some(last) = self.last_cursor
                 {
@@ -523,7 +777,11 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
-                self.view.wheel(lines);
+                if self.map.is_open() {
+                    self.map.wheel(f64::from(lines));
+                } else {
+                    self.view.wheel(lines);
+                }
                 self.hud_dirty = true;
             }
             WindowEvent::RedrawRequested => self.redraw(event_loop),
@@ -552,7 +810,10 @@ pub fn run(args: &Args) -> Result<()> {
     let compression = level_at_least(args.compression);
     let sea = SeaWorker::spawn(scenario.state.seed)?;
     let sim = SimThread::spawn(scenario.state, compression, false)?;
-    let log = EventLog::new(Messages::load(&vfs));
+    let messages = Messages::load(&vfs);
+    let map = MapState::new(&info, Some(&vfs), messages.clone());
+    let log = EventLog::new(messages);
+    let book = RecognitionBook::load(&vfs);
     let event_loop = EventLoop::new()?;
     let mut app = App {
         renderer,
@@ -573,6 +834,10 @@ pub fn run(args: &Args) -> Result<()> {
         dragging: false,
         last_cursor: None,
         shift: false,
+        ctrl: false,
+        map,
+        attack: AttackUi::new(book),
+        buttons: Vec::new(),
         hud_drawn: None,
         hud_dirty: true,
         last_frame: None,

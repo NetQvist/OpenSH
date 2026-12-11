@@ -12,6 +12,7 @@ use crate::events::EventLog;
 use crate::hud::{self, HudInput};
 use crate::interp::UnitPose;
 use crate::messages::Messages;
+use crate::recognition_ui::RecognitionBook;
 use crate::script;
 use crate::sea::{self, SeaUpload};
 use crate::session::{Session, load_scenario, open_vfs};
@@ -53,6 +54,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     scenario.state.sea.prepare();
     let mut session = Session::new(scenario)?;
     session.log = EventLog::new(Messages::load(&vfs));
+    session.attack.book = RecognitionBook::load(&vfs);
     let script = match &args.script {
         Some(s) => script::parse(s)?,
         None => Vec::new(),
@@ -76,6 +78,16 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         None => print!("{dump}"),
     }
     if let Some(out) = &args.screenshot {
+        // A locked optic looks at its target; the open manual page needs its silhouette.
+        let snap = Snapshot::capture(&session.state);
+        if view.mode.first_person()
+            && let Some(p) = snap.player.as_ref()
+            && let Some(t) = p.tdc.filter(|t| t.tdc.lock.is_some())
+            && let Some(boat) = snap.units.get(p.id.index())
+        {
+            view.look_towards(t.tdc.bearing, boat.heading);
+        }
+        session.attack.book.prepare(&vfs);
         let sea = sea::evaluate(
             sea::sea_state(&weather),
             session.state.seed,
@@ -121,12 +133,16 @@ fn screenshot(
         view_bearing: frame.bearing,
         log: &session.log,
     };
-    renderer.set_overlay(Some(&hud::draw(
-        &hud,
-        args.show_controls,
-        args.width,
-        args.height,
-    )));
+    renderer.set_overlay(Some(
+        &hud::draw_with(
+            &hud,
+            Some(&session.attack),
+            args.show_controls,
+            args.width,
+            args.height,
+        )
+        .0,
+    ));
     let desc = FrameDesc {
         camera: frame.camera,
         lighting,

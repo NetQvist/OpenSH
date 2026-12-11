@@ -12,7 +12,8 @@
 //! | `depth <m>` | keel depth |
 //! | `deeper` / `shallower` | depth ±10 m |
 //! | `surface` / `periscope` / `crash` | surface, periscope depth, crash dive |
-//! | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire (tube numbers from 0; defaults as in the window) |
+//! | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire (tube numbers from 0; defaults as in the window), bypassing the TDC |
+//! | `tdc <order>` | attack station: `lock`, `unlock`, `range <m>`, `aob <deg>[s\|p]`, `speed <kn>`, `mast <m>`, `stadimeter [deg]`, `clock`, `send`, `reset`, `fire`, `tube <n>`, `salvo <n,n,…>`, `single`, `spread <deg>`, `depth <m>`, `book`, `page <n>`, `identify` |
 //!
 //! Example: `t=0:telegraph full; t=0:course 90; t=30:periscope; t=60:fire 0 bearing=45`.
 
@@ -20,6 +21,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use opensh_sim::{EngineOrder, Tick};
 
 use crate::controls::{Action, DEPTH_STEP, FireSpec};
+use crate::session::MS_TO_KNOTS;
+use crate::tdc_panel::AttackAction;
 
 /// One scripted order.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,6 +122,7 @@ fn parse_order(s: &str) -> Result<Action> {
             }
             Action::Fire(spec)
         }
+        "tdc" => Action::Attack(parse_attack(&mut words)?),
         other => bail!("unknown order `{other}`"),
     };
     if let Some(extra) = words.next() {
@@ -127,9 +131,95 @@ fn parse_order(s: &str) -> Result<Action> {
     Ok(action)
 }
 
+/// Parses an AOB in degrees: `60s` / `60` starboard, `60p` / `-60` port.
+fn parse_aob(word: Option<&str>) -> Result<f64> {
+    let w = word
+        .ok_or_else(|| anyhow!("missing AOB"))?
+        .to_ascii_lowercase();
+    let (number_part, sign) = match (w.strip_suffix('s'), w.strip_suffix('p')) {
+        (Some(n), _) => (n, 1.0),
+        (_, Some(n)) => (n, -1.0),
+        _ => (w.as_str(), 1.0),
+    };
+    Ok(sign * number(Some(number_part), "AOB")?.to_radians())
+}
+
+/// The `tdc …` attack-station orders (`documentation/game.md`, "Periscope and TDC").
+fn parse_attack<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<AttackAction> {
+    let verb = words.next().ok_or_else(|| anyhow!("missing tdc order"))?;
+    Ok(match verb.to_ascii_lowercase().as_str() {
+        "lock" => AttackAction::Lock,
+        "unlock" => AttackAction::Unlock,
+        "range" => AttackAction::SetRange(number(words.next(), "range")?),
+        "aob" => AttackAction::SetAob(parse_aob(words.next())?),
+        "speed" => AttackAction::SetSpeed(number(words.next(), "speed")? / MS_TO_KNOTS),
+        "mast" => AttackAction::SetMast(number(words.next(), "mast height")?),
+        "stadimeter" => AttackAction::Stadimeter(match words.next() {
+            Some(w) => Some(number(Some(w), "masthead angle")?.to_radians()),
+            None => None,
+        }),
+        "clock" => AttackAction::Clock,
+        "send" => AttackAction::Send,
+        "reset" => AttackAction::Reset,
+        "fire" => AttackAction::Fire,
+        "tube" => AttackAction::Tube(number(words.next(), "tube")?.clamp(0.0, 15.0) as u8),
+        "single" => AttackAction::Salvo(false),
+        "salvo" => {
+            let list = words.next().ok_or_else(|| anyhow!("missing salvo tubes"))?;
+            let mut mask = 0u16;
+            for t in list.split(',') {
+                let t: u8 = t
+                    .trim()
+                    .parse()
+                    .with_context(|| format!("bad tube `{t}`"))?;
+                if t > 15 {
+                    bail!("tube {t} out of range");
+                }
+                mask |= 1 << t;
+            }
+            AttackAction::SalvoTubes(mask)
+        }
+        "spread" => AttackAction::SetSpread(number(words.next(), "spread")?.to_radians()),
+        "depth" => AttackAction::SetDepth(number(words.next(), "depth")?),
+        "page" => AttackAction::BookPage(number(words.next(), "page")?.max(0.0) as usize),
+        "identify" => AttackAction::Identify,
+        "book" => AttackAction::BookToggle,
+        other => bail!("unknown tdc order `{other}`"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_attack_orders() {
+        let s =
+            parse("tdc lock; tdc aob 60p; tdc speed 8; tdc salvo 0,1; tdc stadimeter 0.5").unwrap();
+        assert_eq!(s[0].action, Action::Attack(AttackAction::Lock));
+        let Action::Attack(AttackAction::SetAob(a)) = s[1].action else {
+            panic!("aob");
+        };
+        assert!((a + 60f64.to_radians()).abs() < 1e-12);
+        let Action::Attack(AttackAction::SetSpeed(v)) = s[2].action else {
+            panic!("speed");
+        };
+        assert!((v * MS_TO_KNOTS - 8.0).abs() < 1e-9);
+        assert_eq!(s[3].action, Action::Attack(AttackAction::SalvoTubes(0b11)));
+        assert!(matches!(
+            s[4].action,
+            Action::Attack(AttackAction::Stadimeter(Some(_)))
+        ));
+        for bad in [
+            "tdc",
+            "tdc warp",
+            "tdc aob x",
+            "tdc salvo 0,99",
+            "tdc lock now",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn parses_and_sorts() {

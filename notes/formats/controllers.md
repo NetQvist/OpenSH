@@ -1159,6 +1159,24 @@ role is Unknown (not used by OpenSH yet).
 | `MaxZoom` | f32 | 0..12 |
 | `ZoomLevels` | list<4B: f32> | 0..8 |
 
+Values on the optic camera nodes of `data/Library/Cameras.dat` (decoded 2026-12-12 with
+`controllers::decode`; `MinZoom` 1 and `MaxZoom` 10 everywhere except OAE UZO `MaxZoom` 12),
+with the same node's `CameraParams.AngularAngle` (degrees):
+
+| Node | Stock zoom / angle | OAE zoom / angle | GWX zoom / angle |
+|---|---|---|---|
+| `_Dummy_Cam_Periscope` (attack) | 1.5, 6 / 57.265 | 1.5, 6 / 60 | 1.5, 6 / 50.75 |
+| `_Dummy_Cam_Obs_Periscope` | 1, 4 / 57.265 | 1.5, 6 / 60 | 1.5, 6 / 50.75 |
+| `_Dummy_Cam_UZO` | 7 / 57.265 | 1, 6.6 / 60 | 7.1 / 50.75 |
+| `_Dummy_Cam_Binocular` | 7 / 91.8 | 8 / 90 | 8 / 50.75 |
+| deck gun, 37 mm, 20 mm sights | 1, 2, 4 (20 mm: 1, 2) / – | same | deck gun 1, 5 |
+
+The stock periscope `CameraParams.Viewport` (Left 0.065, Right 0.642, Top 0.941, Bottom
+0.173 of the screen) is square at 4:3, so `AngularAngle` most likely spans the optic's
+viewport (Likely); the stock UZO viewport is wider than tall (the binocular frame). The
+stock magnifications match the manual's reticle table (1×/1.5× and 4×/6× periscope, 7× UZO;
+`notes/manual/torpedo-attacks.md`).
+
 #### `ParticleGenerator`
 
 Full particle emitter (schema below). Revision 1001 headers (112 bodies) are exactly the bodies with `DepthTestBias`, `UseInteriorStencilTest`, `TimeToStart`. `OverLife` = curve of (time, value) f32 keys.

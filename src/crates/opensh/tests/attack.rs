@@ -1,0 +1,238 @@
+//! Attack stations end to end through the scripted loop (`tdc …` orders): lock, notepad,
+//! stadimeter, speed clock, send and fire along the TDC's solution, on a synthetic scenario
+//! (no data needed); `real_attack_*` play the built-in slice scenario on the stock data.
+
+use std::f64::consts::PI;
+use std::path::PathBuf;
+
+use glam::DVec3;
+use opensh::recognition_ui::{RecognitionBook, ShipPage};
+use opensh::script;
+use opensh::session::{Session, load_scenario, open_vfs};
+use opensh_sim::mission::Scenario;
+use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
+use opensh_sim::state::ClassParams;
+use opensh_sim::weapons::{Guidance, KNOT, SubmarineFit, TorpedoParams};
+use opensh_sim::{Body, Side, SimEventKind, SimState, Snapshot, UnitClass, UnitId, UnitKind};
+
+const MAST: f64 = 25.0;
+
+fn torpedo_class() -> UnitClass {
+    UnitClass {
+        name: "G7e".into(),
+        model: String::new(),
+        params: ClassParams::Torpedo(TorpedoParams {
+            speeds: vec![(30.0 * KNOT, 5000.0)],
+            guidance: Guidance::Straight,
+            ..TorpedoParams::default()
+        }),
+    }
+}
+
+/// The boat at the origin heading north, stopped; a merchant 1.6 km off the starboard bow
+/// steaming west at 8 kn.
+fn scenario() -> Scenario {
+    let mut state = SimState::new(5);
+    let mut sub = SubmarineParams::default();
+    sub.ship.hull = HullDims {
+        length: 67.0,
+        beam: 6.0,
+        draught: 4.8,
+    };
+    let boat = state.add_class(UnitClass {
+        name: "TestBoat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(sub),
+    });
+    state.weapons.register_fit(
+        "TestBoat",
+        SubmarineFit {
+            unit: "boat".into(),
+            class_name: "TestBoat".into(),
+            fore_tubes: 4,
+            aft_tubes: 1,
+            kinds: vec![torpedo_class()],
+            tubes: vec![Some(0); 5],
+            fore_reserve: vec![0; 6],
+            aft_reserve: vec![0],
+            fore_external: vec![],
+            aft_external: vec![],
+            fore_reload_seconds: 600.0,
+            aft_reload_seconds: 600.0,
+            transfer_seconds: 3960.0,
+        },
+    );
+    let ship = state.add_class(UnitClass {
+        name: "Freighter".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 120.0,
+                beam: 16.0,
+                draught: 7.0,
+            },
+            mast: Some(MAST),
+            ..ShipParams::default()
+        }),
+    });
+    state.spawn(
+        "Boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        boat,
+        true,
+        Body::default(),
+    );
+    state.spawn(
+        "Merchant",
+        UnitKind::Ship,
+        Side::Allies,
+        ship,
+        false,
+        Body {
+            position: DVec3::new(900.0, 0.0, -1300.0),
+            heading: 1.5 * PI,
+            speed: 8.0 * KNOT,
+            ..Body::default()
+        },
+    );
+    Scenario {
+        state,
+        start_utc: (1941, 6, 1, 12, 0, 0),
+        origin_lat_lon: (50.0, -20.0),
+        title: String::new(),
+        weather: Default::default(),
+        report: Default::default(),
+    }
+}
+
+fn book() -> RecognitionBook {
+    RecognitionBook::from_pages(vec![ShipPage {
+        class: "Freighter".into(),
+        merchant: true,
+        length: 120.0,
+        beam: 16.0,
+        draught: 7.0,
+        mast: MAST,
+        mast_estimated: false,
+        tonnage: 5000.0,
+        max_speed: 6.0,
+        silhouette: String::new(),
+        source: String::new(),
+    }])
+}
+
+fn hit(session: &Session, target: UnitId) -> bool {
+    session
+        .events
+        .iter()
+        .any(|e| matches!(e.kind, SimEventKind::TorpedoHit { target: t, .. } if t == target))
+}
+
+/// Holds the merchant's speed and course (no AI route in the synthetic scenario).
+fn keep_going(session: &mut Session) {
+    use opensh_sim::{Command, Order};
+    let orders = [
+        Order {
+            unit: UnitId(1),
+            command: Command::Speed(8.0 * KNOT),
+        },
+        Order {
+            unit: UnitId(1),
+            command: Command::Course(1.5 * PI),
+        },
+    ];
+    let mut events = Vec::new();
+    opensh_sim::step(&mut session.state, &orders, &mut events);
+}
+
+#[test]
+fn attack_assisted_lock_and_fire_hits() {
+    let mut session = Session::new(scenario()).unwrap();
+    keep_going(&mut session);
+    let s = script::parse("t=30:tdc lock; t=31:tdc fire").unwrap();
+    session.run(&s, 300 * 20, |_| 0.0);
+    assert!(hit(&session, UnitId(1)), "{}", session.dump());
+}
+
+#[test]
+fn attack_manual_stadimeter_clock_send_fire_hits() {
+    let mut scenario = scenario();
+    scenario.state.tdc.config.manual_targeting = true;
+    let mut session = Session::new(scenario).unwrap();
+    session.attack.book = book();
+    keep_going(&mut session);
+    let s = script::parse(
+        "t=29:tdc lock; \
+         t=30:tdc page 0; t=30:tdc identify; t=30:tdc stadimeter; t=30:tdc clock; \
+         t=60:tdc stadimeter; t=60:tdc clock; \
+         t=61:tdc send; t=62:tdc fire",
+    )
+    .unwrap();
+    session.run(&s, 61 * 20 + 5, |_| 0.0);
+    let tdc = Snapshot::capture(&session.state)
+        .player
+        .unwrap()
+        .tdc
+        .unwrap();
+    let note = session.attack.notepad;
+    assert!((note.mast.unwrap() - MAST).abs() < 1e-9);
+    assert!(
+        (note.speed.unwrap() / KNOT - 8.0).abs() < 0.3,
+        "clock speed {:?}",
+        note.speed.map(|s| s / KNOT)
+    );
+    assert!((tdc.tdc.target_speed / KNOT - 8.0).abs() < 0.3, "{tdc:?}");
+    assert!(tdc.solution.is_some_and(|s| s.gyro_ok && s.range_ok));
+    session.run(&s, 240 * 20, |_| 0.0);
+    assert!(hit(&session, UnitId(1)), "{}", session.dump());
+}
+
+fn data_root() -> Option<PathBuf> {
+    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
+    Some(if root.is_relative() {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(root)
+    } else {
+        root
+    })
+}
+
+/// The slice scenario with manual targeting: identify the merchant in the recognition
+/// manual, stadimeter, clock its speed, send, fire.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_attack_slice_manual_hits_the_merchant() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(&[root]).unwrap();
+    let mut scenario = load_scenario(&vfs, None, 1).unwrap();
+    scenario.state.tdc.config.manual_targeting = true;
+    let mut session = Session::new(scenario).unwrap();
+    session.attack.book = RecognitionBook::load(&vfs);
+    let snap = Snapshot::capture(&session.state);
+    let merchant = snap
+        .units
+        .iter()
+        .find(|u| u.kind == UnitKind::Ship)
+        .unwrap();
+    let page = session
+        .attack
+        .book
+        .find(&merchant.class)
+        .expect("merchant in the manual");
+    let target = merchant.id;
+    let s = script::parse(&format!(
+        "t=0:telegraph stop; t=58:tdc lock; t=60:tdc page {page}; t=60:tdc identify; \
+         t=60:tdc stadimeter; t=60:tdc clock; t=120:tdc stadimeter; t=120:tdc clock; \
+         t=121:tdc send; t=122:tdc fire"
+    ))
+    .unwrap();
+    session.run(&s, 600 * 20, |_| 45f64.to_radians());
+    let dump = session.dump();
+    println!("{dump}");
+    assert!(hit(&session, target), "no hit:\n{dump}");
+}

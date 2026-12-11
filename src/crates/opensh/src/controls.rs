@@ -62,6 +62,9 @@ pub enum Action {
     CrashDive,
     /// Fire a torpedo.
     Fire(FireSpec),
+    /// An attack-station action (notepad, lock, TDC, recognition manual); applied by
+    /// [`crate::tdc_panel::AttackUi::apply`], not by [`to_command`].
+    Attack(crate::tdc_panel::AttackAction),
 }
 
 /// A fire order; unset fields come from the [`FireControl`] and the view.
@@ -185,6 +188,7 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
                 speed_setting: spec.speed.unwrap_or(fire.speed),
             }
         }
+        Action::Attack(_) => return None,
     })
 }
 
@@ -243,21 +247,72 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("A", "maintain current depth"),
     ("C", "crash dive"),
     ("", "Torpedoes"),
-    ("Enter", "fire the selected tube along the view bearing"),
+    (
+        "Enter",
+        "fire along the TDC's solution (selected tube or salvo)",
+    ),
     ("Y", "select the next tube"),
     ("Home / End", "torpedo running depth +1 m / -1 m"),
     ("Insert", "next torpedo speed setting"),
-    ("L", "point the view at the nearest contact"),
+    (
+        "L",
+        "lock the TDC on the target in the crosshair (again: unlock)",
+    ),
+    (
+        "N",
+        "recognition manual (Left/Right: page, Space: identify)",
+    ),
+    (
+        "Panel buttons",
+        "notepad, stadimeter, clock, send, TDC dials, tubes",
+    ),
     ("", "Views"),
     ("F2 or F12", "external camera around the focused unit"),
-    ("F3", "periscope (at periscope height above the boat)"),
-    ("F4", "bridge"),
-    ("Tab", "zoom (periscope 1.5x / 6x, bridge binoculars 7x)"),
+    (
+        "F3 / O",
+        "attack periscope 1.5x/6x / observation periscope 1x/4x",
+    ),
+    ("U", "UZO (bridge target optic, 7x; surfaced only)"),
+    ("F4 / B", "bridge / bridge binoculars"),
+    ("Left / Right", "in an optic: turn 1 deg (Shift: 10 deg)"),
+    (
+        "Tab",
+        "zoom (periscope low / high power, bridge binoculars)",
+    ),
     (", / .", "focus the previous / next unit (external camera)"),
     ("Left drag", "orbit / turn the view"),
     ("Mouse wheel", "orbit distance; in bridge/periscope: zoom"),
+    ("", "Maps"),
+    ("F5 / F6", "navigation map / attack map (again: close)"),
+    (
+        "Left drag, wheel, Tab",
+        "pan, zoom at the cursor, zoom steps",
+    ),
+    ("Left click", "use the tool (tool strip at the top right)"),
+    (
+        "Right click or Esc",
+        "cancel the drawing, drop the tool, close",
+    ),
+    (
+        "Ctrl+W",
+        "plot course: click waypoints, the navigator follows",
+    ),
+    ("Ctrl+R", "return to the plotted course"),
+    ("Ctrl+M / L / K", "mark / line (range, bearing) / circle"),
+    ("Ctrl+P / T", "AOB protractor / timed speed (two fixes)"),
+    (
+        "Ctrl+E / Z / X",
+        "eraser / remove the last / clear drawings",
+    ),
+    (
+        "Ctrl+C / S",
+        "centre on the boat / send the measurement to the TDC",
+    ),
     ("", "Time"),
-    ("Numpad + / -", "time compression up / down (also = and -)"),
+    (
+        "Numpad + / -",
+        "time compression up / down (also = and -; above x32 on the F5 map only)",
+    ),
     ("Backspace or Pause", "pause / resume"),
     ("", "General"),
     ("F1", "show / hide this list"),

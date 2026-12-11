@@ -11,9 +11,10 @@ use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, UnitKind, step};
 use opensh_vfs::Vfs;
 
-use crate::controls::{FireControl, Instruments, PERISCOPE_DEPTH, to_command};
+use crate::controls::{Action, FireControl, Instruments, PERISCOPE_DEPTH, to_command};
 use crate::events::EventLog;
 use crate::script::ScriptEntry;
+use crate::tdc_panel::{AttackContext, AttackUi, TargetPick};
 
 /// What the game needs to know about the mission besides the simulation state.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,6 +124,9 @@ pub struct Session {
     pub events: Vec<SimEvent>,
     /// The mission's starting weather (as in the file; see `sea::scenario_weather`).
     pub weather: Weather,
+    /// Attack stations: notepad and recognition manual for `tdc …` orders (the manual is
+    /// empty until set, e.g. from `RecognitionBook::load`).
+    pub attack: AttackUi,
 }
 
 impl Session {
@@ -136,6 +140,7 @@ impl Session {
             log: EventLog::default(),
             events: Vec::new(),
             weather: scenario.weather,
+            attack: AttackUi::default(),
         })
     }
 
@@ -207,18 +212,36 @@ impl Session {
             periscope_depth: periscope_depth(player),
             view_bearing,
         };
-        due.iter()
-            .filter_map(|e| {
-                let command = to_command(e.action, &at, &self.fire);
-                if command.is_none() {
-                    tracing::warn!("scripted order {:?} has no effect", e.action);
+        let mut orders = Vec::new();
+        for e in due {
+            let commands = match e.action {
+                Action::Attack(action) => {
+                    // Scripts lock on the contact nearest the view bearing.
+                    let ctx = AttackContext {
+                        snap: &snap,
+                        view_bearing,
+                        pick: TargetPick::Crosshair(None),
+                    };
+                    let out = self.attack.apply(action, &ctx, &mut self.fire);
+                    if let Some(text) = out.message {
+                        self.log.push(snap.tick, text);
+                    }
+                    out.commands
                 }
-                command.map(|command| Order {
-                    unit: player.id,
-                    command,
-                })
-            })
-            .collect()
+                action => {
+                    let command = to_command(action, &at, &self.fire);
+                    if command.is_none() {
+                        tracing::warn!("scripted order {action:?} has no effect");
+                    }
+                    command.into_iter().collect()
+                }
+            };
+            orders.extend(commands.into_iter().map(|command| Order {
+                unit: player.id,
+                command,
+            }));
+        }
+        orders
     }
 
     /// A text dump of the current state (for tests and comparisons).

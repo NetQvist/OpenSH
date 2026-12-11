@@ -18,10 +18,14 @@
 //! | [`events`] | Event log text |
 //! | [`messages`] | Officer message strings from the data |
 //! | [`hud`] | HUD and help text drawn with the overlay canvas |
-//! | [`view`] | External, bridge and periscope cameras (camera-relative `f64` origin) |
+//! | [`view`] | External, bridge, periscope and UZO cameras (camera-relative `f64` origin) |
+//! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |
+//! | [`tdc_panel`] | Attack-station notepad, actions → TDC commands, the TDC panel with per-tube solutions |
+//! | [`recognition_ui`] | Recognition manual: ship pages with silhouettes from the data |
 //! | [`world`] | Unit models, torpedo placeholder, draw lists |
 //! | [`sea`] | Sea state from the weather, wave grids (worker thread), cosmetic wave motion |
 //! | [`sky`] | Sun and sky from the mission date, time and place |
+//! | [`map`] | Navigation map (F5) and attack map (F6); [`map_course`] the navigator, [`map_tools`] the plotting tools, [`map_view`] map geometry, [`map_terrain`] the chart, [`map_draw`] the 2D raster |
 //! | [`window`] | Window mode (winit) |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
 
@@ -31,12 +35,21 @@ pub mod events;
 pub mod headless;
 pub mod hud;
 pub mod interp;
+pub mod map;
+pub mod map_course;
+pub mod map_draw;
+pub mod map_terrain;
+pub mod map_tools;
+pub mod map_view;
 pub mod messages;
+pub mod periscope;
+pub mod recognition_ui;
 pub mod script;
 pub mod sea;
 pub mod session;
 pub mod sim_thread;
 pub mod sky;
+pub mod tdc_panel;
 pub mod view;
 pub mod window;
 pub mod world;

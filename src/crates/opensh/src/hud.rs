@@ -1,6 +1,8 @@
 //! The text HUD: time, compression, the boat's instruments, tubes, contacts, view and the
 //! event log, plus the F1 controls list, drawn with `opensh_render::overlay`. A plain
-//! readable stand-in until the styled UI of ADR 0008.
+//! readable stand-in until the styled UI of ADR 0008. In the optic views it adds the optic
+//! (`crate::periscope`), the TDC panel (`crate::tdc_panel`) and the recognition manual
+//! (`crate::recognition_ui`).
 
 use opensh_render::RgbaImage;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
@@ -8,7 +10,10 @@ use opensh_sim::{Snapshot, UnitKind};
 
 use crate::controls::{CONTROLS, FireControl, telegraph_name};
 use crate::events::EventLog;
+use crate::periscope::{self, OpticGeometry, OpticMarks};
+use crate::recognition_ui;
 use crate::session::{MS_TO_KNOTS, MissionInfo, format_elapsed, format_utc};
+use crate::tdc_panel::{self, AttackUi, Button, PanelInput};
 use crate::view::{View, ViewMode};
 
 const TEXT: [u8; 4] = [235, 235, 235, 255];
@@ -156,13 +161,16 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                     .collect::<Vec<_>>()
                     .join(" ")
             };
-            lines.push(format!("Tubes {tubes}"));
-            lines.push(format!(
-                "Torpedo: depth {:.0} m, speed setting {}, course = view bearing",
-                h.fire.depth, h.fire.speed
-            ));
-            if let Some(t) = &p.tdc {
-                lines.push(tdc_line(t, snap));
+            // In the optics the TDC panel shows the tubes and the TDC.
+            if h.view.optic().is_none() {
+                lines.push(format!("Tubes {tubes}"));
+                lines.push(format!(
+                    "Torpedo: depth {:.0} m, speed setting {}, course = view bearing",
+                    h.fire.depth, h.fire.speed
+                ));
+                if let Some(t) = &p.tdc {
+                    lines.push(tdc_line(t, snap));
+                }
             }
         }
         None => lines.push("no player boat".into()),
@@ -199,8 +207,29 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
 
 /// Draws the HUD (and the controls list if `help`) for a `width` × `height` frame.
 pub fn draw(h: &HudInput<'_>, help: bool, width: u32, height: u32) -> RgbaImage {
+    draw_with(h, None, help, width, height).0
+}
+
+/// Like [`draw`], with the attack stations' notepad, TDC panel and recognition manual in
+/// the optic views; returns the panel's buttons too.
+pub fn draw_with(
+    h: &HudInput<'_>,
+    attack: Option<&AttackUi>,
+    help: bool,
+    width: u32,
+    height: u32,
+) -> (RgbaImage, Vec<Button>) {
     let mut c = OverlayCanvas::new(width, height);
-    let scale = if height >= 700 && width >= 1100 { 2 } else { 1 };
+    let mut buttons = Vec::new();
+    let mut scale = if height >= 700 && width >= 1100 { 2 } else { 1 };
+    // In the optics the text uses the largest scale whose panel fits beside the optic.
+    let free = width as i32 / 2 - (periscope::OPTIC_RADIUS * f64::from(height)) as i32;
+    if h.view.optic().is_some() {
+        scale = (1..=scale)
+            .rev()
+            .find(|&s| tdc_panel::panel_width(s) <= free)
+            .unwrap_or(1);
+    }
     let g = (GLYPH * scale) as i32;
     let line = g + 3 * scale as i32;
     let pad = 6 * scale as i32;
@@ -242,23 +271,53 @@ pub fn draw(h: &HudInput<'_>, help: bool, width: u32, height: u32) -> RgbaImage 
             c.text(pad, y + pad + i as i32 * line, t, color, scale);
         }
     }
-    if h.view.mode == ViewMode::Periscope || (h.view.mode == ViewMode::Bridge && h.view.zoomed) {
-        draw_reticle(&mut c, scale);
+    let optic = h.view.optic().zip(h.snapshot).map(|(optic, snap)| {
+        let magnification = h.view.magnification();
+        let g = OpticGeometry::new(width, height, optic, magnification);
+        let blind = periscope::blind_reason(h.view, snap);
+        let marks = OpticMarks {
+            snap,
+            view_bearing: h.view_bearing,
+            relative: h.view.look,
+            magnification,
+            stadimeter: attack.and_then(|a| a.stadimeter),
+            mast: attack.and_then(|a| a.notepad.mast),
+            blind,
+        };
+        periscope::draw_optic(&mut c, &g, optic, &marks);
+        (g, blind.is_some())
+    });
+    if let (Some(a), Some(snap), true) = (attack, h.snapshot, optic.is_some()) {
+        // Panel anchored to the right edge (ADR 0008: anchored, never stretched).
+        let ps = scale;
+        let input = PanelInput {
+            snap,
+            attack: a,
+            fire: h.fire,
+        };
+        buttons.extend(tdc_panel::draw_panel(&mut c, &input, width as i32, 0, ps));
+        if a.book.open {
+            let bw =
+                ((periscope::OPTIC_RADIUS * 2.2 * f64::from(height)) as i32).min(width as i32 - 8);
+            let bh = (f64::from(height) * 0.42) as i32;
+            let rect = ((width as i32 - bw) / 2, height as i32 - bh - 8, bw, bh);
+            buttons.extend(recognition_ui::draw_book(
+                &mut c,
+                &a.book,
+                a.notepad.ship,
+                rect,
+                ps,
+            ));
+        }
     }
     if help {
         draw_help(&mut c, 2, height as i32);
     }
-    c.image().clone()
-}
-
-/// A simple centre cross for aiming.
-fn draw_reticle(c: &mut OverlayCanvas, scale: u32) {
-    let (cx, cy) = (c.width() as i32 / 2, c.height() as i32 / 2);
-    let len = 40 * scale as i32;
-    let t = scale.max(1);
-    let color = [20, 20, 20, 200];
-    c.fill_rect(cx - len, cy, (2 * len) as u32, t, color);
-    c.fill_rect(cx, cy - len / 2, t, len as u32, color);
+    let mut image = c.image().clone();
+    if let Some((g, blind)) = optic {
+        periscope::apply_mask(&mut image, &g, blind);
+    }
+    (image, buttons)
 }
 
 fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {

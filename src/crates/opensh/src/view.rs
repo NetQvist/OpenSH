@@ -1,4 +1,6 @@
-//! The game's cameras: an external orbit around a unit, the bridge and the periscope.
+//! The game's cameras: an external orbit around a unit, the bridge (with binoculars), the
+//! attack and observation periscopes and the UZO. The optics' magnifications and fields come
+//! from [`crate::periscope`].
 //!
 //! Every frame is rendered relative to an `f64` origin (ADR 0013): the orbit target or the
 //! eye position. Unit positions are made relative to it in `f64` before converting to `f32`
@@ -13,6 +15,7 @@ use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
 use opensh_sim::UnitId;
 
 use crate::interp::UnitPose;
+use crate::periscope::{self, Optic};
 
 /// Bridge eye height above the boat's reference point (at sea level when surfaced) in
 /// metres (our estimate for a medium boat's conning tower).
@@ -20,10 +23,6 @@ pub const BRIDGE_EYE_HEIGHT: f64 = 5.0;
 /// Default periscope head height above the boat's reference point in metres (see
 /// `session::periscope_eye_height`).
 pub const PERISCOPE_HEIGHT: f64 = 7.0;
-/// Periscope magnifications (low, high).
-pub const PERISCOPE_ZOOM: (f32, f32) = (1.5, 6.0);
-/// Binocular magnification on the bridge.
-pub const BINOCULAR_ZOOM: f32 = 7.0;
 /// Far plane in metres (beyond the visible horizon of any eye height used here).
 pub const FAR: f32 = 60_000.0;
 /// Orbit: radians per pixel of mouse drag.
@@ -38,19 +37,26 @@ const ORBIT_DISTANCE: (f32, f32) = (5.0, 20_000.0);
 pub enum ViewMode {
     /// Orbit around the focused unit.
     External,
-    /// On the bridge of the player's boat.
+    /// On the bridge of the player's boat (zoomed: the binoculars).
     Bridge,
-    /// Through the periscope of the player's boat.
+    /// Through the attack periscope of the player's boat.
     Periscope,
+    /// Through the observation periscope.
+    ObsPeriscope,
+    /// Through the UZO on the bridge.
+    Uzo,
 }
 
 impl ViewMode {
-    /// Parses `external`, `bridge` or `periscope`.
+    /// Parses `external`, `bridge`, `periscope` (or `attack`), `observation` (or
+    /// `obs-periscope`) or `uzo`.
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "external" => Some(Self::External),
             "bridge" => Some(Self::Bridge),
-            "periscope" => Some(Self::Periscope),
+            "periscope" | "attack" => Some(Self::Periscope),
+            "observation" | "obs-periscope" => Some(Self::ObsPeriscope),
+            "uzo" => Some(Self::Uzo),
             _ => None,
         }
     }
@@ -60,8 +66,20 @@ impl ViewMode {
         match self {
             Self::External => "external",
             Self::Bridge => "bridge",
-            Self::Periscope => "periscope",
+            Self::Periscope => "attack periscope",
+            Self::ObsPeriscope => "observation periscope",
+            Self::Uzo => "UZO",
         }
+    }
+
+    /// A first-person view from the player's boat.
+    pub fn first_person(self) -> bool {
+        self != Self::External
+    }
+
+    /// Looks through a periscope (eye at the periscope head, own boat hidden).
+    pub fn periscope(self) -> bool {
+        matches!(self, Self::Periscope | Self::ObsPeriscope)
     }
 }
 
@@ -133,26 +151,29 @@ fn pose_of(poses: &[UnitPose], id: UnitId) -> Option<&UnitPose> {
 }
 
 impl View {
+    /// The optic looked through, if any.
+    pub fn optic(&self) -> Option<&'static Optic> {
+        periscope::optic_of(self.mode, self.zoomed)
+    }
+
     /// Magnification of the active camera.
     pub fn magnification(&self) -> f32 {
-        match (self.mode, self.zoomed) {
-            (ViewMode::Periscope, false) => PERISCOPE_ZOOM.0,
-            (ViewMode::Periscope, true) => PERISCOPE_ZOOM.1,
-            (ViewMode::Bridge, true) => BINOCULAR_ZOOM,
-            _ => 1.0,
-        }
+        self.optic().map_or(1.0, |o| o.magnification(self.zoomed))
     }
 
     /// The viewpoint for the given poses.
     pub fn frame(&self, poses: &[UnitPose], player: Option<UnitId>) -> ViewFrame {
         let own = player.and_then(|p| pose_of(poses, p));
         match (self.mode, own) {
-            (ViewMode::Bridge | ViewMode::Periscope, Some(boat)) => {
-                let height = if self.mode == ViewMode::Bridge {
-                    BRIDGE_EYE_HEIGHT
-                } else {
+            (mode, Some(boat)) if mode.first_person() => {
+                let height = if mode.periscope() {
                     self.periscope_height
+                } else {
+                    BRIDGE_EYE_HEIGHT
                 };
+                let fov_y = self.optic().map_or(DEFAULT_FOV_Y, |o| {
+                    periscope::fov_y(o, o.magnification(self.zoomed))
+                });
                 let bearing = (boat.heading + self.look).rem_euclid(TAU);
                 let rotation = Quat::from_rotation_y(-bearing as f32)
                     * Quat::from_rotation_x(self.look_pitch as f32);
@@ -160,13 +181,14 @@ impl View {
                     camera: Camera {
                         position: Vec3::ZERO,
                         rotation,
-                        fov_y: DEFAULT_FOV_Y / self.magnification(),
+                        fov_y,
                         near: 0.2,
                         far: FAR,
                     },
                     origin: boat.position + DVec3::Y * height,
                     bearing,
-                    hidden: (self.mode == ViewMode::Periscope).then_some(boat.id),
+                    // The UZO's eye would sit inside the tower model (fixed bridge eye height).
+                    hidden: (mode.periscope() || mode == ViewMode::Uzo).then_some(boat.id),
                     mode: self.mode,
                 }
             }
@@ -212,7 +234,7 @@ impl View {
                 self.yaw = o.yaw;
                 self.pitch = o.pitch;
             }
-            ViewMode::Bridge | ViewMode::Periscope => {
+            _ => {
                 let k = LOOK_SPEED / f64::from(self.magnification());
                 self.look = (self.look - f64::from(dx) * k).rem_euclid(TAU);
                 self.look_pitch = (self.look_pitch + f64::from(dy) * k).clamp(-0.5, 0.8);
@@ -278,6 +300,8 @@ mod tests {
         };
         let f = view.frame(&[boat(90f64.to_radians())], Some(UnitId(0)));
         assert!((f.bearing - 90f64.to_radians()).abs() < 1e-9);
+        assert_eq!(view.magnification(), 1.5);
+        assert!(f.camera.fov_y < DEFAULT_FOV_Y * 1.1);
         let fwd = f.camera.forward();
         assert!((fwd - Vec3::X).length() < 1e-5, "{fwd}");
         assert_eq!(

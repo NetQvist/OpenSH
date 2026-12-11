@@ -57,8 +57,9 @@ formatting, so runs can be compared as text.
   on the calling thread: deterministic for a given seed and script.
 
 Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the original's range,
-`notes/manual/player-interface.md`). The original limits values above ×32 to the
-navigation map; we do not (there is no map yet).
+`notes/manual/player-interface.md`). As in the original, values above ×32 can be set only
+while the navigation map (F5) is open; leaving it drops a higher compression to ×32 (window
+mode, `window.rs`).
 
 **Event-driven slow-down** (ADR 0010): the simulation decides, the game applies. Each tick
 can end with `SimEventKind::Attention` events (enemy contact, damage, explosions or torpedo
@@ -130,10 +131,12 @@ already is).
   - external: orbit around the focused unit (default the player's boat), mouse drag and
     wheel; `,`/`.` cycle the focus through all units;
   - bridge: eye 5 m above the boat's reference point (at sea level when surfaced), looking
-    along the bow plus the view offset (drag to look around), `Tab` binoculars 7×;
-  - periscope: the head 1 m above the water at the class's periscope depth (height above
-    the reference point = periscope depth − surfaced keel depth + 1 m; under water when
-    deeper), the own boat hidden, 1.5× / 6× (`Tab`, wheel).
+    along the bow plus the view offset (drag to look around), `Tab` or `B` binoculars;
+  - attack (F3) and observation (`O`) periscope: the head 1 m above the water at the
+    class's periscope depth (height above the reference point = periscope depth − surfaced
+    keel depth + 1 m; under water when deeper), the own boat hidden; UZO (`U`): the bridge
+    eye, own boat hidden (the fixed eye would sit inside the tower model). Optics, fields
+    and zoom levels: "Periscope and TDC".
   Eye heights are our estimates.
 
 ## Depths
@@ -158,24 +161,28 @@ kept where the function exists. F1 shows the list in the window.
 | `6`, `7`, `8`/`9` | slow, half, full astern | yes (the original has four astern steps) |
 | Up / Down | telegraph one step ahead / astern | new |
 | `[` / `]` / `'` | hard to port / starboard, amidships | yes |
-| Left / Right (Shift) | ordered course −/+10° (1°) | new |
+| Left / Right (Shift) | ordered course −/+10° (1°); in an optic: turn it 1° (10°); in the open manual: page | new (the original turns the periscope with the arrows) |
 | `S`, `E` | surface (`E`: emergency surface in the original) | yes |
 | `P` | periscope depth (the class's `PeriscopeDepth`; 11 m if the class has none) | yes |
 | `D` / Shift+`D` | 10 m deeper / shallower | `D` = dive in the original |
 | `A` | maintain current depth | yes |
 | `C` | crash dive | yes |
-| Enter | fire the selected tube along the TDC's solution | yes |
+| Enter | fire the selected tube (or the salvo) along the TDC's solution; while measuring: accept the stadimeter | yes |
 | `Y` | next tube | yes ("cycle tubes") |
 | Home / End | torpedo running depth ±1 m (1–25 m) | new |
 | Insert | next torpedo speed setting | new |
-| `L` | point the view at the nearest contact and lock the TDC on it | yes ("lock view to target", simplified) |
-| F2 or F12 / F3 / F4 | external / periscope / bridge view | F3, F4, F12 yes; F2 is the command room there |
+| `L` | lock the TDC on the contact nearest the crosshair inside the optic's field (external view: the nearest contact, camera turned to it); again: unlock | yes ("lock view to target") |
+| `N` | recognition manual (Left/Right page, Space identify, `N`/Esc close) | yes (manual p. 17; p. 39 says `M`) |
+| F2 or F12 / F3 / F4 | external / attack periscope / bridge view | F3, F4, F12 yes; F2 is the command room there |
+| `O` / `U` / `B` | observation periscope / UZO / bridge binoculars | yes |
+| Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |
+| F5 / F6 | navigation map / attack map (again: close); map keys and Ctrl+key tools in "Maps" | yes (F6 is the TDC station there, whose chart is the attack map) |
 | Tab, wheel | zoom | Tab yes |
 | `,` / `.` | previous / next unit (external camera) | yes |
-| Numpad `+`/`−` (also `=`/`-`) | time compression up / down | yes |
+| Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
 | Backspace or Pause | pause | yes (Backspace) |
 | F1 | controls list | yes |
-| Esc | close the list, quit | Esc opens the options there |
+| Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
 
 Enter fires through the TDC (`simulation.md`, "TDC"): the fire control's tube, running
 depth and speed setting go to the TDC (also whenever `Y`, Home/End or Insert change them),
@@ -200,6 +207,13 @@ time, same-time entries in their written order.
 | `rudder <deg>` | hold the rudder (positive = starboard) |
 | `depth <m>`, `deeper`, `shallower`, `surface`, `periscope`, `crash` | depth orders |
 | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire; tubes count from 0; the default bearing is the start view's |
+| `tdc lock` / `tdc unlock` | lock on the contact nearest the view bearing / unlock |
+| `tdc range <m>`, `tdc aob <deg>[s\|p]`, `tdc speed <kn>`, `tdc mast <m>` | notepad entries (AOB: `s`/no sign starboard, `p`/negative port) |
+| `tdc book`, `tdc page <n>`, `tdc identify` | recognition manual: open/close, open page n (0-based), identify (mast to the notepad) |
+| `tdc stadimeter [deg]` | stadimeter with the masthead angle; without: a perfect reading of the locked target (its true mast at its true range, divided by the notepad's mast) |
+| `tdc clock` | speed clock: first a sighting, the second gives speed and AOB |
+| `tdc send`, `tdc reset`, `tdc fire` | notepad → TDC, reset, fire along the solution |
+| `tdc tube <n>`, `tdc salvo <n,n,…>`, `tdc single`, `tdc spread <deg>`, `tdc depth <m>` | tube, salvo tubes (salvo on), single shot, spread, running depth |
 
 ## HUD
 
@@ -207,8 +221,8 @@ Plain overlay text (ADR 0008's styled UI comes later): mission UTC time and elap
 compression (or PAUSED, or the achieved rate when lower), speed in knots, heading, ordered
 course, rudder, depth and ordered depth, telegraph, tubes (`>` marks the selected one;
 ready / reload seconds / empty) with the torpedo settings, up to four contacts (bearing and
-range), the view and its bearing, and the event log. Periscope and binoculars show a
-centre cross.
+range), the view and its bearing, and the event log. In the optic views the tube and TDC
+lines move to the TDC panel and the text uses the panel's scale ("Periscope and TDC").
 
 ### Event log
 
@@ -231,6 +245,200 @@ no string): "New course NNN degrees!", "New depth NN meters!", "Target sunk, sir
 whole set is also the fallback when the table is missing. Window mode builds its log the same
 way and calls `EventLog::observe` for every published snapshot.
 
+## Periscope and TDC
+
+The attack stations (`periscope.rs`, `tdc_panel.rs`, `recognition_ui.rs`; manual:
+`notes/manual/attack-stations.md`, `torpedo-attacks.md`; observed:
+`notes/observed/stations.md`). Drawn with the overlay canvas, plain and readable; the
+art-styled panels of ADR 0008 come later.
+
+**Optics** (`periscope::Optic`). Zoom levels and field angle are the stock data's
+(`data/Library/Cameras.dat`, `Optical.ZoomLevels`, `CameraParams.AngularAngle`;
+`notes/formats/controllers.md`), compiled in until the camera library is read at run time:
+
+| Optic | Key | Zoom | Field at 1× | Reticle marks (manual p. 39) | Mask |
+|---|---|---|---|---|---|
+| attack periscope | F3 | 1.5× / 6× | 57.265° | 1° / 5°, high power 0.25° / 1.25° | circle |
+| observation periscope | `O` | 1× / 4× | 57.265° | same | circle |
+| UZO (surfaced only) | `U` | 7× | 57.265° | 0.2° / 1° | two eyepieces |
+| bridge binoculars | `B`, F4 + Tab | 7× | 91.8° | cross | two eyepieces |
+
+Geometry (ADR 0008): the optic circle is centred, radius 0.36 × the screen height; the field
+across its diameter is the field angle / magnification (Likely: the original's periscope
+viewport is square at 4:3 and the angle spans it); the camera's vertical field of view is
+derived from it (`periscope::fov_y`), so reticle marks, the lock pick and the stadimeter
+use the camera's projection and read the same at 4:3, 16:9 and 21:9. Around the optic a
+mask (opaque outside, a dark band inside the rim) is composited under the overlay
+(`apply_mask`, one pass over the image). The optic shows a relative-bearing scale on top
+(1°/5°/10° ticks as space allows, labels every 10°), the reticle (horizontal ruler with the
+graduations, labels in degrees; ticks on the centre post for heights), the readout "BRG
+true, REL relative, zoom" under it, brackets on the locked contact, and the stadimeter line
+while measuring. Dark with a note when the periscope head is under water or the UZO is
+used submerged. With a lock the optic follows the target (from the interpolated poses);
+turning it is then ignored until unlocked.
+
+**Lock.** `L` (or LOCK) locks the TDC (`TdcCommand::Lock`) on the live ship or submarine
+contact closest to the crosshair within half the optic's field; outside the optics on the
+nearest contact. Assisted (the default, `TdcConfig::manual_targeting` off): the TDC then
+receives range, course and speed every tick. Manual: the lock gives the bearing only and the
+notepad supplies the rest.
+
+**Recognition manual** (`N`, "Manual"). One page per ship class of the data (stock: 56;
+`UnitCatalog`, figures from the class's `ShipParams`): class id, merchant/warship, the unit's
+`<folder>_sil.tga` page (side view on a height grid plus 0°/20°/45° views), length, beam,
+tonnage (mass), top speed, draught and mast (the cfg's `Mast`; estimated as 0.15 × length +
+8 m when missing, marked "est."). Merchants first. Buttons X, <, >, ID. Identify ("ID",
+Space) writes the page's mast height onto the notepad. Display names and nationalities are
+not shown yet (not available to the game).
+
+**Notepad** (top of the panel): ship and mast, range (m and hm), AOB (S/P), speed, each
+with −/+ (100 m, 5°, 0.5 kn; Shift ×10, ×3, ×4) and P/S; buttons:
+- **Stadi**: the stadimeter (manual p. 39): put the crosshair's horizontal line on the
+  target's waterline, the red line follows the mouse (or Up/Down) to the masthead; click or
+  Enter takes range = mast / tan(α) (the manual prints sin; equal to 0.1 % below 2.5°).
+  Needs an identified mast (wrong identification → wrong range, as in the original).
+- **Clock** / **Stop**: two timed sightings (bearing from the TDC when locked, else the
+  view; range from the notepad, so measure it again before stopping; at least 5 s apart)
+  give the target's displacement → speed and course → AOB at the current bearing.
+- **Send**: the view bearing (when not locked), then range, AOB and speed to the TDC.
+- **X**: clears range, AOB, speed and the clock (keeps the identification) and resets the
+  TDC (target speed 0 = point and shoot).
+
+**TDC panel** (right edge, anchored; text scale chosen so it fits beside the optic; at 4:3
+it overlaps the optic's edge): lock, bearing, range (hm), AOB, target speed; torpedo speed
+at the speed setting, depth, pistol (buttons Spd, Dp−/Dp+, Pistol); single/salvo (S/S) and
+spread (−/+ 1°, 0–20°); the FaT/LuT pattern dials (straight run with auto, leg with auto,
+first turn P/S; LuT second gyro angle ±180° and pattern angle 0–180°; shown always, used
+only by pattern torpedoes); one row per tube: lamp state (ready, reload seconds, empty),
+bow/stern, torpedo, gyro angle, run time and VALID / GYRO LIMIT / OUT OF RANGE. The
+simulation solves the selected tube (salvo: the first salvo tube); tubes firing the same
+way with the same torpedo share that solution (a salvo adds its fan offset, as the
+simulation fires it), others read "select to solve". Clicking a row selects the tube
+(salvo: adds or removes it). Then the gyro-angle line, UNLOCK/LOCK and FIRE (Enter).
+
+**Headless.** `tdc …` script orders (above) run the same `AttackUi::apply` as the window;
+headless screenshots in a first-person view point the optic at the locked target and show
+the panel and the open manual. Example (16:9, attack periscope at periscope depth):
+`--seconds 70 --view periscope --look 45 --script "t=0:telegraph stop; t=0:periscope;
+t=55:tdc lock; t=60:tdc book; t=60:tdc page 0; t=60:tdc identify; t=60:tdc stadimeter;
+t=62:tdc send" --screenshot ../tools/local/game/periscope.png`.
+
+**Tests.** Unit tests: optic projection and fov, graduations, stadimeter, mask; notepad →
+TDC commands, speed clock maths, per-tube rows and salvo fan, button hits; manual pages;
+`tdc` script parsing. `tests/attack.rs`: `attack_assisted_lock_and_fire_hits` (lock, fire)
+and `attack_manual_stadimeter_clock_send_fire_hits` (manual targeting: lock, identify,
+stadimeter, clock twice, send, fire) hit a synthetic crossing merchant;
+`real_attack_slice_manual_hits_the_merchant` (`#[ignore]`, `OPENSH_DATA`) does the manual
+attack on the slice scenario's merchant (stock: identified KLS, stadimeter 2832 m at 60 s,
+clock 8.0 kn AOB 52 P, fired at 122 s, impact at 272 s).
+
+**Open:** periscope raise/lower (PgUp/PgDn) and the depth meter; the chronometer and
+launched-torpedo panel; the AOB tool; per-tube solutions for tubes facing another way or
+with another torpedo, the "salvo in progress" indicator and showing the pattern dials only
+for FaT/LuT tubes (need simulation data in the snapshot); display names and nationalities
+in the manual; the manual-targeting realism switch in the game's options; reading the optic
+values from the camera library at run time.
+
+## Maps
+
+Two full-screen 2D plots in the window (`src/crates/opensh/src/map*.rs`), drawn on the CPU
+into the overlay image with the HUD over them (the HUD at its small text size, so the chart
+shows); the 3D view keeps running underneath. Sources: `notes/manual/sensors-and-radio.md`
+(navigation map and its tools), `notes/manual/attack-stations.md` (attack map),
+`notes/observed/stations.md` (look); layout, symbols and colours are ours until ADR 0008's
+styled UI.
+
+| Module | Content |
+|--------|---------|
+| `map.rs` | `MapState`: the open map, cameras, input, drawing both screens, tracks; `compose`, `hud_size` |
+| `map_course.rs` | `PlottedCourse`: waypoints and the navigator |
+| `map_tools.rs` | Tools and their geometry (range/bearing, AOB, timed speed), drawings, eraser picking |
+| `map_view.rs` | `MapFrame` (mission frame ↔ latitude/longitude), `MapCamera` (centre, metres per pixel), scale bar, grid steps, labels |
+| `map_terrain.rs` | `Chart`: sea, land and coastlines from `opensh_world` |
+| `map_draw.rs` | `Canvas`: anti-aliased lines, circles, discs, convex polygons, text over an RGBA image |
+
+**Geometry.** Map positions are mission-frame plane points (east, north) in metres; the
+chart is the data's flat map space (ADR 0014), so map distances are the simulation's metres
+and the latitude/longitude grid is straight. North is up.
+
+**Navigation map (F5).**
+- Chart: pale sea, cream land, coastlines (`map_terrain.rs`). Land = a non-zero land-mask
+  pixel of the terrain cell. Zoomed in (a 200 m mask pixel wider than a screen pixel) the
+  mask is sampled bilinearly at ½, which follows the coastline vectors; zoomed out, nearest
+  (blocky, as observed). Coastlines: `TerrainCell::coastlines` vectors with up to 30 cells
+  on screen, else the outline of the land pixels. More than 150 cells on screen: the
+  whole-world overview raster (`Map1`, relief byte above 46 = land). Cells load on demand,
+  nearest the centre first, at most 12 ms per redraw in the window (the map redraws until
+  complete; cells the archive lacks are sea); tests load everything. The chart and grid are
+  cached until the view changes. Costs (release, 1280 × 720): 20–45 ms per chart redraw
+  (80 ms zoomed out with the own track), 4 ms for the attack map; terrain index and
+  overview open in 20–30 ms.
+- Latitude/longitude grid (1′ to 30° steps, lines at least 140 px apart; labels `48o30'N`,
+  the font has no degree sign) labelled at the right and bottom edges; scale bar (km)
+  bottom centre, compass rose bottom right (the HUD's log takes the bottom left).
+- Own boat: a ringed dot (a hull outline once 67 m is over 14 px) with a heading line; its
+  track dashed (a point per 100 m).
+- Contacts (the player's held contacts at bearing and range from the boat, so a lost contact
+  stays at its last known position): ships a red diamond, submarines a purple flat hexagon,
+  wrecks a grey cross; the TDC's locked target boxed in red. With
+  `MapRealism::contact_vectors` a heading/speed vector (10 minutes of travel here, 1 minute
+  on the attack map; at least 12 px).
+- Plotted course: waypoints joined from the boat, each labelled with its number, the
+  distance along the course and the time to it at the current speed; passed legs dimmed.
+  The info panel gives the waypoints left, distance and time to the end and whether the
+  navigator follows.
+
+**Navigator** (`map_course.rs`; our model, the manual only describes plotting and
+following). The first waypoint of a course starts the following (NA "Following plotted
+course!"). For each new snapshot (window: the newest every frame, map open or not) the
+navigator orders `Command::Course` to the next waypoint when the ordered course is off by
+more than the larger of 2° and atan(125 m / distance) (keeps the CE's course echoes rare).
+A waypoint is reached within 250 m, or abaft the beam within 1 km (the AI's rule). After
+the last one the boat holds its course (NA "Last waypoint reached!"). A helm order by the
+player (course keys, rudder) stops the following; Ctrl+R resumes it (NA "Returning to
+course, sir!", or "No course plotted, sir!"). Wording: string table ids 4712, 4713, 4722,
+4723. Headless runs and scripts have no navigator yet.
+
+**Attack map (F6).** Pale blue paper centred on the boat (a pan offset is kept), no grid
+(as observed); range rings at a 1-2-5 step (labelled) and a bearing fan every 30°; the own
+hull with the heading line to the edge; contacts as above with a label (type, bearing,
+range, speed if vectors are allowed); the player's torpedo tracks (green, the running
+torpedo labelled with its run time, finished tracks faded; a torpedo first seen within
+300 m of the boat counts as the player's, as the snapshot has no launcher); the TDC: a
+dashed bearing line to its target (bearing and range as entered), the target as a green
+ring with a dashed line to the predicted hit, and the **solution** as a red line from the
+boat to the hit point with a cross and `gyro +NN  run M:SS` (GYRO LIMIT / OUT OF RANGE).
+
+**Tools** (both maps; tool strip at the top right: `+`, `-`, Boat, the tools, To TDC; also
+Ctrl+key). Left click uses the tool; a press that moves more than 4 px pans instead; the
+wheel zooms at the cursor; Tab / Shift+Tab step through zoom presets (navigation 20–6000,
+attack 1–32 m per pixel); right click or Esc cancels the drawing, then drops the tool, then
+closes the map; F5/F6 again closes it, F2/F3/F4/F12 leave it for that view. Drawings are
+shared by both maps and stay until erased.
+
+| Tool | Key | Clicks | Shows |
+|------|-----|--------|-------|
+| Mark | Ctrl+M | one | a cross with the game time |
+| Line (manual: liner) | Ctrl+L | start, end | range and bearing |
+| Circle (manual: compass) | Ctrl+K | centre, edge | radius |
+| Course (navigation map) | Ctrl+W | one per waypoint | the plotted course |
+| AOB (protractor) | Ctrl+P | target, a point ahead on its course, own boat | angle on bow, S/P as the TDC (positive = boat on the target's starboard side) |
+| Speed (timed) | Ctrl+T | target now, target later | speed and course from the two fixes and the game time between them; a running timer while waiting |
+| Erase | Ctrl+E | one | removes the nearest waypoint or drawing within 8 px |
+
+Ctrl+Z removes the last waypoint (Course tool) or drawing, Ctrl+X clears the drawings and
+finished torpedo tracks, Ctrl+C centres on the boat. **To TDC** (button, Ctrl+S) sends the
+newest measurement: a line starting at the boat as `TdcCommand::Bearing` + `Range`, an AOB
+as `AngleOnBow`, a timed speed as `TargetSpeed` plus its course as the AOB at the TDC's
+current bearing (the TDC stores the course). With the optic input on, the optic overrides
+the bearing. While a map is open, Ctrl+key never falls through to the plain-key orders.
+
+**Open.** The original's tool icons, unit symbols and map colours (`Gui/Units`,
+`Maps.cfg`, map-tool art; `notes/content/menu-assets.md`); grid-square labels
+(`notes/manual/campaign-map.md`); the realism settings' effect on the map; dragging
+waypoints; ports and place names; search patterns and the navigator's reports; a loader
+thread for chart cells; the original's zoom limits; a navigator for headless scripts.
+
 ## Tests
 
 - Unit tests next to the code: script parsing, order conversion, pacing and the thread,
@@ -239,12 +447,16 @@ way and calls `EventLog::observe` for every published snapshot.
   seconds through the scripted loop and check determinism (no data needed);
   `real_game_slice_60s` and `real_game_headless_binary` (`#[ignore]`, `OPENSH_DATA`) run
   the built-in slice scenario on the data, the second through the executable.
+- Map unit tests (`map*::tests`): drawing primitives, camera and frame round trips, tool
+  geometry (AOB sign against the TDC's, timed speed), the navigator, keys, both maps drawn
+  without data. `tests/real_map.rs` (`#[ignore]`, needs the stock data root): the slice
+  with a plotted course followed for 600 s, a TDC attack with a torpedo running, and the
+  chart near Brest at 60/600/6000 m per pixel; writes JPGs to `tools/local/game/map_*.jpg`.
 
 ## Open points
 
 - Models load synchronously on the main thread (at start, and when a new model first
   appears); move to a loader thread when missions have many classes.
-- A navigation map for compressions above ×32.
 - Bridge eye height from the boat's model (mount points) rather than a constant.
 - Sea: `set_ocean` re-uploads the grids every frame (≈ 1.9 ms on the render thread) even
   when only the origin moved; an origin-only update or GPU mips would remove most of it.
