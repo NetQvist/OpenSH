@@ -33,6 +33,9 @@
 - Auto-exposure (2026-12-11): GPU luminance histogram, trimmed log average, partial
   adaptation (strength 0.6) and eye-like temporal adaptation; no CPU readback in the frame;
   instant (deterministic) without a frame delta time; Manual mode reproduces the old output.
+- Vertical slice playable (2026-12-12): `opensh` (`game.md`): the built-in scenario (VIIC
+  and a C2 cargo ship) or a `.mis`; steer, dive, fire, hits and sinking; sun from
+  `astro`; stand-in flat sea. Headless `--script` runs are deterministic.
 - Simulation core (2026-12-12): `opensh-sim` (ADR 0016, `simulation.md`): 20 Hz integer
   ticks, state tables, orders/events/snapshots; physics (telegraph, Nomoto steering, diving,
   crash dive, battery), torpedoes (tubes and fits from the data, gyro, depth, hits, duds),

@@ -18,7 +18,7 @@ A crate depends only on crates in lower layers. `opensh-inspect` needs only laye
 
 | Crate | Kind | Status |
 |-------|------|--------|
-| `opensh` | bin | skeleton (prints its data root) |
+| `opensh` | bin + lib | the game (`game.md`): the vertical slice — simulation thread with time compression and snapshot interpolation, unit models, external/bridge/periscope views, original-style keys, text HUD and event log, headless scripted runs with screenshots and state dumps |
 | `opensh-core` | lib, layer 0 | `coords`: world positions (ADR 0013/0014: `WorldPos` f64 map metres, `GeoPos`, `LocalFrame` origin rebasing, distance/bearing, visual curvature); `astro`: sun and moon positions, moon phase, twilight (`astronomy.md`) |
 | `opensh-ocean` | lib, layer 0 | wave model shared by simulation and rendering (ADR 0015, `ocean.md`): Pierson–Moskowitz/JONSWAP + Mitsuyasu spectrum with swell, seeded FFT cascades (2000/270/37.5 m × 256²) evaluated into GPU-ready displacement and derivative grids, direct point queries (height, normal, velocity, Jacobian) for the simulation; bit-identical across runs and thread counts |
 | `opensh-vfs` | lib, layer 1 | data roots in overlay order (later wins), case-insensitive lookup with `/` or `\` separators, listing; read-only |

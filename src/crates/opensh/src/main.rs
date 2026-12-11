@@ -1,38 +1,25 @@
-//! OpenSH — clean-room engine reimplementation. Entry point (skeleton).
+//! OpenSH: plays a mission in a window, or runs it headless (`documentation/game.md`).
+//! Thin: argument parsing and dispatch; everything else lives in the `opensh` library.
 
-use std::path::PathBuf;
-use std::process::ExitCode;
+use anyhow::{Result, bail};
+use clap::Parser;
+use opensh::cli::Args;
 
-/// Data root: the folder containing the game's `data/` directory (ADR 0003).
-/// `--data <dir>` takes precedence over the `OPENSH_DATA` environment variable.
-fn data_root() -> Result<PathBuf, String> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--data" {
-            return args
-                .next()
-                .map(PathBuf::from)
-                .ok_or_else(|| "--data needs a directory".to_string());
-        }
+fn main() -> Result<()> {
+    // Logs go to stderr: stdout carries the headless state dump.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,wgpu_core=warn,wgpu_hal=warn,naga=warn".into()),
+        )
+        .init();
+    let args = Args::parse();
+    if args.width == 0 || args.height == 0 {
+        bail!("--width and --height must be positive");
     }
-    std::env::var_os("OPENSH_DATA")
-        .map(PathBuf::from)
-        .ok_or_else(|| "no data root: pass --data <dir> or set OPENSH_DATA".to_string())
-}
-
-fn main() -> ExitCode {
-    match data_root() {
-        Ok(root) => {
-            println!(
-                "OpenSH {} — data root: {}",
-                env!("CARGO_PKG_VERSION"),
-                root.display()
-            );
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("opensh: {e}");
-            ExitCode::FAILURE
-        }
+    match args.headless_ticks() {
+        Some(ticks) => opensh::headless::run(&args, ticks),
+        None => opensh::window::run(&args),
     }
 }

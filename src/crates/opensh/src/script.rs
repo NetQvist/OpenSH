@@ -1,0 +1,170 @@
+//! The `--script` order list for headless runs (`documentation/game.md`, "Scripted orders").
+//!
+//! Entries are separated by `;` (or newlines): `t=<seconds>:<order>`, where the time prefix
+//! is optional (default 0). Orders:
+//!
+//! | Order | Meaning |
+//! |-------|---------|
+//! | `telegraph <stop\|slow\|third\|standard\|full\|flank\|slow-astern\|half-astern\|full-astern>` | engine telegraph |
+//! | `course <deg>` | steer to a compass course |
+//! | `turn <deg>` | ordered course change (positive = starboard) |
+//! | `rudder <deg>` | hold the rudder (positive = starboard, 0 = amidships) |
+//! | `depth <m>` | keel depth |
+//! | `deeper` / `shallower` | depth ±10 m |
+//! | `surface` / `periscope` / `crash` | surface, periscope depth, crash dive |
+//! | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire (tube numbers from 0; defaults as in the window) |
+//!
+//! Example: `t=0:telegraph full; t=0:course 90; t=30:periscope; t=60:fire 0 bearing=45`.
+
+use anyhow::{Context, Result, anyhow, bail};
+use opensh_sim::{EngineOrder, Tick};
+
+use crate::controls::{Action, DEPTH_STEP, FireSpec};
+
+/// One scripted order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScriptEntry {
+    /// When it is given (applied at the start of this tick).
+    pub at: Tick,
+    /// What.
+    pub action: Action,
+}
+
+/// Parses a script; entries come back sorted by time (stable, so same-time entries keep
+/// their order).
+pub fn parse(text: &str) -> Result<Vec<ScriptEntry>> {
+    let mut entries = text
+        .split([';', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_entry(s).with_context(|| format!("script entry `{s}`")))
+        .collect::<Result<Vec<_>>>()?;
+    entries.sort_by_key(|e| e.at);
+    Ok(entries)
+}
+
+fn parse_entry(s: &str) -> Result<ScriptEntry> {
+    let (at, order) = match s.strip_prefix("t=") {
+        Some(rest) => {
+            let (time, order) = rest
+                .split_once(':')
+                .ok_or_else(|| anyhow!("expected `t=<seconds>:<order>`"))?;
+            let seconds: f64 = time.trim().parse().context("bad time")?;
+            if !seconds.is_finite() || seconds < 0.0 {
+                bail!("time must be a non-negative number of seconds");
+            }
+            (Tick::from_seconds(seconds), order)
+        }
+        None => (Tick(0), s),
+    };
+    Ok(ScriptEntry {
+        at,
+        action: parse_order(order)?,
+    })
+}
+
+fn number(word: Option<&str>, what: &str) -> Result<f64> {
+    let w = word.ok_or_else(|| anyhow!("missing {what}"))?;
+    let v: f64 = w.parse().with_context(|| format!("bad {what} `{w}`"))?;
+    if !v.is_finite() {
+        bail!("bad {what} `{w}`");
+    }
+    Ok(v)
+}
+
+/// Parses a telegraph name.
+pub fn parse_telegraph(name: &str) -> Result<EngineOrder> {
+    Ok(match name.to_ascii_lowercase().as_str() {
+        "stop" => EngineOrder::Stop,
+        "slow" => EngineOrder::Slow,
+        "third" | "1/3" | "one-third" => EngineOrder::OneThird,
+        "standard" => EngineOrder::Standard,
+        "full" => EngineOrder::Full,
+        "flank" => EngineOrder::Flank,
+        "slow-astern" => EngineOrder::SlowAstern,
+        "half-astern" => EngineOrder::HalfAstern,
+        "full-astern" => EngineOrder::FullAstern,
+        other => bail!("unknown telegraph `{other}`"),
+    })
+}
+
+fn parse_order(s: &str) -> Result<Action> {
+    let mut words = s.split_whitespace();
+    let verb = words.next().ok_or_else(|| anyhow!("empty order"))?;
+    let action = match verb.to_ascii_lowercase().as_str() {
+        "telegraph" => Action::Telegraph(parse_telegraph(
+            words.next().ok_or_else(|| anyhow!("missing telegraph"))?,
+        )?),
+        "course" => Action::Course(number(words.next(), "course")?),
+        "turn" => Action::CourseStep(number(words.next(), "turn")?),
+        "rudder" => Action::Rudder(number(words.next(), "rudder angle")?),
+        "depth" => Action::Depth(number(words.next(), "depth")?),
+        "deeper" => Action::DepthStep(DEPTH_STEP),
+        "shallower" => Action::DepthStep(-DEPTH_STEP),
+        "surface" => Action::Surface,
+        "periscope" => Action::PeriscopeDepth,
+        "crash" => Action::CrashDive,
+        "fire" => {
+            let mut spec = FireSpec::default();
+            for w in words.by_ref() {
+                match w.split_once('=') {
+                    Some(("bearing", v)) => spec.bearing_deg = Some(number(Some(v), "bearing")?),
+                    Some(("depth", v)) => spec.depth = Some(number(Some(v), "depth")?),
+                    Some(("speed", v)) => {
+                        spec.speed = Some(v.parse().with_context(|| format!("bad speed `{v}`"))?)
+                    }
+                    Some((k, _)) => bail!("unknown fire setting `{k}`"),
+                    None => spec.tube = Some(w.parse().with_context(|| format!("bad tube `{w}`"))?),
+                }
+            }
+            Action::Fire(spec)
+        }
+        other => bail!("unknown order `{other}`"),
+    };
+    if let Some(extra) = words.next() {
+        bail!("unexpected `{extra}`");
+    }
+    Ok(action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_sorts() {
+        let s = parse("t=5:fire 1 bearing=45 depth=4; t=0:telegraph full;\ncourse 90").unwrap();
+        assert_eq!(s.len(), 3);
+        assert_eq!(s[0].at, Tick(0));
+        assert_eq!(s[0].action, Action::Telegraph(EngineOrder::Full));
+        assert_eq!(s[1].action, Action::Course(90.0));
+        assert_eq!(s[2].at, Tick(100));
+        assert_eq!(
+            s[2].action,
+            Action::Fire(FireSpec {
+                tube: Some(1),
+                bearing_deg: Some(45.0),
+                depth: Some(4.0),
+                speed: None
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_bad_entries() {
+        for bad in [
+            "t=x:surface",
+            "t=-1:surface",
+            "t=1 surface",
+            "dive",
+            "course",
+            "course abc",
+            "telegraph warp",
+            "fire 0 range=3",
+            "surface now",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(parse(" ; ").unwrap().is_empty());
+    }
+}

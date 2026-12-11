@@ -1,0 +1,317 @@
+//! Player actions and how they become simulation [`Command`]s.
+//!
+//! Keyboard input (window mode) and the `--script` syntax (headless) both produce
+//! [`Action`]s; [`to_command`] turns one into a command using what the player's instruments
+//! show (the newest snapshot), the [`FireControl`] settings and the view bearing. The key
+//! list follows the original's default keys where they exist (`notes/manual/controls.md`);
+//! deviations are listed in `documentation/game.md`.
+
+use std::f64::consts::TAU;
+
+use opensh_sim::snapshot::PlayerView;
+use opensh_sim::{Command, EngineOrder};
+
+/// Telegraph positions from full astern to flank.
+pub const TELEGRAPH_STEPS: [EngineOrder; 9] = [
+    EngineOrder::FullAstern,
+    EngineOrder::HalfAstern,
+    EngineOrder::SlowAstern,
+    EngineOrder::Stop,
+    EngineOrder::Slow,
+    EngineOrder::OneThird,
+    EngineOrder::Standard,
+    EngineOrder::Full,
+    EngineOrder::Flank,
+];
+
+/// Rudder angle of "hard to port/starboard" in degrees (our default; the class's rudder
+/// limit belongs to the physics module).
+pub const HARD_RUDDER_DEG: f64 = 35.0;
+/// Keel depth of "periscope depth" in metres when the boat's class gives none (the
+/// class's `PeriscopeDepth` is 10.5–15 m in the data).
+pub const PERISCOPE_DEPTH: f64 = 11.0;
+/// Depth change of one "deeper"/"shallower" step in metres.
+pub const DEPTH_STEP: f64 = 10.0;
+/// Torpedo running depth limits in metres.
+pub const TORPEDO_DEPTH_RANGE: (f64, f64) = (1.0, 25.0);
+
+/// What the player can order the boat to do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    /// Set the telegraph.
+    Telegraph(EngineOrder),
+    /// Move the telegraph `n` steps (positive = ahead).
+    TelegraphStep(i32),
+    /// Hold the rudder at an angle in degrees (positive = starboard, 0 = amidships).
+    Rudder(f64),
+    /// Steer to a compass course in degrees.
+    Course(f64),
+    /// Change the ordered course (or the heading, if none) by degrees (positive = right).
+    CourseStep(f64),
+    /// Go to a keel depth in metres.
+    Depth(f64),
+    /// Change the ordered depth by metres (positive = deeper).
+    DepthStep(f64),
+    /// Hold the current depth.
+    MaintainDepth,
+    /// Surface.
+    Surface,
+    /// Periscope depth.
+    PeriscopeDepth,
+    /// Crash dive.
+    CrashDive,
+    /// Fire a torpedo.
+    Fire(FireSpec),
+}
+
+/// A fire order; unset fields come from the [`FireControl`] and the view.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FireSpec {
+    /// Tube index (0-based); default: the selected tube.
+    pub tube: Option<u8>,
+    /// Torpedo course in compass degrees; default: the view bearing.
+    pub bearing_deg: Option<f64>,
+    /// Running depth in metres; default: the fire control setting.
+    pub depth: Option<f64>,
+    /// Speed setting index; default: the fire control setting.
+    pub speed: Option<u8>,
+}
+
+/// Torpedo settings the player chooses before firing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FireControl {
+    /// Selected tube (0-based).
+    pub tube: u8,
+    /// Running depth in metres.
+    pub depth: f64,
+    /// Speed setting index.
+    pub speed: u8,
+}
+
+impl Default for FireControl {
+    fn default() -> Self {
+        Self {
+            tube: 0,
+            depth: 3.0,
+            speed: 0,
+        }
+    }
+}
+
+impl FireControl {
+    /// Selects the next tube of `count` (wraps).
+    pub fn next_tube(&mut self, count: usize) {
+        self.tube = if count == 0 {
+            0
+        } else {
+            ((self.tube as usize + 1) % count) as u8
+        };
+    }
+
+    /// Changes the running depth by `delta` metres (clamped).
+    pub fn change_depth(&mut self, delta: f64) {
+        self.depth = (self.depth + delta).clamp(TORPEDO_DEPTH_RANGE.0, TORPEDO_DEPTH_RANGE.1);
+    }
+
+    /// Cycles the speed setting through `count` settings (at least 1).
+    pub fn next_speed(&mut self, count: usize) {
+        self.speed = ((self.speed as usize + 1) % count.max(1)) as u8;
+    }
+}
+
+/// What a command is relative to: the player's boat as the instruments show it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Instruments<'a> {
+    /// The player's helm and tubes.
+    pub player: &'a PlayerView,
+    /// Current heading (compass radians).
+    pub heading: f64,
+    /// Current keel depth in metres.
+    pub depth: f64,
+    /// The boat's periscope depth (keel depth, metres).
+    pub periscope_depth: f64,
+    /// Compass bearing of the view (radians), the default torpedo course.
+    pub view_bearing: f64,
+}
+
+/// Normalises a compass angle to `0..2π`.
+pub fn wrap_bearing(radians: f64) -> f64 {
+    radians.rem_euclid(TAU)
+}
+
+/// The telegraph `steps` positions from `current` (clamped at the ends).
+pub fn step_telegraph(current: EngineOrder, steps: i32) -> EngineOrder {
+    let i = TELEGRAPH_STEPS
+        .iter()
+        .position(|&t| t == current)
+        .unwrap_or(3) as i32;
+    TELEGRAPH_STEPS[(i + steps).clamp(0, TELEGRAPH_STEPS.len() as i32 - 1) as usize]
+}
+
+/// The command for `action`, or `None` when it has no effect.
+pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> Option<Command> {
+    let ordered_depth = at.player.ordered_depth;
+    Some(match action {
+        Action::Telegraph(t) => Command::Telegraph(t),
+        Action::TelegraphStep(n) => Command::Telegraph(step_telegraph(at.player.telegraph, n)),
+        Action::Rudder(deg) => {
+            Command::Rudder(deg.clamp(-HARD_RUDDER_DEG, HARD_RUDDER_DEG).to_radians())
+        }
+        Action::Course(deg) => Command::Course(wrap_bearing(deg.to_radians())),
+        Action::CourseStep(deg) => {
+            let base = at.player.ordered_course.unwrap_or(at.heading);
+            Command::Course(wrap_bearing(base + deg.to_radians()))
+        }
+        Action::Depth(m) => Command::Depth(m.max(0.0)),
+        Action::DepthStep(m) => Command::Depth((ordered_depth + m).max(0.0)),
+        Action::MaintainDepth => Command::Depth(at.depth.max(0.0)),
+        Action::Surface => Command::Depth(0.0),
+        Action::PeriscopeDepth => Command::Depth(at.periscope_depth),
+        Action::CrashDive => Command::CrashDive,
+        Action::Fire(spec) => {
+            let tube = spec.tube.unwrap_or(fire.tube);
+            if !at.player.tubes.is_empty() && tube as usize >= at.player.tubes.len() {
+                return None;
+            }
+            Command::Fire {
+                tube,
+                course: spec
+                    .bearing_deg
+                    .map_or(at.view_bearing, |d| wrap_bearing(d.to_radians())),
+                depth: spec
+                    .depth
+                    .unwrap_or(fire.depth)
+                    .clamp(TORPEDO_DEPTH_RANGE.0, TORPEDO_DEPTH_RANGE.1),
+                speed_setting: spec.speed.unwrap_or(fire.speed),
+            }
+        }
+    })
+}
+
+/// Short telegraph name for the HUD.
+pub fn telegraph_name(t: EngineOrder) -> &'static str {
+    match t {
+        EngineOrder::FullAstern => "Full astern",
+        EngineOrder::HalfAstern => "Half astern",
+        EngineOrder::SlowAstern => "Slow astern",
+        EngineOrder::Stop => "All stop",
+        EngineOrder::Slow => "Ahead slow",
+        EngineOrder::OneThird => "Ahead 1/3",
+        EngineOrder::Standard => "Ahead standard",
+        EngineOrder::Full => "Ahead full",
+        EngineOrder::Flank => "Ahead flank",
+    }
+}
+
+/// Every control in window mode, shown by F1 (key, action). An empty key is a section title.
+pub const CONTROLS: &[(&str, &str)] = &[
+    ("", "Helm and engines"),
+    ("` (or ~)", "all stop"),
+    ("1 2 3 4 5", "ahead slow, 1/3, standard, full, flank"),
+    ("6 7 8 (9)", "slow astern, half astern, full astern"),
+    ("Up / Down", "telegraph one step ahead / astern"),
+    ("[ / ]", "hard to port / hard to starboard"),
+    ("'", "rudder amidships"),
+    (
+        "Left / Right",
+        "ordered course 10 deg port / starboard (Shift: 1 deg)",
+    ),
+    ("", "Depth"),
+    ("S or E", "surface"),
+    ("P", "periscope depth"),
+    ("D / Shift+D", "10 m deeper / shallower"),
+    ("A", "maintain current depth"),
+    ("C", "crash dive"),
+    ("", "Torpedoes"),
+    ("Enter", "fire the selected tube along the view bearing"),
+    ("Y", "select the next tube"),
+    ("Home / End", "torpedo running depth +1 m / -1 m"),
+    ("Insert", "next torpedo speed setting"),
+    ("L", "point the view at the nearest contact"),
+    ("", "Views"),
+    ("F2 or F12", "external camera around the focused unit"),
+    ("F3", "periscope (at periscope height above the boat)"),
+    ("F4", "bridge"),
+    ("Tab", "zoom (periscope 1.5x / 6x, bridge binoculars 7x)"),
+    (", / .", "focus the previous / next unit (external camera)"),
+    ("Left drag", "orbit / turn the view"),
+    ("Mouse wheel", "orbit distance; in bridge/periscope: zoom"),
+    ("", "Time"),
+    ("Numpad + / -", "time compression up / down (also = and -)"),
+    ("Backspace or Pause", "pause / resume"),
+    ("", "General"),
+    ("F1", "show / hide this list"),
+    ("Esc", "close this list, quit"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn player() -> PlayerView {
+        PlayerView {
+            id: opensh_sim::UnitId(0),
+            telegraph: EngineOrder::Stop,
+            ordered_course: None,
+            ordered_depth: 20.0,
+            rudder: 0.0,
+            tubes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn telegraph_steps_clamp() {
+        assert_eq!(step_telegraph(EngineOrder::Stop, 1), EngineOrder::Slow);
+        assert_eq!(step_telegraph(EngineOrder::Flank, 3), EngineOrder::Flank);
+        assert_eq!(
+            step_telegraph(EngineOrder::Slow, -9),
+            EngineOrder::FullAstern
+        );
+    }
+
+    #[test]
+    fn relative_orders_use_the_instruments() {
+        let p = player();
+        let at = Instruments {
+            player: &p,
+            heading: 350f64.to_radians(),
+            depth: 18.0,
+            periscope_depth: PERISCOPE_DEPTH,
+            view_bearing: 1.0,
+        };
+        let fc = FireControl::default();
+        let Some(Command::Course(c)) = to_command(Action::CourseStep(20.0), &at, &fc) else {
+            panic!("course expected");
+        };
+        assert!((c.to_degrees() - 10.0).abs() < 1e-9);
+        assert_eq!(
+            to_command(Action::DepthStep(-30.0), &at, &fc),
+            Some(Command::Depth(0.0))
+        );
+        assert_eq!(
+            to_command(Action::MaintainDepth, &at, &fc),
+            Some(Command::Depth(18.0))
+        );
+        assert_eq!(
+            to_command(Action::Fire(FireSpec::default()), &at, &fc),
+            Some(Command::Fire {
+                tube: 0,
+                course: 1.0,
+                depth: 3.0,
+                speed_setting: 0
+            })
+        );
+    }
+
+    #[test]
+    fn fire_control_cycles() {
+        let mut fc = FireControl::default();
+        fc.next_tube(4);
+        fc.next_tube(4);
+        assert_eq!(fc.tube, 2);
+        fc.next_tube(0);
+        assert_eq!(fc.tube, 0);
+        fc.change_depth(-10.0);
+        assert_eq!(fc.depth, TORPEDO_DEPTH_RANGE.0);
+    }
+}

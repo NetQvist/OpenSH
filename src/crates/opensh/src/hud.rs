@@ -1,0 +1,314 @@
+//! The text HUD: time, compression, the boat's instruments, tubes, contacts, view and the
+//! event log, plus the F1 controls list, drawn with `opensh_render::overlay`. A plain
+//! readable stand-in until the styled UI of ADR 0008.
+
+use opensh_render::RgbaImage;
+use opensh_render::overlay::{GLYPH, OverlayCanvas};
+use opensh_sim::{Snapshot, UnitKind};
+
+use crate::controls::{CONTROLS, FireControl, telegraph_name};
+use crate::events::EventLog;
+use crate::session::{MS_TO_KNOTS, MissionInfo, format_elapsed, format_utc};
+use crate::view::{View, ViewMode};
+
+const TEXT: [u8; 4] = [235, 235, 235, 255];
+const DIM: [u8; 4] = [160, 170, 180, 255];
+const TITLE: [u8; 4] = [130, 190, 255, 255];
+const WARN: [u8; 4] = [255, 170, 60, 255];
+const PANEL: [u8; 4] = [8, 12, 18, 170];
+/// Event log lines shown.
+const LOG_LINES: usize = 5;
+/// Contacts listed.
+const MAX_CONTACTS: usize = 4;
+
+/// Everything the HUD shows.
+#[derive(Debug, Clone, Copy)]
+pub struct HudInput<'a> {
+    /// Newest snapshot.
+    pub snapshot: Option<&'a Snapshot>,
+    /// Mission info.
+    pub info: &'a MissionInfo,
+    /// Requested compression.
+    pub compression: u32,
+    /// Achieved compression (simulated seconds per wall second).
+    pub effective: f64,
+    /// Paused.
+    pub paused: bool,
+    /// Torpedo settings.
+    pub fire: &'a FireControl,
+    /// Camera.
+    pub view: &'a View,
+    /// Compass bearing of the view (radians).
+    pub view_bearing: f64,
+    /// Event log.
+    pub log: &'a EventLog,
+}
+
+fn deg(radians: f64) -> f64 {
+    radians.to_degrees().rem_euclid(360.0)
+}
+
+fn range_text(metres: f64) -> String {
+    if metres >= 1000.0 {
+        format!("{:.1} km", metres / 1000.0)
+    } else {
+        format!("{metres:.0} m")
+    }
+}
+
+/// The status lines (one string per line; the first is the clock).
+pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
+    let mut lines = Vec::new();
+    let seconds = h.snapshot.map_or(0.0, |s| s.tick.seconds());
+    let compression = if h.paused {
+        "PAUSED".to_string()
+    } else if (h.effective - f64::from(h.compression)).abs() > 0.1 * f64::from(h.compression)
+        && h.effective > 0.0
+    {
+        format!("x{} (running x{:.1})", h.compression, h.effective)
+    } else {
+        format!("x{}", h.compression)
+    };
+    lines.push(format!(
+        "{} UTC  +{}  {compression}",
+        format_utc(&h.info.time_at(seconds)),
+        format_elapsed(seconds)
+    ));
+    let Some(snap) = h.snapshot else {
+        lines.push("waiting for the simulation...".into());
+        return lines;
+    };
+    match snap
+        .player
+        .as_ref()
+        .and_then(|p| Some((p, snap.units.get(p.id.index())?)))
+    {
+        Some((p, boat)) => {
+            let course = p
+                .ordered_course
+                .map_or("-".to_string(), |c| format!("{:03.0}", deg(c)));
+            let rudder = p.rudder.to_degrees();
+            let rudder = if rudder.abs() < 0.5 {
+                "amidships".to_string()
+            } else {
+                format!(
+                    "{:.0} {}",
+                    rudder.abs(),
+                    if rudder > 0.0 { "stbd" } else { "port" }
+                )
+            };
+            lines.push(format!(
+                "Speed {:.1} kn  Heading {:03.0}  Course {course}  Rudder {rudder}",
+                boat.speed * MS_TO_KNOTS,
+                deg(boat.heading)
+            ));
+            lines.push(format!(
+                "Depth {:.1} m  Ordered {:.0} m  Telegraph: {}{}",
+                // `+ 0.0` turns −0.0 into 0.0.
+                h.info.boat.keel_depth(-boat.position.y) + 0.0,
+                p.ordered_depth,
+                telegraph_name(p.telegraph),
+                if boat.alive { "" } else { "  SINKING" }
+            ));
+            let tubes = if p.tubes.is_empty() {
+                "none".to_string()
+            } else {
+                p.tubes
+                    .iter()
+                    .map(|t| {
+                        let state = match (&t.loaded, t.reload_seconds > 0.0) {
+                            (_, true) => format!("reload {:.0}s", t.reload_seconds),
+                            (Some(_), false) => "ready".to_string(),
+                            (None, false) => "empty".to_string(),
+                        };
+                        let mark = if t.index == h.fire.tube { ">" } else { " " };
+                        format!("{mark}{}:{state}", t.index + 1)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            lines.push(format!("Tubes {tubes}"));
+            lines.push(format!(
+                "Torpedo: depth {:.0} m, speed setting {}, course = view bearing",
+                h.fire.depth, h.fire.speed
+            ));
+        }
+        None => lines.push("no player boat".into()),
+    }
+    let contacts: Vec<String> = snap
+        .contacts
+        .iter()
+        .take(MAX_CONTACTS)
+        .map(|c| {
+            let name = snap
+                .units
+                .get(c.target.index())
+                .filter(|u| u.kind != UnitKind::Torpedo)
+                .map_or("?", |u| u.name.as_str());
+            format!("{name} {:03.0} {}", deg(c.bearing), range_text(c.range))
+        })
+        .collect();
+    lines.push(if contacts.is_empty() {
+        "Contacts: none".to_string()
+    } else {
+        format!("Contacts: {}", contacts.join(" | "))
+    });
+    let zoom = match h.view.mode {
+        ViewMode::External => String::new(),
+        _ => format!(" {:.1}x", h.view.magnification()),
+    };
+    lines.push(format!(
+        "View: {}{zoom}, bearing {:03.0}   F1 controls",
+        h.view.mode.name(),
+        deg(h.view_bearing)
+    ));
+    lines
+}
+
+/// Draws the HUD (and the controls list if `help`) for a `width` × `height` frame.
+pub fn draw(h: &HudInput<'_>, help: bool, width: u32, height: u32) -> RgbaImage {
+    let mut c = OverlayCanvas::new(width, height);
+    let scale = if height >= 700 && width >= 1100 { 2 } else { 1 };
+    let g = (GLYPH * scale) as i32;
+    let line = g + 3 * scale as i32;
+    let pad = 6 * scale as i32;
+
+    let lines = status_lines(h);
+    let w = lines
+        .iter()
+        .map(|l| OverlayCanvas::text_width(l, scale))
+        .max()
+        .unwrap_or(0)
+        + 2 * pad as u32;
+    c.fill_rect(0, 0, w, (lines.len() as i32 * line + 2 * pad) as u32, PANEL);
+    for (i, l) in lines.iter().enumerate() {
+        let color = if i == 0 { TITLE } else { TEXT };
+        c.text(pad, pad + i as i32 * line, l, color, scale);
+    }
+
+    let log: Vec<_> = h.log.recent(LOG_LINES).collect();
+    if !log.is_empty() {
+        let texts: Vec<String> = log
+            .iter()
+            .map(|(tick, text)| {
+                let t = h.info.time_at(tick.seconds());
+                format!(
+                    "{:02}:{:02}:{:02}  {text}",
+                    t.hour,
+                    t.minute,
+                    t.second.floor()
+                )
+            })
+            .collect();
+        let w = texts
+            .iter()
+            .map(|l| OverlayCanvas::text_width(l, scale))
+            .max()
+            .unwrap_or(0)
+            + 2 * pad as u32;
+        let h_px = texts.len() as i32 * line + 2 * pad;
+        let y = height as i32 - h_px;
+        c.fill_rect(0, y, w, h_px as u32, PANEL);
+        let newest = texts.len() - 1;
+        for (i, t) in texts.iter().enumerate() {
+            let color = if i == newest { WARN } else { DIM };
+            c.text(pad, y + pad + i as i32 * line, t, color, scale);
+        }
+    }
+    if h.view.mode == ViewMode::Periscope || (h.view.mode == ViewMode::Bridge && h.view.zoomed) {
+        draw_reticle(&mut c, scale);
+    }
+    if help {
+        draw_help(&mut c, 2, height as i32);
+    }
+    c.image().clone()
+}
+
+/// A simple centre cross for aiming.
+fn draw_reticle(c: &mut OverlayCanvas, scale: u32) {
+    let (cx, cy) = (c.width() as i32 / 2, c.height() as i32 / 2);
+    let len = 40 * scale as i32;
+    let t = scale.max(1);
+    let color = [20, 20, 20, 200];
+    c.fill_rect(cx - len, cy, (2 * len) as u32, t, color);
+    c.fill_rect(cx, cy - len / 2, t, len as u32, color);
+}
+
+fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {
+    let cols_key = CONTROLS.iter().map(|(k, _)| k.len()).max().unwrap_or(0) + 3;
+    let cols_all = CONTROLS
+        .iter()
+        .map(|(k, a)| {
+            if k.is_empty() {
+                a.len()
+            } else {
+                cols_key + a.len()
+            }
+        })
+        .max()
+        .unwrap_or(0);
+    let layout = |s: u32| {
+        let cell = (GLYPH * s) as i32;
+        let line = cell + 3 * s as i32;
+        let pad = 6 * s as i32;
+        let w = cols_all as i32 * cell + 2 * pad;
+        let h = (CONTROLS.len() as i32 + 2) * line + 2 * pad;
+        (cell, line, pad, w, h)
+    };
+    let scale = (1..=max_scale.max(1))
+        .rev()
+        .find(|&s| {
+            let (_, _, _, w, h) = layout(s);
+            w <= c.width() as i32 && h <= bottom
+        })
+        .unwrap_or(1);
+    let (cell, line, pad, w, h) = layout(scale);
+    let x = ((c.width() as i32 - w) / 2).max(0);
+    let y = ((bottom - h) / 2).max(0);
+    c.fill_rect(x, y, w as u32, h as u32, [8, 12, 18, 225]);
+    let mut ty = y + pad;
+    c.text(x + pad, ty, "Controls (F1 to close)", TITLE, scale);
+    ty += line * 2;
+    for (key, action) in CONTROLS {
+        if key.is_empty() {
+            c.text(x + pad, ty, action, TITLE, scale);
+        } else {
+            c.text(x + pad, ty, key, TEXT, scale);
+            c.text(x + pad + cols_key as i32 * cell, ty, action, DIM, scale);
+        }
+        ty += line;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_core::astro::UtcDateTime;
+
+    #[test]
+    fn lines_without_a_snapshot() {
+        let info = MissionInfo {
+            start: UtcDateTime::new(1941, 6, 1, 12, 0, 0.0).unwrap(),
+            origin_lat_lon: (50.0, -20.0),
+            boat: crate::session::BoatData::default(),
+        };
+        let fire = FireControl::default();
+        let view = View::default();
+        let log = EventLog::default();
+        let h = HudInput {
+            snapshot: None,
+            info: &info,
+            compression: 8,
+            effective: 8.0,
+            paused: false,
+            fire: &fire,
+            view: &view,
+            view_bearing: 0.0,
+            log: &log,
+        };
+        let lines = status_lines(&h);
+        assert_eq!(lines[0], "1941-06-01 12:00:00 UTC  +0:00:00  x8");
+        let img = draw(&h, true, 320, 200);
+        assert_eq!((img.width, img.height), (320, 200));
+    }
+}

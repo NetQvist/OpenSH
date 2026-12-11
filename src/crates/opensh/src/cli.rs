@@ -1,0 +1,111 @@
+//! Command-line arguments (`documentation/game.md`, "Running").
+
+use std::path::PathBuf;
+
+use clap::Parser;
+use opensh_render::BackendChoice;
+
+/// OpenSH: plays the vertical slice in a window, or runs it headless.
+#[derive(Debug, Clone, Parser)]
+#[command(about = "OpenSH: play a mission in a window, or run it headless")]
+pub struct Args {
+    /// Data root(s) (the folder containing `data/`); later ones overlay earlier ones.
+    /// Defaults to `OPENSH_DATA`.
+    #[arg(long)]
+    pub data: Vec<PathBuf>,
+    /// Mission to play (virtual path of a `.mis` file). Default: the built-in slice scenario.
+    #[arg(long)]
+    pub mission: Option<String>,
+    /// Seed for all simulation randomness.
+    #[arg(long, default_value_t = 1)]
+    pub seed: u64,
+    /// Headless: simulate this many ticks (20 per second) without a window, then print the
+    /// final state (and render `--screenshot` if given).
+    #[arg(long)]
+    pub ticks: Option<u64>,
+    /// Headless: like `--ticks`, in simulated seconds.
+    #[arg(long, conflicts_with = "ticks")]
+    pub seconds: Option<f64>,
+    /// Scripted orders, e.g. "t=0:telegraph full; t=5:fire 0" (see `documentation/game.md`).
+    #[arg(long)]
+    pub script: Option<String>,
+    /// Headless: render the final state to this image (.png or .jpg) and exit.
+    #[arg(long)]
+    pub screenshot: Option<PathBuf>,
+    /// Headless: write the final state dump to this file instead of stdout.
+    #[arg(long)]
+    pub dump: Option<PathBuf>,
+    /// Start camera: external, bridge or periscope.
+    #[arg(long, default_value = "external")]
+    pub view: String,
+    /// First-person view direction relative to the bow in degrees (positive = starboard).
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    pub look: f64,
+    /// Start with the high magnification (periscope 6x, bridge binoculars).
+    #[arg(long)]
+    pub zoom: bool,
+    /// External camera azimuth in degrees (0 = south of the unit looking north, 90 = east of
+    /// it looking west).
+    #[arg(long, default_value_t = 35.0, allow_negative_numbers = true)]
+    pub yaw: f32,
+    /// External camera elevation in degrees.
+    #[arg(long, default_value_t = 14.0, allow_negative_numbers = true)]
+    pub pitch: f32,
+    /// External camera distance in metres.
+    #[arg(long, default_value_t = 160.0)]
+    pub distance: f32,
+    /// External camera focus: unit id (default: the player's boat).
+    #[arg(long)]
+    pub focus: Option<u32>,
+    /// Starting time compression (1, 2, 4 ... 1024).
+    #[arg(long, default_value_t = 1)]
+    pub compression: u32,
+    /// Output / initial window width in pixels.
+    #[arg(long, default_value_t = 1280)]
+    pub width: u32,
+    /// Output / initial window height in pixels.
+    #[arg(long, default_value_t = 720)]
+    pub height: u32,
+    /// Graphics backend: auto (WGPU_BACKEND, else Vulkan), vulkan, dx12, gl, metal.
+    #[arg(long, default_value = "auto")]
+    pub backend: BackendChoice,
+    /// MSAA samples (1 or 4).
+    #[arg(long, default_value_t = 4)]
+    pub msaa: u32,
+    /// Window mode: close after this many presented frames (smoke tests).
+    #[arg(long)]
+    pub exit_after_frames: Option<u32>,
+    /// Show the F1 controls list at start (window) or in the screenshot.
+    #[arg(long)]
+    pub show_controls: bool,
+}
+
+impl Args {
+    /// Headless run length in ticks, if headless.
+    pub fn headless_ticks(&self) -> Option<u64> {
+        self.ticks
+            .or_else(|| self.seconds.map(crate::session::seconds_to_ticks))
+            .or_else(|| self.screenshot.as_ref().map(|_| 0))
+    }
+}
+
+/// The start camera the flags ask for.
+pub fn start_view(args: &Args) -> anyhow::Result<crate::view::View> {
+    use crate::view::{View, ViewMode};
+    let mode = ViewMode::parse(&args.view).ok_or_else(|| {
+        anyhow::anyhow!(
+            "unknown view `{}` (external, bridge or periscope)",
+            args.view
+        )
+    })?;
+    Ok(View {
+        mode,
+        yaw: args.yaw.to_radians(),
+        pitch: args.pitch.to_radians(),
+        distance: args.distance.max(1.0),
+        look: args.look.to_radians().rem_euclid(std::f64::consts::TAU),
+        zoomed: args.zoom,
+        focus: args.focus.map(opensh_sim::UnitId),
+        ..View::default()
+    })
+}
