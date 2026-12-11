@@ -310,7 +310,8 @@ record ends after byte 16, with **no class name and no NUL** (Confirmed, parser 
 
 Subtype: `0xFFFFFFFF` = named behaviour controller (class name set); `1, 2, 4, 5` = animation
 tracks (empty class name, see [anm.md](anm.md)); `1000` (`StaticObject`), `1001`
-(`ParticleGenerator`), `0` (empty name) occur rarely in `.dat`.
+(`ParticleGenerator`), `0` (empty name) occur rarely in `.dat`. The 17 empty-name sub-0
+controllers (stock 5) are kind-0 scalar animation tracks ([anm.md](anm.md)).
 
 ### 6 — controller data (Confirmed framing)
 

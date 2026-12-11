@@ -5,7 +5,7 @@
 | **Status** | Grammar and framing Confirmed. Per-class schemas Confirmed structurally (stock 100% of property-tree bodies parse); value meanings Likely or Unknown as marked per class. |
 | **Provenance** | Byte inspection (2026-12-11) of every `.dat .sim .zon .dsd .val .cam .anm` in `assets/{stock,oae,gwx}/data` with throw-away Python (kept under `tools/local/analysis/controllers/`, gitignored). Schemas were inferred from the data of all three sets, then every body was re-parsed strictly with them. Cross-checks against `.cfg`, `.sdl`, `*_menu.txt` and the manual notes are cited per class. No outside documentation. |
 | **Files** | 180126 type-6 bodies over all sets ; 74184 are property trees of 159 classes, the rest are `LipsSyncMng` (87438), animation tracks/`AnimationObject` and `StateMachineClass`. Home extensions: [sim.md](sim.md), [zon.md](zon.md), [dsd.md](dsd.md), [val.md](val.md), [cam.md](cam.md), [anm.md](anm.md); this note holds the `.dat` classes. |
-| **OpenSH parser** | headers and raw bodies in `opensh-formats::scene`; typed property-tree reader not yet (the schemas below are its specification) |
+| **OpenSH parser** | headers and raw bodies in `opensh-formats::scene`; typed bodies in `opensh-formats::controllers` (`decode`): property trees driven by the schemas below (transcribed in `controllers/schema_table.rs`), lip-sync, `AnimationObject` and track bodies; real-data test `tests/real_controllers.rs` (see "OpenSH reader check") |
 
 The record framing, ids and the type-10 header / type-6 data pairing are in [dat.md](dat.md). This note
 documents what is *inside* type-6 bodies and which classes exist.
@@ -37,10 +37,14 @@ array  := item*                                        ; unnamed elements, each 
   GenHeightControl = 1000; BumpMap, ParticleGenerator, WaterReflection, VisibleUnderWater, Fog, Float = 1001). For
   `ParticleGenerator` the 112 subtype-1001 bodies are exactly the bodies having `DepthTestBias`, `UseInteriorStencilTest` and
   `TimeToStart` (none of the other 2384); `WaterReflection` 1001 lacks `MaxVisDistance` (0 of 26 vs 40% of the others). So the
-  subtype is a class revision marker (our note, Likely). 17 `.dat` headers have an empty class name and subtype 0.
-- Markers: nine classes (`VisualDamageManager`, `RangeFog`, `DisableTransparentSorting`, `Moon`, `Sun`, `InteriorSMProxy`,
-  `InsertLight`, `GlobalWind`, `ArcherGlass`) have a type-6 body shorter than a property tree (no class header inside); the
-  type-10 record alone identifies them.
+  subtype is a class revision marker (our note, Likely). 17 `.dat` headers have an empty class name and subtype 0: they are
+  scalar keyframe tracks (see "Non-tree bodies").
+- Markers: eight classes (`VisualDamageManager`, `RangeFog`, `DisableTransparentSorting`, `Moon`, `Sun`, `InteriorSMProxy`,
+  `InsertLight`, `GlobalWind`) have **no type-6 record at all** (stock 22 controllers; the OpenSH reader check found no data
+  record for any of them); the type-10 record alone identifies them. Correction (OpenSH reader, 2026-12-11): `ArcherGlass` is
+  not a marker: its one OAE body is a property tree whose class header reads `SpecularMask`, with no properties. Mods also
+  have a few controllers of other classes without a data record (OAE 12: `WaterReflection` 6, the zones class 2,
+  `DynamicShadowCast`, `ShipWake`, `obj_Turret` 1 each; GWX 18: `VisibleUnderWater` 8, `WaterReflection` 9, `obj_Turret` 1).
 
 ## Leaf encodings (Confirmed unless noted)
 
@@ -85,6 +89,49 @@ tree is ambiguous once the schema is known, and nothing was left over. Optional-
 - **`AnimationObject`** and the keyframe tracks: [anm.md](anm.md).
 - **`StateMachineClass`**: large bodies (record subtype 0xFFFFFFFF, target 0) holding named states and transitions as strings
   and ids; layout Unknown. Referenced by name via `StateMachineCtl.GraphName` and `StateMachineWrapper.GraphName`.
+- **Scalar tracks** (Confirmed sizes, OpenSH reader 2026-12-11): the 17 type-10 headers with an empty class name and subtype 0
+  (stock 5, OAE 7, GWX 5; `Library` material/light files) target light nodes. Body after the 16 common bytes: `u16` kind word
+  `0x0200` (kind 0, flag byte 0x02), `u16` key count `c`, then `c × (f32 time, f32 value)`; n = 20 + 8c in all 17. Times step by
+  1/30 or 0.25 from 0; the animated quantity is Unknown (light intensity, Likely from the targets' names).
+- **Named tracks** (OAE only): `PositionKeyFrames` (subtype 1, 2), `RotationKeyFrames` (subtype 2, 1) and
+  `KeyFrameAnimStartParams` (subtype 4, 2) are not property trees: their bodies are kind 1/2/4 tracks exactly as in
+  [anm.md](anm.md). These three classes are not in the catalogue below.
+- **Empty-name trees** (OAE only): 7 controllers in two `Library` flag files have an empty type-10 class name and subtype
+  0xFFFFFFFF; their bodies are `WaterReflection` property trees (class from the body header; all strict).
+- **Lip-sync reading**: the bytes after the name equally read as `(f32 time, i32 shape)` pairs starting at time 0 (the `u32 0`
+  being the first time); both readings fit all bodies. The OpenSH reader follows the layout above (Open question).
+
+## OpenSH reader check (2026-12-11)
+
+`tests/real_controllers.rs` decodes every controller of every container file with `opensh-formats::controllers::decode`
+(release build: about 0.1 / 0.2 / 0.2 s for stock / OAE / GWX on top of the scene parse). Counts are controllers (a
+controller with two data records counts once). Property trees, strict / total:
+
+| Set | .dat | .sim | .zon | .dsd | .val | .cam | all |
+|-----|------|------|------|------|------|------|-----|
+| stock | 5499/5499 | 1733/1733 | 1661/1661 | 1238/1238 | 1149/1149 | 1048/1048 | 12328/12328 |
+| OAE | 14536/14541 | 5306/5306 | 4726/4726 | 2923/2923 | 4159/4159 | 1082/1082 | 32732/32737 |
+| GWX | 11830/11832 | 5047/5047 | 4716/4716 | 2697/2697 | 3802/3802 | 1033/1034 | 29125/29128 |
+
+Reconciliation with the table above: stock is identical. OAE `.dat` adds the 7 empty-name `WaterReflection` trees (strict),
+`ArcherGlass` (class header mismatch) and one `FastParticleGenerator`; GWX `.dat` adds the same `FastParticleGenerator`. That
+`FastParticleGenerator` body (particle library, OAE and GWX) has a wrong inner length (`L1` = 2274 with 1426 bytes following);
+the rest of it parses strictly. The GWX `.cam` difference is one `Focusable3DObj` controller in an interior file with **two**
+data records (both complete trees, differing in `Tooltip` and `Hide`); the reader decodes the first and flags the second. The
+4 `ParticleGenerator` exceptions are reproduced (OAE 3, GWX 1). The "1 GWX `.sim` body with a mismatching class header" above is
+not reproduced: every GWX `.sim` body parses strictly; the earlier count likely meant the `.dat` `FastParticleGenerator`. One
+OAE `.sim` `wpn_Cannon` body (an aircraft) has `L0` = length − 2 (two bytes missing) and is kept raw.
+
+Other bodies (stock / OAE / GWX): `LipsSyncMng` phrases 29155 / 29128 / 29155, all within the layout and ranges above (shape -1
+or 1..8, times non-decreasing, the `u32` after the name 0); `AnimationObject` 427 / 576 / 504; `StateMachineClass` 22 / 72 / 53;
+tracks position 1407 / 1704 / 1609, rotation 1498 / 1769 / 1792, transform 1508 / 1876 / 1844, morph 486 / 814 / 512 (11 per set
+do not follow the morph size rule and keep their frame bytes raw), scalar 5 / 7 / 5. No decode errors.
+
+Lists of strings with empty elements: 115 / 264 / 443, and in all but one (OAE) the elements alternate name, one-byte empty
+element, as stated in the grammar.
+
+Type correction: `WaterInteraction.CreateObject` was listed as `u32[2]`; it is an `id (8)` link as its description says (same 8
+bytes; the reader decodes it as an id).
 
 ## Cross-reference checks (counts, all sets unless noted)
 
@@ -1684,7 +1731,7 @@ No properties.
 | Property | Type | Values |
 |---|---|---|
 | `StopAllParticles` | bool | true 3587 / 4161 |
-| `CreateObject` | u32[2] | -2129706950..2141743746; -2076228220..2106714933 |
+| `CreateObject` | id (8) | link (effect node; 3572 of 4161 resolve) |
 | `WorldLink` | bool | true 557 / 4161 |
 | `Depth` | f32 | -10.09..0.15 |
 | `DeleteMe` | bool | true 576 / 4161 |
@@ -1751,3 +1798,7 @@ grow strongly in mods (`WaterReflection` 803 -> 4641 / 2569, `WaterInteraction` 
 - Colour byte order (`0xRRGGBBAA` is inferred).
 - Whether the class-revision subtypes 1000/1001 add anything beyond `ParticleGenerator`'s three properties.
 - Four malformed mod `ParticleGenerator` bodies: whether the original reader tolerates them.
+- Lip-sync key order: (shape, time) after a `u32 0`, or (time, shape) pairs from time 0 (both fit the bytes).
+- What the scalar tracks (kind 0, on light nodes) animate; the flag byte 0x02.
+- Whether the original tolerates the mod bodies with broken framing (`FastParticleGenerator` `L1`, the truncated `wpn_Cannon`)
+  and which of the two `Focusable3DObj` data records it uses.
