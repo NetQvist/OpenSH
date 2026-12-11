@@ -33,6 +33,9 @@
 - Auto-exposure (2026-12-11): GPU luminance histogram, trimmed log average, partial
   adaptation (strength 0.6) and eye-like temporal adaptation; no CPU readback in the frame;
   instant (deterministic) without a frame delta time; Manual mode reproduces the old output.
+- Ocean wave model (2026-12-11): `opensh-ocean` (ADR 0015): spectrum, own FFT, choppy
+  cascades and a direct sampler for the simulation; textbook H_s/T_p verified; 3 × 256²
+  evaluates in about 5 ms on 16 threads. Not yet rendered.
 - Animation v1 (2026-12-11): node keyframe clips from controller tracks (427/576/504 clips
   load and sample in stock/OAE/GWX; pivot and quaternion rules verified against node
   transforms). Units bind their gun traverse/elevation clips through `ExtAnimCtl`; the viewer

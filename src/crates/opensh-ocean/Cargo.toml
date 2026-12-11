@@ -1,0 +1,17 @@
+[package]
+name = "opensh-ocean"
+description = "Layer 0: the ocean wave model shared by simulation (buoyancy, sensors) and rendering."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+
+[lints]
+workspace = true
