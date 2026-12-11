@@ -10,3 +10,6 @@ described in `notes/formats/`; docs here link there rather than repeating them.
 | `status.md` | What works, what's in progress, next steps. |
 | `roadmap.md` | Phases; deferred features (video, multiplayer, mission editor) and what is designed for them now. |
 | `decisions/` | Architecture decision records. |
+| `rendering.md` | Renderer design, passes, viewer. |
+| `world.md` | `opensh-world`: terrain database, heights, coastlines, sea regions. |
+| `astronomy.md` | Sun and moon positions, moon phase, twilight (`opensh-core::astro`). |

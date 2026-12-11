@@ -1,0 +1,21 @@
+[package]
+name = "opensh-world"
+description = "Layer 2: the world from the original data: terrain database, coastlines, sea regions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+opensh-core.workspace = true
+opensh-formats.workspace = true
+opensh-vfs.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+image.workspace = true

@@ -1405,6 +1405,21 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "opensh"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "glam",
+ "image",
+ "opensh-assets",
+ "opensh-core",
+ "opensh-ocean",
+ "opensh-render",
+ "opensh-sim",
+ "opensh-vfs",
+ "tracing",
+ "tracing-subscriber",
+ "winit",
+]
 
 [[package]]
 name = "opensh-assets"
@@ -1415,6 +1430,13 @@ dependencies = [
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "opensh-core"
+version = "0.1.0"
+dependencies = [
+ "glam",
 ]
 
 [[package]]
@@ -1438,6 +1460,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensh-ocean"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "image",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "opensh-render"
 version = "0.1.0"
 dependencies = [
@@ -1449,6 +1480,19 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "wgpu",
+]
+
+[[package]]
+name = "opensh-sim"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "opensh-assets",
+ "opensh-core",
+ "opensh-formats",
+ "opensh-vfs",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -1473,6 +1517,19 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "winit",
+]
+
+[[package]]
+name = "opensh-world"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "image",
+ "opensh-core",
+ "opensh-formats",
+ "opensh-vfs",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

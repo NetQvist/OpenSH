@@ -15,10 +15,12 @@
 //! | [`off`] | bitmap fonts | `off.md` |
 //! | [`rl`] | terrain run-length data | `rl.md` |
 //! | [`raw`] | raw terrain/height data | `raw.md` |
+//! | [`bfd`] | terrain archive: index and per-cell land mask/relief | `bfd.md` |
 
 mod error;
 mod reader;
 
+pub mod bfd;
 pub mod container;
 pub mod controllers;
 pub mod ini;

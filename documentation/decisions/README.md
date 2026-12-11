@@ -18,3 +18,4 @@ new one. Name: `NNNN-short-title.md`.
 | 0011 | Math, GPU and image dependencies; engine frame | Accepted |
 | 0012 | Historical reference sources allowed (amends 0005) | Accepted |
 | 0013 | Simulation math: accuracy and performance | Accepted |
+| 0014 | World coordinates: the data's flat map metres, f64 `WorldPos`, f32 local frames | Accepted |

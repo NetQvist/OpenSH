@@ -5,7 +5,7 @@
 | **Status** | Confirmed (container, packing, tile addressing, grid sizes); Likely (data semantics: relief byte and land mask) |
 | **Provenance** | Bytes of `data/Terrain/Data/TerrainData.BFI` and `.BFD` in all three data sets; decoded entries cross-checked with `Maps/Map2/21600_10800.raw`, with each other (tile overlaps) and with `Terrain/TerMaps.cfg`. Rendered decoded world and a Brittany cell and recognised the coastline. |
 | **Files** | One pair per set: stock `Terrain/Data/TerrainData.{BFD,BFI}` (247,354,382 + 3,564,004 bytes); GWX same path (247,370,280 + 3,564,004); OAE `Terrain/data/TerrainData.{BFD,BFI}` (lower-case `data` folder; 252,843,013 + 3,564,004). Directory `Terrain/Pal/` exists but is empty in all sets. |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::bfd` (`BfdIndex`, `CellId`, `decode_mask`, `decode_relief`; index only, cells decoded on demand from byte ranges); `opensh-world::TerrainDatabase` (positional reads, `TerrainCell`, coastlines). Tests `real_bfd`, `real_world`. |
 
 This is the high resolution `Map3` of `TerMaps.cfg` (`Format=data`, 216000 x 108000 samples,
 `Tiles=360,180`, zoom levels 200 down to 1). The `Map1`/`Map2` low resolution rasters are `raw.md`;
@@ -60,21 +60,37 @@ values 0 (sea) and 1 (land) only. 601 = 600 pixels + 1: the last column/row dupl
 column/row of the east/south neighbour (396/396 random neighbour pairs identical). Cell mask
 statistics (stock): 38,789 all-sea, 19,382 all-land, 6,629 mixed (coast). A rendered Brittany cell
 (`W005N049`) shows the coast with rias and islands clearly at ~200 m (nominal) resolution.
-Confidence: Confirmed (data), Likely (that it is *the* land/sea mask; it is 0/1 only).
+Confidence: Confirmed (data), Likely (that it is *the* land/sea mask).
+**OAE uses a third value, 255** (parser check of all cells, 2026-12-11; stock and GWX: 0/1
+only). It occurs in 15 OAE cells. Nine cells around western Lake Ontario and eastern Lake Erie
+(lon -81..-78, north edge 43..45) hold 130,096..361,201 pixels of 255 each. Rendered, the 255
+pixels are exactly the land there, while the lakes, the Welland canal and rivers are 0. In
+stock and GWX that cell is all land (lakes are land in stock). So OAE turned the lakes into
+water and wrote their surroundings with 255 instead of 1. The other six cells have 1..282
+pixels of 255 (17 and 282 near Brest). Meaning: land (Likely); the loader treats any
+non-zero value as land.
 
 ### RS.RL — relief (126 x 126)
 Decoded with the `.RL` byte codec (`rl.md`): 15,876 = 126 x 126 bytes, row-major, north first.
 - Scale: the same 8-bit relief scale as `Map2`/`Map1` (`raw.md`). Cell means equal 1-degree block means of
   `Map2` to 0.17 on average; sea level is value ~46 (sea pixels peak at 46, 208,811 of the sampled
   sea samples; land mostly >= 48), values below 46 are sea floor depth (continental shelf 20-45),
-  0 is deep ocean; land rises to 249. Mapping to metres: unknown (probably non-linear).
+  0 is deep ocean; land rises to 255 (see below). Mapping to metres: unknown (probably non-linear).
 - Sample spacing: **5 mask pixels** (= 120 samples per degree). Adjacent cells overlap by **6
   samples** (columns 120..125 of a cell equal columns 0..5 of the east neighbour; same for rows
   to the south; 396/396 random pairs identical). The best alignment against the mask puts sample
   index *r* at mask coordinate 5 x (r - 2) (agreement 99.87% of coastal samples vs 99.6% for offset 3);
   so the cell's own samples are indices 2..122 (121 samples, west/north edge to east/south edge)
   with 2 apron samples before and 3 after. Likely, off-by-one not excluded.
-- A sea-only cell is 256 bytes (header 4 + 125 runs of 127 zeros + one literal zero): 33,881 stock cells.
+- A sea-only cell is 256 bytes (header 4 + 125 runs of 127 zeros + one literal zero).
+  Parser count over all stock cells (`real_bfd`, 2026-12-11): 34,767 relief entries are 256
+  bytes long and 33,876 decode to all zeros (an earlier count gave 33,881); 34,636 cells have one value
+  throughout (e.g. all 46 or a flat land value). OAE: 34,732 / 33,841.
+- **Values reach 255** in the fine grid (stock): 49 samples of 255 and 39 of 254, all in
+  Himalaya/Karakoram cells (255 in the cells with west edge 83..88 E and north edge 28..29, and in
+  the cell 76 E / north edge 36);
+  `Map1` stops at 252 because of its averaging. So the byte saturates at the highest
+  peaks (Confirmed).
 
 Compared with `Map2` (60 samples/degree) the RS grid is twice as fine but is not a point
 sampling of it (mean abs diff 0.7 after 2x2 averaging); `Map2` is probably a separately
@@ -182,7 +198,7 @@ Snow, Stone (01-05). OAE: 32 files (adds `HSand01`, `HRock01`, `HRock02` for ter
 ## Open questions
 - Exact height-to-metres mapping of the relief byte (compressive, see above); how `RS` and `MK`
   are combined at runtime (mask used as a cut-out of the relief mesh?).
-- Exact placement of RS sample 0 relative to the cell edge (offset 2 vs 3).
+- Exact placement of RS sample 0 relative to the cell edge (offset 2 vs 3). The parser uses 2.
 - Meaning of `TransparencyStart/End`; exact use of each `ZoomLevels` entry.
-- The mask is strictly 0/1 in the sampled and token-level checks, although the `.RL2` codec could
-  carry 0..255; whether other values are ever meant (e.g. lakes) is unknown.
+- The mask is strictly 0/1 in stock and GWX. OAE also uses 255 for land (see the land mask
+  section). Does the original engine treat 255 differently from 1?

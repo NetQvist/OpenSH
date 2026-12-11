@@ -1,0 +1,13 @@
+[package]
+name = "opensh-core"
+description = "Layer 0: world coordinates (ADR 0013) and astronomy shared by simulation and rendering."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+
+[lints]
+workspace = true

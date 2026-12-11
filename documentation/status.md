@@ -28,6 +28,18 @@
   atmosphere with transmittance and multiple-scattering tables) with matching daylight
   (`Lighting::daylight`); bloom (glare) and a larger apparent sun disc; viewer sun, glare
   and shadow keys and flags (`documentation/rendering.md`).
+- Renderer frame graph (2026-12-11): one module per pass and an explicit ordered pass list
+  (shadow, forward + sky, bloom, tonemap); byte-identical output.
+- Astronomy (2026-12-11): `opensh-core::astro` (`astronomy.md`): sun and moon positions from
+  UTC and latitude/longitude (Meeus ch. 25/47, ΔT, nutation, parallax, refraction), moon
+  phase, day phase, sunrise/twilight events incl. polar day/night; within 0.003° (sun) of
+  Meeus' worked examples. Not yet wired into the sky.
+- Phase 2 world foundations (2026-12-11): ADR 0014 (world coordinates = the data's flat map
+  metres, f64 `WorldPos`, f32 `LocalFrame`); `opensh-core::coords`; `opensh-formats::bfd`;
+  `opensh-world` (`world.md`): terrain database (index ≈ 15–40 ms, 0.1–0.5 ms per cell,
+  parallel-safe), coastlines, sea regions, overview maps. Real-data groups `real_bfd` and
+  `real_world` pass on stock, OAE and GWX. Open: relief→metres scale, the gameplay distance
+  metric (black-box tests in ADR 0014).
 
 ## Next
 Phase 1 of `roadmap.md` (video playback, multiplayer and the mission editor are later
@@ -41,5 +53,7 @@ phases, but the roadmap lists what must be designed for them now).
 5. ~~`opensh-render` + `opensh-viewer`: headless render of a stock U-boat (milestone)~~ done.
 6. Phase 1 remainder: ~~try the viewer interactively~~ done; ~~first ADR 0009 passes
    (shadows, sky)~~ done; auto-exposure (the physically based sky makes shaded sides dark at
-   exposure 1); a small frame graph before the next pass (four passes now); node animation from the
-   controller tracks; then Phase 2 (world).
+   exposure 1); ~~a small frame graph~~ done; node animation from the controller tracks;
+   Phase 2 (world) started: ~~coordinates, terrain, coastlines~~, ~~astronomy~~ done; ocean.
+7. Vertical slice (Phase 3 start, `documentation/simulation.md`): one VIIC, one merchant,
+   torpedoes, played in the `opensh` executable.
