@@ -6,6 +6,7 @@
 //! - [`image_io`]: writing screenshots (PNG / JPEG).
 //! - [`scene`]: building a renderer scene from a unit.
 //! - [`options`]: renderer options from command-line values.
+//! - [`sea`]: wave grids for the ocean pass (worker thread or synchronous).
 //! - [`help`]: the F1 controls panel and the shared overlay colours.
 
 pub mod data;
@@ -14,3 +15,4 @@ pub mod image_io;
 pub mod logging;
 pub mod options;
 pub mod scene;
+pub mod sea;

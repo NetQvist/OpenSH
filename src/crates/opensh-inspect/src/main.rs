@@ -55,6 +55,9 @@ enum Command {
     Tga {
         /// Virtual path.
         path: String,
+        /// Also write the decoded image as PNG to this file (outside the data folders).
+        #[arg(long)]
+        png: Option<std::path::PathBuf>,
     },
 }
 
@@ -77,7 +80,7 @@ fn main() -> Result<()> {
         Command::Ini { path } => ini(&vfs, &path),
         Command::Records { path } => records(&vfs, &path),
         Command::Scene { path, full } => scene(&vfs, &path, full),
-        Command::Tga { path } => tga_info(&vfs, &path),
+        Command::Tga { path, png } => tga_info(&vfs, &path, png.as_deref()),
     }
 }
 
@@ -225,7 +228,7 @@ fn print_node(s: &Scene, id: ObjectId, depth: usize) {
     }
 }
 
-fn tga_info(vfs: &Vfs, path: &str) -> Result<()> {
+fn tga_info(vfs: &Vfs, path: &str, png: Option<&std::path::Path>) -> Result<()> {
     let data = vfs.read(path)?;
     let (h, img) = tga::decode_with_header(&data)?;
     println!(
@@ -238,5 +241,11 @@ fn tga_info(vfs: &Vfs, path: &str) -> Result<()> {
         if h.top_to_bottom() { "top" } else { "bottom" },
         data.len()
     );
+    if let Some(out) = png {
+        let rgba = image::RgbaImage::from_raw(img.width, img.height, img.rgba.clone())
+            .ok_or_else(|| anyhow::anyhow!("decoded size does not match the pixels"))?;
+        rgba.save(out)?;
+        println!("wrote {}", out.display());
+    }
     Ok(())
 }

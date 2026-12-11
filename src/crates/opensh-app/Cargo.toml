@@ -1,6 +1,6 @@
 [package]
 name = "opensh-app"
-description = "Shared application shell: logging, data roots, image output, unit scenes and the controls panel."
+description = "Shared application shell: logging, data roots, image output, unit scenes, the sea worker and the controls panel."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,7 @@ anyhow.workspace = true
 glam.workspace = true
 image.workspace = true
 opensh-assets.workspace = true
+opensh-ocean.workspace = true
 opensh-render.workspace = true
 opensh-vfs.workspace = true
 tracing.workspace = true

@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+image.workspace = true
 opensh-formats.workspace = true
 opensh-vfs.workspace = true
 tracing-subscriber.workspace = true

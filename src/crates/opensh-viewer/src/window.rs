@@ -8,16 +8,23 @@
 //! the frame rate. A model chosen in the search loads on a worker
 //! thread ([`crate::worker`]); the window stays responsive and the result arrives as a user
 //! event, which uploads it and swaps it in. A newer choice supersedes an older one.
+//!
+//! At sea ([`crate::seascape`]) the sea and effects clock runs in real time and the window
+//! redraws continuously (`T` pauses). The wave grids come from a worker thread
+//! ([`opensh_app::sea::SeaWorker`]), started the first time the sea is shown; each frame
+//! asks for the grids at the clock and draws the newest available, at most one behind.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use glam::Vec3;
+use opensh_app::sea::SeaWorker;
 use opensh_render::camera::DEFAULT_FOV_Y;
 use opensh_render::{
-    Camera, ExposureSettings, FlyCamera, FrameDesc, Lighting, Orbit, Renderer, SceneDesc,
-    UploadedScene, WindowSurface,
+    Camera, DrawInstance, ExposureSettings, FlyCamera, FrameDesc, Lighting, Orbit, Renderer,
+    SceneDesc, UploadedScene, WindowSurface,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -33,6 +40,7 @@ use crate::anim::Animator;
 use crate::library::{LoadedModel, ModelIndex, ModelLibrary};
 use crate::light::Sun;
 use crate::light::describe_exposure;
+use crate::seascape::{MAX_SPEED_KN, MAX_WIND, SeaView};
 use crate::ui::{Search, Ui};
 use crate::worker::{Done, LoadWorker};
 
@@ -49,6 +57,8 @@ const TURN_RATE: f32 = 1.5;
 const FLY_NEAR: f32 = 0.05;
 /// Longest frame time used for one movement step (avoids jumps after a stall).
 const MAX_STEP: f32 = 0.1;
+/// Longest wait for the first wave grids when the sea is switched on.
+const FIRST_SEA_WAIT: Duration = Duration::from_secs(2);
 /// Seconds between status-bar updates while an animation plays (the overlay is redrawn on
 /// the CPU, so not every frame).
 /// Seconds of continued redraws after a change, so the auto-exposure can finish adapting.
@@ -213,6 +223,13 @@ struct App {
     /// Last animation step and last status-bar update while playing.
     anim_clock: Option<Instant>,
     anim_status_at: Option<Instant>,
+    /// The sea, effects and the clock they run on.
+    sea: SeaView,
+    /// Wave grids worker (started when the sea is first shown) and its seed.
+    sea_worker: Option<SeaWorker>,
+    sea_seed: u64,
+    /// Last step of the sea clock while it runs.
+    sea_step: Option<Instant>,
     /// Compensation to restore when `X` switches back from manual to auto.
     auto_compensation: f32,
     /// Start of the previous frame (for the exposure's adaptation time step).
@@ -555,6 +572,16 @@ impl App {
                 run.window.request_redraw();
             }
             KeyCode::KeyP | KeyCode::Comma | KeyCode::Period => self.anim_key(code),
+            KeyCode::KeyO
+            | KeyCode::KeyK
+            | KeyCode::KeyL
+            | KeyCode::KeyV
+            | KeyCode::KeyY
+            | KeyCode::KeyT
+            | KeyCode::Digit1
+            | KeyCode::Digit2
+            | KeyCode::Digit3
+            | KeyCode::Digit4 => self.sea_key(code),
             KeyCode::KeyR => {
                 run.go_home();
                 run.update_title();
@@ -594,6 +621,109 @@ impl App {
         if let Some(run) = &self.running {
             run.window.request_redraw();
         }
+    }
+
+    /// Sea keys: `O` sea, `1`/`2` wind, `K` under way, `3`/`4` speed, `L` smoke, `V` fire,
+    /// `Y` torpedo hit, `T` pause the clock.
+    fn sea_key(&mut self, code: KeyCode) {
+        let s = &mut self.sea.settings;
+        let text = match code {
+            KeyCode::KeyO => {
+                s.ocean = !s.ocean;
+                None
+            }
+            KeyCode::Digit1 | KeyCode::Digit2 => {
+                let step = if code == KeyCode::Digit1 { -1.0 } else { 1.0 };
+                s.wind = (s.wind + step).clamp(0.0, MAX_WIND);
+                None
+            }
+            KeyCode::KeyK => {
+                s.under_way = !s.under_way;
+                None
+            }
+            KeyCode::Digit3 | KeyCode::Digit4 => {
+                let step = if code == KeyCode::Digit3 { -1.0 } else { 1.0 };
+                s.speed_kn = (s.speed_kn + step).clamp(0.0, MAX_SPEED_KN);
+                None
+            }
+            KeyCode::KeyL => {
+                s.smoke = !s.smoke;
+                None
+            }
+            KeyCode::KeyV => {
+                s.fire = !s.fire;
+                None
+            }
+            KeyCode::KeyY => {
+                let eye = self
+                    .running
+                    .as_ref()
+                    .map_or(Vec3::X, |r| r.camera().position);
+                self.sea.hit(eye.x - self.sea.hull.centre.x);
+                Some(format!("torpedo hit at t {:.1} s", self.sea.clock))
+            }
+            _ => {
+                self.sea.paused = !self.sea.paused;
+                self.sea_step = None;
+                None
+            }
+        };
+        self.ui.sea = self.sea_status();
+        self.ui.message = Some((text.unwrap_or_else(|| self.ui.sea.clone()), false));
+        if self.ui.message.as_ref().is_some_and(|(m, _)| m.is_empty()) {
+            self.ui.message = Some(("nothing at sea".into(), false));
+        }
+        self.ui.dirty = true;
+        self.redraw();
+    }
+
+    /// Status-bar text for the sea, e.g. "sea 15 m/s | 10 kn wake | smoke (paused)".
+    fn sea_status(&self) -> String {
+        let text = self.sea.settings.describe();
+        if self.sea.paused && !text.is_empty() {
+            format!("{text} (paused)")
+        } else {
+            text
+        }
+    }
+
+    /// Advances the sea clock, asks the worker for grids and sets the renderer's ocean and
+    /// effects. Returns true while the sea animates (keep redrawing).
+    fn step_sea(&mut self) -> Result<bool> {
+        if !self.sea.needs_prepare() {
+            self.sea_step = None;
+            return Ok(false);
+        }
+        let now = Instant::now();
+        if self.sea.animating() {
+            let dt = self
+                .sea_step
+                .map_or(0.0, |t| (now - t).as_secs_f32().min(MAX_STEP));
+            self.sea.clock += f64::from(dt);
+            self.sea_step = Some(now);
+        } else {
+            self.sea_step = None;
+        }
+        if self.sea.settings.ocean {
+            if self.sea_worker.is_none() {
+                self.sea_worker = Some(SeaWorker::spawn(self.sea_seed)?);
+            }
+            if let Some(w) = self.sea_worker.as_mut() {
+                w.update(self.sea.settings.sea_state(), self.sea.clock);
+                w.wait_first(FIRST_SEA_WAIT);
+            }
+        }
+        let Some(run) = self.running.as_ref() else {
+            return Ok(false);
+        };
+        let grids = self.sea_worker.as_ref().and_then(SeaWorker::latest);
+        self.sea.prepare(
+            &mut self.renderer,
+            &run.scene.instances,
+            run.scene.bounds.max.y,
+            grids,
+        )?;
+        Ok(self.sea.animating())
     }
 
     /// Animation keys: `P` play/pause, `,`/`.` previous/next clip.
@@ -663,10 +793,13 @@ impl App {
         let path = done.key.as_str();
         let uploaded = done.result.and_then(|loaded| {
             let scene = self.renderer.upload_scene(&loaded.scene)?;
-            Ok((scene, loaded.anim))
+            Ok((scene, loaded.anim, loaded.hull, loaded.ground))
         });
         match uploaded {
-            Ok((scene, anim)) => {
+            Ok((scene, anim, hull, ground)) => {
+                self.sea.hull = hull;
+                self.sea.ground = ground;
+                self.sea.hits.clear();
                 self.ui.anim = anim.as_ref().map(Animator::describe);
                 self.anim = anim;
                 self.anim_clock = None;
@@ -788,6 +921,13 @@ impl App {
     fn redraw_requested(&mut self, event_loop: &ActiveEventLoop) {
         let moved = self.step();
         let animating = self.step_animation();
+        let at_sea = match self.step_sea() {
+            Ok(on) => on,
+            Err(e) => {
+                self.fail(event_loop, e);
+                return;
+            }
+        };
         let Some(run) = self.running.as_mut() else {
             return;
         };
@@ -806,9 +946,15 @@ impl App {
             .last_frame
             .map(|t| now.duration_since(t).as_secs_f32().min(MAX_STEP));
         self.last_frame = Some(now);
+        let instances: &[DrawInstance] = if self.sea.needs_prepare() {
+            self.sea.instances()
+        } else {
+            &run.scene.instances
+        };
         let frame = FrameDesc {
             lighting: self.sun.lighting(),
             delta_time,
+            instances,
             ..run.scene.frame(run.camera())
         };
         let view = (
@@ -834,7 +980,10 @@ impl App {
             }
             Some(_) => true,
             None => {
-                animating || settling || (run.mode == Mode::Fly && any_moving(&self.input.keys))
+                animating
+                    || at_sea
+                    || settling
+                    || (run.mode == Mode::Fly && any_moving(&self.input.keys))
             }
         };
         if more {
@@ -861,8 +1010,10 @@ pub fn run(
         None => (None, None),
     };
     let open_search = args.unit.is_none() && !args.demo && index.is_some();
+    let sea = args.sea_view(&loaded, Vec3::X);
     let mut ui = Ui {
         help: args.show_controls,
+        sea: sea.settings.describe(),
         model: args.unit.clone().unwrap_or_else(|| "demo scene".into()),
         library_size: index.as_ref().map_or(0, ModelIndex::len),
         ..Ui::default()
@@ -897,6 +1048,10 @@ pub fn run(
             opensh_render::BloomSettings::default().strength
         },
         anim: loaded.anim,
+        sea,
+        sea_worker: None,
+        sea_seed: args.sea_seed,
+        sea_step: None,
         anim_clock: None,
         anim_status_at: None,
         auto_compensation: args.exposure_settings().compensation_ev,

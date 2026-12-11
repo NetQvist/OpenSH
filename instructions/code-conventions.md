@@ -34,6 +34,8 @@ add it here in the same change; remove rules that no longer hold.
 | sRGB-correct mip chains | `mipmap::generate` | `opensh-render` |
 | Test meshes | `primitives::{quad, cuboid, uv_sphere}` | `opensh-render` |
 | Debug/tool text and panels over a frame | `overlay::OverlayCanvas` + `Renderer::set_overlay` | `opensh-render` |
+| CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `map_draw::Canvas` (move to `opensh-ui` when it exists) | `opensh` |
+| Map plane ↔ latitude/longitude, map camera, scale bars, grid steps | `map_view::{MapFrame, MapCamera}` | `opensh` |
 | First-person camera | `camera::FlyCamera` (`from_orbit`/`to_orbit`) | `opensh-render` |
 | Engine-neutral render input, screenshot image | `scene::SceneDesc`, `RgbaImage` | `opensh-render` |
 | Sun/sky lighting, sky radiance, sun direction from degrees | `Lighting::daylight`, `sky::{radiance, sun_at, sun_direction}` (one atmosphere model; `atmosphere.wgsl` mirrors it) | `opensh-render` |
@@ -46,6 +48,7 @@ add it here in the same change; remove rules that no longer hold.
 | Logging setup in a binary | `logging::init_logging` | `opensh-app` |
 | Open data roots from flags / `OPENSH_DATA` | `data::{open_vfs, try_open_vfs}` | `opensh-app` |
 | Write a screenshot (PNG/JPG) | `image_io::save_image` | `opensh-app` |
+| Wave grids for the ocean pass: worker thread (window) or synchronous (stills), upload once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (the game's `sea.rs` still has its own copy; switch it over) | `opensh-app` |
 | Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
 | F1 controls panel | `help::draw_help` | `opensh-app` |
 | Renderer options from flags | `options::renderer_options` | `opensh-app` |

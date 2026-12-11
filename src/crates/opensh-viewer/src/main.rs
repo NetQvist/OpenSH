@@ -2,8 +2,10 @@
 //! with an orbit camera. Thin: argument parsing and wiring; logic lives in `opensh-render`.
 
 mod anim;
+mod hull;
 mod library;
 mod light;
+mod seascape;
 mod ui;
 mod window;
 mod worker;
@@ -13,6 +15,7 @@ use library::{LoadedModel, ModelLibrary};
 use opensh_app::image_io::save_image;
 use opensh_app::logging::init_logging;
 use opensh_app::options::bloom_with_strength;
+use seascape::{SeaSettings, SeaView};
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -22,7 +25,7 @@ use clap::Parser;
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
 use opensh_render::{
     BackendChoice, BloomSettings, ExposureSettings, FrameDesc, Renderer, RendererOptions,
-    SceneDesc, ShadowSettings, demo,
+    SceneDesc, ShadowSettings,
 };
 
 /// Command-line arguments.
@@ -119,6 +122,38 @@ pub struct Args {
     /// starts paused there.
     #[arg(long)]
     anim_time: Option<f64>,
+    /// Show the sea (it replaces the demo's ground plane); the model rides its waves.
+    #[arg(long)]
+    ocean: bool,
+    /// Wind speed in m/s (wave height, whitecaps, smoke drift).
+    #[arg(long, default_value_t = 5.0)]
+    wind: f64,
+    /// Compass heading the wind blows towards, in degrees (the model heads north, 0).
+    #[arg(long, default_value_t = 60.0, allow_negative_numbers = true)]
+    wind_heading: f64,
+    /// Wave field seed (the same seed and time give the same sea).
+    #[arg(long, default_value_t = 1)]
+    sea_seed: u64,
+    /// Under way: the model moves through the water at --speed and leaves a wake.
+    #[arg(long)]
+    wake: bool,
+    /// Speed in knots when under way.
+    #[arg(long, default_value_t = 10.0)]
+    speed: f64,
+    /// Funnel smoke (from the funnel nodes found in the model, else above the hull).
+    #[arg(long)]
+    smoke: bool,
+    /// A fire on deck, forward of midships.
+    #[arg(long)]
+    fire: bool,
+    /// A torpedo hit (water column and explosion at the hull side facing the camera) at
+    /// this time on the sea clock, in seconds; repeatable.
+    #[arg(long, allow_negative_numbers = true)]
+    hit: Vec<f64>,
+    /// The sea and effects clock in seconds: the moment a screenshot shows; the window
+    /// starts there and runs on.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    time: f64,
 }
 
 impl Args {
@@ -146,6 +181,37 @@ impl Args {
         settings
     }
 
+    /// The sea and effects the flags ask for.
+    fn sea_settings(&self) -> SeaSettings {
+        SeaSettings {
+            ocean: self.ocean,
+            wind: self.wind.clamp(0.0, seascape::MAX_WIND),
+            wind_heading: self.wind_heading,
+            seed: self.sea_seed,
+            under_way: self.wake,
+            speed_kn: self.speed.clamp(0.0, seascape::MAX_SPEED_KN),
+            smoke: self.smoke,
+            fire: self.fire,
+        }
+    }
+
+    /// The sea view for a freshly loaded model; hits on the side facing `eye`.
+    fn sea_view(&self, loaded: &LoadedModel, eye: glam::Vec3) -> SeaView {
+        let mut sea = SeaView::new(
+            self.sea_settings(),
+            loaded.hull.clone(),
+            loaded.ground,
+            self.time,
+        );
+        let side = eye.x - loaded.hull.centre.x;
+        for &t in &self.hit {
+            sea.clock = t;
+            sea.hit(side);
+        }
+        sea.clock = self.time;
+        sea
+    }
+
     fn shadow_settings(&self) -> ShadowSettings {
         ShadowSettings {
             cascades: self.shadows,
@@ -161,10 +227,7 @@ impl Args {
 /// models).
 fn build_scene(args: &Args) -> Result<(LoadedModel, Option<ModelLibrary>)> {
     let mut library = ModelLibrary::open(args)?;
-    let demo = || LoadedModel {
-        scene: demo::demo_scene(),
-        anim: None,
-    };
+    let demo = LoadedModel::demo;
     let mut loaded = match (&args.unit, library.as_mut()) {
         _ if args.demo => demo(),
         (Some(unit), Some(lib)) => lib.loader.load(unit)?,
@@ -226,7 +289,7 @@ fn renderer_options(args: &Args) -> RendererOptions {
 
 fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let t0 = Instant::now();
-    let (LoadedModel { scene: desc, anim }, _) = build_scene(args)?;
+    let (loaded, _) = build_scene(args)?;
     let built = t0.elapsed();
     let mut renderer = Renderer::new(renderer_options(args))?;
     renderer.set_exposure_settings(args.exposure_settings());
@@ -237,23 +300,59 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
         renderer.msaa_samples()
     );
     let t1 = Instant::now();
-    let scene = renderer.upload_scene(&desc)?;
+    let scene = renderer.upload_scene(&loaded.scene)?;
     let upload = t1.elapsed();
     let aspect = args.width as f32 / args.height as f32;
-    let camera = initial_orbit(args, &desc, aspect).camera(scene.bounds.radius());
+    let camera = initial_orbit(args, &loaded.scene, aspect).camera(scene.bounds.radius());
+    let anim = loaded.anim.as_ref();
+    let mut sea = args.sea_view(&loaded, camera.position);
+    if sea.active() {
+        let t = Instant::now();
+        let grids = if args.ocean {
+            Some(opensh_app::sea::evaluate(
+                sea.settings.sea_state(),
+                args.sea_seed,
+                args.time,
+            )?)
+        } else {
+            None
+        };
+        let fft = t.elapsed();
+        let done = sea.prepare(
+            &mut renderer,
+            &scene.instances,
+            scene.bounds.max.y,
+            grids.as_ref(),
+        )?;
+        println!(
+            "sea: {} at t {:.1} s; wave grids {:.1} ms, set_ocean {:.2} ms, prepare total {:.1} ms",
+            sea.settings.describe(),
+            args.time,
+            fft.as_secs_f64() * 1e3,
+            done.ocean_upload.as_secs_f64() * 1e3,
+            t.elapsed().as_secs_f64() * 1e3,
+        );
+    }
 
     if args.show_controls {
         let mut ui = ui::Ui {
             help: true,
             model: args.unit.clone().unwrap_or_else(|| "demo scene".into()),
-            anim: anim.as_ref().map(Animator::describe),
+            anim: anim.map(Animator::describe),
             exposure: light::describe_exposure(&renderer.exposure_settings()),
+            sea: sea.settings.describe(),
             ..ui::Ui::default()
         };
         renderer.set_overlay(Some(&ui.draw(args.width, args.height)));
     }
+    let instances = if sea.active() {
+        sea.instances()
+    } else {
+        &scene.instances
+    };
     let frame = FrameDesc {
         lighting: args.sun().lighting(),
+        instances,
         ..scene.frame(camera)
     };
     let t2 = Instant::now();
@@ -292,10 +391,13 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
         stats.cpu_micros as f64 / 1e3,
     );
     println!(
-        "frame: {} draw calls, {} instances, {} triangles, {}x{}; shadows: {} cascades, {} draw calls; bloom: {} levels",
+        "frame: {} draw calls, {} instances, {} triangles ({} ocean), {} wakes, {} particles, {}x{}; shadows: {} cascades, {} draw calls; bloom: {} levels",
         stats.draw_calls,
         stats.instances,
         stats.triangles,
+        stats.ocean_triangles,
+        stats.wakes,
+        stats.effect_particles,
         image.width,
         image.height,
         stats.shadow_cascades,

@@ -571,6 +571,43 @@ on/off, `G` glare (bloom) on/off, `X` auto/manual exposure, `;`/`'` exposure com
 or model change so the auto-exposure can adapt; a model swap calls `reset_exposure`. The
 headless screenshot logs `read_exposure` after its second frame.
 
+**At sea** (viewer `seascape.rs`, `hull.rs`): the model can be shown on the ocean with its
+wake, funnel smoke, a fire and torpedo hits. Flags: `--ocean` (the sea; it replaces the
+demo's ground plane), `--wind <m/s>` (default 5; waves, whitecaps, smoke drift),
+`--wind-heading <deg>` (direction the wind blows towards, default 60), `--sea-seed` (default
+1), `--wake` (under way: the model moves at `--speed <kn>`, default 10, and leaves a wake),
+`--smoke`, `--fire`, `--hit <s>` (a torpedo hit at that clock time on the hull side facing
+the camera; repeatable), `--time <s>` (the sea and effects clock: the moment a screenshot
+shows, the window's start). Keys: `O` sea, `1`/`2` wind −/+1 m/s, `K` under way, `3`/`4`
+speed −/+1 kn, `L` smoke, `V` fire, `Y` torpedo hit now, `T` pause the clock; the state
+shows in the status bar. Without these flags and keys nothing changes (the default demo
+and unit screenshots are byte-identical to before).
+- *Frame*: the model stays at the origin heading north (−Z, the bow direction of the
+  models); the ocean's world origin moves under it at the ship's speed, so waves and the
+  world-anchored wake foam pass along the hull. Smoke gets zero source velocity and the
+  relative wind `w − v`, which gives exactly the world-frame plume seen from the ship;
+  hit effects drift aft at the ship's speed.
+- *Waterline*: ship models are built with the waterline at y = 0 (`notes/formats/dat.md`;
+  a merchant's wake node sits at y = 0 too). The hull rides the waves cosmetically: heave =
+  mean wave height over the waterplane (9 × 3 samples), pitch and roll = least-squares
+  slopes along and across it (roll halved). No hydrodynamics.
+- *Anchors*: funnels by node name — mount points `…dummy_funnel…`, else nodes whose last
+  `_` word is `Cos`, `Cosh` or `cos` + digits (found by listing stock ship nodes; the
+  `obj_Funnel` controller's `smoke` link would be exact once controller links resolve);
+  none found: above the hull centre. The fire burns a quarter length forward of the centre
+  at the deck height found by a vertical ray cast through the model's triangles. A hit is a
+  `WaterColumn` on the wave surface beside the hull (0.15 L aft of the centre) plus an
+  `Explosion` 5 m above it.
+- *Grids*: headless evaluates synchronously at `--time` (stills are reproducible to the
+  byte); the window uses the shared `opensh_app::sea::SeaWorker` thread, started when the
+  sea is first shown, and keeps redrawing while anything at sea is shown and the clock runs.
+- *Cost* (RTX 4090, 1280×720, a 150 m merchant): wave grids 16–23 ms synchronous per still
+  (worker thread in the window), `set_ocean` ≈ 2 ms per frame, ship motion and effects
+  input < 0.1 ms; 300 window frames with sea, wake, smoke, fire and a hit ran in under
+  3 s including start-up.
+- *Known*: at winds of 2 m/s and less the ocean shows large foam blotches over much of the
+  surface (renderer whitecap threshold; 3 m/s and above look right).
+
 **Overlay:** `opensh_render::overlay::OverlayCanvas` draws panels and 8×8 ASCII text
 (`font8x8`, ADR 0011) on the CPU; `Renderer::set_overlay` uploads it once and the tonemap
 pass composites it (straight alpha, top-left aligned) until replaced. Tools/debug only; the

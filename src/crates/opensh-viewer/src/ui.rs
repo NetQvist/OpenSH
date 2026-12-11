@@ -25,6 +25,18 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("G", "glare (bloom) on / off"),
     ("X", "auto / manual exposure"),
     ("; / '", "exposure compensation -0.5 / +0.5 EV (auto mode)"),
+    ("", "Sea and effects"),
+    ("O", "sea on / off (the model rides the waves)"),
+    ("1 / 2", "wind -1 / +1 m/s (waves, whitecaps, smoke drift)"),
+    ("K", "under way on / off (moves at the set speed, wake)"),
+    ("3 / 4", "speed -1 / +1 knot"),
+    ("L", "funnel smoke on / off"),
+    ("V", "fire on deck on / off"),
+    (
+        "Y",
+        "torpedo hit (water column, explosion) on the near side",
+    ),
+    ("T", "pause / run the sea and effects clock"),
     ("", "Animation (models with clips)"),
     ("P", "play / pause the current clip (loops)"),
     (", / .", "previous / next clip (rewinds)"),
@@ -86,6 +98,8 @@ pub struct Ui {
     pub anim: Option<String>,
     /// Exposure mode and compensation, e.g. "exposure auto -1.0 EV".
     pub exposure: String,
+    /// Sea and effects state, e.g. "sea 15 m/s | 10 kn wake" (empty: none).
+    pub sea: String,
     /// One-line message (load result, errors); `warn` colours it.
     pub message: Option<(String, bool)>,
     /// Total number of searchable models (0 = no data roots).
@@ -118,6 +132,11 @@ impl Ui {
                     x
                 } else {
                     c.text(x, ty, &format!("   {}", self.exposure), DIM, scale)
+                };
+                let x = if self.sea.is_empty() {
+                    x
+                } else {
+                    c.text(x, ty, &format!("   {}", self.sea), TITLE, scale)
                 };
                 let x = match &self.anim {
                     Some(a) => c.text(x, ty, &format!("   {a}"), TITLE, scale),

@@ -16,6 +16,7 @@ use opensh_vfs::Vfs;
 
 use crate::Args;
 use crate::anim::Animator;
+use crate::hull::HullInfo;
 
 /// A loaded model: the render scene and, if the model has clips, their playback.
 #[derive(Debug)]
@@ -24,6 +25,29 @@ pub struct LoadedModel {
     pub scene: SceneDesc,
     /// Animation playback (`None` without clips).
     pub anim: Option<Animator>,
+    /// Where smoke, fire and hits attach.
+    pub hull: HullInfo,
+    /// The scene's ground plane instance, hidden when the sea is shown.
+    pub ground: Option<usize>,
+}
+
+impl LoadedModel {
+    /// The procedural demo scene (its ground is the instance with the "ground" material).
+    pub fn demo() -> Self {
+        let scene = opensh_render::demo::demo_scene();
+        let ground = scene.instances.iter().position(|i| {
+            scene
+                .materials
+                .get(i.material)
+                .is_some_and(|m| m.label == "ground")
+        });
+        Self {
+            hull: HullInfo::from_bounds(scene.bounds()),
+            scene,
+            anim: None,
+            ground,
+        }
+    }
 }
 
 /// The model index and loader for the data roots.
@@ -102,6 +126,7 @@ impl ModelLoader {
             instances,
         } = load_unit_scene(&self.vfs, &mut self.cache, path, &self.options)?;
         let anim = Animator::new(&model, instances);
+        let hull = HullInfo::from_model(&model);
         eprintln!(
             "loaded {path}: {} parts, {} triangles, {} meshes, {} textures, {} clips in {:.2?}",
             model.parts.len(),
@@ -111,7 +136,18 @@ impl ModelLoader {
             anim.as_ref().map_or(0, |a| a.names().count()),
             start.elapsed()
         );
-        Ok(LoadedModel { scene, anim })
+        tracing::info!(
+            "{path}: {} funnel(s) found for smoke {:?}, fire at {}",
+            hull.funnels.len(),
+            hull.funnels,
+            hull.fire
+        );
+        Ok(LoadedModel {
+            scene,
+            anim,
+            hull,
+            ground: None,
+        })
     }
 }
 
