@@ -46,6 +46,7 @@ in Rust (x86-64) with wgpu, targeting Vulkan first. Stock data is the initial ta
 - `instructions/documentation-workflow.md` — notes, docs, ADRs, mistakes.md, milestone review.
 - `instructions/tools.md` — the tools folder and hooks.
 - `instructions/git.md` — commit conventions and hooks.
+- `instructions/format-analysis.md` — analysing data formats from the bytes only.
 - `instructions/agents.md` — subagent delegation; use Haiku/Sonnet where they fit.
 
 ## Session start checklist
