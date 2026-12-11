@@ -28,7 +28,7 @@ absolute (`instructions/paths.md`).
 
 ## Tests
 ```
-cargo test                                   # fixture tests (what CI runs)
+cargo test                                   # fixture tests (no game data needed)
 OPENSH_DATA=<data root> cargo test --release -- --ignored --nocapture   # real-data tests
 ```
 Real-data tests also use `OPENSH_DATA_OAE` / `OPENSH_DATA_GWX` when set; relative roots are

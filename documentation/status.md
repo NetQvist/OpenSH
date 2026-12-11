@@ -4,7 +4,7 @@
 - Repository, instructions, docs/notes structure (`instructions/`, `documentation/`,
   `notes/`, `tools/`, `mistakes.md`), GPL-3.0-or-later licence.
 - Cargo workspace with the `opensh` skeleton binary (prints its data root).
-- Tooling: guard hook for read-only data, forbidden-name checker + git hooks, CI on GitHub, decision records 0001–0005.
+- Tooling: guard hook for read-only data, forbidden-name checker + git hooks (no hosted CI since 2026-12-11), decision records 0001–0005.
 - Research data: data files and stock manuals only.
 - Original install available for black-box observation via `OPENSH_GAME`.
 - Background research (2026-12-11): gameplay overview from public pages (ADR 0007,

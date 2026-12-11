@@ -6,7 +6,7 @@ current when a new test group or tool is introduced.
 ## Tiers and grouping
 | Tier | What | Where / how marked | Run by default |
 |------|------|--------------------|----------------|
-| **unit** | Small, fast, synthetic fixtures (never original bytes) | `#[cfg(test)] mod tests` next to the code | yes (`cargo test`), CI |
+| **unit** | Small, fast, synthetic fixtures (never original bytes) | `#[cfg(test)] mod tests` next to the code | yes (`cargo test`) |
 | **real** | Parser/converter over every relevant file of the data sets, counts compared with the notes | `tests/real_<area>.rs`, every test `#[ignore]`, named `real_<area>_<what>` | no |
 | **gpu** | Headless render checks; skip cleanly without an adapter | `tests/gpu_<area>.rs`, named `gpu_<area>_<what>` | yes, but skip without GPU |
 | **stress / perf** | Large inputs, timings, soak runs, benchmarks | `tests/stress_<area>.rs` or `benches/`, `#[ignore]`, named `stress_<area>_<what>` | no |

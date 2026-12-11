@@ -14,9 +14,9 @@
 - While subagents work in parallel, stage **named files only**, never a folder
   (`git add path/to/dir/`) or `-A`: a folder can contain an agent's unfinished files. Check
   `git diff --cached --stat` before committing.
-- Remote: `origin` on GitHub, default branch `main`. Push only when the user asks. CI runs
-  `.github/workflows/ci.yml`; its name-check job needs the repository secret
-  `OPENSH_FORBIDDEN_NAMES` (skipped if unset).
+- Remote: `origin` on GitHub, default branch `main`. Push only when the user asks. There is no
+  hosted CI (GitHub Actions removed 2026-12-11 because of billing); don't add workflows
+  unless the user asks. The checks run locally: the git hooks and fmt, clippy and tests.
 - Never bypass hooks (`--no-verify`).
 - Small, focused commits; imperative subject (`formats: parse .tga headers`).
 - Never commit `assets/`, build output, or anything derived from original data or binaries.
