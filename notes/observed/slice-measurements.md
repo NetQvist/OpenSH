@@ -5,6 +5,18 @@
 | **Status** | Procedure sheet (no results yet); result tables below are to be filled in |
 | **Provenance** | Written 2026-12-11 from the manual notes (`notes/manual/controls.md`, `player-interface.md`, `officer-orders.md`, `torpedoes.md`, `torpedo-attacks.md`, `uboat-types.md`), `notes/content/rules-realism.md` and the HUD/station observations (`hud.md`, `stations.md`). Results are "user observation (date)". |
 
+## Priority (all optional)
+OpenSH runs on the config-file values plus documented guesses (`documentation/simulation.md`,
+"To measure" lists); every measurement here only replaces a guess. If you have time for a
+few, these change the play most, in order:
+1. **Crash dive**: time from surfaced at standard speed to periscope depth (item 5).
+2. **Turning circle** at flank, hard rudder, surfaced (item 3).
+3. **Merchant sinking**: hits needed and time from first hit to sunk, small merchant (item 8).
+4. **Torpedo reload** time of one bow tube, realistic reload on (item 6).
+5. **First sighting range** of a merchant in clear daylight (item 7).
+
+A single screenshot pair or a rough stopwatch time is already useful.
+
 ## Purpose
 OpenSH's first vertical slice is one Type VIIC, one merchant and torpedoes. We need measured
 numbers from the original to tune: engine response, turning, diving, torpedo run behaviour,
