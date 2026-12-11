@@ -22,5 +22,10 @@
 - A guard hook is a second line of defence, not the only one: where the OS can enforce a
   rule (ACLs on `assets/`), it should. Treat anything the hook cannot resolve (unknown
   variables, `$(...)`, `cd $x`) as touching protected paths.
+- Decide "mentions a path" by how the text is used: in a shell command every word may be a
+  path, but in a script body only path-shaped words and whole string literals are (prose in
+  a replacement string is not), and `$VAR` text is only an expansion where something
+  expands it. Block messages must say what matched (without expanded protected paths, which
+  can contain the original's name), so false positives can be diagnosed.
 - When fixing file encodings, convert only files that are not valid UTF-8, and grep for
   mojibake (`â€`, `Ã`) afterwards.

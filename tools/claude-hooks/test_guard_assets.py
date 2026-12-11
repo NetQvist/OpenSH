@@ -141,6 +141,18 @@ CASES = [
     ("PowerShell", "md assets\\new", B),
     ("PowerShell", "[IO.File]::Delete('assets\\x')", B),
     ("PowerShell", "Remove-Item (Join-Path $PWD 'assets' 'x')", B),
+    # data variables reached by bare name (no `$`)
+    ("PowerShell", "Remove-Item ([Environment]::GetEnvironmentVariable('OPENSH_GAME')) -Recurse", B),
+    ("Bash", "rm -rf \"$(printenv OPENSH_GAME)/x\"", B),
+    ("Bash", "cmd //c \"del %OPENSH_GAME%\\x\"", B),
+    ("Bash", "python - <<'EOF'\nimport os, shutil\nshutil.rmtree(os.environ['OPENSH_GAME'])\nEOF", B),
+    ("Bash", "python - <<'EOF'\nimport os\nos.remove(os.path.expandvars('$OPENSH_GAME/x'))\nEOF", B),
+    ("Bash", "python - <<'EOF'\nimport os\nos.remove(os.path.join('assets', 'x'))\nEOF", B),
+    ("Bash", "python - <<'EOF'\nfrom pathlib import Path\nPath('assets/x').write_text('')\nEOF", B),
+    ("Bash", "\"/tmp/venv/Scripts/python\" - <<'EOF'\nimport os\nos.remove('assets/x')\nEOF", B),
+    ("Bash", "bash <<'EOF'\nrm -rf $OPENSH_GAME/x\nEOF", B),
+    ("PowerShell", "$f = New-Object IO.FileInfo 'assets\\x'; $f.Delete()", B),
+    ("PowerShell", "$f = New-Object IO.FileInfo $env:OPENSH_GAME; $f.Delete()", B),
     # --- reads and unrelated work that must be allowed
     ("Bash", "ls assets/stock 2>/dev/null", A),
     ("Bash", "find assets -name '*.dat' | head", A),
@@ -197,6 +209,26 @@ CASES = [
     ("Bash", "sed -n '$=' assets/stock/a.cfg", A),
     ("Bash", "sed 's/a/b/I' assets/stock/a.cfg > out.txt", A),
     ("PowerShell", "Get-ChildItem assets\\stock", A),
+    # inline Python editing notes: prose words and literal `$OPENSH_GAME` text are not paths
+    # (false positives logged in mistakes.md)
+    ("Bash", "python - <<'EOF'\np='notes/README.md'\ns=open(p,encoding='utf-8').read()\n"
+             "s=s.replace('x','| `menu.md` | presentation assets, raw.md, env.md |')\n"
+             "open(p,'w',encoding='utf-8').write(s)\nEOF", A),
+    ("Bash", "python - <<'EOF'\np='instructions/original-install.md'\ns=open(p).read()\n"
+             "s=s.replace('a','`cp` the screenshots out of `$OPENSH_GAME` first')\n"
+             "open(p,'w').write(s)\nEOF", A),
+    ("Bash", "printenv OPENSH_GAME", A),
+    ("PowerShell", "[Environment]::GetEnvironmentVariable('OPENSH_GAME','User')", A),
+    ("Bash", "powershell.exe -Command \"[Environment]::GetEnvironmentVariable('OPENSH_GAME')\"", B),
+    ("Bash", "sed -i 's/x/std::env::var(\"OPENSH_DATA\")/' src/a.rs", A),
+    # PowerShell object variables (image conversion outside the protected roots)
+    ("PowerShell", "$src = \"C:\\tmp\\3.png\"\n$dst = \"C:\\tmp\\out\\3.jpg\"\n"
+                   "Add-Type -AssemblyName System.Drawing\n"
+                   "$img = [System.Drawing.Image]::FromFile($src)\n"
+                   "$p = New-Object System.Drawing.Imaging.EncoderParameters 1\n"
+                   "$p.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter "
+                   "([System.Drawing.Imaging.Encoder]::Quality), 90L\n"
+                   "$img.Save($dst, $p); \"$($img.Width)x$($img.Height)\"; $img.Dispose()", A),
     ("PowerShell", 'Get-Content "$env:OPENSH_GAME\\x.log" | Select-String error', A),
 ]
 

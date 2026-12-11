@@ -36,6 +36,7 @@ beyond the rules above; our own code and tools must never write to protected pat
 (instructions/assets.md).
 """
 import fnmatch
+import functools
 import itertools
 import json
 import os
@@ -68,18 +69,21 @@ def env_values(name: str) -> list[str]:
     return out
 
 
-def load_roots() -> list[Path]:
-    roots = [(ROOT / "assets").resolve()]
+def load_roots() -> tuple[list[Path], list[str]]:
+    """Roots and a printable label for each. Labels never contain the expanded path: the
+    install path holds the original game's name, and block messages end up in logs."""
+    roots, labels = [(ROOT / "assets").resolve()], ["assets/"]
     for name in PROTECTED_VARS:
         for p in env_values(name):
             try:
                 roots.append(Path(p).resolve())
+                labels.append("$" + name)
             except (OSError, ValueError):
                 continue  # unusable value: ignore it, assets/ stays protected
-    return roots
+    return roots, labels
 
 
-ROOTS = load_roots()
+ROOTS, ROOT_LABELS = load_roots()
 EXTRA = ROOTS[1:]  # used by the self-test
 
 
@@ -103,6 +107,8 @@ def win_path(t: str) -> str:
     return drive + "\\".join(parts)
 
 
+@functools.lru_cache(maxsize=4096)  # one command repeats the same words many times;
+# resolve() costs a filesystem call each (most of the hook's run time).
 def norm_path(tok: str, cwd: Path) -> Path | None:
     """Resolve a token that may be a path (bash /c/x, C:\\x, ~, relative). None if not a path."""
     t = tok.strip().replace('"', "").replace("'", "")
@@ -123,12 +129,27 @@ def norm_path(tok: str, cwd: Path) -> Path | None:
         return None
 
 
-def is_protected(p: Path | None) -> bool:
+def root_label(p: Path | None) -> str | None:
+    """Label of the protected root that p is (or is under), else None."""
     if p is None:
-        return False
+        return None
     s = str(p).lower()
-    return any(s == str(r).lower() or s.startswith(str(r).lower().rstrip("\\/") + os.sep)
-               for r in ROOTS)
+    for r, label in zip(ROOTS, ROOT_LABELS):
+        if s == str(r).lower() or s.startswith(str(r).lower().rstrip("\\/") + os.sep):
+            return label
+    return None
+
+
+def is_protected(p: Path | None) -> bool:
+    return root_label(p) is not None
+
+
+def mask_roots(text: str) -> str:
+    """Replace expanded protected roots (any slash form) by their labels, for messages."""
+    for r, label in sorted(zip(ROOTS[1:], ROOT_LABELS[1:]), key=lambda x: -len(str(x[0]))):
+        pat = re.escape(str(r)).replace(r"\\", r"[\\/]+")
+        text = re.sub(pat, lambda _m, lb=label: lb, text, flags=re.I)
+    return text
 
 
 def tokens(text: str) -> list[str]:
@@ -193,13 +214,64 @@ def glob_words(text: str) -> list[str]:
     return out
 
 
-def touches(text: str, cwd: Path, code: bool = False) -> bool:
-    """code=True: text is a program (heredoc body), not shell words, so no glob matching."""
-    if DATA_VAR_RE.search(text) or DYNAMIC in text or SUBST in text:
-        return True
-    if any(is_protected(norm_path(t, cwd)) for t in tokens(text)):
-        return True
-    return not code and any(glob_may_touch(t, cwd) for t in glob_words(text))
+# A data variable's bare name: [Environment]::GetEnvironmentVariable('OPENSH_GAME'),
+# os.environ["OPENSH_GAME"], printenv OPENSH_GAME, %OPENSH_GAME% all reach the install
+# without a `$`.
+ENV_NAME_RE = re.compile(r"(?i)(?<![A-Za-z0-9])OPENSH_(GAME|PROTECTED|DATA\w*)\b")
+# The bare name counts only next to a way of reading an environment variable; elsewhere it
+# is prose or code text (docs, Rust's std::env::var("OPENSH_DATA") in a sed edit). In a
+# script (Python/Node heredoc) the same applies to `$OPENSH_GAME`, which only a shell expands.
+ENV_ACCESS = re.compile(
+    r"(?i)\benviron\b|\bgetenv\b|expandvars|putenv|subprocess|\bsystem\s*\(|popen|"
+    r"\bexec\w*\s*\(|\beval\b|GetEnvironmentVariable|(?<!:)\benv:(?!:)|process\.env|"
+    r"%OPENSH_|winreg|child_process|\bprintenv\b|\benv\b(?!::)|\breg(\.exe)?\s+query|"
+    r"HKEY_|HKCU|Get-ItemProperty|\bset\b|\bdeclare\s+-p|\bexport\s+-p|\bcompgen\b")
+SCRIPT_LITERAL = re.compile(r"\"([^\"\n]*)\"|'([^'\n]*)'")
+
+
+def script_tokens(code: str) -> list[str]:
+    """Path candidates in a script: every whole string literal (`"assets"`, a path with
+    spaces) plus every word that looks like a path (has a separator, a drive or ~). Plain
+    words in prose ("presentation assets") are not paths."""
+    out = [a or b for a, b in SCRIPT_LITERAL.findall(code)]
+    out += [w for w in re.findall(r"[\w.~$:/\\-]+", code)
+            if re.search(r"[/\\]|^~|^[A-Za-z]:", w)]
+    return out
+
+
+def touch_reason(text: str, cwd: Path, code: str = "") -> str | None:
+    """Why text touches a protected root (short, never the expanded path), or None.
+    code="": shell words. code="shell": a shell heredoc body (no glob matching).
+    code="script": a Python/Node heredoc body (literal text, see script_tokens)."""
+    if code == "script":
+        if ENV_NAME_RE.search(text) and ENV_ACCESS.search(text):
+            return "reads an OPENSH_* data variable"
+        toks = script_tokens(text)
+    else:
+        if DATA_VAR_RE.search(text):
+            return "uses an OPENSH_* data variable"
+        if ENV_NAME_RE.search(text) and ENV_ACCESS.search(text):
+            return "reads an OPENSH_* data variable by name"
+        m = re.search(DYNAMIC + r"(\w*)" + DYNAMIC, text)
+        if m:
+            return (f"uses ${m.group(1)}, whose value the hook cannot resolve" if m.group(1)
+                    else "uses a ${...} expansion the hook cannot resolve")
+        if SUBST in text:
+            return "uses a command substitution the hook cannot resolve"
+        toks = tokens(text)
+    for t in toks:
+        label = root_label(norm_path(t, cwd))
+        if label:
+            return f"mentions a path under {label}"
+    if not code:
+        for t in glob_words(text):
+            if glob_may_touch(t, cwd):
+                return "has a glob that may match a protected root"
+    return None
+
+
+def touches(text: str, cwd: Path, code: str = "") -> bool:
+    return touch_reason(text, cwd, code) is not None
 
 
 # ---------------------------------------------------------------- shell analysis
@@ -211,7 +283,7 @@ READ_ONLY = {
     "sha256sum", "cmp", "diff", "uniq", "cut", "tr", "echo", "printf", "test", "[", "true",
     "false", "cd", "pwd", "basename", "dirname", "realpath", "readlink", "column", "nl",
     "tree", "for", "while", "until", "if", "case", "do", "done", "then", "else", "elif", "fi",
-    "esac", "read", "export", "local", "sleep", "jq",
+    "esac", "read", "export", "local", "sleep", "jq", "printenv",
     # PowerShell (cmdlets and aliases), lower-case
     "get-childitem", "gci", "get-content", "gc", "get-item", "gi", "get-itemproperty",
     "test-path", "resolve-path", "select-string", "sls", "select-object", "select",
@@ -235,15 +307,23 @@ HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n(.*?)\n[ \t]*\1[ \t]*(?
 REDIRECT = re.compile(r"(?<![<>&\d])(?:\d|&)?>[>|]?\s*(&?(?:\"[^\"]*\"|'[^']*'|[^\s;&|()]+))")
 
 
-def strip_heredocs(cmd: str) -> tuple[str, list[str]]:
-    """Remove heredoc bodies. Bodies fed to an interpreter are returned for inspection."""
+SHELL_INTERPRETERS = {"sh", "bash", "pwsh", "powershell", "powershell.exe", "pwsh.exe", "cmd",
+                      "cmd.exe"}
+
+
+def strip_heredocs(cmd: str) -> tuple[str, list[tuple[str, str]]]:
+    """Remove heredoc bodies. Bodies fed to an interpreter are returned for inspection as
+    (kind, body): kind "script" (Python/Node) or "shell"."""
     code = []
 
     def repl(m: re.Match) -> str:
         head = m.string[max(0, m.start() - 200):m.start()].split("\n")[-1]
-        first = (head.strip().split() or [""])[0].lower()
-        if os.path.basename(first) in INTERPRETERS or first in ("sh", "bash", "pwsh", "node"):
-            code.append(m.group(3))
+        first = (head.strip().split() or [""])[0].strip("\"'").lower().replace("\\", "/")
+        first = os.path.basename(first)  # "$S/venv/Scripts/python" - <<EOF is python too
+        if first in INTERPRETERS or first in ("node", "node.exe", "python.exe"):
+            code.append(("script", m.group(3)))
+        elif first in SHELL_INTERPRETERS:
+            code.append(("shell", m.group(3)))
         return m.group(2) + "\n"
 
     return HEREDOC.sub(repl, cmd), code
@@ -341,6 +421,11 @@ def segment_ok(seg: str, cwd: Path) -> bool:
     base = os.path.basename(cmd.replace("\\", "/"))
     if not cmd:
         return True
+    if re.fullmatch(r"\[(system\.)?environment\]::(getenvironmentvariables?|expandenvironmentvariables)",
+                    cmd):
+        return True  # reads only; its arguments are separate (literal) statements
+    if re.fullmatch(r"""(\s*('[^']*'|"[^"$`]*"|\d+)\s*,?)+""", seg):
+        return True  # a bare literal, e.g. the argument list of a method call
     if base in READ_ONLY:
         if re.search(r"-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b", rest):
             return False
@@ -715,6 +800,13 @@ VAR_REF = re.compile(r"(?<!\\)\$(?:\{([^{}]*)\}|(env:[A-Za-z_]\w*)|([A-Za-z_]\w*
 SPECIAL_VARS = {"?", "#", "@", "*", "$", "!", "-", "_", "psitem", "null", "true", "false",
                 "lastexitcode", "args", "input", "matches", "error", "this", "^"} | set("0123456789")
 MAX_VARIANTS = 16
+# PowerShell values that build an object rather than a path string: `New-Object T args`,
+# `[T]::Method(args)`, a number, an array/hash literal. Their arguments are part of the
+# command text and are checked there like any other words (a protected path or OPENSH_*
+# variable in them still makes the command touching), so the variable itself gets a neutral
+# stand-in instead of "unknown" (which would make every such script touching).
+PS_OBJECT_VALUE = re.compile(r"(?i)^\s*(New-Object\b|\[[\w.]+\]|\d[\d.]*[A-Za-z]{0,2}\s*$|@[({])")
+OBJECT_VALUE = "_object_"
 
 
 def collect_vars(body: str, ps: bool) -> dict[str, list[str]]:
@@ -737,6 +829,9 @@ def collect_vars(body: str, ps: bool) -> dict[str, list[str]]:
             m = re.match(r"^\s*\$(env:)?([A-Za-z_]\w*)\s*=(?!=)\s*(.*)$", part, re.S | re.I)
             if m:
                 w = shell_words(m.group(3))
+                if len(w) != 1 and ps and PS_OBJECT_VALUE.match(m.group(3)):
+                    add(m.group(2), OBJECT_VALUE)
+                    continue
                 add(m.group(2), w[0] if len(w) == 1 else None)
                 continue
             m = re.match(r"^\s*(?:for|while|until|read)\b(.*)$", part, re.S)
@@ -830,7 +925,7 @@ def expand_vars(body: str, assigned: dict, ps: bool) -> list[str]:
         def sub(m: re.Match) -> str:
             n = var_name(m)
             if n is None:
-                return DYNAMIC
+                return DYNAMIC + DYNAMIC
             if n.upper().startswith("OPENSH_"):
                 return "$env:" + n if m.group(2) else "$" + n
             if m.group(2) is None and n.lower() in SPECIAL_VARS:
@@ -839,7 +934,8 @@ def expand_vars(body: str, assigned: dict, ps: bool) -> list[str]:
             if key in choice:
                 return choice[key]
             r = lookup(n, assigned, ps)
-            return r[0] if r is not None and len(r) == 1 else DYNAMIC
+            # DYNAMIC<name>DYNAMIC: unknown value; the name is kept for the block message
+            return r[0] if r is not None and len(r) == 1 else DYNAMIC + n + DYNAMIC
 
         def outside_single(m: re.Match) -> str:
             t = m.group(0)
@@ -874,9 +970,16 @@ def shell_verdict(cmd: str, cwd: Path, ps: bool = False) -> str | None:
     if why:
         return why
     body, code_blocks = strip_heredocs(cmd)
-    for code in code_blocks:
-        if touches(code, cwd, code=True) and (PY_WRITE.search(code) or PS_DANGER.search(code)):
-            return "Inline script writes files and mentions a protected path."
+    for kind, code in code_blocks:
+        if kind == "shell":  # a shell script on stdin: the same rules as a command
+            why = shell_verdict(code, cwd, ps=False)
+            if why:
+                return why
+            continue
+        if PY_WRITE.search(code) or PS_DANGER.search(code):
+            why = touch_reason(code, cwd, code=kind)
+            if why:
+                return f"Inline script writes files and {why}."
     assigned = collect_vars(body, ps)
     for variant in expand_vars(body, assigned, ps):
         why = analyse(expand_braces(variant), cwd, ps)
@@ -904,15 +1007,20 @@ def analyse(body: str, cwd: Path, ps: bool) -> str | None:
                 run_cwd = norm_path(args[0], run_cwd) or unknown_dir
             else:
                 run_cwd = Path.home()
-    touched = [is_protected(wd) or any(touches(p, wd) for p in parts) for parts, wd in walked]
-    if not any(touched) and not touches(body, cwd):
+    reasons = [(f"runs inside {root_label(wd)}" if is_protected(wd) else None)
+               or next((r for r in (touch_reason(p, wd) for p in parts) if r), None)
+               for parts, wd in walked]
+    touched = [r is not None for r in reasons]
+    why = next((r for r in reasons if r), None) or touch_reason(body, cwd)
+    if not why:
         return None
     # xargs takes its arguments from stdin (e.g. a list of protected files made earlier in
     # the same command), which the hook cannot see: check it like a touching statement.
     touched = [hit or any(re.match(r"^\s*(\S*[\\/])?xargs(\.exe)?\b", p) for p in parts)
                for (parts, _), hit in zip(walked, touched)]
     if PS_DANGER.search(body):
-        return "PowerShell file-changing call in a command that touches a protected path."
+        return ("PowerShell file-changing call in a command that touches a protected path "
+                f"(the command {why}).")
     for target in redirect_targets(body):
         if target.lower() in ("/dev/null", "$null", "nul") or re.fullmatch(r"&(\d+-?|-)", target):
             continue
@@ -920,14 +1028,14 @@ def analyse(body: str, cwd: Path, ps: bool) -> str | None:
         if (DATA_VAR_RE.search(target) or DYNAMIC in target or SUBST in target
                 or any(is_protected(norm_path(target, wd)) or glob_may_touch(target, wd)
                        for _, wd in walked)):
-            return "Output redirected into a protected path."
+            return f"Output redirected into a protected path (the command {why})."
     for (parts, wd), hit in zip(walked, touched):
         joined = " ".join(parts)
         if hit or "$" in joined or DYNAMIC in joined:
             for seg in parts:
                 if not segment_ok(strip_redirects(seg), wd):
                     return ("Command not on the read-only allowlist while touching a "
-                            f"protected path: `{seg[:80]}`.")
+                            f"protected path: `{mask_roots(seg)[:80]}` (the command {why}).")
     return None
 
 

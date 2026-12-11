@@ -18,14 +18,4 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
-### 2026-12-11 — guard hook blocks inline Python that edits notes
-- What happened: inline Python (`python - <<'EOF'`) doing string replacements in
-  `notes/**/*.md` and `instructions/*.md` was blocked with "Inline script writes files and
-  mentions a protected path". The first case mentioned `$OPENSH_GAME` in the replacement
-  text (understandable); the second mentioned no protected path at all (only `notes/...`
-  paths and words like `raw.md`, `env.md`, `content/world.md`).
-- Cause: unclear which token the hook treats as a protected path; possibly a substring match
-  on a name in `OPENSH_PROTECTED` or on words like `raw`/`env`.
-- Fix: made the edits with the Edit tool instead.
-- Prevention / migrated to: hook could report the matched token; then decide whether the
-  match is right.
+_None._
