@@ -39,3 +39,21 @@ has the history. With no open entries, the section just says _None._
   `encoding='utf-8', newline=''` and build the full new text before opening for write; the
   coordinator commits finished agent work promptly so shared docs have a committed copy.
   Migrated to `instructions/tools.md` (with `newline=''`) and the agent brief.
+
+### 2026-12-12 — An agent ran the game binary on the data from a scratchpad script
+- What happened: an agent rendered a batch of screenshots by running the release binary of
+  `opensh` against the data sets from a script in the scratchpad, not through `cargo run`
+  from `src/`; the guard hook cannot see what such a script does.
+- Cause: convenience (many screenshots in one loop); the rule was in the session hand-off
+  but only loosely in the agent brief.
+- Fix: the binary only reads data, so nothing was changed; later runs used `cargo run`.
+- Prevention / migrated to: the agent brief now says data is read only by `cargo run` /
+  `cargo test` from `src/`, never by scripts or copied binaries.
+
+### 2026-12-12 — Guard hook false positive on an edit script mentioning the data folder
+- What happened: a Python edit of `mistakes.md` whose text mentioned the data folder path was
+  blocked as "writes files and mentions a path under" the protected folder.
+- Cause: the hook matches the path text anywhere in an inline script that writes files.
+- Fix: made the edit with the Edit tool.
+- Prevention / migrated to: write such text with the Edit tool; if it recurs, teach the hook
+  to tell the write target from mentioned text (with self-test cases).
