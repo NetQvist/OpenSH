@@ -89,8 +89,24 @@ the page id used in item ids (see below).
   2026-12-12): full-canvas sizes — stock 58 items 1024x768; OAE 52 items 1920x1080 (6 still
   1024x768), GWX 54 items 1920x1080 (4 still 1024x768). Items with x+w > 1100: stock 1, OAE
   236, GWX 306. So the mods author on a 1920x1080 (16:9) canvas, with some stock-sized
-  leftovers from unchanged pages (Likely: which pages remain 4:3 is not yet tabulated). The
-  canvas must be chosen per data set (or per page), not from the file name.
+  leftovers from unchanged pages. The canvas must be chosen per data set (or per page), not
+  from the file name.
+- **Per page in the mods** (2026-12-12; items whose `ItemID` and `Pos` equal stock's counted
+  as unchanged; "rebuilt" = under 80 % unchanged). Three kinds:
+  - *Rebuilt on the 1920x1080 canvas* — OAE 47 and GWX 52 pages, among them the main and
+    career menus, logs, museum, academy, settings and gameplay settings, the periscopes and
+    UZO, both maps, the HUD (`Page layout`), torpedo, deck and flak gun, captain's log,
+    radio, mission orders, recognition manual and help. The TDC page is rebuilt in GWX
+    (0/198 unchanged) but mostly stock in OAE (163/175).
+  - *Stock positions plus a new 1920-wide background item* — OAE 18 pages (e.g. barracks,
+    career, U-boat and upgrades, binoculars, save game, audio settings, the multiplayer
+    pages), GWX 5 (binoculars, upgrades, barracks, career, audio settings).
+  - *Unchanged from stock* — OAE 12 pages (console, pause, in-game options, message,
+    tooltip, event camera GUI, multiplayer status/chat/login), GWX 8 (console, pause, event
+    camera GUI, multiplayer status/chat/login/mission settings).
+  How the mods show the last two kinds on a 1920x1080 screen (top-left at pixel scale,
+    offset, or scaled) is not in the layout data: needs observation of the original with
+    the mod installed (open question below).
 
 ### Textures
 - `Materials=<n>` then `Mat <i>=<path>` for i = 0..n-1 and optional `Crop <i>=u,v,w,h`
@@ -182,7 +198,10 @@ sampled with alpha; scale by integer factors or by filtered resampling of the at
 
 ## Open questions
 - Page `Pos=0,0,0,0` meaning (full screen assumed) and `LoadingMode`.
-- Which OAE/GWX pages still use 1024x768 coordinates, and how the mods expect them shown.
+- How OAE/GWX display the pages that keep stock 1024x768 positions (tabulated under
+  Coordinates): at pixel scale in a corner, centred, or scaled to the 1920x1080 canvas.
+  Not in the data; the user doesn't know either (2026-12-12). Answer by observation of a
+  mod install (own or approved video), e.g. the pause menu or in-game options.
 - Bit meanings of `TextFlags`, `TextPosFlags`, `MatFlags`, `TexFmt`, `Display` 3/4/5, `BmpState`.
 - Draw order (document order within a page assumed; z-order of siblings) and clipping of
   children outside their group.
