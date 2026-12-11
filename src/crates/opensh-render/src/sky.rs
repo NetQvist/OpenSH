@@ -39,6 +39,10 @@ pub struct SkyDesc {
     pub sun_illuminance: Vec3,
     /// Diffuse albedo of the ground seen below the horizon (linear RGB).
     pub ground_albedo: Vec3,
+    /// Apparent angular radius of the sun's disc in radians (the real sun: 0.00465, about
+    /// 0.27°). Art direction only: the disc's total light stays the sun illuminance, so a
+    /// larger disc is dimmer per pixel and the lighting does not change.
+    pub sun_angular_radius: f32,
 }
 
 impl Default for SkyDesc {
@@ -48,9 +52,14 @@ impl Default for SkyDesc {
         Self {
             sun_illuminance: Vec3::splat(3.4),
             ground_albedo: Vec3::new(0.04, 0.06, 0.08),
+            sun_angular_radius: DEFAULT_SUN_RADIUS_DEG.to_radians(),
         }
     }
 }
+
+/// Default apparent sun radius in degrees: about twice the real sun, so the disc reads at
+/// game fields of view (the original also draws its sun larger than life).
+pub const DEFAULT_SUN_RADIUS_DEG: f32 = 0.55;
 
 /// Planet radius in metres.
 const EARTH_RADIUS: f32 = 6_360_000.0;

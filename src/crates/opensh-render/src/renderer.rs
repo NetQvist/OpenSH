@@ -9,6 +9,7 @@ use wgpu::util::DeviceExt;
 
 use crate::RenderError;
 use crate::batch::{DrawItem, PassKind, PipelineKey, build_batches};
+use crate::bloom::{BloomSettings, chain_levels, level_size};
 use crate::bounds::Aabb;
 use crate::camera::Camera;
 use crate::context::{AdapterSummary, ContextOptions, GpuContext};
@@ -56,6 +57,8 @@ pub struct RendererOptions {
     pub msaa_samples: u32,
     /// Sun shadow quality (change later with [`Renderer::set_shadow_settings`]).
     pub shadows: ShadowSettings,
+    /// Bloom (change later with [`Renderer::set_bloom_settings`]).
+    pub bloom: BloomSettings,
 }
 
 impl Default for RendererOptions {
@@ -64,6 +67,7 @@ impl Default for RendererOptions {
             context: ContextOptions::default(),
             msaa_samples: 4,
             shadows: ShadowSettings::default(),
+            bloom: BloomSettings::default(),
         }
     }
 }
@@ -151,6 +155,8 @@ pub struct FrameStats {
     pub shadow_cascades: u32,
     /// Instanced draw calls issued in the shadow passes (all cascades).
     pub shadow_draw_calls: u32,
+    /// Bloom chain levels processed (0 = bloom off).
+    pub bloom_levels: u32,
     /// Instances drawn.
     pub instances: u32,
     /// Triangles submitted.
@@ -188,7 +194,18 @@ struct Targets {
     hdr_msaa: Option<wgpu::TextureView>,
     hdr: wgpu::TextureView,
     depth: wgpu::TextureView,
+    /// Bloom mip chain; `None` when bloom is off.
+    bloom: Option<BloomChain>,
     tonemap_bind_group: wgpu::BindGroup,
+}
+
+/// The bloom chain of one output size.
+#[derive(Debug)]
+struct BloomChain {
+    /// One view per level (level 0 is half the output size).
+    views: Vec<wgpu::TextureView>,
+    /// Source bind groups: 0 = the resolved HDR image, k = level k − 1.
+    sources: Vec<wgpu::BindGroup>,
 }
 
 /// Offscreen output texture plus its readback buffer.
@@ -336,6 +353,9 @@ pub struct Renderer {
     shadow: ShadowMaps,
     shadow_sampler: wgpu::Sampler,
     sky_luts: SkyLuts,
+    bloom: BloomSettings,
+    /// Linear clamp sampler for the bloom passes and the tonemap's bloom lookup.
+    linear_clamp: wgpu::Sampler,
     /// [`MAX_CASCADES`] cascade matrices at [`CASCADE_STRIDE`].
     cascade_buffer: wgpu::Buffer,
     cascade_bind_group: wgpu::BindGroup,
@@ -463,6 +483,13 @@ impl Renderer {
             shadow,
             shadow_sampler,
             sky_luts,
+            bloom: options.bloom,
+            linear_clamp: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("linear clamp"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
             cascade_buffer,
             cascade_bind_group,
             tonemap_buffer,
@@ -549,6 +576,26 @@ impl Renderer {
                 },
             ],
         })
+    }
+
+    /// Bloom settings in use.
+    pub fn bloom_settings(&self) -> BloomSettings {
+        self.bloom
+    }
+
+    /// Changes the bloom; the chain is rebuilt on the next frame when its level count
+    /// changes.
+    pub fn set_bloom_settings(&mut self, settings: BloomSettings) {
+        self.bloom = settings;
+    }
+
+    /// Bloom chain levels for an output size under the current settings (0 = off).
+    fn bloom_levels(&self, width: u32, height: u32) -> u32 {
+        if self.bloom.enabled() {
+            chain_levels(width, height, self.bloom.levels)
+        } else {
+            0
+        }
     }
 
     /// Counters of the last frame.
@@ -797,8 +844,10 @@ impl Renderer {
     // ---- frame -----------------------------------------------------------------------
 
     fn ensure_targets(&mut self, width: u32, height: u32) {
+        let levels = self.bloom_levels(width, height);
         if let Some(t) = &self.targets
             && (t.width, t.height) == (width, height)
+            && t.bloom.as_ref().map_or(0, |b| b.views.len() as u32) == levels
         {
             return;
         }
@@ -843,18 +892,78 @@ impl Renderer {
             self.samples,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
-        let tonemap_bind_group = self.tonemap_bind_group(&hdr);
+        let bloom = (levels > 0).then(|| self.bloom_chain(&hdr, width, height, levels));
+        let tonemap_bind_group = self.tonemap_bind_group(&hdr, bloom.as_ref().map(|b| &b.views[0]));
         self.targets = Some(Targets {
             width,
             height,
             hdr_msaa,
             hdr,
             depth,
+            bloom,
             tonemap_bind_group,
         });
     }
 
-    fn tonemap_bind_group(&self, hdr: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn bloom_chain(
+        &self,
+        hdr: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        levels: u32,
+    ) -> BloomChain {
+        let device = &self.ctx.device;
+        let (w0, h0) = level_size(width, height, 0);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("bloom chain"),
+            size: wgpu::Extent3d {
+                width: w0,
+                height: h0,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let views: Vec<wgpu::TextureView> = (0..levels)
+            .map(|i| {
+                texture.create_view(&wgpu::TextureViewDescriptor {
+                    label: Some("bloom level"),
+                    base_mip_level: i,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let source = |view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bloom source"),
+                layout: &self.pipelines.bloom_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.linear_clamp),
+                    },
+                ],
+            })
+        };
+        let sources = std::iter::once(hdr).chain(&views).map(source).collect();
+        BloomChain { views, sources }
+    }
+
+    fn tonemap_bind_group(
+        &self,
+        hdr: &wgpu::TextureView,
+        bloom: Option<&wgpu::TextureView>,
+    ) -> wgpu::BindGroup {
         self.ctx
             .device
             .create_bind_group(&wgpu::BindGroupDescriptor {
@@ -872,6 +981,17 @@ impl Renderer {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: wgpu::BindingResource::TextureView(&self.overlay_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        // Unread when bloom is off (weight 0); any float texture fits.
+                        resource: wgpu::BindingResource::TextureView(
+                            bloom.unwrap_or(&self.white_srgb),
+                        ),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.linear_clamp),
                     },
                 ],
             })
@@ -910,7 +1030,7 @@ impl Renderer {
             self.overlay = Self::create_overlay_texture(&self.ctx.device, size.0, size.1);
             self.overlay_view = self.overlay.create_view(&Default::default());
             if let Some(t) = &self.targets {
-                let bg = self.tonemap_bind_group(&t.hdr);
+                let bg = self.tonemap_bind_group(&t.hdr, t.bloom.as_ref().map(|b| &b.views[0]));
                 self.targets.as_mut().expect("checked").tonemap_bind_group = bg;
             }
         }
@@ -989,6 +1109,12 @@ impl Renderer {
             Vec::new()
         };
 
+        let bloom_levels = self
+            .targets
+            .as_ref()
+            .and_then(|t| t.bloom.as_ref())
+            .map_or(0, |b| b.views.len() as u32);
+
         // Upload per-frame data.
         let device = &self.ctx.device;
         let queue = &self.ctx.queue;
@@ -1017,7 +1143,11 @@ impl Renderer {
         queue.write_buffer(
             &self.tonemap_buffer,
             0,
-            bytemuck::bytes_of(&TonemapUniforms::new(lighting.exposure, self.overlay_size)),
+            bytemuck::bytes_of(&TonemapUniforms::new(
+                lighting.exposure,
+                self.overlay_size,
+                (self.bloom.strength, bloom_levels),
+            )),
         );
         let raw: Vec<InstanceRaw> = transforms.into_iter().map(InstanceRaw::new).collect();
         let needed = (raw.len() * std::mem::size_of::<InstanceRaw>()) as u64;
@@ -1159,6 +1289,51 @@ impl Renderer {
                 pass.set_pipeline(self.pipelines.sky());
                 pass.draw(0..3, 0..1);
             }
+        }
+        // Bloom: downsample the resolved image through the chain, then add each level onto
+        // the next larger one.
+        if let Some(chain) = &targets.bloom {
+            let level_pass = |encoder: &mut wgpu::CommandEncoder,
+                              target: &wgpu::TextureView,
+                              load: wgpu::LoadOp<wgpu::Color>,
+                              pipeline: &wgpu::RenderPipeline,
+                              source: &wgpu::BindGroup| {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bloom"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, source, &[]);
+                pass.draw(0..3, 0..1);
+            };
+            for (i, view) in chain.views.iter().enumerate() {
+                level_pass(
+                    encoder,
+                    view,
+                    wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    self.pipelines.bloom_down(i == 0),
+                    &chain.sources[i],
+                );
+            }
+            for i in (0..chain.views.len() - 1).rev() {
+                level_pass(
+                    encoder,
+                    &chain.views[i],
+                    wgpu::LoadOp::Load,
+                    self.pipelines.bloom_up(),
+                    &chain.sources[i + 2],
+                );
+            }
+            stats.bloom_levels = chain.views.len() as u32;
         }
         let tonemap_bg = &targets.tonemap_bind_group;
         let pipeline = self.pipelines.tonemap(device, output_format);

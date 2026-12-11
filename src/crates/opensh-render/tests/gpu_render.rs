@@ -6,8 +6,8 @@ use opensh_render::camera::{Camera, DEFAULT_FOV_Y, Orbit};
 use opensh_render::primitives::{cuboid, quad};
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    AlphaMode, Background, ColorSpace, Lighting, MaterialDesc, RenderError, Renderer,
-    RendererOptions, SceneDesc, ShadowSettings, SkyDesc, TextureData, TextureRef, demo,
+    AlphaMode, Background, BloomSettings, ColorSpace, Lighting, MaterialDesc, RenderError,
+    Renderer, RendererOptions, SceneDesc, ShadowSettings, SkyDesc, TextureData, TextureRef, demo,
 };
 
 fn renderer() -> Option<Renderer> {
@@ -61,6 +61,8 @@ fn front_camera() -> Camera {
 #[test]
 fn gpu_render_masked_quad_pixels() {
     let Some(mut r) = renderer() else { return };
+    // Exact pixel comparisons: no glow spilling across edges.
+    r.set_bloom_settings(BloomSettings::OFF);
     let scene = r.upload_scene(&masked_quad_scene()).unwrap();
     let img = r
         .render_image(&scene.frame(front_camera()), 64, 64)
@@ -277,4 +279,35 @@ fn gpu_render_sky_background() {
     assert!(top[2] > top[0], "sky is blue-dominant: {top:?}");
     assert_ne!(top, flat.pixel(32, 4), "sky differs from the flat colour");
     assert_ne!(sky.pixel(32, 4), sky.pixel(32, 20), "sky has a gradient");
+}
+
+#[test]
+fn gpu_render_bloom_spreads_the_sun() {
+    let Some(mut r) = renderer() else { return };
+    let sun = sun_direction(0.0, 20.0);
+    let desc = SceneDesc {
+        lighting: Lighting::daylight(sun, SkyDesc::default()),
+        ..Default::default()
+    };
+    let scene = r.upload_scene(&desc).unwrap();
+    // Looking straight at the sun: its disc is at the image centre.
+    let eye = Vec3::new(0.0, 2.0, 0.0);
+    let cam = Camera::look_at(eye, eye + sun, DEFAULT_FOV_Y, 0.1, 100.0);
+    let glare = r.render_image(&scene.frame(cam), 128, 128).unwrap();
+    assert!(r.last_frame_stats().bloom_levels > 0);
+    r.set_bloom_settings(BloomSettings::OFF);
+    let plain = r.render_image(&scene.frame(cam), 128, 128).unwrap();
+    assert_eq!(r.last_frame_stats().bloom_levels, 0);
+
+    let (near_glare, near_plain) = (glare.pixel(64 + 12, 64), plain.pixel(64 + 12, 64));
+    eprintln!("12 px from the sun: {near_plain:?} -> {near_glare:?}");
+    assert!(
+        luminance(near_glare) > luminance(near_plain) + 10.0,
+        "bloom brightens the sky around the sun: {near_plain:?} vs {near_glare:?}"
+    );
+    assert_eq!(plain.pixel(64, 64)[0], 255, "the disc is at the centre");
+    // Deterministic with bloom too.
+    r.set_bloom_settings(BloomSettings::default());
+    let again = r.render_image(&scene.frame(cam), 128, 128).unwrap();
+    assert!(again == glare, "two renders with bloom differ");
 }

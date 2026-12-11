@@ -26,7 +26,8 @@
   background loading on a worker thread; tried interactively in a live window.
 - Renderer v2 (2026-12-11): cascaded sun shadow maps and a physically based sky (Hillaire
   atmosphere with transmittance and multiple-scattering tables) with matching daylight
-  (`Lighting::daylight`); viewer sun keys and flags (`documentation/rendering.md`).
+  (`Lighting::daylight`); bloom (glare) and a larger apparent sun disc; viewer sun, glare
+  and shadow keys and flags (`documentation/rendering.md`).
 
 ## Next
 Phase 1 of `roadmap.md` (video playback, multiplayer and the mission editor are later
@@ -40,5 +41,5 @@ phases, but the roadmap lists what must be designed for them now).
 5. ~~`opensh-render` + `opensh-viewer`: headless render of a stock U-boat (milestone)~~ done.
 6. Phase 1 remainder: ~~try the viewer interactively~~ done; ~~first ADR 0009 passes
    (shadows, sky)~~ done; auto-exposure (the physically based sky makes shaded sides dark at
-   exposure 1); a small frame graph before the next pass; node animation from the
+   exposure 1); a small frame graph before the next pass (four passes now); node animation from the
    controller tracks; then Phase 2 (world).

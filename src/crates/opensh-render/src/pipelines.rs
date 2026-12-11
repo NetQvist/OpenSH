@@ -37,6 +37,12 @@ pub(crate) struct Pipelines {
     pub tonemap_layout: wgpu::BindGroupLayout,
     /// Shadow pass group 0: one cascade's matrix (dynamic offset).
     pub cascade_layout: wgpu::BindGroupLayout,
+    /// Bloom passes group 0: the source level and a linear sampler.
+    pub bloom_layout: wgpu::BindGroupLayout,
+    /// Bloom: first downsample (Karis average), other downsamples, additive upsample.
+    bloom_down_first: wgpu::RenderPipeline,
+    bloom_down: wgpu::RenderPipeline,
+    bloom_up: wgpu::RenderPipeline,
     forward: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// Shadow casters by (pass, double-sided); opaque and mask only.
     shadow: HashMap<PipelineKey, wgpu::RenderPipeline>,
@@ -137,7 +143,13 @@ impl Pipelines {
                 texture_entry(0, false),
                 uniform_entry(1, wgpu::ShaderStages::FRAGMENT),
                 texture_entry(2, false),
+                texture_entry(3, true),
+                sampler_entry(4),
             ],
+        });
+        let bloom_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bloom source"),
+            entries: &[texture_entry(0, true), sampler_entry(1)],
         });
 
         let forward_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -160,6 +172,7 @@ impl Pipelines {
 
         let shadow = shadow_pipelines(device, &cascade_layout, &material_layout);
         let sky = sky_pipeline(device, &frame_layout, samples);
+        let [bloom_down_first, bloom_down, bloom_up] = bloom_pipelines(device, &bloom_layout);
 
         let tonemap_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("tonemap.wgsl"),
@@ -176,6 +189,10 @@ impl Pipelines {
             material_layout,
             tonemap_layout,
             cascade_layout,
+            bloom_layout,
+            bloom_down_first,
+            bloom_down,
+            bloom_up,
             forward,
             shadow,
             sky,
@@ -196,6 +213,19 @@ impl Pipelines {
 
     pub fn sky(&self) -> &wgpu::RenderPipeline {
         &self.sky
+    }
+
+    /// Bloom downsample; `first` reads the full-resolution HDR image (Karis average).
+    pub fn bloom_down(&self, first: bool) -> &wgpu::RenderPipeline {
+        if first {
+            &self.bloom_down_first
+        } else {
+            &self.bloom_down
+        }
+    }
+
+    pub fn bloom_up(&self) -> &wgpu::RenderPipeline {
+        &self.bloom_up
     }
 
     /// Tonemap pipeline for an output format, created on first use.
@@ -416,4 +446,64 @@ fn sky_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+/// Bloom pipelines: [first downsample, downsample, upsample (additive)].
+fn bloom_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+) -> [wgpu::RenderPipeline; 3] {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("bloom.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/bloom.wgsl").into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("bloom"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    let make = |label: &str, entry: &str, karis: bool, blend: Option<wgpu::BlendState>| {
+        let constants = [("KARIS", if karis { 1.0 } else { 0.0 })];
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &constants,
+                    ..Default::default()
+                },
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let add = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent::REPLACE,
+    };
+    [
+        make("bloom down (first)", "fs_down", true, None),
+        make("bloom down", "fs_down", false, None),
+        make("bloom up", "fs_up", false, Some(add)),
+    ]
 }

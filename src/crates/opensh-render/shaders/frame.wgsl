@@ -24,6 +24,8 @@ struct Frame {
     sun_illuminance: vec4<f32>,
     // xyz: ground albedo below the horizon; w: viewer altitude (m).
     ground_albedo: vec4<f32>,
+    // x: cosine of the sun disc's angular radius, y: its solid angle (sr).
+    sun_disc: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;

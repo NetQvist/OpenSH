@@ -1,6 +1,6 @@
 // Tonemap pass: HDR (resolved, linear) → display (documentation/rendering.md).
 //
-// Exposure, then the ACES filmic fit by Stephen Hill (RRT+ODT approximation with the
+// Bloom mixed in (energy-conserving), exposure, then the ACES filmic fit by Stephen Hill (RRT+ODT approximation with the
 // sRGB ↔ ACEScg input/output matrices), output linear for an *_srgb target, or encoded to
 // sRGB here when the target format is not an sRGB format.
 
@@ -9,11 +9,16 @@ override ENCODE_SRGB: bool = false;
 struct Params {
     // x: exposure; y, z: overlay width and height in pixels (0 = no overlay).
     values: vec4<f32>,
+    // x: weight of the scene colour, y: weight of the bloom chain (0 = no bloom).
+    bloom: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
 // 2D overlay (sRGB RGBA8, straight alpha, top-left aligned): help text, search box.
 @group(0) @binding(2) var overlay: texture_2d<f32>;
+// Bloom chain level 0 (half resolution; the sum of all levels after upsampling).
+@group(0) @binding(3) var bloom_tex: texture_2d<f32>;
+@group(0) @binding(4) var bloom_samp: sampler;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -53,7 +58,12 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let hdr_color = textureLoad(hdr, vec2<i32>(pos.xy), 0).rgb;
+    var hdr_color = textureLoad(hdr, vec2<i32>(pos.xy), 0).rgb;
+    if params.bloom.y > 0.0 {
+        let uv = pos.xy / vec2<f32>(textureDimensions(hdr));
+        let blur = textureSampleLevel(bloom_tex, bloom_samp, uv, 0.0).rgb;
+        hdr_color = hdr_color * params.bloom.x + blur * params.bloom.y;
+    }
     var c = aces_fitted(max(hdr_color, vec3<f32>(0.0)) * params.values.x);
     if pos.x < params.values.y && pos.y < params.values.z {
         let o = textureLoad(overlay, vec2<i32>(pos.xy), 0);

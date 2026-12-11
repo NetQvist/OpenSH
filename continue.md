@@ -34,12 +34,15 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
   - Overlay: an 8×8 text overlay (`font8x8`, ADR 0011).
   - Model loading for swaps runs on a worker thread, with results posted as winit user events.
   - Tried interactively by the user: everything works.
-  - Light: sun keys `[`/`]` and `-`/`=`, `B` sky or flat background, `H` shadows; flags
-    `--sun-azimuth`, `--sun-elevation`, `--no-sky`, `--exposure`, `--shadows`,
-    `--shadow-resolution`, `--shadow-distance`.
+  - Light: sun keys `[`/`]` and `-`/`=`, `B` sky or flat background, `H` shadows, `G`
+    glare; flags `--sun-azimuth`, `--sun-elevation`, `--sun-radius`, `--no-sky`,
+    `--exposure`, `--bloom`, `--shadows`, `--shadow-resolution`, `--shadow-distance`.
 - **Renderer v2:** cascaded sun shadows (`opensh-render/src/shadow.rs`) and a physically
   based sky (`sky.rs` + `shaders/sky.wgsl`, one model in two copies that must stay in step)
-  with `Lighting::daylight`. Details in `documentation/rendering.md` ("Shadows", "Sky").
+  with `Lighting::daylight`, bloom (`bloom.rs`, `shaders/bloom.wgsl`) and an apparent sun
+  disc about twice the real size. Details in `documentation/rendering.md` ("Shadows",
+  "Bloom", "Sky"). Possible art tuning: the user compares the sun's size and glare with the
+  original.
 - **Formats:** every file of stock, OAE and GWX parses.
   - The typed controller reader decodes everything; all 12,328 stock property trees match
     the notes exactly.
@@ -57,7 +60,7 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
 
 1. Auto-exposure (histogram compute pass): with the physical sky, shaded sides are dark at
    exposure 1 (`--exposure` is the stand-in). Add the small frame graph first: there are
-   three passes now (design notes in `rendering.md`, "Path to ADR 0009").
+   four passes now (design notes in `rendering.md`, "Path to ADR 0009").
 2. Shadow polish when needed: cascade blending, per-cascade culling.
 3. Node animation from the controller tracks (`opensh_formats::controllers`, `notes/formats/anm.md`).
 4. Phase 2: world. Terrain, coastlines, ocean, sky and weather, world coordinates

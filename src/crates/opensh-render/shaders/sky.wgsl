@@ -23,10 +23,8 @@ const OZONE_HALF_WIDTH: f32 = 15000.0;
 const VIEW_STEPS: u32 = 24u;
 const TRANSMITTANCE_SIZE: vec2<f32> = vec2<f32>(256.0, 64.0);
 const MULTI_SCATTERING_SIZE: vec2<f32> = vec2<f32>(32.0, 32.0);
-// Sun disc: angular radius 0.2666 degrees; radiance capped so MSAA resolve stays stable.
-const SUN_COS_RADIUS: f32 = 0.99998918;
-const SUN_SOLID_ANGLE: f32 = 6.8e-5;
-const SUN_DISC_MAX: f32 = 2000.0;
+// Sun disc radiance cap (half-float range; the disc size comes from frame.sun_disc).
+const SUN_DISC_MAX: f32 = 30000.0;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -165,11 +163,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let mu_s_g = clamp((r * mu_s + ray_length * nu) / r_g, -1.0, 1.0);
         let sun_at_ground = sun_e * transmittance(EARTH_RADIUS, mu_s_g) * max(mu_s_g, 0.0);
         color += view_t * albedo / PI * sun_at_ground;
-    } else if nu > SUN_COS_RADIUS {
-        // The sun's disc, seen through the air, with simple limb darkening.
-        let edge = clamp((nu - SUN_COS_RADIUS) / (1.0 - SUN_COS_RADIUS), 0.0, 1.0);
+    } else if nu > frame.sun_disc.x {
+        // The sun's disc, seen through the air, with simple limb darkening; its total light
+        // is the sun illuminance whatever the apparent size.
+        let cos_radius = frame.sun_disc.x;
+        let edge = clamp((nu - cos_radius) / (1.0 - cos_radius), 0.0, 1.0);
         let limb = 0.6 + 0.4 * sqrt(edge);
-        color += min(sun_e * view_t / SUN_SOLID_ANGLE * limb, vec3<f32>(SUN_DISC_MAX));
+        color += min(sun_e * view_t / frame.sun_disc.y * limb, vec3<f32>(SUN_DISC_MAX));
     }
     return vec4<f32>(color, 1.0);
 }

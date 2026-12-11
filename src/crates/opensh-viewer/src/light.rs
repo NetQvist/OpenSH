@@ -16,6 +16,8 @@ pub struct Sun {
     sky: bool,
     /// Exposure multiplier.
     exposure: f32,
+    /// Apparent sun radius in degrees.
+    sun_radius: f32,
     lighting: Lighting,
 }
 
@@ -23,12 +25,13 @@ pub struct Sun {
 const ELEVATION_RANGE: (f32, f32) = (-20.0, 90.0);
 
 impl Sun {
-    pub fn new(azimuth: f32, elevation: f32, sky: bool, exposure: f32) -> Self {
+    pub fn new(azimuth: f32, elevation: f32, sky: bool, exposure: f32, sun_radius: f32) -> Self {
         let mut sun = Self {
             azimuth,
             elevation: elevation.clamp(ELEVATION_RANGE.0, ELEVATION_RANGE.1),
             sky,
             exposure,
+            sun_radius,
             lighting: Lighting::default(),
         };
         sun.update();
@@ -69,10 +72,11 @@ impl Sun {
     }
 
     fn update(&mut self) {
-        let mut lighting = Lighting::daylight(
-            sun_direction(self.azimuth, self.elevation),
-            SkyDesc::default(),
-        );
+        let sky = SkyDesc {
+            sun_angular_radius: self.sun_radius.to_radians(),
+            ..SkyDesc::default()
+        };
+        let mut lighting = Lighting::daylight(sun_direction(self.azimuth, self.elevation), sky);
         if !self.sky {
             lighting.background = Lighting::default().background;
         }
@@ -91,7 +95,7 @@ mod tests {
 
     #[test]
     fn keys_wrap_and_clamp() {
-        let mut sun = Sun::new(350.0, 85.0, true, 1.0);
+        let mut sun = Sun::new(350.0, 85.0, true, 1.0, 0.5);
         sun.turn(20.0);
         sun.raise(30.0);
         assert!(

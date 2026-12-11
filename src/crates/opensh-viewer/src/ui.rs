@@ -21,6 +21,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("- / =", "lower / raise the sun (5 degrees)"),
     ("B", "sky / flat background"),
     ("H", "shadows on / off"),
+    ("G", "glare (bloom) on / off"),
     ("", "Orbit camera"),
     ("Left drag", "rotate around the model"),
     ("Mouse wheel", "zoom in / out"),

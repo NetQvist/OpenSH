@@ -196,6 +196,8 @@ struct App {
     sun: Sun,
     /// Shadow cascades when shadows are on (`H` toggles).
     shadow_cascades: u32,
+    /// Bloom strength when bloom is on (`G` toggles).
+    bloom_strength: f32,
     frames: u32,
     exit_after: Option<u32>,
     error: Option<anyhow::Error>,
@@ -458,6 +460,23 @@ impl App {
             KeyCode::KeyB => {
                 self.sun.toggle_sky();
                 self.ui.message = Some((self.sun.describe(), false));
+                self.ui.dirty = true;
+                run.window.request_redraw();
+            }
+            KeyCode::KeyG => {
+                let mut settings = self.renderer.bloom_settings();
+                settings.strength = if settings.strength > 0.0 {
+                    0.0
+                } else {
+                    self.bloom_strength
+                };
+                self.renderer.set_bloom_settings(settings);
+                let text = if settings.strength > 0.0 {
+                    format!("glare (bloom) on, strength {}", settings.strength)
+                } else {
+                    "glare (bloom) off".to_string()
+                };
+                self.ui.message = Some((text, false));
                 self.ui.dirty = true;
                 run.window.request_redraw();
             }
@@ -726,6 +745,11 @@ pub fn run(
         ui,
         sun: args.sun(),
         shadow_cascades: args.shadows.clamp(1, 4),
+        bloom_strength: if args.bloom > 0.0 {
+            args.bloom
+        } else {
+            opensh_render::BloomSettings::default().strength
+        },
         frames: 0,
         exit_after: args.exit_after_frames,
         error: None,

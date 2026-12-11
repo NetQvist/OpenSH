@@ -5,8 +5,8 @@ Design of `opensh-render` (library) and `opensh-viewer` (thin executable). Rules
 0008 (aspect ratios), 0009 (modern renderer), 0011 (engine frame, dependencies).
 
 Status: **v2** — forward HDR renderer with one sun, cascaded sun shadow maps, a physically
-based sky (atmosphere) as background with matching daylight, hemispheric ambient, MSAA, ACES
-tonemap, offscreen readback and window output sharing one drawing path.
+based sky (atmosphere) as background with matching daylight, hemispheric ambient, MSAA,
+bloom, ACES tonemap, offscreen readback and window output sharing one drawing path.
 
 ## Conventions
 
@@ -47,12 +47,13 @@ GPU side (`Renderer`):
 |------|---------|
 | `Renderer::new(RendererOptions)` | Context (backend choice + fallback), pipelines, samplers, sky tables, shadow map (`RendererOptions::shadows`). No window. |
 | `set_shadow_settings(ShadowSettings)` / `shadow_settings()` | Sun shadow quality at run time (reallocates the shadow map when cascades or resolution change). |
+| `set_bloom_settings(BloomSettings)` / `bloom_settings()` | Bloom strength and chain length at run time (`RendererOptions::bloom` at start). |
 | `add_mesh / add_texture / add_material` → handle | Retained uploads; generational handles (`MeshHandle`, `TextureHandle`, `MaterialHandle`) detect stale use. |
 | `remove_*`, `release_scene` | Free resources (slots are reused; textures stay alive while a material uses them). |
 | `upload_scene(&SceneDesc)` → `UploadedScene` | Validates and uploads a whole scene; keeps handles, instances, lighting, bounds. |
 | `render_image(&FrameDesc, w, h)` → `RgbaImage` | Headless frame + blocking readback (sRGB RGBA8, top-left origin). |
 | `create_surface(target, w, h)` → `WindowSurface`; `render_to_surface` | Window output (any `wgpu::SurfaceTarget`, e.g. `Arc<winit::Window>`); same frame code. |
-| `last_frame_stats()` | Draw calls, instances, triangles, shadow cascades and shadow draw calls, CPU record time. |
+| `last_frame_stats()` | Draw calls, instances, triangles, shadow cascades and shadow draw calls, bloom levels, CPU record time. |
 
 `FrameDesc { camera, lighting, instances: &[DrawInstance] }` is all that varies per frame.
 Camera helpers: `Camera::look_at`, `Orbit { target, yaw, pitch, distance, fov_y }` with
@@ -64,9 +65,9 @@ towards +X; positive pitch is above the target.
 ## Frame and passes
 
 ```
-build_batches (CPU) ─► shadow cascades ─► forward pass ─────────────(MSAA resolve)─► tonemap pass ─► output
-fit_cascades (CPU)     Depth32F array      opaque, mask, sky, blend                   fullscreen tri    sRGB RGBA8 (offscreen
-                       (1 layer each)      Rgba16Float ×4 + Depth32F ×4                                 + readback) or swapchain
+build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► bloom chain ─► tonemap pass ─► output
+fit_cascades (CPU)     Depth32F array      opaque, mask, sky, blend          down ×N, up ×N−1  bloom mix,     sRGB RGBA8 (offscreen
+                       (1 layer each)      Rgba16Float ×4 + Depth32F ×4      Rgba16Float mips  exposure, ACES + readback) or swapchain
 ```
 
 Group 0 of the forward and sky shaders is the frame (`shaders/frame.wgsl`, prepended to both
@@ -101,8 +102,9 @@ sun, ambient, cascade matrices and splits, sky ray matrix, sky inputs), the shad
      is used instead.
    - Blend (stub): premultiplied "over", no depth write, per-instance back-to-front order;
      no order-independent transparency. Drawn after the sky, so it blends over it.
-4. **Tonemap pass** (`shaders/tonemap.wgsl`): exposure, ACES filmic fit (S. Hill: input/output
-   matrices + RRT/ODT rational fit), written to an sRGB target. One pipeline per output format,
+4. **Bloom** (`shaders/bloom.wgsl`): see "Bloom".
+5. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure, ACES filmic fit
+   (S. Hill: input/output matrices + RRT/ODT rational fit), written to an sRGB target. One pipeline per output format,
    created on first use.
 
 ## Shadows
@@ -130,6 +132,27 @@ Cascaded shadow maps for the sun (`opensh_render::shadow`, ADR 0009 "Lighting an
 - Cost on the reference machine: 4 cascades × 58 draws for the Type VIIC; frame + readback
   ≈ 1.2 ms at 1280×720.
 
+## Bloom
+
+Camera/eye glare around very bright pixels (the sun disc now; later sun glints on the
+water, flashes, lamps at night), after J. Jimenez, "Next Generation Post Processing in Call
+of Duty: Advanced Warfare" (SIGGRAPH 2014). Settings: `BloomSettings { strength, levels }`,
+default 0.04 and 7 levels; `strength` 0 (`BloomSettings::OFF`) skips every pass.
+
+- **Chain**: one `Rgba16Float` texture with up to `levels` mips, level 0 at half the output
+  size; the count is limited so the smallest level stays at least 2 pixels on its short side
+  (`bloom::chain_levels`). Rebuilt with the size-dependent targets when the output size or
+  the level count changes.
+- **Down**: each level from the next larger one with the 13-tap filter (five overlapping 2×2
+  boxes, weights 0.5 / 4 × 0.125); the first pass, from the resolved HDR image, weights the
+  boxes by 1 / (1 + luma) (Karis average) so single extreme pixels do not flicker.
+- **Up**: from the smallest level, a 3×3 tent added onto the next larger level (additive
+  blend), so level 0 ends up holding the sum of all levels.
+- **Mix** (tonemap): `scene × (1 − s) + (level 0 / levels) × s`, energy-conserving, before
+  exposure. The bloom texture is sampled bilinearly at the output pixel.
+- Cost: 7 + 6 small full-screen passes; the Type VIIC frame + readback stayed ≈ 1.2 ms at
+  1280×720 on the reference GPU.
+
 ## Sky
 
 A physically based clear-sky atmosphere (`opensh_render::sky`, `shaders/sky.wgsl`), after
@@ -150,8 +173,11 @@ profile around 25 km).
   with the phase functions and table transmittance to the sun, plus σ_s · Ψ for multiple
   scattering, each step integrated exactly for a constant source. Rays into the planet end
   on the ground (`SkyDesc::ground_albedo`, a blue-grey sea stand-in until the ocean pass).
-  The sun disc (0.27° radius, limb darkening) is added through the air, capped at 2000 so
-  MSAA resolve stays stable. The viewpoint altitude is the camera's y, clamped to 1 m–90 km.
+  The sun disc (limb darkening) is added through the air. Its apparent radius is
+  `SkyDesc::sun_angular_radius`, default 0.55° (`sky::DEFAULT_SUN_RADIUS_DEG`, about twice
+  the real 0.27°, so it reads at game fields of view; the original also draws its sun larger
+  than life); its radiance is the sun illuminance over the disc's solid angle, so the size
+  does not change the light, and is capped at 30 000 (half-float range). The viewpoint altitude is the camera's y, clamped to 1 m–90 km.
 - **One model, two copies**: `sky.rs` (CPU) and `sky.wgsl` (GPU) share constants and
   formulas and must be changed together. The CPU copy gives `Lighting::daylight`: sun colour
   = sun illuminance × transmittance at sea level; `sky_color` = sky-dome irradiance / π
@@ -204,10 +230,11 @@ opens. `--fly` starts in fly mode,
 
 **Light** (viewer `light.rs`): the viewer ignores a scene's own lighting and uses
 `Lighting::daylight` for its sun. Flags: `--sun-azimuth` (default 150°) and `--sun-elevation`
-(default 40°; negative for twilight), `--no-sky` (flat background, same daylight),
-`--exposure`, `--shadows N` (cascades, 0 = off), `--shadow-resolution`, `--shadow-distance`.
-Keys: `[`/`]` turn the sun by 15°, `-`/`=` lower/raise it by 5°, `B` sky or flat background,
-`H` shadows on/off; the current state shows in the overlay.
+(default 40°; negative for twilight), `--sun-radius` (apparent disc radius in degrees),
+`--no-sky` (flat background, same daylight), `--exposure`, `--bloom` (strength, 0 = off),
+`--shadows N` (cascades, 0 = off), `--shadow-resolution`, `--shadow-distance`. Keys: `[`/`]`
+turn the sun by 15°, `-`/`=` lower/raise it by 5°, `B` sky or flat background, `H` shadows
+on/off, `G` glare (bloom) on/off; the current state shows in the overlay.
 
 **Overlay:** `opensh_render::overlay::OverlayCanvas` draws panels and 8×8 ASCII text
 (`font8x8`, ADR 0011) on the CPU; `Renderer::set_overlay` uploads it once and the tonemap
@@ -244,18 +271,20 @@ triangles): upload ≈ 3–20 ms, second frame + readback ≈ 2–15 ms, CPU rec
 - `tests/gpu_render.rs` (`gpu_render_*`): masked-quad pixels (cut-out shows background, lit
   half red, back face culled), demo determinism, stale handles and bad sizes, the no-adapter
   error, a box's shadow darkens the ground under it and nothing else, shadow determinism,
-  the sky background (blue, a vertical gradient). All skip cleanly without an adapter.
+  the sky background (blue, a vertical gradient), bloom brightens the sky around the sun
+  (and off means no passes; deterministic). The masked-quad test runs with bloom off, as it
+  compares exact pixels. All skip cleanly without an adapter.
 
 ## Path to ADR 0009
 
 The structure is meant to grow, not be replaced:
 
-- **Passes**: the frame is shadow cascades → forward (with sky) → resolve → tonemap. Next
-  passes slot in between: depth pre-pass before forward; aerial perspective on geometry;
-  ocean as its own pass; bloom, auto-exposure (histogram compute) and colour grading
+- **Passes**: the frame is shadow cascades → forward (with sky) → resolve → bloom →
+  tonemap. Next passes slot in between: depth pre-pass before forward; aerial perspective on
+  geometry; ocean as its own pass; auto-exposure (histogram compute) and colour grading
   before/inside tonemapping; TAA/upscaling replacing MSAA resolve. A small frame-graph
   (named transient targets, per-pass bind-group layouts) should replace the hand-written
-  `encode_frame` with the next pass (there are three now: shadows, forward with sky,
+  `encode_frame` with the next pass (there are four now: shadows, forward with sky, bloom,
   tonemap).
 - **Materials**: `MaterialDesc` gets normal/roughness/emissive maps and the legacy → PBR
   mapping lives in `opensh-assets`. Light maps stay a multiplier on diffuse.

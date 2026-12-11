@@ -9,6 +9,7 @@
 //! |--------|---------|
 //! | [`scene`] | GPU-agnostic scene description: meshes, textures, materials, lighting, instances |
 //! | [`sky`] | Atmosphere model: sky radiance, [`Lighting::daylight`], sun direction |
+//! | [`bloom`] | Bloom settings |
 //! | [`shadow`] | Sun shadow settings and the cascade fit |
 //! | [`camera`] | Reverse-Z perspective camera, orbit helper, bounding-box framing |
 //! | [`bounds`] | Axis-aligned bounding boxes |
@@ -37,6 +38,7 @@ mod pipelines;
 mod renderer;
 mod surface;
 
+pub mod bloom;
 pub mod bounds;
 pub mod camera;
 pub mod demo;
@@ -49,6 +51,7 @@ pub mod scene;
 pub mod shadow;
 pub mod sky;
 
+pub use bloom::BloomSettings;
 pub use bounds::Aabb;
 pub use camera::{Camera, FlyCamera, Orbit};
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};

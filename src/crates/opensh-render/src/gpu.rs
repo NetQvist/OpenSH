@@ -84,7 +84,7 @@ impl InstanceRaw {
     }
 }
 
-/// `Frame` uniform shared by `forward.wgsl` and `sky.wgsl` (560 bytes).
+/// `Frame` uniform shared by `forward.wgsl` and `sky.wgsl` (576 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -111,6 +111,8 @@ pub(crate) struct FrameUniforms {
     pub sun_illuminance: [f32; 4],
     /// xyz: ground albedo below the horizon; w: viewer altitude in metres.
     pub ground_albedo: [f32; 4],
+    /// x: cosine of the sun disc's angular radius, y: its solid angle (sr).
+    pub sun_disc: [f32; 4],
 }
 
 impl FrameUniforms {
@@ -132,10 +134,15 @@ impl FrameUniforms {
         }
         let fade_start = cascades.last().map_or(0.0, |c| c.far * 0.85);
         let rotation_only = camera.projection(aspect) * Mat4::from_quat(camera.rotation.inverse());
-        let (sun_illuminance, ground_albedo) = match l.background {
-            Background::Sky(sky) => (sky.sun_illuminance.extend(1.0), sky.ground_albedo),
-            Background::Color(_) => (Vec4::ZERO, glam::Vec3::ZERO),
+        let (sun_illuminance, ground_albedo, sun_radius) = match l.background {
+            Background::Sky(sky) => (
+                sky.sun_illuminance.extend(1.0),
+                sky.ground_albedo,
+                sky.sun_angular_radius.clamp(1e-4, 0.2),
+            ),
+            Background::Color(_) => (Vec4::ZERO, glam::Vec3::ZERO, 0.01),
         };
+        let cos_radius = sun_radius.cos();
         Self {
             view_proj: camera.view_projection(aspect).to_cols_array_2d(),
             camera_pos: camera.position.extend(1.0).to_array(),
@@ -156,6 +163,12 @@ impl FrameUniforms {
             sky_inv_view_proj: rotation_only.inverse().to_cols_array_2d(),
             sun_illuminance: sun_illuminance.to_array(),
             ground_albedo: ground_albedo.extend(camera.position.y).to_array(),
+            sun_disc: [
+                cos_radius,
+                std::f32::consts::TAU * (1.0 - cos_radius),
+                0.0,
+                0.0,
+            ],
         }
     }
 }
@@ -185,13 +198,26 @@ pub(crate) struct MaterialUniforms {
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct TonemapUniforms {
     pub values: [f32; 4],
+    /// x: weight of the scene colour, y: weight of the bloom chain's sum (0 = no bloom).
+    pub bloom: [f32; 4],
 }
 
 impl TonemapUniforms {
-    /// `overlay` is the overlay image size in pixels ((0, 0) = no overlay).
-    pub fn new(exposure: f32, overlay: (u32, u32)) -> Self {
+    /// `overlay` is the overlay image size in pixels ((0, 0) = no overlay); `bloom` is the
+    /// strength and the chain's level count (strength 0 or no levels = no bloom).
+    pub fn new(exposure: f32, overlay: (u32, u32), bloom: (f32, u32)) -> Self {
+        let (strength, levels) = bloom;
+        // The upsampled chain holds the sum of all levels; mixing with the average keeps the
+        // total energy: scene × (1 − s) + average × s.
+        let (scene, blur) = if levels > 0 && strength > 0.0 {
+            let s = strength.clamp(0.0, 1.0);
+            (1.0 - s, s / levels as f32)
+        } else {
+            (1.0, 0.0)
+        };
         Self {
             values: Vec4::new(exposure, overlay.0 as f32, overlay.1 as f32, 0.0).to_array(),
+            bloom: [scene, blur, 0.0, 0.0],
         }
     }
 }
@@ -205,7 +231,7 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 560);
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 576);
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE

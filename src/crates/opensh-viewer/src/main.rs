@@ -16,8 +16,8 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
 use opensh_render::{
-    BackendChoice, ContextOptions, FrameDesc, Renderer, RendererOptions, SceneDesc, ShadowSettings,
-    demo,
+    BackendChoice, BloomSettings, ContextOptions, FrameDesc, Renderer, RendererOptions, SceneDesc,
+    ShadowSettings, demo,
 };
 
 /// Command-line arguments.
@@ -86,6 +86,12 @@ pub struct Args {
     /// Exposure multiplier before tonemapping (a stand-in until auto-exposure).
     #[arg(long, default_value_t = 1.0)]
     exposure: f32,
+    /// Apparent sun disc radius in degrees (the real sun: 0.27).
+    #[arg(long, default_value_t = opensh_render::sky::DEFAULT_SUN_RADIUS_DEG)]
+    sun_radius: f32,
+    /// Bloom (glare) strength, 0 = off.
+    #[arg(long, default_value_t = BloomSettings::default().strength)]
+    bloom: f32,
     /// Sun shadow cascades (0 = shadows off, at most 4).
     #[arg(long, default_value_t = 4)]
     shadows: u32,
@@ -105,6 +111,7 @@ impl Args {
             self.sun_elevation,
             !self.no_sky,
             self.exposure,
+            self.sun_radius,
         )
     }
 
@@ -159,6 +166,10 @@ fn renderer_options(args: &Args) -> RendererOptions {
         },
         msaa_samples: args.msaa,
         shadows: args.shadow_settings(),
+        bloom: BloomSettings {
+            strength: args.bloom.max(0.0),
+            ..BloomSettings::default()
+        },
     }
 }
 
@@ -252,14 +263,15 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
         stats.cpu_micros as f64 / 1e3,
     );
     println!(
-        "frame: {} draw calls, {} instances, {} triangles, {}x{}; shadows: {} cascades, {} draw calls",
+        "frame: {} draw calls, {} instances, {} triangles, {}x{}; shadows: {} cascades, {} draw calls; bloom: {} levels",
         stats.draw_calls,
         stats.instances,
         stats.triangles,
         image.width,
         image.height,
         stats.shadow_cascades,
-        stats.shadow_draw_calls
+        stats.shadow_draw_calls,
+        stats.bloom_levels
     );
     println!("wrote {}", out.display());
     Ok(())
