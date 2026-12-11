@@ -2,7 +2,8 @@
 
 OpenSH must be an independent implementation. Treat these as absolute.
 Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended by
-`0007-gameplay-level-public-sources.md` and `0012-historical-reference-sources.md`.
+`0007-gameplay-level-public-sources.md`, `0012-historical-reference-sources.md` and
+`0017-reviewed-gameplay-videos.md`.
 
 ## Forbidden
 - Decompiling, disassembling, debugging-into, or hex-inspecting **code** in original
@@ -30,6 +31,10 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
   observable output (its own log files, timing, on-screen behaviour). No debuggers/memory
   inspection.
 - The stock install's own manuals and readmes.
+- **Gameplay videos the user has reviewed and approved** (ADR 0017), with the installation
+  the user states: picture and on-screen text only (no commentary, captions or comments),
+  confidence at most Likely, frames only in gitignored `tools/local/observations/`, video
+  names and paths never in tracked files.
 - **Gameplay- and product-level facts** (ADR 0007) from the original publisher's official
   pages, official store pages and general encyclopedia articles (Wikipedia). Ignore anything
   they say about formats, internals or modding. Fan wikis (e.g. Fandom) stay forbidden.
