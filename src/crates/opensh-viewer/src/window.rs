@@ -1,36 +1,186 @@
-//! Window mode: winit event loop, orbit camera on mouse drag / wheel. Redraws only on input
-//! (or every frame with `--exit-after-frames`).
+//! Window mode: winit event loop, orbit and first-person (fly) cameras, the F1 controls
+//! list and the model search (all controls: [`crate::ui::CONTROLS`]).
+//!
+//! Redraws only on input, and continuously while a movement key is held (or with
+//! `--exit-after-frames`). Fly movement uses the real frame time, so speeds are in metres
+//! per second whatever the frame rate. A model chosen in the search is loaded after the
+//! frame showing "loading" has been presented.
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::Result;
-use opensh_render::{Orbit, Renderer, SceneDesc, UploadedScene, WindowSurface};
+use opensh_render::camera::DEFAULT_FOV_Y;
+use opensh_render::{Camera, FlyCamera, Orbit, Renderer, SceneDesc, UploadedScene, WindowSurface};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::window::{Window, WindowId};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::Args;
+use crate::library::ModelLibrary;
+use crate::ui::{Search, Ui};
 
-/// Radians of rotation per pixel of mouse drag.
+/// Orbit: radians of rotation per pixel of mouse drag.
 const DRAG_SPEED: f32 = 0.005;
+/// Fly: radians of rotation per pixel of mouse movement.
+const LOOK_SPEED: f32 = 0.0025;
+/// Fly: arrow-key turn rate in radians per second.
+const TURN_RATE: f32 = 1.5;
+/// Fly: near plane (metres). Reverse-Z keeps precision with a far plane far away.
+const FLY_NEAR: f32 = 0.05;
+/// Longest frame time used for one movement step (avoids jumps after a stall).
+const MAX_STEP: f32 = 0.1;
+
+const MOVE_KEYS: [KeyCode; 14] = [
+    KeyCode::KeyW,
+    KeyCode::KeyA,
+    KeyCode::KeyS,
+    KeyCode::KeyD,
+    KeyCode::KeyE,
+    KeyCode::KeyQ,
+    KeyCode::KeyC,
+    KeyCode::Space,
+    KeyCode::ArrowUp,
+    KeyCode::ArrowDown,
+    KeyCode::ArrowLeft,
+    KeyCode::ArrowRight,
+    KeyCode::PageUp,
+    KeyCode::PageDown,
+];
+
+fn any_moving(keys: &HashSet<KeyCode>) -> bool {
+    MOVE_KEYS.iter().any(|k| keys.contains(k))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Orbit,
+    Fly,
+}
+
+/// Start view parameters from the command line.
+#[derive(Debug, Clone, Copy)]
+struct StartView {
+    yaw: f32,
+    pitch: f32,
+    distance: Option<f32>,
+}
 
 struct Running {
     window: Arc<Window>,
     surface: WindowSurface,
     scene: UploadedScene,
+    /// Framed start view (for `R`).
+    home: Orbit,
     orbit: Orbit,
+    fly: FlyCamera,
+    mode: Mode,
+    /// Fly base speed in metres per second.
+    speed: f32,
+}
+
+impl Running {
+    fn radius(&self) -> f32 {
+        self.scene.bounds.radius().max(1.0)
+    }
+
+    fn aspect(&self) -> f32 {
+        let size = self.window.inner_size();
+        size.width.max(1) as f32 / size.height.max(1) as f32
+    }
+
+    /// Frames the current scene and resets both cameras and the fly speed.
+    fn reset_view(&mut self, start: StartView) {
+        let mut orbit = Orbit::frame(
+            self.scene.bounds,
+            start.yaw,
+            start.pitch,
+            DEFAULT_FOV_Y,
+            self.aspect(),
+        );
+        if let Some(d) = start.distance {
+            orbit.distance = d;
+        }
+        self.home = orbit;
+        self.go_home();
+    }
+
+    fn go_home(&mut self) {
+        self.orbit = self.home;
+        self.fly = FlyCamera::from_orbit(&self.home);
+        self.speed = (self.radius() * 0.5).max(1.0);
+    }
+
+    fn update_title(&self) {
+        let title = match self.mode {
+            Mode::Orbit => "OpenSH viewer: orbit (Tab = fly, F1 = controls)".to_string(),
+            Mode::Fly => format!(
+                "OpenSH viewer: fly {:.1} m/s, at {:.1} {:.1} {:.1} (Tab = orbit, F1 = controls)",
+                self.speed, self.fly.position.x, self.fly.position.y, self.fly.position.z
+            ),
+        };
+        self.window.set_title(&title);
+    }
+
+    fn toggle_mode(&mut self) {
+        match self.mode {
+            Mode::Orbit => {
+                self.fly = FlyCamera::from_orbit(&self.orbit);
+                self.mode = Mode::Fly;
+            }
+            Mode::Fly => {
+                // Orbit around the point ahead at the old orbit distance: same view.
+                self.orbit = self.fly.to_orbit(self.orbit.distance);
+                self.mode = Mode::Orbit;
+            }
+        }
+        self.update_title();
+    }
+
+    fn camera(&self) -> Camera {
+        match self.mode {
+            Mode::Orbit => self.orbit.camera(self.radius()),
+            Mode::Fly => {
+                // Far enough for the scene seen from anywhere near it, at least 20 km.
+                let to_centre = (self.fly.position - self.scene.bounds.center()).length();
+                let far = (to_centre + 2.0 * self.radius()).max(20_000.0);
+                self.fly.camera(FLY_NEAR, far)
+            }
+        }
+    }
+}
+
+/// Mouse and keyboard state.
+#[derive(Debug, Default)]
+struct Input {
+    /// Orbit drag with the left button.
+    dragging: bool,
+    /// Fly mouse look (cursor captured).
+    looking: bool,
+    last_cursor: Option<PhysicalPosition<f64>>,
+    keys: HashSet<KeyCode>,
+    ctrl: bool,
+    last_step: Option<Instant>,
 }
 
 struct App {
     renderer: Renderer,
-    desc: SceneDesc,
+    desc: Option<SceneDesc>,
+    library: Option<ModelLibrary>,
     initial_size: PhysicalSize<u32>,
-    yaw_pitch_distance: (f32, f32, Option<f32>),
+    start: StartView,
+    start_fly: bool,
     running: Option<Running>,
-    dragging: bool,
-    last_cursor: Option<PhysicalPosition<f64>>,
+    input: Input,
+    ui: Ui,
+    /// Model to load after the next presented frame.
+    pending_load: Option<String>,
     frames: u32,
     exit_after: Option<u32>,
     error: Option<anyhow::Error>,
@@ -54,27 +204,282 @@ impl App {
         let surface = self
             .renderer
             .create_surface(window.clone(), size.width, size.height)?;
-        let scene = self.renderer.upload_scene(&self.desc)?;
-        let (yaw, pitch, distance) = self.yaw_pitch_distance;
-        let aspect = size.width.max(1) as f32 / size.height.max(1) as f32;
-        let mut orbit = Orbit::frame(
-            scene.bounds,
-            yaw,
-            pitch,
-            opensh_render::camera::DEFAULT_FOV_Y,
-            aspect,
-        );
-        if let Some(d) = distance {
-            orbit.distance = d;
-        }
-        window.request_redraw();
-        self.running = Some(Running {
+        let desc = self.desc.take().unwrap_or_default();
+        let scene = self.renderer.upload_scene(&desc)?;
+        let home = Orbit::frame(scene.bounds, 0.0, 0.0, DEFAULT_FOV_Y, 1.0);
+        let mut run = Running {
             window,
             surface,
             scene,
-            orbit,
-        });
+            home,
+            orbit: home,
+            fly: FlyCamera::from_orbit(&home),
+            mode: Mode::Orbit,
+            speed: 1.0,
+        };
+        run.reset_view(self.start);
+        if self.start_fly {
+            run.toggle_mode();
+        }
+        run.update_title();
+        run.window.request_redraw();
+        self.running = Some(run);
+        self.ui.dirty = true;
+        eprintln!("press F1 in the window for the list of controls");
         Ok(())
+    }
+
+    fn set_looking(&mut self, on: bool) {
+        let Some(run) = self.running.as_ref() else {
+            return;
+        };
+        if on == self.input.looking {
+            return;
+        }
+        self.input.looking = on;
+        let w = &run.window;
+        if on {
+            // Locked is best (raw deltas, cursor stays put); Confined is the fallback.
+            if w.set_cursor_grab(CursorGrabMode::Locked).is_err() {
+                let _ = w.set_cursor_grab(CursorGrabMode::Confined);
+            }
+            w.set_cursor_visible(false);
+        } else {
+            let _ = w.set_cursor_grab(CursorGrabMode::None);
+            w.set_cursor_visible(true);
+        }
+    }
+
+    /// Applies held movement keys for the time since the last step. Returns true if the
+    /// view moved.
+    fn step(&mut self) -> bool {
+        let now = Instant::now();
+        let dt = self
+            .input
+            .last_step
+            .map_or(0.0, |t| (now - t).as_secs_f32().min(MAX_STEP));
+        self.input.last_step = Some(now);
+        let Some(run) = self.running.as_mut() else {
+            return false;
+        };
+        if run.mode != Mode::Fly || dt == 0.0 {
+            return false;
+        }
+        let keys = &self.input.keys;
+        let held = |k: KeyCode| keys.contains(&k);
+        let axis = |pos: bool, neg: bool| f32::from(u8::from(pos)) - f32::from(u8::from(neg));
+        let forward = axis(held(KeyCode::KeyW), held(KeyCode::KeyS));
+        let right = axis(held(KeyCode::KeyD), held(KeyCode::KeyA));
+        let up = axis(
+            held(KeyCode::KeyE) || held(KeyCode::Space) || held(KeyCode::PageUp),
+            held(KeyCode::KeyQ) || held(KeyCode::KeyC) || held(KeyCode::PageDown),
+        );
+        let turn = axis(held(KeyCode::ArrowLeft), held(KeyCode::ArrowRight));
+        let tilt = axis(held(KeyCode::ArrowUp), held(KeyCode::ArrowDown));
+        let mut speed = run.speed;
+        if held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight) {
+            speed *= 5.0;
+        }
+        if held(KeyCode::AltLeft) || held(KeyCode::AltRight) {
+            speed *= 0.2;
+        }
+        let d = speed * dt;
+        run.fly.translate(forward * d, right * d, up * d);
+        run.fly.look(turn * TURN_RATE * dt, tilt * TURN_RATE * dt);
+        forward != 0.0 || right != 0.0 || up != 0.0 || turn != 0.0 || tilt != 0.0
+    }
+
+    fn open_search(&mut self) {
+        let mut search = Search::default();
+        if let Some(lib) = &self.library {
+            search.results = lib.search("").into_iter().map(String::from).collect();
+        }
+        self.ui.search = Some(search);
+        self.ui.help = false;
+        self.input.keys.clear();
+        self.set_looking(false);
+        self.ui.dirty = true;
+    }
+
+    /// Keys while the search box is open (it takes all keyboard input).
+    fn search_key(&mut self, event: &KeyEvent, code: Option<KeyCode>) {
+        let Some(search) = self.ui.search.as_mut() else {
+            return;
+        };
+        let mut query_changed = false;
+        let mut close = false;
+        match code {
+            Some(KeyCode::Escape) => close = true,
+            Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
+                if let Some(path) = search.selection().map(String::from) {
+                    self.ui.message = Some((format!("loading {path} ..."), false));
+                    self.pending_load = Some(path);
+                    close = true;
+                }
+            }
+            Some(KeyCode::ArrowUp) => search.move_selection(-1),
+            Some(KeyCode::ArrowDown) => search.move_selection(1),
+            Some(KeyCode::PageUp) => search.move_selection(-10),
+            Some(KeyCode::PageDown) => search.move_selection(10),
+            Some(KeyCode::Home) if self.input.ctrl => search.move_selection(isize::MIN / 2),
+            Some(KeyCode::End) if self.input.ctrl => search.move_selection(isize::MAX / 2),
+            Some(KeyCode::Backspace) => {
+                if self.input.ctrl {
+                    search.query.clear();
+                } else {
+                    search.query.pop();
+                }
+                query_changed = true;
+            }
+            _ => {
+                if let Some(text) = event.text.as_deref()
+                    && !self.input.ctrl
+                {
+                    let printable: String = text.chars().filter(|c| !c.is_control()).collect();
+                    if !printable.is_empty() {
+                        search.query.push_str(&printable);
+                        query_changed = true;
+                    }
+                }
+            }
+        }
+        if query_changed && let Some(lib) = &self.library {
+            search.results = lib
+                .search(&search.query)
+                .into_iter()
+                .map(String::from)
+                .collect();
+            search.selected = 0;
+            search.scroll = 0;
+        }
+        if close {
+            self.ui.search = None;
+        }
+        self.ui.dirty = true;
+        if let Some(run) = &self.running {
+            run.window.request_redraw();
+        }
+    }
+
+    fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
+        let code = match event.physical_key {
+            PhysicalKey::Code(c) => Some(c),
+            PhysicalKey::Unidentified(_) => None,
+        };
+        if event.state == ElementState::Released {
+            if let Some(c) = code {
+                self.input.keys.remove(&c);
+            }
+            return;
+        }
+        if self.ui.search.is_some() {
+            if code == Some(KeyCode::F1) {
+                // Help stays reachable; it closes the search.
+                self.ui.search = None;
+                self.ui.help = true;
+                self.ui.dirty = true;
+                if let Some(run) = &self.running {
+                    run.window.request_redraw();
+                }
+            } else {
+                self.search_key(&event, code);
+            }
+            return;
+        }
+        let Some(code) = code else {
+            return;
+        };
+        let was_moving = any_moving(&self.input.keys);
+        self.input.keys.insert(code);
+        if event.repeat {
+            return;
+        }
+        let slash = code == KeyCode::Slash || event.text.as_deref() == Some("/");
+        let Some(run) = self.running.as_mut() else {
+            return;
+        };
+        match code {
+            KeyCode::F1 => {
+                self.ui.help = !self.ui.help;
+                self.ui.dirty = true;
+                run.window.request_redraw();
+            }
+            KeyCode::KeyF if self.input.ctrl => {
+                self.open_search();
+                self.redraw();
+            }
+            _ if slash => {
+                self.open_search();
+                self.redraw();
+            }
+            KeyCode::Tab | KeyCode::KeyF => {
+                run.toggle_mode();
+                run.window.request_redraw();
+                if run.mode == Mode::Orbit {
+                    self.set_looking(false);
+                }
+            }
+            KeyCode::KeyR => {
+                run.go_home();
+                run.update_title();
+                run.window.request_redraw();
+            }
+            KeyCode::Escape => {
+                if self.input.looking {
+                    self.set_looking(false);
+                } else if self.ui.help {
+                    self.ui.help = false;
+                    self.ui.dirty = true;
+                    run.window.request_redraw();
+                } else {
+                    event_loop.exit();
+                }
+            }
+            _ if !was_moving && any_moving(&self.input.keys) => {
+                // Start continuous redraws; the step clock starts now.
+                self.input.last_step = Some(Instant::now());
+                run.window.request_redraw();
+            }
+            _ => {}
+        }
+    }
+
+    fn redraw(&self) {
+        if let Some(run) = &self.running {
+            run.window.request_redraw();
+        }
+    }
+
+    /// Loads `path` from the library and swaps it in.
+    fn load(&mut self, path: &str) {
+        let Some(lib) = self.library.as_mut() else {
+            return;
+        };
+        let Some(run) = self.running.as_mut() else {
+            return;
+        };
+        let loaded = lib
+            .load(path)
+            .and_then(|desc| Ok(self.renderer.upload_scene(&desc)?));
+        match loaded {
+            Ok(scene) => {
+                let old = std::mem::replace(&mut run.scene, scene);
+                self.renderer.release_scene(old);
+                run.reset_view(StartView {
+                    distance: None,
+                    ..self.start
+                });
+                run.update_title();
+                self.ui.model = path.to_string();
+                self.ui.message = None;
+            }
+            Err(e) => {
+                tracing::warn!("{e:#}");
+                self.ui.message = Some((format!("{e:#}"), true));
+            }
+        }
+        self.ui.dirty = true;
+        run.window.request_redraw();
     }
 }
 
@@ -87,6 +492,19 @@ impl ApplicationHandler for App {
         }
     }
 
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        // Raw mouse motion drives fly look (works with a locked cursor).
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && self.input.looking
+            && let Some(run) = self.running.as_mut()
+            && run.mode == Mode::Fly
+        {
+            run.fly
+                .look(-dx as f32 * LOOK_SPEED, -dy as f32 * LOOK_SPEED);
+            run.window.request_redraw();
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(run) = self.running.as_mut() else {
             return;
@@ -95,71 +513,143 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 run.surface.resize(&self.renderer, size.width, size.height);
+                self.ui.dirty = true;
                 run.window.request_redraw();
             }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => {
-                self.dragging = state == ElementState::Pressed;
+            WindowEvent::Focused(false) => {
+                self.input.keys.clear();
+                self.input.dragging = false;
+                self.input.ctrl = false;
+                self.set_looking(false);
+            }
+            WindowEvent::ModifiersChanged(m) => self.input.ctrl = m.state().control_key(),
+            WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pressed = state == ElementState::Pressed;
+                match (run.mode, button) {
+                    (Mode::Orbit, MouseButton::Left) => self.input.dragging = pressed,
+                    (Mode::Fly, MouseButton::Left | MouseButton::Right) => {
+                        self.set_looking(pressed)
+                    }
+                    _ => {}
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.dragging
-                    && let Some(last) = self.last_cursor
+                if self.input.dragging
+                    && run.mode == Mode::Orbit
+                    && let Some(last) = self.input.last_cursor
                 {
                     let dx = (position.x - last.x) as f32;
                     let dy = (position.y - last.y) as f32;
                     run.orbit.rotate(-dx * DRAG_SPEED, dy * DRAG_SPEED);
                     run.window.request_redraw();
                 }
-                self.last_cursor = Some(position);
+                self.input.last_cursor = Some(position);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
-                run.orbit.zoom(0.9f32.powf(lines));
-                run.window.request_redraw();
-            }
-            WindowEvent::RedrawRequested => {
-                let camera = run.orbit.camera(run.scene.bounds.radius());
-                let frame = run.scene.frame(camera);
-                if let Err(e) = self.renderer.render_to_surface(&mut run.surface, &frame) {
-                    self.fail(event_loop, e.into());
-                    return;
-                }
-                self.frames += 1;
-                if let Some(n) = self.exit_after {
-                    if self.frames >= n {
-                        println!("presented {} frames", self.frames);
-                        event_loop.exit();
-                    } else {
-                        run.window.request_redraw();
+                if let Some(search) = self.ui.search.as_mut() {
+                    search.move_selection(-(lines.round() as isize) * 3);
+                    self.ui.dirty = true;
+                } else {
+                    match run.mode {
+                        Mode::Orbit => run.orbit.zoom(0.9f32.powf(lines)),
+                        Mode::Fly => {
+                            run.speed = (run.speed * 1.25f32.powf(lines)).clamp(0.05, 50_000.0);
+                            run.update_title();
+                        }
                     }
                 }
+                run.window.request_redraw();
             }
+            WindowEvent::RedrawRequested => self.redraw_requested(event_loop),
             _ => {}
         }
     }
 }
 
+impl App {
+    fn redraw_requested(&mut self, event_loop: &ActiveEventLoop) {
+        let moved = self.step();
+        let Some(run) = self.running.as_mut() else {
+            return;
+        };
+        if moved {
+            run.update_title();
+        }
+        if self.ui.dirty {
+            let size = run.window.inner_size();
+            if size.width > 0 && size.height > 0 {
+                let image = self.ui.draw(size.width, size.height);
+                self.renderer.set_overlay(Some(&image));
+            }
+        }
+        let frame = run.scene.frame(run.camera());
+        if let Err(e) = self.renderer.render_to_surface(&mut run.surface, &frame) {
+            self.fail(event_loop, e.into());
+            return;
+        }
+        self.frames += 1;
+        let more = match self.exit_after {
+            Some(n) if self.frames >= n => {
+                println!("presented {} frames", self.frames);
+                event_loop.exit();
+                false
+            }
+            Some(_) => true,
+            None => run.mode == Mode::Fly && any_moving(&self.input.keys),
+        };
+        if more {
+            run.window.request_redraw();
+        } else {
+            self.input.last_step = None;
+        }
+        // The frame showing "loading ..." is on screen; now do the (blocking) load.
+        if let Some(path) = self.pending_load.take() {
+            self.load(&path);
+        }
+    }
+}
+
 /// Opens the window and runs until it is closed.
-pub fn run(args: &Args, renderer: Renderer, desc: SceneDesc) -> Result<()> {
+pub fn run(
+    args: &Args,
+    renderer: Renderer,
+    desc: SceneDesc,
+    library: Option<ModelLibrary>,
+) -> Result<()> {
     let event_loop = EventLoop::new()?;
+    let open_search = args.unit.is_none() && !args.demo && library.is_some();
+    let mut ui = Ui {
+        help: args.show_controls,
+        model: args.unit.clone().unwrap_or_else(|| "demo scene".into()),
+        library_size: library.as_ref().map_or(0, ModelLibrary::len),
+        ..Ui::default()
+    };
+    if open_search && let Some(lib) = &library {
+        ui.search = Some(Search {
+            results: lib.search("").into_iter().map(String::from).collect(),
+            ..Search::default()
+        });
+    }
     let mut app = App {
         renderer,
-        desc,
+        desc: Some(desc),
+        library,
         initial_size: PhysicalSize::new(args.width, args.height),
-        yaw_pitch_distance: (
-            args.yaw.to_radians(),
-            args.pitch.to_radians(),
-            args.distance,
-        ),
+        start: StartView {
+            yaw: args.yaw.to_radians(),
+            pitch: args.pitch.to_radians(),
+            distance: args.distance,
+        },
+        start_fly: args.fly,
         running: None,
-        dragging: false,
-        last_cursor: None,
+        input: Input::default(),
+        ui,
+        pending_load: None,
         frames: 0,
         exit_after: args.exit_after_frames,
         error: None,

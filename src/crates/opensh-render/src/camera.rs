@@ -170,10 +170,118 @@ impl Orbit {
     }
 }
 
+/// First-person ("fly") camera: a free position with yaw and pitch, no roll.
+///
+/// `yaw` uses the same sense as [`Orbit::yaw`] (0 = looking towards −Z, positive turns the
+/// view towards −X, i.e. counter-clockwise seen from above); `pitch` is positive when looking
+/// up, limited to ±[`MAX_PITCH`]. Converting an orbit keeps the exact view
+/// ([`FlyCamera::from_orbit`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlyCamera {
+    /// Eye position (world, metres).
+    pub position: Vec3,
+    /// Heading in radians.
+    pub yaw: f32,
+    /// Elevation of the view direction in radians (positive = up).
+    pub pitch: f32,
+    /// Vertical field of view in radians.
+    pub fov_y: f32,
+}
+
+impl FlyCamera {
+    /// The fly camera seeing exactly what `orbit` sees.
+    pub fn from_orbit(orbit: &Orbit) -> Self {
+        Self {
+            position: orbit.eye(),
+            yaw: orbit.yaw,
+            pitch: -orbit.pitch.clamp(-MAX_PITCH, MAX_PITCH),
+            fov_y: orbit.fov_y,
+        }
+    }
+
+    /// An orbit with the same view, around the point `distance` metres ahead.
+    pub fn to_orbit(&self, distance: f32) -> Orbit {
+        Orbit {
+            target: self.position + self.forward() * distance,
+            yaw: self.yaw,
+            pitch: -self.pitch,
+            distance,
+            fov_y: self.fov_y,
+        }
+    }
+
+    /// Orientation (camera looks along `rotation * -Z`).
+    pub fn rotation(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch)
+    }
+
+    /// Unit view direction.
+    pub fn forward(&self) -> Vec3 {
+        self.rotation() * Vec3::NEG_Z
+    }
+
+    /// Unit horizontal right vector (independent of pitch).
+    pub fn right(&self) -> Vec3 {
+        Quat::from_rotation_y(self.yaw) * Vec3::X
+    }
+
+    /// Turns by `d_yaw` (positive = left) and `d_pitch` (positive = up) radians.
+    pub fn look(&mut self, d_yaw: f32, d_pitch: f32) {
+        self.yaw = (self.yaw + d_yaw).rem_euclid(std::f32::consts::TAU);
+        self.pitch = (self.pitch + d_pitch).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    /// Moves `forward` metres along the view direction, `right` metres along the
+    /// horizontal right vector and `up` metres along world +Y.
+    pub fn translate(&mut self, forward: f32, right: f32, up: f32) {
+        self.position += self.forward() * forward + self.right() * right + Vec3::Y * up;
+    }
+
+    /// Camera for this view with the given depth range.
+    pub fn camera(&self, near: f32, far: f32) -> Camera {
+        Camera {
+            position: self.position,
+            rotation: self.rotation(),
+            fov_y: self.fov_y,
+            near,
+            far,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use glam::Vec4;
+
+    #[test]
+    fn fly_matches_orbit_and_moves() {
+        let orbit = Orbit {
+            target: Vec3::new(1.0, 2.0, 3.0),
+            yaw: 0.7,
+            pitch: 0.4,
+            distance: 10.0,
+            fov_y: DEFAULT_FOV_Y,
+        };
+        let a = orbit.camera(5.0);
+        let mut fly = FlyCamera::from_orbit(&orbit);
+        let b = fly.camera(a.near, a.far);
+        assert!(approx(a.position, b.position));
+        assert!(approx(a.forward(), b.forward()));
+        assert!(approx(a.rotation * Vec3::Y, b.rotation * Vec3::Y));
+        let back = fly.to_orbit(10.0);
+        assert!(approx(back.target, orbit.target));
+        // Yaw 0, level: forward is −Z, right is +X; positive yaw turns left (towards −X).
+        fly.yaw = 0.0;
+        fly.pitch = 0.0;
+        fly.position = Vec3::ZERO;
+        fly.translate(2.0, 3.0, 1.0);
+        assert!(approx(fly.position, Vec3::new(3.0, 1.0, -2.0)));
+        fly.look(0.1, 0.0);
+        assert!(fly.forward().x < 0.0);
+        fly.look(0.0, 10.0);
+        assert_eq!(fly.pitch, MAX_PITCH);
+    }
 
     fn approx(a: Vec3, b: Vec3) -> bool {
         (a - b).abs().max_element() < 1e-4

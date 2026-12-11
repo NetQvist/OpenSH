@@ -1,18 +1,19 @@
 //! `opensh-viewer`: renders a scene headless to an image (`--screenshot`) or in a window
 //! with an orbit camera. Thin: argument parsing and wiring; logic lives in `opensh-render`.
 
+mod library;
+mod ui;
 mod window;
+
+use library::ModelLibrary;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use opensh_assets::{AssetCache, UnitOptions, load_unit};
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
-use opensh_render::import::SceneImporter;
 use opensh_render::{BackendChoice, ContextOptions, Renderer, RendererOptions, SceneDesc, demo};
-use opensh_vfs::Vfs;
 
 /// Command-line arguments.
 #[derive(Debug, Parser)]
@@ -25,7 +26,8 @@ pub struct Args {
     #[arg(long)]
     data: Vec<PathBuf>,
     /// Unit or model to show: a virtual `.dat` path, e.g. `data/Submarine/<unit>/<unit>.dat`.
-    /// Equipment from the unit's `.eqp` is mounted.
+    /// Equipment from the unit's `.eqp` is mounted. In window mode with data roots but no
+    /// unit, the demo scene is shown and the model search opens (Ctrl+F).
     #[arg(long)]
     unit: Option<String>,
     /// Equipment date as YYYYMMDD (default: everything without a date limit).
@@ -61,50 +63,30 @@ pub struct Args {
     /// Window mode: close after this many presented frames (smoke tests).
     #[arg(long)]
     exit_after_frames: Option<u32>,
+    /// Draw the F1 controls list (window: open at start; screenshot: into the image).
+    #[arg(long)]
+    show_controls: bool,
+    /// Window mode: start in the first-person fly camera (Tab switches).
+    #[arg(long)]
+    fly: bool,
 }
 
-/// Builds the scene to show. Plug-in point for data-driven scenes: convert assets (via
-/// `opensh-assets`) into a [`SceneDesc`] here.
-fn build_scene(args: &Args) -> Result<SceneDesc> {
+/// Builds the starting scene and, when data roots are given, the model library used to
+/// load it (and, in window mode, to search and swap models).
+fn build_scene(args: &Args) -> Result<(SceneDesc, Option<ModelLibrary>)> {
+    let mut library = ModelLibrary::open(args)?;
     if args.demo {
-        return Ok(demo::demo_scene());
+        return Ok((demo::demo_scene(), library));
     }
-    let Some(unit) = &args.unit else {
-        bail!("nothing to show: pass --demo or --unit <data/.../name.dat>");
-    };
-    let mut roots = args.data.clone();
-    if roots.is_empty() {
-        match std::env::var_os("OPENSH_DATA") {
-            Some(r) => roots.push(PathBuf::from(r)),
-            None => bail!("no data root: pass --data <dir> or set OPENSH_DATA"),
+    match (&args.unit, library.as_mut()) {
+        (Some(unit), Some(lib)) => {
+            let scene = lib.load(unit)?;
+            Ok((scene, library))
         }
+        (Some(_), None) => bail!("no data root: pass --data <dir> or set OPENSH_DATA"),
+        (None, Some(_)) if args.screenshot.is_none() => Ok((demo::demo_scene(), library)),
+        (None, _) => bail!("nothing to show: pass --demo or --unit <data/.../name.dat>"),
     }
-    let start = Instant::now();
-    let vfs = Vfs::new(roots).context("opening data roots")?;
-    let mut cache = AssetCache::new();
-    let options = UnitOptions {
-        date: args.date,
-        loadout: args.loadout.clone(),
-        ..UnitOptions::default()
-    };
-    let model =
-        load_unit(&vfs, &mut cache, unit, &options).with_context(|| format!("loading {unit}"))?;
-    let missing = cache.textures.missing();
-    if !missing.is_empty() {
-        tracing::warn!("missing textures: {missing:?}");
-    }
-    let mut importer = SceneImporter::new();
-    importer.add_model(&model, glam::Mat4::IDENTITY);
-    let scene = importer.finish();
-    eprintln!(
-        "loaded {unit}: {} parts, {} triangles, {} meshes, {} textures in {:.2?}",
-        model.parts.len(),
-        model.triangle_count(),
-        scene.meshes.len(),
-        scene.textures.len(),
-        start.elapsed()
-    );
-    Ok(scene)
 }
 
 /// Initial orbit for a scene and aspect ratio.
@@ -172,7 +154,7 @@ fn save_image(path: &Path, img: &opensh_render::RgbaImage) -> Result<()> {
 
 fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let t0 = Instant::now();
-    let desc = build_scene(args)?;
+    let (desc, _) = build_scene(args)?;
     let built = t0.elapsed();
     let mut renderer = Renderer::new(renderer_options(args))?;
     let init = t0.elapsed() - built;
@@ -187,6 +169,14 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let aspect = args.width as f32 / args.height as f32;
     let camera = initial_orbit(args, &desc, aspect).camera(scene.bounds.radius());
 
+    if args.show_controls {
+        let mut ui = ui::Ui {
+            help: true,
+            model: args.unit.clone().unwrap_or_else(|| "demo scene".into()),
+            ..ui::Ui::default()
+        };
+        renderer.set_overlay(Some(&ui.draw(args.width, args.height)));
+    }
     let t2 = Instant::now();
     let image = renderer.render_image(&scene.frame(camera), args.width, args.height)?;
     let first = t2.elapsed();
@@ -231,10 +221,10 @@ fn main() -> Result<()> {
     match &args.screenshot {
         Some(out) => screenshot(&args, out),
         None => {
-            let desc = build_scene(&args)?;
+            let (desc, library) = build_scene(&args)?;
             let renderer = Renderer::new(renderer_options(&args))?;
             println!("adapter: {}", renderer.adapter_summary());
-            window::run(&args, renderer, desc)
+            window::run(&args, renderer, desc, library)
         }
     }
 }

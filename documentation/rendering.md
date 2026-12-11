@@ -102,11 +102,25 @@ all, `RenderError::NoAdapter` (GPU tests skip on it). Vulkan-only features: none
 cd src
 cargo run -p opensh-viewer -- --demo --screenshot ../tools/local/render/demo.png --width 1280 --height 720
 cargo run -p opensh-viewer -- --demo --screenshot ../tools/local/render/demo.jpg --yaw 20 --pitch 28 [--distance 9]
-cargo run -p opensh-viewer -- --demo                       # window: drag = orbit, wheel = zoom
+cargo run -p opensh-viewer -- --demo                       # window (F1 lists every control)
+cargo run --release -p opensh-viewer -- --data ../assets/stock   # window: demo + model search open
 cargo run -p opensh-viewer -- --demo --exit-after-frames 60   # window smoke test
 # a unit from data (equipment mounted from its .eqp; --date YYYYMMDD, --loadout NAME):
 cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Submarine/<unit>/<unit>.dat --date 19410601 --yaw 35 --pitch 12 --screenshot ../tools/local/render/unit.png
 ```
+
+**Window controls** (full list on F1, source `opensh-viewer/src/ui.rs` `CONTROLS`): orbit
+camera (left drag, wheel zoom) and a first-person fly camera (`Tab`/`F`; hold a mouse button
+to look, `WASD` move, `E`/`Q` up/down, `Shift`/`Alt` faster/slower, wheel = speed, movement
+in m/s independent of frame rate). `Ctrl+F` or `/` opens the model search: every `.dat` in
+the data roots, case-insensitive substring match on all typed words, `Enter` swaps the model
+in (loaded after a "loading" frame; the asset cache is reused). `--fly` starts in fly mode,
+`--show-controls` opens the list (also drawn into `--screenshot` images).
+
+**Overlay:** `opensh_render::overlay::OverlayCanvas` draws panels and 8×8 ASCII text
+(`font8x8`, ADR 0011) on the CPU; `Renderer::set_overlay` uploads it once and the tonemap
+pass composites it (straight alpha, top-left aligned) until replaced. Tools/debug only; the
+game UI will use the original fonts.
 
 Data scenes go through `opensh_render::import::SceneImporter` (the only module that knows
 `opensh-assets` types): each part's submesh becomes one compacted `MeshData` (one material

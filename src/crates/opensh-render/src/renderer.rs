@@ -203,6 +203,11 @@ pub struct Renderer {
     sampler_repeat: wgpu::Sampler,
     sampler_clamp: wgpu::Sampler,
     white_srgb: wgpu::TextureView,
+    /// 2D overlay composited by the tonemap pass; a 1×1 placeholder when unused.
+    overlay: wgpu::Texture,
+    overlay_view: wgpu::TextureView,
+    /// Overlay size in use ((0, 0) = none).
+    overlay_size: (u32, u32),
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     tonemap_buffer: wgpu::Buffer,
@@ -271,8 +276,13 @@ impl Renderer {
         let instance_buffer = Self::create_instance_buffer(device, 256);
         let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat);
         let sampler_clamp = create_sampler(device, wgpu::AddressMode::ClampToEdge);
+        let overlay = Self::create_overlay_texture(device, 1, 1);
+        let overlay_view = overlay.create_view(&Default::default());
 
         Ok(Self {
+            overlay,
+            overlay_view,
+            overlay_size: (0, 0),
             samples,
             pipelines,
             meshes: Slots::default(),
@@ -602,20 +612,7 @@ impl Renderer {
             self.samples,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
-        let tonemap_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tonemap"),
-            layout: &self.pipelines.tonemap_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&hdr),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self.tonemap_buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let tonemap_bind_group = self.tonemap_bind_group(&hdr);
         self.targets = Some(Targets {
             width,
             height,
@@ -624,6 +621,84 @@ impl Renderer {
             depth,
             tonemap_bind_group,
         });
+    }
+
+    fn tonemap_bind_group(&self, hdr: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.ctx
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("tonemap"),
+                layout: &self.pipelines.tonemap_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(hdr),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.tonemap_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&self.overlay_view),
+                    },
+                ],
+            })
+    }
+
+    fn create_overlay_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("overlay"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
+
+    /// Sets (or with `None` clears) the 2D overlay drawn over every following frame:
+    /// sRGB RGBA8 with straight alpha, aligned to the output's top-left corner (parts outside
+    /// the output are ignored). Build one with [`crate::overlay::OverlayCanvas`]. Uploads
+    /// once; frames reuse it until it is set again.
+    pub fn set_overlay(&mut self, image: Option<&RgbaImage>) {
+        let Some(image) = image.filter(|i| i.width > 0 && i.height > 0) else {
+            self.overlay_size = (0, 0);
+            return;
+        };
+        let size = (image.width, image.height);
+        let current = self.overlay.size();
+        if (current.width, current.height) != size {
+            self.overlay = Self::create_overlay_texture(&self.ctx.device, size.0, size.1);
+            self.overlay_view = self.overlay.create_view(&Default::default());
+            if let Some(t) = &self.targets {
+                let bg = self.tonemap_bind_group(&t.hdr);
+                self.targets.as_mut().expect("checked").tonemap_bind_group = bg;
+            }
+        }
+        self.ctx.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.overlay,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &image.pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.0 * 4),
+                rows_per_image: Some(size.1),
+            },
+            self.overlay.size(),
+        );
+        self.overlay_size = size;
     }
 
     /// Records the whole frame (forward + tonemap) into `encoder`, ending in `output`.
@@ -681,7 +756,10 @@ impl Renderer {
         queue.write_buffer(
             &self.tonemap_buffer,
             0,
-            bytemuck::bytes_of(&TonemapUniforms::new(frame.lighting.exposure)),
+            bytemuck::bytes_of(&TonemapUniforms::new(
+                frame.lighting.exposure,
+                self.overlay_size,
+            )),
         );
         let raw: Vec<InstanceRaw> = transforms.into_iter().map(InstanceRaw::new).collect();
         let needed = (raw.len() * std::mem::size_of::<InstanceRaw>()) as u64;

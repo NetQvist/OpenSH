@@ -7,11 +7,13 @@
 override ENCODE_SRGB: bool = false;
 
 struct Params {
-    // x: exposure.
+    // x: exposure; y, z: overlay width and height in pixels (0 = no overlay).
     values: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
+// 2D overlay (sRGB RGBA8, straight alpha, top-left aligned): help text, search box.
+@group(0) @binding(2) var overlay: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -53,6 +55,10 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let hdr_color = textureLoad(hdr, vec2<i32>(pos.xy), 0).rgb;
     var c = aces_fitted(max(hdr_color, vec3<f32>(0.0)) * params.values.x);
+    if pos.x < params.values.y && pos.y < params.values.z {
+        let o = textureLoad(overlay, vec2<i32>(pos.xy), 0);
+        c = mix(c, o.rgb, o.a);
+    }
     if ENCODE_SRGB {
         c = linear_to_srgb(c);
     }

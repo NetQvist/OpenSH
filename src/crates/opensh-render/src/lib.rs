@@ -41,11 +41,12 @@ pub mod demo;
 pub mod handle;
 pub mod import;
 pub mod mipmap;
+pub mod overlay;
 pub mod primitives;
 pub mod scene;
 
 pub use bounds::Aabb;
-pub use camera::{Camera, Orbit};
+pub use camera::{Camera, FlyCamera, Orbit};
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
 pub use error::RenderError;
 pub use renderer::{

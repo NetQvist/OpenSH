@@ -23,7 +23,7 @@ A crate depends only on crates in lower layers. `opensh-inspect` needs only laye
 | `opensh-formats` | lib, layer 1 | byte-slice parsers: `text` (cp1252), `ini`, `tga`, `container`, `scene`, `controllers` (typed property trees, tracks, lip-sync), `off`, `rl`, `raw`; never panic, `FormatError` with offsets; real-data tests over all three sets |
 | `opensh-assets` | lib, layer 2 | the one place converting original conventions to the engine frame (ADR 0011): `frame`, `model` (`ModelBuilder`, `Model`/`Part`/`MeshAsset`/`MaterialAsset`, normals, material mapping), `textures` (lookup order + decode cache), `unit` (`.eqp` mounting, library index); `AssetCache` shared across builds. All 64 stock ship/submarine units build in ~2.8 s single-threaded |
 | `opensh-render` | lib, layer 3 | wgpu renderer v1 (`documentation/rendering.md`): engine-neutral `SceneDesc`, generational handles, HDR forward pass (Lambert + GGX sun, hemispheric ambient, light maps, alpha-to-coverage masks), MSAA 4x, ACES tonemap, reverse-Z; headless `render_image` and window surfaces; Vulkan first |
-| `opensh-viewer` | bin | demo or data scene, headless `--screenshot` (PNG/JPG) or a winit window with orbit camera |
+| `opensh-viewer` | bin | orbit and first-person cameras, F1 controls list, model search and swap; demo or data scene, headless `--screenshot` (PNG/JPG) or a winit window with orbit camera |
 | `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `tga` subcommands over the VFS |
 | all others | lib / bin | planned |
 

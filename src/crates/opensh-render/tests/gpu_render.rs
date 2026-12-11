@@ -139,3 +139,25 @@ fn gpu_render_no_adapter_is_reported() {
         Err(RenderError::NoAdapter(_))
     ));
 }
+
+#[test]
+fn gpu_render_overlay_composited() {
+    let Some(mut r) = renderer() else { return };
+    let scene = r.upload_scene(&masked_quad_scene()).unwrap();
+    // Opaque red in the top-left 8×8, half-transparent elsewhere is left transparent.
+    let mut canvas = opensh_render::overlay::OverlayCanvas::new(32, 32);
+    canvas.fill_rect(0, 0, 8, 8, [255, 0, 0, 255]);
+    r.set_overlay(Some(canvas.image()));
+    let img = r
+        .render_image(&scene.frame(front_camera()), 64, 64)
+        .unwrap();
+    assert_eq!(img.pixel(2, 2), [255, 0, 0, 255]);
+    let plain = img.pixel(20, 2);
+    assert_ne!(plain, [255, 0, 0, 255]);
+    // Cleared: the corner shows the scene again.
+    r.set_overlay(None);
+    let img = r
+        .render_image(&scene.frame(front_camera()), 64, 64)
+        .unwrap();
+    assert_eq!(img.pixel(2, 2), img.pixel(20, 2));
+}

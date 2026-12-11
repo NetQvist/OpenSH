@@ -87,6 +87,7 @@ impl Pipelines {
             entries: &[
                 texture_entry(0, false),
                 uniform_entry(1, wgpu::ShaderStages::FRAGMENT),
+                texture_entry(2, false),
             ],
         });
 

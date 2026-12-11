@@ -125,9 +125,10 @@ pub(crate) struct TonemapUniforms {
 }
 
 impl TonemapUniforms {
-    pub fn new(exposure: f32) -> Self {
+    /// `overlay` is the overlay image size in pixels ((0, 0) = no overlay).
+    pub fn new(exposure: f32, overlay: (u32, u32)) -> Self {
         Self {
-            values: Vec4::new(exposure, 0.0, 0.0, 0.0).to_array(),
+            values: Vec4::new(exposure, overlay.0 as f32, overlay.1 as f32, 0.0).to_array(),
         }
     }
 }

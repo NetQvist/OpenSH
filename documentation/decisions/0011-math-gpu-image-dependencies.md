@@ -15,6 +15,7 @@ GPL-3-compatible (ADR 0002).
 | Plain-old-data casts for GPU buffers | `bytemuck` | Zlib / MIT / Apache-2.0 |
 | Window and events | `winit` 0.30 (stable line) | Apache-2.0 |
 | Screenshot encode (PNG for comparison, JPG for keeping) | `image` with only `png`, `jpeg` features | MIT / Apache-2.0 |
+| Debug/tool text overlay glyphs (viewer help, search; not the game UI, which uses the original fonts) | `font8x8` (public-domain 8×8 table), added 2026-12-11 | MIT |
 
 - Versions live in `[workspace.dependencies]` (`src/Cargo.toml`).
 - Engine-internal frame: **right-handed, +Y up, metres**. The original's left-handed
