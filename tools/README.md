@@ -18,5 +18,5 @@ Scripts and helpers for developing OpenSH. Every tool is listed here. Rules: `in
 3. Python 3 on PATH. Set `OPENSH_GAME` if an original install is available.
 
 ## Commands
-- Full name scan: `python tools/name_check.py --all`
+- Full name scan: `python tools/name_check.py --all` (tracked files plus new, not-ignored ones)
 - Hook self-test: `python tools/claude-hooks/test_guard_assets.py`

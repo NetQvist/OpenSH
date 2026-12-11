@@ -57,3 +57,12 @@ has the history. With no open entries, the section just says _None._
 - Fix: made the edit with the Edit tool.
 - Prevention / migrated to: write such text with the Edit tool; if it recurs, teach the hook
   to tell the write target from mentioned text (with self-test cases).
+
+### 2026-12-12 — Full name scan missed new files
+- What happened: an agent reported `name_check.py --all` clean, but the pre-commit hook then
+  flagged a helper called `hash` + `3` in its new files (the abbreviation inside a word).
+- Cause: `--all` listed tracked files only (`git ls-files`), so new untracked files were
+  never scanned before staging.
+- Fix: renamed the helper `hash_triple`; `--all` now also scans untracked, not-ignored files.
+- Prevention / migrated to: `tools/README.md`; avoid identifiers that embed digits after
+  short words.

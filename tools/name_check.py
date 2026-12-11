@@ -147,7 +147,7 @@ def main(argv: list[str]) -> int:
         os.chdir(git("rev-parse", "--show-toplevel").decode().strip())
         staged = argv[0] == "--staged"
         files = (git("diff", "--cached", "--name-only", "--diff-filter=ACMR") if staged
-                 else git("ls-files")).decode("utf-8", errors="replace").splitlines()
+                 else git("ls-files", "--cached", "--others", "--exclude-standard")).decode("utf-8", errors="replace").splitlines()
         for path in files:
             problems += [f"path '{path}': {m.split(': ', 1)[1]}"
                          for m in check_text("path", path, rules)]
