@@ -2,7 +2,7 @@
 
 OpenSH must be an independent implementation. Treat these as absolute.
 Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended by
-`0007-gameplay-level-public-sources.md`.
+`0007-gameplay-level-public-sources.md` and `0012-historical-reference-sources.md`.
 
 ## Forbidden
 - Decompiling, disassembling, debugging-into, or hex-inspecting **code** in original
@@ -33,6 +33,13 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
 - **Gameplay- and product-level facts** (ADR 0007) from the original publisher's official
   pages, official store pages and general encyclopedia articles (Wikipedia). Ignore anything
   they say about formats, internals or modding. Fan wikis (e.g. Fandom) stay forbidden.
+- **Real-world historical facts** (ADR 0012) from general history sources: dedicated
+  naval-history sites (e.g. uboat.net), history books, national archives, museum sites and
+  encyclopedia articles on historical subjects. Only pages about real history; skip anything
+  about games, simulators or mods, and skip forums and comment sections. Record facts in our
+  own words with source, page and access date in `notes/history/`; never copy text, tables or
+  images. Never use a historical value to identify or confirm a field in the original's
+  data; formats come from the bytes only.
 - **Public specifications of standard formats and libraries** (TGA, BMP, DDS, WAV, Ogg
   Vorbis, MP3, WMV/ASF, ZIP, INI conventions, Direct3D/Vulkan/wgpu documentation, general
   graphics/physics literature). These are not knowledge about the original.

@@ -11,3 +11,4 @@ and confidence (**Confirmed / Likely / Unknown**).
 | `manual/README.md` | Paraphrased notes from the stock manuals (controls, systems, mission editor). |
 | `data-layout.md` | Directory structure of the data root and the two mod packs. |
 | `formats/README.md` | Index of per-format notes. |
+| `history/README.md` | Real-world historical reference (ADR 0012), kept apart from knowledge of the original. |
