@@ -30,4 +30,11 @@ the registry if the session started before it was set.
 ## Recording observations
 Notes from observation go in `notes/` with provenance "observed in original (YYYY-MM-DD)" or
 "user observation (YYYY-MM-DD)". Screenshots used as references are stored outside the repo
-(scratchpad or a user-chosen folder) unless the user agrees to commit them.
+unless the user agrees to commit them.
+
+Screenshot workflow: `cp` the screenshots out of `$OPENSH_GAME` into the scratchpad (scripts
+may not read protected paths directly; the hook blocks them), convert them to **JPG** (~90)
+into the gitignored `tools/local/observations/<YYYY-MM-DD>/<topic>/`, drop the game prefix
+from file names (keep the timestamp), then delete the scratchpad copy. Notes go in
+`notes/observed/` and cite screenshots by folder and timestamp. Record the install state
+(stock + compatibility fix, resolution) in the note.

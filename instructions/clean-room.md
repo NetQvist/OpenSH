@@ -1,13 +1,14 @@
 # Clean-room rules
 
 OpenSH must be an independent implementation. Treat these as absolute.
-Decision record: `documentation/decisions/0005-clean-room-sources.md`.
+Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended by
+`0007-gameplay-level-public-sources.md`.
 
 ## Forbidden
 - Decompiling, disassembling, debugging-into, or hex-inspecting **code** in original
   executables, DLLs or other binaries (launchers, patchers, mod tools, hook DLLs included).
 - Using decompiled output, leaked source, or reverse-engineered code produced by others.
-- **All community documentation about the original, for now**: wikis, forum posts,
+- **All community documentation about the original, for now** (except ADR 0007): wikis, forum posts,
   third-party descriptions of the original's proprietary formats, and mod-pack
   documentation/readmes/tool manuals (they may describe executable patches, memory addresses
   or hooking).
@@ -29,6 +30,9 @@ Decision record: `documentation/decisions/0005-clean-room-sources.md`.
   observable output (its own log files, timing, on-screen behaviour). No debuggers/memory
   inspection.
 - The stock install's own manuals and readmes.
+- **Gameplay- and product-level facts** (ADR 0007) from the original publisher's official
+  pages, official store pages and general encyclopedia articles (Wikipedia). Ignore anything
+  they say about formats, internals or modding. Fan wikis (e.g. Fandom) stay forbidden.
 - **Public specifications of standard formats and libraries** (TGA, BMP, DDS, WAV, Ogg
   Vorbis, MP3, WMV/ASF, ZIP, INI conventions, Direct3D/Vulkan/wgpu documentation, general
   graphics/physics literature). These are not knowledge about the original.

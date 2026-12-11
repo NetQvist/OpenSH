@@ -15,10 +15,17 @@ Four knowledge stores — do not mix them:
   `documentation/` links to the note instead of repeating layouts.
 - Every note states provenance and confidence: **Confirmed / Likely / Unknown**.
 - Update docs/notes in the same commit as the code they relate to.
+- Images we produce and keep (screenshots, page renders, crops, observations) are stored as
+  **JPG** (quality ~90). Convert lossless images (PNG, BMP, TGA, TIFF) to JPG before saving
+  them anywhere durable. Images from the original are never committed (`assets.md`).
+  Exception: transient headless render output used for pixel comparison stays lossless
+  (PNG) while it is compared; keep only JPG copies afterwards.
 - Non-trivial design choices get a new ADR in `documentation/decisions/` (next free number);
   superseded ADRs are marked, not rewritten.
 - `mistakes.md`: log each mistake (what/cause/fix). When a mistake reveals a reusable rule,
-  add it to an instruction file and remove the entry.
+  add it to an instruction file and remove the entry. Leave no history of removed
+  entries in the file (the commit message records the migration); never delete the file or
+  change its format.
 
 ## Milestone review
 At the end of every milestone (an item in `documentation/status.md` finished):

@@ -8,6 +8,9 @@
   and that the hooks are executable (`git ls-files -s tools/git-hooks` shows 100755).
 - Never run `git clean -x/-X` or `git stash --all`: `assets/` is gitignored and would be
   deleted or moved (the guard hook blocks them).
+- Commit on your own initiative whenever a feature or self-contained piece of work is
+  finished (code + tests passing, or a finished batch of notes/docs/instructions), without
+  asking. Split unrelated changes into separate commits. Don't commit half-done work.
 - Remote: `origin` on GitHub, default branch `main`. Push only when the user asks. CI runs
   `.github/workflows/ci.yml`; its name-check job needs the repository secret
   `OPENSH_FORBIDDEN_NAMES` (skipped if unset).

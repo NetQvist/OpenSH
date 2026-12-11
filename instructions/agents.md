@@ -1,0 +1,29 @@
+# Agent workflow (subagents and model choice)
+
+Goal: get the most work out of the available usage. Use the cheapest model that can do a job
+well, and keep the main session's context for coordination and judgement.
+
+## Model choice
+| Model | Use for |
+|-------|---------|
+| **Haiku** | Mechanical, well-specified jobs: file sweeps and listings, grep/search summaries, format conversion, renaming/reformatting notes, checking files against a checklist, simple data extraction from text or tables. |
+| **Sonnet** | Most delegated work: reading and paraphrasing documents/manuals into notes, describing screenshots, inspecting data files and drafting format notes, writing/refactoring well-scoped code and tests, focused reviews. |
+| **Opus** (main session's model) | Only when the job needs it: architecture and ADRs, tricky format reverse-engineering from data, cross-cutting design, ambiguous judgement calls, final review of important changes. Don't set it for subagents by default. |
+
+- Set the model explicitly on every subagent call (`model: "haiku"` / `"sonnet"`); otherwise
+  it inherits the main session's (most expensive) model.
+- When unsure between two levels, try the cheaper one first; escalate if the result is weak.
+- `fork` subagents always run on the main model, so prefer a fresh typed agent with a full
+  brief unless the job really needs the whole conversation context.
+
+## Delegation
+- Delegate independent work in parallel (one message, several agent calls), split so that no
+  two agents edit the same file.
+- Briefs must be self-contained: goal, exact input paths, the files the agent owns, and the
+  project's hard rules that apply (naming, clean-room, read-only `assets/`, no verbatim
+  copying of copyrighted text, provenance header, images saved as JPG). Agents don't read `CLAUDE.md` reliably on
+  their own: repeat what matters.
+- Agents report back briefly: files changed, open questions, inconsistencies.
+- The main session verifies results (name check, spot checks against the source, overlap
+  check for copied text) before reporting or committing. Agents don't commit.
+- Do small lookups (a handful of tool calls) yourself; delegation has a fixed overhead.

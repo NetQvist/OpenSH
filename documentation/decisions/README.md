@@ -11,3 +11,5 @@ new one. Name: `NNNN-short-title.md`.
 | 0004 | Test data policy | Accepted |
 | 0005 | Clean-room source policy | Accepted |
 | 0006 | Workspace layout: layered libraries, thin executables, headless tools | Accepted (planned) |
+| 0007 | Gameplay-level public sources allowed (amends 0005) | Accepted |
+| 0008 | Aspect ratios (4:3–21:9) and 2D UI scaling | Accepted |

@@ -14,5 +14,6 @@ Scoped rules for working on OpenSH. Each file covers one topic; keep them short 
 | `documentation-workflow.md` | notes/, documentation/, ADRs, mistakes.md, milestone review. |
 | `tools.md` | The tools/ folder and hooks. |
 | `git.md` | Commits and repository hygiene. |
+| `agents.md` | Subagent delegation and model choice (Haiku/Sonnet first). |
 
 New topic -> new file here + a row in this table + a line in `/CLAUDE.md`.
