@@ -1,6 +1,6 @@
 # OpenSH
 
-OpenSH is a clean-room, OpenMW-style open-source reimplementation of an old 32-bit game engine.
+OpenSH is a clean-room, open-source reimplementation of an old 32-bit game engine.
 It runs the original game's data files (and the OAE and GWX mod packs) on a new engine written
 in Rust (x86-64) with wgpu, targeting Vulkan first. Stock data is the initial target.
 
