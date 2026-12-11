@@ -82,8 +82,3 @@ add it here in the same change; remove rules that no longer hold.
   three data sets, with counts compared to the notes.
 - Delete dead code instead of commenting it out; no speculative abstractions — generalise on
   the second real use.
-
-## Game terms
-- The game's torpedo data computer (the attack panel the player fills in) is called **TDC**
-  everywhere in code, tests and docs: module `tdc`, types `Tdc…`, commands `Command::Tdc…`.
-  Don't use other names for it (user decision 2026-12-12).
