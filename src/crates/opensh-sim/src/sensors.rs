@@ -24,9 +24,11 @@ const KNOT: f64 = 1852.0 / 3600.0;
 const HORIZON_PER_SQRT_M: f64 = 3570.0;
 /// Eye height that the height factor is relative to (a submarine's bridge, m).
 const REFERENCE_EYE_HEIGHT: f64 = 5.0;
-/// Eye height on a surfaced submarine's bridge (m).
+/// Eye height on a surfaced submarine's bridge (m). Guess, consistent with history: the
+/// Type VIIC tower top is 4.7 m above the waterline (`notes/history/uboat-performance.md`).
 pub const BRIDGE_EYE_HEIGHT: f64 = 5.0;
-/// Height of the periscope head above the water at periscope depth (m).
+/// Height of the periscope head above the water at periscope depth (m; guess: depends on
+/// the data's periscope depth, see `notes/history/uboat-performance.md`).
 pub const PERISCOPE_EYE_HEIGHT: f64 = 1.0;
 /// A submarine counts as surfaced up to this depth of its reference point (m; physics'
 /// tolerance: the reference point is at sea level when surfaced).
@@ -34,7 +36,8 @@ pub const SURFACED_MAX_DEPTH: f64 = crate::physics::model::SURFACED_TOLERANCE;
 /// Margin below the ordered periscope depth at which the periscope still clears the water
 /// (m).
 const PERISCOPE_MARGIN: f64 = 0.5;
-/// Visible height of a surfaced submarine's silhouette (hull and tower, m).
+/// Visible height of a surfaced submarine's silhouette (hull and tower, m; guess between
+/// the historical Type VIIC deck, 1.3 m, and tower top, 4.7 m above the waterline).
 const SUBMARINE_SILHOUETTE: f64 = 2.5;
 /// Visible height of a ship's silhouette as a share of its mast height.
 const SHIP_SILHOUETTE: f64 = 0.4;

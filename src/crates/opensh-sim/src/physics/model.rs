@@ -1,8 +1,10 @@
 //! The motion model: constants and pure per-tick functions (documented in
 //! `documentation/simulation.md`, "Physics").
 //!
-//! Constants marked *tuning* are not derived from the data; each has a black-box
-//! measurement to be made in the original (list in `simulation.md`).
+//! Value sources (precedence: the original's data, then history, then a guess): constants
+//! marked *historical* come from `notes/history/` (the data has no value for them); those
+//! marked *tuning* are documented guesses. Each has a black-box measurement to be made in
+//! the original (list in `simulation.md`).
 
 use std::f64::consts::{PI, TAU};
 
@@ -30,13 +32,20 @@ pub const THROTTLE_RATE: f64 = 0.2;
 /// Speeds below this (m/s) with the engines stopped snap to zero.
 pub const REST_SPEED: f64 = 0.005;
 
-/// Hard-over rudder angle (35°, the usual maximum of ship rudders). *Tuning.*
-pub const MAX_RUDDER: f64 = 35.0 * PI / 180.0;
-/// Rudder slew rate (rad/s, 4°/s). *Tuning.*
-pub const RUDDER_RATE: f64 = 4.0 * PI / 180.0;
-/// Nomoto gain K′ (non-dimensional): steady turn rate r = K′·(u/L)·δ. With K′ = 0.8 the
-/// tactical diameter at hard over is 2L/(K′·δmax) ≈ 4.1 L. *Tuning.*
-pub const NOMOTO_K: f64 = 0.8;
+/// Hard-over rudder angle (32°). *Historical* (`notes/history/uboat-performance.md`): the
+/// Type VIIC turning trials of 1940 use 32° as hard over (machinery limit 33° electric,
+/// 35° by hand). Used for every ship (no merchant value found).
+pub const MAX_RUDDER: f64 = 32.0 * PI / 180.0;
+/// Rudder slew rate (rad/s, 32° in 7.3 s ≈ 4.4°/s). *Historical*
+/// (`notes/history/uboat-performance.md`; the only Type VIIC put-in time found, from a table
+/// headed astern running).
+pub const RUDDER_RATE: f64 = 32.0 / 7.3 * PI / 180.0;
+/// Nomoto gain K′ (non-dimensional): steady turn rate r = K′·(u/L)·δ. Tactical diameter at
+/// hard over 2L/(K′·δmax) ≈ 4.0 L. *Historical calibration*
+/// (`notes/history/uboat-performance.md`): K′ = 0.89 gives the stock Type VIIC (67.4 m)
+/// 271 m at hard over, the 1940 trial's 270 m at full speed (230 m at slow: the real circle
+/// shrinks a little with speed, the model's does not).
+pub const NOMOTO_K: f64 = 0.89;
 /// Nomoto time constant T′ (non-dimensional): T = T′·L/u. *Tuning.*
 pub const NOMOTO_T: f64 = 1.5;
 /// Speed floor (m/s) for the turn time constant, so it stays finite at rest.
@@ -72,7 +81,8 @@ pub const SURFACED_TOLERANCE: f64 = 0.5;
 /// Time to flood the main ballast tanks for a normal dive (s). *Tuning.*
 pub const FLOOD_TIME: f64 = 90.0;
 /// Time to flood them in a crash dive (s); with [`CRASH_FACTOR`] it gives the Type VIIC
-/// about the manual's 27 s dive time to periscope depth. *Tuning.*
+/// about the manual's 27 s dive time to periscope depth (the original's manual wins; the
+/// historical 25–30 s, `notes/history/uboat-performance.md`, agrees). *Tuning.*
 pub const FLOOD_TIME_CRASH: f64 = 60.0;
 /// Time to blow them on surfacing (s). *Tuning.*
 pub const BLOW_TIME: f64 = 20.0;
@@ -94,7 +104,8 @@ pub const MAX_ROLL: f64 = 10.0 * PI / 180.0;
 /// Roll lag (s).
 pub const ROLL_TAU: f64 = 4.0;
 
-/// Time for a full battery recharge on the surface (s, 8 h). *Tuning.*
+/// Time for a full battery recharge on the surface (s, 8 h). *Tuning* (no historical
+/// Type VIIC figure found; `notes/history/uboat-performance.md`).
 pub const RECHARGE_TIME: f64 = 8.0 * 3600.0;
 
 /// Longitudinal dynamics of one plant: per-mass drag `κ·v|v| + λ·v`.

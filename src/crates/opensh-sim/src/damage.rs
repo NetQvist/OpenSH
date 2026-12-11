@@ -25,8 +25,15 @@ pub const DEFAULT_TORPEDO_CHARGE: f64 = REFERENCE_CHARGE;
 pub const CONTACT_RADIUS: f64 = 5.0;
 /// Effective charges below this do nothing (absorbed by plating and frames).
 pub const MIN_EFFECT: f64 = 20.0;
-/// Structural hit points per (displacement in tonnes)^(2/3), i.e. per hull surface.
-const HIT_POINTS_PER_SURFACE: f64 = 30.0;
+/// Structural hit points of surface ships per (displacement in tonnes)^(2/3), i.e. per
+/// hull surface. Guess calibrated to history (`notes/history/sinking.md`: about half of
+/// the ships hit once sank, nearly all hit twice did): one reference charge breaks ships
+/// up to about 6100 t, two up to about 17 000 t (a loaded 6000–8000 GRT freighter), three
+/// up to about 32 000 t.
+const HIT_POINTS_PER_SURFACE: f64 = 6.0;
+/// The same for submarines (guess; one torpedo breaks a Type VIIC, depth charges need
+/// many near hits).
+const HIT_POINTS_PER_SURFACE_SUBMARINE: f64 = 30.0;
 /// Inflow through the breach of one reference charge (m³/s), summed over its compartments.
 const REFERENCE_INFLOW: f64 = 6.0;
 /// Length of hull a contact explosion opens, per cube root of the charge (m).
@@ -43,8 +50,10 @@ const RESERVE_SUBMARINE: f64 = 0.12;
 /// Chance that a contact hit sets off a magazine, boiler or cargo and breaks the hull
 /// (`Zones.cfg` `Critical Chance` of keels, engine rooms, fuel and ammunition bunkers).
 pub const CRITICAL_CHANCE: f64 = 0.05;
-/// A broken hull fills each compartment in this time (s).
-const BROKEN_FILL_TIME: f64 = 45.0;
+/// A broken hull fills each compartment in this time (s; guess: a broken ship loses its
+/// buoyancy in about a minute, then founders; history: about 70 % of the merchant ships
+/// sunk went down within 15 minutes, `notes/history/sinking.md`).
+const BROKEN_FILL_TIME: f64 = 180.0;
 /// Sea water density (t/m³).
 const SEA_WATER: f64 = 1.025;
 /// Waterplane area coefficient (waterplane area / (length × beam)).
@@ -65,12 +74,13 @@ pub const WRECK_REST_DEPTH: f64 = 150.0;
 const WRECK_SPEED_DECAY: f64 = 30.0;
 
 /// Height of a submarine's conning tower above the waterline when surfaced (m; not in the
-/// data).
-const SUBMARINE_TOWER_HEIGHT: f64 = 5.0;
+/// data). Historical: Type VIIC tower top 9.40 m above the keel at a 4.74 m draught
+/// (`notes/history/uboat-performance.md`).
+const SUBMARINE_TOWER_HEIGHT: f64 = 4.7;
 
 /// What damage and sensors need of a hull (metres, tonnes): built from the class's
-/// `physics::ShipParams` (length, beam, draught, mass); the mast height is not carried
-/// there yet and is estimated from the length.
+/// `physics::ShipParams` (length, beam, draught, mass, mast; the mast is estimated from
+/// the length where the cfg has none).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullProfile {
     /// Length overall.
@@ -101,14 +111,16 @@ impl HullProfile {
             height: if submarine {
                 SUBMARINE_TOWER_HEIGHT
             } else {
-                Self::mast_estimate(h.length)
+                ship.mast
+                    .filter(|m| m.is_finite() && *m > 0.0)
+                    .unwrap_or_else(|| Self::mast_estimate(h.length))
             },
             displacement: ship.mass / 1000.0,
         })
     }
 
-    /// Mast height estimate from the length (stock merchants: 78 m → 20 m, 150 m → 26-29 m;
-    /// a guess until the cfg `Mast` value reaches the class parameters).
+    /// Mast height estimate from the length for classes without a cfg `Mast` (stock
+    /// merchants: 78 m → 20 m, 150 m → 26-29 m; a guess).
     pub fn mast_estimate(length: f64) -> f64 {
         (0.15 * length + 8.0).clamp(8.0, 45.0)
     }
@@ -152,7 +164,11 @@ impl Hull {
             reserve: volume * reserve_share,
             compartments,
             capacity: volume * (1.0 + reserve_share) * PERMEABILITY / compartments as f64,
-            hit_points: HIT_POINTS_PER_SURFACE * dims.displacement.max(1.0).powf(2.0 / 3.0),
+            hit_points: if submarine {
+                HIT_POINTS_PER_SURFACE_SUBMARINE
+            } else {
+                HIT_POINTS_PER_SURFACE
+            } * dims.displacement.max(1.0).powf(2.0 / 3.0),
         }
     }
 

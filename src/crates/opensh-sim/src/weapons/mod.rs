@@ -33,12 +33,15 @@ pub use crate::physics::KNOT;
 pub const MIN_RUNNING_DEPTH: f64 = 3.0;
 /// Deepest depth setting in metres (manual: the TDC depth dial reads 0-25 m).
 pub const MAX_RUNNING_DEPTH: f64 = 25.0;
-/// GUESS: run distance in metres before the pistol is armed (the manual names an arming
-/// distance but gives no figure). To be measured in the original.
-pub const ARMING_DISTANCE: f64 = 250.0;
-/// GUESS: radius of the gyro turn in metres (not in the data). To be measured.
+/// HISTORICAL: run distance in metres before the pistol is armed: 150 m, the arming
+/// impeller issued to U-boats (`notes/history/torpedoes.md`; the data and the manual give
+/// no figure). To be measured in the original.
+pub const ARMING_DISTANCE: f64 = 150.0;
+/// GUESS: radius of the gyro turn in metres (not in the data; no historical figure found).
+/// To be measured.
 pub const TURN_RADIUS: f64 = 100.0;
-/// GUESS: depth of the tubes below the boat's reference point in metres.
+/// GUESS: depth of the tubes below the boat's reference point in metres (no historical
+/// figure found).
 pub const TUBE_DEPTH: f64 = 3.0;
 
 /// Motion sub-steps per tick for running torpedoes (ADR 0016: a fixed count).
@@ -87,7 +90,7 @@ pub struct TorpedoParams {
     pub impulse: f64,
     /// Turn radius in metres ([`TURN_RADIUS`], a guess).
     pub turn_radius: f64,
-    /// Arming distance in metres ([`ARMING_DISTANCE`], a guess).
+    /// Arming distance in metres ([`ARMING_DISTANCE`], historical).
     pub arming_distance: f64,
 }
 

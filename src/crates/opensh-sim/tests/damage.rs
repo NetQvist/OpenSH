@@ -110,8 +110,10 @@ fn torpedo_sinks_small_merchant_in_minutes() {
         e.kind,
         SimEventKind::Damaged { unit, integrity } if unit == target && integrity < 1.0
     )));
+    // One torpedo breaks a hull this small (hit points 6 × 2325^(2/3) ≈ 1050 < 2000): it
+    // loses its buoyancy in well under a minute and a half, then founders.
     let sunk = sunk_at(&events, target).expect("merchant sinks");
-    assert!((90.0..=300.0).contains(&sunk), "lost after {sunk} s");
+    assert!((20.0..=90.0).contains(&sunk), "lost after {sunk} s");
     assert!(!state.units[target.index()].alive);
     let body = state.bodies[target.index()];
     let height = state.damage.hull(target).unwrap().height;
@@ -183,6 +185,38 @@ fn large_cargo_ship_needs_two_torpedoes() {
     hits.extend(torpedo_hit(&state, target, -40.0, 2000.0));
     let events = run(&mut state, 900.0, hits);
     assert!(sunk_at(&events, target).is_some());
+}
+
+#[test]
+fn two_close_hits_sink_a_loaded_c2_freighter_within_fifteen_minutes() {
+    // About the slice merchant: 140 m, 14 900 t. Two torpedoes into the same spot flood the
+    // same compartments, but together they break the hull (history: nearly every ship hit
+    // twice sank; about 70 % of the ships sunk went down within 15 minutes).
+    let c2 = || ship_class("c2", 140.0, 19.2, 8.5, 14_900.0);
+    let (mut state, target) = scenario(5, c2());
+    let mut hits = torpedo_hit(&state, target, 10.0, 2000.0);
+    hits.extend(torpedo_hit(&state, target, 10.0, 2000.0));
+    let mut events = run(&mut state, 1.0, hits);
+    let mut under = None;
+    for _ in 0..(20 * 900) {
+        step(&mut state, &[], &mut events);
+        let b = state.bodies[target.index()];
+        if under.is_none() && b.position.y + state.damage.hull(target).unwrap().height < 0.0 {
+            under = Some(state.tick.seconds());
+        }
+    }
+    let sunk = sunk_at(&events, target).expect("sinks");
+    let under = under.expect("goes under");
+    eprintln!("C2 two hits: buoyancy lost {sunk:.1} s, under water {under:.1} s");
+    assert!(
+        sunk < 120.0 && under < 900.0,
+        "sunk {sunk} s, under {under} s"
+    );
+    // One hit alone: it floods and settles but stays afloat (seed without a critical hit).
+    let (mut state, target) = scenario(5, c2());
+    let hit = torpedo_hit(&state, target, 10.0, 2000.0);
+    let events = run(&mut state, 900.0, hit);
+    assert!(sunk_at(&events, target).is_none());
 }
 
 #[test]

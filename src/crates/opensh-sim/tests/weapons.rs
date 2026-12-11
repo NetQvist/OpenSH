@@ -206,6 +206,35 @@ fn gyro_angle_is_limited() {
 }
 
 #[test]
+fn stern_tube_gyro_is_measured_from_the_reversed_heading() {
+    // Boat heading north, stern tube, course 034.9°: from the launch heading 180° that is
+    // 145.1° to port, beyond the 135° limit, so the run ends on 180° − 135° = 045°.
+    let (mut state, boat, _) = scenario(None);
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[fire(boat, 4, 34.9f64.to_radians(), 4.0, 0)],
+        &mut events,
+    );
+    let t = torpedo_of(&events);
+    let r = state.weapons.run(t).unwrap();
+    assert!(
+        (r.course - 45f64.to_radians()).abs() < 1e-9,
+        "{}",
+        r.course.to_degrees()
+    );
+    // It leaves the stern tube heading 180° and has only begun its turn (one tick).
+    let h = state.bodies[t.index()].heading.rem_euclid(2.0 * PI);
+    assert!((h - PI).abs() < 0.1, "{}", h.to_degrees());
+    // Within the limit (course 090°: 90° to port of 180°) the course is reached exactly.
+    let (mut state, boat, _) = scenario(None);
+    let mut events = Vec::new();
+    step(&mut state, &[fire(boat, 4, PI / 2.0, 4.0, 0)], &mut events);
+    let r = state.weapons.run(torpedo_of(&events)).unwrap();
+    assert!((r.course - PI / 2.0).abs() < 1e-9, "{}", r.course);
+}
+
+#[test]
 fn hit_on_stationary_broadside_target() {
     // Ship 1000 m north, heading east: its port side faces the boat.
     let (mut state, boat, ship) =
@@ -278,7 +307,7 @@ fn runs_under_a_shallow_target_when_set_too_deep() {
 
 #[test]
 fn unarmed_contact_is_a_dud_and_duds_follow_the_config() {
-    // Target 100 m ahead: inside the arming distance.
+    // Target about 110 m of run ahead: inside the 150 m arming distance.
     let (mut state, boat, _) = scenario(Some((DVec3::new(0.0, 0.0, -150.0), PI / 2.0, MERCHANT)));
     let events = run(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], 10_000);
     assert!(

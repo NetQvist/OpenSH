@@ -120,7 +120,8 @@ pub struct ShipParams {
     pub propulsion: Propulsion,
     /// Telegraph table.
     pub telegraph: Telegraph,
-    /// Largest rudder angle in radians (tuning constant, not in the data).
+    /// Largest rudder angle in radians (not in the data; historical Type VIIC value
+    /// [`super::model::MAX_RUDDER`]).
     pub max_rudder: f64,
     /// Raw `Rudders.drag` (meaning Unknown).
     pub rudder_drag: f64,

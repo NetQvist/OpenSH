@@ -28,6 +28,8 @@ pub const BASIC_CFG: &str = "data/Cfg/Basic.cfg";
 /// GUESS: seconds per unit of `wpn_SubTorpedoSys` `load_time` / `xfer_time` (unit
 /// Unknown). With 600 s a medium boat's tube reload (1.32) takes about 13 min and the fast
 /// reload of the large late boat (0.35) about 3.5 min. To be measured in the original.
+/// History must not decide the unit of a data field (ADR 0012), and no reliable historical
+/// reload time was found anyway (`notes/history/torpedoes.md`).
 pub const RELOAD_SECONDS_PER_UNIT: f64 = 600.0;
 
 /// The torpedo system of a submarine class with its default load for one year.
