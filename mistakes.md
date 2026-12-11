@@ -66,16 +66,3 @@ has the history. With no open entries, the section just says _None._
 - Fix: renamed the helper `hash_triple`; `--all` now also scans untracked, not-ignored files.
 - Prevention / migrated to: `tools/README.md`; avoid identifiers that embed digits after
   short words.
-
-### 2026-12-12 — Commit picked up another session's staged work
-- What happened: `git commit -- notes/history/` also committed `notes/history/asw.md`, a file
-  another session had staged; trying to drop it with `git rm --cached` + `git commit --amend`
-  then committed that session's whole staged index (66 more files).
-- Cause: several sessions share one working tree and index; a directory pathspec commits every
-  staged file under it, and `--amend` commits the full index.
-- Fix: `git reset --soft` back to the history-only commit, rebuilt it from a scratch index
-  (`GIT_INDEX_FILE` + `read-tree` / `rm --cached` / `commit-tree`) without the foreign file;
-  the other session's staged files stayed staged and `asw.md` untracked.
-- Prevention / migrated to: commit only explicit file paths you wrote (`git commit -- a.md b.md`),
-  never a directory pathspec or `--amend` while other sessions may stage; check
-  `git show --stat HEAD` after each commit. Migrate to `instructions/git.md` if it recurs.

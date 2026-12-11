@@ -14,6 +14,11 @@
 - While subagents work in parallel, stage **named files only**, never a folder
   (`git add path/to/dir/`) or `-A`: a folder can contain an agent's unfinished files. Check
   `git diff --cached --stat` before committing.
+- **Several Claude sessions may share this working tree and index.** Never act on the whole
+  index: no `git reset` without paths, no `--amend`, no `git commit` with a directory
+  pathspec. Unstage with `git reset -- <files>`, commit with `git commit -- <files>` or a
+  freshly staged set of named files, and check `git show --stat HEAD` after each commit
+  for files that aren't yours (from `mistakes.md`, 2026-12-12).
 - Remote: `origin` on GitHub, default branch `main`. Push only when the user asks. There is no
   hosted CI (GitHub Actions removed 2026-12-11 because of billing); don't add workflows
   unless the user asks. The checks run locally: the git hooks and fmt, clippy and tests.
