@@ -60,6 +60,18 @@ CASES = [
     ("Bash", 'pdftotext assets/stock/manual.pdf "$OPENSH_GAME/m.txt"', B),
     ("Bash", "pdftotext -f 1 -l 3 assets/stock/manual.pdf > assets/m.txt", B),
     ("Bash", "pdftotext -bogus 3 assets/stock/manual.pdf /tmp/m.txt", B),  # unparsable
+    ("Bash", "awk '{print $1 > \"assets/x\"}' assets/stock/a.cfg", B),
+    ("Bash", "awk '{print $1 >> \"out.txt\"}' assets/stock/a.cfg", B),
+    ("Bash", "cd assets && awk '{print > \"y\"}' stock/a.cfg", B),
+    ("Bash", "awk '{printf \"%s\\n\", $1 > \"assets/x\"}' a.cfg", B),
+    ("Bash", "awk '{print | \"rm assets/x\"}' assets/stock/a.cfg", B),
+    ("Bash", "awk 'BEGIN{\"rm -rf assets\" | getline}'", B),
+    ("Bash", "awk 'BEGIN{system(\"rm -rf assets\")}'", B),
+    ("Bash", "gawk -i inplace '{print}' assets/stock/a.cfg", B),
+    ("Bash", "awk -f prog.awk assets/stock/a.cfg", B),
+    ("Bash", "gawk -o assets/x '{print}' a.cfg", B),
+    ("Bash", "bash -c 'echo hi > assets/x'", B),
+    ("Bash", "cd assets && eval 'echo hi > y'", B),
     ("PowerShell", "Remove-Item assets\\gwx\\foo -Recurse", B),
     ("PowerShell", 'Remove-Item "$env:OPENSH_GAME\\data\\x"', B),
     ("PowerShell", "Move-Item assets\\stock\\a.tga C:\\tmp", B),
@@ -104,6 +116,15 @@ CASES = [
     ("Bash", 'pdftotext "$OPENSH_GAME/manual.pdf" /tmp/m.txt', A),
     ("PowerShell", "pdftotext.exe assets\\stock\\manual.pdf C:\\tmp\\m.txt", A),
     ("Bash", "rm -rf src/target/x", A),
+    # `>` as a comparison inside a quoted awk program, run from inside assets/ (false
+    # positive: it was read as a redirect to a relative file under assets/)
+    ("Bash", "cd assets && for d in stock oae; do find $d -type f -printf '%s %f\\n' | "
+             "awk '{n=split($2,a,\".\");e=(n>1)?tolower(a[n]):\"(none)\";c[e]++} "
+             "END{for(e in c) printf \"%-8s %6d\\n\",e,c[e]}' | sort -k2 -rn | head; done", A),
+    ("Bash", "awk '$3 > 100 {print $1}' assets/stock/a.cfg", A),
+    ("Bash", "awk -F, '{if ($2>0) print ($2 > 5)}' assets/stock/a.cfg | head", A),
+    ("Bash", "awk '{print $1}' assets/stock/a.cfg > out.txt", A),
+    ("Bash", "grep -c 'a>b' assets/stock/a.cfg", A),
     ("PowerShell", "Get-ChildItem assets\\stock", A),
     ("PowerShell", 'Get-Content "$env:OPENSH_GAME\\x.log" | Select-String error', A),
 ]

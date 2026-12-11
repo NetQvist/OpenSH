@@ -231,8 +231,8 @@ def segment_ok(seg: str, cwd: Path) -> bool:
             return False
         if base == "sort" and re.search(r"(^|\s)(-o|--output)", rest):
             return False
-        if base in ("awk", "gawk") and re.search(r"system\s*\(|>|print\s*\|", rest):
-            return False
+        if base in ("awk", "gawk"):
+            return awk_ok(rest)
         return True
     if base in COPY_CMDS:
         return copy_ok(rest, cwd)
@@ -267,6 +267,63 @@ def segment_ok(seg: str, cwd: Path) -> bool:
             return True  # heredoc body is inspected separately
         return bool(sp and str(sp).lower().startswith(str(ROOT / "tools").lower()))
     return False
+
+
+# awk options that take a value. -f (program file: not inspectable) and the gawk options that
+# write files or load code (-i/--include incl. inplace, -l/--load, -o, -p, -d, -D, -E, -e)
+# are refused outright.
+AWK_VALUE_OPTS = {"-F", "-v", "--field-separator", "--assign"}
+AWK_REFUSED_OPT = re.compile(
+    r"^(-\w*[fiolpdDEe]|--(file|include|load|pretty-print|profile|dump-variables|debug|exec|"
+    r"source)\b)")
+AWK_STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+
+
+def awk_ok(rest: str) -> bool:
+    """awk reads files and prints to stdout unless the program redirects (`print > f`,
+    `print | cmd`, `cmd | getline`), calls system(), or loads code. `>` is a redirect only
+    inside a print/printf statement outside parentheses/brackets; elsewhere it is a
+    comparison, e.g. `(n>1)`. Anything that does not parse cleanly is refused."""
+    words = re.findall(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'|\S+", rest)
+    prog = None
+    i = 0
+    while i < len(words):
+        w = words[i].strip("\"'") if words[i][:1] in "\"'" else words[i]
+        if w == "--":
+            i += 1
+            break
+        if w.startswith("-") and w != "-":
+            if AWK_REFUSED_OPT.match(w):
+                return False
+            i += 2 if w in AWK_VALUE_OPTS else 1
+            continue
+        break
+    if i >= len(words):
+        return False
+    prog = words[i]
+    if prog.startswith("'"):
+        prog = prog[1:-1]
+    elif prog.startswith('"'):
+        prog = prog[1:-1].replace('\\"', '"').replace("\\$", "$").replace("\\\\", "\\")
+    if re.search(r"system\s*\(|@\s*(load|include)", prog):
+        return False
+    code = AWK_STRING.sub(' 0 ', prog)
+    if '"' in code:  # unbalanced string literal: unsure, refuse
+        return False
+    if re.search(r"(?<!\|)\|(?!\|)", code):  # print | cmd, cmd | getline, |& coprocess
+        return False
+    for m in re.finditer(r"\bprintf?\b", code):
+        depth = 0
+        for ch in code[m.end():]:
+            if ch in ";}\n":
+                break
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            elif ch == ">" and depth <= 0:
+                return False
+    return True
 
 
 def copy_ok(rest: str, cwd: Path) -> bool:
@@ -326,6 +383,34 @@ def always_blocked(cmd: str) -> str | None:
     return None
 
 
+def mask_quotes(text: str):
+    """Replace quoted strings with placeholders; return (masked, restore function)."""
+    saved: list[str] = []
+
+    def keep(m: re.Match) -> str:
+        saved.append(m.group(0))
+        return f"\x00{len(saved) - 1}\x00"
+
+    masked = QUOTED.sub(keep, text)
+    return masked, lambda t: re.sub(r"\x00(\d+)\x00", lambda m: saved[int(m.group(1))], t)
+
+
+def redirect_targets(body: str) -> list[str]:
+    """Targets of shell output redirects. A `>` inside quotes is literal text for the shell
+    (an awk/python comparison, a message), so quoted strings are masked before matching and
+    restored in the target, e.g. `> "$OPENSH_GAME/x"`. Commands that re-parse a string as
+    shell (bash -c, eval, pwsh) are not on the allowlist, so they stay blocked anyway."""
+    masked, restore = mask_quotes(body)
+    return [restore(m.group(1)).strip("\"'") for m in REDIRECT.finditer(masked)]
+
+
+def strip_redirects(seg: str) -> str:
+    """Remove shell redirects (checked separately) but keep quoted text intact, so a `>`
+    inside an awk/python program is still seen by segment_ok."""
+    masked, restore = mask_quotes(seg)
+    return restore(REDIRECT.sub(" ", masked))
+
+
 def shell_verdict(cmd: str, cwd: Path) -> str | None:
     """Return a reason to block, or None to allow."""
     why = always_blocked(cmd)
@@ -350,8 +435,7 @@ def shell_verdict(cmd: str, cwd: Path) -> str | None:
         return None
     if PS_DANGER.search(body):
         return "PowerShell file-changing call in a command that touches a protected path."
-    for m in REDIRECT.finditer(body):
-        target = m.group(1).strip("\"'")
+    for target in redirect_targets(body):
         if target.lower() in ("/dev/null", "$null", "nul") or target.startswith("&"):
             continue
         if DATA_VAR_RE.search(target) or any(is_protected(norm_path(target, wd))
@@ -360,7 +444,7 @@ def shell_verdict(cmd: str, cwd: Path) -> str | None:
     for (parts, wd), hit in zip(walked, touched):
         if hit or "$" in " ".join(parts):
             for seg in parts:
-                if not segment_ok(REDIRECT.sub(" ", seg), wd):
+                if not segment_ok(strip_redirects(seg), wd):
                     return ("Command not on the read-only allowlist while touching a "
                             f"protected path: `{seg[:80]}`.")
     return None
