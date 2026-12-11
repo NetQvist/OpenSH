@@ -39,6 +39,8 @@ add it here in the same change; remove rules that no longer hold.
 | Sun shadow quality | `shadow::ShadowSettings` (`Renderer::set_shadow_settings`) | `opensh-render` |
 | Glare around bright pixels | `bloom::BloomSettings` (`Renderer::set_bloom_settings`) | `opensh-render` |
 | Background loading with one owner thread, newest request wins | `worker::LoadWorker` (viewer; move to a shared crate when a second crate needs it) | `opensh-viewer` |
+| Keyframe clips, poses, binding to model nodes | `anim::{Clip, ClipBinding, Pose}`, `AssetCache::clips` | `opensh-assets` |
+| Part → instance map for moving parts | `import::ModelInstances` | `opensh-render` |
 | Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |
 | Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_formats.rs` (to become a shared test-support crate once a third crate needs it) | — |
 

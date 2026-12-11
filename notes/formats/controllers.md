@@ -5,7 +5,7 @@
 | **Status** | Grammar and framing Confirmed. Per-class schemas Confirmed structurally (stock 100% of property-tree bodies parse); value meanings Likely or Unknown as marked per class. |
 | **Provenance** | Byte inspection (2026-12-11) of every `.dat .sim .zon .dsd .val .cam .anm` in `assets/{stock,oae,gwx}/data` with throw-away Python (kept under `tools/local/analysis/controllers/`, gitignored). Schemas were inferred from the data of all three sets, then every body was re-parsed strictly with them. Cross-checks against `.cfg`, `.sdl`, `*_menu.txt` and the manual notes are cited per class. No outside documentation. |
 | **Files** | 180126 type-6 bodies over all sets ; 74184 are property trees of 159 classes, the rest are `LipsSyncMng` (87438), animation tracks/`AnimationObject` and `StateMachineClass`. Home extensions: [sim.md](sim.md), [zon.md](zon.md), [dsd.md](dsd.md), [val.md](val.md), [cam.md](cam.md), [anm.md](anm.md); this note holds the `.dat` classes. |
-| **OpenSH parser** | headers and raw bodies in `opensh-formats::scene`; typed bodies in `opensh-formats::controllers` (`decode`): property trees driven by the schemas below (transcribed in `controllers/schema_table.rs`), lip-sync, `AnimationObject` and track bodies; real-data test `tests/real_controllers.rs` (see "OpenSH reader check") |
+| **OpenSH parser** | headers and raw bodies in `opensh-formats::scene`; typed bodies in `opensh-formats::controllers` (`decode`): property trees driven by the schemas below (transcribed in `controllers/schema_table.rs`), lip-sync, `AnimationObject` and track bodies; real-data test `tests/real_controllers.rs` (see "OpenSH reader check"). Consumers: `opensh-assets::anim` (`AnimationObject`, tracks, `ExtAnimCtl` binding; [anm.md](anm.md)) |
 
 The record framing, ids and the type-10 header / type-6 data pairing are in [dat.md](dat.md). This note
 documents what is *inside* type-6 bodies and which classes exist.
@@ -847,7 +847,10 @@ No properties.
 
 #### `ExtAnimCtl`
 
-`MinValue`, `MaxValue`, `AnimName` (animation name).
+`MinValue`, `MaxValue`, `AnimName` (animation name). Plays the clip (`AnimationObject` of the same file, else of an
+`.anm`) named by `AnimName` on the subtree of its target node; `MinValue..MaxValue` is the controlling quantity's range
+(elevation degrees for `…_vert` clips, 0..360 bearing for `…_oriz`) mapped onto the clip's time, Likely linearly (details
+and counts in [anm.md](anm.md), "What drives which clip"; OpenSH reader 2026-12-11).
 
 693 bodies.
 
@@ -1106,7 +1109,9 @@ No properties; marks meshes with vertex-morph tracks (see anm.md).
 
 #### `MngExtAnim`
 
-`MinValue`, `MaxValue`, `AnimGroup`, `AnimList` (list of animation names), optional `AnimName`.
+`MinValue`, `MaxValue`, `AnimGroup`, `AnimList` (list of animation names), optional `AnimName`. On ship-gun roots;
+`AnimList` names the gun-crew clips that the gun's `ExtAnimCtl` controllers play (one per crew dummy); the manager's own
+role is Unknown (not used by OpenSH yet).
 
 202 bodies.
 

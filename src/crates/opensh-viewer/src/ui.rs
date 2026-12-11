@@ -22,6 +22,9 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("B", "sky / flat background"),
     ("H", "shadows on / off"),
     ("G", "glare (bloom) on / off"),
+    ("", "Animation (models with clips)"),
+    ("P", "play / pause the current clip (loops)"),
+    (", / .", "previous / next clip (rewinds)"),
     ("", "Orbit camera"),
     ("Left drag", "rotate around the model"),
     ("Mouse wheel", "zoom in / out"),
@@ -80,6 +83,8 @@ pub struct Ui {
     pub search: Option<Search>,
     /// Shown model (virtual path or "demo scene").
     pub model: String,
+    /// Animation status of the shown model, if it has clips.
+    pub anim: Option<String>,
     /// One-line message (load result, errors); `warn` colours it.
     pub message: Option<(String, bool)>,
     /// Total number of searchable models (0 = no data roots).
@@ -108,6 +113,10 @@ impl Ui {
             }
             None => {
                 let x = c.text(pad, ty, &self.model, TEXT, scale);
+                let x = match &self.anim {
+                    Some(a) => c.text(x, ty, &format!("   {a}"), TITLE, scale),
+                    None => x,
+                };
                 c.text(x, ty, "   F1 controls   Ctrl+F search", DIM, scale);
             }
         }

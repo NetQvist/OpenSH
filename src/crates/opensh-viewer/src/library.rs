@@ -15,6 +15,16 @@ use opensh_render::import::SceneImporter;
 use opensh_vfs::Vfs;
 
 use crate::Args;
+use crate::anim::Animator;
+
+/// A loaded model: the render scene and, if the model has clips, their playback.
+#[derive(Debug)]
+pub struct LoadedModel {
+    /// The scene to upload.
+    pub scene: SceneDesc,
+    /// Animation playback (`None` without clips).
+    pub anim: Option<Animator>,
+}
 
 /// The model index and loader for the data roots.
 #[derive(Debug)]
@@ -89,7 +99,7 @@ impl ModelIndex {
 
 impl ModelLoader {
     /// Loads a model or unit (equipment from its `.eqp` mounted) as a scene.
-    pub fn load(&mut self, path: &str) -> Result<SceneDesc> {
+    pub fn load(&mut self, path: &str) -> Result<LoadedModel> {
         let start = Instant::now();
         let model = load_unit(&self.vfs, &mut self.cache, path, &self.options)
             .with_context(|| format!("loading {path}"))?;
@@ -101,17 +111,19 @@ impl ModelLoader {
             tracing::warn!("missing textures so far: {missing:?}");
         }
         let mut importer = SceneImporter::new();
-        importer.add_model(&model, glam::Mat4::IDENTITY);
+        let instances = importer.add_model(&model, glam::Mat4::IDENTITY);
         let scene = importer.finish();
+        let anim = Animator::new(&model, instances);
         eprintln!(
-            "loaded {path}: {} parts, {} triangles, {} meshes, {} textures in {:.2?}",
+            "loaded {path}: {} parts, {} triangles, {} meshes, {} textures, {} clips in {:.2?}",
             model.parts.len(),
             model.triangle_count(),
             scene.meshes.len(),
             scene.textures.len(),
+            anim.as_ref().map_or(0, |a| a.names().count()),
             start.elapsed()
         );
-        Ok(scene)
+        Ok(LoadedModel { scene, anim })
     }
 }
 

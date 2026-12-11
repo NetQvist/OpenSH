@@ -2,17 +2,20 @@
 //!
 //! This is the single place where the original's conventions are converted to the engine's
 //! (ADR 0011): coordinate frame and units ([`frame`]), meshes with normals and UV sets
-//! ([`model`]), texture lookup and decoding ([`textures`]), and unit assembly with mounted
-//! equipment ([`unit`]). Output types are engine-neutral; the renderer consumes them through
+//! ([`model`]), texture lookup and decoding ([`textures`]), unit assembly with mounted
+//! equipment ([`unit`]), and keyframe animation clips and poses ([`anim`]). Output types are engine-neutral; the renderer consumes them through
 //! its own scene description.
 
+pub mod anim;
 pub mod frame;
 pub mod model;
 pub mod textures;
 pub mod unit;
 
+pub use anim::{Clip, ClipBinding, Pose};
 pub use model::{
-    AlphaMode, AssetCache, MaterialAsset, MeshAsset, Model, ModelBuilder, MountPoint, Part, Submesh,
+    AlphaMode, AssetCache, MaterialAsset, MeshAsset, Model, ModelBuilder, ModelNode, MountPoint,
+    Part, Submesh,
 };
 pub use textures::{TextureAsset, TextureLibrary};
 pub use unit::{UnitOptions, load_unit};

@@ -1,9 +1,10 @@
 //! Window mode: winit event loop, orbit and first-person (fly) cameras, the F1 controls
 //! list and the model search (all controls: [`crate::ui::CONTROLS`]).
 //!
-//! Redraws only on input, and continuously while a movement key is held (or with
-//! `--exit-after-frames`). Fly movement uses the real frame time, so speeds are in metres
-//! per second whatever the frame rate. A model chosen in the search loads on a worker
+//! Redraws only on input, and continuously while a movement key is held, an animation plays
+//! (`P`, [`crate::anim`]) or with `--exit-after-frames`. Fly movement and animation use the
+//! real frame time, so speeds are in metres per second and clips play in real time whatever
+//! the frame rate. A model chosen in the search loads on a worker
 //! thread ([`crate::worker`]); the window stays responsive and the result arrives as a user
 //! event, which uploads it and swaps it in. A newer choice supersedes an older one.
 
@@ -26,13 +27,14 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::Args;
-use crate::library::{ModelIndex, ModelLibrary};
+use crate::anim::Animator;
+use crate::library::{LoadedModel, ModelIndex, ModelLibrary};
 use crate::light::Sun;
 use crate::ui::{Search, Ui};
 use crate::worker::{Done, LoadWorker};
 
 /// A finished background load, posted to the event loop.
-type Loaded = Done<SceneDesc>;
+type Loaded = Done<LoadedModel>;
 
 /// Orbit: radians of rotation per pixel of mouse drag.
 const DRAG_SPEED: f32 = 0.005;
@@ -44,6 +46,9 @@ const TURN_RATE: f32 = 1.5;
 const FLY_NEAR: f32 = 0.05;
 /// Longest frame time used for one movement step (avoids jumps after a stall).
 const MAX_STEP: f32 = 0.1;
+/// Seconds between status-bar updates while an animation plays (the overlay is redrawn on
+/// the CPU, so not every frame).
+const ANIM_STATUS_PERIOD: f32 = 0.2;
 
 const MOVE_KEYS: [KeyCode; 14] = [
     KeyCode::KeyW,
@@ -198,6 +203,11 @@ struct App {
     shadow_cascades: u32,
     /// Bloom strength when bloom is on (`G` toggles).
     bloom_strength: f32,
+    /// Animation playback of the shown model.
+    anim: Option<Animator>,
+    /// Last animation step and last status-bar update while playing.
+    anim_clock: Option<Instant>,
+    anim_status_at: Option<Instant>,
     frames: u32,
     exit_after: Option<u32>,
     error: Option<anyhow::Error>,
@@ -241,6 +251,7 @@ impl App {
         run.update_title();
         run.window.request_redraw();
         self.running = Some(run);
+        self.ui.anim = self.anim.as_ref().map(Animator::describe);
         self.ui.dirty = true;
         eprintln!("press F1 in the window for the list of controls");
         Ok(())
@@ -497,6 +508,7 @@ impl App {
                 self.ui.dirty = true;
                 run.window.request_redraw();
             }
+            KeyCode::KeyP | KeyCode::Comma | KeyCode::Period => self.anim_key(code),
             KeyCode::KeyR => {
                 run.go_home();
                 run.update_title();
@@ -528,6 +540,59 @@ impl App {
         }
     }
 
+    /// Animation keys: `P` play/pause, `,`/`.` previous/next clip.
+    fn anim_key(&mut self, code: KeyCode) {
+        let Some(anim) = self.anim.as_mut() else {
+            self.ui.message = Some(("this model has no animation clips".into(), true));
+            self.ui.dirty = true;
+            self.redraw();
+            return;
+        };
+        match code {
+            KeyCode::KeyP => {
+                anim.playing = !anim.playing;
+                self.anim_clock = None;
+            }
+            KeyCode::Comma => anim.step_clip(-1),
+            _ => anim.step_clip(1),
+        }
+        if let Some(run) = self.running.as_mut() {
+            anim.apply(&mut run.scene.instances);
+        }
+        self.ui.anim = Some(anim.describe());
+        self.ui.message = None;
+        self.ui.dirty = true;
+        self.redraw();
+    }
+
+    /// Advances a playing animation by the real time since the last step and poses the
+    /// scene. Returns true while playing.
+    fn step_animation(&mut self) -> bool {
+        let (Some(anim), Some(run)) = (self.anim.as_mut(), self.running.as_mut()) else {
+            return false;
+        };
+        if !anim.playing {
+            self.anim_clock = None;
+            return false;
+        }
+        let now = Instant::now();
+        let dt = self
+            .anim_clock
+            .map_or(0.0, |t| (now - t).as_secs_f32().min(MAX_STEP));
+        self.anim_clock = Some(now);
+        anim.advance(f64::from(dt));
+        anim.apply(&mut run.scene.instances);
+        let due = self
+            .anim_status_at
+            .is_none_or(|t| (now - t).as_secs_f32() >= ANIM_STATUS_PERIOD);
+        if due {
+            self.anim_status_at = Some(now);
+            self.ui.anim = Some(anim.describe());
+            self.ui.dirty = true;
+        }
+        true
+    }
+
     /// Uploads a finished background load and swaps it in, unless a newer load was
     /// requested since.
     fn loaded(&mut self, done: Loaded) {
@@ -540,11 +605,15 @@ impl App {
             return;
         };
         let path = done.key.as_str();
-        let uploaded = done
-            .result
-            .and_then(|desc| Ok(self.renderer.upload_scene(&desc)?));
+        let uploaded = done.result.and_then(|loaded| {
+            let scene = self.renderer.upload_scene(&loaded.scene)?;
+            Ok((scene, loaded.anim))
+        });
         match uploaded {
-            Ok(scene) => {
+            Ok((scene, anim)) => {
+                self.ui.anim = anim.as_ref().map(Animator::describe);
+                self.anim = anim;
+                self.anim_clock = None;
                 let old = std::mem::replace(&mut run.scene, scene);
                 self.renderer.release_scene(old);
                 run.reset_view(StartView {
@@ -660,6 +729,7 @@ impl ApplicationHandler<Loaded> for App {
 impl App {
     fn redraw_requested(&mut self, event_loop: &ActiveEventLoop) {
         let moved = self.step();
+        let animating = self.step_animation();
         let Some(run) = self.running.as_mut() else {
             return;
         };
@@ -689,7 +759,7 @@ impl App {
                 false
             }
             Some(_) => true,
-            None => run.mode == Mode::Fly && any_moving(&self.input.keys),
+            None => animating || (run.mode == Mode::Fly && any_moving(&self.input.keys)),
         };
         if more {
             run.window.request_redraw();
@@ -703,7 +773,7 @@ impl App {
 pub fn run(
     args: &Args,
     renderer: Renderer,
-    desc: SceneDesc,
+    loaded: LoadedModel,
     library: Option<ModelLibrary>,
 ) -> Result<()> {
     let event_loop = EventLoop::<Loaded>::with_user_event().build()?;
@@ -729,7 +799,7 @@ pub fn run(
     }
     let mut app = App {
         renderer,
-        desc: Some(desc),
+        desc: Some(loaded.scene),
         index,
         loader,
         loading: None,
@@ -750,6 +820,9 @@ pub fn run(
         } else {
             opensh_render::BloomSettings::default().strength
         },
+        anim: loaded.anim,
+        anim_clock: None,
+        anim_status_at: None,
         frames: 0,
         exit_after: args.exit_after_frames,
         error: None,

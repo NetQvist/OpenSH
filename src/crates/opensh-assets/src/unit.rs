@@ -4,7 +4,8 @@
 //! Each `[Equipment N]` entry mounts `LinkName` on the mount point named
 //! `cfg#<NodeName>_…`. A `data/objects/<name>` link mounts all roots of that `.dat`; any other
 //! link names a root node of a `data/Library/*.dat`, whose subtree is mounted. The mounted
-//! root's own transform is replaced by the mount point's. Mounted objects may carry further
+//! root's own transform is replaced by the mount point's and it hangs on the mount point's
+//! node, so it follows that node when an animation moves it. Mounted objects may carry further
 //! mount points (e.g. AA guns on a conning tower), so mounting repeats until nothing changes.
 
 use std::collections::HashMap;
@@ -154,13 +155,12 @@ pub fn load_unit(
                 let n = m.name.to_lowercase();
                 !used_mounts.contains(i) && (n.starts_with(&prefix) || n == exact)
             });
-            let Some((index, mount)) = mount else {
+            let Some((index, _)) = mount else {
                 still.push(entry);
                 continue;
             };
-            let at = mount.transform;
             used_mounts.push(index);
-            if let Err(e) = mount_link(&mut b, &entry.link, at) {
+            if let Err(e) = mount_link(&mut b, &entry.link, index) {
                 tracing::warn!("{eqp_path}: {}: {e}", entry.node);
             }
         }
@@ -175,8 +175,8 @@ pub fn load_unit(
     Ok(b.finish())
 }
 
-/// Mounts one link at `at`.
-fn mount_link(b: &mut ModelBuilder<'_>, link: &str, at: Mat4) -> Result<(), String> {
+/// Mounts one link on mount point `mount`.
+fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), String> {
     let lower = link.to_lowercase().replace('\\', "/");
     if lower.starts_with("data/") {
         let path = if lower.ends_with(".dat") {
@@ -184,7 +184,7 @@ fn mount_link(b: &mut ModelBuilder<'_>, link: &str, at: Mat4) -> Result<(), Stri
         } else {
             format!("{link}.dat")
         };
-        return b.mount_file(&path, at).map_err(|e| e.to_string());
+        return b.mount_file(&path, mount).map_err(|e| e.to_string());
     }
     let index = match b.cache().library.clone() {
         Some(index) => index,
@@ -195,7 +195,7 @@ fn mount_link(b: &mut ModelBuilder<'_>, link: &str, at: Mat4) -> Result<(), Stri
         }
     };
     match index.find(link).cloned() {
-        Some((path, node)) => b.mount_node(&path, node, at).map_err(|e| e.to_string()),
+        Some((path, node)) => b.mount_node(&path, node, mount).map_err(|e| e.to_string()),
         None => Err(format!("link {link} not found in data/Library")),
     }
 }

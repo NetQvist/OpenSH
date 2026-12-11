@@ -8,8 +8,12 @@
 //! bow points to −Z and starboard stays +X. Matrices convert as `M_e = C·M_o·C⁻¹`. The mirror
 //! flips cross products: with the original index order kept, the outward normal is
 //! `(v1 − v0) × (v2 − v0)` — counter-clockwise front faces, no reordering.
+//!
+//! Keyframe rotations (`notes/formats/anm.md`) are quaternions `(x, y, z, w)` that rotate like
+//! a node's Euler angles with `original_rotation(r) = M(conj(q))`; mirrored into the engine
+//! frame that is the quaternion `(x, y, −z, w)` ([`rotation_key`]).
 
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 
 /// Metres per original length unit.
 pub const UNIT_METRES: f32 = 10.0;
@@ -48,10 +52,49 @@ pub fn local_transform(translation: [f32; 3], rotation: [f32; 3]) -> Mat4 {
     )
 }
 
+/// A keyframe rotation `[x, y, z, w]` as stored (`anm.md`) to an engine-frame unit
+/// quaternion. The stored quaternion is the conjugate of the original rotation matrix's
+/// (`anm.md`, checked against the transform tracks' rest angles); `C·M(conj q)·C⁻¹` is
+/// `M((x, y, −z, w))`. A zero or non-finite quaternion becomes the identity.
+pub fn rotation_key(q: [f32; 4]) -> Quat {
+    Vec4::new(q[0], q[1], -q[2], q[3])
+        .try_normalize()
+        .map_or(Quat::IDENTITY, Quat::from_vec4)
+}
+
+/// The engine-frame rotation of a node's Euler angles (the rotation part of
+/// [`local_transform`]) as a unit quaternion.
+pub fn euler_rotation(r: [f32; 3]) -> Quat {
+    let flip = Mat3::from_diagonal(Vec3::new(1.0, 1.0, -1.0));
+    Quat::from_mat3(&(flip * original_rotation(r) * flip)).normalize()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::f32::consts::FRAC_PI_2;
+
+    #[test]
+    fn rotation_key_matches_node_euler() {
+        // A stored key q with M(conj q) = original_rotation(r) must give the same engine
+        // rotation as the node transform.
+        for r in [
+            [0.3, -0.7, 1.1],
+            [-0.1745, 0.0, 0.0],
+            [4.712389, 0.0, 3.1415925],
+        ] {
+            let stored = Quat::from_mat3(&original_rotation(r)).conjugate();
+            let key = rotation_key(stored.to_array());
+            let node = local_transform([0.0; 3], r);
+            let m = Mat4::from_quat(key);
+            for (a, b) in m.to_cols_array().iter().zip(node.to_cols_array()) {
+                assert!((a - b).abs() < 1e-5, "{r:?}: {m} vs {node}");
+            }
+            assert!(euler_rotation(r).dot(key).abs() > 1.0 - 1e-5);
+        }
+        assert_eq!(rotation_key([0.0; 4]), Quat::IDENTITY);
+        assert_eq!(rotation_key([f32::NAN, 0.0, 0.0, 1.0]), Quat::IDENTITY);
+    }
 
     fn close(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-5

@@ -1,13 +1,15 @@
 //! `opensh-viewer`: renders a scene headless to an image (`--screenshot`) or in a window
 //! with an orbit camera. Thin: argument parsing and wiring; logic lives in `opensh-render`.
 
+mod anim;
 mod library;
 mod light;
 mod ui;
 mod window;
 mod worker;
 
-use library::ModelLibrary;
+use anim::Animator;
+use library::{LoadedModel, ModelLibrary};
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -101,6 +103,13 @@ pub struct Args {
     /// Shadows end at this distance from the camera in metres.
     #[arg(long, default_value_t = 400.0)]
     shadow_distance: f32,
+    /// Animation clip to show (window: starts playing; `,`/`.` switch clips, `P` pauses).
+    #[arg(long)]
+    anim: Option<String>,
+    /// Pose at this many seconds into the clip (the first clip without `--anim`); the window
+    /// starts paused there.
+    #[arg(long)]
+    anim_time: Option<f64>,
 }
 
 impl Args {
@@ -125,22 +134,49 @@ impl Args {
     }
 }
 
-/// Builds the starting scene and, when data roots are given, the model library used to
-/// load it (and, in window mode, to search and swap models).
-fn build_scene(args: &Args) -> Result<(SceneDesc, Option<ModelLibrary>)> {
+/// Builds the starting scene (posed as `--anim`/`--anim-time` ask) and, when data roots are
+/// given, the model library used to load it (and, in window mode, to search and swap
+/// models).
+fn build_scene(args: &Args) -> Result<(LoadedModel, Option<ModelLibrary>)> {
     let mut library = ModelLibrary::open(args)?;
-    if args.demo {
-        return Ok((demo::demo_scene(), library));
-    }
-    match (&args.unit, library.as_mut()) {
-        (Some(unit), Some(lib)) => {
-            let scene = lib.loader.load(unit)?;
-            Ok((scene, library))
-        }
+    let demo = || LoadedModel {
+        scene: demo::demo_scene(),
+        anim: None,
+    };
+    let mut loaded = match (&args.unit, library.as_mut()) {
+        _ if args.demo => demo(),
+        (Some(unit), Some(lib)) => lib.loader.load(unit)?,
         (Some(_), None) => bail!("no data root: pass --data <dir> or set OPENSH_DATA"),
-        (None, Some(_)) if args.screenshot.is_none() => Ok((demo::demo_scene(), library)),
+        (None, Some(_)) if args.screenshot.is_none() => demo(),
         (None, _) => bail!("nothing to show: pass --demo or --unit <data/.../name.dat>"),
+    };
+    start_animation(args, &mut loaded)?;
+    Ok((loaded, library))
+}
+
+/// Applies `--anim` and `--anim-time` to a freshly loaded model.
+fn start_animation(args: &Args, loaded: &mut LoadedModel) -> Result<()> {
+    if args.anim.is_none() && args.anim_time.is_none() {
+        return Ok(());
     }
+    let Some(anim) = loaded.anim.as_mut() else {
+        bail!("--anim/--anim-time: the model has no animation clips");
+    };
+    if let Some(name) = &args.anim {
+        anim.select(name)?;
+    }
+    match args.anim_time {
+        Some(t) => anim.set_time(t),
+        None => anim.playing = true,
+    }
+    pose(anim, &mut loaded.scene);
+    Ok(())
+}
+
+/// Writes the animator's current pose into the scene before upload.
+fn pose(anim: &mut Animator, scene: &mut SceneDesc) {
+    anim.apply_desc(&mut scene.instances);
+    println!("animation: {}", anim.describe());
 }
 
 /// Initial orbit for a scene and aspect ratio.
@@ -213,7 +249,7 @@ fn save_image(path: &Path, img: &opensh_render::RgbaImage) -> Result<()> {
 
 fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let t0 = Instant::now();
-    let (desc, _) = build_scene(args)?;
+    let (LoadedModel { scene: desc, anim }, _) = build_scene(args)?;
     let built = t0.elapsed();
     let mut renderer = Renderer::new(renderer_options(args))?;
     let init = t0.elapsed() - built;
@@ -232,6 +268,7 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
         let mut ui = ui::Ui {
             help: true,
             model: args.unit.clone().unwrap_or_else(|| "demo scene".into()),
+            anim: anim.as_ref().map(Animator::describe),
             ..ui::Ui::default()
         };
         renderer.set_overlay(Some(&ui.draw(args.width, args.height)));
@@ -291,10 +328,10 @@ fn main() -> Result<()> {
     match &args.screenshot {
         Some(out) => screenshot(&args, out),
         None => {
-            let (desc, library) = build_scene(&args)?;
+            let (loaded, library) = build_scene(&args)?;
             let renderer = Renderer::new(renderer_options(&args))?;
             println!("adapter: {}", renderer.adapter_summary());
-            window::run(&args, renderer, desc, library)
+            window::run(&args, renderer, loaded, library)
         }
     }
 }

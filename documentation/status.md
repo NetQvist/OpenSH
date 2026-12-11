@@ -30,6 +30,11 @@
   and shadow keys and flags (`documentation/rendering.md`).
 - Renderer frame graph (2026-12-11): one module per pass and an explicit ordered pass list
   (shadow, forward + sky, bloom, tonemap); byte-identical output.
+- Animation v1 (2026-12-11): node keyframe clips from controller tracks (427/576/504 clips
+  load and sample in stock/OAE/GWX; pivot and quaternion rules verified against node
+  transforms). Units bind their gun traverse/elevation clips through `ExtAnimCtl`; the viewer
+  plays them (`P`, `,`/`.`, `--anim`, `--anim-time`). Not yet: vertex morphs, light tracks,
+  crew characters, simulation-driven clips (`animation.md`).
 - Astronomy (2026-12-11): `opensh-core::astro` (`astronomy.md`): sun and moon positions from
   UTC and latitude/longitude (Meeus ch. 25/47, ΔT, nutation, parallax, refraction), moon
   phase, day phase, sunrise/twilight events incl. polar day/night; within 0.003° (sun) of

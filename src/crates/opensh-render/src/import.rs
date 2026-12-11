@@ -4,16 +4,68 @@
 //! Each submesh of a part becomes its own [`MeshData`] (vertices compacted to the ones it
 //! uses), because a draw instance has one material. Meshes and textures shared between
 //! parts (`Arc` identity) are converted once.
+//!
+//! [`SceneImporter::add_model`] returns a [`ModelInstances`] map (part → scene instances), so a
+//! caller can move parts later (animation) by rewriting instance transforms of the uploaded
+//! scene, without uploading meshes again.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use glam::Mat4;
 use opensh_assets::{AlphaMode as AssetAlpha, MaterialAsset, MeshAsset, Model, TextureAsset};
 
+use crate::renderer::DrawInstance;
 use crate::scene::{
-    AddressMode, AlphaMode, ColorSpace, MaterialDesc, MeshData, SceneDesc, TextureData, TextureRef,
+    AddressMode, AlphaMode, ColorSpace, InstanceDesc, MaterialDesc, MeshData, SceneDesc,
+    TextureData, TextureRef,
 };
+
+/// Where one model's parts ended up among a scene's instances (scene order, which
+/// [`crate::UploadedScene::instances`] keeps).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelInstances {
+    /// The model's placement in the world.
+    pub world: Mat4,
+    /// Per part (in `Model::parts` order): its instances, one per submesh.
+    pub parts: Vec<Range<usize>>,
+}
+
+impl ModelInstances {
+    /// Writes new part transforms into uploaded draw instances (out-of-range indices are
+    /// ignored).
+    pub fn update<I: IntoIterator<Item = Mat4>>(
+        &self,
+        part_transforms: I,
+        instances: &mut [DrawInstance],
+    ) {
+        for (range, t) in self.parts.iter().zip(part_transforms) {
+            let world = self.world * t;
+            for i in range.clone() {
+                if let Some(d) = instances.get_mut(i) {
+                    d.transform = world;
+                }
+            }
+        }
+    }
+
+    /// Like [`ModelInstances::update`], for a scene description before upload.
+    pub fn update_desc<I: IntoIterator<Item = Mat4>>(
+        &self,
+        part_transforms: I,
+        instances: &mut [InstanceDesc],
+    ) {
+        for (range, t) in self.parts.iter().zip(part_transforms) {
+            let world = self.world * t;
+            for i in range.clone() {
+                if let Some(d) = instances.get_mut(i) {
+                    d.transform = world;
+                }
+            }
+        }
+    }
+}
 
 /// Builds a scene from models placed at world transforms.
 #[derive(Debug, Default)]
@@ -30,18 +82,22 @@ impl SceneImporter {
         Self::default()
     }
 
-    /// Adds every part of `model` placed at `world`.
-    pub fn add_model(&mut self, model: &Model, world: Mat4) {
+    /// Adds every part of `model` placed at `world`; returns where its parts went.
+    pub fn add_model(&mut self, model: &Model, world: Mat4) -> ModelInstances {
         // Materials are per model (indices into model.materials).
         let materials: Vec<usize> = model.materials.iter().map(|m| self.material(m)).collect();
+        let mut parts = Vec::with_capacity(model.parts.len());
         for part in &model.parts {
+            let first = self.scene.instances.len();
             for (i, sub) in part.mesh.submeshes.iter().enumerate() {
                 let mesh = self.submesh(&part.mesh, i, &part.name);
                 let material = materials[sub.material];
                 self.scene
                     .add_instance(mesh, material, world * part.transform);
             }
+            parts.push(first..self.scene.instances.len());
         }
+        ModelInstances { world, parts }
     }
 
     /// The finished scene.
@@ -161,6 +217,7 @@ mod tests {
         });
         let part = |name: &str| Part {
             name: name.into(),
+            node: 0,
             transform: Mat4::IDENTITY,
             mesh: mesh.clone(),
         };
@@ -169,11 +226,18 @@ mod tests {
         let model = Model {
             parts: vec![part("a"), part("b")],
             materials: vec![grey.clone(), grey],
-            mount_points: vec![],
+            ..Model::default()
         };
         let mut imp = SceneImporter::new();
-        imp.add_model(&model, Mat4::IDENTITY);
-        let scene = imp.finish();
+        let world = Mat4::from_translation(Vec3::X);
+        let map = imp.add_model(&model, world);
+        let mut scene = imp.finish();
+        assert_eq!(map.parts, [0..2, 2..4]);
+        // Moving part "b" rewrites only its two instances, with the model's placement.
+        let moved = Mat4::from_translation(Vec3::Y);
+        map.update_desc([Mat4::IDENTITY, moved], &mut scene.instances);
+        assert_eq!(scene.instances[1].transform, world);
+        assert_eq!(scene.instances[3].transform, world * moved);
         assert_eq!(
             scene.meshes.len(),
             2,

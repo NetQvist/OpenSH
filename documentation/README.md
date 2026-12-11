@@ -12,4 +12,5 @@ described in `notes/formats/`; docs here link there rather than repeating them.
 | `decisions/` | Architecture decision records. |
 | `rendering.md` | Renderer design, passes, viewer. |
 | `world.md` | `opensh-world`: terrain database, heights, coastlines, sea regions. |
+| `animation.md` | Keyframe clips from the controller tracks, poses, binding to model nodes, viewer playback. |
 | `astronomy.md` | Sun and moon positions, moon phase, twilight (`opensh-core::astro`). |

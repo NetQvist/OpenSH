@@ -1,20 +1,24 @@
 //! Engine-ready models built from scene files (`notes/formats/dat.md`, "Rendering a model").
 //!
 //! A [`Model`] is a flat list of [`Part`]s (a mesh with a model-space transform) in the engine
-//! frame (ADR 0011), plus the materials they use. [`ModelBuilder`] assembles models from one
-//! or more scene files: whole files, node subtrees mounted at a transform, and units with
-//! their equipment (`unit` module). Meshes, materials and parsed scenes are shared between
-//! repeated uses.
+//! frame (ADR 0011), plus the materials they use, the node hierarchy the parts hang in
+//! ([`ModelNode`], so animation can move subtrees) and the animation clips bound to it
+//! ([`crate::anim::ClipBinding`]). [`ModelBuilder`] assembles models from one or more scene
+//! files: whole files, node subtrees mounted on a mount point, and units with their equipment
+//! (`unit` module). Meshes, materials, parsed scenes and clips are shared between repeated
+//! uses.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use opensh_formats::container::ObjectId;
+use opensh_formats::controllers::{self, Value};
 use opensh_formats::scene::{Mesh, Node, Scene};
 use opensh_vfs::Vfs;
 
 use crate::AssetError;
+use crate::anim::{self, Clip, ClipBinding, Driver};
 use crate::frame;
 use crate::textures::{TextureAsset, TextureLibrary};
 use crate::unit::LibraryIndex;
@@ -92,12 +96,25 @@ pub struct MeshAsset {
     pub bounds: (Vec3, Vec3),
 }
 
+/// A node of the model's hierarchy (every node visited while building, drawn or not).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelNode {
+    /// Node name as stored (animated nodes carry `<…>`, see [`anim::binding_key`]).
+    pub name: String,
+    /// Parent node; always an earlier index. `None` for roots.
+    pub parent: Option<usize>,
+    /// Transform relative to the parent (engine frame); for roots, model space.
+    pub local: Mat4,
+}
+
 /// A mesh placed in the model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     /// Node name (diagnostics, picking).
     pub name: String,
-    /// Model-space transform (engine frame).
+    /// The node it hangs on (index into [`Model::nodes`]).
+    pub node: usize,
+    /// Model-space transform at rest (engine frame).
     pub transform: Mat4,
     /// The mesh (shared between repeated parts).
     pub mesh: Arc<MeshAsset>,
@@ -108,6 +125,8 @@ pub struct Part {
 pub struct MountPoint {
     /// Node name.
     pub name: String,
+    /// Index into [`Model::nodes`].
+    pub node: usize,
     /// Model-space transform.
     pub transform: Mat4,
 }
@@ -121,9 +140,25 @@ pub struct Model {
     pub materials: Vec<MaterialAsset>,
     /// Mesh-less nodes (mount points, effect and sound anchors).
     pub mount_points: Vec<MountPoint>,
+    /// Node hierarchy; parents precede children.
+    pub nodes: Vec<ModelNode>,
+    /// Animation clips bound to the nodes.
+    pub animations: Vec<ClipBinding>,
 }
 
 impl Model {
+    /// True if node `node` is `ancestor` or below it.
+    pub fn is_descendant(&self, node: usize, ancestor: usize) -> bool {
+        let mut at = Some(node);
+        while let Some(i) = at {
+            if i == ancestor {
+                return true;
+            }
+            at = self.nodes.get(i).and_then(|n| n.parent).filter(|&p| p < i);
+        }
+        false
+    }
+
     /// Model-space bounding box of all parts, if any.
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
         let mut acc: Option<(Vec3, Vec3)> = None;
@@ -158,6 +193,9 @@ pub struct AssetCache {
     /// Texture resolution and decoded images.
     pub textures: TextureLibrary,
     scenes: HashMap<String, Arc<Scene>>,
+    clips: HashMap<String, Arc<[Arc<Clip>]>>,
+    /// Lower-case clip name → clip, over every `.anm` file (built on first use).
+    anm_index: Option<Arc<HashMap<String, Arc<Clip>>>>,
     pub(crate) library: Option<Arc<LibraryIndex>>,
 }
 
@@ -182,6 +220,48 @@ impl AssetCache {
         Ok(scene)
     }
 
+    /// The animation clips of the `.anm`/`.dat` file at `path` (decoded once).
+    pub fn clips(&mut self, vfs: &Vfs, path: &str) -> Result<Arc<[Arc<Clip>]>, AssetError> {
+        let key = opensh_vfs::normalise(path);
+        if let Some(c) = self.clips.get(&key) {
+            return Ok(c.clone());
+        }
+        let scene = self.scene(vfs, path)?;
+        let clips: Arc<[Arc<Clip>]> = anim::clips_from_scene(&scene, path)
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        self.clips.insert(key, clips.clone());
+        Ok(clips)
+    }
+
+    /// The clip named `name` (case-insensitive) in any `.anm` file; the first file in path
+    /// order wins. Files that fail to parse are skipped.
+    pub fn anm_clip(&mut self, vfs: &Vfs, name: &str) -> Option<Arc<Clip>> {
+        if self.anm_index.is_none() {
+            let mut index = HashMap::new();
+            let paths: Vec<String> = vfs
+                .files_with_extension("anm")
+                .into_iter()
+                .map(|e| e.path.clone())
+                .collect();
+            for path in paths {
+                match self.clips(vfs, &path) {
+                    Ok(clips) => {
+                        for c in clips.iter() {
+                            index
+                                .entry(c.name.to_lowercase())
+                                .or_insert_with(|| c.clone());
+                        }
+                    }
+                    Err(e) => tracing::debug!("{path}: {e}"),
+                }
+            }
+            self.anm_index = Some(Arc::new(index));
+        }
+        self.anm_index.as_ref()?.get(&name.to_lowercase()).cloned()
+    }
+
     /// Number of parsed scene files held.
     pub fn scene_count(&self) -> usize {
         self.scenes.len()
@@ -195,6 +275,18 @@ const HIDDEN_PREFIXES: [&str; 3] = ["shd_", "reflect_", "pick_"];
 /// Controller classes whose target node is an effect, not solid geometry (`dat.md`).
 const EFFECT_CLASSES: [&str; 2] = ["ParticleGenerator", "SearchLightEffect"];
 
+/// A clip to bind when the model is finished.
+#[derive(Debug, Clone, PartialEq)]
+struct PendingClip {
+    /// File whose clips are searched first (then the `.anm` files).
+    path: String,
+    /// Clip name.
+    name: String,
+    /// Subtree roots to bind in.
+    roots: Vec<usize>,
+    driver: Option<Driver>,
+}
+
 /// Builds a [`Model`] from scene files.
 #[derive(Debug)]
 pub struct ModelBuilder<'a> {
@@ -203,6 +295,9 @@ pub struct ModelBuilder<'a> {
     materials: HashMap<(String, ObjectId), usize>,
     meshes: HashMap<(String, ObjectId), Arc<MeshAsset>>,
     model: Model,
+    /// Model-space rest transform per node (parallel to `model.nodes`).
+    worlds: Vec<Mat4>,
+    pending: Vec<PendingClip>,
 }
 
 impl<'a> ModelBuilder<'a> {
@@ -214,6 +309,8 @@ impl<'a> ModelBuilder<'a> {
             materials: HashMap::new(),
             meshes: HashMap::new(),
             model: Model::default(),
+            worlds: Vec::new(),
+            pending: Vec::new(),
         }
     }
 
@@ -234,30 +331,95 @@ impl<'a> ModelBuilder<'a> {
 
     /// Adds every root of a scene file, each with its own transform under `base`.
     pub fn add_file(&mut self, path: &str, base: Mat4) -> Result<(), AssetError> {
-        let scene = self.scene(path)?;
-        let roots: Vec<ObjectId> = scene.roots().map(|n| n.id).collect();
-        for id in roots {
-            self.add_subtree(&scene, path, id, base, false, true);
-        }
-        Ok(())
+        self.add_roots(path, |_, local| (None, base * local))
     }
 
-    /// Adds every root of a scene file with its own transform **replaced** by `at`
+    /// Adds every root of a scene file hanging on mount point `mount` (index into
+    /// [`ModelBuilder::mount_points`]), its own transform **replaced** by the mount point's
     /// (mounting a `data/objects/...` link, `dat.md` "Assembling a unit").
-    pub fn mount_file(&mut self, path: &str, at: Mat4) -> Result<(), AssetError> {
+    pub fn mount_file(&mut self, path: &str, mount: usize) -> Result<(), AssetError> {
+        let parent = self.mount_node_index(mount);
+        self.add_roots(path, |_, _| (parent, Mat4::IDENTITY))
+    }
+
+    /// Adds the subtree of node `node` of a scene file on mount point `mount`, the root's own
+    /// transform replaced by the mount point's (mounting a library object).
+    pub fn mount_node(
+        &mut self,
+        path: &str,
+        node: ObjectId,
+        mount: usize,
+    ) -> Result<(), AssetError> {
         let scene = self.scene(path)?;
-        let roots: Vec<ObjectId> = scene.roots().map(|n| n.id).collect();
-        for id in roots {
-            self.add_subtree(&scene, path, id, at, true, true);
-        }
+        let parent = self.mount_node_index(mount);
+        self.add_subtree(&scene, path, node, parent, Some(Mat4::IDENTITY), true);
         Ok(())
     }
 
-    /// Adds the subtree of node `node` of a scene file with the root's own transform
-    /// replaced by `at` (mounting a library object).
-    pub fn mount_node(&mut self, path: &str, node: ObjectId, at: Mat4) -> Result<(), AssetError> {
+    fn mount_node_index(&self, mount: usize) -> Option<usize> {
+        let node = self.model.mount_points.get(mount).map(|m| m.node);
+        if node.is_none() {
+            tracing::warn!("mount point {mount} does not exist; mounting at the model origin");
+        }
+        node
+    }
+
+    /// Adds all roots of a file; `place(node, local)` gives the root's parent and local
+    /// transform. Clips of the file that no `ExtAnimCtl` names are bound over these roots.
+    fn add_roots(
+        &mut self,
+        path: &str,
+        place: impl Fn(&Node, Mat4) -> (Option<usize>, Mat4),
+    ) -> Result<(), AssetError> {
         let scene = self.scene(path)?;
-        self.add_subtree(&scene, path, node, at, true, true);
+        let roots: Vec<ObjectId> = scene.roots().map(|n| n.id).collect();
+        let mut added = Vec::new();
+        for id in roots {
+            let Some(node) = scene.node(id) else { continue };
+            let (parent, local) = place(
+                node,
+                frame::local_transform(node.translation, node.rotation),
+            );
+            if let Some(i) = self.add_subtree(&scene, path, id, parent, Some(local), true) {
+                added.push(i);
+            }
+        }
+        self.bind_free_clips(&scene, path, added)
+    }
+
+    /// Queues the clips of `scene` that no `ExtAnimCtl` of the file names, over `roots`.
+    fn bind_free_clips(
+        &mut self,
+        scene: &Scene,
+        path: &str,
+        roots: Vec<usize>,
+    ) -> Result<(), AssetError> {
+        if roots.is_empty()
+            || !scene
+                .controllers
+                .iter()
+                .any(|c| c.class == controllers::ANIMATION_OBJECT_CLASS)
+        {
+            return Ok(());
+        }
+        let named: Vec<String> = scene
+            .controllers
+            .iter()
+            .filter(|c| c.class == anim::DRIVER_CLASS)
+            .filter_map(|c| driver_of(c).map(|(name, _)| name.to_lowercase()))
+            .collect();
+        let clips = self.cache.clips(self.vfs, path)?;
+        for clip in clips
+            .iter()
+            .filter(|c| !named.contains(&c.name.to_lowercase()))
+        {
+            self.pending.push(PendingClip {
+                path: path.to_string(),
+                name: clip.name.clone(),
+                roots: roots.clone(),
+                driver: None,
+            });
+        }
         Ok(())
     }
 
@@ -266,32 +428,85 @@ impl<'a> ModelBuilder<'a> {
         &self.model.mount_points
     }
 
-    /// The finished model.
-    pub fn finish(self) -> Model {
+    /// The finished model, with its animation clips bound.
+    pub fn finish(mut self) -> Model {
+        let mut seen = std::collections::HashSet::new();
+        for p in std::mem::take(&mut self.pending) {
+            let clip = self
+                .cache
+                .clips(self.vfs, &p.path)
+                .ok()
+                .and_then(|clips| {
+                    clips
+                        .iter()
+                        .find(|c| c.name.eq_ignore_ascii_case(&p.name))
+                        .cloned()
+                })
+                .or_else(|| self.cache.anm_clip(self.vfs, &p.name));
+            let Some(clip) = clip else {
+                tracing::debug!("{}: clip {} not found", p.path, p.name);
+                continue;
+            };
+            for &root in &p.roots {
+                if !seen.insert((Arc::as_ptr(&clip), root)) {
+                    continue;
+                }
+                match ClipBinding::new(&self.model, clip.clone(), root, p.driver) {
+                    Some(b) => self.model.animations.push(b),
+                    None => {
+                        tracing::debug!("{}: clip {} drives no node of the model", p.path, p.name)
+                    }
+                }
+            }
+        }
         self.model
     }
 
+    /// Adds node `id` and its subtree. The root hangs on `parent` with `root_local` (default:
+    /// its own transform). Returns the root's node index.
     fn add_subtree(
         &mut self,
         scene: &Arc<Scene>,
         path: &str,
         id: ObjectId,
-        parent: Mat4,
-        replace_root: bool,
+        parent: Option<usize>,
+        root_local: Option<Mat4>,
         parent_visible: bool,
-    ) {
-        let Some(node) = scene.node(id) else { return };
-        let world = if replace_root {
-            parent
-        } else {
-            parent * frame::local_transform(node.translation, node.rotation)
+    ) -> Option<usize> {
+        let node = scene.node(id)?;
+        let local =
+            root_local.unwrap_or_else(|| frame::local_transform(node.translation, node.rotation));
+        let world = match parent {
+            Some(p) => self.worlds[p] * local,
+            None => local,
         };
         let name = scene.name(id).unwrap_or("").to_string();
+        let index = self.model.nodes.len();
+        self.model.nodes.push(ModelNode {
+            name: name.clone(),
+            parent,
+            local,
+        });
+        self.worlds.push(world);
+        for c in scene
+            .controllers_of(id)
+            .filter(|c| c.class == anim::DRIVER_CLASS)
+        {
+            if let Some((clip, driver)) = driver_of(c) {
+                self.pending.push(PendingClip {
+                    path: path.to_string(),
+                    name: clip,
+                    roots: vec![index],
+                    driver: Some(driver),
+                });
+            }
+        }
         // Visibility of a hidden node is assumed to hide its subtree (Likely).
         let visible = parent_visible && node.visible;
         if node.mesh.is_none() {
             self.model.mount_points.push(MountPoint {
                 name: name.clone(),
+                node: index,
                 transform: world,
             });
         } else if visible
@@ -302,6 +517,7 @@ impl<'a> ModelBuilder<'a> {
             if !built.indices.is_empty() {
                 self.model.parts.push(Part {
                     name,
+                    node: index,
                     transform: world,
                     mesh: built,
                 });
@@ -309,8 +525,9 @@ impl<'a> ModelBuilder<'a> {
         }
         let children: Vec<ObjectId> = scene.children(id).map(|n| n.id).collect();
         for child in children {
-            self.add_subtree(scene, path, child, world, false, visible);
+            self.add_subtree(scene, path, child, Some(index), None, visible);
         }
+        Some(index)
     }
 
     fn mesh_for(&mut self, scene: &Scene, path: &str, node: &Node, mesh: &Mesh) -> Arc<MeshAsset> {
@@ -395,6 +612,24 @@ impl<'a> ModelBuilder<'a> {
         self.materials.insert(key, i);
         i
     }
+}
+
+/// The clip name and value range of an `ExtAnimCtl` controller (`controllers.md`).
+fn driver_of(c: &opensh_formats::scene::Controller) -> Option<(String, Driver)> {
+    let body = controllers::decode(c).ok()?;
+    let tree = body.tree()?;
+    let name = tree.get("AnimName").and_then(Value::as_str)?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let value = |key: &str| tree.get(key).and_then(Value::as_f32).unwrap_or(0.0);
+    Some((
+        name.to_string(),
+        Driver {
+            min: value("MinValue"),
+            max: value("MaxValue"),
+        },
+    ))
 }
 
 /// Mesh-bearing nodes that are not drawn: shadow/reflection proxies, click areas and
