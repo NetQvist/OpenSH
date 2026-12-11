@@ -10,6 +10,10 @@
   commands pass. **False positives:** if a genuinely read-only action is blocked, use the
   Read/Glob/Grep tools or a read-only script in the scratchpad, and log the case in
   `mistakes.md` so the hook can be improved. Never rephrase a *write* to get past it.
+- PDFs: `pdftotext <protected pdf> <out>` is allowed when `<out>` is outside the protected
+  roots or `-` (stdout). Always name the output: without it, pdftotext writes the `.txt` next
+  to the PDF, so the hook blocks it. Run one plain call per file: inside a shell `for` loop
+  the hook refuses it (it doesn't analyse loop bodies).
 - The hook cannot see what a started program does (a script, `cargo run`). Therefore our own
   code and tools must never open protected paths for writing; review for this.
 

@@ -14,7 +14,8 @@ Shell tools (Bash/PowerShell) use an ALLOWLIST once a command "touches" a protec
             data variable ($OPENSH_GAME, $OPENSH_PROTECTED, $OPENSH_DATA*), or the cwd itself
             is inside a root.
   A touching command is allowed only if every simple command in it is known to be read-only
-  (ls, cat, grep, find without -delete/-exec, Get-ChildItem, ...), copies only OUT of the
+  (ls, cat, grep, find without -delete/-exec, Get-ChildItem, pdftotext with an explicit
+  output outside the roots, ...), copies only OUT of the
   roots, redirects output only outside them, or is an interpreter snippet without file-write
   calls, our own cargo/tools scripts, or a git command that cannot touch ignored files.
 Regardless of touching: `git clean` with -x/-X and `git stash -a/--all` are always blocked
@@ -246,6 +247,8 @@ def segment_ok(seg: str, cwd: Path) -> bool:
         return not (m and is_protected(norm_path(m.group(1), cwd)))
     if base == "unzip":
         return bool(re.search(r"(^|\s)-\w*[lvt]", rest))
+    if base in ("pdftotext", "pdftotext.exe"):
+        return pdftotext_ok(rest, cwd)
     if base == "git":
         return git_safe(rest, cwd)
     if base == "cargo":
@@ -281,6 +284,33 @@ def copy_ok(rest: str, cwd: Path) -> bool:
             return False
         dest = args[-1]
     return not is_protected(norm_path(dest, cwd))
+
+
+# pdftotext (poppler/xpdf) options that take a value; all others are plain flags.
+PDFTOTEXT_VALUE_OPTS = {"-f", "-l", "-r", "-x", "-y", "-w", "-h", "-fixed", "-enc", "-eol",
+                        "-opw", "-upw", "-colspacing", "-cfg"}
+
+
+def pdftotext_ok(rest: str, cwd: Path) -> bool:
+    """`pdftotext [opts] <pdf> <out>` reads <pdf> and writes only <out>. Without <out> it
+    writes <pdf minus .pdf>.txt next to the input, so an explicit output is required: '-'
+    (stdout, redirects are checked separately) or a path outside the protected roots.
+    Anything that does not parse as exactly two positionals is refused (fail closed)."""
+    words = [w.strip("\"'") for w in re.findall(r"\"[^\"]*\"|'[^']*'|\S+", rest)]
+    pos, i = [], 0
+    while i < len(words):
+        w = words[i]
+        if w.startswith("-") and w != "-":
+            i += 2 if w.lower() in PDFTOTEXT_VALUE_OPTS else 1
+            continue
+        pos.append(w)
+        i += 1
+    if len(pos) != 2:
+        return False
+    out = pos[1]
+    if out == "-":
+        return True
+    return not (DATA_VAR_RE.search(out) or "$" in out or is_protected(norm_path(out, cwd)))
 
 
 def always_blocked(cmd: str) -> str | None:
