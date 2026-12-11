@@ -5,7 +5,7 @@
 | **Status** | Confirmed (layout); Likely (advance/spacing/line-height semantics) |
 | **Provenance** | Bytes of the data files only. Hypothesis built on a few files, checked on every .off in all three sets; glyph rectangles cut out of the paired image and inspected as contact sheets (scratchpad, not tracked). The menu layout file names the font images (see `menu-ini.md`). |
 | **Files** | `data/Menu/Fonts/*.off`: stock 14, OAE 21, GWX 22 (each .off has a .tga of the same stem, except two OAE files, see below). |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::off` (`Font::parse`); test `real_off_all_files` (tests/real_terrain_fonts.rs). |
 
 All integers little-endian. A font is a pair: `<stem>.off` (glyph table) and `<stem>.tga`
 (atlas). The font list in the menu layout file names the `.tga`; the `.off` is found by
@@ -86,6 +86,14 @@ colour, see `menu-ini.md`). A premultiplied/straight choice is not relevant with
 
 Do not hard-code that TGA subset: mod sets also ship RLE-compressed fonts (image type 10), files
 without footer, and fonts with coloured RGB.
+
+Rectangles vs atlas (parser real-data test, 2026-12-11): every glyph rectangle lies inside
+its atlas except one: in a stock 20-px digit font with a 64×32 atlas, the glyph for `0`
+spans x 52..65, one pixel past the right edge (data slip). A loader must clamp rectangles
+to the atlas. The same slip is in OAE and GWX. GWX additionally has two fonts whose glyph
+table does not fit its atlas (a 256×128 atlas with rows reaching y = 132: 21 rects; a
+256×32 atlas with rows reaching y = 89: 7 rects): table and image evidently come from
+different versions of the font. Counts outside the atlas: stock 1, OAE 1, GWX 29.
 
 ## Stock vs OAE vs GWX
 

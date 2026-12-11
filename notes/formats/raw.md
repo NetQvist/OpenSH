@@ -5,7 +5,7 @@
 | **Status** | Confirmed (dimensions, element type, orientation, georeferencing); Likely (value meaning of the relief maps) |
 | **Provenance** | File sizes factored and checked against `Terrain/TerMaps.cfg`, `Terrain/Terrain.cfg`, `Env/Env.cfg`; rendered as images and recognised the continents; cross-checked with the BFD (`bfd.md`) and with location coordinates in `Locations.cfg`. |
 | **Files** | `Terrain/Maps/Map1/4320_2160.raw`, `Terrain/Maps/Map2/21600_10800.raw`, `Terrain/TerrainTypes.raw` (same names, same sizes in stock, OAE, GWX); `Env/SeaInf.raw` is described in `env.md`. |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::raw` (`Raster`, name-derived dimensions, lon/lat sampling); test `real_raw_maps`. |
 
 ## Common layout
 No header, no padding; one unsigned byte per sample, row-major, **north row first**, columns

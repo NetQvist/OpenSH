@@ -11,12 +11,18 @@
 //! | [`tga`] | TGA images | `tga.md` |
 //! | [`container`] | shared record container (`.dat .sim .zon .dsd .val .cam .anm`) | `dat.md` |
 //! | [`scene`] | 3D scene records in the container (meshes, materials, nodes, …) | `dat.md` |
+//! | [`off`] | bitmap fonts | `off.md` |
+//! | [`rl`] | terrain run-length data | `rl.md` |
+//! | [`raw`] | raw terrain/height data | `raw.md` |
 
 mod error;
 mod reader;
 
 pub mod container;
 pub mod ini;
+pub mod off;
+pub mod raw;
+pub mod rl;
 pub mod scene;
 pub mod text;
 pub mod tga;

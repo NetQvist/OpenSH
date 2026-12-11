@@ -5,7 +5,7 @@
 | **Status** | Confirmed (codec and tile layout); Likely (meaning of the data in the BFD payloads, see `bfd.md`) |
 | **Provenance** | Bytes of `data/Terrain/Maps/Map2/Tile_*.RL` and of the entries inside `data/Terrain/Data/TerrainData.BFD` (`bfd.md`), decoded and compared with the uncompressed `Map2/21600_10800.raw`. Config text `TerMaps.cfg`. No other source. |
 | **Files** | Stock: 162 tile files `Maps/Map2/Tile_RRR_CCC.RL` (RRR 000..008, CCC 000..017), 59,293,078 bytes in total (56.5 MiB). The same codec also fills the 129,600 payload entries inside the BFD (`bfd.md`). OAE: 162 identical tile files. GWX: 162 identical tile files. |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::rl` (`decode_rl`, `decode_rl2`, strict: no zero token, no overrun, no trailing bytes); test `real_rl_map2_tiles`. |
 
 ## Naming and tile grid (Map2)
 
@@ -66,6 +66,12 @@ The accompanying `.raw` (see `raw.md`) is *not* identical: OAE's and GWX's `2160
 from stock (and thus from their own `.RL` tiles), so the `.RL` tiles equal the stock raw only.
 Because the engine config selects the `.raw` format (`TerMaps.cfg`), the tile set seems to be
 leftover/alternative data.
+
+Tiles vs raw map in the mod packs (parser real-data test, 2026-12-11): the 162 tiles are
+byte-identical to stock in OAE and GWX (162/162 each), but both mods changed
+`21600_10800.raw`, so the tiles equal the corresponding raw block in only 4/162 (OAE) and
+86/162 (GWX) tiles. In the mods the tiles are therefore stale; the raw map (the active line
+of `TerMaps.cfg`) is the data to use (Likely).
 
 ## Open questions
 - Is `Tiles=9,18` really (rows, columns), or does the (commented) loader use another order?

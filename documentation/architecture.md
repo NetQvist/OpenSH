@@ -21,6 +21,7 @@ A crate depends only on crates in lower layers. `opensh-inspect` needs only laye
 | `opensh` | bin | skeleton (prints its data root) |
 | `opensh-vfs` | lib, layer 1 | data roots in overlay order (later wins), case-insensitive lookup with `/` or `\` separators, listing; read-only |
 | `opensh-formats` | lib, layer 1 | byte-slice parsers: `text` (cp1252), `ini`, `tga`, `container`, `scene`; never panic, `FormatError` with offsets; real-data tests over all three sets |
+| `opensh-assets` | lib, layer 2 | the one place converting original conventions to the engine frame (ADR 0011): `frame`, `model` (`ModelBuilder`, `Model`/`Part`/`MeshAsset`/`MaterialAsset`, normals, material mapping), `textures` (lookup order + decode cache), `unit` (`.eqp` mounting, library index); `AssetCache` shared across builds. All 64 stock ship/submarine units build in ~2.8 s single-threaded |
 | `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `tga` subcommands over the VFS |
 | all others | lib / bin | planned |
 

@@ -1,0 +1,669 @@
+//! Engine-ready models built from scene files (`notes/formats/dat.md`, "Rendering a model").
+//!
+//! A [`Model`] is a flat list of [`Part`]s (a mesh with a model-space transform) in the engine
+//! frame (ADR 0011), plus the materials they use. [`ModelBuilder`] assembles models from one
+//! or more scene files: whole files, node subtrees mounted at a transform, and units with
+//! their equipment (`unit` module). Meshes, materials and parsed scenes are shared between
+//! repeated uses.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::{Mat4, Vec2, Vec3, Vec4};
+use opensh_formats::container::ObjectId;
+use opensh_formats::scene::{Mesh, Node, Scene};
+use opensh_vfs::Vfs;
+
+use crate::AssetError;
+use crate::frame;
+use crate::textures::{TextureAsset, TextureLibrary};
+use crate::unit::LibraryIndex;
+
+/// Alpha handling of a material.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AlphaMode {
+    /// Alpha ignored.
+    Opaque,
+    /// Alpha tested against the cutoff (cut-out foliage, nets, propeller discs).
+    Mask(f32),
+}
+
+/// A material in engine terms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaterialAsset {
+    /// Name from the scene file (may be empty).
+    pub name: String,
+    /// Linear base colour factor (white when textured; the diffuse colour otherwise).
+    pub base_color: Vec4,
+    /// Base colour texture (sRGB).
+    pub base_texture: Option<Arc<TextureAsset>>,
+    /// Baked light map, multiplied onto the base colour, sampled with [`MeshAsset::uv1`].
+    pub light_map: Option<Arc<TextureAsset>>,
+    /// Alpha mode.
+    pub alpha: AlphaMode,
+    /// Clamp UVs instead of repeating.
+    pub clamp: bool,
+    /// Stored opacity 0..1 (transparency is not rendered yet).
+    pub opacity: f32,
+}
+
+impl MaterialAsset {
+    /// Neutral grey material for faces whose material slot is missing.
+    pub fn fallback() -> Self {
+        MaterialAsset {
+            name: "fallback".into(),
+            base_color: Vec4::new(0.5, 0.5, 0.5, 1.0),
+            base_texture: None,
+            light_map: None,
+            alpha: AlphaMode::Opaque,
+            clamp: false,
+            opacity: 1.0,
+        }
+    }
+}
+
+/// A range of [`MeshAsset::indices`] drawn with one material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Submesh {
+    /// Index into [`Model::materials`].
+    pub material: usize,
+    /// First index.
+    pub first_index: u32,
+    /// Number of indices (multiple of 3).
+    pub index_count: u32,
+}
+
+/// Indexed triangle mesh in its part's local engine frame. Front faces are counter-clockwise.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MeshAsset {
+    /// Positions (metres).
+    pub positions: Vec<Vec3>,
+    /// Unit normals.
+    pub normals: Vec<Vec3>,
+    /// Base UVs, (0,0) = top-left of the texture.
+    pub uv0: Vec<Vec2>,
+    /// Second UV set (light maps), if the mesh has one for its materials.
+    pub uv1: Option<Vec<Vec2>>,
+    /// Triangle list.
+    pub indices: Vec<u32>,
+    /// Material ranges of `indices`.
+    pub submeshes: Vec<Submesh>,
+    /// Local bounding box (min, max).
+    pub bounds: (Vec3, Vec3),
+}
+
+/// A mesh placed in the model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// Node name (diagnostics, picking).
+    pub name: String,
+    /// Model-space transform (engine frame).
+    pub transform: Mat4,
+    /// The mesh (shared between repeated parts).
+    pub mesh: Arc<MeshAsset>,
+}
+
+/// A named attachment point (`cfg#…`, `DMY…`, `@…`, …) with its model-space transform.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MountPoint {
+    /// Node name.
+    pub name: String,
+    /// Model-space transform.
+    pub transform: Mat4,
+}
+
+/// An engine-ready model.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Model {
+    /// Drawable parts.
+    pub parts: Vec<Part>,
+    /// Materials referenced by [`Submesh::material`].
+    pub materials: Vec<MaterialAsset>,
+    /// Mesh-less nodes (mount points, effect and sound anchors).
+    pub mount_points: Vec<MountPoint>,
+}
+
+impl Model {
+    /// Model-space bounding box of all parts, if any.
+    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        let mut acc: Option<(Vec3, Vec3)> = None;
+        for p in &self.parts {
+            let (lo, hi) = p.mesh.bounds;
+            for i in 0..8 {
+                let c = Vec3::new(
+                    if i & 1 == 0 { lo.x } else { hi.x },
+                    if i & 2 == 0 { lo.y } else { hi.y },
+                    if i & 4 == 0 { lo.z } else { hi.z },
+                );
+                let w = p.transform.transform_point3(c);
+                acc = Some(match acc {
+                    Some((a, b)) => (a.min(w), b.max(w)),
+                    None => (w, w),
+                });
+            }
+        }
+        acc
+    }
+
+    /// Total triangle count.
+    pub fn triangle_count(&self) -> usize {
+        self.parts.iter().map(|p| p.mesh.indices.len() / 3).sum()
+    }
+}
+
+/// Shared, reusable state for building many models: decoded textures, parsed scene files and
+/// the library index. Keep one per data set and pass it to every build.
+#[derive(Debug, Default)]
+pub struct AssetCache {
+    /// Texture resolution and decoded images.
+    pub textures: TextureLibrary,
+    scenes: HashMap<String, Arc<Scene>>,
+    pub(crate) library: Option<Arc<LibraryIndex>>,
+}
+
+impl AssetCache {
+    /// An empty cache.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Parses (once) and returns the scene file at `path`.
+    pub fn scene(&mut self, vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
+        let key = opensh_vfs::normalise(path);
+        if let Some(s) = self.scenes.get(&key) {
+            return Ok(s.clone());
+        }
+        let data = vfs.read(path)?;
+        let scene = Arc::new(Scene::parse(&data).map_err(|source| AssetError::Format {
+            path: path.to_string(),
+            source,
+        })?);
+        self.scenes.insert(key, scene.clone());
+        Ok(scene)
+    }
+
+    /// Number of parsed scene files held.
+    pub fn scene_count(&self) -> usize {
+        self.scenes.len()
+    }
+}
+
+/// Node-name prefixes of meshes that are never drawn as solid geometry (`dat.md`,
+/// "Assembling a unit"): shadow volumes and reflection proxies. Some carry the visible flag.
+const HIDDEN_PREFIXES: [&str; 3] = ["shd_", "reflect_", "pick_"];
+
+/// Controller classes whose target node is an effect, not solid geometry (`dat.md`).
+const EFFECT_CLASSES: [&str; 2] = ["ParticleGenerator", "SearchLightEffect"];
+
+/// Builds a [`Model`] from scene files.
+#[derive(Debug)]
+pub struct ModelBuilder<'a> {
+    vfs: &'a Vfs,
+    cache: &'a mut AssetCache,
+    materials: HashMap<(String, ObjectId), usize>,
+    meshes: HashMap<(String, ObjectId), Arc<MeshAsset>>,
+    model: Model,
+}
+
+impl<'a> ModelBuilder<'a> {
+    /// A builder reading through `vfs`, sharing `cache` with other builds.
+    pub fn new(vfs: &'a Vfs, cache: &'a mut AssetCache) -> Self {
+        ModelBuilder {
+            vfs,
+            cache,
+            materials: HashMap::new(),
+            meshes: HashMap::new(),
+            model: Model::default(),
+        }
+    }
+
+    /// The VFS used.
+    pub fn vfs(&self) -> &'a Vfs {
+        self.vfs
+    }
+
+    /// Parses (once, via the cache) and returns the scene file at `path`.
+    pub fn scene(&mut self, path: &str) -> Result<Arc<Scene>, AssetError> {
+        self.cache.scene(self.vfs, path)
+    }
+
+    /// The shared cache.
+    pub fn cache(&mut self) -> &mut AssetCache {
+        self.cache
+    }
+
+    /// Adds every root of a scene file, each with its own transform under `base`.
+    pub fn add_file(&mut self, path: &str, base: Mat4) -> Result<(), AssetError> {
+        let scene = self.scene(path)?;
+        let roots: Vec<ObjectId> = scene.roots().map(|n| n.id).collect();
+        for id in roots {
+            self.add_subtree(&scene, path, id, base, false, true);
+        }
+        Ok(())
+    }
+
+    /// Adds every root of a scene file with its own transform **replaced** by `at`
+    /// (mounting a `data/objects/...` link, `dat.md` "Assembling a unit").
+    pub fn mount_file(&mut self, path: &str, at: Mat4) -> Result<(), AssetError> {
+        let scene = self.scene(path)?;
+        let roots: Vec<ObjectId> = scene.roots().map(|n| n.id).collect();
+        for id in roots {
+            self.add_subtree(&scene, path, id, at, true, true);
+        }
+        Ok(())
+    }
+
+    /// Adds the subtree of node `node` of a scene file with the root's own transform
+    /// replaced by `at` (mounting a library object).
+    pub fn mount_node(&mut self, path: &str, node: ObjectId, at: Mat4) -> Result<(), AssetError> {
+        let scene = self.scene(path)?;
+        self.add_subtree(&scene, path, node, at, true, true);
+        Ok(())
+    }
+
+    /// Mount points collected so far.
+    pub fn mount_points(&self) -> &[MountPoint] {
+        &self.model.mount_points
+    }
+
+    /// The finished model.
+    pub fn finish(self) -> Model {
+        self.model
+    }
+
+    fn add_subtree(
+        &mut self,
+        scene: &Arc<Scene>,
+        path: &str,
+        id: ObjectId,
+        parent: Mat4,
+        replace_root: bool,
+        parent_visible: bool,
+    ) {
+        let Some(node) = scene.node(id) else { return };
+        let world = if replace_root {
+            parent
+        } else {
+            parent * frame::local_transform(node.translation, node.rotation)
+        };
+        let name = scene.name(id).unwrap_or("").to_string();
+        // Visibility of a hidden node is assumed to hide its subtree (Likely).
+        let visible = parent_visible && node.visible;
+        if node.mesh.is_none() {
+            self.model.mount_points.push(MountPoint {
+                name: name.clone(),
+                transform: world,
+            });
+        } else if visible
+            && is_drawable(scene, node, &name)
+            && let Some(mesh) = scene.mesh(node.mesh)
+        {
+            let built = self.mesh_for(scene, path, node, mesh);
+            if !built.indices.is_empty() {
+                self.model.parts.push(Part {
+                    name,
+                    transform: world,
+                    mesh: built,
+                });
+            }
+        }
+        let children: Vec<ObjectId> = scene.children(id).map(|n| n.id).collect();
+        for child in children {
+            self.add_subtree(scene, path, child, world, false, visible);
+        }
+    }
+
+    fn mesh_for(&mut self, scene: &Scene, path: &str, node: &Node, mesh: &Mesh) -> Arc<MeshAsset> {
+        let key = (opensh_vfs::normalise(path), node.id);
+        if let Some(m) = self.meshes.get(&key) {
+            return m.clone();
+        }
+        let slots: Vec<usize> = node
+            .materials
+            .iter()
+            .map(|&id| self.material_index(scene, path, id))
+            .collect();
+        // Light-map UV channel: the channel of the first light map among the node's materials.
+        let light_channel = node.materials.iter().find_map(|&id| {
+            scene
+                .texture_maps_of(id)
+                .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
+                .map(|t| t.channel)
+        });
+        let fallback = self.fallback_material();
+        let built = Arc::new(build_mesh(mesh, &slots, fallback, light_channel));
+        self.meshes.insert(key, built.clone());
+        built
+    }
+
+    fn fallback_material(&mut self) -> usize {
+        let key = (String::new(), ObjectId::NONE);
+        if let Some(&i) = self.materials.get(&key) {
+            return i;
+        }
+        self.model.materials.push(MaterialAsset::fallback());
+        let i = self.model.materials.len() - 1;
+        self.materials.insert(key, i);
+        i
+    }
+
+    fn material_index(&mut self, scene: &Scene, path: &str, id: ObjectId) -> usize {
+        let key = (opensh_vfs::normalise(path), id);
+        if let Some(&i) = self.materials.get(&key) {
+            return i;
+        }
+        let Some(m) = scene.material(id) else {
+            return self.fallback_material();
+        };
+        let base_texture = m.texture.as_ref().and_then(|t| {
+            self.cache
+                .textures
+                .resolve(self.vfs, &t.name, path, t.embedded.as_deref())
+        });
+        let light_map = scene
+            .texture_maps_of(id)
+            .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
+            .and_then(|t| {
+                self.cache.textures.resolve(
+                    self.vfs,
+                    &t.texture.name,
+                    path,
+                    t.texture.embedded.as_deref(),
+                )
+            });
+        let base_color = if base_texture.is_some() {
+            Vec4::ONE
+        } else {
+            let c = |v: u8| srgb_to_linear(v as f32 / 255.0);
+            Vec4::new(c(m.diffuse[0]), c(m.diffuse[1]), c(m.diffuse[2]), 1.0)
+        };
+        let asset = MaterialAsset {
+            name: scene.name(id).unwrap_or("").to_string(),
+            base_color,
+            alpha: if base_texture.is_some() && m.alpha_cutout() {
+                AlphaMode::Mask(0.5)
+            } else {
+                AlphaMode::Opaque
+            },
+            base_texture,
+            light_map,
+            clamp: m.uv_clamp(),
+            opacity: m.opacity as f32 / 255.0,
+        };
+        self.model.materials.push(asset);
+        let i = self.model.materials.len() - 1;
+        self.materials.insert(key, i);
+        i
+    }
+}
+
+/// Mesh-bearing nodes that are not drawn: shadow/reflection proxies, click areas and
+/// effect carriers.
+fn is_drawable(scene: &Scene, node: &Node, name: &str) -> bool {
+    let lower = name.to_lowercase();
+    if HIDDEN_PREFIXES.iter().any(|p| lower.starts_with(p)) {
+        return false;
+    }
+    !scene.controllers_of(node.id).any(|c| {
+        EFFECT_CLASSES
+            .iter()
+            .any(|e| c.class.eq_ignore_ascii_case(e))
+    })
+}
+
+/// sRGB transfer function to linear.
+pub fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Converts a raw mesh to an engine mesh: one vertex per distinct (position, UV, UV1)
+/// index triple, angle-weighted normals per position index (or stored `NORM`), triangles
+/// grouped by material.
+pub fn build_mesh(
+    mesh: &Mesh,
+    material_slots: &[usize],
+    fallback_material: usize,
+    light_channel: Option<u32>,
+) -> MeshAsset {
+    let positions: Vec<Vec3> = mesh.positions.iter().map(|&p| frame::point(p)).collect();
+    let normals = match &mesh.normals {
+        Some(stored) => stored.iter().map(|&n| frame::direction(n)).collect(),
+        None => angle_weighted_normals(&positions, mesh),
+    };
+    let uv1_faces = light_channel.and_then(|ch| {
+        mesh.uv_channels
+            .iter()
+            .find(|c| u32::from(c.channel) == ch)
+            .map(|c| &c.faces)
+    });
+    let uv = |i: u16| {
+        mesh.uvs
+            .get(i as usize)
+            .map_or(Vec2::ZERO, |&[u, v]| Vec2::new(u, v))
+    };
+
+    // Faces sorted by resolved material (stable, so file order is kept within a material).
+    let mut order: Vec<(usize, usize)> = mesh
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let m = material_slots
+                .get(f.material as usize)
+                .copied()
+                .unwrap_or(fallback_material);
+            (m, i)
+        })
+        .collect();
+    order.sort_by_key(|&(m, _)| m);
+
+    let mut out = MeshAsset {
+        uv1: uv1_faces.map(|_| Vec::new()),
+        ..MeshAsset::default()
+    };
+    let mut vertex_of: HashMap<(u16, u16, u16), u32> = HashMap::new();
+    for (material, face_index) in order {
+        let face = &mesh.faces[face_index];
+        if face
+            .positions
+            .iter()
+            .any(|&p| p as usize >= positions.len())
+        {
+            continue;
+        }
+        if out.submeshes.last().is_none_or(|s| s.material != material) {
+            out.submeshes.push(Submesh {
+                material,
+                first_index: out.indices.len() as u32,
+                index_count: 0,
+            });
+        }
+        for corner in 0..3 {
+            let p = face.positions[corner];
+            let t = face.uvs[corner];
+            let t1 = uv1_faces
+                .and_then(|f| f.get(face_index))
+                .map_or(u16::MAX, |f| f[corner]);
+            let next = out.positions.len() as u32;
+            let index = *vertex_of.entry((p, t, t1)).or_insert_with(|| {
+                out.positions.push(positions[p as usize]);
+                out.normals.push(normals[p as usize]);
+                out.uv0.push(uv(t));
+                if let Some(uv1) = out.uv1.as_mut() {
+                    uv1.push(if t1 == u16::MAX { Vec2::ZERO } else { uv(t1) });
+                }
+                next
+            });
+            out.indices.push(index);
+        }
+        if let Some(s) = out.submeshes.last_mut() {
+            s.index_count += 3;
+        }
+    }
+    let lo = out
+        .positions
+        .iter()
+        .copied()
+        .reduce(Vec3::min)
+        .unwrap_or(Vec3::ZERO);
+    let hi = out
+        .positions
+        .iter()
+        .copied()
+        .reduce(Vec3::max)
+        .unwrap_or(Vec3::ZERO);
+    out.bounds = (lo, hi);
+    out
+}
+
+/// Per-position normals: angle-weighted average of the outward unit face normals of all
+/// faces using the position index (`dat.md`, "Smoothing"). Engine frame: the outward normal
+/// of a face is `(v1 − v0) × (v2 − v0)`.
+fn angle_weighted_normals(positions: &[Vec3], mesh: &Mesh) -> Vec<Vec3> {
+    let mut acc = vec![Vec3::ZERO; positions.len()];
+    for f in &mesh.faces {
+        let idx = f.positions.map(|i| i as usize);
+        if idx.iter().any(|&i| i >= positions.len()) {
+            continue;
+        }
+        let [a, b, c] = idx.map(|i| positions[i]);
+        let n = (b - a).cross(c - a);
+        if n.length_squared() <= f32::EPSILON * f32::EPSILON {
+            continue;
+        }
+        let n = n.normalize();
+        for (k, &i) in idx.iter().enumerate() {
+            let p = [a, b, c][k];
+            let e1 = ([a, b, c][(k + 1) % 3] - p).normalize_or_zero();
+            let e2 = ([a, b, c][(k + 2) % 3] - p).normalize_or_zero();
+            let angle = e1.dot(e2).clamp(-1.0, 1.0).acos();
+            acc[i] += n * angle;
+        }
+    }
+    acc.into_iter()
+        .map(|n| n.try_normalize().unwrap_or(Vec3::Y))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_formats::scene::{Face, UvChannel};
+
+    /// A unit cube in the original frame (left-handed), outward winding per dat.md.
+    fn cube() -> Mesh {
+        let p = |x: f32, y: f32, z: f32| [x, y, z];
+        let positions = vec![
+            p(0.0, 0.0, 0.0),
+            p(1.0, 0.0, 0.0),
+            p(1.0, 1.0, 0.0),
+            p(0.0, 1.0, 0.0),
+            p(0.0, 0.0, 1.0),
+            p(1.0, 0.0, 1.0),
+            p(1.0, 1.0, 1.0),
+            p(0.0, 1.0, 1.0),
+        ];
+        // Quads as (a, b, c, d) counter-clockwise seen from outside in a RIGHT-handed view;
+        // the original (left-handed) outward rule (v2−v0)×(v1−v0) needs the reverse order.
+        let quads = [
+            [0, 3, 2, 1], // z = 0
+            [4, 5, 6, 7], // z = 1
+            [0, 1, 5, 4], // y = 0
+            [3, 7, 6, 2], // y = 1
+            [0, 4, 7, 3], // x = 0
+            [1, 2, 6, 5], // x = 1
+        ];
+        let mut faces = Vec::new();
+        for q in quads {
+            for tri in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+                // Reverse for the left-handed outward rule.
+                faces.push(Face {
+                    positions: [tri[0], tri[2], tri[1]],
+                    uvs: [0, 1, 2],
+                    material: 0,
+                });
+            }
+        }
+        Mesh {
+            id: ObjectId(1),
+            unknown8: 0,
+            positions,
+            faces,
+            uvs: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+            uv_channels: vec![],
+            normals: None,
+        }
+    }
+
+    #[test]
+    fn original_outward_rule_holds_for_fixture() {
+        let m = cube();
+        let centre = Vec3::splat(0.5);
+        for f in &m.faces {
+            let [a, b, c] = f.positions.map(|i| Vec3::from(m.positions[i as usize]));
+            let n = (c - a).cross(b - a);
+            assert!(
+                n.dot(a - centre) > 0.0,
+                "fixture face not outward in original rule"
+            );
+        }
+    }
+
+    #[test]
+    fn engine_faces_are_ccw_outward_and_normals_point_out() {
+        let built = build_mesh(&cube(), &[0], 0, None);
+        assert_eq!(built.indices.len(), 36);
+        let centre = Vec3::new(5.0, 5.0, -5.0);
+        for t in built.indices.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| built.positions[i as usize]);
+            let n = (b - a).cross(c - a);
+            assert!(
+                n.dot((a + b + c) / 3.0 - centre) > 0.0,
+                "face not CCW-outward"
+            );
+        }
+        for (p, n) in built.positions.iter().zip(&built.normals) {
+            assert!(n.dot(*p - centre) > 0.0, "vertex normal points inward");
+            assert!((n.length() - 1.0).abs() < 1e-5);
+        }
+        assert_eq!(
+            built.bounds,
+            (Vec3::new(0.0, 0.0, -10.0), Vec3::new(10.0, 10.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn groups_by_material_and_splits_uv1() {
+        let mut m = cube();
+        for (i, f) in m.faces.iter_mut().enumerate() {
+            f.material = (i % 2) as u8;
+        }
+        m.uv_channels.push(UvChannel {
+            channel: 2,
+            faces: vec![[0, 1, 2]; m.faces.len()],
+        });
+        let built = build_mesh(&m, &[7, 3], 0, Some(2));
+        assert_eq!(built.submeshes.len(), 2);
+        assert_eq!(built.submeshes[0].material, 3);
+        assert_eq!(built.submeshes[0].index_count, 18);
+        assert!(
+            built
+                .uv1
+                .as_ref()
+                .is_some_and(|u| u.len() == built.positions.len())
+        );
+        // Missing slot → fallback material.
+        let built = build_mesh(&m, &[], 9, None);
+        assert_eq!(built.submeshes[0].material, 9);
+    }
+
+    #[test]
+    fn srgb_curve() {
+        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
+        assert!((srgb_to_linear(0.5) - 0.214).abs() < 1e-3);
+    }
+}

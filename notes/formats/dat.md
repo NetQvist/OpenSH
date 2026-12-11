@@ -438,6 +438,13 @@ stand upright and point the right way.
   e.g. the gun library places each gun side by side; a conning-tower root's offset equals its
   mount point's). Mounted objects may contain further `cfg#` mount points (tower AA guns).
 
+Engine assembly (`opensh-assets`, 2026-12-11): the stock Type VIIC with its 1941 `.eqp`
+(tower, 88 mm deck gun, 20 mm flak from `Library/`) assembles to 45 parts, 67.4 m long; all
+64 stock ship/submarine units assemble with every texture resolved. Some `SHD_` shadow meshes
+carry the visible flag (about 20 in stock), so the name prefix (`SHD_`, `reflect_`, `Pick_`)
+must also exclude them. Equipment on the `SNK` mount point is a sinking/damage mask, not
+part of the intact boat.
+
 ### Mesh, normals, winding (Confirmed / Likely)
 - Positions are indexed per face; UVs are indexed separately (`t0..t2`), so build
   render vertices from the (position index, UV index) pair (plus the `TMAP` index for a

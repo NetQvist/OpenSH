@@ -1,0 +1,35 @@
+//! Engine-ready assets from the original data (layer 2, ADR 0006).
+//!
+//! This is the single place where the original's conventions are converted to the engine's
+//! (ADR 0011): coordinate frame and units ([`frame`]), meshes with normals and UV sets
+//! ([`model`]), texture lookup and decoding ([`textures`]), and unit assembly with mounted
+//! equipment ([`unit`]). Output types are engine-neutral; the renderer consumes them through
+//! its own scene description.
+
+pub mod frame;
+pub mod model;
+pub mod textures;
+pub mod unit;
+
+pub use model::{
+    AlphaMode, AssetCache, MaterialAsset, MeshAsset, Model, ModelBuilder, MountPoint, Part, Submesh,
+};
+pub use textures::{TextureAsset, TextureLibrary};
+pub use unit::{UnitOptions, load_unit};
+
+/// Errors while building assets.
+#[derive(Debug, thiserror::Error)]
+pub enum AssetError {
+    /// A file could not be read.
+    #[error(transparent)]
+    Vfs(#[from] opensh_vfs::VfsError),
+    /// A file could not be parsed.
+    #[error("{path}: {source}")]
+    Format {
+        /// Virtual path.
+        path: String,
+        /// Parser error.
+        #[source]
+        source: opensh_formats::FormatError,
+    },
+}

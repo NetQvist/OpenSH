@@ -1,0 +1,172 @@
+//! Texture resolution and caching (`notes/formats/dat.md`, "External texture lookup").
+//!
+//! A material names a bare `.tga` file. Lookup order: the texture embedded right after the
+//! material; the model's own folder; `data/Textures/TNormal/tex/`; `data/Textures/TLowRes/tex/`;
+//! a texture embedded under the same name in any `.dat` (global index, built on first need).
+//! Decoded images are cached by their source, so shared textures are decoded once.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use opensh_formats::{scene, tga};
+use opensh_vfs::Vfs;
+
+/// Folders searched after the model's own folder, in order.
+pub const TEXTURE_FOLDERS: [&str; 2] = ["data/Textures/TNormal/tex", "data/Textures/TLowRes/tex"];
+
+/// A decoded texture: RGBA8, rows top to bottom (UV (0,0) = top-left).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextureAsset {
+    /// The name it was resolved from (as written in the material).
+    pub name: String,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width × height × 4` bytes.
+    pub rgba: Vec<u8>,
+}
+
+/// Where a texture came from (cache key and diagnostics).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TextureSource {
+    /// A file, by normalised virtual path.
+    File(String),
+    /// Embedded in a `.dat` (normalised virtual path) under a name (lower case).
+    Embedded {
+        /// The `.dat` file.
+        dat: String,
+        /// The texture name.
+        name: String,
+    },
+}
+
+/// Resolves and caches textures for all models.
+#[derive(Debug, Default)]
+pub struct TextureLibrary {
+    decoded: HashMap<TextureSource, Option<Arc<TextureAsset>>>,
+    /// Lower-case texture name → `.dat` that embeds it (first in path order).
+    embedded_index: Option<HashMap<String, String>>,
+    /// Names that could not be resolved (lower case), for reporting.
+    missing: Vec<String>,
+}
+
+impl TextureLibrary {
+    /// An empty library.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Resolves `name` for a material of the `.dat` at `dat_path`. `embedded` is the texture
+    /// stored right after the material, if any (it is preferred and cached under its name).
+    pub fn resolve(
+        &mut self,
+        vfs: &Vfs,
+        name: &str,
+        dat_path: &str,
+        embedded: Option<&[u8]>,
+    ) -> Option<Arc<TextureAsset>> {
+        if name.is_empty() {
+            return None;
+        }
+        let lower = name.to_lowercase();
+        if let Some(bytes) = embedded.filter(|b| !b.is_empty()) {
+            let source = TextureSource::Embedded {
+                dat: opensh_vfs::normalise(dat_path),
+                name: lower,
+            };
+            return self.decode_cached(source, name, || Some(bytes.to_vec()));
+        }
+        let dir = dat_path.rsplit_once(['/', '\\']).map_or("", |(d, _)| d);
+        let mut folders = vec![dir];
+        folders.extend(TEXTURE_FOLDERS);
+        for folder in folders {
+            let path = format!("{folder}/{name}");
+            if vfs.exists(&path) {
+                let source = TextureSource::File(opensh_vfs::normalise(&path));
+                return self.decode_cached(source, name, || vfs.read(&path).ok());
+            }
+        }
+        let dat = self.embedded_index(vfs).get(&lower).cloned();
+        match dat {
+            Some(dat) => {
+                let source = TextureSource::Embedded {
+                    dat: dat.clone(),
+                    name: lower.clone(),
+                };
+                self.decode_cached(source, name, || {
+                    let data = vfs.read(&dat).ok()?;
+                    let found = scene::embedded_textures(&data).ok()?;
+                    found
+                        .into_iter()
+                        .find(|(n, _)| n.to_lowercase() == lower)
+                        .map(|(_, b)| b.to_vec())
+                })
+            }
+            None => {
+                if !self.missing.contains(&lower) {
+                    tracing::warn!("texture not found: {name} (for {dat_path})");
+                    self.missing.push(lower);
+                }
+                None
+            }
+        }
+    }
+
+    /// Texture names that could not be resolved so far (lower case).
+    pub fn missing(&self) -> &[String] {
+        &self.missing
+    }
+
+    /// Number of distinct decoded textures.
+    pub fn decoded_count(&self) -> usize {
+        self.decoded.values().filter(|t| t.is_some()).count()
+    }
+
+    fn decode_cached(
+        &mut self,
+        source: TextureSource,
+        name: &str,
+        bytes: impl FnOnce() -> Option<Vec<u8>>,
+    ) -> Option<Arc<TextureAsset>> {
+        if let Some(hit) = self.decoded.get(&source) {
+            return hit.clone();
+        }
+        let result = bytes().and_then(|b| match tga::decode(&b) {
+            Ok(img) => Some(Arc::new(TextureAsset {
+                name: name.to_string(),
+                width: img.width,
+                height: img.height,
+                rgba: img.rgba,
+            })),
+            Err(e) => {
+                tracing::warn!("texture {name} ({source:?}) does not decode: {e}");
+                None
+            }
+        });
+        self.decoded.insert(source, result.clone());
+        result
+    }
+
+    /// Builds (once) the index of textures embedded in any `.dat`.
+    fn embedded_index(&mut self, vfs: &Vfs) -> &HashMap<String, String> {
+        self.embedded_index.get_or_insert_with(|| {
+            let mut index = HashMap::new();
+            for e in vfs.files_with_extension("dat") {
+                let Ok(data) = vfs.read(&e.path) else {
+                    continue;
+                };
+                let Ok(found) = scene::embedded_textures(&data) else {
+                    continue;
+                };
+                for (name, _) in found {
+                    index
+                        .entry(name.to_lowercase())
+                        .or_insert_with(|| opensh_vfs::normalise(&e.path));
+                }
+            }
+            tracing::debug!("embedded texture index: {} names", index.len());
+            index
+        })
+    }
+}

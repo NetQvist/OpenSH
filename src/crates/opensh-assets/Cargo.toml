@@ -1,0 +1,17 @@
+[package]
+name = "opensh-assets"
+description = "Turns parsed original data into engine-ready assets (units, meshes, textures) in engine conventions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+opensh-formats.workspace = true
+opensh-vfs.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

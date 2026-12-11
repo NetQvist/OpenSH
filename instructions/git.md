@@ -11,6 +11,9 @@
 - Commit on your own initiative whenever a feature or self-contained piece of work is
   finished (code + tests passing, or a finished batch of notes/docs/instructions), without
   asking. Split unrelated changes into separate commits. Don't commit half-done work.
+- While subagents work in parallel, stage **named files only**, never a folder
+  (`git add path/to/dir/`) or `-A`: a folder can contain an agent's unfinished files. Check
+  `git diff --cached --stat` before committing.
 - Remote: `origin` on GitHub, default branch `main`. Push only when the user asks. CI runs
   `.github/workflows/ci.yml`; its name-check job needs the repository secret
   `OPENSH_FORBIDDEN_NAMES` (skipped if unset).

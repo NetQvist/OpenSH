@@ -539,6 +539,31 @@ impl Scene {
     }
 }
 
+/// Names and bytes of the textures embedded in a container file (type-3 records following a
+/// textured material or texture map), without building a [`Scene`]. Used to index the
+/// global "embedded under the same name" texture lookup (`dat.md`) cheaply.
+pub fn embedded_textures(data: &[u8]) -> Result<Vec<(String, &[u8])>, FormatError> {
+    let container = Container::parse(data)?;
+    let mut out = Vec::new();
+    let mut pending: Option<String> = None;
+    for rec in &container.records {
+        let mut r = Reader::new(rec.payload, rec.payload_offset());
+        match rec.kind {
+            kind::MATERIAL => pending = parse_material(&mut r)?.texture.map(|t| t.name),
+            kind::TEXTURE_MAP => pending = Some(parse_texture_map(&mut r)?.texture.name),
+            kind::TEXTURE => {
+                if let Some(name) = pending.take()
+                    && !rec.payload.is_empty()
+                {
+                    out.push((name, rec.payload));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
 fn parse_mesh(r: &mut Reader<'_>) -> Result<Mesh, FormatError> {
     let id = ObjectId(r.u64()?);
     let unknown8 = r.u8()?;
