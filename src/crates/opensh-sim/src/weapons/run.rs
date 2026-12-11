@@ -6,6 +6,7 @@ use std::f64::consts::{PI, TAU};
 use glam::DVec3;
 
 use super::TorpedoParams;
+use super::pattern::{self, Program, Steering};
 use crate::physics::HullDims;
 use crate::state::{Body, UnitId};
 
@@ -54,6 +55,10 @@ pub struct TorpedoRun {
     pub range: f64,
     /// Distance run so far in metres.
     pub travelled: f64,
+    /// Steering programme after the gyro turn (pattern or homing).
+    pub program: Program,
+    /// Progress through the programme.
+    pub steering: Steering,
 }
 
 /// A unit a torpedo can hit.
@@ -91,8 +96,9 @@ pub fn wrap_angle(a: f64) -> f64 {
     if r > PI { r - TAU } else { r }
 }
 
-/// Advances a torpedo by `dt` seconds in `substeps` equal steps: turn toward the gyro
-/// course at `speed / turn_radius`, change depth at most at `max_dive_angle`, move along the
+/// Advances a torpedo by `dt` seconds in `substeps` equal steps: turn as its programme
+/// steers (toward the gyro course, pattern turns, homing; [`pattern::steer`]) at most at
+/// `speed / turn_radius`, change depth at most at `max_dive_angle`, move along the
 /// heading and test the swept segment against every target box (the earliest contact
 /// wins; the shooter is ignored until the torpedo is armed). The last step is shortened so
 /// the run ends exactly at the range.
@@ -117,7 +123,17 @@ pub fn advance(
         }
         let fraction = step / (run.speed * h);
         let limit = max_turn * fraction;
-        let turn = wrap_angle(run.course - body.heading).clamp(-limit, limit);
+        let turn = pattern::steer(
+            &run.program,
+            &mut run.steering,
+            &mut run.course,
+            body,
+            run.shooter,
+            run.travelled,
+            run.travelled >= params.arming_distance,
+            targets,
+            limit,
+        );
         body.heading = wrap_angle(body.heading + turn);
         body.turn_rate = turn / h;
         let max_dz = step * params.max_dive_angle.sin();

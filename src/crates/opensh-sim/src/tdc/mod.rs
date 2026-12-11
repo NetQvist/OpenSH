@@ -9,9 +9,10 @@
 //! - Lock: the TDC follows a held contact's bearing; without the `ManualTargetingSystem`
 //!   realism option it also receives the contact's true range, course and speed (manual:
 //!   automatic data on the lower difficulty settings).
-//! - Torpedo settings (depth, speed setting, pistol), tube selection, salvo and spread.
+//! - Torpedo settings (depth, speed setting, pistol), tube selection, salvo (shots
+//!   `SALVO_INTERVAL` apart) and spread, FaT/LuT pattern dials ([`PatternSettings`]).
 //! - [`solve`]: the firing solution; [`TdcCommand::Fire`] launches the selected tube(s)
-//!   along it through [`weapons::apply_order`].
+//!   along it through [`weapons::fire`].
 
 pub mod solve;
 
@@ -20,8 +21,8 @@ use std::f64::consts::{PI, TAU};
 use crate::command::{Command, Order};
 use crate::event::SimEvent;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId};
-use crate::time::DT;
-use crate::weapons::{self, run::wrap_angle};
+use crate::time::{DT, TICKS_PER_SECOND, Tick};
+use crate::weapons::{self, PatternSettings, Shot, run::wrap_angle};
 
 pub use solve::{Launch, Solution, Track};
 
@@ -34,6 +35,9 @@ pub const DEFAULT_DEPTH: f64 = 4.0;
 /// Widest spread angle (OBSERVED: the TDC's spread dial reads 0–20 degrees,
 /// `notes/observed/stations.md`).
 pub const MAX_SPREAD: f64 = 20.0 * PI / 180.0;
+/// HISTORICAL: seconds between the torpedoes of a salvo: 2.5 s, local firing on the captured
+/// VIIC (`notes/history/torpedoes.md` [R]; the data and the manual give none). To be measured.
+pub const SALVO_INTERVAL: f64 = 2.5;
 
 /// Pistol setting (manual: I = impact only, M = magnetic plus impact).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,8 +93,19 @@ pub enum TdcCommand {
     SalvoTubes(u16),
     /// Spread angle of a salvo (total fan, 0..20°).
     Spread(f64),
-    /// Fire the selected tube (or the salvo tubes) along the solution.
+    /// Fire the selected tube (or the salvo tubes, [`SALVO_INTERVAL`] apart) along the
+    /// solution.
     Fire,
+    /// Pattern straight run in metres (`None` = automatic: the solution's run distance).
+    StraightRun(Option<f64>),
+    /// Pattern leg in metres (`None` = the class default; FaT snaps to its data legs).
+    PatternLeg(Option<f64>),
+    /// First pattern turn (FaT) or leg (LuT) to starboard (true) or port.
+    PatternStarboard(bool),
+    /// LuT second gyro angle: advance course relative to the launch heading (−180..180°).
+    SecondGyro(f64),
+    /// LuT pattern angle: angle of the legs to the advance course (0..180°).
+    PatternAngle(f64),
 }
 
 /// The TDC's dials and settings.
@@ -124,6 +139,8 @@ pub struct Tdc {
     pub salvo_tubes: u16,
     /// Salvo spread in radians.
     pub spread: f64,
+    /// Pattern dials (FaT/LuT torpedoes).
+    pub pattern: PatternSettings,
 }
 
 impl Default for Tdc {
@@ -143,6 +160,7 @@ impl Default for Tdc {
             tube: 0,
             salvo_tubes: 0,
             spread: 0.0,
+            pattern: PatternSettings::default(),
         }
     }
 }
@@ -211,6 +229,20 @@ pub struct TdcState {
     /// Realism rules.
     pub config: TdcConfig,
     rows: Vec<Option<Tdc>>,
+    /// Salvo torpedoes waiting for their launch tick, in launch order.
+    pending: Vec<PendingShot>,
+}
+
+/// A salvo torpedo still to be launched.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PendingShot {
+    unit: UnitId,
+    at: Tick,
+    tube: u8,
+    /// Fan offset from the tube's solution (radians).
+    offset: f64,
+    /// The TDC settings at the fire order.
+    tdc: Tdc,
 }
 
 impl TdcState {
@@ -224,6 +256,11 @@ impl TdcState {
     /// The TDC of a unit.
     pub fn get(&self, id: UnitId) -> Option<&Tdc> {
         self.rows.get(id.index())?.as_ref()
+    }
+
+    /// Torpedoes of a unit's salvo not yet launched.
+    pub fn salvo_pending(&self, id: UnitId) -> usize {
+        self.pending.iter().filter(|p| p.unit == id).count()
     }
 }
 
@@ -266,8 +303,9 @@ pub fn view(state: &SimState, unit: UnitId) -> Option<TdcView> {
     })
 }
 
-/// Applies a TDC order; [`TdcCommand::Fire`] issues one `Command::Fire` per firing tube
-/// (salvo: fanned over the spread angle, in tube order from port to starboard).
+/// Applies a TDC order; [`TdcCommand::Fire`] launches the firing tube(s) through
+/// [`weapons::fire`] (salvo: [`SALVO_INTERVAL`] apart, fanned over the spread angle in tube
+/// order from port to starboard; pattern torpedoes get the TDC's pattern dials).
 pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent>) {
     let Command::Tdc(command) = order.command else {
         return;
@@ -313,54 +351,94 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         TdcCommand::Salvo(on) => tdc.salvo = on,
         TdcCommand::SalvoTubes(mask) => tdc.salvo_tubes = mask,
         TdcCommand::Spread(s) if finite(s) => tdc.spread = s.clamp(0.0, MAX_SPREAD),
+        TdcCommand::StraightRun(r) => {
+            tdc.pattern.straight_run = r.filter(|r| r.is_finite()).map(|r| r.max(0.0));
+        }
+        TdcCommand::PatternLeg(l) => {
+            tdc.pattern.leg = l.filter(|l| l.is_finite()).map(|l| l.max(1.0));
+        }
+        TdcCommand::PatternStarboard(on) => tdc.pattern.starboard = on,
+        TdcCommand::SecondGyro(g) if finite(g) => tdc.pattern.second_gyro = wrap_angle(g),
+        TdcCommand::PatternAngle(a) if finite(a) => tdc.pattern.angle = a.clamp(0.0, PI),
         _ => {}
     }
 }
 
-/// Fires the TDC's tubes along their solutions.
+/// Fires the TDC's tubes: a single tube now; a salvo's first tube now and the others
+/// [`SALVO_INTERVAL`] apart, each fanned over the spread (tube order = port to starboard).
+/// Refused while a salvo of the unit is still running.
 fn fire(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
     let Some(tdc) = state.tdc.get(unit).copied() else {
         return;
     };
+    if state.tdc.salvo_pending(unit) > 0 {
+        tracing::debug!(?unit, "fire refused: salvo still running");
+        return;
+    }
     let tubes = tdc.firing_tubes(state.weapons.tubes(unit).len());
     let n = tubes.len();
-    let body = state.bodies[unit.index()];
+    let interval = (SALVO_INTERVAL * TICKS_PER_SECOND as f64).round() as u64;
     for (i, tube) in tubes.into_iter().enumerate() {
-        let Some(launch) = launch(state, unit, tube, tdc.speed_setting) else {
-            continue;
-        };
-        let Some(solution) = tdc.solve(&body, &launch) else {
-            tracing::debug!(?unit, tube, "no firing solution: firing along the bearing");
-            fire_tube(state, unit, tube, tdc.bearing, &tdc, events);
-            continue;
-        };
         let offset = if n > 1 && tdc.salvo {
             tdc.spread * (i as f64 / (n - 1) as f64 - 0.5)
         } else {
             0.0
         };
-        fire_tube(state, unit, tube, solution.course + offset, &tdc, events);
+        let shot = PendingShot {
+            unit,
+            at: Tick(state.tick.0 + i as u64 * interval),
+            tube,
+            offset,
+            tdc,
+        };
+        if i == 0 {
+            launch_shot(state, &shot, events);
+        } else {
+            state.tdc.pending.push(shot);
+        }
     }
 }
 
-fn fire_tube(
-    state: &mut SimState,
-    unit: UnitId,
-    tube: u8,
-    course: f64,
-    tdc: &Tdc,
-    events: &mut Vec<SimEvent>,
-) {
-    let order = Order {
-        unit,
-        command: Command::Fire {
-            tube,
-            course,
-            depth: tdc.depth,
-            speed_setting: tdc.speed_setting,
-        },
+/// Launches the salvo torpedoes due at this tick (called by `weapons::update` before the
+/// runs advance).
+pub fn fire_due(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    if state.tdc.pending.is_empty() {
+        return;
+    }
+    let now = state.tick;
+    let (due, later): (Vec<_>, Vec<_>) = state.tdc.pending.iter().partition(|p| p.at.0 <= now.0);
+    state.tdc.pending = later;
+    for shot in due {
+        if state.units[shot.unit.index()].alive {
+            launch_shot(state, &shot, events);
+        }
+    }
+}
+
+/// One torpedo along its tube's current solution plus the fan offset (along the bearing if
+/// there is no solution).
+fn launch_shot(state: &mut SimState, shot: &PendingShot, events: &mut Vec<SimEvent>) {
+    let tdc = &shot.tdc;
+    let Some(launch) = launch(state, shot.unit, shot.tube, tdc.speed_setting) else {
+        return;
     };
-    weapons::apply_order(state, order, events);
+    let solution = tdc.solve(&state.bodies[shot.unit.index()], &launch);
+    if solution.is_none() {
+        tracing::debug!(unit = ?shot.unit, tube = shot.tube, "no firing solution: firing along the bearing");
+    }
+    let course = solution.map_or(tdc.bearing, |s| s.course) + shot.offset;
+    let aim_run = solution
+        .filter(|_| tdc.target_speed > 0.0 || tdc.range > 0.0)
+        .map(|s| s.run_distance);
+    let fire = Shot {
+        tube: shot.tube,
+        course,
+        depth: tdc.depth,
+        speed_setting: tdc.speed_setting,
+        pattern: tdc.pattern,
+        aim_run,
+    };
+    weapons::fire(state, shot.unit, &fire, events);
 }
 
 /// Per tick, after the sensors: follows locks and dead-reckons the target data.

@@ -4,6 +4,8 @@
 //! - [`load`]: torpedo classes (`amun_Torpedo` family in the torpedo library `.sim`) and
 //!   submarine torpedo fits (tubes, default load, reload times, launch depth) from the data.
 //! - [`run`]: the motion of a running torpedo and the hull hit test (pure functions).
+//! - [`pattern`]: run programmes after the gyro turn: FaT ladder, LuT zig-zag, acoustic
+//!   homing (pure functions).
 //! - This module: the weapons table ([`WeaponsState`]), fire orders and the per-tick update.
 //!
 //! Submarine fits are registered by class name ([`WeaponsState::register_fit`]) before the
@@ -11,6 +13,7 @@
 //! added to [`SimState::classes`] lazily, at the first shot of each type.
 
 pub mod load;
+pub mod pattern;
 pub mod run;
 
 use std::collections::HashMap;
@@ -25,6 +28,7 @@ use crate::state::{Body, ClassId, ClassParams, SimState, UnitClass, UnitId, Unit
 use crate::time::{DT, TICKS_PER_SECOND};
 
 pub use load::{SubmarineFit, load_submarine_fit, load_torpedo_classes};
+pub use pattern::{Program, Steering};
 pub use run::{Hull, TorpedoRun};
 
 pub use crate::physics::KNOT;
@@ -71,7 +75,7 @@ pub enum Guidance {
 
 /// Torpedo class parameters (from `amun_Torpedo` and its wrappers). SI units.
 ///
-/// Only the straight run is simulated so far: pattern and homing torpedoes run straight.
+/// The guidance family picks the run programme ([`program`], [`pattern`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TorpedoParams {
     /// (speed m/s, range m) per speed setting (data: knots and metres).
@@ -346,8 +350,96 @@ fn class_hull(class: &UnitClass) -> Option<Hull> {
     }
 }
 
+/// GUESS: straight run of a pattern torpedo in metres when neither the player nor the TDC
+/// sets one (the data has none for FaT; the TDC normally sets the solution's run distance).
+pub const DEFAULT_STRAIGHT_RUN: f64 = 1000.0;
+/// GUESS: LuT leg length in metres when none is set (the data has none for LuT; the FaT
+/// data's short leg).
+pub const DEFAULT_LEG: f64 = 800.0;
+/// GUESS: LuT pattern angle when none is set: 90°, legs across the advance course.
+pub const DEFAULT_PATTERN_ANGLE: f64 = std::f64::consts::FRAC_PI_2;
+
+/// The pattern dials of the TDC (manual p. 20: Straight Run, Second Gyro Angle, Pattern
+/// Leg, Pattern Angle; p. 52: FaT turn to port or starboard, legs 800 or 1600 m). Used by
+/// pattern torpedoes only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PatternSettings {
+    /// Straight run in metres; `None` = automatic (the TDC solution's run distance, else
+    /// the class's `straight_run`, else [`DEFAULT_STRAIGHT_RUN`]).
+    pub straight_run: Option<f64>,
+    /// Leg length in metres; `None` = the class's first `Ladder[].leg_length` (FaT) or
+    /// [`DEFAULT_LEG`] (LuT). FaT legs snap to the nearest data leg.
+    pub leg: Option<f64>,
+    /// First turn (FaT) or first leg (LuT) to starboard; else port.
+    pub starboard: bool,
+    /// LuT advance course relative to the launch heading, radians (second gyro angle).
+    pub second_gyro: f64,
+    /// LuT angle of the legs to the advance course, radians (0..180°).
+    pub angle: f64,
+}
+
+impl Default for PatternSettings {
+    fn default() -> Self {
+        Self {
+            straight_run: None,
+            leg: None,
+            starboard: true,
+            second_gyro: 0.0,
+            angle: DEFAULT_PATTERN_ANGLE,
+        }
+    }
+}
+
+/// The programme of a torpedo class at launch. `aim_run` = the TDC solution's run
+/// distance (the automatic straight run); `range` = the speed setting's range.
+pub fn program(
+    guidance: &Guidance,
+    settings: &PatternSettings,
+    aim_run: Option<f64>,
+    launch_heading: f64,
+    range: f64,
+) -> Program {
+    let straight = |class: Option<f64>| {
+        settings
+            .straight_run
+            .or(aim_run)
+            .or(class)
+            .unwrap_or(DEFAULT_STRAIGHT_RUN)
+            .clamp(0.0, range)
+    };
+    match guidance {
+        Guidance::Straight => Program::Straight,
+        Guidance::Pattern { legs } => {
+            let leg = match settings.leg {
+                Some(want) => legs
+                    .iter()
+                    .copied()
+                    .min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs()))
+                    .unwrap_or(want),
+                None => legs.first().copied().unwrap_or(DEFAULT_LEG),
+            };
+            Program::Ladder {
+                straight_run: straight(None),
+                leg: leg.max(1.0),
+                starboard: settings.starboard,
+            }
+        }
+        Guidance::Programmed { straight_run } => Program::Zigzag {
+            straight_run: straight(Some(*straight_run)),
+            base: run::wrap_angle(launch_heading + settings.second_gyro),
+            leg: settings.leg.unwrap_or(DEFAULT_LEG).max(1.0),
+            angle: settings.angle.clamp(0.0, std::f64::consts::PI),
+            starboard: settings.starboard,
+        },
+        Guidance::Acoustic { straight_run } => Program::Homing {
+            straight_run: straight_run.max(0.0),
+        },
+    }
+}
+
 /// Applies a fire order: if the tube is loaded and the boat is shallow enough, spawns a
-/// torpedo unit and emits [`SimEventKind::TorpedoFired`]. Other orders are ignored.
+/// torpedo unit and emits [`SimEventKind::TorpedoFired`]. Pattern torpedoes use the
+/// shooter's TDC pattern dials. Other orders are ignored.
 pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent>) {
     let Command::Fire {
         tube,
@@ -358,17 +450,62 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
     else {
         return;
     };
-    let shooter = order.unit;
+    let pattern = state
+        .tdc
+        .get(order.unit)
+        .map(|t| t.pattern)
+        .unwrap_or_default();
+    let shot = Shot {
+        tube,
+        course,
+        depth,
+        speed_setting,
+        pattern,
+        aim_run: None,
+    };
+    fire(state, order.unit, &shot, events);
+}
+
+/// One torpedo launch ([`fire`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shot {
+    /// Tube index.
+    pub tube: u8,
+    /// Course after the gyro turn (compass radians).
+    pub course: f64,
+    /// Running depth in metres.
+    pub depth: f64,
+    /// Speed setting index.
+    pub speed_setting: u8,
+    /// Pattern dials.
+    pub pattern: PatternSettings,
+    /// Solution run distance (automatic straight run), if known.
+    pub aim_run: Option<f64>,
+}
+
+/// Launches a torpedo: if the tube is loaded and the boat is shallow enough, spawns a
+/// torpedo unit, emits [`SimEventKind::TorpedoFired`] and returns it.
+pub fn fire(
+    state: &mut SimState,
+    shooter: UnitId,
+    shot: &Shot,
+    events: &mut Vec<SimEvent>,
+) -> Option<UnitId> {
+    let Shot {
+        tube,
+        course,
+        depth,
+        speed_setting,
+        ..
+    } = *shot;
     let body = state.bodies[shooter.index()];
     let Some(Some(launcher)) = state.weapons.launchers.get_mut(shooter.index()) else {
-        return;
+        return None;
     };
-    let Some(t) = launcher.tubes.get(tube as usize) else {
-        return;
-    };
+    let t = launcher.tubes.get(tube as usize)?;
     let Some(kind) = t.loaded else {
         tracing::debug!(?shooter, tube, "fire order ignored: tube not loaded");
-        return;
+        return None;
     };
     if let ClassParams::Submarine(sub) =
         &state.classes[state.units[shooter.index()].class.0 as usize].params
@@ -380,15 +517,13 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
             keel = sub.keel_depth(&body),
             "too deep to fire"
         );
-        return;
+        return None;
     }
     let class = launcher.kinds[kind].clone();
     let ClassParams::Torpedo(params) = &class.params else {
-        return;
+        return None;
     };
-    let Some((speed, range)) = params.setting(speed_setting) else {
-        return;
-    };
+    let (speed, range) = params.setting(speed_setting)?;
     let stern = t.stern;
     launcher.tubes[tube as usize].loaded = None;
     launcher.start_reload(tube as usize, kind);
@@ -410,6 +545,13 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         speed,
         ..Body::default()
     };
+    let program = program(
+        &params.guidance,
+        &shot.pattern,
+        shot.aim_run,
+        launch_heading,
+        range,
+    );
     let run = TorpedoRun {
         shooter,
         course: run::wrap_angle(launch_heading + gyro),
@@ -417,6 +559,8 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         speed,
         range,
         travelled: 0.0,
+        program,
+        steering: Steering::start(&program),
     };
     let class_id = torpedo_class_id(state, &class);
     let side = state.units[shooter.index()].side;
@@ -437,6 +581,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
             tube,
         },
     });
+    Some(id)
 }
 
 /// The registered class id of a torpedo class, adding it at its first use.
@@ -452,8 +597,10 @@ fn torpedo_class_id(state: &mut SimState, class: &UnitClass) -> ClassId {
     }
 }
 
-/// Advances reloads and running torpedoes by one tick; resolves hits and run-outs.
+/// Launches due salvo torpedoes (`tdc::fire_due`), advances reloads and running torpedoes
+/// by one tick; resolves hits and run-outs.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    crate::tdc::fire_due(state, events);
     for l in state.weapons.launchers.iter_mut().flatten() {
         l.tick_reloads();
     }

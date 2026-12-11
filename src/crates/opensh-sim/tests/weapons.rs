@@ -46,6 +46,14 @@ fn fit() -> SubmarineFit {
 
 /// A scenario: the player's boat at the origin heading north, optionally a ship.
 fn scenario(target: Option<(DVec3, f64, HullDims)>) -> (SimState, UnitId, Option<UnitId>) {
+    scenario_with(fit(), target)
+}
+
+/// [`scenario`] with another torpedo fit.
+fn scenario_with(
+    fit: SubmarineFit,
+    target: Option<(DVec3, f64, HullDims)>,
+) -> (SimState, UnitId, Option<UnitId>) {
     let mut state = SimState::new(42);
     let mut sub = SubmarineParams::default();
     sub.ship.hull = HullDims {
@@ -58,7 +66,7 @@ fn scenario(target: Option<(DVec3, f64, HullDims)>) -> (SimState, UnitId, Option
         model: "boat.dat".into(),
         params: ClassParams::Submarine(sub),
     });
-    state.weapons.register_fit("TestBoat", fit());
+    state.weapons.register_fit("TestBoat", fit);
     let boat = state.spawn(
         "boat",
         UnitKind::Submarine,
@@ -388,4 +396,290 @@ fn deterministic() {
         (Snapshot::capture(&state), events)
     };
     assert_eq!(play(), play());
+}
+
+// --- Run programmes: FaT ladder, LuT zig-zag, acoustic homing -------------------------
+
+fn class_with(name: &str, guidance: Guidance, speeds: &[(f64, f64)]) -> UnitClass {
+    UnitClass {
+        name: name.into(),
+        model: "torpedo.dat".into(),
+        params: ClassParams::Torpedo(TorpedoParams {
+            speeds: speeds.iter().map(|&(s, r)| (s * KNOT, r)).collect(),
+            guidance,
+            ..TorpedoParams::default()
+        }),
+    }
+}
+
+fn fat() -> UnitClass {
+    class_with(
+        "G7a_TI_FATI",
+        Guidance::Pattern {
+            legs: vec![800.0, 1600.0],
+        },
+        &[(30.0, 12500.0)],
+    )
+}
+
+fn lut() -> UnitClass {
+    class_with(
+        "G7a_T1-LuT1",
+        Guidance::Programmed {
+            straight_run: 2500.0,
+        },
+        &[(30.0, 12500.0)],
+    )
+}
+
+fn acoustic() -> UnitClass {
+    class_with(
+        "G7es_TV",
+        Guidance::Acoustic {
+            straight_run: 300.0,
+        },
+        &[(24.5, 5700.0)],
+    )
+}
+
+fn fit_of(class: UnitClass) -> SubmarineFit {
+    SubmarineFit {
+        kinds: vec![class],
+        ..fit()
+    }
+}
+
+fn tdc(unit: UnitId, c: opensh_sim::TdcCommand) -> Order {
+    Order {
+        unit,
+        command: Command::Tdc(c),
+    }
+}
+
+/// Fires tube 0 on `course` after the TDC `settings`; returns the torpedo.
+fn launch(state: &mut SimState, boat: UnitId, settings: Vec<Order>, course: f64) -> UnitId {
+    let mut orders = settings;
+    orders.push(fire(boat, 0, course, 4.0, 0));
+    let mut events = Vec::new();
+    step(state, &orders, &mut events);
+    torpedo_of(&events)
+}
+
+/// Steps until the torpedo has run `distance` metres; returns its body.
+fn body_at(state: &mut SimState, t: UnitId, distance: f64) -> Body {
+    let mut events = Vec::new();
+    while state.weapons.run(t).unwrap().travelled < distance {
+        assert!(
+            state.units[t.index()].alive,
+            "torpedo ended early: {events:?}"
+        );
+        step(state, &[], &mut events);
+    }
+    state.bodies[t.index()]
+}
+
+fn heading_deg(b: &Body) -> f64 {
+    b.heading.to_degrees().rem_euclid(360.0)
+}
+
+#[test]
+fn fat_ladder_follows_its_dials() {
+    use opensh_sim::TdcCommand::{PatternLeg, PatternStarboard, StraightRun};
+    let turn = PI * 100.0; // a 180° turn on the 100 m gyro circle
+    for starboard in [true, false] {
+        let (mut state, boat, _) = scenario_with(fit_of(fat()), None);
+        let t = launch(
+            &mut state,
+            boat,
+            vec![
+                tdc(boat, StraightRun(Some(1000.0))),
+                tdc(boat, PatternLeg(Some(700.0))), // snaps to the 800 m data leg
+                tdc(boat, PatternStarboard(starboard)),
+            ],
+            0.0,
+        );
+        let side = if starboard { 1.0 } else { -1.0 };
+        let r = state.weapons.run(t).unwrap();
+        assert!(matches!(
+            r.program,
+            opensh_sim::weapons::Program::Ladder { straight_run, leg, .. }
+                if straight_run == 1000.0 && leg == 800.0
+        ));
+        let b = body_at(&mut state, t, 999.0);
+        assert!(heading_deg(&b) < 1e-6 && b.position.x.abs() < 1e-6);
+        // First rung: back along the track, one turn diameter to the chosen side.
+        let b = body_at(&mut state, t, 1000.0 + turn + 400.0);
+        assert!(
+            (heading_deg(&b) - 180.0).abs() < 1e-6,
+            "{}",
+            heading_deg(&b)
+        );
+        assert!(
+            (b.position.x - side * 200.0).abs() < 1.0,
+            "{}",
+            b.position.x
+        );
+        // The rung is 800 m long: the second turn starts 800 m after the first ends.
+        let b = body_at(&mut state, t, 1000.0 + turn + 799.0);
+        assert!((heading_deg(&b) - 180.0).abs() < 1e-6);
+        // Second rung: forward again, another diameter further to the same side.
+        let b = body_at(&mut state, t, 1000.0 + 2.0 * turn + 1200.0);
+        assert!(heading_deg(&b) < 1e-6 || heading_deg(&b) > 360.0 - 1e-6);
+        assert!(
+            (b.position.x - side * 400.0).abs() < 1.0,
+            "{}",
+            b.position.x
+        );
+    }
+}
+
+#[test]
+fn fat_long_leg_and_defaults() {
+    use opensh_sim::TdcCommand::PatternLeg;
+    let (mut state, boat, _) = scenario_with(fit_of(fat()), None);
+    let t = launch(
+        &mut state,
+        boat,
+        vec![tdc(boat, PatternLeg(Some(1500.0)))],
+        0.0,
+    );
+    assert!(matches!(
+        state.weapons.run(t).unwrap().program,
+        opensh_sim::weapons::Program::Ladder { straight_run, leg, starboard: true }
+            if straight_run == opensh_sim::weapons::DEFAULT_STRAIGHT_RUN && leg == 1600.0
+    ));
+    // A LuT without settings uses the class's straight run.
+    let (mut state, boat, _) = scenario_with(fit_of(lut()), None);
+    let t = launch(&mut state, boat, vec![], 0.0);
+    assert!(matches!(
+        state.weapons.run(t).unwrap().program,
+        opensh_sim::weapons::Program::Zigzag { straight_run, .. } if straight_run == 2500.0
+    ));
+}
+
+#[test]
+fn lut_zigzags_along_the_second_gyro_course() {
+    use opensh_sim::TdcCommand::{
+        PatternAngle, PatternLeg, PatternStarboard, SecondGyro, StraightRun,
+    };
+    let (mut state, boat, _) = scenario_with(fit_of(lut()), None);
+    let t = launch(
+        &mut state,
+        boat,
+        vec![
+            tdc(boat, StraightRun(Some(300.0))),
+            tdc(boat, SecondGyro(90f64.to_radians())),
+            tdc(boat, PatternAngle(45f64.to_radians())),
+            tdc(boat, PatternLeg(Some(500.0))),
+            tdc(boat, PatternStarboard(true)),
+        ],
+        0.0,
+    );
+    let first = 135f64.to_radians() * 100.0; // turn from north onto 135°
+    let second = 90f64.to_radians() * 100.0; // 135° → 45°
+    let b1 = body_at(&mut state, t, 300.0 + first + 250.0);
+    assert!(
+        (heading_deg(&b1) - 135.0).abs() < 1e-6,
+        "{}",
+        heading_deg(&b1)
+    );
+    let b2 = body_at(&mut state, t, 300.0 + first + 500.0 + second + 250.0);
+    assert!(
+        (heading_deg(&b2) - 45.0).abs() < 1e-6,
+        "{}",
+        heading_deg(&b2)
+    );
+    let b3 = body_at(
+        &mut state,
+        t,
+        300.0 + first + 2.0 * (500.0 + second) + 250.0,
+    );
+    assert!(
+        (heading_deg(&b3) - 135.0).abs() < 1e-6,
+        "{}",
+        heading_deg(&b3)
+    );
+    // Advancing east (the second gyro course) leg by leg.
+    assert!(b1.position.x < b2.position.x && b2.position.x < b3.position.x);
+}
+
+/// A ship 1500 m north crossing westward at `kn`, starting `x` metres east.
+fn crossing(kn: f64, x: f64) -> (SimState, UnitId, UnitId) {
+    let (mut state, boat, ship) = scenario_with(
+        fit_of(acoustic()),
+        Some((DVec3::new(x, 0.0, -1500.0), 1.5 * PI, MERCHANT)),
+    );
+    let ship = ship.unwrap();
+    let class = state.units[ship.index()].class.0 as usize;
+    if let ClassParams::Ship(p) = &mut state.classes[class].params {
+        p.propulsion.max_speed = 20.0 * KNOT;
+    }
+    state.bodies[ship.index()].speed = kn * KNOT;
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[
+            Order {
+                unit: ship,
+                command: Command::Speed(kn * KNOT),
+            },
+            Order {
+                unit: ship,
+                command: Command::Course(1.5 * PI),
+            },
+        ],
+        &mut events,
+    );
+    (state, boat, ship)
+}
+
+#[test]
+fn acoustic_torpedo_homes_on_a_fast_ship() {
+    // Fired straight north without lead: a straight runner passes well astern of the
+    // 15 kt ship; the seeker turns it onto the ship.
+    let (mut state, boat, ship) = crossing(15.0, 600.0);
+    let events = run(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], 4000);
+    let hit = events
+        .iter()
+        .any(|e| matches!(e.kind, SimEventKind::TorpedoHit { target, .. } if target == ship));
+    assert!(hit, "{events:#?}");
+    // Control: the same shot without the seeker misses.
+    let (mut state, boat, ship) = crossing(15.0, 600.0);
+    let mut straight = fit_of(class_with(
+        "straight",
+        Guidance::Straight,
+        &[(24.5, 5700.0)],
+    ));
+    straight.class_name = "TestBoat".into();
+    state.weapons.register_fit("TestBoat", straight);
+    let boat2 = state.spawn(
+        "boat2",
+        UnitKind::Submarine,
+        Side::Axis,
+        state.units[boat.index()].class,
+        false,
+        Body::default(),
+    );
+    state.units[boat.index()].alive = false;
+    let events = run(&mut state, &[fire(boat2, 0, 0.0, 4.0, 0)], 4000);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::TorpedoHit { target, .. } if target == ship)),
+        "a straight runner on the same course should miss"
+    );
+}
+
+#[test]
+fn acoustic_torpedo_does_not_hear_a_slow_ship() {
+    let (mut state, boat, _ship) = crossing(3.0, 330.0);
+    let events = run(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], 4000);
+    let t = torpedo_of(&events);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::TorpedoHit { .. })),
+        "{events:#?}"
+    );
+    assert_eq!(state.weapons.run(t).unwrap().steering.homing_on, None);
 }

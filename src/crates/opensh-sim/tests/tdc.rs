@@ -327,9 +327,11 @@ fn point_and_shoot_without_target_speed() {
 }
 
 #[test]
-fn salvo_fans_over_the_spread() {
+fn salvo_fires_at_the_interval_and_fans_over_the_spread() {
     let (mut state, boat, _) = scenario(0.0, DVec3::new(0.0, 0.0, -20_000.0), 0.0, 0.0);
-    let events = run(
+    let mut events = Vec::new();
+    let start = state.tick.0;
+    step(
         &mut state,
         &[
             tdc(boat, TdcCommand::Bearing(0.0)),
@@ -339,19 +341,35 @@ fn salvo_fans_over_the_spread() {
             tdc(boat, TdcCommand::Depth(6.0)),
             tdc(boat, TdcCommand::Fire),
         ],
-        1.0,
+        &mut events,
     );
-    let courses: Vec<f64> = fired(&events)
-        .into_iter()
-        .map(|t| {
-            let r = state.weapons.run(t).unwrap();
-            assert_eq!(r.depth, 6.0);
-            opensh_sim::weapons::run::wrap_angle(r.course).to_degrees()
+    assert_eq!(fired(&events).len(), 1, "first torpedo at once");
+    assert_eq!(state.tdc.salvo_pending(boat), 2);
+    // A fire order during the salvo is refused.
+    step(&mut state, &[tdc(boat, TdcCommand::Fire)], &mut events);
+    for _ in 0..6 * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    assert_eq!(state.tdc.salvo_pending(boat), 0);
+    let shots: Vec<(u64, u8, UnitId)> = events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::TorpedoFired { torpedo, tube, .. } => {
+                Some((e.tick.0 - start, tube, torpedo))
+            }
+            _ => None,
         })
         .collect();
-    assert_eq!(courses.len(), 3);
-    for (c, want) in courses.iter().zip([-5.0, 0.0, 5.0]) {
-        assert!((c - want).abs() < 1e-9, "{courses:?}");
+    let interval = (opensh_sim::tdc::SALVO_INTERVAL * 20.0) as u64;
+    assert_eq!(
+        shots.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(),
+        vec![(0, 0), (interval, 1), (2 * interval, 2)]
+    );
+    for (&(_, _, t), want) in shots.iter().zip([-5.0, 0.0, 5.0]) {
+        let r = state.weapons.run(t).unwrap();
+        assert_eq!(r.depth, 6.0);
+        let c = opensh_sim::weapons::run::wrap_angle(r.course).to_degrees();
+        assert!((c - want).abs() < 1e-9, "{c} vs {want}");
     }
     // The tubes are empty now: a second salvo fires nothing.
     let again = run(&mut state, &[tdc(boat, TdcCommand::Fire)], 0.1);

@@ -356,9 +356,9 @@ level is held while the situation lasts. Tests: `tests/attention.rs`.
 ## Weapons
 
 Module `weapons` (`src/crates/opensh-sim/src/weapons/`: `mod.rs` table, orders and tick;
-`run.rs` torpedo motion and hull test; `load.rs` data). Slice model: straight-running
-torpedoes; pattern (FaT/LuT) and acoustic torpedoes are loaded with their extra values but
-run straight for now. Values marked *(guess)* are not in the data, the manual or history;
+`run.rs` torpedo motion and hull test; `pattern.rs` run programmes; `load.rs` data).
+Straight runners, FaT ladder and LuT zig-zag patterns, and acoustic homing (see
+"Programmes" below). Values marked *(guess)* are not in the data, the manual or history;
 history for this section: `notes/history/torpedoes.md` (data vs history differences there:
 G7a ranges, gyro limit 135° vs 90°, depth dial 25 m vs 12–15 m; the data wins).
 
@@ -412,15 +412,50 @@ has the `DudTorpedoes` switch but no rate; history: 30–35 % of attacks failed 
 Norwegian campaign, about 2 % defects for British torpedoes, so no single default; roll from seed, tick and torpedo id), otherwise
 `TorpedoHit` plus `Explosion { strength: impulse }` at the contact point.
 
+**Programmes** (`weapons::pattern`, chosen at launch by `weapons::program` from the class's
+guidance and the shooter's TDC pattern dials, `PatternSettings`; also for plain
+`Command::Fire` orders). After the gyro turn the torpedo steers by its programme; turns use
+the gyro circle (`TURN_RADIUS`, guess) in the programmed direction.
+- *Straight* (`amun_Torpedo`): hold the gyro course.
+- *Ladder* (FaT, `amun_FaTorpedo`; manual p. 52): straight run, then a 180° turn to the
+  chosen side, a leg, a 180° turn to the other side, and so on until the range is spent. The
+  rungs lie along the gyro course and the ladder advances one turn diameter (200 m) per turn
+  to the side of the first turn. Leg = the data's `Ladder[].leg_length` nearest the
+  setting (stock/OAE 800 or 1600 m, GWX 870 or 1570 m; default the first). The data gives
+  the FaT II the same ladder; the manual describes a circle for it *(data wins; to observe)*.
+- *Zig-zag* (LuT, `amun_LuTorpedo`; our model of the manual's dials Straight Run, Second
+  Gyro Angle, Pattern Leg, Pattern Angle, p. 20, which it does not define): after the
+  straight run, legs alternate between `base + angle` and `base − angle` (first to the
+  chosen side), so the pattern advances along `base` = launch heading + second gyro angle;
+  turns between legs go through `base`. Angle 90° gives a ladder across `base`. Defaults:
+  leg 800 m *(guess: the FaT data's short leg; the LuT data has no leg)*, angle 90° *(guess)*,
+  second gyro 0.
+- *Homing* (`amun_AcousticTorpedo`; manual p. 52): after the class's `straight_run`
+  (data: 300 m in every set) the seeker steers straight at the target it hears best. A ship
+  is heard within a 30° half-angle cone *(guess)* around the heading, out to 500 m *(guess)*
+  × min(1, speed / 12 kt) (manual: practical only against targets doing 12–15 kt; noise
+  modelled by speed alone, so a stopped ship is silent); best = largest ratio of that range
+  to the distance. The shooter counts once the torpedo is armed (manual: the seeker may
+  acquire the firing boat). No decoys yet. The acoustic classes are 1943+ in `Basic.cfg`
+  (`notes/content/rules-boats.md`), outside the 1940 slice; implemented behind the class
+  type.
+- Straight run (FaT, LuT): the TDC dial; automatic (dial unset) = the TDC solution's run
+  distance, so the pattern starts where the torpedo would have met the target (manual: the
+  run is set to carry the torpedo into the convoy); without a solution or for plain fire
+  orders the class's `straight_run` (LuT data: 2500 m) or 1000 m *(guess)*. Clamped to the
+  speed setting's range.
+
 **To measure black-box in the original:** torpedo speed and run time per setting (check
 that range/speed holds), gyro turn radius, arming distance (shortest range that still
 detonates), tube reload time per boat (and with `RealisticReload` off), transfer time from
 external containers, dud rate with `DudTorpedoes` on, the minimum running depth, the depth
 a torpedo leaves the tube at, the launch-depth limit, and whether a torpedo set just below
-the keel hits with the impact pistol.
+the keel hits with the impact pistol; pattern geometry (FaT turn size and leg lengths on the
+attack map, FaT II circle or ladder, what the LuT dials do); seeker range, cone, the speed
+a target must make to be heard, and whether the seeker can acquire the firing boat.
 
-**Open:** magnetic pistol and premature detonations; pattern and acoustic guidance;
-the salvo interval (TDC salvos fire all tubes in one tick); external reserve transfer
+**Open:** magnetic pistol and premature detonations; decoys and seeker search patterns;
+external reserve transfer
 (surfaced only); torpedo model path is the
 whole library `.dat` (`UnitClass::model`), the torpedo's root node name is the class name
 suffix; no event for a refused fire order.
@@ -466,12 +501,22 @@ catch the target; firing then goes along the bearing.
 **Settings and fire.** Depth dial 0–25 m (default 4 m: the data's default running depth;
 the torpedo runs at ≥ 3 m), speed setting, pistol I/M (stored; magnetic not simulated),
 single tube or salvo (tube bit mask), spread 0–20° *(observed dial,
-`notes/observed/stations.md`)*. `Fire` issues one `Command::Fire` per tube; a salvo of n
-torpedoes is fanned evenly over the spread, centred on each tube's solution.
+`notes/observed/stations.md`)*, pattern dials (`PatternSettings`: straight run, leg,
+first-turn side, second gyro angle, pattern angle; commands `StraightRun`, `PatternLeg`,
+`PatternStarboard`, `SecondGyro`, `PatternAngle`; see Weapons, "Programmes"). `Fire`
+launches through `weapons::fire`. A salvo fires its first tube at once and each further
+tube `SALVO_INTERVAL` = 2.5 s later *(historical: local firing on the captured VIIC,
+`notes/history/torpedoes.md`; the data and manual give none)*; each torpedo gets its
+tube's solution at its own launch tick plus its fan offset (n torpedoes evenly over the
+spread, tube order = port to starboard). A fire order while a salvo is running is refused;
+`TdcState::salvo_pending` counts the torpedoes still to go; a dead boat's pending shots
+are dropped.
 
 **Tests:** `tdc::` unit tests (AOB, tubes, intercept, turn) and `tests/tdc.rs` (hits from
 entered data, a stern tube, a moving boat with dead reckoning, a lock; manual targeting;
-point and shoot; salvo fan).
+point and shoot; salvo timing and fan); `weapons::pattern` unit tests and `tests/weapons.rs`
+(FaT ladder geometry per side and leg, LuT zig-zag headings, defaults, acoustic hit on a
+fast ship with a straight-runner control, no homing on a slow ship).
 
 **To measure black-box in the original:** whether auto-update also propagates range and
 bearing, what the lock gives at each realism setting, the default depth, pistol and speed
@@ -479,7 +524,7 @@ dials, the salvo interval, whether the solution accounts for the tube offset and
 gyro turn, and how a refused or impossible solution is shown.
 
 **Open:** notepad tools (stadimeter range, AOB tool, timed speed) that feed the TDC; the
-attack map's solution line; FaT/LuT pattern dials; the input switch's manual mode UI.
+attack map's solution line and pattern preview; the input switch's manual mode UI.
 
 ## Damage
 
