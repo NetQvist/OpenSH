@@ -33,7 +33,7 @@ texture lookup, unit assembly) belongs to `opensh-assets`. Libraries log through
 `tracing`; executables install the subscriber.
 
 Design principles:
-- Like OpenMW, the engine is data-driven and the original data stays the source of truth;
+- The engine is data-driven and the original data stays the source of truth;
   OpenSH ships no original content.
 - Executables are thin; all reusable logic is in libraries.
 - Faithful gameplay and data, improved visuals (`decisions/0009-modern-renderer.md`).
