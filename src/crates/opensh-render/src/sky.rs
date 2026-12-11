@@ -3,7 +3,8 @@
 //! table, after S. Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering
 //! Technique" (EGSR 2020). Used twice with the same constants and formulas:
 //!
-//! - on the GPU by `shaders/sky.wgsl`, which raymarches it per pixel for the background;
+//! - on the GPU by `shaders/atmosphere.wgsl`, which `sky.wgsl` raymarches per pixel for
+//!   the background and `ocean.wgsl` for the sea's sky reflection and aerial perspective;
 //! - here on the CPU by [`Lighting::daylight`], which derives the sun colour at the ground
 //!   and the hemispheric ambient from it, so lit objects match the sky behind them.
 //!
@@ -16,7 +17,7 @@
 //!   angle and altitude, for a sun of illuminance 1.
 //!
 //! **Keep the CPU and GPU copies in step:** a change to a constant or formula here must be
-//! made in `sky.wgsl` too (`documentation/rendering.md`, "Sky").
+//! made in `atmosphere.wgsl` too (`documentation/rendering.md`, "Sky").
 //!
 //! Model: a spherical planet (radius 6360 km) under a 100 km atmosphere with exponential
 //! Rayleigh (scale height 8 km) and Mie (1.2 km) layers and a tent-shaped ozone layer around
@@ -205,7 +206,7 @@ impl Lut {
 }
 
 /// IEEE half-precision bits of `x`, rounded to nearest (subnormals kept, overflow → ∞).
-fn f32_to_f16(x: f32) -> u16 {
+pub(crate) fn f32_to_f16(x: f32) -> u16 {
     let bits = x.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
     let exp = ((bits >> 23) & 0xff) as i32;

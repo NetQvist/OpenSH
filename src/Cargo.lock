@@ -1476,6 +1476,7 @@ dependencies = [
  "font8x8",
  "glam",
  "opensh-assets",
+ "opensh-ocean",
  "pollster",
  "thiserror 2.0.21",
  "tracing",

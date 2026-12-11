@@ -1,0 +1,575 @@
+//! Ocean surface input and its CPU preparation (ADR 0009 "Ocean", ADR 0015 wave model;
+//! `documentation/rendering.md`, "Ocean").
+//!
+//! The renderer knows nothing about the wave model: the caller hands it, per frame, the
+//! evaluated grids of each periodic cascade (texel layouts as in `documentation/ocean.md`)
+//! as plain slices in an [`OceanFrame`], plus the world `(x, z)` of the render frame's local
+//! origin. The renderer reduces the camera's world position modulo each patch size in `f64`
+//! (ADR 0013/0014), so the `f32` shader math stays exact far from the world origin.
+//!
+//! On upload the CPU builds each grid's mip chain (2×2 box) and, per mip level, the slope
+//! variance that the level no longer resolves. The shader turns that variance into the
+//! sun glint's roughness, so filtered (distant) waves keep their glitter instead of
+//! aliasing (after E. Bruneton, F. Neyret, N. Holzschuch, "Real-time Realistic Ocean
+//! Lighting using Seamless Transitions from Geometry to BRDF", Eurographics 2010).
+
+use glam::DVec2;
+use thiserror::Error;
+
+/// Most cascades the ocean pass samples.
+pub const MAX_OCEAN_CASCADES: usize = 4;
+
+/// Largest grid resolution (cells per side) accepted.
+pub const MAX_OCEAN_RESOLUTION: u32 = 4096;
+
+/// Radius of the map sphere (ADR 0014: circumference 43,200 km), for the visual curvature
+/// drop `d² / 2R` (`opensh_core::coords::curvature_drop`).
+pub const MAP_RADIUS: f64 = 43_200_000.0 / std::f64::consts::TAU;
+
+/// Mip levels of the variance table per cascade (enough for [`MAX_OCEAN_RESOLUTION`]).
+pub(crate) const VARIANCE_LEVELS: usize = 16;
+
+/// Smallest sub-grid slope variance (calm-water capillaries; keeps the glint finite).
+const MIN_MICRO_SLOPE_VARIANCE: f32 = 0.002;
+
+/// One evaluated cascade: a periodic patch of `resolution²` cells, row-major (cell `(ix, iz)`
+/// at index `iz · resolution + ix`, reference point `(ix, iz) · patch_size / resolution`).
+#[derive(Debug, Clone, Copy)]
+pub struct OceanCascade<'a> {
+    /// Patch side in metres (the patch tiles the plane).
+    pub patch_size: f64,
+    /// Cells per side: a power of two, 4 … [`MAX_OCEAN_RESOLUTION`].
+    pub resolution: u32,
+    /// `(Dx, h, Dz, ∂Dx/∂z)` per cell (metres; dimensionless).
+    pub displacement: &'a [[f32; 4]],
+    /// `(∂h/∂x, ∂h/∂z, ∂Dx/∂x, ∂Dz/∂z)` per cell.
+    pub derivatives: &'a [[f32; 4]],
+}
+
+/// The sea surface for the frames that follow ([`crate::Renderer::set_ocean`]).
+#[derive(Debug, Clone)]
+pub struct OceanFrame<'a> {
+    /// Cascades, largest patch first (1 … [`MAX_OCEAN_CASCADES`], equal resolutions).
+    pub cascades: Vec<OceanCascade<'a>>,
+    /// World `(x, z)` (ADR 0014, metres, `f64`) of the render frame's local origin: the
+    /// local point `(x, y, z)` lies at world `(origin.x + x, origin.y + z)`.
+    pub origin: DVec2,
+    /// Local `y` of the mean sea surface (usually 0).
+    pub sea_level: f32,
+    /// Wind speed `U₁₀` in m/s, for the slope variance of the ripples shorter than the
+    /// grids (Cox–Munk; see [`cox_munk_slope_variance`]).
+    pub wind_speed: f32,
+}
+
+/// Invalid [`OceanFrame`] input.
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum OceanInputError {
+    /// No cascade, or more than [`MAX_OCEAN_CASCADES`].
+    #[error("ocean: {0} cascades (1 to {MAX_OCEAN_CASCADES} supported)")]
+    CascadeCount(usize),
+    /// Resolution not a power of two in range, or different between cascades.
+    #[error(
+        "ocean: cascade {cascade} has resolution {resolution} (power of two 4..=4096, equal for all)"
+    )]
+    Resolution {
+        /// Cascade index.
+        cascade: usize,
+        /// Its resolution.
+        resolution: u32,
+    },
+    /// A grid has the wrong number of texels.
+    #[error("ocean: cascade {cascade} has {len} texels, expected {expected}")]
+    GridLength {
+        /// Cascade index.
+        cascade: usize,
+        /// Texels given.
+        len: usize,
+        /// `resolution²`.
+        expected: usize,
+    },
+    /// Non-positive or non-finite patch size, origin or sea level.
+    #[error("ocean: invalid value for {0}")]
+    BadValue(&'static str),
+}
+
+impl OceanFrame<'_> {
+    /// Checks counts, sizes and values.
+    pub fn validate(&self) -> Result<(), OceanInputError> {
+        let count = self.cascades.len();
+        if count == 0 || count > MAX_OCEAN_CASCADES {
+            return Err(OceanInputError::CascadeCount(count));
+        }
+        let n = self.cascades[0].resolution;
+        for (i, c) in self.cascades.iter().enumerate() {
+            if !c.resolution.is_power_of_two()
+                || !(4..=MAX_OCEAN_RESOLUTION).contains(&c.resolution)
+                || c.resolution != n
+            {
+                return Err(OceanInputError::Resolution {
+                    cascade: i,
+                    resolution: c.resolution,
+                });
+            }
+            let expected = (n as usize).pow(2);
+            for len in [c.displacement.len(), c.derivatives.len()] {
+                if len != expected {
+                    return Err(OceanInputError::GridLength {
+                        cascade: i,
+                        len,
+                        expected,
+                    });
+                }
+            }
+            if !(c.patch_size.is_finite() && c.patch_size > 0.0) {
+                return Err(OceanInputError::BadValue("patch_size"));
+            }
+        }
+        if !self.origin.is_finite() {
+            return Err(OceanInputError::BadValue("origin"));
+        }
+        if !self.sea_level.is_finite() {
+            return Err(OceanInputError::BadValue("sea_level"));
+        }
+        if !(self.wind_speed.is_finite() && self.wind_speed >= 0.0) {
+            return Err(OceanInputError::BadValue("wind_speed"));
+        }
+        Ok(())
+    }
+}
+
+/// Ocean quality ([`crate::Renderer::set_ocean_settings`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OceanSettings {
+    /// Angular segments of the camera-centred grid (64 … 4096; 512 default, 256 cheap,
+    /// 1024 high). The ring count follows from it and `max_distance`.
+    pub segments: u32,
+    /// Radius of the grid in metres (beyond the horizon from any ship's height).
+    pub max_distance: f32,
+    /// Drop the surface by `d² / 2R` on the map sphere (ADR 0014), so the sea ends at the
+    /// true horizon.
+    pub curvature: bool,
+    /// Foam strength multiplier (0 = no foam).
+    pub foam: f32,
+}
+
+impl Default for OceanSettings {
+    fn default() -> Self {
+        Self {
+            segments: 512,
+            max_distance: 100_000.0,
+            curvature: true,
+            foam: 1.0,
+        }
+    }
+}
+
+impl OceanSettings {
+    /// Clamped to supported values.
+    pub fn sanitized(self) -> Self {
+        Self {
+            segments: self.segments.clamp(64, 4096),
+            max_distance: if self.max_distance.is_finite() {
+                self.max_distance.clamp(100.0, 1.0e6)
+            } else {
+                100_000.0
+            },
+            curvature: self.curvature,
+            foam: if self.foam.is_finite() {
+                self.foam.clamp(0.0, 4.0)
+            } else {
+                1.0
+            },
+        }
+    }
+}
+
+/// Total mean-square slope of a clean sea surface at wind speed `u` (m/s, at 12.5 m), from
+/// C. Cox and W. Munk, "Measurement of the roughness of the sea surface from photographs
+/// of the sun's glitter", J. Opt. Soc. Am. 44 (1954): `0.003 + 5.12·10⁻³ U`.
+pub fn cox_munk_slope_variance(u: f32) -> f32 {
+    0.003 + 5.12e-3 * u.max(0.0)
+}
+
+/// Fraction of the sea surface covered by whitecaps at wind speed `u` (m/s, at 10 m), from
+/// E. C. Monahan and I. O'Muircheartaigh, "Optimal power-law description of oceanic
+/// whitecap coverage dependence on wind speed", J. Phys. Oceanogr. 10 (1980):
+/// `3.84·10⁻⁶ U^3.41` (about 0.1 % at 5 m/s, 1 % at 10 m/s, 4 % at 15 m/s); at most 20 %.
+pub fn whitecap_coverage(u: f32) -> f32 {
+    (3.84e-6 * u.max(0.0).powf(3.41)).min(0.2)
+}
+
+// ---- CPU preparation -------------------------------------------------------------------
+
+/// Mip levels of a `n²` grid down to 1×1.
+pub(crate) fn mip_levels(n: u32) -> u32 {
+    n.max(1).ilog2() + 1
+}
+
+/// The next mip level of a row-major `n²` grid (2×2 box average; `n` even).
+pub(crate) fn downsample(n: usize, src: &[[f32; 4]], dst: &mut Vec<[f32; 4]>) {
+    let m = n / 2;
+    dst.clear();
+    dst.reserve(m * m);
+    for z in 0..m {
+        let (r0, r1) = (2 * z * n, (2 * z + 1) * n);
+        for x in 0..m {
+            let (a, b, c, d) = (
+                src[r0 + 2 * x],
+                src[r0 + 2 * x + 1],
+                src[r1 + 2 * x],
+                src[r1 + 2 * x + 1],
+            );
+            dst.push(std::array::from_fn(|i| {
+                0.25 * ((a[i] + b[i]) + (c[i] + d[i]))
+            }));
+        }
+    }
+}
+
+/// Mean `(∂h/∂x)² + (∂h/∂z)²` over a derivatives grid.
+fn mean_square_slope(grid: &[[f32; 4]]) -> f64 {
+    let sum: f64 = grid
+        .iter()
+        .map(|t| f64::from(t[0]).powi(2) + f64::from(t[1]).powi(2))
+        .sum();
+    sum / grid.len().max(1) as f64
+}
+
+/// One cascade prepared for upload: mip levels 1… of both grids and the slope variance
+/// each level leaves unresolved.
+#[derive(Debug, Default)]
+pub(crate) struct PreparedCascade {
+    pub displacement_mips: Vec<Vec<[f32; 4]>>,
+    pub derivative_mips: Vec<Vec<[f32; 4]>>,
+    /// Per level (0 = full resolution): mean square slope of level 0 minus that of the
+    /// level, i.e. the slope variance lost by averaging; padded with the last value.
+    pub unresolved: [f32; VARIANCE_LEVELS],
+    /// Mean `h²` (m²).
+    pub height_variance: f32,
+}
+
+impl PreparedCascade {
+    /// Rebuilds the mips and the variance table from a cascade (allocations are reused).
+    pub fn prepare(&mut self, c: &OceanCascade<'_>) {
+        let n = c.resolution as usize;
+        let levels = mip_levels(c.resolution) as usize;
+        for mips in [&mut self.displacement_mips, &mut self.derivative_mips] {
+            mips.resize_with(levels - 1, Vec::new);
+        }
+        for (src0, mips) in [
+            (c.displacement, &mut self.displacement_mips),
+            (c.derivatives, &mut self.derivative_mips),
+        ] {
+            let mut size = n;
+            for level in 0..levels - 1 {
+                let (done, rest) = mips.split_at_mut(level);
+                let src = if level == 0 { src0 } else { &done[level - 1] };
+                downsample(size, src, &mut rest[0]);
+                size /= 2;
+            }
+        }
+        let total = mean_square_slope(c.derivatives);
+        self.unresolved = [0.0; VARIANCE_LEVELS];
+        let mut last = 0.0;
+        for (level, v) in self.unresolved.iter_mut().enumerate() {
+            if level >= 1 && level < levels {
+                let kept = mean_square_slope(&self.derivative_mips[level - 1]);
+                last = (total - kept).max(0.0) as f32;
+            }
+            *v = last;
+        }
+        let h2: f64 = c
+            .displacement
+            .iter()
+            .map(|t| f64::from(t[1]).powi(2))
+            .sum::<f64>()
+            / (n * n) as f64;
+        self.height_variance = h2 as f32;
+    }
+
+    /// Total slope variance of the cascade (what its coarsest level leaves unresolved).
+    pub fn total_slope_variance(&self) -> f32 {
+        self.unresolved[VARIANCE_LEVELS - 1]
+    }
+}
+
+/// Sub-grid slope variance for a frame: Cox–Munk's total minus what the grids hold,
+/// at least [`MIN_MICRO_SLOPE_VARIANCE`].
+pub(crate) fn micro_slope_variance(wind_speed: f32, grid_total: f32) -> f32 {
+    (cox_munk_slope_variance(wind_speed) - grid_total).max(MIN_MICRO_SLOPE_VARIANCE)
+}
+
+/// Sample points per side for [`foam_threshold`].
+const FOAM_SAMPLES: usize = 64;
+
+/// Bilinear sample of a periodic row-major `n²` grid at cell coordinates `(x, z)`.
+fn sample_periodic(grid: &[[f32; 4]], n: usize, x: f64, z: f64) -> [f32; 4] {
+    let (x0, z0) = (x.floor(), z.floor());
+    let (fx, fz) = ((x - x0) as f32, (z - z0) as f32);
+    let wrap = |v: f64| (v as i64).rem_euclid(n as i64) as usize;
+    let (x0, z0) = (wrap(x0), wrap(z0));
+    let (x1, z1) = ((x0 + 1) % n, (z0 + 1) % n);
+    let at = |x: usize, z: usize| grid[z * n + x];
+    let (a, b, c, d) = (at(x0, z0), at(x1, z0), at(x0, z1), at(x1, z1));
+    std::array::from_fn(|i| {
+        let top = a[i] + (b[i] - a[i]) * fx;
+        let bottom = c[i] + (d[i] - c[i]) * fx;
+        top + (bottom - top) * fz
+    })
+}
+
+/// The Jacobian below which the fraction `coverage` of the surface lies, so that whitecaps
+/// (foam where the Jacobian is lower) cover that fraction. The Jacobian is that of the
+/// [`foam_cascades`] (whitecaps break on the larger waves, not on the shortest ripples).
+/// Estimated from a fixed set of points over the largest patch (deterministic).
+pub(crate) fn foam_threshold(frame: &OceanFrame<'_>, coverage: f32) -> f32 {
+    let Some(first) = frame.cascades.first() else {
+        return f32::NEG_INFINITY;
+    };
+    let k = FOAM_SAMPLES;
+    let mut jacobians = Vec::with_capacity(k * k);
+    for i in 0..k {
+        for j in 0..k {
+            // A lattice skewed by irrational steps, so it does not line up with the grids.
+            let x = (i as f64 + 0.618_034 * j as f64 / k as f64) / k as f64 * first.patch_size;
+            let z = (j as f64 + 0.414_214 * i as f64 / k as f64) / k as f64 * first.patch_size;
+            let (mut dxz, mut dxx, mut dzz) = (0.0f32, 0.0f32, 0.0f32);
+            for c in &frame.cascades[..foam_cascades(frame.cascades.len())] {
+                let n = c.resolution as usize;
+                let cell = c.patch_size / n as f64;
+                let (cx, cz) = (x / cell, z / cell);
+                dxz += sample_periodic(c.displacement, n, cx, cz)[3];
+                let g = sample_periodic(c.derivatives, n, cx, cz);
+                dxx += g[2];
+                dzz += g[3];
+            }
+            jacobians.push((1.0 + dxx) * (1.0 + dzz) - dxz * dxz);
+        }
+    }
+    jacobians.sort_by(f32::total_cmp);
+    let rank = coverage.clamp(0.0, 1.0) * jacobians.len() as f32;
+    let i = rank.floor() as usize;
+    if i + 1 >= jacobians.len() {
+        return jacobians[jacobians.len() - 1];
+    }
+    // Interpolated quantile; below the lowest sample, extrapolate (no foam at coverage 0).
+    let (lo, hi) = (jacobians[i], jacobians[i + 1]);
+    let f = rank - i as f32;
+    if i == 0 {
+        lo - (hi - lo) * (1.0 - f) * 4.0
+    } else {
+        lo + (hi - lo) * f
+    }
+}
+
+/// Cascades whose Jacobian makes foam: all but the smallest, when there are several.
+pub(crate) fn foam_cascades(count: usize) -> usize {
+    if count > 1 { count - 1 } else { count }
+}
+
+/// Texture-coordinate offset of a cascade for a camera at world `(x, z)` = `camera`: the
+/// shader samples at `(p − camera) / patch + offset` for a camera-relative reference point
+/// `p − camera`. Reduced in `f64`, so it is exact anywhere in the world; includes the
+/// half-texel shift between cell corners (the grid's reference points) and texel centres.
+pub(crate) fn cascade_offset(camera: DVec2, patch_size: f64, resolution: u32) -> [f32; 2] {
+    let p = camera.rem_euclid(DVec2::splat(patch_size)) / patch_size;
+    let half = 0.5 / f64::from(resolution);
+    [(p.x + half) as f32, (p.y + half) as f32]
+}
+
+/// Grid ring spacing: radial step over angular step at the same radius. Radial steps are
+/// foreshortened by the grazing view, so they can be longer than the angular ones.
+const RADIAL_ASPECT: f32 = 3.0;
+/// Radius of the first ring around the centre vertex (metres).
+const FIRST_RING: f32 = 0.25;
+
+/// The camera-centred polar grid in the `(x, z)` plane, relative to the camera: a centre
+/// vertex and rings of `segments` vertices whose radius grows geometrically from
+/// [`FIRST_RING`] to at least `max_distance`, so cells keep a roughly constant size on
+/// screen. Triangles wind counter-clockwise seen from above (+Y normal).
+pub(crate) fn polar_grid(segments: u32, max_distance: f32) -> (Vec<[f32; 2]>, Vec<u32>) {
+    let a = segments.max(3) as usize;
+    let step = std::f32::consts::TAU / a as f32;
+    let growth = 1.0 + RADIAL_ASPECT * step;
+    let mut radii = vec![FIRST_RING];
+    while *radii.last().expect("non-empty") < max_distance {
+        let r = radii.last().expect("non-empty") * growth;
+        radii.push(r.min(max_distance.max(FIRST_RING)));
+        if r >= max_distance {
+            break;
+        }
+    }
+    let mut vertices = Vec::with_capacity(1 + radii.len() * a);
+    vertices.push([0.0, 0.0]);
+    for r in &radii {
+        for j in 0..a {
+            let (s, c) = (j as f32 * step).sin_cos();
+            vertices.push([r * c, r * s]);
+        }
+    }
+    let ring = |i: usize, j: usize| (1 + i * a + j % a) as u32;
+    let mut indices = Vec::with_capacity(a * 3 * (1 + 2 * (radii.len() - 1)));
+    for j in 0..a {
+        indices.extend_from_slice(&[0, ring(0, j + 1), ring(0, j)]);
+    }
+    for i in 0..radii.len() - 1 {
+        for j in 0..a {
+            let (p, q) = (ring(i, j), ring(i, j + 1));
+            let (r, s) = (ring(i + 1, j), ring(i + 1, j + 1));
+            indices.extend_from_slice(&[p, q, r, q, s, r]);
+        }
+    }
+    (vertices, indices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cascade<'a>(n: u32, d: &'a [[f32; 4]], g: &'a [[f32; 4]]) -> OceanCascade<'a> {
+        OceanCascade {
+            patch_size: 10.0,
+            resolution: n,
+            displacement: d,
+            derivatives: g,
+        }
+    }
+
+    #[test]
+    fn validation() {
+        let grid = vec![[0.0f32; 4]; 16];
+        let ok = OceanFrame {
+            cascades: vec![cascade(4, &grid, &grid)],
+            origin: DVec2::new(1e7, -3e6),
+            sea_level: 0.0,
+            wind_speed: 5.0,
+        };
+        assert_eq!(ok.validate(), Ok(()));
+        let mut bad = ok.clone();
+        bad.cascades.clear();
+        assert_eq!(bad.validate(), Err(OceanInputError::CascadeCount(0)));
+        let mut bad = ok.clone();
+        bad.cascades[0].resolution = 8;
+        assert!(matches!(
+            bad.validate(),
+            Err(OceanInputError::GridLength { len: 16, .. })
+        ));
+        let mut bad = ok.clone();
+        bad.cascades.push(cascade(8, &grid, &grid));
+        assert!(matches!(
+            bad.validate(),
+            Err(OceanInputError::Resolution { cascade: 1, .. })
+        ));
+        let mut bad = ok.clone();
+        bad.cascades[0].patch_size = 0.0;
+        assert!(bad.validate().is_err());
+        let mut bad = ok;
+        bad.wind_speed = f32::NAN;
+        assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn downsample_averages_blocks() {
+        let src: Vec<[f32; 4]> = (0..16).map(|i| [i as f32, 1.0, 0.0, -1.0]).collect();
+        let mut dst = Vec::new();
+        downsample(4, &src, &mut dst);
+        assert_eq!(dst.len(), 4);
+        assert_eq!(dst[0], [2.5, 1.0, 0.0, -1.0]); // (0 + 1 + 4 + 5) / 4
+        assert_eq!(dst[3][0], 12.5); // (10 + 11 + 14 + 15) / 4
+    }
+
+    #[test]
+    fn unresolved_variance_grows_to_the_total() {
+        // A checkerboard slope: unresolved from level 1 on (it averages to zero).
+        let n = 8u32;
+        let d = vec![[0.0f32; 4]; 64];
+        let g: Vec<[f32; 4]> = (0..64)
+            .map(|i| {
+                let s = if (i % 8 + i / 8) % 2 == 0 { 0.1 } else { -0.1 };
+                [s, 0.0, 0.0, 0.0]
+            })
+            .collect();
+        let mut p = PreparedCascade::default();
+        p.prepare(&cascade(n, &d, &g));
+        assert_eq!(p.displacement_mips.len(), 3);
+        assert_eq!(p.derivative_mips[2].len(), 1);
+        assert_eq!(p.unresolved[0], 0.0);
+        assert!((p.unresolved[1] - 0.01).abs() < 1e-6);
+        assert!((p.total_slope_variance() - 0.01).abs() < 1e-6);
+        // A wave as long as the patch stays mostly resolved at level 1.
+        let g: Vec<[f32; 4]> = (0..64)
+            .map(|i| {
+                let x = (i % 8) as f32 / 8.0 * std::f32::consts::TAU;
+                [0.1 * x.cos(), 0.0, 0.0, 0.0]
+            })
+            .collect();
+        p.prepare(&cascade(n, &d, &g));
+        assert!(p.unresolved[1] < 0.2 * p.total_slope_variance());
+        assert!(p.unresolved.windows(2).all(|w| w[0] <= w[1] + 1e-9));
+    }
+
+    #[test]
+    fn offsets_are_exact_far_away() {
+        let near = cascade_offset(DVec2::new(12.5, -2.5), 37.5, 256);
+        // The same point one world wrap (43,200 km, a multiple of 37.5 m) further east.
+        let far = cascade_offset(DVec2::new(12.5 + 43_200_000.0, -2.5), 37.5, 256);
+        assert_eq!(near, far);
+        let half = 0.5 / 256.0;
+        assert!((near[0] - (12.5 / 37.5 + half)).abs() < 1e-6);
+        assert!((near[1] - (35.0 / 37.5 + half)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn polar_grid_winds_upwards_and_reaches_the_edge() {
+        let (v, idx) = polar_grid(64, 1000.0);
+        assert!(idx.iter().all(|&i| (i as usize) < v.len()));
+        let max_r = v
+            .iter()
+            .map(|p| (p[0] * p[0] + p[1] * p[1]).sqrt())
+            .fold(0.0f32, f32::max);
+        assert!((max_r - 1000.0).abs() < 1.0, "{max_r}");
+        for t in idx.chunks_exact(3) {
+            let [a, b, c] = [v[t[0] as usize], v[t[1] as usize], v[t[2] as usize]];
+            let (e1, e2) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
+            // y of (e1 × e2) for vectors in the (x, z) plane.
+            assert!(
+                e1[1] * e2[0] - e1[0] * e2[1] > 0.0,
+                "triangle {t:?} faces down"
+            );
+        }
+    }
+
+    #[test]
+    fn foam_threshold_matches_coverage() {
+        // Jacobian falls linearly from 1 to 0 across the patch along x (via ∂Dx/∂x).
+        let n = 64u32;
+        let d = vec![[0.0f32; 4]; 64 * 64];
+        let g: Vec<[f32; 4]> = (0..64 * 64)
+            .map(|i| [0.0, 0.0, -((i % 64) as f32 / 64.0), 0.0])
+            .collect();
+        let frame = OceanFrame {
+            cascades: vec![OceanCascade {
+                patch_size: 100.0,
+                resolution: n,
+                displacement: &d,
+                derivatives: &g,
+            }],
+            origin: DVec2::ZERO,
+            sea_level: 0.0,
+            wind_speed: 10.0,
+        };
+        let t = foam_threshold(&frame, 0.25);
+        // J = 1 − x/64 over the patch: a quarter of the surface lies below about 0.25.
+        assert!((t - 0.25).abs() < 0.03, "{t}");
+        assert!(foam_threshold(&frame, 0.0) < 0.02);
+        assert!((whitecap_coverage(10.0) - 0.0099).abs() < 0.001);
+        assert!(whitecap_coverage(0.0) == 0.0);
+    }
+
+    #[test]
+    fn cox_munk_and_micro_variance() {
+        assert!((cox_munk_slope_variance(10.0) - 0.0542).abs() < 1e-6);
+        assert_eq!(micro_slope_variance(5.0, 1.0), MIN_MICRO_SLOPE_VARIANCE);
+        assert!((micro_slope_variance(10.0, 0.02) - 0.0342).abs() < 1e-6);
+    }
+}

@@ -19,9 +19,11 @@ use crate::gpu::{
 };
 use crate::handle::{Handle, Slots};
 use crate::mipmap;
+use crate::ocean::{OceanFrame, OceanSettings};
 use crate::pass::bloom::BloomPass;
 use crate::pass::exposure::ExposurePass;
 use crate::pass::forward::ForwardPass;
+use crate::pass::ocean::OceanPass;
 use crate::pass::shadow::ShadowPass;
 use crate::pass::tonemap::{TonemapInputs, TonemapPass};
 use crate::pass::{DEPTH_FORMAT, HDR_FORMAT, PassContext};
@@ -171,6 +173,8 @@ pub struct FrameStats {
     /// The auto-exposure passes ran (the exposure value itself stays on the GPU; see
     /// [`Renderer::read_exposure`]).
     pub auto_exposure: bool,
+    /// Triangles of the ocean grid (0 = no ocean drawn); also counted in `triangles`.
+    pub ocean_triangles: u64,
     /// Instances drawn.
     pub instances: u32,
     /// Triangles submitted.
@@ -203,6 +207,7 @@ pub struct Renderer {
     bloom_pass: BloomPass,
     exposure_pass: ExposurePass,
     tonemap: TonemapPass,
+    ocean: OceanPass,
     meshes: Slots<MeshKind, GpuMesh>,
     textures: Slots<TextureKind, GpuTexture>,
     materials: Slots<MaterialKind, GpuMaterial>,
@@ -272,6 +277,7 @@ impl Renderer {
             .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS);
         let exposure_pass = ExposurePass::new(device, compute);
         let tonemap = TonemapPass::new(device);
+        let ocean = OceanPass::new(device, forward.frame_layout(), samples);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame uniforms"),
@@ -303,6 +309,7 @@ impl Renderer {
             bloom_pass,
             exposure_pass,
             tonemap,
+            ocean,
             meshes: Slots::default(),
             textures: Slots::default(),
             materials: Slots::default(),
@@ -449,6 +456,33 @@ impl Renderer {
             return Ok(None);
         }
         self.exposure_pass.read(&self.ctx.device, &self.ctx.queue)
+    }
+
+    /// Sets (or with `None` removes) the sea surface drawn in every following frame
+    /// (`documentation/rendering.md`, "Ocean"). Call it each frame with the wave grids for
+    /// that frame's time; it uploads them (and their mips) at once. `frame.origin` places
+    /// the local frame in the world, so the waves stay fixed in the world wherever the
+    /// camera is. On an input error the previous surface is kept.
+    pub fn set_ocean(&mut self, frame: Option<&OceanFrame<'_>>) -> Result<(), RenderError> {
+        self.ocean
+            .set(&self.ctx.device, &self.ctx.queue, frame)
+            .map_err(RenderError::from)
+    }
+
+    /// Ocean quality in use.
+    pub fn ocean_settings(&self) -> OceanSettings {
+        self.ocean.settings()
+    }
+
+    /// Changes the ocean quality (clamped; the grid is rebuilt on the next frame).
+    pub fn set_ocean_settings(&mut self, settings: OceanSettings) {
+        self.ocean.set_settings(settings);
+    }
+
+    /// Texel format of the ocean grids on the GPU (`Rgba32Float` when the adapter filters
+    /// it, else `Rgba16Float`).
+    pub fn ocean_texture_format(&self) -> wgpu::TextureFormat {
+        self.ocean.texture_format()
     }
 
     /// Bloom chain levels for an output size under the current settings (0 = off).
@@ -869,17 +903,17 @@ impl Renderer {
         // Upload per-frame data.
         let device = &self.ctx.device;
         let queue = &self.ctx.queue;
-        queue.write_buffer(
-            &self.frame_buffer,
-            0,
-            bytemuck::bytes_of(&FrameUniforms::new(
-                &camera,
-                aspect,
-                lighting,
-                &cascades,
-                shadow_settings.resolution,
-            )),
+        let ocean = self.ocean.prepare(device, queue, &camera);
+        let mut frame_uniforms = FrameUniforms::new(
+            &camera,
+            aspect,
+            lighting,
+            &cascades,
+            shadow_settings.resolution,
         );
+        // The sea covers the ground: the sky shows the horizon at the sea's edge samples.
+        frame_uniforms.sun_disc[2] = if ocean { 1.0 } else { 0.0 };
+        queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
         self.shadow.write_cascades(queue, &cascades);
         let auto_exposure = self.exposure.is_auto();
         if auto_exposure {
@@ -924,7 +958,14 @@ impl Renderer {
 
         // The frame graph: passes in order. Add a pass here and in documentation/rendering.md.
         self.shadow.record(encoder, &cx, cascades.len(), &mut stats);
-        self.forward.record(encoder, &cx, clear, sky, &mut stats);
+        self.forward.record(
+            encoder,
+            &cx,
+            clear,
+            sky,
+            ocean.then_some(&self.ocean),
+            &mut stats,
+        );
         self.exposure_pass
             .record(encoder, &cx, auto_exposure, &mut stats);
         self.bloom_pass.record(encoder, &cx, &mut stats);

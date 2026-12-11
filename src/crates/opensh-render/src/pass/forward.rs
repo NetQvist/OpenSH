@@ -1,10 +1,11 @@
-//! Forward pass: opaque and masked geometry, the sky behind it, then blended geometry, into
-//! the HDR target (MSAA resolved).
+//! Forward pass: opaque and masked geometry, the ocean, the sky behind them, then blended
+//! geometry, into the HDR target (MSAA resolved).
 
 use std::collections::HashMap;
 
 use glam::Vec3;
 
+use super::ocean::OceanPass;
 use super::{DEPTH_FORMAT, HDR_FORMAT, PassContext, sampler_entry, texture_entry, uniform_entry};
 use crate::batch::{PassKind, PipelineKey};
 use crate::gpu::{InstanceRaw, Vertex};
@@ -93,13 +94,15 @@ impl ForwardPass {
         &self.material_layout
     }
 
-    /// Records the pass: `clear` is the background colour (ignored by the sky).
+    /// Records the pass: `clear` is the background colour (ignored by the sky); `ocean`
+    /// (prepared for this frame) is drawn after opaque and masked geometry.
     pub fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         cx: &PassContext<'_>,
         clear: Vec3,
         sky: bool,
+        ocean: Option<&OceanPass>,
         stats: &mut FrameStats,
     ) {
         let targets = cx.targets;
@@ -146,11 +149,21 @@ impl ForwardPass {
             .unwrap_or(batches.len());
         let mut current: Option<PipelineKey> = None;
         let mut current_material = None;
-        for (i, b) in batches.iter().enumerate() {
-            if i == first_blend && sky {
+        // Ocean and sky after the last opaque or masked batch, before blended ones.
+        let background = |pass: &mut wgpu::RenderPass<'_>, stats: &mut FrameStats| {
+            if let Some(ocean) = ocean {
+                ocean.draw(pass, stats);
+            }
+            if sky {
                 pass.set_pipeline(&self.sky);
                 pass.draw(0..3, 0..1);
+            }
+        };
+        for (i, b) in batches.iter().enumerate() {
+            if i == first_blend {
+                background(&mut pass, stats);
                 current = None;
+                current_material = None;
             }
             if current != Some(b.key) {
                 pass.set_pipeline(&self.pipelines[&b.key]);
@@ -169,9 +182,8 @@ impl ForwardPass {
             stats.instances += b.instances.len() as u32;
             stats.triangles += u64::from(mesh.index_count / 3) * b.instances.len() as u64;
         }
-        if first_blend == batches.len() && sky {
-            pass.set_pipeline(&self.sky);
-            pass.draw(0..3, 0..1);
+        if first_blend == batches.len() {
+            background(&mut pass, stats);
         }
     }
 }
@@ -247,7 +259,7 @@ fn sky_pipeline(
 ) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("sky.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(with_frame!("sky.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(with_frame!("atmosphere.wgsl", "sky.wgsl").into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("sky"),

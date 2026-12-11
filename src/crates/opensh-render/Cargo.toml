@@ -16,5 +16,8 @@ thiserror.workspace = true
 tracing.workspace = true
 wgpu.workspace = true
 
+[dev-dependencies]
+opensh-ocean.workspace = true
+
 [lints]
 workspace = true

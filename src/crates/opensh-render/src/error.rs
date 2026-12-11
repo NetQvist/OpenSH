@@ -2,6 +2,7 @@
 
 use thiserror::Error;
 
+use crate::ocean::OceanInputError;
 use crate::scene::SceneError;
 
 /// Errors from GPU setup, uploads and rendering.
@@ -16,6 +17,9 @@ pub enum RenderError {
     /// Invalid CPU-side input.
     #[error(transparent)]
     Scene(#[from] SceneError),
+    /// Invalid ocean input.
+    #[error(transparent)]
+    Ocean(#[from] OceanInputError),
     /// A handle refers to a removed resource.
     #[error("stale or unknown handle {0}")]
     StaleHandle(String),

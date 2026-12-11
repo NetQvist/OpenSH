@@ -163,6 +163,8 @@ impl GpuContext {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("opensh device"),
+                // Optional: filtered `Rgba32Float` ocean grids (else `Rgba16Float`).
+                required_features: adapter.features() & wgpu::Features::FLOAT32_FILTERABLE,
                 required_limits: adapter.limits(),
                 ..Default::default()
             })

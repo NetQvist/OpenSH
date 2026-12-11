@@ -85,7 +85,7 @@ impl InstanceRaw {
     }
 }
 
-/// `Frame` uniform shared by `forward.wgsl` and `sky.wgsl` (576 bytes).
+/// `Frame` uniform shared by `forward.wgsl`, `sky.wgsl` and `ocean.wgsl` (576 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -112,7 +112,8 @@ pub(crate) struct FrameUniforms {
     pub sun_illuminance: [f32; 4],
     /// xyz: ground albedo below the horizon; w: viewer altitude in metres.
     pub ground_albedo: [f32; 4],
-    /// x: cosine of the sun disc's angular radius, y: its solid angle (sr).
+    /// x: cosine of the sun disc's angular radius, y: its solid angle (sr), z: 1 = the
+    /// ocean covers everything below the horizon.
     pub sun_disc: [f32; 4],
 }
 
@@ -271,6 +272,26 @@ impl ExposureUniforms {
     }
 }
 
+/// `Ocean` uniform in `ocean.wgsl` (368 bytes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub(crate) struct OceanUniforms {
+    /// Per cascade: x = 1 / patch size (1/m), yz = texture-coordinate offset of the camera
+    /// (`ocean::cascade_offset`), w = cell size (m). Unused cascades are zero.
+    pub cascades: [[f32; 4]; crate::ocean::MAX_OCEAN_CASCADES],
+    /// Unresolved slope variance per cascade and mip level: four vec4 (16 levels) per
+    /// cascade.
+    pub slope_variance: [[f32; 4]; 4 * crate::ocean::MAX_OCEAN_CASCADES],
+    /// x: cascade count, y: resolution, z: mip levels, w: sea level (local y).
+    pub params: [f32; 4],
+    /// x: curvature 1 / 2R (0 = flat), y: grid segments, z: foam strength, w: standard
+    /// deviation of the height (m).
+    pub surface: [f32; 4],
+    /// x: sub-grid slope variance, y: foam Jacobian threshold, z: whitecap coverage; w
+    /// unused.
+    pub micro: [f32; 4],
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +309,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 32);
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 32);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
+        assert_eq!(std::mem::size_of::<OceanUniforms>(), 368);
     }
 
     #[test]

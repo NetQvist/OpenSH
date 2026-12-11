@@ -5,7 +5,8 @@ Design of `opensh-render` (library) and `opensh-viewer` (thin executable). Rules
 0008 (aspect ratios), 0009 (modern renderer), 0011 (engine frame, dependencies).
 
 Status: **v2** — forward HDR renderer with one sun, cascaded sun shadow maps, a physically
-based sky (atmosphere) as background with matching daylight, hemispheric ambient, MSAA,
+based sky (atmosphere) as background with matching daylight, a spectral ocean surface,
+hemispheric ambient, MSAA,
 bloom, histogram auto-exposure, ACES tonemap, offscreen readback and window output sharing one drawing path.
 
 ## Conventions
@@ -55,7 +56,9 @@ GPU side (`Renderer`):
 | `upload_scene(&SceneDesc)` → `UploadedScene` | Validates and uploads a whole scene; keeps handles, instances, lighting, bounds. |
 | `render_image(&FrameDesc, w, h)` → `RgbaImage` | Headless frame + blocking readback (sRGB RGBA8, top-left origin). |
 | `create_surface(target, w, h)` → `WindowSurface`; `render_to_surface` | Window output (any `wgpu::SurfaceTarget`, e.g. `Arc<winit::Window>`); same frame code. |
-| `last_frame_stats()` | Draw calls, instances, triangles, shadow cascades and shadow draw calls, bloom levels, whether auto-exposure ran, CPU record time. |
+| `set_ocean(Option<&OceanFrame>)` | Uploads the sea surface's wave grids for the following frames (call every frame with that frame's grids), or removes the sea ("Ocean"). |
+| `set_ocean_settings(OceanSettings)` / `ocean_settings()` / `ocean_texture_format()` | Ocean quality (grid segments, radius, curvature, foam); GPU format of the grids. |
+| `last_frame_stats()` | Draw calls, instances, triangles (ocean triangles separately too), shadow cascades and shadow draw calls, bloom levels, whether auto-exposure ran, CPU record time. |
 
 `FrameDesc { camera, lighting, instances: &[DrawInstance], delta_time: Option<f32> }` is all
 that varies per frame; `UploadedScene::frame` sets `delta_time: None` (the exposure snaps to
@@ -70,7 +73,7 @@ towards +X; positive pitch is above the target.
 ## Frame and passes
 
 Code layout: each pass is a module under `src/pass/` (`shadow`, `forward` with the sky,
-`exposure`, `bloom`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
+`ocean` (recorded inside the forward pass), `exposure`, `bloom`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
 `PassContext` (the frame targets, draw batches, mesh and material slots, instance buffer and
 frame bind group). The size-dependent transient targets live in `FrameTargets`
 (`targets.rs`). `Renderer::encode_frame` first prepares the frame on the CPU (resolve items,
@@ -80,13 +83,14 @@ graph and no target aliasing yet; a new pass is added to that list and to this s
 
 ```
 build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► exposure ─► bloom chain ─► tonemap pass ─► output
-fit_cascades (CPU)     Depth32F array      opaque, mask, sky, blend          histogram,  down ×N,      bloom mix,     sRGB RGBA8 (offscreen
+fit_cascades (CPU)     Depth32F array      opaque, mask, ocean, sky, blend   histogram,  down ×N,      bloom mix,     sRGB RGBA8 (offscreen
                        (1 layer each)      Rgba16Float ×4 + Depth32F ×4      reduce      up ×N−1       exposure, ACES + readback) or swapchain
                                                                              (compute)   Rgba16Float
 ```
 
-Group 0 of the forward and sky shaders is the frame (`shaders/frame.wgsl`, prepended to both
-because WGSL has no includes): the `Frame` uniform (`gpu::FrameUniforms`, 560 bytes: camera,
+Group 0 of the forward, sky and ocean shaders is the frame (`shaders/frame.wgsl`, prepended
+to each because WGSL has no includes; it also holds the `sun_shadow` lookup; the sky and
+ocean shaders also get `shaders/atmosphere.wgsl`, the GPU copy of the atmosphere model): the `Frame` uniform (`gpu::FrameUniforms`, 560 bytes: camera,
 sun, ambient, cascade matrices and splits, sky ray matrix, sky inputs), the shadow map
 (`texture_depth_2d_array` + comparison sampler) and the two sky tables (+ linear sampler).
 
@@ -111,7 +115,10 @@ sun, ambient, cascade matrices and splits, sky ray matrix, sky inputs), the shad
      (`(a − cutoff) / fwidth(a) + 0.5`), giving anti-aliased cut-outs; without MSAA, plain
      discard. Asset converters should keep colour in transparent texels (alpha bleed) to avoid
      dark fringes from filtering.
-   - **Sky** (`shaders/sky.wgsl`, with `Background::Sky`): after opaque and masked draws, a
+   - **Ocean** (`shaders/ocean.wgsl`, after `Renderer::set_ocean`): after opaque and masked
+     draws, one indexed draw of the camera-centred grid, depth-tested and depth-writing
+     like opaque geometry, same MSAA; see "Ocean".
+   - **Sky** (`shaders/sky.wgsl`, with `Background::Sky`): after opaque, masked and ocean draws, a
      full-screen triangle at the far plane (reverse-Z depth 0, test `GreaterEqual`, no depth
      write), so only uncovered pixels are shaded; with `Background::Color` the clear colour
      is used instead.
@@ -123,6 +130,101 @@ sun, ambient, cascade matrices and splits, sky ray matrix, sky inputs), the shad
    × the auto-exposure state in auto mode), ACES filmic fit
    (S. Hill: input/output matrices + RRT/ODT rational fit), written to an sRGB target. One pipeline per output format,
    created on first use.
+
+## Ocean
+
+The sea surface (ADR 0009 "Ocean", first version) from the spectral wave model of ADR 0015
+(`opensh-ocean`, `documentation/ocean.md`). The renderer takes only plain grids
+(`opensh_render::ocean`, `src/pass/ocean.rs`, `shaders/ocean.wgsl`); it does not depend on
+`opensh-ocean` (only its tests and example do), so the wave model can change or run on the
+GPU later without touching the render API.
+
+**Per frame**, the caller (the game) does:
+
+```rust
+let grids = field.evaluate(time, threads);            // opensh_ocean::WaveField (renderer copy, ADR 0015)
+let ocean = OceanFrame {
+    cascades: grids.cascades.iter().map(|c| OceanCascade {
+        patch_size: c.patch_size, resolution: c.resolution as u32,
+        displacement: &c.displacement, derivatives: &c.derivatives,
+    }).collect(),
+    origin,            // DVec2: world (x, z) of the render frame's local origin (ADR 0014)
+    sea_level: 0.0,    // local y of the mean surface
+    wind_speed,        // U10 m/s: sub-grid ripples (Cox–Munk) and whitecap coverage
+};
+renderer.set_ocean(Some(&ocean))?;   // validates, builds mips, uploads; None = no sea
+renderer.render_to_surface(&mut surface, &frame)?;
+```
+
+`set_ocean` keeps its state until called again, like the overlay. 1–4 cascades of equal
+power-of-two resolution; texel layouts as `FieldGrids` (`documentation/ocean.md`). The
+camera's world position is `origin + camera.xz`, reduced modulo each patch size in `f64` on
+the CPU (`ocean::cascade_offset`), so the shader's `f32` texture coordinates are
+camera-relative and exact anywhere in the world (tested 2,500 km from the origin).
+
+- **Upload** (`PreparedCascade`): each grid gets a full mip chain (2×2 box, CPU) and a
+  table of the slope variance each mip level no longer resolves (mean `h_x² + h_z²` of level
+  0 minus that of the level). Two `texture_2d_array`s (layer = cascade), `Repeat` sampling,
+  trilinear + 16× anisotropic. Format `Rgba32Float` when the adapter offers
+  `FLOAT32_FILTERABLE` (requested if available), else `Rgba16Float` (converted on the CPU).
+  A foam threshold is set on the CPU too: the Jacobian quantile (4096 fixed points, all but
+  the smallest cascade) at the whitecap coverage of Monahan & O'Muircheartaigh (1980),
+  `3.84·10⁻⁶ U^3.41` (≈ 0.1 % at 5 m/s, 1 % at 10, 4 % at 15).
+- **Geometry**: a camera-centred polar grid (`ocean::polar_grid`): a centre vertex and rings
+  of `segments` vertices, radius growing geometrically from 0.25 m to `max_distance`
+  (100 km), radial step 3× the angular one (grazing views foreshorten it). One mesh, no
+  seams or T-junctions; it does not rotate with the view. The vertex shader adds the summed
+  cascade displacements, each sampled at the mip level of the local vertex spacing, so the
+  mesh never aliases short waves; far away the mips reach the mean and the sea becomes a flat
+  plane. Then `y −= d²/2R` on the map sphere (ADR 0014, `R` = 6,875 km, setting
+  `curvature`), so the sea ends at the true horizon. Vertices beyond the camera's far plane
+  are clamped just in front of it (reverse-Z), so a short `far` does not cut the sea.
+- **Shading** (per pixel, all in the renderer's linear units, consistent with the sky):
+  - normal `normalize(T_z × T_x)` and the Jacobian from the filtered grids (Tessendorf,
+    "Simulating Ocean Water", 2001);
+  - Fresnel (Schlick, F0 = 0.02 for IOR 1.33) times the sky radiance along the reflected ray,
+    from the atmosphere model (`atmosphere.wgsl`, 12 steps; rays turned below the horizon are
+    clamped to it). No reflections of objects yet;
+  - sun glint: GGX with `α²` = unresolved slope variance of the pixel footprint (table above,
+    by the footprint's mip level per cascade) + sub-grid ripples (Cox & Munk 1954 total
+    `0.003 + 5.12·10⁻³ U` minus what the grids hold, at least 0.002) + the sun disc. Distant
+    and small-scale waves therefore widen the glitter path instead of flickering (after
+    Bruneton, Neyret & Holzschuch, "Real-time Realistic Ocean Lighting using Seamless
+    Transitions from Geometry to BRDF", 2010);
+  - water body: deep blue-green diffuse reflectance (0.0035, 0.014, 0.020) of sun + sky
+    irradiance, times (1 − F); light through thin wave crests (green, stronger above the mean
+    height and looking towards the sun);
+  - whitecaps where the Jacobian is below the threshold, broken up by three octaves of
+    tiling value noise (faded to their mean where a pixel covers their cells); where the
+    waves are filtered away, their average coverage instead; lit as a diffuse surface
+    (albedo 0.8). No foam memory over time yet (ADR 0015 Deferred);
+  - sun shadows from the cascades (`sun_shadow`), on the sun glint, the body and the foam;
+  - aerial perspective: the sky model integrated along the view ray to the surface (8 steps),
+    so the sea fades into the horizon haze of the same sky.
+- **Sky at the edge**: with the ocean drawn, the sky shader clamps rays below the horizon to
+  just above it, so MSAA edge samples at the horizon show horizon sky, not the sky's ground.
+- **Boats** intersect the water through the depth test; water inside an open hull is not
+  removed (no hull masking yet).
+- **Underwater**: not modelled. Seen from below (back faces with the camera under them) the
+  surface is drawn flat dark water; nothing breaks below y = 0.
+- **Quality** (`OceanSettings`): `segments` 256 (cheap) / 512 (default) / 1024; `foam` 0
+  turns foam off; `curvature`; no ocean at all = `set_ocean(None)`.
+- **Cost** (RTX 4090, Vulkan, 1920×1080, MSAA 4x, 10 m/s, eye 10 m; `stress_render_ocean_cost`):
+  frame + readback 1.98 ms without the sea; the sea adds 0.16 ms (256 segments, ≈ 0.09 M
+  triangles), 0.28 ms (512, ≈ 0.37 M) and 0.42 ms (1024, 1.45 M). `set_ocean` ≈ 2.3 ms on
+  the CPU per frame (mips, variance tables, foam quantile, ≈ 8.4 MB of `Rgba32Float` texels
+  incl. mips; 4.2 MB as `Rgba16Float`). The CPU FFT itself (`evaluate_into`) is 5–12 ms
+  (`documentation/ocean.md`), so the game should run it off the render thread.
+- **Screenshots**: `cargo run --release -p opensh-render --example ocean_shot --
+  ../tools/local/ocean` writes 12 PNGs (5/10/15 m/s, noon and 8° sun, eye 10 m and 50 m, a
+  67 m box at 150 m). Checked by eye: horizon haze matches the sky, no seams or visible
+  tiling at the horizon, glitter path towards a low sun with the box's shadow on the water,
+  whitecaps at 15 m/s, almost none at 5 m/s.
+- **Not yet**: reflections of boats and the coast (screen-space/planar), refraction, foam
+  persistence and wakes, GPU FFT and GPU mips, tile-breaking for the 37.5 m patch at
+  5 m/s (its regular ripples show faintly at mid distance), underwater, shallow water and
+  shorelines, aerial perspective on other geometry, ocean on the `Background::Color` path
+  reflects the flat `sky_color`.
 
 ## Shadows
 
@@ -226,7 +328,8 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
 
 ## Sky
 
-A physically based clear-sky atmosphere (`opensh_render::sky`, `shaders/sky.wgsl`), after
+A physically based clear-sky atmosphere (`opensh_render::sky`, `shaders/atmosphere.wgsl`,
+`shaders/sky.wgsl`), after
 S. Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique" (EGSR
 2020), with the paper's Earth constants: planet radius 6360 km, atmosphere 100 km, Rayleigh
 (scale height 8 km), Mie (1.2 km, Cornette–Shanks phase, g = 0.8), ozone absorption (tent
@@ -243,13 +346,15 @@ profile around 25 km).
 - **Per pixel**: 24 raymarch steps (quadratic spacing) along the view ray: single scattering
   with the phase functions and table transmittance to the sun, plus σ_s · Ψ for multiple
   scattering, each step integrated exactly for a constant source. Rays into the planet end
-  on the ground (`SkyDesc::ground_albedo`, a blue-grey sea stand-in until the ocean pass).
+  on the ground (`SkyDesc::ground_albedo`, a blue-grey sea stand-in where no ocean is drawn;
+  with the ocean they are clamped to the horizon, see "Ocean").
   The sun disc (limb darkening) is added through the air. Its apparent radius is
   `SkyDesc::sun_angular_radius`, default 0.55° (`sky::DEFAULT_SUN_RADIUS_DEG`, about twice
   the real 0.27°, so it reads at game fields of view; the original also draws its sun larger
   than life); its radiance is the sun illuminance over the disc's solid angle, so the size
   does not change the light, and is capped at 30 000 (half-float range). The viewpoint altitude is the camera's y, clamped to 1 m–90 km.
-- **One model, two copies**: `sky.rs` (CPU) and `sky.wgsl` (GPU) share constants and
+- **One model, two copies**: `sky.rs` (CPU) and `atmosphere.wgsl` (GPU, shared by the sky
+  and the ocean through `integrate_scattering`) share constants and
   formulas and must be changed together. The CPU copy gives `Lighting::daylight`: sun colour
   = sun illuminance × transmittance at sea level; `sky_color` = sky-dome irradiance / π
   (cosine-weighted integral of the sky radiance over 128 directions); `ground_color` = ground
@@ -358,7 +463,14 @@ triangles): upload ≈ 3–20 ms, second frame + readback ≈ 2–15 ms, CPU rec
 - Unit tests for the exposure math (bins, trimmed mean, centre weights, target EV,
   adaptation, sanitising settings).
 - `tests/stress_render.rs` (`#[ignore]`): `stress_render_exposure_cost`, manual vs auto
-  frame time at 1920×1080.
+  frame time at 1920×1080; `stress_render_ocean_cost`, frame time without and with the sea
+  per grid quality and the `set_ocean` cost.
+- Ocean: unit tests (input validation, mip downsampling, unresolved variance table, patch
+  offsets exact one world wrap away, grid winding and extent, foam threshold quantile,
+  Cox–Munk); GPU tests `gpu_render_ocean_*`: the sea renders (noon sky brighter than the sea,
+  sea not black and blue-ish, horizon at mid-height for a level camera), determinism (two
+  renders and a re-upload byte-identical), ocean off gives the previous frame byte for byte,
+  bad input is rejected and a camera under the surface renders.
 
 ## Path to ADR 0009
 
@@ -366,10 +478,11 @@ The structure is meant to grow, not be replaced:
 
 - **Passes**: the frame is shadow cascades → forward (with sky) → resolve → exposure
   (histogram compute) → bloom → tonemap. Next passes slot in between: depth pre-pass before
-  forward; aerial perspective on geometry; ocean as its own pass; colour grading inside
+  forward; aerial perspective on geometry; colour grading inside
   tonemapping; TAA/upscaling replacing MSAA resolve. A small frame-graph (named transient
   targets, per-pass bind-group layouts) should replace the hand-written `encode_frame` with
-  the next pass (there are five now: shadows, forward with sky, exposure, bloom, tonemap).
+  the next pass (there are six now: shadows, forward with ocean and sky, exposure, bloom,
+  tonemap).
 - **Materials**: `MaterialDesc` gets normal/roughness/emissive maps and the legacy → PBR
   mapping lives in `opensh-assets`. Light maps stay a multiplier on diffuse.
 - **Lighting**: `Lighting` becomes sun + moon from simulation state; the hemisphere colours

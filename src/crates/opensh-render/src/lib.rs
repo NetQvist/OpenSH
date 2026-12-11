@@ -10,6 +10,7 @@
 //! | [`scene`] | GPU-agnostic scene description: meshes, textures, materials, lighting, instances |
 //! | [`sky`] | Atmosphere model: sky radiance, [`Lighting::daylight`], sun direction |
 //! | [`bloom`] | Bloom settings |
+//! | [`ocean`] | Sea surface input ([`OceanFrame`]) and quality settings |
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
 //! | [`shadow`] | Sun shadow settings and the cascade fit |
 //! | [`camera`] | Reverse-Z perspective camera, orbit helper, bounding-box framing |
@@ -49,6 +50,7 @@ pub mod exposure;
 pub mod handle;
 pub mod import;
 pub mod mipmap;
+pub mod ocean;
 pub mod overlay;
 pub mod primitives;
 pub mod scene;
@@ -61,6 +63,7 @@ pub use camera::{Camera, FlyCamera, Orbit};
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
+pub use ocean::{OceanCascade, OceanFrame, OceanInputError, OceanSettings};
 pub use renderer::{
     DrawInstance, FrameDesc, FrameStats, MAX_OUTPUT_SIZE, MaterialHandle, MaterialKind, MeshHandle,
     MeshKind, Renderer, RendererOptions, RgbaImage, TextureHandle, TextureKind, UploadedScene,

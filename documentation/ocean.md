@@ -189,3 +189,5 @@ ship motion is computed at high compression is a simulation decision (ADR 0015, 
     window;
   - checked by eye at 5, 10 and 15 m/s: crests run across the wind, their spacing is about
     the peak wavelength, and there are no tile seams.
+
+Rendering of the surface: the "Ocean" section of `documentation/rendering.md`.

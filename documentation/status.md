@@ -33,6 +33,10 @@
 - Auto-exposure (2026-12-11): GPU luminance histogram, trimmed log average, partial
   adaptation (strength 0.6) and eye-like temporal adaptation; no CPU readback in the frame;
   instant (deterministic) without a frame delta time; Manual mode reproduces the old output.
+- Ocean surface (2026-12-12): render pass from the `opensh-ocean` grids: camera-centred
+  polar grid to 100 km with mip-filtered displacement and curvature drop, Fresnel sky
+  reflection, filtered GGX sun glint, water-body colour, Jacobian whitecaps matched to
+  Monahan coverage, shadows, haze; +0.28 ms at 1080p. Not yet wired into the game.
 - Vertical slice playable (2026-12-12): `opensh` (`game.md`): the built-in scenario (VIIC
   and a C2 cargo ship) or a `.mis`; steer, dive, fire, hits and sinking; sun from
   `astro`; stand-in flat sea. Headless `--script` runs are deterministic.

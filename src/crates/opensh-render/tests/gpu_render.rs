@@ -8,8 +8,8 @@ use opensh_render::primitives::{cuboid, quad};
 use opensh_render::sky::sun_direction;
 use opensh_render::{
     AlphaMode, Background, BloomSettings, ColorSpace, FrameDesc, Lighting, MaterialDesc,
-    RenderError, Renderer, RendererOptions, SceneDesc, ShadowSettings, SkyDesc, TextureData,
-    TextureRef, demo,
+    OceanCascade, OceanFrame, RenderError, Renderer, RendererOptions, SceneDesc, ShadowSettings,
+    SkyDesc, TextureData, TextureRef, demo,
 };
 
 fn renderer() -> Option<Renderer> {
@@ -458,4 +458,150 @@ fn gpu_render_exposure_adapts_over_time() {
     r.reset_exposure();
     let e4 = step(&dark, &mut r);
     assert_eq!(e4.exposure_ev, e4.target_ev);
+}
+
+// ---- ocean ---------------------------------------------------------------------------
+
+/// Wave grids of the default cascades at 10 m/s (seed 1, t = 60 s).
+fn ocean_grids(wind: f64) -> opensh_ocean::FieldGrids {
+    let sea = opensh_ocean::SeaState::wind(wind, glam::DVec2::new(0.8, -0.6));
+    let field =
+        opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");
+    field.evaluate(60.0, 4)
+}
+
+fn ocean_frame(grids: &opensh_ocean::FieldGrids, wind: f32) -> OceanFrame<'_> {
+    OceanFrame {
+        cascades: grids
+            .cascades
+            .iter()
+            .map(|c| OceanCascade {
+                patch_size: c.patch_size,
+                resolution: c.resolution as u32,
+                displacement: &c.displacement,
+                derivatives: &c.derivatives,
+            })
+            .collect(),
+        // Far from the world origin (the shader must stay exact there).
+        origin: glam::DVec2::new(2_500_000.0, -700_000.0),
+        sea_level: 0.0,
+        wind_speed: wind,
+    }
+}
+
+/// Noon sky behind the camera, which stands 10 m above the sea looking level towards −Z.
+fn sea_scene() -> SceneDesc {
+    SceneDesc {
+        lighting: Lighting::daylight(sun_direction(180.0, 60.0), SkyDesc::default()),
+        ..Default::default()
+    }
+}
+
+fn sea_camera(height: f32) -> Camera {
+    Camera::look_at(
+        Vec3::new(0.0, height, 0.0),
+        Vec3::new(0.0, height, -100.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    )
+}
+
+fn row_luminance(img: &opensh_render::RgbaImage, y: u32) -> f32 {
+    (0..img.width)
+        .map(|x| luminance(img.pixel(x, y)))
+        .sum::<f32>()
+        / img.width as f32
+}
+
+#[test]
+fn gpu_render_ocean_sea_and_horizon() {
+    let Some(mut r) = renderer() else { return };
+    let grids = ocean_grids(10.0);
+    r.set_ocean(Some(&ocean_frame(&grids, 10.0))).unwrap();
+    let scene = r.upload_scene(&sea_scene()).unwrap();
+    let (w, h) = (160, 90);
+    let img = r
+        .render_image(&scene.frame(sea_camera(10.0)), w, h)
+        .unwrap();
+    assert!(r.last_frame_stats().ocean_triangles > 0);
+    let rows: Vec<f32> = (0..h).map(|y| row_luminance(&img, y)).collect();
+    let sky = rows[..h as usize / 4].iter().sum::<f32>() / (h / 4) as f32;
+    let sea = rows[3 * h as usize / 4..].iter().sum::<f32>() / (h / 4) as f32;
+    // The sky is brightest at the horizon and the sea darkens below it (less Fresnel
+    // reflection). The horizon dips sqrt(2h/R) below level: about 0.1°, under a pixel here.
+    let horizon = (0..h as usize)
+        .max_by(|&a, &b| rows[a].total_cmp(&rows[b]))
+        .unwrap();
+    eprintln!("sky {sky:.1}, sea {sea:.1}, horizon row {horizon} of {h}");
+    assert!(
+        sky > sea * 1.3,
+        "noon sky brighter than the sea: {sky} vs {sea}"
+    );
+    assert!(sea > 8.0, "the sea is not black: {sea}");
+    assert!(
+        (horizon as i32 - h as i32 / 2).abs() <= 2,
+        "horizon at row {horizon}"
+    );
+    // The sea is blue-ish (more blue than red).
+    let p = img.pixel(w / 2, h - 5);
+    assert!(p[2] > p[0], "{p:?}");
+}
+
+#[test]
+fn gpu_render_ocean_deterministic() {
+    let Some(mut r) = renderer() else { return };
+    let grids = ocean_grids(15.0);
+    let frame = ocean_frame(&grids, 15.0);
+    r.set_ocean(Some(&frame)).unwrap();
+    let scene = r.upload_scene(&sea_scene()).unwrap();
+    let cam = sea_camera(25.0);
+    let a = r.render_image(&scene.frame(cam), 128, 72).unwrap();
+    let b = r.render_image(&scene.frame(cam), 128, 72).unwrap();
+    r.set_ocean(Some(&frame)).unwrap();
+    let c = r.render_image(&scene.frame(cam), 128, 72).unwrap();
+    assert!(a == b && b == c, "ocean frames differ between runs");
+}
+
+#[test]
+fn gpu_render_ocean_off_leaves_frames_unchanged() {
+    let Some(mut r) = renderer() else { return };
+    let scene = r.upload_scene(&demo::demo_scene()).unwrap();
+    let cam = Orbit::frame(scene.bounds, 0.4, 0.3, DEFAULT_FOV_Y, 16.0 / 9.0)
+        .camera(scene.bounds.radius());
+    let before = r.render_image(&scene.frame(cam), 96, 54).unwrap();
+    assert_eq!(r.last_frame_stats().ocean_triangles, 0);
+    let grids = ocean_grids(5.0);
+    r.set_ocean(Some(&ocean_frame(&grids, 5.0))).unwrap();
+    let with = r.render_image(&scene.frame(cam), 96, 54).unwrap();
+    assert_ne!(before, with, "the ocean shows in the demo view");
+    r.set_ocean(None).unwrap();
+    let after = r.render_image(&scene.frame(cam), 96, 54).unwrap();
+    assert_eq!(before, after, "ocean off gives the old frame byte for byte");
+}
+
+#[test]
+fn gpu_render_ocean_rejects_bad_input_and_survives_underwater() {
+    let Some(mut r) = renderer() else { return };
+    let grids = ocean_grids(10.0);
+    let mut frame = ocean_frame(&grids, 10.0);
+    frame.cascades[1].derivatives = &grids.cascades[1].derivatives[1..];
+    assert!(matches!(
+        r.set_ocean(Some(&frame)),
+        Err(RenderError::Ocean(_))
+    ));
+    r.set_ocean(Some(&ocean_frame(&grids, 10.0))).unwrap();
+    let scene = r.upload_scene(&sea_scene()).unwrap();
+    // Below the surface, looking up at it: drawn as flat dark water, no error.
+    let cam = Camera::look_at(
+        Vec3::new(0.0, -6.0, 0.0),
+        Vec3::new(0.0, 10.0, -20.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        10_000.0,
+    );
+    let img = r.render_image(&scene.frame(cam), 64, 36).unwrap();
+    assert!(r.last_frame_stats().ocean_triangles > 0);
+    let p = img.pixel(32, 4);
+    assert!(p[0] < 200 && p[1] < 200 && p[2] < 200, "{p:?}");
 }
