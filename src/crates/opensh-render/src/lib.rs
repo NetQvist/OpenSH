@@ -1,0 +1,58 @@
+//! OpenSH renderer: wgpu (Vulkan first, ADR 0001), headless-capable (ADR 0006), growing
+//! towards the modern HDR/PBR renderer of ADR 0009. Design and conventions:
+//! `documentation/rendering.md`.
+//!
+//! Inputs are engine-neutral CPU types in the engine frame (ADR 0011: right-handed, +Y up,
+//! metres, CCW front faces); the renderer knows nothing about the original game's data.
+//!
+//! | Module | Content |
+//! |--------|---------|
+//! | [`scene`] | GPU-agnostic scene description: meshes, textures, materials, lighting, instances |
+//! | [`camera`] | Reverse-Z perspective camera, orbit helper, bounding-box framing |
+//! | [`bounds`] | Axis-aligned bounding boxes |
+//! | [`primitives`] | Procedural quad, box and sphere meshes |
+//! | [`mipmap`] | CPU mip-chain generation (sRGB-correct) |
+//! | [`demo`] | Procedural test scene |
+//! | [`handle`] | Generational resource handles |
+//! | `renderer` | [`Renderer`]: uploads, frame passes, offscreen readback, window surfaces |
+//!
+//! Typical use:
+//! ```no_run
+//! use opensh_render::{Renderer, RendererOptions, camera::{Orbit, DEFAULT_FOV_Y}, demo};
+//! let mut r = Renderer::new(RendererOptions::default())?;
+//! let scene = r.upload_scene(&demo::demo_scene())?;
+//! let cam = Orbit::frame(scene.bounds, 0.5, 0.4, DEFAULT_FOV_Y, 16.0 / 9.0)
+//!     .camera(scene.bounds.radius());
+//! let image = r.render_image(&scene.frame(cam), 1280, 720)?;
+//! # Ok::<(), opensh_render::RenderError>(())
+//! ```
+
+mod batch;
+mod context;
+mod error;
+mod gpu;
+mod pipelines;
+mod renderer;
+mod surface;
+
+pub mod bounds;
+pub mod camera;
+pub mod demo;
+pub mod handle;
+pub mod mipmap;
+pub mod primitives;
+pub mod scene;
+
+pub use bounds::Aabb;
+pub use camera::{Camera, Orbit};
+pub use context::{AdapterSummary, BackendChoice, ContextOptions};
+pub use error::RenderError;
+pub use renderer::{
+    DrawInstance, FrameDesc, FrameStats, MAX_OUTPUT_SIZE, MaterialHandle, MaterialKind, MeshHandle,
+    MeshKind, Renderer, RendererOptions, RgbaImage, TextureHandle, TextureKind, UploadedScene,
+};
+pub use scene::{
+    AddressMode, AlphaMode, ColorSpace, InstanceDesc, Lighting, MaterialDesc, MeshData, SceneDesc,
+    SceneError, TextureData, TextureRef,
+};
+pub use surface::WindowSurface;

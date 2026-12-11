@@ -23,6 +23,13 @@ add it here in the same change; remove rules that no longer hold.
 | File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
 | Vector/matrix math | `glam` (no hand-written matrix code) | workspace dep |
 | Original → engine frame/units conversion | `frame::{point, direction, local_transform}` (ADR 0011) — nowhere else | `opensh-assets` |
+| Controller bodies → typed values | `controllers::decode` (`PropertyTree::get("A.B")`, `Value::as_*`) | `opensh-formats` |
+| Bounding boxes | `bounds::Aabb` (move to `opensh-core` when it exists) | `opensh-render` |
+| Camera, orbit, framing a box | `camera::{Camera, Orbit}` | `opensh-render` |
+| Generational resource handles | `handle::{Handle<K>, Slots<K, V>}` (move to `opensh-core` later) | `opensh-render` |
+| sRGB-correct mip chains | `mipmap::generate` | `opensh-render` |
+| Test meshes | `primitives::{quad, cuboid, uv_sphere}` | `opensh-render` |
+| Engine-neutral render input, screenshot image | `scene::SceneDesc`, `RgbaImage` | `opensh-render` |
 | Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |
 | Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_formats.rs` (to become a shared test-support crate once a third crate needs it) | — |
 

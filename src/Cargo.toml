@@ -13,6 +13,7 @@ rust-version = "1.95"
 opensh-vfs = { path = "crates/opensh-vfs" }
 opensh-formats = { path = "crates/opensh-formats" }
 opensh-assets = { path = "crates/opensh-assets" }
+opensh-render = { path = "crates/opensh-render" }
 # External crates (licences must be GPL-3-compatible, ADR 0002)
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
