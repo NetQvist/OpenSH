@@ -43,6 +43,10 @@ model node it drives.
 
 Time values look like seconds (sampled tracks use steps such as 0.08). Quaternion component order is Unknown.
 
+## Controller classes in `.anm`
+
+The only named class in `.anm` is `AnimationObject` (stock 403 bodies, OAE 537, GWX 455; type-10 target 0); the track controllers have an empty class name and subtypes 1, 2, 4, 5 (stock 999/999/999/403). None of these bodies is a property tree (0 of 3803 stock `.anm` bodies), so the grammar and schemas in [controllers.md](controllers.md) do not apply; `AnimationObject` also occurs in `.dat` (stock 24). The other non-tree bodies, `LipsSyncMng` (lip-sync keys, layout in controllers.md) and `StateMachineClass`, occur only in `.dat`/`.sim`.
+
 ## Stock vs OAE vs GWX
 Same layouts. OAE has 3 `.anm` with signature variant 2 and a few tracks with
 non-increasing times (OAE 4 position, 2 rotation).

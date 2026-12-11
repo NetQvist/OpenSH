@@ -40,6 +40,9 @@ names contain spaces).
   terrain and locations (`mis.md`, `env.md`, `../content/world.md`). Still to confirm by
   black-box timing that in-game distances use it directly.
 - Euler axis order/handedness of node rotations (`dat.md`).
-- Controller property trees are not self-describing: per-class schemas needed (`dat.md`).
+- Resolved: controller property trees have per-class schemas, catalogued in
+  `controllers.md` (159 classes, strict parse 100 % stock); meanings of many numeric
+  parameters remain open there.
 
-Files: `_template.md` (template for new notes).
+Files: `_template.md` (template for new notes); `controllers.md` (controller classes and
+property-tree schemas shared by all container files).

@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| **Status** | Container Confirmed; payload = property trees (names Confirmed, semantics Likely) |
+| **Status** | Container Confirmed; every property tree parses with the schemas below (stock 100%); property meanings Likely or Unknown as stated |
 | **Provenance** | Byte inspection of every `.val` in `assets/{stock,oae,gwx}/data` (2026-12-11), cross-checked against the paired `.dat` files. |
 | **Files** | stock 70 / OAE 238 / GWX 221 |
 | **OpenSH parser** | not yet |
@@ -10,23 +10,206 @@
 Container, controller records and property-tree encoding: see [dat.md](dat.md).
 
 ## Layout
-Signature, header, begin marker, controller pairs (10 + 6), end marker (+ type 31 in mods).
-Same-name `.dat` pairing and node targets: stock 70/70. All 1149 stock bodies parse as
-property trees.
 
-Classes (stock count): `VisibleUnderWater` 197 (`Under`), `FastGenHeightControl` 196 (`Min`,
-`Max`), `FastGenSpeedControl` 196 (`Min`, `Max`, `MinParameters`), `Float` 196
-(`FloatingHeight`, `ShipFrontAngle`), `FastParticleGenerator` 196 (`SphereRadius,
-EmissionArea, LifeTime, NoDeleteChildren, RunMode, Transparent, DepthBias, MaxParticleSize,
-UseShipWakeColor, Wind, GlobalScale, BitmapParticles`), `ShipWake` 97 (wake textures,
-layer sizes/speeds, `TotalWakeTime`, `MaxWakeQuads`, …), `VisualDamage` 70 (`MinDamage,
-MaxDamage, MinDamageRange, MaxDamageRange, MinDamageAlpha, MaskTextureName,
-DirtTextureName, DirtTileFactor, DirtRotationAngle`), `MeshAnimation` 1.
+Signature, header, begin marker, controller pairs (10 + 6), end marker (+ type 31 in mods). Same-name `.dat` pairing and node targets: stock 70/70. All 1149 stock bodies (3802 GWX, 4159 OAE) parse with the schemas below. In stock each wake/spray node carries the same five-class bundle: `VisibleUnderWater`, `FastGenHeightControl`, `FastGenSpeedControl`, `Float`, `FastParticleGenerator` (196-197 each), plus `ShipWake` (97) and `VisualDamage` (70) on hulls; `MeshAnimation` once. `VisibleUnderWater` and `WaterInteraction` are `.dat`-home classes, described in controllers.md.
+
+Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers.md](controllers.md).
+
+## Controller classes and schemas
+
+Counts are type-6 bodies. Type column: `f32`, `i32`, `bool` (1 byte), `id (8)` (object id link), `string` (NUL-terminated), `char[N]` (fixed buffer), `rgba` (u32 `0xRRGGBBAA`), `list<..>` (array of fixed-size elements), `array`/`struct` (nested). `(a/b)` after a value = present in a of b parent instances. Ranges are over all three sets.
+
+#### `FastGenHeightControl`
+
+`Min`, `Max` (height range -3..24). One per spray/wake node, always next to `FastGenSpeedControl`, `Float`, `VisibleUnderWater`, `FastParticleGenerator` (196 stock `.val` each); purpose Likely: height window in which the generator is active.
+
+1558 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `Min` | f32 | -3..0.001 |
+| `Max` | f32 | -0.29..24 |
+
+#### `FastGenSpeedControl`
+
+`Min`, `Max` (speed window) and `MinParameters` (scale factors `VelocityScale`, `WeightScale`, `SizeScale`, `OpacityScale`, `LifeScale`, `DensityScale`, wind vectors `LocalWind`, `LocalWind2`); Likely the generator parameters at minimum speed.
+
+1557 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `Min` | f32 | -0.15..0.3 |
+| `Max` | f32 | 0..4 |
+| `MinParameters` | struct |  |
+| `MinParameters.VelocityScale` | f32 | 0..1.5 |
+| `MinParameters.WeightScale` | f32 | 0..10 |
+| `MinParameters.SizeScale` | f32 | 0..1 |
+| `MinParameters.OpacityScale` | f32 | 0..4 |
+| `MinParameters.LifeScale` | f32 | 0..3 |
+| `MinParameters.DensityScale` | f32 | 0..1 |
+| `MinParameters.LocalWind` | f32[3] | -0.1..0.1; -0.3,0,0.3; -0.5..0 |
+| `MinParameters.LocalWind2` | f32[3] | -0.1..0.1; 0,0.3,3; -0.5..0 |
+
+#### `FastParticleGenerator`
+
+Compact particle emitter; same global fields as `ParticleGenerator` (see controllers.md). `BitmapParticles[].Material` resolves to a material record in 2135/2135; `Color` is a curve of 12-byte keys (time, rgba, opacity).
+
+1860 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `IsDensityModifierActive` | bool | true 348 / 378 *(378/1860)* |
+| `SphereRadius` | f32 | 0..3000 |
+| `EmissionArea` | f32[2] | 0..360; 0..360 |
+| `LifeTime` | f32 | 0..110 |
+| `NoDeleteChildren` | bool | true 37 / 1860 |
+| `RunMode` | i32 | 0,1,2 |
+| `Transparent` | bool | true 1859 / 1860 |
+| `DepthBias` | f32 | -20..1024 |
+| `MaxParticleSize` | f32 | 0..1e+08 |
+| `UseShipWakeColor` | bool | true 1755 / 1860 |
+| `Wind` | struct |  |
+| `Wind.LocalWind` | f32[3] | -0.6..0.6; -0.05..0.6; -2.5..0.3 |
+| `Wind.GlobalWind` | f32[3] | -0.15..1.5; 0..0.25; -0.45..2 |
+| `GlobalScale` | struct |  |
+| `GlobalScale.LifeScale` | f32 | 0..2 |
+| `GlobalScale.DensityScale` | f32 | 0..5 |
+| `GlobalScale.VelocityScale` | f32 | 0..1.3 |
+| `GlobalScale.WeightScale` | f32 | 0..2.5 |
+| `GlobalScale.SizeScale` | f32 | 0..75 |
+| `GlobalScale.OpacityScale` | f32 | 0..2 |
+| `GlobalScale.Distance` | f32 | 0..10 *(270/1860)* |
+| `GlobalScale.SpinScale` | f32 | 0,1 *(56/1860)* |
+| `BitmapParticles` | array |  |
+| `BitmapParticles[].Name` | char[16] | NUL-padded text; e.g. `black_smoke`, `cloud_puff`, `water_spurt` |
+| `BitmapParticles[].Report` | bool | true 0 / 2135 |
+| `BitmapParticles[].Blending` | i32 | 0,1 |
+| `BitmapParticles[].DepthTest` | bool | true 2129 / 2135 |
+| `BitmapParticles[].LocalMovement` | bool | true 1742 / 2135 |
+| `BitmapParticles[].Material` | id (8) | link; zero in 0 of 2135 |
+| `BitmapParticles[].MaxParticles` | i32 | 0..12000 |
+| `BitmapParticles[].Life` | f32[2] | 0..2000; 0..25 |
+| `BitmapParticles[].Creation` | struct |  |
+| `BitmapParticles[].Creation.Rate` | f32 | 0..6000 |
+| `BitmapParticles[].Creation.Variation` | f32 | 0..500 |
+| `BitmapParticles[].Creation.OverLife` | list<8B: f32 f32> | 0..1; 0..2 |
+| `BitmapParticles[].Size` | struct |  |
+| `BitmapParticles[].Size.Size` | f32 | 0..3 |
+| `BitmapParticles[].Size.Variation` | f32 | 0..1 |
+| `BitmapParticles[].Size.OverLife` | list<8B: f32 f32> | 0..2; 0..32 |
+| `BitmapParticles[].Velocity` | struct |  |
+| `BitmapParticles[].Velocity.SpeedDirection` | f32[3] | -5..5; -0.05..1; -1..3 |
+| `BitmapParticles[].Velocity.Velocity` | f32 | 0..5.5 |
+| `BitmapParticles[].Velocity.Variation` | f32 | 0..0.7 |
+| `BitmapParticles[].Velocity.OverLife` | list<8B: f32 f32> | 0..2; 0..6 |
+| `BitmapParticles[].Weight` | struct |  |
+| `BitmapParticles[].Weight.Weight` | f32 | -0.5..3 |
+| `BitmapParticles[].Weight.Variation` | f32 | 0..1 |
+| `BitmapParticles[].Weight.OverLife` | list<8B: f32 f32> | 0..1; -7..12 |
+| `BitmapParticles[].Opacity` | struct |  |
+| `BitmapParticles[].Opacity.Opacity` | f32 | 0..1.1 |
+| `BitmapParticles[].Opacity.Variation` | f32 | 0..5 |
+| `BitmapParticles[].Color` | list<12B: f32 rgba f32> | 0..1; 80808000,83838300,85858500; 0..12 |
+| `BitmapParticles[].WindCoef` | f32 | 0..3 |
+| `BitmapParticles[].InertiaCoef` | f32 | 0..1 |
+| `BitmapParticles[].GlobalColorScale` | rgba | 00000000,3f000000,3f333333 |
+| `NoActionMatureOutOfFrustum` | bool | true 12 / 270 *(270/1860)* |
+| `GlobalScaleFar` | struct |  *(270/1860)* |
+| `GlobalScaleFar.Distance` | f32 | 0..700 |
+| `GlobalScaleFar.DensityScale` | f32 | 0..1 |
+| `GlobalScaleFar.OpacityScale` | f32 | 0..2 |
+
+#### `Float`
+
+`FloatingHeight` (-0.11..0.2), `ShipFrontAngle` (45..110).
+
+1570 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `FloatingHeight` | f32 | -0.11..0.2 |
+| `ShipFrontAngle` | f32 | 0..110 |
+
+#### `ShipWake`
+
+Wake strip: `WakeTextureName`, `LayerAnimation` (list of foam `.tga`), `StartParameters.LeftVertex/RightVertex.StartPosition`, `Speed[]` (`ShipSpeed` 0..1.5 with per-layer texture speeds), layer sizes/speeds, `Height` fade, `GlobalTransparency`, `DisplayLayer1..4`, `TotalWakeTime`, `MaxWakeQuads`. 681 of 682 bodies share this set; one has a different property set.
+
+682 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `UseDummyForwardDirection` | bool | true 681 / 681 *(681/682)* |
+| `TotalWakeTime` | f32 | 0..400 *(681/682)* |
+| `MaxWakeQuads` | i32 | 0..800 *(681/682)* |
+| `FollowShipDistance` | f32 | -13..0.125 *(681/682)* |
+| `FollowShipVTextureCoordinate` | f32 | 0..0.33 *(681/682)* |
+| `StartParameters` | struct |  *(681/682)* |
+| `StartParameters.LeftVertex` | struct |  |
+| `StartParameters.LeftVertex.StartPosition` | f32[2] | -4.2..0; -2..20.3 |
+| `StartParameters.RightVertex` | struct |  |
+| `StartParameters.RightVertex.StartPosition` | f32[2] | 0..4.2; -2..20.3 |
+| `Speed` | array |  *(681/682)* |
+| `Speed[].ShipSpeed` | f32 | 0..1.5 |
+| `Speed[].Layer1TextureSpeed` | f32[2] | -0.07..0; -0.15..0 |
+| `Speed[].Layer2TextureSpeed` | f32[2] | 0..0.1; -0.18..0 |
+| `Speed[].Layer3TextureSpeed` | f32[2] | 0..0.07; -0.16..0 |
+| `Speed[].Layer4TextureSpeed` | f32[2] | -0.1..0; -0.13..0 |
+| `WakeTextureName` | string | e.g. `siaj_nave.tga`, `siaj.tga`, `siaj_submarin.tga` |
+| `Layer1TextureSize` | f32 | 0..2.5 *(681/682)* |
+| `Layer2TextureSize` | f32 | 0..3 *(681/682)* |
+| `Layer3TextureSize` | f32 | 0..10 *(681/682)* |
+| `Layer4TextureSize` | f32 | 0..10 *(681/682)* |
+| `Height` | struct |  *(681/682)* |
+| `Height.MinHeight` | f32 | -1..0.3 |
+| `Height.MaxHeight` | f32 | 0..10 |
+| `Height.FadeInSpeed` | f32 | 0..0.9 |
+| `Height.FadeOutSpeed` | f32 | 0..0.8 |
+| `GlobalTransparency` | struct |  *(681/682)* |
+| `GlobalTransparency.MinOpacitySpeed` | f32 | 0..0.4 |
+| `GlobalTransparency.FullOpacitySpeed` | f32 | 0..7 |
+| `LayerAnimation` | list of strings | e.g. `foam01.tga`, `foam02.tga`, `foam03.tga` *(681/682)* |
+| `Layer1Speed` | f32 | 0..12 *(681/682)* |
+| `Layer2Speed` | f32 | 0..9 *(681/682)* |
+| `Layer3Speed` | f32 | 0..25 *(681/682)* |
+| `Layer4Speed` | f32 | 0..11 *(681/682)* |
+| `DisplayLayer1` | bool | true 681 / 681 *(681/682)* |
+| `DisplayLayer2` | bool | true 681 / 681 *(681/682)* |
+| `DisplayLayer3` | bool | true 540 / 681 *(681/682)* |
+| `DisplayLayer4` | bool | true 540 / 681 *(681/682)* |
+| `StartOffset` | f32 | -0.9,0 *(1/682)* |
+| `Length` | f32 | 0,10 *(1/682)* |
+| `FixedLength` | f32 | 0,0.1 *(1/682)* |
+| `FrontWidth` | f32 | 0,0.1 *(1/682)* |
+| `ApertureAngle` | f32 | 0,1 *(1/682)* |
+| `MaxAltitude` | f32 | 0,0.2 *(1/682)* |
+| `MinAltitude` | f32 | -1.5,0 *(1/682)* |
+| `UseRootAltitude` | bool | true 1 / 1 *(1/682)* |
+| `MaxOpacitySpeed` | f32 | 0,15 *(1/682)* |
+| `TextureName` | bool | true 0 / 11 *(11/682)* |
+
+#### `VisualDamage`
+
+`MinDamage`/`MaxDamage`, `MinDamageRange`/`MaxDamageRange`, `MinDamageAlpha`, `MaskTextureName`, `DirtTextureName`, `DirtTileFactor`, `DirtRotationAngle`: damage decal overlay (Likely).
+
+519 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `MinDamage` | f32 | 0..10 |
+| `MaxDamage` | f32 | 0..100 |
+| `MinDamageRange` | f32 | 0..0.3 |
+| `MaxDamageRange` | f32 | 0..1 |
+| `MinDamageAlpha` | f32 | 0..1 |
+| `MaskTextureName` | string | e.g. `Expl_mask01_a.tga`, `Expl_mask02_a.tga`, `EXPwood.tga` |
+| `DirtTextureName` | string | e.g. `Damage_metal_a.tga`, `Damage_metal_small.tga` |
+| `DirtTileFactor` | f32 | 0..1 |
+| `DirtRotationAngle` | f32 | 0..65 |
 
 ## Stock vs OAE vs GWX
-Mods add classes (OAE 18, e.g. `WaterInteraction`, camera classes) and some mod `.val` files
-contain extra nodes (type 4, OAE 55 / GWX 101 files), materials with small embedded
-textures (types 2/3, e.g. 32×32) and names. Targets not in the same-name `.dat`: OAE 72, GWX 113 files.
+
+Mods add classes (OAE 18, e.g. `WaterInteraction`, camera classes `CameraParams`, `CamUserData`, `FreeMove`) and some mod `.val` files contain extra nodes (type 4; OAE 55 / GWX 101 files), materials with small embedded textures (types 2/3, e.g. 32x32) and names. Targets not in the same-name `.dat`: OAE 72, GWX 113 files. One OAE body has a non-matching class header.
 
 ## Open questions
-- Value types/units; how particle generators reference particle definitions.
+
+- Exact use of the speed/height windows (`FastGenSpeedControl`, `FastGenHeightControl`).
+- How `BitmapParticles[].Name` relates to the `Material` link and texture files.

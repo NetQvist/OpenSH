@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| **Status** | Container Confirmed; zone payload Likely |
+| **Status** | Container Confirmed; every property tree parses with the schemas below (stock 100%); property meanings Likely or Unknown as stated |
 | **Provenance** | Byte inspection of every `.zon` in `assets/{stock,oae,gwx}/data` (2026-12-11), cross-checked against the paired `.dat` files and the root-level zones config (`data/Zones.cfg`). |
 | **Files** | stock 108 / OAE 338 / GWX 355 |
 | **OpenSH parser** | not yet |
@@ -11,46 +11,101 @@ Container, record framing, ids and the type-10/type-6 controller records: see [d
 
 ## Layout
 
-Grammar: signature, header (1000), begin marker (0/0), pairs of controller header (10,
-subtype 0xFFFFFFFF) + controller data (6, property tree), end marker (0/1), and in mod files a
-type-31 trailer. No geometry.
+Signature, header (1000), begin marker, pairs of controller header (10) + controller data (6), end marker, type-31 trailer in mods. No geometry. Every stock `.zon` has a same-name `.dat`; all controller targets are node ids of it (108/108); in mods some targets are elsewhere (OAE 51, GWX 90 files). All 1661 stock bodies (4716 GWX, 4726 OAE) parse with the schemas below.
 
-Pairing (Confirmed): every stock `.zon` has a `.dat` with the same base name in the same
-folder, and all its controller targets are node ids of that `.dat` (108/108 files). In mods
-some targets are elsewhere (OAE 51, GWX 90 files).
+Classes (type-6 bodies, stock): the zones class `<abbrev>ZonesCtrl` (the class name is the game abbreviation + `ZonesCtrl`; 1467), `ColisionableObject` 77, `AmmoDamageInfo` 67, `SinkingEffects` 49 (no properties), `Explossive` 1. Mods use the same five.
 
-Controller classes (stock count): the zones controller (class name = game abbreviation +
-`ZonesCtrl`; 1467), `ColisionableObject` (77), `AmmoDamageInfo` (67), `SinkingEffects` (49),
-`Explossive` (1). Mods use the same five.
+Zone types: `Boxes[].Type` is a key of the `[Zones List]` section of `data/Zones.cfg` in 4104/4104 stock boxes (see cfg.md); the zone sections of that file carry `HitPoints`, `Armor Level`, `Crash Depth`, which parallel the `ColisionableObject` fields.
 
-### Zones controller properties
+Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers.md](controllers.md).
 
-| Property | Shape | Meaning | Confidence | Evidence |
-|----------|-------|---------|------------|----------|
-| `Spheres` | array of elements | sphere zones | Likely | |
-| `Spheres[]/Center` | 12 B (f32×3) | centre in the target node's space | Likely | |
-| `Spheres[]/Radius` | 4 B f32 | radius | Likely | > 0 in 3564/3564 stock |
-| `Spheres[]/Type` | 4 B i32 | −1 in 3564/3564 stock (mods: a few zone ids) | Likely | |
-| `Spheres[]/Collision` | 1 B bool | collision flag | Likely | |
-| `Spheres[]/ArmorLevel` | 4 B f32 | armour value (−1 = default?) | Likely | |
-| `Spheres[]/LinkTo` | 8 B id | link to a node, 0 = none | Likely | all 0 in stock spheres |
-| `Boxes` | array of elements | box zones | Likely | |
-| `Boxes[]/Min`, `Boxes[]/Max` | 12 B each | axis-aligned box corners | Likely | Min ≤ Max on all axes in 4104/4104 stock boxes |
-| `Boxes[]/Type` | 4 B i32 | **zone type = key of the `[Zones List]` section of `data/Zones.cfg`** | Confirmed | 4104/4104 stock box types are keys there; matches part kinds (e.g. an aircraft file uses only the wing/engine/fuel zone keys) |
-| `Boxes[]/ArmorLevel` | 4 B (1 B in 22 stock boxes) | armour value | Likely | |
-| `Boxes[]/LinkTo` | 8 B id | 0 in 4003; a node of the paired `.dat` in 64; other ids in 37 | Likely | |
+## Controller classes and schemas
 
-Other classes: `ColisionableObject` (`ArmorLevel`, `Hit_Points`, `CrashDepth`, `CrashSpeed`,
-`Rebound`, 4-byte values each), `AmmoDamageInfo` (`MinEF`, `MaxEF`, `AP`, `MinRadius`,
-`MaxRadius`), `Explossive` (`AmmoDamageInfo`, `Explosion_Effect`, `Water_Effect`),
-`SinkingEffects` (not decoded).
+Counts are type-6 bodies. Type column: `f32`, `i32`, `bool` (1 byte), `id (8)` (object id link), `string` (NUL-terminated), `char[N]` (fixed buffer), `rgba` (u32 `0xRRGGBBAA`), `list<..>` (array of fixed-size elements), `array`/`struct` (nested). `(a/b)` after a value = present in a of b parent instances. Ranges are over all three sets.
+
+#### `AmmoDamageInfo`
+
+`MinEF`/`MaxEF` (0..1200), `AP` (0..100), `MinRadius`/`MaxRadius` (0..200). Attached to shell/ordnance nodes (stock .zon 67). `Explossive` embeds it.
+
+290 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `MinEF` | f32 | 0..450 |
+| `MaxEF` | f32 | 0..1200 |
+| `AP` | f32 | 0..100 |
+| `MinRadius` | f32 | 0..50 |
+| `MaxRadius` | f32 | 0..200 |
+
+#### `ColisionableObject`
+
+`ArmorLevel` (0..500), `Hit_Points` (1..10000), `CrashDepth` (0..410), `CrashSpeed` (0..100), `Rebound` (0..0.45). Names parallel `Zones.cfg` keys `HitPoints`, `Armor Level`, `Crash Depth`. `CrashDepth` is not the unit cfg `[Properties] CrashDepth` (24 of 24 comparable cases differ).
+
+656 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `ArmorLevel` | f32 | 0..500 |
+| `Hit_Points` | f32 | 0..10000 |
+| `CrashDepth` | f32 | 0..410.2 |
+| `CrashSpeed` | f32 | 0..100 |
+| `Rebound` | f32 | 0..0.45 |
+
+#### `Explossive`
+
+Embedded `AmmoDamageInfo` plus `Explosion_Effect`, `Water_Effect` links (7/7 resolve to nodes).
+
+7 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `AmmoDamageInfo` | struct |  |
+| `AmmoDamageInfo.MinEF` | f32 | 0,150,200 |
+| `AmmoDamageInfo.MaxEF` | f32 | 0,200,320 |
+| `AmmoDamageInfo.AP` | i32 (always 0) | 0 |
+| `AmmoDamageInfo.MinRadius` | f32 | 0,2,10 |
+| `AmmoDamageInfo.MaxRadius` | f32 | 0,40 |
+| `Explosion_Effect` | id (8) | link; zero in 0 of 7 |
+| `Water_Effect` | id (8) | link; zero in 0 of 7 |
+
+#### `<abbrev>ZonesCtrl`
+
+Damage zones of one part: `Spheres[]` and `Boxes[]` in the target node's space. `Boxes[].Type` is a key of `[Zones List]` in `data/Zones.cfg` (4104/4104 stock boxes). `ArmorLevel` is comparable to `Armor Level` in the zone sections of `Zones.cfg` (-1 = default). `LinkTo` is zero in all 29479 spheres and 28908 of 29160 boxes; 149 boxes link to nodes.
+
+9702 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `Spheres` | array |  |
+| `Spheres[].Center` | f32[3] | -13.75..12.78; -19.5..9.57002; -12.18..11.5614 |
+| `Spheres[].Radius` | f32 | 0..10.24 |
+| `Spheres[].Type` | i32 | -1..20 |
+| `Spheres[].Collision` | bool | true 29435 / 29479 |
+| `Spheres[].ArmorLevel` | f32 | -10..1 |
+| `Spheres[].LinkTo` | zero[2] | 0; 0 |
+| `Boxes` | array |  *(9690/9702)* |
+| `Boxes[].Min` | f32[3] | -2.44898..1.17; -1.44608..2.97328; -10.3487..9.14186 |
+| `Boxes[].Max` | f32[3] | -2.38898..1.965; -0.746085..3.23327; -11.0617..11.5411 |
+| `Boxes[].Type` | i32 | -1..328 |
+| `Boxes[].ArmorLevel` | f32 / u8 | -15..255 / values 255 |
+| `Boxes[].LinkTo` | id (8) | link; zero in 28908 of 29160 |
+
+#### `SinkingEffects`
+
+No properties in any of 514 bodies; marker on effect nodes (name only).
+
+514 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+
 
 ## Stock vs OAE vs GWX
-Same classes. Mods have more and larger zone sets (up to ~21 KB per controller), sphere
-types other than −1 (OAE 75, GWX 85), box types outside the zones list (OAE 166, GWX 30) or
-−1, and some boxes with Min > Max on an axis (OAE 1329, GWX 1353).
+
+Same five classes. Mods have more and larger zone sets (up to about 21 KB per controller), sphere types other than -1, box types outside the zones list or -1 and boxes with Min > Max on an axis (OAE 1329, GWX 1353). `ArmorLevel` of a box is 1 byte (value 255) in 85 boxes and 4-byte f32 in the rest.
 
 ## Open questions
-- Units/space of centres and boxes (node-local is assumed).
-- Meaning of `ArmorLevel` values, the 1-byte `ArmorLevel` variant, and of `LinkTo`.
-- `SinkingEffects` layout.
+
+- Space and units of centres/boxes (node-local assumed).
+- Meaning of `ArmorLevel` ranges (-15..255) and of the 1-byte variant.
+- What `Spheres[].Type` values 0, 1, 20 mean (stock: -1 only).
