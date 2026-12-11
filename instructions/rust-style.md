@@ -1,5 +1,7 @@
 # Rust conventions
 
+Design-level conventions (reuse, shared libraries, modern techniques): `code-conventions.md`.
+
 - Cargo workspace root: `src/Cargo.toml`. Crates live in `src/crates/<name>`, named `opensh-*`
   (the executable crate is `opensh`).
 - Edition 2024, MSRV 1.95 (`rust-version` in the workspace), x86-64. No `unsafe` unless justified in a comment and docs.

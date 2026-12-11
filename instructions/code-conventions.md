@@ -1,0 +1,62 @@
+# Code-writing conventions
+
+How we write engine code: reuse, shared libraries, modern techniques. Mechanics (workspace,
+lints, errors, test policy) are in `rust-style.md`; rendering specifics in `rendering.md`.
+**Keep this file current**: when a review, a refactor or a new crate establishes a pattern,
+add it here in the same change; remove rules that no longer hold.
+
+## Reuse before writing
+- Before adding a helper, search the workspace (`Grep` for the concept, read the crate's
+  `lib.rs` docs and `documentation/architecture.md`). Extend the existing helper rather than
+  writing a second one.
+- Something needed by two crates moves down to the lowest layer that both may depend on
+  (ADR 0006). Never copy code between crates; if a lower crate lacks it, add it there.
+- Shared building blocks and where they live (extend this table as they appear):
+
+| Need | Use | Crate |
+|------|-----|-------|
+| Bounds-checked little-endian reading, `FormatError` | `reader::Reader` (crate-private), `FormatError` | `opensh-formats` |
+| cp1252 text | `text::decode_cp1252` | `opensh-formats` |
+| INI dialect, value parsing (`parse_bool/f64/i64`, `split_list`) | `ini` | `opensh-formats` |
+| Images | `tga::decode` → RGBA8 top-left | `opensh-formats` |
+| Container records, object ids | `container::{Container, Record, ObjectId}` | `opensh-formats` |
+| File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
+| Vector/matrix math | `glam` (no hand-written matrix code) | workspace dep |
+| Original → engine frame/units conversion | one place only (ADR 0011) | `opensh-assets` |
+| Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_data.rs` (to become a shared test-support crate once a third crate needs it) | — |
+
+## Layering and boundaries
+- Parsers (`opensh-formats`) are pure: byte slices in, raw file-level model out; no file I/O,
+  no engine conventions, no global state.
+- Conversion and interpretation happen once, in a single named place (`opensh-assets` for
+  data → engine; `opensh-render` never sees original conventions).
+- Public APIs are small and typed: newtypes for ids and units (`ObjectId`, metres vs original
+  units), enums instead of magic numbers or booleans, `Option` instead of sentinel values.
+  Keep raw/unknown fields as `unknownNN`-style fields or `Raw` variants rather than guessing.
+- Executables only parse arguments and wire libraries together.
+
+## Modern techniques (defaults)
+- Data-oriented: contiguous `Vec`s of plain structs, indices/handles instead of pointer
+  graphs or `Rc<RefCell<…>>`; lookups via `HashMap<Id, index>` built once.
+- Borrow instead of copy when parsing (`&[u8]` slices, `Record<'a>`); copy only into the
+  owned model that outlives the buffer.
+- Iterators and `impl Iterator` returns over building temporary `Vec`s.
+- Concurrency (ADR 0010): immutable data shared by `Arc`, work split into independent jobs,
+  no locks on hot paths; anything stateful has a single owner thread. Results must not depend
+  on thread count.
+- Errors: `thiserror` enums with context (offset, path, record type); add context where it
+  is known (`map_err` at the record/file boundary), never `unwrap` on data.
+- GPU: wgpu with explicit resource handles, bind-group layouts shared per pass, GPU-driven
+  where it pays off (ADR 0009); CPU-side structs for buffers are `#[repr(C)]` + `bytemuck`.
+- Prefer current stable Rust features (let-chains, `impl Trait` in return position, edition
+  2024 idioms) and the standard library over extra dependencies.
+
+## Readable, testable code
+- One concept per module; a module's doc comment says which note/ADR it implements.
+- Every public item has a doc comment; confidence from the notes ("Likely") is repeated in
+  docs where semantics are inferred.
+- Pure functions for logic (easy unit tests); I/O and GPU at the edges.
+- Each parser/converter has synthetic unit tests and an `#[ignore]` real-data test over all
+  three data sets, with counts compared to the notes.
+- Delete dead code instead of commenting it out; no speculative abstractions — generalise on
+  the second real use.

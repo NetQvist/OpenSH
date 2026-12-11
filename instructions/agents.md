@@ -10,6 +10,10 @@ well, and keep the main session's context for coordination and judgement.
 | **Sonnet** | Most delegated work: reading and paraphrasing documents/manuals into notes, describing screenshots, inspecting data files and drafting format notes, simple well-scoped code (small parsers of simple formats, CLI wiring, tests), focused reviews. |
 | **Opus** (main session's model) | When the job needs it: architecture and ADRs, **code with advanced structures** (core data models, parsers of complex binary formats, renderer/simulation architecture, concurrency, public APIs other crates build on), tricky format reverse-engineering from data, cross-cutting design, ambiguous judgement calls, final review of important changes. |
 
+- **Opus subagents are allowed** (`model: "opus"`) for advanced tasks of the kinds above —
+  e.g. a renderer, a complex binary-format reader, a data model — so several advanced pieces
+  can proceed in parallel. Brief them like a peer (goal, owned files, relevant notes,
+  structure already fixed) and keep the main session for coordination and review.
 - **Structural choices are Opus's**: crate boundaries, module layout, public APIs and type
   signatures, data models, error types, concurrency and data-flow design. They are made in
   the main session or by an Opus agent; Sonnet/Haiku agents implement *inside* a given

@@ -9,7 +9,8 @@ Scoped rules for working on OpenSH. Each file covers one topic; keep them short 
 | `original-install.md` | Using the user's original install for black-box observation. |
 | `paths.md` | Relative paths and environment variables only. |
 | `assets.md` | Read-only research data (stock, OAE, GWX). |
-| `rust-style.md` | Code conventions, workspace structure, dependencies, tests. |
+| `rust-style.md` | Rust mechanics: workspace structure, dependencies, lints, errors, tests. |
+| `code-conventions.md` | How to write code: reuse and shared libraries (with a table of shared building blocks), layering, modern techniques. Kept current. |
 | `rendering.md` | wgpu / Vulkan rules. |
 | `documentation-workflow.md` | notes/, documentation/, ADRs, mistakes.md, milestone review. |
 | `tools.md` | The tools/ folder and hooks. |
