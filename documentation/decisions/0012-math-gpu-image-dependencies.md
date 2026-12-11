@@ -1,4 +1,4 @@
-# 0011 — Math, GPU and image dependencies
+# 0012 — Math, GPU and image dependencies
 
 **Status:** Accepted (2026-12-11)
 

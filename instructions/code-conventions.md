@@ -22,7 +22,7 @@ add it here in the same change; remove rules that no longer hold.
 | Container records, object ids | `container::{Container, Record, ObjectId}` | `opensh-formats` |
 | File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
 | Vector/matrix math | `glam` (no hand-written matrix code) | workspace dep |
-| Original → engine frame/units conversion | one place only (ADR 0011) | `opensh-assets` |
+| Original → engine frame/units conversion | one place only (ADR 0012) | `opensh-assets` |
 | Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_data.rs` (to become a shared test-support crate once a third crate needs it) | — |
 
 ## Layering and boundaries
