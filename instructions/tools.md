@@ -17,6 +17,7 @@
   guard, which a review bypassed with ~40 commands).
 - Shell parsing in hooks must respect quoting: text inside quotes (an awk or Python
   program, a message) is not shell syntax, so `>` or `|` there is not a redirect or pipe.
-  Analyse such programs with their own rules instead (as for inline Python and awk).
+  Analyse such programs with their own rules instead (as for inline Python, awk and sed),
+  and remember that "read-only" tools often have write features (sed `w`, awk `print > f`).
 - When fixing file encodings, convert only files that are not valid UTF-8, and grep for
   mojibake (`â€`, `Ã`) afterwards.
