@@ -14,6 +14,8 @@
   nodes), INI dialect, missions, terrain database, fonts, menu layout, media variants.
 
 ## Next
+Phase 1 of `roadmap.md` (video playback, multiplayer and the mission editor are later
+phases, but the roadmap lists what must be designed for them now).
 0. Workspace layout per ADR 0006 (layered libraries, game, viewer and inspector; headless
    screenshots). Create crates as they are needed.
 1. ~~Survey data formats~~ done; remaining open questions in `notes/formats/README.md`.

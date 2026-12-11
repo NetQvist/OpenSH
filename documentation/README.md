@@ -7,5 +7,6 @@ described in `notes/formats/`; docs here link there rather than repeating them.
 |------|-------|
 | `architecture.md` | Overall design, crate layout, data flow. |
 | `building.md` | Toolchain, build, run and test instructions. |
-| `status.md` | What works, what's in progress, roadmap. |
+| `status.md` | What works, what's in progress, next steps. |
+| `roadmap.md` | Phases; deferred features (video, multiplayer, mission editor) and what is designed for them now. |
 | `decisions/` | Architecture decision records. |
