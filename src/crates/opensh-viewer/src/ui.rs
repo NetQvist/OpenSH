@@ -1,6 +1,7 @@
 //! Viewer overlay UI: the F1 controls list, the model search box and the status bar, drawn
 //! with `opensh_render::overlay` into an image the size of the window.
 
+use opensh_app::help::{DIM, TEXT, TITLE, WARN, draw_help};
 use opensh_render::RgbaImage;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 
@@ -44,10 +45,6 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ),
 ];
 
-const TEXT: [u8; 4] = [235, 235, 235, 255];
-const DIM: [u8; 4] = [160, 170, 180, 255];
-const TITLE: [u8; 4] = [130, 190, 255, 255];
-const WARN: [u8; 4] = [255, 170, 60, 255];
 const PANEL: [u8; 4] = [8, 12, 18, 210];
 const SELECTED: [u8; 4] = [50, 100, 160, 230];
 
@@ -131,61 +128,13 @@ impl Ui {
         }
 
         if self.help {
-            draw_help(&mut c, 2, bar_y);
+            draw_help(&mut c, CONTROLS, 2, bar_y, PANEL);
         }
         if let Some(search) = self.search.as_mut() {
             draw_search(&mut c, search, self.library_size, scale, line, pad, bar_y);
         }
         self.dirty = false;
         c.image().clone()
-    }
-}
-
-fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {
-    let cols_key = CONTROLS.iter().map(|(k, _)| k.len()).max().unwrap_or(0) + 3;
-    let cols_all = CONTROLS
-        .iter()
-        .map(|(k, a)| {
-            if k.is_empty() {
-                a.len()
-            } else {
-                cols_key + a.len()
-            }
-        })
-        .max()
-        .unwrap_or(0);
-    let layout = |s: u32| {
-        let cell = (GLYPH * s) as i32;
-        let line = cell + 3 * s as i32;
-        let pad = 6 * s as i32;
-        let w = cols_all as i32 * cell + 2 * pad;
-        let h = (CONTROLS.len() as i32 + 2) * line + 2 * pad;
-        (cell, line, pad, w, h)
-    };
-    // Largest scale at which the panel fits the window (else the smallest).
-    let scale = (1..=max_scale.max(1))
-        .rev()
-        .find(|&s| {
-            let (_, _, _, w, h) = layout(s);
-            w <= c.width() as i32 && h <= bottom
-        })
-        .unwrap_or(1);
-    let (cell, line, pad, w, h) = layout(scale);
-    let w = w as u32;
-    let x = ((c.width() as i32 - w as i32) / 2).max(0);
-    let y = ((bottom - h) / 2).max(0);
-    c.fill_rect(x, y, w, h as u32, PANEL);
-    let mut ty = y + pad;
-    c.text(x + pad, ty, "Controls (F1 to close)", TITLE, scale);
-    ty += line * 2;
-    for (key, action) in CONTROLS {
-        if key.is_empty() {
-            c.text(x + pad, ty, action, TITLE, scale);
-        } else {
-            c.text(x + pad, ty, key, TEXT, scale);
-            c.text(x + pad + cols_key as i32 * cell, ty, action, DIM, scale);
-        }
-        ty += line;
     }
 }
 

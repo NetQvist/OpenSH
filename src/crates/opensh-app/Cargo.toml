@@ -1,0 +1,20 @@
+[package]
+name = "opensh-app"
+description = "Shared application shell: logging, data roots, image output, unit scenes and the controls panel."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+glam.workspace = true
+image.workspace = true
+opensh-assets.workspace = true
+opensh-render.workspace = true
+opensh-vfs.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

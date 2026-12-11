@@ -42,6 +42,12 @@ add it here in the same change; remove rules that no longer hold.
 | Exposure (auto from a luminance histogram, or manual) | `exposure::ExposureSettings` (`Renderer::set_exposure_settings`, `reset_exposure`), `FrameDesc::delta_time` for adaptation | `opensh-render` |
 | Glare around bright pixels | `bloom::BloomSettings` (`Renderer::set_bloom_settings`) | `opensh-render` |
 | Background loading with one owner thread, newest request wins | `worker::LoadWorker` (viewer; move to a shared crate when a second crate needs it) | `opensh-viewer` |
+| Logging setup in a binary | `logging::init_logging` | `opensh-app` |
+| Open data roots from flags / `OPENSH_DATA` | `data::{open_vfs, try_open_vfs}` | `opensh-app` |
+| Write a screenshot (PNG/JPG) | `image_io::save_image` | `opensh-app` |
+| Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
+| F1 controls panel | `help::draw_help` | `opensh-app` |
+| Renderer options from flags | `options::renderer_options` | `opensh-app` |
 | Keyframe clips, poses, binding to model nodes | `anim::{Clip, ClipBinding, Pose}`, `AssetCache::clips` | `opensh-assets` |
 | Part → instance map for moving parts | `import::ModelInstances` | `opensh-render` |
 | Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |

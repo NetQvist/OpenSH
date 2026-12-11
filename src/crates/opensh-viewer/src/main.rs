@@ -10,16 +10,19 @@ mod worker;
 
 use anim::Animator;
 use library::{LoadedModel, ModelLibrary};
+use opensh_app::image_io::save_image;
+use opensh_app::logging::init_logging;
+use opensh_app::options::bloom_with_strength;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use clap::Parser;
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
 use opensh_render::{
-    BackendChoice, BloomSettings, ContextOptions, ExposureSettings, FrameDesc, Renderer,
-    RendererOptions, SceneDesc, ShadowSettings, demo,
+    BackendChoice, BloomSettings, ExposureSettings, FrameDesc, Renderer, RendererOptions,
+    SceneDesc, ShadowSettings, demo,
 };
 
 /// Command-line arguments.
@@ -215,55 +218,10 @@ fn initial_orbit(args: &Args, scene: &SceneDesc, aspect: f32) -> Orbit {
 
 fn renderer_options(args: &Args) -> RendererOptions {
     RendererOptions {
-        context: ContextOptions {
-            backend: args.backend,
-            allow_fallback: true,
-        },
-        msaa_samples: args.msaa,
         shadows: args.shadow_settings(),
-        bloom: BloomSettings {
-            strength: args.bloom.max(0.0),
-            ..BloomSettings::default()
-        },
+        bloom: bloom_with_strength(args.bloom),
+        ..opensh_app::options::renderer_options(args.backend, args.msaa)
     }
-}
-
-fn save_image(path: &Path, img: &opensh_render::RgbaImage) -> Result<()> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
-    match ext.as_str() {
-        "png" => image::save_buffer_with_format(
-            path,
-            &img.pixels,
-            img.width,
-            img.height,
-            image::ExtendedColorType::Rgba8,
-            image::ImageFormat::Png,
-        ),
-        "jpg" | "jpeg" => {
-            let rgb: Vec<u8> = img
-                .pixels
-                .chunks_exact(4)
-                .flat_map(|p| [p[0], p[1], p[2]])
-                .collect();
-            image::save_buffer_with_format(
-                path,
-                &rgb,
-                img.width,
-                img.height,
-                image::ExtendedColorType::Rgb8,
-                image::ImageFormat::Jpeg,
-            )
-        }
-        other => bail!("unsupported screenshot extension {other:?} (use .png or .jpg)"),
-    }
-    .with_context(|| format!("writing {}", path.display()))
 }
 
 fn screenshot(args: &Args, out: &Path) -> Result<()> {
@@ -349,12 +307,7 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,wgpu_core=warn,wgpu_hal=warn,naga=warn".into()),
-        )
-        .init();
+    init_logging(false);
     let args = Args::parse();
     if args.width == 0 || args.height == 0 {
         bail!("--width and --height must be positive");

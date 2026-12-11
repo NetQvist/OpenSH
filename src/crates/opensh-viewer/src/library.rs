@@ -5,13 +5,13 @@
 //! searching: [`ModelIndex`] (the file list, main thread) and [`ModelLoader`] (data roots
 //! and asset cache, owned by whichever thread loads).
 
-use std::path::PathBuf;
 use std::time::Instant;
 
-use anyhow::{Context, Result, bail};
-use opensh_assets::{AssetCache, UnitOptions, load_unit};
+use anyhow::Result;
+use opensh_app::data::try_open_vfs;
+use opensh_app::scene::{UnitScene, load_unit_scene};
+use opensh_assets::{AssetCache, UnitOptions};
 use opensh_render::SceneDesc;
-use opensh_render::import::SceneImporter;
 use opensh_vfs::Vfs;
 
 use crate::Args;
@@ -55,14 +55,9 @@ pub struct ModelLoader {
 impl ModelLibrary {
     /// Opens the data roots from `--data` or `OPENSH_DATA`; `None` when neither is given.
     pub fn open(args: &Args) -> Result<Option<Self>> {
-        let mut roots = args.data.clone();
-        if roots.is_empty() {
-            match std::env::var_os("OPENSH_DATA") {
-                Some(r) => roots.push(PathBuf::from(r)),
-                None => return Ok(None),
-            }
-        }
-        let vfs = Vfs::new(roots).context("opening data roots")?;
+        let Some(vfs) = try_open_vfs(&args.data)? else {
+            return Ok(None);
+        };
         let paths: Vec<String> = vfs
             .files_with_extension("dat")
             .into_iter()
@@ -101,18 +96,11 @@ impl ModelLoader {
     /// Loads a model or unit (equipment from its `.eqp` mounted) as a scene.
     pub fn load(&mut self, path: &str) -> Result<LoadedModel> {
         let start = Instant::now();
-        let model = load_unit(&self.vfs, &mut self.cache, path, &self.options)
-            .with_context(|| format!("loading {path}"))?;
-        if model.parts.is_empty() {
-            bail!("{path} has no visible geometry");
-        }
-        let missing = self.cache.textures.missing();
-        if !missing.is_empty() {
-            tracing::warn!("missing textures so far: {missing:?}");
-        }
-        let mut importer = SceneImporter::new();
-        let instances = importer.add_model(&model, glam::Mat4::IDENTITY);
-        let scene = importer.finish();
+        let UnitScene {
+            model,
+            scene,
+            instances,
+        } = load_unit_scene(&self.vfs, &mut self.cache, path, &self.options)?;
         let anim = Animator::new(&model, instances);
         eprintln!(
             "loaded {path}: {} parts, {} triangles, {} meshes, {} textures, {} clips in {:.2?}",

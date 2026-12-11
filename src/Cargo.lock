@@ -1422,6 +1422,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensh-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "image",
+ "opensh-assets",
+ "opensh-render",
+ "opensh-vfs",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "opensh-assets"
 version = "0.1.0"
 dependencies = [
@@ -1513,6 +1527,7 @@ dependencies = [
  "clap",
  "glam",
  "image",
+ "opensh-app",
  "opensh-assets",
  "opensh-render",
  "opensh-vfs",
