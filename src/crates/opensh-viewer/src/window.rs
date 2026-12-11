@@ -13,7 +13,9 @@ use std::time::Instant;
 
 use anyhow::Result;
 use opensh_render::camera::DEFAULT_FOV_Y;
-use opensh_render::{Camera, FlyCamera, Orbit, Renderer, SceneDesc, UploadedScene, WindowSurface};
+use opensh_render::{
+    Camera, FlyCamera, FrameDesc, Orbit, Renderer, SceneDesc, UploadedScene, WindowSurface,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{
@@ -25,6 +27,7 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::Args;
 use crate::library::{ModelIndex, ModelLibrary};
+use crate::light::Sun;
 use crate::ui::{Search, Ui};
 use crate::worker::{Done, LoadWorker};
 
@@ -189,6 +192,10 @@ struct App {
     running: Option<Running>,
     input: Input,
     ui: Ui,
+    /// Sun and background (light keys).
+    sun: Sun,
+    /// Shadow cascades when shadows are on (`H` toggles).
+    shadow_cascades: u32,
     frames: u32,
     exit_after: Option<u32>,
     error: Option<anyhow::Error>,
@@ -430,6 +437,47 @@ impl App {
                     self.set_looking(false);
                 }
             }
+            KeyCode::BracketLeft | KeyCode::BracketRight => {
+                let step = if code == KeyCode::BracketLeft {
+                    -15.0
+                } else {
+                    15.0
+                };
+                self.sun.turn(step);
+                self.ui.message = Some((self.sun.describe(), false));
+                self.ui.dirty = true;
+                run.window.request_redraw();
+            }
+            KeyCode::Minus | KeyCode::Equal => {
+                let step = if code == KeyCode::Minus { -5.0 } else { 5.0 };
+                self.sun.raise(step);
+                self.ui.message = Some((self.sun.describe(), false));
+                self.ui.dirty = true;
+                run.window.request_redraw();
+            }
+            KeyCode::KeyB => {
+                self.sun.toggle_sky();
+                self.ui.message = Some((self.sun.describe(), false));
+                self.ui.dirty = true;
+                run.window.request_redraw();
+            }
+            KeyCode::KeyH => {
+                let mut settings = self.renderer.shadow_settings();
+                settings.cascades = if settings.cascades > 0 {
+                    0
+                } else {
+                    self.shadow_cascades
+                };
+                self.renderer.set_shadow_settings(settings);
+                let text = if settings.cascades > 0 {
+                    format!("shadows on ({} cascades)", settings.cascades)
+                } else {
+                    "shadows off".to_string()
+                };
+                self.ui.message = Some((text, false));
+                self.ui.dirty = true;
+                run.window.request_redraw();
+            }
             KeyCode::KeyR => {
                 run.go_home();
                 run.update_title();
@@ -606,7 +654,10 @@ impl App {
                 self.renderer.set_overlay(Some(&image));
             }
         }
-        let frame = run.scene.frame(run.camera());
+        let frame = FrameDesc {
+            lighting: self.sun.lighting(),
+            ..run.scene.frame(run.camera())
+        };
         if let Err(e) = self.renderer.render_to_surface(&mut run.surface, &frame) {
             self.fail(event_loop, e.into());
             return;
@@ -673,6 +724,8 @@ pub fn run(
         running: None,
         input: Input::default(),
         ui,
+        sun: args.sun(),
+        shadow_cascades: args.shadows.clamp(1, 4),
         frames: 0,
         exit_after: args.exit_after_frames,
         error: None,

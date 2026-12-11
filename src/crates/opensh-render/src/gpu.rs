@@ -4,7 +4,9 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec4};
 
-use crate::scene::{Lighting, MeshData};
+use crate::camera::Camera;
+use crate::scene::{Background, Lighting, MeshData};
+use crate::shadow::{Cascade, MAX_CASCADES};
 
 /// Interleaved vertex (40 bytes): position, normal, uv0, uv1.
 #[repr(C)]
@@ -82,7 +84,7 @@ impl InstanceRaw {
     }
 }
 
-/// `Frame` uniform in `forward.wgsl`.
+/// `Frame` uniform shared by `forward.wgsl` and `sky.wgsl` (560 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -92,21 +94,82 @@ pub(crate) struct FrameUniforms {
     pub sun_color: [f32; 4],
     pub sky_color: [f32; 4],
     pub ground_color: [f32; 4],
+    /// xyz: unit camera forward (view depth = dot(p − camera, forward)).
+    pub camera_forward: [f32; 4],
+    /// World → shadow clip per cascade.
+    pub shadow_matrices: [[[f32; 4]; 4]; MAX_CASCADES],
+    /// View depth where each cascade ends.
+    pub cascade_far: [f32; 4],
+    /// World size of a shadow texel per cascade.
+    pub cascade_texel: [f32; 4],
+    /// x: cascade count (0 = no shadows), y: 1 / resolution, z: view depth where the fade
+    /// out of the last cascade starts.
+    pub shadow_params: [f32; 4],
+    /// Clip → world direction (camera rotation only), for sky rays.
+    pub sky_inv_view_proj: [[f32; 4]; 4],
+    /// xyz: sun illuminance at the top of the atmosphere; w: 1 = draw the sky.
+    pub sun_illuminance: [f32; 4],
+    /// xyz: ground albedo below the horizon; w: viewer altitude in metres.
+    pub ground_albedo: [f32; 4],
 }
 
 impl FrameUniforms {
-    pub fn new(view_proj: Mat4, eye: glam::Vec3, l: &Lighting) -> Self {
+    pub fn new(
+        camera: &Camera,
+        aspect: f32,
+        l: &Lighting,
+        cascades: &[Cascade],
+        shadow_resolution: u32,
+    ) -> Self {
         let sun = l.direction_to_sun.try_normalize().unwrap_or(glam::Vec3::Y);
+        let mut shadow_matrices = [Mat4::IDENTITY.to_cols_array_2d(); MAX_CASCADES];
+        let mut cascade_far = [0.0; 4];
+        let mut cascade_texel = [0.0; 4];
+        for (i, c) in cascades.iter().take(MAX_CASCADES).enumerate() {
+            shadow_matrices[i] = c.view_proj.to_cols_array_2d();
+            cascade_far[i] = c.far;
+            cascade_texel[i] = c.texel;
+        }
+        let fade_start = cascades.last().map_or(0.0, |c| c.far * 0.85);
+        let rotation_only = camera.projection(aspect) * Mat4::from_quat(camera.rotation.inverse());
+        let (sun_illuminance, ground_albedo) = match l.background {
+            Background::Sky(sky) => (sky.sun_illuminance.extend(1.0), sky.ground_albedo),
+            Background::Color(_) => (Vec4::ZERO, glam::Vec3::ZERO),
+        };
         Self {
-            view_proj: view_proj.to_cols_array_2d(),
-            camera_pos: eye.extend(1.0).to_array(),
+            view_proj: camera.view_projection(aspect).to_cols_array_2d(),
+            camera_pos: camera.position.extend(1.0).to_array(),
             sun_dir: sun.extend(0.0).to_array(),
             sun_color: l.sun_color.extend(0.0).to_array(),
             sky_color: l.sky_color.extend(0.0).to_array(),
             ground_color: l.ground_color.extend(0.0).to_array(),
+            camera_forward: camera.forward().extend(0.0).to_array(),
+            shadow_matrices,
+            cascade_far,
+            cascade_texel,
+            shadow_params: [
+                cascades.len() as f32,
+                1.0 / shadow_resolution.max(1) as f32,
+                fade_start,
+                0.0,
+            ],
+            sky_inv_view_proj: rotation_only.inverse().to_cols_array_2d(),
+            sun_illuminance: sun_illuminance.to_array(),
+            ground_albedo: ground_albedo.extend(camera.position.y).to_array(),
         }
     }
 }
+
+/// `Cascade` uniform in `shadow.wgsl`, one per cascade at a 256-byte stride (dynamic offset).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub(crate) struct CascadeUniforms {
+    pub view_proj: [[f32; 4]; 4],
+    pub _pad: [[f32; 4]; 12],
+}
+
+/// Byte stride of [`CascadeUniforms`] slots (the portable minimum uniform offset alignment).
+pub(crate) const CASCADE_STRIDE: u64 = 256;
 
 /// `Material` uniform in `forward.wgsl`.
 #[repr(C)]
@@ -142,7 +205,11 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 144);
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 560);
+        assert_eq!(
+            std::mem::size_of::<CascadeUniforms>() as u64,
+            CASCADE_STRIDE
+        );
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 32);
     }
 

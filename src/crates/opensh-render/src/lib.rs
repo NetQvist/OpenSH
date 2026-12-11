@@ -8,6 +8,8 @@
 //! | Module | Content |
 //! |--------|---------|
 //! | [`scene`] | GPU-agnostic scene description: meshes, textures, materials, lighting, instances |
+//! | [`sky`] | Atmosphere model: sky radiance, [`Lighting::daylight`], sun direction |
+//! | [`shadow`] | Sun shadow settings and the cascade fit |
 //! | [`camera`] | Reverse-Z perspective camera, orbit helper, bounding-box framing |
 //! | [`bounds`] | Axis-aligned bounding boxes |
 //! | [`primitives`] | Procedural quad, box and sphere meshes |
@@ -44,6 +46,8 @@ pub mod mipmap;
 pub mod overlay;
 pub mod primitives;
 pub mod scene;
+pub mod shadow;
+pub mod sky;
 
 pub use bounds::Aabb;
 pub use camera::{Camera, FlyCamera, Orbit};
@@ -54,7 +58,9 @@ pub use renderer::{
     MeshKind, Renderer, RendererOptions, RgbaImage, TextureHandle, TextureKind, UploadedScene,
 };
 pub use scene::{
-    AddressMode, AlphaMode, ColorSpace, InstanceDesc, Lighting, MaterialDesc, MeshData, SceneDesc,
-    SceneError, TextureData, TextureRef,
+    AddressMode, AlphaMode, Background, ColorSpace, InstanceDesc, Lighting, MaterialDesc, MeshData,
+    SceneDesc, SceneError, TextureData, TextureRef,
 };
+pub use shadow::ShadowSettings;
+pub use sky::SkyDesc;
 pub use surface::WindowSurface;

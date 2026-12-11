@@ -1,5 +1,6 @@
-//! The renderer: resource upload, the frame (forward + tonemap passes) and the two output
-//! targets (offscreen image with readback, window surface) sharing one drawing path.
+//! The renderer: resource upload, the frame (shadow cascades, forward with sky, tonemap)
+//! and the two output targets (offscreen image with readback, window surface) sharing one
+//! drawing path.
 
 use std::time::Instant;
 
@@ -11,14 +12,18 @@ use crate::batch::{DrawItem, PassKind, PipelineKey, build_batches};
 use crate::bounds::Aabb;
 use crate::camera::Camera;
 use crate::context::{AdapterSummary, ContextOptions, GpuContext};
-use crate::gpu::{FrameUniforms, InstanceRaw, MaterialUniforms, TonemapUniforms, interleave};
+use crate::gpu::{
+    CASCADE_STRIDE, CascadeUniforms, FrameUniforms, InstanceRaw, MaterialUniforms, TonemapUniforms,
+    interleave,
+};
 use crate::handle::{Handle, Slots};
 use crate::mipmap;
-use crate::pipelines::{DEPTH_FORMAT, HDR_FORMAT, Pipelines};
+use crate::pipelines::{DEPTH_FORMAT, HDR_FORMAT, Pipelines, SHADOW_FORMAT};
 use crate::scene::{
-    AddressMode, AlphaMode, ColorSpace, Lighting, MaterialDesc, MeshData, SceneDesc, SceneError,
-    TextureData,
+    AddressMode, AlphaMode, Background, ColorSpace, Lighting, MaterialDesc, MeshData, SceneDesc,
+    SceneError, TextureData,
 };
+use crate::shadow::{MAX_CASCADES, ShadowSettings, fit_cascades};
 use crate::surface::WindowSurface;
 
 /// Marker kind for mesh handles.
@@ -42,13 +47,15 @@ pub type MaterialHandle = Handle<MaterialKind>;
 pub const MAX_OUTPUT_SIZE: u32 = 16384;
 
 /// Options for [`Renderer::new`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RendererOptions {
     /// Adapter/backend selection.
     pub context: ContextOptions,
     /// MSAA sample count: 1 or 4 (4 is used only if the adapter supports it for the HDR and
     /// depth formats; otherwise 1 with a warning).
     pub msaa_samples: u32,
+    /// Sun shadow quality (change later with [`Renderer::set_shadow_settings`]).
+    pub shadows: ShadowSettings,
 }
 
 impl Default for RendererOptions {
@@ -56,6 +63,7 @@ impl Default for RendererOptions {
         Self {
             context: ContextOptions::default(),
             msaa_samples: 4,
+            shadows: ShadowSettings::default(),
         }
     }
 }
@@ -137,8 +145,12 @@ impl RgbaImage {
 /// Counters of the last rendered frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FrameStats {
-    /// Instanced draw calls issued.
+    /// Instanced draw calls issued in the forward pass.
     pub draw_calls: u32,
+    /// Shadow cascades rendered.
+    pub shadow_cascades: u32,
+    /// Instanced draw calls issued in the shadow passes (all cascades).
+    pub shadow_draw_calls: u32,
     /// Instances drawn.
     pub instances: u32,
     /// Triangles submitted.
@@ -152,6 +164,8 @@ struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+    /// Object-space bounds (for the shadow casters' extent).
+    bounds: Aabb,
 }
 
 #[derive(Debug)]
@@ -188,6 +202,115 @@ struct Offscreen {
     padded_row: u32,
 }
 
+/// The sun's shadow map: one depth layer per cascade.
+#[derive(Debug)]
+struct ShadowMaps {
+    settings: ShadowSettings,
+    /// All layers, for sampling (a 1×1 single layer when shadows are off).
+    array_view: wgpu::TextureView,
+    /// One view per layer, for rendering.
+    layer_views: Vec<wgpu::TextureView>,
+}
+
+impl ShadowMaps {
+    fn new(device: &wgpu::Device, settings: ShadowSettings) -> Self {
+        let settings = settings.clamped();
+        let (size, layers) = if settings.enabled() {
+            (settings.resolution, settings.cascades)
+        } else {
+            (1, 1)
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow map"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: SHADOW_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let array_view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("shadow map array"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let layer_views = if settings.enabled() {
+            (0..layers)
+                .map(|i| {
+                    texture.create_view(&wgpu::TextureViewDescriptor {
+                        label: Some("shadow cascade"),
+                        dimension: Some(wgpu::TextureViewDimension::D2),
+                        base_array_layer: i,
+                        array_layer_count: Some(1),
+                        ..Default::default()
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self {
+            settings,
+            array_view,
+            layer_views,
+        }
+    }
+}
+
+/// The sky's look-up tables on the GPU (built once on the CPU, `sky::luts`).
+#[derive(Debug)]
+struct SkyLuts {
+    transmittance: wgpu::TextureView,
+    multi_scattering: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+}
+
+impl SkyLuts {
+    fn new(ctx: &GpuContext) -> Self {
+        let luts = crate::sky::luts();
+        let upload = |label: &str, lut: &crate::sky::Lut| {
+            ctx.device
+                .create_texture_with_data(
+                    &ctx.queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some(label),
+                        size: wgpu::Extent3d {
+                            width: lut.width,
+                            height: lut.height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    &lut.to_rgba16f(),
+                )
+                .create_view(&Default::default())
+        };
+        Self {
+            transmittance: upload("sky transmittance", &luts.transmittance),
+            multi_scattering: upload("sky multiple scattering", &luts.multi_scattering),
+            sampler: ctx.device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("sky lut"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+        }
+    }
+}
+
 /// Offscreen output format (sRGB-encoded RGBA8).
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -210,6 +333,12 @@ pub struct Renderer {
     overlay_size: (u32, u32),
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
+    shadow: ShadowMaps,
+    shadow_sampler: wgpu::Sampler,
+    sky_luts: SkyLuts,
+    /// [`MAX_CASCADES`] cascade matrices at [`CASCADE_STRIDE`].
+    cascade_buffer: wgpu::Buffer,
+    cascade_bind_group: wgpu::BindGroup,
     tonemap_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
     targets: Option<Targets>,
@@ -259,12 +388,41 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame"),
-            layout: &pipelines.frame_layout,
+        let shadow = ShadowMaps::new(device, options.shadows);
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let sky_luts = SkyLuts::new(&ctx);
+        let frame_bind_group = Self::frame_bind_group(
+            device,
+            &pipelines,
+            &frame_buffer,
+            &shadow.array_view,
+            &shadow_sampler,
+            &sky_luts,
+        );
+        let cascade_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shadow cascades"),
+            size: CASCADE_STRIDE * MAX_CASCADES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let cascade_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow cascade"),
+            layout: &pipelines.cascade_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: frame_buffer.as_entire_binding(),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &cascade_buffer,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(std::mem::size_of::<CascadeUniforms>() as u64),
+                }),
             }],
         });
         let tonemap_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -302,6 +460,11 @@ impl Renderer {
             ),
             frame_buffer,
             frame_bind_group,
+            shadow,
+            shadow_sampler,
+            sky_luts,
+            cascade_buffer,
+            cascade_bind_group,
             tonemap_buffer,
             instance_buffer,
             targets: None,
@@ -319,6 +482,73 @@ impl Renderer {
     /// MSAA sample count actually used.
     pub fn msaa_samples(&self) -> u32 {
         self.samples
+    }
+
+    /// Sun shadow settings in use (clamped to what is supported).
+    pub fn shadow_settings(&self) -> ShadowSettings {
+        self.shadow.settings
+    }
+
+    /// Changes the sun shadow quality; reallocates the shadow map when its size or cascade
+    /// count changes.
+    pub fn set_shadow_settings(&mut self, settings: ShadowSettings) {
+        let settings = settings.clamped();
+        let old = self.shadow.settings;
+        if (old.cascades, old.resolution, old.enabled())
+            == (settings.cascades, settings.resolution, settings.enabled())
+        {
+            self.shadow.settings = settings;
+            return;
+        }
+        self.shadow = ShadowMaps::new(&self.ctx.device, settings);
+        self.frame_bind_group = Self::frame_bind_group(
+            &self.ctx.device,
+            &self.pipelines,
+            &self.frame_buffer,
+            &self.shadow.array_view,
+            &self.shadow_sampler,
+            &self.sky_luts,
+        );
+    }
+
+    fn frame_bind_group(
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        frame_buffer: &wgpu::Buffer,
+        shadow_view: &wgpu::TextureView,
+        shadow_sampler: &wgpu::Sampler,
+        sky: &SkyLuts,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("frame"),
+            layout: &pipelines.frame_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&sky.transmittance),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&sky.multi_scattering),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&sky.sampler),
+                },
+            ],
+        })
     }
 
     /// Counters of the last frame.
@@ -359,6 +589,7 @@ impl Renderer {
             vertices,
             indices,
             index_count: mesh.indices.len() as u32,
+            bounds: Aabb::from_points(mesh.positions.iter().copied()),
         }))
     }
 
@@ -717,15 +948,20 @@ impl Renderer {
         let start = Instant::now();
         self.ensure_targets(width, height);
 
-        // Resolve handles and order draws.
+        // Resolve handles and order draws; collect the shadow casters' extent.
         let mut items = Vec::with_capacity(frame.instances.len());
+        let mut casters = Aabb::EMPTY;
         for inst in frame.instances {
             let mat = self
                 .materials
                 .get(inst.material)
                 .ok_or_else(|| RenderError::StaleHandle(format!("{:?}", inst.material)))?;
-            if self.meshes.get(inst.mesh).is_none() {
-                return Err(RenderError::StaleHandle(format!("{:?}", inst.mesh)));
+            let mesh = self
+                .meshes
+                .get(inst.mesh)
+                .ok_or_else(|| RenderError::StaleHandle(format!("{:?}", inst.mesh)))?;
+            if mat.pass != PassKind::Blend {
+                casters = casters.union(mesh.bounds.transformed(inst.transform));
             }
             items.push(DrawItem {
                 key: PipelineKey {
@@ -739,27 +975,49 @@ impl Renderer {
         }
         let camera = frame.camera;
         let (transforms, batches) = build_batches(&items, camera.position);
+        let aspect = width as f32 / height as f32;
+        let lighting = &frame.lighting;
+        let cascades = if lighting.sun_color.max_element() > 0.0 {
+            fit_cascades(
+                &camera,
+                aspect,
+                lighting.direction_to_sun,
+                &self.shadow.settings,
+                casters,
+            )
+        } else {
+            Vec::new()
+        };
 
         // Upload per-frame data.
         let device = &self.ctx.device;
         let queue = &self.ctx.queue;
-        let aspect = width as f32 / height as f32;
         queue.write_buffer(
             &self.frame_buffer,
             0,
             bytemuck::bytes_of(&FrameUniforms::new(
-                camera.view_projection(aspect),
-                camera.position,
-                &frame.lighting,
+                &camera,
+                aspect,
+                lighting,
+                &cascades,
+                self.shadow.settings.resolution,
             )),
         );
+        for (i, c) in cascades.iter().enumerate() {
+            let u = CascadeUniforms {
+                view_proj: c.view_proj.to_cols_array_2d(),
+                _pad: [[0.0; 4]; 12],
+            };
+            queue.write_buffer(
+                &self.cascade_buffer,
+                i as u64 * CASCADE_STRIDE,
+                bytemuck::bytes_of(&u),
+            );
+        }
         queue.write_buffer(
             &self.tonemap_buffer,
             0,
-            bytemuck::bytes_of(&TonemapUniforms::new(
-                frame.lighting.exposure,
-                self.overlay_size,
-            )),
+            bytemuck::bytes_of(&TonemapUniforms::new(lighting.exposure, self.overlay_size)),
         );
         let raw: Vec<InstanceRaw> = transforms.into_iter().map(InstanceRaw::new).collect();
         let needed = (raw.len() * std::mem::size_of::<InstanceRaw>()) as u64;
@@ -771,9 +1029,66 @@ impl Renderer {
             queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&raw));
         }
 
-        let targets = self.targets.as_ref().expect("targets created above");
-        let bg = frame.lighting.background;
         let mut stats = FrameStats::default();
+
+        // Shadow cascades: depth only, opaque and masked casters.
+        for (i, layer) in self
+            .shadow
+            .layer_views
+            .iter()
+            .take(cascades.len())
+            .enumerate()
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow cascade"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: layer,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(
+                0,
+                &self.cascade_bind_group,
+                &[(i as u64 * CASCADE_STRIDE) as u32],
+            );
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            let mut current: Option<PipelineKey> = None;
+            let mut current_material = None;
+            for b in &batches {
+                let Some(pipeline) = self.pipelines.shadow(b.key) else {
+                    continue;
+                };
+                if current != Some(b.key) {
+                    pass.set_pipeline(pipeline);
+                    current = Some(b.key);
+                    current_material = None;
+                }
+                if b.key.pass == PassKind::Mask && current_material != Some(b.material) {
+                    let m = self.materials.get(b.material).expect("checked above");
+                    pass.set_bind_group(1, &m.bind_group, &[]);
+                    current_material = Some(b.material);
+                }
+                let mesh = self.meshes.get(b.mesh).expect("checked above");
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
+                stats.shadow_draw_calls += 1;
+            }
+            stats.shadow_cascades += 1;
+        }
+
+        // Forward: opaque and masked geometry, then the sky behind it, then blended geometry.
+        let targets = self.targets.as_ref().expect("targets created above");
+        let (clear, sky) = match lighting.background {
+            Background::Color(c) => (c, false),
+            Background::Sky(_) => (glam::Vec3::ZERO, true),
+        };
         {
             let (view, resolve) = match &targets.hdr_msaa {
                 Some(msaa) => (msaa, Some(&targets.hdr)),
@@ -787,9 +1102,9 @@ impl Renderer {
                     resolve_target: resolve,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(bg.x),
-                            g: f64::from(bg.y),
-                            b: f64::from(bg.z),
+                            r: f64::from(clear.x),
+                            g: f64::from(clear.y),
+                            b: f64::from(clear.z),
                             a: 1.0,
                         }),
                         store: if resolve.is_some() {
@@ -811,9 +1126,18 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.frame_bind_group, &[]);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            let first_blend = batches
+                .iter()
+                .position(|b| b.key.pass == PassKind::Blend)
+                .unwrap_or(batches.len());
             let mut current: Option<PipelineKey> = None;
             let mut current_material = None;
-            for b in &batches {
+            for (i, b) in batches.iter().enumerate() {
+                if i == first_blend && sky {
+                    pass.set_pipeline(self.pipelines.sky());
+                    pass.draw(0..3, 0..1);
+                    current = None;
+                }
                 if current != Some(b.key) {
                     pass.set_pipeline(self.pipelines.forward(b.key));
                     current = Some(b.key);
@@ -830,6 +1154,10 @@ impl Renderer {
                 stats.draw_calls += 1;
                 stats.instances += b.instances.len() as u32;
                 stats.triangles += u64::from(mesh.index_count / 3) * b.instances.len() as u64;
+            }
+            if first_blend == batches.len() && sky {
+                pass.set_pipeline(self.pipelines.sky());
+                pass.draw(0..3, 0..1);
             }
         }
         let tonemap_bg = &targets.tonemap_bind_group;

@@ -33,9 +33,13 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
   - Model search: `Ctrl+F` or `/` searches every `.dat`; `Enter` swaps the model in.
   - Overlay: an 8×8 text overlay (`font8x8`, ADR 0011).
   - Model loading for swaps runs on a worker thread, with results posted as winit user events.
-  - Not tried in a live window yet: mouse look, fly movement, the search box and the
-    background swap. Only the F1 panel was checked, through `--show-controls` in a headless
-    screenshot.
+  - Tried interactively by the user: everything works.
+  - Light: sun keys `[`/`]` and `-`/`=`, `B` sky or flat background, `H` shadows; flags
+    `--sun-azimuth`, `--sun-elevation`, `--no-sky`, `--exposure`, `--shadows`,
+    `--shadow-resolution`, `--shadow-distance`.
+- **Renderer v2:** cascaded sun shadows (`opensh-render/src/shadow.rs`) and a physically
+  based sky (`sky.rs` + `shaders/sky.wgsl`, one model in two copies that must stay in step)
+  with `Lighting::daylight`. Details in `documentation/rendering.md` ("Shadows", "Sky").
 - **Formats:** every file of stock, OAE and GWX parses.
   - The typed controller reader decodes everything; all 12,328 stock property trees match
     the notes exactly.
@@ -51,12 +55,10 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
 
 ## Next steps (from `documentation/status.md`)
 
-1. Try the viewer interactively. Fix whatever doesn't work in fly mode, the search or the
-   overlay.
-   - Model swaps from the search now load on a worker thread (`opensh-viewer/src/worker.rs`).
-     Check in a live window that the view stays responsive during a swap.
-2. First ADR 0009 render passes: shadows and sky. Then a small frame graph once there are
-   about 4 passes (see the design notes in `rendering.md`).
+1. Auto-exposure (histogram compute pass): with the physical sky, shaded sides are dark at
+   exposure 1 (`--exposure` is the stand-in). Add the small frame graph first: there are
+   three passes now (design notes in `rendering.md`, "Path to ADR 0009").
+2. Shadow polish when needed: cascade blending, per-cascade culling.
 3. Node animation from the controller tracks (`opensh_formats::controllers`, `notes/formats/anm.md`).
 4. Phase 2: world. Terrain, coastlines, ocean, sky and weather, world coordinates
    (`notes/content/world.md`), following ADR 0013.

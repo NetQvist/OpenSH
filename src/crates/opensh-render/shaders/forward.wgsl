@@ -1,8 +1,9 @@
 // Forward pass: lit, textured meshes into the HDR target (documentation/rendering.md).
 //
 // Shading v1: Lambert diffuse + GGX specular (Smith height-correlated visibility, Schlick
-// Fresnel) from one directional sun, plus a hemispheric ambient term for diffuse and a
-// matching rough environment estimate for specular. Light maps multiply the diffuse part.
+// Fresnel) from one directional sun, shadowed by cascaded shadow maps (3x3 PCF), plus a
+// hemispheric ambient term for diffuse and a matching rough environment estimate for
+// specular. Light maps multiply the diffuse part.
 
 // 0 = opaque, 1 = mask (alpha test), 2 = blend (premultiplied output).
 override ALPHA_MODE: u32 = 0u;
@@ -10,16 +11,7 @@ override ALPHA_MODE: u32 = 0u;
 // of discarding, which anti-aliases cut-out edges.
 override ALPHA_TO_COVERAGE: bool = false;
 
-struct Frame {
-    view_proj: mat4x4<f32>,
-    camera_pos: vec4<f32>,
-    // xyz: unit direction towards the sun.
-    sun_dir: vec4<f32>,
-    sun_color: vec4<f32>,
-    sky_color: vec4<f32>,
-    ground_color: vec4<f32>,
-};
-@group(0) @binding(0) var<uniform> frame: Frame;
+// Group 0 (`frame`, shadow map) comes from frame.wgsl, prepended by the renderer.
 
 struct Material {
     base_color: vec4<f32>,
@@ -90,6 +82,46 @@ fn hemisphere(dir_y: f32) -> vec3<f32> {
     return mix(frame.ground_color.rgb, frame.sky_color.rgb, clamp(dir_y * 0.5 + 0.5, 0.0, 1.0));
 }
 
+// Sun visibility in [0, 1] at `world_pos` with geometric normal `n` (towards the sun side
+// when lit). The receiver is offset along the normal by about a texel, more at grazing
+// angles, to avoid self-shadowing acne without a large depth bias.
+fn sun_shadow(world_pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> f32 {
+    let count = u32(frame.shadow_params.x);
+    if count == 0u {
+        return 1.0;
+    }
+    let depth = dot(world_pos - frame.camera_pos.xyz, frame.camera_forward.xyz);
+    var c = count;
+    for (var i = 0u; i < count; i++) {
+        if depth < frame.cascade_far[i] {
+            c = i;
+            break;
+        }
+    }
+    if c >= count {
+        return 1.0;
+    }
+    let slope = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
+    let offset = n * frame.cascade_texel[c] * (0.75 + 1.5 * slope);
+    let p = frame.shadow_matrices[c] * vec4<f32>(world_pos + offset, 1.0);
+    let uv = p.xy * vec2<f32>(0.5, -0.5) + 0.5;
+    let reference = clamp(p.z, 0.0, 1.0);
+    let texel = frame.shadow_params.y;
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let o = vec2<f32>(f32(x), f32(y)) * texel;
+            lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + o, c, reference);
+        }
+    }
+    lit /= 9.0;
+    // Fade out towards the end of the last cascade.
+    let fade_start = frame.shadow_params.z;
+    let end = frame.cascade_far[count - 1u];
+    let fade = clamp((depth - fade_start) / max(end - fade_start, 1e-3), 0.0, 1.0);
+    return mix(lit, 1.0, fade);
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let base = material.base_color * textureSample(base_tex, base_samp, in.uv0);
@@ -131,7 +163,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let f = f_schlick(f0, v_dot_h);
     let specular = d_ggx(n_dot_h, a2) * v_smith_ggx_correlated(n_dot_v, n_dot_l, a2) * f;
     let diffuse = (vec3<f32>(1.0) - f) * diffuse_color / PI;
-    let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l;
+    var shadow = 1.0;
+    if n_dot_l > 0.0 {
+        shadow = sun_shadow(in.world_pos, n, n_dot_l);
+    }
+    let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow;
 
     // Hemispheric ambient: diffuse from the normal, specular from the (roughness-blurred)
     // reflection direction.

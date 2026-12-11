@@ -2,6 +2,7 @@
 //! with an orbit camera. Thin: argument parsing and wiring; logic lives in `opensh-render`.
 
 mod library;
+mod light;
 mod ui;
 mod window;
 mod worker;
@@ -14,7 +15,10 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
-use opensh_render::{BackendChoice, ContextOptions, Renderer, RendererOptions, SceneDesc, demo};
+use opensh_render::{
+    BackendChoice, ContextOptions, FrameDesc, Renderer, RendererOptions, SceneDesc, ShadowSettings,
+    demo,
+};
 
 /// Command-line arguments.
 #[derive(Debug, Parser)]
@@ -70,6 +74,48 @@ pub struct Args {
     /// Window mode: start in the first-person fly camera (Tab switches).
     #[arg(long)]
     fly: bool,
+    /// Sun compass azimuth in degrees (0 = towards −Z, 90 = towards +X).
+    #[arg(long, default_value_t = 150.0, allow_negative_numbers = true)]
+    sun_azimuth: f32,
+    /// Sun elevation in degrees above the horizon (negative: twilight or night).
+    #[arg(long, default_value_t = 40.0, allow_negative_numbers = true)]
+    sun_elevation: f32,
+    /// Flat background colour instead of the atmosphere.
+    #[arg(long)]
+    no_sky: bool,
+    /// Exposure multiplier before tonemapping (a stand-in until auto-exposure).
+    #[arg(long, default_value_t = 1.0)]
+    exposure: f32,
+    /// Sun shadow cascades (0 = shadows off, at most 4).
+    #[arg(long, default_value_t = 4)]
+    shadows: u32,
+    /// Shadow map size per cascade in texels.
+    #[arg(long, default_value_t = 2048)]
+    shadow_resolution: u32,
+    /// Shadows end at this distance from the camera in metres.
+    #[arg(long, default_value_t = 400.0)]
+    shadow_distance: f32,
+}
+
+impl Args {
+    /// The sun and background the flags ask for.
+    fn sun(&self) -> light::Sun {
+        light::Sun::new(
+            self.sun_azimuth,
+            self.sun_elevation,
+            !self.no_sky,
+            self.exposure,
+        )
+    }
+
+    fn shadow_settings(&self) -> ShadowSettings {
+        ShadowSettings {
+            cascades: self.shadows,
+            resolution: self.shadow_resolution,
+            distance: self.shadow_distance,
+            ..ShadowSettings::default()
+        }
+    }
 }
 
 /// Builds the starting scene and, when data roots are given, the model library used to
@@ -112,6 +158,7 @@ fn renderer_options(args: &Args) -> RendererOptions {
             allow_fallback: true,
         },
         msaa_samples: args.msaa,
+        shadows: args.shadow_settings(),
     }
 }
 
@@ -178,12 +225,16 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
         };
         renderer.set_overlay(Some(&ui.draw(args.width, args.height)));
     }
+    let frame = FrameDesc {
+        lighting: args.sun().lighting(),
+        ..scene.frame(camera)
+    };
     let t2 = Instant::now();
-    let image = renderer.render_image(&scene.frame(camera), args.width, args.height)?;
+    let image = renderer.render_image(&frame, args.width, args.height)?;
     let first = t2.elapsed();
     // A second frame shows steady-state cost (targets and pipelines already exist).
     let t3 = Instant::now();
-    let again = renderer.render_image(&scene.frame(camera), args.width, args.height)?;
+    let again = renderer.render_image(&frame, args.width, args.height)?;
     let second = t3.elapsed();
     if again != image {
         tracing::warn!("two renders of the same frame differ (non-deterministic output)");
@@ -201,8 +252,14 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
         stats.cpu_micros as f64 / 1e3,
     );
     println!(
-        "frame: {} draw calls, {} instances, {} triangles, {}x{}",
-        stats.draw_calls, stats.instances, stats.triangles, image.width, image.height
+        "frame: {} draw calls, {} instances, {} triangles, {}x{}; shadows: {} cascades, {} draw calls",
+        stats.draw_calls,
+        stats.instances,
+        stats.triangles,
+        image.width,
+        image.height,
+        stats.shadow_cascades,
+        stats.shadow_draw_calls
     );
     println!("wrote {}", out.display());
     Ok(())

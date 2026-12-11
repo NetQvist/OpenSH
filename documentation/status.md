@@ -22,6 +22,11 @@
   Vulkan, HDR forward, MSAA, reverse-Z) and `opensh-viewer`. The stock Type VIIC renders
   headless with tower, deck gun and flak mounted: 39,650 triangles, scene build 0.69 s,
   frame 1.2 ms (RTX 4090).
+- Viewer (2026-12-11): first-person fly camera, F1 controls list, model search with
+  background loading on a worker thread; tried interactively in a live window.
+- Renderer v2 (2026-12-11): cascaded sun shadow maps and a physically based sky (Hillaire
+  atmosphere with transmittance and multiple-scattering tables) with matching daylight
+  (`Lighting::daylight`); viewer sun keys and flags (`documentation/rendering.md`).
 
 ## Next
 Phase 1 of `roadmap.md` (video playback, multiplayer and the mission editor are later
@@ -33,6 +38,7 @@ phases, but the roadmap lists what must be designed for them now).
 3. ~~First parsers: `.tga`, `.cfg`, the container and scene records~~ done.
 4. ~~`opensh-assets`: unit assembly~~ done.
 5. ~~`opensh-render` + `opensh-viewer`: headless render of a stock U-boat (milestone)~~ done.
-6. Phase 1 remainder: try the viewer interactively (fly mode, search, overlay and the
-   background model swap have not been driven in a live window yet), first ADR 0009 passes
-   (shadows, sky), node animation from the controller tracks; then Phase 2 (world).
+6. Phase 1 remainder: ~~try the viewer interactively~~ done; ~~first ADR 0009 passes
+   (shadows, sky)~~ done; auto-exposure (the physically based sky makes shaded sides dark at
+   exposure 1); a small frame graph before the next pass; node animation from the
+   controller tracks; then Phase 2 (world).

@@ -10,6 +10,7 @@ use glam::{Mat4, Vec2, Vec3, Vec4};
 use thiserror::Error;
 
 use crate::bounds::Aabb;
+use crate::sky::SkyDesc;
 
 /// Invalid CPU-side input (mesh, texture, material or instance).
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -352,8 +353,8 @@ pub struct Lighting {
     pub sky_color: Vec3,
     /// Ambient radiance from below (linear RGB).
     pub ground_color: Vec3,
-    /// Clear colour for empty pixels (linear RGB, HDR).
-    pub background: Vec3,
+    /// What empty pixels show.
+    pub background: Background,
     /// Exposure multiplier applied before tonemapping.
     pub exposure: f32,
 }
@@ -366,10 +367,19 @@ impl Default for Lighting {
             sun_color: Vec3::new(3.2, 3.0, 2.7),
             sky_color: Vec3::new(0.32, 0.40, 0.52),
             ground_color: Vec3::new(0.12, 0.11, 0.10),
-            background: Vec3::new(0.35, 0.45, 0.60),
+            background: Background::Color(Vec3::new(0.35, 0.45, 0.60)),
             exposure: 1.0,
         }
     }
+}
+
+/// What the pixels no geometry covers show.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Background {
+    /// A constant colour (linear RGB, HDR). The cheap path.
+    Color(Vec3),
+    /// The physically based sky ([`crate::sky`]), lit by the same sun direction.
+    Sky(SkyDesc),
 }
 
 /// One placed object in a [`SceneDesc`], referencing scene-local indices.

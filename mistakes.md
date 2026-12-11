@@ -18,4 +18,10 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
-_None._
+### 2026-12-11 — Python edits wrote CRLF line endings
+- What happened: files edited with a Python script (`open(p, 'w')`) on Windows came out
+  with CRLF line endings; git warned that it would normalise them.
+- Cause: Python's text mode translates `\n` to the platform line ending on write.
+- Fix: converted the touched files back to LF before committing.
+- Prevention / migrated to: open files with `newline=''` in edit scripts (read and write),
+  or use the Edit tool; migrate to `instructions/tools.md` if it happens again.
