@@ -13,3 +13,5 @@ new one. Name: `NNNN-short-title.md`.
 | 0006 | Workspace layout: layered libraries, thin executables, headless tools | Accepted (planned) |
 | 0007 | Gameplay-level public sources allowed (amends 0005) | Accepted |
 | 0008 | Aspect ratios (4:3–21:9) and 2D UI scaling | Accepted |
+| 0009 | Modern renderer: improve on the original (amends 0001) | Accepted |
+| 0010 | Multithreaded engine, robust high time compression | Accepted |

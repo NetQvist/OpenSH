@@ -1,6 +1,6 @@
 # 0001 — Rust + wgpu, Vulkan first
 
-**Status:** Accepted (2026-12-11)
+**Status:** Accepted (2026-12-11); the look is amended by 0009 (modern renderer).
 
 **Context:** The original is a 32-bit Direct3D 9 era engine. We want a modern, safe, portable
 64-bit reimplementation.

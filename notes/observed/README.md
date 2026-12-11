@@ -20,4 +20,5 @@ branding or third-party overlays visible.
 | `museum.md` | Museum 3D unit viewer: layout, categories, unit stats. |
 | `exterior-rendering.md` | External view as a rendering reference: water, sky, wakes, underwater, models. |
 | `environment.md` | Day/dusk/night/dawn and underwater looks, sampled colours vs the environment colour tables. |
+| `time-compression.md` | Time compression limits and the original's problems above ×1024. |
 | `storm.md` | Heavy storm (user screenshots, install not recorded): sea state, rain, foam, haze. |

@@ -3,8 +3,14 @@
 - Use `wgpu`; request the Vulkan backend by default, allow override (`--backend dx12|gl`) for
   debugging. Never depend on Vulkan-only features without a fallback note in documentation.
 - WGSL shaders live next to the render crate in `shaders/`.
-- The original targeted Direct3D 9 fixed-function/SM2-era hardware: reproduce the *look* from
-  data (materials, textures, configs) and observation, not from shader code in binaries.
+- OpenSH improves on the original's look (ADR 0009): modern HDR/PBR rendering, ocean, sky,
+  shadows, weather, all from the original assets plus procedural/locally generated data.
+  Observations of the original guide art direction (mood, colours, proportions), not pixel
+  identity. Never use shader code or anything else from the original binaries.
+- Gameplay visibility (fog/night/weather detection) is decided by the simulation, not the
+  renderer; visuals must match it.
+- Every feature has quality settings and a cheap/off path; Vulkan-only features need a
+  fallback.
 - Keep render code separate from parsing: parsers output plain CPU-side structs, the renderer
   uploads them.
 - Every visual tool has a headless mode: deterministic frame (fixed size/camera/time),

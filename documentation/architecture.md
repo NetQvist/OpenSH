@@ -25,5 +25,9 @@ Design principles:
 - Like OpenMW, the engine is data-driven and the original data stays the source of truth;
   OpenSH ships no original content.
 - Executables are thin; all reusable logic is in libraries.
+- Faithful gameplay and data, improved visuals (`decisions/0009-modern-renderer.md`).
+- Multithreaded: job system, separate simulation/render/audio threads, fixed-step
+  deterministic simulation handing immutable snapshots to the renderer, multi-rate
+  simulation for robust high time compression (`decisions/0010-multithreaded-engine.md`).
 - Nothing requires a window: render, audio and simulation have headless paths, and every
   visual tool can render deterministically to PNG for screenshot checks.
