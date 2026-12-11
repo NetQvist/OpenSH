@@ -32,6 +32,7 @@ add it here in the same change; remove rules that no longer hold.
 | Debug/tool text and panels over a frame | `overlay::OverlayCanvas` + `Renderer::set_overlay` | `opensh-render` |
 | First-person camera | `camera::FlyCamera` (`from_orbit`/`to_orbit`) | `opensh-render` |
 | Engine-neutral render input, screenshot image | `scene::SceneDesc`, `RgbaImage` | `opensh-render` |
+| Background loading with one owner thread, newest request wins | `worker::LoadWorker` (viewer; move to a shared crate when a second crate needs it) | `opensh-viewer` |
 | Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |
 | Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_formats.rs` (to become a shared test-support crate once a third crate needs it) | — |
 

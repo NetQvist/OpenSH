@@ -1,5 +1,9 @@
 //! The viewer's model library: the data roots, the list of every model file (`.dat`) in
 //! them, substring search over that list, and loading one model or unit as a render scene.
+//!
+//! Split in two so loading can run on a worker thread (ADR 0010) while the window keeps
+//! searching: [`ModelIndex`] (the file list, main thread) and [`ModelLoader`] (data roots
+//! and asset cache, owned by whichever thread loads).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -12,16 +16,30 @@ use opensh_vfs::Vfs;
 
 use crate::Args;
 
-/// Data roots plus a shared asset cache (textures and parsed files are reused across loads).
+/// The model index and loader for the data roots.
 #[derive(Debug)]
 pub struct ModelLibrary {
-    vfs: Vfs,
-    cache: AssetCache,
-    options: UnitOptions,
-    /// Virtual paths of all `.dat` files, sorted.
+    /// Every model file, for search.
+    pub index: ModelIndex,
+    /// Loads models from the data roots.
+    pub loader: ModelLoader,
+}
+
+/// Virtual paths of every model file (`.dat`) in the data roots.
+#[derive(Debug)]
+pub struct ModelIndex {
+    /// Sorted.
     paths: Vec<String>,
     /// Lower-case copies of `paths` for searching.
     lower: Vec<String>,
+}
+
+/// Data roots plus a shared asset cache (textures and parsed files are reused across loads).
+#[derive(Debug)]
+pub struct ModelLoader {
+    vfs: Vfs,
+    cache: AssetCache,
+    options: UnitOptions,
 }
 
 impl ModelLibrary {
@@ -42,18 +60,21 @@ impl ModelLibrary {
             .collect();
         let lower = paths.iter().map(|p| p.to_lowercase()).collect();
         Ok(Some(Self {
-            vfs,
-            cache: AssetCache::new(),
-            options: UnitOptions {
-                date: args.date,
-                loadout: args.loadout.clone(),
-                ..UnitOptions::default()
+            index: ModelIndex { paths, lower },
+            loader: ModelLoader {
+                vfs,
+                cache: AssetCache::new(),
+                options: UnitOptions {
+                    date: args.date,
+                    loadout: args.loadout.clone(),
+                    ..UnitOptions::default()
+                },
             },
-            paths,
-            lower,
         }))
     }
+}
 
+impl ModelIndex {
     /// Number of model files.
     pub fn len(&self) -> usize {
         self.paths.len()
@@ -64,7 +85,9 @@ impl ModelLibrary {
     pub fn search(&self, query: &str) -> Vec<&str> {
         search(&self.paths, &self.lower, query)
     }
+}
 
+impl ModelLoader {
     /// Loads a model or unit (equipment from its `.eqp` mounted) as a scene.
     pub fn load(&mut self, path: &str) -> Result<SceneDesc> {
         let start = Instant::now();

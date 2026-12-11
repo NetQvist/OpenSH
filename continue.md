@@ -32,8 +32,10 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
   - Help: F1 lists every control.
   - Model search: `Ctrl+F` or `/` searches every `.dat`; `Enter` swaps the model in.
   - Overlay: an 8×8 text overlay (`font8x8`, ADR 0011).
-  - Not tried in a live window yet: mouse look, fly movement and the search box. Only the
-    F1 panel was checked, through `--show-controls` in a headless screenshot.
+  - Model loading for swaps runs on a worker thread, with results posted as winit user events.
+  - Not tried in a live window yet: mouse look, fly movement, the search box and the
+    background swap. Only the F1 panel was checked, through `--show-controls` in a headless
+    screenshot.
 - **Formats:** every file of stock, OAE and GWX parses.
   - The typed controller reader decodes everything; all 12,328 stock property trees match
     the notes exactly.
@@ -45,14 +47,14 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
   - 0013: simulation math: `f64` world positions with origin-relative `f32` hot math, fixed
     step with integer ticks, reproducible results, no fast-math.
 - **Git:** `main` equals `origin/main`. History was rewritten and force-pushed today, so
-  re-clone or reset any older copy. `.vs/` (Visual Studio) is untracked and should go in
-  `.gitignore`.
+  re-clone or reset any older copy.
 
 ## Next steps (from `documentation/status.md`)
 
 1. Try the viewer interactively. Fix whatever doesn't work in fly mode, the search or the
    overlay.
-   - Model loading blocks for about 0.7 s; move it to a background job (ADR 0010).
+   - Model swaps from the search now load on a worker thread (`opensh-viewer/src/worker.rs`).
+     Check in a live window that the view stays responsive during a swap.
 2. First ADR 0009 render passes: shadows and sky. Then a small frame graph once there are
    about 4 passes (see the design notes in `rendering.md`).
 3. Node animation from the controller tracks (`opensh_formats::controllers`, `notes/formats/anm.md`).

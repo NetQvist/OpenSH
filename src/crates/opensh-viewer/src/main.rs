@@ -4,6 +4,7 @@
 mod library;
 mod ui;
 mod window;
+mod worker;
 
 use library::ModelLibrary;
 
@@ -80,7 +81,7 @@ fn build_scene(args: &Args) -> Result<(SceneDesc, Option<ModelLibrary>)> {
     }
     match (&args.unit, library.as_mut()) {
         (Some(unit), Some(lib)) => {
-            let scene = lib.load(unit)?;
+            let scene = lib.loader.load(unit)?;
             Ok((scene, library))
         }
         (Some(_), None) => bail!("no data root: pass --data <dir> or set OPENSH_DATA"),

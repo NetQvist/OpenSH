@@ -33,5 +33,6 @@ phases, but the roadmap lists what must be designed for them now).
 3. ~~First parsers: `.tga`, `.cfg`, the container and scene records~~ done.
 4. ~~`opensh-assets`: unit assembly~~ done.
 5. ~~`opensh-render` + `opensh-viewer`: headless render of a stock U-boat (milestone)~~ done.
-6. Phase 1 remainder: windowed unit viewing with a unit picker, first ADR 0009 passes
+6. Phase 1 remainder: try the viewer interactively (fly mode, search, overlay and the
+   background model swap have not been driven in a live window yet), first ADR 0009 passes
    (shadows, sky), node animation from the controller tracks; then Phase 2 (world).

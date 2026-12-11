@@ -3,8 +3,9 @@
 //!
 //! Redraws only on input, and continuously while a movement key is held (or with
 //! `--exit-after-frames`). Fly movement uses the real frame time, so speeds are in metres
-//! per second whatever the frame rate. A model chosen in the search is loaded after the
-//! frame showing "loading" has been presented.
+//! per second whatever the frame rate. A model chosen in the search loads on a worker
+//! thread ([`crate::worker`]); the window stays responsive and the result arrives as a user
+//! event, which uploads it and swaps it in. A newer choice supersedes an older one.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -18,13 +19,17 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{
     DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
 };
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::Args;
-use crate::library::ModelLibrary;
+use crate::library::{ModelIndex, ModelLibrary};
 use crate::ui::{Search, Ui};
+use crate::worker::{Done, LoadWorker};
+
+/// A finished background load, posted to the event loop.
+type Loaded = Done<SceneDesc>;
 
 /// Orbit: radians of rotation per pixel of mouse drag.
 const DRAG_SPEED: f32 = 0.005;
@@ -172,15 +177,18 @@ struct Input {
 struct App {
     renderer: Renderer,
     desc: Option<SceneDesc>,
-    library: Option<ModelLibrary>,
+    /// Model files for the search.
+    index: Option<ModelIndex>,
+    /// Loads models off the main thread.
+    loader: Option<LoadWorker>,
+    /// The newest load requested and not yet applied: (id, path).
+    loading: Option<(u64, String)>,
     initial_size: PhysicalSize<u32>,
     start: StartView,
     start_fly: bool,
     running: Option<Running>,
     input: Input,
     ui: Ui,
-    /// Model to load after the next presented frame.
-    pending_load: Option<String>,
     frames: u32,
     exit_after: Option<u32>,
     error: Option<anyhow::Error>,
@@ -291,8 +299,8 @@ impl App {
 
     fn open_search(&mut self) {
         let mut search = Search::default();
-        if let Some(lib) = &self.library {
-            search.results = lib.search("").into_iter().map(String::from).collect();
+        if let Some(index) = &self.index {
+            search.results = index.search("").into_iter().map(String::from).collect();
         }
         self.ui.search = Some(search);
         self.ui.help = false;
@@ -311,9 +319,12 @@ impl App {
         match code {
             Some(KeyCode::Escape) => close = true,
             Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
-                if let Some(path) = search.selection().map(String::from) {
+                if let Some(path) = search.selection().map(String::from)
+                    && let Some(loader) = self.loader.as_mut()
+                {
+                    let id = loader.request(&path);
                     self.ui.message = Some((format!("loading {path} ..."), false));
-                    self.pending_load = Some(path);
+                    self.loading = Some((id, path));
                     close = true;
                 }
             }
@@ -343,8 +354,8 @@ impl App {
                 }
             }
         }
-        if query_changed && let Some(lib) = &self.library {
-            search.results = lib
+        if query_changed && let Some(index) = &self.index {
+            search.results = index
                 .search(&search.query)
                 .into_iter()
                 .map(String::from)
@@ -450,18 +461,22 @@ impl App {
         }
     }
 
-    /// Loads `path` from the library and swaps it in.
-    fn load(&mut self, path: &str) {
-        let Some(lib) = self.library.as_mut() else {
+    /// Uploads a finished background load and swaps it in, unless a newer load was
+    /// requested since.
+    fn loaded(&mut self, done: Loaded) {
+        if self.loading.as_ref().map(|(id, _)| *id) != Some(done.id) {
+            tracing::debug!("dropping superseded load of {}", done.key);
             return;
-        };
+        }
+        self.loading = None;
         let Some(run) = self.running.as_mut() else {
             return;
         };
-        let loaded = lib
-            .load(path)
+        let path = done.key.as_str();
+        let uploaded = done
+            .result
             .and_then(|desc| Ok(self.renderer.upload_scene(&desc)?));
-        match loaded {
+        match uploaded {
             Ok(scene) => {
                 let old = std::mem::replace(&mut run.scene, scene);
                 self.renderer.release_scene(old);
@@ -483,13 +498,17 @@ impl App {
     }
 }
 
-impl ApplicationHandler for App {
+impl ApplicationHandler<Loaded> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.running.is_none()
             && let Err(e) = self.start(event_loop)
         {
             self.fail(event_loop, e);
         }
+    }
+
+    fn user_event(&mut self, _: &ActiveEventLoop, done: Loaded) {
+        self.loaded(done);
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
@@ -607,10 +626,6 @@ impl App {
         } else {
             self.input.last_step = None;
         }
-        // The frame showing "loading ..." is on screen; now do the (blocking) load.
-        if let Some(path) = self.pending_load.take() {
-            self.load(&path);
-        }
     }
 }
 
@@ -621,24 +636,33 @@ pub fn run(
     desc: SceneDesc,
     library: Option<ModelLibrary>,
 ) -> Result<()> {
-    let event_loop = EventLoop::new()?;
-    let open_search = args.unit.is_none() && !args.demo && library.is_some();
+    let event_loop = EventLoop::<Loaded>::with_user_event().build()?;
+    let (index, loader) = match library {
+        Some(lib) => (
+            Some(lib.index),
+            Some(spawn_loader(lib.loader, event_loop.create_proxy())?),
+        ),
+        None => (None, None),
+    };
+    let open_search = args.unit.is_none() && !args.demo && index.is_some();
     let mut ui = Ui {
         help: args.show_controls,
         model: args.unit.clone().unwrap_or_else(|| "demo scene".into()),
-        library_size: library.as_ref().map_or(0, ModelLibrary::len),
+        library_size: index.as_ref().map_or(0, ModelIndex::len),
         ..Ui::default()
     };
-    if open_search && let Some(lib) = &library {
+    if open_search && let Some(index) = &index {
         ui.search = Some(Search {
-            results: lib.search("").into_iter().map(String::from).collect(),
+            results: index.search("").into_iter().map(String::from).collect(),
             ..Search::default()
         });
     }
     let mut app = App {
         renderer,
         desc: Some(desc),
-        library,
+        index,
+        loader,
+        loading: None,
         initial_size: PhysicalSize::new(args.width, args.height),
         start: StartView {
             yaw: args.yaw.to_radians(),
@@ -649,7 +673,6 @@ pub fn run(
         running: None,
         input: Input::default(),
         ui,
-        pending_load: None,
         frames: 0,
         exit_after: args.exit_after_frames,
         error: None,
@@ -659,4 +682,19 @@ pub fn run(
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// Moves the loader onto its worker thread; results are posted to the event loop.
+fn spawn_loader(
+    mut loader: crate::library::ModelLoader,
+    proxy: EventLoopProxy<Loaded>,
+) -> Result<LoadWorker> {
+    LoadWorker::spawn(
+        "model-loader",
+        move |path: &str| loader.load(path),
+        // Fails only when the event loop has closed; the result is then not needed.
+        move |done: Loaded| {
+            let _ = proxy.send_event(done);
+        },
+    )
 }
