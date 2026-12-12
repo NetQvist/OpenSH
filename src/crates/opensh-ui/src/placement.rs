@@ -1,0 +1,356 @@
+//! Canvas → screen mapping for modern displays (ADR 0008).
+//!
+//! The layout data is absolute pixels on a fixed canvas (1024x768 stock, 1920x1080 for the
+//! mods' rebuilt pages) with no anchors. OpenSH places it on any screen from 4:3 to 21:9:
+//!
+//! - **Uniform scale** `s = min(screen_h / canvas_h, screen_w / canvas_w)`; nothing is
+//!   stretched non-uniformly. On screens wider than the canvas this is the height ratio.
+//! - **Screen pages** (all but [`HUD_PAGES`]: menus, TDC, periscopes, crew screens) are
+//!   centred as a whole at their canvas aspect; when the page has its own full-canvas
+//!   backdrop ([`has_backdrop`]) the bars left and right (or above and below) are filled
+//!   with a darkened continuation of its edges (`raster::extend_edges`).
+//! - **HUD pages** ([`HUD_PAGES`], OpenSH data: the in-game HUD and camera overlays) are
+//!   split into their top-level pieces (direct children of the page); each piece gets an
+//!   [`Anchor`] from where it sits on the canvas and keeps its scaled distance to that
+//!   screen edge or corner. Descendants move with their top-level piece. The user's UI
+//!   scale multiplies `s` for HUD pages only.
+//!
+//! Anchor rule (ours, derived from position; per-screen overrides may replace it): per
+//! axis, a piece at least 60 % of the canvas size is centred; otherwise its centre in the
+//! left/top third anchors it to the left/top edge, in the right/bottom third to the
+//! right/bottom edge, else to the centre.
+
+use std::collections::HashMap;
+
+use opensh_formats::menu::{ItemId, ItemKind};
+
+use crate::tree::{Canvas, NodeIndex, Rect, UiTree};
+
+/// The output surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Viewport {
+    /// Width in pixels.
+    pub width: f32,
+    /// Height in pixels.
+    pub height: f32,
+    /// User UI scale for HUD pages (1.0 = fill the height like the original).
+    pub ui_scale: f32,
+}
+
+impl Viewport {
+    /// A viewport with UI scale 1.
+    pub fn new(width: u32, height: u32) -> Viewport {
+        Viewport {
+            width: width as f32,
+            height: height as f32,
+            ui_scale: 1.0,
+        }
+    }
+}
+
+/// Where a piece is attached, per axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Align {
+    /// Left or top edge.
+    Start,
+    /// Screen centre.
+    Center,
+    /// Right or bottom edge.
+    End,
+}
+
+/// A screen anchor: horizontal and vertical attachment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Anchor {
+    /// Horizontal.
+    pub x: Align,
+    /// Vertical.
+    pub y: Align,
+}
+
+impl Anchor {
+    /// The centre anchor (whole-page placement).
+    pub const CENTER: Anchor = Anchor {
+        x: Align::Center,
+        y: Align::Center,
+    };
+
+    /// The anchor our rule derives for a piece at `rect` on `canvas`.
+    pub fn derive(rect: &Rect, canvas: Canvas) -> Anchor {
+        fn axis(start: f32, size: f32, total: f32) -> Align {
+            if size >= 0.6 * total {
+                return Align::Center;
+            }
+            let c = start + size * 0.5;
+            if c < total / 3.0 {
+                Align::Start
+            } else if c > total * 2.0 / 3.0 {
+                Align::End
+            } else {
+                Align::Center
+            }
+        }
+        Anchor {
+            x: axis(rect.x, rect.w, canvas.width),
+            y: axis(rect.y, rect.h, canvas.height),
+        }
+    }
+}
+
+/// How a page is placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageMode {
+    /// Full-screen page, centred whole.
+    Screen,
+    /// Overlay page, pieces anchored to screen edges.
+    Hud,
+}
+
+/// Pages placed as HUD overlays (anchored pieces), by listed name without the `Page`
+/// prefix. Everything else is a screen page, centred whole. This is OpenSH layout data
+/// (ADR 0008: "the anchoring of each original element is data in OpenSH"), not from the
+/// original files: the always-present in-game HUD and the camera/console overlays.
+pub const HUD_PAGES: &[&str] = &[
+    "layout",
+    "console",
+    "event camera",
+    "gui event camera",
+    "gui replay",
+    "interior",
+    "exterior",
+    "effects",
+];
+
+impl PageMode {
+    /// [`PageMode::Hud`] for the pages in [`HUD_PAGES`], else [`PageMode::Screen`].
+    pub fn for_page(tree: &UiTree, page: NodeIndex) -> PageMode {
+        let id = tree.layout.items[page].id.page();
+        let hud = tree
+            .layout
+            .pages
+            .iter()
+            .filter(|p| p.page == id)
+            .any(|p| HUD_PAGES.contains(&normalise_page_name(&p.name).as_str()));
+        if hud { PageMode::Hud } else { PageMode::Screen }
+    }
+}
+
+/// Lower case, `_` as blank, without a leading `page`, single blanks.
+pub fn normalise_page_name(name: &str) -> String {
+    let s = name.trim().to_ascii_lowercase().replace('_', " ");
+    let s = s.strip_prefix("page").unwrap_or(&s);
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// True if a bitmap directly under the page covers 90 % of its canvas in both directions:
+/// the page brings its own backdrop, so the areas beside it are filled with a continuation
+/// of its edges. (Full-canvas bitmaps inside groups are click-capture layers of modal
+/// pop-ups, not backdrops.)
+pub fn has_backdrop(tree: &UiTree, page: NodeIndex) -> bool {
+    backdrop(tree, page).is_some()
+}
+
+/// The backdrop item of a page (see [`has_backdrop`]); the last one in file order, i.e.
+/// the one drawn first.
+pub fn backdrop(tree: &UiTree, page: NodeIndex) -> Option<NodeIndex> {
+    let canvas = tree.canvas(page);
+    tree.nodes[page].children.iter().rev().copied().find(|&i| {
+        let item = &tree.layout.items[i];
+        let bitmap = matches!(
+            item.kind,
+            ItemKind::StaticBitmap | ItemKind::BitmapArray | ItemKind::Movie
+        ) && item.materials.iter().any(Option::is_some);
+        bitmap
+            && tree.nodes[i].rect.is_some_and(|r| {
+                r.w >= 0.9 * canvas.width
+                    && r.h >= 0.9 * canvas.height
+                    && r.x <= 0.05 * canvas.width
+                    && r.y <= 0.05 * canvas.height
+            })
+    })
+}
+
+/// The mapping of one page onto the viewport.
+#[derive(Debug, Clone)]
+pub struct PagePlacement {
+    /// The page's root node.
+    pub page: NodeIndex,
+    /// Its canvas.
+    pub canvas: Canvas,
+    /// Screen or HUD.
+    pub mode: PageMode,
+    /// Canvas pixels → screen pixels.
+    pub scale: f32,
+    /// Screen rectangle of the whole canvas when centred.
+    pub content: Rect,
+    /// Anchor per top-level piece (HUD pages; empty for screen pages).
+    anchors: HashMap<NodeIndex, Anchor>,
+    viewport: Viewport,
+}
+
+impl PagePlacement {
+    /// Places `page` on `viewport`; `overrides` replace derived anchors of top-level
+    /// pieces by item id.
+    pub fn new(
+        tree: &UiTree,
+        page: NodeIndex,
+        viewport: Viewport,
+        overrides: &HashMap<ItemId, Anchor>,
+    ) -> PagePlacement {
+        Self::with_mode(
+            tree,
+            page,
+            viewport,
+            overrides,
+            PageMode::for_page(tree, page),
+        )
+    }
+
+    /// Like [`PagePlacement::new`] with a given mode (e.g. a menu page drawn over a
+    /// full-screen background page follows that page's centred placement).
+    pub fn with_mode(
+        tree: &UiTree,
+        page: NodeIndex,
+        viewport: Viewport,
+        overrides: &HashMap<ItemId, Anchor>,
+        mode: PageMode,
+    ) -> PagePlacement {
+        let canvas = tree.canvas(page);
+        let fit = (viewport.height / canvas.height).min(viewport.width / canvas.width);
+        let scale = match mode {
+            PageMode::Screen => fit,
+            PageMode::Hud => fit * viewport.ui_scale.max(0.1),
+        };
+        let content = Rect::new(
+            (viewport.width - canvas.width * scale) * 0.5,
+            (viewport.height - canvas.height * scale) * 0.5,
+            canvas.width * scale,
+            canvas.height * scale,
+        );
+        let mut anchors = HashMap::new();
+        if mode == PageMode::Hud {
+            for &child in &tree.nodes[page].children {
+                let id = tree.layout.items[child].id;
+                let anchor = overrides.get(&id).copied().or_else(|| {
+                    let rect = piece_rect(tree, child)?;
+                    Some(Anchor::derive(&rect, canvas))
+                });
+                if let Some(a) = anchor {
+                    anchors.insert(child, a);
+                }
+            }
+        }
+        PagePlacement {
+            page,
+            canvas,
+            mode,
+            scale,
+            content,
+            anchors,
+            viewport,
+        }
+    }
+
+    /// The anchor that moves `node` (its top-level piece's), centre for screen pages.
+    pub fn anchor_of(&self, tree: &UiTree, node: NodeIndex) -> Anchor {
+        let mut cur = node;
+        while let Some(p) = tree.nodes[cur].parent {
+            if p == self.page {
+                return self.anchors.get(&cur).copied().unwrap_or(Anchor::CENTER);
+            }
+            cur = p;
+        }
+        Anchor::CENTER
+    }
+
+    /// Maps a canvas rectangle of `node` to the screen.
+    pub fn to_screen(&self, rect: &Rect, anchor: Anchor) -> Rect {
+        let s = self.scale;
+        let place = |pos: f32, total: f32, screen: f32, a: Align| match a {
+            Align::Start => pos * s,
+            Align::End => screen - (total - pos) * s,
+            Align::Center => (screen - total * s) * 0.5 + pos * s,
+        };
+        Rect::new(
+            place(rect.x, self.canvas.width, self.viewport.width, anchor.x),
+            place(rect.y, self.canvas.height, self.viewport.height, anchor.y),
+            rect.w * s,
+            rect.h * s,
+        )
+    }
+}
+
+/// The bounding box of a top-level piece: its own rect, or the union of its descendants'
+/// rects when it has none (groups always have one in the data).
+fn piece_rect(tree: &UiTree, node: NodeIndex) -> Option<Rect> {
+    if let Some(r) = tree.nodes[node].rect {
+        return Some(r);
+    }
+    tree.subtree(node)
+        .into_iter()
+        .filter_map(|i| tree.nodes[i].rect)
+        .reduce(|a, b| {
+            let x = a.x.min(b.x);
+            let y = a.y.min(b.y);
+            Rect::new(
+                x,
+                y,
+                a.right().max(b.right()) - x,
+                a.bottom().max(b.bottom()) - y,
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::CanvasPolicy;
+    use opensh_formats::menu::MenuLayout;
+
+    const HUD: &str = "[Main groups and pages]\r\n1=0A;Page layout\r\n2=0B;Page main\r\n\
+        [G0A I1]\r\nType=1027\r\nItemID=0xA000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G0A I2]\r\nType=1030\r\nItemID=0xA000001\r\nParentID=0xA000000\r\nPos=0,768,100,50\r\nMat 0=a.tga\r\n\
+        [G0A I3]\r\nType=1030\r\nItemID=0xA000002\r\nParentID=0xA000000\r\nPos=924,50,100,50\r\nMat 0=a.tga\r\n\
+        [G0A I4]\r\nType=1030\r\nItemID=0xA000003\r\nParentID=0xA000000\r\nPos=0,100,1024,100\r\nMat 0=a.tga\r\n\
+        [G0B I1]\r\nType=1027\r\nItemID=0xB000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G0B I2]\r\nType=1030\r\nItemID=0xB000001\r\nParentID=0xB000000\r\nPos=0,768,1024,768\r\nMat 0=a.tga\r\n";
+
+    #[test]
+    fn hud_pieces_stick_to_edges() {
+        let t = UiTree::new(MenuLayout::parse(HUD.as_bytes()), CanvasPolicy::Auto);
+        let page = t.page_node(0x0A).unwrap();
+        // 21:9 at 1080 lines: scale 1080/768.
+        let p = PagePlacement::new(&t, page, Viewport::new(2520, 1080), &HashMap::new());
+        assert_eq!(p.mode, PageMode::Hud);
+        let s = 1080.0 / 768.0;
+        let tl = t.node(ItemId(0x0A00_0001)).unwrap();
+        let a = p.anchor_of(&t, tl);
+        assert_eq!((a.x, a.y), (Align::Start, Align::Start));
+        let r = p.to_screen(&t.nodes[tl].rect.unwrap(), a);
+        assert_eq!((r.x, r.y), (0.0, 0.0));
+        let br = t.node(ItemId(0x0A00_0002)).unwrap();
+        let a = p.anchor_of(&t, br);
+        assert_eq!((a.x, a.y), (Align::End, Align::End));
+        let r = p.to_screen(&t.nodes[br].rect.unwrap(), a);
+        assert!((r.right() - 2520.0).abs() < 1e-3 && (r.bottom() - 1080.0).abs() < 1e-3);
+        assert!((r.w - 100.0 * s).abs() < 1e-3);
+        let strip = t.node(ItemId(0x0A00_0003)).unwrap();
+        assert_eq!(p.anchor_of(&t, strip).x, Align::Center);
+    }
+
+    #[test]
+    fn screen_pages_centre_and_fit() {
+        let t = UiTree::new(MenuLayout::parse(HUD.as_bytes()), CanvasPolicy::Auto);
+        let page = t.page_node(0x0B).unwrap();
+        let p = PagePlacement::new(&t, page, Viewport::new(1920, 1080), &HashMap::new());
+        assert_eq!(p.mode, PageMode::Screen);
+        assert!(has_backdrop(&t, page));
+        assert!(!has_backdrop(&t, t.page_node(0x0A).unwrap()));
+        assert_eq!(normalise_page_name(" Page_Career  main"), "career main");
+        assert!((p.content.x - 240.0).abs() < 1e-3 && p.content.w == 1440.0);
+        // A wide canvas on a 4:3 screen fits the width (bars above and below).
+        let wide = UiTree::new(t.layout.clone(), CanvasPolicy::Wide);
+        let p = PagePlacement::new(&wide, page, Viewport::new(1024, 768), &HashMap::new());
+        assert!((p.content.w - 1024.0).abs() < 1e-3 && p.content.y > 0.0);
+    }
+}

@@ -5,7 +5,7 @@
 | **Status** | Likely (structure and coordinates confirmed by statistics; per-key semantics of flags are inferred) |
 | **Provenance** | Plain-text files, read directly; statistics over all items of all three data sets; cross-checked with the font files (`off.md`), the texture headers, and the string files. Hypotheses on parent-relative coordinates and crop rectangles verified numerically (below). No manual/screenshot was needed for structure. |
 | **Files** | `data/Menu/menu_1024_768.ini` (stock 1.1 MB, OAE 1.28 MB, GWX 1.24 MB); `data/Menu/<lang>_menu.txt` (stock en, de; OAE en; GWX en, de, fr); `data/Menu/<lang>_help.txt`; related: `Menu/MouseCurs/Mouse.cfg`, `Menu/cfg/Dials.cfg`. |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-formats::menu` (`MenuLayout::parse`, `StringTable::parse`); tests `real_menu_*` (tests/real_menu.rs). Placement and drawing: `opensh-ui` (`documentation/ui.md`). |
 
 The ini file name carries the stock reference resolution (1024x768). It is the only menu
 layout file in all three data sets (no other resolution variants exist), and the mods keep
@@ -24,8 +24,12 @@ user reported the mods' full-HD UI; confirmed from the bytes 2026-12-12.
   positions, `DrawBBox`, a `Bakground color` (sic) 0x406478FF), `[Fonts]`, `[Settings]`,
   `[Main groups and pages]`, then 2,812 item sections (stock; OAE 3,242; GWX 3,296).
 - Colours are hex RGBA with alpha in the least significant byte (0xRRGGBBAA), e.g. a default
-  of 0xFFFFFFFF, an orange 0xE26522FF, a transparent 0xFFFFFF00. Some are written without
-  alpha (`0x255CFF`, `0xFF`): treat as 0x00RRGGBB with full alpha (Unknown; very rare).
+  of 0xFFFFFFFF, an orange 0xE26522FF, a transparent 0xFFFFFF00. Short values are plain
+  numbers, not padded (Likely, 2026-12-12): `0xFF` (stock 103 `Color` + 184 `StatesColors`
+  entries) is opaque black, `0xFE` black, `0x64` and `0x8C` black at partial alpha. The
+  partial-alpha blacks tint the dimming panels around the periscope optics (items named
+  Top/Bottom/Left/Right), `0xFE` the dial needles; both readings make sense only as black.
+  `0x255CFF` (progress bars, 13 + 12) is then a dark blue `00 25 5C` at full alpha.
 
 ## `[Fonts]`
 `Fonts=<n>` then `Font<k>=<path to .tga>`. Stock: `Fonts=18` but only 14 entries; ids 2, 8, 9, 12
@@ -72,19 +76,31 @@ the page id used in item ids (see below).
   images; 1042 unused.)
 
 ### Coordinates
-- `Pos=x,y,w,h` (4 numbers; all integers in stock; may be negative). Pages have `Pos=0,0,0,0`
-  (meaning full screen; Likely). Absolute screen coordinates are in the 1024x768 reference
-  canvas.
-- **Children are placed relative to the parent's top-left**: of 1,128 children of groups,
-  939 lie inside the canvas when interpreted parent-relative, only 144 when interpreted as
-  absolute (Confirmed statistically; negative child coordinates occur inside groups).
-- Items directly under a page: 1,271 of ~1,600 fully inside 1024x768; ~211 exceed y+h > 768,
-  51 start at negative x and y (e.g. items meant to slide or be clipped); 9 extend beyond x
-  1024. Max extents seen: x+w 1115, y+h 1903 (scrolling/animated lists). So the layout is
-  authored on a 4:3 canvas with elements allowed outside it. No anchors, margins or
-  percentages exist: this data is pure absolute pixels on 1024x768. Our anchor layout
-  (ADR 0008) must map these; full-screen backgrounds are stretched images, not tiling.
-- 3 stock items use exactly `0,0,1024,768`.
+- `Pos=x,y,w,h` (4 numbers; all integers in stock; may be negative). Pages have `Pos=0,0,0,0`.
+- **y is up** (Confirmed 2026-12-12): `y` is the item's *top* edge measured upwards, `h`
+  extends downwards from it. Evidence: every full-canvas item is `0,768,1024,768` (stock) or
+  `0,1080,1920,1080` (mods), never `0,0,...` at the root; the main-menu buttons have falling
+  `y` (550, 510, ..., 230) in the observed top-to-bottom order (GO TO GAME, NAVAL ACADEMY,
+  ..., EXIT GAME); the version label at `y` 28 sits at the bottom right and the title at
+  `y` 755 at the top right (`notes/observed/front-end-menus.md`). A render with this
+  reading matches the observed main menu to within a few pixels.
+- **Children are relative to the parent's top-left corner**, y up: absolute y-up top =
+  parent's absolute y-up top + `y` (negative = further down); x = parent x + `x`. A page is
+  `0,0,0,0`, i.e. its "top" is the canvas bottom, so the same rule makes page children
+  measured from the bottom of the canvas: top-down screen y = canvas height − absolute y.
+  Statistics (all items, `real_menu_coordinates_are_y_up`): stock 2,593 of 2,730 placed
+  items inside the canvas with this reading vs 2,270 read y-down; OAE 2,897 vs 2,622; GWX
+  2,911 vs 2,496. Items outside are slide-in covers and scrolling lists (e.g. the
+  periscope "Cover" group starts at y 1018, above the canvas). (The earlier y-down
+  statistics in this note were measuring the wrong reading.)
+- Stock max right edge x+w 1115. No anchors, margins or percentages exist: this data is
+  pure absolute pixels on the canvas. Our anchor layout (ADR 0008, `documentation/ui.md`)
+  maps them; full-screen backgrounds are stretched images, not tiling.
+- **Draw order: the first sibling in the file is in front** (Likely, 2026-12-12): groups end
+  with their background item (`Bkgr`, `Msg bkgr`, `Bkgr capture`: in stock every group
+  item named like that is the last child), and the background page lists its porthole frame
+  (with a transparent opening) before the movie that shows through it. Draw siblings in
+  reverse file order.
 - **Canvas per data set** (all items' `Pos`, parent-relative values counted as stored,
   2026-12-12): full-canvas sizes — stock 58 items 1024x768; OAE 52 items 1920x1080 (6 still
   1024x768), GWX 54 items 1920x1080 (4 still 1024x768). Items with x+w > 1100: stock 1, OAE
@@ -107,6 +123,11 @@ the page id used in item ids (see below).
   How the mods show the last two kinds on a 1920x1080 screen (top-left at pixel scale,
     offset, or scaled) is not in the layout data: needs observation of the original with
     the mod installed (open question below).
+- OpenSH's per-page canvas rule (a page is 1920x1080 when an item reaches right of x 1180 or
+  is wider than 1100, `opensh-ui::tree`) gives: stock 0 of 87 page-list entries wide; OAE 63
+  wide, 24 at 1024x768; GWX 59 wide, 28 at 1024x768 (the 1024 counts include the five
+  icon groups and small pop-up pages). The y extent is no evidence: stock slide-in covers
+  start above the canvas.
 
 ### Textures
 - `Materials=<n>` then `Mat <i>=<path>` for i = 0..n-1 and optional `Crop <i>=u,v,w,h`
@@ -120,12 +141,23 @@ the page id used in item ids (see below).
 - `Crop` is a rectangle in normalised texture coordinates (u, v, w, h as fractions of
   the texture size, e.g. 0.171875 = 44/256). Of 5,890 crops, 5,438 multiply out to integer
   pixel rectangles (<0.01 px error) on the real texture and 3,212 match the item's `Pos` w,h
-  exactly (so a Crop typically selects one sprite cell of a sheet, drawn 1:1). Origin top-left
-  presumed (Likely; not tested against image content).
+  exactly (so a Crop typically selects one sprite cell of a sheet, drawn 1:1). Origin
+  top-left of the displayed image (Likely): of the crops whose two readings differ and stay
+  inside the image, stock 80 hit ink only in the top-down reading and 31 only bottom-up
+  (`real_menu_crop_orientation`), and the top-down reading renders the expected sprites
+  (station icons, officer portraits, dial faces).
+- With `Display=0` the crop's w, h are mostly the placeholder `1.0, 1.0` (e.g. station
+  icons `0.0078125, 0.841797, 1.0, 1.0` on a 64x512 sheet, a 40x41 item): only u, v count,
+  and the texture is drawn **1:1 from (u, v) for the item's size** (Likely; renders the
+  right icon cell for all station and order buttons).
+- **Negative crop sizes mirror** (Likely): `w` or `h` of -1.0 (and other negatives, e.g.
+  -0.34375 on needles) occur on corner pieces of the optics surrounds, e.g. BottomLeft and
+  BottomRight share one image with opposite signs.
 - `Display=<n>;<label>`: scaling mode of the bitmap: 0 No stretch, 1 Centered, 2 Linear,
-  3 Middle, 4 All directions, 5 Linear&rotation (stock counts 903/8/899/61/137/59). Likely
-  meanings: 0 draw at native size (1:1), 2 plain stretch to the rect, 4 probably a nine-slice
-  (stretch in all directions with fixed corners). The exact behaviour is open.
+  3 Middle, 4 All directions, 5 Linear&rotation (stock counts 903/8/899/61/137/59). 0 is
+  1:1 from the crop origin (above), 2 a plain stretch of the crop to the rect, 5 is used by
+  needles and level bars (rotation/value-driven; Likely). 1, 3, 4: drawn as stretch for now;
+  exact behaviour open.
 - `MatFlags` (0x1 ×1449, 0x9, 0x21, 0x29, 0x64, ...) and `TexFmt` (0x9 ×1117, 0x5 ×599, 0xB, 0x29,
   0x2, ...) are bit-flag/format codes (probably texture load options: mipmaps, colour key,
   format). Unknown.
@@ -133,7 +165,12 @@ the page id used in item ids (see below).
 - `StatesColors=` always four comma-separated RGBA colours (1,531 items), one per interaction
   state in the order of `CmdStatesColors` (not selectable, selectable, selected,
   highlighted; Likely). Buttons typically use a grey 0x8B8989FF, a pale 0xEBCF99FF, and an
-  orange 0xDD5800FF for selected and highlighted.
+  orange 0xDD5800FF for selected and highlighted (matches the observed cream menu entries
+  turning orange on hover). They colour the **text**: 184 icon buttons (stations, officer
+  portraits, orders) have `0xB0B0B0FF, 0xFF, ...`, i.e. black when selectable, yet show
+  in colour on screen (observed HUD), so bitmaps are not tinted by them (Likely).
+- Buttons with four material slots show one per state in the same order (slot 1 =
+  selectable; the officer buttons' slot 0 is a different sheet; Likely).
 
 ### Text
 - `Text=<id>` is an integer string id into `<lang>_menu.txt` (771 stock items; 641 distinct
@@ -146,8 +183,12 @@ the page id used in item ids (see below).
   0x10, 0x2, ...), `TextPosFlags=` (0x0/0x1/0x2, 95 items), `TextOffsetY=`, `TextMaxLen=`
   (edit boxes). The bits most likely encode alignment (low bits 0..2 look like
   left/centre/right and vertical alignment: 0x4/0x5/0x6 are the commonest on Static text,
-  0x0 on Buttons) plus wrap/clip/shadow in higher bits; not decoded (Unknown). Test against
-  screenshots.
+  0x0 on Buttons) plus wrap/clip/shadow in higher bits. Reading used by OpenSH (Likely,
+  matches the observed main menu): bit 0 centre, bit 1 right, bit 2 vertically centred
+  (menu entries 0x4 = left + middle, the title 0x2 = right, the version label 0x6 = right +
+  middle). Higher bits (0x10 on scroll texts) Unknown.
+- Trailing blanks in strings are significant: the title "MAIN MENU" has two, and the
+  observed title ends about two glyphs short of its right-aligned box.
 - `CharText=` one character (progress bar glyph), `Text` strings may use the formats described
   below.
 
@@ -190,11 +231,10 @@ Semantics Unknown beyond names.
 
 ## Implications for OpenSH layout (ADR 0008)
 Data is absolute pixels on a fixed canvas (stock 1024x768; OAE/GWX 1920x1080, see
-Coordinates), parent-relative, no anchors. An anchor layer
-must be derived: e.g. treat full-screen backgrounds (page-level items covering the canvas)
-as stretch-to-screen or letterboxed; tree nodes positioned relative to the 4:3 content box
-and centred on wider screens, optional anchors for the edges. Fonts are bitmap atlases
-sampled with alpha; scale by integer factors or by filtered resampling of the atlas.
+Coordinates), y-up, parent-relative, no anchors. The anchor layer OpenSH derives from it
+(screen pages centred, HUD pieces anchored by position) is described in
+`documentation/ui.md`. Fonts are bitmap atlases sampled with alpha, drawn with filtered
+resampling.
 
 ## Open questions
 - Page `Pos=0,0,0,0` meaning (full screen assumed) and `LoadingMode`.
@@ -203,8 +243,11 @@ sampled with alpha; scale by integer factors or by filtered resampling of the at
   Not in the data; the user doesn't know either (2026-12-12). Answer by observation of a
   mod install (own or approved video), e.g. the pause menu or in-game options.
 - Bit meanings of `TextFlags`, `TextPosFlags`, `MatFlags`, `TexFmt`, `Display` 3/4/5, `BmpState`.
-- Draw order (document order within a page assumed; z-order of siblings) and clipping of
-  children outside their group.
-- Whether `Crop` v is top-down or bottom-up in the texture.
+- Clipping of children outside their group; which pop-up groups are visible at start
+  (the data has no visibility key; OpenSH previews hide full-canvas groups, i.e. modal
+  dialogs with their click-capture layer).
+- `Display` 1, 3, 4 behaviour; what drives 5 (rotation by value, Likely).
+- Why the stock main-menu frame (`mask512`, `0,768,1024,768`) draws its top bar about 6
+  canvas px lower than observed (texture content, or a different vertical mapping).
 - Text markup after `|`; what the `|R/|S/...` codes select.
 - `.crd` format; ids that are referenced but missing (2560).

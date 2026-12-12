@@ -1,0 +1,311 @@
+//! Images, bitmap fonts and strings of the 2D interface, loaded through the VFS.
+//!
+//! Textures are decoded once ([`opensh_formats::tga`]) and get a full sRGB-correct,
+//! alpha-weighted mip chain ([`opensh_render::mipmap`]) for downscaling. Fonts are the
+//! `.off` glyph table plus its same-stem `.tga` atlas (`notes/formats/off.md`).
+
+use std::collections::HashMap;
+
+use opensh_formats::menu::{MenuLayout, StringTable};
+use opensh_formats::off;
+use opensh_formats::tga;
+use opensh_render::ColorSpace;
+use opensh_render::mipmap::{self, MipLevel};
+use opensh_vfs::Vfs;
+
+/// Handle of a texture in a [`TextureStore`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextureId(pub u32);
+
+/// A decoded texture with its mip chain (level 0 first). RGBA8, sRGB, straight alpha.
+#[derive(Debug, Clone)]
+pub struct Texture {
+    /// Path it was loaded from (normalised).
+    pub path: String,
+    /// Levels, level 0 = the image.
+    pub levels: Vec<MipLevel>,
+}
+
+impl Texture {
+    /// A texture from RGBA8 pixels (sRGB, straight alpha); builds the mip chain.
+    pub fn from_rgba(path: &str, width: u32, height: u32, pixels: Vec<u8>) -> Texture {
+        let rest = mipmap::generate(width, height, &pixels, ColorSpace::Srgb);
+        let mut levels = Vec::with_capacity(rest.len() + 1);
+        levels.push(MipLevel {
+            width,
+            height,
+            pixels,
+        });
+        levels.extend(rest);
+        Texture {
+            path: path.to_string(),
+            levels,
+        }
+    }
+
+    /// Width of level 0.
+    pub fn width(&self) -> u32 {
+        self.levels[0].width
+    }
+
+    /// Height of level 0.
+    pub fn height(&self) -> u32 {
+        self.levels[0].height
+    }
+}
+
+/// All textures loaded so far, by normalised path.
+#[derive(Debug, Default)]
+pub struct TextureStore {
+    textures: Vec<Texture>,
+    by_path: HashMap<String, Option<TextureId>>,
+}
+
+impl TextureStore {
+    /// Loads (once) the TGA at `path`; `None` if missing or undecodable (logged once).
+    pub fn load(&mut self, vfs: &Vfs, path: &str) -> Option<TextureId> {
+        let key = opensh_vfs::normalise(path);
+        if let Some(id) = self.by_path.get(&key) {
+            return *id;
+        }
+        let id = match vfs
+            .read(&key)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| tga::decode(&bytes).map_err(|e| e.to_string()))
+        {
+            Ok(img) => Some(self.insert(Texture::from_rgba(&key, img.width, img.height, img.rgba))),
+            Err(err) => {
+                tracing::warn!(path = %key, %err, "ui: texture not loaded");
+                None
+            }
+        };
+        self.by_path.insert(key, id);
+        id
+    }
+
+    /// Adds a texture and returns its id.
+    pub fn insert(&mut self, texture: Texture) -> TextureId {
+        self.textures.push(texture);
+        TextureId(self.textures.len() as u32 - 1)
+    }
+
+    /// A texture by id.
+    pub fn get(&self, id: TextureId) -> Option<&Texture> {
+        self.textures.get(id.0 as usize)
+    }
+}
+
+/// One glyph: atlas rectangle in pixels (clamped to the atlas).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlyphRect {
+    /// Left.
+    pub x: f32,
+    /// Top (from the top of the displayed image).
+    pub y: f32,
+    /// Width.
+    pub w: f32,
+    /// Height.
+    pub h: f32,
+}
+
+/// A bitmap font ready for layout.
+///
+/// Metrics not stored in the file are ours (`off.md`, open questions): line height = the
+/// tallest glyph; advance = glyph width, plus 1 px letter spacing for proportional faces
+/// (their atlas packs glyphs with a 1 px gap); space = the common width of a fixed-pitch
+/// face, else 40 % of the line height.
+#[derive(Debug, Clone)]
+pub struct BitmapFont {
+    /// The atlas.
+    pub texture: TextureId,
+    glyphs: Box<[Option<GlyphRect>; 256]>,
+    /// Line height in font pixels.
+    pub line_height: f32,
+    /// Width of a space in font pixels.
+    pub space: f32,
+    /// Extra advance after each glyph.
+    pub spacing: f32,
+}
+
+impl BitmapFont {
+    /// Builds the font from its table and atlas size.
+    pub fn new(table: &off::Font, texture: TextureId, atlas_w: u32, atlas_h: u32) -> BitmapFont {
+        let mut glyphs: Box<[Option<GlyphRect>; 256]> = Box::new([None; 256]);
+        for g in &table.glyphs {
+            let x0 = g.x.min(atlas_w);
+            let y0 = g.y.min(atlas_h);
+            let x1 = (g.x + g.width).min(atlas_w);
+            let y1 = (g.y + g.height).min(atlas_h);
+            if x1 > x0 && y1 > y0 {
+                glyphs[g.code as usize] = Some(GlyphRect {
+                    x: x0 as f32,
+                    y: y0 as f32,
+                    w: (x1 - x0) as f32,
+                    h: (y1 - y0) as f32,
+                });
+            }
+        }
+        let line_height = table.line_height() as f32;
+        let mut widths: HashMap<u32, usize> = HashMap::new();
+        for g in &table.glyphs {
+            *widths.entry(g.width).or_default() += 1;
+        }
+        let (common, count) = widths
+            .iter()
+            .max_by_key(|(w, n)| (**n, **w))
+            .map_or((0, 0), |(w, n)| (*w, *n));
+        let fixed = !table.glyphs.is_empty() && count * 10 >= table.glyphs.len() * 9;
+        let (space, spacing) = if fixed {
+            (common as f32, 0.0)
+        } else {
+            ((line_height * 0.4).round().max(2.0), 1.0)
+        };
+        BitmapFont {
+            texture,
+            glyphs,
+            line_height,
+            space,
+            spacing,
+        }
+    }
+
+    /// The glyph for a cp1252 code.
+    pub fn glyph(&self, code: u8) -> Option<GlyphRect> {
+        self.glyphs[code as usize]
+    }
+
+    /// Advance of a code in font pixels (space or unknown codes advance by `space`).
+    pub fn advance(&self, code: u8) -> f32 {
+        match self.glyph(code) {
+            Some(g) => g.w + self.spacing,
+            None => self.space,
+        }
+    }
+
+    /// Width of one line of cp1252 codes in font pixels.
+    pub fn line_width(&self, codes: &[u8]) -> f32 {
+        let w: f32 = codes.iter().map(|&c| self.advance(c)).sum();
+        // No spacing after the last glyph.
+        if codes.last().is_some_and(|&c| self.glyph(c).is_some()) {
+            w - self.spacing
+        } else {
+            w
+        }
+    }
+}
+
+/// Fonts by layout font id, loaded on first use.
+#[derive(Debug, Default)]
+pub struct FontStore {
+    fonts: HashMap<u32, Option<BitmapFont>>,
+}
+
+impl FontStore {
+    /// The font with layout id `id` (`[Fonts]`), loading its table and atlas once.
+    pub fn load(
+        &mut self,
+        vfs: &Vfs,
+        layout: &MenuLayout,
+        textures: &mut TextureStore,
+        id: u32,
+    ) -> Option<&BitmapFont> {
+        self.fonts
+            .entry(id)
+            .or_insert_with(|| Self::read(vfs, layout, textures, id))
+            .as_ref()
+    }
+
+    fn read(
+        vfs: &Vfs,
+        layout: &MenuLayout,
+        textures: &mut TextureStore,
+        id: u32,
+    ) -> Option<BitmapFont> {
+        let r = layout.font(id)?;
+        let table = match vfs
+            .read(&r.table_path())
+            .map_err(|e| e.to_string())
+            .and_then(|b| off::Font::parse(&b).map_err(|e| e.to_string()))
+        {
+            Ok(t) => t,
+            Err(err) => {
+                tracing::warn!(font = id, %err, "ui: font table not loaded");
+                return None;
+            }
+        };
+        let tex = textures.load(vfs, &r.path)?;
+        let t = textures.get(tex)?;
+        Some(BitmapFont::new(&table, tex, t.width(), t.height()))
+    }
+}
+
+/// Loads the string table for `lang` (`data/Menu/<lang>_menu.txt`), falling back to `en`;
+/// empty if neither exists.
+pub fn load_strings(vfs: &Vfs, lang: &str) -> StringTable {
+    for l in [lang, "en"] {
+        if let Ok(bytes) = vfs.read(&format!("data/Menu/{l}_menu.txt")) {
+            return StringTable::parse(&bytes);
+        }
+    }
+    tracing::warn!(lang, "ui: no menu string table");
+    StringTable::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_formats::off::Glyph;
+
+    fn font(glyphs: Vec<Glyph>) -> BitmapFont {
+        BitmapFont::new(&off::Font { flag: 0, glyphs }, TextureId(0), 64, 32)
+    }
+
+    fn g(code: u8, x: u32, w: u32, h: u32) -> Glyph {
+        Glyph {
+            code,
+            x,
+            y: 0,
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn proportional_metrics() {
+        let f = font(vec![
+            g(b'A', 0, 7, 10),
+            g(b'i', 8, 3, 8),
+            g(b'0', 60, 6, 10),
+        ]);
+        assert_eq!(f.line_height, 10.0);
+        assert_eq!(f.space, 4.0);
+        assert_eq!(f.advance(b'A'), 8.0);
+        assert_eq!(f.line_width(b"Ai"), 11.0);
+        assert_eq!(f.line_width(b"A "), 12.0);
+        // Clamped to the atlas: x 60 + 6 > 64.
+        assert_eq!(f.glyph(b'0').unwrap().w, 4.0);
+        assert_eq!(f.glyph(b'z'), None);
+    }
+
+    #[test]
+    fn fixed_pitch_metrics() {
+        let f = font(
+            (0..20)
+                .map(|i| g(b'A' + i, u32::from(i) * 3, 3, 5))
+                .collect(),
+        );
+        assert_eq!(f.space, 3.0);
+        assert_eq!(f.spacing, 0.0);
+        assert_eq!(f.line_width(b"AB C"), 12.0);
+    }
+
+    #[test]
+    fn texture_mips() {
+        let t = Texture::from_rgba("x", 4, 2, vec![255; 32]);
+        assert_eq!(t.levels.len(), 3);
+        assert_eq!((t.width(), t.height()), (4, 2));
+        let mut store = TextureStore::default();
+        let id = store.insert(t);
+        assert_eq!(store.get(id).unwrap().levels[2].width, 1);
+    }
+}

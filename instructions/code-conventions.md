@@ -19,6 +19,8 @@ add it here in the same change; remove rules that no longer hold.
 | cp1252 text | `text::decode_cp1252` | `opensh-formats` |
 | INI dialect, value parsing (`parse_bool/f64/i64`, `split_list`) | `ini` | `opensh-formats` |
 | Images | `tga::decode` → RGBA8 top-left | `opensh-formats` |
+| 2D layout file, menu strings, colours `0xRRGGBBAA` | `menu::{MenuLayout, StringTable, Rgba}` | `opensh-formats` |
+| Original 2D screens: page lookup, canvas, ADR 0008 placement, bitmap fonts, draw list, CPU 2D raster, hit-testing | `Ui`, `tree::UiTree`, `placement::PagePlacement`, `draw::DrawList`, `raster::rasterize`, `state::UiState` | `opensh-ui` |
 | Container records, object ids | `container::{Container, Record, ObjectId}` | `opensh-formats` |
 | File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
 | World positions, lat/long, mission coordinates, origin rebasing, distance/bearing | `coords::{WorldPos, GeoPos, LocalFrame}` (ADR 0014) | `opensh-core` |

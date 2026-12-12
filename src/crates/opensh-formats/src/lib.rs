@@ -12,6 +12,7 @@
 //! | [`container`] | shared record container (`.dat .sim .zon .dsd .val .cam .anm`) | `dat.md` |
 //! | [`scene`] | 3D scene records in the container (meshes, materials, nodes, …) | `dat.md` |
 //! | [`controllers`] | typed controller property trees | `controllers.md` |
+//! | [`menu`] | 2D interface layout and menu string tables | `menu-ini.md` |
 //! | [`off`] | bitmap fonts | `off.md` |
 //! | [`rl`] | terrain run-length data | `rl.md` |
 //! | [`raw`] | raw terrain/height data | `raw.md` |
@@ -24,6 +25,7 @@ pub mod bfd;
 pub mod container;
 pub mod controllers;
 pub mod ini;
+pub mod menu;
 pub mod off;
 pub mod raw;
 pub mod rl;

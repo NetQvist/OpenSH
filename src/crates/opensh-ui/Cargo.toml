@@ -1,0 +1,22 @@
+[package]
+name = "opensh-ui"
+description = "2D interface: the original's menu layout, bitmaps and fonts, laid out for modern screens (ADR 0008)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+opensh-formats.workspace = true
+opensh-render.workspace = true
+opensh-vfs.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+clap.workspace = true
+opensh-app.workspace = true
+
+[lints]
+workspace = true

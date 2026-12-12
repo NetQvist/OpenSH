@@ -21,6 +21,16 @@ pub fn decode_cp1252(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Encodes one character back to its cp1252 byte (the inverse of [`decode_cp1252`]);
+/// `None` for characters outside the code page.
+pub fn encode_cp1252_char(c: char) -> Option<u8> {
+    let v = u32::from(c);
+    if v < 0x80 || (0xA0..=0xFF).contains(&v) {
+        return Some(v as u8);
+    }
+    HIGH.iter().position(|&h| h == c).map(|i| 0x80 + i as u8)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -33,5 +43,14 @@ mod tests {
             decode_cp1252(&[0x80, 0x93, 0x94, 0x81]),
             "\u{20AC}\u{201C}\u{201D}\u{0081}"
         );
+    }
+
+    #[test]
+    fn encodes_back() {
+        for b in 0..=255u8 {
+            let c = decode_cp1252(&[b]).chars().next().unwrap();
+            assert_eq!(encode_cp1252_char(c), Some(b));
+        }
+        assert_eq!(encode_cp1252_char('\u{4E00}'), None);
     }
 }

@@ -1,0 +1,79 @@
+//! OpenSH 2D interface (ADR 0006 layer 4): menus, HUD panels and station screens drawn
+//! from the original's layout file (`data/Menu/menu_1024_768.ini`), bitmaps and bitmap
+//! fonts, placed on modern screens per ADR 0008. Design: `documentation/ui.md`.
+//!
+//! | Module | Content |
+//! |--------|---------|
+//! | [`tree`] | item tree, canvas per page, y-up `Pos` → top-down canvas rectangles |
+//! | [`placement`] | canvas → screen: uniform scale, centred screen pages, anchored HUD pieces |
+//! | [`assets`] | textures with mip chains, bitmap fonts, string tables |
+//! | [`draw`] | draw list (textured quads, fills) from pages and state; text layout |
+//! | [`raster`] | CPU backend: linear-light premultiplied blending, trilinear/bicubic sampling |
+//! | [`state`] | hover/pressed/selected/disabled/hidden/value state and hit-testing |
+//!
+//! Typical use:
+//! ```no_run
+//! # fn main() -> Result<(), opensh_ui::UiError> {
+//! use opensh_ui::{Ui, placement::Viewport, state::UiState, tree::CanvasPolicy};
+//! let vfs = opensh_vfs::Vfs::new(["../assets/stock"]).unwrap();
+//! let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto)?;
+//! let page = ui.tree.find_page("main").unwrap();
+//! let list = ui.draw(&[page], Viewport::new(1920, 1080), &UiState::default(), &Default::default());
+//! let image = opensh_ui::raster::rasterize(&list, &ui.textures, 1920, 1080, [0, 0, 0, 255]);
+//! # Ok(()) }
+//! ```
+
+pub mod assets;
+pub mod draw;
+pub mod placement;
+pub mod raster;
+pub mod state;
+pub mod tree;
+
+use opensh_formats::menu::{MenuLayout, StringTable};
+use opensh_vfs::Vfs;
+
+use crate::assets::{FontStore, TextureStore};
+use crate::tree::{CanvasPolicy, UiTree};
+
+/// Path of the layout file (the only one in every data set; the name is historical).
+pub const LAYOUT_PATH: &str = "data/Menu/menu_1024_768.ini";
+
+/// Errors loading the interface.
+#[derive(Debug, thiserror::Error)]
+pub enum UiError {
+    /// The layout file could not be read.
+    #[error("reading the menu layout: {0}")]
+    Layout(#[from] opensh_vfs::VfsError),
+}
+
+/// The loaded interface of one data set: layout tree, strings, and lazily loaded
+/// textures and fonts.
+#[derive(Debug)]
+pub struct Ui {
+    /// The data set.
+    pub vfs: Vfs,
+    /// The item tree.
+    pub tree: UiTree,
+    /// Menu strings of the chosen language.
+    pub strings: StringTable,
+    /// Textures loaded so far (also the atlases of fonts).
+    pub textures: TextureStore,
+    /// Fonts loaded so far.
+    pub fonts: FontStore,
+}
+
+impl Ui {
+    /// Loads the layout and the `lang` string table (falls back to `en`).
+    pub fn load(vfs: Vfs, lang: &str, policy: CanvasPolicy) -> Result<Ui, UiError> {
+        let layout = MenuLayout::parse(&vfs.read(LAYOUT_PATH)?);
+        let strings = assets::load_strings(&vfs, lang);
+        Ok(Ui {
+            tree: UiTree::new(layout, policy),
+            strings,
+            vfs,
+            textures: TextureStore::default(),
+            fonts: FontStore::default(),
+        })
+    }
+}

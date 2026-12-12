@@ -57,6 +57,9 @@ has the history. With no open entries, the section just says _None._
 - Fix: made the edit with the Edit tool.
 - Prevention / migrated to: write such text with the Edit tool; if it recurs, teach the hook
   to tell the write target from mentioned text (with self-test cases).
+- Recurred 2026-12-12 (UI agent): read-only inline Python that only opened the layout file
+  for reading (`open(p,'rb')`) and printed slices was blocked as "writes files"; a `paste`
+  in a grep pipeline was blocked too. Worked around with Grep and our own `--dump` tool.
 
 ### 2026-12-12 — Full name scan missed new files
 - What happened: an agent reported `name_check.py --all` clean, but the pre-commit hook then

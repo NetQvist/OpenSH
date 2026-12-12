@@ -1516,6 +1516,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensh-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "opensh-app",
+ "opensh-formats",
+ "opensh-render",
+ "opensh-vfs",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "opensh-vfs"
 version = "0.1.0"
 dependencies = [
