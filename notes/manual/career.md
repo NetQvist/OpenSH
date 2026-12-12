@@ -174,7 +174,7 @@ for this settings sub-menu (p. 10).
 - Saves belong to a **career profile**.
 - Per patrol, **two automatic saves**: one before departing, one after returning.
 - Manual saving during patrol is allowed; all saves are listed under that career profile.
-- Starting a **new career with the same profile** discards all earlier saves of that profile.
+- A **new career under an existing profile** wipes every earlier save of that profile.
 - Loading: first pick an existing career profile, then a save; selecting a save shows a panel
   with relevant career details.
 - Saves are kept in **chronological order**; loading an **earlier** save **deletes all later

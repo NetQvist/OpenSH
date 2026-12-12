@@ -143,7 +143,7 @@ object kinds of a mission/layer file as the editor presents them (see
 - Shows the cursor position as latitude/longitude, in both **metres** and **degrees** (the
   manual calls degrees the geographically more accurate form), followed by the height when H
   is used.
-- Origin: intersection of the Greenwich meridian and the equator. Longitude runs along the
+- Origin: where the Greenwich meridian crosses the equator. Longitude runs along the
   left–right (east–west) axis, latitude along the up–down (north–south) axis.
 - So the editor (and presumably the data) uses a flat metric world coordinate system with
   origin at 0°N 0°E, x east and y north, alongside lat/long. The projection between them is

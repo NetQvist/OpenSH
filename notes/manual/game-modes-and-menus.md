@@ -149,8 +149,8 @@ Screenshot (p. 6), Mission Editor (a Windows desktop application, not a game scr
 
 ### Museum (p. 11)
 - Browse the aircraft, ships and submarines in the game ("know your enemy").
-- Units are sorted by **nationality** and **type**; for a given class/model the player can
-  also see which **armament versions** were used over the war.
+- Entries are grouped by **nationality**, then **type**; each class/model also lists the
+  **armament versions** fitted at different points of the war.
 
 Screenshot (p. 11), Museum screen:
 - Top ~60 %: 3D view of the selected unit (in the example an aircraft over water).

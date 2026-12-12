@@ -39,7 +39,7 @@ From the TDC station's description (the end of the dial list and the torpedo dat
 
 Notes and uncertainties:
 - **T I fast speed:** 44 kt (p. 50) vs 45 kt (pp. 20, 41) — conflict; ranges agree.
-- **FaT drive:** the manual says FaT guidance was fitted to both the T I and T III; it calls
+- **FaT drive:** the manual says FaT guidance went on both the T I and the T III; it calls
   FaT II electric and says FaT I would run "until out of steam" (possibly figurative). It
   does not state explicitly whether in-game FaT I is steam, electric or both.
 - The manual does not give in-game availability dates for any type except "1942" for T IIIa.
@@ -119,8 +119,8 @@ mode that advances along the convoy's track to find another target.
 
 - Based on the T III; top speed cut to **24.5 kt** to reduce **self-noise** (a persistent
   problem for acoustic seekers); range becomes **5,750 m**.
-- Homes on the sound of a ship's engines; cancels small aiming errors and the target's
-  ability to evade.
+- Steers towards a ship's engine noise, which removes small aiming errors and defeats the
+  target's evasion.
 - Limitations:
   - needs a fairly loud engine: practical only against targets doing **12–15 kt or more**;
   - easily drawn off by **decoys**;

@@ -95,7 +95,7 @@ At mission start the assignment is preset; in a career the player arranges it be
 1. Whenever the boat is surfaced, a watch crew must be kept at the tower deck (lookouts).
 2. When the boat surfaces, a watch crew is put there automatically, provided there are men in
    the crew quarters.
-3. When the player uses the guns, the watch crew automatically goes to quarters (to avoid
+3. When the player uses the guns, the watch crew is sent to quarters by itself (to avoid
    needless casualties).
 4. When the gun crew is sent below, the watch crew automatically returns to the tower deck.
 5. When the boat dives, the engine-room crew automatically moves from the diesel compartment to

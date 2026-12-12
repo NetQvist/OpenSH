@@ -5,8 +5,8 @@
 | **Status** | Confirmed (stock manual, text and dialog screenshots); in-game behaviour still to be observed |
 | **Provenance** | Stock English mission-editor manual, PDF pages 9–11: text plus the Triggers dialog (p. 10) and Events dialog (p. 11) screenshots, read 2026-12-11; second pass with every image viewed and enlarged. Paraphrased, not copied. |
 
-Triggers are conditions checked during play; events are actions that happen when a trigger
-or a combination of triggers fires. Events can show objectives, deliver messages to the
+Triggers are conditions checked during play; events are actions run when a trigger
+(or several together) fires. Events can show objectives, deliver messages to the
 player, and make scripted units appear. Both are named entries in a list, edited in dialogs
 with Add/Delete buttons and Accept/Cancel. Neither dialog shows a name field (the names
 appear in the lists; how they are entered is not shown).

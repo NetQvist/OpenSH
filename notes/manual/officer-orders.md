@@ -166,8 +166,8 @@ pings (and thus reveal the boat) is not stated.
 
 ## Radio Operator (pp. 34–35)
 
-Sends and receives radio communications; radio and radar can be operated manually, but keeping
-a Radio Operator at station at all times is advised.
+Sends and receives radio communications; radio and radar can be operated manually, but a
+Radio Operator should ideally stay at his post throughout.
 
 | Category | Order | Icon (approx.) | Effect | Page |
 |----------|-------|----------------|--------|------|
@@ -224,8 +224,8 @@ torpedo attack, here "available" for the deck gun.)
 
 ### Weapons Management (direct; icon: two stacked rounds) (p. 36)
 
-Opens the torpedo, deck and flak ammo management screen (same screen as the Weapon Officer's
-order).
+Opens the screen for managing torpedo, deck-gun and flak ammunition (the same one as the
+Weapon Officer's order).
 
 ### Deck Gun (icon: gun barrel in side view) (p. 36)
 

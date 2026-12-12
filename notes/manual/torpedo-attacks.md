@@ -27,13 +27,13 @@ on p. 41 and multi-target (convoy) attacks on p. 43.
 ## Approach (p. 38)
 
 - Torpedoes, early-war ones in particular, are described as unreliable and awkward weapons,
-  so the boat should close the target as much as possible: **within 1000 m** for best results.
+  so the advice is to get as near as possible, ideally **inside 1000 m**.
 - Rationale given: at short range, even if the boat or its torpedoes are detected and the
   target starts evasive manoeuvres, the reaction comes too late.
-- Relative position matters as much as distance. The recommended initial position is
-  **"ahead of the beam"**, defined as up to **45° to either side of the target's course**
-  (i.e. forward of the target, off its bow). From there, there is time to collect the data
-  and the boat is still well placed for a bow or beam shot.
+- Bearing to the target matters as much as range. The suggested starting position is
+  **"ahead of the beam"**: a sector within **45° of the target's course on either side**
+  (forward of the target, off its bow). It leaves time to gather data and keeps both a bow
+  shot and a beam shot available.
 
 ## Data collection (p. 38–40)
 
@@ -77,10 +77,10 @@ reticle covers four times fewer degrees per mark at high magnification.
 #### Stadimeter tool (p. 39)
 
 1. Put the crosshair on the target's **waterline**.
-2. Click the icon in the **lower left corner of the notepad**.
-3. The mouse is captured and now moves a **horizontal line** in the optic view; move it to
-   the target's highest point (the **masthead**).
-4. **Left-click** when satisfied; the range is computed automatically into the notepad.
+2. Press the stadimeter icon at the **notepad's lower-left corner**.
+3. The cursor is now grabbed and drives a **horizontal line** across the optic view; line it
+   up with the target's top (the **masthead**).
+4. **Left-click** to accept; the notepad fills in the range by itself.
 5. If the result is acceptable, **tick** it, which returns to the notepad's main page.
 
 #### Manual range formula (p. 39)
@@ -217,8 +217,8 @@ Can be done **at any point** in the attack. Three questions:
    loadout** decides the tube. Loaded types are shown on the **Weapons Status panel**.
 3. **More than one torpedo?** Large targets may need several hits, as a **salvo (fan shot)**
    or a **succession** of single shots.
-   - Aim each torpedo at a **different point** on the target — e.g. under the mast, at the
-     funnels, or any other perceived weak spot.
+   - Spread the aim points over the target (e.g. below the mast, at the funnels or another
+     perceived weak spot) rather than repeating one point.
    - Successive single shots: aim each by placing the optic crosshair on the desired impact
      point; the TDC simply takes the **current bearing** as the aim point, giving very
      precise shots.

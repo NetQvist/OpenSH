@@ -7,8 +7,8 @@
 
 The in-patrol HUD is present on almost every screen of the game ("on-screen in almost every
 menu"). Its purpose, as the manual frames it: the captain must move from station to station,
-watching running parameters, the tactical situation and the crew's state, so all vital
-functions are kept within reach. Elements (p. 12): Quick Controls panel, Messages log,
+keeping an eye on boat status, the tactical picture and the crew, so the vital functions
+stay one click away. Elements (p. 12): Quick Controls panel, Messages log,
 Stations panel, Officers panel, Stealth meter. Key bindings are collected in `controls.md`;
 only behaviour is recorded here.
 
@@ -48,17 +48,16 @@ between two instruments serving the same purpose.
   the faster it turns.
 
 ### Depth control (p. 13)
-- Depth changes are requested by clicking on the depth meter.
-- Fine version (scale to 25 m): for changes near the surface, i.e. going to periscope depth,
-  going to snorkel depth, or surfacing. These important depths are **clearly marked on the
-  instrument**.
-- Gross version: for anything deeper than 25 m.
-- Both versions show the depth of the **keel**, so the lowest reading is about 4 m (surfaced).
-- Hint: changing depth works even at zero speed (ballast tanks and compressed air), but is
-  best done with some speed so the dive planes help.
-- Each boat has a **maximum operational depth**, marked in **green** on the meters. Going
-  deeper is risky, though sometimes worthwhile to avoid detection or depth-charge attacks.
-  Reaching the **red** section invites pressure-hull failure (the manual says "disaster").
+- A new depth is ordered by clicking on the depth meter, which comes in two scales.
+- Fine scale (0-25 m): meant for work near the surface (periscope depth, snorkel depth,
+  surfacing); these key depths carry **marks on the dial**.
+- Gross scale: for anything below 25 m.
+- Both read the depth of the **keel**, so the lowest reading is about 4 m (boat surfaced).
+- Hint: ballast tanks and compressed air let the boat change depth while stopped, but a bit
+  of forward speed lets the dive planes do part of the work.
+- Every boat has a **maximum operational depth**, shown in **green** on the meters. Passing
+  it is risky yet can pay off when evading detection or depth charges. The **red** zone
+  means the pressure hull is likely to fail (the manual calls it "disaster").
 - (Related, from the damage section p. 24, outside this file's range: hull damage that cannot
   be repaired on patrol lowers the safe depth; see `crew-and-damage.md`.)
 

@@ -107,8 +107,8 @@ Both stations work the same way and use the same controls. Widgets:
   1. first click starts it;
   2. second click stops it, leaving the end time readable;
   3. third click resets it to 0.
-- Automatic torpedo timing: when a torpedo is selected in the launched torpedoes panel, a
-  **red needle** shows the time left until impact.
+- Automatic torpedo timing: selecting a torpedo in the launched-torpedoes panel shows a
+  **red needle** with the time left until impact.
 - The impact time is computed from the range known from the optic at the moment of firing. A
   wrong range, or a target that changes course/speed, makes the timer wrong.
 
@@ -186,7 +186,7 @@ the target.
   the boat.
 
 ### Tube selection (p. 20)
-- The lamp board at the top of the screen works essentially as at the periscope/UZO stations.
+- The tube lamp board across the screen top behaves much as at the periscope/UZO stations.
 - In addition there are rotary selector knobs (described as historically accurate). Only the
   knob belonging to the current mode (single or salvo) is shown.
 - Salvo tube selection **must** be made with the knob.
