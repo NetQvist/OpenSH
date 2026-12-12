@@ -582,6 +582,45 @@ impl MapState {
         }
     }
 
+    /// A tool button of the original's map page, by its layout name (`Zoom in`, `Ruler`,
+    /// ...; matched loosely, case-insensitive). `None` for a name without a tool here.
+    pub fn tool_named(&mut self, name: &str) -> Option<MapOutput> {
+        let n = name.trim_start_matches('&').to_ascii_lowercase();
+        let has = |w: &str| n.contains(w);
+        let button = if has("zoom in") || n == "+" {
+            Button::ZoomIn
+        } else if has("zoom out") || n == "-" {
+            Button::ZoomOut
+        } else if has("centre") || has("center") {
+            Button::Centre
+        } else if has("ruler") || has("line") {
+            Button::Tool(Tool::Ruler)
+        } else if has("compass") || has("circle") {
+            Button::Tool(Tool::Compass)
+        } else if has("protractor") || has("angle") {
+            Button::Tool(Tool::Protractor)
+        } else if has("erase") || has("delete") {
+            Button::Tool(Tool::Delete)
+        } else if has("mark") || has("pencil") {
+            Button::Tool(Tool::Mark)
+        } else if has("course") || has("waypoint") {
+            Button::Tool(Tool::Course)
+        } else if has("speed") || has("time") {
+            Button::Tool(Tool::Speed)
+        } else if has("pointer") || has("select") || has("pan") {
+            Button::Tool(Tool::Pan)
+        } else {
+            return None;
+        };
+        Some(self.press_button(button))
+    }
+
+    /// The navigator's "return to course" order (also off the map).
+    pub fn resume_course(&mut self) -> MapOutput {
+        let report = self.course.resume();
+        MapOutput::report(self.say(report))
+    }
+
     fn press_button(&mut self, b: Button) -> MapOutput {
         match b {
             Button::ZoomIn => self.zoom(2.0, None),

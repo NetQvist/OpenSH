@@ -11,7 +11,7 @@ use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, UnitKind, step};
 use opensh_vfs::Vfs;
 
-use crate::controls::{Action, FireControl, Instruments, PERISCOPE_DEPTH, to_command};
+use crate::controls::{Action, FireControl, Instruments, PERISCOPE_DEPTH, to_commands};
 use crate::effects::EffectsTracker;
 use crate::events::EventLog;
 use crate::script::ScriptEntry;
@@ -305,11 +305,11 @@ impl Session {
                     out.commands
                 }
                 action => {
-                    let command = to_command(action, &at, &self.fire);
-                    if command.is_none() {
+                    let commands = to_commands(action, &at, &self.fire);
+                    if commands.is_empty() {
                         tracing::warn!("scripted order {action:?} has no effect");
                     }
-                    command.into_iter().collect()
+                    commands
                 }
             };
             orders.extend(commands.into_iter().map(|command| Order {
@@ -362,6 +362,7 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
             UnitKind::Submarine => "submarine",
             UnitKind::Ship => "ship",
             UnitKind::Torpedo => "torpedo",
+            UnitKind::Aircraft => "aircraft",
         };
         let _ = writeln!(
             out,

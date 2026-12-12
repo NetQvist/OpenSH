@@ -26,7 +26,7 @@ use opensh_app::coast::{StreamFrame, TerrainStream, UploadCap, terrain_look};
 use opensh_app::harbour::{BuildingRules, HarbourKit, TerrainGround};
 use opensh_assets::AssetCache;
 use opensh_render::import::SceneImporter;
-use opensh_render::{DrawInstance, Renderer, SceneDesc, UploadedScene};
+use opensh_render::{DrawInstance, Renderer, SceneUpload, UploadedScene};
 use opensh_vfs::Vfs;
 use opensh_world::tiles::LodSettings;
 use opensh_world::{LandCover, Locations, TerrainDatabase};
@@ -151,7 +151,7 @@ struct Request {
 struct Built {
     key: AreaKey,
     origin: DVec3,
-    scene: Result<(SceneDesc, AreaCounts)>,
+    scene: Result<(SceneUpload, AreaCounts)>,
     time: Duration,
 }
 
@@ -213,8 +213,13 @@ impl HarbourWorker {
                                 dropped: h.dropped,
                                 unresolved: h.unresolved,
                             };
-                            (importer.finish(), counts)
-                        });
+                            // The CPU side of the upload (mip chains, vertices) here on
+                            // the worker; the render thread only copies, a slice a frame.
+                            SceneUpload::prepare(importer.finish())
+                                .map(|up| (up, counts))
+                                .map_err(anyhow::Error::from)
+                        })
+                        .and_then(|r| r);
                     let built = Built {
                         key: req.key,
                         origin: req.origin,
@@ -249,11 +254,29 @@ impl Drop for HarbourWorker {
 enum Slot {
     /// Requested from the worker.
     Pending,
+    /// Built; its GPU resources are being created a slice per frame.
+    Uploading(Box<Uploading>),
     /// Uploaded.
     Ready(Box<Area>),
     /// Nothing to draw (no locations, or the build failed).
     Empty,
 }
+
+/// A built harbour area on its way to the GPU.
+struct Uploading {
+    origin: DVec3,
+    upload: SceneUpload,
+    counts: AreaCounts,
+    /// Build time on the worker.
+    built: Duration,
+    /// Render-thread time spent on the upload so far.
+    spent: Duration,
+    steps: u32,
+}
+
+/// Render-thread time per frame for a harbour area's upload while playing (the rest
+/// follows on the next frames).
+pub const HARBOUR_UPLOAD_BUDGET: Duration = Duration::from_micros(1500);
 
 /// An uploaded harbour area.
 struct Area {
@@ -364,7 +387,13 @@ impl Land {
         self.terrain
             .set_frame(renderer, self.world_of(frame.origin));
         self.request_harbours(eye);
-        self.receive_harbours(renderer, None);
+        self.receive_harbours(None);
+        let budget = if cap.tiles == usize::MAX {
+            Duration::MAX
+        } else {
+            HARBOUR_UPLOAD_BUDGET
+        };
+        self.step_harbour_upload(renderer, budget);
         self.release_far_harbours(renderer, eye);
         Ok(())
     }
@@ -389,7 +418,7 @@ impl Land {
             self.last = self
                 .terrain
                 .wait(renderer, eye, step, UploadCap::UNLIMITED)?;
-            self.receive_harbours(renderer, Some(step));
+            self.receive_harbours(Some(step));
         }
         if !self.ready() {
             tracing::warn!("land: still loading after {timeout:.0?}");
@@ -402,7 +431,10 @@ impl Land {
     pub fn ready(&self) -> bool {
         self.frames > 0
             && self.terrain.settled()
-            && !self.harbours.values().any(|s| matches!(s, Slot::Pending))
+            && !self
+                .harbours
+                .values()
+                .any(|s| matches!(s, Slot::Pending | Slot::Uploading(_)))
     }
 
     /// The harbour instances for a frame whose origin is `frame_origin` (mission frame),
@@ -432,7 +464,7 @@ impl Land {
         };
         for slot in self.harbours.values() {
             match slot {
-                Slot::Pending => s.areas_pending += 1,
+                Slot::Pending | Slot::Uploading(_) => s.areas_pending += 1,
                 Slot::Ready(a) => {
                     s.areas += 1;
                     s.harbour_instances += a.scene.instances.len();
@@ -476,8 +508,10 @@ impl Land {
     pub fn release(self, renderer: &mut Renderer) {
         self.terrain.release(renderer);
         for slot in self.harbours.into_values() {
-            if let Slot::Ready(a) = slot {
-                renderer.release_scene(a.scene);
+            match slot {
+                Slot::Ready(a) => renderer.release_scene(a.scene),
+                Slot::Uploading(u) => renderer.cancel_scene_upload(u.upload),
+                Slot::Pending | Slot::Empty => {}
             }
         }
     }
@@ -515,7 +549,7 @@ impl Land {
 
     /// Uploads the areas the worker finished; with `wait`, blocks up to that long for the
     /// first one.
-    fn receive_harbours(&mut self, renderer: &mut Renderer, wait: Option<Duration>) {
+    fn receive_harbours(&mut self, wait: Option<Duration>) {
         let mut first = wait;
         loop {
             let built = match first.take() {
@@ -537,32 +571,15 @@ impl Land {
                 continue;
             }
             let slot = match built.scene {
-                Ok((desc, counts)) if !desc.instances.is_empty() => {
-                    let start = Instant::now();
-                    match renderer.upload_scene(&desc) {
-                        Ok(scene) => {
-                            tracing::info!(
-                                "harbour area {:?}: {} ({} pieces, {} dropped, {} unresolved; {} instances); built in {:.0?} on the worker, uploaded in {:.1?}",
-                                built.key,
-                                counts.used.join(", "),
-                                counts.pieces,
-                                counts.dropped,
-                                counts.unresolved,
-                                scene.instances.len(),
-                                built.time,
-                                start.elapsed()
-                            );
-                            Slot::Ready(Box::new(Area {
-                                origin: built.origin,
-                                scene,
-                                counts,
-                            }))
-                        }
-                        Err(e) => {
-                            tracing::warn!("harbour area {:?}: upload: {e}", built.key);
-                            Slot::Empty
-                        }
-                    }
+                Ok((upload, counts)) if upload.total_items() > 0 => {
+                    Slot::Uploading(Box::new(Uploading {
+                        origin: built.origin,
+                        upload,
+                        counts,
+                        built: built.time,
+                        spent: Duration::ZERO,
+                        steps: 0,
+                    }))
                 }
                 Ok(_) => Slot::Empty,
                 Err(e) => {
@@ -574,6 +591,54 @@ impl Land {
         }
     }
 
+    /// Continues the upload of one built area for up to `budget`; a finished one becomes
+    /// ready (drawn from the next frame).
+    fn step_harbour_upload(&mut self, renderer: &mut Renderer, budget: Duration) {
+        let Some((&key, Slot::Uploading(u))) = self
+            .harbours
+            .iter_mut()
+            .find(|(_, s)| matches!(s, Slot::Uploading(_)))
+        else {
+            return;
+        };
+        let start = Instant::now();
+        let step = renderer.step_scene_upload(&mut u.upload, budget);
+        u.spent += start.elapsed();
+        u.steps += 1;
+        let slot = match step {
+            Ok((None, _)) => return,
+            Ok((Some(scene), _)) => {
+                tracing::info!(
+                    "harbour area {key:?}: {} ({} pieces, {} dropped, {} unresolved; {} instances); built in {:.0?} on the worker, uploaded in {:.1?} over {} frames",
+                    u.counts.used.join(", "),
+                    u.counts.pieces,
+                    u.counts.dropped,
+                    u.counts.unresolved,
+                    scene.instances.len(),
+                    u.built,
+                    u.spent,
+                    u.steps
+                );
+                let Some(Slot::Uploading(u)) = self.harbours.remove(&key) else {
+                    return;
+                };
+                Slot::Ready(Box::new(Area {
+                    origin: u.origin,
+                    scene,
+                    counts: u.counts,
+                }))
+            }
+            Err(e) => {
+                tracing::warn!("harbour area {key:?}: upload: {e}");
+                if let Some(Slot::Uploading(u)) = self.harbours.remove(&key) {
+                    renderer.cancel_scene_upload(u.upload);
+                }
+                Slot::Empty
+            }
+        };
+        self.harbours.insert(key, slot);
+    }
+
     fn release_far_harbours(&mut self, renderer: &mut Renderer, eye: DVec3) {
         let far: Vec<AreaKey> = self
             .harbours
@@ -582,9 +647,16 @@ impl Land {
             .filter(|&k| area_distance(k, eye.x, eye.z) > HARBOUR_KEEP)
             .collect();
         for k in far {
-            if let Some(Slot::Ready(a)) = self.harbours.remove(&k) {
-                tracing::info!("harbour area {k:?} released");
-                renderer.release_scene(a.scene);
+            match self.harbours.remove(&k) {
+                Some(Slot::Ready(a)) => {
+                    tracing::info!("harbour area {k:?} released");
+                    renderer.release_scene(a.scene);
+                }
+                Some(Slot::Uploading(u)) => {
+                    tracing::info!("harbour area {k:?} released while uploading");
+                    renderer.cancel_scene_upload(u.upload);
+                }
+                _ => {}
             }
         }
     }

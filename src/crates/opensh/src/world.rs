@@ -204,7 +204,7 @@ impl PropellerPhases {
         let rpm_per_knot = match unit.kind {
             UnitKind::Submarine => SUB_RPM_PER_KNOT,
             UnitKind::Ship => SHIP_RPM_PER_KNOT,
-            UnitKind::Torpedo => 0.0,
+            UnitKind::Torpedo | UnitKind::Aircraft => 0.0,
         };
         if unit.alive {
             knots * rpm_per_knot / 60.0

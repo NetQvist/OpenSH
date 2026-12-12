@@ -1,0 +1,809 @@
+//! The original's HUD and station pages in the game (`documentation/game.md`, "HUD"): the
+//! `opensh_ui::hud` binding filled from the simulation snapshot each frame ([`model`]),
+//! drawn on the GPU over the 3D view ([`GameHud`]), and the player's clicks turned into
+//! game actions ([`ops`]). The 3D optics view shows through the page's opening
+//! ([`aim_camera`]); the maps and the crew screen are drawn under the pages.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use glam::Quat;
+use opensh_render::mipmap::MipLevel;
+use opensh_render::{Camera, Renderer, RgbaImage, UiCommand, UiFrame, UiRect, UiTextureHandle};
+use opensh_sim::tdc::Pistol;
+use opensh_sim::{EngineOrder, Snapshot, TdcCommand, UnitKind};
+use opensh_ui::Ui;
+use opensh_ui::draw::DrawList;
+use opensh_ui::gpu::GpuUi;
+use opensh_ui::hud::{
+    Hud, HudCommand, HudModel, LogLine, Officer, OrdersModel, Station, TdcModel, TdcSetting,
+    Telegraph, TubeLamp, TubeModel, ViewArea,
+};
+use opensh_ui::placement::Viewport;
+use opensh_ui::screens::Input;
+use opensh_ui::tree::{CanvasPolicy, Rect};
+use opensh_vfs::Vfs;
+
+use crate::controls::{Action, FireControl, FireSpec, HARD_RUDDER_DEG};
+use crate::events::EventLog;
+use crate::session::{MS_TO_KNOTS, MissionInfo};
+use crate::tdc_panel::{AttackAction, AttackUi};
+use crate::view::{View, ViewMode};
+
+/// Log lines handed to the HUD (it shows the newest and scrolls back through these).
+const LOG_LINES: usize = 40;
+/// Sun elevation below which the optics and maps use the night lighting (degrees; civil
+/// dusk, our choice).
+pub const NIGHT_SUN_ELEVATION: f64 = -6.0;
+/// Side of the generated circular mask texture (pixels).
+const MASK_SIZE: u32 = 512;
+
+/// Everything the HUD shows besides the snapshot.
+#[derive(Debug, Clone, Copy)]
+pub struct HudContext<'a> {
+    /// Newest snapshot.
+    pub snapshot: &'a Snapshot,
+    /// Mission info (clock).
+    pub info: &'a MissionInfo,
+    /// The station shown.
+    pub station: Station,
+    /// Requested time compression.
+    pub compression: u32,
+    /// Achieved compression (simulated seconds per wall second).
+    pub effective: f64,
+    /// Paused.
+    pub paused: bool,
+    /// The camera (optic zoom).
+    pub view: &'a View,
+    /// Torpedo settings (the selected tube without a TDC).
+    pub fire: &'a FireControl,
+    /// Attack stations (identified ship, recognition manual).
+    pub attack: &'a AttackUi,
+    /// Message log.
+    pub log: &'a EventLog,
+    /// The periscope is up.
+    pub periscope_raised: bool,
+    /// Night lighting.
+    pub night: bool,
+    /// Chronometer stopwatch (seconds).
+    pub chronometer: f32,
+    /// Mission orders, if the mission has a briefing.
+    pub orders: Option<&'a OrdersModel>,
+}
+
+fn degrees(radians: f64) -> f32 {
+    radians.to_degrees().rem_euclid(360.0) as f32
+}
+
+fn signed_degrees(radians: f64) -> f32 {
+    ((radians.to_degrees() + 180.0).rem_euclid(360.0) - 180.0) as f32
+}
+
+/// The HUD telegraph of a simulation engine order.
+pub fn telegraph_of(t: EngineOrder) -> Telegraph {
+    match t {
+        EngineOrder::FullAstern => Telegraph::FullAstern,
+        EngineOrder::HalfAstern => Telegraph::HalfAstern,
+        EngineOrder::SlowAstern => Telegraph::SlowAstern,
+        EngineOrder::Stop => Telegraph::Stop,
+        EngineOrder::Slow => Telegraph::Slow,
+        EngineOrder::OneThird => Telegraph::OneThird,
+        EngineOrder::Standard => Telegraph::Standard,
+        EngineOrder::Full => Telegraph::Full,
+        EngineOrder::Flank => Telegraph::Flank,
+    }
+}
+
+/// The simulation engine order of a HUD telegraph position.
+pub fn engine_order(t: Telegraph) -> EngineOrder {
+    match t {
+        Telegraph::FullAstern => EngineOrder::FullAstern,
+        Telegraph::HalfAstern => EngineOrder::HalfAstern,
+        Telegraph::SlowAstern => EngineOrder::SlowAstern,
+        Telegraph::Stop => EngineOrder::Stop,
+        Telegraph::Slow => EngineOrder::Slow,
+        Telegraph::OneThird => EngineOrder::OneThird,
+        Telegraph::Standard => EngineOrder::Standard,
+        Telegraph::Full => EngineOrder::Full,
+        Telegraph::Flank => EngineOrder::Flank,
+    }
+}
+
+/// A log line split into the role code and the report (`"CE: Ahead flank"`); lines
+/// without a role (the game's own notices) get `--`.
+pub fn split_role(text: &str) -> (&str, &str) {
+    match text.split_once(": ") {
+        Some((role, rest))
+            if (2..=3).contains(&role.len()) && role.chars().all(|c| c.is_ascii_uppercase()) =>
+        {
+            (role, rest)
+        }
+        _ => ("--", text),
+    }
+}
+
+/// The HUD's instruments from the snapshot.
+pub fn model(c: &HudContext<'_>) -> HudModel {
+    let snap = c.snapshot;
+    let now = c.info.time_at(snap.tick.seconds());
+    let clock = f64::from(now.hour) * 3600.0 + f64::from(now.minute) * 60.0 + now.second;
+    let log = c
+        .log
+        .recent(LOG_LINES)
+        .map(|(tick, text)| {
+            let t = c.info.time_at(tick.seconds());
+            let (role, text) = split_role(text);
+            LogLine {
+                time: (t.hour, t.minute),
+                role: role.to_string(),
+                text: text.to_string(),
+            }
+        })
+        .collect();
+    let mut m = HudModel {
+        station: c.station,
+        clock,
+        compression: c.compression,
+        compression_limited: !c.paused && c.effective < f64::from(c.compression) * 0.9,
+        paused: c.paused,
+        periscope_raised: c.periscope_raised,
+        zoom: c.view.magnification(),
+        night: c.night,
+        chronometer: c.chronometer,
+        recognition_manual: c.attack.book.open,
+        log,
+        orders: c.orders.cloned(),
+        ..HudModel::default()
+    };
+    let Some(p) = snap.player.as_ref() else {
+        return m;
+    };
+    let boat = snap.units.get(p.id.index()).filter(|u| u.id == p.id);
+    let heading = boat.map_or(0.0, |b| b.heading);
+    m.heading = degrees(heading);
+    m.speed = boat.map_or(0.0, |b| (b.speed * MS_TO_KNOTS) as f32);
+    m.ordered_course = p.ordered_course.map(degrees);
+    m.ordered_speed = p.ordered_speed.map(|s| (s * MS_TO_KNOTS) as f32);
+    m.telegraph = telegraph_of(p.telegraph);
+    m.rudder = p.rudder.to_degrees() as f32;
+    m.depth = p.keel_depth as f32;
+    m.ordered_depth = p.ordered_depth as f32;
+    m.periscope_depth = crate::session::periscope_depth(p) as f32;
+    m.crush_depth = p.crush_depth.map(|d| d as f32);
+    m.battery = (p.max_speed_submerged > 0.0).then_some(p.battery as f32);
+    m.silent_running = p.silent_running;
+    m.noise = p.noise as f32;
+    m.contacts = snap.contacts.len().max(p.sound_contacts.len());
+    m.tubes = p
+        .tubes
+        .iter()
+        .map(|t| TubeModel {
+            stern: t.stern,
+            lamp: if t.reload_seconds > 0.0 {
+                TubeLamp::Loading
+            } else if t.loaded.is_some() {
+                TubeLamp::Ready
+            } else {
+                TubeLamp::Empty
+            },
+            torpedo: t.loaded.clone(),
+        })
+        .collect();
+    m.selected_tube = usize::from(p.tdc.map_or(c.fire.tube, |t| t.tdc.tube));
+    m.torpedoes_running = snap
+        .units
+        .iter()
+        .filter(|u| {
+            u.kind == UnitKind::Torpedo && u.alive && !u.removed && u.launcher == Some(p.id)
+        })
+        .count();
+    m.tdc = p.tdc.map(|t| {
+        let identified = c
+            .attack
+            .notepad
+            .ship
+            .and_then(|i| c.attack.book.get(i))
+            .map(|page| page.class.clone());
+        TdcModel {
+            bearing: degrees(t.tdc.bearing - heading),
+            range: t.tdc.range as f32,
+            angle_on_bow: signed_degrees(t.aob),
+            target_speed: (t.tdc.target_speed * MS_TO_KNOTS) as f32,
+            gyro_angle: t.solution.map_or(0.0, |s| degrees(s.gyro)),
+            torpedo_depth: t.tdc.depth as f32,
+            torpedo_speed_setting: t.tdc.speed_setting,
+            torpedo_speed: t.torpedo_speed.map_or(0.0, |s| (s * MS_TO_KNOTS) as f32),
+            magnetic: t.tdc.pistol == Pistol::Magnetic,
+            salvo: t.tdc.salvo,
+            spread: t.tdc.spread.to_degrees() as f32,
+            auto_update: t.tdc.auto_update,
+            locked: t.tdc.lock.is_some(),
+            target_name: identified,
+            run_time: t.solution.map(|s| s.run_time as f32),
+        }
+    });
+    m
+}
+
+/// What the game does besides the boat's orders.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GameOp {
+    /// Switch to a station.
+    Station(Station),
+    /// Time compression one step up (+1) or down (-1).
+    Compression(i32),
+    /// Pause or resume.
+    TogglePause,
+    /// Raise or lower the periscope.
+    TogglePeriscope,
+    /// The navigator returns to the plotted course.
+    ReturnToCourse,
+    /// A map tool button (layout name).
+    MapTool(String),
+    /// The torpedo speed setting (index).
+    SpeedSetting(u8),
+    /// Something OpenSH does not do yet (an order or a button), for the log.
+    Unavailable(String),
+}
+
+/// One effect of a HUD command: a player action (boat orders, attack stations) or a
+/// game operation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HudOp {
+    /// Through the same path as the keys (`controls::to_commands`, `AttackUi::apply`).
+    Order(Action),
+    /// The game's own.
+    Game(GameOp),
+}
+
+/// An officer order without a command of its own in the HUD, by layout name (without
+/// `&`).
+fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
+    let n = order.to_ascii_lowercase();
+    let n = n.as_str();
+    let order_op = |a| vec![HudOp::Order(a)];
+    match n {
+        "rise snorkel" | "raise snorkel" => order_op(Action::Snorkel(Some(true))),
+        "lower snorkel" => order_op(Action::Snorkel(Some(false))),
+        "knuckle port" | "double knuckle port" => order_op(Action::Rudder(-HARD_RUDDER_DEG)),
+        "knuckle starboard" | "double knuckle starboard" => {
+            order_op(Action::Rudder(HARD_RUDDER_DEG))
+        }
+        "no return to course" => vec![HudOp::Game(GameOp::ReturnToCourse)],
+        "wp fire torpedo" => order_op(Action::Fire(FireSpec::default())),
+        _ if n.contains("target nearest") || n.contains("target recommended") => {
+            order_op(Action::Attack(AttackAction::Lock))
+        }
+        "one sweep" | "continuous sweep" if officer == Officer::Sonar => {
+            order_op(Action::SonarPing)
+        }
+        _ => vec![HudOp::Game(GameOp::Unavailable(order.to_string()))],
+    }
+}
+
+/// What a HUD command does in the game (`documentation/ui.md`, the HudCommand table).
+pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
+    let order = |a| vec![HudOp::Order(a)];
+    let attack = |a| vec![HudOp::Order(Action::Attack(a))];
+    let game = |g| vec![HudOp::Game(g)];
+    let tdc = |c| vec![HudOp::Order(Action::Tdc(c))];
+    match cmd {
+        HudCommand::Telegraph(t) => order(Action::Telegraph(engine_order(*t))),
+        HudCommand::Speed(kn) => order(Action::Speed(f64::from(*kn))),
+        HudCommand::Course(deg) => order(Action::Course(f64::from(*deg))),
+        HudCommand::Rudder(deg) => order(Action::Rudder(f64::from(*deg))),
+        HudCommand::Depth(m) => order(Action::Depth(f64::from(*m))),
+        // The simulation has no ballast blowing yet: surface (`documentation/ui.md`).
+        HudCommand::Surface | HudCommand::EmergencySurface => order(Action::Surface),
+        HudCommand::PeriscopeDepth => order(Action::PeriscopeDepth),
+        HudCommand::CrashDive => order(Action::CrashDive),
+        HudCommand::SilentRunning(on) => order(Action::SilentRunning(Some(*on))),
+        HudCommand::Station(s) => game(GameOp::Station(*s)),
+        HudCommand::Shortcut(name) => game(GameOp::Unavailable(name.clone())),
+        HudCommand::TimeCompression(d) => game(GameOp::Compression(*d)),
+        HudCommand::TogglePause => game(GameOp::TogglePause),
+        HudCommand::OfficerOrder { officer, order } => officer_order(*officer, order),
+        HudCommand::OpenPage(page) => game(GameOp::Unavailable(page.clone())),
+        HudCommand::SelectTube(t) => attack(AttackAction::Tube(*t)),
+        HudCommand::Fire => order(Action::Fire(FireSpec::default())),
+        HudCommand::ToggleLock => attack(AttackAction::ToggleLock),
+        HudCommand::TogglePeriscope => game(GameOp::TogglePeriscope),
+        HudCommand::ToggleRecognitionManual => attack(AttackAction::BookToggle),
+        HudCommand::NotepadAccept => attack(AttackAction::Send),
+        HudCommand::NotepadReject => attack(AttackAction::Reset),
+        HudCommand::MapTool(name) => game(GameOp::MapTool(name.clone())),
+        HudCommand::Tdc(s) => match *s {
+            TdcSetting::Bearing(deg) => order(Action::TdcRelativeBearing(f64::from(deg))),
+            TdcSetting::Range(m) => tdc(TdcCommand::Range(f64::from(m).max(0.0))),
+            TdcSetting::AngleOnBow(deg) => tdc(TdcCommand::AngleOnBow(f64::from(deg).to_radians())),
+            TdcSetting::TargetSpeed(kn) => tdc(TdcCommand::TargetSpeed(
+                f64::from(kn).max(0.0) / MS_TO_KNOTS,
+            )),
+            TdcSetting::TorpedoDepth(m) => attack(AttackAction::SetDepth(f64::from(m))),
+            TdcSetting::TorpedoSpeed(i) => game(GameOp::SpeedSetting(i)),
+            TdcSetting::Magnetic(on) => tdc(TdcCommand::Pistol(if on {
+                Pistol::Magnetic
+            } else {
+                Pistol::Impact
+            })),
+            TdcSetting::Salvo(on) => attack(AttackAction::Salvo(on)),
+            TdcSetting::Tube(t) => attack(AttackAction::Tube(t)),
+            TdcSetting::Spread(deg) => attack(AttackAction::SetSpread(f64::from(deg).to_radians())),
+            TdcSetting::AutoUpdate(on) => tdc(TdcCommand::AutoUpdate(on)),
+        },
+    }
+}
+
+/// The mission orders page of a single mission (its briefing), by the mission's virtual
+/// path; `None` for the built-in scenarios and missions without a briefing.
+pub fn orders_for(vfs: &Vfs, lang: &str, mission: &str) -> Option<OrdersModel> {
+    let norm = |p: &str| p.replace('\\', "/").to_ascii_lowercase();
+    opensh_ui::missions::list_single_missions(vfs, lang)
+        .into_iter()
+        .find(|m| norm(&m.path) == norm(mission))
+        .and_then(|m| orders_of_briefing(&m.briefing))
+}
+
+/// The orders page of a briefing text.
+pub fn orders_of_briefing(briefing: &str) -> Option<OrdersModel> {
+    (!briefing.trim().is_empty()).then(|| OrdersModel {
+        briefing: briefing.to_string(),
+        ..OrdersModel::default()
+    })
+}
+
+/// Parses a station name for `--station` (`command-room`, `attack-periscope`,
+/// `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`,
+/// `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`,
+/// `free-camera`).
+pub fn parse_station(s: &str) -> Option<Station> {
+    Some(match s.to_ascii_lowercase().replace('_', "-").as_str() {
+        "command-room" | "command" => Station::CommandRoom,
+        "attack-periscope" | "periscope" => Station::AttackPeriscope,
+        "obs-periscope" | "observation" => Station::ObsPeriscope,
+        "bridge" => Station::Bridge,
+        "uzo" => Station::Uzo,
+        "binoculars" => Station::Binoculars,
+        "nav-map" | "navigation-map" => Station::NavigationMap,
+        "attack-map" | "tdc" => Station::AttackMap,
+        "crew" => Station::Crew,
+        "orders" | "mission-orders" => Station::MissionOrders,
+        "captains-log" | "log" => Station::CaptainsLog,
+        "radio-messages" => Station::RadioMessages,
+        "radio-room" => Station::RadioRoom,
+        "deck-gun" => Station::DeckGun,
+        "flak-gun" => Station::FlakGun,
+        "free-camera" | "external" => Station::FreeCamera,
+        _ => return None,
+    })
+}
+
+/// The station of a key (the original's default keys, `notes/manual/controls.md`).
+pub fn station_key(code: winit::keyboard::KeyCode) -> Option<Station> {
+    use winit::keyboard::KeyCode as K;
+    Some(match code {
+        K::F2 => Station::CommandRoom,
+        K::F3 => Station::AttackPeriscope,
+        K::F4 => Station::Bridge,
+        K::F5 => Station::NavigationMap,
+        K::F6 => Station::AttackMap,
+        K::F7 => Station::Crew,
+        K::F8 => Station::MissionOrders,
+        K::F9 => Station::RadioRoom,
+        K::F10 => Station::DeckGun,
+        K::F11 => Station::FlakGun,
+        K::F12 => Station::FreeCamera,
+        K::KeyU => Station::Uzo,
+        K::KeyO => Station::ObsPeriscope,
+        K::KeyB => Station::Binoculars,
+        K::KeyM => Station::RadioMessages,
+        K::KeyK => Station::CaptainsLog,
+        _ => return None,
+    })
+}
+
+/// The camera of a 3D station (`None` for the 2D screens). The command room, radio room
+/// and gun stations have no interior or gun camera in OpenSH yet: the external camera.
+pub fn station_view(station: Station) -> Option<(ViewMode, bool)> {
+    Some(match station {
+        Station::AttackPeriscope => (ViewMode::Periscope, false),
+        Station::ObsPeriscope => (ViewMode::ObsPeriscope, false),
+        Station::Uzo => (ViewMode::Uzo, false),
+        Station::Bridge => (ViewMode::Bridge, false),
+        Station::Binoculars => (ViewMode::Bridge, true),
+        Station::CommandRoom
+        | Station::RadioRoom
+        | Station::DeckGun
+        | Station::FlakGun
+        | Station::FreeCamera => (ViewMode::External, false),
+        _ => return None,
+    })
+}
+
+/// The station a camera mode shows (the external camera: `external`, the last external
+/// station chosen).
+pub fn station_of_view(view: &View, external: Station) -> Station {
+    match view.mode {
+        ViewMode::Periscope => Station::AttackPeriscope,
+        ViewMode::ObsPeriscope => Station::ObsPeriscope,
+        ViewMode::Uzo => Station::Uzo,
+        ViewMode::Bridge if view.zoomed => Station::Binoculars,
+        ViewMode::Bridge => Station::Bridge,
+        ViewMode::External => external,
+    }
+}
+
+/// The station's own pages are replaced by an OpenSH screen drawn under the HUD: the crew
+/// page (`Page barracks`) is not bound yet, so OpenSH's crew screen shows instead.
+pub fn replaces_pages(station: Station) -> bool {
+    station == Station::Crew
+}
+
+/// The optic's radius as a fraction of the screen height for a view opening (the
+/// camera's field of view follows, `periscope::fov_y`).
+pub fn optic_radius_of(area: &ViewArea, height: u32) -> f64 {
+    let r = if area.circular {
+        area.rect.w.min(area.rect.h) / 2.0
+    } else {
+        area.rect.h / 2.0
+    };
+    f64::from(r) / f64::from(height.max(1))
+}
+
+/// Turns `camera` so that its view direction shows at the centre of `area` instead of
+/// the screen centre (the optic's opening is off-centre on the page). The projection
+/// stays centred, so the picture is rotated, not shifted: exact at the centre, a slight
+/// tilt towards the edges of an opening far off-centre.
+pub fn aim_camera(camera: &mut Camera, area: Rect, width: u32, height: u32) {
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    let f = (h / 2.0) / (camera.fov_y / 2.0).tan();
+    let x = (area.x + area.w / 2.0 - w / 2.0) / f;
+    let y = -(area.y + area.h / 2.0 - h / 2.0) / f;
+    let yaw = x.atan();
+    let pitch = (y / (1.0 + x * x).sqrt()).atan();
+    let offset = Quat::from_rotation_y(-yaw) * Quat::from_rotation_x(pitch);
+    camera.rotation = (camera.rotation * offset.inverse()).normalize();
+}
+
+/// OpenSH's crew screen as an image for under the HUD: right of the stations column,
+/// between the title and the bottom strip (`notes/observed/hud.md`: column 0.04 of the
+/// 4:3 width, strip from 0.83 of the height); its buttons in screen pixels.
+pub fn crew_image(
+    player: &opensh_sim::snapshot::PlayerView,
+    integrity: f64,
+    screen: &crate::crew_ui::CrewScreen,
+    messages: &crate::messages::Messages,
+    width: u32,
+    height: u32,
+) -> (RgbaImage, Vec<crate::crew_ui::CrewButton>) {
+    use opensh_render::overlay::OverlayCanvas;
+    let left = ((f64::from(height) * 4.0 / 3.0 * 0.04).ceil() as u32 + 8).min(width / 4);
+    let inner = width - left;
+    let mut c = OverlayCanvas::new(inner, height);
+    let scale = if height >= 700 && inner >= 1100 { 2 } else { 1 };
+    let mut buttons = crate::crew_ui::draw(
+        &mut c,
+        player,
+        integrity,
+        screen,
+        messages,
+        scale,
+        (f64::from(height) * 0.04) as i32,
+        (f64::from(height) * 0.83) as i32,
+    );
+    let src = c.image();
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let row = (inner * 4) as usize;
+    for y in 0..height as usize {
+        let d = (y * width as usize + left as usize) * 4;
+        pixels[d..d + row].copy_from_slice(&src.pixels[y * row..(y + 1) * row]);
+    }
+    for b in &mut buttons {
+        b.x += left as i32;
+    }
+    (
+        RgbaImage {
+            width,
+            height,
+            pixels,
+        },
+        buttons,
+    )
+}
+
+/// A square texture: transparent inside the inscribed circle, black outside (with a
+/// one-pixel soft edge), to round off an optic's opening.
+fn circle_mask(size: u32) -> MipLevel {
+    let c = size as f32 / 2.0;
+    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x as f32 + 0.5 - c;
+            let dy = y as f32 + 0.5 - c;
+            let d = (dx * dx + dy * dy).sqrt();
+            let a = ((d - (c - 1.0)).clamp(0.0, 1.0) * 255.0) as u8;
+            pixels.extend_from_slice(&[0, 0, 0, a]);
+        }
+    }
+    MipLevel {
+        width: size,
+        height: size,
+        pixels,
+    }
+}
+
+/// What shows under the HUD pages.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Under {
+    /// The 3D view, as is (command room, bridge, 2D pages with their own art).
+    Scene,
+    /// The 3D view only through the optic's opening.
+    Optic(ViewArea),
+    /// The image set with [`GameHud::set_under`] (maps, crew screen) over the 3D view.
+    Image,
+}
+
+/// The HUD of a game: the loaded interface, the binding and its GPU textures.
+#[derive(Debug)]
+pub struct GameHud {
+    /// The interface (layout, textures, fonts, strings).
+    pub ui: Ui,
+    /// The HUD binding.
+    pub hud: Hud,
+    gpu: GpuUi,
+    mask: Option<UiTextureHandle>,
+    under: Option<(UiTextureHandle, u32, u32)>,
+    commands: Vec<UiCommand>,
+}
+
+impl GameHud {
+    /// Loads the interface of `roots` in the text language `lang` and binds the HUD.
+    pub fn load(roots: &[PathBuf], lang: &str) -> Result<GameHud> {
+        let vfs = Vfs::new(roots.to_vec()).context("opening data roots for the HUD")?;
+        let ui = Ui::load(vfs, lang, CanvasPolicy::Auto).context("loading the interface")?;
+        let hud = Hud::new(&ui);
+        Ok(GameHud {
+            ui,
+            hud,
+            gpu: GpuUi::default(),
+            mask: None,
+            under: None,
+            commands: Vec::new(),
+        })
+    }
+
+    /// Fills the HUD from `model` and draws it at `width` × `height` (hit tests use this
+    /// draw). The station's pages are left out where OpenSH draws its own screen.
+    pub fn frame(&mut self, model: &HudModel, width: u32, height: u32) -> DrawList {
+        self.hud.update(&self.ui, model);
+        let viewport = Viewport::new(width, height);
+        let list = self.hud.draw(&mut self.ui, viewport);
+        if !replaces_pages(model.station) {
+            return list;
+        }
+        let own: Vec<_> = opensh_ui::hud::stations::page_names(model.station)
+            .iter()
+            .filter_map(|n| self.ui.tree.find_page(n))
+            .collect();
+        let pages: Vec<_> = self
+            .hud
+            .pages()
+            .into_iter()
+            .filter(|p| !own.contains(p))
+            .collect();
+        self.ui
+            .draw(&pages, viewport, self.hud.state(), &Default::default())
+    }
+
+    /// The optic opening of the last frame.
+    pub fn view_area(&self) -> Option<ViewArea> {
+        self.hud.view_area(&self.ui)
+    }
+
+    /// Feeds one pointer input; whether the HUD used it, and the player's commands.
+    pub fn input(&mut self, input: &Input) -> (bool, Vec<HudCommand>) {
+        let used = self.hud.handle(&self.ui, input);
+        (used, self.hud.take_commands())
+    }
+
+    /// Sets (or clears) the image drawn under the HUD for [`Under::Image`].
+    pub fn set_under(&mut self, renderer: &mut Renderer, image: Option<&RgbaImage>) {
+        if let Some((old, ..)) = self.under.take() {
+            renderer.remove_ui_texture(old);
+        }
+        let Some(img) = image else {
+            return;
+        };
+        let level = MipLevel {
+            width: img.width,
+            height: img.height,
+            pixels: img.pixels.clone(),
+        };
+        match renderer.add_ui_texture(std::slice::from_ref(&level)) {
+            Ok(h) => self.under = Some((h, img.width, img.height)),
+            Err(e) => tracing::warn!("hud: map/crew image upload failed: {e}"),
+        }
+    }
+
+    /// Sets the HUD as the renderer's interface layer over `under`.
+    pub fn present(
+        &mut self,
+        renderer: &mut Renderer,
+        list: &DrawList,
+        under: Under,
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
+        self.gpu.upload(renderer, &self.ui.textures);
+        let mut out = std::mem::take(&mut self.commands);
+        out.clear();
+        let (w, h) = (width as f32, height as f32);
+        match under {
+            Under::Scene => {}
+            Under::Image => {
+                if let Some((t, iw, ih)) = self.under {
+                    out.push(UiCommand::Image {
+                        texture: t,
+                        src: UiRect::new(0.0, 0.0, iw as f32, ih as f32),
+                        dst: UiRect::new(0.0, 0.0, w, h),
+                        tint: [255; 4],
+                        clip: None,
+                    });
+                }
+            }
+            Under::Optic(area) => {
+                // Black around the opening (the pages may leave the sides open).
+                let r = area.rect;
+                let (x0, y0) = (r.x.clamp(0.0, w), r.y.clamp(0.0, h));
+                let (x1, y1) = ((r.x + r.w).clamp(0.0, w), (r.y + r.h).clamp(0.0, h));
+                let black = [0, 0, 0, 255];
+                for dst in [
+                    UiRect::new(0.0, 0.0, w, y0),
+                    UiRect::new(0.0, y1, w, h - y1),
+                    UiRect::new(0.0, y0, x0, y1 - y0),
+                    UiRect::new(x1, y0, w - x1, y1 - y0),
+                ] {
+                    if dst.w > 0.0 && dst.h > 0.0 {
+                        out.push(UiCommand::Fill { dst, color: black });
+                    }
+                }
+                if area.circular {
+                    if self.mask.is_none() {
+                        self.mask = renderer
+                            .add_ui_texture(&[circle_mask(MASK_SIZE)])
+                            .inspect_err(|e| tracing::warn!("hud: optic mask: {e}"))
+                            .ok();
+                    }
+                    if let Some(m) = self.mask {
+                        let d = r.w.min(r.h);
+                        out.push(UiCommand::Image {
+                            texture: m,
+                            src: UiRect::new(0.0, 0.0, MASK_SIZE as f32, MASK_SIZE as f32),
+                            dst: UiRect::new(r.x + (r.w - d) / 2.0, r.y + (r.h - d) / 2.0, d, d),
+                            tint: [255; 4],
+                            clip: None,
+                        });
+                    }
+                }
+            }
+        }
+        out.extend(self.gpu.commands(list));
+        let result = renderer.set_ui(Some(&UiFrame {
+            width,
+            height,
+            commands: &out,
+        }));
+        self.commands = out;
+        result.context("setting the HUD layer")
+    }
+
+    /// Frees the GPU images of the map and the mask (the interface textures stay with the
+    /// renderer for the next mission).
+    pub fn release(&mut self, renderer: &mut Renderer) {
+        self.set_under(renderer, None);
+        if let Some(m) = self.mask.take() {
+            renderer.remove_ui_texture(m);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    #[test]
+    fn roles_split_off_log_lines() {
+        assert_eq!(split_role("CE: Ahead flank"), ("CE", "Ahead flank"));
+        assert_eq!(split_role("Sound off"), ("--", "Sound off"));
+        assert_eq!(split_role("Note: x"), ("--", "Note: x"));
+    }
+
+    #[test]
+    fn telegraph_round_trips() {
+        for t in Telegraph::ALL {
+            assert_eq!(telegraph_of(engine_order(t)), t);
+        }
+    }
+
+    #[test]
+    fn hud_commands_map_to_orders() {
+        assert_eq!(
+            ops(&HudCommand::Telegraph(Telegraph::Full)),
+            vec![HudOp::Order(Action::Telegraph(EngineOrder::Full))]
+        );
+        assert_eq!(
+            ops(&HudCommand::Depth(20.0)),
+            vec![HudOp::Order(Action::Depth(20.0))]
+        );
+        assert_eq!(
+            ops(&HudCommand::Station(Station::NavigationMap)),
+            vec![HudOp::Game(GameOp::Station(Station::NavigationMap))]
+        );
+        assert_eq!(
+            ops(&HudCommand::OfficerOrder {
+                officer: Officer::ChiefEngineer,
+                order: "Rise snorkel".into()
+            }),
+            vec![HudOp::Order(Action::Snorkel(Some(true)))]
+        );
+        let Some(HudOp::Order(Action::Tdc(TdcCommand::TargetSpeed(v)))) =
+            ops(&HudCommand::Tdc(TdcSetting::TargetSpeed(10.0)))
+                .first()
+                .cloned()
+        else {
+            panic!("target speed");
+        };
+        assert!((v - 10.0 / MS_TO_KNOTS).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stations_and_views_agree() {
+        for s in Station::ALL {
+            if let Some((mode, zoomed)) = station_view(s) {
+                let view = View {
+                    mode,
+                    zoomed,
+                    ..View::default()
+                };
+                let external = if mode == ViewMode::External {
+                    s
+                } else {
+                    Station::FreeCamera
+                };
+                assert_eq!(station_of_view(&view, external), s);
+            }
+        }
+        assert_eq!(parse_station("nav-map"), Some(Station::NavigationMap));
+        assert_eq!(parse_station("nonsense"), None);
+    }
+
+    #[test]
+    fn aiming_puts_the_view_direction_at_the_opening() {
+        let mut cam = Camera::look_at(Vec3::ZERO, Vec3::NEG_Z, 0.5, 0.1, 100.0);
+        let forward = cam.forward();
+        let (w, h) = (1920, 1080);
+        let area = Rect {
+            x: 300.0,
+            y: 100.0,
+            w: 800.0,
+            h: 800.0,
+        };
+        aim_camera(&mut cam, area, w, h);
+        // Project the old forward direction with the new camera: it lands on the centre.
+        let clip = cam.view_projection(w as f32 / h as f32) * forward.extend(0.0);
+        let ndc = clip.truncate() / clip.w;
+        let px = (ndc.x + 1.0) / 2.0 * w as f32;
+        let py = (1.0 - ndc.y) / 2.0 * h as f32;
+        assert!((px - 700.0).abs() < 1.0, "{px}");
+        assert!((py - 500.0).abs() < 1.0, "{py}");
+    }
+
+    #[test]
+    fn mask_is_open_inside() {
+        let m = circle_mask(64);
+        let at = |x: u32, y: u32| m.pixels[((y * 64 + x) * 4 + 3) as usize];
+        assert_eq!(at(32, 32), 0);
+        assert_eq!(at(0, 0), 255);
+    }
+}

@@ -8,15 +8,18 @@ use anyhow::{Context, Result, bail};
 use opensh_render::{ContextOptions, FrameDesc, Renderer, RendererOptions, RgbaImage};
 use opensh_sim::{SimEvent, Snapshot};
 use opensh_ui::gpu::GpuUi;
+use opensh_ui::hud::{OrdersModel, Station};
 
 use crate::audio::GameAudio;
 use crate::cli::{Args, audio_options, start_view};
 use crate::crew_ui::CrewScreen;
 use crate::effects::EffectsInput;
 use crate::events::EventLog;
+use crate::game_hud::{GameHud, HudContext, Under};
 use crate::hud::{self, HudInput};
 use crate::interp::UnitPose;
 use crate::land::{Land, LandData};
+use crate::map::{MapScreen, MapState};
 use crate::menu::FrontEnd;
 use crate::messages::Messages;
 use crate::recognition_ui::RecognitionBook;
@@ -200,6 +203,13 @@ fn screenshot(
     let mut world = World::new(&mut renderer, session.info.date_yyyymmdd())?;
     world.prepare(&mut renderer, vfs, &snap.units);
     let mut view = *view;
+    // The original HUD (unless `--overlay-hud`): its station sets the camera, its optic
+    // opening the field and aim.
+    let mut shot = if args.overlay_hud {
+        None
+    } else {
+        Some(HudShot::new(args, vfs, session, &snap, &mut view)?)
+    };
     if let Some(boat) = snap
         .player
         .as_ref()
@@ -207,9 +217,19 @@ fn screenshot(
     {
         view.set_eyes(&world.shape(boat));
     }
+    let (w, h) = (args.width.max(1), args.height.max(1));
+    let optic = shot.as_ref().and_then(|s| s.optic(&view));
+    if let Some(a) = &optic {
+        view.optic_radius = crate::game_hud::optic_radius_of(a, h);
+    }
     let view = &view;
     let poses = snapshot_poses(&snap);
-    let frame = view.frame(&poses, snap.player.as_ref().map(|p| p.id));
+    let mut frame = view.frame(&poses, snap.player.as_ref().map(|p| p.id));
+    if let Some(a) = &optic
+        && frame.mode.first_person()
+    {
+        crate::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
+    }
     let mut propellers = PropellerPhases::default();
     propellers.advance(&snap.units, snap.tick.seconds());
     let charges: Vec<_> = snap.depth_charges.iter().map(|c| c.position).collect();
@@ -287,17 +307,23 @@ fn screenshot(
         open: args.crew,
         selected: None,
     };
-    renderer.set_overlay(Some(
-        &hud::draw_with(
-            &hud,
-            Some(&session.attack),
-            Some(&crew),
-            args.show_controls,
-            args.width,
-            args.height,
-        )
-        .image,
-    ));
+    match shot.as_mut() {
+        Some(s) => {
+            let night = sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
+            s.present(&mut renderer, args, vfs, session, &snap, view, night, optic)?;
+        }
+        None => renderer.set_overlay(Some(
+            &hud::draw_with(
+                &hud,
+                Some(&session.attack),
+                Some(&crew),
+                args.show_controls,
+                args.width,
+                args.height,
+            )
+            .image,
+        )),
+    }
     let desc = FrameDesc {
         camera: frame.camera,
         lighting,
@@ -338,6 +364,141 @@ fn screenshot(
     }
     drop(land);
     Ok(image)
+}
+
+/// The original HUD of a headless still.
+struct HudShot {
+    ghud: GameHud,
+    station: Station,
+    orders: Option<OrdersModel>,
+    list: opensh_ui::draw::DrawList,
+}
+
+impl HudShot {
+    /// Loads the HUD, picks the station (`--station`, else the one of `--view`) and sets
+    /// the camera for it; draws the HUD once for its optic opening.
+    fn new(
+        args: &Args,
+        vfs: &opensh_vfs::Vfs,
+        session: &Session,
+        snap: &Snapshot,
+        view: &mut View,
+    ) -> Result<HudShot> {
+        let station = match &args.station {
+            Some(name) => crate::game_hud::parse_station(name)
+                .with_context(|| format!("unknown station `{name}`"))?,
+            None => crate::game_hud::station_of_view(view, Station::FreeCamera),
+        };
+        if let Some((mode, zoomed)) = crate::game_hud::station_view(station) {
+            view.mode = mode;
+            view.zoomed = zoomed || (args.zoom && mode != crate::view::ViewMode::Bridge);
+        }
+        let lang = crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs))
+            .languages
+            .text;
+        let start = Instant::now();
+        let ghud = GameHud::load(vfs.roots(), &lang)?;
+        tracing::info!("HUD loaded in {:.2?}", start.elapsed());
+        let orders = args
+            .mission
+            .as_deref()
+            .and_then(|m| crate::game_hud::orders_for(vfs, &lang, m));
+        let mut shot = HudShot {
+            ghud,
+            station,
+            orders,
+            list: Default::default(),
+        };
+        shot.draw(args, session, snap, view, false);
+        Ok(shot)
+    }
+
+    fn draw(&mut self, args: &Args, session: &Session, snap: &Snapshot, view: &View, night: bool) {
+        let model = crate::game_hud::model(&HudContext {
+            snapshot: snap,
+            info: &session.info,
+            station: self.station,
+            compression: args.compression.max(1),
+            effective: f64::from(args.compression.max(1)),
+            paused: false,
+            view,
+            fire: &session.fire,
+            attack: &session.attack,
+            log: &session.log,
+            periscope_raised: true,
+            night,
+            chronometer: 0.0,
+            orders: self.orders.as_ref(),
+        });
+        self.list = self
+            .ghud
+            .frame(&model, args.width.max(1), args.height.max(1));
+    }
+
+    /// The optic opening, if the station looks through one.
+    fn optic(&self, view: &View) -> Option<opensh_ui::hud::ViewArea> {
+        let optic = matches!(
+            self.station,
+            Station::AttackPeriscope | Station::ObsPeriscope | Station::Uzo | Station::Binoculars
+        );
+        (optic && view.optic().is_some())
+            .then(|| self.ghud.view_area())
+            .flatten()
+    }
+
+    /// Draws the HUD again (night lighting known now) and sets it with the map or crew
+    /// screen under it.
+    #[allow(clippy::too_many_arguments)]
+    fn present(
+        &mut self,
+        renderer: &mut Renderer,
+        args: &Args,
+        vfs: &opensh_vfs::Vfs,
+        session: &Session,
+        snap: &Snapshot,
+        view: &View,
+        night: bool,
+        optic: Option<opensh_ui::hud::ViewArea>,
+    ) -> Result<()> {
+        let (w, h) = (args.width.max(1), args.height.max(1));
+        self.draw(args, session, snap, view, night);
+        let screen = match self.station {
+            Station::NavigationMap => Some(MapScreen::Navigation),
+            Station::AttackMap => Some(MapScreen::Attack),
+            _ => None,
+        };
+        let under = if let Some(screen) = screen {
+            let mut map = MapState::new(&session.info, Some(vfs), Messages::load(vfs));
+            map.open(screen);
+            let _ = map.update(snap);
+            map.draw(snap, &session.info, w, h, None)
+                .map(|(img, _)| img)
+        } else if self.station == Station::Crew
+            && let Some(p) = snap.player.as_ref()
+        {
+            let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
+            let screen = CrewScreen {
+                open: true,
+                selected: None,
+            };
+            let messages = session.log.messages();
+            Some(crate::game_hud::crew_image(p, integrity, &screen, messages, w, h).0)
+        } else {
+            None
+        };
+        self.ghud.set_under(renderer, under.as_ref());
+        if args.show_controls {
+            let mut c = opensh_render::overlay::OverlayCanvas::new(w, h);
+            hud::draw_help(&mut c, 2, (f64::from(h) * 0.83) as i32);
+            renderer.set_overlay(Some(c.image()));
+        }
+        let layer = match optic {
+            _ if under.is_some() => Under::Image,
+            Some(a) => Under::Optic(a),
+            None => Under::Scene,
+        };
+        self.ghud.present(renderer, &self.list, layer, w, h)
+    }
 }
 
 /// Mean time (ms) of `n` headless frames of `desc`.

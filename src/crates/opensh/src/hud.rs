@@ -409,7 +409,8 @@ pub fn draw_with(
     }
 }
 
-fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {
+/// Draws the F1 controls list above `bottom` at up to `max_scale`.
+pub fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {
     let cols_key = CONTROLS.iter().map(|(k, _)| k.len()).max().unwrap_or(0) + 3;
     let cols_all = CONTROLS
         .iter()

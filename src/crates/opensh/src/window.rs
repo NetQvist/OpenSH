@@ -16,6 +16,7 @@ use opensh_ocean::SeaState;
 use opensh_render::{DrawInstance, FrameDesc, Renderer, WindowSurface};
 use opensh_sim::{EngineOrder, Order, Snapshot, TdcCommand, Tick, UnitKind};
 use opensh_ui::gpu::GpuUi;
+use opensh_ui::hud::{HudCommand, OrdersModel, Station};
 use opensh_ui::screens::frontend::MainMenu;
 use opensh_ui::screens::{Action as UiAction, Input, MissionLaunch, Screen};
 use opensh_ui::settings::{RealismModel, Settings};
@@ -31,11 +32,12 @@ use winit::window::{Fullscreen, Window, WindowId};
 use crate::audio::{AudioFrame, Ears, GameAudio, VOLUME_STEP};
 use crate::cli::{Args, audio_options_over, audio_output, start_view};
 use crate::controls::{
-    Action, DEPTH_STEP, FireControl, FireSpec, HARD_RUDDER_DEG, Instruments, to_command,
+    Action, DEPTH_STEP, FireControl, FireSpec, HARD_RUDDER_DEG, Instruments, to_commands,
 };
 use crate::crew_ui::{CrewAction, CrewButton, CrewScreen};
 use crate::effects::{EffectsInput, EffectsTracker};
 use crate::events::EventLog;
+use crate::game_hud::{GameHud, GameOp, HudContext, HudOp, Under};
 use crate::headless::renderer_options;
 use crate::hud::{self, HudInput};
 use crate::interp::Interpolator;
@@ -138,6 +140,24 @@ struct Game {
     sea_stats: SeaStats,
     /// Ticks of the two snapshots the interpolator holds (previous, newest).
     shown_ticks: (Option<Tick>, Option<Tick>),
+    /// The original's HUD and station pages (`None`: the interim text HUD,
+    /// `--overlay-hud`).
+    ghud: Option<GameHud>,
+    /// The station shown with the external camera (command room, free camera, ...).
+    external_station: Station,
+    /// A 2D page without a screen of its own (mission orders, captain's log, radio
+    /// messages).
+    page: Option<Station>,
+    /// The periscope is up (the HUD's periscope lever; Page Up / Page Down).
+    periscope_raised: bool,
+    /// Simulation time of the player's last torpedo launch (the chronometer runs from it).
+    chronometer_start: Option<f64>,
+    /// Mission orders for the orders page.
+    orders: Option<OrdersModel>,
+    /// The sun is below the night threshold (last frame).
+    night: bool,
+    /// The left button went down on the HUD (its release goes there too).
+    hud_pressed: bool,
 }
 
 /// Game frame times for the exit report.
@@ -220,6 +240,8 @@ impl Game {
         land: Option<Arc<LandData>>,
         sound: Option<&mut GameAudio>,
         size: PhysicalSize<u32>,
+        ghud: Option<GameHud>,
+        orders: Option<OrdersModel>,
     ) -> Result<Game> {
         let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
         // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
@@ -297,7 +319,23 @@ impl Game {
             sea_upload: SeaUpload::default(),
             sea_stats: SeaStats::default(),
             shown_ticks: (None, None),
+            ghud,
+            external_station: Station::CommandRoom,
+            page: None,
+            periscope_raised: true,
+            chronometer_start: None,
+            orders,
+            night: false,
+            hud_pressed: false,
         };
+        if let Some(name) = &args.station {
+            match crate::game_hud::parse_station(name) {
+                Some(s) => game.set_station(s),
+                None => anyhow::bail!("unknown station `{name}`"),
+            }
+        } else if game.view.mode == ViewMode::External {
+            game.external_station = Station::FreeCamera;
+        }
         // The initial snapshot is published at once; its units are what loads.
         let deadline = Instant::now() + Duration::from_secs(5);
         while game.interp.latest().is_none() && Instant::now() < deadline {
@@ -393,8 +431,16 @@ impl Game {
         self.hud_dirty = true;
     }
 
-    /// Ends the mission: the simulation and sea threads stop, the GPU resources go.
-    fn release(self, renderer: &mut Renderer) {
+    /// Ends the mission: the simulation and sea threads stop, the GPU resources go; the
+    /// HUD is handed back for the next mission.
+    fn release(mut self, renderer: &mut Renderer) -> Option<GameHud> {
+        let mut ghud = self.ghud.take();
+        if let Some(h) = ghud.as_mut() {
+            h.release(renderer);
+        }
+        if let Err(e) = renderer.set_ui(None) {
+            tracing::warn!("clearing the HUD layer: {e}");
+        }
         self.report_sea();
         self.frame_stats.report(self.size);
         if let Some(land) = self.land {
@@ -409,6 +455,7 @@ impl Game {
             tracing::warn!("clearing the sea: {e}");
         }
         self.world.release(renderer);
+        ghud
     }
 
     fn latest(&self) -> Option<Arc<Snapshot>> {
@@ -464,14 +511,16 @@ impl Game {
             }
             return;
         }
-        match to_command(action, &at, &self.fire) {
-            Some(command) => self.sim.send(SimControl::Order(Order {
+        let commands = to_commands(action, &at, &self.fire);
+        if commands.is_empty() {
+            self.log
+                .push(snap.tick, format!("Cannot do that: {action:?}"));
+        }
+        for command in commands {
+            self.sim.send(SimControl::Order(Order {
                 unit: player.id,
                 command,
-            })),
-            None => self
-                .log
-                .push(snap.tick, format!("Cannot do that: {action:?}")),
+            }));
         }
     }
 
@@ -608,6 +657,136 @@ impl Game {
             self.view.look_towards(bearing, own.heading);
             self.view.look_pitch = pitch;
         }
+    }
+
+    /// The station shown (from the open screen or the camera).
+    fn station(&self) -> Station {
+        if self.crew.open {
+            Station::Crew
+        } else if let Some(m) = self.map.screen {
+            match m {
+                MapScreen::Navigation => Station::NavigationMap,
+                MapScreen::Attack => Station::AttackMap,
+            }
+        } else if let Some(p) = self.page {
+            p
+        } else {
+            crate::game_hud::station_of_view(&self.view, self.external_station)
+        }
+    }
+
+    /// Switches to a station: its camera, map or screen.
+    fn set_station(&mut self, station: Station) {
+        self.page = None;
+        self.crew.open = false;
+        match station {
+            Station::NavigationMap => self.map.open(MapScreen::Navigation),
+            Station::AttackMap => self.map.open(MapScreen::Attack),
+            Station::Crew => {
+                self.map.close();
+                self.crew.open = true;
+            }
+            Station::MissionOrders | Station::CaptainsLog | Station::RadioMessages => {
+                self.map.close();
+                self.page = Some(station);
+            }
+            s => {
+                self.map.close();
+                if let Some((mode, zoomed)) = crate::game_hud::station_view(s) {
+                    self.view.mode = mode;
+                    self.view.zoomed = zoomed;
+                    if mode == ViewMode::External {
+                        self.external_station = s;
+                    }
+                }
+            }
+        }
+        self.dragging = false;
+        self.limit_compression_off_map();
+        self.hud_dirty = true;
+    }
+
+    /// The original HUD's instruments for `snap`.
+    fn hud_model(&self, snap: &Snapshot, now: f64) -> opensh_ui::hud::HudModel {
+        let chronometer = self
+            .chronometer_start
+            .map_or(0.0, |t| (now - t).clamp(0.0, 3599.0) as f32);
+        crate::game_hud::model(&HudContext {
+            snapshot: snap,
+            info: &self.info,
+            station: self.station(),
+            compression: self.compression,
+            effective: self.effective,
+            paused: self.paused,
+            view: &self.view,
+            fire: &self.fire,
+            attack: &self.attack,
+            log: &self.log,
+            periscope_raised: self.periscope_raised,
+            night: self.night,
+            chronometer,
+            orders: self.orders.as_ref(),
+        })
+    }
+
+    /// Carries out the HUD's commands.
+    fn apply_hud(&mut self, commands: Vec<HudCommand>) {
+        for c in commands {
+            tracing::debug!("hud: {c:?}");
+            for op in crate::game_hud::ops(&c) {
+                match op {
+                    HudOp::Order(Action::Attack(a)) => self.attack_action(a),
+                    HudOp::Order(a) => self.order(a),
+                    HudOp::Game(g) => self.game_op(g),
+                }
+            }
+            self.hud_dirty = true;
+        }
+    }
+
+    fn game_op(&mut self, op: GameOp) {
+        match op {
+            GameOp::Station(s) => self.set_station(s),
+            GameOp::Compression(d) => self.set_compression(d > 0),
+            GameOp::TogglePause => {
+                self.paused = !self.paused;
+                self.sim.send(SimControl::Pause(self.paused));
+            }
+            GameOp::TogglePeriscope => self.periscope_raised = !self.periscope_raised,
+            GameOp::ReturnToCourse => {
+                let out = self.map.resume_course();
+                self.apply_map(out);
+            }
+            GameOp::MapTool(name) => match self.map.tool_named(&name) {
+                Some(out) => self.apply_map(out),
+                None => self.unavailable(&name),
+            },
+            GameOp::SpeedSetting(i) => {
+                self.fire.speed = i;
+                self.sync_tdc();
+            }
+            GameOp::Unavailable(name) => self.unavailable(&name),
+        }
+    }
+
+    /// Logs an order or button OpenSH does not carry out yet.
+    fn unavailable(&mut self, name: &str) {
+        if let Some(snap) = self.latest() {
+            self.log
+                .push(snap.tick, format!("Not available in OpenSH yet: {name}"));
+        }
+    }
+
+    /// One pointer input to the original HUD; true if it used it.
+    fn hud_input(&mut self, input: opensh_ui::screens::Input) -> bool {
+        let Some(h) = self.ghud.as_mut() else {
+            return false;
+        };
+        let (used, commands) = h.input(&input);
+        if !commands.is_empty() {
+            self.apply_hud(commands);
+        }
+        used
     }
 
     /// Left click: a panel button, the stadimeter's reading, else start dragging the view.
@@ -790,6 +969,13 @@ impl Game {
             self.markers = !self.markers;
             return GameSignal::None;
         }
+        if self.ghud.is_some()
+            && !self.ctrl
+            && let Some(s) = crate::game_hud::station_key(code)
+        {
+            self.set_station(s);
+            return GameSignal::None;
+        }
         if self.crew_key(code) {
             return GameSignal::None;
         }
@@ -822,6 +1008,8 @@ impl Game {
             KeyCode::Escape => {
                 if self.help {
                     self.help = false;
+                } else if self.page.is_some() {
+                    self.page = None;
                 } else {
                     return GameSignal::Menu;
                 }
@@ -872,6 +1060,9 @@ impl Game {
             KeyCode::Backslash | KeyCode::NumpadMultiply => self.sound_key(None, sound),
             KeyCode::PageUp if self.shift => self.sound_key(Some(VOLUME_STEP), sound),
             KeyCode::PageDown if self.shift => self.sound_key(Some(-VOLUME_STEP), sound),
+            KeyCode::KeyX => self.order(Action::Snorkel(None)),
+            KeyCode::PageUp => self.periscope_raised = true,
+            KeyCode::PageDown => self.periscope_raised = false,
             _ => self.hud_dirty = false,
         }
         GameSignal::None
@@ -903,6 +1094,12 @@ impl Game {
             if !p.events.is_empty() {
                 self.log.extend(&p.events, Some(&p.snapshot));
                 self.hud_dirty = true;
+                let player = p.snapshot.player.as_ref().map(|q| q.id);
+                if p.events.iter().any(|e| {
+                    matches!(e.kind, opensh_sim::SimEventKind::TorpedoFired { shooter, .. } if Some(shooter) == player)
+                }) {
+                    self.chronometer_start = Some(p.snapshot.tick.seconds());
+                }
             }
             if let Some(sound) = sound.as_deref_mut() {
                 sound.on_events(&p.events, &p.snapshot);
@@ -945,9 +1142,32 @@ impl Game {
         self.follow_lock(&snap, &poses);
         let player = snap.player.as_ref().map(|p| p.id);
         let size = self.size;
-        self.view.optic_radius = crate::periscope::optic_radius(size.width, size.height);
-        let frame = self.view.frame(&poses, player);
         let time = self.shown_time(now);
+        let (w, h) = (size.width.max(1), size.height.max(1));
+        // The original HUD first: its optic opening sets the camera's field and aim.
+        let hud_frame = if self.ghud.is_some() {
+            let model = self.hud_model(&snap, time);
+            self.ghud.as_mut().map(|g| {
+                let list = g.frame(&model, w, h);
+                (list, g.view_area())
+            })
+        } else {
+            None
+        };
+        let optic_area = hud_frame
+            .as_ref()
+            .and_then(|f| f.1)
+            .filter(|_| self.view.optic().is_some() && self.station_is_optic());
+        self.view.optic_radius = match &optic_area {
+            Some(a) => crate::game_hud::optic_radius_of(a, h),
+            None => crate::periscope::optic_radius(size.width, size.height),
+        };
+        let mut frame = self.view.frame(&poses, player);
+        if let Some(a) = &optic_area
+            && frame.mode.first_person()
+        {
+            crate::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
+        }
         if let Some(sound) = sound {
             // Station screens put the listener inside the hull.
             let station = self.map.is_open() || self.crew.open || self.attack.book.open;
@@ -1016,7 +1236,9 @@ impl Game {
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
-        if self.hud_dirty || self.hud_drawn.is_none_or(|t| now - t >= HUD_INTERVAL) {
+        if let Some((list, _)) = hud_frame {
+            self.present_hud(renderer, vfs, &snap, &list, optic_area, now)?;
+        } else if self.hud_dirty || self.hud_drawn.is_none_or(|t| now - t >= HUD_INTERVAL) {
             let hud = HudInput {
                 snapshot: Some(&snap),
                 info: &self.info,
@@ -1069,6 +1291,7 @@ impl Game {
             self.hud_dirty = chart_loading;
         }
         let lighting = self.sky.apply(renderer, time, frame.origin);
+        self.night = self.sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
         let desc = FrameDesc {
             camera: frame.camera,
             lighting,
@@ -1084,8 +1307,155 @@ impl Game {
 }
 
 impl Game {
+    /// Mouse input to the original HUD first; true if it took the event (then the camera,
+    /// map and screens do not see it).
+    fn hud_pointer(&mut self, event: &WindowEvent) -> bool {
+        use opensh_ui::screens::Input;
+        let at =
+            |p: Option<PhysicalPosition<f64>>| p.map_or((0.0, 0.0), |p| (p.x as f32, p.y as f32));
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let (x, y) = (position.x as f32, position.y as f32);
+                let used = self.hud_input(Input::PointerMoved { x, y });
+                // A camera drag that started off the HUD goes on over it.
+                if used && !self.dragging {
+                    self.last_cursor = Some(*position);
+                    return true;
+                }
+                false
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let (x, y) = at(self.last_cursor);
+                match state {
+                    ElementState::Pressed => {
+                        self.hud_pressed = self.hud_input(Input::PointerDown { x, y });
+                        self.hud_pressed
+                    }
+                    ElementState::Released => {
+                        let used = self.hud_input(Input::PointerUp { x, y });
+                        let was = std::mem::take(&mut self.hud_pressed);
+                        was || (used && !self.dragging)
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (x, y) = at(self.last_cursor);
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
+                    MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
+                };
+                self.hud_input(Input::Wheel { x, y, lines })
+            }
+            _ => false,
+        }
+    }
+
+    /// The current station looks through an optic page (periscopes, UZO, binoculars).
+    fn station_is_optic(&self) -> bool {
+        matches!(
+            self.station(),
+            Station::AttackPeriscope | Station::ObsPeriscope | Station::Uzo | Station::Binoculars
+        )
+    }
+
+    /// Sets the original HUD's layer: the map or crew screen under it (redrawn at the HUD
+    /// interval), the optic's opening, and the overlay for the recognition manual and the
+    /// controls list.
+    #[allow(clippy::too_many_arguments)]
+    fn present_hud(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        snap: &Snapshot,
+        list: &opensh_ui::draw::DrawList,
+        optic: Option<opensh_ui::hud::ViewArea>,
+        now: Instant,
+    ) -> Result<()> {
+        let (w, h) = (self.size.width.max(1), self.size.height.max(1));
+        let screen = self.map.is_open() || self.crew.open;
+        if self.hud_dirty || self.hud_drawn.is_none_or(|t| now - t >= HUD_INTERVAL) {
+            let mut chart_loading = false;
+            let under = if self.map.is_open() {
+                self.map
+                    .draw(snap, &self.info, w, h, Some(MAP_LOAD_BUDGET))
+                    .map(|(img, complete)| {
+                        chart_loading = !complete;
+                        img
+                    })
+            } else if self.crew.open
+                && let Some(p) = snap.player.as_ref()
+            {
+                let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
+                let (img, buttons) = crate::game_hud::crew_image(
+                    p,
+                    integrity,
+                    &self.crew,
+                    self.log.messages(),
+                    w,
+                    h,
+                );
+                self.crew_buttons = buttons;
+                Some(img)
+            } else {
+                None
+            };
+            if let Some(g) = self.ghud.as_mut() {
+                g.set_under(renderer, under.as_ref());
+            }
+            // On top: the recognition manual (OpenSH's pages; the original's manual page
+            // is not bound beyond its frame) and the F1 list.
+            self.buttons.clear();
+            if self.attack.book.open || self.help {
+                let mut c = opensh_render::overlay::OverlayCanvas::new(w, h);
+                if self.attack.book.open {
+                    self.attack.book.prepare(vfs);
+                    let bw = ((f64::from(h) * 0.8) as i32).min(w as i32 - 8);
+                    let bh = (f64::from(h) * 0.42) as i32;
+                    let rect = (
+                        (w as i32 - bw) / 2,
+                        (f64::from(h) * 0.38) as i32 - bh / 2,
+                        bw,
+                        bh,
+                    );
+                    let scale = if h >= 700 { 2 } else { 1 };
+                    self.buttons = crate::recognition_ui::draw_book(
+                        &mut c,
+                        &self.attack.book,
+                        self.attack.notepad.ship,
+                        rect,
+                        scale,
+                    );
+                }
+                if self.help {
+                    hud::draw_help(&mut c, 2, (f64::from(h) * 0.83) as i32);
+                }
+                renderer.set_overlay(Some(c.image()));
+            } else {
+                renderer.set_overlay(None);
+            }
+            self.hud_drawn = Some(now);
+            self.hud_dirty = chart_loading;
+        }
+        let under = match optic {
+            _ if screen => Under::Image,
+            Some(a) => Under::Optic(a),
+            None => Under::Scene,
+        };
+        if let Some(g) = self.ghud.as_mut() {
+            g.present(renderer, list, under, w, h)?;
+        }
+        Ok(())
+    }
+
     /// A window event while the game shows (the shell handles close, resize and redraw).
     fn window_event(&mut self, event: WindowEvent, sound: Option<&mut GameAudio>) -> GameSignal {
+        if self.ghud.is_some() && self.hud_pointer(&event) {
+            return GameSignal::None;
+        }
         match event {
             WindowEvent::Focused(false) => {
                 self.dragging = false;
@@ -1224,6 +1594,10 @@ struct Shell {
     /// The world data, opened at the first mission start (`Some(None)`: none, or
     /// `--no-land`).
     land: Option<Option<Arc<LandData>>>,
+    /// The original HUD between missions (loaded at the first mission start).
+    spare_hud: Option<GameHud>,
+    /// Mission orders of the mission being loaded.
+    orders: Option<OrdersModel>,
 }
 
 impl Shell {
@@ -1289,13 +1663,19 @@ impl Shell {
         ready: Option<Loaded>,
     ) -> Result<()> {
         if let Some(g) = self.game.take() {
-            g.release(&mut self.renderer);
+            self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
         }
         let mission = match (&launch, &self.args.mission) {
             (Some(l), _) => Some(l.mission.path.clone()),
             (None, m) => m.clone(),
         };
         let picture = crate::loading::picture_for(&self.vfs, mission.as_deref());
+        let lang = self.settings.languages.text.clone();
+        self.orders = match (&launch, &mission) {
+            (Some(l), _) => crate::game_hud::orders_of_briefing(&l.mission.briefing),
+            (None, Some(m)) => crate::game_hud::orders_for(&self.vfs, &lang, m),
+            _ => None,
+        };
         self.front()?.loading = Some(LoadingView::new(picture));
         if let Some(s) = self.sound.as_mut()
             && launch.is_some()
@@ -1345,6 +1725,23 @@ impl Shell {
             },
             Some(Load::Ready(loaded)) => {
                 let land = self.land_data();
+                let ghud = if self.args.overlay_hud {
+                    None
+                } else {
+                    match self.spare_hud.take() {
+                        Some(h) => Some(h),
+                        None => {
+                            let t = Instant::now();
+                            let lang = self.settings.languages.text.clone();
+                            GameHud::load(self.vfs.roots(), &lang)
+                                .inspect(|_| tracing::info!("HUD loaded in {:.2?}", t.elapsed()))
+                                .inspect_err(|e| {
+                                    tracing::warn!("{e:#}; using the text HUD instead")
+                                })
+                                .ok()
+                        }
+                    }
+                };
                 let game = Game::new(
                     &mut self.renderer,
                     &self.vfs,
@@ -1353,6 +1750,8 @@ impl Shell {
                     land,
                     self.sound.as_mut(),
                     self.size,
+                    ghud,
+                    self.orders.take(),
                 )?;
                 self.game = Some(game);
                 self.load = Some(Load::Models);
@@ -1549,7 +1948,8 @@ impl Shell {
                         eprintln!("error: loading failed: {e:#}");
                         self.load = None;
                         if let Some(g) = self.game.take() {
-                            g.release(&mut self.renderer);
+                            self.spare_hud =
+                                g.release(&mut self.renderer).or(self.spare_hud.take());
                         }
                         self.open_menu()?;
                         return Ok(());
@@ -1690,7 +2090,7 @@ impl ApplicationHandler for Shell {
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         if let Some(g) = self.game.take() {
-            g.release(&mut self.renderer);
+            self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
         }
     }
 }
@@ -1737,13 +2137,15 @@ pub fn run(args: &Args) -> Result<()> {
         exit_after: args.exit_after_frames,
         error: None,
         land: None,
+        spare_hud: None,
+        orders: None,
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;
     }
     event_loop.run_app(&mut shell)?;
     if let Some(g) = shell.game.take() {
-        g.release(&mut shell.renderer);
+        let _ = g.release(&mut shell.renderer);
     }
     match shell.error.take() {
         Some(e) => Err(e),

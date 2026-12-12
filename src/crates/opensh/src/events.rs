@@ -310,6 +310,8 @@ impl EventLog {
                 id::SUBMARINE_SPOTTED,
                 "Submarine spotted, sir! Bearing %03d! %s range!",
             ),
+            // Menu text id 811 (the data's aircraft-sighted report; no constant yet).
+            UnitKind::Aircraft => (811, "Aircraft spotted, sir! Bearing %03d! %s range!"),
             UnitKind::Torpedo => return None,
         };
         let c = snapshot.contacts.iter().find(|c| c.target == target)?;

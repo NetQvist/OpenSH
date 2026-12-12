@@ -40,6 +40,8 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--screenshot <png\|jpg>` | headless: render the final state with the HUD (alone: at tick 0) |
 | `--dump <file>` | write the state dump to a file instead of stdout |
 | `--view external\|bridge\|periscope`, `--look <deg>`, `--zoom` | start camera; `--look` is relative to the bow |
+| `--station <name>` | start station of the original HUD (overrides `--view`): `command-room`, `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
+| `--overlay-hud` | the interim text HUD instead of the original's HUD and station pages (a debugging aid) |
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer |
 | `--no-land` | no terrain and no harbours (open sea everywhere; a testing aid) |
@@ -257,8 +259,11 @@ already is).
     belongs to the square of its position. Squares within 30 km of the eye are built on
     the "harbours" worker thread (`opensh_app::harbour::HarbourKit`: library index and
     library files kept between builds; heights from `TerrainGround`, the tiles' own rule)
-    into one scene each, uploaded once and drawn as instances relative to the frame's
-    origin; squares beyond 45 km are released.
+    into one scene each; the worker also prepares its upload (`SceneUpload::prepare`: mip
+    chains, vertices), and the render thread creates the GPU resources a slice per frame
+    (`Renderer::step_scene_upload`, 1.5 ms budget while playing, unlimited when loading;
+    one area at a time); the finished scene is drawn as instances relative to the frame's
+    origin; squares beyond 45 km are released (an upload under way is cancelled).
   - Loading: the loading screen waits (at most 30 s) until the terrain around the start is
     built and uploaded and the harbour squares near it are uploaded; headless stills wait
     for all of it (at most 120 s). `--no-land` turns it off.
@@ -269,8 +274,9 @@ already is).
     4.0–5.0 ms with the land (≈ 94 terrain tiles, 0.82 M terrain triangles, 4,300
     instances) against 3.0 ms without; open sea 2.9 ms either way. Window (vsync-bound
     120 Hz display, 600 frames): median 8.3 ms with the land, without it and on the open
-    sea alike. Moving into a new harbour square costs one frame of about 150–200 ms on
-    the render thread (the scene upload). The window prints the frame times on exit (mean,
+    sea alike. Moving into a new harbour square cost one frame of about 150–200 ms on the
+    render thread with the one-shot upload; with the budgeted upload the slowest land
+    update is 11–60 ms (`real_land`, the step that completes the upload). The window prints the frame times on exit (mean,
     median, 95th percentile, worst).
 
 - **Cameras** (`view.rs`):
@@ -374,6 +380,66 @@ time, same-time entries in their written order.
 | `crew man\|rest <compartment>` | man a compartment / send its men to quarters; names `bridge radio command diesel electric bow-torpedo bow-quarters stern-quarters stern-torpedo deck-gun flak damage-control` |
 
 ## HUD
+
+The default is the original's HUD and station pages (`game_hud.rs` on `opensh_ui::hud`,
+`documentation/ui.md`, "In-game HUD and stations"); `--overlay-hud` keeps the interim
+text HUD described further below.
+
+### The original HUD (`game_hud.rs`)
+- **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
+  clock (UTC, like the log; whether the original shows zone time is not known), compression
+  (red when the achieved rate is below 90 % of the requested one or paused), heading,
+  ordered course, speed and ordered speed in knots, telegraph, rudder, keel and ordered
+  depth, periscope depth, crush depth (readout red at 90 %), battery (submarines), silent
+  running, the noise meter (`PlayerView.noise`), contacts, tubes (lamp: reloading → loading,
+  loaded → ready, else empty; the torpedo name), the selected tube, own torpedoes running,
+  the TDC (bearing relative to the bow, range, AOB, target speed, gyro and run time of the
+  solution, depth, speed setting and speed, pistol, salvo, spread, auto-update, lock, the
+  identified class from the recognition manual), periscope up, zoom, night (sun below
+  −6°), the chronometer (running from the player's last launch), the recognition manual
+  open, the last 40 log lines (`CE: ...` split into role and text; the game's own notices
+  get `--`) and the mission orders (the single mission's briefing). Fuel, compressed air
+  and CO₂ have no simulation values yet (needles hidden).
+- **Drawing.** The HUD's draw list goes to the renderer's interface layer (GPU, over the
+  tonemapped frame) every frame. Under it: nothing on the 3D stations; on the optics black
+  around the page's opening and a circular mask in it (periscopes), the 3D view showing
+  through; on the maps and the crew screen OpenSH's own image (the map raster, the crew
+  screen) as a texture, redrawn at the HUD interval. The navigation and attack map pages
+  (tool buttons, the TDC dials) lie over our chart; the crew page (`Page barracks`) is not
+  bound yet and is left out, our crew screen shows between the title and the bottom strip.
+  The recognition manual (our pages) and the F1 list are on the overlay above.
+- **Optics.** The camera's field follows the opening (`optic_radius_of`: its radius as a
+  share of the screen height, `periscope::fov_y`), and the camera is turned so its view
+  direction lands on the opening's centre (`aim_camera`; the projection stays centred, so
+  the picture is rotated rather than shifted: a slight tilt towards the rim of an opening
+  far off-centre; an off-axis projection in `opensh-render` would make it exact).
+- **Input.** Mouse events go to the HUD first (`Hud::handle`); only those it does not use
+  reach the camera, map or crew screen (a camera drag that started off the HUD continues
+  over it). Commands map through `game_hud::ops` to the same actions as the keys
+  (`controls::to_commands`, `AttackUi::apply`) or game operations: telegraph, speed (knots
+  → m/s), course, rudder, depth, surface, periscope depth, crash dive, emergency surface
+  (surface until the simulation blows ballast), silent running, TDC dials (relative bearing
+  → true, optic input off; range, AOB, target speed, pistol, auto-update directly; depth,
+  tube, salvo, spread through the attack station), fire, lock, notepad accept/reject,
+  recognition manual, stations, time compression, pause, periscope up/down, map tools by
+  name (zoom, ruler, compass, protractor, eraser, mark, course, speed). Officer orders:
+  raise/lower snorkel (`Command::Snorkel`), knuckles (hard rudder), return to course,
+  fire torpedo, the target-nearest orders (lock), the sound man's sweeps (a ping); the
+  others log "Not available in OpenSH yet".
+- **Stations and keys** (original defaults): F2 command room, F3 attack periscope, F4
+  bridge, F5 navigation map, F6 attack map, F7 crew, F8 mission orders, F9 radio room, F10
+  deck gun, F11 flak gun, F12 free camera, U UZO, O observation periscope, B binoculars, M
+  radio messages, K captain's log; X raises/lowers the snorkel, Page Up/Down raise/lower
+  the periscope (Shift: volume), Esc closes a 2D page before opening the menu. The command
+  room, radio room and gun stations use the external camera (no interiors or gun cameras
+  yet).
+- **Gaps.** The mods' extra optic and TDC panels all show (their toggles are unknown) and
+  the GWX observation periscope has no opening, so it shows the scene without a mask; the
+  crew page, the captain's log and radio messages pages are not bound; no stadimeter line
+  or optic reticle of ours in the original's optics (the page art has its own); the right
+  mouse button does not leave a station yet.
+
+### The interim text HUD (`--overlay-hud`)
 
 Plain overlay text (ADR 0008's styled UI comes later): mission UTC time and elapsed time,
 compression (or PAUSED, or the achieved rate when lower), speed in knots, heading, ordered
@@ -707,11 +773,19 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
   traffic in (11 updates, 2 groups) and is identical for the same seed; a 20 km patrol
   next to a fast boat sees it leave and removed. `campaign::tests`: `--at`/`--date`
   parsing and the player unit.
+- HUD: `game_hud::tests` (role split, telegraph mapping, HUD commands → actions, stations
+  ↔ cameras, camera aim onto the opening, the mask). `tests/real_hud.rs` (`#[ignore]`,
+  stock): the slice with the original HUD; a click on the telegraph's ahead-full notch and
+  a drag of the depth dial to 20 m go through the HUD's input path into the simulation,
+  which speeds up and dives; a station button switches the station. Station screenshots
+  by `--station <name> --screenshot ../tools/local/game/hud-<name>.png`.
 - Land and sky: `land::tests` (harbour squares), `sky::tests` (mission weather keys, the
   night sky turning), `opensh_app::coast::tests` (ancestor fallback of the draw list).
   `tests/real_land.rs` (`#[ignore]`, stock, GPU): the Narvik single mission's land settles
-  with the per-frame cap (about 40 frames: 367 tiles uploaded, the harbour square with
-  4,241 instances; slowest update ≈ 190 ms, the harbour upload) and is freed on release;
+  with the per-frame cap (about 35–65 frames: 367 tiles uploaded, the harbour square with
+  4,241 instances; the five slowest updates are printed; slowest 11–60 ms over four runs,
+  on the frame that completes the harbour's budgeted upload, down from ≈ 190 ms for the
+  one-shot upload) and is freed on release;
   headless stills of a campaign start off Lorient from the bridge and outside
   (`tools/local/game/land_harbour_*.jpg`, frame times printed).
 

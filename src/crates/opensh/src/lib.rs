@@ -20,7 +20,8 @@
 //! | [`interp`] | Pose interpolation between two snapshots |
 //! | [`events`] | Event log text |
 //! | [`messages`] | Officer message strings from the data |
-//! | [`hud`] | HUD and help text drawn with the overlay canvas |
+//! | [`game_hud`] | The original's HUD and station pages bound to the game (the default) |
+//! | [`hud`] | The interim text HUD and help drawn with the overlay canvas (`--overlay-hud`) |
 //! | [`view`] | External, bridge, periscope and UZO cameras (camera-relative `f64` origin) |
 //! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |
 //! | [`tdc_panel`] | Attack-station notepad, actions → TDC commands, the TDC panel with per-tube solutions |
@@ -45,6 +46,7 @@ pub mod controls;
 pub mod crew_ui;
 pub mod effects;
 pub mod events;
+pub mod game_hud;
 pub mod headless;
 pub mod hud;
 pub mod interp;

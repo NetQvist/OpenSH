@@ -72,6 +72,15 @@ pub enum Action {
     /// An attack-station action (notepad, lock, TDC, recognition manual); applied by
     /// [`crate::tdc_panel::AttackUi::apply`], not by [`to_command`].
     Attack(crate::tdc_panel::AttackAction),
+    /// Hold an exact speed in knots (the HUD's speed dial).
+    Speed(f64),
+    /// Raise (true) or lower the snorkel; `None` toggles.
+    Snorkel(Option<bool>),
+    /// A TDC dial or switch set directly (the attack map's TDC page).
+    Tdc(TdcCommand),
+    /// The TDC's target bearing relative to the bow in degrees (the TDC page's bearing
+    /// dial); hand-set, so the optic input is switched off.
+    TdcRelativeBearing(f64),
 }
 
 /// A fire order; unset fields come from the [`FireControl`] and the view.
@@ -202,8 +211,25 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
             bearing: at.view_bearing,
         },
         Action::Crew(c) => Command::Crew(c),
+        Action::Speed(knots) => Command::Speed(knots / crate::session::MS_TO_KNOTS),
+        Action::Snorkel(set) => Command::Snorkel(set.unwrap_or(!at.player.snorkel_ordered)),
+        Action::Tdc(c) => Command::Tdc(c),
+        Action::TdcRelativeBearing(deg) => Command::Tdc(TdcCommand::Bearing(wrap_bearing(
+            at.heading + deg.to_radians(),
+        ))),
         Action::Attack(_) => return None,
     })
+}
+
+/// The commands of an action: [`to_command`]'s, except that a hand-set TDC bearing first
+/// switches the optic input off (else the optic would overwrite it).
+pub fn to_commands(action: Action, at: &Instruments<'_>, fire: &FireControl) -> Vec<Command> {
+    let mut out = Vec::new();
+    if matches!(action, Action::TdcRelativeBearing(_)) {
+        out.push(Command::Tdc(TdcCommand::OpticInput(false)));
+    }
+    out.extend(to_command(action, at, fire));
+    out
 }
 
 /// The TDC orders of a plain fire key press: the fire control's tube, depth and speed
@@ -262,6 +288,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("C", "crash dive"),
     ("", "Sensors and crew"),
     ("Z", "rig for / secure from silent running"),
+    ("X", "raise / lower the snorkel (boats with one)"),
     (
         "Shift+H",
         "sonar ping along the view bearing (boats with a sonar)",

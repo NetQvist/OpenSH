@@ -1,0 +1,230 @@
+//! The original HUD driving the game (`documentation/game.md`, "HUD"): the built-in slice
+//! on the stock data, the HUD filled from the session's snapshot, clicks on the telegraph
+//! and a drag on the depth dial fed through the HUD's input path, the resulting orders
+//! given to the simulation, which must respond. `#[ignore]`, needs `OPENSH_DATA` (relative
+//! roots are resolved against `src/`); run with
+//! `cargo test -p opensh --release --test real_hud -- --ignored --nocapture`.
+
+use std::path::PathBuf;
+
+use opensh::game_hud::{self, GameHud, HudContext, HudOp};
+use opensh::script::ScriptEntry;
+use opensh::session::{Session, load_scenario, open_vfs};
+use opensh::view::View;
+use opensh_sim::{EngineOrder, Snapshot, TICKS_PER_SECOND};
+use opensh_ui::hud::{DialKind, HudCommand, Station, Telegraph, telegraph_value};
+use opensh_ui::screens::Input;
+
+const W: u32 = 1920;
+const H: u32 = 1080;
+
+fn data_root() -> Option<PathBuf> {
+    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
+    Some(if root.is_relative() {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(root)
+    } else {
+        root
+    })
+}
+
+struct Run {
+    session: Session,
+    ghud: GameHud,
+    view: View,
+    station: Station,
+}
+
+impl Run {
+    /// Fills and draws the HUD from the session's current state.
+    fn frame(&mut self) {
+        let snap = Snapshot::capture(&self.session.state);
+        let model = game_hud::model(&HudContext {
+            snapshot: &snap,
+            info: &self.session.info,
+            station: self.station,
+            compression: 1,
+            effective: 1.0,
+            paused: false,
+            view: &self.view,
+            fire: &self.session.fire,
+            attack: &self.session.attack,
+            log: &self.session.log,
+            periscope_raised: true,
+            night: false,
+            chronometer: 0.0,
+            orders: None,
+        });
+        self.ghud.frame(&model, W, H);
+    }
+
+    /// Feeds inputs; the HUD commands they produced.
+    fn input(&mut self, inputs: &[Input]) -> Vec<HudCommand> {
+        let mut out = Vec::new();
+        for i in inputs {
+            out.extend(self.ghud.input(i).1);
+        }
+        out
+    }
+
+    /// Gives the commands' orders now and runs `seconds`.
+    fn give_and_run(&mut self, commands: &[HudCommand], seconds: u64) {
+        let at = self.session.state.tick;
+        let mut entries = Vec::new();
+        for c in commands {
+            for op in game_hud::ops(c) {
+                match op {
+                    HudOp::Order(action) => entries.push(ScriptEntry { at, action }),
+                    HudOp::Game(g) => panic!("unexpected game op {g:?}"),
+                }
+            }
+        }
+        self.session
+            .run(&entries, seconds * u64::from(TICKS_PER_SECOND), |_| 0.0);
+    }
+
+    /// The screen point at `angle` (degrees clockwise from up) on a needle's dial.
+    fn dial_point(&self, needle: opensh_formats::menu::ItemId, angle: f32) -> (f32, f32) {
+        let r = self
+            .ghud
+            .hud
+            .item_rect(&self.ghud.ui, needle)
+            .expect("needle drawn");
+        let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+        let rad = r.w.max(r.h) * 0.35;
+        let a = angle.to_radians();
+        (cx + a.sin() * rad, cy - a.cos() * rad)
+    }
+}
+
+#[test]
+#[ignore]
+fn real_hud_slice_telegraph_and_depth() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(&[root]).unwrap();
+    let t = std::time::Instant::now();
+    let session = Session::new(load_scenario(&vfs, None, "slice", 1).unwrap()).unwrap();
+    let ghud = GameHud::load(vfs.roots(), "en").unwrap();
+    println!("slice and HUD loaded in {:.2?}", t.elapsed());
+    let mut run = Run {
+        session,
+        ghud,
+        view: View::default(),
+        station: Station::CommandRoom,
+    };
+    run.frame();
+
+    // Telegraph: a click on the throttle dial's "ahead full" notch.
+    let needle = *run
+        .ghud
+        .hud
+        .dial_needles(&run.ghud.ui, DialKind::Throttle)
+        .first()
+        .expect("throttle needle drawn");
+    let def = run.ghud.hud.dial_def(needle).unwrap().clone();
+    let (x, y) = run.dial_point(needle, def.angle(telegraph_value(Telegraph::Full)));
+    let got = run.input(&[
+        Input::PointerMoved { x, y },
+        Input::PointerDown { x, y },
+        Input::PointerUp { x, y },
+    ]);
+    assert!(
+        got.contains(&HudCommand::Telegraph(Telegraph::Full)),
+        "telegraph click: {got:?}"
+    );
+    let before = Snapshot::capture(&run.session.state);
+    let speed0 = before
+        .player
+        .as_ref()
+        .and_then(|p| before.units.get(p.id.index()))
+        .unwrap()
+        .speed;
+    run.give_and_run(&got, 30);
+    let snap = Snapshot::capture(&run.session.state);
+    let p = snap.player.as_ref().unwrap();
+    let speed = snap.units[p.id.index()].speed;
+    println!(
+        "telegraph {:?}, speed {speed0:.2} -> {speed:.2} m/s",
+        p.telegraph
+    );
+    assert_eq!(p.telegraph, EngineOrder::Full);
+    assert!(
+        speed > speed0 + 0.5,
+        "the boat speeds up: {speed0} -> {speed}"
+    );
+
+    // The HUD shows it: the speed readout's model follows.
+    run.frame();
+    assert_eq!(
+        run.ghud.hud.model().telegraph,
+        Telegraph::Full,
+        "the HUD's telegraph follows the simulation"
+    );
+
+    // Depth: drag the fine depth dial to 20 m.
+    let needle = *run
+        .ghud
+        .hud
+        .dial_needles(&run.ghud.ui, DialKind::Depth)
+        .first()
+        .expect("depth needle drawn");
+    let def = run.ghud.hud.dial_def(needle).unwrap().clone();
+    let (x0, y0) = run.dial_point(needle, def.angle(5.0));
+    let (x1, y1) = run.dial_point(needle, def.angle(20.0));
+    let got = run.input(&[
+        Input::PointerMoved { x: x0, y: y0 },
+        Input::PointerDown { x: x0, y: y0 },
+        Input::PointerMoved {
+            x: (x0 + x1) * 0.5,
+            y: (y0 + y1) * 0.5,
+        },
+        Input::PointerMoved { x: x1, y: y1 },
+        Input::PointerUp { x: x1, y: y1 },
+    ]);
+    let ordered = got.iter().find_map(|c| match c {
+        HudCommand::Depth(d) => Some(*d),
+        _ => None,
+    });
+    assert!(
+        ordered.is_some_and(|d| (d - 20.0).abs() < 1.0),
+        "depth drag: {got:?}"
+    );
+    let depth0 = p.keel_depth;
+    run.give_and_run(&got, 90);
+    let snap = Snapshot::capture(&run.session.state);
+    let p = snap.player.as_ref().unwrap();
+    println!(
+        "ordered depth {:.1} m, keel depth {depth0:.1} -> {:.1} m",
+        p.ordered_depth, p.keel_depth
+    );
+    assert!((p.ordered_depth - 20.0).abs() < 1.0);
+    assert!(
+        p.keel_depth > depth0 + 3.0,
+        "the boat dives: {depth0} -> {}",
+        p.keel_depth
+    );
+
+    // A station button switches the station (a game operation, not an order).
+    run.frame();
+    let id = run
+        .ghud
+        .hud
+        .item_named(&run.ghud.ui, "&Navigation map")
+        .expect("stations column");
+    let r = run.ghud.hud.item_rect(&run.ghud.ui, id).unwrap();
+    let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+    let got = run.input(&[
+        Input::PointerMoved { x, y },
+        Input::PointerDown { x, y },
+        Input::PointerUp { x, y },
+    ]);
+    assert!(
+        got.contains(&HudCommand::Station(Station::NavigationMap)),
+        "station button: {got:?}"
+    );
+    println!("HUD session done in {:.2?}", t.elapsed());
+}

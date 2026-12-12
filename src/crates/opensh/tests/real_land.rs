@@ -71,11 +71,14 @@ fn real_land_tiles_resident_after_frames() {
     let start = Instant::now();
     let mut frames = 0;
     let mut worst = Duration::ZERO;
+    let mut times = Vec::new();
     while frames < MAX_FRAMES && !land.ready() {
         let t = Instant::now();
         land.update(&mut renderer, &frame, UploadCap::FRAME)
             .unwrap();
-        worst = worst.max(t.elapsed());
+        let dt = t.elapsed();
+        worst = worst.max(dt);
+        times.push((dt, frames, land.stats().areas_pending));
         frames += 1;
         std::thread::sleep(Duration::from_millis(16));
     }
@@ -85,6 +88,10 @@ fn real_land_tiles_resident_after_frames() {
         start.elapsed()
     );
     println!("{}", land.summary());
+    times.sort_by_key(|t| std::cmp::Reverse(t.0));
+    for (dt, frame, pending) in times.iter().take(5) {
+        println!("  frame {frame}: {dt:.2?} ({pending} harbour areas pending)");
+    }
     assert!(
         land.ready(),
         "the land did not settle in {MAX_FRAMES} frames"

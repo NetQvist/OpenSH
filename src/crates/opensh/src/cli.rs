@@ -76,6 +76,15 @@ pub struct Args {
     /// Headless: write the final state dump to this file instead of stdout.
     #[arg(long)]
     pub dump: Option<PathBuf>,
+    /// Use OpenSH's interim text HUD instead of the original's HUD and station pages (a
+    /// debugging aid).
+    #[arg(long)]
+    pub overlay_hud: bool,
+    /// Start station of the original HUD (overrides `--view`): command-room,
+    /// attack-periscope, obs-periscope, bridge, uzo, binoculars, nav-map, attack-map, crew,
+    /// orders, captains-log, radio-messages, radio-room, deck-gun, flak-gun, free-camera.
+    #[arg(long)]
+    pub station: Option<String>,
     /// Start camera: external, bridge or periscope.
     #[arg(long, default_value = "external")]
     pub view: String,
