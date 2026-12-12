@@ -27,9 +27,6 @@ pub const ADDED_MASS: f64 = 0.1;
 pub const FREE_FLOODING_MASS: f64 = 1.24;
 /// Time to 90 % speed from rest for units without power data (s). *Tuning.*
 pub const DEFAULT_T90: f64 = 90.0;
-/// Time constant of the former linear drag term (s). No longer used by the model (the
-/// low-speed term is [`LOW_SPEED_DRAG`]); kept for callers.
-pub const LINEAR_DRAG_TIME: f64 = 150.0;
 /// Low-speed drag term `κ·u_f·u` (u_f in m/s): proportional to the quadratic coefficient,
 /// so it never outweighs the power-derived drag at service speed (5 % on a Liberty ship)
 /// but still ends a coast in finite time. *Guess* (`physics-review-ships.md`, "Surge").
@@ -82,14 +79,6 @@ pub const HELM_DAMPING: f64 = 2.0;
 /// Heading error (rad) below which the helmsman treats the course as reached.
 pub const COURSE_DEADBAND: f64 = 1.0e-4;
 
-/// Vertical speed from the ballast alone, at rest (m/s). *Tuning.*
-pub const BALLAST_RATE: f64 = 0.25;
-/// Equivalent glide angle of the dive planes: vertical speed adds `u·sin(angle)`
-/// (8°). *Tuning.*
-pub const PLANE_ANGLE: f64 = 8.0 * PI / 180.0;
-/// Vertical speed factor during a crash dive (flooding all tanks, planes hard down).
-/// *Tuning.*
-pub const CRASH_FACTOR: f64 = 1.6;
 /// Depth helmsman: ordered vertical speed = depth error / this (s). *Tuning.*
 pub const DEPTH_TAU: f64 = 16.0;
 /// Lag of the vertical speed behind the ordered one (s); `DEPTH_TAU ≥ 4·VERTICAL_TAU`
@@ -98,27 +87,13 @@ pub const VERTICAL_TAU: f64 = 4.0;
 /// Reference-point depth (m) below which a submarine counts as submerged (electric
 /// propulsion, submerged mass).
 pub const SURFACED_TOLERANCE: f64 = 0.5;
-/// Time to flood the main ballast tanks for a normal dive (s). *Tuning.*
-pub const FLOOD_TIME: f64 = 90.0;
-/// Time to flood them in a crash dive (s); with [`CRASH_FACTOR`] it gives the Type VIIC
-/// about the manual's 27 s dive time to periscope depth (the original's manual wins; the
-/// historical 25–30 s, `notes/history/uboat-performance.md`, agrees). *Tuning.*
-pub const FLOOD_TIME_CRASH: f64 = 60.0;
-/// Time to blow them on surfacing (s). *Tuning.*
-pub const BLOW_TIME: f64 = 20.0;
-/// Surfacing aims this far above sea level (m), so the boat reaches it in finite time.
-pub const SURFACE_MARGIN: f64 = 1.0;
 /// Crash dive ends when the keel is this close to the crash depth (m).
 pub const CRASH_REACHED: f64 = 1.0;
 /// An ordered depth counts as reached (attention report) within this many metres.
 pub const DEPTH_REACHED: f64 = 1.0;
 
-/// Largest cosmetic pitch (15°).
-pub const MAX_PITCH: f64 = 15.0 * PI / 180.0;
-/// Pitch lag (s).
+/// Pitch lag behind the planes' order (s). *Tuning.*
 pub const PITCH_TAU: f64 = 3.0;
-/// Speed floor (m/s) for the pitch angle from the vertical speed.
-pub const PITCH_MIN_SPEED: f64 = 2.0;
 /// Heel per unit of lateral acceleration over g in a steady turn. *Tuning.*
 pub const HEEL_GAIN: f64 = 1.0;
 /// Largest cosmetic roll (10°).
@@ -126,9 +101,43 @@ pub const MAX_ROLL: f64 = 10.0 * PI / 180.0;
 /// Roll lag (s).
 pub const ROLL_TAU: f64 = 4.0;
 
-/// Time for a full battery recharge on the surface (s, 8 h). *Tuning* (no historical
-/// Type VIIC figure found; `notes/history/uboat-performance.md`).
-pub const RECHARGE_TIME: f64 = 8.0 * 3600.0;
+/// Peukert exponent of the battery. *Historical* (U-570 capacity at the 8 / 5 / 1.5 h
+/// rates; `physics-review-submarine.md` item 3).
+pub const PEUKERT: f64 = 1.25;
+/// Hotel load as a share of the motor rating. *Tuning* (matches the IXC 2 kt / 4 kt
+/// endurance ratio).
+pub const HOTEL_LOAD: f64 = 0.06;
+/// Recharge rate on the bulk charge (share per second): 0 → 80 % in 4.4 h. *Historical*.
+pub const CHARGE_RATE: f64 = 0.8 / (4.4 * 3600.0);
+/// Above this charge the rate falls with the charge still missing (the slow finish).
+pub const CHARGE_TAPER: f64 = 0.8;
+/// The finishing rate never falls below this share of [`CHARGE_RATE`], so the battery is
+/// full in about 7 h. *Tuning* to the history's 7 h ± 0.5.
+pub const CHARGE_FLOOR: f64 = 0.25;
+
+/// Battery drain (share per second) at speed `v`: `(P_e)^k / t_ref` with
+/// `P_e = h + (v/v_max)³` and `t_ref` such that the data's endurance (range at its speed)
+/// comes out exactly. 0 without endurance data.
+pub fn battery_drain(e: &super::params::Endurance, v_max: f64, v: f64) -> f64 {
+    if e.range <= 0.0 || e.speed <= 0.0 {
+        return 0.0;
+    }
+    let v_max = if v_max > 0.0 { v_max } else { e.speed };
+    let power = |s: f64| {
+        let r = (s.abs() / v_max).min(1.5);
+        HOTEL_LOAD + r * r * r
+    };
+    let t_ref = (e.range / e.speed) * power(e.speed).powf(PEUKERT);
+    power(v).powf(PEUKERT) / t_ref
+}
+
+/// Battery recharge rate (share per second) at charge `soc`: [`CHARGE_RATE`], tapering
+/// above [`CHARGE_TAPER`] in proportion to the charge still missing (floor
+/// [`CHARGE_FLOOR`]).
+pub fn battery_charge(soc: f64) -> f64 {
+    let taper = ((1.0 - soc) / (1.0 - CHARGE_TAPER)).clamp(CHARGE_FLOOR, 1.0);
+    CHARGE_RATE * taper
+}
 
 /// Involuntary speed loss in waves: share of the maximum speed lost per `H_s²/L` (m) in
 /// head seas. *Guess*, chosen so that in the strongest mission wind (15 m/s, `H_s` 5 m) a
@@ -353,35 +362,3 @@ pub fn turning_diameter(length: f64, rudder: f64) -> f64 {
 pub fn turn_speed_ratio(length_over_radius: f64) -> f64 {
     1.0 / (1.0 + TURN_SPEED_LOSS * length_over_radius * length_over_radius).sqrt()
 }
-
-/// Largest vertical speed (m/s) at speed `u`: ballast plus dive planes, × crash factor.
-pub fn max_vertical_speed(speed: f64, crash: bool) -> f64 {
-    max_vertical_speed_planes(speed, crash, 1.0)
-}
-
-/// The depth helmsman: ordered vertical speed (positive = up) for a reference-point depth
-/// error `error` (positive = must go deeper). The downward limit scales with the flooded
-/// fraction of the main ballast tanks `flood` (a surfaced boat must flood before it can
-/// go under).
-pub fn depth_rate(error: f64, speed: f64, crash: bool, flood: f64) -> f64 {
-    depth_rate_planes(error, speed, crash, flood, 1.0)
-}
-
-/// [`max_vertical_speed`] with the dive planes' share at `planes` (their health, 0..1).
-pub fn max_vertical_speed_planes(speed: f64, crash: bool, planes: f64) -> f64 {
-    let v = BALLAST_RATE + speed.abs() * PLANE_ANGLE.sin() * planes.clamp(0.0, 1.0);
-    if crash { v * CRASH_FACTOR } else { v }
-}
-
-/// [`depth_rate`] with damaged dive planes (`planes` = health 0..1: only the ballast is
-/// left at 0).
-pub fn depth_rate_planes(error: f64, speed: f64, crash: bool, flood: f64, planes: f64) -> f64 {
-    let down = max_vertical_speed_planes(speed, crash, planes) * flood;
-    let up = max_vertical_speed_planes(speed, false, planes);
-    -(error / DEPTH_TAU).clamp(-up, down)
-}
-
-/// GUESS: downward speed (m/s) of a dived boat (main tanks flooded) whose flooding has used
-/// up its whole reserve buoyancy; scales with the flooded share. Blowing the tanks carries
-/// the water until the reserve is gone (then `damage` sinks the boat).
-pub const HEAVY_SINK_RATE: f64 = 0.5;

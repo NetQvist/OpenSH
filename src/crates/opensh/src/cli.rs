@@ -92,6 +92,56 @@ pub struct Args {
     /// Show the F1 controls list at start (window) or in the screenshot.
     #[arg(long)]
     pub show_controls: bool,
+    /// Sound output: `device` (the window's default), `off` (the headless default) or
+    /// `offline:<file.wav>` (headless: render the run's sound into a WAV file).
+    #[arg(long)]
+    pub audio: Option<String>,
+    /// No sound (master volume 0; the sound still runs).
+    #[arg(long)]
+    pub mute: bool,
+    /// Master volume 0..1.
+    #[arg(long, default_value_t = 1.0)]
+    pub volume: f32,
+    /// Effects volume 0..1 (engines, weapons, explosions, interior sounds).
+    #[arg(long, default_value_t = 1.0)]
+    pub sfx_volume: f32,
+    /// Ambience volume 0..1 (sea, wind, rain, interior hum).
+    #[arg(long, default_value_t = 1.0)]
+    pub ambience_volume: f32,
+    /// Officers' voice volume 0..1.
+    #[arg(long, default_value_t = 1.0)]
+    pub speech_volume: f32,
+}
+
+/// The sound output the flags ask for (`headless` picks the default: off headless, the
+/// device in a window).
+pub fn audio_output(args: &Args, headless: bool) -> anyhow::Result<crate::audio::Output> {
+    use crate::audio::Output;
+    let output = match args.audio.as_deref() {
+        Some(s) => Output::parse(s)?,
+        None if headless => Output::Off,
+        None => Output::Device,
+    };
+    match (&output, headless) {
+        (Output::Offline { .. }, false) => {
+            anyhow::bail!("--audio offline:<file> needs a headless run (--seconds or --ticks)")
+        }
+        // Headless runs have no real-time clock: a device would play nothing sensible.
+        (Output::Device, true) => Ok(Output::Off),
+        _ => Ok(output),
+    }
+}
+
+/// Bus volumes from the flags.
+pub fn audio_options(args: &Args) -> crate::audio::AudioOptions {
+    let v = |x: f32| x.clamp(0.0, 1.0);
+    crate::audio::AudioOptions {
+        master: if args.mute { 0.0 } else { v(args.volume) },
+        effects: v(args.sfx_volume),
+        ambience: v(args.ambience_volume),
+        speech: v(args.speech_volume),
+        music: 1.0,
+    }
 }
 
 impl Args {

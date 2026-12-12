@@ -60,6 +60,8 @@ add it here in the same change; remove rules that no longer hold.
 | Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |
 | Sound table, sound files and playback | `opensh_formats::sdl::SoundTable`, `SoundBank`, `Audio` (`play`, `set_listener`, buses), `spatial` (attenuation, pan, Doppler), `SpeechIndex` | `opensh-audio` |
 | Campaign traffic at a time and place, streaming around the player | `Campaign::load`, `spawns_in`, `Area`, `CampaignTime`, `Streamer`, `SpawnGroup::to_mis_group` | `opensh-campaign` |
+| A unit model's sound sources (`.dsd`: `SoundSource`, `AmbientVolume`, `ShipSound`) | `unit_sounds::parse_dsd` (move to `opensh-assets` when a second crate needs it) | `opensh` |
+| What the game plays for an event, place, depth band; officers' voice lines for reports | `sound_map`, `voice::{utterance, resolve}`, `audio::GameAudio` | `opensh` |
 | Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_formats.rs` (to become a shared test-support crate once a third crate needs it) | — |
 
 ## Layering and boundaries

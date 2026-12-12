@@ -119,6 +119,10 @@ pub fn load_scenario(
     Ok(scenario)
 }
 
+/// Called after every tick of [`Session::run_observed`] with the snapshot, the tick's
+/// events and the event log.
+pub type TickObserver<'a> = dyn FnMut(&Snapshot, &[SimEvent], &mut EventLog) + 'a;
+
 /// A running simulation with its mission info, fire control and event log, stepped
 /// directly (headless runs and tests; window mode uses [`crate::sim_thread`]).
 #[derive(Debug)]
@@ -167,6 +171,18 @@ impl Session {
         ticks: u64,
         view_bearing: impl Fn(&Snapshot) -> f64,
     ) {
+        self.run_observed(script, ticks, view_bearing, None);
+    }
+
+    /// Like [`Session::run`], calling `observer` after every tick with the snapshot, the
+    /// tick's events and the event log (after the log has taken them), e.g. for sound.
+    pub fn run_observed(
+        &mut self,
+        script: &[ScriptEntry],
+        ticks: u64,
+        view_bearing: impl Fn(&Snapshot) -> f64,
+        mut observer: Option<&mut TickObserver<'_>>,
+    ) {
         let end = self.state.tick.0 + ticks;
         let mut next = script.partition_point(|e| e.at < self.state.tick);
         // Entries already due (e.g. a script for a session that ran before) go first.
@@ -197,12 +213,17 @@ impl Session {
                     .tick
                     .0
                     .is_multiple_of(u64::from(TICKS_PER_SECOND));
-            if look {
+            if look || observer.is_some() {
                 let snap = Snapshot::capture(&self.state);
-                self.log.observe(&snap);
-                self.log.extend(&tick_events, Some(&snap));
-                self.effects.on_events(&tick_events);
-                self.effects.observe(&snap);
+                if look {
+                    self.log.observe(&snap);
+                    self.log.extend(&tick_events, Some(&snap));
+                    self.effects.on_events(&tick_events);
+                    self.effects.observe(&snap);
+                }
+                if let Some(observe) = observer.as_mut() {
+                    observe(&snap, &tick_events, &mut self.log);
+                }
                 self.events.append(&mut tick_events);
             }
         }

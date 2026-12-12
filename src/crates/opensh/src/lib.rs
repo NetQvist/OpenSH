@@ -28,9 +28,11 @@
 //! | [`sea`] | Sea state from the weather, wave grids (worker thread), cosmetic wave motion |
 //! | [`sky`] | Sun and sky from the mission date, time and place |
 //! | [`map`] | Navigation map (F5) and attack map (F6); [`map_course`] the navigator, [`map_tools`] the plotting tools, [`map_view`] map geometry, [`map_terrain`] the chart, [`map_draw`] the 2D raster |
+//! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines; [`sound_map`] what plays when, [`unit_sounds`] a model's sound sources, [`voice`] officers' voice lines |
 //! | [`window`] | Window mode (winit) |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
 
+pub mod audio;
 pub mod cli;
 pub mod controls;
 pub mod crew_ui;
@@ -53,7 +55,10 @@ pub mod sea;
 pub mod session;
 pub mod sim_thread;
 pub mod sky;
+pub mod sound_map;
 pub mod tdc_panel;
+pub mod unit_sounds;
 pub mod view;
+pub mod voice;
 pub mod window;
 pub mod world;

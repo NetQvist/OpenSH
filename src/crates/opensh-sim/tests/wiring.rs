@@ -294,9 +294,11 @@ fn diving_rate_follows_the_control_room_and_the_planes() {
         "dive from 10 m for 60 s: Normal {normal:.1} m, control room empty {unmanned:.1} m, \
          planes wrecked {no_planes:.1} m"
     );
-    assert!(normal > 25.0, "{normal}");
+    // From rest the planes bite as the speed builds (∝ u²); a trimmed boat without planes
+    // or without a planesman stays where she is.
+    assert!(normal > 14.0, "{normal}");
     assert!((unmanned - 10.0).abs() < 0.5, "{unmanned}");
-    assert!(no_planes > 10.5 && no_planes < normal - 1.0, "{no_planes}");
+    assert!((no_planes - 10.0).abs() < 0.5, "{no_planes}");
 }
 
 /// Rudder angle 2 s after a hard-starboard order.
@@ -453,11 +455,11 @@ fn leak_stopped_after(w: &mut World) -> Option<f64> {
 
 #[test]
 fn leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent() {
-    let team = leak_stopped_after(&mut World::new(true, 30.0, 30_000.0)).unwrap();
-    let mut w = World::new(true, 30.0, 30_000.0);
+    let team = leak_stopped_after(&mut World::new(true, 0.0, 30_000.0)).unwrap();
+    let mut w = World::new(true, 0.0, 30_000.0);
     w.crew_order(CrewCommand::ToQuarters(Compartment::DamageControl));
     let local = leak_stopped_after(&mut w).unwrap();
-    let mut w = World::new(true, 30.0, 30_000.0);
+    let mut w = World::new(true, 0.0, 30_000.0);
     w.order(Command::SilentRunning(true));
     let silent = leak_stopped_after(&mut w);
     eprintln!(
@@ -471,37 +473,47 @@ fn leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent() {
 
 #[test]
 fn flooding_makes_the_boat_heavy() {
-    // Hold 40 m with 40 % of the reserve buoyancy flooded: the boat settles deeper.
-    let hold = |water: f64| {
+    // Hold 40 m with `water` of the reserve buoyancy flooded at `telegraph` for 300 s.
+    let hold = |water: f64, telegraph: EngineOrder| {
         let mut w = World::new(false, 40.0 - 4.7, 30_000.0);
         let reserve = w.state.damage.reserve_buoyancy(w.boat);
         w.state.damage.add_water(w.boat, 4, water * reserve);
-        w.order(Command::Telegraph(EngineOrder::Slow));
+        w.order(Command::Telegraph(telegraph));
         w.order(Command::Depth(40.0));
         w.run(300.0);
         (w.view().keel_depth, w)
     };
-    let (dry, _) = hold(0.0);
-    let (heavy, _) = hold(0.4);
-    eprintln!("depth hold at 40 m: dry {dry:.1} m, 40 % of the reserve flooded {heavy:.1} m");
+    let (dry, _) = hold(0.0, EngineOrder::Slow);
+    // 10 % of a 104 t reserve is about the 10 t the planes carry at 6 kt.
+    let (fast, _) = hold(0.1, EngineOrder::Standard);
+    let (slow, _) = hold(0.1, EngineOrder::Slow);
+    eprintln!(
+        "depth hold at 40 m for 300 s: dry {dry:.1} m; 10 % of the reserve flooded: \
+         standard {fast:.1} m, slow {slow:.1} m"
+    );
     assert!((dry - 40.0).abs() < 1.0, "{dry}");
-    assert!(heavy > dry + 1.0, "{heavy}");
-    // Blowing the tanks still brings the heavy boat up, but later than a dry one.
+    assert!((fast - 40.0).abs() < 3.0, "{fast}");
+    assert!(slow > fast + 10.0, "{slow}");
+    // Blowing the tanks still brings a heavy boat up from 40 m, but later than a dry one.
     let surface = |water: f64| {
-        let (_, mut w) = hold(water);
+        let mut w = World::new(false, 40.0 - 4.7, 30_000.0);
+        let reserve = w.state.damage.reserve_buoyancy(w.boat);
+        w.state.damage.add_water(w.boat, 4, water * reserve);
         w.order(Command::Depth(0.0));
         for t in 0..20 * 600 {
             step(&mut w.state, &[], &mut w.events);
-            if w.body().position.y >= 0.0 {
+            if w.body().depth() <= 0.5 {
                 assert!(w.state.units[w.boat.index()].alive);
                 return Some(t as f64 / 20.0);
             }
         }
         None
     };
-    let (dry_up, surfaced) = (surface(0.0), surface(0.4));
-    eprintln!("surfacing from 40 m: dry {dry_up:?} s, heavy {surfaced:?} s");
-    assert!(surfaced.unwrap() > dry_up.unwrap());
+    let (dry_up, heavy_up) = (surface(0.0), surface(0.4));
+    eprintln!(
+        "surfacing from 40 m (stopped, blowing at once): dry {dry_up:?} s, 40 % flooded {heavy_up:?} s"
+    );
+    assert!(heavy_up.unwrap() > dry_up.unwrap());
 }
 
 #[test]

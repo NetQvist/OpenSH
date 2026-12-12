@@ -104,70 +104,132 @@ changes), clamped to the table's range (full astern … flank); `Helm::ordered_s
 and the telegraph shows the nearest step. A `Telegraph` order (or a crash dive) cancels it.
 AI helmsmen use it for leg speeds.
 
-**Speed.** Per unit mass, `dv/dt = D(throttle·v_max) − D(v)` with drag
-`D(v) = κ·v|v| + λ·v`: thrust balances the drag at the ordered speed, so the steady speed is
-exactly `fraction × v_max` (propeller thrust ∝ rpm², rpm ∝ telegraph). `κ = η·P /
+**Speed.** Per unit mass, `dv/dt = T(throttle) − D(v)` with drag `D(v) = κ·(v|v| + u_f·v)`
+and thrust `T = D(throttle·v_max)` ahead (× the astern factor below when going astern):
+thrust balances the drag at the ordered speed, so the steady ahead speed is exactly
+`fraction × v_max` (propeller thrust ∝ rpm², rpm ∝ telegraph). `κ = η·P /
 (m·(1+a)·v_max³)` from the data power `P` and mass `m` (η = 0.6 propulsive efficiency,
 a = 0.1 added mass, both *(guess)*); without power data κ gives 90 s to 90 % speed
-*(guess)*. `λ = 1/150 s` *(guess)* lets a stopped ship lose its last knots in minutes. Submarines use diesels/surfaced mass on the
-surface (reference point less than 0.5 m down) and the electric plant/submerged mass
-below; a flat battery gives no thrust. Flooding units get `v_max × damage.speed_factor`.
-Turning adds a drag `κ·c·(r·L)²` (r turn rate, L length, c = 3.0 *(historical calibration,
-below)*): a steady turn at drift ratio L/R runs at `1/√(1 + c·(L/R)²)` of the straight
-speed (VIIC hard over: 0.78 from flank, 0.76 from slow).
+*(guess)*. The low-speed term `u_f = 0.3 m/s` *(guess, `physics-review-ships.md`)* is
+proportional to κ, so it never outweighs the power drag at service speed but ends a coast in
+finite time (it replaced a fixed `λ = 1/150 s`, which stopped a heavy ship far too soon).
+Submarines use diesels/surfaced mass on the surface (reference point less than 0.5 m down)
+and the electric plant/submerged mass × 1.24 below (the free-flooding water moves with the
+boat, *historical*: VIIC about 1070 t against 865 t); a flat battery gives no thrust.
+Flooding units get `v_max × damage.speed_factor`. Turning adds a drag `κ·c·(r·L)²` (r turn
+rate, L length; c = 3.0 for submarines *(historical calibration, below)*, 5 for ships
+*(guess)*): a steady turn at drift ratio L/R runs at `1/√(1 + c·(L/R)²)` of the straight
+speed (VIIC hard over: 0.76 from flank, 0.71 from slow).
 
-**Steering.** Rudder slews at 32° in 7.3 s (4.4°/s) to ±32° (hard over) *(historical:
-notes/history/uboat-performance.md; Type VIIC, used for every ship)*. Turn rate: Nomoto first
-order, `T·ṙ + r = K·δ` with `K = K′(Fn)·u/L`, `T = T′·L/max(|u|, 0.5)` (public ship-manoeuvring
-model). The gain falls with the Froude number `Fn = u/√(gL)`: `K′(Fn) = K′₀/(1 + β·Fn)`, so
-the steady diameter `2L·(1 + β·Fn)/(K′₀·δ)` shrinks at low speed. K′₀ = 1.17, β = 1.15,
-T′ = 1.0 and the turn drag c = 3.0 are one *historical calibration* to the 1940 VIIC trials
-(`notes/history/uboat-performance.md`, trim A, 32°): circle 270 m entering at full (AK) and
-230 m at slow (KF), reciprocal heading after 70 s (AK) and 143 s (KF); the model gives the
-stock VIIC (17.0 kt flank, slow = 0.40 of it) 269 m / 68 s and 231 m / 145 s (test
-`turning_matches_the_viic_trials`). Submerged the same formula applies (history: 280 m at AK
-to 180 m at KF, port; the model about 230 m at 7.6 kt). The course helmsman wants the rate
-`min(r_max, √(2α|e|), |e|/(0.8·t))` (t = T + rudder travel time, α = r_max/(2t)) and orders
-the rudder for it plus damping on the rate error *(guess: 2, 0.8, 2)*: no overshoot (tests: VIIC and a 140 m
-cargo ship, 2°–135° course changes, < 0.5°).
+**Machinery** (`physics/handling.rs`; type from the cfg `UnitType`, no data value).
+The throttle follows the telegraph at a per-machinery rate; reversing passes through stop
+and waits there the reversing time; astern thrust is a share of ahead *(guess /
+naval-architecture, `physics-review-ships.md`)*:
 
-**Depth (submarines).** Keel depth (the depth gauge) = reference-point depth +
-`depths.surface`; the reference point is at sea level when surfaced (assumption for the
-renderer: the model origin sits at the surfaced waterline). Ordered depth is clamped to
-[`surface`, `max`] *(data)*. Depth helmsman: wanted vertical speed = error / 16 s, limited to
-`(0.25 + u·sin 8°) m/s` (ballast + planes; × 1.6 in a crash dive; downward × the flooded
-fraction of the main tanks). Tanks flood in 90 s (crash dive 60 s) and blow in 20 s; the
-vertical speed lags 4 s behind (critically damped, no overshoot). All *(guess)*: no
-historical flooding times were found; the crash-dive values are calibrated to the
-manual's 27 s *(data)*, which the historical 25–30 s agrees with. History gives about
-0.46 m/s depth change once submerged without a speed; decision (2026-12-12): the model is
-kept, because it gives 0.46 m/s at 3 kt and 0.54 m/s at the 4 kt economical submerged speed
-(the data's `Ranges.Submerged` speed), i.e. at the slow speeds boats normally ran submerged;
-the 0.69 m/s at standard (6.1 kt) is the planes' larger effect at speed, and lowering the
-plane angle would break the crash-dive calibration to the manual's 27 s (test
-`submerged_depth_rate_matches_history_at_slow_speed`). Surfacing aims 1 m above
-sea level so the boat arrives; it never rises above y = 0. `CrashDive` = ordered depth
-`CrashDepth` (manual: to 70 m at flank) + telegraph flank, ends within 1 m of it. While
-damage says a boat is sinking, physics leaves its depth and attitude alone.
+| Machinery | Types | Throttle /s | Reverse wait | Astern |
+|---|---|---:|---:|---:|
+| Triple-expansion steam | corvette, frigate, minesweeper/-layer, cargo and others | 0.10 | 10 s | 0.8 |
+| Geared turbines | destroyer (escort), cruisers, carriers, battleships, liners, auxiliary cruiser | 0.05 | 30 s | 0.5 |
+| Turbo-electric | tanker | 0.08 | 15 s | 0.7 |
+| Diesel | patrol craft | 0.08 | 20 s | 0.7 |
+| Submarine diesel-electric | all boats | 0.20 | 0 | 1.0 |
 
-**Attitude (cosmetic).** Pitch = atan(vertical speed / max(|u|, 2 m/s)), ±15°, 3 s lag
-(history: 12–15° normal dive angle). Heel = (u·r/g) rad, outward on the surface, inward
-submerged, ±10°, 4 s lag *(guess)*. Surface ships
-have no heave: physics never writes their height, and leaves pitch/roll to damage while
-they flood or sink.
+A unit spawned under way keeps its engines running even when an order arrives before its
+first update. Crash stop from flank to dead in the water (test `crash_stop_by_machinery`):
+106 m destroyer from 36 kt 158 s, 1109 m (10.5 L); 140 m cargo ship from 16.5 kt 567 s,
+1764 m (12.6 L).
 
-**Battery.** Drains submerged as `(|u|/u_ref)³ / (range/u_ref)` per second (`Ranges.Submerged`,
-VIIC 80 nm at 4 kt → 20 h at 4 kt, 2.9 h at 7.6 kt *(data)*); recharges on the surface in
-8 h *(guess; no historical figure found)*. No fuel model yet.
+**Steering.** Nomoto first order, `T·ṙ + r = r_s(δ)`, `T = T′·L/max(|u|, 0.5)`, with the
+steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`.
+- *Submarines*: rudder 32° at 4.4°/s *(historical: notes/history/uboat-performance.md)*.
+  Surfaced `K′(Fn) = K′₀/(1 + β·Fn)` (`Fn = u/√(gL)`), K′₀ = 1.17, β = 1.15, T′ = 1.0, turn
+  drag c = 3.0: one *historical calibration* to the 1940 VIIC trials (trim A, 32°): circle
+  270 m entering at full and 230 m at slow, reciprocal heading after 70 s and 143 s; the
+  model gives 267 m / 69 s and 229 m / 148 s (test `turning_matches_the_viic_trials`).
+  Submerged `K′ = 1.54/(1 + 0.098·u_kt)` *(historical calibration*: VIIC submerged, port,
+  280 m at 8 kt, 205 m at 3 kt, 180 m at 1.5 kt; the model 280 / 203 / 180 m).
+- *Ships*: per type `K′₀ = 2/((D_min/L)·δ_max)`, β = 0, δ_max 35°:
 
-**Type VIIC (stock) in the model** (tests `tests/physics.rs`): flank 17.0 kt surfaced,
-7.6 kt submerged (steady within 2 %); 90 % of flank from rest in 58 s (140 m cargo ship:
-180 s); flank to 0.5 kt with engines stopped in 326 s; turning circle at flank, hard over,
-269 m at 13.3 kt in the turn (2.9°/s, heel 2.0°; history 270 m), at slow 231 m (history
-230 m); reciprocal heading 68 s from flank, 145 s from slow (history 70 s, 143 s); exact
-ordered speed 10 kt held to 0.01 kt; course change 90° at flank settles in 67 s; dive at standard to
-periscope depth 47 s, to 50 m 127 s; surfacing from 50 m 81 s; crash dive from 12 kt to
-periscope depth 25 s (manual "dive time" 27 s), to 69 m 99 s.
+| Type | D_min/L | r_cap °/s | Rudder °/s | T′ | Basis |
+|---|---:|---:|---:|---:|---|
+| Cargo, replenishment, coastal, other | 3.5 | none | 2.3 | 2.0 | history 3–4 L |
+| Tanker | 3.4 | none | 2.3 | 3.0 | guess (full form) |
+| Liner, troopship, auxiliary cruiser | 4.0 | none | 2.5 | 2.0 | guess |
+| Patrol craft, corvette, frigate, minesweeper, minelayer | 3.0 | 5 | 3.0 | 1.5 | guess (out-turns a VIIC) |
+| Destroyer, destroyer escort | 3.3 | 1.9 | 3.0 | 1.5 | history (122 m: 3.3 L slow, 3.8 L at 15 kt, 7.6 L at 30 kt) |
+| Cruisers | 3.5 | 1.5 | 3.0 | 1.7 | history |
+| Carriers, battlecruiser, battleship | 2.7 | 2.2 | 2.5 | 2.0 | history (2.6–2.8 L) |
+
+The course helmsman wants the rate `min(r_max, √(2α|e|), |e|/(0.8·t))` (t = T + rudder
+travel time, α = r_max/(2t)) and orders the rudder for it plus damping on the rate error
+*(guess: 2, 0.8, 2)*: no overshoot (tests: VIIC and a 140 m cargo ship, 2°–135° course
+changes, < 0.5°).
+
+**Depth (submarines; `physics/vertical.rs`, `documentation/physics-review-submarine.md`
+items 1, 2, 7, 8).** Keel depth (the depth gauge) = reference-point depth + `depths.surface`;
+the reference point is at sea level when surfaced. Ordered depth is clamped to [`surface`,
+`max`] *(data)*. Forces are masses (+ = up):
+- *Buoyancy*: reserve `R = m_sub − m_surf` *(data; VIIC 104 t)*, else 13.5 % of the surfaced
+  mass *(historical)*. Net force `R·(1 − flood) − R·above(d) − trim` with `above(d) =
+  (1.3 m − d)/1.3 m`, ≥ 0 (1.3 m to the deck, *historical*; above the trim the hull out of
+  the water pushes down). Flooding the main tanks lets the boat settle; once under, a
+  trimmed boat with flooded tanks is neutral.
+- *Planes set pitch*: the depth helmsman wants `w* = −error/16 s` and orders the pitch
+  `θ* = asin(clamp((w* − w_b)/u, ±sin θ_max(u)))`, `θ_max = min(15° (crash 25°),
+  13°·(u/4 kt)²)` × plane health × diving crew (≤ 1); pitch lags 3 s. `w = u·sin θ + w_b`,
+  lagged 4 s. 13° at 4 kt is *tuned* to history's 0.46 m/s (the review's own "7° at 2 m/s"
+  contradicts its validation table; the table won). While the deck is not yet under, the
+  planes only add their lift `c_L·u²·m·sin θ/sin 25°` to the buoyancy.
+- *Drift*: `w_b = ±√(2g|F|/(ρ·C_D·L·B))`, C_D = 1 *(tuning)*: stopped 1 t heavy 0.21 m/s,
+  5 t 0.48 m/s. Dynamic lift `c_L·u²·m_sub` (c_L = 0.0012 s²/m², *tuning*: 10 t at 6 kt)
+  carries out-of-trim weight that works against the helmsman.
+- *Out of trim*: damage water (`damage.flooding × R`), the negative tank (0.4 % of m_sub,
+  *historical* 3.5 t; flooded in 5 s for a crash dive, blown in 10 s below periscope depth)
+  and the crew's trim: trim tanks (± 1.5 % of m_sub, *guess*; flooded at 100 kg/s, *guess*)
+  and pumps (15 kg/s, *historical* 30–80 m³/h, × (1 − d/200 m), *tuning*) work against the
+  sea's suction and damage water, never while running silent. A boat spawns trimmed for the
+  sea. Pumped water does not leave the damage model's compartments (simplification).
+- *Ballast*: vents flood the main tanks in 26 s *(tuned to the manual's 27 s crash dive,
+  data)*. Surfacing: the boat rises bow up on the planes and blows near the surface (above
+  6 m reference depth), or at once when the planes give less than 0.2 m/s or she sinks.
+  HP air blows to 30 % flooded in 20 s at the surface; each m³ of tank costs `1 + d/10` m³ of
+  free air (Boyle); capacity 7.9 m³ free air per m³ of reserve *(historical: VIIC 800 m³)*,
+  recharged on the surface at 2 m³/min per 800 *(historical)*. The diesel exhaust finishes
+  from 30 % in 3 min *(tuning)*; the boat rides low meanwhile. A heavy boat deep down may
+  not have the air to come up.
+- *Sea*: wave motion decays with depth as `exp(−max(a, k_p)·d)` (`a` the data's `Waves
+  attenuation`, `k_p = (2π/T_p)²/g` the sea's peak wavenumber, item 7). Near-surface suction
+  `ρ·L·B·k_p·(H_s/4)²·exp(−2k_p·d_axis)` pulls the boat up (C_s = 1, *tuning*; VIIC in a
+  10 m/s wind: 2.0 t at a 9 m axis depth, 0.06 t at 30 m).
+- `CrashDive` = ordered depth `CrashDepth` (manual: to 70 m at flank) + telegraph flank,
+  ends within 1 m of it. While damage says a boat is sinking, physics leaves its depth and
+  attitude alone.
+
+**Attitude.** Submarine pitch is dynamic (above). Heel = (u·r/g) rad, outward on the
+surface, inward submerged, ±10°, 4 s lag *(guess)*. Surface ships have no heave: physics
+never writes their height, and leaves pitch/roll to damage while they flood or sink.
+
+**Battery.** `dSoC/dt = −(P_e)^1.25 / t_ref` with `P_e = 0.06 + (u/u_max)³` (Peukert k = 1.25
+*historical*, U-570; hotel load 0.06 *tuning*) and `t_ref` such that `Ranges.Submerged`
+comes out exactly *(data)*: VIIC 20.0 h at 4 kt, 2.6 h at 7.6 kt, 38.6 h at 3 kt, 67 h at
+2 kt, 89 h at 1 kt. Recharge on the surface at 80 %/4.4 h, tapering above 80 % with the
+charge still missing (floor 25 %): 80 % after 4.4 h, full after 7.0 h *(historical 7 h)*.
+No drain without `Realism::limited_batteries`. No fuel model yet.
+
+**Type VIIC (stock) in the model** (tests `tests/physics.rs`, `physics/vertical.rs`,
+`physics/handling.rs`): flank 17.0 kt surfaced, 7.6 kt submerged (steady within 2 %); 90 % of
+flank from rest in 68 s (140 m cargo ship: 369 s); flank to 0.5 kt with engines stopped in
+985 s; turning circle at flank, hard over, 267 m at 12.9 kt in the turn (2.8°/s, heel 1.9°;
+history 270 m), at slow 229 m (history 230 m); reciprocal heading 69 s from flank, 148 s
+from slow (history 70 s, 143 s); course change 90° at flank settles in 65 s; planes settled
+at 2 / 4 / 6 kt: 0.06 / 0.46 / 0.80 m/s at 3.2° / 13° / 15°, at rest 0; dive at standard to
+periscope depth 45 s, to 50 m 106 s (overshoot 0.3 m); surfacing from 50 m 59 s (bow up
+15°, rises 0.3 m out of the water, then floats at the trim); crash dive from 12 kt to
+periscope depth 26 s (manual 27 s), to 69 m 64 s, pitch 25°. Crew and damage (tests
+`tests/wiring.rs`): from 10 m at rest, standard, 60 s: 16.0 m (the planes bite as the speed
+builds); control room empty or planes wrecked: 10.0 m (a trimmed boat without planes stays).
+10 % of the reserve flooded at 40 m: holds at standard (lift), sinks to 76 m in 5 min at
+slow; surfacing from 40 m stopped: dry 30 s, 40 % flooded 55 s.
 
 **To measure black-box in the original** (each *tuning* constant in `model.rs` stands for
 one of these):
@@ -225,7 +287,7 @@ different seed, wind direction mapping or cascade set makes the hulls ride invis
 | Key | Stock / OAE / GWX | Reading in OpenSH |
 |-----|-------------------|-------------------|
 | `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Gain of the hull response: the motion is that fraction of the filtered surface motion (1 = the hull follows the filtered waves fully). Scales heave, pitch and roll, not the sea (ADR 0015). *Data; the reading is an assumption.* |
-| `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | Decay with depth, per metre of reference-point depth: motion × `exp(−0.03·d)` (0.83 at periscope depth, 0.22 at 50 m, 0.05 at 100 m). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. |
+| `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | Decay with depth, per metre of reference-point depth: motion × `exp(−0.03·d)` (0.83 at periscope depth, 0.22 at 50 m, 0.05 at 100 m). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. Physics uses `max(a, k_p)` with the sea's peak wavenumber, so shorter (moderate) seas decay faster; storms keep the data value. |
 
 **Hull response** (`HullResponse::for_ship`, per class at spawn). From the data: cfg
 `Length`, `Width`, `Draft`, the mass (`obj_Hydro.mass` / surfaced displacement) and
@@ -248,7 +310,7 @@ surface height and slope (`SurfaceAt::sample_reference`; the horizontal displace
 ignored, a second-order height error). Excitations: heave = `(h_a + 2h_m + h_f)/4`; pitch =
 `atan((h_f − h_a)/0.8L)`; roll = `atan` of the mean downward slope to starboard at the three
 stations. Each drives `ẍ + 2ζωẋ + ω²x = ω²·g·e(t)` with the gain `g = Waves amplitude ×
-exp(−attenuation·depth)` (semi-implicit Euler at the 1/20 s tick). The stations are sampled
+exp(−max(attenuation, k_p)·depth)` (semi-implicit Euler at the 1/20 s tick). The stations are sampled
 at 4 Hz (`SAMPLE_TICKS` = 5, phase spread by unit id) at the position and time of the next
 sample (dead reckoning 0.25 s ahead) and interpolated linearly in between, so the input is
 never late. Pitch ±20° and roll ±40° at most. The long hull's stations average out waves

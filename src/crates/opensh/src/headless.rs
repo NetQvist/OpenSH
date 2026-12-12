@@ -5,9 +5,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use opensh_render::{ContextOptions, FrameDesc, Renderer, RendererOptions, RgbaImage};
-use opensh_sim::Snapshot;
+use opensh_sim::{SimEvent, Snapshot};
 
-use crate::cli::{Args, start_view};
+use crate::audio::GameAudio;
+use crate::cli::{Args, audio_options, start_view};
 use crate::crew_ui::CrewScreen;
 use crate::effects::EffectsInput;
 use crate::events::EventLog;
@@ -66,8 +67,27 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     if let Some(p) = Snapshot::capture(&session.state).player {
         view.periscope_height = crate::session::periscope_eye_height(&p);
     }
+    let output = crate::cli::audio_output(args, true)?;
+    let mut sound = GameAudio::open(vfs.roots(), &output, audio_options(args), args.seed)?;
     let start = std::time::Instant::now();
-    session.run(&script, ticks, |snap| view_bearing(&view, snap));
+    match sound.as_mut() {
+        Some(sound) => {
+            sound.set_weather(weather.wind_speed, weather.precip);
+            let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
+                sound.tick(&view, args.crew, snap, events, log);
+            };
+            session.run_observed(
+                &script,
+                ticks,
+                |snap| view_bearing(&view, snap),
+                Some(&mut observe),
+            );
+        }
+        None => session.run(&script, ticks, |snap| view_bearing(&view, snap)),
+    }
+    if let Some(sound) = sound {
+        sound.finish()?;
+    }
     tracing::info!(
         "simulated {ticks} ticks ({} s) in {:.2?}",
         ticks as f64 / f64::from(opensh_sim::TICKS_PER_SECOND),

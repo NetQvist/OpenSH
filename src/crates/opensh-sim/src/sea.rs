@@ -86,6 +86,26 @@ impl WaveConfig {
     pub fn depth_factor(&self, depth: f64) -> f64 {
         (-self.attenuation * depth.max(0.0)).exp()
     }
+
+    /// [`depth_factor`](Self::depth_factor) in a sea with peak period `peak_period`: each
+    /// sea decays at least with its own peak wavenumber `k_p = (2π/T_p)²/g`, so moderate
+    /// seas (short waves) lose their motion faster at depth; storms keep the data's value
+    /// (`physics-review-submarine.md` item 7).
+    pub fn depth_factor_in(&self, depth: f64, peak_period: Option<f64>) -> f64 {
+        let a = self.attenuation.max(peak_wavenumber(peak_period));
+        (-a * depth.max(0.0)).exp()
+    }
+}
+
+/// Deep-water wavenumber of the peak period, `(2π/T_p)²/g` (1/m; 0 without a period).
+pub fn peak_wavenumber(peak_period: Option<f64>) -> f64 {
+    match peak_period {
+        Some(t) if t > 0.0 => {
+            let w = std::f64::consts::TAU / t;
+            w * w / 9.81
+        }
+        _ => 0.0,
+    }
 }
 
 /// The direction the wind blows towards for a mission `WindHeading` (compass degrees), as a

@@ -109,6 +109,16 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
   voiced.
 - Menu strings for the sound settings page live in `Menu/<lang>_menu.txt` (id 954 = "Speech").
 
+### Coverage of digits and moods (stock, from the file names)
+- Digit files (`0`..`9`, `<n>_end`) exist only for `ChE`, `SoM` and `RaM`; `WaO` and `WeO` have
+  none in any voice set, although `Message_WA.cfg`'s sighting message has a number slot
+  after `Bearing`. How the original speaks that bearing is Unknown (OpenSH leaves the number
+  out).
+- The English voice sets are not complete per mood: e.g. set 1 has 89 `ChE_K_*` files against
+  116 `ChE_P_*` (no calm `Crash_dive`, flooding or critical-depth lines; `SoM_K` lacks
+  `Enemy_is_pinging_us_sir`), so a player of these lines needs a mood fallback. The German
+  sets have 116/116/116.
+
 ## Sound-definition table (`.sdl`)
 Organised as a hierarchy of dotted names; leaf records name a `.wav` in `Sound/` (or, once, a
 `.ogg` path). Top-level groups and their leaves in stock (total 264 records, 43 folder nodes,

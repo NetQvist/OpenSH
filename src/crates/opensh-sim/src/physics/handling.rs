@@ -286,4 +286,38 @@ mod tests {
         let r = dd.steady_rate(dd.max_rudder, u, 115.0, false);
         assert!((2.0 * u / r / 115.0 - 3.3).abs() < 1e-9);
     }
+
+    #[test]
+    fn submerged_circles_match_the_viic_trials() {
+        let h = Handling::SUBMARINE;
+        for (kt, history) in [(8.0, 280.0), (3.0, 205.0), (1.5, 180.0)] {
+            let u = kt * KNOT;
+            let d = 2.0 * u / h.steady_rate(h.max_rudder, u, 67.4, true);
+            println!("submerged circle at {kt} kt: {d:.0} m (history {history} m)");
+            assert!((d / history - 1.0).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn destroyer_circle_grows_with_speed() {
+        let dd = Handling::for_ship(&ShipParams {
+            unit_type: 4,
+            ..ShipParams::default()
+        });
+        // A 122 m fleet destroyer (the review's table: 3.3 L at 15 kt, about 7.6 L at 30 kt).
+        let l = 122.0;
+        let d = |kt: f64| {
+            let u = kt * KNOT;
+            2.0 * u / dd.steady_rate(dd.max_rudder, u, l, false) / l
+        };
+        println!(
+            "destroyer circle: 5 kt {:.1} L, 15 kt {:.1} L, 30 kt {:.1} L",
+            d(5.0),
+            d(15.0),
+            d(30.0)
+        );
+        assert!((d(5.0) - 3.3).abs() < 1e-9);
+        assert!((3.3..4.0).contains(&d(15.0)));
+        assert!((d(30.0) / 7.6 - 1.0).abs() < 0.05);
+    }
 }

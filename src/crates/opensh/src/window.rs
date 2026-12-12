@@ -18,7 +18,8 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use crate::cli::{Args, start_view};
+use crate::audio::{AudioFrame, Ears, GameAudio};
+use crate::cli::{Args, audio_options, audio_output, start_view};
 use crate::controls::{
     Action, DEPTH_STEP, FireControl, FireSpec, HARD_RUDDER_DEG, Instruments, to_command,
 };
@@ -86,6 +87,8 @@ struct App {
     crew_buttons: Vec<CrewButton>,
     /// Wakes, bursts and smoke.
     effects: EffectsTracker,
+    /// Sound (`None`: `--audio off` or no sound table).
+    sound: Option<GameAudio>,
     /// Propeller angles and the simulation time they were advanced to.
     propellers: PropellerPhases,
     propeller_time: Option<f64>,
@@ -662,6 +665,10 @@ impl App {
                 self.log.extend(&p.events, Some(&p.snapshot));
                 self.hud_dirty = true;
             }
+            if let Some(sound) = self.sound.as_mut() {
+                sound.on_events(&p.events, &p.snapshot);
+                sound.speak(&self.log.take_spoken(), &p.snapshot);
+            }
             self.compression = p.compression;
             self.effective = p.effective;
             self.paused = p.paused;
@@ -697,6 +704,19 @@ impl App {
         }
         let frame = self.view.frame(&poses, player);
         let time = self.shown_time(now);
+        if let Some(sound) = self.sound.as_mut() {
+            // Station screens put the listener inside the hull.
+            let station = self.map.is_open() || self.crew.open || self.attack.book.open;
+            let audio = AudioFrame {
+                snapshot: &snap,
+                poses: &poses,
+                ears: Ears::at(&frame, station),
+                compression: self.compression,
+                paused: self.paused,
+                time,
+            };
+            sound.update(&audio, dt.unwrap_or(0.0));
+        }
         let Some(run) = self.running.as_mut() else {
             return;
         };
@@ -941,6 +961,15 @@ pub fn run(args: &Args) -> Result<()> {
     let mut scenario = load_scenario(&vfs, args.mission.as_deref(), &args.scenario, args.seed)?;
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
     let weather = sea::scenario_weather(scenario.weather, args.mission.is_some(), args.wind);
+    let mut sound = GameAudio::open(
+        vfs.roots(),
+        &audio_output(args, false)?,
+        audio_options(args),
+        args.seed,
+    )?;
+    if let Some(s) = sound.as_mut() {
+        s.set_weather(weather.wind_speed, weather.precip);
+    }
     let sea_state = sea::sea_state(&weather);
     scenario.state.set_sea_state(sea_state);
     scenario.state.sea.prepare();
@@ -988,6 +1017,7 @@ pub fn run(args: &Args) -> Result<()> {
         },
         crew_buttons: Vec::new(),
         effects: EffectsTracker::default(),
+        sound,
         propellers: PropellerPhases::default(),
         propeller_time: None,
         markers: args.markers,

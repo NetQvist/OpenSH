@@ -33,6 +33,8 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--view external\|bridge\|periscope`, `--look <deg>`, `--zoom` | start camera; `--look` is relative to the bow |
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer |
+| `--audio device\|off\|offline:<file.wav>` | sound output: the device (window default), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root) |
+| `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume` | master off; master, effects, ambience and voice volumes 0..1 (default 1) |
 
 The state dump (stdout; logs go to stderr) lists the tick and UTC time, every unit
 (position, heading, speed in knots, reference-point depth, integrity), the player's helm
@@ -504,6 +506,28 @@ the bearing. While a map is open, Ctrl+key never falls through to the plain-key 
 waypoints; ports and place names; search patterns and the navigator's reports; a loader
 thread for chart cells; the original's zoom limits; a navigator for headless scripts.
 
+## Sound
+
+`audio.rs` (`GameAudio`) over `opensh-audio` (`documentation/audio.md`, ADR 0018); what
+plays when is in `sound_map.rs` (pure), a model's sound sources in `unit_sounds.rs`, the
+voice lines in `voice.rs`. Window: updated every frame from the interpolated poses, events
+and voice lines taken as the snapshots arrive. Headless with `--audio offline:…`: one
+update per tick (`Session::run_observed`), the mix rendered up to the tick's time, so the
+WAV is deterministic for a seed. Thresholds and curves marked *our choice* in the code are
+ours; the data gives names, files, loop flags, volumes and radii.
+
+| What | When / how |
+|------|------------|
+| Listener | at the camera every frame (mission-frame metres as `f32`). Place: **inside the hull** at a station (periscopes, maps F5/F6, crew F7, recognition manual) — exterior sounds low-passed at 800 Hz, ×0.55; **deck** (bridge, UZO); **outside** above water; **under water** (camera below sea level: 1200 Hz, ×0.8, sound speed 1500 m/s). |
+| Unit loops | every unit's looping `SoundSource`s from its model's `.dsd` (`notes/formats/dsd.md`; not the `_hyd`/`_mix` channels), else engine/propeller/wake of a table class by category and length. Started within the sound's `MaxRadius` of the listener, stopped beyond 1.15×, faded out when the unit dies. Ships: engine pitch 0.7-1.15 and volume from revolutions = `StdByMaxRpm` (idle share) + rest × speed / 9 m/s; propeller and wake volume √(speed share). Running torpedoes: `Torpedo.Cruise`. Sunk ships: `Ship.Sink` for 45 s. |
+| Own boat | its `.dsd`: diesels (`DieselEx`; `DieselUw` for an under-water camera) on the surface, electric motors submerged, both off at All stop, pitch/volume from the telegraph's revolutions (Slow 0.3 … Flank 1.0); propeller by speed share; wake and wave lap on the surface (lap by wind). Inside the hull its voices play unfiltered (restarted when the listener moves in or out). |
+| Events | torpedo fired by the player: tube door, then launch 0.8 s later; hit: the great torpedo explosion at the impact; dud at the torpedo; depth charges: inside the hull within 300 m the near interior blast, else the deep-water blast; outside the outside blast (deep-water version below 60 m); player damaged: two interior damage sounds (pipes, glass) in the hull, system damage sparks, leaks a pipe break, at most one per 0.35 s; enemy ping on the boat: the ping (+ the hull "coat" ping submerged); own ping echo: the ping. |
+| Diving | dive ordered on the surface or crash dive: dive alarm, tanks flooding 1.5 s later; leaving the surface: the diving sound; surfacing ordered submerged: tanks blowing; reaching the surface: the surfacing sound (not repeated within 20 s: a boat at the surface line). Alarm and tanks play in the boat when the listener is aboard, else from the boat. |
+| Hull creaks | inside the hull, submerged, at 1×: the four unreferenced `Creaks_Level1..4` files by keel depth as a share of the current crush depth (35/55/75/90 %), every 6-16 s (shorter deeper; seeded); below crush depth the level-4 creak with each warning. |
+| Ambience | outside/deck: ocean skyline (calm version below 7 m/s wind), wind (volume by wind), rain when the mission has precipitation (the local rain on the bridge); under water: the underwater bed; inside: the interior hum. Cross-faded over 1.5 s on a change of place. |
+| Voice lines | the reports the HUD prints that have a voice form (`EventLog::take_spoken`): telegraph and depth/course echoes, current depth, crash dive, firing tube N, torpedo impact/dud/missed, ship spotted (the watch officer has no digit files: no bearing), sound contacts (type, closing, bearing digits, range), pinging, depth charges, hull damaged, taking damage, flooding levels, critical depth, tube N ready, rig for silent running, system damage with a phrase, ship sinking. English speech folder if present, else German; one voice set per officer (chief engineer 1, weapons officer 2, sound man 3, watch officer 4: our choice); mood `S` when rigged for silent running, `P` for alarms and within 60 s of a charge or damage, else `K`, falling back to the other moods and sets; parts scheduled back to back; at most 3 waiting, dropped after 12 s. Other reports stay text only. |
+| Time compression | 1×: everything; 2-8×: effects ×0.6, ambience ×0.5, no creaks; above 8×: effects and ambience silent, voice lines kept (only the newest when several wait). Pause stops every voice; loops and beds restart on resume. |
+
 ## Tests
 
 - Unit tests next to the code: script parsing, order conversion, pacing and the thread,
@@ -519,6 +543,15 @@ thread for chart cells; the original's zoom limits; a navigator for headless scr
   without data. `tests/real_map.rs` (`#[ignore]`, needs the stock data root): the slice
   with a plotted course followed for 600 s, a TDC attack with a torpedo running, and the
   chart near Brest at 60/600/6000 m per pixel; writes JPGs to `tools/local/game/map_*.jpg`.
+- Sound unit tests (`sound_map`, `voice`, `unit_sounds`, `audio`, `events`): event →
+  sound mapping (depth charges by distance, depth and place; torpedo, damage, ping cues),
+  listening places, curves and creak bands, dive/surface cues, utterances and their file
+  resolution with mood/set/number fallbacks, spoken reports from the log, own-boat engine
+  gating, `--audio` parsing. `tests/real_audio.rs` (`#[ignore]`, stock): every unit `.dsd`
+  parses (57 files, 382 sources); the slice's 60 s mix has sound every second and is
+  identical for the same seed; the escort scenario's 430 s mix has a peak above 5× the
+  quiet level at each of its 10 depth-charge detonations (render: 0.4 s / 1 s at 22 kHz,
+  release).
 
 ## Open points
 
@@ -532,5 +565,14 @@ thread for chart cells; the original's zoom limits; a navigator for headless scr
   when the simulation exposes it. Smoke does not follow the engine state, only speed.
 - Sonar ping is sent without knowing whether the boat has active sonar (no field in
   `PlayerView`); the simulation decides.
+- Sound: no sound station, so the `_hyd` hydrophone versions are not used; the escort's
+  pings are heard only when the simulation reports "pinging us" (every 180 s), not each
+  ping; no periscope/bridge up-down sounds (the table has none outside the 2D menu
+  sounds); no music yet (the music state machine belongs to `opensh-audio`); the crew
+  configs' voice index per officer is not read; the original's mood selection, mix levels
+  and attention rules for sound are not known; volumes are flags only (no options screen,
+  no in-game mute key); sound positions use the unit's reference point, not the
+  `SoundSource` node; the `.dsd` reader lives in the game crate (move to `opensh-assets`
+  when a second crate needs it).
 - `world::HullShape` (model bounds, funnels, eye mounts) overlaps the viewer's `hull.rs`;
   candidate for a shared helper in `opensh-app`.

@@ -235,6 +235,17 @@ impl Messages {
         self.text(id::RANGE_WORDS + slot, fallback)
     }
 
+    /// The range class of a range in metres (the classes of [`Messages::range_word`]).
+    pub fn range_class(&self, metres: f64) -> RangeClass {
+        if metres < self.ranges[0] {
+            RangeClass::Short
+        } else if metres < self.ranges[1] {
+            RangeClass::Medium
+        } else {
+            RangeClass::Long
+        }
+    }
+
     /// The range word of a sound contact's range class.
     pub fn range_class_word(&self, r: RangeClass) -> &str {
         match r {

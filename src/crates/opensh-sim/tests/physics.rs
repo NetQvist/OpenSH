@@ -3,9 +3,11 @@
 
 use std::f64::consts::PI;
 
+use glam::DVec3;
+
 use opensh_sim::physics::{
     Depths, Endurance, HullDims, KNOT, NAUTICAL_MILE, Propulsion, ShipParams, SubmarineParams,
-    model,
+    model, vertical,
 };
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
@@ -194,20 +196,31 @@ fn speed_order_holds_an_exact_speed() {
     assert_eq!(s.physics.helm(id).ordered_speed, None);
 }
 
-/// History gives about 0.46 m/s depth change once submerged, speed not stated
-/// (`notes/history/uboat-performance.md`); the model gives that at 3 kt and 0.54 m/s at the
-/// 4 kt economical submerged speed (decision in `documentation/simulation.md`).
+/// Planes set pitch (`physics-review-submarine.md` item 1): history's 0.46 m/s at about
+/// 4 kt and 12-15°, almost nothing at 2 kt, nothing at all when stopped and trimmed.
 #[test]
-fn submerged_depth_rate_matches_history_at_slow_speed() {
-    let at = |kt: f64| model::max_vertical_speed(kt * KNOT, false);
-    println!(
-        "vertical speed: 3 kt {:.2}, 4 kt {:.2}, standard 6.1 kt {:.2} m/s",
-        at(3.0),
-        at(4.0),
-        at(0.8 * 7.6)
+fn submerged_depth_rate_from_the_planes() {
+    let rate = |kt: f64| {
+        let (mut s, id) = sub_world(Body {
+            position: DVec3::new(0.0, -60.0, 0.0),
+            speed: kt * KNOT,
+            ..Body::default()
+        });
+        run(&mut s, &[order(id, Command::Depth(250.0))], 60.0);
+        let b = &s.bodies[id.index()];
+        (-b.vertical_speed, b.pitch.to_degrees(), b.speed / KNOT)
+    };
+    for kt in [0.0, 2.0, 4.0, 6.0] {
+        let (w, pitch, v) = rate(kt);
+        println!("planes at {kt} kt: {w:.3} m/s down, pitch {pitch:.1}°, speed {v:.2} kt");
+    }
+    let (w4, p4, _) = rate(4.0);
+    assert!(
+        (0.40..0.55).contains(&w4) && (-15.5..-11.5).contains(&p4),
+        "{w4} {p4}"
     );
-    assert!((at(3.0) - 0.46).abs() < 0.02);
-    assert!((at(4.0) - 0.54).abs() < 0.02);
+    assert!(rate(2.0).0 < 0.1);
+    assert_eq!(rate(0.0).0, 0.0);
 }
 
 #[test]
@@ -455,19 +468,32 @@ fn dive_to_50_m_and_surface() {
     assert!((45.0..180.0).contains(&t), "{t}");
     assert!(deepest < 50.5, "overshoot {deepest}");
 
-    // Surface: back to sea level, never above it.
+    // Surface: blow, rise bow up, ride low on the exhaust blow, then float at the trim.
     step(&mut s, &[order(id, Command::Depth(0.0))], &mut events);
     let mut t = 0.0;
-    while s.bodies[id.index()].depth() > 0.0 {
+    let mut highest = f64::MIN;
+    let mut bow_up: f64 = 0.0;
+    while s.bodies[id.index()].depth() > model::SURFACED_TOLERANCE {
         step(&mut s, &[], &mut events);
-        assert!(s.bodies[id.index()].position.y <= 0.0);
+        bow_up = bow_up.max(s.bodies[id.index()].pitch);
         t += 0.05;
         assert!(t < 900.0);
     }
-    println!("VIIC surfacing from 50 m: {t:.0} s");
-    run(&mut s, &[], 60.0);
-    assert_eq!(s.bodies[id.index()].position.y, 0.0);
-    assert!(s.bodies[id.index()].pitch.abs() < 0.01);
+    for _ in 0..(240 * 20) {
+        step(&mut s, &[], &mut events);
+        highest = highest.max(s.bodies[id.index()].position.y);
+    }
+    let b = &s.bodies[id.index()];
+    println!(
+        "VIIC surfacing from 50 m: {t:.0} s, bow up {:.1}°, overshoot {highest:.2} m, \
+         after 4 min y {:.3} m",
+        bow_up.to_degrees(),
+        b.position.y
+    );
+    assert!(bow_up > 0.05);
+    assert!(b.position.y.abs() < 0.05, "{}", b.position.y);
+    assert!(highest < vertical::AWASH_DEPTH);
+    assert!(b.pitch.abs() < 0.01);
 }
 
 #[test]
@@ -499,8 +525,8 @@ fn crash_dive() {
         periscope.unwrap(),
         min_pitch.to_degrees()
     );
-    assert!((15.0..35.0).contains(&periscope.unwrap()));
-    assert!(min_pitch < 0.0 && min_pitch > -model::MAX_PITCH - 1e-9);
+    assert!((24.0..30.0).contains(&periscope.unwrap()));
+    assert!(min_pitch < 0.0 && min_pitch > -vertical::CRASH_PITCH_CAP - 1e-9);
 }
 
 #[test]
@@ -586,4 +612,97 @@ fn battery_drains_submerged() {
     // 80 nm at 4 kt = 20 h; at 7.6 kt the drain is (7.6/4)³ ≈ 6.9 times faster: ~2.9 h.
     println!("battery after 1 h submerged at flank: {charge:.2}");
     assert!((0.55..0.75).contains(&charge), "{charge}");
+}
+
+/// Peukert + hotel load (`physics-review-submarine.md` item 3): the data's 80 nm at 4 kt
+/// (20 h) exactly, 2-3 h at flank, 60-70 h at 2 kt; recharge about 7 h.
+#[test]
+fn battery_endurance_and_recharge() {
+    let p = viic();
+    let hours = |kt: f64| {
+        1.0 / model::battery_drain(&p.range_submerged, p.electric.max_speed, kt * KNOT) / 3600.0
+    };
+    for kt in [1.0, 2.0, 3.0, 4.0, 7.6] {
+        println!("battery at {kt} kt: {:.1} h", hours(kt));
+    }
+    let mut soc: f64 = 0.0;
+    let (mut t, mut t80) = (0.0, None);
+    while soc < 1.0 {
+        soc = (soc + 0.05 * model::battery_charge(soc)).min(1.0);
+        t += 0.05;
+        if t80.is_none() && soc >= 0.8 {
+            t80 = Some(t / 3600.0);
+        }
+    }
+    println!(
+        "recharge: 80 % after {:.1} h, full after {:.1} h",
+        t80.unwrap(),
+        t / 3600.0
+    );
+    assert!((hours(4.0) - 20.0).abs() < 0.01);
+    assert!((2.0..3.0).contains(&hours(7.6)));
+    assert!((60.0..70.0).contains(&hours(2.0)));
+    assert!((80.0..95.0).contains(&hours(1.0)));
+    assert!((6.5..7.5).contains(&(t / 3600.0)));
+}
+
+/// Crash stop (`physics-review-ships.md`, "Surge"): flank, then full astern. Turbines wait
+/// 30 s at stop and give half thrust astern; the steam merchant reverses in 10 s with 0.8.
+#[test]
+fn crash_stop_by_machinery() {
+    let destroyer = ShipParams {
+        unit_type: 4,
+        hull: HullDims {
+            length: 106.0,
+            beam: 10.7,
+            draught: 3.2,
+        },
+        mass: 2_100.0e3,
+        propulsion: Propulsion {
+            max_speed: 36.0 * KNOT,
+            power: 40_000.0 * HP,
+            rpm: 350.0,
+        },
+        ..ShipParams::default()
+    };
+    let merchant = ShipParams {
+        unit_type: 102,
+        ..cargo()
+    };
+    let mut results = Vec::new();
+    for (name, p) in [("destroyer", destroyer), ("cargo", merchant)] {
+        let (v0, length) = (p.propulsion.max_speed, p.hull.length);
+        let (mut s, id) = world(
+            ClassParams::Ship(p),
+            UnitKind::Ship,
+            Body {
+                speed: v0,
+                ..Body::default()
+            },
+        );
+        let mut events = Vec::new();
+        step(
+            &mut s,
+            &[order(id, Command::Telegraph(EngineOrder::FullAstern))],
+            &mut events,
+        );
+        let mut t = 0.05;
+        while s.bodies[id.index()].speed > 0.0 {
+            step(&mut s, &[], &mut events);
+            t += 0.05;
+            assert!(t < 1800.0);
+        }
+        let reach = -s.bodies[id.index()].position.z;
+        println!(
+            "{name} crash stop from {:.0} kt: {t:.0} s, {reach:.0} m ({:.1} L)",
+            v0 / KNOT,
+            reach / length
+        );
+        results.push(reach / length);
+    }
+    // Both stop within a plausible 4-12 ship lengths.
+    assert!(
+        results.iter().all(|l| (3.0..15.0).contains(l)),
+        "{results:?}"
+    );
 }

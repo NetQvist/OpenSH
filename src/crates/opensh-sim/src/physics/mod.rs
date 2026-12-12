@@ -14,6 +14,7 @@
 pub mod handling;
 pub mod model;
 pub mod params;
+pub mod vertical;
 pub mod waves;
 
 pub use params::{
@@ -85,6 +86,15 @@ struct Row {
     waves: waves::WaveRow,
     /// Direction the engines last turned (+1 ahead, −1 astern, 0 not yet).
     engine_dir: f64,
+    /// Negative tank flooded, 0..1 (submarines).
+    negative: f64,
+    /// HP air left as a share of the capacity (submarines).
+    air: f64,
+    /// Water the crew has pumped (kg, + = taken into the trim tanks, − = pumped out),
+    /// trimming against suction and damage water.
+    pumped: f64,
+    /// The trim was set for the spawn depth and sea (the crew starts trimmed).
+    trimmed: bool,
     /// Time spent at stop waiting for the engines to reverse (s).
     reversing: f64,
 }
@@ -104,6 +114,10 @@ impl Default for Row {
             depth_pending: false,
             waves: waves::WaveRow::default(),
             engine_dir: 0.0,
+            negative: 0.0,
+            air: 1.0,
+            pumped: 0.0,
+            trimmed: false,
             reversing: 0.0,
         }
     }
@@ -301,6 +315,7 @@ struct WaveSea {
     /// Waves to ride.
     waves: bool,
     hs: f64,
+    peak_period: Option<f64>,
     direction: glam::DVec2,
     amplitude: f64,
     config: crate::sea::WaveConfig,
@@ -314,6 +329,7 @@ impl WaveSea {
         Self {
             waves: state.sea.has_waves(),
             hs: state.sea.significant_height(),
+            peak_period: state.sea.peak_period(),
             direction: state.sea.wave_direction(),
             amplitude: config.amplitude,
             config,
@@ -335,7 +351,7 @@ impl WaveSea {
             || self.player.is_none_or(|p| {
                 waves::horizontal_distance(p, body.position) <= waves::DETAIL_RANGE
             });
-        let gain = self.amplitude * self.config.depth_factor(body.depth());
+        let gain = self.amplitude * self.config.depth_factor_in(body.depth(), self.peak_period);
         if near && gain * self.hs >= waves::MIN_MOTION {
             waves::Mode::Sampled(gain)
         } else {
@@ -348,7 +364,7 @@ impl WaveSea {
 fn depth_reached(p: &SubmarineParams, row: &Row, body: &Body) -> bool {
     let to = row.helm.ordered_depth.clamp(p.depths.surface, p.depths.max);
     if to <= p.depths.surface {
-        body.position.y >= 0.0
+        SubmarineParams::surfaced(body)
     } else {
         (p.keel_depth(body) - to).abs() < model::DEPTH_REACHED
     }
@@ -413,6 +429,11 @@ struct Hurt {
     heavy: f64,
     /// The battery drains (`Realism::limited_batteries`).
     battery_drain: bool,
+    /// Silent running: no pumps.
+    silent: bool,
+    /// The sea's significant height (m) and peak wavenumber (1/m), for the suction near
+    /// the surface.
+    sea: (f64, f64),
 }
 
 impl Hurt {
@@ -443,6 +464,15 @@ impl Hurt {
                 0.0
             },
             battery_drain: state.realism.limited_batteries,
+            silent: state.sensors.acoustic.silent_running(id),
+            sea: if state.sea.has_waves() {
+                (
+                    state.sea.significant_height(),
+                    crate::sea::peak_wavenumber(state.sea.peak_period()),
+                )
+            } else {
+                (0.0, 0.0)
+            },
         }
     }
 }
@@ -523,49 +553,120 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         return;
     }
 
-    // Depth: the helmsman orders a vertical speed, ballast and planes follow with a lag.
-    // Surfacing aims above sea level (positive buoyancy), so the boat reaches it.
-    let target =
-        match row.helm.ordered_depth.clamp(p.depths.surface, p.depths.max) - p.depths.surface {
-            0.0 => -model::SURFACE_MARGIN,
-            t => t,
-        };
-    let error = target - body.depth();
-    // Ballast: flooded to go down, blown to come up (at the diving crew's pace).
-    row.flood = if target > 0.0 {
-        let time = if row.crash {
-            model::FLOOD_TIME_CRASH
-        } else {
-            model::FLOOD_TIME
-        };
-        (row.flood + hurt.diving * DT / time).min(1.0)
+    step_vertical(p, row, body, hurt);
+    step_heel(body, !SubmarineParams::surfaced(body));
+}
+
+/// The vertical plane (`vertical`): ballast, negative tank and HP air, planes-set pitch and
+/// the buoyancy drift; the depth helmsman orders a vertical speed `error / DEPTH_TAU`.
+fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
+    use vertical as v;
+    let ship = &p.ship;
+    let vert = v::Vertical::new(
+        ship.mass,
+        p.submerged_mass,
+        ship.hull.length,
+        ship.hull.beam,
+    );
+    let depth = body.depth();
+    let target = row.helm.ordered_depth.clamp(p.depths.surface, p.depths.max) - p.depths.surface;
+    let surfacing = target <= 0.0;
+    let diving = hurt.diving.max(0.0);
+    // Surfacing: the helmsman comes up on the planes and blows near the surface (or at
+    // once when the planes cannot lift her: too slow, or sinking).
+    let planes_lift = v::plane_rate(
+        body.speed,
+        v::pitch_limit(body.speed, false, hurt.planes * diving.min(1.0)),
+    );
+    let blow = depth < v::BLOW_DEPTH
+        || planes_lift < v::BLOW_PLANE_RATE
+        || body.vertical_speed < -v::BLOW_PLANE_RATE;
+    if surfacing {
+        // HP air down to the exhaust share (Boyle: more air per tank volume at depth),
+        // then the diesel exhaust finishes on the surface.
+        if !blow {
+        } else if row.flood > v::EXHAUST_SHARE && row.air > 0.0 {
+            let step = (diving * DT * (1.0 - v::EXHAUST_SHARE) / v::AIR_BLOW_TIME)
+                .min(row.flood - v::EXHAUST_SHARE);
+            let cost = step * (1.0 + depth.max(0.0) / 10.0) / v::AIR_PER_RESERVE;
+            let share = (row.air / cost.max(1e-12)).min(1.0);
+            row.flood -= step * share;
+            row.air = (row.air - cost * share).max(0.0);
+        } else if depth < v::AWASH_DEPTH {
+            row.flood = (row.flood - DT * v::EXHAUST_SHARE / v::EXHAUST_TIME).max(0.0);
+        }
     } else {
-        (row.flood - hurt.diving * DT / model::BLOW_TIME).max(0.0)
+        row.flood = (row.flood + diving * DT / v::FLOOD_TIME).min(1.0);
+    }
+    // The negative tank: flooded for a crash dive, blown below periscope depth.
+    if row.crash && p.keel_depth(body) < p.depths.periscope {
+        row.negative = (row.negative + DT / v::NEGATIVE_FLOOD_TIME).min(1.0);
+    } else {
+        row.negative = (row.negative - DT / v::NEGATIVE_BLOW_TIME).max(0.0);
+    }
+    if SubmarineParams::surfaced(body) {
+        row.air = (row.air + DT * v::AIR_RECHARGE).min(1.0);
+    }
+
+    // Net force: buoyancy less out-of-trim weight (damage water, negative tank); under
+    // way submerged, the hull and planes carry part of that weight when it works against
+    // the helmsman.
+    let wanted = -(target - depth) / model::DEPTH_TAU;
+    // Near-surface suction in a seaway pulls the boat up (item 8).
+    let suction = if depth >= v::AWASH_DEPTH {
+        vert.suction(hurt.sea.0, hurt.sea.1, depth + 0.5 * ship.hull.draught)
+    } else {
+        0.0
     };
-    // The helmsman's rate (planes at their health, crew factor), less the weight of the
-    // water in the hull while the main tanks are flooded (blown tanks carry it).
-    let wanted = hurt.diving
-        * model::depth_rate_planes(error, body.speed, row.crash, row.flood, hurt.planes)
-        - model::HEAVY_SINK_RATE * hurt.heavy * row.flood;
-    body.vertical_speed = model::lag(body.vertical_speed, wanted, model::VERTICAL_TAU, DT);
+    // The crew trims submerged: trim tanks against suction, bilge pumps against damage
+    // water (not while running silent; the pumps lose rate with depth).
+    let damage_water = hurt.heavy * vert.reserve;
+    if !surfacing && depth >= v::AWASH_DEPTH && !hurt.silent {
+        let tanks = v::TRIM_CAPACITY * vert.mass;
+        let wanted = (suction - damage_water).clamp(-damage_water - tanks, tanks);
+        row.pumped = if !row.trimmed {
+            // Spawned trimmed for the sea, not for damage water.
+            suction.clamp(-tanks, tanks)
+        } else if wanted > row.pumped {
+            // Taking water in is quick (flood valves); pumping out is slow.
+            model::approach(row.pumped, wanted, v::TRIM_FLOOD_RATE * DT)
+        } else {
+            model::approach(row.pumped, wanted, v::pump_rate(depth) * DT)
+        };
+    }
+    row.trimmed = true;
+    let mut trim = damage_water + row.pumped + row.negative * vert.negative_weight();
+    if !surfacing && depth >= v::AWASH_DEPTH && (-trim).signum() != wanted.signum() {
+        trim = trim.signum() * (trim.abs() - vert.lift(body.speed)).max(0.0);
+    }
+    let drift = vert.drift(vert.buoyancy(depth, row.flood, trim) + suction);
+
+    // Planes: the helmsman's pitch, rise-to-surface bow up while blowing.
+    let authority = hurt.planes * diving.min(1.0);
+    let limit = v::pitch_limit(body.speed, row.crash, authority);
+    let wanted_pitch = if surfacing {
+        if depth > v::AWASH_DEPTH { limit } else { 0.0 }
+    } else {
+        v::wanted_pitch(wanted, drift, body.speed, limit)
+    };
+    body.pitch = model::lag(body.pitch, wanted_pitch, model::PITCH_TAU, DT);
+    // Floating (deck not yet under): the planes only add their lift to the buoyancy; under
+    // water the boat glides along its pitch.
+    let rate = if depth < v::AWASH_DEPTH {
+        let planes = vert.lift(body.speed) * body.pitch.sin() / v::CRASH_PITCH_CAP.sin();
+        vert.drift(vert.buoyancy(depth, row.flood, trim) + planes)
+    } else {
+        v::plane_rate(body.speed, body.pitch) + drift
+    };
+    body.vertical_speed = model::lag(body.vertical_speed, rate, model::VERTICAL_TAU, DT);
     advance(body, true);
-    if body.position.y > 0.0 {
-        body.position.y = 0.0;
+    if body.position.y > v::AWASH_DEPTH {
+        body.position.y = v::AWASH_DEPTH;
         body.vertical_speed = body.vertical_speed.min(0.0);
     }
     if row.crash && (p.keel_depth(body) - p.depths.crash).abs() < model::CRASH_REACHED {
         row.crash = false;
     }
-
-    let pitch = if body.depth() > 0.0 || body.vertical_speed != 0.0 {
-        body.vertical_speed
-            .atan2(body.speed.abs().max(model::PITCH_MIN_SPEED))
-            .clamp(-model::MAX_PITCH, model::MAX_PITCH)
-    } else {
-        0.0
-    };
-    body.pitch = model::lag(body.pitch, pitch, model::PITCH_TAU, DT);
-    step_heel(body, !SubmarineParams::surfaced(body));
 }
 
 /// Throttle follows the telegraph (or the ordered speed as a fraction of the current plant's
@@ -640,16 +741,15 @@ fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder {
     best.1
 }
 
-/// Battery: drains submerged with the cube of the speed (endurance from `Ranges.Submerged`),
-/// recharges on the surface.
+/// Battery: drains submerged with Peukert's law on the motor power plus the hotel load
+/// (endurance from `Ranges.Submerged` reproduced exactly), recharges on the surface with a
+/// slow finish ([`model::battery_drain`], [`model::battery_charge`]).
 fn step_battery(p: &SubmarineParams, row: &mut Row, body: &Body, surfaced: bool, drain: bool) {
-    let e = p.range_submerged;
     if surfaced {
-        row.battery = (row.battery + DT / model::RECHARGE_TIME).min(1.0);
-    } else if drain && e.range > 0.0 && e.speed > 0.0 {
-        let seconds_at_ref = e.range / e.speed;
-        let ratio = body.speed.abs() / e.speed;
-        row.battery = (row.battery - ratio * ratio * ratio * DT / seconds_at_ref).max(0.0);
+        row.battery = (row.battery + DT * model::battery_charge(row.battery)).min(1.0);
+    } else if drain {
+        let rate = model::battery_drain(&p.range_submerged, p.electric.max_speed, body.speed);
+        row.battery = (row.battery - rate * DT).max(0.0);
     }
 }
 

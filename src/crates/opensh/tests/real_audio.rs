@@ -1,0 +1,173 @@
+//! Game sound on the stock data (`#[ignore]`, `OPENSH_DATA`; relative roots are resolved
+//! against `src/`).
+
+use std::path::PathBuf;
+
+use opensh::audio::{AudioOptions, GameAudio, Output};
+use opensh::events::EventLog;
+use opensh::session::{Session, load_scenario, open_vfs};
+use opensh::unit_sounds::{dsd_path, parse_dsd};
+use opensh::view::View;
+use opensh::{script, sea};
+use opensh_audio::PcmBuffer;
+use opensh_sim::{SimEvent, SimEventKind, Snapshot};
+
+/// Sample rate of the test renders (lower than the game's to keep them light).
+const RATE: u32 = 22_050;
+
+fn data_root() -> Option<PathBuf> {
+    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
+    Some(if root.is_relative() {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(root)
+    } else {
+        root
+    })
+}
+
+/// Every unit and boat `.dsd` parses; the scenario units' sources are printed.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_audio_unit_sounds() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(&[root]).unwrap();
+    let mut files = 0;
+    let mut sources = 0;
+    for e in vfs.files_with_extension("dsd") {
+        let p = e.path.to_ascii_lowercase();
+        if !(p.starts_with("data/sea/") || p.starts_with("data/submarine/")) {
+            continue;
+        }
+        let s = parse_dsd(&vfs.read(&e.path).unwrap()).unwrap();
+        files += 1;
+        sources += s.sources.len();
+    }
+    println!("{files} unit dsd files, {sources} sound sources");
+    assert!(files > 50);
+    let scenario = load_scenario(&vfs, None, "escort", 1).unwrap();
+    let snap = Snapshot::capture(&scenario.state);
+    for u in &snap.units {
+        let path = dsd_path(&u.model).unwrap();
+        let s = parse_dsd(&vfs.read(&path).unwrap()).unwrap();
+        println!(
+            "{} ({}) {path}: standby {:?}",
+            u.name, u.class, s.standby_rpm
+        );
+        for src in &s.sources {
+            println!("  {} [{}] {:?}", src.name, src.identifier, src.gains);
+        }
+        assert!(!s.sources.is_empty());
+    }
+}
+
+/// Runs a built-in scenario headless for `seconds` with the sound rendered offline (in
+/// memory) from the default external camera; returns the mix and the events.
+fn render(
+    root: &std::path::Path,
+    scenario: &str,
+    script_text: &str,
+    seconds: u64,
+    seed: u64,
+) -> (PcmBuffer, Vec<SimEvent>) {
+    let vfs = open_vfs(&[root.to_path_buf()]).unwrap();
+    let mut scenario = load_scenario(&vfs, None, scenario, seed).unwrap();
+    let weather = sea::scenario_weather(scenario.weather, false, None);
+    scenario.state.set_sea_state(sea::sea_state(&weather));
+    scenario.state.sea.prepare();
+    let mut session = Session::new(scenario).unwrap();
+    session.log = EventLog::new(opensh::messages::Messages::load(&vfs));
+    let output = Output::Offline {
+        path: None,
+        sample_rate: RATE,
+    };
+    let mut sound = GameAudio::open(
+        &[root.to_path_buf()],
+        &output,
+        AudioOptions::default(),
+        seed,
+    )
+    .unwrap()
+    .expect("the data has a sound table");
+    sound.set_weather(weather.wind_speed, weather.precip);
+    let view = View::default();
+    let script = script::parse(script_text).unwrap();
+    let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
+        sound.tick(&view, false, snap, events, log);
+    };
+    session.run_observed(&script, seconds * 20, |_| 0.0, Some(&mut observe));
+    let buffer = sound.finish().unwrap().unwrap();
+    (buffer, session.events)
+}
+
+/// Largest absolute sample and RMS (both channels) between two times.
+fn level(b: &PcmBuffer, from: f64, to: f64) -> (f64, f64) {
+    let rate = f64::from(b.sample_rate);
+    let a = ((from.max(0.0) * rate) as usize * 2).min(b.samples.len());
+    let z = ((to.max(0.0) * rate) as usize * 2).min(b.samples.len());
+    let s = &b.samples[a..z];
+    let peak = s.iter().map(|x| i32::from(*x).abs()).max().unwrap_or(0);
+    let sum: f64 = s.iter().map(|x| f64::from(*x).powi(2)).sum();
+    (f64::from(peak), (sum / s.len().max(1) as f64).sqrt())
+}
+
+/// The slice's 60 s: sound all the way through, and the same mix for the same seed.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_audio_slice_render() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    const SCRIPT: &str = "t=0:telegraph full; t=0:course 90; t=5:periscope; t=20:fire 0; \
+                          t=30:rudder 20; t=40:telegraph stop; t=45:surface";
+    let start = std::time::Instant::now();
+    let (a, _) = render(&root, "slice", SCRIPT, 60, 1);
+    println!("slice: 60 s of sound rendered in {:.2?}", start.elapsed());
+    assert_eq!(a.frames(), 60 * RATE as usize);
+    for second in 0..60 {
+        let (peak, rms) = level(&a, f64::from(second), f64::from(second + 1));
+        assert!(rms > 100.0, "second {second}: rms {rms:.0}, peak {peak}");
+    }
+    let (b, _) = render(&root, "slice", SCRIPT, 60, 1);
+    assert!(a.samples == b.samples, "same seed, different mix");
+}
+
+/// The escort scenario: every depth charge is a loud peak at its detonation time.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_audio_escort_depth_charges() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let start = std::time::Instant::now();
+    let (mix, events) = render(&root, "escort", "", 430, 1);
+    println!("escort: 430 s of sound rendered in {:.2?}", start.elapsed());
+    let charges: Vec<f64> = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::DepthChargeDetonated { .. }))
+        .map(|e| e.tick.seconds())
+        .collect();
+    assert!(!charges.is_empty(), "no depth charge in 430 s");
+    let (_, quiet) = level(&mix, 300.0, 380.0);
+    println!("quiet stretch rms {quiet:.0}; charges at {charges:?}");
+    for t in &charges {
+        let (peak, _) = level(&mix, *t, t + 1.0);
+        println!("charge at {t:.2} s: peak {peak:.0}");
+        assert!(
+            peak > 5.0 * quiet,
+            "charge at {t} s: peak {peak:.0}, quiet rms {quiet:.0}"
+        );
+    }
+    // Before the first charge the sea is quiet: no peak like a charge.
+    let (before, _) = level(&mix, charges[0] - 4.0, charges[0] - 0.1);
+    let (first, _) = level(&mix, charges[0], charges[0] + 1.0);
+    assert!(
+        first > 1.3 * before,
+        "first charge {first:.0} vs before {before:.0}"
+    );
+}

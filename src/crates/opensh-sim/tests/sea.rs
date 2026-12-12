@@ -288,7 +288,10 @@ fn waves_amplitude_scales_and_depth_attenuates() {
     let full = rms(1.0, 0.0);
     assert!((full / half - 2.0).abs() < 0.05, "{half} {full}");
     let deep = rms(0.5, 50.0);
-    let expect = (-0.03f64 * 50.0).exp();
+    // The decay is at least the sea's own peak wavenumber (10 m/s: k_p above 0.03).
+    let peak = sea_state(10.0, 180.0, 5).sea.peak_period();
+    let expect = WaveConfig::default().depth_factor_in(50.0, peak);
+    assert!(expect < (-0.03f64 * 50.0).exp());
     assert!(
         (deep / half - expect).abs() < 0.1,
         "{deep} / {half} vs {expect}"
