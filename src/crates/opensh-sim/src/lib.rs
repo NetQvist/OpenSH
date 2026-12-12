@@ -23,6 +23,7 @@
 //! | [`weapons`] | torpedo tubes, torpedo runs, hits | weapons |
 //! | [`tdc`] | torpedo data computer: target data, firing solution, salvos | weapons |
 //! | [`crew`] | crew, compartments, efficiency, fatigue, crew orders | crew |
+//! | [`collision`] | unit-unit hull collisions: separation, impulse, damage | core |
 //! | [`realism`] | the realism switches and presets (`GameplaySettings.cfg`) | core |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
 //! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
@@ -30,6 +31,7 @@
 pub mod ai;
 pub mod asw;
 pub mod attention;
+pub mod collision;
 pub mod command;
 pub mod crew;
 pub mod damage;

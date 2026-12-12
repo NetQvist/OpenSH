@@ -820,6 +820,37 @@ fn collect_hits(state: &SimState, events: &[SimEvent]) -> Vec<Hit> {
     hits
 }
 
+/// Damage from a collision (`collision`): a non-explosive contact hit of `charge` at
+/// `position` (hit points and a breach as for a charge, no critical roll). Emits
+/// `Damaged`.
+pub(crate) fn collision_hit(
+    state: &mut SimState,
+    unit: UnitId,
+    position: DVec3,
+    charge: f64,
+    salt: u64,
+    events: &mut Vec<SimEvent>,
+) {
+    if state.damage.rows[unit.index()].hull.is_none() || charge <= 0.0 {
+        return;
+    }
+    let hit = Hit {
+        unit,
+        position,
+        charge,
+        contact: false,
+        shock: false,
+    };
+    apply_hit(state, &hit, 0xC0_0000 + salt);
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::Damaged {
+            unit,
+            integrity: state.damage.integrity(unit),
+        },
+    });
+}
+
 fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
     let i = hit.unit.index();
     if !state.units.get(i).is_some_and(|u| u.alive) {

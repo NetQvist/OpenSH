@@ -14,6 +14,10 @@ use crate::time::{DT, Tick};
 const COURSE_EPSILON: f64 = 0.5 * std::f64::consts::PI / 180.0;
 /// A fix counts as current for this long after the last detection (s).
 const FRESH: f64 = 5.0;
+/// An escort rams a surfaced boat it holds a fresh fix on within this range (m). *Guess*
+/// (`notes/manual/enemy-threats.md`: surfaced boats face ramming; about the range at which
+/// a boat sighted at night or in poor visibility could no longer dive away).
+const RAM_RANGE: f64 = 4000.0;
 /// A sonar contact lost closer than this during an attack run is taken as lost under the
 /// beam: the escort estimates the depth from that range (m). *Guess.*
 const LOST_UNDER_BEAM: f64 = 800.0;
@@ -321,7 +325,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         row.alarm = None;
 
         // Steering.
-        let (course, speed) = match row.mode {
+        let (mut course, mut speed) = match row.mode {
             EscortMode::Patrol => {
                 row.last_course = None;
                 row.last_speed = None;
@@ -415,6 +419,10 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
                 }
             }
         };
+        // A surfaced boat in sight and close: ram it (`notes/manual/enemy-threats.md`).
+        if let Some((c, s)) = ram_course(state, id, fix_age, max_speed) {
+            (course, speed) = (c, s);
+        }
         state.sensors.acoustic.set_sonar_active(id, true);
         let row = &mut state.asw.rows[i];
         let course = course.rem_euclid(std::f64::consts::TAU);
@@ -439,6 +447,29 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
 }
 
 /// (racks with ammo, charges from the racks, throwers firing) for one pattern.
+/// The intercept course and flank speed to ram the escort's target if it is a surfaced
+/// submarine with a fresh fix within [`RAM_RANGE`] (aimed at the boat's position one
+/// closing time ahead).
+fn ram_course(state: &SimState, id: UnitId, fix_age: f64, max_speed: f64) -> Option<(f64, f64)> {
+    let target = state.asw.rows[id.index()].target?;
+    let info = state.units.get(target.index())?;
+    if !info.alive || info.kind != crate::state::UnitKind::Submarine || fix_age > FRESH {
+        return None;
+    }
+    let boat = state.bodies[target.index()];
+    if !crate::physics::SubmarineParams::surfaced(&boat) || max_speed <= 0.0 {
+        return None;
+    }
+    let me = state.bodies[id.index()].position;
+    let range = horizontal(boat.position - me);
+    if range > RAM_RANGE {
+        return None;
+    }
+    let lead = range / max_speed;
+    let aim = flat(boat.position + boat.forward() * boat.speed * lead);
+    Some((bearing_of(aim - me), max_speed))
+}
+
 fn pattern_counts(launchers: &[Launcher], size: u32) -> (u32, u32, u32) {
     let throwers = launchers
         .iter()

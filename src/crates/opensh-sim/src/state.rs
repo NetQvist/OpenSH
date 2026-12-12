@@ -190,6 +190,8 @@ pub struct SimState {
     /// The realism switches; set them with [`SimState::set_realism`] so the systems
     /// follow (default: the data's `[Normal]` preset).
     pub realism: realism::Realism,
+    /// Hull pairs in contact (`collision`).
+    pub collisions: crate::collision::Contacts,
 }
 
 impl SimState {

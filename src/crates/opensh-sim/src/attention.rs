@@ -48,6 +48,11 @@ pub enum AttentionReason {
         /// The unit.
         unit: UnitId,
     },
+    /// The player's boat collided with another hull.
+    Collision {
+        /// The other unit.
+        other: UnitId,
+    },
     /// The player's boat reached its ordered depth (keel depth, metres; 0 = surfaced).
     DepthReached {
         /// The depth reached.
@@ -87,7 +92,7 @@ impl AttentionReason {
     pub fn max_compression(&self) -> u32 {
         match self {
             Self::EnemyContact { .. } => ENEMY_DETECTED,
-            Self::Damaged => DAMAGED,
+            Self::Damaged | Self::Collision { .. } => DAMAGED,
             Self::Explosion { .. } | Self::TorpedoLaunched { .. } => UNDER_ATTACK,
             Self::TorpedoImpact { .. } => TORPEDO_IMPACT,
             Self::Sunk { .. } => SUNK,
@@ -138,6 +143,11 @@ pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
                 Some(AttentionReason::EnemyContact { target })
             }
             SimEventKind::Damaged { unit, .. } if unit == player => Some(AttentionReason::Damaged),
+            SimEventKind::Collision { a, b, .. } if a == player || b == player => {
+                Some(AttentionReason::Collision {
+                    other: if a == player { b } else { a },
+                })
+            }
             SimEventKind::Explosion { position, .. } if distance(position) <= EXPLOSION_RANGE => {
                 Some(AttentionReason::Explosion {
                     distance: distance(position),

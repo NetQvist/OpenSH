@@ -153,6 +153,16 @@ pub enum SimEventKind {
         /// Tube index.
         tube: u8,
     },
+    /// Two hulls collided (`collision`); `speed` is the closing speed along the contact
+    /// normal (m/s).
+    Collision {
+        /// First unit.
+        a: UnitId,
+        /// Second unit.
+        b: UnitId,
+        /// Closing speed (m/s).
+        speed: f64,
+    },
     /// A compartment of a boat was destroyed and floods.
     CompartmentDestroyed {
         /// The boat.

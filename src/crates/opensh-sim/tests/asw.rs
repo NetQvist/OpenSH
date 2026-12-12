@@ -543,3 +543,35 @@ fn attack_runs_are_deterministic() {
     assert_eq!(a.0, b.0);
     assert_eq!(a.1, b.1);
 }
+
+/// An escort that sights a surfaced boat close by rams it (`notes/manual/enemy-threats.md`).
+#[test]
+fn escort_rams_a_surfaced_boat_in_sight() {
+    // Surfaced, stopped, 2 km north of a stopped escort.
+    let mut w = World::new(at(0.0, 2000.0, 0.0), 90.0, 0.0, 0.0, Side::Allies);
+    let (boat, escort) = (w.boat, w.escort);
+    let t = w.run_until(600.0, |w| {
+        w.events.iter().any(|e| {
+            matches!(e.kind, SimEventKind::Collision { a, b, .. }
+                if (a, b) == (boat, escort) || (a, b) == (escort, boat))
+        })
+    });
+    let t = t.expect("the escort rammed within 10 min");
+    let speed = w
+        .events
+        .iter()
+        .find_map(|e| match e.kind {
+            SimEventKind::Collision { speed, .. } => Some(speed),
+            _ => None,
+        })
+        .unwrap();
+    eprintln!(
+        "escort rams a surfaced boat 2 km off after {t:.0} s at {:.1} kt closing; boat \
+         integrity {:.2}, escort {:.2}",
+        speed / KNOT,
+        w.state.damage.integrity(boat),
+        w.state.damage.integrity(escort)
+    );
+    assert!(speed > 5.0 * KNOT);
+    assert!(w.state.damage.integrity(boat) < w.state.damage.integrity(escort));
+}

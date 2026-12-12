@@ -29,6 +29,7 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
         }
     }
     physics::update(state, events);
+    crate::collision::update(state, events);
     weapons::update(state, events);
     asw::update(state, events);
     damage::update(state, events);

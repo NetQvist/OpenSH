@@ -27,7 +27,7 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Headings | Compass radians: 0 = north, π/2 = east; positive turn rate and rudder = to starboard. |
 | State | `SimState`: unit registry, `bodies` (kinematics), one table per system, dense by `UnitId`. Units are never removed (`alive = false`). |
 | Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
-| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → physics → weapons → ASW (depth charges) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
+| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → physics → collisions → weapons → ASW (depth charges) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
 | Realism | `SimState::realism` (`realism::Realism`, the 17 switches of `GameplaySettings.cfg`; default and mission default = the data's `[Normal]` preset: limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes; stock 29 %, OAE 32 %, GWX 36 %). Set with `SimState::set_realism`: the TDC takes manual targeting, physics limited batteries (off: no drain); the rest (map contact updates, cameras, noise meter, officer assist) is for the game, shown as `PlayerView::realism`. `RealismSettings::load` gives the four presets and the percentage weights. |
 | Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`. `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`; per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
@@ -407,6 +407,7 @@ such file; the keys read as the highest compression per situation, Likely;
 | `TorpedoLaunched { shooter, torpedo }` | another unit fires within 5000 m *(guess: hydrophone distance)* | 1 *(guess)* |
 | `TorpedoImpact { torpedo, target, detonated }` | the player's torpedo hits or duds | 1 *(guess; the data's event camera for impacts, `EventCamera.cfg [TorpedoImpact]`, says impacts are watched)* |
 | `Sunk { unit }` | the player's boat or one of its contacts sinks | 1 *(guess)* |
+| `Collision { other }` | the player's boat touches another hull (`SimEventKind::Collision`) | 1 *(guess, as `Damaged`)* |
 | `DepthReached { depth }` | a depth order (or crash dive) that moved the boat more than 1 m is reached (0 = surfaced) | 8 *(guess, at the data's report level `RadioReport=8`)* |
 
 Not raised: reaching an ordered course (it completes within about a minute and would undo a
@@ -810,6 +811,7 @@ types the generic sets, 2 racks and 2 K-guns *(guess)*. `AswConfig::load(vfs)`: 
 | Depth | Set from the range at which the sonar lost the boat under its beam (< 800 m): r × tan 10° + own keel; else the charges' default depth *(data: 25 m)*. |
 | Attack | Approach at 15 kt *(historical)* (≤ 0.8 × max) to the lead point (boat's velocity × time to go); release when the aim is half a pattern length astern; pattern = 10 charges *(historical: 9 or 10)*, racks alternate one every 3 s off the stern, each thrower fires once mid-pattern at its middle throw range (stock 75 m) to its side; every second charge 15 m deeper. `DepthChargesInWater { escort, count }` at release. Then open out to 800 m and re-attack if the fix is ≤ 120 s old, else search from the dead-reckoned datum. Out of charges → search. |
 | Charges | `launch` sets the depth ± the charge's precision *(data: ± 5 m)*, min 2 m; `DepthChargeLaunched`. They sink at the fall speed *(data: 3 m/s)* and detonate at their depth (or on the bottom later): `Explosion` (impulse *(data: 1000)*, `DepthChargeDetonated { position, strength, range }`), acoustic disturbance. Damage: see Damage, shock. |
+| Ramming | A surfaced boat with a fresh fix within 4 km *(guess)*: the escort steers for the boat's position one closing time ahead at its maximum speed, in every mode but patrol (`notes/manual/enemy-threats.md`: surfaced boats face ramming). Merchants do not ram yet. |
 | Hedgehog | Not modelled (contact-fused, `Hhog` fits are skipped with a debug log). |
 | Randomness | Precision and hydrophone range draws from `SimState::seed` (`damage::unit_random`). |
 
@@ -825,8 +827,44 @@ away: first charge after 353 s, 10 charges, pattern centre 91 m from the boat. R
 (`tests/real_asw.rs`, group `real_asw`): stock 2 charges / 4 launchers, OAE 8 / 27, GWX
 3 / 21; all three load the slice escort scenario.
 
+Ramming (`tests/asw.rs`): a stopped escort sights a stopped surfaced boat 2 km off and
+rams it after 301 s at 16 kt closing: the boat breaks (integrity 0), the escort keeps 0.75.
+
 To measure in the original: escort reaction to a hydrophone contact, attack speed, pattern
-count and spacing, how depth settings follow the boat's depth, how long escorts search.
+count and spacing, how depth settings follow the boat's depth, how long escorts search,
+whether and from which range escorts and merchants ram.
+
+## Collisions
+
+Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics.
+- *Shapes*: every live ship and submarine is an oriented box, length × beam at its heading
+  *(data: cfg Length/Width)*. Vertically a ship runs from its keel (`−draught`) to 0.8 ×
+  draught above the waterline *(guess)*; a submarine from its keel to its tower top 4.7 m
+  above the surfaced waterline *(historical, VIIC)*. So a deep boat passes under a keel and
+  a boat at periscope depth (VIIC tower top 1.5 m down) is hit by a ship of more than 1.5 m
+  draught. The data's `.zon` damage boxes are not used yet.
+- *Detection*: broad phase by horizontal distance (sum of half-diagonals); separating axes
+  on the two rectangles plus the vertical overlap.
+- *Response*: the bodies are pushed apart along the axis of least overlap, by inverse mass
+  (a vertical contact moves only the submarine: ships never heave). The closing velocity
+  along that axis exchanges an inelastic impulse (restitution 0.1, *guess*), applied to each
+  body's speed along its heading (no sway state: the lateral part is lost).
+- *Damage*, once per contact (`state.collisions` keeps the pairs in contact; the push runs
+  every tick): impact energy `½·μ·v_n²` (μ reduced mass) at the contact point, as a
+  non-explosive contact hit of charge `E / 10 kJ` through the damage model (hit points,
+  breach and flooding of the compartments at that point, no critical roll). A bow takes 10 %
+  of it (crumple zone), a side all of it *(guess)*. Calibration *(guess vs history)*: a
+  14 000 t merchant ramming a surfaced VIIC beam-on at 12 kt (6.2 m/s closing, 14 MJ)
+  breaks it; at 4 kt the boat loses 21 % integrity. Impacts below 50 kJ only push.
+- *Event*: `SimEventKind::Collision { a, b, speed }` (closing speed, m/s) once per contact;
+  `Damaged` for each unit damaged; attention `Collision { other }` for the player.
+- *Sea floor*: no bathymetry in the simulation yet, so no grounding; to add once the
+  terrain is read (the data's terrain files).
+
+Tests (`tests/collision.rs`): head-on 8 + 8 kt (two 14 000 t cargo ships, 8.2 m/s
+closing): both stop and back off slightly, integrity 0.32 each, both afloat; glancing
+(parallel, 0.13 m/s closing): integrity 0.998; a cargo ship crossing over a boat at 30 m
+keel: no contact; at periscope depth (keel 12 m): hit and broken.
 
 ## Crew
 
