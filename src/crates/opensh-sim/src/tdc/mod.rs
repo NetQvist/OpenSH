@@ -6,9 +6,12 @@
 //!   target's true course, so a new bearing from the optic corrects the AOB automatically
 //!   (manual p. 40, 43). With auto-update it dead-reckons the range (and, with the optic
 //!   input off, the bearing) from its own solution and the boat's motion.
-//! - Lock: the TDC follows a held contact's bearing; without the `ManualTargetingSystem`
-//!   realism option it also receives the contact's true range, course and speed (manual:
-//!   automatic data on the lower difficulty settings).
+//! - Lock: the TDC follows a held contact's bearing only. Range, course and speed come in
+//!   when the attack card's tick sends them ([`TdcCommand::Estimate`]: the crew's estimate
+//!   of a held contact, refused under the `ManualTargetingSystem` realism option, where the
+//!   player's own notepad figures go in instead). Observed by an agent playing the
+//!   original stock game (2026-12-12, realism 29 %): torpedoes aimed with the lock but
+//!   without the card's data ticked missed; with the card ticked they hit a 7 kn ship.
 //! - Torpedo settings (depth, speed setting, pistol), tube selection, salvo (shots
 //!   `SALVO_INTERVAL` apart) and spread, FaT/LuT pattern dials ([`PatternSettings`]).
 //! - [`solve`]: the firing solution; [`TdcCommand::Fire`] launches the selected tube(s)
@@ -74,8 +77,12 @@ pub enum TdcCommand {
     /// Take the bearing from the optic (manual: the input switch); off = the bearing is set
     /// by hand and dead-reckoned.
     OpticInput(bool),
-    /// Lock on a held contact, or unlock.
+    /// Lock on a held contact, or unlock. The TDC then follows the contact's bearing only.
     Lock(Option<UnitId>),
+    /// The crew's estimate of a held contact (the attack card's tick): the TDC takes its
+    /// bearing, range, course and speed once; auto-update dead-reckons them afterwards.
+    /// Refused under manual targeting and for a contact not held.
+    Estimate(UnitId),
     /// Clear the target data: range 0, speed 0, AOB 0, unlocked (manual: the notepad's X;
     /// speed 0 turns the optic into a point-and-shoot sight). Torpedo settings are kept.
     Reset,
@@ -337,7 +344,14 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
     let holds = |t: UnitId| t != unit && state.sensors.holds(unit, t);
     let lock_ok = match command {
         TdcCommand::Lock(Some(t)) => holds(t),
+        TdcCommand::Estimate(t) => holds(t) && !state.tdc.config.manual_targeting,
         _ => true,
+    };
+    let estimate = match command {
+        TdcCommand::Estimate(t) if lock_ok => {
+            Some((state.bodies[unit.index()], state.bodies[t.index()]))
+        }
+        _ => None,
     };
     let Some(Some(tdc)) = state.tdc.rows.get_mut(unit.index()) else {
         return;
@@ -358,6 +372,18 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
                 tracing::debug!(?unit, ?target, "TDC lock refused: not a held contact");
             }
         }
+        TdcCommand::Estimate(target) => match estimate {
+            Some((own, truth)) => {
+                let rel = solve::plane(truth.position) - solve::plane(own.position);
+                tdc.bearing = solve::compass(rel);
+                tdc.range = rel.length();
+                // Sternway reverses the true course.
+                tdc.target_course =
+                    (truth.heading + if truth.speed < 0.0 { PI } else { 0.0 }).rem_euclid(TAU);
+                tdc.target_speed = truth.speed.abs();
+            }
+            None => tracing::debug!(?unit, ?target, "TDC estimate refused"),
+        },
         TdcCommand::Reset => {
             tdc.range = 0.0;
             tdc.target_speed = 0.0;
@@ -472,9 +498,8 @@ fn launch_shot(state: &mut SimState, shot: &PendingShot, events: &mut Vec<SimEve
     weapons::fire(state, shot.unit, &fire, events);
 }
 
-/// Per tick, after the sensors: follows locks and dead-reckons the target data.
+/// Per tick, after the sensors: follows locks (bearing) and dead-reckons the target data.
 pub fn update(state: &mut SimState) {
-    let manual = state.tdc.config.manual_targeting;
     for i in 0..state.tdc.rows.len() {
         let Some(mut tdc) = state.tdc.rows[i] else {
             continue;
@@ -490,32 +515,19 @@ pub fn update(state: &mut SimState) {
             tdc.lock = None;
         }
         let truth = tdc.lock.map(|t| state.bodies[t.index()]);
-        match truth {
-            Some(target) if !manual => {
-                let rel = solve::plane(target.position) - solve::plane(own.position);
+        if tdc.auto_update {
+            let own_velocity = solve::direction(own.heading) * own.speed;
+            let target_velocity = solve::direction(tdc.target_course) * tdc.target_speed;
+            let rel =
+                solve::direction(tdc.bearing) * tdc.range + (target_velocity - own_velocity) * DT;
+            tdc.range = rel.length();
+            if !tdc.optic_input && truth.is_none() && rel.length_squared() > 0.0 {
                 tdc.bearing = solve::compass(rel);
-                tdc.range = rel.length();
-                // Sternway reverses the true course.
-                tdc.target_course =
-                    (target.heading + if target.speed < 0.0 { PI } else { 0.0 }).rem_euclid(TAU);
-                tdc.target_speed = target.speed.abs();
             }
-            _ => {
-                if tdc.auto_update {
-                    let own_velocity = solve::direction(own.heading) * own.speed;
-                    let target_velocity = solve::direction(tdc.target_course) * tdc.target_speed;
-                    let rel = solve::direction(tdc.bearing) * tdc.range
-                        + (target_velocity - own_velocity) * DT;
-                    tdc.range = rel.length();
-                    if !tdc.optic_input && truth.is_none() && rel.length_squared() > 0.0 {
-                        tdc.bearing = solve::compass(rel);
-                    }
-                }
-                if let Some(target) = truth {
-                    tdc.bearing =
-                        solve::compass(solve::plane(target.position) - solve::plane(own.position));
-                }
-            }
+        }
+        if let Some(target) = truth {
+            tdc.bearing =
+                solve::compass(solve::plane(target.position) - solve::plane(own.position));
         }
         state.tdc.rows[i] = Some(tdc);
     }

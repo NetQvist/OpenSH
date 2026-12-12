@@ -37,9 +37,11 @@ its evidence level.
 ### Random layer (RND)
 - Spawn attempts at `entry + DelayMin + k * DelayMinInterv` (minutes) for `k = 0, 1, ...`
   while inside `[GameEntry, GameExit)`; each succeeds with the group's `SpawnProbability`.
-  Likely: the intervals of the convoy templates match the historical sailing rates (stock
-  homeward Halifax 1939 template 5.46 days; 377 such convoys over about 2070 days gives 5.5;
-  outward Liverpool 1939-41 template 2.96 days, 345 convoys in about 700 days gives 2.0).
+  Likely, from the key names and value ranges (`notes/formats/mis.md`). Plausibility check
+  only: the intervals of the convoy templates are consistent with the historical sailing
+  rates (stock homeward Halifax 1939 template 5.46 days; 377 such convoys over about 2070
+  days gives 5.5; outward Liverpool 1939-41 template 2.96 days, 345 convoys in about 700
+  days gives 2.0).
 - An instance starts at the group position, moved by a uniform random offset inside
   `RandStartRadius`, heads for waypoint 1 at the group `Speed` and follows the route
   (see "Movement" below). Each waypoint is placed once per instance
@@ -153,26 +155,30 @@ nothing: in OAE the bay's air cover comes from its layers' own air groups.
 - `flotilla::FlotillaTable` reads `data/Cfg/Flotilla.cfg`: bases with their months,
   dated entries (start boat, renown, monthly grid pools, torpedo supply).
   `Flotilla::patrol_grid(t, patrol, seed)` draws patrol 1's grid, with a seed, among the
-  placeable grids of the pool's first row (observed: two new 1939 careers of the 1st
-  Flotilla got AN47 and AN16, the row's first and last value; `notes/observed/career.md`).
+  placeable grids of the pool's first row (two new 1939 careers of the 1st Flotilla got AN47, in the owner's screenshots of the
+  original, 2026-12-11, and AN16, observed by an agent playing the original stock game,
+  2026-12-12: the row's first and last value; `notes/observed/career.md`).
   Later patrols draw among all the month's grids that `grid` can place (ours). A new
   career from the menus takes the grid the orders page showed (the menus draw it,
   `CareerStart::draw_grid`).
 - `career::load_berths` reads the naval bases (`Type` 407) of the land layer
   `Campaign_LND.mis`; `CareerData::berth(base_name)` is the German one of the base's name.
-  A career patrol starts there, in harbour, stopped, with the unit's heading (observed: the
+  A career patrol starts there, in harbour, stopped, with the unit's heading (observed by an agent playing the original stock game (2026-12-12, `notes/observed/career.md`: the
   first patrol starts at a quay in Wilhelmshaven); without one, at the base's departure
   point. The departure point stays where the patrol leaves and ends: the end of patrol is
   measured from it (stock Wilhelmshaven: the naval base lies about 8.6 km from it).
 - `grid::GridSquare` turns a naval grid name (`AN47`, `CA5432`, and the mods' named seas)
   into a latitude/longitude box (`parse`), and a position into the square that holds it
   (`at`, `name_at`, 0..4 digits). No data file gives the squares' positions. The rows
-  (`grid::BANDS`) are measured from the stock printed campaign map. The AN row is checked
-  against the in-game navigation map's lines; `notes/content/naval-grid.md` has the
-  measurement and the confidence of each row. A square is 8.1° of latitude tall. Its
-  width is 8.1°, 10.8°, 13.5° or about 20.2°, growing to the north. The digits split it
-  3×3 in reading order (`grid::part_cell`). Known gaps: the strip 52.87..51.07° N east of
-  39.9° W lies in no square. Rows north of 69° and the Black Sea squares are ours. About 2–4 %
+  (`grid::BANDS`) are measured from the stock printed campaign map. AN is irregular
+  (`grid::IRREGULAR`): its lines and labels were observed by an agent playing the original stock game (2026-12-12, `notes/observed/navigation-map.md`) on the in-game navigation map
+  (blocks not in reading order, 1.8125° cells in the north, 1.5° in the south, tenth
+  places such as `AN09`); `cells_in` and `squares_in` list the cells and labels of a view
+  for the map. `notes/content/naval-grid.md` has the measurement and the confidence of each
+  row. A square is 8.1° of latitude tall. Its width is 8.1°, 10.8°, 13.5° or about 20.2°,
+  growing to the north. The digits split a regular square 3×3 in reading order
+  (`grid::part_cell`). Known gaps: the strip south of 52.8° N outside AN lies in no square.
+  Rows north of 69° and the Black Sea squares are ours. About 2–4 %
   of the pool squares are coastal squares less than half at sea (test
   `real_campaign_grid_pool_sea`).
 - `radio::RadioSchedule` holds the headquarters messages

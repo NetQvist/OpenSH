@@ -59,6 +59,39 @@ pub const MAX_SPEED_KN: f64 = 35.0;
 /// Explosion height above the water column at a hit (m).
 const BLAST_HEIGHT: f32 = 5.0;
 
+/// Rise and sink rates near the surface (m/s): the observed boat rose and sank at about
+/// 1.2 m/s at depth (`notes/observed/diving.md`), slower as the tanks finish blowing.
+const TRANSIT_RATE: f32 = 0.8;
+
+/// A boat surfacing or diving (`--surfacing`, `--diving`): seconds since its deck crossed
+/// the sea level (negative: before).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transit {
+    pub surfacing: bool,
+    pub t: f32,
+}
+
+impl Transit {
+    /// Deck height above the sea level and vertical speed (m, m/s) for a deck that floats
+    /// `freeboard` m above the water when surfaced: rising at [`TRANSIT_RATE`] and easing
+    /// out to the freeboard after breaking the surface; sinking steadily when diving.
+    pub fn deck(&self, freeboard: f32) -> (f32, f32) {
+        let tau = freeboard / TRANSIT_RATE;
+        if self.surfacing {
+            if self.t < 0.0 {
+                (TRANSIT_RATE * self.t, TRANSIT_RATE)
+            } else {
+                let e = (-self.t / tau).exp();
+                (freeboard * (1.0 - e), TRANSIT_RATE * e)
+            }
+        } else if self.t < -tau {
+            (freeboard, 0.0)
+        } else {
+            (-TRANSIT_RATE * self.t, -TRANSIT_RATE)
+        }
+    }
+}
+
 /// What is shown at sea (flags at start, keys later).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeaSettings {
@@ -346,6 +379,12 @@ pub struct SeaView {
     pub sprites_applied: bool,
     /// The data's wake foam texture, handed to the renderer at the first prepare.
     pub wake_foam: Option<opensh_render::scene::TextureData>,
+    /// Surfacing or diving (`--surfacing`, `--diving`).
+    pub transit: Option<Transit>,
+    /// The sea deforms round the hull (`--no-hull-water` clears it).
+    pub hull_water: bool,
+    /// The renderer holds hulls in the water ([`Renderer::set_hull_water`]).
+    hull_water_set: bool,
 }
 
 /// What [`SeaView::prepare`] did, for timing output.
@@ -377,6 +416,9 @@ impl SeaView {
             ships_set: false,
             sprites_applied: false,
             wake_foam: None,
+            transit: None,
+            hull_water: true,
+            hull_water_set: false,
         }
     }
 
@@ -398,7 +440,12 @@ impl SeaView {
     /// holds the sea or effects of an earlier frame); frames then use
     /// [`SeaView::instances`].
     pub fn needs_prepare(&self) -> bool {
-        self.active() || self.ocean_set || self.effects_set || self.ships_set || self.screws_set
+        self.active()
+            || self.ocean_set
+            || self.effects_set
+            || self.ships_set
+            || self.screws_set
+            || self.hull_water_set
     }
 
     /// Adds a torpedo hit now on `side` (+1 = starboard).
@@ -441,7 +488,14 @@ impl SeaView {
             }
             None => {}
         }
-        let dive = self.screws.map_or(Mat4::IDENTITY, |s| s.dive());
+        // The deck's height above the water: a boat-like freeboard of a third of the beam
+        // (*our choice* for a model without a deck node), the tower above it.
+        let freeboard = (0.3 * self.hull.beam).clamp(0.8, 4.0);
+        let (deck, rise_rate) = self.transit.map_or((freeboard, 0.0), |t| t.deck(freeboard));
+        let dive = match self.transit {
+            Some(_) => Mat4::from_translation(Vec3::Y * (deck - freeboard)),
+            None => self.screws.map_or(Mat4::IDENTITY, |s| s.dive()),
+        };
         let motion = dive * grids.map_or(Mat4::IDENTITY, |g| ship_motion(&self.hull, g, origin));
         let clock = self.clock;
         self.hits.retain(|h| !h.over(clock));
@@ -467,6 +521,34 @@ impl SeaView {
         } else if self.effects_set {
             renderer.set_effects(None);
             self.effects_set = false;
+        }
+        // The sea deforms round the hull: with the sea, under way or surfacing/diving.
+        if self.hull_water && grids.is_some() && (self.settings.under_way || self.transit.is_some())
+        {
+            let deck = match self.screws.filter(|_| self.transit.is_none()) {
+                Some(s) => freeboard - s.depth,
+                None => deck,
+            };
+            let hull = opensh_render::HullWater {
+                position: self.hull.centre,
+                heading: 0.0,
+                speed: self.settings.speed() as f32,
+                length: self.hull.length,
+                beam: self.hull.beam,
+                deck,
+                rise_rate,
+                crossing_age: self.transit.map_or(f32::INFINITY, |t| {
+                    if t.t >= 0.0 { t.t } else { f32::INFINITY }
+                }),
+                tower: 0.0,
+                tower_height: (top - freeboard).clamp(0.0, 12.0),
+                seed: 3,
+            };
+            renderer.set_hull_water(Some(&opensh_render::HullWaterFrame { hulls: &[hull] }));
+            self.hull_water_set = true;
+        } else if self.hull_water_set {
+            renderer.set_hull_water(None);
+            self.hull_water_set = false;
         }
         if let Some(demo) = self.screws {
             let screws = demo.visuals(&self.hull, motion, self.settings.speed());

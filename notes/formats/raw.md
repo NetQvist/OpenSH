@@ -52,7 +52,8 @@ verified).
   contain land classes near coasts (coastline dilation). So `TerrainTypes` must be combined with a
   land/sea mask (`SeaInf.raw` / BFD mask) to decide land.
 - Georeferencing check: the location `Kiel` (Lat 54.34, Long 10.15 in `Locations.cfg`) falls on
-  pixel (1140, 213) value 10; the pixel changed by OAE sits at lon 7.83 E, lat 54.33 N (Helgoland island).
+  pixel (1140, 213) value 10 (data against data); the pixel changed by OAE sits at lon 7.83 E,
+  lat 54.33 N (Helgoland island: a plausibility check after the fact only).
 
 ## Stock vs OAE vs GWX
 | File | OAE | GWX |

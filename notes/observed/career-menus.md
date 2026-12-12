@@ -62,7 +62,7 @@ only partly visible (our note: Barracks, U-Boat, Logs, etc. probably map to offi
 ## Barracks, `19-23-50`
 - Title "BARRACKS" orange top right with the date "September 1, 1939" below it.
 - Background: a pale sepia collage of crew photographs.
-- Top-left panel: "U-2 TypeIIA" (boat designation and type) with three bars and counts: OFFICERS
+- Top-left panel: the boat's designation and type (a Type IIA) with three bars and counts: OFFICERS
   4/4, PETTYOFFICERS 6/9, SAILORS 13/14 (green fill bars). Current total 23 (our note: of a
   maximum 27).
 - Centre: a cutaway side view of the boat; above it two station boxes: "flak" (small icon, no men
@@ -102,7 +102,7 @@ awards; this may be that function, our note).
 ## U-boat screen, `19-23-54`
 - Blueprint-style brown background with faint technical drawings. Top-left info box: Captain,
   PLAYER'S RANK, RENOWN 500.00, with the date "September 1, 1939" below it.
-- Title "UBOAT" orange (x ~0.22, y ~0.02) followed by "U-2 TypeIIA".
+- Title "UBOAT" orange (x ~0.22, y ~0.02) followed by the boat's designation and type (Type IIA).
 - Large side-view picture of the boat across the upper half (x 0.23-0.77, y 0.17-0.37).
 - Row of six icon tabs (y ~0.40-0.51) with labels below (y ~0.48): U-Boats, Conning Towers,
   Weapons, Torpedoes, Equipment, Specials. The selected tab is white with a glow; the others are

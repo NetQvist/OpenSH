@@ -93,8 +93,16 @@ pub fn preset_wind(preset: Option<WeatherPreset>) -> f64 {
 }
 
 /// Sets the weather and night sky on `renderer` and, with data roots, the data's cloud
-/// textures (procedural ones stay when a file is missing).
-pub fn apply(args: &Args, renderer: &mut Renderer, night: Option<NightSky>) -> Result<()> {
+/// textures (procedural ones stay when a file is missing) and the Atlantic's water colours
+/// at the sun's elevation (`clock_sky`: the sun and night sky of `--clock`, else the
+/// `--sun-*` flags).
+pub fn apply(
+    args: &Args,
+    renderer: &mut Renderer,
+    clock_sky: Option<((f32, f32), NightSky)>,
+) -> Result<()> {
+    let night = clock_sky.map(|c| c.1);
+    let sun_elevation = clock_sky.map_or(args.sun_elevation, |c| c.0.1);
     let weather = weather(args);
     renderer.set_weather(weather.as_ref());
     renderer.set_night_sky(Some(&night.unwrap_or_else(|| default_night(args))));
@@ -114,6 +122,17 @@ pub fn apply(args: &Args, renderer: &mut Renderer, night: Option<NightSky>) -> R
     }
     if let Some(vfs) = opensh_app::data::try_open_vfs(&args.data)? {
         opensh_app::clouds::apply(&vfs, renderer)?;
+        match opensh_app::sea::WaterTables::load(&vfs, opensh_world::SeaRegion::Atlantic) {
+            Ok(tables) => {
+                let look = tables.look(
+                    opensh_app::sea::weather_type(weather.as_ref()),
+                    sun_elevation,
+                    args.wind_speed() as f32,
+                );
+                renderer.set_water_look(look);
+            }
+            Err(e) => tracing::warn!("water colours: {e:#}"),
+        }
     }
     Ok(())
 }

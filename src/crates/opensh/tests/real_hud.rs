@@ -58,6 +58,7 @@ impl Run {
             book: &self.ghud.book,
             captains_log: &[],
             radio: &[],
+            guns: &[],
         });
         self.ghud.frame(&model, W, H);
     }

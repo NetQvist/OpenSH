@@ -154,6 +154,19 @@ pub struct Args {
     /// Speed in knots when under way.
     #[arg(long, default_value_t = 10.0)]
     speed: f64,
+    /// With `--ocean`: the model surfaces; seconds since its deck broke the surface on the
+    /// sea clock's `--time` (negative: still rising towards it). Shows the hull in the
+    /// water ("Hulls in the water").
+    #[arg(long, allow_negative_numbers = true, conflicts_with = "diving")]
+    surfacing: Option<f32>,
+    /// With `--ocean`: no hull in the water (the sea is cut flat by the hull, as before
+    /// "Hulls in the water"; for comparisons).
+    #[arg(long)]
+    no_hull_water: bool,
+    /// With `--ocean`: the model dives; seconds since its deck went under (negative: not
+    /// yet).
+    #[arg(long, allow_negative_numbers = true)]
+    diving: Option<f32>,
     /// Funnel smoke (from the funnel nodes found in the model, else above the hull).
     #[arg(long)]
     smoke: bool,
@@ -355,6 +368,15 @@ impl Args {
                 fire_anchor: loaded.hull.fire,
             });
         }
+        sea.hull_water = !self.no_hull_water;
+        sea.transit = match (self.surfacing, self.diving) {
+            (Some(t), _) => Some(seascape::Transit { surfacing: true, t }),
+            (None, Some(t)) => Some(seascape::Transit {
+                surfacing: false,
+                t,
+            }),
+            _ => None,
+        };
         let side = eye.x - loaded.hull.centre.x;
         for &t in &self.hit {
             sea.clock = t;
@@ -477,7 +499,7 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let mut renderer = Renderer::new(renderer_options(args))?;
     renderer.set_exposure_settings(args.exposure_settings());
     let clock_sky = environment::sky_at_clock(args)?;
-    environment::apply(args, &mut renderer, clock_sky.map(|c| c.1))?;
+    environment::apply(args, &mut renderer, clock_sky)?;
     let init = t0.elapsed() - built;
     println!(
         "adapter: {} | MSAA {}x",

@@ -27,6 +27,8 @@ pub mod id {
     pub const HULL_DAMAGED: u32 = 595;
     /// "U-Boat destroyed."
     pub const BOAT_DESTROYED: u32 = 560;
+    /// "Enemy Unit Destroyed", "Friendly …", "Neutral …" (+0, +1, +2).
+    pub const UNIT_DESTROYED: u32 = 4140;
     /// Range words: Short, Medium, Long (+0, +1, +2).
     pub const RANGE_WORDS: u32 = 801;
     /// "Ship spotted, sir! Bearing %03d! %s range!"

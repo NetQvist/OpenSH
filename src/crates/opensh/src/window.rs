@@ -66,6 +66,8 @@ const MAP_LOAD_BUDGET: Duration = Duration::from_millis(12);
 const LAND_LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// Share of the loading bar for the land after the models (ours).
 const LAND_SHARE: f32 = 0.1;
+/// Wall time between two memory reports while a game runs (`crate::memory`).
+const MEMORY_REPORT_INTERVAL: Duration = Duration::from_secs(60);
 
 struct Running {
     window: Arc<Window>,
@@ -132,6 +134,9 @@ struct Game {
     /// Propeller angles and the simulation time they were advanced to.
     propellers: PropellerPhases,
     propeller_time: Option<f64>,
+    /// The gun mounts' lays and the simulation time they were laid at.
+    gun_aims: crate::world::guns::GunAims,
+    gun_time: Option<f64>,
     /// Debug marker poles over submerged boats and torpedoes (Shift+F12).
     markers: bool,
     hud_drawn: Option<Instant>,
@@ -184,6 +189,21 @@ struct Game {
     patrol_end: Option<crate::campaign::career::PatrolEnd>,
     /// The data set's time-compression limits (`crate::profile`).
     limits: crate::profile::CompressionLimits,
+    /// The contact dialog: contacts asked about, default answers (`crate::spotting`).
+    spotting: crate::spotting::Spotting,
+    /// The event camera following the player's torpedoes (`crate::event_cam`).
+    event_cam: crate::event_cam::EventCam,
+    /// The `EventCamera` video option (the realism setting can still turn it off).
+    event_cam_option: bool,
+    /// The event camera's view of this frame (set before the HUD, completed with the
+    /// world when the main frame does not show it).
+    event_cam_view: Option<opensh_render::SecondaryView>,
+    /// `--script` orders, given when the simulation reaches their time.
+    script: Vec<crate::script::ScriptEntry>,
+    /// The first script entry not given yet.
+    script_next: usize,
+    /// Memory reports while the game runs (`crate::memory`).
+    memory: crate::memory::Periodic,
 }
 
 /// Game frame times for the exit report.
@@ -222,23 +242,41 @@ struct SeaStats {
     upload: Duration,
 }
 
-/// The gun order of a key at a gun station (F10 deck gun, F11 flak): Space fire at will /
-/// hold fire, G man the gun / crew below, T engage the locked contact (else the one in
-/// view), V next ammunition. (The original fires the gun by hand with Space; OpenSH's gun
-/// crews aim and fire themselves.)
-fn gun_key(station: Station, code: KeyCode) -> Option<crate::guns_ui::GunAction> {
+/// The gun orders of a key at a gun station (F10 deck gun, F11 flak): Space engages the
+/// locked contact (else the one in view) and fires at will, again holds fire (the
+/// original's Space locks the guns' target and fires; OpenSH's crews aim and fire
+/// themselves); Shift+G man the gun / crew below; V next ammunition. `holding`: the
+/// station holds fire now.
+fn gun_keys(
+    station: Station,
+    code: KeyCode,
+    shift: bool,
+    holding: bool,
+) -> Vec<crate::guns_ui::GunAction> {
     use crate::guns_ui::GunAction as G;
-    use opensh_sim::guns::GunStation;
+    use opensh_sim::guns::{FireMode, GunStation};
     let s = match station {
         Station::DeckGun => GunStation::Deck,
         Station::FlakGun => GunStation::Flak,
-        _ => return None,
+        _ => return Vec::new(),
     };
+    match code {
+        KeyCode::Space if holding => vec![G::Target(s), G::Mode(s, FireMode::FireAtWill)],
+        KeyCode::Space => vec![G::Mode(s, FireMode::Hold)],
+        KeyCode::KeyG if shift => vec![G::Man(s, None)],
+        KeyCode::KeyV => vec![G::NextAmmo(s)],
+        _ => Vec::new(),
+    }
+}
+
+/// The flak gun position a key picks (the original's `Flakgun_camera`, `A01gun_camera`,
+/// `A02gun_camera`: F, T, G).
+fn flak_seat_key(code: KeyCode) -> Option<crate::station_eye::FlakSeat> {
+    use crate::station_eye::FlakSeat;
     Some(match code {
-        KeyCode::Space => G::ToggleMode(s),
-        KeyCode::KeyG => G::Man(s, None),
-        KeyCode::KeyT => G::Target(s),
-        KeyCode::KeyV => G::NextAmmo(s),
+        KeyCode::KeyF => FlakSeat::Main,
+        KeyCode::KeyT => FlakSeat::A01,
+        KeyCode::KeyG => FlakSeat::A02,
         _ => return None,
     })
 }
@@ -321,6 +359,10 @@ impl Game {
             view.periscope_height = crate::session::periscope_eye_height(&p);
         }
         let compression = level_at_least(args.compression);
+        let script = match &args.script {
+            Some(s) => crate::script::parse(s)?,
+            None => Vec::new(),
+        };
         let sea = SeaWorker::spawn(scenario.state.seed)?;
         let board = loaded
             .patrol
@@ -330,16 +372,28 @@ impl Game {
         let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
         crate::seabed::install(&mut scenario.state, land.as_ref());
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
+        let hud_tag = crate::memory::scope(crate::memory::Tag::HUD);
         let messages = Messages::load(vfs);
-        let mut map = MapState::new(&info, Some(vfs), messages.clone());
-        map.goal = board.as_ref().and_then(|b| b.goal());
-        let log = EventLog::new(messages);
         let book = RecognitionBook::load(vfs);
-        let world = World::new(renderer, info.date_yyyymmdd())?;
+        drop(hud_tag);
+        let mut map = crate::memory::with_tag(crate::memory::Tag::MAP, || {
+            MapState::new(&info, Some(vfs), messages.clone())
+        });
+        map.goal = board.as_ref().and_then(|b| b.goal());
+        let mut log = EventLog::new(messages);
+        let fog = usize::try_from(weather.fog).map_or(0, |f| f.min(3));
+        log.set_visibility(f64::from(
+            opensh_render::weather::FOG_LEVEL_VISIBILITY_M[fog],
+        ));
+        let world = crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+            World::new(renderer, info.date_yyyymmdd())
+        })?;
         let land = match land {
-            Some(data) => Land::new(renderer, vfs, data, &info)
-                .inspect_err(|e| tracing::warn!("land: {e:#}"))
-                .ok(),
+            Some(data) => crate::memory::with_tag(crate::memory::Tag::LAND, || {
+                Land::new(renderer, vfs, data, &info)
+            })
+            .inspect_err(|e| tracing::warn!("land: {e:#}"))
+            .ok(),
             None => None,
         };
         let mut game = Game {
@@ -353,10 +407,11 @@ impl Game {
             paused_before_menu: false,
             sim,
             interp: Interpolator::default(),
-            sky: MissionSky::new(
-                info,
-                mission_weather(&weather, &info, crate::sky::sea_type(vfs, &info)),
-            ),
+            sky: {
+                let sea_type = crate::sky::sea_type(vfs, &info);
+                MissionSky::new(info, mission_weather(&weather, &info, sea_type))
+                    .with_water(vfs, sea_type)
+            },
             log,
             compression,
             effective: f64::from(compression),
@@ -382,6 +437,8 @@ impl Game {
             combat_view: Arc::default(),
             propellers: PropellerPhases::default(),
             propeller_time: None,
+            gun_aims: crate::world::guns::GunAims::default(),
+            gun_time: None,
             markers: args.markers,
             hud_drawn: None,
             hud_dirty: true,
@@ -410,6 +467,13 @@ impl Game {
             board,
             patrol_end: None,
             limits: crate::profile::CompressionLimits::default(),
+            spotting: crate::spotting::Spotting::default(),
+            event_cam: crate::event_cam::EventCam::new(true),
+            event_cam_option: true,
+            event_cam_view: None,
+            script,
+            script_next: 0,
+            memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),
         };
         if let Some(name) = &args.station {
             match crate::game_hud::parse_station(name) {
@@ -430,6 +494,12 @@ impl Game {
     fn load_step(&mut self, renderer: &mut Renderer, vfs: &Vfs, budget: Duration) -> Option<f32> {
         let snap = self.latest()?;
         let start = Instant::now();
+        // Models stream around the camera: only the units near it load now.
+        let frame = self.view.frame(
+            &crate::headless::snapshot_poses(&snap),
+            snap.player.as_ref().map(|p| p.id),
+        );
+        self.world.set_focus(Some(frame.origin));
         let total = *self
             .load_total
             .get_or_insert_with(|| self.world.models_to_load(&snap.units));
@@ -438,6 +508,7 @@ impl Game {
                 break;
             }
             if !self.world.is_prepared(u) {
+                let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
                 self.world.prepare(renderer, vfs, std::slice::from_ref(u));
             }
         }
@@ -446,17 +517,16 @@ impl Game {
             return Some((1.0 - left as f32 / total.max(1) as f32) * (1.0 - LAND_SHARE));
         }
         // Then the land around the start: tiles build on the workers meanwhile.
-        let frame = self.view.frame(
-            &crate::headless::snapshot_poses(&snap),
-            snap.player.as_ref().map(|p| p.id),
-        );
         let since = *self.land_wait.get_or_insert(start);
         let land = self.land.as_mut()?;
         let cap = UploadCap {
             tiles: usize::MAX,
             budget: budget.saturating_sub(start.elapsed()),
         };
-        if let Err(e) = land.update(renderer, &frame, cap) {
+        let land_tag = crate::memory::scope(crate::memory::Tag::LAND);
+        let updated = land.update(renderer, &frame, cap);
+        drop(land_tag);
+        if let Err(e) = updated {
             tracing::warn!("land: {e:#}");
             return None;
         }
@@ -491,6 +561,7 @@ impl Game {
         self.sim.send(SimControl::Pause(false));
         self.paused = false;
         self.hud_dirty = true;
+        self.memory = crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL);
         eprintln!("press F1 in the window for the list of controls; Esc opens the menu");
     }
 
@@ -519,6 +590,9 @@ impl Game {
         if let Some(h) = ghud.as_mut() {
             h.release(renderer);
         }
+        if let Err(e) = renderer.set_secondary_view(None) {
+            tracing::warn!("event camera: {e}");
+        }
         if let Err(e) = renderer.set_ui(None) {
             tracing::warn!("clearing the HUD layer: {e}");
         }
@@ -534,6 +608,7 @@ impl Game {
             renderer.set_exposure_settings(e);
         }
         renderer.set_effects(None);
+        renderer.set_hull_water(None);
         renderer.set_overlay(None);
         renderer.set_weather(None);
         renderer.set_night_sky(None);
@@ -561,6 +636,32 @@ impl Game {
     }
 
     fn order(&mut self, action: Action) {
+        self.order_as(action, false);
+    }
+
+    /// Gives the `--script` entries whose time the newest snapshot has reached, as the
+    /// headless run does ([`crate::session::Session::run`]): attack-station orders through
+    /// the attack station, `fire` straight to the tube (bypassing the TDC), the rest as
+    /// keys would. An order is given with the first snapshot at or after its time, so at
+    /// high time compression it can come up to one snapshot late.
+    fn run_script(&mut self) {
+        let Some(tick) = self.latest().map(|s| s.tick) else {
+            return;
+        };
+        while let Some(e) = self.script.get(self.script_next).copied()
+            && e.at <= tick
+        {
+            self.script_next += 1;
+            tracing::info!("script at {:.1} s: {:?}", tick.seconds(), e.action);
+            match e.action {
+                Action::Attack(a) => self.attack_action(a),
+                action => self.order_as(action, true),
+            }
+        }
+    }
+
+    /// [`Game::order`]; `scripted` fires straight to the tube as the headless script does.
+    fn order_as(&mut self, action: Action, scripted: bool) {
         let Some(snap) = self.latest() else {
             return;
         };
@@ -605,7 +706,7 @@ impl Game {
             }
             return;
         }
-        if action == Action::Fire(FireSpec::default()) && player.tdc.is_some() {
+        if !scripted && action == Action::Fire(FireSpec::default()) && player.tdc.is_some() {
             for command in crate::controls::tdc_fire_commands(&at, &self.fire) {
                 self.sim.send(SimControl::Order(Order {
                     unit: player.id,
@@ -657,14 +758,10 @@ impl Game {
         let Some(player) = snap.player.as_ref() else {
             return;
         };
-        let pick = match self.view.optic() {
-            Some(o) => TargetPick::Crosshair(Some(o.field(self.view.magnification()) / 2.0)),
-            None => TargetPick::Nearest,
-        };
         let ctx = AttackContext {
             snap: &snap,
             view_bearing: self.view_bearing(&snap),
-            pick,
+            pick: TargetPick::of_view(&self.view),
         };
         let out = self.attack.apply(action, &ctx, &mut self.fire);
         for command in out.commands {
@@ -762,6 +859,12 @@ impl Game {
         }
     }
 
+    /// The player's boat is surfaced (true without a snapshot yet).
+    fn surfaced(&self) -> bool {
+        self.latest()
+            .is_none_or(|s| s.player.as_ref().is_none_or(|p| p.surfaced))
+    }
+
     /// The station shown (from the open screen or the camera).
     fn station(&self) -> Station {
         if self.crew.open {
@@ -781,6 +884,7 @@ impl Game {
     /// Switches to a station: its camera, map or screen.
     fn set_station(&mut self, station: Station) {
         self.page = None;
+        self.attack.weapons_screen = false;
         // Any other station leaves the boat's rooms (the 3D stations below say otherwise).
         self.want_interior = Some(None);
         self.crew.open = false;
@@ -788,19 +892,24 @@ impl Game {
             Station::NavigationMap => self.map.open(MapScreen::Navigation),
             Station::AttackMap => self.map.open(MapScreen::Attack),
             Station::Crew => {
-                self.map.close();
+                let out = self.map.close();
+                self.apply_map(out);
                 self.crew.open = true;
             }
             Station::MissionOrders | Station::CaptainsLog | Station::RadioMessages => {
-                self.map.close();
+                let out = self.map.close();
+                self.apply_map(out);
                 self.page = Some(station);
             }
             s => {
-                self.map.close();
+                let out = self.map.close();
+                self.apply_map(out);
 
                 if let Some((mode, zoomed)) = crate::game_hud::station_view(s) {
                     if mode == ViewMode::Free {
                         self.enter_free_camera();
+                    } else if mode.gun() {
+                        self.view.enter_gun(mode, None);
                     } else {
                         self.view.mode = mode;
                         self.view.zoomed = zoomed;
@@ -901,6 +1010,7 @@ impl Game {
             book: self.ghud.as_ref().map_or(&[], |g| g.book.as_slice()),
             captains_log: &self.captains_log,
             radio: &self.radio,
+            guns: &self.combat_view.stations,
         })
     }
 
@@ -928,6 +1038,7 @@ impl Game {
                 P::RecognitionPage(d) => self.attack_action(AttackAction::BookTurn(d)),
                 P::RecognitionSelect => self.attack_action(AttackAction::Identify),
                 P::Stadimeter => self.attack_action(AttackAction::StadimeterStart),
+                P::TorpedoCard(t) => self.attack_action(AttackAction::TorpedoCard(t)),
                 P::LogEntry(text) => self.captains_log.push(text),
                 P::SendStatusReport | P::SendContactReport => {
                     let Some(snap) = self.latest() else { continue };
@@ -1013,6 +1124,7 @@ impl Game {
         };
         let (used, commands, pages) = h.input(&input);
         let (attack, damage) = h.take_extra();
+        let answers = h.hud.take_spotting_answers();
         if !commands.is_empty() {
             self.apply_hud(commands);
         }
@@ -1026,7 +1138,66 @@ impl Game {
         for c in damage {
             self.damage_command(c);
         }
+        for a in answers {
+            self.spotting_answer(a);
+        }
         used
+    }
+
+    /// A new contact: open the contact dialog (time compression to ×1; a second contact
+    /// waits for the open dialog) or give the kind's default answer.
+    fn spotting_reaction(&mut self, r: crate::spotting::Reaction) {
+        use crate::spotting::Reaction;
+        match r {
+            Reaction::Act(c) => self.spotting_choice(c),
+            Reaction::Ask(kind) => {
+                let Some(h) = self.ghud.as_mut() else {
+                    return;
+                };
+                if !h.hud.spotting_bound() {
+                    return;
+                }
+                if h.hud.spotting().is_some() {
+                    self.spotting.defer(kind);
+                    return;
+                }
+                h.hud.show_spotting(&h.ui, kind);
+                self.dragging = false;
+                if self.compression > 1 {
+                    self.compression = 1;
+                    self.sim.send(SimControl::Compression(1));
+                }
+                self.hud_dirty = true;
+            }
+        }
+    }
+
+    /// The player answered the contact dialog.
+    fn spotting_answer(&mut self, a: opensh_ui::hud::SpottingAnswer) {
+        if a.set_default {
+            self.spotting.set_default(a.kind, a.choice);
+        }
+        self.spotting_choice(a.choice);
+        if let Some(r) = self.spotting.next_waiting() {
+            self.spotting_reaction(r);
+        }
+    }
+
+    /// Carries out a contact-dialog answer.
+    fn spotting_choice(&mut self, c: opensh_ui::hud::SpottingChoice) {
+        use opensh_ui::hud::SpottingChoice;
+        match c {
+            SpottingChoice::Engage => {
+                let surfaced = self
+                    .latest()
+                    .and_then(|s| s.player.as_ref().map(|p| p.surfaced))
+                    .unwrap_or(true);
+                self.set_station(crate::spotting::engage_station(surfaced));
+            }
+            SpottingChoice::Maintain => {}
+            SpottingChoice::Dive => self.order(Action::PeriscopeDepth),
+        }
+        self.hud_dirty = true;
     }
 
     /// Sends one command for the player's boat.
@@ -1112,7 +1283,8 @@ impl Game {
         if code == KeyCode::F7 {
             self.crew.open = !self.crew.open;
             if self.crew.open {
-                self.map.close();
+                let out = self.map.close();
+                self.apply_map(out);
                 self.limit_compression_off_map();
             }
             return true;
@@ -1255,6 +1427,14 @@ impl Game {
             return GameSignal::None;
         }
         self.hud_dirty = true;
+        // The contact dialog is modal: no key works until a line is clicked (observed).
+        if self
+            .ghud
+            .as_ref()
+            .is_some_and(|h| h.hud.spotting().is_some())
+        {
+            return GameSignal::None;
+        }
         if code == KeyCode::F12 && self.shift {
             self.markers = !self.markers;
             return GameSignal::None;
@@ -1269,6 +1449,21 @@ impl Game {
             && !self.ctrl
             && let Some(s) = crate::game_hud::station_key(code)
         {
+            // The bridge and the guns cannot be manned submerged: the view stays
+            // (observed).
+            let deck = matches!(
+                s,
+                Station::Bridge | Station::Binoculars | Station::DeckGun | Station::FlakGun
+            );
+            if deck && !self.surfaced() {
+                return GameSignal::None;
+            }
+            // F11 again: the next flak gun (the original's "cycle flak cameras").
+            if s == Station::FlakGun && self.station() == Station::FlakGun {
+                let next = self.view.flak_index + 1;
+                self.view.enter_gun(ViewMode::Flak, Some(next));
+                return GameSignal::None;
+            }
             self.set_station(s);
             return GameSignal::None;
         }
@@ -1294,14 +1489,40 @@ impl Game {
         if self.map.is_open()
             && matches!(code, KeyCode::F2 | KeyCode::F3 | KeyCode::F4 | KeyCode::F12)
         {
-            self.map.close();
+            let out = self.map.close();
+            self.apply_map(out);
             self.limit_compression_off_map();
         }
         if !self.map.is_open() && self.attack_key(code) {
             return GameSignal::None;
         }
-        if let Some(g) = gun_key(self.station(), code) {
-            self.order(Action::Gun(g));
+        let holding = |s: Station| {
+            let gs = match s {
+                Station::DeckGun => opensh_sim::guns::GunStation::Deck,
+                _ => opensh_sim::guns::GunStation::Flak,
+            };
+            self.combat_view
+                .stations
+                .iter()
+                .find(|v| v.station == gs)
+                .is_none_or(|v| v.mode == opensh_sim::guns::FireMode::Hold)
+        };
+        let station = self.station();
+        let guns = gun_keys(station, code, self.shift, holding(station));
+        if !guns.is_empty() {
+            for g in guns {
+                self.order(Action::Gun(g));
+            }
+            return GameSignal::None;
+        }
+        if !self.shift
+            && let Some(seat) = flak_seat_key(code)
+            && let Some(i) = self.view.stations.flak_index(seat)
+        {
+            if self.surfaced() {
+                self.set_station(Station::FlakGun);
+                self.view.enter_gun(ViewMode::Flak, Some(i));
+            }
             return GameSignal::None;
         }
         if let Some(action) = key_action(code, self.shift) {
@@ -1315,6 +1536,8 @@ impl Game {
             KeyCode::Escape => {
                 if self.help {
                     self.help = false;
+                } else if self.attack.weapons_screen {
+                    self.attack.weapons_screen = false;
                 } else if self.page.is_some() {
                     self.page = None;
                 } else {
@@ -1322,16 +1545,21 @@ impl Game {
                 }
             }
             KeyCode::F2 => self.view.mode = ViewMode::External,
+            // Closes the event camera (`notes/manual/controls.md`).
+            KeyCode::Slash => self.event_cam.close(),
             KeyCode::F12 => self.enter_free_camera(),
             KeyCode::F3 => self.view.mode = ViewMode::Periscope,
             KeyCode::F4 => self.view.mode = ViewMode::Bridge,
+            KeyCode::Tab if self.view.mode.gun() => self.view.cycle_gun_zoom(),
             KeyCode::Tab => self.view.zoomed = !self.view.zoomed,
             KeyCode::Comma | KeyCode::Period => {
                 if let Some(snap) = self.latest() {
+                    // Own boat and ships; torpedoes are not picked (observed: `>` cycles
+                    // the boat and the ships only; the event camera follows torpedoes).
                     let ids: Vec<_> = snap
                         .units
                         .iter()
-                        .filter(|u| !u.removed && (u.alive || u.kind != UnitKind::Torpedo))
+                        .filter(|u| !u.removed && u.kind != UnitKind::Torpedo)
                         .map(|u| u.id)
                         .collect();
                     let current = self.view.focus.or(self.player_id());
@@ -1340,13 +1568,28 @@ impl Game {
                 }
             }
             KeyCode::KeyY => {
-                let count = self
+                let sterns: Vec<bool> = self
                     .latest()
-                    .and_then(|s| s.player.as_ref().map(|p| p.tubes.len()))
-                    .unwrap_or(0);
-                self.fire.next_tube(count);
+                    .and_then(|s| {
+                        s.player
+                            .as_ref()
+                            .map(|p| p.tubes.iter().map(|t| t.stern).collect())
+                    })
+                    .unwrap_or_default();
+                // Y: every tube; Shift+Y: bow tubes; Ctrl+Y: stern tubes.
+                let only = if self.ctrl {
+                    Some(true)
+                } else if self.shift {
+                    Some(false)
+                } else {
+                    None
+                };
+                self.fire.cycle_tube(&sterns, only);
                 self.sync_tdc();
             }
+            KeyCode::KeyQ => self.attack_action(AttackAction::TubeDoor(true)),
+            KeyCode::KeyW => self.attack_action(AttackAction::TubeDoor(false)),
+            KeyCode::KeyI => self.attack_action(AttackAction::WeaponsScreen(None)),
             KeyCode::Home => {
                 self.fire.change_depth(1.0);
                 self.sync_tdc();
@@ -1395,12 +1638,15 @@ impl Game {
     /// Takes everything the simulation published.
     fn drain(&mut self, mut sound: Option<&mut GameAudio>) {
         let now = Instant::now();
+        let mut spotted = Vec::new();
         for p in self.sim.drain() {
+            spotted.extend(self.spotting.on_events(&p.events, &p.snapshot));
             self.log.observe(&p.snapshot);
             self.effects.on_events(&p.events);
             self.effects.observe(&p.snapshot);
             self.ships.on_events(&p.events);
             self.ships.observe(&p.snapshot);
+            self.event_cam.on_events(&p.events, &p.snapshot);
             self.combat.observe(&p.combat, p.snapshot.tick.seconds());
             self.combat.on_events(&p.events, &p.snapshot);
             self.combat_view = p.combat.clone();
@@ -1424,6 +1670,9 @@ impl Game {
             self.shown_ticks = (self.shown_ticks.1, Some(p.snapshot.tick));
             self.interp.push(p.snapshot, now);
         }
+        for r in spotted {
+            self.spotting_reaction(r);
+        }
         if let Some(b) = self.board.as_mut() {
             let s = b.sync(&mut self.orders, &mut self.radio);
             self.hud_dirty |= s.changed;
@@ -1439,6 +1688,86 @@ impl Game {
         }
     }
 
+    /// Lays the guns (the one looked from follows the view) and moves the gun cameras with
+    /// them (`world::guns`).
+    fn lay_guns(
+        &mut self,
+        snap: &opensh_sim::Snapshot,
+        poses: &[crate::interp::UnitPose],
+        time: f64,
+        wall: Option<f32>,
+    ) {
+        let player = snap.player.as_ref().map(|p| p.id);
+        let sim = self.gun_time.map(|t0| (time - t0).max(0.0));
+        self.gun_time = Some(time);
+        self.gun_aims.update(
+            &self.world,
+            &crate::world::guns::AimInput {
+                units: &snap.units,
+                poses,
+                targets: &self.combat_view.mount_targets,
+                player: crate::world::guns::PlayerAim::of(&self.view, player),
+                sim_seconds: Some(sim.unwrap_or(0.0)),
+                wall_seconds: Some(f64::from(wall.unwrap_or(0.0))),
+            },
+        );
+        if let Some(boat) = player.and_then(|p| snap.units.get(p.index())) {
+            self.view.stations = self.world.posed_station_eyes(boat, &self.gun_aims);
+        }
+    }
+
+    /// The event camera of this frame: whether it may show (option and realism), its
+    /// camera as the renderer's secondary view, and its window and icons on the HUD.
+    fn update_event_cam(
+        &mut self,
+        renderer: &mut Renderer,
+        poses: &[crate::interp::UnitPose],
+        frame: &crate::view::ViewFrame,
+        time: f64,
+    ) {
+        let (w, h) = (self.size.width.max(1), self.size.height.max(1));
+        let barred = self
+            .latest()
+            .and_then(|s| s.player.as_ref().map(|p| p.realism.no_event_camera))
+            .unwrap_or(false);
+        self.event_cam.set_enabled(self.event_cam_option && !barred);
+        self.event_cam_view = None;
+        let Some(g) = self.ghud.as_mut() else {
+            // The text HUD has no window for it.
+            let _ = renderer.set_secondary_view(None);
+            return;
+        };
+        let sea = self.sea.latest();
+        let height = |x: f64, z: f64| sea.map_or(0.0, |s| s.height(glam::DVec2::new(x, z)));
+        let camera = self.event_cam.camera(time, poses, frame.origin, &height);
+        let window = camera.and_then(|camera| {
+            let layout = g.event_cam_window(w, h)?;
+            let (pw, ph) = layout.picture_size();
+            let view = opensh_render::SecondaryView {
+                camera,
+                width: pw,
+                height: ph,
+                world: None,
+            };
+            match renderer.set_secondary_view(Some(view.clone())) {
+                Ok(Some(picture)) => {
+                    self.event_cam_view = Some(view);
+                    Some((layout, picture, (pw, ph)))
+                }
+                Ok(None) => None,
+                Err(e) => {
+                    tracing::warn!("event camera: {e}");
+                    None
+                }
+            }
+        });
+        if window.is_none() {
+            let _ = renderer.set_secondary_view(None);
+        }
+        let icons = g.event_cam_icons(&self.event_cam.icon_kinds(), h);
+        g.set_event_cam(Some(crate::game_hud::EventCamHud { window, icons }));
+    }
+
     /// Draws a frame of the game into `surface`.
     fn redraw(
         &mut self,
@@ -1448,6 +1777,10 @@ impl Game {
         mut sound: Option<&mut GameAudio>,
     ) -> Result<()> {
         self.drain(sound.as_deref_mut());
+        self.run_script();
+        if self.memory.tick(|| renderer.gpu_memory()) {
+            crate::memory::log_gpu_allocations(renderer.gpu_allocations());
+        }
         let now = Instant::now();
         let dt = self.last_frame.map(|t| (now - t).as_secs_f32().min(0.25));
         self.last_frame = Some(now);
@@ -1483,7 +1816,8 @@ impl Game {
             let model = self.hud_model(&snap, time);
             self.ghud.as_mut().map(|g| {
                 g.tick(dt.unwrap_or(0.0));
-                let list = g.frame(&model, w, h);
+                let list =
+                    crate::memory::with_tag(crate::memory::Tag::HUD, || g.frame(&model, w, h));
                 (list, g.view_area(), g.map_view())
             })
         } else {
@@ -1501,6 +1835,7 @@ impl Game {
             Some(a) => crate::game_hud::optic_radius_of(a, h),
             None => crate::periscope::optic_radius(size.width, size.height),
         };
+        self.lay_guns(&snap, &poses, time, dt);
         let mut frame = self.view.frame(&poses, player);
         if let Some(a) = &optic_area
             && frame.mode.first_person()
@@ -1518,17 +1853,25 @@ impl Game {
                 paused: self.paused,
                 time,
             };
-            sound.update(&audio, dt.unwrap_or(0.0));
+            crate::memory::with_tag(crate::memory::Tag::SOUND, || {
+                sound.update(&audio, dt.unwrap_or(0.0))
+            });
         }
         // Models of units that appeared since (e.g. a new class) load on first sight.
+        let models_tag = crate::memory::scope(crate::memory::Tag::MODELS);
+        self.world.set_focus(Some(frame.origin));
         self.world.prepare(renderer, vfs, &snap.units);
+        self.world.release_far(renderer, &snap.units);
+        drop(models_tag);
         if let Some(t0) = self.propeller_time {
             self.propellers.advance(&snap.units, time - t0);
         }
         self.propeller_time = Some(time);
         // Charges and stores with their models (bombs without one stay combat streaks).
         let weapons = crate::world::weapon_poses(&snap.depth_charges, &self.combat_view.stores);
-        self.world.prepare_weapons(renderer, vfs, &weapons);
+        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+            self.world.prepare_weapons(renderer, vfs, &weapons)
+        });
         let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
         let wind3 = glam::Vec3::new(wind.x as f32, 0.0, wind.y as f32);
         let world = &self.world;
@@ -1579,17 +1922,48 @@ impl Game {
                 weapons: &weapons,
                 ships: Some(&ships),
                 debris: &debris,
+                guns: Some(&self.gun_aims),
             },
             &mut self.instances,
         );
         if let Some(land) = self.land.as_mut() {
+            let _tag = crate::memory::scope(crate::memory::Tag::LAND);
             if let Err(e) = land.update(renderer, &frame, UploadCap::FRAME) {
                 tracing::warn!("land: {e:#}");
             }
             land.draw(frame.origin, &mut self.instances);
         }
+        // The event camera also sees the own boat hidden in a first-person view.
+        let mut hidden_world = None;
+        if frame.hidden.is_some() && self.event_cam.is_open() {
+            let all = crate::view::ViewFrame {
+                hidden: None,
+                ..frame
+            };
+            let mut world = Vec::new();
+            self.world.draw_list(
+                &snap.units,
+                &poses,
+                &all,
+                self.sea.latest(),
+                &DrawOptions {
+                    markers: self.markers,
+                    propellers: &self.propellers,
+                    weapons: &weapons,
+                    ships: Some(&ships),
+                    debris: &debris,
+                    guns: Some(&self.gun_aims),
+                },
+                &mut world,
+            );
+            if let Some(land) = self.land.as_ref() {
+                land.draw(frame.origin, &mut world);
+            }
+            hidden_world = Some(world);
+        }
         let world = &self.world;
         let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
+        let effects_tag = crate::memory::scope(crate::memory::Tag::EFFECTS);
         let effects = self.effects.build(&EffectsInput {
             time,
             units: &snap.units,
@@ -1603,7 +1977,11 @@ impl Game {
                 .map(|p| (p.id, self.view.periscope_height)),
             shape: &shape,
         });
+        drop(effects_tag);
         effects.with_frame(|f| renderer.set_effects(Some(f)));
+        renderer.set_hull_water(Some(&opensh_render::HullWaterFrame {
+            hulls: &effects.hulls,
+        }));
         if let Some(g) = self.sea.latest() {
             match self.sea_upload.apply(renderer, g, frame.origin) {
                 Ok(d) if !d.is_zero() => {
@@ -1617,7 +1995,9 @@ impl Game {
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
+        self.update_event_cam(renderer, &poses, &frame, time);
         if let Some((list, _, _)) = hud_frame {
+            let _tag = crate::memory::scope(crate::memory::Tag::HUD);
             self.present_hud(renderer, vfs, &snap, &list, optic_area, now)?;
         } else if self.hud_dirty || self.hud_drawn.is_none_or(|t| now - t >= HUD_INTERVAL) {
             let hud = HudInput {
@@ -1639,13 +2019,16 @@ impl Game {
                 let (hud_w, hud_h) = crate::map::hud_size(size.width, size.height);
                 let hud_image =
                     hud::draw(&HudInput { view: &view, ..hud }, self.help, hud_w, hud_h);
-                match self.map.draw(
+                let map_tag = crate::memory::scope(crate::memory::Tag::MAP);
+                let drawn = self.map.draw(
                     &snap,
                     &self.info,
                     size.width,
                     size.height,
                     Some(MAP_LOAD_BUDGET),
-                ) {
+                );
+                drop(map_tag);
+                match drawn {
                     Some((map, complete)) => {
                         chart_loading = !complete;
                         crate::map::compose(map, &hud_image)
@@ -1697,6 +2080,23 @@ impl Game {
             ),
             None => None,
         };
+        // The event camera sees the world even when the main frame does not (a room, or
+        // the own boat hidden in a first-person view).
+        if let Some(mut view) = self.event_cam_view.take()
+            && (room.is_some() || frame.hidden.is_some())
+        {
+            let world = match hidden_world.take() {
+                Some(w) => w,
+                None => self.instances.clone(),
+            };
+            view.world = Some(opensh_render::SecondaryWorld {
+                lighting,
+                instances: world,
+            });
+            if let Err(e) = renderer.set_secondary_view(Some(view)) {
+                tracing::warn!("event camera: {e}");
+            }
+        }
         let desc = match room {
             Some((f, instances)) => {
                 let mut e = renderer.exposure_settings();
@@ -1758,6 +2158,14 @@ impl Game {
                 ..
             } => {
                 let (x, y) = at(self.last_cursor);
+                if let Some(r) = self.ghud.as_ref().and_then(|g| g.event_cam_close())
+                    && r.contains(x, y)
+                {
+                    if *state == ElementState::Released {
+                        self.event_cam.close();
+                    }
+                    return true;
+                }
                 match state {
                     ElementState::Pressed => {
                         self.hud_pressed = self.hud_input(Input::PointerDown { x, y });
@@ -1786,12 +2194,7 @@ impl Game {
     fn station_is_optic(&self) -> bool {
         matches!(
             self.station(),
-            Station::AttackPeriscope
-                | Station::ObsPeriscope
-                | Station::Uzo
-                | Station::Binoculars
-                | Station::DeckGun
-                | Station::FlakGun
+            Station::AttackPeriscope | Station::ObsPeriscope | Station::Uzo | Station::Binoculars
         )
     }
 
@@ -2056,7 +2459,13 @@ impl Shell {
     fn land_data(&mut self) -> Option<Arc<LandData>> {
         let (vfs, no_land) = (&self.vfs, self.args.no_land);
         self.land
-            .get_or_insert_with(|| if no_land { None } else { LandData::open(vfs) })
+            .get_or_insert_with(|| {
+                if no_land {
+                    None
+                } else {
+                    crate::memory::with_tag(crate::memory::Tag::TERRAIN, || LandData::open(vfs))
+                }
+            })
             .clone()
     }
 
@@ -2145,6 +2554,7 @@ impl Shell {
                 std::thread::Builder::new()
                     .name("mission load".into())
                     .spawn(move || {
+                        let _tag = crate::memory::scope(crate::memory::Tag::SIM);
                         let loaded = Vfs::new(roots)
                             .context("opening data roots")
                             .and_then(|vfs| launch.load(&vfs, seed));
@@ -2186,12 +2596,12 @@ impl Shell {
                         None => {
                             let t = Instant::now();
                             let lang = self.settings.languages.text.clone();
-                            GameHud::load(self.vfs.roots(), &lang)
-                                .inspect(|_| tracing::info!("HUD loaded in {:.2?}", t.elapsed()))
-                                .inspect_err(|e| {
-                                    tracing::warn!("{e:#}; using the text HUD instead")
-                                })
-                                .ok()
+                            crate::memory::with_tag(crate::memory::Tag::HUD, || {
+                                GameHud::load(self.vfs.roots(), &lang)
+                            })
+                            .inspect(|_| tracing::info!("HUD loaded in {:.2?}", t.elapsed()))
+                            .inspect_err(|e| tracing::warn!("{e:#}; using the text HUD instead"))
+                            .ok()
                         }
                     }
                 };
@@ -2210,6 +2620,8 @@ impl Shell {
                 )?;
                 let mut game = game;
                 game.set_limits(self.limits);
+                game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
+                game.event_cam_option = self.settings.video.event_camera;
                 self.game = Some(game);
                 self.load = Some(Load::Models);
                 SCENARIO_SHARE
@@ -2225,6 +2637,7 @@ impl Shell {
                     }
                     None => {
                         game.begin();
+                        crate::memory::log_report("after load", self.renderer.gpu_memory());
                         game.size = self.size;
                         self.mode = Mode::Game;
                         if let Some(f) = self.front.as_mut() {
@@ -2300,6 +2713,9 @@ impl Shell {
             if s.languages.voice != self.settings.languages.voice {
                 sound.set_voice_language(german_voice(&s));
             }
+        }
+        if let Some(g) = self.game.as_mut() {
+            g.event_cam_option = s.video.event_camera;
         }
         if s.video.full_screen != self.settings.video.full_screen
             && let Some(w) = self.window()
@@ -2385,6 +2801,8 @@ impl Shell {
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        // Frame work not tagged by a subsystem counts as rendering.
+        let _tag = crate::memory::scope(crate::memory::Tag::RENDER);
         let now = Instant::now();
         let dt = self
             .last_frame
@@ -2554,7 +2972,23 @@ impl ApplicationHandler for Shell {
                 let Some(game) = self.game.as_mut() else {
                     return;
                 };
-                if game.window_event(event, self.sound.as_mut()) == GameSignal::Menu
+                let signal = game.window_event(event, self.sound.as_mut());
+                // A map tool's picture stands in for the cursor (back for the menu).
+                let cursor = if signal == GameSignal::Menu {
+                    game.map.reset_cursor();
+                    Some(true)
+                } else {
+                    game.map.take_cursor_change()
+                };
+                if let (Some(visible), Some(r)) = (cursor, self.running.as_ref()) {
+                    r.window.set_cursor_visible(visible);
+                }
+                if let Some(d) = game.spotting.take_changed() {
+                    let mut s = self.settings.clone();
+                    s.spotting = d;
+                    self.apply_settings(s);
+                }
+                if signal == GameSignal::Menu
                     && let Err(e) = self.open_menu()
                 {
                     tracing::error!("opening the menu: {e:#}");
@@ -2592,17 +3026,25 @@ pub fn run(args: &Args) -> Result<()> {
     let ready = if in_menu {
         None
     } else {
-        Some(load_from_args(&vfs, args)?)
+        Some(crate::memory::with_tag(crate::memory::Tag::SIM, || {
+            load_from_args(&vfs, args)
+        })?)
     };
     let options = audio_options_over(args, crate::config::audio_options(&settings));
-    let mut sound = GameAudio::open(vfs.roots(), &audio_output(args, false)?, options, args.seed)?;
+    let output = audio_output(args, false)?;
+    let mut sound = crate::memory::with_tag(crate::memory::Tag::SOUND, || {
+        GameAudio::open(vfs.roots(), &output, options, args.seed)
+    })?;
     if let Some(s) = sound.as_mut() {
         s.set_voice_language(german_voice(&settings));
     }
+    let render_tag = crate::memory::scope(crate::memory::Tag::RENDER);
     let mut renderer = Renderer::new(renderer_options(args))?;
     println!("adapter: {}", renderer.adapter_summary());
     opensh_app::clouds::apply(&vfs, &mut renderer)?;
     opensh_app::foam::apply(&vfs, &mut renderer)?;
+    drop(render_tag);
+    crate::memory::log_report("with the renderer", renderer.gpu_memory());
     let event_loop = EventLoop::new()?;
     let mut shell = Shell {
         args: args.clone(),
@@ -2648,4 +3090,25 @@ pub fn run(args: &Args) -> Result<()> {
 fn german_voice(s: &Settings) -> bool {
     let v = s.languages.voice.trim().to_ascii_lowercase();
     matches!(v.as_str(), "de" | "ge" | "german" | "deutsch")
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+
+    #[test]
+    fn voice_language_codes() {
+        let mut s = Settings::default();
+        assert!(!german_voice(&s), "English is the default");
+        for (code, german) in [
+            ("de", true),
+            (" GE ", true),
+            ("german", true),
+            ("en", false),
+            ("fr", false),
+        ] {
+            s.languages.voice = code.into();
+            assert_eq!(german_voice(&s), german, "{code}");
+        }
+    }
 }

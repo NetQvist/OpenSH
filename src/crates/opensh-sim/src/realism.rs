@@ -60,8 +60,9 @@ pub struct Realism {
     pub realistic_repair_time: bool,
     /// `RealisticShipSinkingTime`.
     pub realistic_ship_sinking_time: bool,
-    /// `ManualTargetingSystem`: a TDC lock gives the bearing only; range, AOB and speed are
-    /// entered by the player (manual: each step manual on the highest setting).
+    /// `ManualTargetingSystem`: range, AOB and speed are entered by the player (the
+    /// crew's estimate, `TdcCommand::Estimate`, is refused; manual: each step manual on
+    /// the highest setting). A lock gives the bearing only either way.
     pub manual_targeting: bool,
     /// `NoMapUpdate`: the maps show no automatic contact updates.
     pub no_map_update: bool,

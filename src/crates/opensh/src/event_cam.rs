@@ -1,0 +1,671 @@
+//! The event camera (`documentation/game.md`, "Event camera"): a picture-in-picture window
+//! at the bottom left that follows the player's newest running torpedo, plus one torpedo
+//! icon per torpedo in the water at the top left. Observed in the original
+//! (`notes/observed/torpedo-camera.md`): it opens on firing (periscope, UZO and the
+//! external view alike), the camera moves around the torpedo over its run (from below as
+//! it leaves the tube, from ahead and above, then from the side), shows the hit (water
+//! column, smoke) and closes; its "X" button closes it.
+//!
+//! This module is the logic (which torpedo, open or closed, the camera); the renderer's
+//! secondary view draws the picture (`opensh_render::SecondaryView`) and the HUD shows it in
+//! the layout's `Event cam` group (`crate::game_hud`).
+
+use glam::{DVec3, Vec3};
+use opensh_render::Camera;
+use opensh_sim::snapshot::Snapshot;
+use opensh_sim::{SimEvent, SimEventKind, UnitId, UnitKind};
+
+use crate::interp::UnitPose;
+use opensh_ui::Ui;
+use opensh_ui::draw::{DrawCmd, DrawList};
+use opensh_ui::placement::Viewport;
+use opensh_ui::state::UiState;
+use opensh_ui::tree::Rect;
+
+/// The layout page of the window (`Page event camera`), its picture group and button.
+pub const PAGE: &str = "event camera";
+/// The group whose rectangle the picture fills.
+pub const GROUP: &str = "Event cam";
+/// The close button in the group.
+pub const CLOSE: &str = "Close";
+/// The torpedo icons: the weapon screen's torpedo sprite sheet (128x256, 13 rows of
+/// 0.0742 of its height, nose left; the layout's torpedo items crop it by rows). *Likely*:
+/// the observed icon of a steam torpedo is its first row (silvery body, blue-green
+/// warhead; opaque part 119x9 texels at (6, 5) of the row).
+pub const ICON: &str = "data/Menu/Gui/Layout/tmstor00.tga";
+/// Height of one sprite row as a fraction of the sheet (the layout's crops).
+pub const ICON_ROW: f32 = 0.074_218_8;
+/// The row of a steam torpedo (observed) and of an electric one (*guess*: the yellowish
+/// row, the weapons screen's colour for the electric type; its icon was not observed).
+pub const ICON_ROWS: (u32, u32) = (0, 2);
+/// Where the first icon's row goes on the 1024x768 screen (top-left corner, texels 1:1):
+/// the observed icon spans x 60–175, y 10–20.
+pub const ICON_AT: (f32, f32) = (54.0, 5.0);
+/// Vertical step between icons (pixels at 768 lines). *Guess*: only one icon was observed
+/// at a time.
+pub const ICON_STEP: f32 = 12.0;
+
+/// Seconds the window keeps showing a hit before it closes or moves to the next torpedo.
+/// *Guess*: observed, the water column and smoke show "seconds" after the impact.
+pub const HIT_LINGER_S: f64 = 5.0;
+/// Vertical field of view of the event camera (degrees). *Guess* fitted to the observed
+/// pictures (a 7 m torpedo about half the window wide from a few metres).
+pub const FOV_Y_DEG: f32 = 55.0;
+/// While the torpedo runs under water the camera stays at least this far below the local
+/// surface (metres), as in every observed running shot (*our choice*: no surface crossing).
+pub const UNDER_SURFACE_M: f64 = 1.0;
+
+/// One camera shot of the run: from `start_s` seconds after the launch, the eye at
+/// (ahead, starboard, up) metres from the torpedo in its own frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shot {
+    /// Seconds after the launch from which the shot is used.
+    pub start_s: f64,
+    /// Eye offset: metres ahead, to starboard and up, in the torpedo's frame.
+    pub eye: [f64; 3],
+}
+
+/// The shots of a run, cut from one to the next. Observed (steam torpedo): at 2.8 s from
+/// below as it leaves the boat, at 4.9 s from ahead and above, at 9.0 s from the side. The
+/// cut times and the offsets are *guesses* fitted to those pictures.
+pub const SHOTS: [Shot; 3] = [
+    Shot {
+        start_s: 0.0,
+        eye: [-7.0, 1.5, -3.5],
+    },
+    Shot {
+        start_s: 3.5,
+        eye: [6.0, -2.5, 2.0],
+    },
+    Shot {
+        start_s: 7.0,
+        eye: [-1.0, -11.0, 0.5],
+    },
+];
+
+/// The hit shot: from the torpedo's approach side, above the sea, looking at the impact.
+/// Eye (behind along the track, to starboard, height above the sea) and the look-at height
+/// above the impact (metres). *Guess* fitted to the observed hit picture.
+pub const HIT_EYE: [f64; 3] = [-28.0, -14.0, 5.0];
+/// Look-at height above the impact point (metres).
+pub const HIT_LOOK_UP: f64 = 6.0;
+
+/// Where a followed torpedo ended in a hit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Hit {
+    /// Simulation time of the hit.
+    at: f64,
+    /// Impact point (mission frame).
+    position: DVec3,
+    /// The torpedo's heading at the hit (compass radians).
+    heading: f64,
+}
+
+/// The torpedo the window follows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Follow {
+    torpedo: UnitId,
+    /// Simulation time of its launch.
+    launched: f64,
+    hit: Option<Hit>,
+}
+
+/// The event camera's state.
+#[derive(Debug, Clone, Default)]
+pub struct EventCam {
+    enabled: bool,
+    /// The player's torpedoes in the water with their launch times, oldest first.
+    running: Vec<(UnitId, f64)>,
+    /// Steam torpedoes among them (for their icons).
+    steam: Vec<UnitId>,
+    follow: Option<Follow>,
+    /// The followed torpedo's last pose (mission frame position, heading).
+    last: Option<(DVec3, f64)>,
+}
+
+impl EventCam {
+    /// A camera that opens on launches when `enabled` (the `EventCamera` video option and
+    /// not the `NoEventCamera` realism setting).
+    pub fn new(enabled: bool) -> EventCam {
+        EventCam {
+            enabled,
+            ..EventCam::default()
+        }
+    }
+
+    /// Switches the camera on or off (off closes the window; icons need it on).
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.follow = None;
+        }
+    }
+
+    /// Whether the camera is switched on.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// The window is open.
+    pub fn is_open(&self) -> bool {
+        self.enabled && self.follow.is_some()
+    }
+
+    /// The followed torpedo.
+    pub fn followed(&self) -> Option<UnitId> {
+        self.follow.map(|f| f.torpedo)
+    }
+
+    /// The window shows a hit (the torpedo is gone).
+    pub fn showing_hit(&self) -> bool {
+        self.follow.is_some_and(|f| f.hit.is_some())
+    }
+
+    /// Torpedo icons to show at the top left: one per torpedo of the player in the water
+    /// (none with the camera off).
+    pub fn icons(&self) -> usize {
+        if self.enabled { self.running.len() } else { 0 }
+    }
+
+    /// The icons' kinds in launch order: true for a steam torpedo.
+    pub fn icon_kinds(&self) -> Vec<bool> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        self.running
+            .iter()
+            .map(|r| self.steam.contains(&r.0))
+            .collect()
+    }
+
+    /// Closes the window (its "X" button or the close key); the next launch opens it.
+    pub fn close(&mut self) {
+        self.follow = None;
+    }
+
+    /// Takes a published batch of events: launches by the player open the window on the
+    /// new torpedo; the end of the followed torpedo shows the hit or moves on.
+    pub fn on_events(&mut self, events: &[SimEvent], snapshot: &Snapshot) {
+        let player = snapshot.player.as_ref().map(|p| p.id);
+        let now = snapshot.tick.seconds();
+        for e in events {
+            match &e.kind {
+                SimEventKind::TorpedoFired {
+                    shooter, torpedo, ..
+                } if Some(*shooter) == player => {
+                    let at = e.tick.seconds();
+                    self.running.push((*torpedo, at));
+                    if snapshot
+                        .units
+                        .get(torpedo.index())
+                        .is_some_and(|u| crate::effects::steam_torpedo(&u.class))
+                    {
+                        self.steam.push(*torpedo);
+                    }
+                    if self.enabled {
+                        self.follow = Some(Follow {
+                            torpedo: *torpedo,
+                            launched: at,
+                            hit: None,
+                        });
+                        self.last = None;
+                    }
+                }
+                SimEventKind::TorpedoHit {
+                    torpedo, position, ..
+                } => {
+                    let heading = self.last.map_or(0.0, |l| l.1);
+                    self.ended(
+                        *torpedo,
+                        Some(Hit {
+                            at: e.tick.seconds(),
+                            position: *position,
+                            heading,
+                        }),
+                    );
+                }
+                SimEventKind::TorpedoDud { torpedo, .. }
+                | SimEventKind::TorpedoRanOut { torpedo }
+                | SimEventKind::TorpedoPremature { torpedo, .. } => self.ended(*torpedo, None),
+                _ => {}
+            }
+        }
+        self.observe_at(snapshot, now);
+    }
+
+    /// Follows the published state: torpedoes gone without an event end too, and a hit
+    /// shown long enough gives way.
+    pub fn observe(&mut self, snapshot: &Snapshot) {
+        self.observe_at(snapshot, snapshot.tick.seconds());
+    }
+
+    fn observe_at(&mut self, snapshot: &Snapshot, now: f64) {
+        let alive = |id: UnitId| {
+            snapshot
+                .units
+                .get(id.index())
+                .is_some_and(|u| u.id == id && u.alive && !u.removed && u.kind == UnitKind::Torpedo)
+        };
+        let gone: Vec<UnitId> = self
+            .running
+            .iter()
+            .map(|r| r.0)
+            .filter(|&id| !alive(id))
+            .collect();
+        for id in gone {
+            self.ended(id, None);
+        }
+        if let Some(f) = self.follow {
+            if let Some(h) = f.hit
+                && now - h.at >= HIT_LINGER_S
+            {
+                self.next();
+            } else if f.hit.is_none()
+                && let Some(u) = snapshot.units.get(f.torpedo.index())
+                && u.id == f.torpedo
+            {
+                self.last = Some((u.position, u.heading));
+            }
+        }
+    }
+
+    /// `torpedo` left the water (with a hit to show, or not).
+    fn ended(&mut self, torpedo: UnitId, hit: Option<Hit>) {
+        self.running.retain(|r| r.0 != torpedo);
+        self.steam.retain(|&t| t != torpedo);
+        let Some(f) = self.follow.as_mut().filter(|f| f.torpedo == torpedo) else {
+            return;
+        };
+        if f.hit.is_some() {
+            return;
+        }
+        match hit {
+            Some(h) => f.hit = Some(h),
+            None => self.next(),
+        }
+    }
+
+    /// Follows the newest torpedo still running, or closes.
+    fn next(&mut self) {
+        self.last = None;
+        self.follow =
+            self.running
+                .iter()
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|&(torpedo, launched)| Follow {
+                    torpedo,
+                    launched,
+                    hit: None,
+                });
+        if !self.enabled {
+            self.follow = None;
+        }
+    }
+
+    /// The camera for the frame at simulation time `time`: `poses` are the frame's unit
+    /// poses, `origin` the render origin, `sea` the sea surface height at (x, z) of the
+    /// mission frame. `None` while closed or when the torpedo has no pose.
+    pub fn camera(
+        &self,
+        time: f64,
+        poses: &[UnitPose],
+        origin: DVec3,
+        sea: &dyn Fn(f64, f64) -> f64,
+    ) -> Option<Camera> {
+        let f = self.follow.filter(|_| self.enabled)?;
+        let fov = FOV_Y_DEG.to_radians();
+        let local = |p: DVec3| -> Vec3 { (p - origin).as_vec3() };
+        if let Some(h) = f.hit {
+            let (eye, target) = hit_shot(h.position, h.heading, sea);
+            return Some(Camera::look_at(
+                local(eye),
+                local(target),
+                fov,
+                0.2,
+                20_000.0,
+            ));
+        }
+        let pose = poses
+            .get(f.torpedo.index())
+            .filter(|p| p.id == f.torpedo)
+            .or_else(|| poses.iter().find(|p| p.id == f.torpedo))?;
+        let (eye, target) = run_shot(pose.position, pose.heading, time - f.launched, sea);
+        Some(Camera::look_at(
+            local(eye),
+            local(target),
+            fov,
+            0.1,
+            20_000.0,
+        ))
+    }
+}
+
+/// The window drawn from the layout for a `width`×`height` screen: its draw list (border
+/// and close button, without the picture), the picture's rectangle and the close
+/// button's. `None` when the layout has no such page.
+#[derive(Debug, Clone)]
+pub struct WindowLayout {
+    /// Border and close button.
+    pub list: DrawList,
+    /// Where the picture goes (the group's rectangle).
+    pub picture: Rect,
+    /// The close button.
+    pub close: Option<Rect>,
+}
+
+impl WindowLayout {
+    /// Draws the layout's event camera page for a `width`×`height` screen.
+    pub fn draw(ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
+        let page = ui.tree.find_page(PAGE)?;
+        let group = opensh_ui::hud::find::node(&ui.tree, page, GROUP)?;
+        let close = opensh_ui::hud::find::node(&ui.tree, group, CLOSE);
+        let list = ui.draw(
+            &[page],
+            Viewport::new(width, height),
+            &UiState::default(),
+            &Default::default(),
+        );
+        let rect_of = |n| {
+            list.placed
+                .iter()
+                .rev()
+                .find(|p| p.node == n)
+                .map(|p| p.rect)
+        };
+        let picture = rect_of(group)?;
+        let close = close.and_then(rect_of);
+        Some(WindowLayout {
+            list,
+            picture,
+            close,
+        })
+    }
+
+    /// The picture's size in whole pixels (at least 1×1).
+    pub fn picture_size(&self) -> (u32, u32) {
+        (
+            self.picture.w.round().max(1.0) as u32,
+            self.picture.h.round().max(1.0) as u32,
+        )
+    }
+}
+
+/// Torpedo icons at the top left of a screen `height` lines high, one per entry of
+/// `steam` (true: a steam torpedo's row, false: an electric one's).
+pub fn icons(ui: &mut Ui, steam: &[bool], height: u32) -> Vec<DrawCmd> {
+    if steam.is_empty() {
+        return Vec::new();
+    }
+    let Some(texture) = ui.textures.load(&ui.vfs, ICON) else {
+        return Vec::new();
+    };
+    let Some((tw, th)) = ui
+        .textures
+        .get(texture)
+        .map(|t| (t.width() as f32, t.height() as f32))
+    else {
+        return Vec::new();
+    };
+    let s = height as f32 / 768.0;
+    let row_h = (ICON_ROW * th).round();
+    steam
+        .iter()
+        .enumerate()
+        .map(|(i, &steam)| {
+            let row = if steam { ICON_ROWS.0 } else { ICON_ROWS.1 };
+            DrawCmd::Image {
+                texture,
+                src: Rect::new(0.0, (ICON_ROW * th * row as f32).round(), tw, row_h),
+                dst: Rect::new(
+                    ICON_AT.0 * s,
+                    (ICON_AT.1 + ICON_STEP * i as f32) * s,
+                    tw * s,
+                    row_h * s,
+                ),
+                tint: [255; 4],
+                clip: None,
+            }
+        })
+        .collect()
+}
+
+/// Ahead and starboard unit vectors of a compass heading (engine frame: north −Z, east +X).
+fn axes(heading: f64) -> (DVec3, DVec3) {
+    let (s, c) = heading.sin_cos();
+    (DVec3::new(s, 0.0, -c), DVec3::new(c, 0.0, s))
+}
+
+/// The running shot `elapsed` seconds after the launch: (eye, look-at), mission frame.
+pub fn run_shot(
+    position: DVec3,
+    heading: f64,
+    elapsed: f64,
+    sea: &dyn Fn(f64, f64) -> f64,
+) -> (DVec3, DVec3) {
+    let shot = SHOTS
+        .iter()
+        .rev()
+        .find(|s| elapsed >= s.start_s)
+        .unwrap_or(&SHOTS[0]);
+    let (ahead, right) = axes(heading);
+    let [a, r, u] = shot.eye;
+    let mut eye = position + ahead * a + right * r + DVec3::Y * u;
+    let surface = sea(position.x, position.z);
+    // Under water while the torpedo is: below the waves over the eye.
+    if position.y < surface - 0.3 {
+        eye.y = eye.y.min(sea(eye.x, eye.z) - UNDER_SURFACE_M);
+    }
+    (eye, position)
+}
+
+/// The hit shot at `impact` for a torpedo on `heading`: (eye, look-at), mission frame.
+pub fn hit_shot(impact: DVec3, heading: f64, sea: &dyn Fn(f64, f64) -> f64) -> (DVec3, DVec3) {
+    let (ahead, right) = axes(heading);
+    let [a, r, up] = HIT_EYE;
+    let mut eye = impact + ahead * a + right * r;
+    eye.y = sea(eye.x, eye.z) + up;
+    let target = DVec3::new(impact.x, sea(impact.x, impact.z) + HIT_LOOK_UP, impact.z);
+    (eye, target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_sim::Tick;
+    use opensh_sim::snapshot::{PlayerView, UnitView};
+
+    const BOAT: UnitId = UnitId(0);
+
+    fn snapshot(t: u64, torpedoes: &[(u32, bool)]) -> Snapshot {
+        let mut units = vec![UnitView {
+            id: BOAT,
+            kind: UnitKind::Submarine,
+            ..UnitView::default()
+        }];
+        for &(id, alive) in torpedoes {
+            while units.len() < id as usize {
+                let n = units.len() as u32;
+                units.push(UnitView {
+                    id: UnitId(n),
+                    ..UnitView::default()
+                });
+            }
+            units.push(UnitView {
+                id: UnitId(id),
+                kind: UnitKind::Torpedo,
+                alive,
+                position: DVec3::new(0.0, -3.0, -100.0),
+                launcher: Some(BOAT),
+                ..UnitView::default()
+            });
+        }
+        Snapshot {
+            tick: Tick(t),
+            units,
+            player: Some(PlayerView {
+                id: BOAT,
+                ..PlayerView::default()
+            }),
+            contacts: Vec::new(),
+            depth_charges: Vec::new(),
+        }
+    }
+
+    fn event(t: u64, kind: SimEventKind) -> SimEvent {
+        SimEvent {
+            tick: Tick(t),
+            kind,
+        }
+    }
+
+    fn fired(t: u64, torpedo: u32) -> SimEvent {
+        event(
+            t,
+            SimEventKind::TorpedoFired {
+                shooter: BOAT,
+                torpedo: UnitId(torpedo),
+                tube: 0,
+            },
+        )
+    }
+
+    #[test]
+    fn opens_on_launch_and_closes_at_the_end_of_the_run() {
+        let mut cam = EventCam::new(true);
+        assert!(!cam.is_open());
+        cam.on_events(&[fired(10, 1)], &snapshot(10, &[(1, true)]));
+        assert!(cam.is_open());
+        assert_eq!(cam.followed(), Some(UnitId(1)));
+        assert_eq!(cam.icons(), 1);
+        let end = event(500, SimEventKind::TorpedoRanOut { torpedo: UnitId(1) });
+        cam.on_events(&[end], &snapshot(500, &[(1, false)]));
+        assert!(!cam.is_open());
+        assert_eq!(cam.icons(), 0);
+    }
+
+    #[test]
+    fn a_hit_shows_for_a_while_then_closes() {
+        let mut cam = EventCam::new(true);
+        cam.on_events(&[fired(10, 1)], &snapshot(10, &[(1, true)]));
+        let hit = event(
+            300,
+            SimEventKind::TorpedoHit {
+                torpedo: UnitId(1),
+                target: UnitId(0),
+                position: DVec3::new(0.0, -3.0, -400.0),
+            },
+        );
+        let s = snapshot(300, &[(1, false)]);
+        cam.on_events(&[hit], &s);
+        assert!(cam.is_open() && cam.showing_hit());
+        assert_eq!(cam.icons(), 0);
+        let sea = |_: f64, _: f64| 0.0;
+        let c = cam
+            .camera(15.0, &[], DVec3::ZERO, &sea)
+            .expect("hit camera");
+        assert!(c.position.y > 0.0, "the hit is watched from above the sea");
+        let ticks_per_s = (1.0 / Tick(1).seconds()).round() as u64;
+        let later = 300 + (HIT_LINGER_S as u64 + 1) * ticks_per_s;
+        cam.observe(&snapshot(later, &[(1, false)]));
+        assert!(!cam.is_open());
+    }
+
+    #[test]
+    fn follows_the_newest_and_falls_back_to_the_others() {
+        let mut cam = EventCam::new(true);
+        cam.on_events(&[fired(10, 1)], &snapshot(10, &[(1, true)]));
+        cam.on_events(&[fired(20, 2)], &snapshot(20, &[(1, true), (2, true)]));
+        assert_eq!(cam.followed(), Some(UnitId(2)));
+        assert_eq!(cam.icons(), 2);
+        // The followed one goes (a dud): back to the other one still running.
+        let dud = event(
+            200,
+            SimEventKind::TorpedoDud {
+                torpedo: UnitId(2),
+                target: UnitId(0),
+            },
+        );
+        cam.on_events(&[dud], &snapshot(200, &[(1, true), (2, false)]));
+        assert_eq!(cam.followed(), Some(UnitId(1)));
+        // A torpedo vanishing without an event ends too.
+        cam.observe(&snapshot(210, &[(1, false), (2, false)]));
+        assert!(!cam.is_open());
+    }
+
+    #[test]
+    fn close_button_and_option() {
+        let mut cam = EventCam::new(true);
+        cam.on_events(&[fired(10, 1)], &snapshot(10, &[(1, true)]));
+        cam.close();
+        assert!(!cam.is_open());
+        assert_eq!(cam.icons(), 1, "the icon stays while the torpedo runs");
+        // The next launch opens it again.
+        cam.on_events(&[fired(20, 2)], &snapshot(20, &[(1, true), (2, true)]));
+        assert!(cam.is_open());
+        // Option off: nothing opens, no icons.
+        let mut off = EventCam::new(false);
+        off.on_events(&[fired(10, 1)], &snapshot(10, &[(1, true)]));
+        assert!(!off.is_open());
+        assert_eq!(off.icons(), 0);
+        assert!(off.icon_kinds().is_empty());
+        assert!(off.camera(1.0, &[], DVec3::ZERO, &|_, _| 0.0).is_none());
+        cam.set_enabled(false);
+        assert!(!cam.is_open());
+    }
+
+    #[test]
+    fn launches_by_others_are_ignored() {
+        let mut cam = EventCam::new(true);
+        let other = event(
+            10,
+            SimEventKind::TorpedoFired {
+                shooter: UnitId(7),
+                torpedo: UnitId(1),
+                tube: 0,
+            },
+        );
+        cam.on_events(&[other], &snapshot(10, &[(1, true)]));
+        assert!(!cam.is_open());
+        assert_eq!(cam.icons(), 0);
+    }
+
+    #[test]
+    fn the_camera_moves_around_the_torpedo_and_stays_under_water() {
+        let sea = |_: f64, _: f64| 0.0;
+        let p = DVec3::new(100.0, -3.0, -200.0);
+        // Heading north (−Z).
+        let (below, _) = run_shot(p, 0.0, 2.8, &sea);
+        let (ahead, _) = run_shot(p, 0.0, 4.9, &sea);
+        let (side, _) = run_shot(p, 0.0, 9.0, &sea);
+        assert!(below.y < p.y && below.z > p.z, "behind and below at launch");
+        assert!(ahead.z < p.z && ahead.y > p.y, "ahead and above");
+        assert!((side.x - p.x).abs() > 8.0, "from the side");
+        for e in [below, ahead, side] {
+            assert!(e.y <= -UNDER_SURFACE_M + 1e-9, "under water: {e}");
+        }
+        // A camera from the follow: relative to the render origin, looking at the torpedo.
+        let mut cam = EventCam::new(true);
+        cam.on_events(&[fired(0, 1)], &snapshot(0, &[(1, true)]));
+        let pose = UnitPose {
+            id: UnitId(1),
+            position: p,
+            heading: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+        };
+        let poses = [
+            UnitPose {
+                id: BOAT,
+                position: DVec3::ZERO,
+                heading: 0.0,
+                pitch: 0.0,
+                roll: 0.0,
+            },
+            pose,
+        ];
+        let origin = DVec3::new(90.0, 0.0, -190.0);
+        let c = cam.camera(4.9, &poses, origin, &sea).unwrap();
+        let to = (p - origin).as_vec3() - c.position;
+        assert!(c.forward().dot(to.normalize()) > 0.99);
+    }
+}

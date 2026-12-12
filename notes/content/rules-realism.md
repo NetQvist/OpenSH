@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed (preset contents, weights, and the observed 29 % / 100 % values reproduced exactly); Likely for the effect of each option |
-| **Provenance** | `data/Cfg/GameplaySettings.cfg` of `assets/{stock,oae,gwx}` parsed; sums computed; compared against the in-game screenshots described in `notes/observed/career-menus.md` and `front-end-menus.md` and the manual notes `game-modes-and-menus.md`, `torpedo-attacks.md`. |
+| **Status** | Confirmed (preset contents, weights, and the 29 % / 100 % values observed in the owner's screenshots of the original (2026-12-11) reproduced exactly); Likely for the effect of each option |
+| **Provenance** | `data/Cfg/GameplaySettings.cfg` of `assets/{stock,oae,gwx}` parsed; sums computed; compared against the owner's in-game screenshots of the original (2026-12-11) described in `notes/observed/career-menus.md` and `front-end-menus.md` and the manual notes `game-modes-and-menus.md`, `torpedo-attacks.md`. |
 | **Files** | `data/Cfg/GameplaySettings.cfg` (2399 bytes) in all three sets. |
 
 ## Layout
@@ -28,7 +28,7 @@ targets"; five 0/1 flags in that order). Booleans are lower-case `true`/`false`.
 | 9 | `NoMapUpdate` (No map contact update) | 12 | - | - | - | x | map shows no automatic contact updates |
 | 10 | `RealisticSensors` | 6 | - | x | x | x | detection with weather/noise effects (`rules-sensors.md`) |
 | 11 | `DudTorpedoes` | 4 | - | x | x | x | torpedoes can fail |
-| 12 | `RealisticReload` | 6 | - | - | x | x | historical tube reload times (manual `torpedo-attacks.md`) |
+| 12 | `RealisticReload` | 6 | - | - | x | x | historical tube reload times (manual `torpedo-attacks.md`); off at 29 %, where an observed reload took about 2 min per tube, one tube at a time (`notes/observed/sinking.md`) |
 | 13 | `NoEventCamera` | 3 | - | - | x | x | event camera disabled |
 | 14 | `NoExternalView` | 8 | - | - | - | x | no free/external camera |
 | 15 | `NoStabilizeView` | 5 | - | - | - | x | no view stabilisation |
@@ -42,7 +42,7 @@ weights sum to exactly 100 in all three sets.
 - **Realism 29 % is the "Normal" preset.** `career-menus.md` saw the default state 5 ticks = 29 %
   (limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes); the data
   gives exactly those five options with weights 5+6+8+6+4 = 29. Realistic = all 17 = 100 %; Easy = 0 %
-  (the observed all-empty state with a confirmation prompt). This resolves the open question of the
+  (the all-empty state with a confirmation prompt, observed in the owner's screenshots of the original (2026-12-11, `career-menus.md`). This resolves the open question of the
   weights and of the NORMAL set; **HARD** is the 12 options marked above (71 %).
 - Weight per option is the percentage shown in the UI; the largest are manual targeting (15), no map
   update (12), repair time / external view (8).

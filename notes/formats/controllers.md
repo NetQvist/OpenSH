@@ -1177,6 +1177,25 @@ viewport (Likely); the stock UZO viewport is wider than tall (the binocular fram
 stock magnifications match the manual's reticle table (1×/1.5× and 4×/6× periscope, 7× UZO;
 `notes/manual/torpedo-attacks.md`).
 
+The surfaced station camera nodes (decoded 2026-12-12; the station's `.cam` `Camera` index
+and the boat model's camera dummies pick them; values along the node's single-child chain
+`CameraParams`, `Optical`, `RestrictedRotation` `Elevation`, `AxisRotation` axis 0):
+
+| Node | Stock | OAE | GWX |
+|---|---|---|---|
+| `_Dummy_Cam_ConningDeck` (5) | look −30..90 | look ±90, `FreeMove` | look ±90 |
+| `_Dummy_Cam_DeckGun` (7) | zoom 1, 2, 4; elevation −10..70 | zoom 1, 2, 4; ±90 | zoom 1, 5; ±90 |
+| `_Dummy_Cam_DeckGunZoom` (17) | zoom 1, 2, 4; `MoveCannon` range 500..20000 step 10 | zoom 1, 2, 4 | zoom 1, 5; angle 95 with a viewport (left 0.12, right 0.57, top 0.94) |
+| `_Dummy_Cam_AA20mmPortGun`/`StarbGun` (10, 11) | zoom 1, 2; elevation −10..60 | zoom 1, 2; ±90 | zoom 1, 2; ±90 |
+| `_Dummy_Cam_AA37mmGun` (9) | zoom 1, 2, 4; elevation −10..70 | zoom 1, 2, 4; ±90 | zoom 1, 2, 4; ±90 |
+
+`CameraParams.AngularAngle` on all of them: stock 75, OAE 69, GWX 72 (GWX's sight camera
+95); `ClipDistance` 0.1.
+
+On the type VIIC model the dummies are `Dummy_Turm7c_…_conning_deck…` (the bridge, looking
+forward), `DMY_88mm_UDeck_Gun_High_Camera` and `…_ZoomCamera` (forward), and
+`DMY_20mmShield_Single_UFlak_High_Camera` (axis aft) under the tower's `cfg#A01…` node.
+
 #### `ParticleGenerator`
 
 Full particle emitter (schema below). Revision 1001 headers (112 bodies) are exactly the bodies with `DepthTestBias`, `UseInteriorStencilTest`, `TimeToStart`. `OverLife` = curve of (time, value) f32 keys.

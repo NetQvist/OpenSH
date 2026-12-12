@@ -92,17 +92,18 @@ fn speed_factor(speed: f32) -> f32 {
 }
 
 /// Half width (m) of the trail at age `a` (s), `d` metres behind the stern. A surface
-/// hull's strip starts about three beams wide, as wide as the foam band round the hull it
-/// continues (at most a beam plus 20 m), and spreads by another 1.2 beams (at most 11 m)
-/// over its life: the data's strip texture is full width from about a third of its
-/// length; observed, the band of white water round the hull runs on into a broad soft
-/// trail at about its width, narrower relative to the big ships.
+/// hull's strip starts about two and a half beams wide, as wide as the foam band round the
+/// hull it continues (its band is about half a beam each side amidships, wider aft), and
+/// spreads by another 1.2 beams (at most 11 m) over its life: the data's strip texture is
+/// full width from about a third of its length; observed, the band of white water round
+/// the hull runs on into a soft trail widening slowly to two or three beams, narrower
+/// relative to the big ships (`notes/observed/wake.md`).
 pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32) -> f32 {
     let d = d.max(0.0);
     match w.kind {
         WakeKind::Hull => {
             let f = a.max(0.0) / strip_time(w.length);
-            0.5 * w.beam + w.beam.min(9.0) * (1.1 + 0.6 * (1.0 - (-f / 0.3).exp()))
+            0.5 * w.beam + w.beam.min(9.0) * (0.75 + 0.6 * (1.0 - (-f / 0.3).exp()))
         }
         WakeKind::Submerged { .. } => 0.5 * w.beam * (1.5 + 1.2 * (d / w.length).powf(0.4)),
         WakeKind::Bubbles { .. } => 0.4 + 0.12 * d.sqrt(),
@@ -179,9 +180,16 @@ fn stern_trail(w: &OwnedWake) -> Vec<(Vec2, f32, f32, f32)> {
         }
         return out;
     }
-    let mut prev_centre = Vec2::new(w.position.x, w.position.z);
+    let centre = Vec2::new(w.position.x, w.position.z);
+    let mut prev_centre = centre;
     let mut prev = (stern, 0.0f32, 0.0f32);
     for p in &w.trail {
+        // A sample not astern of the hull's centre now (a frame drawn between two
+        // simulation steps can be given the newer step's position, a track can be stale):
+        // skipped, or its stern point would lie beside the hull or ahead of the bow.
+        if out.len() == 1 && (p.position - centre).dot(forward) > -0.05 * half {
+            continue;
+        }
         // The hull pointed from this point towards the newer one.
         let dir = (prev_centre - p.position)
             .try_normalize()
@@ -295,8 +303,21 @@ pub(crate) fn pack_patches(u: &mut WakeUniforms, patches: &[Patch], camera: Vec3
 
 /// Hulls whose wash is drawn as particles (the nearest).
 const MAX_WASH_HULLS: usize = 8;
-/// No wash particles beyond this distance from the camera (m): the sea foam carries it.
-const WASH_RANGE: f32 = 2500.0;
+/// No wash particles beyond this distance from the camera (m): the sea foam carries it
+/// (a 2 m puff is about a pixel there at 1080 lines).
+const WASH_RANGE: f32 = 1500.0;
+/// Full particle detail up to this distance from the camera (m); beyond it the count falls
+/// with distance (each puff stretched along the hull to keep the cover), at least
+/// [`WASH_MIN_DETAIL`] of it.
+const WASH_FULL_DETAIL: f32 = 180.0;
+const WASH_MIN_DETAIL: f32 = 0.2;
+
+/// Share of a hull's wash particles drawn at `distance` m from the camera (level of
+/// detail): 1 near, falling as `WASH_FULL_DETAIL / distance` (a puff's size on screen),
+/// never below [`WASH_MIN_DETAIL`].
+pub(crate) fn wash_detail(distance: f32) -> f32 {
+    (WASH_FULL_DETAIL / distance.max(1.0)).clamp(WASH_MIN_DETAIL, 1.0)
+}
 
 /// White water thrown up along a surface hull as particle groups, one per hull
 /// (`documentation/rendering.md`, "Wakes", "Hull wash"): foam heaped against the sides
@@ -305,7 +326,9 @@ const WASH_RANGE: f32 = 2500.0;
 /// 15 kn, at most half the beam), so a low casing goes awash at
 /// speed and a high freeboard does not, and a small spray at the stem. The puffs move aft
 /// with the water past the hull and sit on the sea surface (`surface(x, z)`, render
-/// frame). Stateless: puffs are numbered by emission slot like the other particles.
+/// frame). Nothing reaches ahead of the stem. Fewer, longer puffs far from the camera
+/// ([`wash_detail`]). Stateless: puffs are numbered by emission slot like the other
+/// particles.
 pub(crate) fn wash(
     wakes: &[OwnedWake],
     time: f64,
@@ -313,30 +336,49 @@ pub(crate) fn wash(
     camera: Vec3,
     surface: &dyn Fn(f32, f32) -> f32,
 ) -> Vec<Vec<Particle>> {
-    let mut near: Vec<(usize, &OwnedWake)> = wakes
+    let mut near: Vec<(usize, &OwnedWake, f32)> = wakes
         .iter()
         .enumerate()
         .filter(|(_, w)| matches!(w.kind, WakeKind::Hull) && w.speed > 1.0)
-        .filter(|(_, w)| {
-            Vec2::new(w.position.x - camera.x, w.position.z - camera.z).length()
-                < WASH_RANGE + w.length
+        .map(|(i, w)| {
+            let d = Vec2::new(w.position.x - camera.x, w.position.z - camera.z).length();
+            // Distance to the nearest point of the hull, roughly.
+            (
+                i,
+                w,
+                (d - 0.5 * w.length).max(0.0).hypot(camera.y - w.position.y),
+            )
         })
+        .filter(|(_, _, d)| *d < WASH_RANGE)
         .collect();
-    near.sort_by(|a, b| {
-        a.1.position
-            .distance_squared(camera)
-            .total_cmp(&b.1.position.distance_squared(camera))
-            .then(a.0.cmp(&b.0))
-    });
+    near.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
     near.truncate(MAX_WASH_HULLS);
     near.into_iter()
-        .map(|(i, w)| {
+        .map(|(i, w, d)| {
             let mut group = Vec::new();
-            hull_wash(w, i as u32, time, density, surface, &mut group);
+            hull_wash(
+                w,
+                i as u32,
+                time,
+                density,
+                wash_detail(d),
+                surface,
+                &mut group,
+            );
             group
         })
         .filter(|g| !g.is_empty())
         .collect()
+}
+
+/// Width (m) of the foam band outboard of the waterline `x` metres behind the stem at foam
+/// strength `strength` (as the ocean shader's side wash, without its ragged edge): about
+/// half a beam amidships at standard speed (`notes/observed/wake.md`), more aft.
+fn band_margin(w: &OwnedWake, x: f32, strength: f32) -> f32 {
+    let l = w.length;
+    let along = (x / l).clamp(0.0, 1.0);
+    let entry = 0.25 + 0.75 * smoothstep(0.0, 0.15 * l, x);
+    w.beam.min(9.0) * (0.45 + 0.4 * along) * entry * (0.4 + 0.6 * strength.min(1.0))
 }
 
 /// Waterline half breadth `x` metres behind the stem (as the ocean shader's side wash).
@@ -352,6 +394,7 @@ fn hull_wash(
     index: u32,
     time: f64,
     density: f32,
+    detail: f32,
     surface: &dyn Fn(f32, f32) -> f32,
     out: &mut Vec<Particle>,
 ) {
@@ -367,75 +410,81 @@ fn hull_wash(
     let height = (1.2 * v * v / (2.0 * G)).min(0.5 * w.beam).min(4.0);
     let seed = hash_triple(w.length.to_bits(), w.beam.to_bits(), index);
     let at = |x: f32, y: f32| bow - fwd * x + side * y;
-    // Foam heaped against the sides: per side a sheet of white water (billboards
-    // stretched along the hull) and two lanes of lower, looser puffs spread over the foam
-    // band outboard of it (denser near the hull).
+    // Foam heaped against the sides: per side a sheet of white water against the hull
+    // (billboards stretched along it) and a lane of low, looser puffs over the inner part
+    // of the foam band outboard (the band itself is the sea's foam). Far away fewer puffs,
+    // each stretched over the gap.
     let spacing = (0.2 * w.beam).max(1.2);
+    let rate = density.max(0.1) * detail;
+    let gap = spacing / detail;
     let life = 1.6 * l / v;
-    let interval = spacing / v / density.max(0.1);
+    let interval = spacing / v / rate;
     let count = ((life / interval).ceil() as u32 + 1).min(400);
-    for lane in 0..6u32 {
+    // Half the largest puff of the lanes: their front edges stay behind the stem.
+    let front = 0.5 * (1.3 * height).max(0.52 + 0.52 * height).max(0.5);
+    for lane in 0..4u32 {
         let sign = if lane % 2 == 0 { 1.0 } else { -1.0 };
         let outer = lane >= 2;
         // Lanes start at different phases so the puffs do not line up across the hull.
-        let phase = f64::from(lane) * (1.0 / 6.0) * f64::from(interval);
+        let phase = f64::from(lane) * 0.25 * f64::from(interval);
         for (k, a) in emitted(time + phase, interval, life, count) {
             let r = |j| rand3(seed ^ lane.wrapping_mul(0x9e37_79b9), k, j);
-            let x = v * a - 0.02 * l + spacing * (r(0) - 0.5);
-            let along = (x / l).clamp(0.0, 1.0);
+            // Half length of the puff along the hull; its front end starts at the stem.
+            let half = if outer {
+                (0.6 + 0.5 * r(5)) * gap
+            } else {
+                (1.2 + 0.5 * r(3)) * gap
+            };
+            let x = v * a + half + front + 0.5 * spacing * r(0);
             // Highest at the stem, low amidships, a little up again at the stern quarter.
             let profile = (1.0 - smoothstep(0.0, 0.25 * l, x)) * 0.3
                 + 0.7
                 + 0.2 * smoothstep(0.6 * l, 0.95 * l, x);
-            let entry = 0.25 + 0.75 * smoothstep(0.0, 0.15 * l, x);
-            let margin = w.beam.min(9.0) * (0.8 + 0.8 * along) * entry * (0.4 + 0.6 * strength);
+            let margin = band_margin(w, x, strength);
             let fade = smoothstep(0.0, 0.25, a) * (1.0 - smoothstep(1.0 * l, 1.6 * l, x));
             let breadth = half_breadth(w, x);
+            let dir = -fwd * half;
             if outer {
-                // Spread over the foam band beside the hull, denser and higher near it.
+                // Over the inner half of the foam band, denser near the hull; low and flat.
                 let out_share = r(1) * r(1);
-                let off = breadth + 0.2 + margin * (0.05 + 0.9 * out_share);
+                let size = (0.4 + 0.4 * height * profile).min(0.3 * w.beam) * (0.7 + 0.6 * r(3));
+                let off = breadth + 0.5 * size + 0.5 * margin * out_share;
                 let rise = 0.3 * height * profile * (0.4 + 0.6 * r(2)) * (1.0 - 0.6 * out_share);
                 let xz = at(x, sign * off);
-                // Flat: a low sheet stretched along the hull, not a billowing puff.
-                let size = (0.5 + 0.5 * height * profile).min(0.35 * w.beam) * (0.7 + 0.6 * r(3));
-                // Above the water by a third of its height at least (soft particles fade
-                // where they meet the sea).
-                let lift = (0.4 * rise).max(0.3 * size);
+                // Just above the water (soft particles fade where they meet the sea).
+                let lift = (0.3 * rise).max(0.25 * size);
                 let pos = Vec3::new(xz.x, surface(xz.x, xz.y) + lift, xz.y);
                 let mut p = Particle::new(pos, size, SpriteLayer::Puff);
-                let dir = -fwd * (0.8 + 0.8 * r(5)) * spacing.max(0.4 * margin);
                 p.streak = Vec3::new(dir.x, 0.0, dir.y);
-                p.albedo = Vec3::splat(0.9);
-                p.opacity = 0.65 * strength * fade * (1.0 - 0.6 * out_share);
+                p.albedo = Vec3::splat(0.95);
+                p.opacity = 0.5 * strength * fade * (1.0 - 0.6 * out_share);
                 p.forward = 0.5;
-                p.extinction = 0.1;
+                p.extinction = 0.05;
                 p.rotation = TAU * r(4);
                 out.push(p);
             } else {
-                let off = breadth + 0.15 + 0.25 * margin * r(1);
                 let rise = height * profile * (0.5 + 0.5 * r(2));
-                let xz = at(x, sign * off);
-                // A sheet: as tall as the water climbs, three to four spacings long.
+                // A sheet: as tall as the water climbs, its inner edge on the waterline.
                 let size = (1.3 * rise).max(0.5);
+                let off = breadth + 0.1 * size + 0.15 * margin * r(1);
+                let xz = at(x, sign * off);
                 let pos = Vec3::new(
                     xz.x,
                     surface(xz.x, xz.y) + (0.45 * rise).max(0.3 * size),
                     xz.y,
                 );
                 let mut p = Particle::new(pos, size, SpriteLayer::Spray);
-                let dir = -fwd * (1.6 + 0.6 * r(3)) * spacing;
                 p.streak = Vec3::new(dir.x, 0.0, dir.y);
-                p.albedo = Vec3::splat(0.85);
+                p.albedo = Vec3::splat(0.9);
                 p.opacity = 0.8 * strength * fade;
                 p.forward = 0.5;
-                p.extinction = 0.1;
+                p.extinction = 0.08;
                 out.push(p);
             }
         }
     }
     // Spray at the stem: drops thrown up and out, left behind as the hull runs on.
-    let (interval, life) = (0.06 / density.max(0.1), 1.0);
+    let (interval, life) = (0.06 / rate, 1.0);
     let count = (life / interval).ceil() as u32 + 1;
     let up = (2.0 * G * 0.3 * height).sqrt();
     for (k, a) in emitted(time, interval, life, count) {
@@ -446,12 +495,14 @@ fn hull_wash(
         if y < -0.2 {
             continue;
         }
-        let x = v * a + 0.03 * l * r(2);
+        let size = (0.4 + 0.3 * height) * (0.7 + 0.6 * r(4)) * (1.0 + a);
+        // Its front edge at the stem at the earliest.
+        let x = v * a + 0.03 * l * r(2) + 0.5 * size;
         let off = half_breadth(w, x) + 0.3 + (0.5 + 1.5 * r(3)) * a * up;
         let xz = at(x, sign * off);
         let mut p = Particle::new(
             Vec3::new(xz.x, surface(xz.x, xz.y) + y.max(0.0), xz.y),
-            (0.4 + 0.3 * height) * (0.7 + 0.6 * r(4)) * (1.0 + a),
+            size,
             SpriteLayer::Spray,
         );
         p.albedo = Vec3::splat(0.85);
@@ -485,9 +536,9 @@ mod tests {
         let w = hull(8.0);
         let t = strip_time(w.length);
         assert!(trail_half_width(&w, 0.0, 0.0) < trail_half_width(&w, t, 500.0));
-        // About two beams wide at the stern, about three at the end of the strip.
-        assert!((trail_half_width(&w, 0.0, 0.0) - 1.6 * w.beam).abs() < 1e-4);
-        assert!(trail_half_width(&w, t, 0.0) < 2.3 * w.beam);
+        // About two and a half beams wide at the stern, under four at the end of the strip.
+        assert!((trail_half_width(&w, 0.0, 0.0) - 1.25 * w.beam).abs() < 1e-4);
+        assert!(trail_half_width(&w, t, 0.0) < 1.9 * w.beam);
         // White at the stern of a fast hull, fading over the strip time, then faint.
         assert!(trail_intensity(&w, 0.0, w.speed) > 1.0);
         assert!(trail_intensity(&w, 0.5 * t, w.speed) < 0.6);
@@ -568,6 +619,119 @@ mod tests {
             a[0].iter().all(|p| p.pos.z > bow_z - 3.0),
             "ahead of the stem"
         );
+    }
+
+    /// Along-hull distance behind the stem and signed lateral offset of a render-frame
+    /// point (x, z) for the hull `w`.
+    fn hull_frame(w: &OwnedWake, p: Vec2) -> (f32, f32) {
+        let fwd = heading_forward(w.heading);
+        let side = Vec2::new(-fwd.y, fwd.x);
+        let bow = Vec2::new(w.position.x, w.position.z) + fwd * (0.5 * w.length);
+        let q = p - bow;
+        (-q.dot(fwd), q.dot(side))
+    }
+
+    #[test]
+    fn wash_hugs_the_hull_and_stays_behind_the_stem() {
+        let flat = |_: f32, _: f32| 0.0;
+        for speed in [2.6, 5.7, 7.7] {
+            for heading in [0.0, 1.1] {
+                let w = OwnedWake {
+                    heading,
+                    ..hull(speed)
+                };
+                let cam = w.position + Vec3::new(20.0, 15.0, 0.0);
+                for time in [40.0, 41.3, 77.7] {
+                    let g = wash(std::slice::from_ref(&w), time, 1.0, cam, &flat);
+                    let ps: Vec<&Particle> =
+                        g.iter().flatten().filter(|p| p.opacity > 0.01).collect();
+                    assert!(!ps.is_empty());
+                    let fwd = heading_forward(heading);
+                    for p in &ps {
+                        // The front edge of each puff (streak and size) behind the stem.
+                        let (x, _) = hull_frame(&w, Vec2::new(p.pos.x, p.pos.z));
+                        let reach = Vec2::new(p.streak.x, p.streak.z).dot(fwd).abs();
+                        assert!(
+                            x - reach - 0.5 * p.size > -0.05,
+                            "{speed} m/s: puff reaches {:.2} m ahead of the stem",
+                            -(x - reach - 0.5 * p.size)
+                        );
+                    }
+                    // White water against the waterline on both sides from the shoulders
+                    // to the quarter: a puff whose inner edge is on the hull's waterline
+                    // (within 0.5 m) in every tenth of the length.
+                    for station in 1..9 {
+                        let (lo, hi) = (0.1 * station as f32, 0.1 * (station + 1) as f32);
+                        for sign in [-1.0f32, 1.0] {
+                            let hit = ps.iter().any(|p| {
+                                let (x, y) = hull_frame(&w, Vec2::new(p.pos.x, p.pos.z));
+                                let reach = Vec2::new(p.streak.x, p.streak.z).dot(fwd).abs();
+                                x + reach >= lo * w.length
+                                    && x - reach <= hi * w.length
+                                    && y * sign > 0.0
+                                    && y.abs() - 0.5 * p.size <= half_breadth(&w, x) + 0.5
+                            });
+                            assert!(hit, "{speed} m/s, time {time}: gap at {lo} L, side {sign}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wash_thins_out_with_distance() {
+        let flat = |_: f32, _: f32| 0.0;
+        let w = hull(6.0);
+        let count = |d: f32| -> usize {
+            let cam = w.position + Vec3::new(d, 10.0, 0.0);
+            wash(std::slice::from_ref(&w), 60.0, 1.0, cam, &flat)
+                .iter()
+                .map(Vec::len)
+                .sum()
+        };
+        let (near, mid, far) = (count(60.0), count(600.0), count(1400.0));
+        assert!(
+            near > 2 * mid && mid >= far && far > 0,
+            "{near} {mid} {far}"
+        );
+        assert_eq!(count(3000.0), 0, "the sea's foam alone far away");
+        assert_eq!(wash_detail(10.0), 1.0);
+        assert!((wash_detail(10_000.0) - WASH_MIN_DETAIL).abs() < 1e-6);
+    }
+
+    #[test]
+    fn trail_never_starts_ahead_of_the_stern() {
+        // The newest sample is ahead of the hull's centre (a frame drawn between two
+        // simulation steps given the newer step's position): skipped. The strip starts on
+        // the centre line at the stern, as wide as the hull at least, and runs astern.
+        let mut w = hull(6.0);
+        let centre = Vec2::new(w.position.x, w.position.z);
+        w.trail = std::iter::once(TrailPoint {
+            position: centre + Vec2::new(0.0, -3.0),
+            age: 0.5,
+        })
+        .chain((1..30).map(|i| TrailPoint {
+            position: centre + Vec2::new(0.0, 30.0 * i as f32),
+            age: 5.0 * i as f32,
+        }))
+        .collect();
+        let t = stern_trail(&w);
+        let (sx, sy) = hull_frame(&w, t[0].0);
+        assert!((sx - w.length).abs() < 1e-3 && sy.abs() < 1e-3);
+        assert!(trail_half_width(&w, 0.0, 0.0) > 0.5 * w.beam + 1.0);
+        for p in &t[1..] {
+            let (x, y) = hull_frame(&w, p.0);
+            assert!(x > w.length, "a trail point {x:.1} m behind the stem");
+            assert!(y.abs() < 1e-3);
+        }
+        let (u, n) = pack(std::slice::from_ref(&w), Vec3::ZERO, false);
+        assert_eq!(n, 1);
+        let fwd = heading_forward(w.heading);
+        let bow = centre + fwd * (0.5 * w.length);
+        for p in &u.points[..t.len()] {
+            assert!((Vec2::new(p[0], p[1]) - bow).dot(fwd) < -0.99 * w.length);
+        }
     }
 
     #[test]

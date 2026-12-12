@@ -186,6 +186,9 @@ pub struct PagePlacement {
     /// Anchor per top-level piece (HUD pages; empty for screen pages).
     anchors: HashMap<NodeIndex, Anchor>,
     viewport: Viewport,
+    /// Set for a corner overlay ([`PagePlacement::in_corner_of`]): the page's top-left on
+    /// the screen; positions are then `origin + pos * scale` on both axes.
+    origin: Option<(f32, f32)>,
 }
 
 impl PagePlacement {
@@ -248,6 +251,29 @@ impl PagePlacement {
             content,
             anchors,
             viewport,
+            origin: None,
+        }
+    }
+
+    /// Places a screen page whose canvas is smaller than `stage`'s (a strip or caption page
+    /// stacked over a larger page, e.g. the main menu's scrolling-text page, laid out on
+    /// the stock 1024x768 canvas while the page below is 1920x1080): at the stage's
+    /// scale, in the stage's bottom-left corner. Ours; observed: the text line then lies
+    /// on the paper strip of the mods' backgrounds, whose right end is the line's x.
+    pub fn in_corner_of(tree: &UiTree, page: NodeIndex, stage: &PagePlacement) -> PagePlacement {
+        let canvas = tree.canvas(page);
+        let scale = stage.scale;
+        let (w, h) = (canvas.width * scale, canvas.height * scale);
+        let content = Rect::new(stage.content.x, stage.content.bottom() - h, w, h);
+        PagePlacement {
+            page,
+            canvas,
+            mode: PageMode::Screen,
+            scale,
+            content,
+            anchors: HashMap::new(),
+            viewport: stage.viewport,
+            origin: Some((content.x, content.y)),
         }
     }
 
@@ -266,6 +292,9 @@ impl PagePlacement {
     /// Maps a canvas rectangle of `node` to the screen.
     pub fn to_screen(&self, rect: &Rect, anchor: Anchor) -> Rect {
         let s = self.scale;
+        if let Some((ox, oy)) = self.origin {
+            return Rect::new(ox + rect.x * s, oy + rect.y * s, rect.w * s, rect.h * s);
+        }
         let place = |pos: f32, total: f32, screen: f32, a: Align| match a {
             Align::Start => pos * s,
             Align::End => screen - (total - pos) * s,

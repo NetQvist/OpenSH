@@ -40,6 +40,7 @@ use crate::sea::SeaGrids;
 use crate::sinking::{ShipsBuffers, SinkModel};
 use crate::view::ViewFrame;
 
+pub mod guns;
 pub mod weapons;
 
 pub use weapons::{WeaponKind, WeaponPose, weapon_poses};
@@ -112,6 +113,8 @@ pub struct HullShape {
     pub uzo: Option<Vec3>,
     /// The bridge watch position (`…Watch…` mount point), if the model has one.
     pub watch: Option<Vec3>,
+    /// The surfaced stations' eyes (bridge, deck gun, flak; [`crate::station_eye`]).
+    pub stations: crate::station_eye::StationEyes,
 }
 
 impl HullShape {
@@ -126,6 +129,7 @@ impl HullShape {
             funnels: Vec::new(),
             uzo: None,
             watch: None,
+            stations: Default::default(),
         }
     }
 
@@ -150,6 +154,7 @@ impl HullShape {
             funnels: model.funnels().iter().map(|f| f.outlet).collect(),
             uzo: uzo_eye(model).or_else(|| mount(&|n| n == "dmy_uzo")),
             watch: mount(&|n| n.starts_with("dmy") && n.contains("watch")),
+            stations: crate::station_eye::StationEyes::of(model),
         }
     }
 }
@@ -355,6 +360,8 @@ struct LoadedModel {
     scene: UploadedScene,
     shape: HullShape,
     propellers: Vec<Propeller>,
+    /// Gun mounts that train and elevate.
+    guns: Vec<guns::GunRig>,
     /// Per scene instance (empty: every instance is drawn as is).
     roles: Vec<Role>,
     sink: SinkModel,
@@ -365,6 +372,7 @@ struct BuiltModel {
     scene: SceneDesc,
     shape: HullShape,
     propellers: Vec<Propeller>,
+    guns: Vec<guns::GunRig>,
     roles: Vec<Role>,
     sink: SinkModel,
 }
@@ -377,6 +385,14 @@ const SCREW_LOAD_ACCEL: f64 = 0.15;
 const SCREW_LOAD_DECAY: f64 = 4.0;
 /// Screws farther than this from the camera get no wash (m). *Our choice*.
 const SCREW_WASH_RANGE: f64 = 1500.0;
+/// Unit models load when a unit comes within this horizontal distance of the focus (the
+/// camera), m. *Our choice*: beyond the clearest weather's visibility (20 km) with a margin a
+/// ship at 20 kn needs over 15 game minutes to cross (`documentation/architecture.md`,
+/// "Memory").
+pub const MODEL_LOAD_RANGE: f64 = 30_000.0;
+/// A model is released when no unit using it is within this distance of the focus, m
+/// (hysteresis over [`MODEL_LOAD_RANGE`]). *Our choice*.
+pub const MODEL_KEEP_RANGE: f64 = 40_000.0;
 
 /// Shaft angles of every unit's propellers, advanced with simulation time, and how hard
 /// each unit's screws work (from its acceleration).
@@ -457,6 +473,8 @@ pub struct DrawOptions<'a> {
     pub ships: Option<&'a ShipsBuffers>,
     /// Debris pieces (render frame), lifted onto the waves of the sea.
     pub debris: &'a [DebrisPiece],
+    /// The gun mounts' lays ([`guns::GunAims`]; `None`: guns at rest).
+    pub guns: Option<&'a guns::GunAims>,
 }
 
 /// Loads unit models and builds the draw list.
@@ -477,6 +495,11 @@ pub struct World {
     sprites: Vec<DataSprite>,
     cache: AssetCache,
     options: UnitOptions,
+    /// Where models stream around (mission frame); `None`: every unit's model loads.
+    focus: Option<DVec3>,
+    /// Hull shape and sinking setup of models released for distance (kept: small, and the
+    /// effects of far units still use them).
+    released: HashMap<String, (HullShape, SinkModel)>,
 }
 
 fn placeholder(label: &str, half: Vec3, color: Vec4) -> SceneDesc {
@@ -513,6 +536,7 @@ fn load_model(
     let placed = importer.add_model(&model, Mat4::IDENTITY);
     let shape = HullShape::of(&model);
     let props = propellers(&model, &placed.parts, false);
+    let gun_rigs = guns::GunRig::of(&model, &placed.parts);
     let mut roles = Vec::new();
     let mut sink = SinkModel {
         break_z: shape.centre.z,
@@ -550,10 +574,13 @@ fn load_model(
         };
     }
     let scene = importer.finish();
+    let texture_bytes: usize = scene.textures.iter().map(|t| t.pixels.len()).sum();
     tracing::info!(
-        "loaded {path}: {} parts, {} triangles, {} propeller part(s), {} funnel(s), UZO {:?}, watch {:?}, hull halves {} in {:.2?}",
+        "loaded {path}: {} parts, {} triangles, {} textures ({:.1} MB), {} propeller part(s), {} funnel(s), UZO {:?}, watch {:?}, hull halves {} in {:.2?}",
         model.parts.len(),
         model.triangle_count(),
+        scene.textures.len(),
+        texture_bytes as f64 / 1e6,
         props.len(),
         shape.funnels.len(),
         shape.uzo,
@@ -565,6 +592,7 @@ fn load_model(
         scene,
         shape,
         propellers: props,
+        guns: gun_rigs,
         roles,
         sink,
     })
@@ -593,6 +621,7 @@ fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltModel {
         },
         shape,
         propellers: props,
+        guns: Vec::new(),
         roles: Vec::new(),
     }
 }
@@ -603,6 +632,7 @@ fn upload(renderer: &mut Renderer, m: BuiltModel) -> Result<LoadedModel> {
         scene: renderer.upload_scene(&m.scene)?,
         shape: m.shape,
         propellers: m.propellers,
+        guns: m.guns,
         roles: m.roles,
         sink: m.sink,
     })
@@ -724,7 +754,54 @@ impl World {
                 date: Some(date),
                 ..UnitOptions::default()
             },
+            focus: None,
+            released: HashMap::new(),
         })
+    }
+
+    /// Streams unit models around `focus` (mission frame, usually the camera): only units
+    /// within [`MODEL_LOAD_RANGE`] need their model ([`World::is_prepared`]), and
+    /// [`World::release_far`] frees models with no unit within [`MODEL_KEEP_RANGE`]. `None`
+    /// (the default) loads every unit's model.
+    pub fn set_focus(&mut self, focus: Option<DVec3>) {
+        self.focus = focus;
+    }
+
+    /// True if `unit` is within `range` of the focus (always without one).
+    fn near(&self, unit: &UnitView, range: f64) -> bool {
+        self.focus.is_none_or(|f| {
+            let d = unit.position - f;
+            d.x * d.x + d.z * d.z <= range * range
+        })
+    }
+
+    /// Frees the models of units no longer near the focus: a model goes when no unit using
+    /// it is within [`MODEL_KEEP_RANGE`]; it loads again when one comes within
+    /// [`MODEL_LOAD_RANGE`]. Its hull shape stays. Returns the models released.
+    pub fn release_far(&mut self, renderer: &mut Renderer, units: &[UnitView]) -> usize {
+        if self.focus.is_none() {
+            return 0;
+        }
+        let keep: std::collections::HashSet<&str> = units
+            .iter()
+            .filter(|u| !u.removed && u.kind != UnitKind::Torpedo)
+            .filter(|u| self.near(u, MODEL_KEEP_RANGE))
+            .map(|u| u.model.as_str())
+            .collect();
+        let far: Vec<String> = self
+            .models
+            .iter()
+            .filter(|(k, m)| m.is_some() && !keep.contains(k.as_str()))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in &far {
+            if let Some(Some(m)) = self.models.remove(k) {
+                tracing::debug!("model released (far): {k}");
+                renderer.release_scene(m.scene);
+                self.released.insert(k.clone(), (m.shape, m.sink));
+            }
+        }
+        far.len()
     }
 
     /// Loads and uploads every model of `units` not loaded yet (a torpedo: its class's
@@ -835,6 +912,7 @@ impl World {
     pub fn is_prepared(&self, unit: &UnitView) -> bool {
         unit.removed
             || unit.model.is_empty()
+            || !self.near(unit, MODEL_LOAD_RANGE)
             || if unit.kind == UnitKind::Torpedo {
                 !unit.alive || self.weapons.contains_key(&torpedo_key(unit))
             } else {
@@ -892,7 +970,10 @@ impl World {
             },
             _ => match self.models.get(&unit.model) {
                 Some(Some(m)) => m.shape.clone(),
-                _ => HullShape::from_half_extents(FALLBACK_HALF),
+                _ => match self.released.get(&unit.model) {
+                    Some((shape, _)) => shape.clone(),
+                    None => HullShape::from_half_extents(FALLBACK_HALF),
+                },
             },
         }
     }
@@ -1029,8 +1110,16 @@ impl World {
                 _ => match self.models.get(&unit.model) {
                     Some(Some(m)) => {
                         let ship = options.ships.and_then(|s| s.get(unit.id));
+                        let first = out.len();
                         push_spinning(out, m, transform, ship, angle);
+                        let lays = options.guns.and_then(|g| g.of(unit.id));
+                        if let Some(lays) = lays.filter(|_| !ship.is_some_and(|s| s.broken())) {
+                            let rest = &m.scene.instances;
+                            guns::pose_instances(out, first, rest, &m.guns, lays, transform);
+                        }
                     }
+                    // Not loaded because it is far from the focus: not drawn.
+                    None if !self.near(unit, MODEL_LOAD_RANGE) => {}
                     _ => push_scene(out, &self.fallback, transform),
                 },
             }

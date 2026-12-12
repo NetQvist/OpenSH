@@ -55,6 +55,9 @@ struct Args {
     /// Keep modal pop-up groups visible (hidden by default).
     #[arg(long)]
     show_modals: bool,
+    /// Let this many seconds of menu time pass (the ticker's position).
+    #[arg(long, default_value_t = 0.0)]
+    tick: f32,
     /// List the pages and exit.
     #[arg(long)]
     list: bool,
@@ -210,6 +213,7 @@ fn main() -> Result<()> {
     let [_, r, g, b] = bg.to_be_bytes();
 
     let mut state = UiState::default();
+    state.tick(args.tick);
     if !args.show_modals {
         for &p in &pages {
             state.hide_modal_groups(&ui.tree, p);

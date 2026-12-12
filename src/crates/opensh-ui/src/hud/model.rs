@@ -248,6 +248,58 @@ pub struct TdcModel {
     pub run_time: Option<f32>,
 }
 
+/// The optics' target card (the notepad sheet `SolParams`: SHIP, RANGE, ANGLE ON BOW,
+/// SPEED). With assisted targeting it is the crew's estimate of the ship under the
+/// crosshair, or of the locked one, filled before any lock (observed by an agent playing the
+/// original stock game, 2026-12-12); its tick sends it to the TDC. Under manual targeting
+/// it shows the player's own notepad figures.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TargetCard {
+    /// Class name (the recognition manual's display name), if known.
+    pub ship: Option<String>,
+    /// Range (metres).
+    pub range: Option<f32>,
+    /// Angle on bow (degrees, -180..180, positive = starboard).
+    pub angle_on_bow: Option<f32>,
+    /// Target speed (knots).
+    pub speed: Option<f32>,
+}
+
+/// One tube on the weapons screen.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WeaponsTube {
+    /// `[TORPEDO_TYPEn]` index of the loaded torpedo (the picture cell and the card).
+    pub torpedo: Option<u8>,
+    /// The lamp beside it (grey, red, green as on the optics' panels).
+    pub lamp: TubeLamp,
+}
+
+/// The weapons screen (`Page torpedo`, key `I` in the command room; observed by an agent
+/// playing the original stock game, 2026-12-12): the boat's side view, the tubes with
+/// their lamps, the internal and external reserves drawn as the torpedo type's picture,
+/// a torpedo's card on a click, the "Auto Loading" tick.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WeaponsModel {
+    /// The side view's boat (cell of `Submarine`: 0 type II, 1 VII, 2 IX, 3 XXI).
+    pub boat_type: usize,
+    /// Tubes reload by themselves (the tick).
+    pub auto_loading: bool,
+    /// Bow tubes in order.
+    pub fore_tubes: Vec<WeaponsTube>,
+    /// Stern tubes in order.
+    pub aft_tubes: Vec<WeaponsTube>,
+    /// Bow room reserve (types).
+    pub fore_reserve: Vec<u8>,
+    /// Stern room reserve.
+    pub aft_reserve: Vec<u8>,
+    /// External containers, bow group.
+    pub fore_external: Vec<u8>,
+    /// External containers, stern group.
+    pub aft_external: Vec<u8>,
+    /// The torpedo type whose card is open.
+    pub card: Option<u8>,
+}
+
 /// Mission orders texts (orders station).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OrdersModel {
@@ -289,6 +341,32 @@ pub struct RecognitionModel {
     pub entry: RecognitionEntry,
     /// The page is ticked (identified as the target, the `Selected` check box).
     pub selected: bool,
+}
+
+/// A gun station's page (deck gun F10, flak F11; `Page deckgun`, `Page 37mm gun`,
+/// `Page 20mm gun`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GunPanel {
+    /// The shells AP, HE, AA, SS: the cell of the shell sheet, 0 none aboard for this gun
+    /// (dark; also a kind it has with no rounds left), 1 aboard, 2 chosen (bright)
+    /// (observed by an agent playing the original stock game (2026-12-12): the chosen
+    /// shell bright, a kind with none aboard dark).
+    pub shells: [u8; 4],
+    /// Rounds ready at the gun (the white number left under the shells).
+    pub ready: u32,
+    /// Rounds of the chosen kind aboard (the grey number at the right).
+    pub stock: u32,
+    /// Loading of the next round, 0..1 (the bar above the numbers; 1 = full).
+    pub loaded: f32,
+    /// Looking through the deck gun's sight: the page's frame shows.
+    pub sight: bool,
+    /// The aim mark at the screen centre (the deck gun's small red cross).
+    pub aim_mark: bool,
+    /// A 3.7 cm flak gun (`Page 37mm gun`); else the 2 cm page.
+    pub heavy: bool,
+    /// The range the crew lays the gun at (metres to its target; `None` without one): the
+    /// deck gun page's `Range` item (tooltip string 2216).
+    pub range: Option<f32>,
 }
 
 /// The notepad's range sheet (stadimeter): the target's mast height, the measured angle
@@ -397,6 +475,10 @@ pub struct HudModel {
     pub torpedoes_running: usize,
     /// The TDC, for boats with one.
     pub tdc: Option<TdcModel>,
+    /// The optics' target card (empty: dashes).
+    pub card: TargetCard,
+    /// The weapons screen, shown over the station while `Some`.
+    pub weapons: Option<WeaponsModel>,
     /// The periscope (or UZO) is up and shows the view; false = covered.
     pub periscope_raised: bool,
     /// Optic magnification label (`1.5`, `6`).
@@ -429,6 +511,14 @@ pub struct HudModel {
     /// flooding, damaged equipment, the damage-control team; `None` leaves the overlays
     /// hidden.
     pub damage: Option<DamageModel>,
+    /// The gun page (deck gun, flak); `None` leaves its items as the layout has them.
+    pub gun: Option<GunPanel>,
+    /// The title's string id when it is not the station's (the flak gun's position:
+    /// 3709–3711).
+    pub title: Option<u32>,
+    /// The optic's aim, degrees relative to the bow (the UZO's bearing strip); `None`
+    /// away from an optic.
+    pub optic_look: Option<f32>,
 }
 
 impl Default for HudModel {
@@ -462,6 +552,8 @@ impl Default for HudModel {
             selected_tube: 0,
             torpedoes_running: 0,
             tdc: None,
+            card: TargetCard::default(),
+            weapons: None,
             periscope_raised: true,
             zoom: 1.5,
             night: false,
@@ -476,6 +568,9 @@ impl Default for HudModel {
             crew: None,
             attack: None,
             damage: None,
+            gun: None,
+            optic_look: None,
+            title: None,
         }
     }
 }
@@ -639,6 +734,9 @@ pub enum PageCommand {
     SendStatusReport,
     /// Radio messages: send a contact report.
     SendContactReport,
+    /// Weapons screen: show the card of a torpedo type (`[TORPEDO_TYPEn]` index), or
+    /// close it.
+    TorpedoCard(Option<u8>),
 }
 
 /// The damage page (the crew screen's cutaway overlays, `data/Menu/cfg/game/damage_<n>.cfg`).

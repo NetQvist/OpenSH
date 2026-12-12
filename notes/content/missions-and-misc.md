@@ -98,7 +98,7 @@ the course as log entries: `[Log Entry n]` with `Type` and `EntryText`).
 
 ## Museum (`data/Museum`)
 `Museum.mis` (17 sections: 3 units with waypoints; 3.5 KB stock, 4.3 KB mods) is the scenario
-for the in-game 3D unit viewer (see `notes/observed/museum.md`), with a `Media.cfg`
+for the in-game 3D unit viewer (seen in the owner's screenshots of the original, 2026-12-11, `notes/observed/museum.md`), with a `Media.cfg`
 (`[Loading] Map=museum.tga`). The unit descriptions the viewer lists come from the unit
 folders' `.log` files (another note).
 
@@ -114,7 +114,7 @@ Kiel, Wilhelmshaven, Lorient, La Spezia, Alexandria, Halifax, ...), and `map_sca
 GUI is not in the data (it is a separate tool).
 
 ## Misc textures (`data/Misc`, stock 41 `.tga`, 12 MB)
-Effect and environment sprites, all loaded by name by the renderer/effects:
+Effect and environment sprites, all (Likely) loaded by name by the renderer/effects:
 `SeaFoam01..12` and `foam01..12` (128x128 foam frames; GWX renames to `Foam01..12`),
 `caustics` (512x256 8-bit), `lighthalo`, `sunhalo`, `LightSpot`, `CloudsTransition`,
 `Damage_metal_a`, `Expl_mask01_a`, `siaj`, `siaj_nave`, `siaj_submarin` (wake streak

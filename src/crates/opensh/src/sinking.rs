@@ -274,7 +274,8 @@ impl SinkTracker {
                 .loss
                 .map(ship_loss)
                 .or_else(|| (!u.alive).then_some(ShipLoss::Founder));
-            let fires: Vec<FireSpot> = u
+            // The fiercest first: the renderer draws the first few.
+            let mut fires: Vec<FireSpot> = u
                 .fires
                 .iter()
                 .map(|f| FireSpot {
@@ -283,6 +284,7 @@ impl SinkTracker {
                     intensity: f.intensity as f32,
                 })
                 .collect();
+            fires.sort_by(|a, b| (b.intensity * b.size).total_cmp(&(a.intensity * a.size)));
             let oil = if u.fires.iter().any(|f| f.kind == FireKind::Oil) {
                 BURNING_OIL
             } else {

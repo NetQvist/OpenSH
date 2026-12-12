@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Survey. "Stated" items are documented behaviour; values are checked against the OAE data where the data holds them (the data wins) |
-| **Provenance** | Mod-pack documentation (clean-room rewrite, `oae/oae-edition-manual`, `oae/oae-1.5-readme`, `oae/campaign-economy-overhaul`, `oae/sound-update`, `oae/attack-disc-handbook`, `oae/hsie-patch-v16b1`, `oae/fistful-of-iron`, `oae/surface-attack-project`, `oae/nsap-detection-guide`), read 2026-12-12 under ADR 0020 (all fingerprints matching); compared with the OAE data notes (`rules-career.md`, `rules-crew.md`, `rules-realism.md`, `rules-misc.md`, `notes/formats/cfg.md`). Our own words throughout. |
+| **Provenance** | Mod-pack documentation (clean-room rewrite, `oae/oae-edition-manual`, `oae/oae-1.5-readme`, `oae/campaign-economy-overhaul`, `oae/sound-update`, `oae/attack-disc-handbook`, `oae/hsie-patch-v16b1`, `oae/fistful-of-iron`, `oae/surface-attack-project`, `oae/nsap-detection-guide`, `oae/stiebler-4c-patch`), read 2026-12-12 under ADR 0020 (all fingerprints matching); compared with the OAE data notes (`rules-career.md`, `rules-crew.md`, `rules-realism.md`, `rules-misc.md`, `notes/formats/cfg.md`). Our own words throughout. |
 | **Files** | `data/Cfg/Main.cfg`, `Basic.cfg`, `GameplaySettings.cfg`, `Sensors.cfg`, the OAE-only global tuning file in `data/Cfg` (`rules-misc.md`; its name is not reproduced), campaign files. The executable-patch settings the documents mention (an options selector and its settings file) are **not** part of the OAE data set in `assets/oae`. |
 
 Columns: **Data** = which data carries it (if any). **OpenSH** = *data* (read from the data
@@ -28,7 +28,8 @@ data; patch behaviour has no data and lives in the profile.
 | Per-situation caps, `Maximum` the highest (1024 suggested for weak machines) | `Main.cfg [TIME COMPRESSION]` | data (`profile::time_compression_limit`) | S, D |
 | A radio message drops compression to ×16, not ×1; war news no longer resets it | – | no (OpenSH does not drop compression on radio messages at all) | S |
 | Fog starting or ending cuts compression above ×16 to ×16 (at periscope depth or shallower) | – | no (follow-up; needs a weather-change event) | S |
-| Shift+N toggles a ×128 minimum so sightings near own bases do not drop compression | – | no (follow-up) | S |
+| Shift+N toggles a ×128 minimum so sightings near own bases do not drop compression (add-on: a minimum of 32, 64, 128 or 256, 128 by default; map view only; it overrides the warning-dialog rule below and also keeps aircraft from dropping compression) | `Commands_en.cfg` has no entry for the key (D) | no (follow-up) | S, D |
+| Warning dialog: after the first "warship spotted" style dialog (warship, merchant, submarine, ground unit) the following ones no longer drop compression to ×1; compression stays at the situation's cap (`EnemyDetected`, or the hunter-state value); the aircraft dialog always drops to ×1; at most ×128 while a dialog shows; normal again 6 game hours after the first dialog; drops by the watch or the hydrophone unchanged | dialog strings 2673–2677 (all three sets), `Main.cfg` `EnemyDetected=8`, `HunterState=32` (D) | partly: OpenSH now shows the spotting dialog and drops to ×1 at each one (the stock rule, `documentation/game.md`, "Contact dialog"); the add-on's later behaviour (no drop after the first, the ×128 cap, the 6-hour reset) is not modelled for the OAE profile (follow-up) | S, D |
 
 ## Crew and fatigue
 | Behaviour | Data | OpenSH | Conf. |
@@ -48,14 +49,15 @@ data; patch behaviour has no data and lives in the profile.
 ## Repair and damage
 | Behaviour | Data | OpenSH | Conf. |
 |---|---|---|---|
-| Equipment repairs take 60 times longer; flooding and compartment work unchanged; estimates in 1 h steps | – | **profile** `[REPAIR] EquipmentFactor=60` | S |
+| Equipment repairs take 60 times longer (stock 1–3 min even after a direct shell hit; a one-minute repair becomes an hour); flooding and compartment work unchanged; estimates in 1 h steps | – | **profile** `[REPAIR] EquipmentFactor=60` on OpenSH's stock baseline of one minute per `TimeRecovery` class (`simulation.md` Damage control); the 1 h steps: no | S |
 | Silent running stops repairs, reloading and the bilge pumps | – | done (repairs and pumps; reloads: no) | S |
+| Silent running below about 100 m: with the pumps off water seeps in, the boat grows heavier and, when too slow for the planes, sinks very slowly below the ordered depth; rising from great depth takes long (add-on, `oae/stiebler-4c-patch`: the ordered depth on the gauge creeps down with her; described by its author as preliminary, with gauge faults after blowing tanks) | – | **profile** `[REPAIR] SilentSeepageDepth=100`, `SilentSeepageRate=0.0002` (rate a guess); partial: the ordered depth stays, so OpenSH's crew pumps anyway once she is 20 m below it | S |
 | Ships ramming the player's boat do 8× pressure-hull damage | – | no (follow-up: collision damage scale) | S |
 | Batteries drain fully and the boat stops (stock kept a residue) | – | done (OpenSH's battery runs down to empty and the boat stops; the stock residue the documents mention is not modelled) | S |
 | Diesel overload at the top telegraph step: chance of diesel damage by a half-life table (1 h at 1.0 with healthy diesels; shorter with damaged ones) | – | no (follow-up) | S |
 | Crash dive interrupted keeps control | – | done (no such fault) | S |
 | Depth A = 80 m, 2A = 160 m critical; default crash dive to 75 m | unit cfgs (`Depths`) | data | S |
-| Abandon ship / surrender (10 min scuttle timer, rescue chance by hull integrity, new career from the loss date) | – | no (follow-up) | S |
+| Abandon ship / surrender: a radio-operator button marks the boat (irreversible), the next status report (surfaced) starts a 10-minute scuttle timer; the player sinks her; afterwards a random part of the crew dies, rescue by another U-boat (chance by hull integrity when the report went out) allows a new career from the loss date, rescue by the Allies ends it; sunk by the enemy after the report: no rescue; radio messages need two hours between them | menu strings 566, 2905, 4809–4810 (present in stock and GWX too, D); the layout keeps a "Report contacts" button (D) | no (follow-up) | S, D |
 
 ## Detection and night
 | Behaviour | Data | OpenSH | Conf. |
@@ -95,7 +97,10 @@ data; patch behaviour has no data and lives in the profile.
 | No grid-objective rewards, halved rank thresholds, larger medal scores | `Basic.cfg [RENOWN]`, `[PROMOTIONS]`, `medals.cfg` (`rules-career.md`) | data | D |
 | Equipment in three price tiers; prices fall as newer kit appears; boat prices fall by year | `Basic.cfg`, upgrade files | data (career rules read the data) | S |
 | Torpedo loadouts by year | `Basic.cfg` default loads | data | S |
-| U-tanker resupply (1–4 torpedoes, quick repair, refuel at most every 2 weeks); patrol-area change once per patrol (Shift+M) | – | no (follow-up) | S |
+| U-tanker resupply (1–4 torpedoes, quick repair, refuel at most every 2 weeks) | – | no (follow-up) | S |
+| Patrol-grid change (radio-operator button, Shift+M): surfaced, over 50 % fuel, at least 24 h in the first grid, once per patrol; answer after about 2 game hours; half the requests are refused; the new grid is drawn from a list of busy grids for one of 16 Atlantic and North Sea areas; reaching it counts as patrolling it | answer strings 2920–2924 in OAE (and GWX; not stock) (D); no Shift+M entry in `Commands_en.cfg` (D) | no (follow-up) | S, D |
+| Status-report replies graded by the tonnage sunk in the whole patrol so far | – | no (follow-up) | S |
+| A missing patrol grid after returning to another base or a U-tanker is replaced by a random grid by year, flotilla and boat type (12th: Cape Town or Far East, 29th: Mediterranean, 1945: North Atlantic) | – | no (follow-up) | S |
 
 ## Interface, keys, sound
 | Behaviour | Data | OpenSH | Conf. |
@@ -103,6 +108,22 @@ data; patch behaviour has no data and lives in the profile.
 | Widescreen interface, new dials (depth 25/200/260/400 m, rudder, speed), optics 1.5×/6× periscopes and 7× UZO, 1/16° reticles | menu layout, `Cameras.dat` | data (layout and optics read from the data) | S, D |
 | New keys (Shift/Ctrl+U UZO, Shift+M grid, Shift/Ctrl+R radar, Shift+H/C/W hydrophone, Ctrl+J decoys, ...) | `Commands_en.cfg` | no (OpenSH keys are fixed, follow-up: read the command file) | S |
 | Nearly all sounds replaced; music removed | sound folders | data | S |
+
+## Further add-on behaviours (`oae/stiebler-4c-patch`)
+The add-on's features have switches in the executable patch's options selector, whose settings
+are not in the OAE data set; on in OAE: the ones the OAE manual describes (seepage, patrol-grid
+change, Shift+N, abandon ship, listed above). The rest are follow-ups; their state in OAE is
+unknown.
+
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| "Smoke on the horizon": a spoken and console report when a group of two or more non-Axis ships is first in sight of the surfaced boat in clear or lightly misty weather by day | no such line in the OAE menu text (D) | no | S, D |
+| CAM ships: the catapult fighter is spent after up to five searches (up to 10 game hours) and stays spent until a reload | no catapult merchants or their fighter in the OAE data (D): inert | nothing to do | S, D |
+| Shallow-water asdic: the hull area an echo needs grows as the sea gets shallower (over 150 m: 100 m²; over 100 m: 150; over 50 m: 200; shallower: 300); needs the ship-speed rule | the asdic minimum surfaces of the AI sensor library (not checked: OpenSH's sonar reader does not keep them) | no (follow-up) | S |
+| Ship speeds (not the player's) fall with the wind speed in storms | – | no (follow-up) | S |
+| Aircraft acoustic torpedo from 1 July 1943: an aircraft that would drop charges also drops one; warning, ×1; it searches 10 game minutes; slower boats are hit less; a hit costs 75 % of the boat's hit points | – | no (follow-up) | S |
+| Weather meter: the noise meter shows visibility instead (five colours from clear to fog under 1000 m; always clear below 20 m) | the layout still has the noise meter item (D) | no (follow-up) | S, D |
+| Towers with both a fixed front radar and a rotating side radar; radar and direction-finder aerials raised and lowered by keys | `Commands_en.cfg`: Shift+R continuous sweep (the toggle's Shift+R commented out), Ctrl+R radar off, Shift+V / Ctrl+V radio operator (D) | partial (keys come from the data once OpenSH reads the command file) | S, D |
 
 ## Not used
 - The executable patches' memory option: no gameplay behaviour.
@@ -112,7 +133,7 @@ data; patch behaviour has no data and lives in the profile.
   tuning file has 60 s and 3.0 / 0.3. The data wins.
 - Year-of-war factor: the documents' table has 1943 0.4 and 1944 0.2 (their own chart shows 0.5
   / 0.3); the data has 0.5 / 0.3. The data wins.
-- Night and sensor tuning (the night-attack document's defaults against the OAE tuning file):
+- Night and sensor tuning (the night-attack document's defaults, `oae/surface-attack-project`, against the OAE tuning file):
   night light factors 2.90 / 2.95 / 1.91 / 1.55 against 1.4 for every weather (the detection
   guide recommends 1.4, as the data has); full-moon impact 0.55 against 0.6; shallow-water effect
   hydrophone 0.5 / sonar 20 up to 40 m against 0 / 8 up to 100 m; thermal-layer offsets 30 / 50 /

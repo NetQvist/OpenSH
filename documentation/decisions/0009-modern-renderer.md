@@ -5,7 +5,7 @@ observation").
 
 **Context:** OpenSH must run the original data, but it does not have to be a 1:1 replica.
 The original renders with 2005-era techniques (flat overcast lighting, no shadows, sky-only
-water reflections, static sky dome, texture-based foam; `notes/observed/`). Modern GPUs and
+water reflections, static sky dome, texture-based foam; the owner's screenshots of the original, 2026-12-11, `notes/observed/`). Modern GPUs and
 wgpu/Vulkan allow far more, from the same assets.
 
 **Decision:**

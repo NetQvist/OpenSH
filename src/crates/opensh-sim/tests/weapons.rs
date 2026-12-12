@@ -337,6 +337,7 @@ fn unarmed_contact_is_a_dud_and_duds_follow_the_config() {
 #[test]
 fn stern_tube_fires_astern_and_tube_reloads() {
     let (mut state, boat, _) = scenario(None);
+    state.realism.realistic_reload = true;
     let mut events = Vec::new();
     step(&mut state, &[fire(boat, 4, PI, 4.0, 0)], &mut events);
     let t = torpedo_of(&events);
@@ -912,4 +913,57 @@ fn ships_comb_a_torpedo_wake_they_see() {
             && matches!(o.command, Command::Course(c) if (c - comb).abs() < 1e-9)),
         "{orders:?}"
     );
+}
+
+/// Seconds until `tube` reports ready after both bow tubes 0 and 1 were fired together.
+fn reload_times_of_two_tubes(realistic: bool, fit: SubmarineFit) -> (f64, f64) {
+    let (mut state, boat, _) = scenario_with(fit, None);
+    state.realism.realistic_reload = realistic;
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[fire(boat, 0, 0.0, 4.0, 0), fire(boat, 1, 0.0, 4.0, 0)],
+        &mut events,
+    );
+    events.clear();
+    let mut ready = [None; 2];
+    for tick in 1..=(3000 * 20) {
+        step(&mut state, &[], &mut events);
+        for e in events.drain(..) {
+            if let SimEventKind::TubeReloaded { tube, .. } = e.kind
+                && tube < 2
+            {
+                ready[tube as usize] = Some(f64::from(tick) / 20.0);
+            }
+        }
+        if ready.iter().all(Option::is_some) {
+            break;
+        }
+    }
+    (ready[0].unwrap(), ready[1].unwrap())
+}
+
+/// A stock-like medium boat: `load_time` 1.32 x 600 s.
+fn medium_fit() -> SubmarineFit {
+    SubmarineFit {
+        fore_reload_seconds: 792.0,
+        aft_reload_seconds: 792.0,
+        ..fit()
+    }
+}
+
+#[test]
+fn quick_reload_is_two_minutes_per_tube_one_after_the_other() {
+    // Observed in the original at the default realism (RealisticReload off): tubes fired
+    // together were ready after about 2 and 4 minutes.
+    let (a, b) = reload_times_of_two_tubes(false, medium_fit());
+    assert!((a - 120.0).abs() < 1.0, "{a}");
+    assert!((b - 240.0).abs() < 1.0, "{b}");
+}
+
+#[test]
+fn realistic_reload_uses_the_long_data_time_serially() {
+    let (a, b) = reload_times_of_two_tubes(true, medium_fit());
+    assert!((a - 792.0).abs() < 1.0, "{a}");
+    assert!((b - 1584.0).abs() < 1.0, "{b}");
 }

@@ -17,7 +17,7 @@ Syntax: `notes/formats/cfg.md`. Sensor coefficients: `rules-sensors.md`. Index: 
 | `[AI Cannons]` | `Max error angle` | 3 | deg | aiming error of AI-controlled cannons |
 | `[AI Cannons]` | `Max fire range` | 6000 | m | AI cannon engagement limit |
 | `[AI Cannons]` | `Max fire wait` | 12 | s | longest pause between AI shots (Likely) |
-| `[AI AA guns]` | `Max error angle` / `Max fire range` / `Max fire wait` | 5 / 1000 / 7 | deg / m / s | same for AI anti-aircraft guns |
+| `[AI AA guns]` | `Max error angle` / `Max fire range` / `Max fire wait` | 5 / 1000 / 7 | deg / m / s | same for AI anti-aircraft guns (both sections used by OpenSH's AI gunnery: `documentation/simulation.md`, "Guns"; OAE 4°/20 000 m/6 s and 5°/2500 m/4 s, GWX 3°/31 000 m/6 s and 5°/3500 m/6 s) |
 | `[AI detection]` | `Lost contact time` | 15 | min | how long an AI unit keeps hunting a lost contact (Likely) |
 | `[Visual]` | `Detection time` | 0.5 | s, "min detection time" | shortest time to detect by eye |
 | `[Visual]` | `Sensitivity` | 0.01 | (0..1) | comment: at (sensitivity x max range) the detection time doubles |

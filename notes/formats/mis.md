@@ -282,7 +282,8 @@ Section counts per layer (stock / OAE / GWX; survey 2026-12-12 over all 9 files)
 
 ### How the layers' keys behave (campaign semantics)
 
-Findings from the bytes of the 9 layer files plus our history notes; implemented in
+Findings from the bytes of the 9 layer files (our history notes serve only as plausibility
+checks after the fact); implemented in
 `opensh-campaign` (`documentation/campaign.md`). "OpenSH choice" marks rules the data cannot
 settle.
 
@@ -315,13 +316,15 @@ settle.
 - **`DelayMin` / `DelayMinInterv` / `SpawnProbability`** (random groups): `DelayMin` is always
   60; `DelayMinInterv` 60..54 000 minutes. Reading: spawn attempts every `DelayMinInterv`
   minutes from `GameEntry` + `DelayMin`, each spawning an instance with `SpawnProbability`
-  percent (Likely). Evidence: the convoy templates' intervals match the historical sailing
-  rates: stock homeward-Halifax 1939 template 5.46 d (history: 377 such convoys in about
-  2070 days, 5.5 d), outward-Liverpool 1939-41 2.96 d (345 in about 700 days, 2.0 d),
-  slow Sydney-NS series 6.8-9.3 d (178 in about 1700 days, 9.5 d). Many intervals are whole
-  days plus or minus one hour (e.g. 11 460 = 8 d - 1 h, 20 220 = 14 d + 1 h). Whether several
-  instances of one template may coexist is not visible; a convoy's crossing (about 15-20
-  days) is longer than its interval, so the historical rate needs them to. Endless patrol
+  percent (Likely, from the key names and the value ranges: `DelayMinInterv` is a minute
+  count from 60 to 54 000 and `SpawnProbability` a percentage). Many intervals are whole
+  days plus or minus one hour (e.g. 11 460 = 8 d - 1 h, 20 220 = 14 d + 1 h). Plausibility
+  check after the fact: the convoy templates' intervals are consistent with the historical
+  sailing rates: stock homeward-Halifax 1939 template 5.46 d (history: 377 such convoys in
+  about 2070 days, 5.5 d), outward-Liverpool 1939-41 2.96 d (345 in about 700 days, 2.0 d),
+  slow Sydney-NS series 6.8-9.3 d (178 in about 1700 days, 9.5 d). Whether several
+  instances of one template may coexist is not visible in the data; OpenSH lets them
+  coexist (choice; a convoy's crossing of about 15-20 days is longer than its interval). Endless patrol
   templates with short intervals (a GWX harbour patrol tries every 180 min) would pile up if
   every attempt spawned, so OpenSH keeps one instance of an endless template (choice).
 - **`GameEntryTime`/`GameExitTime`**: `HHMM` like the missions; random groups mostly 100 (01:00;

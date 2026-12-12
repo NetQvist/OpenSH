@@ -16,6 +16,8 @@ and damage management (19:25:26), mission orders (19:25:28), radio room (3D, 19:
 and command room (3D, 19:25:34).
 
 ## Navigation map (19:24:53)
+The full observation of the map (zooms, grid, tools, course plotting) is
+`navigation-map.md`.
 - Title label NAVIGATION MAP. The chart fills x 0.01–0.99, y 0.04–0.82, inside a thin black frame with a
   paper-like crumpled border; a faint paper stamp/number line at the top.
 - Chart style: pale cream land, pale blue sea, **pixelated (blocky) coastlines** (the land/sea
@@ -41,11 +43,11 @@ and command room (3D, 19:25:34).
 
 ## Navigation map at a career start (2026-12-12)
 Observed by an agent playing the original stock game (2026-12-12): stock data, 1024 × 768,
-the first patrol of a 1939 career (1st Flotilla, Type IIA; orders: patrol grid AN81), F5
+the first patrol of a 1939 career (1st Flotilla, Type IIA; orders: patrol grid AN16, as the screenshot shows, see `career.md`), F5
 right after loading in harbour (screenshot `career/c25_navmap`, local only).
 - The boat (ringed dot with a short line) at Wilhelmshaven near the screen centre
   (x 511, y 328); Hamburg (blue name with a dot) to the east, Kiel's dot cut at the right
-  edge. No contacts, waypoints or patrol-area marking in view (AN81 is off screen).
+  edge. No contacts, waypoints or patrol-area marking in view (the patrol grid is off screen).
 - Scale bar: from x 27 to 277 at y 605, labels `0 25 50 75 100 125 KM` below it: 125 km
   over 250 px, so 500 m per layout pixel (the `Maps.cfg` `InitialZoom`).
 - Grid lines: verticals at x 127, 487, 847 (360 px = 1.5°), horizontals at y 281, 497
@@ -54,8 +56,8 @@ right after loading in harbour (screenshot `career/c25_navmap`, local only).
 - Cell labels at the cells' centres: `AN95 | AN96` above Wilhelmshaven's row,
   `AN97 | AN98` in it (Wilhelmshaven in the right one), `AN99 | AN09` below. With the
   19:24:53 shot (`AN93 | AN94`, `AN95 | AN96`, `AN97 | AN98`) the labels count up by one
-  per cell in two columns, not in the 3 × 3 reading order (open question in
-  `notes/content/naval-grid.md`).
+  per cell in two columns, not in the 3 × 3 reading order. Settled by the fuller views of
+  `navigation-map.md`: AN is an irregular square (`notes/content/naval-grid.md`).
 - Colours (both shots, sampled on the 1920 × 1440 one): sea about 140/186/196, land about
   228/231/206, grid lines about 23 % of a dark green, labels grey; the paper texture's
   stains, header line and compass rose (lower right) show through: the chart is the
@@ -180,7 +182,7 @@ Title label CREW/DAMAGE MANAGEMENT. Background: pale blue-grey blueprint-style d
   the title label), a thin bar, a row with one large portrait slot (empty silhouette) and eight
   smaller crewman silhouettes, the text "assigned to", and a small boat side silhouette (white
   strip with compartments and two small white squares above the tower (external locations)).
-- **Top right** (x 0.78–0.97, y 0.05–0.24): a date `September 1, 1939`, the boat designation line "U-2 TypeIIA", and "HULL
+- **Top right** (x 0.78–0.97, y 0.05–0.24): a date `September 1, 1939`, the boat's designation and type line (a Type IIA), and "HULL
   INTEGRITY 100 %" in a typewriter font. (The date and boat show the mission/scenario context.)
 - **Centre:** a large side-view colour render of the boat's **cutaway** (bow to the right, tower
   slightly right of centre), about x 0.23–0.77, y 0.19–0.36, showing engines, batteries and torpedo area in colour.
@@ -239,7 +241,7 @@ crewman in the peaked cap, speaking to the camera at 19:24:37.
 
 ## Install-state signs
 No version string, mod logo or overlay seen. Scenario context: date `September 1, 1939`, boat type
-"U-2 TypeIIA" on the crew screen, starting at a home harbour with a "Reach grid AN47" objective. The torpedo
+the boat's designation and type (a Type IIA) on the crew screen, starting at a home harbour with a "Reach grid AN47" objective. The torpedo
 list `T I (G7a)` indicates a plain starting loadout. Nothing marks OAE/GWX content (our note:
 looks like stock).
 
@@ -277,5 +279,48 @@ realism, 1024×768, a stock single mission with a Type VIIC that starts **submer
 | F12 | external free camera at the surface; the submerged boat not in sight. `<` puts the camera beside the own boat, `>` on the next ship; the arrow keys orbit while held |
 
 In every view but F8 the bottom bar stays: crew portraits, message lines, boat silhouette,
-telegraph, rudder and depth gauges and the time-compression box. Still to observe: F4, F10
-and F11 with the boat surfaced.
+telegraph, rudder and depth gauges and the time-compression box. The surfaced views follow.
+
+## Surfaced bridge, deck gun and flak (2026-12-12)
+
+Observed by an agent playing the original stock game (2026-12-12): stock data, 1024×768, a
+Type VIIC surfaced and stopped in calm weather; positions are screen pixels.
+
+- **F4 bridge**: first person at the tower's front: the UZO column with its binoculars
+  straight ahead, the tower rim across the lower third, the bow beyond it; the horizon at
+  mid-screen and level. Title "BRIDGE".
+- **F10 deck gun** (zoom 1×): first person at the gun, looking forward along the deck; no
+  sight frame. A small red translucent cross at the screen centre: four 1-pixel arms 12 px
+  long, starting 8 px from the centre. Right, low: the four shell pictures SS, AA, HE, AP
+  (AP highlighted: the gun's loaded kind), under them a white bar (x 904..1000, y 580..588)
+  and two numbers, "1" in white at the left (rounds ready) and "40" in grey at the right
+  (rounds of the loaded kind aboard). Title "DECK GUN".
+- **F11 flak**: first person behind the 20 mm gun on the tower's platform looking aft over
+  the wake, the ring sight between the shield plates; shells: only AP lit; the numbers
+  "40" and "1000". Title "SECONDARY FLAK GUN". F11 again did not change the view (one flak
+  gun).
+- The horizon stays level in all three.
+
+## UZO with a target (2026-12-12)
+
+Observed by an agent playing the original stock game (2026-12-12): stock data, 1024×768, a
+Type VIIC surfaced and stopped, a merchant stopped broadside about 900 m ahead.
+
+- The lens shows a dark reticle: a horizontal ruler at y 176 across the whole lens, ticks
+  down every 11.45 px (long ticks every tenth), the centre line at x 388 from top to bottom,
+  and a vertical ruler at x 216 with ticks to the right at the same spacing.
+- Bearing strip (the page's `Compass` item, 304..473 × 198..214): black figures "340 350 0
+  10 20" centred on the aim, fading out towards both ends; ticks every 5° below.
+- The paper card right: SHIP (class name), RANGE (m), ANGLE ON BOW (e.g. "90Stb"), SPEED
+  (Kts), filled before any lock. Below: GYROANGLE counter, FORE TUBES I–IV and AFT TUBES V as
+  round green lamps (loaded), LOCK and FIRE knobs, the stopwatch at the top centre.
+- L (lock): a small green triangle at the crosshair, on the target's waterline.
+- Tube I's lamp has a yellow ring (the selected tube; the shot before Q already shows it).
+  Q (open tube): message "Opening tube 1!"; Enter (fire): the lamp turns red.
+- The card's tick (accept) passes its data to the torpedo computer; without it the
+  computer keeps its previous (or zero) inputs.
+- Weapons screen (I in the command room): the boat's side view, an "Auto Loading" tick top
+  left, bow tubes and bow reserves right, stern tubes left, external reserves above the
+  hull, stern reserves below; G7a drawn silver, G7e yellow; a click on a torpedo opens its
+  card bottom left (name, propulsion, speeds, ranges, guidance, notes). The bow room's
+  extra reserves sit on red plates.

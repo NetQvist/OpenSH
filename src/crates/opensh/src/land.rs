@@ -182,6 +182,7 @@ impl HarbourWorker {
         let handle = std::thread::Builder::new()
             .name("harbours".into())
             .spawn(move || {
+                let _tag = crate::memory::scope(crate::memory::Tag::HARBOURS);
                 let vfs = match Vfs::new(data.roots.clone()) {
                     Ok(v) => v,
                     Err(e) => {
@@ -220,6 +221,8 @@ impl HarbourWorker {
                                 .map_err(anyhow::Error::from)
                         })
                         .and_then(|r| r);
+                    // Areas are built minutes apart: the pieces are not kept meanwhile.
+                    kit.trim();
                     let built = Built {
                         key: req.key,
                         origin: req.origin,

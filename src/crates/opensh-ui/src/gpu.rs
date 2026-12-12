@@ -33,23 +33,45 @@ fn rect(r: Rect) -> UiRect {
 #[derive(Debug, Default)]
 pub struct GpuUi {
     handles: Vec<Option<UiTextureHandle>>,
+    /// The store's generation of each uploaded texture.
+    generations: Vec<u32>,
     commands: Vec<UiCommand>,
 }
 
 impl GpuUi {
     /// Uploads the textures loaded since the last call. A texture the renderer rejects
     /// is logged and left out (its quads are skipped).
+    /// Slots the store gave a new image (rotated sprites) are uploaded again.
     pub fn upload(&mut self, renderer: &mut Renderer, textures: &TextureStore) {
-        for i in self.handles.len()..textures.len() {
-            let id = crate::assets::TextureId(i as u32);
-            let handle = textures.get(id).and_then(|t| {
+        let up = |renderer: &mut Renderer, id| {
+            textures.get(id).and_then(|t| {
                 renderer
                     .add_ui_texture(&t.levels)
                     .inspect_err(|e| tracing::warn!(path = %t.path, %e, "ui: GPU upload failed"))
                     .ok()
-            });
-            self.handles.push(handle);
+            })
+        };
+        for i in 0..self.handles.len().min(textures.len()) {
+            let id = crate::assets::TextureId(i as u32);
+            let generation = textures.generation(id);
+            if self.generations[i] != generation {
+                if let Some(old) = self.handles[i].take() {
+                    renderer.remove_ui_texture(old);
+                }
+                self.handles[i] = up(renderer, id);
+                self.generations[i] = generation;
+            }
         }
+        for i in self.handles.len()..textures.len() {
+            let id = crate::assets::TextureId(i as u32);
+            self.handles.push(up(renderer, id));
+            self.generations.push(textures.generation(id));
+        }
+    }
+
+    /// Number of the store's textures uploaded (ids below it).
+    pub fn uploaded(&self) -> usize {
+        self.handles.len()
     }
 
     /// Converts a draw list into renderer commands (textures must have been uploaded).

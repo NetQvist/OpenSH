@@ -49,7 +49,7 @@ Layout (the shared "porthole" scene, reused by Options, Credits, Single Mission 
   text that scrolls or types in from the right edge (captures show it cut off at different
   lengths: "Who wants to be vi..." and "Who wants to be victorious"). Apparently a tagline or quote
   ticker (our note); only its first words are legible.
-- Bottom-right corner (x ~0.97, y ~0.98): tiny "v 1.4" version label (small, partly legible).
+- Bottom-right corner (x ~0.97, y ~0.98): tiny version label (the version label shown in the menu; small, partly legible).
 
 Comparison: **confirms** the manual's modes (Naval Academy, Career, Single Missions, Multiplayer,
 Museum; the Mission Editor is separate and not on the menu). **New**: the menu also has OPTIONS,
@@ -241,7 +241,7 @@ showing paged "Technical Manual" text.
 The exact transitions between consecutive screens (which click led where) are not visible.
 
 ## Install state and mod signs
-- A "v 1.4" label on the main menu (tiny, bottom-right): appears to be a version or patch number.
+- The version label shown in the menu (tiny, bottom-right): appears to be a version or patch number.
 - Voices language German with texts English (an install with German speech, or a mixed-language
   state).
 - No mod-pack branding, extra menu entries or third-party overlays are visible on any front-end
@@ -256,4 +256,4 @@ The exact transitions between consecutive screens (which click led where) are no
 - Are Options values applied only on "Apply changes"? Not tested.
 - Does "SAVED MISSIONS" list the saves described in the manual's save/load section?
 - What are the alternatives to "Regulars Crew" in Single Missions?
-- What does "v 1.4" correspond to? Not stated on screen.
+- What does the version label shown in the menu correspond to? Not stated on screen.

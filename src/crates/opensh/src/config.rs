@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_sim::realism::KEYS;
+use opensh_ui::hud::{SpottedKind, SpottingChoice};
 use opensh_ui::settings::{RealismModel, Settings};
 
 /// File name inside the configuration folder.
@@ -126,7 +127,41 @@ pub fn to_text(s: &Settings) -> String {
         s.profile.name,
         s.profile.names.join("|")
     );
+    let defaults: Vec<String> = SpottedKind::ALL
+        .into_iter()
+        .filter_map(|k| {
+            Some(format!(
+                "{}={}\n",
+                kind_key(k),
+                choice_key(s.spotting.get(k)?)
+            ))
+        })
+        .collect();
+    if !defaults.is_empty() {
+        out += "\n[Spotting]\n";
+        out += &defaults.concat();
+    }
     out
+}
+
+/// `[Spotting]` key of a contact kind.
+fn kind_key(k: SpottedKind) -> &'static str {
+    match k {
+        SpottedKind::Warship => "Warship",
+        SpottedKind::Merchant => "Merchant",
+        SpottedKind::Submarine => "Submarine",
+        SpottedKind::Aircraft => "Aircraft",
+        SpottedKind::GroundUnit => "GroundUnit",
+    }
+}
+
+/// `[Spotting]` value of a default answer.
+fn choice_key(c: SpottingChoice) -> &'static str {
+    match c {
+        SpottingChoice::Engage => "Engage",
+        SpottingChoice::Maintain => "Maintain",
+        SpottingChoice::Dive => "Dive",
+    }
 }
 
 /// Settings from file text; what is missing or malformed keeps its value in `defaults`.
@@ -188,6 +223,14 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
             s.profile.names.push(s.profile.name.clone());
         }
     }
+    for k in SpottedKind::ALL {
+        if let Some(v) = ini.get("Spotting", kind_key(k)).map(str::trim) {
+            let c = SpottingChoice::ALL
+                .into_iter()
+                .find(|&c| choice_key(c).eq_ignore_ascii_case(v));
+            s.spotting.set(k, c);
+        }
+    }
     s
 }
 
@@ -208,6 +251,23 @@ pub fn audio_options(s: &Settings) -> crate::audio::AudioOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spotting_defaults_round_trip() {
+        let mut s = Settings::default();
+        assert!(
+            !to_text(&s).contains("[Spotting]"),
+            "nothing set: no section"
+        );
+        s.spotting
+            .set(SpottedKind::Merchant, Some(SpottingChoice::Engage));
+        s.spotting
+            .set(SpottedKind::Aircraft, Some(SpottingChoice::Dive));
+        let back = from_text(to_text(&s).as_bytes(), Settings::default());
+        assert_eq!(back.spotting, s.spotting);
+        let odd = from_text(b"[Spotting]\nWarship=sideways\n", back.clone());
+        assert_eq!(odd.spotting.get(SpottedKind::Warship), None);
+    }
 
     #[test]
     fn round_trip_and_defaults() {

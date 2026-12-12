@@ -116,6 +116,6 @@ different versions of the font. Counts outside the atlas: stock 1, OAE 1, GWX 29
 - Space width, inter-glyph spacing and line gap are not in the file. Derive from
   black-box screenshots? (Possibly constants in the engine.)
 - Meaning of header flag at offset 4.
-- Exact mapping of codes above 127 to Unicode (assumed cp1252; observed glyph shapes agree).
+- Exact mapping of codes above 127 to Unicode (assumed cp1252; the glyph shapes in the paired atlases agree).
 - Whether the engine applies a half-pixel or 1-px offset when sampling rect edges.
 - How text with codes not in the table (e.g. 32, and codes missing from some fonts) is drawn.

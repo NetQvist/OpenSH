@@ -1017,7 +1017,7 @@ pub fn run(
 ) -> Result<()> {
     let mut renderer = renderer;
     let clock_sky = crate::environment::sky_at_clock(args)?;
-    crate::environment::apply(args, &mut renderer, clock_sky.map(|c| c.1))?;
+    crate::environment::apply(args, &mut renderer, clock_sky)?;
     let clock_sun = clock_sky.map(|c| c.0);
     let event_loop = EventLoop::<Loaded>::with_user_event().build()?;
     let (index, loader) = match library {

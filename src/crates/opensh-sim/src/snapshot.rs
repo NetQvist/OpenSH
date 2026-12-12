@@ -134,6 +134,8 @@ pub struct PlayerView {
     pub ordered_rudder: Option<f64>,
     /// Torpedo tubes.
     pub tubes: Vec<weapons::TubeView>,
+    /// Torpedoes outside the tubes (reserves, external containers).
+    pub stores: weapons::StoresView,
     /// The TDC's dials and firing solution (submarines).
     pub tdc: Option<tdc::TdcView>,
     /// Keel depth in metres (the depth gauge): reference-point depth + `depths.surface`.
@@ -205,6 +207,7 @@ impl Default for PlayerView {
             answered_telegraph: EngineOrder::Stop,
             ordered_rudder: None,
             tubes: Vec::new(),
+            stores: weapons::StoresView::default(),
             tdc: None,
             keel_depth: 0.0,
             depth_under_keel: None,
@@ -300,6 +303,7 @@ impl Snapshot {
                 answered_telegraph: state.physics.answered(id).telegraph,
                 ordered_rudder: state.physics.ordered_rudder(id),
                 tubes: player_tubes(state, id),
+                stores: state.weapons.stores(id),
                 tdc: tdc::view(state, id),
                 keel_depth: body.depth() + depths.surface,
                 depth_under_keel: crate::seabed::depth_under_keel(state, id),

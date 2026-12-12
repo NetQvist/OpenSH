@@ -11,6 +11,11 @@
 //! Funnels come from the `obj_Funnel` controllers of the same-stem `.sim`
 //! (`notes/formats/sim.md`): the controller targets the funnel node of the `.dat`, its
 //! `smoke` link names a particle effect in `data/Library`.
+//!
+//! Gun mounts ([`Turret`]) come from the `wpn_Cannon` controller on a mounted library gun
+//! (in the library file's same-stem `.sim`, or in the `.dat` itself when it has none) and
+//! from the unit's own `.sim`: its `obj_Turret` names the training and elevating nodes and
+//! gives their limits (`dat.md`, "Gun mounts").
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,7 +28,10 @@ use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
 use crate::AssetError;
-use crate::model::{AssetCache, Funnel, Model, ModelBuilder};
+use crate::model::{AssetCache, Funnel, Model, ModelBuilder, Turret};
+
+/// The controller class of a gun mount (`notes/formats/sim.md`, `wpn_Cannon`).
+const CANNON_CLASS: &str = "wpn_Cannon";
 
 /// Which equipment variant to assemble.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -164,6 +172,7 @@ pub fn load_unit(
     b.add_file(dat_path, Mat4::IDENTITY)?;
     let stem = dat_path.rsplit_once('.').map_or(dat_path, |(s, _)| s);
     add_funnels(&mut b, dat_path, &format!("{stem}.sim"));
+    add_own_turrets(&mut b, dat_path, &format!("{stem}.sim"));
     let eqp_path = format!("{stem}.eqp");
     if !vfs.exists(&eqp_path) {
         return Ok(b.finish());
@@ -282,9 +291,119 @@ fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), 
     }
     let index = library(b);
     match index.find(link).cloned() {
-        Some((path, node)) => b.mount_node(&path, node, mount).map_err(|e| e.to_string()),
+        Some((path, node)) => {
+            b.mount_node(&path, node, mount)
+                .map_err(|e| e.to_string())?;
+            add_library_turret(b, &path, node);
+            Ok(())
+        }
         None => Err(format!("link {link} not found in data/Library")),
     }
+}
+
+/// Adds the gun mount of library node `node` of `path` just mounted (its subtree is the
+/// last nodes of the model), if a `wpn_Cannon` controller targets it.
+fn add_library_turret(b: &mut ModelBuilder<'_>, path: &str, node: ObjectId) {
+    let Some(root) = b.node_from(path, node) else {
+        return;
+    };
+    let stem = path.rsplit_once('.').map_or(path, |(s, _)| s);
+    let sim = format!("{stem}.sim");
+    let holder = if b.vfs().exists(&sim) {
+        sim
+    } else {
+        path.to_string()
+    };
+    let Ok(scene) = b.scene(&holder) else {
+        return;
+    };
+    let Some(c) = scene
+        .controllers
+        .iter()
+        .find(|c| c.target == node && c.class == CANNON_CLASS)
+    else {
+        return;
+    };
+    let name = b.model().nodes[root].name.clone();
+    let end = b.model().nodes.len();
+    if let Some(t) = turret_of(b.model(), c, &name, root, root..end) {
+        b.push_turret(t);
+    }
+}
+
+/// Adds the gun mounts of the unit's own `.sim` (`wpn_Cannon` controllers targeting nodes
+/// of `dat_path`).
+fn add_own_turrets(b: &mut ModelBuilder<'_>, dat_path: &str, sim_path: &str) {
+    if !b.vfs().exists(sim_path) {
+        return;
+    }
+    let Ok(scene) = b.scene(sim_path) else {
+        return;
+    };
+    for c in scene.controllers.iter().filter(|c| c.class == CANNON_CLASS) {
+        let Some(root) = b.node_from(dat_path, c.target) else {
+            continue;
+        };
+        let model = b.model();
+        let name = model.nodes[root].name.clone();
+        let subtree = (root..model.nodes.len()).filter(|&i| model.is_descendant(i, root));
+        if let Some(t) = turret_of(model, c, &name, root, subtree) {
+            b.push_turret(t);
+        }
+    }
+}
+
+/// The turret of a `wpn_Cannon` controller on the gun rooted at `root`, its nodes looked
+/// up by name among `subtree` (exactly, then ignoring case and surrounding spaces).
+fn turret_of(
+    model: &Model,
+    c: &opensh_formats::scene::Controller,
+    name: &str,
+    root: usize,
+    subtree: impl Iterator<Item = usize> + Clone,
+) -> Option<Turret> {
+    let body = controllers::decode(c).ok()?;
+    let t = body.tree()?;
+    let f = |k: &str| t.get(k).and_then(Value::as_f32);
+    let find = |key: &str| -> Option<usize> {
+        let want = t.get(key).and_then(Value::as_str)?;
+        if want.trim().is_empty() {
+            return None;
+        }
+        let mut nodes = subtree.clone();
+        nodes
+            .clone()
+            .find(|&i| model.nodes[i].name == want)
+            .or_else(|| {
+                nodes.find(|&i| model.nodes[i].name.trim().eq_ignore_ascii_case(want.trim()))
+            })
+            .or_else(|| {
+                tracing::debug!("{name}: turret node {want:?} not in the model");
+                None
+            })
+    };
+    let traverse = (
+        f("obj_Turret.Traverse.min").unwrap_or(0.0),
+        f("obj_Turret.Traverse.max").unwrap_or(360.0),
+    );
+    let elevation = (
+        f("obj_Turret.Elevation.min").unwrap_or(-10.0),
+        f("obj_Turret.Elevation.max").unwrap_or(45.0),
+    );
+    Some(Turret {
+        name: name.to_string(),
+        root,
+        train: find("obj_Turret.Train").unwrap_or(root),
+        barrel: find("obj_Turret.Barrel"),
+        traverse: (traverse.0.min(traverse.1), traverse.0.max(traverse.1)),
+        traverse_speed: f("obj_Turret.Traverse.speed")
+            .filter(|v| *v > 0.0)
+            .unwrap_or(10.0),
+        elevation: (elevation.0.min(elevation.1), elevation.0.max(elevation.1)),
+        elevation_speed: f("obj_Turret.Elevation.speed")
+            .filter(|v| *v > 0.0)
+            .unwrap_or(10.0),
+    })
 }
 
 #[cfg(test)]

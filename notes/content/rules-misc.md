@@ -76,7 +76,7 @@ effects, thermal layers by region (polar, season, tropical: depth offset, amplit
 attacks for 2 hours; minimum depth under keel for crash dive 4 m; and a year-of-war factor on enemy
 sensors (1939 1.0, 1940 1.0, 1941 0.9, 1942 0.8, 1943 0.5, 1944 0.3, 1945 0.1). OpenSH does not need
 any of it for the stock target; it documents what the OAE mod pack expects an extended engine to
-read (the stock engine ignores the file).
+read (the stock engine ignores the file; our inference).
 
 ## Open questions
 - Meaning of the K/P/S variants in voice file names and how a voice folder is chosen.

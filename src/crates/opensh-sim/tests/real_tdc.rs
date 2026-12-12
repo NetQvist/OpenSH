@@ -118,11 +118,16 @@ fn manual_attack(base: &SimState, seed: u64, errors: Errors) -> Attack {
         ClassParams::Ship(p) => p.mast.unwrap_or(0.15 * p.hull.length + 8.0),
         _ => panic!("merchant is a ship"),
     };
-    // Periscope depth first: the mods' merchants carry a gun and engage a surfaced boat.
-    let periscope = match &state.class_of(boat).params {
-        ClassParams::Submarine(p) => p.depths.periscope,
-        _ => 11.0,
+    // The attack starts submerged at periscope depth: the scenario puts the boat on the
+    // surface, 2.3 km from the merchant, and the mods' armed merchants rightly sound the
+    // alarm and run at full speed at the sight of a surfaced boat within their guns' reach
+    // (the OAE merchant then accelerates from 8 to 16 kn, spoiling the two-fix speed). A
+    // careful captain approaches submerged and keeps the periscope up only briefly.
+    let (periscope, scope_body) = match &state.class_of(boat).params {
+        ClassParams::Submarine(p) => (p.depths.periscope, p.depths.periscope - p.depths.surface),
+        _ => (11.0, 1.8),
     };
+    state.bodies[boat.index()].position.y = -scope_body;
     let mut events = Vec::new();
     step(
         &mut state,

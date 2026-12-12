@@ -341,6 +341,18 @@ impl FireState {
         r.fires[zone] = Some(new_fire(kind, BURN_TIME[kind.index()]));
         true
     }
+
+    /// [`FireState::ignite`] at `intensity` (0..1) instead of the kind's start intensity
+    /// (a hull breaking: `damage::keel`).
+    pub fn ignite_at(&mut self, id: UnitId, zone: usize, kind: FireKind, intensity: f64) -> bool {
+        if !self.ignite(id, zone, kind) {
+            return false;
+        }
+        if let Some(Some(f)) = self.rows[id.index()].fires.get_mut(zone) {
+            f.intensity = intensity.clamp(START_INTENSITY[kind.index()], 1.0);
+        }
+        true
+    }
 }
 
 fn new_fire(kind: FireKind, fuel: f64) -> Fire {

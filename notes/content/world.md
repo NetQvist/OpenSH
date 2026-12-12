@@ -15,8 +15,10 @@
   equator (our note: whether game distances use it directly or a local scale is not visible in
   the data; the data's coordinates are plain linear in degrees). `Locations.cfg` stores degrees.
   Mission coordinates seen: -158..+175 deg, -73..+85 deg.
-- Heights: relief byte 46 = sea level, 0 = deep ocean, up to 255 for the Himalaya in the fine terrain grid
-  (252 in `Map1`); scale is compressive (`bfd.md`).
+- Heights: relief byte 46 = sea level, 0 = deep ocean (from the sea mask and the value
+  statistics), up to 255 in the fine terrain grid (252 in `Map1`; the maxima fall on the
+  Himalaya, a plausibility check only). The metre scale is not in the data; OpenSH's
+  compressive stand-in is a fit (`bfd.md`, `documentation/open-values.md`).
 - Land mask: 0 sea, 1 land. OAE also writes land as 255 in 15 cells, around western Lake Ontario
   and Lake Erie, where it made the lakes water (in stock they are land) (`bfd.md`).
 - Model/local frame: +Y up, 1 unit ~ 10 m (Likely); location placement files hold local coordinates

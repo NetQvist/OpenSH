@@ -52,7 +52,7 @@ of the original decides (`documentation/open-values.md`).
 ## Repair and damage
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
-| Equipment repair times × 60; flooding and compartment work unchanged; estimates in 1 h steps | KC | – | **profile** `[REPAIR] EquipmentFactor=60` | S |
+| Equipment repair times × 60; flooding and compartment work unchanged; estimates in 1 h steps | KC | – | **profile** `[REPAIR] EquipmentFactor=60` on OpenSH's stock baseline of one minute per `TimeRecovery` class (`simulation.md` Damage control): a periscope 1 h, a diesel 3 h | S |
 | Ships ramming the player's boat do 8× hull damage | KC | – | no (follow-up) | S |
 | Deck-gun hits do about half the damage; only hits at or below the waterline flood | L | zone and gun data | data in part | S |
 | Near depth charges move the boat up or down; heavy seas slow the boat | L | – | partial (wave drag) | S |

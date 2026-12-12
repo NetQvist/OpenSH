@@ -301,8 +301,9 @@ Torpedo ammunition. `type` enum (stock base class 0, 2, 3, 10), `depth` (4), `ma
 #### `cmdr_AIAirplane`
 
 Embedded `cmdr_AIShip` plus `min_height`, `level_bomber`. OpenSH reads `min_height` as the
-lowest height of an attack in metres (Likely: the patrol aircraft have 100, which matches
-historical low-level attack heights of 15–100 m only roughly) and `level_bomber` true as
+lowest height of an attack in metres (Likely, from the name and the values: the patrol
+aircraft have 100; a plausibility check only: roughly consistent with historical low-level
+attack heights of 15–100 m) and `level_bomber` true as
 "attacks from its patrol height" (Likely from the name; the stock level bombers set it).
 
 110 bodies.
@@ -555,7 +556,7 @@ No properties; shore-defence marker.
 
 Ship physics: `obj_Hydro` (see there), `Propulsion` (`Propellers` = node-name list, `max_speed`, `max_force`, `eng_power`, `eng_rpm`), `Rudders` (`Objects` node-name list, `drag`, `prop_fact`). Cross-check with the paired unit `.cfg` (all sets, 457 bodies): `Propulsion.max_speed` equals `[Unit] MaxSpeed` (knots) in 355; `Surfaced.draught` equals `Draft` in 168 (many mod bodies hold 0); `Surfaced.displacement` equals `Displacement` in 46.
 
-Units (Likely, stock, 2026-12-11): `obj_Hydro.mass` is in tonnes on ships (it equals the displacement, e.g. 42343 for the largest battleship; submarines hold 0 and put the tonnage in `Surfaced`/`Submerged.displacement`, 761/865 for the VIIC, the manual's figures); `eng_power` is horsepower (VIIC 3200 diesel / 750 electric, destroyers 19000-72100: historical shaft-horsepower magnitudes); `max_speed` is knots. The mods retune `Propulsion.max_speed` without touching the cfg (VIIC: cfg 17.0 in all sets, `.sim` 17.0 / 17.7 / 18.2 in stock / OAE / GWX). `obj_Hydro.gc_height` reads as metres of the centre of gravity above the keel (Likely, stock 2026-12-12): all eight stock submarines hold half their surfaced draught (VIIC 2.4 at 4.8 m), merchants about their draught (2.5 at 2.4 m, 8.2 at 8.2 m, 6.5 at 7.8 m), large warships 0.9-1.6 times it (a carrier 13 at 8.3 m); some small civilian craft hold 0. Read by `opensh-sim::data` (`documentation/simulation.md`, "Unit data"; used for roll in "Sea").
+Units (Likely, stock, 2026-12-11): `obj_Hydro.mass` is in tonnes on ships (it equals the displacement, e.g. 42343 for the largest battleship; submarines hold 0 and put the tonnage in `Surfaced`/`Submerged.displacement`, 761/865 for the VIIC, the manual's figures); `eng_power` is horsepower (Likely from the name `eng_power`: VIIC 3200 diesel / 750 electric, destroyers 19000-72100; plausibility check only: consistent with historical shaft-horsepower magnitudes); `max_speed` is knots. The mods retune `Propulsion.max_speed` without touching the cfg (VIIC: cfg 17.0 in all sets, `.sim` 17.0 / 17.7 / 18.2 in stock / OAE / GWX). `obj_Hydro.gc_height` reads as metres of the centre of gravity above the keel (Likely, stock 2026-12-12): all eight stock submarines hold half their surfaced draught (VIIC 2.4 at 4.8 m), merchants about their draught (2.5 at 2.4 m, 8.2 at 8.2 m, 6.5 at 7.8 m), large warships 0.9-1.6 times it (a carrier 13 at 8.3 m); some small civilian craft hold 0. Read by `opensh-sim::data` (`documentation/simulation.md`, "Unit data"; used for roll in "Sea").
 
 457 bodies.
 
@@ -675,14 +676,19 @@ Gun mount: embedded `obj_Turret`, `type` (0/1), `shell_speed` (50..1835), `recoi
 
 How OpenSH reads it (`opensh-sim` `guns::data`; `documentation/simulation.md`, "Guns"):
 `type` 0 = surface gun, 1 = anti-aircraft (Likely: every flak mount of the boat library is 1,
-every deck gun 0); `shell_speed` = muzzle velocity m/s (Likely: 750 for the 8.8 cm, 835 for
-the 2 cm, both historical values); `recoil_time` = seconds between rounds within a clip and
-`reload_time` = seconds to reload a clip (Likely: the 8.8 cm has `clip_size` 1 and
-`reload_time` 4, about 15 rounds a minute, its historical rate; the 2 cm single 20 rounds,
-0.215 s, a 280 rounds/min cyclic rate); `Range.range` at `Range.angle` degrees = the
-maximum range (Likely: 14 175 m at 43° for the 8.8 cm); `ammo_storage` `amount` = rounds
+every deck gun 0); `shell_speed` = muzzle velocity m/s (Likely from the name and the
+range 50..1835; 750 for the 8.8 cm, 835 for the 2 cm, consistent with historical values as a
+plausibility check); `recoil_time` = seconds between rounds within a clip and
+`reload_time` = seconds to reload a clip (Likely from the names and from `clip_size`: the
+8.8 cm has `clip_size` 1 and `reload_time` 4, the 2 cm single 20 rounds, 0.215 s; plausibility
+check only: about 15 rounds a minute and a 280 rounds/min cyclic rate are consistent with
+the historical rates); `Range.range` at `Range.angle` degrees = the
+maximum range (Likely from the names: 14 175 m at 43° for the 8.8 cm); `ammo_storage` `amount` = rounds
 carried per kind (stock 8.8 cm: AP 120, HE 0, AA 40, SS 5); `obj_Turret.Traverse` `min`,
 `max`, `speed` = the training arc and rate (degrees, degrees per second, Likely).
+`obj_Turret.Train` / `Barrel` name the gun model's training and elevating nodes, and
+`Elevation` `min`/`max`/`speed` the elevation limits and rate (OpenSH poses the gun models
+with them: [dat.md](dat.md), "Gun mounts").
 Library gun mounts live in `data/Library` (`GUNS_SUB.sim` for the boat guns, `guns.sim` for
 ships'); aircraft carry their own `wpn_Cannon` bodies in their unit `.sim`.
 

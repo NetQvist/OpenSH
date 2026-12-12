@@ -21,7 +21,7 @@
 //! compartment comes over the intercom ([`channel`]).
 
 use opensh_audio::speaker::{Channel, SpeechRequest};
-use opensh_audio::{MessageTable, SpeechIndex};
+use opensh_audio::{MessageTable, SHARED_SET, SpeechIndex};
 use opensh_sim::EngineOrder;
 use opensh_sim::crew::CrewRefusal;
 use opensh_sim::damage::BoatSystem;
@@ -204,6 +204,17 @@ pub enum Sighting {
     Aircraft,
 }
 
+/// Whose unit was lost, seen from the player's side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Allegiance {
+    /// The enemy's.
+    Enemy,
+    /// Our side's.
+    Friendly,
+    /// A neutral's.
+    Neutral,
+}
+
 /// One report of the crew.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Report {
@@ -272,6 +283,10 @@ pub enum Report {
     DeckClearing(u32),
     /// A ship is sinking (the sound man hears it break up).
     ShipSinking,
+    /// "Enemy Unit Destroyed" (friendly, neutral): the navigator's log line when a ship is
+    /// lost (observed by an agent playing the original stock game, 2026-12-12: "NA: Enemy
+    /// Unit Destroyed" about 2 s after the torpedo impact that broke a merchant in two).
+    UnitDestroyed(Allegiance),
     // Sound room.
     /// "Sound contact, sir! <type> <speed> <closing>! Bearing NNN! <range> range!"
     SoundContact(SoundContactView),
@@ -294,6 +309,12 @@ pub enum Report {
     SpottedUs,
     /// "We're under attack, sir!": shells or bombs hit the boat.
     UnderAttack,
+    /// A torpedo of the enemy runs towards the boat (the sound man's mod-added line; no
+    /// data string).
+    IncomingTorpedo,
+    /// Smoke of a convoy on the horizon (the watch officer's mod-added line; no data
+    /// string).
+    SmokeOnHorizon,
     // Damage.
     /// "Hull damaged, sir!"
     HullDamaged,
@@ -546,14 +567,16 @@ impl Report {
             | Self::AircraftShotDown
             | Self::DeckClearing(_)
             | Self::StarShell
-            | Self::GunMode { .. } => WatchOfficer,
-            Self::ShallowWaters | Self::DepthUnderKeel(_) => Navigator,
+            | Self::GunMode { .. }
+            | Self::SmokeOnHorizon => WatchOfficer,
+            Self::ShallowWaters | Self::DepthUnderKeel(_) | Self::UnitDestroyed(_) => Navigator,
             Self::ShipSinking
             | Self::SoundContact(_)
             | Self::SonarEcho { .. }
             | Self::Pinging
             | Self::DepthCharges
             | Self::Hedgehog
+            | Self::IncomingTorpedo
             | Self::EnemyEngaging => SoundMan,
             Self::System { system, destroyed } => {
                 return Some(system_phrase(*system, *destroyed).map_or(ChiefEngineer, |(r, _)| r));
@@ -596,6 +619,7 @@ impl Report {
                 | Self::System { .. }
                 | Self::Ramming
                 | Self::UnderAttack
+                | Self::IncomingTorpedo
                 | Self::EnemyEngaging
                 | Self::AircraftAttacking
                 | Self::FloodingUncontrolled
@@ -777,6 +801,14 @@ impl Report {
             }
             // fallback: the data has no "ship sinking" string (the voice line exists).
             Self::ShipSinking => "Ship sinking, sir!".into(),
+            Self::UnitDestroyed(a) => {
+                let (k, fallback) = match a {
+                    Allegiance::Enemy => (0, "Enemy Unit Destroyed"),
+                    Allegiance::Friendly => (1, "Friendly Unit Destroyed"),
+                    Allegiance::Neutral => (2, "Neutral Unit Destroyed"),
+                };
+                m.text(id::UNIT_DESTROYED + k, fallback).into()
+            }
             Self::SoundContact(c) => m.sound_contact(&c),
             // fallback: the data has no sonar echo report.
             Self::SonarEcho { bearing: b, range } => {
@@ -796,6 +828,9 @@ impl Report {
             Self::UnderAttack => m
                 .text(text::UNDER_ATTACK, "We're under attack, sir!")
                 .into(),
+            // fallback: the data has no string for the mod-added lines.
+            Self::IncomingTorpedo => "Incoming torpedo, sir!".into(),
+            Self::SmokeOnHorizon => "Smoke on the horizon, sir!".into(),
             Self::HullDamaged => m.text(id::HULL_DAMAGED, "Hull damaged, sir!").into(),
             Self::TakingDamage => m
                 .text(id::TAKING_DAMAGE, "We're taking damage, sir!")
@@ -933,6 +968,9 @@ impl Report {
             Self::Ramming => vec![P("Enemy_ship_is_ramming_us_sir")],
             Self::SpottedUs => vec![P("We've_been_spotted_sir")],
             Self::UnderAttack => vec![P("We're_under_attack_sir")],
+            // Lines at the speech folder's root (OAE, GWX; `SHARED_SET`).
+            Self::IncomingTorpedo => vec![P("IncomingTorpedo")],
+            Self::SmokeOnHorizon => vec![P("Smoke_Horizon")],
             Self::HullDamaged => vec![P("Hull_damaged_sir")],
             Self::TakingDamage => vec![P("We're_taking_damage_sir")],
             Self::Flooding(level) => vec![P(match level {
@@ -963,6 +1001,7 @@ impl Report {
             | Self::BatteryLow(_)
             | Self::BatteryEmpty
             | Self::BoatDestroyed
+            | Self::UnitDestroyed(_)
             | Self::TorpedoPremature
             | Self::TorpedoUnderKeel
             | Self::TorpedoCircling
@@ -1110,6 +1149,9 @@ impl Report {
             Self::AircraftShotDown,
             Self::DeckClearing(25),
             Self::ShipSinking,
+            Self::UnitDestroyed(Allegiance::Enemy),
+            Self::UnitDestroyed(Allegiance::Friendly),
+            Self::UnitDestroyed(Allegiance::Neutral),
             Self::SonarEcho {
                 bearing: 90,
                 range: 1200,
@@ -1120,6 +1162,8 @@ impl Report {
             Self::Ramming,
             Self::SpottedUs,
             Self::UnderAttack,
+            Self::IncomingTorpedo,
+            Self::SmokeOnHorizon,
             Self::HullDamaged,
             Self::TakingDamage,
             Self::Flooding(0),
@@ -1189,6 +1233,8 @@ pub fn resolve(
     let own = cast.set(u.role);
     let mut sets = index.sets();
     sets.sort_by_key(|s| (*s != own, *s));
+    // The lines at the folder's root come last.
+    sets.push(SHARED_SET);
     let find = |set: u32, phrase: &str| {
         mood.order()
             .iter()

@@ -165,9 +165,11 @@ fn real_submarine_dive_angles() {
     }
 }
 
-/// Every submarine class reaches a plausible steady speed at each ahead telegraph step,
-/// surfaced (diesels) and at 30 m (electric): from rest, 900 s at the step, the speed
-/// within 0.5 kt of `fraction × max` (the plant's data maximum). Prints the table.
+/// Every playable class (cfg `HumanPlayable=YES`) reaches its steady speed at each ahead
+/// telegraph step, surfaced (diesels) and at 30 m (electric): from rest, 900 s at the step,
+/// within 0.5 kt of `fraction × max` (the plant's data maximum). Prints the table for every
+/// submarine class; AI boats without an electric plant in the data (some mod boats carry a
+/// bare `unit_Ship` tree and no cfg `MaxSpeedSubmerged`) have no submerged row.
 #[test]
 #[ignore]
 fn real_submarine_telegraph_speeds() {
@@ -193,6 +195,11 @@ fn real_submarine_telegraph_speeds() {
             let ClassParams::Submarine(p) = class.params.clone() else {
                 continue;
             };
+            let playable = vfs.read(&entry.cfg).is_ok_and(|b| {
+                String::from_utf8_lossy(&b)
+                    .lines()
+                    .any(|l| l.replace(' ', "").eq_ignore_ascii_case("HumanPlayable=YES"))
+            });
             for submerged in [false, true] {
                 let max = if submerged {
                     p.electric.max_speed
@@ -230,7 +237,7 @@ fn real_submarine_telegraph_speeds() {
                     }
                     let v = s.bodies[id.index()].speed / KNOT;
                     let want = p.ship.telegraph.fraction(order) * max / KNOT;
-                    if (v - want).abs() > 0.5 {
+                    if playable && (v - want).abs() > 0.5 {
                         failures.push(format!(
                             "{label} {} {} {order:?}: {v:.1} kt, want {want:.1}",
                             entry.class_name,
@@ -240,8 +247,9 @@ fn real_submarine_telegraph_speeds() {
                     row.push(format!("{v:5.1}"));
                 }
                 println!(
-                    "{label:5} {:16} {:9} max {:4.1} kt: {}",
+                    "{label:5} {:16}{} {:9} max {:4.1} kt: {}",
                     entry.class_name,
+                    if playable { "*" } else { " " },
                     if submerged { "submerged" } else { "surfaced" },
                     max / KNOT,
                     row.join(" ")

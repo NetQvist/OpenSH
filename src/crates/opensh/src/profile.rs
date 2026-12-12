@@ -11,7 +11,7 @@ use std::path::Path;
 use opensh_app::profile::{self, GlobalTuning, Profile, ProfileSettings, Resolved, Source};
 use opensh_formats::controllers::{self, ControllerBody, Value};
 use opensh_formats::scene::Scene;
-use opensh_sim::tuning::{FailurePeriod, StormReload, Tuning};
+use opensh_sim::tuning::{FailurePeriod, SilentSeepage, StormReload, Tuning};
 use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};
 use opensh_vfs::Vfs;
 
@@ -189,6 +189,19 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     {
         log_value("RealisticFactor", &r);
         t.realistic_repair_factor = r.value;
+    }
+    let seep_depth = settings.get_f64("REPAIR", "SilentSeepageDepth");
+    let seep_rate = settings.get_f64("REPAIR", "SilentSeepageRate");
+    if let (Some(d), Some(r)) = (seep_depth, seep_rate)
+        && d.value > 0.0
+        && r.value > 0.0
+    {
+        log_value("SilentSeepageDepth", &d);
+        log_value("SilentSeepageRate", &r);
+        t.silent_seepage = Some(SilentSeepage {
+            depth: d.value,
+            rate: r.value,
+        });
     }
     if let Some(r) = settings.get_list("TORPEDOES", "FailurePeriods") {
         let periods = parse_failure_periods(&r.value);
@@ -368,9 +381,11 @@ mod tests {
         assert_eq!(oae.torpedo.failure_periods.len(), 3);
         assert_eq!(oae.torpedo.period(19410101).unwrap().impact_dud, 0.10);
         assert_eq!(oae.storm_reload.unwrap().depth, 16.0);
+        assert_eq!(oae.silent_seepage.unwrap().depth, 100.0);
         let gwx = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Gwx), &limits);
         assert_eq!(gwx.equipment_repair_factor, 60.0);
         assert!(!gwx.torpedo.wave_depth_failure && gwx.torpedo.failure_periods.is_empty());
+        assert!(gwx.silent_seepage.is_none());
         let unknown = load_tuning(
             &vfs,
             &ProfileSettings::built_in(ProfileId::Unknown),

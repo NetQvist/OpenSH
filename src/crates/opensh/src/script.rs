@@ -1,4 +1,5 @@
-//! The `--script` order list for headless runs (`documentation/game.md`, "Scripted orders").
+//! The `--script` order list for headless runs and the window (`documentation/game.md`,
+//! "Scripted orders").
 //!
 //! Entries are separated by `;` (or newlines): `t=<seconds>:<order>`, where the time prefix
 //! is optional (default 0). Orders:
@@ -269,6 +270,12 @@ fn parse_attack<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<AttackA
         "page" => AttackAction::BookPage(number(words.next(), "page")?.max(0.0) as usize),
         "identify" => AttackAction::Identify,
         "book" => AttackAction::BookToggle,
+        "open" => AttackAction::TubeDoor(true),
+        "close" => AttackAction::TubeDoor(false),
+        "weapons" => AttackAction::WeaponsScreen(Some(true)),
+        "card" => AttackAction::TorpedoCard(Some(
+            number(words.next(), "torpedo type")?.clamp(0.0, 255.0) as u8,
+        )),
         other => bail!("unknown tdc order `{other}`"),
     })
 }
@@ -295,8 +302,21 @@ mod tests {
             s[4].action,
             Action::Attack(AttackAction::Stadimeter(Some(_)))
         ));
+        let s = parse("tdc open; tdc close; tdc weapons; tdc card 2").unwrap();
+        let orders: Vec<_> = s.iter().map(|e| e.action).collect();
+        assert_eq!(
+            orders,
+            [
+                AttackAction::TubeDoor(true),
+                AttackAction::TubeDoor(false),
+                AttackAction::WeaponsScreen(Some(true)),
+                AttackAction::TorpedoCard(Some(2)),
+            ]
+            .map(Action::Attack)
+        );
         for bad in [
             "tdc",
+            "tdc card",
             "tdc warp",
             "tdc aob x",
             "tdc salvo 0,99",

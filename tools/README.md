@@ -10,6 +10,7 @@ Scripts and helpers for developing OpenSH. Every tool is listed here. Rules: `in
 | `mod_docs_check.py` | Checks the approved mod-pack documents under `$OPENSH_MOD_DOCS` against the register `notes/mod-docs/README.md` (ADR 0020): changed or unregistered documents may not be used. Read-only. Exit 1 = a mismatch, 2 = variable missing. |
 | `git-hooks/pre-commit` | Blocks commits touching `assets/`; runs the name check on staged files; refuses if the terms are missing (`OPENSH_NAME_CHECK_OPTOUT=1` overrides). Finds `python3`/`python`. Tracked as executable. |
 | `git-hooks/commit-msg` | Name check on the commit message, same rules. |
+| `../src/deny.toml` | Policy for `cargo deny` (licences must be GPL-3-compatible, crates.io only, advisories, duplicate versions warn). Audit, from `src/`: `cargo deny check` (all), `cargo audit` (RustSec), `cargo machete` (unused deps; verify hits by grep), `cargo outdated -R` (root deps). Install once: `cargo install --locked cargo-deny cargo-audit` (machete/outdated: use versions that build on the pinned rustc). |
 | `local/` | **Gitignored.** Local-only files (currently empty). |
 
 ## Setup after cloning

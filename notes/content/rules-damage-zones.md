@@ -37,7 +37,7 @@ zone-list names `blabla` (id 65) and `PlanePropeller` (id 92) have no section; s
 
 `[Global Params]` (stock): `CargoExplosionRange=25.0` (comment: the range of cargo explosion),
 `AmmoExplosion=#Splinter_explosion`, `AmmoForceMultiplyer=4.0`, `FuelExplosion=#oil_explosion`,
-`FuelForceMultiplyer=0.5`, `Penetration Threshold=0.2`, `Armor Level Factor=4`. A zone holding ammo
+`FuelForceMultiplyer=0.5`, `Penetration Threshold=0.2`, `Armor Level Factor=4`. Likely: a zone holding ammo
 explodes four times as hard as its hit points suggest, fuel half as hard.
 
 Effects used (all `#`-prefixed names): `plane_on_fire` 30/60/70/75 %, `plane_damaged` 20-40 %,
@@ -65,6 +65,16 @@ Example stock values: a merchant (`N`) keel 120 hp, flotability 30, critic flota
 main flotation 100 hp, flotability 3, crash depth 28; engine room 100 hp, armor 14, crash depth 300;
 an escort (`NE`) keel flotability 45, flotation main 25 (crash depth 32), flood front/back armor 100.
 
+Keel zones per set (Likely, 2026-12-12; `Category=Keel`, read by `damage::keel::KeelTable`):
+stock `NKeel` 120 hp × 5 critical chance 0.05 (`NSKeel` 1.0); OAE `NKeel` 200 hp × 1, plus
+`TKeel` and `AISKeel`; GWX `NKeel` 351 hp × 1. Measured as hp / multiplier, the stock keel is
+about 7 times weaker than OAE's and 15 times weaker than GWX's. With one torpedo taken as
+effect 150 at the box (OpenSH's scale), a stock merchant's keel breaks when hit on its keel
+boxes (11 of 13 stock classes with keel boxes amidships) and an OAE or GWX C2's does not
+(strain 0.38, 0.22). That one torpedo amidships broke a stock C2 in two was observed by an
+agent playing the original stock game (2026-12-12, `notes/observed/sinking.md`); the packs'
+behaviour is not observed.
+
 ### Submarine compartment zones (`Father` targets, ids 24, 25, 29-32, 36, 37, 42-44)
 
 | Id | Zone | HP | Flotab. | Crit. flotation | Flooding s | Effect |
@@ -80,6 +90,14 @@ an escort (`NE`) keel flotability 45, flotation main 25 (crash depth 32), flood 
 | 42 | CommunicationsRoom | 200 | 12 | 0.3 | 120 | `dc_bubbles` 30 % |
 | 43 | DeckGun | 200 | 0 | 0.3 | 60 | armor 1 |
 | 44 | Flak | 200 | 0 | 0.3 | 60 | armor 1 |
+
+Mod packs (OAE and GWX, the same values in both): the eight pressure-hull compartments
+carry 400 hit points (`CommandRoom`, `CommunicationsRoom`, `TorpedoRoomFront`,
+`DieselEngineRoom`, `ElectricEngineRoom`) or 450 (`Quarters1`, `Quarters2`,
+`TorpedoRoomStern`), `Flotability` 20–35 (quarters 35, stern room 23, electric room 20, the
+rest 25), `FloodingTime` 80–140 s, `Critic Flotation` 0.01–0.03 and `Armor Level` -1; the
+tower 330 hit points. OpenSH reads hit points, flotability and flooding time of these
+sections per set (`opensh-sim::damage::equipment::compartment_zones`).
 
 Equipment zones (62 with `Father`) are the repairable systems; typical values hit points 40-300,
 armor 10-25: periscopes 40 hp armor 25 (children of the tower), antennas 60 hp armor 10, hydrophone 200
@@ -97,7 +115,7 @@ the deck gun, snorkel (VII/IX) and external storage; `Flak` (44) the flak guns.
 
 The equipment-zone ids are linked to the equipment-slot indexes of the upgrade tables in
 `Basic.cfg` (`<zone id>=<slot index>` lines, `rules-boats.md`), so damaging a zone damages the
-matching repairable system and the repair time comes from `TimeRecovery` there.
+matching repairable system and the repair time comes from `TimeRecovery` there (Confirmed link, mechanism Likely).
 
 ## Cross-links
 - `.zon` files: `Boxes[]/Type` = the zone id of this list (`zon.md`, 4104/4104 stock boxes); zone ids

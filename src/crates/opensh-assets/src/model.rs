@@ -20,6 +20,7 @@ use opensh_vfs::Vfs;
 use crate::AssetError;
 use crate::anim::{self, Clip, ClipBinding, Driver};
 use crate::frame;
+use crate::lru::ByteLru;
 use crate::textures::{TextureAsset, TextureLibrary};
 use crate::unit::LibraryIndex;
 
@@ -158,6 +159,31 @@ pub struct Funnel {
     pub shaft: i32,
 }
 
+/// A gun mount's movable nodes and limits: the `obj_Turret` part of the `wpn_Cannon`
+/// controller on a mounted gun (`notes/formats/sim.md`, `obj_Turret`; `dat.md`, "Gun
+/// mounts").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Turret {
+    /// The gun's library node name (`88mm_UDeck_Gun_High`), as the `.eqp` links it.
+    pub name: String,
+    /// The mounted gun's root node.
+    pub root: usize,
+    /// The node that trains (`obj_Turret.Train`; the root when the data names none,
+    /// Likely): turns about its own up axis, its subtree with it.
+    pub train: usize,
+    /// The node that elevates (`obj_Turret.Barrel`), if found: turns about its own
+    /// across (x) axis.
+    pub barrel: Option<usize>,
+    /// Training limits (degrees relative to the bow, clockwise; `Traverse.min`/`max`).
+    pub traverse: (f32, f32),
+    /// Training speed (degrees per second).
+    pub traverse_speed: f32,
+    /// Elevation limits (degrees above the horizontal; `Elevation.min`/`max`).
+    pub elevation: (f32, f32),
+    /// Elevating speed (degrees per second).
+    pub elevation_speed: f32,
+}
+
 /// An engine-ready model.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
@@ -173,6 +199,8 @@ pub struct Model {
     pub animations: Vec<ClipBinding>,
     /// Funnels with their smoke outlets (units with a `.sim`; empty otherwise).
     pub funnels: Vec<Funnel>,
+    /// Gun mounts that train and elevate (units with gun equipment; empty otherwise).
+    pub turrets: Vec<Turret>,
 }
 
 impl Model {
@@ -236,35 +264,61 @@ fn bounds_of<'p>(parts: impl Iterator<Item = &'p Part>) -> Option<(Vec3, Vec3)> 
 
 /// Shared, reusable state for building many models: decoded textures, parsed scene files and
 /// the library index. Keep one per data set and pass it to every build.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AssetCache {
     /// Texture resolution and decoded images.
     pub textures: TextureLibrary,
-    scenes: HashMap<String, Arc<Scene>>,
+    /// Parsed scene files, capped by their file size ([`SCENE_CACHE_BYTES`]).
+    scenes: ByteLru<String, Arc<Scene>>,
     clips: HashMap<String, Arc<[Arc<Clip>]>>,
     /// Lower-case clip name → clip, over every `.anm` file (built on first use).
     anm_index: Option<Arc<HashMap<String, Arc<Clip>>>>,
     pub(crate) library: Option<Arc<LibraryIndex>>,
 }
 
+impl Default for AssetCache {
+    fn default() -> Self {
+        Self {
+            textures: TextureLibrary::default(),
+            scenes: ByteLru::new(SCENE_CACHE_BYTES),
+            clips: HashMap::new(),
+            anm_index: None,
+            library: None,
+        }
+    }
+}
+
 impl AssetCache {
-    /// An empty cache.
+    /// An empty cache with the default caps ([`SCENE_CACHE_BYTES`],
+    /// [`crate::textures::TEXTURE_CACHE_BYTES`]).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets the caps: parsed scene files (by file size) and decoded textures (bytes).
+    pub fn set_capacity(&mut self, scene_file_bytes: usize, texture_bytes: usize) {
+        self.scenes.set_capacity(scene_file_bytes);
+        self.textures.set_capacity(texture_bytes);
+    }
+
+    /// File bytes of the parsed scenes held now.
+    pub fn scene_file_bytes(&self) -> usize {
+        self.scenes.bytes()
     }
 
     /// Parses (once) and returns the scene file at `path`.
     pub fn scene(&mut self, vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
         let key = opensh_vfs::normalise(path);
         if let Some(s) = self.scenes.get(&key) {
-            return Ok(s.clone());
+            return Ok(s);
         }
+        let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::SCENES);
         let data = vfs.read(path)?;
         let scene = Arc::new(Scene::parse(&data).map_err(|source| AssetError::Format {
             path: path.to_string(),
             source,
         })?);
-        self.scenes.insert(key, scene.clone());
+        self.scenes.insert(key, scene.clone(), data.len());
         Ok(scene)
     }
 
@@ -287,6 +341,7 @@ impl AssetCache {
     /// order wins. Files that fail to parse are skipped.
     pub fn anm_clip(&mut self, vfs: &Vfs, name: &str) -> Option<Arc<Clip>> {
         if self.anm_index.is_none() {
+            let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::ANIM);
             let mut index = HashMap::new();
             let paths: Vec<String> = vfs
                 .files_with_extension("anm")
@@ -318,6 +373,11 @@ impl AssetCache {
 
 /// Node-name prefixes of meshes that are never drawn as solid geometry (`dat.md`,
 /// "Assembling a unit"): shadow volumes and reflection proxies. Some carry the visible flag.
+/// Default cap of the parsed scene files an [`AssetCache`] keeps, counted by file size.
+/// *Our choice*: enough for the equipment and library files that many models share; a
+/// model's own file is parsed again when it is needed after it fell out.
+pub const SCENE_CACHE_BYTES: usize = 24 << 20;
+
 const HIDDEN_PREFIXES: [&str; 3] = ["shd_", "reflect_", "pick_"];
 
 /// Controller classes whose target node is an effect, not solid geometry (`dat.md`).
@@ -526,6 +586,11 @@ impl<'a> ModelBuilder<'a> {
         self.model.funnels.push(funnel);
     }
 
+    /// Adds a gun mount (`unit` module).
+    pub(crate) fn push_turret(&mut self, turret: Turret) {
+        self.model.turrets.push(turret);
+    }
+
     /// The finished model, with its animation clips bound.
     pub fn finish(mut self) -> Model {
         let mut seen = std::collections::HashSet::new();
@@ -603,13 +668,17 @@ impl<'a> ModelBuilder<'a> {
         // The visible flag hides the node's own mesh only, not its subtree: ships keep their
         // superstructure under hidden fore/aft hull halves (`dat.md`, "Assembling a unit").
         let visible = node.visible;
-        if node.mesh.is_none() {
+        // Equipment slots (`cfg#…`) are mount points even when they carry a mesh: some mod
+        // hulls give the slot node a placeholder mesh (`dat.md`, "Assembling a unit").
+        if node.mesh.is_none() || is_slot_name(&name) {
             self.model.mount_points.push(MountPoint {
                 name: name.clone(),
                 node: index,
                 transform: world,
             });
-        } else if visible
+        }
+        if !node.mesh.is_none()
+            && visible
             && is_drawable(scene, node, &name)
             && let Some(mesh) = scene.mesh(node.mesh)
         {
@@ -828,6 +897,12 @@ fn driver_of(c: &opensh_formats::scene::Controller) -> Option<(String, Driver)> 
             max: value("MaxValue"),
         },
     ))
+}
+
+/// True for an equipment slot's node name (`cfg#<slot>…`, `eqp.md`).
+fn is_slot_name(name: &str) -> bool {
+    name.get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("cfg#"))
 }
 
 /// Mesh-bearing nodes that are not drawn: shadow/reflection proxies, click areas and

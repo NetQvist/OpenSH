@@ -7,7 +7,7 @@
 //! | Module | Purpose |
 //! |--------|---------|
 //! | [`bank`] | sound table + file index + lazy decode cache (`SoundBank`, `SoundDef`, `Bus`) |
-//! | [`pcm`] | decoded buffers; WAV (own reader) and Ogg Vorbis (`lewton`) decoding |
+//! | [`pcm`] | decoded buffers; WAV (own reader) and Ogg Vorbis (`lewton`, `symphonia` fallback) decoding |
 //! | [`spatial`] | listener, distance attenuation, panning, Doppler, low-pass maths |
 //! | [`mixer`] | the real-time mixer and its command/event protocol |
 //! | [`audio`] | game-thread front end and backends (device, null, offline) |
@@ -43,4 +43,4 @@ pub use mixer::{Environment, Mixer, MixerSettings, VoiceId};
 pub use pcm::PcmBuffer;
 pub use spatial::Listener;
 pub use speaker::{Channel, SpeechPlayer, SpeechQueue, SpeechRequest, SpeechSettings};
-pub use speech::{MessageTable, SpeechIndex, SpeechMessage};
+pub use speech::{MessageTable, SHARED_SET, SpeechIndex, SpeechMessage};

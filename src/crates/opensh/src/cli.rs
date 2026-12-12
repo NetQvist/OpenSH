@@ -77,7 +77,8 @@ pub struct Args {
     /// Headless: like `--ticks`, in simulated seconds.
     #[arg(long, conflicts_with = "ticks")]
     pub seconds: Option<f64>,
-    /// Scripted orders, e.g. "t=0:telegraph full; t=5:fire 0" (see `documentation/game.md`).
+    /// Scripted orders, e.g. "t=0:telegraph full; t=5:fire 0", headless and in the window
+    /// (on simulation time; see `documentation/game.md`).
     #[arg(long)]
     pub script: Option<String>,
     /// Headless: render the final state to this image (.png or .jpg) and exit.

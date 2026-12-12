@@ -188,6 +188,29 @@ pub struct Settings {
     pub realism: [bool; REALISM_OPTIONS],
     /// Top-bar profile.
     pub profile: Profile,
+    /// The contact dialog's default answers ("Set as default action").
+    pub spotting: SpottingDefaults,
+}
+
+/// The contact dialog's default answer per kind (`None`: ask;
+/// [`crate::hud::spotting`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SpottingDefaults(pub [Option<crate::hud::SpottingChoice>; 5]);
+
+impl SpottingDefaults {
+    /// The default for a kind.
+    pub fn get(&self, kind: crate::hud::SpottedKind) -> Option<crate::hud::SpottingChoice> {
+        self.0[kind.index()]
+    }
+
+    /// Sets (or clears) the default for a kind.
+    pub fn set(
+        &mut self,
+        kind: crate::hud::SpottedKind,
+        choice: Option<crate::hud::SpottingChoice>,
+    ) {
+        self.0[kind.index()] = choice;
+    }
 }
 
 impl Settings {

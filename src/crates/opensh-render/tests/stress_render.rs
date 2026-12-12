@@ -288,6 +288,39 @@ fn stress_render_effects_cost() {
          all {:.3} ms ({} µs); {} wakes, {} particles",
         off.0, off.1, wk.0, wk.1, all.0, all.1, s.wakes, s.effect_particles
     );
+    // The same with the hulls in the water ("Hulls in the water"): the ten hulls, the
+    // nearest one surfacing 2 s ago.
+    let hulls: Vec<opensh_render::HullWater> = wakes
+        .iter()
+        .enumerate()
+        .map(|(i, w)| opensh_render::HullWater {
+            position: w.position,
+            heading: w.heading,
+            speed: w.speed,
+            length: w.length,
+            beam: w.beam,
+            deck: if i == 4 { 1.0 } else { 4.0 },
+            rise_rate: if i == 4 { 0.3 } else { 0.0 },
+            crossing_age: if i == 4 { 2.0 } else { f32::INFINITY },
+            tower: 0.0,
+            tower_height: 0.0,
+            seed: i as u32,
+        })
+        .collect();
+    r.set_hull_water(Some(&opensh_render::HullWaterFrame { hulls: &hulls }));
+    let mut hw = (f64::MAX, 0);
+    for _ in 0..3 {
+        let a = time(&mut r, EffectsSettings::default());
+        if a.0 < hw.0 {
+            hw = a;
+        }
+    }
+    eprintln!(
+        "with hulls in the water: all {:.3} ms ({} µs); {} particles",
+        hw.0,
+        hw.1,
+        r.last_frame_stats().effect_particles
+    );
 }
 
 /// Sinking-ship cost at 1920×1080 (`documentation/rendering.md`, "Sinking ships"): three

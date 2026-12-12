@@ -16,6 +16,7 @@ opensh-audio.workspace = true
 opensh-campaign.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
+opensh-memtrack.workspace = true
 opensh-ocean.workspace = true
 opensh-render.workspace = true
 opensh-sim.workspace = true
@@ -25,6 +26,11 @@ opensh-world.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 winit.workspace = true
+
+[features]
+# Counting global allocator: live heap bytes by subsystem in the memory reports
+# (`documentation/architecture.md`, "Memory").
+memtrack = []
 
 [lints]
 workspace = true

@@ -222,10 +222,17 @@ pub fn decode_wav(bytes: &[u8], path: &str) -> Result<PcmBuffer, AudioError> {
     })
 }
 
-/// Decodes an Ogg Vorbis file (first logical stream).
+/// Decodes an Ogg Vorbis file (first logical stream; `lewton`, with a `symphonia` fallback).
 pub fn decode_vorbis(bytes: &[u8], path: &str) -> Result<PcmBuffer, AudioError> {
-    let mut reader = lewton::inside_ogg::OggStreamReader::new(Cursor::new(bytes))
-        .map_err(|e| err(path, e.to_string()))?;
+    let mut reader = match lewton::inside_ogg::OggStreamReader::new(Cursor::new(bytes)) {
+        Ok(r) => r,
+        Err(e) => {
+            // `lewton` refuses a few valid streams (one speech file of the GWX set): retry
+            // with `symphonia`, whose Vorbis decoder accepts them.
+            tracing::debug!(path, error = %e, "lewton refused the stream; trying symphonia");
+            return decode_vorbis_fallback(bytes, path, &e.to_string());
+        }
+    };
     let channels = reader.ident_hdr.audio_channels as usize;
     let rate = reader.ident_hdr.audio_sample_rate;
     if channels == 0 || rate == 0 {
@@ -259,6 +266,34 @@ pub fn decode_vorbis(bytes: &[u8], path: &str) -> Result<PcmBuffer, AudioError> 
     Ok(PcmBuffer {
         sample_rate: rate,
         channels: out_channels as u16,
+        samples,
+    })
+}
+
+/// Whole-file Vorbis decode through `symphonia` (see [`decode_vorbis`]); `first_error` is
+/// `lewton`'s message, reported if this fails too.
+fn decode_vorbis_fallback(
+    bytes: &[u8],
+    path: &str,
+    first_error: &str,
+) -> Result<PcmBuffer, AudioError> {
+    let mut reader = crate::mp3::Mp3Reader::vorbis(Arc::from(bytes), path)
+        .map_err(|e| err(path, format!("{first_error}; fallback: {e}")))?;
+    let mut samples = Vec::new();
+    loop {
+        match reader.next_chunk(&mut samples) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) if samples.is_empty() => return Err(e),
+            Err(e) => {
+                tracing::warn!(path, error = %e, "Vorbis stream ends with an error; kept what decoded");
+                break;
+            }
+        }
+    }
+    Ok(PcmBuffer {
+        sample_rate: reader.sample_rate,
+        channels: reader.channels,
         samples,
     })
 }
@@ -311,6 +346,18 @@ pub fn encode_wav(buffer: &PcmBuffer) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broken_ogg_fails_in_both_decoders_without_panic() {
+        // An Ogg page header with no Vorbis headers: `lewton` refuses, the fallback too.
+        let mut bytes = b"OggS\0\x02".to_vec();
+        bytes.extend_from_slice(&[0; 20]);
+        bytes.push(1);
+        bytes.push(4);
+        bytes.extend_from_slice(b"junk");
+        assert!(decode_vorbis(&bytes, "x.ogg").is_err());
+        assert!(decode_vorbis(b"OggS", "y.ogg").is_err());
+    }
 
     fn buf(channels: u16, samples: Vec<i16>) -> PcmBuffer {
         PcmBuffer {

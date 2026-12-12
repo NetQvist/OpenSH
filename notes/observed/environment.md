@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (observed) for what is visible; interpretation marked "(our note)"; colour samples are measured |
-| **Provenance** | User screenshots of the running original game (stock v1.4 with the compatibility fix), 2026-12-11, 1920×1440, JPG, analysed 2026-12-11. 28 shots, black-box only (no data read except our own `notes/formats/env.md` and a re-parse of the stock Atl EnvColors table for the comparison). Pixel colours sampled from the JPGs (5×5 to 21×21 box averages, JPG-compressed, so ±3). Screenshots: `tools/local/observations/2026-12-11/environment/` (local only). |
+| **Provenance** | User screenshots of the running original game (stock, with the version label shown in the menu, and the compatibility fix), 2026-12-11, 1920×1440, JPG, analysed 2026-12-11. 28 shots, black-box only (no data read except our own `notes/formats/env.md` and a re-parse of the stock Atl EnvColors table for the comparison). Pixel colours sampled from the JPGs (5×5 to 21×21 box averages, JPG-compressed, so ±3). Screenshots: `tools/local/observations/2026-12-11/environment/` (local only). |
 
 Open-sea scenes of the player's boat in the external camera, at several clock times, plus
 underwater views and a torpedo launch. File names are capture timestamps (`20-32-12` etc.).
@@ -86,8 +86,9 @@ used is not known; sampled values are compared with the stock Atl table (our not
   (Fresnel-like): same scene at the horizon (151,163,173), see below.
 - **Waves**: low swell with a wavelength of roughly 10-30 m and an amplitude of well under a metre
   plus fine ripples; the swell is clearly shaped (broad rounded humps with soft troughs, 20-32-14,
-  20-37-46) and the whole surface reads as a normal-mapped plane with a small geometric
-  displacement (silhouette at the horizon stays flat). The sea at 19:35 and 07:17 shows
+  20-37-46); the silhouette at the horizon stays flat (our note: the surface reads as a
+  normal-mapped plane with a small geometric displacement; an inference about the technique,
+  not visible as such). The sea at 19:35 and 07:17 shows
   larger, smoother rolling swell than at 16:50, where it is choppier (our note: wind/sea state
   may differ per mission; no value readable).
 - **No whitecaps**: no breaking-wave foam anywhere on open water. Foam exists only in wakes,
@@ -104,7 +105,7 @@ used is not known; sampled values are compared with the stock Atl table (our not
 - **Reflection of objects**: none visible for distant ships and land (6 ships on the horizon at
   20-32-47 have no mirror images), nothing for the coast. Near the boat there are dark smeared
   patches on the water at the hull (20-37-46, 20-32-12), which look like a distorted reflection or
-  shadow of the hull cut up by the waves (Likely, not conclusive). So the reflection is sky-based
+  shadow of the hull cut up by the waves (Likely, not conclusive). So (our inference) the reflection is sky-based
   (a texture lookup) and not a full planar mirror of the scene (consistent with the `reflex_*`
   map in `env.md`; the `Reflection=true` controller flag may still act on near objects).
 - **Aliasing**: at grazing angles the far water shows dark sparkle dots / noise (20-32-14,
@@ -158,8 +159,8 @@ used is not known; sampled values are compared with the stock Atl table (our not
 - At 16 kts (20-35-41 .. -47): a long narrow straight pale wake behind the stern, 3-4 boat lengths
   visible, faint at its far end, slightly widening.
 - At sunrise (0 kts, boat still moving through, 20-37-46): dark wiggly foam/spray patches at the stern
-  with white edges (a blotchy foam sprite layer breaking the glitter).
-- Underwater: rows of small round bubbles (billboard dots, 2-6 px, white-grey) rising from the
+  with white edges, breaking the glitter (our note: probably a blotchy foam sprite layer).
+- Underwater: rows of small round bubbles (dots 2-6 px, white-grey; our note: probably billboards) rising from the
   tube area and the tower in curved columns (20-33-07, -13); cyan-grey turbulence puff behind
   the screw (20-33-13, -18); dark ragged flakes above the hull near the surface in 20-34-10
   (seen against the bright surface from below: bubbles/foam sheet from the wake).

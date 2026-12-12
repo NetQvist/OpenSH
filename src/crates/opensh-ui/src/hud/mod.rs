@@ -27,7 +27,9 @@ pub mod find;
 pub mod model;
 pub(crate) mod pages;
 pub mod slides;
+pub mod spotting;
 pub mod stations;
+pub mod weapons;
 
 use std::collections::HashMap;
 
@@ -35,10 +37,12 @@ use opensh_formats::menu::ItemId;
 
 pub use model::{
     AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageClock, DamageCommand,
-    DamageCompartmentModel, DamageModel, DamageSystemModel, HudCommand, HudModel, LogLine, Officer,
-    OrdersModel, PageCommand, PatternModel, RecognitionEntry, RecognitionModel, StadimeterModel,
-    Station, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel,
+    DamageCompartmentModel, DamageModel, DamageSystemModel, GunPanel, HudCommand, HudModel,
+    LogLine, Officer, OrdersModel, PageCommand, PatternModel, RecognitionEntry, RecognitionModel,
+    StadimeterModel, Station, TargetCard, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel,
+    WeaponsModel, WeaponsTube,
 };
+pub use spotting::{SpottedKind, SpottingAnswer, SpottingChoice};
 pub use stations::ViewArea;
 
 use crate::Ui;
@@ -281,6 +285,10 @@ pub(crate) enum Hot {
     /// Damage page: a location of the small repair silhouette (crew compartment id; a
     /// click on the team's current order sets it back to automatic).
     RepairTeam(u8),
+    /// The contact dialog ([`spotting`]).
+    Spotting(spotting::SpottingHot),
+    /// Weapons screen: a torpedo slot (opens its card).
+    Weapon(weapons::WeaponGroup, u8),
 }
 
 /// The HUD page's items.
@@ -353,9 +361,13 @@ pub struct Hud {
     viewport: Option<Viewport>,
     page_state: PageState,
     manual_view: Option<pages::Manual>,
+    /// The weapons screen (`Page torpedo`).
+    weapons_view: weapons::WeaponsPage,
     /// Captain's log: first line shown (`None` = the last page) and (total, visible) lines.
     captains_first: Option<usize>,
     captains_lines: (usize, usize),
+    /// The contact dialog (modal while open).
+    spotting: spotting::SpottingDialog,
 }
 
 impl Hud {
@@ -398,6 +410,13 @@ impl Hud {
             hot.insert(id, Hot::Cmd(HudCommand::ToggleRecognitionManual));
         }
         let manual_view = manual.map(|m| pages::Manual::bind(tree, m, &mut hot));
+        let weapons_view = weapons::WeaponsPage::bind(tree, &mut hot);
+        let spotting = layout
+            .map(|p| spotting::SpottingDialog::bind(tree, p))
+            .unwrap_or_default();
+        for (id, h) in spotting.hot() {
+            hot.insert(id, Hot::Spotting(h));
+        }
         let mut slide_pages: Vec<NodeIndex> = layout.into_iter().chain(manual).collect();
         for v in stations.values() {
             for &p in &v.pages {
@@ -442,8 +461,10 @@ impl Hud {
             viewport: None,
             page_state: PageState::default(),
             manual_view,
+            weapons_view,
             captains_first: None,
             captains_lines: (0, 0),
+            spotting,
         };
         hud.items.tooltip_boxes = hud.tooltip.values().map(|v| v.0).collect();
         hud.items.tooltip_boxes.sort_by_key(|i| i.0);
@@ -490,6 +511,11 @@ impl Hud {
             && let Some(m) = self.manual
         {
             pages.push(m);
+        }
+        if self.model.weapons.is_some()
+            && let Some(w) = self.weapons_view.page
+        {
+            pages.push(w);
         }
         pages.extend(self.layout);
         pages
@@ -641,7 +667,8 @@ impl Hud {
         }
         // Title.
         if let Some(t) = it.title {
-            let s = ui.strings.get(model.station.title_string()).unwrap_or("");
+            let title = model.title.unwrap_or(model.station.title_string());
+            let s = ui.strings.get(title).unwrap_or("");
             st.set_text(t, s.split(';').next().unwrap_or(s).trim_end().to_string());
         }
         // Instrument pairs.
@@ -746,6 +773,8 @@ impl Hud {
         if let Some(m) = &self.manual_view {
             m.update(ui, &mut self.state, model);
         }
+        self.weapons_view.update(ui, &mut self.state, model);
+        self.spotting.apply(ui, &mut self.state);
         let pages = self.pages();
         self.slides.close_others(&pages);
         self.slides.apply(&mut self.state);
@@ -772,8 +801,18 @@ impl Hud {
             })
             .collect();
         self.viewport = Some(viewport);
-        let list = ui.draw(&self.pages, viewport, &self.state, &Default::default());
+        let mut list = ui.draw(&self.pages, viewport, &self.state, &Default::default());
         self.placed = list.placed.clone();
+        // The gun pages' bar, counts and aim mark and the UZO reticle (drawn by the engine).
+        if let Some(view) = self.stations.get(&self.model.station) {
+            view.engine_overlay(
+                ui,
+                &list.placed,
+                &self.model,
+                (viewport.width, viewport.height),
+                &mut list.cmds,
+            );
+        }
         list
     }
 
@@ -856,6 +895,9 @@ impl Hud {
     /// Feeds one pointer input (screen pixels of the last draw). Returns true when the
     /// HUD used it (the game then does not pass it to the 3D view).
     pub fn handle(&mut self, ui: &Ui, input: &Input) -> bool {
+        if self.spotting.open().is_some() {
+            return self.handle_modal(ui, input);
+        }
         match *input {
             Input::PointerMoved { x, y } => {
                 let screen = self.viewport.map_or((0.0, 0.0), |v| (v.width, v.height));
@@ -960,6 +1002,75 @@ impl Hud {
             }
             _ => false,
         }
+    }
+
+    /// Input while the contact dialog is open: only its lines and tick box react; every
+    /// other input is swallowed (observed: no key works until a line is clicked).
+    fn handle_modal(&mut self, ui: &Ui, input: &Input) -> bool {
+        let hit = |hud: &Self, x: f32, y: f32| {
+            hud.hit(ui, x, y)
+                .filter(|id| matches!(hud.hot.get(id), Some(Hot::Spotting(_))))
+        };
+        match *input {
+            Input::PointerMoved { x, y } => {
+                self.state.hovered = hit(self, x, y);
+            }
+            Input::PointerDown { x, y } => {
+                let h = hit(self, x, y);
+                self.pressed = h;
+                self.state.pressed = h;
+            }
+            Input::PointerUp { x, y } => {
+                let pressed = self.pressed.take();
+                self.state.pressed = None;
+                if let (Some(h), Some(p)) = (hit(self, x, y), pressed)
+                    && h == p
+                {
+                    self.click(ui, h);
+                }
+            }
+            Input::Tick(dt) => {
+                self.tick(dt);
+                return false;
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Opens the contact dialog for `kind` (modal until a line is clicked; a dialog already
+    /// open is replaced). Does nothing when the layout has no dialog.
+    pub fn show_spotting(&mut self, ui: &Ui, kind: SpottedKind) {
+        if !self.spotting.bound() {
+            return;
+        }
+        self.drag = None;
+        self.popup = None;
+        self.spotting.show(kind, &mut self.state);
+        let model = self.model.clone();
+        self.update(ui, &model);
+    }
+
+    /// The kind the open contact dialog is about (`None`: closed).
+    pub fn spotting(&self) -> Option<SpottedKind> {
+        self.spotting.open()
+    }
+
+    /// Whether the layout has the contact dialog.
+    pub fn spotting_bound(&self) -> bool {
+        self.spotting.bound()
+    }
+
+    /// Closes the contact dialog without an answer.
+    pub fn close_spotting(&mut self, ui: &Ui) {
+        self.spotting.close();
+        let model = self.model.clone();
+        self.update(ui, &model);
+    }
+
+    /// Takes the contact dialog's answers since the last call.
+    pub fn take_spotting_answers(&mut self) -> Vec<SpottingAnswer> {
+        self.spotting.take_answers()
     }
 
     fn scroll_by(&mut self, lines: i32) {
@@ -1078,6 +1189,14 @@ impl Hud {
                 }
             }
             Hot::Page(c) => self.page_commands.push(c),
+            Hot::Spotting(h) => self.spotting.click(h, &mut self.state),
+            Hot::Weapon(g, i) => {
+                if let Some(w) = self.model.weapons.as_ref() {
+                    let t = g.torpedo(w, usize::from(i));
+                    let card = if t == w.card { None } else { t };
+                    self.page_commands.push(PageCommand::TorpedoCard(card));
+                }
+            }
             Hot::RepairTeam(k) => {
                 let order = self.model.damage.as_ref().and_then(|d| d.team_order);
                 let target = (order != Some(k)).then_some(k);

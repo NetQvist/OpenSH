@@ -123,7 +123,7 @@ on top of the room dummy (e.g. index 3: ry −60°, then +60°, then rx −11°;
 
 | Controller | Fields | Meaning |
 |------------|--------|---------|
-| `CameraParams` | `AngularAngle` 75, `ClipDistance` 0.1, `FarDistance` 20, `Environment` 1 | field of view in degrees (OpenSH: horizontal at 4:3; the 4:3 framing matches the observed view, Likely), near and far plane (m, Likely); indoors |
+| `CameraParams` | `AngularAngle` 75, `ClipDistance` 0.1, `FarDistance` 20, `Environment` 1 | field of view in degrees (OpenSH: horizontal at 4:3; the 4:3 framing matches the command room view observed by an agent playing the original stock game (2026-12-12), Likely), near and far plane (m, Likely); indoors |
 | `AxisRotation` | `Axe` 0/1, `Angles` (Min, Max), `Radius` | pitch (0) and yaw (1) limits in degrees; 0/0 = free; `Radius` Unknown |
 | `RestrictedRotation` | `Azimunth`, `Elevation` (Min, Max) | the same limits for other cameras |
 | `CameraPositioner` | `VirtualCameras` → `Object` ids | neighbouring cameras (fore → aft and radio room; aft → fore) |

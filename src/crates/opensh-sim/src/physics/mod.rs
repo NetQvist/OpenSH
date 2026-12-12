@@ -779,6 +779,10 @@ fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
     let mut dynamics = SpeedDynamics::new(&p.propulsion, p.mass);
     dynamics.astern = handling.machinery.astern_factor();
     dynamics.turn_drag = handling.turn_drag;
+    let ratio = handling.machinery.static_thrust_ratio();
+    if ratio > 1.0 {
+        dynamics.bollard = dynamics.max_speed / ratio;
+    }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
     step_engine(
         &p.telegraph,

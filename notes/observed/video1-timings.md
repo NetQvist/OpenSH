@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Likely, very limited: no measurement at a confirmed 1x compression |
-| **Provenance** | Third-party gameplay video 1 (user-approved 2026-12-12, install: not yet stated by the user); sampled 10 s frames, local only. |
+| **Status** | Weak: an old recording of little use (user, 2026-12-12); superseded wherever a newer observation exists. Likely, very limited: no measurement at a confirmed 1x compression |
+| **Provenance** | Third-party gameplay video 1 (user-approved 2026-12-12, install: stock, stated by the user 2026-12-12; an old recording, about 15 years old, patch level unknown); sampled 10 s frames, local only. The user judged this video of little use and the experiment a failure. |
 
 - The game clock runs faster than the video most of the time (e.g. 08:20 video: clock 09:50 vs
   log time 08:35 minutes earlier within seconds; 25:40 to 26:40 video: clock 13:37 to 13:41).

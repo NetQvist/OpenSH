@@ -13,21 +13,29 @@
 //! faster the deeper the boat is.
 
 use super::{
-    BOAT_COMPARTMENTS, BoatSystem, LEAK_REPAIR_TIME, LEAK_STOPPED, LOCAL_REPAIR, PUMP_RATE, Row,
-    ZONE_HP_SCALE, equipment,
+    BoatSystem, LEAK_REPAIR_TIME, LEAK_STOPPED, LOCAL_REPAIR, PUMP_RATE, Row, ZONE_HP_SCALE,
+    equipment,
 };
 use crate::crew::{Compartment, System};
 use crate::event::{SimEvent, SimEventKind};
 use crate::state::{SimState, UnitId};
 use crate::time::DT;
 
-/// Seconds a Normal team needs to repair an item from destroyed to whole, per
-/// `TimeRecovery` class (1..3, *data*): 20 min for a periscope, 1 h for a diesel. *Guess*
-/// (no observation yet; history: crews repaired depth-charge damage within hours).
-pub const REPAIR_UNIT: f64 = 1200.0;
+/// Seconds a Normal team needs to repair an item from zero health to whole, per
+/// `TimeRecovery` class (1..3, *data*), without the realism switch "Realistic repair time";
+/// with it (the default of every preset but Easy) × [`REALISTIC_REPAIR`], one minute per
+/// class: a periscope (class 1) in 1 min, a diesel (class 3) in 3 min. Source: mod-pack
+/// documentation (clean-room rewrite, `oae/hsie-patch-v16b1`, `gwx/kc-manual`): stock
+/// equipment repairs take 1–3 minutes even after a direct shell hit, the packs' 60-fold
+/// times turning "a one-minute repair" into an hour; matching the classes 1–3 to those
+/// minutes is our reading (Likely). Observed by an agent playing the original stock game
+/// (2026-12-12): the diesels, the stern torpedo tubes and the tower, damaged by gunfire at
+/// the default realism, were reported repaired within one to two game minutes.
+pub const REPAIR_UNIT: f64 = 20.0;
 /// Repair times are this many times longer with the realism switch "Realistic repair
 /// time" (the data's description: repair times "increased to more realistic values").
-/// *Guess*; stock default of `tuning::Tuning::realistic_repair_factor`.
+/// *Guess* (the switch-off time is not documented or observed); stock default of
+/// `tuning::Tuning::realistic_repair_factor`.
 pub const REALISTIC_REPAIR: f64 = 3.0;
 /// Repair class of a compartment's structure (as an item's `TimeRecovery`). *Guess.*
 pub const STRUCTURE_RECOVERY: f64 = 2.0;
@@ -336,7 +344,7 @@ impl Env {
 
 /// Damage share of a compartment's structure.
 fn structure_share(row: &Row, c: usize) -> f64 {
-    let z = &BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)];
+    let z = row.zone(c);
     (row.zone_damage[c] / (z.hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0)
 }
 
@@ -497,7 +505,7 @@ pub(super) fn upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent
             let share = structure_share(row, c);
             let r = rate(share, STRUCTURE_RECOVERY);
             if share > 0.0 && r > 0.0 {
-                let cap = BOAT_COMPARTMENTS[c].hit_points * ZONE_HP_SCALE;
+                let cap = row.zone(c).hit_points * ZONE_HP_SCALE;
                 row.zone_damage[c] = (row.zone_damage[c] - r * DT * cap).max(0.0);
                 team_working |= team > 0.0;
                 if row.zone_damage[c] <= 0.0 {

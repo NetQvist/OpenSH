@@ -146,13 +146,67 @@ fn keep_going(session: &mut Session) {
     opensh_sim::step(&mut session.state, &orders, &mut events);
 }
 
+/// Assisted targeting (the default realism): the lock gives the bearing; the card's tick
+/// (`tdc send`) feeds the crew's estimate to the TDC (observed by an agent playing the
+/// original stock game, 2026-12-12: shots aimed with the lock alone missed).
 #[test]
-fn attack_assisted_lock_and_fire_hits() {
+fn attack_assisted_lock_tick_and_fire_hits() {
     let mut session = Session::new(scenario()).unwrap();
     keep_going(&mut session);
-    let s = script::parse("t=30:tdc lock; t=31:tdc fire").unwrap();
+    let s = script::parse("t=30:tdc lock; t=30:tdc send; t=31:tdc fire").unwrap();
     session.run(&s, 300 * 20, |_| 0.0);
     assert!(hit(&session, UnitId(1)), "{}", session.dump());
+}
+
+/// The boat stopped heading north; a merchant crossing 500 m ahead from left to right at
+/// 7 kn (the observed sinking run). Ticked card: hit; lock without the tick (the TDC keeps
+/// its zero inputs and fires along the lock bearing): miss.
+fn crossing_at_500m() -> Scenario {
+    let mut sc = scenario();
+    let b = &mut sc.state.bodies[1];
+    b.position = DVec3::new(-60.0, 0.0, -500.0);
+    b.heading = 0.5 * PI;
+    b.speed = 7.0 * KNOT;
+    sc
+}
+
+fn keep_crossing(session: &mut Session) {
+    use opensh_sim::{Command, Order};
+    let orders = [
+        Order {
+            unit: UnitId(1),
+            command: Command::Speed(7.0 * KNOT),
+        },
+        Order {
+            unit: UnitId(1),
+            command: Command::Course(0.5 * PI),
+        },
+    ];
+    let mut events = Vec::new();
+    opensh_sim::step(&mut session.state, &orders, &mut events);
+}
+
+#[test]
+fn attack_ticked_card_hits_a_7_knot_crossing_ship_at_500_m() {
+    let mut session = Session::new(crossing_at_500m()).unwrap();
+    keep_crossing(&mut session);
+    let s = script::parse("t=10:tdc lock; t=11:tdc send; t=12:tdc fire").unwrap();
+    session.run(&s, 120 * 20, |_| 0.0);
+    assert!(hit(&session, UnitId(1)), "{}", session.dump());
+}
+
+#[test]
+fn attack_unticked_card_misses_a_7_knot_crossing_ship_at_500_m() {
+    let mut session = Session::new(crossing_at_500m()).unwrap();
+    keep_crossing(&mut session);
+    let s = script::parse("t=10:tdc lock; t=12:tdc fire").unwrap();
+    session.run(&s, 120 * 20, |_| 0.0);
+    let fired = session
+        .events
+        .iter()
+        .any(|e| matches!(e.kind, SimEventKind::TorpedoFired { .. }));
+    assert!(fired, "{}", session.dump());
+    assert!(!hit(&session, UnitId(1)), "{}", session.dump());
 }
 
 #[test]
@@ -235,4 +289,62 @@ fn real_attack_slice_manual_hits_the_merchant() {
     let dump = session.dump();
     println!("{dump}");
     assert!(hit(&session, target), "no hit:\n{dump}");
+}
+
+/// The card's tick on the stations: assisted, the crew's estimate of the contact under the
+/// crosshair goes to the TDC as `TdcCommand::Estimate` (the card is filled before any
+/// lock); manual, the notepad goes instead.
+#[test]
+fn attack_card_tick_sends_the_estimate_or_the_notepad() {
+    use opensh::controls::FireControl;
+    use opensh::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick};
+    use opensh_sim::Command;
+    use opensh_sim::tdc::TdcCommand;
+    let mut session = Session::new(crossing_at_500m()).unwrap();
+    keep_crossing(&mut session);
+    session.run(&[], 5 * 20, |_| 0.0);
+    let mut snap = Snapshot::capture(&session.state);
+    let own = snap.units[0].position;
+    let t = snap.units[1].position;
+    let bearing = (t.x - own.x).atan2(own.z - t.z).rem_euclid(2.0 * PI);
+    let ctx = AttackContext {
+        snap: &snap,
+        view_bearing: bearing,
+        pick: TargetPick::Crosshair(Some(0.1)),
+    };
+    let mut ui = AttackUi::default();
+    let mut fire = FireControl::default();
+    let card = ui.card(&ctx);
+    assert_eq!(card.target, Some(UnitId(1)), "{card:?}");
+    let range = card.range.unwrap();
+    assert!((range - (t - own).length()).abs() < 1.0, "{card:?}");
+    assert!((card.speed.unwrap() - 7.0 * KNOT).abs() < 0.05, "{card:?}");
+    let out = ui.apply(AttackAction::Send, &ctx, &mut fire);
+    assert_eq!(
+        out.commands,
+        vec![Command::Tdc(TdcCommand::Estimate(UnitId(1)))]
+    );
+    // Manual targeting: the card is the notepad, the tick sends it.
+    snap.player.as_mut().unwrap().realism.manual_targeting = true;
+    let ctx = AttackContext {
+        snap: &snap,
+        view_bearing: bearing,
+        pick: TargetPick::Crosshair(Some(0.1)),
+    };
+    ui.apply(AttackAction::SetRange(800.0), &ctx, &mut fire);
+    assert_eq!(ui.card(&ctx).range, Some(800.0));
+    let out = ui.apply(AttackAction::Send, &ctx, &mut fire);
+    assert!(
+        out.commands
+            .contains(&Command::Tdc(TdcCommand::Range(800.0))),
+        "{:?}",
+        out.commands
+    );
+    assert!(
+        !out.commands
+            .iter()
+            .any(|c| matches!(c, Command::Tdc(TdcCommand::Estimate(_)))),
+        "{:?}",
+        out.commands
+    );
 }

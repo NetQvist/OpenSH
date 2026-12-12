@@ -1,0 +1,18 @@
+[package]
+name = "opensh-memtrack"
+description = "Layer 0: memory accounting (a counting global allocator by subsystem, the process's private bytes)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+# Not the workspace lints: this crate holds the one justified `unsafe` (a global allocator
+# and an OS call); `unsafe_code` is denied here and allowed only on those items.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -183,6 +183,164 @@ impl OceanSettings {
     }
 }
 
+/// The sea's colours and reflectance ([`crate::Renderer::set_water_look`];
+/// `documentation/rendering.md`, "Ocean", "Water look"). The game fills it from the data's
+/// environment tables by sun altitude and weather (`WaterLightColor`, `WaterDarkColor`,
+/// `FogColor`, and the reflection constants of `EnvData`/`EnvSim`); the default is the
+/// original's open sea at noon as observed.
+///
+/// The colours are display colours (sRGB `0..1`) as the data gives them. The renderer uses
+/// them relative to `haze`: the water body gets the hue of `light`/`dark` and their
+/// brightness relative to the haze, lit by the frame's sun and sky, so the sea keeps its
+/// relation to the horizon at every exposure and sun height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaterLook {
+    /// The lit water body, seen steeply (sRGB `0..1`).
+    pub light: glam::Vec3,
+    /// The water body on wave faces turned away from the light (sRGB `0..1`).
+    pub dark: glam::Vec3,
+    /// The haze at the horizon the body colours are relative to (sRGB `0..1`).
+    pub haze: glam::Vec3,
+    /// Reflectance looking straight down (water: 0.02).
+    pub reflect_min: f32,
+    /// Reflectance at grazing angles (1 = a perfect mirror).
+    pub reflect_max: f32,
+    /// Exponent of `(1 − cos θ)` between the two (Schlick: 5).
+    pub fresnel_power: f32,
+}
+
+impl Default for WaterLook {
+    /// The original's open sea at noon as observed (`notes/observed/environment.md`: steep
+    /// water 36,55,61, the horizon 165,177,187; the dark faces a guess) with water's
+    /// reflectance straight down (0.02) and the grazing rise fitted to the same
+    /// observations (at most 0.9, exponent 10; Schlick's 5 made the sea at a few hundred
+    /// metres far brighter than observed).
+    fn default() -> Self {
+        let c = |r: u8, g: u8, b: u8| glam::Vec3::new(r.into(), g.into(), b.into()) / 255.0;
+        Self {
+            light: c(36, 55, 61),
+            dark: c(18, 33, 36),
+            haze: c(165, 177, 187),
+            reflect_min: 0.02,
+            reflect_max: 0.9,
+            fresnel_power: 10.0,
+        }
+    }
+}
+
+impl WaterLook {
+    /// Clamped to sensible values (colours `0..1`, `reflect_min ≤ reflect_max ≤ 1`,
+    /// power 1 … 16); non-finite values fall back to the default's.
+    pub fn sanitized(self) -> Self {
+        let d = Self::default();
+        let col = |v: glam::Vec3, f: glam::Vec3| {
+            if v.is_finite() {
+                v.clamp(glam::Vec3::ZERO, glam::Vec3::ONE)
+            } else {
+                f
+            }
+        };
+        let num = |v: f32, f: f32, lo: f32, hi: f32| {
+            if v.is_finite() { v.clamp(lo, hi) } else { f }
+        };
+        let reflect_max = num(self.reflect_max, d.reflect_max, 0.0, 1.0);
+        Self {
+            light: col(self.light, d.light),
+            dark: col(self.dark, d.dark),
+            haze: col(self.haze, d.haze),
+            reflect_min: num(self.reflect_min, d.reflect_min, 0.0, reflect_max),
+            reflect_max,
+            fresnel_power: num(self.fresnel_power, d.fresnel_power, 1.0, 16.0),
+        }
+    }
+
+    /// The body colours as linear reflectances relative to the haze: each colour in
+    /// linear light divided by the haze's luminance (at most 1 per channel).
+    pub(crate) fn relative_body(&self) -> (glam::Vec3, glam::Vec3) {
+        let lin = |c: glam::Vec3| {
+            glam::Vec3::new(
+                srgb_to_linear(c.x),
+                srgb_to_linear(c.y),
+                srgb_to_linear(c.z),
+            )
+        };
+        let haze = luminance(lin(self.haze)).max(0.02);
+        let rel = |c| (lin(c) / haze).min(glam::Vec3::ONE);
+        (rel(self.light), rel(self.dark))
+    }
+}
+
+/// Weight of the smallest cascade's slopes in the shading normal. The rest of their
+/// variance goes into the glint's roughness, so the short ripples widen the glitter
+/// instead of drawing a fine, high-contrast pattern of dashes over the whole sea (fitted to
+/// the original's soft surface, `notes/observed/environment.md`).
+pub(crate) const DETAIL_WEIGHT: f32 = 0.55;
+/// Weight of the middle cascade's slopes in the shading normal (with three or more
+/// cascades); the rest of their variance goes into the glint like [`DETAIL_WEIGHT`]'s.
+pub(crate) const MID_WEIGHT: f32 = 0.7;
+/// The smallest cascade is shaded from two copies blended by a large-scale noise: itself and
+/// one turned by this angle (radians) and scaled by [`DETAIL_SCALE`], so its 37.5 m patch
+/// does not repeat visibly.
+pub(crate) const DETAIL_TURN: f64 = 1.1;
+/// Scale of the turned copy (world metres per patch metre).
+pub(crate) const DETAIL_SCALE: f64 = 0.77;
+/// Strength of the light through thin sunlit crests relative to the physical guess.
+pub(crate) const CREST_STRENGTH: f32 = 0.3;
+
+/// Texture offset of the camera in the turned and scaled copy of a cascade
+/// ([`DETAIL_TURN`], [`DETAIL_SCALE`]): the copy at world `w` samples the cascade at
+/// `S·R·w`, reduced in `f64` like [`cascade_offset`].
+pub(crate) fn detail_offset(camera: DVec2, patch_size: f64, resolution: u32) -> [f32; 2] {
+    let (s, c) = DETAIL_TURN.sin_cos();
+    let turned = DVec2::new(c * camera.x - s * camera.y, s * camera.x + c * camera.y);
+    cascade_offset(turned * DETAIL_SCALE, patch_size, resolution)
+}
+
+/// Scale from the haze-relative body colours ([`WaterLook`]) to reflectances under a
+/// frame's light: `π · L_horizon / E`, with `L_horizon` the sky's mean radiance 1.5° above
+/// the horizon (4 azimuths) and `E` the sun and sky irradiance on the water. A body of the
+/// resulting reflectance then shows the colour's brightness relative to the horizon haze,
+/// as the data's colours do, at any sun height. With a flat background colour the
+/// hemisphere's mean sky radiance stands in for the horizon.
+pub(crate) fn body_scale(lighting: &crate::scene::Lighting) -> f32 {
+    use std::f32::consts::PI;
+    let l = lighting.direction_to_sun;
+    let e = lighting.sun_color * l.y.max(0.0) + PI * lighting.sky_color;
+    let horizon = match lighting.background {
+        crate::scene::Background::Sky(sky) => {
+            let el = 1.5f32.to_radians();
+            (0..4)
+                .map(|i| {
+                    let az = i as f32 * std::f32::consts::FRAC_PI_2 + 0.4;
+                    let dir = glam::Vec3::new(el.cos() * az.sin(), el.sin(), -el.cos() * az.cos());
+                    crate::sky::radiance(crate::sky::MIN_ALTITUDE, dir, l, &sky)
+                })
+                .sum::<glam::Vec3>()
+                / 4.0
+        }
+        crate::scene::Background::Color(_) => lighting.sky_color,
+    };
+    let e = luminance(e);
+    if e > 1e-9 {
+        (PI * luminance(horizon) / e).clamp(0.0, 4.0)
+    } else {
+        1.0
+    }
+}
+
+/// Relative luminance (Rec. 709) of a linear colour.
+pub(crate) fn luminance(c: glam::Vec3) -> f32 {
+    c.dot(glam::Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// Total mean-square slope of a clean sea surface at wind speed `u` (m/s, at 12.5 m), from
 /// C. Cox and W. Munk, "Measurement of the roughness of the sea surface from photographs
 /// of the sun's glitter", J. Opt. Soc. Am. 44 (1954): `0.003 + 5.12·10⁻³ U`.
@@ -537,6 +695,67 @@ pub(crate) fn polar_grid(segments: u32, max_distance: f32) -> (Vec<[f32; 2]>, Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn water_look_sanitizes_and_is_relative_to_the_haze() {
+        let bad = WaterLook {
+            light: glam::Vec3::splat(f32::NAN),
+            reflect_min: 0.8,
+            reflect_max: 0.5,
+            fresnel_power: 100.0,
+            ..WaterLook::default()
+        }
+        .sanitized();
+        assert_eq!(bad.light, WaterLook::default().light);
+        assert_eq!((bad.reflect_min, bad.reflect_max), (0.5, 0.5));
+        assert_eq!(bad.fresnel_power, 16.0);
+        // The haze itself is about its own luminance (1); darker water much less.
+        let look = WaterLook {
+            light: glam::Vec3::splat(0.5),
+            haze: glam::Vec3::splat(0.5),
+            ..WaterLook::default()
+        };
+        let (light, dark) = look.relative_body();
+        assert!(
+            (light - glam::Vec3::ONE).abs().max_element() < 1e-4,
+            "{light}"
+        );
+        assert!(dark.max_element() < 0.1, "{dark}");
+    }
+
+    #[test]
+    fn body_scale_follows_the_horizon_over_the_irradiance() {
+        use crate::scene::{Background, Lighting};
+        use crate::sky::{SkyDesc, sun_direction};
+        let noon = Lighting::daylight(sun_direction(160.0, 60.0), SkyDesc::default());
+        let k = body_scale(&noon);
+        assert!(k > 0.05 && k < 2.0, "{k}");
+        // Low sun: less light on the water relative to the horizon.
+        let low = Lighting::daylight(sun_direction(160.0, 5.0), SkyDesc::default());
+        assert!(body_scale(&low) > k);
+        let flat = Lighting {
+            background: Background::Color(glam::Vec3::ONE),
+            ..noon
+        };
+        assert!(body_scale(&flat).is_finite());
+    }
+
+    #[test]
+    fn detail_offset_is_reduced_into_the_patch() {
+        // The turned copy repeats with the patch: a camera move by a whole patch along the
+        // turned, scaled axes leaves the offset unchanged.
+        let (s, c) = DETAIL_TURN.sin_cos();
+        let step = DVec2::new(c, -s) * (37.5 / DETAIL_SCALE);
+        let a = detail_offset(DVec2::new(10.0, -3.0), 37.5, 256);
+        let b = detail_offset(DVec2::new(10.0, -3.0) + step, 37.5, 256);
+        assert!(
+            (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5,
+            "{a:?} {b:?}"
+        );
+        for v in detail_offset(DVec2::new(2.5e6, -1.2e6), 37.5, 256) {
+            assert!((0.0..=1.01).contains(&v), "{v}");
+        }
+    }
 
     fn cascade<'a>(n: u32, d: &'a [[f32; 4]], g: &'a [[f32; 4]]) -> OceanCascade<'a> {
         OceanCascade {

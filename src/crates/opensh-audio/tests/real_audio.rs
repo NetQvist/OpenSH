@@ -153,6 +153,48 @@ fn real_audio_decode_all_table_sounds() {
 
 #[test]
 #[ignore]
+fn real_audio_decode_every_sound_file() {
+    // Every .ogg and .wav of each set (speech, music, sea, UI ...), not only the table's.
+    let mut failures = Vec::new();
+    for (label, vfs) in data_sets() {
+        let (mut n, mut frames) = (0usize, 0usize);
+        for e in vfs.files() {
+            let ext = e.extension();
+            if ext != "ogg" && ext != "wav" {
+                continue;
+            }
+            let bytes = vfs.read(&e.path).expect("readable");
+            if ext == "ogg" {
+                // The streaming path must open it too (and yield a first chunk).
+                match opensh_audio::stream::open_source(bytes.clone(), &e.path) {
+                    Ok(mut src) => {
+                        let mut chunk = Vec::new();
+                        if let Err(err) = src.next_chunk(&mut chunk) {
+                            failures.push(format!("[{label}] {}: stream: {err}", e.path));
+                        }
+                    }
+                    Err(err) => failures.push(format!("[{label}] {}: stream: {err}", e.path)),
+                }
+            }
+            match opensh_audio::pcm::decode(&bytes, &e.path) {
+                Ok(b) => {
+                    n += 1;
+                    frames += b.samples.len() / b.channels.max(1) as usize;
+                }
+                Err(err) => failures.push(format!("[{label}] {}: {err}", e.path)),
+            }
+        }
+        println!("[{label}] decoded {n} .ogg/.wav files ({frames} frames)");
+    }
+    assert!(
+        failures.is_empty(),
+        "undecodable files:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+#[ignore]
 fn real_audio_offline_render_deterministic() {
     let Some((label, vfs)) = data_sets().into_iter().next() else {
         return;

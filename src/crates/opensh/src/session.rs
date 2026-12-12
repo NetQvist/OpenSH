@@ -95,6 +95,7 @@ pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GamePr
         settings_file.as_deref(),
     );
     crate::periscope::set_optics(crate::profile::read_optics(&vfs));
+    crate::station_eye::set_cameras(crate::station_eye::read_cameras(&vfs));
     Ok((vfs, profile))
 }
 

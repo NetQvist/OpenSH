@@ -289,21 +289,18 @@ fn next_random(state: &mut u64) -> u64 {
     x.wrapping_mul(0x2545_F491_4F6C_DD1D)
 }
 
-/// The voice lines of one language folder (German or English), the other if it is missing.
-fn speech_index(bank: &SoundBank, german: bool) -> SpeechIndex {
-    let order = if german {
-        [SPEECH_FOLDERS[1], SPEECH_FOLDERS[0]]
-    } else {
-        SPEECH_FOLDERS
-    };
-    order
-        .iter()
-        .map(|dir| {
-            let paths = bank.list_files(dir);
-            SpeechIndex::build(dir, paths.iter().map(String::as_str))
-        })
-        .find(|i| !i.is_empty())
-        .unwrap_or_default()
+/// The voice lines of one language folder (German `Speech`, English `Speech_En`). A
+/// language whose folder the data lacks has no voice lines at all: silence, no fallback to
+/// the other language (OAE has German only).
+pub fn speech_index(bank: &SoundBank, german: bool) -> SpeechIndex {
+    speech_index_of(|dir| bank.list_files(dir), german)
+}
+
+/// [`speech_index`] over any lister of the files below a folder.
+pub fn speech_index_of(list: impl Fn(&str) -> Vec<String>, german: bool) -> SpeechIndex {
+    let dir = SPEECH_FOLDERS[usize::from(german)];
+    let paths = list(dir);
+    SpeechIndex::build(dir, paths.iter().map(String::as_str))
 }
 
 fn to_f32(v: DVec3) -> Vec3 {
@@ -653,8 +650,9 @@ impl GameAudio {
         }
     }
 
-    /// The voice language: German (`Speech`) or English (`Speech_En`, the default); falls
-    /// back to the other when the data lacks the folder (OAE has German only).
+    /// The voice language: German (`Speech`) or English (`Speech_En`, the default). When the
+    /// data lacks the language's folder there are no voice lines (silence; OAE has no
+    /// English voices), the other language is not used instead.
     pub fn set_voice_language(&mut self, german: bool) {
         self.speech = speech_index(self.audio.bank(), german);
     }
@@ -1279,6 +1277,43 @@ mod tests {
             volume: 0.0,
             pitch: 1.0,
         }
+    }
+
+    #[test]
+    fn a_missing_voice_language_is_silent() {
+        // German only (like OAE), with a line at the folder root.
+        let all = [
+            "data/Sound/Speech/1/SoM_K_Contact.ogg",
+            "data/Sound/Speech/SoM_K_IncomingTorpedo.ogg",
+            "data/Sound/Other/1/SoM_K_X.ogg",
+        ];
+        let list = |dir: &str| -> Vec<String> {
+            all.iter()
+                .filter(|p| p.starts_with(&format!("{dir}/")))
+                .map(|p| p.to_string())
+                .collect()
+        };
+        assert!(
+            speech_index_of(list, false).is_empty(),
+            "no English fallback"
+        );
+        let german = speech_index_of(list, true);
+        assert_eq!(german.len(), 2);
+        assert_eq!(german.sets(), vec![1]);
+        // Both languages present: each reads its own folder.
+        let both = [
+            "data/Sound/Speech/1/SoM_K_Contact.ogg",
+            "data/Sound/Speech_En/1/SoM_K_Contact.ogg",
+            "data/Sound/Speech_En/2/SoM_K_Contact.ogg",
+        ];
+        let list = |dir: &str| -> Vec<String> {
+            both.iter()
+                .filter(|p| p.starts_with(&format!("{dir}/")))
+                .map(|p| p.to_string())
+                .collect()
+        };
+        assert_eq!(speech_index_of(list, true).sets(), vec![1]);
+        assert_eq!(speech_index_of(list, false).sets(), vec![1, 2]);
     }
 
     #[test]

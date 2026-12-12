@@ -281,7 +281,9 @@ pub fn patrol_scenario(
     start: &PatrolStart,
     seed: u64,
 ) -> Result<(Scenario, PatrolStreamer)> {
-    let campaign = Campaign::load(vfs).context("loading the campaign layers")?;
+    let campaign = crate::memory::with_tag(crate::memory::Tag::CAMPAIGN, || Campaign::load(vfs))
+        .context("loading the campaign layers")?;
+    let _tag = crate::memory::scope(crate::memory::Tag::SIM);
     let file = MisFile {
         header: header(start.time),
         units: vec![player_unit(start)],

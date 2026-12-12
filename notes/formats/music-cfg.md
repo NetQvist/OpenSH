@@ -43,7 +43,7 @@ Unknown keys and sections do not occur. A `Tracks` count that disagrees with the
 | `[GENERAL]` | 1 / 20 / 2 | same | same |
 | States | 8 | same 8 | same 8 |
 | Header | none | comment line `;GW MINIMAL MUSIC MIXER` | same |
-| Playlists | as above | every state has the single track `Empty.ogg` (the real names stay as comments); the file is not even in the OAE folder, which holds only the menu track | BEGIN, NORMAL, BATTLE, TENSION, HIGH TENSION: `Empty.ogg` (a 31 kB file, present); VICTORY `Happy_Times_1..3`, DEFEAT `Going_Down`, `Going_Down_2_Master LOOP`, JOY `Happy_Times_4` |
+| Playlists | as above | all 8 states have the single track `Empty.ogg` (the real names stay as comments); `Empty.ogg` itself is missing from the OAE music folder, which holds only `music.cfg` and the menu track (2 files) | 5 of the 8 states, BEGIN, NORMAL, BATTLE, TENSION, HIGH TENSION: `Empty.ogg` (a 31 kB file, present); the other 3: VICTORY `Happy_Times_1..3`, DEFEAT `Going_Down`, `Going_Down_2_Master LOOP`, JOY `Happy_Times_4` |
 
 `Empty.ogg` is a silent placeholder: the mod packs switch situation music off by pointing a
 playlist at it. OpenSH skips tracks named `Empty` and tracks that do not resolve to a file;

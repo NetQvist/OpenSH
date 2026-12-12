@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed (every file parsed); Likely for the role (museum info panel, matching `notes/observed/museum.md`) |
+| **Status** | Confirmed (every file parsed); Likely for the role (museum info panel, matching the museum observed in the owner's screenshots of the original, 2026-12-11, `notes/observed/museum.md`) |
 | **Provenance** | All 1195 `.log` files of stock/OAE/GWX read as bytes and parsed with the shared INI dialect (`cfg.md`); structure/statistics only - text content is not copied. Role from the file placement next to unit files and from the museum description in `notes/observed/museum.md` and `notes/manual/game-modes-and-menus.md`. |
 | **Files** | stock 150 / OAE 257 / GWX 788. By folder: `Sea` 98/185/517, `Air` 26/30/194, `Submarine` 16/37/62, `NavalAcademy` 10/5/15 (stock 150 = 140 museum + 10 academy). No `Land` logs. |
 | **OpenSH parser** | not yet (shared `opensh-formats::ini`; value text needs `\|` splitting) |
@@ -27,11 +27,12 @@ Text=<field>|<field>|...
 | Section | `[MUSEUM]` in every museum log (files start with it; 30 files start with a blank line first). Name matching case-insensitive. |
 | `Text` | One long line. Fields separated by `\|`; an **empty field** (`\|\|`) = blank line in the panel. A field is either a heading (`Torpedoes:`), a `Label: value` pair (`Displacement: 2,325 t`, `Length: 115 m`, `Max speed: 138kts`), or a list line (`4 x 40mm`). Units are part of the text (t, m, knots, kts, miles); numbers use `,` thousands separators. There is no further structure; values are display strings, not data to parse. |
 | Label vocabulary (English, most frequent) | ships: `Displacement`, `Length`, `Beam`, `Draft`, `Mast`, `Speed`/`Max speed`, `Main Battery`, `Secondary Battery`, `Anti-Aircraft Battery`, `Torpedoes`, `ASW`, `Tonnage`; aircraft: `Type`, `Max speed`, `Combat Range`/`Range`, `Wingspan`, `Service Ceiling`, `Power`, `Crew`, `Guns`, `Ordnance`, `Ordnance in game`, `Special`; submarines: `Diving depth`, `Dive time`, `Bow tubes`, `Stern tubes`, `Officers`, `Petty officers`, `Sailors`, `Defence Guns`. German/French files use localized labels (e.g. French labels start `Type :` with a space before the colon). |
-| Echoes of the unit cfg | The numeric values mirror `[Unit]` data (`Length`, `Width`/Beam, `Draft`, `Mast`, `Displacement`, `MaxSpeed`) but are independent text; the engine does not derive one from the other (not tested: values compared by eye only). |
+| Echoes of the unit cfg | The numeric values mirror `[Unit]` data (`Length`, `Width`/Beam, `Draft`, `Mast`, `Displacement`, `MaxSpeed`) but are independent text; no evidence in the data that one is derived from the other (not tested: values compared by eye only). |
 
-Observed distribution of `Text` sizes: stock 140 museum logs all have a non-empty `Text`. OAE has **207
-placeholder logs** with only the `[MUSEUM]` header and no `Text` key (9-14 bytes) and 45 logs with text;
-GWX 773 with text (and 15 academy logs).
+Distribution of `Text` in the data: stock 140 museum logs all have a non-empty `Text` (plus 10
+academy logs). OAE has **207 placeholder logs** with only the `[MUSEUM]` header and no `Text` key
+(9-14 bytes) and 45 logs with text, 252 museum logs, plus 5 academy logs = 257 (45 rechecked
+2026-12-12); GWX 773 with text (and 15 academy logs) = 788.
 
 Malformation: 5 files (e.g. a torpedo-bomber log, a destroyer log, academy lesson logs) have a `Text=` / `EntryText=` value that
 is continued on the **next physical line** (a stray CRLF inside the value). A strict key=value parser sees a "bad line"; a lenient parser should append
@@ -58,6 +59,6 @@ Not to be confused with `NavalAcademy/**/Media.cfg` (loading screen map).
 - Same syntax; new label words appear in GWX (`Ordnance in game`, `Special`, `Defence Guns`, `Tonnage`).
 
 ## Open questions
-- The museum's own column "Info" (see `notes/observed/museum.md`) shows these fields; whether `\|` can also mean a page break is unknown.
+- The museum's own column "Info" (owner's screenshots of the original, 2026-12-11, `notes/observed/museum.md`) shows these fields; whether `\|` can also mean a page break is unknown.
 - Which language file is chosen when only one exists (fallback to English?) - not determinable from data; compare with `Cfg/Localization.cfg`.
 - Whether the engine picks `_fr.log` for a French setting (`Localization.cfg` lists only two languages in stock).

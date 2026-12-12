@@ -68,6 +68,9 @@ add it here in the same change; remove rules that no longer hold.
 | Campaign traffic at a time and place, streaming around the player | `Campaign::load`, `spawns_in`, `Area`, `CampaignTime`, `Streamer`, `SpawnGroup::to_mis_group` | `opensh-campaign` |
 | A unit model's sound sources (`.dsd`: `SoundSource`, `AmbientVolume`, `ShipSound`) | `unit_sounds::parse_dsd` (move to `opensh-assets` when a second crate needs it) | `opensh` |
 | What the game plays for an event, place, depth band; officers' voice lines for reports | `sound_map`, `speech::{Report, resolve, channel}`, `audio::GameAudio`; the queue and intercom `opensh_audio::speaker` | `opensh` |
+| Memory accounting: heap by subsystem (`scope(Tag::…)` at loading sites, worker threads tag themselves), private bytes; GPU memory | `opensh_memtrack::{Tracking, scope, with_tag, report, private_bytes}` (the one crate with `unsafe`), `Renderer::{gpu_memory, gpu_allocations}`, `opensh::memory::log_report` | `opensh-memtrack` |
+| A cache capped by bytes (least recently used out first) — every long-lived cache is capped by bytes, not counts | `lru::ByteLru` | `opensh-assets` |
+| Land or sea of an overview raster in one bit per sample, read from a file in chunks | `overview::LandBits` | `opensh-world` |
 | Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_formats.rs` (to become a shared test-support crate once a third crate needs it) | — |
 
 ## Layering and boundaries

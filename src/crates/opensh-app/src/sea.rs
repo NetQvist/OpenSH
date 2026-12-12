@@ -9,6 +9,9 @@
 //!
 //! Used by the viewer. The game's `sea.rs` carries the same worker next to its weather
 //! mapping; it can switch to this module (candidate, not done yet).
+//!
+//! [`WaterTables`] turns the data's environment tables into the renderer's
+//! [`WaterLook`] (`documentation/rendering.md`, "Ocean", "Water look").
 
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
@@ -17,7 +20,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3};
 use opensh_ocean::{FieldGrids, OceanParams, SeaState, WaveField};
-use opensh_render::{OceanCascade, OceanFrame, Renderer};
+use opensh_render::{OceanCascade, OceanFrame, Renderer, WaterLook};
+use opensh_vfs::Vfs;
+use opensh_world::{EnvColors, SeaConstants, SeaRegion};
 
 /// World `(x, z)` unit vector of a compass bearing in radians (north = −z, east = +x).
 pub fn compass_xz(bearing: f64) -> DVec2 {
@@ -69,6 +74,78 @@ impl SeaGrids {
             sea_level: (-origin.y) as f32,
             wind_speed: self.sea.wind.speed as f32,
         }
+    }
+}
+
+/// The data's water colours and reflection constants for one sea region: the region's
+/// `EnvColors` table and the sky scene's `EnvData`/`EnvSim` (`notes/formats/env.md`).
+#[derive(Debug, Clone)]
+pub struct WaterTables {
+    colors: EnvColors,
+    sea: Option<SeaConstants>,
+}
+
+impl WaterTables {
+    /// Loads the tables of a sea region (land and unknown ids: the default sea). The sea
+    /// constants are optional (logged when missing).
+    pub fn load(vfs: &Vfs, region: SeaRegion) -> Result<Self> {
+        let colors = EnvColors::load(vfs, region).context("environment colours")?;
+        let sea = SeaConstants::load(vfs)
+            .inspect_err(|e| tracing::warn!("sea constants: {e}"))
+            .ok();
+        Ok(Self { colors, sea })
+    }
+
+    /// From loaded tables.
+    pub fn new(colors: EnvColors, sea: Option<SeaConstants>) -> Self {
+        Self { colors, sea }
+    }
+
+    /// The renderer's water look for weather type `weather` (0..2; the mission's `Clouds`)
+    /// at a sun elevation (degrees) and wind speed (m/s):
+    /// - colours: `WaterLightColor`, `WaterDarkColor` and `FogColor` of the colour sets
+    ///   around the sun's altitude, blended;
+    /// - reflectance: `EnvData.ReflBias` straight down, the wind band's `ReflIntensity` at
+    ///   grazing angles and `EnvData.FresnelCoef` as the exponent (our reading of the
+    ///   names; the band's own `FresnelCoef`, about half, gave far too bright a sea at
+    ///   mid distance against the observations). Without the sea constants, the
+    ///   renderer's default.
+    pub fn look(&self, weather: usize, sun_elevation_deg: f32, wind_speed: f32) -> WaterLook {
+        let set = self.colors.sample(weather, sun_elevation_deg);
+        let mut look = WaterLook {
+            light: set.water_light,
+            dark: set.water_dark,
+            haze: set.fog,
+            ..WaterLook::default()
+        };
+        if let Some(sea) = &self.sea {
+            look.reflect_min = sea.refl_bias;
+            look.reflect_max = sea.refl_intensity;
+            look.fresnel_power = sea.fresnel_coef;
+            if let Some(band) = sea.wave_band(wind_speed) {
+                look.reflect_max = band.refl_intensity;
+            }
+        }
+        look.sanitized()
+    }
+}
+
+/// The colour tables' weather type for the renderer's weather: 0 clear (none, or few
+/// clouds), 1 broken cloud, 2 overcast or storm (our mapping; the tables' own selection is
+/// not known, `notes/formats/env.md`).
+pub fn weather_type(weather: Option<&opensh_render::Weather>) -> usize {
+    match weather {
+        None => 0,
+        Some(w)
+            if matches!(
+                w.cloud_kind,
+                opensh_render::CloudKind::Overcast | opensh_render::CloudKind::Storm
+            ) && w.cloud_cover > 0.0 =>
+        {
+            2
+        }
+        Some(w) if w.cloud_cover > 0.3 => 1,
+        Some(_) => 0,
     }
 }
 
@@ -140,7 +217,10 @@ impl SeaWorker {
         let threads = field_threads();
         let thread = std::thread::Builder::new()
             .name("sea".into())
-            .spawn(move || worker(seed, threads, &worker_requests, &worker_results))
+            .spawn(move || {
+                let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::SEA);
+                worker(seed, threads, &worker_requests, &worker_results)
+            })
             .context("starting the sea thread")?;
         Ok(Self {
             requests: Some(requests),
@@ -266,6 +346,63 @@ fn worker(seed: u64, threads: usize, requests: &Receiver<Request>, results: &Sen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn water_tables_give_the_look() {
+        use glam::Vec3;
+        use opensh_world::{EnvColorSet, WaveBand};
+        let set = |alt: f32, v: f32| EnvColorSet {
+            sun_altitude_deg: alt,
+            clouds: Vec3::splat(v),
+            fog: Vec3::splat(v),
+            underwater_fog: Vec3::ZERO,
+            sun: Vec3::ONE,
+            sun_halo: Vec3::ONE,
+            sun_light: Vec3::ONE,
+            sun_reflect: Vec3::ONE,
+            ambient_light: Vec3::ONE,
+            water_light: Vec3::splat(v * 0.3),
+            water_dark: Vec3::splat(v * 0.1),
+            underwater_up: (Vec3::ZERO, 1.0),
+            underwater_down: (Vec3::ZERO, 1.0),
+            wake_above: Vec3::ONE,
+            wake_under: Vec3::ONE,
+            sun_light_multiplication: 1.0,
+        };
+        let colors = EnvColors {
+            weathers: vec![vec![set(90.0, 0.8), set(0.0, 0.4)]],
+        };
+        let band = |w: f32, refl: f32| WaveBand {
+            wind_speed: w,
+            scale: [0.0; 4],
+            bump_scale: [0.0; 3],
+            fresnel_coef: 5.0,
+            refl_intensity: refl,
+            sea_speed: 0.0,
+            wind_coef: 0.0,
+        };
+        let sea = SeaConstants {
+            light_color: Vec3::ONE,
+            dark_color: Vec3::ZERO,
+            water_opacity: 255,
+            fresnel_coef: 10.0,
+            refl_intensity: 1.0,
+            refl_bias: 0.0,
+            fog: [0.0; 3],
+            wave_bands: vec![band(0.0, 0.9), band(8.0, 0.7)],
+        };
+        let t = WaterTables::new(colors.clone(), Some(sea));
+        let look = t.look(2, 45.0, 10.0);
+        assert!((look.haze.x - 0.6).abs() < 1e-5);
+        assert!((look.light.x - 0.18).abs() < 1e-5);
+        assert_eq!(look.reflect_max, 0.7);
+        assert_eq!(look.fresnel_power, 10.0);
+        assert_eq!(look.reflect_min, 0.0);
+        // Without the sea constants: the renderer's default reflectance.
+        let plain = WaterTables::new(colors, None).look(0, 90.0, 3.0);
+        assert_eq!(plain.fresnel_power, WaterLook::default().fresnel_power);
+        assert_eq!(weather_type(None), 0);
+    }
 
     #[test]
     fn compass_bearings() {

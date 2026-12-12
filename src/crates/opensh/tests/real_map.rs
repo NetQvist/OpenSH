@@ -1,8 +1,9 @@
 //! Map screens on the real data (`#[ignore]`, `OPENSH_DATA`; relative roots are resolved
 //! against `src/`): the slice scenario stepped with the navigator following a plotted course,
-//! a TDC attack with a torpedo running, and the chart near a coast. Writes JPGs (map with
-//! the HUD over it, as in the window) to `tools/local/game/` and `tools/local/game/map/`
-//! for looking at.
+//! a TDC attack with a torpedo running, the chart near a coast, and the German Bight as the
+//! original's navigation map was observed (grid labels, tools, course plotting). Writes
+//! JPGs (map with the HUD over it, as in the window) to `tools/local/game/`,
+//! `tools/local/game/map/` and `tools/local/game/map2/` for looking at.
 //!
 //! Run: `cd src && OPENSH_DATA=../assets/stock cargo test -p opensh --release --test
 //! real_map -- --ignored --nocapture`.
@@ -50,6 +51,7 @@ fn setup() -> Option<(Vfs, Session, MapState)> {
     };
     let vfs = open_vfs(&[root]).unwrap();
     let mut session = Session::new(load_scenario(&vfs, None, "slice", 1).unwrap()).unwrap();
+    hold_fire(&mut session);
     let messages = Messages::load(&vfs);
     session.log = EventLog::new(messages.clone());
     let start = Instant::now();
@@ -59,6 +61,29 @@ fn setup() -> Option<(Vfs, Session, MapState)> {
         start.elapsed()
     );
     Some((vfs, session, map))
+}
+
+/// Orders every AI unit's guns to hold fire. The mod packs arm the slice's merchant (on
+/// stock it has no gun): from about 30 s it shells the surfaced boat at 3 km and wrecks the
+/// engines, so the boat would crawl and these map tests would test the gunnery instead.
+fn hold_fire(session: &mut Session) {
+    use opensh_sim::guns::{FireMode, GunCommand, GunStation};
+    let player = session.state.player();
+    let orders: Vec<Order> = session
+        .state
+        .ids()
+        .filter(|&id| Some(id) != player)
+        .flat_map(|unit| {
+            [GunStation::Deck, GunStation::Flak].map(|station| Order {
+                unit,
+                command: Command::Guns(GunCommand::Mode {
+                    station,
+                    mode: FireMode::Hold,
+                }),
+            })
+        })
+        .collect();
+    step(&mut session.state, &orders, &mut Vec::new());
 }
 
 /// Steps `seconds` of simulation, giving the map's orders once per second and `extra`
@@ -102,9 +127,21 @@ fn apply(session: &mut Session, snap: &Snapshot, reports: Vec<String>) {
 /// Draws the open map with the HUD over it and writes it.
 fn shoot(session: &Session, map: &mut MapState, name: &str) {
     let snap = Snapshot::capture(&session.state);
+    shoot_snap(session, map, &snap, name, SIZE);
+}
+
+/// Draws the open map for `snap` at `size` with the HUD over it and writes it.
+fn shoot_snap(
+    session: &Session,
+    map: &mut MapState,
+    snap: &Snapshot,
+    name: &str,
+    size: (u32, u32),
+) {
+    let snap = snap.clone();
     let start = Instant::now();
     let (image, complete) = map
-        .draw(&snap, &session.info, SIZE.0, SIZE.1, None)
+        .draw(&snap, &session.info, size.0, size.1, None)
         .unwrap();
     let took = start.elapsed();
     assert!(complete);
@@ -123,8 +160,8 @@ fn shoot(session: &Session, map: &mut MapState, name: &str) {
             log: &session.log,
         },
         false,
-        hud_size(SIZE.0, SIZE.1).0,
-        hud_size(SIZE.0, SIZE.1).1,
+        hud_size(size.0, size.1).0,
+        hud_size(size.0, size.1).1,
     );
     let path = out_dir().join(name);
     save_image(&path, &compose(image, &hud)).unwrap();
@@ -151,7 +188,24 @@ fn real_map_navigation_course() {
         let snap = Snapshot::capture(&session.state);
         apply(&mut session, &snap, out.reports);
     }
-    assert!(map.course.following);
+    // Laying waypoints does not steer yet; the right click ends the plotting: "Following
+    // plotted course!" and, the boat lying stopped, ahead standard (as observed).
+    assert!(!map.course.following && map.course.plotting);
+    let at = map.nav.to_screen(DVec2::new(6000.0, 1500.0), size());
+    let out = map.mouse_down(winit::event::MouseButton::Right, at);
+    println!("plot ended: {:?}", out.reports);
+    assert!(map.course.following && !map.course.plotting);
+    assert!(
+        out.reports.iter().any(|r| r.contains("Following")),
+        "{out:?}"
+    );
+    assert_eq!(
+        map.tools.tool,
+        Tool::Pan,
+        "the right click put the tool down"
+    );
+    let snap = Snapshot::capture(&session.state);
+    apply(&mut session, &snap, out.reports);
     run(
         &mut session,
         &mut map,
@@ -179,16 +233,17 @@ fn real_map_navigation_course() {
     }));
     map.tools.select(Tool::Pan);
     map.nav.centre = DVec2::new(2500.0, 1800.0);
-    // A waypoint dragged to a new place by the mouse.
+    // A drag starting on a waypoint with no tool in hand pans the chart; the waypoint
+    // keeps its place (observed).
     let before = map.course.waypoints[2];
+    let centre = map.nav.centre;
     let at = map.nav.to_screen(before, size());
     map.mouse_down(winit::event::MouseButton::Left, at);
     map.mouse_move(at + DVec2::new(0.0, 30.0));
     map.mouse_up(winit::event::MouseButton::Left, at + DVec2::new(0.0, 30.0));
-    assert!(
-        map.course.waypoints[2].y < before.y,
-        "the waypoint moved south"
-    );
+    assert_eq!(map.course.waypoints[2], before, "the waypoint did not move");
+    assert!(map.nav.centre.y > centre.y, "the chart panned");
+    map.nav.centre = DVec2::new(2500.0, 1800.0);
     // The patrol area: the grid square under the boat.
     let frame = MapFrame::new(session.info.origin_lat_lon);
     map.goal = opensh_campaign::grid::GridSquare::at(frame.geo(own), 2);
@@ -207,7 +262,8 @@ fn real_map_attack_tdc() {
     let Some((_vfs, mut session, mut map)) = setup() else {
         return;
     };
-    // Sight the merchant, lock the TDC on it, fire one torpedo through the TDC.
+    // Sight the merchant, lock the TDC on it, tick the card (the crew's estimate), fire one
+    // torpedo through the TDC.
     run(&mut session, &mut map, 60, vec![]);
     let snap = Snapshot::capture(&session.state);
     let merchant = snap.contacts.first().expect("merchant sighted").target;
@@ -215,7 +271,10 @@ fn real_map_attack_tdc() {
         &mut session,
         &mut map,
         30,
-        vec![Command::Tdc(TdcCommand::Lock(Some(merchant)))],
+        vec![
+            Command::Tdc(TdcCommand::Lock(Some(merchant))),
+            Command::Tdc(TdcCommand::Estimate(merchant)),
+        ],
     );
     let snap = Snapshot::capture(&session.state);
     let tdc = snap.player.as_ref().unwrap().tdc.unwrap();
@@ -293,6 +352,189 @@ fn real_map_chart_coast() {
         map.nav.centre = frame.plane(GeoPos::new(-4.6, 48.35, 0.0));
         shoot(&session, &mut map, name);
     }
+}
+
+/// The German Bight as observed (an agent playing the original stock game, 2026-12-12;
+/// `notes/observed/navigation-map.md`): the boat at 7.325 E 54.096 N, the chart at 1024 ×
+/// 768 with the boat at (512, 328). Checks the grid's labels at the observed places and the
+/// tools, and writes our shots for the side-by-sides (`tools/local/game/map2/`).
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_map_observed_bight() {
+    use opensh::map_grid::{GridDetail, LabelKind, naval_grid};
+    use winit::event::MouseButton::{Left, Right};
+    let Some((_vfs, mut session, mut map)) = setup() else {
+        return;
+    };
+    run(&mut session, &mut map, 1, vec![]);
+    let frame = MapFrame::new(session.info.origin_lat_lon);
+    let screen = DVec2::new(1024.0, 768.0);
+    let boat = frame.plane(GeoPos::new(7.325, 54.096, 0.0));
+    // The boat moved to the Bight, lying stopped.
+    let mut snap = Snapshot::capture(&session.state);
+    let id = snap.player.as_ref().unwrap().id;
+    let u = &mut snap.units[id.index()];
+    u.position = glam::DVec3::new(boat.x, u.position.y, -boat.y);
+    u.speed = 0.0;
+    u.heading = std::f64::consts::FRAC_PI_2;
+    snap.player.as_mut().unwrap().telegraph = opensh_sim::EngineOrder::Stop;
+    map.update(&snap);
+    map.open(MapScreen::Navigation);
+    let place = |map: &mut MapState, zoom: f64| {
+        map.set_nav_zoom(zoom);
+        // One screen pixel per layout pixel at 1024 wide (the draw keeps it so).
+        map.nav.mpp = zoom;
+        // The boat at (512, 328) of the 1024 × 768 screen.
+        map.nav.centre = boat - DVec2::new(0.0, (384.0 - 328.0) * map.nav.mpp);
+    };
+    let krieg = map.settings().nav.krieg_zoom;
+    // The observed labels (screen centre of the text) at the 125 km scale.
+    let observed_125: &[(&str, f64, f64)] = &[
+        ("AN66", 138.0, 94.0),
+        ("AN93", 498.0, 94.0),
+        ("AN94", 858.0, 94.0),
+        ("AN69", 138.0, 310.0),
+        ("AN95", 498.0, 310.0),
+        ("AN96", 858.0, 310.0),
+        ("AN83", 138.0, 526.0),
+        ("AN97", 498.0, 526.0),
+        ("AN98", 858.0, 526.0),
+    ];
+    // ... and the digits at the 500 km scale (`KriegZoom` and up: letters once).
+    let observed_500: &[(&str, f64, f64)] = &[
+        ("53", 146.0, 211.0),
+        ("61", 235.0, 211.0),
+        ("91", 505.0, 211.0),
+        ("95", 505.0, 319.0),
+        ("98", 596.0, 373.0),
+        ("09", 596.0, 427.0),
+        ("41", 40.0, 49.0),
+        ("31", 364.0, 49.0),
+    ];
+    for (zoom, observed) in [(500.0, observed_125), (2000.0, observed_500)] {
+        place(&mut map, zoom);
+        let detail = GridDetail::at(zoom, krieg);
+        let (sw, ne) = map.nav.bounds(screen);
+        let (_, labels) = naval_grid(&frame, (frame.geo(sw), frame.geo(ne)), detail);
+        for &(name, x, y) in observed {
+            let l = labels
+                .iter()
+                .find(|l| l.text == name && l.kind == LabelKind::Cell)
+                .unwrap_or_else(|| panic!("{name} labelled at zoom {zoom}"));
+            let s = map.nav.to_screen(l.at, screen);
+            let off = (s - DVec2::new(x, y)).length();
+            println!(
+                "zoom {zoom}: {name} at ({:.0}, {:.0}), observed ({x}, {y})",
+                s.x, s.y
+            );
+            assert!(off < 16.0, "{name} {off:.1} px from where it was observed");
+        }
+        if zoom >= krieg {
+            assert!(
+                labels
+                    .iter()
+                    .any(|l| l.text == "AN" && l.kind == LabelKind::Square)
+            );
+        }
+    }
+    let dir = "map2";
+    std::fs::create_dir_all(out_dir().join(dir)).unwrap();
+    for (zoom, name) in [
+        (10000.0, "z1"),
+        (2000.0, "z2"),
+        (500.0, "z3"),
+        (100.0, "z4"),
+        (20.0, "z5"),
+        (5.0, "z6"),
+    ] {
+        place(&mut map, zoom);
+        shoot_snap(
+            &session,
+            &mut map,
+            &snap,
+            &format!("{dir}/ours_{name}.jpg"),
+            (1024, 768),
+        );
+    }
+    // The tools at the 5000 M scale, as in the shots.
+    place(&mut map, 20.0);
+    let at = |dx: f64, dy: f64| DVec2::new(512.0 + dx, 328.0 + dy);
+    // Ruler: a drag; the drawing stays, the tool stays in hand.
+    map.tool_named("Ruler").unwrap();
+    map.mouse_down(Left, at(-300.0, -150.0));
+    map.mouse_move(at(-200.0, -100.0));
+    map.mouse_up(Left, at(-100.0, -50.0));
+    assert!(matches!(map.drawings.last(), Some(Drawing::Ruler(..))));
+    assert_eq!(map.tools.tool, Tool::Ruler);
+    // Dividers: a drag from the centre.
+    map.tool_named("Compass").unwrap();
+    map.mouse_down(Left, at(-250.0, 100.0));
+    map.mouse_move(at(-200.0, 120.0));
+    map.mouse_up(Left, at(-150.0, 150.0));
+    assert!(matches!(map.drawings.last(), Some(Drawing::Circle(..))));
+    // Protractor: three clicks.
+    map.tool_named("Protractor").unwrap();
+    for (dx, dy) in [(-64.0, -129.0), (-212.0, -129.0), (-112.0, -228.0)] {
+        map.mouse_down(Left, at(dx, dy));
+        map.mouse_up(Left, at(dx, dy));
+    }
+    assert!(matches!(map.drawings.last(), Some(Drawing::Protractor(..))));
+    // Marker.
+    map.tool_named("Marker").unwrap();
+    map.mouse_down(Left, at(288.0, 170.0));
+    map.mouse_up(Left, at(288.0, 170.0));
+    assert!(matches!(map.drawings.last(), Some(Drawing::Mark(..))));
+    // The right click puts the tool down.
+    map.mouse_down(Right, at(0.0, 0.0));
+    assert_eq!(map.tools.tool, Tool::Pan);
+    shoot_snap(
+        &session,
+        &mut map,
+        &snap,
+        &format!("{dir}/ours_tools.jpg"),
+        (1024, 768),
+    );
+    // A course of three waypoints north-east of the boat, the last one still being laid.
+    map.clear_map();
+    place(&mut map, 500.0);
+    map.tool_named("Plot course").unwrap();
+    for (dx, dy) in [(150.0, -120.0), (300.0, -60.0), (380.0, 60.0)] {
+        map.mouse_down(Left, at(dx, dy));
+        map.mouse_up(Left, at(dx, dy));
+    }
+    map.mouse_move(at(390.0, 70.0));
+    shoot_snap(
+        &session,
+        &mut map,
+        &snap,
+        &format!("{dir}/ours_w1.jpg"),
+        (1024, 768),
+    );
+    let out = map.mouse_down(Right, at(390.0, 70.0));
+    assert!(
+        out.reports.iter().any(|r| r.contains("Following")),
+        "{out:?}"
+    );
+    assert!(
+        out.commands
+            .contains(&Command::Telegraph(opensh_sim::EngineOrder::Standard)),
+        "stopped: ahead standard ordered, {out:?}"
+    );
+    // A plain drag from a waypoint pans; the waypoint keeps its place.
+    let wp = map.course.waypoints[1];
+    let s = map.nav.to_screen(wp, screen);
+    map.mouse_down(Left, s);
+    map.mouse_move(s + DVec2::new(40.0, 25.0));
+    map.mouse_up(Left, s + DVec2::new(40.0, 25.0));
+    assert_eq!(map.course.waypoints[1], wp);
+    place(&mut map, 500.0);
+    shoot_snap(
+        &session,
+        &mut map,
+        &snap,
+        &format!("{dir}/ours_w2.jpg"),
+        (1024, 768),
+    );
 }
 
 fn size() -> DVec2 {

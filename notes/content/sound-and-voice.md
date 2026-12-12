@@ -46,7 +46,7 @@ voice folder lacks some phrases the others have (96 German phrases have no Engli
 timing table for voice n (9 files per language, 277 KB English / 364 KB German each; 994 /
 1 091 phrase names per file, matching the `.ogg` names to within a few dozen names; viseme
 timing tuples follow each name). The head model's `Speech` controller points at
-`Data/Sound/Speech/` as base folder; the language folder is substituted from the config.
+`Data/Sound/Speech/` as base folder; the language folder is substituted from the config (our inference).
 
 ### File naming: `<Role>_<Mode>_<Phrase>.ogg`
 - `<Role>` (3 letters), phrase counts in the stock German `Speech/1` folder:
@@ -97,7 +97,7 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
   `Param<k>=<count>` followed by `MsgOgg<k><j>=<phrase>` entries: slot k is a word of the spoken
   sentence and `j` chooses between alternatives, e.g. a sonar report is
   `Param0 ∈ {Single_contact, Multiple_contacts}` + `Bearing` + number digits + `Param3 ∈ {Short_range, Medium_range, Long_range}`.
-  The value is the phrase part of the file name (role and mode are prepended by the engine; the
+  The value is the phrase part of the file name (role and mode are, by our inference, prepended by the engine; the
   `;` comment under each line shows the full example file name). Messages per file in stock:
   `CH` 10, `NA` 1, `RA` 2, `SO` 7, `WA` 2, `WE` 12 (OAE/GWX: the same file names, 20/17 params
   for `SO`/`WE` instead of 18/12).
@@ -128,6 +128,16 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
   (only `Snorkel_depth`), the sound man's "medium speed" / "very fast" (only `Moving_slow` /
   `Moving_fast`). An incoming torpedo has a mod-only line (`SoM_K_IncomingTorpedo` at the
   speech root, OAE/GWX).
+- The two root files are named by no message file, command file, string, sound table or
+  other text file of OAE or GWX (searched as text and bytes); the engine likely builds the
+  name from role, mood and phrase. OAE spells the smoke line `Smoke_Horizon`, GWX
+  `SmokeHorizon`. OAE's 11 "new" `WaO`/`WeO` files are apostrophe-free duplicates
+  (`We_re_under_attack_sir` beside `We're_under_attack_sir`); the message files name the
+  apostrophe spellings, which OAE has too, so no line is lacking its table entry. OAE's menu
+  strings 4613-4615 ("follow the escort", "docking") have matching `WaO` lines.
+- `Main.cfg` `VoicesLanguage=0` / `TextsLanguage=0` (OAE, GWX; stock has no `Main.cfg`) is
+  index 0 of `Localization.cfg` = English (OAE ships only English menu text, which fits).
+  OAE has no `Speech_En`, so English voices there are silent (Likely).
 - Every phrase the message files name has a recording for its officer in some voice set and
   mood, with these holes (Confirmed, real-data test `real_audio_message_table_phrases`): the
   German stock tree has "Enemy ship engaging us" only for `WeO` (message `SO` 3 names the

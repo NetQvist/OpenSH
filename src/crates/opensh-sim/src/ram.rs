@@ -6,7 +6,10 @@
 //! merchant (cfg `UnitType` 100–105) on a helmsman's route that holds a hostile surfaced
 //! submarine in sight within [`RAM_RANGE`] steers the intercept course at flank speed until
 //! the boat dives, is lost from sight or opens past [`RAM_GIVE_UP`]; then the route's
-//! course and speed come back. The collision itself is `collision`'s.
+//! course and speed come back. A boat inside the merchant's turning circle cannot be
+//! reached by turning (the merchant would circle it): the merchant then runs straight
+//! away from it to [`OPEN_OUT`] turning diameters and comes back in on a straight run.
+//! The collision itself is `collision`'s.
 
 use glam::DVec2;
 
@@ -19,6 +22,18 @@ use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 pub const RAM_RANGE: f64 = 1500.0;
 /// It gives up once the boat is this far away (m). *Guess.*
 pub const RAM_GIVE_UP: f64 = 3000.0;
+/// A merchant whose target lies inside its turning circle opens out to this many turning
+/// diameters before it turns back in. *Guess* (seamanship: room for a 180° turn and a
+/// straight final run).
+pub const OPEN_OUT: f64 = 1.75;
+/// Cosine of the angle off the bow (150°) beyond which a rammer turns to starboard
+/// whichever side the boat is on.
+const ASTERN_COS: f64 = 0.866;
+/// A boat within this angle of the bow (rad, 15°) is run at directly. *Guess.*
+pub const RUN_IN_ANGLE: f64 = 15.0 * std::f64::consts::PI / 180.0;
+/// Share of the yaw time (`Handling::yaw_time`) the hull runs on before its turn bites:
+/// the turning circle's centre lies this × speed × yaw time ahead. *Guess.*
+pub const ADVANCE_SHARE: f64 = 0.5;
 /// Rammers are re-evaluated every this many ticks (staggered by id), as `avoid`.
 pub const INTERVAL: u64 = crate::avoid::INTERVAL;
 
@@ -27,6 +42,8 @@ pub const INTERVAL: u64 = crate::avoid::INTERVAL;
 pub struct RamState {
     /// The boat each unit is ramming.
     targets: Vec<Option<UnitId>>,
+    /// Opening out from a target inside the turning circle.
+    opening: Vec<bool>,
 }
 
 impl RamState {
@@ -34,6 +51,49 @@ impl RamState {
     pub fn target(&self, id: UnitId) -> Option<UnitId> {
         self.targets.get(id.index()).copied().flatten()
     }
+
+    /// Unit `id` is opening out from a target inside its turning circle.
+    pub fn opening(&self, id: UnitId) -> bool {
+        self.opening.get(id.index()).copied().unwrap_or(false)
+    }
+}
+
+/// Steady turning diameter at hard over of a hull (m): `2L/(K′·δ_max)`, or larger where
+/// the turn-rate cap binds at `speed` (`physics::Handling`).
+pub fn turning_diameter(h: &crate::physics::Handling, length: f64, speed: f64) -> f64 {
+    let d = 2.0 * length / (h.nomoto_k * h.max_rudder).max(1e-6);
+    match h.rate_cap {
+        Some(cap) if cap > 0.0 => d.max(2.0 * speed.abs() / cap),
+        _ => d,
+    }
+}
+
+/// The course on which a ship heading `heading` (compass) that turns towards a target at
+/// relative position `p` (x, z) on a circle of `diameter`, whose centre lies `advance`
+/// metres ahead (the hull's yaw lag before the turn bites), ends with the target dead
+/// ahead: the tangent from the turning circle to the target (`φ = θ_c ± asin(R/d_c)`, θ_c
+/// and d_c the bearing and distance of the target from the circle's centre). `None` when
+/// the target lies inside that circle (the ship cannot turn onto it). A target more than
+/// 150° off the bow is turned to on the starboard side.
+pub fn turn_in_course(p: DVec2, heading: f64, diameter: f64, advance: f64) -> Option<f64> {
+    let r = diameter / 2.0;
+    let ahead = DVec2::new(heading.sin(), -heading.cos());
+    let starboard = DVec2::new(heading.cos(), heading.sin());
+    // Nearly astern either side would do: always starboard, so the choice does not flip
+    // from tick to tick.
+    let astern = p.dot(ahead) < -p.length() * ASTERN_COS;
+    let side = if astern || p.dot(starboard) >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let q = p - starboard * (side * r) - ahead * advance;
+    let dc = q.length();
+    if dc <= r {
+        return None;
+    }
+    let theta = q.x.atan2(-q.y);
+    Some((theta + side * (r / dc).asin()).rem_euclid(std::f64::consts::TAU))
 }
 
 /// Compass course (0 = north = −z) to intercept a target at relative position `p` (x, z)
@@ -87,17 +147,36 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
     if state.ram.targets.len() < n {
         state.ram.targets.resize(n, None);
     }
+    if state.ram.opening.len() < n {
+        state.ram.opening.resize(n, false);
+    }
     let tick = state.tick.0;
     let mut extra = Vec::new();
     for me in state.ids() {
         let i = me.index();
         let info = &state.units[i];
-        let max_speed = match &state.class_of(me).params {
-            ClassParams::Ship(p) if p.is_merchant() => p.max_speed(),
+        // A merchant with a deck gun fights with it instead (observed by an agent playing
+        // the original stock game (2026-12-12): an armed merchant 900 m from a stopped,
+        // surfaced boat shelled it for ten minutes and never turned to ram).
+        let armed = state
+            .guns
+            .mounts(me)
+            .iter()
+            .any(|m| m.gun.role == crate::guns::GunRole::Surface);
+        let (max_speed, diameter, yaw_lag) = match &state.class_of(me).params {
+            ClassParams::Ship(p) if p.is_merchant() && !armed => {
+                let h = crate::physics::Handling::for_ship(p);
+                (
+                    p.max_speed(),
+                    turning_diameter(&h, p.hull.length, p.max_speed()),
+                    h.yaw_time(state.bodies[i].speed, p.hull.length),
+                )
+            }
             _ => continue,
         };
         if !info.alive || info.player || state.ai.helmsman(me).is_none() {
             state.ram.targets[i] = None;
+            state.ram.opening[i] = false;
             continue;
         }
         if (tick + i as u64).is_multiple_of(INTERVAL) {
@@ -134,6 +213,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             state.ram.targets[i] = next;
         }
         let Some(target) = state.ram.targets[i] else {
+            state.ram.opening[i] = false;
             continue;
         };
         let own = &state.bodies[i];
@@ -144,7 +224,33 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         );
         let f = other.forward();
         let v = DVec2::new(f.x, f.z) * other.speed;
-        let course = intercept_course(p, v, max_speed.max(0.1));
+        // Aim at the intercept point (the boat's place when the merchant gets there).
+        let aim = {
+            let c = intercept_course(p, v, max_speed.max(0.1));
+            DVec2::new(c.sin(), -c.cos()) * p.length()
+        };
+        // Turn onto the tangent that ends with the boat dead ahead (a pure pursuit of a
+        // heavy hull overshoots and passes it); a boat inside the turning circle cannot be
+        // turned onto: open out until there is room, then run in.
+        let advance = own.speed * yaw_lag * ADVANCE_SHARE;
+        let bearing = aim.x.atan2(-aim.y).rem_euclid(std::f64::consts::TAU);
+        let on_the_bow =
+            crate::physics::model::angle_diff(bearing, own.heading).abs() <= RUN_IN_ANGLE;
+        let turn_in = if on_the_bow {
+            Some(bearing)
+        } else {
+            turn_in_course(aim, own.heading, diameter, advance)
+        };
+        let opening = if state.ram.opening[i] {
+            p.length() < OPEN_OUT * diameter
+        } else {
+            turn_in.is_none()
+        };
+        state.ram.opening[i] = opening;
+        let course = match turn_in {
+            Some(c) if !opening => c,
+            _ => (bearing + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU),
+        };
         orders.retain(|o| {
             o.unit != me || !matches!(o.command, Command::Course(_) | Command::Speed(_))
         });
@@ -171,6 +277,26 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turn_in_takes_the_tangent_or_refuses_inside_the_circle() {
+        // Heading north, diameter 500 m, no advance: a far target ahead is steered at,
+        // one 100 m abeam is inside the circle, one east at 1000 m needs a course past
+        // east (the circle ends south of the start's north).
+        let c = turn_in_course(DVec2::new(0.0, -5000.0), 0.0, 500.0, 0.0).unwrap();
+        assert!(c.to_degrees().rem_euclid(360.0) < 3.0 || c.to_degrees() > 357.0);
+        assert!(turn_in_course(DVec2::new(100.0, 0.0), 0.0, 500.0, 0.0).is_none());
+        assert!(turn_in_course(DVec2::new(-200.0, -100.0), 0.0, 500.0, 0.0).is_none());
+        let c = turn_in_course(DVec2::new(1000.0, 0.0), 0.0, 500.0, 0.0).unwrap();
+        // θ_c = 90°, asin(250/750) = 19.5°.
+        assert!((c.to_degrees() - 109.5).abs() < 0.5, "{}", c.to_degrees());
+        let port = turn_in_course(DVec2::new(-1000.0, 0.0), 0.0, 500.0, 0.0).unwrap();
+        assert!(
+            (port.to_degrees() - 250.5).abs() < 0.5,
+            "{}",
+            port.to_degrees()
+        );
+    }
 
     #[test]
     fn intercept_leads_a_crossing_target() {

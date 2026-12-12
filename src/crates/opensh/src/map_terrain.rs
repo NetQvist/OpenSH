@@ -5,7 +5,8 @@
 //!   degree) zoomed far out, `Map2` (60 per degree, 2 km pixels; the observed chart's
 //!   blocky coast, `notes/observed/stations.md`) in the middle, the terrain cells' 200 m
 //!   land mask close in. A relief byte above 46 is land. `Map2` (233 MB) is read on a
-//!   thread the first time it is needed; until then `Map1` stands in.
+//!   thread the first time it is needed, in chunks into one land bit per sample (29 MB,
+//!   [`LandBits`]); until then `Map1` stands in.
 //! - Cells come from the [`TerrainDatabase`], loaded on demand within a time budget per
 //!   redraw (cells not loaded yet show as sea and the chart says it is incomplete, so the
 //!   caller redraws). Cells the archive does not have are open sea. Zoomed in (a mask pixel
@@ -25,7 +26,7 @@ use opensh_core::coords::GeoPos;
 use opensh_vfs::Vfs;
 use opensh_world::coast::Coastline;
 use opensh_world::terrain::{MASK_PER_DEGREE, TerrainCell, TerrainDatabase};
-use opensh_world::{CellId, ReliefOverview, WorldError};
+use opensh_world::{CellId, LandBits, ReliefOverview, WorldError};
 
 use crate::map_draw::Canvas;
 use crate::map_style::TerrainSource;
@@ -34,7 +35,7 @@ use crate::map_view::{MapCamera, MapFrame};
 /// Most cells drawn from the terrain database; more uses the rasters.
 pub const MAX_CELLS: usize = 150;
 /// Relief byte of sea level (`documentation/world.md`).
-const SEA_LEVEL_RELIEF: u8 = 46;
+pub const SEA_LEVEL_RELIEF: u8 = 46;
 /// Mask pixel size in map metres.
 const MASK_METRES: f64 = 120_000.0 / MASK_PER_DEGREE as f64;
 /// Mask row/column count.
@@ -43,6 +44,10 @@ const MASK_SIDE: usize = MASK_PER_DEGREE + 1;
 pub const TILE: usize = 256;
 /// Most tiles kept (two bytes per pixel: 128 KiB each).
 const MAX_TILES: usize = 320;
+/// Most decoded cells kept (about 0.45 MB each, so about 90 MB): a full screen of cells and
+/// some of the last ones panned past. *Our choice* (`documentation/architecture.md`,
+/// "Memory").
+const MAX_KEPT_CELLS: usize = MAX_CELLS + 50;
 
 #[derive(Debug)]
 enum Slot {
@@ -52,16 +57,16 @@ enum Slot {
     Cell(Arc<TerrainCell>, Option<Arc<Vec<Coastline>>>),
 }
 
-/// `Map2`, read on a thread.
+/// `Map2`'s land bits, read on a thread.
 #[derive(Debug, Default)]
 enum Lazy {
     /// Not asked for (or no file).
     #[default]
     Idle,
     /// Being read.
-    Loading(JoinHandle<Option<ReliefOverview>>),
+    Loading(JoinHandle<Option<LandBits>>),
     /// Read (or failed).
-    Ready(Option<Arc<ReliefOverview>>),
+    Ready(Option<Arc<LandBits>>),
 }
 
 /// Land and ink per screen pixel (0..=255), row-major.
@@ -75,6 +80,9 @@ pub struct Coverage {
     pub land: Vec<u8>,
     /// Coastline ink.
     pub ink: Vec<u8>,
+    /// Relief byte of the rasters (`Map2`, else `Map1`; [`SEA_LEVEL_RELIEF`] where there
+    /// is none): sea depth and land height for the chart's shading.
+    pub relief: Vec<u8>,
 }
 
 /// One cached tile.
@@ -82,6 +90,7 @@ pub struct Coverage {
 struct Tile {
     land: Vec<u8>,
     ink: Vec<u8>,
+    relief: Vec<u8>,
     used: u64,
 }
 
@@ -96,6 +105,8 @@ pub struct Chart {
     map2_file: Option<PathBuf>,
     map2: Lazy,
     cells: HashMap<CellId, Slot>,
+    /// The redraw in which each cell was last on screen.
+    cell_used: HashMap<CellId, u64>,
     tiles: HashMap<TileKey, Tile>,
     frame_no: u64,
 }
@@ -128,13 +139,15 @@ impl Chart {
     }
 
     /// `Map2` when read; starts reading it (waits for it when `wait`).
-    fn map2(&mut self, wait: bool) -> Option<Arc<ReliefOverview>> {
+    fn map2(&mut self, wait: bool) -> Option<Arc<LandBits>> {
         if let Lazy::Idle = self.map2 {
             let Some(file) = self.map2_file.take() else {
                 self.map2 = Lazy::Ready(None);
                 return None;
             };
-            self.map2 = Lazy::Loading(std::thread::spawn(move || read_map2(&file)));
+            self.map2 = Lazy::Loading(std::thread::spawn(move || {
+                crate::memory::with_tag(crate::memory::Tag::MAP, || read_map2(&file))
+            }));
         }
         if let Lazy::Loading(h) = &self.map2
             && (wait || h.is_finished())
@@ -176,6 +189,10 @@ impl Chart {
         budget: Option<Duration>,
     ) -> (Coverage, bool) {
         self.frame_no += 1;
+        if budget.is_none() {
+            // Everything now: the relief shading waits for `Map2` too.
+            let _ = self.map2(true);
+        }
         let mpp = cam.mpp;
         let size = DVec2::new(width as f64, height as f64);
         let mut source = source;
@@ -213,6 +230,7 @@ impl Chart {
             height,
             land: vec![0; width * height],
             ink: vec![0; width * height],
+            relief: vec![SEA_LEVEL_RELIEF; width * height],
         };
         for ty in ty0..=ty1 {
             for tx in tx0..=tx1 {
@@ -237,8 +255,23 @@ impl Chart {
         (out, complete)
     }
 
-    /// Drops the least recently used tiles beyond [`MAX_TILES`].
+    /// Drops the least recently used tiles beyond [`MAX_TILES`] and cells beyond
+    /// [`MAX_KEPT_CELLS`] (never one on screen now).
     fn evict(&mut self) {
+        if self.cells.len() > MAX_KEPT_CELLS {
+            let mut ages: Vec<(u64, CellId)> = self
+                .cells
+                .keys()
+                .map(|id| (self.cell_used.get(id).copied().unwrap_or(0), *id))
+                .filter(|(used, _)| *used < self.frame_no)
+                .collect();
+            ages.sort_unstable_by_key(|(used, _)| *used);
+            let excess = self.cells.len() - MAX_KEPT_CELLS;
+            for (_, id) in ages.into_iter().take(excess) {
+                self.cells.remove(&id);
+                self.cell_used.remove(&id);
+            }
+        }
         if self.tiles.len() <= MAX_TILES {
             return;
         }
@@ -289,6 +322,7 @@ impl Chart {
         let start = Instant::now();
         let mut all = true;
         for id in ids {
+            self.cell_used.insert(id, self.frame_no);
             if self.cells.contains_key(&id) {
                 continue;
             }
@@ -353,20 +387,41 @@ impl Chart {
                 }
             }
             TerrainSource::Map1 | TerrainSource::Map2 => {
-                let raster = match source {
+                let map2 = match source {
                     TerrainSource::Map2 => self.map2(false),
-                    _ => self.overview.clone(),
+                    _ => None,
                 };
-                if let Some(o) = raster {
+                let map1 = self.overview.clone().filter(|_| map2.is_none());
+                if map2.is_some() || map1.is_some() {
                     for y in 0..n {
                         let lat = lat0 - (y as f64 + 0.5) * deg_per_px;
                         for x in 0..n {
                             let lon = lon0 + (x as f64 + 0.5) * deg_per_px;
-                            if o.relief_at(GeoPos::new(lon, lat, 0.0)) > SEA_LEVEL_RELIEF {
+                            let is_land = match (&map2, &map1) {
+                                (Some(b), _) => b.is_land_at(lon, lat),
+                                (None, Some(o)) => {
+                                    o.relief_at(GeoPos::new(lon, lat, 0.0)) > SEA_LEVEL_RELIEF
+                                }
+                                (None, None) => false,
+                            };
+                            if is_land {
                                 land[y * n + x] = 255;
                             }
                         }
                     }
+                }
+            }
+        }
+        // The relief for the shading: the overview raster (the finer raster is kept only as
+        // land bits, `overview::LandBits`, to save memory).
+        let mut relief = vec![SEA_LEVEL_RELIEF; n * n];
+        let raster = self.overview.clone();
+        if let Some(o) = raster {
+            for y in 0..n {
+                let lat = lat0 - (y as f64 + 0.5) * deg_per_px;
+                for x in 0..n {
+                    let lon = lon0 + (x as f64 + 0.5) * deg_per_px;
+                    relief[y * n + x] = o.relief_at(GeoPos::new(lon, lat, 0.0));
                 }
             }
         }
@@ -383,6 +438,7 @@ impl Chart {
             Tile {
                 land,
                 ink,
+                relief,
                 used: self.frame_no,
             },
             complete,
@@ -426,19 +482,21 @@ impl Chart {
     }
 }
 
-/// Reads `Map2` from its file (the thread body).
-fn read_map2(file: &std::path::Path) -> Option<ReliefOverview> {
+/// Reads `Map2`'s land bits from its file in chunks (the thread body).
+fn read_map2(file: &std::path::Path) -> Option<LandBits> {
     let start = Instant::now();
     let name = opensh_world::overview::MAP2_PATH;
     let (w, h) = opensh_formats::raw::Raster::dimensions_from_name(name)?;
-    let bytes = std::fs::read(file)
+    let bits = std::fs::File::open(file)
+        .and_then(|f| LandBits::read(f, w, h, SEA_LEVEL_RELIEF))
         .inspect_err(|e| tracing::warn!("map: {name}: {e}"))
         .ok()?;
-    let raster = opensh_formats::raw::Raster::new(bytes, w, h)
-        .inspect_err(|e| tracing::warn!("map: {name}: {e}"))
-        .ok()?;
-    tracing::debug!("map: {name} read in {:.2?}", start.elapsed());
-    Some(ReliefOverview::from_raster(raster))
+    tracing::debug!(
+        "map: {name} read in {:.2?} ({:.1} MB of land bits)",
+        start.elapsed(),
+        bits.bytes() as f64 / 1e6
+    );
+    Some(bits)
 }
 
 /// Copies a tile into the coverage with its top-left at `at` (screen pixels).
@@ -456,6 +514,7 @@ fn blit(out: &mut Coverage, tile: &Tile, at: (i64, i64)) {
         let len = (x1 - x0) as usize;
         out.land[dst..dst + len].copy_from_slice(&tile.land[src..src + len]);
         out.ink[dst..dst + len].copy_from_slice(&tile.ink[src..src + len]);
+        out.relief[dst..dst + len].copy_from_slice(&tile.relief[src..src + len]);
     }
 }
 
@@ -535,6 +594,7 @@ mod tests {
         let tile = Tile {
             land: vec![7; TILE * TILE],
             ink: vec![1; TILE * TILE],
+            relief: vec![2; TILE * TILE],
             used: 0,
         };
         let mut out = Coverage {
@@ -542,6 +602,7 @@ mod tests {
             height: 10,
             land: vec![0; 100],
             ink: vec![0; 100],
+            relief: vec![0; 100],
         };
         blit(&mut out, &tile, (-250, 5));
         assert_eq!(out.land[5 * 10], 7);

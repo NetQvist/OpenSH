@@ -24,9 +24,10 @@ use crate::gpu::{
     TonemapUniforms, interleave,
 };
 use crate::handle::{Handle, Slots};
+use crate::hullwater::{self, HullWaterFrame, HullWaterState};
 use crate::interior::{InteriorFrame, InteriorMode};
 use crate::mipmap;
-use crate::ocean::{OceanFrame, OceanSettings};
+use crate::ocean::{OceanFrame, OceanSettings, WaterLook};
 use crate::pass::bloom::BloomPass;
 use crate::pass::effects::EffectsPass;
 use crate::pass::exposure::ExposurePass;
@@ -54,6 +55,18 @@ use crate::upload::{SceneUpload, UploadStep};
 use crate::weather::{
     NightSky, Weather, WeatherSettings, WeatherState, WeatherUniforms, cloud_map,
 };
+
+mod secondary;
+
+pub use secondary::{MAX_SECONDARY_SIZE, SecondaryView, SecondaryWorld};
+
+/// The targets of a secondary view's frame ([`Renderer::set_secondary_view`]).
+#[derive(Debug, Clone, Copy)]
+struct ViewTargets<'a> {
+    targets: &'a FrameTargets,
+    /// Tonemap with the main view's auto-exposure state (else the manual exposure).
+    metered: bool,
+}
 
 /// Marker kind for mesh handles.
 #[derive(Debug)]
@@ -258,6 +271,8 @@ pub struct Renderer {
     combat: CombatState,
     /// Propeller wash of the following frames ([`Self::set_screws`]).
     screws: ScrewsState,
+    /// Hulls in the water of the following frames ([`Self::set_hull_water`]).
+    hull_water: HullWaterState,
     /// Interior mode of the following frames ([`Self::set_interior`]).
     interior: Option<InteriorMode>,
     meshes: Slots<MeshKind, GpuMesh>,
@@ -282,6 +297,8 @@ pub struct Renderer {
     instance_buffer: wgpu::Buffer,
     targets: Option<FrameTargets>,
     offscreen: Option<Offscreen>,
+    /// The secondary view drawn before each frame ([`Self::set_secondary_view`]).
+    secondary: Option<secondary::Secondary>,
     stats: FrameStats,
 }
 
@@ -381,6 +398,7 @@ impl Renderer {
             ships: ShipsState::default(),
             combat: CombatState::default(),
             screws: ScrewsState::default(),
+            hull_water: HullWaterState::default(),
             meshes: Slots::default(),
             textures: Slots::default(),
             materials: Slots::default(),
@@ -410,6 +428,7 @@ impl Renderer {
             instance_buffer,
             targets: None,
             offscreen: None,
+            secondary: None,
             stats: FrameStats::default(),
             interior: None,
             ctx,
@@ -419,6 +438,32 @@ impl Renderer {
     /// The adapter in use.
     pub fn adapter_summary(&self) -> &AdapterSummary {
         self.ctx.adapter_summary()
+    }
+
+    /// GPU memory held through wgpu's allocator: bytes in live allocations and bytes of
+    /// the memory blocks reserved for them; `None` when the backend does not report it
+    /// (memory reports, `documentation/architecture.md` "Memory").
+    pub fn gpu_memory(&self) -> Option<(u64, u64)> {
+        self.ctx
+            .device
+            .generate_allocator_report()
+            .map(|r| (r.total_allocated_bytes, r.total_reserved_bytes))
+    }
+
+    /// The live GPU allocations by resource label, largest total first (bytes, count);
+    /// `None` when the backend does not report them.
+    pub fn gpu_allocations(&self) -> Option<Vec<(String, u64, usize)>> {
+        let report = self.ctx.device.generate_allocator_report()?;
+        let mut by: std::collections::HashMap<String, (u64, usize)> =
+            std::collections::HashMap::new();
+        for a in report.allocations {
+            let e = by.entry(a.name).or_default();
+            e.0 += a.size;
+            e.1 += 1;
+        }
+        let mut out: Vec<_> = by.into_iter().map(|(k, (b, n))| (k, b, n)).collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        Some(out)
     }
 
     /// MSAA sample count actually used.
@@ -565,6 +610,18 @@ impl Renderer {
         self.ocean.set_settings(settings);
     }
 
+    /// Water colours and reflectance in use.
+    pub fn water_look(&self) -> WaterLook {
+        self.ocean.look()
+    }
+
+    /// Sets the sea's colours and reflectance (clamped; `documentation/rendering.md`,
+    /// "Ocean", "Water look"); kept until changed. The game sets them from the data's
+    /// environment tables as the sun moves.
+    pub fn set_water_look(&mut self, look: WaterLook) {
+        self.ocean.set_look(look);
+    }
+
     /// Texel format of the ocean grids on the GPU (`Rgba32Float` when the adapter filters
     /// it, else `Rgba16Float`).
     pub fn ocean_texture_format(&self) -> wgpu::TextureFormat {
@@ -665,6 +722,17 @@ impl Renderer {
     /// the foam.
     pub fn set_screws(&mut self, frame: Option<&ScrewsFrame<'_>>) {
         self.screws = frame.map(ScrewsState::from_frame).unwrap_or_default();
+    }
+
+    /// Sets (or with `None` clears) the hulls in the water of every following frame (call
+    /// every frame; `documentation/rendering.md`, "Hulls in the water"): the sea deforms
+    /// round each hull (bow wave, trough, stern wave, diverging crests), wells up over a
+    /// surfacing hull, drains off its deck and rings out, and washes over a diving one.
+    /// Nothing accumulates between frames (each hull says how long ago its deck crossed
+    /// the sea level). Drawn only with a sea; [`EffectsSettings::wakes`] switches it,
+    /// [`EffectsSettings::particles`] the water pouring off the deck.
+    pub fn set_hull_water(&mut self, frame: Option<&HullWaterFrame<'_>>) {
+        self.hull_water = frame.map(HullWaterState::from_frame).unwrap_or_default();
     }
 
     /// Sets (or with `None` clears) interior mode for every following frame
@@ -1244,7 +1312,9 @@ impl Renderer {
     }
 
     /// Records the whole frame into `encoder`, ending in `output`: CPU preparation, then
-    /// the pass sequence.
+    /// the pass sequence. `view` is `Some` for a secondary view: its own targets, always
+    /// outdoors, no shadows, exposure metering, bloom or interface.
+    #[allow(clippy::too_many_arguments)]
     fn encode_frame(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1253,12 +1323,16 @@ impl Renderer {
         output_format: wgpu::TextureFormat,
         width: u32,
         height: u32,
+        view: Option<ViewTargets<'_>>,
     ) -> Result<(), RenderError> {
         if width == 0 || height == 0 || width > MAX_OUTPUT_SIZE || height > MAX_OUTPUT_SIZE {
             return Err(RenderError::InvalidSize { width, height });
         }
         let start = Instant::now();
-        self.ensure_targets(width, height);
+        let main = view.is_none();
+        if main {
+            self.ensure_targets(width, height);
+        }
 
         // Resolve handles and order draws; collect the shadow casters' extent.
         let mut items = Vec::with_capacity(frame.instances.len());
@@ -1288,7 +1362,7 @@ impl Renderer {
         let camera = frame.camera;
         let (transforms, batches) = build_batches(&items, camera.position);
         let aspect = width as f32 / height as f32;
-        let indoor = self.interior.is_some();
+        let indoor = main && self.interior.is_some();
         // The light under the weather and by the moon; the block for weather.wgsl.
         let (weather_lighting, weather_uniforms) = if indoor {
             (frame.lighting, WeatherUniforms::off())
@@ -1297,7 +1371,7 @@ impl Renderer {
         };
         let lighting = &weather_lighting;
         let shadow_settings = self.shadow.settings();
-        let cascades = if !indoor && lighting.sun_color.max_element() > 0.0 {
+        let cascades = if main && !indoor && lighting.sun_color.max_element() > 0.0 {
             fit_cascades(
                 &camera,
                 aspect,
@@ -1309,16 +1383,16 @@ impl Renderer {
             Vec::new()
         };
 
-        let bloom_levels = self
-            .targets
-            .as_ref()
-            .and_then(|t| t.bloom.as_ref())
-            .map_or(0, |b| b.views.len() as u32);
+        let bloom_levels = match view {
+            Some(v) => v.targets.bloom.as_ref(),
+            None => self.targets.as_ref().and_then(|t| t.bloom.as_ref()),
+        }
+        .map_or(0, |b| b.views.len() as u32);
 
         // Upload per-frame data.
         let device = &self.ctx.device;
         let queue = &self.ctx.queue;
-        let ocean = !indoor && self.ocean.prepare(device, queue, &camera);
+        let ocean = !indoor && self.ocean.prepare(device, queue, &camera, &frame.lighting);
         let terrain = !indoor && self.terrain.prepare(device, queue, &camera, aspect);
         // Effects: wakes into the ocean's uniforms, particles into the effects pass. None
         // indoors.
@@ -1362,6 +1436,14 @@ impl Renderer {
         }
         self.ocean
             .write_wakes(queue, &wake_uniforms, wakes + patches);
+        // Hulls in the water: the height and foam map round the nearest hull.
+        let hull_map = if ocean && fx.wakes && !self.hull_water.is_empty() {
+            hullwater::build_map(&self.hull_water, camera.position)
+        } else {
+            None
+        };
+        self.ocean
+            .write_hull_map(queue, hull_map.as_ref(), camera.position);
         // Gunfire and air combat: particle groups, and flashes among the fires' lights.
         let mut combat = if fx.particles && !self.combat.is_empty() {
             let view = combat::View {
@@ -1375,11 +1457,29 @@ impl Renderer {
         if fx.particles {
             combat.groups.extend(screws.groups);
         }
+        // Water pouring off the decks of hulls that have just surfaced.
+        if ocean && fx.wakes && fx.particles && !self.hull_water.is_empty() {
+            let sea = &self.ocean;
+            let level = sea.sea_level().unwrap_or(0.0);
+            let map = hull_map.as_ref();
+            let surface = |x: f32, z: f32| {
+                sea.surface_height(x, z).unwrap_or(level) + map.map_or(0.0, |m| m.height(x, z))
+            };
+            combat.groups.extend(hullwater::drain(
+                &self.hull_water,
+                fx.particle_density,
+                camera.position,
+                &surface,
+            ));
+        }
         // White water heaped along surface hulls and spray at their stems ("Wakes").
         if ocean && fx.wakes && fx.particles && !indoor && !self.effects.wakes.is_empty() {
             let sea = &self.ocean;
             let level = sea.sea_level().unwrap_or(0.0);
-            let surface = |x: f32, z: f32| sea.surface_height(x, z).unwrap_or(level);
+            let map = hull_map.as_ref();
+            let surface = |x: f32, z: f32| {
+                sea.surface_height(x, z).unwrap_or(level) + map.map_or(0.0, |m| m.height(x, z))
+            };
             combat.groups.extend(wake::wash(
                 &self.effects.wakes,
                 self.effects.time,
@@ -1431,7 +1531,7 @@ impl Renderer {
             shadow_settings.resolution,
         );
         frame_uniforms.weather = weather_uniforms;
-        if let Some(room) = &self.interior {
+        if let Some(room) = self.interior.as_ref().filter(|_| indoor) {
             let lamps: Vec<sinking::FireLight> = room
                 .nearest_lamps(camera.position)
                 .iter()
@@ -1470,8 +1570,8 @@ impl Renderer {
         }
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
         self.shadow.write_cascades(queue, &cascades);
-        let auto_exposure = self.exposure.is_auto();
-        if auto_exposure {
+        let auto_exposure = self.exposure.is_auto() && view.is_none_or(|v| v.metered);
+        if auto_exposure && main {
             self.exposure_pass.write_uniforms(
                 queue,
                 &ExposureUniforms::new(&self.exposure, frame.delta_time),
@@ -1479,11 +1579,11 @@ impl Renderer {
         }
         let mut tonemap_uniforms = TonemapUniforms::new(
             lighting.exposure,
-            self.overlay_size,
+            if main { self.overlay_size } else { (0, 0) },
             (self.bloom.strength, bloom_levels),
             auto_exposure,
         );
-        let ui_size = self.ui.layer_size();
+        let ui_size = if main { self.ui.layer_size() } else { (0, 0) };
         tonemap_uniforms.bloom[2] = ui_size.0 as f32;
         tonemap_uniforms.bloom[3] = ui_size.1 as f32;
         self.tonemap.write_uniforms(queue, &tonemap_uniforms);
@@ -1503,7 +1603,10 @@ impl Renderer {
             Background::Sky(_) => (glam::Vec3::ZERO, true),
         };
         let cx = PassContext {
-            targets: self.targets.as_ref().expect("targets created above"),
+            targets: match view {
+                Some(v) => v.targets,
+                None => self.targets.as_ref().expect("targets created above"),
+            },
             batches: &batches,
             meshes: &self.meshes,
             materials: &self.materials,
@@ -1530,9 +1633,11 @@ impl Renderer {
         self.effects_pass.record(device, encoder, &cx, &mut stats);
         self.precip.record(device, encoder, &cx, &mut stats);
         self.exposure_pass
-            .record(encoder, &cx, auto_exposure, &mut stats);
+            .record(encoder, &cx, auto_exposure && main, &mut stats);
         self.bloom_pass.record(encoder, &cx, &mut stats);
-        self.ui.record(encoder, &mut stats);
+        if main {
+            self.ui.record(encoder, &mut stats);
+        }
         self.tonemap.record(encoder, &cx, output, output_format);
 
         stats.cpu_micros = start.elapsed().as_micros() as u64;
@@ -1590,6 +1695,7 @@ impl Renderer {
         if width == 0 || height == 0 || width > MAX_OUTPUT_SIZE || height > MAX_OUTPUT_SIZE {
             return Err(RenderError::InvalidSize { width, height });
         }
+        self.render_secondary(frame)?;
         self.ensure_offscreen(width, height);
         let mut encoder = self
             .ctx
@@ -1605,6 +1711,7 @@ impl Renderer {
             OFFSCREEN_FORMAT,
             width,
             height,
+            None,
         );
         let out = self.offscreen.insert(out);
         result?;
@@ -1682,6 +1789,7 @@ impl Renderer {
         let Some(texture) = surface.acquire(&self.ctx) else {
             return Ok(());
         };
+        self.render_secondary(frame)?;
         let (width, height, format) = surface.size_and_format();
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(format),
@@ -1693,7 +1801,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("window frame"),
             });
-        self.encode_frame(&mut encoder, frame, &view, format, width, height)?;
+        self.encode_frame(&mut encoder, frame, &view, format, width, height, None)?;
         self.ctx.queue.submit([encoder.finish()]);
         self.ctx.queue.present(texture);
         Ok(())

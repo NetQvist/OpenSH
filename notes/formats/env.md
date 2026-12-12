@@ -5,7 +5,7 @@
 | **Status** | Confirmed (`SeaInf.raw`, `SeaInf.bmp`, `Env.cfg`, `EnvColors_*.dat` structure, `SkyColors_*.dat` structure); Likely (colour byte order, which sky tile / weather index is used when); Unknown (selection logic) |
 | **Provenance** | Bytes of every file in `data/Env/` of all three sets (9 files each); `Env.cfg` and `Cfg/Sim.cfg` text; container walk per `dat.md`; property trees parsed (171/171 colour sets); embedded textures decoded and viewed; `SeaInf.raw` rendered; compared with `Maps/Map1`, mission `SeaType` keys (`mis.md`) and `notes/observed/exterior-rendering.md`. |
 | **Files** | `data/Env/`: `Env.cfg`, `SeaInf.raw`, `SeaInf.bmp`, `EnvColors_{Atl,Med,Arct}.dat`, `SkyColors_{Atl,Med,Arct}.dat`: 9 files in each of stock, OAE, GWX. |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh_world::environment` (`EnvColors` for `EnvColors_*.dat`, `SeaConstants` for `EnvData`/`EnvSim` of `scene.dat`); `regions` for `SeaInf.raw`. All 9 colour tables of the three sets load (3 weather types; 7 or 6 sets each). Used for the sea's colours (`documentation/rendering.md`, "Water look"). |
 
 ## Env.cfg (text)
 INI. `[Environment]`: `SeaTypeImageDimX=4320`, `SeaTypeImageDimY=2160`, `LandIDX=255`,
@@ -32,6 +32,9 @@ first, -180..180 deg). Identical in all three sets.
 | 80 | `Med` table | 36,816 | one blob lon -5.9..36.1 E, lat 30.3..45.8 N: Mediterranean (Black Sea stays 0) |
 | 150 | `Arct` table | 911,760 | all sea north of lat 66.08 N (rows 0..287, hard latitude cut) |
 | 255 | land (`LandIDX`) | 3,085,353 | continents; 99.91 % are >= 46 in `Map1` |
+
+The value-to-table mapping comes from `Env.cfg`; the region names in the table are a
+plausibility check after the fact (where the blobs fall on the map), not the identification.
 
 Note: the Caspian Sea and the Antarctic ice shelves are *not* 255 here (they are sea type 0) and
 carry relief value 49 in `Map1` (`bfd.md`, "46/49 spikes"); large lakes (Great Lakes, Baikal,
@@ -106,11 +109,11 @@ tail. Stock Atl 1,074,453 bytes:
 | Material 1 | colour texture: name `Sky_atl1.tga` (Atl), `cer_medit.tga` (Med), `cer_arctic.tga` (Arct) |
 | Material extra map (type 13, kind `specular`) | name `reflex_atlantic.tga` / `reflex_medit.tga` / `reflex_arctic.tga`: the sea-reflection map (sun glint streaks visible in the picture) |
 | Textures | two embedded TGAs, each **512 x 256, 32 bit uncompressed** (524,332 bytes) |
-| Controllers (type 10 + 6) | `Environment` (empty body), `WaterReflection` {`ClipHeight` -20.0, `Reflection` true, `Refraction` true, `FrustumTest` false, `MinVisDim` 0.1, `MaxVisDim` 0.5}, `Sky` (empty), `Fog` (empty). The empty ones are flags: this model is the environment/sky/fog object. `ClipHeight` -20.0 = clip plane below the water for the reflection pass (units model units, Likely) |
+| Controllers (type 10 + 6) | `Environment` (empty body), `WaterReflection` {`ClipHeight` -20.0, `Reflection` true, `Refraction` true, `FrustumTest` false, `MinVisDim` 0.1, `MaxVisDim` 0.5}, `Sky` (empty), `Fog` (empty). The empty ones are flags (our inference): this model is the environment/sky/fog object. `ClipHeight` -20.0 = clip plane below the water for the reflection pass (units model units, Likely) |
 
 **Texture atlas layout (Confirmed visually, semantics Unknown)**: each 512 x 256 texture is a
 **4 x 2 grid of 128 x 128 tiles**, each tile a circular fisheye sky image (zenith in the centre,
-horizon at the rim); the dome's polar UVs therefore address *one tile* at a time after a
+horizon at the rim); the dome's polar UVs therefore (our inference) address *one tile* at a time after a
 runtime scale/offset (the raw UVs span the whole texture, which would stretch a tile 4 x 2).
 Stock Atl/Med/Arct: 6 tiles used (top row tiles 0-1, bottom row tiles 0-3); top row tiles 2-3 are
 solid white (255,255,255,255). Tile contents: top row two daylight skies (one with a bright
@@ -138,6 +141,7 @@ altitude keys vs 3 weather types do not map 1:1). OAE's textures are fully popul
   how fog/light/waves affect detection, not the colours.
 
 ## Relation to the observed rendering (`notes/observed/exterior-rendering.md`)
+Observations here are the owner's screenshots of the original (2026-12-11).
 - Water "dark blue-green/teal, desaturated" matches `WaterLightColor` 26,39,44 / `WaterDarkColor`
   10,23,23 (stock Atl, high sun) and lighter fog toward the horizon (`FogColor` 208,226,239 at 90
   deg, 166,176,187 at 45/15 deg): consistent with the observed pale grey-blue haze (our note).
@@ -149,6 +153,27 @@ altitude keys vs 3 weather types do not map 1:1). OAE's textures are fully popul
   (our note; Open).
 - Ship wake colours (`ShipWake*Color`: near white above water, greyer below) match the white foam
   observed.
+
+## Sea constants in `scene.dat` (as loaded)
+`EnvData` (one body per set): `LightColor` 57,80,94 and `DarkColor` 3,11,12 in all three
+sets; `FresnelCoef` 10 in all; `ReflIntensity` 0.9 stock, 1.0 OAE/GWX; `ReflBias` 0 stock,
+0.5 OAE, 0.027 GWX; `Fog` 300, 1000, 878016 in all. `EnvSim.Wind.WavesProperties`: four bands
+at wind 0, 4, 8, 15 m/s; stock `FresnelCoef` 5, 5, 5, 6 and `ReflIntensity` 0.9, 0.9, 0.9,
+0.8; OAE/GWX `FresnelCoef` 8, 8, 8, 10 (GWX 12) and `ReflIntensity` 1.0 (GWX 0.95 at
+15 m/s).
+
+Our reading (Likely, fitted to the owner's screenshots of the original, 2026-12-11,
+`notes/observed/environment.md`, and to the wake and station views observed by an agent
+playing the original stock game, 2026-12-12, `wake.md`, `stations.md`; not confirmed): the sea's reflectance rises from `ReflBias` straight down to
+the band's `ReflIntensity` at grazing angles with `EnvData.FresnelCoef` as the exponent of
+`(1 − cos θ)`. With the band's `FresnelCoef` (5) as the exponent the sea at a few hundred
+metres came out much brighter than observed; its meaning is Unknown. Steep views of the
+sea in the owner's screenshots (36,55,61 at noon) match `WaterLightColor` (38,57,68 at 45–90°), so the water
+colours are display colours of the water body.
+
+Stock Atlantic, weather 0, `WaterLightColor`/`WaterDarkColor`/`FogColor`: 90° and 45°
+38,57,68 / 16,35,35 / 208,226,239 and 166,176,187; 2° 33,46,52 / 16,27,27 / 98,81,90;
+−15° 11,20,21 / 0,2,6 / 0,2,9.
 
 ## Open questions
 - Selection logic: which of the 3 weather sets, the altitude bracket and the sky tile.

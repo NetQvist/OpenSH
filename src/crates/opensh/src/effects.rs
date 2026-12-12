@@ -10,6 +10,9 @@
 //!   (an explosion), a depth charge (water column when shallow, a low boil of white water
 //!   when deep), a charge entering the water (a small splash); each kept with its start time
 //!   until its effect is over.
+//! - Hulls in the water (`opensh_render::hullwater`): every ship and the boats near the
+//!   surface deform the sea round them; a boat's deck crossing the sea level (surfacing,
+//!   diving) is timed here so the renderer can draw the water draining off or closing over.
 //! - Smoke: funnel smoke from every ship under way (density from its speed). Fires on
 //!   damaged ships are the renderer's sinking ships (`crate::sinking`, from the
 //!   simulation's fires); gunfire and aircraft are `crate::combat`.
@@ -20,6 +23,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use glam::{DVec2, DVec3, Vec2, Vec3};
+use opensh_render::HullWater;
 use opensh_render::effects::{
     EffectsFrame, MAX_TRAIL_POINTS, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind,
     TrailPoint, Wake, WakeKind,
@@ -45,9 +49,11 @@ pub const SURFACED_WAKE_DEPTH: f64 = 4.0;
 /// Reference-point depth below which a submerged boat leaves no wake at all (metres; *our
 /// choice*: the renderer's submerged wake has faded to nothing well before).
 pub const SUBMERGED_WAKE_DEPTH: f64 = 25.0;
-/// Bubble track strength of an electric torpedo (only its screw wash; the renderer's
-/// suggested value, `notes/history/torpedoes.md`: "no wake").
-pub const ELECTRIC_TRACK: f32 = 0.05;
+/// Bubble track strength of an electric torpedo (only its screw wash). Observed in the
+/// original (`notes/observed/torpedo-camera.md`): a short, faint white streak, fainter than
+/// a steam torpedo's wake but visible (historically "no wake",
+/// `notes/history/torpedoes.md`); the value is a *guess* fitted to that.
+pub const ELECTRIC_TRACK: f32 = 0.2;
 /// Below this keel depth a depth charge makes a low boil instead of a column (metres).
 /// *Guess* from period accounts of shallow and deep settings.
 pub const COLUMN_DEPTH: f64 = 40.0;
@@ -60,9 +66,57 @@ pub const SILENT_DEPTH: f64 = 200.0;
 pub const DEPTH_CHARGE_STRENGTH: f32 = 0.5;
 /// Speed (m/s) at which funnel smoke is thickest (about 15 kn). *Guess.*
 const FULL_SMOKE_SPEED: f64 = 7.7;
+/// Strength of a torpedo hit's water column (45 m × strength^(1/3) tall) and fire column,
+/// relative to the renderer's reference. Observed by an agent playing the original stock
+/// game (2026-12-12, `notes/observed/sinking.md`): a huge white water column and a column
+/// of fire across the middle of a C2's hull, both reaching above the masts in the binocular
+/// view at 560 m. The values are *our fit* to those pictures.
+pub const IMPACT_COLUMN: f32 = 2.5;
+/// The impact's water spreads along the hull: side columns this far fore and aft of the
+/// hit (m) at [`IMPACT_SIDE_COLUMN`] strength (*our fit*: the observed column covered about
+/// a third of the C2's length).
+pub const IMPACT_SPREAD: f64 = 14.0;
+/// Strength of the side columns.
+pub const IMPACT_SIDE_COLUMN: f32 = 1.5;
+/// See [`IMPACT_COLUMN`]: the fire column at the hull.
+pub const IMPACT_FIRE: f32 = 1.0;
+/// A ship lost within this many seconds of a torpedo hit broke there: a second fireball
+/// and smoke at the hit (observed 2026-12-12: the C2 broke in two about 2 s after the
+/// impact, fire and smoke on the break, then flash and smoke filled the view).
+pub const BREAK_BURST_WINDOW: f64 = 10.0;
+/// Strength of that break burst.
+pub const BREAK_FIRE: f32 = 1.0;
 /// A bomb's explosion relative to a torpedo warhead (*guess*: a 250 lb bomb's charge
 /// against the 280 kg warhead).
 pub const BOMB_STRENGTH: f32 = 0.25;
+
+/// A boat's deck above the sea level when surfaced, as a share of its beam (m per m; *our
+/// choice*: about 1.9 m for a 6.2 m beam, the models carry no deck node).
+pub const FREEBOARD_PER_BEAM: f64 = 0.3;
+/// A ship's deck above the sea level for its hull in the water (m; ships never cross it).
+const SHIP_DECK: f32 = 4.0;
+/// Below this reference-point depth a boat is not drawn into the sea (m): nothing of it
+/// reaches the surface.
+const HULL_WATER_DEPTH: f64 = 15.0;
+
+/// A boat's vertical motion and its deck's last crossing of the sea level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HullTrack {
+    /// Simulation seconds and reference-point height of the last sample.
+    t: f64,
+    y: f64,
+    /// Vertical speed (m/s, smoothed).
+    rate: f64,
+    /// Deck above the sea level at the last sample.
+    above: bool,
+    /// When the deck last crossed the sea level (simulation seconds).
+    crossed: Option<f64>,
+}
+
+/// Deck height above the sea level (m) of a boat whose reference point is at `y`.
+fn deck_height(beam: f64, y: f64) -> f64 {
+    FREEBOARD_PER_BEAM * beam + y
+}
 
 /// A point effect with its start (simulation seconds, mission frame).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,8 +143,15 @@ pub struct EffectsTracker {
     /// Samples, newest first: (simulation seconds, position).
     /// Samples: time, reference-point position, heading.
     trails: HashMap<UnitId, VecDeque<(f64, DVec3, f64)>>,
+    /// Boats' vertical motion and deck crossings.
+    hulls: HashMap<UnitId, HullTrack>,
     bursts: Vec<Burst>,
     count: u32,
+    /// The last torpedo hit on each unit (simulation seconds, mission frame): a ship lost
+    /// soon after breaks there ([`BREAK_BURST_WINDOW`]).
+    hits: HashMap<UnitId, (f64, DVec3)>,
+    /// Each ship's last heading (radians; the impact's columns spread along its hull).
+    headings: HashMap<UnitId, f64>,
 }
 
 /// Everything the tracker needs of a frame.
@@ -142,6 +203,8 @@ pub struct EffectsBuffers {
     pub points: Vec<PointEffect>,
     /// Smoke sources.
     pub smoke: Vec<SmokeEmitter>,
+    /// Hulls in the water (`Renderer::set_hull_water`).
+    pub hulls: Vec<HullWater>,
 }
 
 /// A wake without its trail.
@@ -207,6 +270,58 @@ impl EffectsTracker {
     /// every [`TRAIL_INTERVAL`]); forgets units that are gone and old samples.
     pub fn observe(&mut self, snap: &Snapshot) {
         let now = snap.tick.seconds();
+        self.hulls.retain(|id, _| {
+            snap.units
+                .iter()
+                .any(|u| u.id == *id && u.alive && !u.removed)
+        });
+        for u in snap
+            .units
+            .iter()
+            .filter(|u| u.kind == UnitKind::Submarine && u.alive && !u.removed)
+        {
+            let above = deck_height(u.beam, u.position.y) > 0.0;
+            let track = self.hulls.entry(u.id).or_insert(HullTrack {
+                t: now,
+                y: u.position.y,
+                rate: 0.0,
+                above,
+                crossed: None,
+            });
+            let dt = now - track.t;
+            if dt < 0.0 {
+                // A restart: forget the history.
+                *track = HullTrack {
+                    t: now,
+                    y: u.position.y,
+                    rate: 0.0,
+                    above,
+                    crossed: None,
+                };
+            } else if dt > 0.0 {
+                let rate = (u.position.y - track.y) / dt;
+                let k = (dt / 2.0).min(1.0);
+                track.rate += (rate - track.rate) * k;
+                if above != track.above {
+                    track.crossed = Some(now);
+                }
+                *track = HullTrack {
+                    t: now,
+                    y: u.position.y,
+                    above,
+                    ..*track
+                };
+            }
+        }
+        self.headings
+            .retain(|id, _| snap.units.iter().any(|u| u.id == *id && !u.removed));
+        for u in snap
+            .units
+            .iter()
+            .filter(|u| u.kind == UnitKind::Ship && u.alive)
+        {
+            self.headings.insert(u.id, u.heading);
+        }
         for u in &snap.units {
             let moving = u.alive && !u.removed && u.speed.abs() > 0.1;
             let trail = self.trails.entry(u.id).or_default();
@@ -264,11 +379,39 @@ impl EffectsTracker {
         for e in events {
             let t = e.tick.seconds();
             match e.kind {
-                SimEventKind::TorpedoHit { position, .. } => {
-                    self.burst(PointEffectKind::WaterColumn, position, true, t, 1.0);
-                    // The fireball a few metres above the waterline at the hull.
+                SimEventKind::TorpedoHit {
+                    position, target, ..
+                } => {
+                    self.burst(
+                        PointEffectKind::WaterColumn,
+                        position,
+                        true,
+                        t,
+                        IMPACT_COLUMN,
+                    );
+                    if let Some(&h) = self.headings.get(&target) {
+                        for side in [-1.0, 1.0] {
+                            let p = position + forward(h) * (side * IMPACT_SPREAD);
+                            self.burst(
+                                PointEffectKind::WaterColumn,
+                                p,
+                                true,
+                                t,
+                                IMPACT_SIDE_COLUMN,
+                            );
+                        }
+                    }
+                    // The fire column a few metres above the waterline at the hull.
                     let up = DVec3::new(position.x, position.y.max(0.0) + 3.0, position.z);
-                    self.burst(PointEffectKind::Explosion, up, false, t, 1.0);
+                    self.burst(PointEffectKind::Explosion, up, false, t, IMPACT_FIRE);
+                    self.hits.insert(target, (t, up));
+                }
+                SimEventKind::Sunk { unit } => {
+                    if let Some((hit, at)) = self.hits.remove(&unit)
+                        && (0.0..=BREAK_BURST_WINDOW).contains(&(t - hit))
+                    {
+                        self.burst(PointEffectKind::Explosion, at, false, t, BREAK_FIRE);
+                    }
                 }
                 SimEventKind::DepthChargeDetonated { position, .. } => {
                     if let Some((kind, strength)) = depth_charge_burst(-position.y) {
@@ -408,6 +551,39 @@ impl EffectsTracker {
                 }
                 _ => {}
             }
+            // The hull in the water.
+            if u.alive && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine) {
+                let deck = if u.kind == UnitKind::Ship {
+                    Some(SHIP_DECK)
+                } else {
+                    (depth <= HULL_WATER_DEPTH)
+                        .then(|| deck_height(f64::from(beam), pose.position.y) as f32)
+                };
+                if let Some(deck) = deck {
+                    let track = self.hulls.get(&u.id);
+                    let freeboard = (FREEBOARD_PER_BEAM * f64::from(beam)) as f32;
+                    let tower = shape.watch.map_or(0.0, |w| shape.centre.z - w.z);
+                    out.hulls.push(HullWater {
+                        position: rel(DVec3::new(centre.x, 0.0, centre.z)),
+                        heading: pose.heading as f32,
+                        speed: speed as f32,
+                        length,
+                        beam,
+                        deck,
+                        rise_rate: track.map_or(0.0, |t| t.rate as f32),
+                        crossing_age: track
+                            .and_then(|t| t.crossed)
+                            .map_or(f32::INFINITY, |c| (input.time - c).max(0.0) as f32),
+                        tower,
+                        tower_height: if u.kind == UnitKind::Submarine {
+                            (shape.top - freeboard).clamp(0.0, 8.0)
+                        } else {
+                            0.0
+                        },
+                        seed: u.id.0.wrapping_mul(2_654_435_761),
+                    });
+                }
+            }
             // Funnel smoke.
             if u.kind != UnitKind::Ship || !u.alive || speed <= 0.3 {
                 continue;
@@ -545,6 +721,35 @@ mod tests {
     }
 
     #[test]
+    fn hulls_in_the_water_time_the_deck_crossing() {
+        // A boat (beam 8 m: deck 2.4 m above its reference point) rising from 10 m at
+        // 1 m/s: its deck breaks the surface between y = -3 and -2, the sample at 8 s.
+        let mut t = EffectsTracker::default();
+        let mut u = unit(1, UnitKind::Submarine, 3.0, -10.0);
+        for s in 0..=10u64 {
+            u.position.y = -10.0 + s as f64;
+            t.observe(&snap(s * 20, vec![u.clone()]));
+        }
+        let ship = unit(0, UnitKind::Ship, 5.0, 0.0);
+        let deep = unit(2, UnitKind::Submarine, 3.0, -60.0);
+        let b = build(&t, &[ship, u.clone(), deep], 10.0);
+        // The ship and the rising boat; the deep boat reaches nothing.
+        assert_eq!(b.hulls.len(), 2);
+        let boat = b.hulls[1];
+        assert!((boat.deck - 2.4).abs() < 1e-4, "{}", boat.deck);
+        assert!((boat.rise_rate - 1.0).abs() < 0.2, "{}", boat.rise_rate);
+        assert!(
+            (boat.crossing_age - 2.0).abs() < 1e-4,
+            "{}",
+            boat.crossing_age
+        );
+        assert!(boat.tower_height > 0.0);
+        // A ship never crosses the sea level.
+        assert_eq!(b.hulls[0].crossing_age, f32::INFINITY);
+        assert!(b.hulls[0].deck > 0.0);
+    }
+
+    #[test]
     fn trails_sample_and_age() {
         let mut t = EffectsTracker::default();
         let mut u = unit(0, UnitKind::Ship, 5.0, 0.0);
@@ -622,6 +827,37 @@ mod tests {
         t.observe(&snap(0, vec![u.clone()]));
         assert_eq!(t.trails[&u.id].len(), 1);
         assert_eq!(t.trails[&u.id][0].0, 0.0);
+    }
+
+    #[test]
+    fn a_ship_lost_after_a_hit_bursts_at_the_break() {
+        let hit = |t: u64, target: u32| SimEvent {
+            tick: Tick(t),
+            kind: SimEventKind::TorpedoHit {
+                torpedo: UnitId(9),
+                target: UnitId(target),
+                position: DVec3::new(10.0, -3.0, 0.0),
+            },
+        };
+        let sunk = |t: u64, unit: u32| SimEvent {
+            tick: Tick(t),
+            kind: SimEventKind::Sunk { unit: UnitId(unit) },
+        };
+        let mut t = EffectsTracker::default();
+        // Unit 0 breaks 2 s after its hit; unit 1 founders long after.
+        t.on_events(&[hit(0, 0), hit(0, 1)]);
+        assert_eq!(t.burst_count(), 4);
+        t.on_events(&[sunk(40, 0)]);
+        assert_eq!(t.burst_count(), 5);
+        t.on_events(&[sunk(20 * 600, 1)]);
+        assert_eq!(t.burst_count(), 5);
+        let b = build(&t, &[], 3.0);
+        let fire = b
+            .points
+            .iter()
+            .filter(|p| p.kind == PointEffectKind::Explosion)
+            .count();
+        assert_eq!(fire, 3);
     }
 
     #[test]

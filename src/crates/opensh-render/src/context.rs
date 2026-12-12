@@ -166,6 +166,10 @@ impl GpuContext {
                 // Optional: filtered `Rgba32Float` ocean grids (else `Rgba16Float`).
                 required_features: adapter.features() & wgpu::Features::FLOAT32_FILTERABLE,
                 required_limits: adapter.limits(),
+                // Smaller memory blocks (8–64 MB device, 4–32 MB host instead of
+                // 128–256 / 64–128 MB): far less memory reserved but unused, which the process is
+                // charged for (`documentation/architecture.md`, "Memory").
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
                 ..Default::default()
             })
             .await?;

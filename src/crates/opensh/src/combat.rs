@@ -117,6 +117,8 @@ pub struct CombatView {
     pub attack: Option<opensh_sim::tdc::plot::AttackPlot>,
     /// Star shells burning (`opensh_sim::asw::AswState::flares`).
     pub flares: Vec<FlareView>,
+    /// Every unit's gun mounts and their targets (the models' guns train on them).
+    pub mount_targets: Vec<crate::world::guns::MountTarget>,
 }
 
 /// A star shell burning over the sea.
@@ -223,6 +225,7 @@ impl CombatView {
             shells,
             stores,
             aircraft: state.air.views(),
+            mount_targets: crate::world::guns::mount_targets(state),
             calibres,
             attack: player.and_then(|p| opensh_sim::tdc::plot::attack_plot(state, p)),
             flares: state

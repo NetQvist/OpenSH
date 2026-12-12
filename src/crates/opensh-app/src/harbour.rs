@@ -253,6 +253,13 @@ impl HarbourKit {
         self.kits.len()
     }
 
+    /// Drops the built library files (meshes and the textures they hold); the next build
+    /// builds the ones it needs again. For a long-lived builder that builds now and then
+    /// (`documentation/architecture.md`, "Memory").
+    pub fn trim(&mut self) {
+        self.kits.clear();
+    }
+
     /// Builds the harbours and settlement blocks `near` in the local frame whose origin is
     /// `origin` (world).
     pub fn build(

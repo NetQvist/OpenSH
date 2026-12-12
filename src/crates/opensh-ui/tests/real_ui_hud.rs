@@ -116,6 +116,12 @@ fn attack() -> HudModel {
             run_time: Some(83.0),
             ..Default::default()
         }),
+        card: opensh_ui::hud::TargetCard {
+            ship: Some("Large Merchant".into()),
+            range: Some(1200.0),
+            angle_on_bow: Some(75.0),
+            speed: Some(9.0),
+        },
         zoom: 6.0,
         chronometer: 95.0,
         log: log(&[

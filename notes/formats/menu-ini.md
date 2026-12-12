@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Likely (structure and coordinates confirmed by statistics; per-key semantics of flags are inferred) |
-| **Provenance** | Plain-text files, read directly; statistics over all items of all three data sets; cross-checked with the font files (`off.md`), the texture headers, and the string files. Hypotheses on parent-relative coordinates and crop rectangles verified numerically (below). No manual/screenshot was needed for structure. |
+| **Provenance** | Plain-text files, read directly; statistics over all items of all three data sets; cross-checked with the font files (`off.md`), the texture headers, and the string files. Hypotheses on parent-relative coordinates and crop rectangles verified numerically (below). No manual/screenshot was needed for structure. "Observed" in this note means the owner's screenshots of the original (2026-12-11; `notes/observed/front-end-menus.md`, `hud.md`, `stations.md`), which the renders were checked against. |
 | **Files** | `data/Menu/menu_1024_768.ini` (stock 1.1 MB, OAE 1.28 MB, GWX 1.24 MB); `data/Menu/<lang>_menu.txt` (stock en, de; OAE en; GWX en, de, fr); `data/Menu/<lang>_help.txt`; related: `Menu/MouseCurs/Mouse.cfg`, `Menu/cfg/Dials.cfg`. |
 | **OpenSH parser** | `opensh-formats::menu` (`MenuLayout::parse`, `StringTable::parse`); tests `real_menu_*` (tests/real_menu.rs). Placement and drawing: `opensh-ui` (`documentation/ui.md`). |
 
@@ -152,7 +152,10 @@ the page id used in item ids (see below).
   right icon cell for all station and order buttons).
 - **Negative crop sizes mirror** (Likely): `w` or `h` of -1.0 (and other negatives, e.g.
   -0.34375 on needles) occur on corner pieces of the optics surrounds, e.g. BottomLeft and
-  BottomRight share one image with opposite signs.
+  BottomRight share one image with opposite signs. A crop from u 0 with width -1 (the
+  weapons page's bow-facing torpedo slots, `0, v, -1, h` on `tmstor00.tga`) is read as the
+  whole row mirrored (the span wraps to the far edge); drawn so, the bow slots show their
+  torpedoes pointing at the bow, as observed.
 - `Display=<n>;<label>`: scaling mode of the bitmap: 0 No stretch, 1 Centered, 2 Linear,
   3 Middle, 4 All directions, 5 Linear&rotation (stock counts 903/8/899/61/137/59 in the
   layout; per drawn bitmap item 754/8/795/47/137/59, `real_ui_display_survey`). 0 is 1:1
@@ -200,7 +203,10 @@ the page id used in item ids (see below).
     0x15; long strings fit only when wrapped).
   - 0x20 Unknown. On the main menu it marks the zero-width static text at x 1024 in
     `Page fore` whose string is the motto shown in the observed bottom banner, moving right
-    to left: OpenSH treats 0x20 there as a ticker (ours). Also on the Transfer page's
+    to left: OpenSH treats 0x20 there as a ticker (ours). That page (`fore`) keeps the
+    1024x768 canvas in the mod sets whose `main` is 1920x1080; the line's y and the x 1024
+    fit the paper strip at the bottom-left of their backgrounds only when the page sits in
+    the bottom-left corner at the same scale (Likely). Also on the Transfer page's
     check boxes, where it has no visible meaning yet.
 - Trailing blanks in strings are significant: the title "MAIN MENU" has two, and the
   observed title ends about two glyphs short of its right-aligned box.
@@ -373,6 +379,29 @@ Semantics Unknown beyond names.
   buttons, the Radio rows, crewman detail texts, the title (string 18). Which items the
   at-sea screen shows is our reading of the observation (`notes/observed/stations.md`),
   Likely.
+- **Notepad labels**: the optics' `SolParams` rows `Ship`, `Range`, `Angle on bow`,
+  `Speed` are Buttons with `Display=0`, a fully transparent `Color` and their own
+  `StatesColors` (`0x111111FF`): the labels are drawn in the state colour alone (dark, as
+  observed); their `… val` texts hold the values. The tick of the `Accept/Reject` group
+  is the card's accept. No realism switch near it in the data.
+- **Weapons page** (`Page torpedo`, G40): `AutoLoading` CheckBox (string 29); groups
+  `ForeTorpedo` (bow tubes `Torpedo4_1..6`, bow reserve `Torpedo6_1..17` in three columns
+  from the right, a `BackTorpedo…` plate under each slot, tube plates `0x6F8E8E`, reserve
+  plates `0x585858`, lamps `Tube I..VI` on `coning.tga` in three cells grey/red/green,
+  labels 618/620/621), `AftTorpedo` (`Torpedo3`, `Torpedo3_1` stern tubes, `Torpedo5`,
+  `Torpedo5_1` stern reserve, lamps `Tube I..II`, label 617), `ExternTorpedo`
+  (`Torpedo1`, `Torpedo1_1..3` stern-side containers, `Torpedo2`, `Torpedo2_1..7`
+  bow-side containers), `TorpedoRooms` (labels 619, 616), `Description` (`TorpDesc`
+  ScrollText, `TorpedoPict` 14-cell picture, `TorpedoBack`), `Submarine` (BitmapArray,
+  cells by boat type), `Go`, the drag helpers `Sel`, `Sel1`, `Shadow` and the gun markers
+  `S01..S03`, `A01`, `A02`, `M01`, `CT`. Slot pictures are 14-cell BitmapArrays on
+  `tmstor00.tga`; cell n is torpedo type n (`[TORPEDO_TYPEn]`; type 0 silver, type 2
+  yellow, matching the observed G7a and G7e). The card text is menu string 622 + the type,
+  `|` separating its lines (name, propulsion, speeds, ranges, guidance, notes). All Likely
+  (names, strings and the observed screen).
+- **Deck gun page** `Range` item: a BitmapArray at the page's left edge (94,512, 64×256)
+  with a 4×4 corner of `bkgr.tga` and tooltip string 2216 (Range); no scale is drawn in
+  `deckgun.tga` and no dial entry names it. OpenSH draws its own range scale there.
 - **Station title strings**: 3700–3727 (3D stations), 3740–3745 (map, attack map,
   crew/damage, orders, captain's log, radio messages). Readout strings: 2700 `Kts`, 2704
   `Port`, 2705 `Stb`, 2027 `m`, 2702 `x`, 955 `0;min`.

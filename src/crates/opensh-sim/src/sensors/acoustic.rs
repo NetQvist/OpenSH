@@ -65,8 +65,9 @@ const ASPECT_TERM: (f64, f64) = (0.3, 1.3);
 /// A pinging sonar is heard by a boat within this multiple of the set's maximum range.
 /// *Guess.*
 pub const PING_HEARD_FACTOR: f64 = 1.5;
-/// Shortest interval between two "Enemy is pinging us" reports (s). *Observed*
-/// (`notes/observed/video1-message-log.md`: repeated after about 3 game minutes).
+/// Shortest interval between two "Enemy is pinging us" reports (s). *Weak observation*:
+/// repeated after about 3 game minutes in an old third-party video
+/// (`notes/observed/video1-message-log.md`); to be re-observed.
 pub const PING_REPORT_INTERVAL: f64 = 180.0;
 /// After a depth-charge explosion the water is too disturbed for hydrophone and sonar
 /// within this radius (m). *Guess*; the stock manual says only "for some time"

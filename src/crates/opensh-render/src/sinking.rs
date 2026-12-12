@@ -190,9 +190,53 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Seconds over which a broken hull's halves fold apart (*guess*; the simulation's break
-/// motion takes 30–60 s).
-const HINGE_TIME: f32 = 40.0;
+/// Section motion of a hull broken in two, fitted to an observation (by an agent playing
+/// the original stock game, 2026-12-12, `notes/observed/sinking.md`; a C2 broken amidships
+/// by one torpedo, times after the loss, which came about 2 s after the impact): the
+/// halves part at once; by 16 s both lie over, rolling away from each other; by 23 s one
+/// stands steep (its broken end down) while the other has turned its red underside up;
+/// from 34 s only the overturned one shows; nearly gone by 42 s. Angles and depths are
+/// *guesses* within those pictures.
+pub mod breakup {
+    /// The halves part: each end drops this much (degrees) over [`PART_TIME`].
+    pub const HINGE: f32 = 6.0;
+    /// Seconds over which the halves part and settle.
+    pub const PART_TIME: f32 = 10.0;
+    /// Distance the halves move apart along the hull, as a share of the length.
+    pub const APART: f32 = 0.03;
+    /// Sideways drift of each half away from the other, as a share of the length (over
+    /// [`GONE_TIME`]).
+    pub const DRIFT: f32 = 0.03;
+    /// Heel of both halves when they lie over (degrees, reached at [`LIE_OVER_TIME`]).
+    pub const LIE_OVER: f32 = 30.0;
+    /// Seconds by which both halves lie over.
+    pub const LIE_OVER_TIME: f32 = 12.0;
+    /// Seconds over which one half capsizes (red underside up), from / to.
+    pub const CAPSIZE: (f32, f32) = (15.0, 27.0);
+    /// Its final roll (degrees).
+    pub const CAPSIZED_ROLL: f32 = 175.0;
+    /// Seconds over which the other half stands up steep, from / to.
+    pub const STEEP: (f32, f32) = (13.0, 26.0);
+    /// Its trim when steep (degrees, broken end down).
+    pub const STEEP_TRIM: f32 = 45.0;
+    /// Seconds over which the steep half goes under, from / to.
+    pub const PLUNGE: (f32, f32) = (18.0, 34.0);
+    /// Seconds over which the capsized half goes under, from / to.
+    pub const CAPSIZED_SINKS: (f32, f32) = (40.0, 60.0);
+    /// By then both halves are under water (seconds after the loss).
+    pub const GONE_TIME: f32 = CAPSIZED_SINKS.1;
+}
+
+/// Section motion of one half at `t` seconds after the loss (model space).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HalfMotion {
+    /// Trim (radians, positive raises the half's bow end, −Z).
+    pitch: f32,
+    /// Roll about the half's long axis (radians).
+    roll: f32,
+    /// Offset of the half's centre (model axes, metres).
+    offset: Vec3,
+}
 
 impl ShipVisual<'_> {
     /// True if the hull is in two halves: draw the halves (the model's hidden fore/aft
@@ -210,11 +254,62 @@ impl ShipVisual<'_> {
         }
     }
 
-    /// The pose of each half. A broken hull folds about the deck at the break: each
-    /// half's outer end rises and its broken end drops (a V), the halves drift a little
-    /// apart and roll differently (*guesses*: hinge 20–35°, 4 % of the length apart,
-    /// rolls up to 6°, over [`HINGE_TIME`]); on top of the ship's pose, which already
-    /// carries the simulation's trim towards the heavier end and the sinking.
+    /// The half that capsizes (the other stands up steep and goes first); seeded.
+    pub fn capsizing_half(&self) -> HullHalf {
+        if rand3(self.seed, 0x6272_6b00, 0) < 0.5 {
+            HullHalf::Fore
+        } else {
+            HullHalf::Aft
+        }
+    }
+
+    /// The motion of `half` (see [`breakup`]).
+    fn half_motion(&self, half: HullHalf) -> HalfMotion {
+        use breakup::*;
+        let t = self.since_loss.max(0.0);
+        let h = &self.hull;
+        let (bow, stern) = h.ends();
+        let (len, end) = match half {
+            HullHalf::Fore => (self.break_z - bow, -1.0),
+            HullHalf::Aft => (stern - self.break_z, 1.0),
+        };
+        let len = len.max(1.0);
+        // Rolling away from each other: the fore half one way, the aft half the other.
+        let side = if rand3(self.seed, 0x6272_6b00, 1) < 0.5 {
+            1.0
+        } else {
+            -1.0
+        } * -end;
+        // Positive pitch raises the −Z end: the broken end goes down.
+        let down = -end;
+        let part = smoothstep(0.0, PART_TIME, t);
+        let mut pitch = down * HINGE.to_radians() * part;
+        let mut roll = side * LIE_OVER.to_radians() * smoothstep(1.0, LIE_OVER_TIME, t);
+        let mut y = -0.3 * h.draught * part;
+        if half == self.capsizing_half() {
+            roll += side
+                * (CAPSIZED_ROLL - LIE_OVER).to_radians()
+                * smoothstep(CAPSIZE.0, CAPSIZE.1, t);
+            let depth = 2.0 * (h.draught + h.freeboard) + h.beam + 10.0;
+            y -= depth * smoothstep(CAPSIZED_SINKS.0, CAPSIZED_SINKS.1, t);
+        } else {
+            pitch += down * (STEEP_TRIM - HINGE).to_radians() * smoothstep(STEEP.0, STEEP.1, t);
+            let depth = 0.5 * len * STEEP_TRIM.to_radians().sin() + h.draught + h.freeboard + 8.0;
+            y -= depth * smoothstep(PLUNGE.0, PLUNGE.1, t);
+        }
+        // Parting along the hull and drifting apart sideways (the roll's side).
+        let along = end * 0.5 * APART * h.length * part;
+        let drift = -side * DRIFT * h.length * smoothstep(5.0, GONE_TIME, t);
+        HalfMotion {
+            pitch,
+            roll,
+            offset: Vec3::new(drift, y, along),
+        }
+    }
+
+    /// The pose of each half (see [`breakup`]): each half pitches and rolls about its own
+    /// centre and sinks on its own path, on top of the ship's pose (the simulation keeps a
+    /// ship broken in sections level at its place until they are gone).
     pub fn half_poses(&self) -> HalfPoses {
         if !self.is_broken() {
             return HalfPoses {
@@ -222,24 +317,23 @@ impl ShipVisual<'_> {
                 aft: self.pose,
             };
         }
-        let r = |k| rand3(self.seed, 0x6272_6b00, k);
-        let f = smoothstep(0.0, HINGE_TIME, self.since_loss.max(0.0));
-        let hinge = (20.0 + 15.0 * r(0)).to_radians() * f;
-        let apart = 0.04 * self.hull.length * f;
-        let drop = 0.5 * self.hull.draught * f;
-        // Hinged at the deck: the keels open (a deck hinge never interpenetrates).
-        let pivot = Vec3::new(self.hull.centre.x, self.hull.freeboard, self.break_z);
-        let roll_f = (6.0 * (r(1) - 0.5)).to_radians() * 2.0 * f;
-        let roll_a = (6.0 * (r(2) - 0.5)).to_radians() * 2.0 * f;
-        let fold = |angle: f32, roll: f32, dz: f32| {
-            Mat4::from_translation(pivot + Vec3::new(0.0, -drop, dz))
-                * Mat4::from_quat(Quat::from_rotation_x(angle) * Quat::from_rotation_z(roll))
+        let (bow, stern) = self.hull.ends();
+        let mid_y = 0.5 * (self.hull.freeboard - self.hull.draught);
+        let pose_of = |half: HullHalf| {
+            let z = match half {
+                HullHalf::Fore => 0.5 * (bow + self.break_z),
+                HullHalf::Aft => 0.5 * (self.break_z + stern),
+            };
+            let pivot = Vec3::new(self.hull.centre.x, mid_y, z);
+            let m = self.half_motion(half);
+            self.pose
+                * Mat4::from_translation(pivot + m.offset)
+                * Mat4::from_quat(Quat::from_rotation_x(m.pitch) * Quat::from_rotation_z(m.roll))
                 * Mat4::from_translation(-pivot)
         };
         HalfPoses {
-            // Positive x-rotation raises the bow (−Z).
-            fore: self.pose * fold(hinge, roll_f, -apart),
-            aft: self.pose * fold(-hinge, roll_a, apart),
+            fore: pose_of(HullHalf::Fore),
+            aft: pose_of(HullHalf::Aft),
         }
     }
 
@@ -795,24 +889,117 @@ mod tests {
         assert_eq!(s.half_poses().fore, pose);
     }
 
+    /// Corners of a half's box in the render frame.
+    fn half_corners(s: &ShipVisual<'_>, half: HullHalf) -> Vec<Vec3> {
+        let (bow, stern) = s.hull.ends();
+        let (z0, z1) = match half {
+            HullHalf::Fore => (bow, s.break_z),
+            HullHalf::Aft => (s.break_z, stern),
+        };
+        let m = s.half_poses().of(half);
+        s.hull
+            .corners(z0, z1)
+            .iter()
+            .map(|&c| m.transform_point3(c))
+            .collect()
+    }
+
+    /// Roll of a half's deck normal from upright (degrees) and the tilt of its long axis
+    /// from level (degrees).
+    fn heel_and_trim(s: &ShipVisual<'_>, half: HullHalf) -> (f32, f32) {
+        let m = s.half_poses().of(half);
+        let up = m.transform_vector3(Vec3::Y);
+        let fwd = m.transform_vector3(Vec3::NEG_Z);
+        (
+            up.angle_between(Vec3::Y).to_degrees(),
+            fwd.y.clamp(-1.0, 1.0).asin().to_degrees().abs(),
+        )
+    }
+
     #[test]
-    fn broken_halves_fold_into_a_v() {
-        let s = ship(Some(ShipLoss::BreakInTwo), 60.0, Mat4::IDENTITY);
-        assert!(s.is_broken());
-        assert_eq!(s.half_of(-30.0), HullHalf::Fore);
-        assert_eq!(s.half_of(30.0), HullHalf::Aft);
-        let h = s.half_poses();
-        let bow = h.fore.transform_point3(Vec3::new(0.0, 0.0, -60.0));
-        let stern = h.aft.transform_point3(Vec3::new(0.0, 0.0, 60.0));
-        let fore_keel = h.fore.transform_point3(Vec3::new(0.0, -7.0, 5.0));
-        let aft_keel = h.aft.transform_point3(Vec3::new(0.0, -7.0, 5.0));
-        // Outer ends up, broken ends down, keels opened apart.
-        assert!(bow.y > 10.0 && stern.y > 10.0, "{bow} {stern}");
-        assert!(fore_keel.y < -7.0 && aft_keel.y < -7.0);
-        assert!(aft_keel.z - fore_keel.z > 2.0, "{fore_keel} {aft_keel}");
-        // At the moment of the break the halves are still in place.
-        let s0 = ship(Some(ShipLoss::BreakInTwo), 0.0, Mat4::IDENTITY);
-        assert!(s0.half_poses().fore.abs_diff_eq(Mat4::IDENTITY, 1e-5));
+    fn broken_halves_follow_the_observed_break_up() {
+        for seed in [7, 8, 11, 12] {
+            let at = |t: f32| ShipVisual {
+                seed,
+                ..ship(Some(ShipLoss::BreakInTwo), t, Mat4::IDENTITY)
+            };
+            let s = at(0.0);
+            assert!(s.is_broken());
+            assert_eq!(s.half_of(-30.0), HullHalf::Fore);
+            assert_eq!(s.half_of(30.0), HullHalf::Aft);
+            // At the moment of the break the halves are still in place.
+            assert!(s.half_poses().fore.abs_diff_eq(Mat4::IDENTITY, 1e-5));
+            assert!(s.half_poses().aft.abs_diff_eq(Mat4::IDENTITY, 1e-5));
+            let cap = s.capsizing_half();
+            let steep = if cap == HullHalf::Fore {
+                HullHalf::Aft
+            } else {
+                HullHalf::Fore
+            };
+            // 16 s: both lie over, rolled to opposite sides, both still afloat.
+            let s = at(16.0);
+            let side = |h| s.half_poses().of(h).transform_vector3(Vec3::Y).x;
+            assert!(
+                side(HullHalf::Fore) * side(HullHalf::Aft) < 0.0,
+                "seed {seed}"
+            );
+            for h in [HullHalf::Fore, HullHalf::Aft] {
+                let (heel, _) = heel_and_trim(&s, h);
+                assert!(
+                    (20.0..60.0).contains(&heel),
+                    "seed {seed} {h:?} heel {heel}"
+                );
+                assert!(half_corners(&s, h).iter().any(|c| c.y > 2.0));
+            }
+            // 23 s: one stands steep, the other shows its underside.
+            let s = at(23.0);
+            let (_, trim) = heel_and_trim(&s, steep);
+            let (heel, _) = heel_and_trim(&s, cap);
+            assert!(trim > 30.0, "seed {seed} trim {trim}");
+            assert!(heel > 100.0, "seed {seed} heel {heel}");
+            // 36 s: only the overturned half shows, keel up.
+            let s = at(36.0);
+            assert!(
+                half_corners(&s, steep).iter().all(|c| c.y < 0.0),
+                "seed {seed}"
+            );
+            let (heel, _) = heel_and_trim(&s, cap);
+            assert!(heel > 160.0, "seed {seed} heel {heel}");
+            assert!(
+                half_corners(&s, cap).iter().any(|c| c.y > 2.0),
+                "seed {seed}"
+            );
+            // By the end of the break-up both are under.
+            let s = at(breakup::GONE_TIME);
+            for h in [HullHalf::Fore, HullHalf::Aft] {
+                assert!(
+                    half_corners(&s, h).iter().all(|c| c.y < 0.0),
+                    "seed {seed} {h:?}"
+                );
+            }
+            // The halves part along the hull.
+            let s = at(10.0);
+            let f = s
+                .half_poses()
+                .fore
+                .transform_point3(Vec3::new(0.0, 0.0, 5.0));
+            let a = s
+                .half_poses()
+                .aft
+                .transform_point3(Vec3::new(0.0, 0.0, 5.0));
+            assert!(a.z - f.z > 2.0, "{f} {a}");
+        }
+        // Both choices of the capsizing half occur.
+        let caps: Vec<HullHalf> = (0..16)
+            .map(|seed| {
+                ShipVisual {
+                    seed,
+                    ..ship(Some(ShipLoss::BreakInTwo), 0.0, Mat4::IDENTITY)
+                }
+                .capsizing_half()
+            })
+            .collect();
+        assert!(caps.contains(&HullHalf::Fore) && caps.contains(&HullHalf::Aft));
     }
 
     #[test]

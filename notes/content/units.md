@@ -227,10 +227,11 @@ Observations: 12 destroyer classes (type 4), 4 destroyer escorts, 4 battleships,
 Loadouts per aircraft: 1 to 3 (`1x250Kg Bomb`, `6xDepth Charge`, `8x250Kg Bombs`, ...); the air units have no `.val` or `_sil.tga`.
 
 OpenSH reading of the air units (`opensh-sim` `air::data`): cfg `MaxSpeed`/`MinSpeed` taken
-in knots like every other cfg speed (unit Unknown: the values fit historical top speeds in
+in knots like every other cfg speed (unit Unknown; the reading rests on the other cfg
+speeds only. Plausibility check after the fact: consistent with historical top speeds in
 knots or in mph within 10–20 %, e.g. Swordfish 120 vs 121 kn, Catalina 190 vs 170 kn), `MaxRadius` in
-km = radius of action (Likely), `Length`/`Width` = length and span (Confirmed against the
-historical spans). `[Loadout N]` `Name` labels the `.eqp` pylon links (`B01`..`B08`) whose
+km = radius of action (Likely), `Length`/`Width` = length and span (Likely, from the key
+names; consistent with the historical spans as a plausibility check). `[Loadout N]` `Name` labels the `.eqp` pylon links (`B01`..`B08`) whose
 `Loadout` key carries the same name; their links name the library stores
 (`AirDepthCharge`, `Bomb250Kg`, ...). `.sns` `R01` links are dated radar sets (`ASVMarkI`
 from 1941-01-01 to 1943-06-01, `ASVMarkIII` to 1944-06-01, then `ASVMarkVII`; ranges and

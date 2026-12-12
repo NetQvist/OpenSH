@@ -114,7 +114,7 @@ border, range steps and a log factor. Officers are also `Focusable3DObj`s (`Navi
   and `PM` (planes man?) have no speech role of their own.
 - Rooms: CR hosts `CH`, `HA`, `HF`, `N`, `PM`, `WP`; RR hosts `RA`, `SN` (type 2: all in CR); the
   `UO` observer works on the conning tower / deck (`Dmy_cam_*` in the CT).
-- This matches the observed screens in `interior.md` (helmsman at the wheel and the officer in
+- This matches the screens in `notes/observed/interior.md` (observed in the owner's screenshots of the original (2026-12-11) (helmsman at the wheel and the officer in
   the peaked cap in the command room, operator with headphones in the radio room).
 
 ### Stock vs OAE vs GWX

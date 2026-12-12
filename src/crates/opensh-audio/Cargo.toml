@@ -12,6 +12,7 @@ default = ["device"]
 device = ["dep:cpal"]
 
 [dependencies]
+opensh-memtrack.workspace = true
 opensh-formats.workspace = true
 opensh-vfs.workspace = true
 glam.workspace = true
@@ -19,7 +20,7 @@ thiserror.workspace = true
 tracing.workspace = true
 lewton.workspace = true
 rtrb.workspace = true
-symphonia.workspace = true
+symphonia = { workspace = true, features = ["ogg", "vorbis"] }
 cpal = { workspace = true, optional = true }
 
 [dev-dependencies]

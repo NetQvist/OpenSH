@@ -7,6 +7,7 @@
 
 use opensh_sim::guns::{AmmoKind, FireMode, GunCommand, GunStation, StationView};
 use opensh_sim::{Command, Snapshot, UnitId};
+use opensh_ui::hud::GunPanel;
 
 /// A gun order before it is resolved against the stations and contacts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,8 +180,59 @@ pub fn reply(command: &Command) -> Option<crate::speech::Report> {
     })
 }
 
+/// The shells in the gun page's order (AP, HE, AA, SS; the layout's `AP_shell` ..).
+pub const PAGE_SHELLS: [AmmoKind; 4] = [
+    AmmoKind::ArmourPiercing,
+    AmmoKind::HighExplosive,
+    AmmoKind::AntiAircraft,
+    AmmoKind::Star,
+];
+
+/// The gun page of a station (`None`: the boat has no such gun: every shell dark, no
+/// counts) seen from `view` (the deck gun's sight, the flak gun's calibre). A kind with
+/// no rounds aboard (listed with 0 since the boat is stocked from `Basic.cfg`) is dark and
+/// never chosen (observed by an agent playing the original stock game (2026-12-12): the
+/// deck gun's page shows AA dark with none aboard, AP bright).
+///
+/// The shell shown chosen is the ordered one, else the first of AP, HE, AA, SS aboard
+/// (observed: AP bright at both guns before any order; the crews still pick by target
+/// while no kind is ordered, `opensh_sim::guns`).
+pub fn panel(station: Option<&StationView>, view: &crate::view::View) -> GunPanel {
+    let aboard = |k: AmmoKind| {
+        station.map_or(0, |v| {
+            v.rounds
+                .iter()
+                .find(|(kind, _)| *kind == k)
+                .map_or(0, |(_, n)| *n)
+        })
+    };
+    let chosen = station
+        .and_then(|v| v.ammo)
+        .filter(|&k| aboard(k) > 0)
+        .or_else(|| PAGE_SHELLS.into_iter().find(|&k| aboard(k) > 0));
+    let shells = PAGE_SHELLS.map(|k| {
+        if Some(k) == chosen {
+            2
+        } else {
+            u8::from(aboard(k) > 0)
+        }
+    });
+    GunPanel {
+        shells,
+        ready: station.map_or(0, |v| v.clip),
+        stock: chosen.map_or(0, aboard),
+        loaded: station.map_or(0.0, |v| v.loaded),
+        sight: view.deck_sight(),
+        aim_mark: view.mode == crate::view::ViewMode::DeckGun,
+        heavy: view.flak().is_some_and(|f| f.heavy),
+        range: None,
+    }
+}
+
 /// The gun-page line of a station for the log and the text HUD: guns, manned, mode,
-/// ammunition and rounds left.
+/// ammunition and rounds left (kinds with none aboard are left out, as the page shows them
+/// dark: observed by an agent playing the original stock game (2026-12-12), the deck gun's
+/// page with no AA rounds aboard).
 pub fn station_line(v: &StationView) -> String {
     let station = match v.station {
         GunStation::Deck => "Deck gun",
@@ -189,6 +241,7 @@ pub fn station_line(v: &StationView) -> String {
     let rounds: Vec<String> = v
         .rounds
         .iter()
+        .filter(|(_, n)| *n > 0)
         .map(|(k, n)| format!("{} {n}", ammo_name(*k)))
         .collect();
     format!(
@@ -225,10 +278,41 @@ mod tests {
             ammo: None,
             rounds: vec![
                 (AmmoKind::ArmourPiercing, 120),
+                (AmmoKind::HighExplosive, 0),
                 (AmmoKind::AntiAircraft, 40),
             ],
             firing: false,
+            clip: 1,
+            loaded: 1.0,
         }
+    }
+
+    #[test]
+    fn gun_page_shells_and_counts() {
+        let mut s = station(true, FireMode::Hold);
+        let view = crate::view::View {
+            mode: crate::view::ViewMode::DeckGun,
+            ..crate::view::View::default()
+        };
+        let p = panel(Some(&s), &view);
+        // AP chosen by default, AA aboard, HE and SS not.
+        assert_eq!(p.shells, [2, 0, 1, 0]);
+        assert_eq!((p.ready, p.stock), (1, 120));
+        assert!(p.aim_mark && !p.sight);
+        s.ammo = Some(AmmoKind::AntiAircraft);
+        let p = panel(Some(&s), &view);
+        assert_eq!(p.shells, [1, 0, 2, 0]);
+        assert_eq!(p.stock, 40);
+        assert_eq!(panel(None, &view).shells, [0; 4]);
+        // An ordered kind with none aboard is not shown chosen.
+        s.ammo = Some(AmmoKind::HighExplosive);
+        assert_eq!(panel(Some(&s), &view).shells, [2, 0, 1, 0]);
+        // The text line leaves the empty kind out.
+        let line = station_line(&s);
+        assert!(
+            line.contains("AP 120 / AA 40") && !line.contains("HE 0"),
+            "{line}"
+        );
     }
 
     fn snap() -> Snapshot {

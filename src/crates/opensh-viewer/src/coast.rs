@@ -126,7 +126,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     renderer.set_exposure_settings(args.exposure_settings());
     // Weather and the sky at `--clock` (crate::environment).
     let clock_sky = crate::environment::sky_at_clock(args)?;
-    crate::environment::apply(args, &mut renderer, clock_sky.map(|c| c.1))?;
+    crate::environment::apply(args, &mut renderer, clock_sky)?;
     let lod = *streamer.settings();
     let uploaded_start = Instant::now();
     let uploaded = apply_events(&mut renderer, &events, &lod, eye.y > 0.0)?;

@@ -7,25 +7,72 @@
 //! nearest first) and returns the finished tiles and the evicted ones. [`draw_list`] gives
 //! the tiles to draw: a wanted tile when it is built, else its nearest built ancestor (never
 //! both a tile and one of its ancestors), so the coast never shows holes while tiles stream
-//! in. Each worker owns its own [`CellCache`]; results do not depend on the worker count.
+//! in. The workers share one [`CellCache`] (a decoded cell is the same whoever decodes it);
+//! results do not depend on the worker count.
 //!
 //! [`draw_list`]: TerrainStreamer::draw_list
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use glam::DVec3;
 
+use crate::CellId;
 use crate::landcover::LandCover;
-use crate::terrain::{CellCache, TerrainDatabase};
-use crate::tiles::{DbCells, LodSettings, TileKey, TileMesh, build_tile, select_tiles};
+use crate::terrain::{CellCache, TerrainCell, TerrainDatabase};
+use crate::tiles::{CellSource, LodSettings, TileKey, TileMesh, build_tile, select_tiles};
 
-/// Cells each worker keeps decoded (about 0.45 MB each).
-const WORKER_CELLS: usize = 48;
+/// Cells the workers keep decoded together (about 0.45 MB each, so about 22 MB). A tile
+/// needs the few cells under it; the cache saves decoding them again for its neighbours,
+/// which the other workers are building at the same time. *Our choice*
+/// (`documentation/architecture.md`, "Memory").
+const SHARED_CELLS: usize = 48;
+
+/// Cells from the database through the workers' shared cache. The lock is held only to look
+/// up or insert; decoding runs outside it (two workers may decode the same cell at once,
+/// harmlessly).
+struct SharedCells<'a> {
+    db: &'a TerrainDatabase,
+    cache: &'a Mutex<CellCache>,
+}
+
+impl CellSource for SharedCells<'_> {
+    fn cell(&mut self, id: CellId) -> Option<Arc<TerrainCell>> {
+        let lock = || self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = lock().get(id) {
+            return Some(c);
+        }
+        match self.db.load_cell(id) {
+            Ok(c) => {
+                let c = Arc::new(c);
+                lock().insert(c.clone());
+                Some(c)
+            }
+            Err(e) => {
+                tracing::debug!("terrain cell {}: {e}", id.label());
+                None
+            }
+        }
+    }
+}
+/// Bytes of built tiles kept resident (their CPU copies; the GPU holds one each too).
+/// Tiles not wanted now go first beyond it. *Our choice*: about 470 tiles of the default
+/// 65 × 65 vertices, half again the ~300 a view wants (`documentation/architecture.md`,
+/// "Memory").
+pub const RESIDENT_BYTES: usize = 48 << 20;
+/// Fewest tiles kept resident whatever their size.
+const MIN_RESIDENT: usize = 256;
+
+/// CPU bytes of one built tile with `settings` (heights, coarse heights, normals,
+/// attributes per vertex).
+fn tile_bytes(settings: &LodSettings) -> usize {
+    let side = settings.quads as usize + 1;
+    side * side * (4 + 4 + 12 + 4)
+}
 
 /// What [`TerrainStreamer::update`] reports.
 #[derive(Debug, Default)]
@@ -73,7 +120,7 @@ pub struct TerrainStreamer {
     wanted: Vec<TileKey>,
     draw: Vec<TileKey>,
     epoch: u64,
-    /// Most tiles kept resident.
+    /// Most tiles kept resident ([`RESIDENT_BYTES`]).
     capacity: usize,
     built: u64,
     build_micros: u64,
@@ -102,22 +149,23 @@ impl TerrainStreamer {
         let mut senders = Vec::new();
         let mut handles = Vec::new();
         let stop = Arc::new(AtomicBool::new(false));
+        let cells = Arc::new(Mutex::new(CellCache::new(SHARED_CELLS)));
         for n in 0..workers.max(1) {
             let (tx, rx) = mpsc::channel::<TileKey>();
             let (db, cover, out) = (db.clone(), cover.clone(), result_tx.clone());
-            let stop = stop.clone();
+            let (stop, cells) = (stop.clone(), cells.clone());
             let handle = std::thread::Builder::new()
                 .name(format!("terrain-{n}"))
                 .spawn(move || {
-                    let mut cache = CellCache::new(WORKER_CELLS);
+                    let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::LAND);
                     while let Ok(key) = rx.recv() {
                         if stop.load(Ordering::Relaxed) {
                             break;
                         }
                         let t = Instant::now();
-                        let mut source = DbCells {
+                        let mut source = SharedCells {
                             db: &db,
-                            cache: &mut cache,
+                            cache: &cells,
                         };
                         let tile = build_tile(&mut source, cover.as_deref(), key, &settings);
                         let micros = t.elapsed().as_micros() as u64;
@@ -143,7 +191,7 @@ impl TerrainStreamer {
             wanted: Vec::new(),
             draw: Vec::new(),
             epoch: 0,
-            capacity: 1024,
+            capacity: (RESIDENT_BYTES / tile_bytes(&settings)).max(MIN_RESIDENT),
             built: 0,
             build_micros: 0,
         }

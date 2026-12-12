@@ -391,6 +391,28 @@ impl Ui2dPass {
         Ok(self.textures.insert(bind_group))
     }
 
+    /// Registers a texture the renderer draws into itself (the secondary view's picture:
+    /// RGBA8 sRGB, one level) so interface commands can show it.
+    pub fn add_view(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) -> UiTextureHandle {
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ui2d rendered texture"),
+            layout: &self.texture_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(view),
+            }],
+        });
+        self.textures.insert(bind_group)
+    }
+
+    /// Redraws the layer on the next recording even without a new [`Self::set`] (a
+    /// texture it shows was redrawn by the renderer).
+    pub fn touch(&mut self) {
+        if self.active {
+            self.dirty = true;
+        }
+    }
+
     /// Frees a texture; `false` if the handle was stale.
     pub fn remove_texture(&mut self, handle: UiTextureHandle) -> bool {
         self.textures.remove(handle).is_some()

@@ -376,7 +376,8 @@ fn diesel_repair(health: f64, realistic: bool) -> f64 {
 #[test]
 fn repair_times_follow_the_damage_and_the_recovery_class() {
     // Two diesels (recovery class 3) at half health: the team works one after the other,
-    // 0.5 × 3 × 1200 s each at Normal (one hour for both); three times that realistic.
+    // 0.5 × 3 × 20 s each at Normal (one minute for both); three times that realistic (one
+    // minute per class for a whole repair, the documented stock time).
     let normal = diesel_repair(0.5, false);
     let expect = 2.0 * 0.5 * 3.0 * REPAIR_UNIT;
     assert!(
@@ -391,6 +392,41 @@ fn repair_times_follow_the_damage_and_the_recovery_class() {
     // Light damage goes faster, in proportion.
     let light = diesel_repair(0.8, false);
     assert!(light < normal * 0.5, "{light}");
+}
+
+/// The page's predicted time for the team to repair a periscope and a diesel from zero
+/// health (seconds), realistic repair on, with an equipment factor.
+fn whole_repairs(equipment_factor: f64) -> (f64, f64) {
+    // Slots of the stock Type VII table: 0 the attack periscope (class 1), 9 a diesel (3).
+    let predict = |slot: u16| {
+        let mut w = World::new(0.0);
+        w.state.realism.realistic_repair_time = true;
+        w.state.set_tuning(opensh_sim::tuning::Tuning {
+            equipment_repair_factor: equipment_factor,
+            ..Default::default()
+        });
+        w.state.damage.set_equipment_health(w.boat, slot, 0.0);
+        w.run(1.0);
+        let v = w.view();
+        let e = v.equipment.iter().find(|e| e.slot == slot).unwrap();
+        (e.repair_time.unwrap(), v.team_power)
+    };
+    let (scope, p1) = predict(0);
+    let (diesel, p2) = predict(9);
+    // At a Normal team's rate.
+    (scope * p1, diesel * p2)
+}
+
+#[test]
+fn whole_repairs_take_the_documented_times() {
+    // Stock: one minute per recovery class with realistic repair (the documents' 1–3 min);
+    // the packs' factor 60: one and three hours.
+    let (scope, diesel) = whole_repairs(1.0);
+    eprintln!("stock: periscope {scope:.0} s, diesel {diesel:.0} s");
+    assert!((scope - 60.0).abs() < 2.0 && (diesel - 180.0).abs() < 4.0);
+    let (scope, diesel) = whole_repairs(60.0);
+    eprintln!("packs: periscope {scope:.0} s, diesel {diesel:.0} s");
+    assert!((scope - 3600.0).abs() < 100.0 && (diesel - 10_800.0).abs() < 300.0);
 }
 
 #[test]

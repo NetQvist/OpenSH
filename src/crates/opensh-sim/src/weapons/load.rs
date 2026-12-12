@@ -26,8 +26,9 @@ pub const TORPEDO_DAT: &str = "data/Library/Torpedo.dat";
 pub const BASIC_CFG: &str = "data/Cfg/Basic.cfg";
 
 /// GUESS: seconds per unit of `wpn_SubTorpedoSys` `load_time` / `xfer_time` (unit
-/// Unknown). With 600 s a medium boat's tube reload (1.32) takes about 13 min and the fast
-/// reload of the large late boat (0.35) about 3.5 min. To be measured in the original.
+/// Unknown) with `RealisticReload` on. With 600 s a medium boat's tube reload (1.32) takes
+/// about 13 min and the fast reload of the large late boat (0.35) about 3.5 min. With the
+/// switch off the time is [`super::QUICK_RELOAD_FACTOR`] of it (fitted to the original).
 /// History must not decide the unit of a data field (ADR 0012), and no reliable historical
 /// reload time was found anyway (`notes/history/torpedoes.md`).
 pub const RELOAD_SECONDS_PER_UNIT: f64 = 600.0;
@@ -291,7 +292,7 @@ fn torpedo_system(vfs: &Vfs, path: &str) -> Result<TorpedoSystem, DataError> {
 }
 
 /// Finds a submarine unit by folder name or `ClassName`: (folder, cfg path, cfg).
-fn find_submarine(vfs: &Vfs, name: &str) -> Result<(String, String, Ini), DataError> {
+pub(crate) fn find_submarine(vfs: &Vfs, name: &str) -> Result<(String, String, Ini), DataError> {
     // Fast path: the folder name (a listing of the data costs far more than a lookup).
     let direct = format!("data/Submarine/{name}/{name}.cfg");
     if let Some(e) = vfs.entry(&direct) {
@@ -335,7 +336,7 @@ fn find_submarine(vfs: &Vfs, name: &str) -> Result<(String, String, Ini), DataEr
 
 /// The `[SUBMARINE_AMMOn]` section of a class: its version is the `[SUBMARINEt]`
 /// `Name<k>` that the `ClassName` ends with (longest match), e.g. `VIIC`.
-fn ammo_section<'a>(basic: &'a Ini, class_name: &str) -> Option<&'a Section> {
+pub(crate) fn ammo_section<'a>(basic: &'a Ini, class_name: &str) -> Option<&'a Section> {
     let lower = class_name.to_ascii_lowercase();
     let mut best: Option<(usize, i64, i64)> = None;
     for s in &basic.sections {
@@ -372,7 +373,7 @@ fn ammo_section<'a>(basic: &'a Ini, class_name: &str) -> Option<&'a Section> {
 
 /// Index of the loadout row for `year`: the last `Year<y>` not after it (the first row
 /// for earlier years).
-fn year_row(ammo: &Section, year: i32) -> usize {
+pub(crate) fn year_row(ammo: &Section, year: i32) -> usize {
     let n = ammo.get_i64("NbYears").unwrap_or(1).max(1) as usize;
     (0..n)
         .rev()

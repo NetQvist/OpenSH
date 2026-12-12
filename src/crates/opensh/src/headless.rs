@@ -67,7 +67,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             Some(loaded) => loaded,
             None => return Ok(()),
         },
-        None => load_from_args(&vfs, args)?,
+        None => crate::memory::with_tag(crate::memory::Tag::SIM, || load_from_args(&vfs, args))?,
     };
     let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
@@ -78,7 +78,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let floor = if args.no_land {
         None
     } else {
-        LandData::open(&vfs)
+        crate::memory::with_tag(crate::memory::Tag::TERRAIN, || LandData::open(&vfs))
     };
     crate::seabed::install(&mut scenario.state, floor.as_ref());
     // The data set's tuning (data first, then the profile; ADR 0019).
@@ -92,8 +92,11 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     // Dated torpedo failures follow the mission's (or the patrol's) date.
     session.state.weapons.config.date = Some(session.info.date_yyyymmdd());
     session.patrol = loaded.patrol;
-    session.log = EventLog::new(Messages::load(&vfs));
-    session.attack.book = RecognitionBook::load(&vfs);
+    {
+        let _tag = crate::memory::scope(crate::memory::Tag::HUD);
+        session.log = EventLog::new(Messages::load(&vfs));
+        session.attack.book = RecognitionBook::load(&vfs);
+    }
     let script = match &args.script {
         Some(s) => script::parse(s)?,
         None => Vec::new(),
@@ -104,13 +107,35 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         view.periscope_height = crate::session::periscope_eye_height(&p);
     }
     let output = crate::cli::audio_output(args, true)?;
-    let mut sound = GameAudio::open(vfs.roots(), &output, audio_options(args), args.seed)?;
+    let mut sound = crate::memory::with_tag(crate::memory::Tag::SOUND, || {
+        GameAudio::open(vfs.roots(), &output, audio_options(args), args.seed)
+    })?;
+    crate::memory::log_report("after load", None);
     let start = std::time::Instant::now();
+    // The event camera follows the run's launches for the screenshot (the settings file's
+    // `EventCamera` option when `--config` is given, else on).
+    let mut event_cam = crate::event_cam::EventCam::new(
+        crate::config::load(args.config.as_deref(), &crate::menu::realism_model(&vfs))
+            .video
+            .event_camera,
+    );
     match sound.as_mut() {
         Some(sound) => {
             sound.set_weather(weather.wind_speed, weather.precip);
             let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
                 sound.tick(&view, args.crew, snap, events, log);
+                event_cam.on_events(events, snap);
+            };
+            session.run_observed(
+                &script,
+                ticks,
+                |snap| view_bearing(&view, snap),
+                Some(&mut observe),
+            );
+        }
+        None if args.screenshot.is_some() => {
+            let mut observe = |snap: &Snapshot, events: &[SimEvent], _: &mut EventLog| {
+                event_cam.on_events(events, snap);
             };
             session.run_observed(
                 &script,
@@ -129,6 +154,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         ticks as f64 / f64::from(opensh_sim::TICKS_PER_SECOND),
         start.elapsed()
     );
+    crate::memory::log_report("after the run", None);
     let dump = session.dump();
     match &args.dump {
         Some(path) => {
@@ -163,7 +189,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             session.state.tick.seconds(),
         )?;
         tracing::info!("sea: {} m/s, grids in {:.1?}", sea.sea.wind.speed, sea.cost);
-        let image = screenshot(args, &vfs, &session, &view, &sea, &weather)?;
+        let image = screenshot(args, &vfs, &session, &view, &sea, &weather, &event_cam)?;
         save_image(out, &image)?;
         println!("wrote {}", out.display());
     }
@@ -239,6 +265,7 @@ fn screenshot(
     view: &View,
     sea: &sea::SeaGrids,
     weather: &opensh_sim::mission::Weather,
+    event_cam: &crate::event_cam::EventCam,
 ) -> Result<RgbaImage> {
     let mut renderer = Renderer::new(renderer_options(args))?;
     tracing::info!("adapter: {}", renderer.adapter_summary());
@@ -267,8 +294,30 @@ fn screenshot(
     if let Some(a) = &optic {
         view.optic_radius = crate::game_hud::optic_radius_of(a, h);
     }
-    let view = &view;
     let poses = snapshot_poses(&snap);
+    // The guns laid at once (a still): the one looked from on the view, the others on
+    // their targets; the gun cameras ride with them.
+    let combat_view = CombatView::capture(&session.state, &[]);
+    let mut gun_aims = crate::world::guns::GunAims::default();
+    gun_aims.update(
+        &world,
+        &crate::world::guns::AimInput {
+            units: &snap.units,
+            poses: &poses,
+            targets: &combat_view.mount_targets,
+            player: crate::world::guns::PlayerAim::of(&view, snap.player.as_ref().map(|p| p.id)),
+            sim_seconds: None,
+            wall_seconds: None,
+        },
+    );
+    if let Some(boat) = snap
+        .player
+        .as_ref()
+        .and_then(|p| snap.units.get(p.id.index()))
+    {
+        view.stations = world.posed_station_eyes(boat, &gun_aims);
+    }
+    let view = &view;
     let mut frame = view.frame(&poses, snap.player.as_ref().map(|p| p.id));
     if let Some(a) = &optic
         && frame.mode.first_person()
@@ -302,7 +351,6 @@ fn screenshot(
         time: snap.tick.seconds(),
         screws: &screws,
     }));
-    let combat_view = CombatView::capture(&session.state, &[]);
     // Charges and stores with their models (bombs without one stay combat streaks).
     let weapons = crate::world::weapon_poses(&snap.depth_charges, &combat_view.stores);
     world.prepare_weapons(&mut renderer, vfs, &weapons);
@@ -350,6 +398,7 @@ fn screenshot(
             weapons: &weapons,
             ships: Some(&ships),
             debris: &debris,
+            guns: Some(&gun_aims),
         },
         &mut instances,
     );
@@ -384,10 +433,14 @@ fn screenshot(
         effects.smoke.len()
     );
     effects.with_frame(|f| renderer.set_effects(Some(f)));
+    renderer.set_hull_water(Some(&opensh_render::HullWaterFrame {
+        hulls: &effects.hulls,
+    }));
     let upload = SeaUpload::default().apply(&mut renderer, sea, frame.origin)?;
     tracing::info!("set_ocean {upload:.2?}");
-    let sky_weather = mission_weather(weather, &session.info, sky::sea_type(vfs, &session.info));
-    let mut sky = MissionSky::new(session.info, sky_weather);
+    let sea_type = sky::sea_type(vfs, &session.info);
+    let sky_weather = mission_weather(weather, &session.info, sea_type);
+    let mut sky = MissionSky::new(session.info, sky_weather).with_water(vfs, sea_type);
     let mut lighting = sky.apply(&mut renderer, snap.tick.seconds(), frame.origin);
     crate::combat::light_by_flares(&mut lighting, &combat_view, frame.origin);
     let w = sky.weather();
@@ -415,6 +468,72 @@ fn screenshot(
         open: args.crew,
         selected: None,
     };
+    // The event camera: its picture as the renderer's secondary view, its window and icons
+    // on the HUD (the window's `update_event_cam`). It sees the world with the own boat.
+    if let Some(s) = shot.as_mut() {
+        let mut event_cam = event_cam.clone();
+        let barred = snap
+            .player
+            .as_ref()
+            .is_some_and(|p| p.realism.no_event_camera);
+        if barred {
+            event_cam.set_enabled(false);
+        }
+        let height = |x: f64, z: f64| sea.height(glam::DVec2::new(x, z));
+        let camera = event_cam.camera(snap.tick.seconds(), &poses, frame.origin, &height);
+        let (screen_w, screen_h) = (args.width.max(1), args.height.max(1));
+        let window = match camera.zip(s.ghud.event_cam_window(screen_w, screen_h)) {
+            Some((camera, layout)) => {
+                let (pw, ph) = layout.picture_size();
+                let mut world_list = Vec::new();
+                if frame.hidden.is_some() {
+                    let all = crate::view::ViewFrame {
+                        hidden: None,
+                        ..frame
+                    };
+                    world.draw_list(
+                        &snap.units,
+                        &poses,
+                        &all,
+                        Some(sea),
+                        &DrawOptions {
+                            markers: args.markers,
+                            propellers: &propellers,
+                            weapons: &weapons,
+                            ships: Some(&ships),
+                            debris: &debris,
+                            guns: Some(&gun_aims),
+                        },
+                        &mut world_list,
+                    );
+                    world_list.extend_from_slice(&instances[unit_instances..]);
+                } else {
+                    world_list.clone_from(&instances);
+                }
+                let view = opensh_render::SecondaryView {
+                    camera,
+                    width: pw,
+                    height: ph,
+                    world: Some(opensh_render::SecondaryWorld {
+                        lighting,
+                        instances: world_list,
+                    }),
+                };
+                renderer
+                    .set_secondary_view(Some(view))?
+                    .map(|picture| (layout, picture, (pw, ph)))
+            }
+            None => None,
+        };
+        tracing::info!(
+            "event camera: {}, {} torpedo icons",
+            if window.is_some() { "open" } else { "closed" },
+            event_cam.icons()
+        );
+        let icons = s.ghud.event_cam_icons(&event_cam.icon_kinds(), screen_h);
+        s.ghud
+            .set_event_cam(Some(crate::game_hud::EventCamHud { window, icons }));
+    }
     match shot.as_mut() {
         Some(s) => {
             let night = sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
@@ -545,6 +664,11 @@ impl HudShot {
         if let Some((mode, zoomed)) = crate::game_hud::station_view(station) {
             let zoomed = zoomed || (args.zoom && mode != crate::view::ViewMode::Bridge);
             set_camera(view, mode, zoomed, snap);
+            // At a gun `--zoom` takes its next zoom step (the deck gun's sight).
+            if mode.gun() {
+                view.zoomed = false;
+                view.gun_zoom = usize::from(args.zoom);
+            }
         }
         let lang = crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs))
             .languages
@@ -567,6 +691,9 @@ impl HudShot {
     }
 
     fn draw(&mut self, args: &Args, session: &Session, snap: &Snapshot, view: &View, night: bool) {
+        let guns = snap.player.as_ref().map_or_else(Vec::new, |p| {
+            opensh_sim::guns::station_views(&session.state, p.id)
+        });
         let model = crate::game_hud::model(&HudContext {
             snapshot: snap,
             info: &session.info,
@@ -585,6 +712,7 @@ impl HudShot {
             book: &self.ghud.book,
             captains_log: &[],
             radio: &[],
+            guns: &guns,
         });
         self.list = self
             .ghud
@@ -595,12 +723,7 @@ impl HudShot {
     fn optic(&self, view: &View) -> Option<opensh_ui::hud::ViewArea> {
         let optic = matches!(
             self.station,
-            Station::AttackPeriscope
-                | Station::ObsPeriscope
-                | Station::Uzo
-                | Station::Binoculars
-                | Station::DeckGun
-                | Station::FlakGun
+            Station::AttackPeriscope | Station::ObsPeriscope | Station::Uzo | Station::Binoculars
         );
         (optic && view.optic().is_some())
             .then(|| self.ghud.view_area())

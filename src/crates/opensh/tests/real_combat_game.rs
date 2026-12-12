@@ -19,7 +19,7 @@ use opensh_sim::{SimEventKind, TICKS_PER_SECOND, UnitId, UnitKind};
 /// The slice's merchant.
 const MERCHANT: UnitId = UnitId(1);
 /// A four-torpedo salvo along the assisted solution (the merchant is sighted after 8 s).
-const SALVO: &str = "t=10:tdc lock; t=11:tdc salvo 0,1,2,3; t=12:tdc fire";
+const SALVO: &str = "t=10:tdc lock; t=10:tdc send; t=11:tdc salvo 0,1,2,3; t=12:tdc fire";
 /// Deck gun on the merchant (the locked contact).
 const DECK_GUN: &str = "t=10:tdc lock; t=11:gun deck man; t=11:gun deck target; t=11:gun deck fire";
 

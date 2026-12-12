@@ -84,7 +84,7 @@ force one canvas.
   sprite. Metrics not in the files are ours: line height = tallest glyph; advance = glyph
   width (+1 px for proportional faces, whose atlas packs glyphs 1 px apart); space = the
   common width of a fixed-pitch face, else 40 % of the line height. The fixed-pitch
-  typewriter face matches the observed main-menu text width to about 1 canvas px.
+  typewriter face matches the main-menu text width observed in the owner's screenshots of the original (2026-12-11, `notes/observed/front-end-menus.md`) to about 1 canvas px.
 - Not yet: MSDF fonts, procedural redraw of dials/needles (ADR 0008 preference 1 and 2).
 
 ## Headless tool
@@ -95,13 +95,27 @@ cargo run --release -p opensh-ui --example page -- --data ../assets/stock \
 ```
 Options: `--page` (repeat to stack; name, unique part of a name, or hex id), `--aspect W:H`,
 `--height`, `--lang`, `--canvas auto|stock|wide`, `--ui-scale`, `--background RRGGBB`,
-`--hover x,y`, `--show-modals`, `--list` (pages with canvas and mode), `--dump` (item tree),
+`--hover x,y`, `--tick SECONDS` (menu time, the ticker's position), `--show-modals`, `--list` (pages with canvas and mode), `--dump` (item tree),
 `--keys` (with `--dump`: each item's less common keys, e.g. `HorizSlide`, `IdGroup`).
 A 1920x1080 page renders in 0.2–1 s (release, first use loads and mips the textures).
 
+## Ticker placement
+The main menu's scrolling text lives on its own page (`fore`, a 1024x768 canvas in every
+data set) stacked over `main`, which is 1920x1080 in the mod sets. Centring both would put
+the line mid-screen, off the paper strip of the mods' backgrounds. `PagePlacement::
+in_corner_of` therefore places a smaller screen page that holds a ticker text at the page
+below's scale in that page's bottom-left corner (ours; the line's y and the strip's right
+end at canvas x 1024 then agree with the backgrounds), and the text is clipped to the
+page's width and the line's height. Same-size stacks (stock) are unchanged. Test:
+`real_ui_ticker_in_strip`; before/after images in `tools/local/ui/ticker/` (untracked).
+Not a bug: the headless `page` tool draws every item, so in the mods' `main` page the
+GO TO GAME entry (y 530 in the 1920x1080 sets) overlaps NAVAL ACADEMY (545); the screens
+hide GO TO GAME without a mission, and the game's menu has no overlap
+(`real_ui_main_menu_entries_and_version`, images in `tools/local/ui/menu-main/`).
+
 ## Status (2026-12-12, checked by screenshot at 4:3, 16:9, 21:9 on all three data sets)
-- Correct: main menu (positions, fonts, colours, hover, title alignment match the observed
-  original), periscope and TDC screens, HUD pieces (stations column, officers, dials) at the
+- Correct: main menu (positions, fonts, colours, hover, title alignment match the original as
+  observed in the owner's screenshots of the original (2026-12-11)), periscope and TDC screens, HUD pieces (stations column, officers, dials) at the
   screen edges, crew screen frame and texts; the front-end flow below.
 - Behaviour per widget (format findings in `notes/formats/menu-ini.md`, "Widgets at
   runtime"): `Display` 1/3/4/5, check boxes, list boxes (rows, selection, arrows, wheel),
@@ -124,7 +138,11 @@ they return `UiEvent`s (`Clicked`, `Toggled`, `Selected{item,row}`, `Scrolled`,
 `TextSubmitted`). `state::modal_groups` lists a page's pop-up groups (hidden by
 `hide_modal_groups`). Needles: `dials::load(vfs)` gives each dial's needle item and
 `DialDef::angle(value)`; rotation is drawn by CPU-rotated cached sprites
-(`TextureStore::rotated`, 0.25° steps) so both backends show it.
+(`TextureStore::rotated`, 0.25° steps) so both backends show it. The rotated sprites are
+capped at 16 MB (`ROTATED_BYTES`): beyond it the least recently used sprite's slot gets the
+new image and a new generation (`TextureStore::generation`), which `GpuUi::upload` sees and
+uploads again. A GPU-only interface (the game's HUD) frees the pixels of uploaded file
+textures (`release_pixels`); a rotation reads its base again (`restore_pixels`).
 
 ## Screens and the front end (`screens`)
 A small retained state machine. A `Screen` names its pages (back to front), fills its
@@ -153,7 +171,7 @@ Training/Exam radio pair, the course manual `NavalAcademyManual_<en|ge|fr>.log` 
 of a heading and up to two paragraphs with Prev/Next, "Results: No exam yet", Start →
 `StartMission` with the course's `.mis` from
 `data/NavalAcademy/<course>/<language>/<title>/`; View Tutorial → `NotAvailable`).
-`screens::career` (observed flow, `notes/observed/career.md`): CAREER → `Profiles` (`Page
+`screens::career` (flow observed by an agent playing the original stock game (2026-12-12), `notes/observed/career.md`): CAREER → `Profiles` (`Page
 SetPlayerName`: the profiles list from `Settings.profile.names`, a row puts its name in the
 box, Delete profile asks then removes it, Accept or Enter makes the typed name the current
 profile, emits `SettingsChanged` and opens) `CareerMenu` (`Page career new`: NEW CAREER;
@@ -280,7 +298,16 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 - `PageCommand` (from `take_page_commands`, a separate list so `HudCommand` stays as the
   game matches it): `RecognitionPage(±1)`, `RecognitionSelect`, `Stadimeter` (the range
   sheet's measure button), `LogEntry(text)` (captain's log editor OK), `SendStatusReport`,
-  `SendContactReport`.
+  `SendContactReport`, `TorpedoCard(Option<type>)` (weapons screen: a torpedo clicked;
+  `None` when its open card was clicked again).
+- `HudModel.card` (`TargetCard`: ship, range, AOB, speed, each optional): the optics'
+  notepad rows, drawn as `2942m`, `46Port`, `8Kts` (strings 2027, 2704/2705, 2700), dashes
+  when empty. The notepad's row labels are transparent `Display=0` buttons with their own
+  `StatesColors`; `draw` gives such labels the state colour alone.
+- `HudModel.weapons` (`WeaponsModel`: boat type, auto loading, bow and stern tubes as
+  `WeaponsTube` {torpedo type, lamp}, bow/stern reserves and external containers as torpedo
+  types, the open card): shows `Page torpedo` (`hud::weapons`) over the station; slot
+  pictures are cell = type of `tmstor00.tga`, the card is menu string 622 + type.
 - `recognition::load_book(&vfs, lang)`: the manual's pages, one per sea unit with a
   silhouette (`data/Sea/<unit>/<unit>.cfg` `[Unit]` ClassName, UnitType, Length, Width,
   Displacement, MaxSpeed, Draft, Mast; `<unit>_sil.tga`; display names from
@@ -310,8 +337,8 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   efficiency bars (`ProgressBar` items are drawn from `UiState::slider`), the layout's
   figure places fill in reading order (`crew` = figure look per man), the rest stay
   hidden; the base-only items (buttons, radio rows, crewman details, the title), place
-  markers, badges and compartment overlays are hidden. Matches the observed stock IIA
-  screen (`notes/observed/stations.md`) except the items listed under gaps.
+  markers, badges and compartment overlays are hidden. Matches the stock IIA
+  screen observed in the owner's screenshots of the original (2026-12-11, `notes/observed/stations.md`) except the items listed under gaps.
 - Damage page (`hud::damage`, over the crew page; `notes/content/damage-page.md`): with
   `HudModel.damage` the crew page's overlay templates take the picture, crop and place of
   `data/Menu/cfg/game/damage_<boat_type>.cfg` (`UiState::set_image` with
@@ -332,6 +359,17 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   (`Black`, `Filter`, `Viewport`); mods: the see-through hole of the page's `Background`
   art (largest transparent region, found once at bind time), else the reticle. Render the
   3D view there (scissor or a circular mask); everything else of the page is opaque art.
+- Engine-drawn parts over the layout (`StationView::engine_overlay`, called from
+  `draw_except`): on the stock UZO page (`Background` = `uzo.tga`) the reticle (put under
+  the frame's picture so the frame cuts it), the `Compass` strip scrolled to
+  `HudModel.optic_look` (relative bearing) in black fading to its ends, and the lock
+  triangle; on the gun pages (`HudModel.gun`, `GunPanel`) the shells' states (0 dark, 1
+  aboard, 2 chosen), the loading bar and the counts in the `ShellsNr` font, and the deck
+  gun's red aim mark at 1×; the deck gun's `Range` box gets our range scale (0–5000 m,
+  ticks every 500 m) with `GunPanel.range` (the distance to the gun's target) as an
+  orange bar and the metres above it (the original's scale is not observed). Fitted to the views observed by an agent playing the original stock game (2026-12-12, `notes/observed/stations.md`, the 2026-12-12 sections).
+- Tube lamps: the lamp sheet's cells are grey (slot 0), red (1) and green (2): loaded
+  green, reloading red, nothing to load grey; the "sel" twin is the selected tube's ring.
 - Instrument pairs: telegraph/speed, compass/rudder, fine/coarse depth switch with the
   original's toggle buttons inside the HUD (state kept by `Hud`).
 
@@ -384,7 +422,7 @@ of the silhouette sends the team, the clocks are placed.
 Screenshots in `tools/local/ui-hud/`.
 
 Gaps (2026-12-12): the slide-out reading (collapsed by default, open on hover) is from
-the stock stations column and map strip as observed; for the mods' panels it is Likely
+the stock stations column and map strip observed in the owner's screenshots of the original (2026-12-11, `hud.md`, `stations.md`); for the mods' panels it is Likely
 (nothing else in the layout toggles them); the OAE navigation map's pull-out handles are
 not bound. The compass tape on the optics and the attack-map target symbol
 (`maptarget.tga`, a translucent 479 px plate, meaning Unknown) are not bound beyond
@@ -402,6 +440,20 @@ leader seats are the layout's template. The radio page's lower list has no known
 file order there; the original's fourth astern step has no simulation order; tube lamp
 slot meanings are Likely. GWX: its gauges are not in the chief engineer's menu (a separate
 HUD button, not bound); its big compass overlays inside the strip group are hidden.
+
+### Contact dialog (`hud::spotting`)
+The HUD page's modal group `Group automatic target spotting` (stock id 0x3F330000; a
+full-screen `Bkgr capture` layer and the `Message box` with the title text `Message`, the
+buttons `Engage`, `Maintain orders`, `Dive` and the check box `Always`; bound by name like the
+rest of the HUD). Strings 2670–2672 (the answers), 2673–2677 (WARSHIP / MERCHANT / SUBMARINE
+/ AIRCRAFT / GROUND UNIT SPOTTED!), 2678 (Set as default action); the string file's comment
+fixes their order. `Hud::show_spotting(ui, kind)` opens it (the tick box clear),
+`Hud::spotting()` tells what it is open for, `Hud::take_spotting_answers()` returns
+`SpottingAnswer { kind, choice, set_default }`, `close_spotting` closes it unanswered. While
+it is open `Hud::handle` swallows every input (keys included) and only its lines and tick
+box react. Its look (stock: Engage at the top, then Maintain, Dive, the tick box) matches the
+observation by an agent playing the original stock game (2026-12-12). The game side is
+`documentation/game.md`, "Contact dialog". Tests: `hud::spotting::tests` (synthetic layout).
 
 ## Next steps for the game
 - Show the front end before the 3D game (`ScreenStack` + `GpuUi`) and start missions from

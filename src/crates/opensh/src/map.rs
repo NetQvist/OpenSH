@@ -17,7 +17,7 @@
 //! - Input: [`MapState::key`], [`MapState::mouse_down`] / [`MapState::mouse_up`] /
 //!   [`MapState::mouse_move`] / [`MapState::wheel`].
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use glam::DVec2;
 use opensh_campaign::grid::GridSquare;
@@ -32,13 +32,13 @@ use winit::keyboard::KeyCode;
 use crate::map_contacts::{ContactBook, KnownContact, group};
 use crate::map_course::{NavReport, PlottedCourse};
 use crate::map_draw::{Canvas, Rgba};
-use crate::map_font::{chart_text, chart_text_height, chart_text_width};
-use crate::map_grid::{GridDetail, draw_graticule, draw_naval_grid};
+use crate::map_font::{ChartFont, chart_text, chart_text_height, chart_text_width};
+use crate::map_grid::{GridDetail, draw_naval_grid};
 use crate::map_style::{Art, MapArt, MapSettings, SymbolKind};
 use crate::map_terrain::Chart;
 use crate::map_tools::{
-    Drawing, Measurement, Tool, ToolAction, ToolState, angle_on_bow, direction, nearest,
-    range_bearing, speed_course, wrap_signed,
+    Drawing, Measurement, Tool, ToolAction, ToolState, direction, nearest, range_bearing,
+    speed_course, wrap_signed,
 };
 use crate::map_view::{MapCamera, MapFrame, distance_text, duration_text, scale_bar};
 use crate::messages::Messages;
@@ -145,6 +145,10 @@ mod menu_id {
     pub const MARK: u32 = 2254;
     /// `KM`.
     pub const KM: u32 = 2698;
+    /// `N/A` (the course's time at a standstill).
+    pub const NOT_AVAILABLE: u32 = 2046;
+    /// `NAVIGATION MAP` (the title shown on opening).
+    pub const TITLE: u32 = 2153;
 }
 
 // Colours (sRGB).
@@ -154,10 +158,19 @@ const PAPER_MEAN: Rgba = [204, 214, 199, 255];
 /// Wilhelmshaven (sea 140/186/196, land 228/231/206 over a paper of 195/205/190).
 const SEA_TINT: [f64; 3] = [0.72, 0.905, 1.03];
 const LAND_TINT: [f64; 3] = [1.12, 1.08, 1.035];
+/// The deep sea's tint (observed: the open Atlantic 97/144/157 against the North Sea's
+/// 145/190/200 over the same paper).
+const DEEP_TINT: [f64; 3] = [0.50, 0.70, 0.83];
+/// The hills' tint (observed: 189/186/148 on high ground against 216..232 on lowland).
+const HILL_TINT: [f64; 3] = [0.97, 0.91, 0.78];
+/// Relief bytes above sea level for the full hill tint (*ours*).
+const HILL_RELIEF: f64 = 140.0;
 /// Coastline ink on the close-in chart (*ours*: the observed chart has none at 500 m).
 const COAST_INK: Rgba = [96, 104, 92, 150];
-/// Place names (blue, as observed).
-const PLACE: Rgba = [52, 50, 200, 255];
+/// Place names (blue, as observed: 57/60/252 at the letters' cores).
+const PLACE: Rgba = [52, 55, 240, 255];
+/// Enemy ports' names (red, as observed for the British ports).
+const PLACE_ENEMY: Rgba = [160, 30, 30, 255];
 /// The scale bar (black, as observed).
 const SCALE_INK: Rgba = [8, 8, 8, 255];
 /// The patrol area (*ours*: how the original marks it was not observed).
@@ -169,20 +182,31 @@ const SIDE_OWN: Rgba = [30, 60, 190, 255];
 const SIDE_NEUTRAL: Rgba = [40, 120, 50, 255];
 /// Sound bearings (*ours*).
 const SOUND_LINE: Rgba = [120, 40, 140, 170];
-/// Pencil (marks, lines, circles, waypoint labels).
-const PENCIL: Rgba = [40, 40, 46, 235];
 const PAPER: Rgba = [200, 221, 234, 255];
 const RING: Rgba = [90, 120, 150, 110];
 const OWN: Rgba = [15, 25, 55, 255];
+/// The own boat's blue ring on the navigation map (observed 60/60/250).
+const OWN_MARK: Rgba = [60, 64, 245, 220];
 const SHIP: Rgba = [170, 30, 30, 255];
 const SUB: Rgba = [110, 40, 140, 255];
 const DEAD: Rgba = [110, 110, 110, 255];
 /// Aircraft contacts (*our colour*).
 const AIRCRAFT: Rgba = [200, 110, 20, 255];
-const COURSE: Rgba = [25, 60, 170, 255];
-const COURSE_DONE: Rgba = [25, 60, 170, 110];
-const DRAW: Rgba = [30, 30, 30, 255];
-const PENDING: Rgba = [30, 30, 30, 150];
+/// The plotted course: thin black legs, flags and text (observed 53/54/54 for the text).
+const COURSE: Rgba = [30, 31, 31, 255];
+const COURSE_DONE: Rgba = [30, 31, 31, 110];
+/// The compass card around the newest waypoint (a translucent grey disc, observed).
+const CARD: Rgba = [150, 150, 150, 70];
+/// Below this speed (m/s) the course's times read "N/A" (observed at a standstill; a
+/// boat barely moving got times of 90 hours and more).
+const MOVING: f64 = 0.05;
+/// How long the title shows after opening (observed: "for a moment"; *ours*).
+const TITLE_SECONDS: f64 = 3.0;
+/// Finished drawings: black lines (observed 17/17/17) and grey text (97/107/109).
+const DRAW: Rgba = [17, 17, 17, 255];
+const DRAW_TEXT: Rgba = [90, 98, 100, 255];
+/// A drawing being made, a mark's label, the waypoint being laid: red (observed 136/18/18).
+const PENDING: Rgba = [136, 18, 18, 255];
 const SOLUTION: Rgba = [215, 20, 20, 255];
 /// A shot without a valid solution (out of range or past the gyro limit; our colour).
 const SOLUTION_INVALID: Rgba = [215, 120, 20, 220];
@@ -208,6 +232,7 @@ struct TorpedoTrack {
 /// A mouse press being tracked.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Press {
+    start: DVec2,
     last: DVec2,
     travelled: f64,
 }
@@ -243,6 +268,48 @@ struct ScaledPaper {
 struct Place {
     name: String,
     pos: GeoPos,
+    /// An enemy port (its name in red).
+    enemy: bool,
+}
+
+/// The campaign's land layer (naval bases and their sides).
+const LAND_LAYER: &str = "data/Campaigns/Campaign/Campaign_LND.mis";
+/// A naval base this close to a harbour of `Locations.cfg` gives the harbour its side
+/// (degrees; *ours*).
+const BASE_RADIUS_DEG: f64 = 0.3;
+
+/// The enemy naval bases active at `start`: the campaign's land layer bases of side 0
+/// (`Origin` British, American, Canadian, Russian ...; German bases are side 2), as
+/// observed: Dover and Southend in red, Wilhelmshaven, Kiel and Kristiansand in blue.
+fn enemy_bases(vfs: &Vfs, start: opensh_core::astro::UtcDateTime) -> Vec<(GeoPos, bool)> {
+    let Ok(bytes) = vfs.read(LAND_LAYER) else {
+        return Vec::new();
+    };
+    let Ok(layer) = opensh_campaign::layers::parse_layer(&bytes, opensh_campaign::Layer::Land)
+    else {
+        return Vec::new();
+    };
+    let now = opensh_campaign::CampaignTime::from_ymd_hm(
+        start.year,
+        u32::from(start.month),
+        u32::from(start.day),
+        u32::from(start.hour),
+        u32::from(start.minute),
+    );
+    let mpd = opensh_core::coords::METRES_PER_DEGREE;
+    layer
+        .groups
+        .iter()
+        .flat_map(|g| g.units.iter())
+        .filter(|u| u.unit.class.eq_ignore_ascii_case("NavalBase"))
+        .filter(|u| now.is_none_or(|t| u.extras.window.contains(t)))
+        .map(|u| {
+            (
+                GeoPos::new(u.unit.long / mpd, u.unit.lat / mpd, 0.0),
+                u.unit.side == 0,
+            )
+        })
+        .collect()
 }
 
 /// The player's boat as the maps see it.
@@ -251,6 +318,7 @@ struct OwnBoat {
     pos: DVec2,
     heading: f64,
     speed: f64,
+    telegraph: opensh_sim::EngineOrder,
 }
 
 /// A button of the tool strip.
@@ -326,6 +394,13 @@ pub struct MapState {
     time: f64,
     tdc_bearing: Option<f64>,
     centred_once: bool,
+    /// Opened and not moved by the player yet: keep the boat at the chart's centre when the
+    /// page's chart rectangle arrives or changes.
+    fresh_open: bool,
+    /// When the navigation map was opened (its title shows for [`TITLE_SECONDS`]).
+    opened_at: Option<Instant>,
+    /// Whether the window's own cursor was last asked hidden (a tool picture instead).
+    cursor_hidden: bool,
     cursor: Option<DVec2>,
     press: Option<Press>,
     size: DVec2,
@@ -340,6 +415,7 @@ impl MapState {
     pub fn new(info: &MissionInfo, vfs: Option<&Vfs>, messages: Messages) -> Self {
         let settings = vfs.map(MapSettings::load).unwrap_or_default();
         let nav_level = settings.nav.nearest_level(settings.nav.initial_zoom);
+        let bases = vfs.map(|v| enemy_bases(v, info.start)).unwrap_or_default();
         let places = vfs
             .and_then(|v| {
                 opensh_world::Locations::open(v)
@@ -354,8 +430,18 @@ impl MapState {
                     .filter(|l| l.show_on_map && !l.on_land)
                     .filter_map(|l| {
                         let name = l.name?;
-                        seen.insert(name.to_ascii_lowercase())
-                            .then_some(Place { name, pos: l.pos })
+                        // The side of the nearest active naval base, if one is close.
+                        let enemy = bases
+                            .iter()
+                            .map(|(p, e)| ((p.lon - l.pos.lon).hypot(p.lat - l.pos.lat), *e))
+                            .filter(|(d, _)| *d < BASE_RADIUS_DEG)
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                            .is_some_and(|(_, e)| e);
+                        seen.insert(name.to_ascii_lowercase()).then_some(Place {
+                            name,
+                            pos: l.pos,
+                            enemy,
+                        })
                     })
                     .collect()
             })
@@ -401,6 +487,9 @@ impl MapState {
             time: 0.0,
             tdc_bearing: None,
             centred_once: false,
+            fresh_open: false,
+            opened_at: None,
+            cursor_hidden: false,
             cursor: None,
             press: None,
             size: DVec2::new(1280.0, 720.0),
@@ -413,28 +502,78 @@ impl MapState {
         self.screen.is_some()
     }
 
-    /// Opens a map (the first time centred on the boat).
+    /// Opens a map. As observed, the navigation map opens centred on the boat in the
+    /// chart's middle; the first time at the data's `InitialZoom` (the 125 km scale; *ours*:
+    /// later openings keep the player's zoom).
     pub fn open(&mut self, screen: MapScreen) {
-        if !self.centred_once
-            && let Some(own) = self.own
-        {
-            self.nav.centre = own.pos;
-            self.centred_once = true;
-        }
         if self.screen != Some(screen) {
             self.tools.cancel();
             if screen == MapScreen::Attack && self.tools.tool == Tool::Course {
-                self.tools.select(Tool::Pan);
+                self.select_tool(Tool::Pan);
+            }
+            if screen == MapScreen::Navigation {
+                self.fresh_open = true;
+                self.opened_at = Some(Instant::now());
+                if !self.centred_once {
+                    self.nav_level = self
+                        .settings
+                        .nav
+                        .nearest_level(self.settings.nav.initial_zoom);
+                    self.nav.mpp = self.nav_zoom() / self.layout_scale();
+                }
+                self.centre_on_chart();
             }
         }
         self.screen = Some(screen);
     }
 
-    /// Closes the map.
-    pub fn close(&mut self) {
+    /// Closes the map (ending a plot in progress: the navigator then follows it).
+    pub fn close(&mut self) -> MapOutput {
+        let out = self.finish_plot();
         self.screen = None;
         self.press = None;
         self.tools.cancel();
+        out
+    }
+
+    /// Puts the boat at the chart's centre (the page's chart rectangle, not the screen's).
+    fn centre_on_chart(&mut self) {
+        let Some(own) = self.own else {
+            return;
+        };
+        let r = self.chart_rect_now();
+        let off = DVec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5) - self.size * 0.5;
+        self.nav.centre = own.pos - DVec2::new(off.x, -off.y) * self.nav.mpp;
+        self.centred_once = true;
+    }
+
+    /// Takes the tool `tool` in hand; laying a course ends when another tool is taken.
+    fn select_tool(&mut self, tool: Tool) -> MapOutput {
+        let out = if tool != Tool::Course {
+            self.finish_plot()
+        } else {
+            MapOutput::default()
+        };
+        self.tools.select(tool);
+        out
+    }
+
+    /// Ends laying a course: "Following plotted course!", and with the engines stopped the
+    /// order for ahead standard (observed: the navigator's line, then the CE's "Ahead
+    /// standard").
+    fn finish_plot(&mut self) -> MapOutput {
+        let Some(report) = self.course.finish() else {
+            return MapOutput::default();
+        };
+        let mut out = MapOutput::report(self.say(report));
+        if self
+            .own
+            .is_some_and(|o| o.telegraph == opensh_sim::EngineOrder::Stop)
+        {
+            out.commands
+                .push(Command::Telegraph(opensh_sim::EngineOrder::Standard));
+        }
+        out
     }
 
     /// The plane position of the player's boat, if known.
@@ -468,10 +607,11 @@ impl MapState {
         self.tdc_bearing = player
             .and_then(|(p, _)| p.tdc.as_ref())
             .map(|t| t.tdc.bearing);
-        self.own = player.map(|(_, u)| OwnBoat {
+        self.own = player.map(|(p, u)| OwnBoat {
             pos: plane(u.position),
             heading: u.heading,
             speed: u.speed,
+            telegraph: p.telegraph,
         });
         if let Some(own) = self.own {
             if self
@@ -676,11 +816,7 @@ impl MapState {
 
     fn centre_on_boat(&mut self) {
         match self.screen {
-            Some(MapScreen::Navigation) => {
-                if let Some(o) = self.own {
-                    self.nav.centre = o.pos;
-                }
-            }
+            Some(MapScreen::Navigation) => self.centre_on_chart(),
             Some(MapScreen::Attack) => self.attack_offset = DVec2::ZERO,
             None => {}
         }
@@ -691,20 +827,20 @@ impl MapState {
     pub fn key(&mut self, code: KeyCode, ctrl: bool, shift: bool) -> Option<MapOutput> {
         let toggle = |s: &mut Self, screen| {
             if s.screen == Some(screen) {
-                s.close();
+                s.close()
             } else {
+                let out = if s.screen.is_some() {
+                    s.finish_plot()
+                } else {
+                    MapOutput::default()
+                };
                 s.open(screen);
+                out
             }
         };
         match code {
-            KeyCode::F5 => {
-                toggle(self, MapScreen::Navigation);
-                return Some(MapOutput::default());
-            }
-            KeyCode::F6 => {
-                toggle(self, MapScreen::Attack);
-                return Some(MapOutput::default());
-            }
+            KeyCode::F5 => return Some(toggle(self, MapScreen::Navigation)),
+            KeyCode::F6 => return Some(toggle(self, MapScreen::Attack)),
             _ => {}
         }
         let screen = self.screen?;
@@ -750,24 +886,21 @@ impl MapState {
                 self.zoom_step(shift);
                 Some(MapOutput::default())
             }
-            KeyCode::Escape => {
-                self.back();
-                Some(MapOutput::default())
-            }
+            KeyCode::Escape => Some(self.back()),
             _ => None,
         }
     }
 
-    /// Esc / right button: cancel the drawing in progress, else drop the tool, else leave
-    /// the map.
-    fn back(&mut self) {
+    /// Esc / right button: cancel the drawing in progress, else put the tool down (ending
+    /// a course being plotted: the navigator then follows it), else leave the map.
+    fn back(&mut self) -> MapOutput {
         if self.tools.cancel() {
-            return;
+            return MapOutput::default();
         }
         if self.tools.tool != Tool::Pan {
-            self.tools.select(Tool::Pan);
+            self.select_tool(Tool::Pan)
         } else {
-            self.close();
+            self.close()
         }
     }
 
@@ -818,8 +951,8 @@ impl MapState {
         Some(self.press_button(button))
     }
 
-    /// "Clear map": removes the marks, lines and circles (the plotted course stays: *our
-    /// choice*, so the navigator keeps steering) and the finished torpedo tracks.
+    /// "Clear map": removes the marks, lines and circles and the finished torpedo tracks;
+    /// the plotted course stays (observed: its flags and legs still drawn after it).
     pub fn clear_map(&mut self) {
         self.drawings.clear();
         self.torpedoes.retain(|t| t.alive);
@@ -830,7 +963,7 @@ impl MapState {
     /// Sets the original page's map view (`Hud::map_view`): its tool buttons and chart.
     pub fn set_page(&mut self, view: Option<&opensh_ui::hud::MapView>) {
         self.original_tools = view.is_some_and(|v| !v.tools.is_empty());
-        self.chart_rect = view.map(|v| {
+        let rect = view.map(|v| {
             [
                 f64::from(v.chart.x),
                 f64::from(v.chart.y),
@@ -838,6 +971,13 @@ impl MapState {
                 f64::from(v.chart.h),
             ]
         });
+        if rect != self.chart_rect {
+            self.chart_rect = rect;
+            if self.fresh_open && self.screen == Some(MapScreen::Navigation) {
+                self.nav.mpp = self.nav_zoom() / self.layout_scale();
+                self.centre_on_chart();
+            }
+        }
     }
 
     /// The navigator's "return to course" order (also off the map).
@@ -851,7 +991,7 @@ impl MapState {
             Button::ZoomIn => self.zoom(2.0, None),
             Button::ZoomOut => self.zoom(0.5, None),
             Button::Centre => self.centre_on_boat(),
-            Button::Tool(t) => self.tools.select(t),
+            Button::Tool(t) => return self.select_tool(t),
             Button::SendToTdc => return self.send_to_tdc(),
         }
         MapOutput::default()
@@ -927,9 +1067,10 @@ impl MapState {
                 if let Some(b) = self.button_at(screen, pos) {
                     return self.press_button(b);
                 }
-                // A press on a waypoint (course tool or none) drags it.
+                // A press on a waypoint with the course tool in hand drags it; with no tool
+                // in hand a drag pans the chart, waypoints and all (as observed).
                 if screen == MapScreen::Navigation
-                    && matches!(self.tools.tool, Tool::Course | Tool::Pan)
+                    && self.tools.tool == Tool::Course
                     && self.tools.pending.is_empty()
                 {
                     let cam = self.camera(screen);
@@ -937,12 +1078,21 @@ impl MapState {
                     self.drag_waypoint = self.course.nearest(at, PICK_PX * cam.mpp);
                 }
                 self.press = Some(Press {
+                    start: pos,
                     last: pos,
                     travelled: 0.0,
                 });
             }
-            // The original: the right button leaves the station.
-            MouseButton::Right => self.back(),
+            // The original: the right button cancels the drawing or puts the tool down;
+            // with no tool in hand it does nothing (observed).
+            MouseButton::Right => {
+                if self.tools.cancel() {
+                    return MapOutput::default();
+                }
+                if self.tools.tool != Tool::Pan {
+                    return self.select_tool(Tool::Pan);
+                }
+            }
             _ => {}
         }
         MapOutput::default()
@@ -956,10 +1106,22 @@ impl MapState {
         let (Some(press), Some(screen)) = (self.press.take(), self.screen) else {
             return MapOutput::default();
         };
-        if self.drag_waypoint.take().is_some() || press.travelled > DRAG_THRESHOLD {
+        if self.drag_waypoint.take().is_some() {
             return MapOutput::default();
         }
-        let p = self.camera(screen).to_plane(pos, self.size);
+        let cam = self.camera(screen);
+        if press.travelled > DRAG_THRESHOLD {
+            // A drag with the ruler or the dividers draws from the press to the release
+            // (observed); other drags pan.
+            if !drag_draws(self.tools.tool) {
+                return MapOutput::default();
+            }
+            if self.tools.pending.is_empty() {
+                let start = cam.to_plane(press.start, self.size);
+                let _ = self.click(screen, start);
+            }
+        }
+        let p = cam.to_plane(pos, self.size);
         self.click(screen, p)
     }
 
@@ -976,10 +1138,10 @@ impl MapState {
                 self.drawings.push(d);
                 MapOutput::default()
             }
-            ToolAction::Waypoint(w) => match self.course.add(w) {
-                Some(r) => MapOutput::report(self.say(r)),
-                None => MapOutput::default(),
-            },
+            ToolAction::Waypoint(w) => {
+                self.course.add(w);
+                MapOutput::default()
+            }
             ToolAction::Erase(at) => {
                 let radius = PICK_PX * self.camera(screen).mpp;
                 if screen == MapScreen::Navigation
@@ -1012,7 +1174,8 @@ impl MapState {
             if let Some(w) = self.course.waypoints.get_mut(i) {
                 *w = p;
             }
-        } else if travelled > DRAG_THRESHOLD {
+        } else if travelled > DRAG_THRESHOLD && !drag_draws(self.tools.tool) {
+            self.fresh_open = false;
             match screen {
                 MapScreen::Navigation => self.nav.drag(delta),
                 MapScreen::Attack => {
@@ -1025,6 +1188,7 @@ impl MapState {
 
     /// Mouse wheel: zoom around the cursor (`lines` > 0 = closer).
     pub fn wheel(&mut self, lines: f64) {
+        self.fresh_open = false;
         self.zoom(WHEEL_ZOOM.powf(lines), self.cursor);
     }
 
@@ -1142,10 +1306,71 @@ impl MapState {
         self.draw_pending(&mut c, &p);
         if screen == MapScreen::Navigation {
             self.draw_scale(&mut c);
+            self.draw_title(&mut c);
             self.draw_tool_help(&mut c);
         }
         self.draw_frame(&mut c, &p, screen, snap);
+        self.draw_tool_cursor(&mut c);
         Some((c.into_image(), complete))
+    }
+
+    /// "NAVIGATION MAP" at the chart's top left for a moment after opening (observed).
+    fn draw_title(&self, c: &mut Canvas) {
+        if self
+            .opened_at
+            .is_none_or(|t| t.elapsed().as_secs_f64() > TITLE_SECONDS)
+        {
+            return;
+        }
+        let r = self.chart_rect_now();
+        let ls = self.layout_scale();
+        let text = self.messages.text(menu_id::TITLE, "NAVIGATION MAP");
+        let text = text.split(';').next().unwrap_or(text).trim();
+        let font = self.art.font.as_ref();
+        let at = DVec2::new(r[0] + 24.0 * ls, r[1] + 18.0 * ls);
+        chart_text(c, font, at, text, SCALE_INK, self.text_scale() * 1.5);
+    }
+
+    /// The picture of the tool in hand (`Menu/MouseCurs`), drawn at the cursor with its
+    /// hot spot; the window's own cursor is hidden meanwhile ([`MapState::take_cursor_change`]).
+    fn draw_tool_cursor(&self, c: &mut Canvas) {
+        let (Some(cursor), Some((art, (xo, yo)))) = (self.cursor, self.tool_cursor()) else {
+            return;
+        };
+        let centre = cursor - DVec2::new(*xo, *yo)
+            + DVec2::new(f64::from(art.width), f64::from(art.height)) * 0.5;
+        blit_tinted(c, art, centre, 1.0, [255, 255, 255, 255]);
+    }
+
+    /// The tool picture in hand, if any (no tool: the window's cursor).
+    fn tool_cursor(&self) -> Option<&(Art, (f64, f64))> {
+        self.screen?;
+        let name = match self.tools.tool {
+            Tool::Pan => return None,
+            Tool::Mark => "Pencil",
+            Tool::Ruler => "Line",
+            Tool::Compass => "Compass",
+            Tool::Course => "Course",
+            Tool::Protractor => "Protractor",
+            Tool::Speed => "Square",
+            Tool::Delete => "Eraser",
+        };
+        self.art.cursors.get(name)
+    }
+
+    /// Whether the window's cursor should now be shown, if that changed since the last
+    /// call (hidden while a tool picture stands in for it).
+    pub fn take_cursor_change(&mut self) -> Option<bool> {
+        let hide = self.tool_cursor().is_some();
+        (hide != self.cursor_hidden).then(|| {
+            self.cursor_hidden = hide;
+            !hide
+        })
+    }
+
+    /// The window's cursor was shown again from outside (the menu).
+    pub fn reset_cursor(&mut self) {
+        self.cursor_hidden = false;
     }
 
     /// Text scale of the navigation map: the layout's font size on screen.
@@ -1190,8 +1415,9 @@ impl MapState {
             };
             let t = f64::from(cover.land[i]) / 255.0;
             let ink = f64::from(cover.ink[i]) / 255.0 * f64::from(COAST_INK[3]) / 255.0;
+            let (sea, land) = relief_tints(cover.relief[i]);
             for k in 0..3 {
-                let tint = SEA_TINT[k] * (1.0 - t) + LAND_TINT[k] * t;
+                let tint = sea[k] * (1.0 - t) + land[k] * t;
                 let v = (f64::from(base[k]) * tint).min(255.0);
                 let v = v * (1.0 - ink) + f64::from(COAST_INK[k]) * ink;
                 pixels[i * 4 + k] = v.round() as u8;
@@ -1206,21 +1432,19 @@ impl MapState {
         let size = DVec2::new(f64::from(width), f64::from(height));
         let ts = self.text_scale();
         let font = self.art.font.as_ref();
+        // No graticule: the observed chart shows the naval grid only (and the prime
+        // meridian and equator).
         let detail = GridDetail::at(zoom, self.settings.nav.krieg_zoom);
-        // The graticule only far out: the observed chart at 500 m shows none.
-        if detail == GridDetail::Squares {
-            draw_graticule(
-                &mut c,
-                &self.nav,
-                &self.frame,
-                size,
-                (rect[0], rect[1], rect[2], rect[3]),
-                220.0 * self.layout_scale(),
-                font,
-                ts * 0.85,
-            );
-        }
-        draw_naval_grid(&mut c, &self.nav, &self.frame, size, detail, font, ts, 1.0);
+        draw_naval_grid(
+            &mut c,
+            &self.nav,
+            &self.frame,
+            size,
+            detail,
+            font,
+            ts,
+            self.layout_scale(),
+        );
         self.draw_goal(&mut c, size);
         if zoom <= self.settings.nav.city_zoom * 1.01 {
             self.draw_places(&mut c, size);
@@ -1306,22 +1530,23 @@ impl MapState {
                 font,
                 s + DVec2::new(dot + 1.0, -th * 0.5),
                 &place.name,
-                PLACE,
+                if place.enemy { PLACE_ENEMY } else { PLACE },
                 ts,
             );
         }
     }
 
-    /// The scale bar at the chart's lower left: a black bar in five parts, each labelled
-    /// in km (observed: `0 25 50 75 100 125 KM` at 500 m per layout pixel).
+    /// The scale bar at the chart's lower left: 250 layout pixels (one large square of the
+    /// fine net) in five parts, labelled in whole units: metres up to 10 km, else km
+    /// (observed: `0 25 50 75 100 125 KM` at 500 m per layout pixel, `0 3 5 8 10 13 KM` at
+    /// 50, `0 1000 2000 3000 4000 5000 M` at 20).
     fn draw_scale(&self, c: &mut Canvas) {
         let r = self.chart_rect_now();
         let ls = self.layout_scale();
         let ts = self.text_scale();
         let font = self.art.font.as_ref();
-        // About 250 layout pixels in five round parts.
-        let part = scale_part(self.nav_zoom() * 250.0 / 5.0);
-        let part_px = part / self.nav.mpp;
+        let part = self.nav_zoom() * 250.0 / 5.0;
+        let part_px = 50.0 * ls;
         let x0 = r[0] + 27.0 * ls;
         // Observed at 1024 × 768: the bar from x 27, y 605 (51 layout pixels above the
         // chart's bottom).
@@ -1338,29 +1563,25 @@ impl MapState {
             thick as i32,
             SCALE_INK,
         );
-        let km = part >= 1000.0;
-        let unit = if km {
+        let (labels, unit) = scale_labels(part);
+        let unit = if unit == "KM" {
             // The entry carries a comment after `;` ("KM;kilometers").
             let t = self.messages.text(menu_id::KM, "KM");
             t.split(';').next().unwrap_or(t).trim().to_string()
         } else {
-            "M".to_string()
+            unit.to_string()
         };
-        for k in 0..=5 {
-            let v = part * f64::from(k);
-            let mut text = if km {
-                format!("{}", (v / 1000.0 * 100.0).round() / 100.0)
-            } else {
-                format!("{v:.0}")
-            };
-            if k == 5 {
-                text = format!("{text} {unit}");
-            }
-            let x = x0 + part_px * f64::from(k);
+        for (k, text) in labels.iter().enumerate() {
+            let x = x0 + part_px * k as f64;
             let w = if k == 0 {
                 0.0
             } else {
-                chart_text_width(font, &text.replace(&format!(" {unit}"), ""), ts) * 0.5
+                chart_text_width(font, text, ts) * 0.5
+            };
+            let text = if k == 5 {
+                format!("{text} {unit}")
+            } else {
+                text.clone()
             };
             chart_text(
                 c,
@@ -1608,6 +1829,10 @@ impl MapState {
         }
     }
 
+    /// The plotted course, as observed: thin black legs, a small flag at each waypoint with
+    /// two lines over it, the time still to go at the present speed (`hh:mm`, "N/A" while
+    /// stopped) over the distance along the course (`204KM`); while plotting, the newest
+    /// waypoint's text red and a compass card round it.
     fn draw_course(&self, c: &mut Canvas, p: &Plot) {
         let wps = &self.course.waypoints;
         if wps.is_empty() {
@@ -1615,36 +1840,98 @@ impl MapState {
         }
         let to = |q: DVec2| p.cam.to_screen(q, p.size);
         let next = self.course.next.min(wps.len());
-        // Passed legs dim, the leg from the boat and the remaining legs solid.
         for i in 1..next {
-            c.line(to(wps[i - 1]), to(wps[i]), 1.5, COURSE_DONE);
+            c.line(to(wps[i - 1]), to(wps[i]), 1.0, COURSE_DONE);
         }
+        let ts = self.text_scale();
+        let font = self.art.font.as_ref();
+        let th = chart_text_height(font, ts);
+        let km = {
+            let t = self.messages.text(menu_id::KM, "KM");
+            t.split(';').next().unwrap_or(t).trim().to_string()
+        };
+        let na = {
+            let t = self.messages.text(menu_id::NOT_AVAILABLE, "N/A");
+            t.split(';').next().unwrap_or(t).trim().to_string()
+        };
         let mut from = self.own.map(|o| o.pos);
         let speed = self.own.map_or(0.0, |o| o.speed);
         let mut dist = 0.0;
+        let newest = wps.len() - 1;
         for (i, w) in wps.iter().enumerate() {
             let s = to(*w);
-            if i >= next {
-                if let Some(f) = from {
-                    if i == next && !self.course.following {
-                        c.dashed_line(to(f), s, 2.0, 8.0, 5.0, COURSE);
-                    } else {
-                        c.line(to(f), s, 2.0, COURSE);
-                    }
-                    dist += (*w - f).length();
-                }
-                from = Some(*w);
-                c.circle(s, 5.0, 2.0, COURSE);
-                let eta = if speed > 0.3 {
-                    duration_text(dist / speed)
-                } else {
-                    "-".into()
-                };
-                let text = format!("{} {} {eta}", i + 1, distance_text(dist));
-                c.label(s.x as i32 + 8, s.y as i32 - 4, &text, COURSE, LABEL_BACK, 1);
-            } else {
-                c.circle(s, 4.0, 1.0, COURSE_DONE);
+            if i < next {
+                c.circle(s, 3.0, 1.0, COURSE_DONE);
+                continue;
             }
+            if let Some(f) = from {
+                c.line(to(f), s, 1.0, COURSE);
+                dist += (*w - f).length();
+            }
+            from = Some(*w);
+            let laying = self.course.plotting && i == newest;
+            if laying {
+                self.compass_card(c, s, ts);
+            }
+            // The flag at the point: a short staff and a pennant to the right; the
+            // distance beside it, the time over that (observed).
+            let k = ts.max(1.0);
+            let top = s - DVec2::new(0.0, 7.0 * k);
+            c.line(s, top, 1.0, COURSE);
+            c.fill_convex(
+                &[
+                    top,
+                    top + DVec2::new(6.0 * k, 2.5 * k),
+                    top + DVec2::new(0.0, 5.0 * k),
+                ],
+                COURSE,
+            );
+            let time = if speed > MOVING {
+                let minutes = (dist / speed / 60.0).round() as u64;
+                format!("{:02}:{:02}", minutes / 60, minutes % 60)
+            } else {
+                na.clone()
+            };
+            let color = if laying { PENDING } else { COURSE };
+            let d = format!("{:.0}{km}", dist / 1000.0);
+            let x = s.x + 7.0 * k;
+            chart_text(c, font, DVec2::new(x, s.y - th), &d, color, ts);
+            let tx = x + (chart_text_width(font, &d, ts) - chart_text_width(font, &time, ts)) * 0.5;
+            chart_text(c, font, DVec2::new(tx, s.y - 2.0 * th), &time, color, ts);
+        }
+    }
+
+    /// The compass card round the waypoint being laid: a translucent grey disc with the
+    /// points written turned about (S at the top, N at the bottom, E left, W right), as
+    /// observed.
+    fn compass_card(&self, c: &mut Canvas, s: DVec2, ts: f64) {
+        let r = 34.0 * ts.max(1.0);
+        c.disc(s, r, CARD);
+        c.circle(s, r, 1.0, [90, 90, 90, 120]);
+        let font = self.art.font.as_ref();
+        for (text, dir) in [
+            ("S", DVec2::new(0.0, -1.0)),
+            ("N", DVec2::new(0.0, 1.0)),
+            ("E", DVec2::new(-1.0, 0.0)),
+            ("W", DVec2::new(1.0, 0.0)),
+        ] {
+            let at = s + dir * (r - 7.0 * ts.max(1.0));
+            let w = chart_text_width(font, text, ts);
+            let h = chart_text_height(font, ts);
+            chart_text(
+                c,
+                font,
+                at - DVec2::new(w, h) * 0.5,
+                text,
+                [60, 60, 60, 200],
+                ts,
+            );
+        }
+        for k in 0..16 {
+            let a = f64::from(k) * std::f64::consts::TAU / 16.0;
+            let d = DVec2::new(a.sin(), a.cos());
+            let inner = if k % 4 == 0 { r - 4.0 } else { r - 2.5 };
+            c.line(s + d * inner, s + d * r, 1.0, [70, 70, 70, 160]);
         }
     }
 
@@ -1821,8 +2108,27 @@ impl MapState {
                 s + fwd_s * (l * 0.55) - side * b,
             ];
             c.fill_convex(&hull, OWN);
+        } else if screen == MapScreen::Navigation {
+            // As observed: a black ring with a short fading line astern, inside a blue
+            // ring while zoomed out (from `Maps.cfg` `HarborZoom` up; *ours*).
+            let k = self.layout_scale().max(1.0);
+            let tail = 9.0 * k;
+            for j in 0..6 {
+                let (t0, t1) = (f64::from(j) / 6.0, f64::from(j + 1) / 6.0);
+                let a = (200.0 * (1.0 - t0)) as u8;
+                c.line(
+                    s - fwd_s * tail * t0,
+                    s - fwd_s * tail * t1,
+                    2.0,
+                    [60, 64, 66, a],
+                );
+            }
+            if self.nav_zoom() >= self.settings.nav.harbor_zoom * 0.99 {
+                c.circle(s, 7.0 * k, 1.5, OWN_MARK);
+            }
+            c.circle(s, 5.5 * k, 1.2, [20, 20, 24, 235]);
         } else {
-            // Ringed dot with an arrow (as on the original's chart).
+            // Ringed dot (the attack map).
             let k = f64::from(p.scale);
             c.circle(s, 6.0 * k, 1.5, OWN);
             c.disc(s, 2.5 * k, OWN);
@@ -1831,69 +2137,59 @@ impl MapState {
         // attack map.
         let start = s + fwd_s * (length_px * 0.5).max(6.0);
         match screen {
-            // A short line ahead, as observed.
-            MapScreen::Navigation => {
-                let reach = 8.0 * self.layout_scale().max(1.0);
-                c.line(start, start + fwd_s * reach, 1.5, OWN);
-            }
+            // No heading line on the navigation map (observed; the course line leaves the
+            // ring).
+            MapScreen::Navigation => {}
             MapScreen::Attack => {
                 c.dashed_line(start, start + fwd_s * p.size.length(), 1.5, 10.0, 6.0, OWN);
             }
         }
     }
 
-    fn draw_drawings(&self, c: &mut Canvas, p: &Plot, info: &MissionInfo) {
+    /// The tools' ink: the newest drawing red, as it was made; earlier ones black lines
+    /// with grey writing (observed).
+    fn ink(&self, newest: bool) -> Ink<'_> {
+        Ink {
+            font: self.art.pencil.as_ref().or(self.art.font.as_ref()),
+            scale: self.text_scale(),
+            line: if newest { PENDING } else { DRAW },
+            text: if newest { PENDING } else { DRAW_TEXT },
+        }
+    }
+
+    fn draw_drawings(&self, c: &mut Canvas, p: &Plot, _info: &MissionInfo) {
         let to = |q: DVec2| p.cam.to_screen(q, p.size);
-        let pencil = self.art.pencil.as_ref();
-        let pencil_scale = self.text_scale();
         let mut marks = 0u32;
-        for d in &self.drawings {
+        let last = self.drawings.len().saturating_sub(1);
+        for (i, d) in self.drawings.iter().enumerate() {
+            let ink = self.ink(i == last && self.tools.pending.is_empty());
             match *d {
                 Drawing::Mark(f) => {
-                    // A pencil cross labelled `Mark <n>` (string 2254) and its time.
+                    // A small black X with a red `Mark <n>` (string 2254) beside it, no time
+                    // (observed).
                     marks += 1;
                     let s = to(f.pos);
-                    let k = 5.0 * pencil_scale.max(1.0);
-                    c.line(s - DVec2::splat(k), s + DVec2::splat(k), 2.0, PENCIL);
-                    c.line(s + DVec2::new(-k, k), s + DVec2::new(k, -k), 2.0, PENCIL);
-                    let t = info.time_at(f.time);
+                    let k = 3.5 * ink.scale.max(1.0);
+                    c.line(s - DVec2::splat(k), s + DVec2::splat(k), 1.5, DRAW);
+                    c.line(s + DVec2::new(-k, k), s + DVec2::new(k, -k), 1.5, DRAW);
                     let n = marks.to_string();
-                    let text = format!(
-                        "{} {:02}:{:02}",
-                        self.messages.line(menu_id::MARK, "Mark %d", &[n.as_str()]),
-                        t.hour,
-                        t.minute
-                    );
-                    chart_text(
-                        c,
-                        pencil,
-                        s + DVec2::new(k + 3.0, -k - 2.0 - chart_text_height(pencil, pencil_scale)),
-                        &text,
-                        PENCIL,
-                        pencil_scale,
-                    );
+                    let text = self.messages.line(menu_id::MARK, "Mark %d", &[n.as_str()]);
+                    let at = s + DVec2::new(k + 3.0, -ink.height() * 0.5);
+                    chart_text(c, ink.font, at, &text, PENDING, ink.scale);
                 }
-                Drawing::Ruler(a, b) => ruler(c, to(a), to(b), a, b, DRAW),
+                Drawing::Ruler(a, b) => ruler(c, ink, to(a), to(b), a, b),
                 Drawing::Circle(centre, edge) => {
                     let r = (edge - centre).length();
-                    c.circle(to(centre), r / p.cam.mpp, 1.5, DRAW);
-                    c.line(to(centre), to(edge), 1.0, DRAW);
-                    let m = (to(centre) + to(edge)) * 0.5;
-                    c.label(
-                        m.x as i32 + 4,
-                        m.y as i32 + 4,
-                        &distance_text(r),
-                        DRAW,
-                        LABEL_BACK,
-                        1,
-                    );
+                    dividers(c, ink, to(centre), to(edge), r, p.cam.mpp);
                 }
-                Drawing::Protractor(t, a, o) => protractor(c, to(t), to(a), to(o), t, a, o, DRAW),
+                Drawing::Protractor(t, a, o) => {
+                    protractor(c, ink, ink.line, to(t), to(a), to(o));
+                }
                 Drawing::Speed(a, b) => {
                     let (sa, sb) = (to(a.pos), to(b.pos));
-                    c.line(sa, sb, 2.0, DRAW);
-                    c.disc(sa, 3.0, DRAW);
-                    c.disc(sb, 3.0, DRAW);
+                    c.line(sa, sb, 1.0, ink.line);
+                    c.disc(sa, 2.0, ink.line);
+                    c.disc(sb, 2.0, ink.line);
                     if let Some((speed, course)) = speed_course(a, b) {
                         let text = format!(
                             "{:.1} kn {:03.0} ({})",
@@ -1901,47 +2197,34 @@ impl MapState {
                             deg(course),
                             duration_text(b.time - a.time)
                         );
-                        c.label(sb.x as i32 + 8, sb.y as i32 + 4, &text, DRAW, LABEL_BACK, 1);
+                        ink.write(c, sb + DVec2::new(8.0, 4.0), &text);
                     }
                 }
             }
         }
     }
 
-    /// The drawing in progress, rubber-banded to the cursor.
+    /// The drawing in progress, rubber-banded to the cursor, in red.
     fn draw_pending(&self, c: &mut Canvas, p: &Plot) {
         let (Some(first), Some(cursor)) = (self.tools.pending.first(), self.cursor) else {
             return;
         };
         let to = |q: DVec2| p.cam.to_screen(q, p.size);
         let cur = p.cam.to_plane(cursor, p.size);
+        let ink = self.ink(true);
         match self.tools.tool {
-            Tool::Ruler => ruler(c, to(first.pos), cursor, first.pos, cur, PENDING),
+            Tool::Ruler => ruler(c, ink, to(first.pos), cursor, first.pos, cur),
             Tool::Compass => {
                 let r = (cur - first.pos).length();
-                c.circle(to(first.pos), r / p.cam.mpp, 1.0, PENDING);
-                c.line(to(first.pos), cursor, 1.0, PENDING);
-                c.label(
-                    cursor.x as i32 + 10,
-                    cursor.y as i32,
-                    &distance_text(r),
-                    DRAW,
-                    LABEL_BACK,
-                    1,
-                );
+                dividers(c, ink, to(first.pos), cursor, r, p.cam.mpp);
             }
+            // The first arm, once placed, black; the arm being swung red (observed).
             Tool::Protractor => match self.tools.pending.get(1) {
-                Some(ahead) => protractor(
-                    c,
-                    to(first.pos),
-                    to(ahead.pos),
-                    cursor,
-                    first.pos,
-                    ahead.pos,
-                    cur,
-                    PENDING,
-                ),
-                None => c.line(to(first.pos), cursor, 1.5, PENDING),
+                Some(ahead) => protractor(c, ink, DRAW, to(first.pos), to(ahead.pos), cursor),
+                None => {
+                    c.line(to(first.pos), cursor, 1.0, PENDING);
+                    arrowhead(c, to(first.pos), cursor, 9.0, PENDING);
+                }
             },
             Tool::Speed => {
                 c.line(to(first.pos), cursor, 1.5, PENDING);
@@ -2221,34 +2504,102 @@ fn symbol(c: &mut Canvas, s: DVec2, kind: UnitKind, alive: bool, color: Rgba, sc
     );
 }
 
-/// A line with its length and bearing at the middle.
-fn ruler(c: &mut Canvas, sa: DVec2, sb: DVec2, a: DVec2, b: DVec2, color: Rgba) {
-    c.line(sa, sb, 1.5, color);
-    c.disc(sa, 2.5, color);
-    let (r, brg) = range_bearing(a, b);
-    let m = (sa + sb) * 0.5;
-    let text = format!("{} {:03.0}", distance_text(r), deg(brg));
-    c.label(m.x as i32 + 6, m.y as i32 + 6, &text, DRAW, LABEL_BACK, 1);
+/// Whether a drag with `tool` draws (ruler, dividers) rather than pans.
+fn drag_draws(tool: Tool) -> bool {
+    matches!(tool, Tool::Ruler | Tool::Compass)
 }
 
-/// The protractor: target → ahead (its course) and target → observer, with the AOB.
-#[allow(clippy::too_many_arguments)]
-fn protractor(
-    c: &mut Canvas,
-    st: DVec2,
-    sa: DVec2,
-    so: DVec2,
-    t: DVec2,
-    a: DVec2,
-    o: DVec2,
-    color: Rgba,
-) {
-    c.line(st, sa, 2.0, color);
-    c.dashed_line(st, so, 1.5, 6.0, 4.0, color);
-    c.disc(st, 3.0, color);
-    let aob = angle_on_bow(t, a, o);
-    let text = format!("AOB {}", aob_text(aob));
-    c.label(st.x as i32 + 8, st.y as i32 + 8, &text, DRAW, LABEL_BACK, 1);
+/// An open arrowhead at `tip`, pointing away from `from` (as observed on the dividers'
+/// radius and the protractor's arms).
+fn arrowhead(c: &mut Canvas, from: DVec2, tip: DVec2, len: f64, color: Rgba) {
+    let d = (tip - from).normalize_or_zero();
+    if d == DVec2::ZERO {
+        return;
+    }
+    let side = DVec2::new(-d.y, d.x) * len * 0.45;
+    let back = tip - d * len;
+    c.line(tip, back + side, 1.0, color);
+    c.line(tip, back - side, 1.0, color);
+}
+
+/// How the tools write: the face, its scale, the line and text colours.
+#[derive(Clone, Copy)]
+struct Ink<'a> {
+    font: Option<&'a ChartFont>,
+    scale: f64,
+    line: Rgba,
+    text: Rgba,
+}
+
+impl Ink<'_> {
+    fn write(&self, c: &mut Canvas, at: DVec2, text: &str) {
+        chart_text(c, self.font, at, text, self.text, self.scale);
+    }
+
+    fn width(&self, text: &str) -> f64 {
+        chart_text_width(self.font, text, self.scale)
+    }
+
+    fn height(&self) -> f64 {
+        chart_text_height(self.font, self.scale)
+    }
+}
+
+/// The ruler's tick spacing (observed: a tick and label every 50 km).
+const RULER_TICK: f64 = 50_000.0;
+
+/// Kilometres with one decimal, as the ruler writes them (`0.0`, `43.5`, `50.0`).
+fn km_text(metres: f64) -> String {
+    format!("{:.1}", metres / 1000.0)
+}
+
+/// The ruler, as observed: a thin line, `0.0` at the start, the length in km at the end,
+/// a tick and its distance every 50 km.
+fn ruler(c: &mut Canvas, ink: Ink, sa: DVec2, sb: DVec2, a: DVec2, b: DVec2) {
+    c.line(sa, sb, 1.0, ink.line);
+    let len = (b - a).length();
+    let d = (sb - sa).normalize_or_zero();
+    let side = DVec2::new(-d.y, d.x);
+    let h = ink.height();
+    ink.write(c, sa + DVec2::new(4.0, -h - 2.0), "0.0");
+    let mut k = 1.0;
+    while k * RULER_TICK < len - 1.0 {
+        let at = sa + (sb - sa) * (k * RULER_TICK / len);
+        c.line(at - side * 3.0, at + side * 3.0, 1.0, ink.line);
+        ink.write(c, at + DVec2::new(4.0, -h - 2.0), &km_text(k * RULER_TICK));
+        k += 1.0;
+    }
+    ink.write(c, sb + DVec2::new(6.0, -h * 0.5), &km_text(len));
+}
+
+/// The dividers, as observed: the circle, a radius line with an arrowhead at the rim, a
+/// cross at the centre and the radius in km beside it.
+fn dividers(c: &mut Canvas, ink: Ink, sc: DVec2, se: DVec2, radius: f64, mpp: f64) {
+    c.circle(sc, radius / mpp, 1.0, ink.line);
+    c.line(sc, se, 1.0, ink.line);
+    arrowhead(c, sc, se, 8.0, ink.line);
+    c.line(sc - DVec2::X * 3.0, sc + DVec2::X * 3.0, 1.0, ink.line);
+    c.line(sc - DVec2::Y * 3.0, sc + DVec2::Y * 3.0, 1.0, ink.line);
+    let text = km_text(radius);
+    let at = sc - DVec2::new(ink.width(&text) + 6.0, ink.height() * 0.5);
+    ink.write(c, at, &text);
+}
+
+/// The protractor, as observed: two arms from the corner (the first click) with open
+/// arrowheads, and the angle between them at the corner with a small mark.
+fn protractor(c: &mut Canvas, ink: Ink, first_arm: Rgba, st: DVec2, sa: DVec2, so: DVec2) {
+    c.line(st, sa, 1.0, first_arm);
+    arrowhead(c, st, sa, 9.0, first_arm);
+    c.line(st, so, 1.0, ink.line);
+    arrowhead(c, st, so, 9.0, ink.line);
+    let (u, v) = ((sa - st).normalize_or_zero(), (so - st).normalize_or_zero());
+    if u == DVec2::ZERO || v == DVec2::ZERO {
+        return;
+    }
+    // The mark: a short chord between the arms near the corner.
+    c.line(st + u * 7.0, st + v * 7.0, 1.0, ink.text);
+    let angle = u.dot(v).clamp(-1.0, 1.0).acos().to_degrees();
+    ink.write(c, st + DVec2::new(3.0, 2.0), &format!("{angle:.0}°"));
 }
 
 /// Bilinear RGBA sample of an image at texture coordinates `u`, `v` (0..1).
@@ -2297,18 +2648,30 @@ fn blit_tinted(c: &mut Canvas, img: &Art, centre: DVec2, scale: f64, tint: Rgba)
     }
 }
 
-/// One part of the scale bar: the largest 1, 2, 2.5 or 5 × 10ⁿ metres not above `x`
-/// (observed: 25 km parts at 500 m per layout pixel).
-fn scale_part(x: f64) -> f64 {
-    if !(x.is_finite() && x > 1.0) {
-        return 1.0;
+/// The sea and land tints over the paper at relief byte `v` (`map_terrain`): the sea
+/// darkens with depth, the land browns with height (observed on the original's chart;
+/// the curves are ours).
+fn relief_tints(v: u8) -> ([f64; 3], [f64; 3]) {
+    let sea_level = f64::from(crate::map_terrain::SEA_LEVEL_RELIEF);
+    let v = f64::from(v);
+    let deep = ((sea_level - v) / sea_level).clamp(0.0, 1.0).powf(1.5);
+    let high = ((v - sea_level) / HILL_RELIEF).clamp(0.0, 1.0);
+    let mut sea = [0.0; 3];
+    let mut land = [0.0; 3];
+    for k in 0..3 {
+        sea[k] = SEA_TINT[k] + (DEEP_TINT[k] - SEA_TINT[k]) * deep;
+        land[k] = LAND_TINT[k] + (HILL_TINT[k] - LAND_TINT[k]) * high;
     }
-    let p = 10f64.powf(x.log10().floor());
-    let m = x / p;
-    p * [5.0, 2.5, 2.0, 1.0]
-        .into_iter()
-        .find(|&k| m >= k)
-        .unwrap_or(1.0)
+    (sea, land)
+}
+
+/// The scale bar's six labels for parts of `part` metres and their unit (`M` below a
+/// 10 km bar, else `KM`; whole numbers, halves rounded up as observed).
+fn scale_labels(part: f64) -> ([String; 6], &'static str) {
+    let metres = part * 5.0 < 10_000.0 - 1e-6;
+    let (div, unit) = if metres { (1.0, "M") } else { (1000.0, "KM") };
+    let labels = std::array::from_fn(|k| format!("{:.0}", (part * k as f64 / div).round()));
+    (labels, unit)
 }
 
 /// Symbol colour of a side.
@@ -2447,10 +2810,15 @@ mod tests {
         m.open(MapScreen::Navigation);
         m.tools.select(Tool::Course);
         let out = m.click(MapScreen::Navigation, DVec2::new(1000.0, 1000.0));
+        assert_eq!(out, MapOutput::default(), "laying does not report yet");
+        assert!(m.update(&snapshot(10)).commands.is_empty(), "nor steer");
+        // The right click ends the plotting.
+        let out = m.mouse_down(MouseButton::Right, DVec2::new(10.0, 10.0));
         assert_eq!(
             out.reports,
             vec!["NA: Following plotted course!".to_string()]
         );
+        assert_eq!(m.tools.tool, Tool::Pan);
         let out = m.update(&snapshot(20));
         assert!(
             matches!(out.commands.as_slice(), [Command::Course(b)] if (b.to_degrees() - 45.0).abs() < 1.0)
@@ -2474,6 +2842,32 @@ mod tests {
             assert!(complete);
             assert_eq!((img.width, img.height), (640, 400));
         }
+    }
+
+    #[test]
+    fn scale_bar_labels_follow_the_observed_rule() {
+        let labels = |zoom: f64| {
+            let (l, unit) = scale_labels(zoom * 250.0 / 5.0);
+            format!("{} {unit}", l.join(" "))
+        };
+        assert_eq!(labels(500.0), "0 25 50 75 100 125 KM");
+        assert_eq!(labels(50.0), "0 3 5 8 10 13 KM");
+        assert_eq!(labels(40.0), "0 2 4 6 8 10 KM");
+        assert_eq!(labels(20.0), "0 1000 2000 3000 4000 5000 M");
+        assert_eq!(labels(5.0), "0 250 500 750 1000 1250 M");
+        assert_eq!(labels(1.0), "0 50 100 150 200 250 M");
+        assert_eq!(labels(40000.0), "0 2000 4000 6000 8000 10000 KM");
+    }
+
+    #[test]
+    fn relief_shades_the_sea_by_depth_and_the_land_by_height() {
+        let (shallow, low) = relief_tints(46);
+        let (deep, _) = relief_tints(0);
+        let (_, high) = relief_tints(200);
+        assert_eq!(shallow, SEA_TINT);
+        assert_eq!(low, LAND_TINT);
+        assert_eq!(deep, DEEP_TINT);
+        assert_eq!(high, HILL_TINT);
     }
 
     #[test]

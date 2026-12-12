@@ -112,6 +112,29 @@ pub struct StormReload {
     pub depth: f64,
 }
 
+/// Water seeping into a boat rigged for silent running deep down, while its pumps are off
+/// (OAE: mod-pack documentation, clean-room rewrite, `oae/stiebler-4c-patch` and
+/// `oae/oae-edition-manual`: below about 100 m the boat slowly grows heavier and sinks
+/// when too slow for the planes to hold her). Stock has none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SilentSeepage {
+    /// Keel depth (m) below which water seeps in.
+    pub depth: f64,
+    /// Inflow at that depth for the whole boat (m³/s); it grows with √(keel / depth).
+    pub rate: f64,
+}
+
+impl SilentSeepage {
+    /// Inflow (m³/s) at `keel` depth (m): 0 at or above [`SilentSeepage::depth`].
+    pub fn inflow(&self, keel: f64) -> f64 {
+        if keel <= self.depth || self.depth <= 0.0 {
+            0.0
+        } else {
+            self.rate.max(0.0) * (keel / self.depth).sqrt()
+        }
+    }
+}
+
 /// Everything a data set may tune (module docs). `Default` is stock.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tuning {
@@ -129,6 +152,8 @@ pub struct Tuning {
     pub hydrophone_deaf_on_snorkel: bool,
     /// Tube reloads stop near the surface in heavy weather (`None`: never).
     pub storm_reload: Option<StormReload>,
+    /// Water seeps in while rigged for silent running deep (`None`: never, stock).
+    pub silent_seepage: Option<SilentSeepage>,
 }
 
 impl Default for Tuning {
@@ -141,6 +166,7 @@ impl Default for Tuning {
             torpedo: TorpedoTuning::default(),
             hydrophone_deaf_on_snorkel: false,
             storm_reload: None,
+            silent_seepage: None,
         }
     }
 }
@@ -164,7 +190,18 @@ mod tests {
         assert_eq!(t.equipment_repair_factor, 1.0);
         assert!(t.torpedo.failure_periods.is_empty() && !t.torpedo.wave_depth_failure);
         assert_eq!(t.torpedo.wave_failure_chance(1.0, 15.0, 0.1), 0.0);
-        assert!(t.storm_reload.is_none());
+        assert!(t.storm_reload.is_none() && t.silent_seepage.is_none());
+    }
+
+    #[test]
+    fn seepage_grows_with_depth() {
+        let s = SilentSeepage {
+            depth: 100.0,
+            rate: 0.001,
+        };
+        assert_eq!(s.inflow(80.0), 0.0);
+        assert_eq!(s.inflow(100.0), 0.0);
+        assert!((s.inflow(400.0) - 0.002).abs() < 1e-12);
     }
 
     #[test]

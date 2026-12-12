@@ -26,7 +26,7 @@
 //! | [`ui2d`] | 2D interface layer input ([`UiFrame`], [`UiCommand`]) drawn over the tonemapped frame |
 //! | [`demo`] | Procedural test scene |
 //! | [`handle`] | Generational resource handles |
-//! | `renderer` | [`Renderer`]: uploads, frame passes, offscreen readback, window surfaces |
+//! | `renderer` | [`Renderer`]: uploads, frame passes, offscreen readback, window surfaces, the secondary view ([`SecondaryView`]) |
 //!
 //! Typical use:
 //! ```no_run
@@ -58,6 +58,7 @@ pub mod demo;
 pub mod effects;
 pub mod exposure;
 pub mod handle;
+pub mod hullwater;
 pub mod import;
 pub mod interior;
 pub mod mipmap;
@@ -87,15 +88,17 @@ pub use effects::{
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
+pub use hullwater::{HullWater, HullWaterFrame};
 pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
     InteriorView, PreparedInterior,
 };
-pub use ocean::{OceanCascade, OceanFrame, OceanInputError, OceanSettings};
+pub use ocean::{OceanCascade, OceanFrame, OceanInputError, OceanSettings, WaterLook};
 pub use renderer::{
     DrawInstance, FrameDesc, FrameStats, MAX_OUTPUT_SIZE, MaterialHandle, MaterialKind, MeshHandle,
     MeshKind, Renderer, RendererOptions, RgbaImage, TextureHandle, TextureKind, UploadedScene,
 };
+pub use renderer::{MAX_SECONDARY_SIZE, SecondaryView, SecondaryWorld};
 pub use scene::{
     AddressMode, AlphaMode, Background, ColorSpace, InstanceDesc, Lighting, MaterialDesc, MeshData,
     SceneDesc, SceneError, TextureData, TextureRef,

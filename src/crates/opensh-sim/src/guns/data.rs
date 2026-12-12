@@ -157,7 +157,57 @@ pub struct GunParams {
     pub table: RangeTable,
 }
 
+/// The bore (m) named in a library gun or shell name: a number followed by `mm`, `cm`, `in`
+/// or `inch` (`88mm_UDeck_Gun_High` 0.088, `2cmMK20` 0.02, `5in38_Mk21` 0.127,
+/// `4_7InchSingleN` 0.1194: an underscore between digits is the decimal point); `None` if
+/// the name has none.
+pub fn calibre_in_name(name: &str) -> Option<f64> {
+    let n = name.to_ascii_lowercase();
+    let b = n.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() && (i == 0 || !b[i - 1].is_ascii_digit()) {
+            let start = i;
+            while i < b.len()
+                && (b[i].is_ascii_digit()
+                    || ((b[i] == b'_' || b[i] == b'.')
+                        && b.get(i + 1).is_some_and(u8::is_ascii_digit)))
+            {
+                i += 1;
+            }
+            let value: f64 = n[start..i].replace('_', ".").parse().unwrap_or(0.0);
+            let rest = &n[i..];
+            let metres = if rest.starts_with("mm") {
+                value / 1000.0
+            } else if rest.starts_with("cm") {
+                value / 100.0
+            } else if rest.starts_with("in") {
+                value * 0.0254
+            } else {
+                0.0
+            };
+            if (0.005..0.5).contains(&metres) {
+                return Some(metres);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
 impl GunParams {
+    /// The gun's bore (m) from its library name, else from its shells' names
+    /// ([`calibre_in_name`]; *data*: the names carry it).
+    pub fn calibre(&self) -> Option<f64> {
+        calibre_in_name(&self.name).or_else(|| {
+            self.ammo
+                .iter()
+                .filter_map(|a| a.shell.as_ref())
+                .find_map(|s| calibre_in_name(&s.name))
+        })
+    }
+
     /// Seconds per round with a full magazine cycle: one-round clips `max(reload,
     /// round_interval)`, others the clip's rounds at `round_interval` plus the reload,
     /// spread over the clip.
@@ -410,7 +460,9 @@ impl GunLibrary {
                     .get(&format!("ammo_storage.{}.shell", kind.slot()))
                     .and_then(Value::as_id)
                     .and_then(|id| self.shells.get(&id.0).cloned());
-                (amount > 0).then_some(AmmoSlot {
+                // An empty slot with a shell is kept: the player's stock fills it
+                // (`stock`; the stock 8.8 cm magazine has 0 HE, `Basic.cfg` 160).
+                (amount > 0 || shell.is_some()).then_some(AmmoSlot {
                     kind,
                     shell,
                     amount,
@@ -532,6 +584,20 @@ pub(crate) fn f(t: &PropertyTree, key: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calibres_from_names() {
+        let c = |n: &str| calibre_in_name(n).map(|v| (v * 10_000.0).round() / 10_000.0);
+        assert_eq!(c("88mm_UDeck_Gun_High"), Some(0.088));
+        assert_eq!(c("2cmMK20"), Some(0.02));
+        assert_eq!(c("20mmGBSingle"), Some(0.02));
+        assert_eq!(c("5in38_Mk21"), Some(0.127));
+        assert_eq!(c("3in50_mk22"), Some(0.0762));
+        assert_eq!(c("4_7InchSingleN"), Some(0.1194));
+        assert_eq!(c("3InchSingle"), Some(0.0762));
+        assert_eq!(c("DeckGun"), None);
+        assert_eq!(GunParams::stand_in_ship_gun().calibre(), Some(0.1016));
+    }
 
     #[test]
     fn stand_ins_have_rates_and_tables() {

@@ -29,6 +29,7 @@ provenance and checks.
 | `rules-sim.md` | Simulation constants, contacts, crew AI, air strikes, effects. |
 | `rules-sensors.md` | Sensor detection coefficients. |
 | `asw-library.md` | Anti-submarine library: acoustic sets, depth charges, launchers, escort fits. |
+| `weapon-models.md` | Torpedo, depth-charge, hedgehog and aircraft-store models in the weapon libraries; how the game draws them. |
 | `rules-realism.md` | Difficulty presets and realism percentage. |
 | `rules-career.md` | Renown, ranks, medals, time, academy. |
 | `rules-crew.md` | Crew ranks, morale/fatigue, compartments, crew rosters. |

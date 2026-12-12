@@ -192,12 +192,37 @@ pub struct TubeView {
     /// This tube's own firing solution from the TDC (its own mouth and facing; without a
     /// salvo's fan offset); filled by the snapshot, `None` when empty or without a solution.
     pub solution: Option<crate::tdc::Solution>,
+    /// `[TORPEDO_TYPEn]` index of the loaded torpedo (the weapons screen's picture and
+    /// card), `None` when empty.
+    pub type_index: Option<i32>,
+}
+
+/// The torpedoes stowed outside the tubes, by `[TORPEDO_TYPEn]` index (the weapons
+/// screen, key I).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoresView {
+    /// Bow room reserve (`ForeResIntern`, then `ForeResExtra`).
+    pub fore_reserve: Vec<i32>,
+    /// Stern room reserve (`AftResIntern`).
+    pub aft_reserve: Vec<i32>,
+    /// External containers, bow group (`ForeResExtern`).
+    pub fore_external: Vec<i32>,
+    /// External containers, stern group (`AftResExtern`).
+    pub aft_external: Vec<i32>,
 }
 
 impl TubeView {
     /// The tube's solution is usable: within the gyro limit and the torpedo's range.
     pub fn solution_valid(&self) -> bool {
         self.solution.is_some_and(|s| s.gyro_ok && s.range_ok)
+    }
+}
+
+/// The `[TORPEDO_TYPEn]` index of a torpedo class.
+fn type_index(class: &UnitClass) -> Option<i32> {
+    match &class.params {
+        ClassParams::Torpedo(p) => Some(p.type_index),
+        _ => None,
     }
 }
 
@@ -225,8 +250,8 @@ pub struct WeaponsConfig {
     /// Mission date (`YYYYMMDD`) for the dated failure rates; `None` = no dated failures
     /// (the game sets it from the mission, like `finish_scenario`'s date).
     pub date: Option<u32>,
-    /// Factor on reload times (1 = the data's times; `RealisticReload` off may shorten
-    /// them, amount Unknown).
+    /// Extra factor on reload times (tests, mods; 1 = the times of `RealisticReload`
+    /// on or off, see [`QUICK_RELOAD_FACTOR`]).
     pub reload_factor: f64,
 }
 
@@ -249,6 +274,8 @@ struct Tube {
     /// Torpedo being loaded (index into kinds) and the work left in seconds at the normal
     /// rate (it runs down at crew efficiency × tube health per second).
     reloading: Option<(usize, f64)>,
+    /// Order in which the reloads were started (the room works on the oldest first).
+    reload_order: u64,
 }
 
 /// The torpedo system of one boat.
@@ -260,8 +287,13 @@ struct Launcher {
     /// Internal reserves of the bow and stern rooms (indices into kinds).
     fore_reserve: Vec<usize>,
     aft_reserve: Vec<usize>,
+    /// External containers (indices into kinds); shown, not yet transferred.
+    fore_external: Vec<usize>,
+    aft_external: Vec<usize>,
     fore_reload_seconds: f64,
     aft_reload_seconds: f64,
+    /// Next value of [`Tube::reload_order`].
+    next_order: u64,
 }
 
 /// Weapons table: one row per unit.
@@ -322,21 +354,42 @@ impl WeaponsState {
                     ClassParams::Torpedo(p) => Some(&p.guidance),
                     _ => None,
                 });
+                let ahead: f64 = l
+                    .tubes
+                    .iter()
+                    .filter(|o| o.stern == t.stern && o.reload_order < t.reload_order)
+                    .filter_map(|o| o.reloading.map(|(_, w)| w))
+                    .sum();
                 TubeView {
                     index: i as u8,
                     stern: t.stern,
                     loaded: t.loaded.map(|k| l.kinds[k].name.clone()),
-                    reload_seconds: t
-                        .reloading
-                        .map_or(0.0, |(_, w)| if rate > 0.0 { w / rate } else { w }),
+                    reload_seconds: t.reloading.map_or(0.0, |(_, w)| {
+                        if rate > 0.0 { (w + ahead) / rate } else { w }
+                    }),
                     reload_stopped: t.reloading.is_some() && rate <= 0.0,
                     guidance: guidance.map(Guidance::kind),
                     pattern_legs: guidance.map(Guidance::leg_options).unwrap_or_default(),
                     torpedo_speed: None,
                     solution: None,
+                    type_index: t.loaded.and_then(|k| type_index(&l.kinds[k])),
                 }
             })
             .collect()
+    }
+
+    /// The torpedoes of a unit outside its tubes (empty for units without tubes).
+    pub fn stores(&self, id: UnitId) -> StoresView {
+        let Some(Some(l)) = self.launchers.get(id.index()) else {
+            return StoresView::default();
+        };
+        let types = |v: &[usize]| v.iter().filter_map(|&k| type_index(&l.kinds[k])).collect();
+        StoresView {
+            fore_reserve: types(&l.fore_reserve),
+            aft_reserve: types(&l.aft_reserve),
+            fore_external: types(&l.fore_external),
+            aft_external: types(&l.aft_external),
+        }
     }
 
     /// The torpedo loaded in a tube and where it leaves the boat (for the TDC).
@@ -381,6 +434,7 @@ impl WeaponsState {
 impl Launcher {
     fn new(fit: &SubmarineFit, reload_factor: f64) -> Self {
         // Whole ticks, as before the reload ran at a rate.
+        // The data's (realistic) times; `RealisticReload` off scales them in `start_reload`.
         let seconds = |s: f64| (s * reload_factor * TICKS_PER_SECOND as f64).round() * DT;
         let tubes = fit
             .tubes
@@ -390,6 +444,7 @@ impl Launcher {
                 stern: i >= fit.fore_tubes as usize,
                 loaded: *loaded,
                 reloading: None,
+                reload_order: 0,
             })
             .collect();
         Self {
@@ -397,13 +452,16 @@ impl Launcher {
             kinds: fit.kinds.clone(),
             fore_reserve: fit.fore_reserve.clone(),
             aft_reserve: fit.aft_reserve.clone(),
+            fore_external: fit.fore_external.clone(),
+            aft_external: fit.aft_external.clone(),
             fore_reload_seconds: seconds(fit.fore_reload_seconds),
             aft_reload_seconds: seconds(fit.aft_reload_seconds),
+            next_order: 0,
         }
     }
 
     /// Starts reloading an empty tube from its room's reserve, preferring `kind`.
-    fn start_reload(&mut self, tube: usize, kind: usize) {
+    fn start_reload(&mut self, tube: usize, kind: usize, realistic: bool) {
         let t = &self.tubes[tube];
         if t.loaded.is_some() || t.reloading.is_some() {
             return;
@@ -419,7 +477,14 @@ impl Launcher {
             .or(if reserve.is_empty() { None } else { Some(0) });
         if let Some(p) = pick {
             let k = reserve.remove(p);
+            let seconds = if realistic {
+                seconds
+            } else {
+                (seconds * QUICK_RELOAD_FACTOR * TICKS_PER_SECOND as f64).round() * DT
+            };
             self.tubes[tube].reloading = Some((k, seconds.max(DT)));
+            self.tubes[tube].reload_order = self.next_order;
+            self.next_order += 1;
         }
     }
 
@@ -427,7 +492,20 @@ impl Launcher {
     /// tubes that finished.
     fn tick_reloads(&mut self, rates: [f64; 2]) -> Vec<u8> {
         let mut done = Vec::new();
+        // One tube at a time per room: the oldest reload works, the others wait.
+        let oldest = |stern: bool, tubes: &[Tube]| {
+            tubes
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.stern == stern && t.reloading.is_some())
+                .min_by_key(|(_, t)| t.reload_order)
+                .map(|(i, _)| i)
+        };
+        let active = [oldest(false, &self.tubes), oldest(true, &self.tubes)];
         for (i, t) in self.tubes.iter_mut().enumerate() {
+            if active[usize::from(t.stern)] != Some(i) {
+                continue;
+            }
             if let Some((k, work)) = t.reloading {
                 let left = work - DT * rates[usize::from(t.stern)].max(0.0);
                 // Tolerance for the sum of 0.05 s steps.
@@ -443,6 +521,12 @@ impl Launcher {
         done
     }
 }
+
+/// GUESS (fitted): reload time with `RealisticReload` off as a fraction of the data's
+/// `load_time` x [`load::RELOAD_SECONDS_PER_UNIT`] time: 120 s / 792 s, so the stock medium
+/// boat (1.32) reloads a tube in 120 s at Normal crew efficiency, as observed in the original
+/// at the default realism (`notes/observed/sinking.md`). Other boats scale with their data.
+pub const QUICK_RELOAD_FACTOR: f64 = 120.0 / 792.0;
 
 /// Reload work (s) treated as finished (rounding of the per-tick steps).
 const RELOAD_EPSILON: f64 = 1e-9;
@@ -630,6 +714,7 @@ pub fn fire(
         ..
     } = *shot;
     let body = state.bodies[shooter.index()];
+    let realistic_reload = state.realism.realistic_reload;
     let Some(Some(launcher)) = state.weapons.launchers.get_mut(shooter.index()) else {
         return None;
     };
@@ -657,7 +742,7 @@ pub fn fire(
     let (speed, range) = params.setting(speed_setting)?;
     let stern = t.stern;
     launcher.tubes[tube as usize].loaded = None;
-    launcher.start_reload(tube as usize, kind);
+    launcher.start_reload(tube as usize, kind, realistic_reload);
 
     let launch_heading = if stern {
         body.heading + std::f64::consts::PI

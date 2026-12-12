@@ -20,11 +20,13 @@
 //! | [`script`] | The `--script` order syntax |
 //! | [`interp`] | Pose interpolation between two snapshots |
 //! | [`events`] | Event log text |
+//! | [`event_cam`] | The event camera: the torpedo picture-in-picture and torpedo icons |
 //! | [`messages`] | Officer message strings from the data |
 //! | [`game_hud`] | The original's HUD and station pages bound to the game (the default) |
 //! | [`hud`] | The interim text HUD and help drawn with the overlay canvas (`--overlay-hud`) |
 //! | [`interior`] | The boat's rooms: the station's room and eye point, mouse look, the gauges from the boat |
-//! | [`view`] | External, bridge, periscope and UZO cameras (camera-relative `f64` origin) |
+//! | [`view`] | External, bridge, gun, periscope and UZO cameras (camera-relative `f64` origin) |
+//! | [`station_eye`] | The bridge, deck gun and flak eyes from the boat model and the camera library |
 //! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |
 //! | [`tdc_panel`] | Attack-station notepad, actions → TDC commands, the TDC panel with per-tube solutions |
 //! | [`recognition_ui`] | Recognition manual: ship pages with silhouettes from the data |
@@ -41,6 +43,7 @@
 //! | [`map`] | Navigation map (F5) and attack map (F6); [`map_course`] the navigator, [`map_tools`] the plotting tools, [`map_view`] map geometry, [`map_terrain`] the chart, [`map_grid`] the naval grid and graticule, [`map_contacts`] the crew's contacts, [`map_style`] `Maps.cfg` and the map art, [`map_font`] the bitmap fonts, [`map_draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music; [`sound_map`] what plays when, [`unit_sounds`] a model's sound sources, [`speech`] the crew's reports as text and voice, [`music`] the music situation |
+//! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
 //! | [`window`] | Window mode (winit): menus, loading screen, game |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
 
@@ -52,6 +55,7 @@ pub mod config;
 pub mod controls;
 pub mod crew_ui;
 pub mod effects;
+pub mod event_cam;
 pub mod events;
 pub mod game_hud;
 pub mod guns_ui;
@@ -71,6 +75,7 @@ pub mod map_style;
 pub mod map_terrain;
 pub mod map_tools;
 pub mod map_view;
+pub mod memory;
 pub mod menu;
 pub mod messages;
 pub mod music;
@@ -86,6 +91,8 @@ pub mod sinking;
 pub mod sky;
 pub mod sound_map;
 pub mod speech;
+pub mod spotting;
+pub mod station_eye;
 pub mod tdc_panel;
 pub mod unit_sounds;
 pub mod view;

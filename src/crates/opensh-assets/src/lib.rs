@@ -9,6 +9,7 @@
 pub mod anim;
 pub mod frame;
 pub mod interior;
+pub mod lru;
 pub mod model;
 pub mod textures;
 pub mod unit;
@@ -19,7 +20,7 @@ pub use interior::{
 };
 pub use model::{
     AlphaMode, AssetCache, Funnel, MaterialAsset, MeshAsset, Model, ModelBuilder, ModelNode,
-    MountPoint, Part, Submesh,
+    MountPoint, Part, Submesh, Turret,
 };
 pub use textures::{TextureAsset, TextureLibrary};
 pub use unit::{UnitOptions, load_unit};

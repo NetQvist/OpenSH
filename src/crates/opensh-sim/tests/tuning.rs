@@ -157,3 +157,52 @@ fn shallow_torpedoes_fail_in_a_seaway() {
     state.set_realism(realism);
     assert_eq!(fails(&state, 2.0), 0);
 }
+
+#[test]
+fn silent_running_deep_seeps_water_with_the_tuning() {
+    use opensh_sim::tuning::SilentSeepage;
+    use opensh_sim::{Command, Order};
+    // A boat at 120 m keel, creeping at 1 m/s, rigged for silent running: with the seepage
+    // she grows heavier and sinks.
+    let deep = |tuning: Option<Tuning>| {
+        let (mut state, boat) = world(tuning);
+        state.bodies[boat.index()].position.y = -115.2;
+        let mut events = Vec::new();
+        let orders = [
+            Order {
+                unit: boat,
+                command: Command::Depth(120.0),
+            },
+            Order {
+                unit: boat,
+                command: Command::Speed(1.0),
+            },
+            Order {
+                unit: boat,
+                command: Command::SilentRunning(true),
+            },
+        ];
+        step(&mut state, &orders, &mut events);
+        run(&mut state, 180.0);
+        let water = state.damage.flooding(boat);
+        run(&mut state, 1620.0);
+        (water, -state.bodies[boat.index()].position.y)
+    };
+    let (dry, stock_depth) = deep(None);
+    let seepage = Tuning {
+        silent_seepage: Some(SilentSeepage {
+            depth: 100.0,
+            rate: opensh_sim::damage::SILENT_SEEPAGE_RATE,
+        }),
+        ..Tuning::default()
+    };
+    let (wet, tuned_depth) = deep(Some(seepage));
+    eprintln!(
+        "silent at 120 m: flooding after 3 min stock {dry:.4}, seepage {wet:.4}; depth after \
+         30 min stock {stock_depth:.1} m, seepage {tuned_depth:.1} m"
+    );
+    assert_eq!(dry, 0.0);
+    assert!(wet > 0.0);
+    // She sinks until the crew pumps anyway (20 m past the ordered depth, `physics`).
+    assert!(tuned_depth > stock_depth + 10.0);
+}

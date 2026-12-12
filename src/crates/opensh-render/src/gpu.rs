@@ -329,7 +329,7 @@ impl ExposureUniforms {
     }
 }
 
-/// `Ocean` uniform in `ocean.wgsl` (368 bytes).
+/// `Ocean` uniform in `ocean.wgsl` (432 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct OceanUniforms {
@@ -347,6 +347,13 @@ pub(crate) struct OceanUniforms {
     /// x: sub-grid slope variance, y: foam Jacobian threshold, z: whitecap coverage; w
     /// unused.
     pub micro: [f32; 4],
+    /// The water look (`ocean::WaterLook`): [0] lit body reflectance (rgb, linear, scaled
+    /// to the frame's light), w = weight of the smallest cascade's slopes in the shading
+    /// normal; [1] dark body reflectance, w = crest light strength; [2] reflectance
+    /// straight down, at grazing angles, Fresnel exponent, w = weight of the middle
+    /// cascade's slopes; [3] texture offset of
+    /// the camera in the turned copy of the smallest cascade (xy), cos and sin of its turn.
+    pub look: [[f32; 4]; 4],
 }
 
 /// `Effects` uniform in `effects.wgsl` (group 1 of the effects pass).
@@ -392,7 +399,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 48);
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 32);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
-        assert_eq!(std::mem::size_of::<OceanUniforms>(), 368);
+        assert_eq!(std::mem::size_of::<OceanUniforms>(), 432);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);
         assert_eq!(
             std::mem::size_of::<crate::effects::particles::ParticleRaw>(),

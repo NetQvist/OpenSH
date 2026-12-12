@@ -66,12 +66,19 @@ fn mul(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
 /// Clips a source rectangle to the texture and shrinks the destination by the same
 /// proportions (a crop running off the image is cut, not stretched). A negative source
 /// width or height mirrors the image (crops like `u, v, -1.0, 1.0` reuse one corner piece
-/// for the opposite corner); the result keeps the sign.
+/// for the opposite corner); the result keeps the sign. A mirrored span lying wholly
+/// before the texture's start wraps round to its far edge (the weapons page's bow-facing
+/// torpedo pictures crop `0, v, -1, h`: the whole row, mirrored).
 fn clip_source(src: Rect, dst: Rect, tw: f32, th: f32) -> Option<(Rect, Rect)> {
     fn axis(s0: f32, sw: f32, limit: f32) -> Option<(f32, f32, f32, f32)> {
         if sw == 0.0 {
             return None;
         }
+        let s0 = if sw < 0.0 && s0 <= 0.0 && s0 + sw < 0.0 {
+            s0 + limit
+        } else {
+            s0
+        };
         let (lo, hi) = if sw > 0.0 {
             (s0, s0 + sw)
         } else {
@@ -381,8 +388,20 @@ impl Ui {
         overrides: &HashMap<ItemId, Anchor>,
     ) -> DrawList {
         let mut list = DrawList::default();
+        // The last full page below: a ticker page on a smaller canvas sits in its corner.
+        let mut stage: Option<PagePlacement> = None;
         for &page in pages {
-            let placement = PagePlacement::new(&self.tree, page, viewport, overrides);
+            let mut placement = PagePlacement::new(&self.tree, page, viewport, overrides);
+            if let Some(st) = stage.as_ref().filter(|st| {
+                placement.mode == PageMode::Screen
+                    && placement.canvas.width < st.canvas.width
+                    && placement.canvas.height < st.canvas.height
+                    && self.has_ticker(page)
+            }) {
+                placement = PagePlacement::in_corner_of(&self.tree, page, st);
+            } else if placement.mode == PageMode::Screen {
+                stage = Some(placement.clone());
+            }
             let backdrop = (placement.mode == PageMode::Screen)
                 .then(|| backdrop(&self.tree, page))
                 .flatten();
@@ -459,6 +478,14 @@ impl Ui {
         list
     }
 
+    /// True if the page has a ticker text ([`TEXT_TICKER`]).
+    fn has_ticker(&self, page: NodeIndex) -> bool {
+        self.tree.subtree(page).into_iter().any(|n| {
+            let item = &self.tree.layout.items[n];
+            item.kind == ItemKind::StaticText && item.text_flags.unwrap_or(0) & TEXT_TICKER != 0
+        })
+    }
+
     /// Text colour: `Color` times the state colour (`StatesColors`, for interactive
     /// items falling back to `CmdStatesColors`). Bitmaps use `Color` alone: the state
     /// colours of icon buttons are black for "selectable" (`0xFF`), which only makes
@@ -471,6 +498,19 @@ impl Ui {
             None
         });
         match states {
+            // A text button with no bitmap shown (`Display=0`), a fully transparent `Color`
+            // and its own state colours: the colour hides only the bitmap. The optics'
+            // notepad labels (`Ship`, `Range`, ... over the card's rows) are such buttons
+            // and show their text (observed by an agent playing the original stock game,
+            // 2026-12-12: SHIP:, RANGE:, ANGLE ON BOW:, SPEED: on the UZO card).
+            Some(s)
+                if base[3] == 0
+                    && item.kind == ItemKind::Button
+                    && item.display == Some(0)
+                    && item.states_colors.is_some() =>
+            {
+                s[slot.min(3)].to_bytes()
+            }
             Some(s) => mul(base, s[slot.min(3)].to_bytes()),
             None => base,
         }
@@ -579,6 +619,10 @@ impl Ui {
             Display::Rotation if angle.rem_euclid(360.0) > 1e-3 => {
                 let size = [dst.w / scale, dst.h / scale];
                 let src = [crop_px.x, crop_px.y, crop_px.w, crop_px.h];
+                // A GPU-only interface may have freed the base's pixels.
+                if !self.textures.has_pixels(tex) {
+                    self.textures.restore_pixels(&self.vfs, tex);
+                }
                 if let Some(rot) = self.textures.rotated(tex, src, size, angle)
                     && let Some(r) = self.textures.get(rot)
                 {
@@ -722,7 +766,8 @@ impl Ui {
                     let period = (at.content.w / scale + width) / TICKER_SPEED;
                     let t = state.ticker_time().rem_euclid(period.max(1e-3));
                     style.shift_x = -t * TICKER_SPEED * scale;
-                    style.clip = Some(at.content);
+                    // The strip: the page's width, the line's own height.
+                    style.clip = Some(Rect::new(at.content.x, at.rect.y, at.content.w, at.rect.h));
                     style.flags &= !3;
                 } else if flags & TEXT_WRAP != 0 || kind == ItemKind::ScrollText {
                     style.flags |= TEXT_WRAP;
@@ -944,6 +989,16 @@ mod tests {
         .unwrap();
         assert_eq!(s, Rect::new(32.0, 0.0, -32.0, 8.0));
         assert_eq!(d, Rect::new(0.0, 0.0, 32.0, 8.0));
+        // Mirrored from 0 over the whole width: wraps to the far edge, the full row.
+        let (s, d) = clip_source(
+            Rect::new(0.0, 0.0, -128.0, 8.0),
+            Rect::new(0.0, 0.0, 64.0, 8.0),
+            128.0,
+            128.0,
+        )
+        .unwrap();
+        assert_eq!(s, Rect::new(128.0, 0.0, -128.0, 8.0));
+        assert_eq!(d, Rect::new(0.0, 0.0, 64.0, 8.0));
     }
 
     #[test]

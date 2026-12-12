@@ -3,6 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "common/data.rs"]
+#[allow(dead_code)] // the helpers other tests use
+mod data;
+
 use opensh_ui::placement::{PageMode, Viewport, has_backdrop};
 use opensh_ui::state::UiState;
 use opensh_ui::tree::{Canvas, CanvasPolicy};
@@ -251,5 +255,137 @@ fn real_ui_text_survey() {
             println!("    {k} e.g. {e}");
         }
         println!("[{label}] formats: {fmts:?}");
+    }
+}
+
+/// The main menu's scrolling text lies on the paper strip at the bottom of the main page
+/// (the strip ends at the 1024th canvas pixel, whatever the page's canvas) and is clipped
+/// to it, on every data set, window size and scroll time.
+#[test]
+#[ignore]
+fn real_ui_ticker_in_strip() {
+    use opensh_ui::draw::DrawCmd;
+    use opensh_ui::placement::PagePlacement;
+    for (label, vfs) in data_sets() {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let pages: Vec<usize> = ["background", "main", "fore"]
+            .iter()
+            .map(|q| ui.tree.find_page(q).expect("page"))
+            .collect();
+        for (w, h) in [(1024, 768), (1280, 720), (1920, 1080), (2560, 1080)] {
+            let vp = Viewport::new(w, h);
+            let main = PagePlacement::new(&ui.tree, pages[1], vp, &Default::default());
+            let strip_right = main.content.x + 1024.0 * main.scale;
+            let mut shown = false;
+            for t in [0.5, 5.0, 12.0, 40.0] {
+                let mut state = UiState::default();
+                state.tick(t);
+                let list = ui.draw(&pages, vp, &state, &Default::default());
+                for cmd in &list.cmds {
+                    let DrawCmd::Image {
+                        dst,
+                        clip: Some(clip),
+                        ..
+                    } = cmd
+                    else {
+                        continue;
+                    };
+                    // The ticker's clip is the only one in these pages' bottom band.
+                    if clip.y < main.content.y + 0.9 * main.content.h {
+                        continue;
+                    }
+                    let eps = 0.5;
+                    assert!(clip.x >= main.content.x - eps, "[{label} {w}x{h}] {clip:?}");
+                    assert!(
+                        clip.right() <= strip_right + eps,
+                        "[{label} {w}x{h}] {clip:?}"
+                    );
+                    assert!(
+                        clip.bottom() <= main.content.bottom() + eps,
+                        "[{label} {w}x{h}] {clip:?}"
+                    );
+                    // Visible part of the glyph: inside the clip by construction.
+                    let vis_w = dst.right().min(clip.right()) - dst.x.max(clip.x);
+                    shown |=
+                        vis_w > 0.0 && dst.y >= clip.y - eps && dst.bottom() <= clip.bottom() + eps;
+                }
+            }
+            assert!(shown, "[{label} {w}x{h}] no ticker glyph on the strip");
+        }
+    }
+}
+
+/// The main menu as the game shows it (no mission running: GO TO GAME hidden): the entries
+/// do not overlap, the version label lies inside the main page, on every data set and
+/// window size. Screenshots go to `tools/local/ui/menu-main/<set>-<w>x<h>.jpg`.
+#[test]
+#[ignore]
+fn real_ui_main_menu_entries_and_version() {
+    use opensh_ui::placement::PagePlacement;
+    use opensh_ui::screens::ScreenStack;
+    use opensh_ui::screens::frontend::{MainMenu, strings};
+    for (label, vfs) in data_sets() {
+        let fe = data::front_end_data(&vfs, "en");
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let main_page = ui.tree.find_page("main").expect("main page");
+        let stack = ScreenStack::new(&mut ui, fe, Box::new(MainMenu));
+        let mut stack = stack;
+        for (w, h) in [(1024, 768), (1280, 720), (1920, 1080)] {
+            let vp = Viewport::new(w, h);
+            let list = stack.draw(&mut ui, vp);
+            let content = PagePlacement::new(&ui.tree, main_page, vp, &Default::default()).content;
+            let screen = opensh_ui::tree::Rect::new(0.0, 0.0, w as f32, h as f32);
+            let entries: Vec<(u32, opensh_ui::tree::Rect)> = [
+                strings::GO_TO_GAME,
+                strings::ACADEMY,
+                strings::CAREER,
+                strings::SINGLE_MISSION,
+                strings::MULTIPLAYER,
+                strings::MUSEUM,
+                strings::OPTIONS,
+                strings::CREDITS,
+                strings::EXIT,
+            ]
+            .into_iter()
+            .filter_map(|t| {
+                let id = stack.item_by_text(&ui, t)?;
+                let r = stack.item_rect(id, &ui)?;
+                // Mods park unused entries off screen.
+                let inside =
+                    r.x >= 0.0 && r.y >= 0.0 && r.right() <= screen.w && r.bottom() <= screen.h;
+                inside.then_some((t, r))
+            })
+            .collect();
+            assert!(
+                entries.len() >= 6,
+                "[{label} {w}x{h}] {} entries",
+                entries.len()
+            );
+            for (i, (ta, a)) in entries.iter().enumerate() {
+                for (tb, b) in &entries[i + 1..] {
+                    let overlap = a.right().min(b.right()) > a.x.max(b.x) + 0.5
+                        && a.bottom().min(b.bottom()) > a.y.max(b.y) + 0.5;
+                    assert!(
+                        !overlap,
+                        "[{label} {w}x{h}] entries {ta} and {tb} overlap: {a:?} {b:?}"
+                    );
+                }
+            }
+            let version = stack.item_named(&ui, "Version").expect("version label");
+            let v = stack.item_rect(version, &ui).expect("version label placed");
+            let eps = 0.5;
+            assert!(
+                v.x >= content.x - eps
+                    && v.y >= content.y - eps
+                    && v.right() <= content.right() + eps
+                    && v.bottom() <= content.bottom() + eps,
+                "[{label} {w}x{h}] version label {v:?} outside the page {content:?}"
+            );
+            let img = raster::rasterize(&list, &ui.textures, w, h, [0, 0, 0, 255]);
+            let dir = data::repo_root().join("tools/local/ui/menu-main");
+            std::fs::create_dir_all(&dir).expect("output folder");
+            opensh_app::image_io::save_image(&dir.join(format!("{label}-{w}x{h}.jpg")), &img)
+                .expect("screenshot");
+        }
     }
 }

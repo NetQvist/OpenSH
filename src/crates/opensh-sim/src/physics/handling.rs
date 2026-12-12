@@ -39,6 +39,24 @@ impl Machinery {
         }
     }
 
+    /// Thrust at rest as a multiple of the thrust at the ordered speed, for the same
+    /// throttle (surface ships; the static or bollard thrust ratio). Below the ordered
+    /// speed the thrust follows the constant-power law of
+    /// [`SpeedDynamics::thrust_at`](super::model::SpeedDynamics::thrust_at) with the
+    /// bollard speed `max_speed / ratio`; 1 = thrust ∝ rpm² only. Steam plants: *tuning*
+    /// to the observation (by an agent playing the original stock game, 2026-12-12,
+    /// `notes/observed/sinking.md`) of an alerted stock C2 that made 7 kn 60 s after
+    /// starting from a stop (2.0 gives 6.9 kn; the rpm² law alone 3.5 kn); turbines and
+    /// turbo-electric drives keep the same (*guess*: both give high torque at low rpm).
+    /// Diesels 1 (*guess*: torque-limited, no gain at low speed). Submarines have their
+    /// own observed law (`model::SURFACED_BOLLARD_SPEED`).
+    pub fn static_thrust_ratio(self) -> f64 {
+        match self {
+            Machinery::TripleExpansion | Machinery::Turbine | Machinery::TurboElectric => 2.0,
+            Machinery::Diesel | Machinery::Submarine => 1.0,
+        }
+    }
+
     /// Dead time (s) at stop when the engines reverse. *Guess* (turbines: history, 90 s
     /// to half astern from 14 kt on a cruiser); electric motors reverse at once.
     pub fn reverse_time(self) -> f64 {

@@ -56,7 +56,7 @@ rank table (type VII file counts):
 
 Morale of each man equals the `MoraleMax` of the rank (a fresh crew starts at its ceiling).
 The `Renown` field of tier 2/3 men (11 for every sailor, 101 for every petty officer, 1001 for every officer, verified on the type II files)
-looks like their recruit price scale; the observed barracks recruit value 400 (officer, tier 1 stock) does
+looks like their recruit price scale; the barracks recruit value 400 (officer, tier 1 stock; observed in the owner's screenshots of the original (2026-12-11, `career-menus.md`) does
 not equal any of these (Unknown). The three tiers are three stock crews of increasing quality for the
 same boat type (our note: chosen by flotilla/year or by renown; selection rule Unknown).
 
@@ -66,8 +66,8 @@ tier-2/3 type-VII rosters, petty officers carry 0 or 1 (indices 0..7), sub-lieut
 jr 1-2, lieutenants sr 2-3 (three only in tier 3). **Agrees** with the manual and **adds** the
 per-rank count (Likely: sub-lt 1, lt jr 2, lt sr 3).
 
-Boat complement (`NrMin*/NrMax*` of `[SUBMARINEn]`, `rules-boats.md`) versus the observed barracks
-bars (`career-menus.md`): IIA officers 2..4, petty officers 5..9, seamen 10..14. The screenshot's
+Boat complement (`NrMin*/NrMax*` of `[SUBMARINEn]`, `rules-boats.md`) versus the barracks
+bars (observed in the owner's screenshots of the original (2026-12-11, `career-menus.md`): IIA officers 2..4, petty officers 5..9, seamen 10..14. The screenshot's
 "4/4, 6/9, 13/14" are current/maximum, matching the stock maxima 4 / 9 / 14 (total 27); the
 type-II tier-1 roster has 4 officers, 8 petty and 17 sailors (29 named, 27 aboard, 2 not aboard),
 so the file offers a few more sailors than the maximum 14 (surplus men are a pool, our note).
@@ -106,8 +106,9 @@ compartment with N slots use these thresholds" has exactly this shape. Read as c
 it fails: the bridge (id 0, 5 roster men) would need 15, the flak (id 10, 2-4 men) 14, and a
 tier-1 watch would start at None. Confidence: Likely (strong). The file order of the rows carries
 no meaning. Per-type slot counts are not in the config files; the crew page of the menu layout
-gives one template (next section); the per-type counts come from the observed crew screens
-(`notes/observed/crew-screen.md`, `documentation/simulation.md`, "Crew").
+gives one template (next section); the per-type counts come from the crew screens observed in the owner's screenshots of the
+original (2026-12-12, `notes/observed/crew-screen.md`; "observed" in this note's crew-screen
+items below means these screenshots; `documentation/simulation.md`, "Crew").
 
 ### Crew places on the crew page (menu layout, 2026-12-12)
 From `Menu/menu_1024_768.ini` (stock), page `Page barracks` (0x67), read from the bytes: each
@@ -133,10 +134,10 @@ same strings as the compartment ids above) and a box image; crew places are smal
 
 The second series `0x67000110..0x6700011C` (13 items of the same kind) sits offset beside the
 rows, one per box and three in the command room: these are the **leader seats** (the large
-portrait seat of each compartment and the CE/NO/WP officer posts, observed on the crew screen,
-`notes/observed/crew-screen.md`); three sit unplaced at `32,-10`, 14 ordinary markers at
+portrait seat of each compartment and the CE/NO/WP officer posts, observed on the crew screen in the owner's
+screenshots of the original, 2026-12-12, `notes/observed/crew-screen.md`); three sit unplaced at `32,-10`, 14 ordinary markers at
 `0,0,0,0` (spares). The page is one template holding the **largest arrangement** (diesel and
-electric 10, stern quarters 16 = the Type XXI; stern torpedo hidden); the game hides and moves
+electric 10, stern quarters 16 = the Type XXI; stern torpedo hidden); the game (Likely, from the observed crew screens) hides and moves
 places per boat type, which the layout does not record. Per-type counts are therefore taken
 from the observed crew screens. Confidence: counts Confirmed from the bytes; the template
 reading Likely (agrees with the four observed boats). What is compared with the intervals stays inferred

@@ -179,6 +179,25 @@ struct Mp3Source {
     reader: Mp3Reader,
     path: String,
     scratch: Vec<i16>,
+    /// A Vorbis file `lewton` refused, decoded by `symphonia` instead.
+    vorbis: bool,
+}
+
+impl Mp3Source {
+    fn open(bytes: Arc<[u8]>, path: &str, vorbis: bool) -> Result<Mp3Source, AudioError> {
+        let reader = if vorbis {
+            Mp3Reader::vorbis(bytes.clone(), path)?
+        } else {
+            Mp3Reader::new(bytes.clone(), path)?
+        };
+        Ok(Mp3Source {
+            bytes,
+            reader,
+            path: path.to_string(),
+            scratch: Vec::new(),
+            vorbis,
+        })
+    }
 }
 
 impl PcmSource for Mp3Source {
@@ -196,7 +215,11 @@ impl PcmSource for Mp3Source {
     }
 
     fn rewind(&mut self) -> Result<(), AudioError> {
-        self.reader = Mp3Reader::new(self.bytes.clone(), &self.path)?;
+        self.reader = if self.vorbis {
+            Mp3Reader::vorbis(self.bytes.clone(), &self.path)?
+        } else {
+            Mp3Reader::new(self.bytes.clone(), &self.path)?
+        };
         Ok(())
     }
 }
@@ -204,17 +227,17 @@ impl PcmSource for Mp3Source {
 /// Opens the right streaming decoder for a file's bytes (by magic).
 pub fn open_source(bytes: Vec<u8>, path: &str) -> Result<Box<dyn PcmSource>, AudioError> {
     match pcm::sniff(&bytes) {
-        Encoding::Ogg => Ok(Box::new(VorbisSource::open(Arc::from(bytes), path)?)),
-        Encoding::Mp3 => {
+        Encoding::Ogg => {
             let bytes: Arc<[u8]> = Arc::from(bytes);
-            let reader = Mp3Reader::new(bytes.clone(), path)?;
-            Ok(Box::new(Mp3Source {
-                bytes,
-                reader,
-                path: path.to_string(),
-                scratch: Vec::new(),
-            }))
+            match VorbisSource::open(bytes.clone(), path) {
+                Ok(s) => Ok(Box::new(s)),
+                // `lewton` refuses a few valid streams; `symphonia` takes them.
+                Err(e) => Mp3Source::open(bytes, path, true)
+                    .map(|s| Box::new(s) as Box<dyn PcmSource>)
+                    .map_err(|_| e),
+            }
         }
+        Encoding::Mp3 => Ok(Box::new(Mp3Source::open(Arc::from(bytes), path, false)?)),
         // WAV has no frames to decode incrementally: decode once, then feed in chunks.
         Encoding::Wav => Ok(Box::new(BufferSource::new(Arc::new(pcm::decode_wav(
             &bytes, path,
@@ -408,7 +431,10 @@ pub fn open(source: Box<dyn PcmSource>, looping: bool, ring_seconds: f32) -> Str
 pub fn spawn(pump: Pump) {
     let r = std::thread::Builder::new()
         .name("opensh-stream-decode".into())
-        .spawn(move || pump.run());
+        .spawn(move || {
+            let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::SOUND);
+            pump.run()
+        });
     if let Err(e) = r {
         tracing::warn!(error = %e, "cannot start a stream decoder thread");
     }

@@ -368,3 +368,58 @@ fn real_world_relief_survey() {
         println!("[{label}] {rows} land units written");
     }
 }
+
+/// The environment colour tables of every region and the sky scene's sea constants
+/// (`notes/formats/env.md`; `documentation/rendering.md`, "Ocean", "Water colours").
+#[test]
+#[ignore]
+fn real_world_environment_colours() {
+    use opensh_world::{EnvColors, SeaConstants};
+    let byte = |v: glam::Vec3| {
+        let c = (v * 255.0).round();
+        format!("{:3},{:3},{:3}", c.x, c.y, c.z)
+    };
+    for (label, vfs) in data_sets() {
+        for region in [
+            SeaRegion::Atlantic,
+            SeaRegion::Mediterranean,
+            SeaRegion::Arctic,
+        ] {
+            let t = EnvColors::load(&vfs, region).expect("colour table");
+            assert_eq!(t.weathers.len(), 3, "[{label}] {region:?}");
+            for (w, sets) in t.weathers.iter().enumerate() {
+                assert!(sets.len() >= 6, "[{label}] {region:?} weather {w}");
+                for s in sets {
+                    println!(
+                        "[{label}] {region:?} w{w} {:6.1}: fog {} water light {} dark {} \
+                         sun light {} reflect {} ambient {} wake {} mult {}",
+                        s.sun_altitude_deg,
+                        byte(s.fog),
+                        byte(s.water_light),
+                        byte(s.water_dark),
+                        byte(s.sun_light),
+                        byte(s.sun_reflect),
+                        byte(s.ambient_light),
+                        byte(s.wake_above),
+                        s.sun_light_multiplication
+                    );
+                }
+            }
+        }
+        let sea = SeaConstants::load(&vfs).expect("sea constants");
+        println!(
+            "[{label}] EnvData light {} dark {} opacity {} fresnel {} refl {} bias {} fog {:?}",
+            byte(sea.light_color),
+            byte(sea.dark_color),
+            sea.water_opacity,
+            sea.fresnel_coef,
+            sea.refl_intensity,
+            sea.refl_bias,
+            sea.fog
+        );
+        assert!(!sea.wave_bands.is_empty(), "[{label}] wave bands");
+        for b in &sea.wave_bands {
+            println!("[{label}] band {b:?}");
+        }
+    }
+}

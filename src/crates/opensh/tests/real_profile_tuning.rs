@@ -55,6 +55,7 @@ fn real_profile_tuning_oae() {
         assert!(t.hydrophone_deaf_on_snorkel && t.torpedo.wave_depth_failure);
         assert_eq!(t.torpedo.failure_periods.len(), 3);
         assert!(t.storm_reload.is_some());
+        assert!(t.silent_seepage.is_some());
         // Main.cfg's caps.
         assert_eq!(t.attention.enemy_detected, 8);
         assert_eq!(t.attention.order_completed, 8);
@@ -68,7 +69,7 @@ fn real_profile_tuning_gwx() {
         assert_eq!(t.disturbance_time, Tuning::default().disturbance_time);
         assert_eq!(t.equipment_repair_factor, 60.0);
         assert!(!t.torpedo.wave_depth_failure && t.torpedo.failure_periods.is_empty());
-        assert!(!t.hydrophone_deaf_on_snorkel);
+        assert!(!t.hydrophone_deaf_on_snorkel && t.silent_seepage.is_none());
         assert!(t.storm_reload.is_some());
     }
 }

@@ -1,0 +1,351 @@
+//! Real-data group `real_shelling`: an armed merchant stopped broadside 900 m ahead of a
+//! surfaced, stopped Type VIIC; the merchant sees the boat, gets under way and shells it
+//! for ten minutes (the boat fires a torpedo that misses). Observed by an agent playing the
+//! original stock game (2026-12-12; `notes/observed/sinking.md`): an armed merchant engaged
+//! the surfaced boat before any shot; it made 7 kn 60 s after starting; the boat stayed afloat and level, items were damaged and repaired within one
+//! to two minutes. `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`,
+//! `OPENSH_DATA_GWX` (relative roots resolved against `src/`). Run from `src/` with
+//! `cargo test -p opensh-sim --release --test real_shelling -- --ignored --nocapture`
+//! (`OPENSH_VERBOSE=1` lists every hit and item report).
+
+use std::path::{Path, PathBuf};
+
+use glam::DVec3;
+use opensh_sim::guns::{self, GunLibrary, GunRole};
+use opensh_sim::mission;
+use opensh_sim::physics::KNOT;
+use opensh_sim::{Command, Order, SimEvent, SimEventKind, SimState, UnitId, step};
+use opensh_vfs::Vfs;
+
+fn data_sets() -> Vec<(&'static str, Vfs)> {
+    let mut out = Vec::new();
+    for (label, var) in [
+        ("stock", "OPENSH_DATA"),
+        ("oae", "OPENSH_DATA_OAE"),
+        ("gwx", "OPENSH_DATA_GWX"),
+    ] {
+        if let Some(root) = std::env::var_os(var) {
+            let mut root = PathBuf::from(root);
+            if root.is_relative() {
+                root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(root);
+            }
+            out.push((label, Vfs::new([root]).expect("data root readable")));
+        }
+    }
+    if out.is_empty() {
+        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
+    }
+    out
+}
+
+/// Date of the scenario (any date of 1941–1945 arms the mod packs' C2).
+const DATE: u32 = 19420601;
+/// The stock Liberty's fit, for a stock C2 (whose `.eqp` mounts only platforms; the
+/// observed stock C2 carried a deck gun).
+const ARMED_MERCHANT: &str = "data/Sea/NLL_/NLL_.dat";
+
+/// Gun fits of the stock merchants by date (`.eqp`): the C2 has none, the Liberty a
+/// 3-inch and a 4.7-inch; the packs arm the C2 from 1941.
+#[test]
+#[ignore]
+fn real_shelling_merchant_gun_fits() {
+    for (label, vfs) in data_sets() {
+        let lib = GunLibrary::load(&vfs);
+        for model in ["data/Sea/NKLS_/NKLS_.dat", ARMED_MERCHANT] {
+            for date in [19400601, 19410601, 19430601] {
+                let guns: Vec<String> = lib
+                    .unit_guns(&vfs, model, date, None)
+                    .iter()
+                    .map(|g| {
+                        let ammo: Vec<String> = g
+                            .ammo
+                            .iter()
+                            .filter_map(|a| {
+                                let d = a.shell.as_ref()?.damage;
+                                Some(format!(
+                                    "{:?} {} (effect {}..{}, AP {})",
+                                    a.kind, a.amount, d.min_effect, d.max_effect, d.penetration
+                                ))
+                            })
+                            .collect();
+                        format!(
+                            "{} {:?} {:.1} s/round {ammo:?}",
+                            g.name,
+                            g.role,
+                            g.mean_round_time()
+                        )
+                    })
+                    .collect();
+                println!("{label} {model} {date}: {guns:?}");
+            }
+        }
+    }
+}
+
+/// The slice's boat (with its crew and equipment) and merchant, the merchant stopped
+/// broadside 900 m ahead with a surface gun (its own fit for [`DATE`], else
+/// [`ARMED_MERCHANT`]'s); the boat stopped, surfaced, heading north.
+fn scenario(vfs: &Vfs, seed: u64) -> Option<(SimState, UnitId, UnitId)> {
+    let mut s = mission::slice_scenario(vfs, seed).ok()?.state;
+    let boat = s.player()?;
+    let ship = s.ids().find(|&id| id != boat)?;
+    s.bodies[ship.index()].position = DVec3::new(0.0, 0.0, -900.0);
+    s.bodies[ship.index()].heading = 90f64.to_radians();
+    s.bodies[ship.index()].speed = 0.0;
+    s.ai.set_route(ship, opensh_sim::ai::Route::new(Vec::new(), 0.0));
+    guns::equip(vfs, &mut s, DATE);
+    if s.guns
+        .mounts(ship)
+        .iter()
+        .all(|m| m.gun.role != GunRole::Surface)
+    {
+        let lib = s.guns.library.clone()?;
+        s.guns
+            .set_mounts(ship, lib.unit_guns(vfs, ARMED_MERCHANT, DATE, None));
+    }
+    let mut events = Vec::new();
+    step(
+        &mut s,
+        &[
+            Order {
+                unit: ship,
+                command: Command::Speed(0.0),
+            },
+            Order {
+                unit: boat,
+                command: Command::Speed(0.0),
+            },
+        ],
+        &mut events,
+    );
+    Some((s, boat, ship))
+}
+
+fn run(s: &mut SimState, seconds: f64, orders: &[Order], events: &mut Vec<SimEvent>) {
+    step(s, orders, events);
+    for _ in 1..(seconds * 20.0).round() as u64 {
+        step(s, &[], events);
+    }
+}
+
+/// A torpedo fired east from tube 1 (it passes the merchant; the shot alerts it).
+fn torpedo(boat: UnitId) -> Order {
+    Order {
+        unit: boat,
+        command: Command::Fire {
+            tube: 0,
+            course: 90f64.to_radians(),
+            depth: 3.0,
+            speed_setting: 1,
+        },
+    }
+}
+
+/// The armed merchant sees the surfaced boat and is alerted without a shot; it opens fire
+/// within seconds, makes 6–8 kn 60 s after the alarm and has run about 200 m 85 s after it
+/// (observed by an agent playing the original stock game, 2026-12-12: "Enemy ship engaging
+/// us" at the mission start before any shot, fire within seconds, 7 kn 60 s after a
+/// torpedo shot, and a stern-on merchant from 900 m to 1099 m in about 85 s; OpenSH 6.7–6.9
+/// kn and about 200 m).
+#[test]
+#[ignore]
+fn real_shelling_merchant_gets_under_way() {
+    for (label, vfs) in data_sets() {
+        let Some((mut s, _boat, ship)) = scenario(&vfs, 2) else {
+            continue;
+        };
+        let start = s.bodies[ship.index()].position;
+        let mut events = Vec::new();
+        let mut waited = 0.0;
+        while !s.ai.alerted(ship) && waited < 60.0 {
+            step(&mut s, &[], &mut events);
+            waited += 0.05;
+        }
+        let alerted = s.ai.alerted(ship);
+        let mut first_round = None;
+        let mut speed_60 = 0.0;
+        for k in 1..=(85 * 20) {
+            let from = events.len();
+            step(&mut s, &[], &mut events);
+            if first_round.is_none()
+                && events[from..]
+                    .iter()
+                    .any(|e| matches!(e.kind, SimEventKind::GunFired { unit, .. } if unit == ship))
+            {
+                first_round = Some(k as f64 / 20.0);
+            }
+            if k == 60 * 20 {
+                speed_60 = s.bodies[ship.index()].speed / KNOT;
+            }
+        }
+        let run = (s.bodies[ship.index()].position - start).length();
+        println!(
+            "{label}: alerted after {waited:.1} s ({alerted}); first round {first_round:?} s \
+             after; {speed_60:.1} kn at 60 s, {run:.0} m run at 85 s"
+        );
+        assert!(alerted, "{label}: the armed merchant is alerted on sight");
+        assert!(
+            first_round.is_some_and(|t| t <= 20.0),
+            "{label}: it opens fire within seconds"
+        );
+        assert!(
+            (6.0..=8.0).contains(&speed_60),
+            "{label}: under way, {speed_60:.1} kn"
+        );
+        assert!(
+            (150.0..=260.0).contains(&run),
+            "{label}: {run:.0} m in 85 s"
+        );
+    }
+}
+
+/// Seeds of the ten-minute runs (the fall of shot differs per seed).
+const SEEDS: [u64; 4] = [1, 2, 3, 4];
+
+/// Ten minutes of shelling at 900 m, for each of [`SEEDS`], on every set (each boat with
+/// its set's compartment hit points): the boat stays afloat and level with no compartment
+/// destroyed, items are damaged and repaired (observed on stock; the packs' heavier
+/// shells, OAE's 5-inch AP effect 35–400, and GWX's merchant 20 mm are held by the same
+/// rules: holes from the calibre, 0.1 of a below-water charge on the compartment, bursts
+/// outside the pressure hull at most half a compartment's hit points).
+#[test]
+#[ignore]
+fn real_shelling_ten_minutes_at_900_m() {
+    for (label, vfs) in data_sets() {
+        for seed in SEEDS {
+            ten_minutes(label, &vfs, seed);
+        }
+    }
+}
+
+/// One ten-minute run (see [`real_shelling_ten_minutes_at_900_m`]).
+fn ten_minutes(label: &str, vfs: &Vfs, seed: u64) {
+    let Some((mut s, boat, ship)) = scenario(vfs, seed) else {
+        return;
+    };
+    let verbose = std::env::var_os("OPENSH_VERBOSE").is_some();
+    let mounts: Vec<String> = s
+        .guns
+        .mounts(ship)
+        .iter()
+        .map(|m| m.gun.name.clone())
+        .collect();
+    let mut events: Vec<SimEvent> = Vec::new();
+    run(&mut s, 600.0, &[torpedo(boat)], &mut events);
+    let count = |f: &dyn Fn(&SimEventKind) -> bool| events.iter().filter(|e| f(&e.kind)).count();
+    let fired = count(&|k| matches!(k, SimEventKind::GunFired { unit, .. } if *unit == ship));
+    let hits = count(&|k| matches!(k, SimEventKind::ShellHit { target, .. } if *target == boat));
+    let damaged =
+        count(&|k| matches!(k, SimEventKind::EquipmentDamaged { unit, .. } if *unit == boat));
+    let repaired =
+        count(&|k| matches!(k, SimEventKind::EquipmentRepaired { unit, .. } if *unit == boat));
+    let destroyed =
+        count(&|k| matches!(k, SimEventKind::CompartmentDestroyed { unit, .. } if *unit == boat));
+    let alive = s.units[boat.index()].alive;
+    let range = (s.bodies[ship.index()].position - s.bodies[boat.index()].position).length();
+    println!(
+        "{label} seed {seed}: mounts {mounts:?}; {fired} rounds, {hits} hits; boat alive {alive}, \
+         integrity {:.2}, flooding {:.2}; item reports: {damaged} damaged, {repaired} \
+         repaired; compartments destroyed {destroyed}; merchant {:.1} kn at {range:.0} m",
+        s.damage.integrity(boat),
+        s.damage.flooding(boat),
+        s.bodies[ship.index()].speed / KNOT
+    );
+    if verbose {
+        for e in &events {
+            match e.kind {
+                SimEventKind::ShellHit {
+                    target, position, ..
+                } if target == boat => {
+                    println!("  {:>5.0} s hit at {:.1} m", e.tick.seconds(), position.y)
+                }
+                SimEventKind::EquipmentDamaged {
+                    unit, slot, status, ..
+                } if unit == boat => {
+                    println!("  {:>5.0} s slot {slot} {status:?}", e.tick.seconds())
+                }
+                SimEventKind::EquipmentRepaired { unit, slot } if unit == boat => {
+                    println!("  {:>5.0} s slot {slot} repaired", e.tick.seconds())
+                }
+                SimEventKind::CompartmentDestroyed { unit, compartment } if unit == boat => {
+                    println!(
+                        "  {:>5.0} s compartment {compartment} destroyed",
+                        e.tick.seconds()
+                    )
+                }
+                SimEventKind::Explosion { position, strength } => {
+                    let d = (position - s.bodies[boat.index()].position).length();
+                    println!(
+                        "  {:>5.0} s explosion {strength:.0} at {d:.0} m",
+                        e.tick.seconds()
+                    )
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(hits > 0, "{label} seed {seed}: the merchant hits");
+    assert!(alive, "{label} seed {seed}: the boat stays afloat");
+    assert_eq!(
+        destroyed, 0,
+        "{label} seed {seed}: no compartment destroyed"
+    );
+    assert!(
+        damaged > 0 && repaired > 0,
+        "{label} seed {seed}: items damaged and repaired"
+    );
+    assert!(
+        s.damage.flooding(boat) < 0.2,
+        "{label} seed {seed}: the boat stays level"
+    );
+}
+
+/// The player's guns are stocked from `Basic.cfg` (`[SUBMARINE_AMMOn]` → `[AMMO_TYPEn]`),
+/// not from the guns' magazines: stock VIIC in 1941, 8.8 cm 40 AP / 160 HE / 40 star and
+/// 2 cm 1000 (observed by an agent playing the original stock game, 2026-12-12: the deck
+/// gun shows 40 of the chosen kind, the flak 1000). The packs' counts are checked against
+/// their own `Basic.cfg`.
+#[test]
+#[ignore]
+fn real_shelling_player_gun_stock() {
+    use opensh_sim::guns::data::AmmoKind;
+    use opensh_sim::guns::{GunStation, stock};
+    for (label, vfs) in data_sets() {
+        let s = mission::slice_scenario(&vfs, 1).expect("slice").state;
+        let boat = s.player().expect("player");
+        let year = (mission::SLICE_DATE / 10_000) as i32;
+        let want = stock::load_gun_stock(&vfs, &s.class_of(boat).name, year).expect("stock row");
+        let views = guns::station_views(&s, boat);
+        for v in &views {
+            println!(
+                "{label}: {:?} {:?} rounds {:?}",
+                v.station, v.guns, v.rounds
+            );
+        }
+        println!("{label}: Basic.cfg {want:?}");
+        let deck = views
+            .iter()
+            .find(|v| v.station == GunStation::Deck)
+            .expect("deck gun in 1941");
+        let t = want.deck.as_ref().expect("deck ammo type");
+        for &(k, n) in &deck.rounds {
+            assert_eq!(n, t.rounds_of(k), "{label}: deck {k:?}");
+        }
+        let flak = views
+            .iter()
+            .find(|v| v.station == GunStation::Flak)
+            .expect("flak in 1941");
+        let total: u32 = flak.rounds.iter().map(|r| r.1).sum();
+        let f = want.flak.first().expect("flak ammo type");
+        let expected: u32 = flak.rounds.iter().map(|&(k, _)| f.rounds_of(k)).sum();
+        assert_eq!(total, expected * flak.guns.len() as u32, "{label}: flak");
+        if label == "stock" {
+            let get = |k| deck.rounds.iter().find(|r| r.0 == k).map(|r| r.1);
+            assert_eq!(get(AmmoKind::HighExplosive), Some(160));
+            assert!(matches!(get(AmmoKind::ArmourPiercing), Some(40) | None));
+            assert_eq!(total, 1000 * flak.guns.len() as u32);
+        }
+    }
+}

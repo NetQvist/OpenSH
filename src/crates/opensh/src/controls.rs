@@ -131,6 +131,21 @@ impl FireControl {
         };
     }
 
+    /// Selects the next tube after the current one (wraps) among the tubes whose stern
+    /// flag (`sterns[i]`) matches `only` (`None`: every tube; `Some(false)`: bow tubes,
+    /// `Some(true)`: stern tubes). The original's `Y`, Shift+`Y`, Ctrl+`Y`
+    /// (`Cycle_torp_tube`, `Cycle_fore_torp_tube`, `Cycle_aft_torp_tube`). Unchanged when no
+    /// tube matches.
+    pub fn cycle_tube(&mut self, sterns: &[bool], only: Option<bool>) {
+        let n = sterns.len();
+        if let Some(t) = (1..=n)
+            .map(|k| (self.tube as usize + k) % n)
+            .find(|&i| only.is_none_or(|s| sterns[i] == s))
+        {
+            self.tube = t as u8;
+        }
+    }
+
     /// Changes the running depth by `delta` metres (clamped).
     pub fn change_depth(&mut self, delta: f64) {
         self.depth = (self.depth + delta).clamp(TORPEDO_DEPTH_RANGE.0, TORPEDO_DEPTH_RANGE.1);
@@ -322,10 +337,17 @@ pub const CONTROLS: &[(&str, &str)] = &[
         "notepad, stadimeter, clock, send, TDC dials, tubes",
     ),
     ("", "Guns (at the deck gun F10 / flak F11)"),
-    ("G", "man the gun / send the crew below"),
-    ("Space", "fire at will / hold fire"),
-    ("T", "engage the locked contact (else the one in view)"),
+    (
+        "Space",
+        "engage the locked contact (else the one in view) and fire / hold fire",
+    ),
+    ("Shift+G", "man the gun / send the crew below"),
     ("V", "next ammunition"),
+    ("Tab, wheel", "gun zoom (deck gun: its sight above 1x)"),
+    (
+        "F11 again; F / T / G",
+        "next flak gun; the flak gun / A01 / A02 position",
+    ),
     ("", "Views"),
     (
         "F2",
@@ -408,6 +430,28 @@ mod tests {
             tubes: Vec::new(),
             ..PlayerView::default()
         }
+    }
+
+    #[test]
+    fn cycle_tube_selects_next_bow_or_stern() {
+        // Four bow tubes and one stern tube.
+        let sterns = [false, false, false, false, true];
+        let mut f = FireControl::default();
+        let seq: Vec<u8> = (0..6)
+            .map(|_| {
+                f.cycle_tube(&sterns, None);
+                f.tube
+            })
+            .collect();
+        assert_eq!(seq, vec![1, 2, 3, 4, 0, 1]);
+        f.cycle_tube(&sterns, Some(true));
+        assert_eq!(f.tube, 4, "Ctrl+Y: the stern tube");
+        f.cycle_tube(&sterns, Some(true));
+        assert_eq!(f.tube, 4, "only one stern tube");
+        f.cycle_tube(&sterns, Some(false));
+        assert_eq!(f.tube, 0, "Shift+Y: next bow tube, wrapping");
+        f.cycle_tube(&[false; 4], Some(true));
+        assert_eq!(f.tube, 0, "no stern tube: unchanged");
     }
 
     #[test]

@@ -16,8 +16,10 @@ use crate::pcm::{PcmBuffer, decode};
 
 /// Folder of the sound files, relative to a data root.
 pub const SOUND_DIR: &str = "data/Sound";
-/// Default decoded-sample budget of the cache (bytes).
-pub const DEFAULT_CACHE_BUDGET: usize = 256 << 20;
+/// Default decoded-sample budget of the cache (bytes). *Our choice*: the loops and
+/// one-shots in play plus recent voice lines; music streams and is not cached
+/// (`documentation/architecture.md`, "Memory").
+pub const DEFAULT_CACHE_BUDGET: usize = 64 << 20;
 
 /// Read access to sound files. Implemented for [`Vfs`]; tests use [`MemoryFiles`].
 pub trait SoundFiles: Send + Sync {

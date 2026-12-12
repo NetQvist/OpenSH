@@ -10,6 +10,11 @@
 //! a dive order with gun crews on deck waits for them to clear the deck
 //! ([`defer_dives`]).
 //!
+//! AI guns lay by the data's `Sim.cfg` `[AI Cannons]` / `[AI AA guns]` ([`AiGunnery`]):
+//! a bearing error up to `Max error angle` (scaled by the crew's `CrewRating`), a pause of
+//! up to `Max fire wait` between rounds, fire opened within `Max fire range`. Merchants
+//! hold fire until they are attacked (`ai::alarm`).
+//!
 //! A round's fate is decided when it is fired (errors drawn then, from the seed), applied
 //! when it arrives (`impact` tick): hits at a point fixed in the target's frame, misses at a
 //! point on the water (or an air burst). Renderers draw the shells from
@@ -17,6 +22,7 @@
 
 pub mod ballistics;
 pub mod data;
+pub mod stock;
 
 use std::sync::Arc;
 
@@ -236,6 +242,94 @@ pub struct GunState {
     pub shells: Vec<Shell>,
     /// The gun library, set by [`equip`].
     pub library: Option<Arc<GunLibrary>>,
+    /// How AI guns lay and fire (`Sim.cfg`; stock values until [`equip`] reads the data).
+    pub ai: AiGunnery,
+}
+
+/// One class of AI guns (`Sim.cfg` `[AI Cannons]` or `[AI AA guns]`; *data*,
+/// `notes/content/rules-sim.md`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AiGunClass {
+    /// `Max error angle` (degrees): the largest bearing error of a round at the default
+    /// crew rating (reading: the round's line is off by up to this angle, uniformly;
+    /// Likely).
+    pub max_error_deg: f64,
+    /// `Max fire range` (m): fire is opened within this range (and the gun's own).
+    pub max_fire_range: f64,
+    /// `Max fire wait` (s): the longest pause between two rounds (bursts of a clip gun);
+    /// each pause is drawn between the gun's own round time and this (reading: Likely).
+    pub max_fire_wait: f64,
+}
+
+/// The AI's gunnery constants (`Sim.cfg`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AiGunnery {
+    /// Surface guns (`[AI Cannons]`; stock 3°, 6000 m, 12 s; OAE 4°, 20 000 m, 6 s; GWX
+    /// 3°, 31 000 m, 6 s).
+    pub cannons: AiGunClass,
+    /// Anti-aircraft guns (`[AI AA guns]`; stock 5°, 1000 m, 7 s; OAE 5°, 2500 m, 4 s;
+    /// GWX 5°, 3500 m, 6 s).
+    pub aa: AiGunClass,
+}
+
+impl Default for AiGunnery {
+    fn default() -> Self {
+        Self {
+            cannons: AiGunClass {
+                max_error_deg: 3.0,
+                max_fire_range: 6000.0,
+                max_fire_wait: 12.0,
+            },
+            aa: AiGunClass {
+                max_error_deg: 5.0,
+                max_fire_range: 1000.0,
+                max_fire_wait: 7.0,
+            },
+        }
+    }
+}
+
+impl AiGunnery {
+    /// Reads `data/Cfg/Sim.cfg`; a missing file or key keeps the stock value (logged).
+    pub fn load(vfs: &Vfs) -> Self {
+        let mut g = Self::default();
+        let ini = match vfs.read("data/Cfg/Sim.cfg") {
+            Ok(b) => opensh_formats::ini::Ini::parse(&b, opensh_formats::ini::Comments::Inline),
+            Err(e) => {
+                tracing::warn!("data/Cfg/Sim.cfg: {e}; stock AI gunnery used");
+                return g;
+            }
+        };
+        for (section, class) in [("AI Cannons", &mut g.cannons), ("AI AA guns", &mut g.aa)] {
+            let sec = ini.section(section);
+            for (key, field) in [
+                ("Max error angle", &mut class.max_error_deg),
+                ("Max fire range", &mut class.max_fire_range),
+                ("Max fire wait", &mut class.max_fire_wait),
+            ] {
+                match sec.and_then(|s| s.get_f64(key)) {
+                    Some(v) if v.is_finite() && v >= 0.0 => *field = v,
+                    _ => tracing::warn!("[{section}] {key} missing; stock {field} used"),
+                }
+            }
+        }
+        g
+    }
+
+    /// The class of a mount's role.
+    pub fn class(&self, role: GunRole) -> &AiGunClass {
+        match role {
+            GunRole::Surface => &self.cannons,
+            GunRole::AntiAircraft => &self.aa,
+        }
+    }
+}
+
+/// Factor on the AI's error angle for a crew skill (`asw::Skill`, 0.2 poor .. 1 elite from
+/// the unit's `CrewRating`): 1.7 − skill, so the default rating (3, skill 0.7) lays with
+/// the data's angle, an elite crew with 0.7 of it, a poor one with 1.5. *Guess.*
+pub fn skill_error_factor(skill: f64) -> f64 {
+    1.7 - skill.clamp(0.0, 1.0)
 }
 
 /// Time for the deck-gun crew to secure the gun and get below before a dive (s;
@@ -251,12 +345,8 @@ pub const GUN_SEA_LIMIT: f64 = crate::crew::model::ROUGH_SEA_STATE;
 /// Range at which a boat's deck gun opens fire at will (m). *Guess* (historical gun
 /// actions were fought at 1–5 km).
 pub const DECK_OPEN_FIRE: f64 = 5000.0;
-/// Range at which AI ships' surface guns open fire on a surfaced boat (m). *Guess.*
-pub const SHIP_OPEN_FIRE: f64 = 8000.0;
 /// Range at which flak opens fire on aircraft (m). *Guess* (20 mm effective about 2 km).
 pub const FLAK_OPEN_FIRE: f64 = 2500.0;
-/// Range at which AI anti-aircraft guns fire at a surfaced boat (m). *Guess.*
-pub const AA_AT_BOATS: f64 = 2000.0;
 /// Laying time on a new target, on top of training the mount (s). *Guess.*
 pub const LAY_TIME: f64 = 5.0;
 /// First-round range error as a share of the range (σ; the range estimated by eye or
@@ -278,15 +368,35 @@ pub const SHIP_TARGET_HEIGHT: f64 = 0.4;
 /// Muzzle height of a boat's or ship's gun above the sea (m). *Guess.*
 pub const MUZZLE_HEIGHT: f64 = 3.0;
 /// Hole diameter as a share of the round's `MinRadius` ×2 (the full-effect radius; reading
-/// *guess*): 8.8 cm HE 0.79 m², AP 0.20 m², 20 mm 0.07 m², 4-inch HE 0.79 m², a far
-/// smaller hole than a torpedo's 20–40 m².
+/// *guess*), for rounds whose gun names no calibre.
 pub const HOLE_DIAMETER_SHARE: f64 = 0.5;
+/// Hole of a solid (AP) round, in calibres: it punches through about its own bore.
+/// *Guess* (history: a 20 mm round holes about 0.0003 m² of plating).
+pub const SOLID_HOLE_CALIBRES: f64 = 1.0;
+/// Hole of a bursting round (HE, AA, star) in plating, in calibres. *Guess* (a burst
+/// tears plating a few calibres wide).
+pub const BURST_HOLE_CALIBRES: f64 = 3.0;
+
+/// Diameter (m) of the hole a round makes: from the gun's calibre (*data*: the library
+/// name) × [`SOLID_HOLE_CALIBRES`] for AP, × [`BURST_HOLE_CALIBRES`] otherwise; without a
+/// calibre [`HOLE_DIAMETER_SHARE`] × 2 `MinRadius`. 8.8 cm AP 0.006 m², HE 0.055 m²;
+/// 20 mm AP 0.0003 m²; 5-inch AP 0.013 m².
+pub fn hole_diameter(calibre: Option<f64>, ammo: AmmoKind, damage: &AmmoDamage) -> f64 {
+    match calibre {
+        Some(c) if ammo == AmmoKind::ArmourPiercing => SOLID_HOLE_CALIBRES * c,
+        Some(c) => BURST_HOLE_CALIBRES * c,
+        None => HOLE_DIAMETER_SHARE * 2.0 * damage.min_radius,
+    }
+}
 /// Dispersion of aircraft guns against surface targets as a multiple of a steady mount's.
 /// *Guess* (a few per cent of strafing rounds hit a boat).
 pub const AIRCRAFT_GUN_SPREAD: f64 = 10.0;
-/// Chance per hit on a surfaced boat to wound a man on deck (bridge, guns) at the
-/// reference effect 5 (20 mm), scaled with the effect up to 1. *Guess.*
+/// Chance per hit on a surfaced boat's tower to wound a man on deck (bridge, guns) at the
+/// reference effect 5 (20 mm), scaled with the effect up to [`WOUND_CHANCE_MAX`]. *Guess.*
 pub const WOUND_CHANCE: f64 = 0.15;
+/// Largest chance of a wound per tower hit. *Guess* (most splinters miss the few men on
+/// the bridge).
+pub const WOUND_CHANCE_MAX: f64 = 0.5;
 /// Hit points a wound costs. *Guess.*
 pub const WOUND_DAMAGE: f64 = 40.0;
 
@@ -356,6 +466,32 @@ pub struct StationView {
     pub rounds: Vec<(AmmoKind, u32)>,
     /// Firing now.
     pub firing: bool,
+    /// Rounds ready at the first mount: left in its clip (a one-round clip: the round in the
+    /// breech), 0 while a clip loads.
+    pub clip: u32,
+    /// Loading of the first mount's next round or clip, 0..1 (1 = loaded).
+    pub loaded: f32,
+}
+
+impl Mount {
+    /// (rounds ready, loading 0..1) for the gun page.
+    fn load_state(&self) -> (u32, f32) {
+        if self.cooldown <= 0.0 {
+            return (self.in_clip, 1.0);
+        }
+        let interval = self.gun.round_interval.max(1e-3);
+        // Within a clip the wait is at most one round interval; longer is a reload.
+        let reloading = self.cooldown > interval + 1e-6;
+        let total = if !reloading {
+            interval
+        } else if self.gun.clip <= 1 {
+            self.gun.reload.max(interval)
+        } else {
+            interval + self.gun.reload
+        };
+        let loaded = (1.0 - self.cooldown / total.max(1e-3)).clamp(0.0, 1.0) as f32;
+        (if reloading { 0 } else { self.in_clip }, loaded)
+    }
 }
 
 /// The player's gun stations (empty without mounts).
@@ -378,6 +514,7 @@ pub fn station_views(state: &SimState, id: UnitId) -> Vec<StationView> {
                 }
             }
             rounds.sort();
+            let (clip, loaded) = mounts.first().map_or((0, 0.0), |m| m.load_state());
             StationView {
                 station: s,
                 guns: mounts.iter().map(|m| m.gun.name.clone()).collect(),
@@ -390,6 +527,8 @@ pub fn station_views(state: &SimState, id: UnitId) -> Vec<StationView> {
                 firing: mounts
                     .iter()
                     .any(|m| m.target.is_some() && state.tick.0 >= m.laid_at.0),
+                clip,
+                loaded,
             }
         })
         .collect()
@@ -403,6 +542,9 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
 
 /// [`equip`] for some units (groups added later).
 pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
+    if state.guns.library.is_none() {
+        state.guns.ai = AiGunnery::load(vfs);
+    }
     let lib = state
         .guns
         .library
@@ -426,6 +568,10 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
             .or_insert_with(|| lib.unit_guns(vfs, model, date, loadout.as_deref()))
             .clone();
         state.guns.set_mounts(id, guns);
+        // The player's guns are stocked from `Basic.cfg` ([`stock`]).
+        if state.units[id.index()].player && state.units[id.index()].kind == UnitKind::Submarine {
+            stock::stock_player(vfs, state, id, date);
+        }
     }
 }
 
@@ -524,8 +670,22 @@ fn horizontal(d: DVec3) -> f64 {
     (d.x * d.x + d.z * d.z).sqrt()
 }
 
+/// How far an AI unit's surface guns reach a boat (m): the longest of its surface mounts'
+/// ranges, each capped at `Sim.cfg [AI Cannons] Max fire range`; `None` without a surface
+/// gun (`ai::alarm`: an armed merchant that sees a surfaced boat within it is alerted).
+pub fn surface_reach(state: &SimState, id: UnitId) -> Option<f64> {
+    let cap = state.guns.ai.cannons.max_fire_range;
+    state
+        .guns
+        .mounts(id)
+        .iter()
+        .filter(|m| m.gun.role == GunRole::Surface)
+        .map(|m| cap.min(m.gun.table.max_range().max(m.gun.max_range)))
+        .reduce(f64::max)
+}
+
 /// A boat counts as a gun target while surfaced.
-fn surfaced_boat(state: &SimState, t: UnitId) -> bool {
+pub(crate) fn surfaced_boat(state: &SimState, t: UnitId) -> bool {
     state.units[t.index()].kind == UnitKind::Submarine
         && SubmarineParams::surfaced(&state.bodies[t.index()])
 }
@@ -559,6 +719,15 @@ fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<UnitId> {
         return None;
     }
     let player_side = row.player || state.units[id.index()].player;
+    // A merchant holds fire until it is attacked (`ai::alarm`).
+    if !player_side
+        && kind == UnitKind::Ship
+        && matches!(&state.class_of(id).params, ClassParams::Ship(p) if p.is_merchant())
+        && !state.ai.alerted(id)
+    {
+        return None;
+    }
+    let ai = &state.guns.ai;
     let candidates: Vec<UnitId> = state
         .ids()
         .filter(|&t| {
@@ -581,13 +750,16 @@ fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<UnitId> {
             if player_side || kind != UnitKind::Ship {
                 return None;
             }
-            (Box::new(|t| surfaced_boat(state, t)), AA_AT_BOATS)
+            (Box::new(|t| surfaced_boat(state, t)), ai.aa.max_fire_range)
         }
         (GunRole::Surface, true) => (
             Box::new(|t| state.units[t.index()].kind == UnitKind::Ship),
             DECK_OPEN_FIRE,
         ),
-        (GunRole::Surface, false) => (Box::new(|t| surfaced_boat(state, t)), SHIP_OPEN_FIRE),
+        (GunRole::Surface, false) => (
+            Box::new(|t| surfaced_boat(state, t)),
+            ai.cannons.max_fire_range,
+        ),
     };
     let range = range.min(m.gun.table.max_range().max(m.gun.max_range));
     nearest(
@@ -775,6 +947,46 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     land_shells(state, events);
 }
 
+/// Where along the hull (m forward of midships) a round on the line of fire `los` (unit,
+/// horizontal), passing `lateral` m from the target's centre across it (`perp`), strikes
+/// first: the part of the hull (length `l`, beam `b`; the tower's span only for a round
+/// above a boat's casing) whose outline it crosses, nearest the gun. Broadside this is
+/// the point the round passes; bow-on (or stern-on) the near end.
+#[allow(clippy::too_many_arguments)]
+fn first_struck(
+    fwd: DVec3,
+    right: DVec3,
+    los: DVec3,
+    perp: DVec3,
+    lateral: f64,
+    l: f64,
+    b: f64,
+    tower: bool,
+) -> f64 {
+    let (lo, hi) = if tower {
+        (-TOWER_HALF, TOWER_HALF)
+    } else {
+        (-0.5 * l, 0.5 * l)
+    };
+    let k = fwd.dot(perp);
+    let half = 0.5 * b * right.dot(perp).abs() + 0.5;
+    let (mut a, mut z) = if k.abs() < 1e-6 {
+        (lo, hi)
+    } else {
+        let (p, q) = ((lateral - half) / k, (lateral + half) / k);
+        (p.min(q).max(lo), p.max(q).min(hi))
+    };
+    if a > z {
+        // The aspect test said hit but the outline is just missed: the nearer end.
+        let mid = 0.5 * (a + z);
+        a = mid.clamp(lo, hi);
+        z = a;
+    }
+    // The round travels along `los`: the first point is the one with the smallest
+    // projection on it.
+    if fwd.dot(los) > 0.0 { a } else { z }
+}
+
 /// Whether a relative bearing (degrees) is inside the mount's traverse arc.
 fn in_arc(gun: &GunParams, relative: f64) -> bool {
     let (lo, hi) = gun.traverse;
@@ -852,6 +1064,12 @@ fn fire_round(
     let draws: [f64; 8] =
         std::array::from_fn(|k| unit_random(state.seed, tick, id, 0x6C_0000 + salt * 8 + k as u64));
     let rnd = |k: usize| draws[k];
+    // AI guns (ships; not the player's, not aircraft) lay by the data's AI gunnery.
+    let row_player = state.guns.rows[i].player || state.units[i].player;
+    let ai_class = (!row_player && state.units[i].kind == UnitKind::Ship)
+        .then(|| *state.guns.ai.class(gun.role));
+    let ai_draws: [f64; 2] =
+        std::array::from_fn(|k| unit_random(state.seed, tick, id, 0x6F_0000 + salt * 4 + k as u64));
     let target_kind = state.units[t.index()].kind;
     let tv = if target_kind == UnitKind::Aircraft {
         tb.forward() * tb.speed + DVec3::Y * tb.vertical_speed
@@ -906,9 +1124,19 @@ fn fire_round(
             sigma.lateral *= AIRCRAFT_GUN_SPREAD;
             sigma.along *= AIRCRAFT_GUN_SPREAD;
         }
+        let lateral = match ai_class {
+            // A bearing error up to the data's angle (uniform), scaled by the crew's
+            // rating, plus the sea's share of the dispersion.
+            Some(c) => {
+                let skill = state.asw.rows.get(i).map_or(0.7, |r| r.skill.0);
+                let angle = (c.max_error_deg * skill_error_factor(skill)).to_radians();
+                (2.0 * ai_draws[0] - 1.0) * angle.tan() * range
+                    + normal(rnd(2), rnd(3)) * range * ballistics::SEA_ANGULAR_SIGMA * sea.max(0.0)
+            }
+            None => normal(rnd(2), rnd(3)) * sigma.lateral,
+        };
         let m = &mut state.guns.rows[i].mounts[mi];
         let along = m.bias + normal(rnd(0), rnd(1)) * sigma.along;
-        let lateral = normal(rnd(2), rnd(3)) * sigma.lateral;
         m.bias *= 0.5;
         let z = AIM_HEIGHT + along * traj.descent.tan();
         let hull = state.damage.hull(t);
@@ -929,16 +1157,23 @@ fn fire_round(
         };
         let point = future + perp * lateral + DVec3::Y * z;
         // Rounds from an aircraft come down steeply: one short of the hull is in the water.
-        let lowest = if state.units[i].kind == UnitKind::Aircraft {
+        // Fused rounds (HE, AA) burst on the water short of the hull (*guess*); only solid
+        // shot (AP, star) runs on to strike it under water.
+        let lowest = if state.units[i].kind == UnitKind::Aircraft
+            || matches!(kind, AmmoKind::HighExplosive | AmmoKind::AntiAircraft)
+        {
             0.0
         } else {
             -UNDERWATER_HIT
         };
         if lateral.abs() <= half_width && z >= lowest && z <= top {
-            let rel = point - future;
             let fwd = tb.forward();
             let right = DVec3::new(tb.heading.cos(), 0.0, tb.heading.sin());
-            let local = DVec3::new(rel.dot(fwd), z, rel.dot(right));
+            let tower = target_kind == UnitKind::Submarine && z > BOAT_DECK;
+            let along_hull = first_struck(fwd, right, los, perp, lateral, l, b, tower);
+            let across = (point - future).dot(right).clamp(-0.5 * b, 0.5 * b);
+            let local = DVec3::new(along_hull, z, across);
+            let point = future + fwd * along_hull + right * across + DVec3::Y * z;
             (ShellOutcome::Hull { local }, point, time)
         } else {
             // Short or over: where it meets the water.
@@ -953,11 +1188,16 @@ fn fire_round(
     m.in_clip = m.in_clip.saturating_sub(1);
     if m.in_clip == 0 {
         m.in_clip = m.gun.clip.max(1);
-        m.cooldown += if m.gun.clip <= 1 {
+        let own = if m.gun.clip <= 1 {
             m.gun.reload.max(m.gun.round_interval)
         } else {
             m.gun.round_interval + m.gun.reload
         };
+        // AI crews pause up to the data's longest wait between rounds (bursts).
+        let wait = ai_class.map_or(own, |c| {
+            own + ai_draws[1] * (c.max_fire_wait - own).max(0.0)
+        });
+        m.cooldown += wait;
     } else {
         m.cooldown += m.gun.round_interval;
     }
@@ -1012,10 +1252,17 @@ fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     },
                 });
                 let charge = s.effect * REFERENCE_CHARGE / data::TORPEDO_EFFECT;
-                let d = HOLE_DIAMETER_SHARE * 2.0 * s.damage.min_radius;
+                let calibre = state
+                    .guns
+                    .mounts(s.shooter)
+                    .get(usize::from(s.mount))
+                    .and_then(|m| m.gun.calibre());
+                let d = hole_diameter(calibre, s.ammo, &s.damage);
                 let area = std::f64::consts::PI * d * d / 4.0;
                 crate::damage::shell_hit(state, t, point, charge, area, events);
-                wound_deck_crew(state, t, s.effect, k as u64);
+                if local.y > BOAT_DECK {
+                    wound_deck_crew(state, t, s.effect, k as u64);
+                }
             }
             (ShellOutcome::Aircraft, Some(t)) if state.units[t.index()].alive => {
                 let position = state.bodies[t.index()].position;
@@ -1047,7 +1294,7 @@ fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
     }
 }
 
-/// A hit on a surfaced boat may wound a man on deck (bridge watch or gun crews).
+/// A hit on a surfaced boat's tower may wound a man on deck (bridge watch or gun crews).
 fn wound_deck_crew(state: &mut SimState, t: UnitId, effect: f64, salt: u64) {
     if state.units[t.index()].kind != UnitKind::Submarine
         || !SubmarineParams::surfaced(&state.bodies[t.index()])
@@ -1059,7 +1306,7 @@ fn wound_deck_crew(state: &mut SimState, t: UnitId, effect: f64, salt: u64) {
     let Some(crew) = state.crew.get_mut(t) else {
         return;
     };
-    let chance = (WOUND_CHANCE * effect / 5.0).min(1.0);
+    let chance = (WOUND_CHANCE * effect / 5.0).min(WOUND_CHANCE_MAX);
     if unit_random(seed, tick, t, 0x6D_0000 + salt) >= chance {
         return;
     }

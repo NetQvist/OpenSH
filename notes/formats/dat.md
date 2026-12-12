@@ -169,7 +169,7 @@ Tagged sections (4-byte ASCII tag, no length field):
 | `NORM` | `nv × f32[3]` | per-vertex normals | Confirmed | mods only (OAE 2035, GWX 1978 meshes, 0 stock); 4 658 125/4 681 835 OAE normals within 1e-3 of unit length (rest mostly zero vectors) |
 
 Order when both are present: `TMAP` then `NORM`. Stock meshes carry no normals: the engine
-must compute them.
+presumably computes them (our inference).
 
 Smoothing (Likely): there are no smoothing groups or per-face smoothing bits; smoothing is
 encoded by **vertex sharing**. Hard edges are made by splitting vertices (same position,
@@ -441,7 +441,11 @@ stand upright and point the right way.
 - Skip the **mesh** of nodes with byte 25 = 0 (shadow volumes `SHD_…`, reflection proxies
   `reflect_…`, and hidden runtime alternatives) but **not their subtree** (see "Hidden hull
   halves" below). `cfg#…`, `DMY…`, `@…`, `aud_…` nodes have no mesh (mount
-  points, effect and sound anchors). Interior `Pick_…` quads are click areas, not visible
+  points, effect and sound anchors), with one exception: some GWX hulls give the deck-gun
+  slot `cfg#M01_…` a mesh that is not drawn (the type VIIC's, among others). A `cfg#` node
+  is a mount point whether or not it carries a mesh (OpenSH reader, 2026-12-12: without
+  this, 11 of the 45 deck guns the GWX `.eqp` files put on the playable boats from 1939 to
+  1945 attached, and the type VIIC of June 1941 had no deck gun). Interior `Pick_…` quads are click areas, not visible
   geometry. Nodes driven by `SearchLightEffect`/`ParticleGenerator` controllers are effects,
   not solid geometry.
 - Equipment from `.eqp` ([eqp.md](eqp.md)) is mounted on the node named `cfg#<NodeName>_…`:
@@ -464,6 +468,19 @@ the halves. So byte 25 hides only the node's own mesh. Hiding the subtree (our e
 reading) drew stock merchants and warships as bare hulls (e.g. a stock cargo ship 14 parts
 → 48 parts with funnel, derricks, boats and masts).
 
+Section spans (Likely, 2026-12-12): the two halves' meshes meet near midships (the stock
+C2 cargo ship: fore half z −70..3 m, aft half 1..70 m, so the break lies at about z 2 m).
+OpenSH takes each half's z span from its mesh bounds and the break at their meeting
+(`damage::keel::KeelData::sections`). The `.zon` keel boxes (`Zones.cfg` `Category=Keel`)
+hang on the root hull node and, in many models, on the halves as well (the C2: three keel
+boxes, z −41..48 m); a box's position comes from the node tree like a mesh's. Per merchant
+class (`real_breakup_merchant_sections`): stock 12 of 23 have both halves and 13 keel
+boxes; OAE 71 of 124 and 103; GWX 37 of 86 and 65. The models' `.zon` also name a
+`SinkingEffects` controller (no properties here). What breaks a ship and how its sections
+move is not in the data; `simulation.md` ("Damage", keel) and `rendering.md` ("Sinking
+ships") give OpenSH's rule, fitted to the break-up observed by an agent playing the original
+stock game (2026-12-12, `notes/observed/sinking.md`).
+
 #### Paint-scheme textures (Likely, 2026-12-12)
 Materials named `cfg#TXR_<name>` without a texture of their own are slots filled from the
 unit folder: `<dat file stem>_T01.tga`, `_T02`, … (stock: 28 such materials in 14 files,
@@ -485,6 +502,25 @@ platform library). Reading: equipment takes the host unit's material of the same
 it wears the ship's texture atlas. Rendered that way, the platforms and 4.7-inch guns of the
 stock ships check show plausible painted detail instead of blank white (OpenSH: match by
 name, else by diffuse grey). Stock units after this: 9 of 356 used materials untextured.
+
+#### Gun mounts (2026-12-12)
+A mounted library gun carries a `wpn_Cannon` controller on its root node, in the library
+file's same-stem `.sim` or, for a library `.dat` without one, in the `.dat` itself (a GWX
+deck-gun library). Its embedded `obj_Turret` ([sim.md](sim.md)) names two nodes of the gun's
+subtree: `Train`, the node that trains (`<DMY_88mm_UDeck_Gun_High_Rotation>` on the stock
+8.8 cm, `DMY_20mmSingle_UFlak_High_Rotation` on the 2 cm; empty on the ships' library guns,
+read as the whole mount training: Likely), and `Barrel`, the node that elevates
+(`<88mm_UDeck_Gun_High_Body>`, `<20mmTwin_UFlak_High_Body>Single `; on ships' guns a
+`…_barrel` or `…_cradle` node). Names match exactly in the data, trailing spaces included.
+The station camera dummies (`DMY_…_Camera`, `…_ZoomCamera`; GWX's deck gun plain
+`DMY_Camera`/`DMY_ZoomCamera`) hang under the `Barrel` node, so they train and elevate
+with the gun. Axes (Likely, checked on the models): the barrel points along the elevating
+node's −z, the training turns about the training node's up axis and the elevation about
+the elevating node's x axis. Every turret of the eight playable boats at 13 dates 1939–1945
+(stock 222, OAE 243, GWX 237 turret placements) has its barrel's geometry centred on −z of
+that node (`real_units_playable_guns_by_date`). The 2 cm guns on the type VIIC's tower
+platform rest facing aft (their slot is turned half round), matching the flak view
+observed by an agent playing the original stock game (2026-12-12, `notes/observed/stations.md`).
 
 #### Funnels
 `obj_Funnel` controllers in the unit's `.sim` target the funnel node of the `.dat`; their

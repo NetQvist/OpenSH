@@ -125,6 +125,27 @@ fn run(state: &mut SimState, ship: UnitId, boat: UnitId, seconds: f64) -> (Optio
     (hit, ramming, closest)
 }
 
+/// From any side within the ramming range the merchant gets the boat: abeam inside its
+/// turning circle it opens out and comes back (`ram::OPEN_OUT`), elsewhere it turns onto
+/// the tangent that ends with the boat dead ahead.
+#[test]
+fn merchant_rams_from_every_side() {
+    for (x, z) in [
+        (300.0, -100.0),
+        (-300.0, 0.0),
+        (600.0, 600.0),
+        (-1000.0, -800.0),
+        (0.0, -1400.0),
+        (1200.0, 300.0),
+    ] {
+        let (mut s, ship, boat) = world(Side::Allies, DVec3::new(x, 0.0, z));
+        let (hit, ramming, closest) = run(&mut s, ship, boat, 1200.0);
+        println!("boat at ({x}, {z}): collision at {hit:?} s, closest {closest:.0} m");
+        assert!(ramming, "({x}, {z})");
+        assert!(hit.is_some_and(|t| t < 900.0), "({x}, {z}): {hit:?}");
+    }
+}
+
 #[test]
 fn merchant_rams_a_surfaced_boat_close_abeam() {
     // 900 m on the starboard bow: the merchant turns towards it and rams.

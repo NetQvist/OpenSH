@@ -11,13 +11,14 @@ use std::collections::VecDeque;
 
 use opensh_sim::command::Command;
 use opensh_sim::damage::SystemStatus;
+use opensh_sim::sensors::acoustic::RangeClass;
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{
     EngineOrder, Side, SimEvent, SimEventKind, Snapshot, TICKS_PER_SECOND, Tick, UnitId, UnitKind,
 };
 
 use crate::messages::{FloodLevel, Messages};
-use crate::speech::{Report, Sighting, depth_order, whole_degrees};
+use crate::speech::{Allegiance, Report, Sighting, depth_order, whole_degrees};
 
 /// Lines kept.
 const CAPACITY: usize = 64;
@@ -68,6 +69,8 @@ pub struct EventLog {
     equipment: std::collections::HashMap<u16, u8>,
     /// Lowest battery step reported (percent; reset when charged above it again).
     battery_warned: Option<u32>,
+    /// Meteorological visibility (m), `None` when unknown (counts as good).
+    visibility: Option<f64>,
     /// The crew order refusal last seen.
     refusal: Option<opensh_sim::crew::CrewRefusal>,
     /// Reports added since the last [`EventLog::take_spoken`] that have a voice form.
@@ -83,6 +86,16 @@ fn unit(snapshot: &Snapshot, id: UnitId) -> Option<&UnitView> {
 }
 
 /// True if `id` is a unit on another side than the player's (not neutral).
+/// Whose a unit is, seen from the player's side (a friend without a player).
+fn allegiance(snapshot: &Snapshot, id: UnitId) -> Allegiance {
+    let player = snapshot.player.as_ref().and_then(|p| unit(snapshot, p.id));
+    match (unit(snapshot, id), player) {
+        (Some(u), _) if u.side == Side::Neutral => Allegiance::Neutral,
+        (Some(u), Some(p)) if u.side != p.side => Allegiance::Enemy,
+        _ => Allegiance::Friendly,
+    }
+}
+
 fn is_enemy(snapshot: &Snapshot, id: UnitId) -> bool {
     let Some(player) = snapshot.player.as_ref().and_then(|p| unit(snapshot, p.id)) else {
         return false;
@@ -100,6 +113,37 @@ const KEEL_WARNING: f64 = 20.0;
 const STAR_SHELL_SEEN: f64 = 12_000.0;
 /// Range within which a hedgehog salvo's splashes are heard or seen (m). *Guess.*
 const HEDGEHOG_HEARD: f64 = 3_000.0;
+
+/// An enemy torpedo is reported as incoming if it runs within this angle of the bearing to
+/// the boat (radians; *our choice*, 15 degrees) ...
+const INCOMING_ANGLE: f64 = 0.262;
+/// ... and starts within this range (m; *guess*: what the hydrophone hears of a torpedo).
+const INCOMING_HEARD: f64 = 6_000.0;
+/// Visibility (m) from which a far convoy shows as smoke on the horizon (*our choice*).
+const SMOKE_VISIBILITY: f64 = 10_000.0;
+/// Ships of the sighted one's side within this range make it a convoy (m; *our choice*) ...
+const CONVOY_RADIUS: f64 = 4_000.0;
+/// ... when at least this many others are there.
+const CONVOY_OTHERS: usize = 2;
+
+/// True if `torpedo` starts within [`INCOMING_HEARD`] of the player's boat, heading for it.
+fn torpedo_incoming(snapshot: &Snapshot, torpedo: UnitId) -> bool {
+    let (Some(t), Some(p)) = (
+        unit(snapshot, torpedo),
+        snapshot.player.as_ref().and_then(|p| unit(snapshot, p.id)),
+    ) else {
+        return false;
+    };
+    let (dx, dz) = (p.position.x - t.position.x, p.position.z - t.position.z);
+    if dx.hypot(dz) > INCOMING_HEARD {
+        return false;
+    }
+    // Engine frame: north = -Z, east = +X.
+    let bearing = dx.atan2(-dz);
+    let off = (bearing - t.heading + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+        - std::f64::consts::PI;
+    off.abs() <= INCOMING_ANGLE
+}
 
 /// True if `torpedo` was launched by the player's boat.
 fn own_torpedo(snapshot: &Snapshot, torpedo: UnitId) -> bool {
@@ -135,6 +179,11 @@ impl EventLog {
             messages,
             ..Self::default()
         }
+    }
+
+    /// Sets the visibility the watch officer sees by (m; fog and rain reduce it).
+    pub fn set_visibility(&mut self, metres: f64) {
+        self.visibility = Some(metres);
     }
 
     /// The message text in use.
@@ -202,9 +251,22 @@ impl EventLog {
             }
             SimEventKind::Damaged { unit, .. } if player(*unit) => one(Report::HullDamaged),
             SimEventKind::Sunk { unit } if player(*unit) => one(Report::BoatDestroyed),
-            SimEventKind::Sunk { .. } => one(Report::ShipSinking),
+            SimEventKind::Sunk { unit } => one(Report::UnitDestroyed(allegiance(snapshot, *unit))),
             SimEventKind::ContactGained { observer, target } if player(*observer) => {
-                self.sighting(snapshot, *target).into_iter().collect()
+                let mut v = Vec::new();
+                if self.smoke_on_horizon(snapshot, *target) {
+                    v.push(Report::SmokeOnHorizon);
+                }
+                v.extend(self.sighting(snapshot, *target));
+                v
+            }
+            SimEventKind::TorpedoFired {
+                shooter, torpedo, ..
+            } if !player(*shooter)
+                && is_enemy(snapshot, *shooter)
+                && torpedo_incoming(snapshot, *torpedo) =>
+            {
+                one(Report::IncomingTorpedo)
             }
             SimEventKind::ContactGained { observer, target }
                 if player(*target) && is_enemy(snapshot, *observer) =>
@@ -336,6 +398,36 @@ impl EventLog {
         self.reports_of(event, snapshot)
             .first()
             .map(|r| r.text(&self.messages))
+    }
+
+    /// A ship sighted at long range in good visibility with others of its side near: the
+    /// smoke of a convoy (the watch officer's mod-added line).
+    fn smoke_on_horizon(&self, snapshot: &Snapshot, target: UnitId) -> bool {
+        let Some(t) = unit(snapshot, target).filter(|t| t.kind == UnitKind::Ship) else {
+            return false;
+        };
+        let Some(c) = snapshot.contacts.iter().find(|c| c.target == target) else {
+            return false;
+        };
+        if self.messages.range_class(c.range) != RangeClass::Long
+            || self.visibility.is_some_and(|v| v < SMOKE_VISIBILITY)
+        {
+            return false;
+        }
+        let others = snapshot
+            .units
+            .iter()
+            .filter(|u| {
+                u.id != target
+                    && u.alive
+                    && !u.removed
+                    && u.kind == UnitKind::Ship
+                    && u.side == t.side
+                    && (u.position.x - t.position.x).hypot(u.position.z - t.position.z)
+                        <= CONVOY_RADIUS
+            })
+            .count();
+        others >= CONVOY_OTHERS
     }
 
     /// The watch officer's report of a newly gained contact.
@@ -612,6 +704,73 @@ mod tests {
 
     fn texts(log: &EventLog, n: usize) -> Vec<&str> {
         log.recent(n).map(|(_, s)| s.as_str()).collect()
+    }
+
+    #[test]
+    fn mod_added_lines_have_their_situations() {
+        let log = EventLog::default();
+        let mut s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+        // An enemy torpedo 3 km north running south, at the boat; another running away.
+        let torpedo = |id: u32, heading: f64| UnitView {
+            id: UnitId(id),
+            kind: UnitKind::Torpedo,
+            side: opensh_sim::Side::Allies,
+            position: glam::DVec3::new(0.0, 0.0, -3000.0),
+            heading,
+            alive: true,
+            ..UnitView::default()
+        };
+        s.units.push(torpedo(2, std::f64::consts::PI));
+        s.units.push(torpedo(3, 0.0));
+        let fired = |t: u32| {
+            event(
+                1,
+                SimEventKind::TorpedoFired {
+                    shooter: UnitId(1),
+                    torpedo: UnitId(t),
+                    tube: 0,
+                },
+            )
+        };
+        assert_eq!(log.reports_of(&fired(2), &s), vec![Report::IncomingTorpedo]);
+        assert!(log.reports_of(&fired(3), &s).is_empty());
+        // A far ship with two others near it: a convoy's smoke; alone it is a ship.
+        let mut far = snap(
+            2,
+            player(EngineOrder::Stop, None, 0.0),
+            0.0,
+            vec![ContactView {
+                target: UnitId(1),
+                bearing: 0.0,
+                range: 30_000.0,
+            }],
+        );
+        far.units[1].position = glam::DVec3::new(0.0, 0.0, -30_000.0);
+        let gained = event(
+            2,
+            SimEventKind::ContactGained {
+                observer: UnitId(0),
+                target: UnitId(1),
+            },
+        );
+        let alone = log.reports_of(&gained, &far);
+        assert!(!alone.contains(&Report::SmokeOnHorizon));
+        for id in [5, 6] {
+            far.units.push(UnitView {
+                id: UnitId(id),
+                position: glam::DVec3::new(500.0 * f64::from(id), 0.0, -30_000.0),
+                ..far.units[1].clone()
+            });
+        }
+        let convoy = log.reports_of(&gained, &far);
+        assert_eq!(convoy.first(), Some(&Report::SmokeOnHorizon));
+        let mut hazy = log.clone();
+        hazy.set_visibility(3_000.0);
+        assert!(
+            !hazy
+                .reports_of(&gained, &far)
+                .contains(&Report::SmokeOnHorizon)
+        );
     }
 
     #[test]

@@ -100,10 +100,12 @@ cells on demand:
 
 ## Tile streaming (`streamer`)
 `TerrainStreamer::spawn(db, cover, settings, workers)` builds tiles on worker threads
-(each with its own `CellCache` of 48 cells; the database reads are lock-free):
+(sharing one `CellCache` of 48 cells, about 22 MB, locked only for look-ups and inserts;
+the database reads are lock-free):
 - `update(eye) -> StreamEvents { loaded, evicted }`: requests the tiles of the view
   (coarse ancestors first, so something is always drawn), returns tiles built since the
-  last call and keys evicted (LRU, 1024 resident tiles). Call once per frame.
+  last call and keys evicted (LRU beyond `RESIDENT_BYTES`, 48 MB of tile data: about 470
+  tiles of the default size, at least 256; never a tile wanted now). Call once per frame.
 - `draw_list()`: the tiles to draw: each wanted tile, or its nearest resident ancestor
   while it is still being built; no overlaps.
 - `wait(timeout)` (headless: everything built), `stats()` (wanted, resident, pending,
@@ -171,6 +173,18 @@ of:
 
 The id selects the environment colour and sky tables (`env.md`).
 
+## Environment colours and sea constants (`environment`)
+- `EnvColors::load(vfs, region)` reads `data/Env/EnvColors_{Atl,Med,Arct}.dat` (land and
+  unknown ids: the Atlantic table): per weather type (3) the colour sets keyed by sun
+  altitude (stock 7, OAE/GWX 6). `sample(weather, sun_altitude_deg)` blends the two sets
+  around the altitude (the end sets beyond the keys). Colours are the file's bytes as
+  sRGB `0..1`, red first.
+- `SeaConstants::load(vfs)` reads `EnvData` (water colours, `FresnelCoef`, `ReflIntensity`,
+  `ReflBias`) and `EnvSim.Wind.WavesProperties` (four wind bands) from `data/scene.dat`;
+  `wave_band(wind)` is the band in force.
+- The renderer's water look is made from both by `opensh_app::sea::WaterTables`
+  (`rendering.md`, "Water look").
+
 ## Overview (`overview`)
 `ReliefOverview::open_map1` (12 samples per degree, 9.3 MB) and `open_map2` (60 per
 degree, 233 MB) give the whole-world relief, with `relief_at` and `height_at`. Uses:
@@ -187,6 +201,9 @@ degree, 233 MB) give the whole-world relief, with `relief_at` and `height_at`. U
   - checks that coastline ends agree on the shared cell edge;
   - times cold, cached and 4-thread decoding;
   - checks sea regions at known places.
+- `real_world_environment_colours` (`#[ignore]`): loads the three colour tables and the sea
+  constants of each set, checks 3 weather types of at least 6 sets and some wave bands, and
+  prints every set (fog, water, sun, ambient and wake colours).
 - `real_world_relief_survey` (`#[ignore]`): writes the mission land units with their
   relief neighbourhoods to `tools/local/analysis/relief/<set>_units.csv` and prints the
   relief byte over lakes and seas of known level (the evidence for "Heights").

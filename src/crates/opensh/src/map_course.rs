@@ -42,6 +42,9 @@ pub struct PlottedCourse {
     pub next: usize,
     /// The navigator steers along the course.
     pub following: bool,
+    /// Waypoints are being laid (the plot-course tool is in hand); the following starts
+    /// when the plotting ends ([`PlottedCourse::finish`]).
+    pub plotting: bool,
 }
 
 impl PlottedCourse {
@@ -50,18 +53,26 @@ impl PlottedCourse {
         &self.waypoints[self.next.min(self.waypoints.len())..]
     }
 
-    /// Adds a waypoint at the end; the first waypoint of a new course starts the following.
-    pub fn add(&mut self, p: DVec2) -> Option<NavReport> {
+    /// Lays a waypoint at the end (a new course replaces a finished one). As observed on the
+    /// original (`notes/observed/navigation-map.md`), the following starts when the plotting
+    /// ends ([`PlottedCourse::finish`]), not with the first waypoint.
+    pub fn add(&mut self, p: DVec2) {
         if self.remaining().is_empty() {
-            // A new course replaces the finished one.
             self.waypoints.clear();
             self.next = 0;
         }
         self.waypoints.push(p);
-        (!self.following).then(|| {
-            self.following = true;
-            NavReport::Following
-        })
+        self.plotting = true;
+    }
+
+    /// Ends the plotting (right click, or another tool): the navigator follows the course
+    /// ("Following plotted course!"); `None` if nothing was being plotted.
+    pub fn finish(&mut self) -> Option<NavReport> {
+        if !std::mem::take(&mut self.plotting) || self.remaining().is_empty() {
+            return None;
+        }
+        self.following = true;
+        Some(NavReport::Following)
     }
 
     /// Removes waypoint `i` (keeps `next` on the same waypoint where possible).
@@ -168,8 +179,12 @@ mod tests {
     #[test]
     fn follows_waypoints_and_reports_the_end() {
         let mut c = PlottedCourse::default();
-        assert_eq!(c.add(DVec2::new(0.0, 5000.0)), Some(NavReport::Following));
-        assert_eq!(c.add(DVec2::new(5000.0, 5000.0)), None);
+        c.add(DVec2::new(0.0, 5000.0));
+        c.add(DVec2::new(5000.0, 5000.0));
+        // Laying waypoints does not steer yet; ending the plot starts the following.
+        assert_eq!(c.update(DVec2::ZERO, 0.0, None), (None, None));
+        assert_eq!(c.finish(), Some(NavReport::Following));
+        assert_eq!(c.finish(), None, "once");
         let (cmd, _) = c.update(DVec2::ZERO, 0.0, None);
         let Some(Command::Course(b)) = cmd else {
             panic!("course order");
@@ -194,6 +209,7 @@ mod tests {
     fn helm_orders_stop_and_resume_restarts() {
         let mut c = PlottedCourse::default();
         c.add(DVec2::new(0.0, 5000.0));
+        c.finish();
         c.take_helm();
         assert_eq!(c.update(DVec2::ZERO, 0.0, None), (None, None));
         assert_eq!(c.resume(), NavReport::Returning);
@@ -208,6 +224,7 @@ mod tests {
         let mut c = PlottedCourse::default();
         c.add(DVec2::new(0.0, 100.0 + ARRIVAL_RADIUS * 2.0));
         c.add(DVec2::new(0.0, 10_000.0));
+        c.finish();
         // Boat already past it, heading north.
         c.update(DVec2::new(0.0, 900.0), 0.0, Some(0.0));
         assert_eq!(c.next, 1);

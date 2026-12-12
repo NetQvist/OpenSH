@@ -11,7 +11,7 @@
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use super::BoatSystem;
+use super::{BOAT_COMPARTMENTS, BoatSystem, CompartmentZone};
 use crate::crew::{BoatLayout, Compartment};
 use crate::data::DataError;
 
@@ -60,6 +60,32 @@ pub struct BoatEquipment {
     pub type_index: usize,
     /// Items in data order.
     pub items: Vec<EquipmentDef>,
+    /// The pressure-hull compartments, stern first, with the set's `Zones.cfg` values
+    /// ([`compartment_zones`]).
+    pub compartments: [CompartmentZone; 8],
+}
+
+/// The boat compartments ([`BOAT_COMPARTMENTS`] by name) with the `HitPoints`,
+/// `Flotability` and `FloodingTime` of their `Zones.cfg` sections (*data*; stock 200 hit
+/// points each, OAE and GWX 400–450); a value the file lacks (or gives as zero or less;
+/// `Flotability` may be zero) keeps the stock one. The compartments' `Armor Level` is -1
+/// (none) in all three sets, so no armour is read.
+pub fn compartment_zones(zones: &Ini) -> [CompartmentZone; 8] {
+    BOAT_COMPARTMENTS.map(|stock| {
+        let Some(s) = zones.section(stock.name) else {
+            return stock;
+        };
+        let positive = |key: &str| s.get_f64(key).filter(|v| v.is_finite() && *v > 0.0);
+        CompartmentZone {
+            hit_points: positive("HitPoints").unwrap_or(stock.hit_points),
+            flotability: s
+                .get_f64("Flotability")
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(stock.flotability),
+            flooding_time: positive("FloodingTime").unwrap_or(stock.flooding_time),
+            ..stock
+        }
+    })
 }
 
 /// The aggregate system of a data slot name (`None`: the item has its own health only).
@@ -117,7 +143,11 @@ impl BoatEquipment {
     pub fn from_ini(basic: &Ini, zones: &Ini, type_index: usize) -> Self {
         let mut items: Vec<EquipmentDef> = Vec::new();
         let Some(section) = basic.section(&format!("SUBMARINE{type_index}")) else {
-            return Self { type_index, items };
+            return Self {
+                type_index,
+                items,
+                compartments: compartment_zones(zones),
+            };
         };
         let mut location: Option<Compartment> = None;
         let mut pending: Option<String> = None;
@@ -179,7 +209,11 @@ impl BoatEquipment {
                 item.destructible = destructible;
             }
         }
-        Self { type_index, items }
+        Self {
+            type_index,
+            items,
+            compartments: compartment_zones(zones),
+        }
     }
 
     /// The equipment of a submarine class: the `[SUBMARINEn]` section chosen as for the
@@ -298,6 +332,7 @@ impl BoatEquipment {
         ];
         Self {
             type_index: 1,
+            compartments: BOAT_COMPARTMENTS,
             items: TABLE
                 .iter()
                 // The active sonar slot is mapped by a zone line but listed in no
@@ -396,6 +431,30 @@ mod tests {
         // The repeated `TimeRecovery90` key belongs to the slot it follows.
         assert_eq!(eq.items[2].recovery, 2);
         assert_eq!(eq.items[2].hit_points, DEFAULT_HIT_POINTS);
+    }
+
+    #[test]
+    fn compartments_take_the_sets_zone_values() {
+        let zones = Ini::parse_str(
+            "[CommandRoom]\nFlotability=25\nHitPoints=400\nFloodingTime=90\n\
+             [quarters1]\nHitPoints=-1\nFlotability=0\n",
+            Comments::Inline,
+        );
+        let c = compartment_zones(&zones);
+        let command = c.iter().find(|z| z.name == "CommandRoom").unwrap();
+        assert_eq!(
+            (
+                command.hit_points,
+                command.flotability,
+                command.flooding_time
+            ),
+            (400.0, 25.0, 90.0)
+        );
+        // Section names match case-insensitively; a bad value keeps the stock one.
+        let q = c.iter().find(|z| z.name == "Quarters1").unwrap();
+        assert_eq!((q.hit_points, q.flotability), (200.0, 0.0));
+        let stern = c.iter().find(|z| z.name == "TorpedoRoomStern").unwrap();
+        assert_eq!(*stern, BOAT_COMPARTMENTS[0]);
     }
 
     #[test]

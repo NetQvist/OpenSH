@@ -1,4 +1,5 @@
-//! MPEG-1/2 Layer III decoding with `symphonia` (MPL-2.0, ADR 0018): the data has one MP3
+//! MPEG-1/2 Layer III decoding with `symphonia` (MPL-2.0, ADR 0018), also used as the Ogg
+//! Vorbis fallback: the data has one MP3
 //! per set (`notes/formats/media.md`). A pull decoder so the same code serves the
 //! whole-file [`crate::pcm::decode`] and the streaming path ([`crate::stream`]).
 
@@ -48,9 +49,19 @@ fn err(path: &str, e: impl std::fmt::Display) -> AudioError {
 impl Mp3Reader {
     /// Opens an MP3 (probes the stream, decodes the first frame to learn the format).
     pub fn new(bytes: Arc<[u8]>, path: &str) -> Result<Mp3Reader, AudioError> {
+        Self::open(bytes, path, "mp3")
+    }
+
+    /// Opens an Ogg Vorbis file with `symphonia`: the fallback for streams `lewton` refuses
+    /// (see [`crate::pcm::decode_vorbis`]).
+    pub fn vorbis(bytes: Arc<[u8]>, path: &str) -> Result<Mp3Reader, AudioError> {
+        Self::open(bytes, path, "ogg")
+    }
+
+    fn open(bytes: Arc<[u8]>, path: &str, ext: &str) -> Result<Mp3Reader, AudioError> {
         let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         let mut hint = Hint::new();
-        hint.with_extension("mp3");
+        hint.with_extension(ext);
         let probed = symphonia::default::get_probe()
             .format(
                 &hint,

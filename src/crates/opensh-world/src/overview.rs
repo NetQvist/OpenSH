@@ -59,6 +59,82 @@ impl ReliefOverview {
     }
 }
 
+/// Land or sea per sample of an overview raster, one bit each: what the charts need of
+/// `Map2` in an eighth of its size. Built from the file in chunks, so the whole raster is
+/// never held (`documentation/architecture.md`, "Memory").
+#[derive(Debug, Clone)]
+pub struct LandBits {
+    width: u32,
+    height: u32,
+    bits: Vec<u64>,
+}
+
+impl LandBits {
+    /// Reads a `width` × `height` relief raster (north row first) from `reader`; a sample
+    /// above `sea_level` is land.
+    pub fn read(
+        mut reader: impl std::io::Read,
+        width: u32,
+        height: u32,
+        sea_level: u8,
+    ) -> std::io::Result<Self> {
+        let total = width as usize * height as usize;
+        let mut out = LandBits {
+            width,
+            height,
+            bits: vec![0; total.div_ceil(64)],
+        };
+        let mut chunk = vec![0u8; 1 << 20];
+        let mut at = 0;
+        while at < total {
+            let want = chunk.len().min(total - at);
+            reader.read_exact(&mut chunk[..want])?;
+            for (i, &v) in chunk[..want].iter().enumerate() {
+                if v > sea_level {
+                    let k = at + i;
+                    out.bits[k / 64] |= 1 << (k % 64);
+                }
+            }
+            at += want;
+        }
+        Ok(out)
+    }
+
+    /// From a raster already in memory.
+    pub fn from_raster(raster: &Raster, sea_level: u8) -> Self {
+        let total = raster.width as usize * raster.height as usize;
+        let mut bits = vec![0u64; total.div_ceil(64)];
+        for (k, &v) in raster.data.iter().take(total).enumerate() {
+            if v > sea_level {
+                bits[k / 64] |= 1 << (k % 64);
+            }
+        }
+        LandBits {
+            width: raster.width,
+            height: raster.height,
+            bits,
+        }
+    }
+
+    /// True if the nearest sample at a position in degrees is land (the same sample as
+    /// [`Raster::sample_lon_lat`]: longitude wraps, latitude is clamped).
+    pub fn is_land_at(&self, lon: f64, lat: f64) -> bool {
+        let w = i64::from(self.width);
+        let h = i64::from(self.height);
+        let fx = ((lon + 180.0) / 360.0 * f64::from(self.width)).floor();
+        let fy = ((90.0 - lat) / 180.0 * f64::from(self.height)).floor();
+        let x = (fx as i64).rem_euclid(w);
+        let y = (fy as i64).clamp(0, h - 1);
+        let k = (y * w + x) as usize;
+        self.bits[k / 64] & (1 << (k % 64)) != 0
+    }
+
+    /// Bytes held.
+    pub fn bytes(&self) -> usize {
+        self.bits.len() * 8
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,5 +146,27 @@ mod tests {
         assert_eq!(o.height_at(GeoPos::new(90.0, 45.0, 0.0)), 0.0);
         assert!(o.height_at(GeoPos::new(-90.0, -45.0, 0.0)) > 0.0);
         assert_eq!(o.raster().width, 2);
+    }
+
+    #[test]
+    fn land_bits_match_the_raster() {
+        let raster =
+            Raster::new((0..=200u8).step_by(2).cycle().take(30 * 7).collect(), 30, 7).unwrap();
+        let bits = LandBits::from_raster(&raster, 46);
+        let read = LandBits::read(raster.data.as_slice(), 30, 7, 46).unwrap();
+        assert_eq!(read.bits, bits.bits);
+        assert!(LandBits::read(&raster.data[..100], 30, 7, 46).is_err());
+        for y in 0..7 {
+            for x in 0..30 {
+                let (lon, lat) = raster.pixel_center_lon_lat(x, y);
+                assert_eq!(
+                    bits.is_land_at(lon, lat),
+                    raster.sample_lon_lat(lon, lat) > 46,
+                    "{x},{y}"
+                );
+            }
+        }
+        assert!(bits.is_land_at(200.0, -95.0) == (raster.sample_lon_lat(200.0, -95.0) > 46));
+        assert_eq!(bits.bytes(), (30 * 7usize).div_ceil(64) * 8);
     }
 }

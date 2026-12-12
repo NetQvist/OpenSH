@@ -28,6 +28,11 @@ pub struct LineKey {
     pub line: String,
 }
 
+/// The pseudo voice set of the lines at a speech folder's root, outside the numbered
+/// folders (the mod packs add two such lines; no data file names them, see
+/// `notes/content/sound-and-voice.md`). Real sets are numbered from 1.
+pub const SHARED_SET: u32 = 0;
+
 /// Index of the voice lines in one speech folder (e.g. `data/Sound/Speech`).
 #[derive(Debug, Clone, Default)]
 pub struct SpeechIndex {
@@ -62,11 +67,17 @@ impl SpeechIndex {
                 continue;
             };
             let mut segs = rest.split('/');
-            let (Some(set), Some(file), None) = (segs.next(), segs.next(), segs.next()) else {
-                continue;
-            };
-            let Ok(set) = set.parse::<u32>() else {
-                continue;
+            // A file at the folder's root (mod-added lines) belongs to no voice set: it is
+            // kept as the shared set [`SHARED_SET`].
+            let (set, file) = match (segs.next(), segs.next(), segs.next()) {
+                (Some(file), None, _) => (SHARED_SET, file),
+                (Some(set), Some(file), None) => {
+                    let Ok(set) = set.parse::<u32>() else {
+                        continue;
+                    };
+                    (set, file)
+                }
+                _ => continue,
             };
             if opensh_vfs::extension_of(file) != "ogg" {
                 continue;
@@ -113,7 +124,26 @@ impl SpeechIndex {
             mood,
             line: line.replace(' ', "_").to_lowercase(),
         };
-        self.lines.get(&key).map(String::as_str)
+        if let Some(p) = self.lines.get(&key) {
+            return Some(p);
+        }
+        // The shared lines are spelled differently between the packs (`Smoke_Horizon`,
+        // `SmokeHorizon`): compare without the underscores.
+        if set == SHARED_SET {
+            let loose = |s: &str| s.replace('_', "");
+            let want = loose(&key.line);
+            return self
+                .lines
+                .iter()
+                .find(|(k, _)| {
+                    k.set == SHARED_SET
+                        && k.role == role
+                        && k.mood == mood
+                        && loose(&k.line) == want
+                })
+                .map(|(_, p)| p.as_str());
+        }
+        None
     }
 
     /// Path of a crowd sound (a file without the role pattern), by stem.
@@ -123,9 +153,14 @@ impl SpeechIndex {
             .map(String::as_str)
     }
 
-    /// The voice sets present, sorted.
+    /// The numbered voice sets present, sorted (not [`SHARED_SET`]).
     pub fn sets(&self) -> Vec<u32> {
-        let mut v: Vec<u32> = self.lines.keys().map(|k| k.set).collect();
+        let mut v: Vec<u32> = self
+            .lines
+            .keys()
+            .map(|k| k.set)
+            .filter(|s| *s != SHARED_SET)
+            .collect();
         v.sort_unstable();
         v.dedup();
         v
@@ -355,5 +390,24 @@ mod tests {
         assert_eq!(idx.roles(), vec![("SoM".into(), 3), ("WeO".into(), 1)]);
         assert_eq!(SpeechIndex::number_lines(302), vec!["3", "0", "2_end"]);
         assert_eq!(parse_stem("Cheers01"), None);
+    }
+
+    #[test]
+    fn root_files_are_the_shared_set() {
+        let files = [
+            "data/Sound/Speech/1/SoM_K_Contact.ogg",
+            "data/Sound/Speech/SoM_K_IncomingTorpedo.ogg",
+            "data/Sound/Speech/WaO_K_Smoke_Horizon.ogg",
+        ];
+        let idx = SpeechIndex::build("data/Sound/Speech", files);
+        assert_eq!(idx.sets(), vec![1]);
+        assert_eq!(idx.len(), 3);
+        assert_eq!(
+            idx.path(SHARED_SET, "SoM", 'K', "IncomingTorpedo"),
+            Some("data/Sound/Speech/SoM_K_IncomingTorpedo.ogg")
+        );
+        // Either spelling finds it; numbered sets are exact.
+        assert!(idx.path(SHARED_SET, "WaO", 'K', "SmokeHorizon").is_some());
+        assert!(idx.path(1, "SoM", 'K', "Incoming_Torpedo").is_none());
     }
 }

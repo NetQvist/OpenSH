@@ -5,6 +5,12 @@ use anyhow::{Result, bail};
 use clap::Parser;
 use opensh::cli::Args;
 
+/// Live heap bytes by subsystem for the memory reports (`documentation/architecture.md`,
+/// "Memory").
+#[cfg(feature = "memtrack")]
+#[global_allocator]
+static ALLOC: opensh_memtrack::Tracking = opensh_memtrack::Tracking;
+
 fn main() -> Result<()> {
     // Logs go to stderr: stdout carries the headless state dump.
     tracing_subscriber::fmt()

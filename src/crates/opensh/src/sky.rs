@@ -13,8 +13,13 @@
 //! (the random weather changes belong to the simulation, not done yet). Each frame gets the
 //! shown simulation time (rain fall, cloud drift) and the world position of the render
 //! origin (clouds stay put).
+//!
+//! Water colours: with the data's environment tables ([`MissionSky::with_water`]) each
+//! frame sets the renderer's water look for the sea region, the weather type and the sun's
+//! elevation (`opensh_app::sea::WaterTables`; `documentation/rendering.md`, "Water look").
 
 use glam::{DVec2, DVec3};
+use opensh_app::sea::{WaterTables, weather_type};
 use opensh_core::astro::{Observer, Refraction, greenwich_mean_sidereal_time_deg, sky_state};
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_render::sky::SkyDesc;
@@ -124,6 +129,7 @@ pub struct MissionSky {
     sun: SunClock,
     weather: Weather,
     world_origin: DVec3,
+    water: Option<WaterTables>,
 }
 
 impl MissionSky {
@@ -133,7 +139,21 @@ impl MissionSky {
             sun: SunClock::new(info),
             weather,
             world_origin: world_origin(&info),
+            water: None,
         }
+    }
+
+    /// Adds the data's water colours for the sea region `sea_type` (see [`sea_type`];
+    /// `None`: the default sea). Without the tables (logged) the renderer's default look
+    /// stays.
+    pub fn with_water(mut self, vfs: &Vfs, sea_type: Option<i64>) -> Self {
+        let region = opensh_world::SeaRegion::from_id(
+            sea_type.and_then(|t| u8::try_from(t).ok()).unwrap_or(0),
+        );
+        self.water = WaterTables::load(vfs, region)
+            .inspect_err(|e| tracing::warn!("water colours: {e:#}"))
+            .ok();
+        self
     }
 
     /// The weather drawn.
@@ -156,7 +176,15 @@ impl MissionSky {
             ..self.weather
         }));
         renderer.set_night_sky(Some(&self.sun.night_sky(seconds)));
-        self.sun.lighting(seconds)
+        let lighting = self.sun.lighting(seconds);
+        if let Some(water) = &self.water {
+            renderer.set_water_look(water.look(
+                weather_type(Some(&self.weather)),
+                self.sun.sun_elevation_deg() as f32,
+                self.weather.wind.length(),
+            ));
+        }
+        lighting
     }
 }
 

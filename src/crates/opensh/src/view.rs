@@ -1,7 +1,8 @@
 //! The game's cameras: an external orbit around a unit, the free camera (F12: flies
-//! through the scene), the bridge (with binoculars), the attack and observation periscopes
-//! and the UZO. The optics' magnifications and fields come
-//! from [`crate::periscope`].
+//! through the scene), the bridge (with binoculars), the deck and flak guns, the attack and
+//! observation periscopes and the UZO. The optics' magnifications and fields come
+//! from [`crate::periscope`]; the bridge and gun eyes and cameras from
+//! [`crate::station_eye`].
 //!
 //! Every frame is rendered relative to an `f64` origin (ADR 0013): the orbit target or the
 //! eye position. Unit positions are made relative to it in `f64` before converting to `f32`
@@ -17,6 +18,7 @@ use opensh_sim::UnitId;
 
 use crate::interp::UnitPose;
 use crate::periscope::{self, Optic};
+use crate::station_eye::{self, StationCamera, StationEyes};
 
 /// Bridge eye height above the boat's reference point (at sea level when surfaced) in
 /// metres (our estimate for a medium boat's conning tower).
@@ -60,13 +62,17 @@ pub enum ViewMode {
     ObsPeriscope,
     /// Through the UZO on the bridge.
     Uzo,
+    /// At the deck gun (F10): behind the breech, its sight when zoomed.
+    DeckGun,
+    /// At a flak gun (F11; which one: [`View::flak_index`]).
+    Flak,
     /// The free camera: flies through the scene (arrows, Home/End, mouse look).
     Free,
 }
 
 impl ViewMode {
     /// Parses `external`, `bridge`, `periscope` (or `attack`), `observation` (or
-    /// `obs-periscope`) or `uzo`.
+    /// `obs-periscope`), `uzo`, `deck-gun`, `flak` or `free`.
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "external" => Some(Self::External),
@@ -74,6 +80,8 @@ impl ViewMode {
             "periscope" | "attack" => Some(Self::Periscope),
             "observation" | "obs-periscope" => Some(Self::ObsPeriscope),
             "uzo" => Some(Self::Uzo),
+            "deck-gun" | "deckgun" => Some(Self::DeckGun),
+            "flak" | "flak-gun" => Some(Self::Flak),
             "free" | "free-camera" => Some(Self::Free),
             _ => None,
         }
@@ -87,6 +95,8 @@ impl ViewMode {
             Self::Periscope => "attack periscope",
             Self::ObsPeriscope => "observation periscope",
             Self::Uzo => "UZO",
+            Self::DeckGun => "deck gun",
+            Self::Flak => "flak gun",
             Self::Free => "free camera",
         }
     }
@@ -99,6 +109,11 @@ impl ViewMode {
     /// Looks through a periscope (eye at the periscope head, own boat hidden).
     pub fn periscope(self) -> bool {
         matches!(self, Self::Periscope | Self::ObsPeriscope)
+    }
+
+    /// At a gun (deck gun or flak).
+    pub fn gun(self) -> bool {
+        matches!(self, Self::DeckGun | Self::Flak)
     }
 }
 
@@ -129,8 +144,16 @@ pub struct View {
     pub optic_radius: f64,
     /// UZO eye in the boat's model space (from the model's UZO mount), if known.
     pub uzo_eye: Option<DVec3>,
-    /// Bridge eye in the boat's model space (from the watch mount), if known.
+    /// Bridge eye in the boat's model space (the tower's conning-deck camera dummy, else
+    /// above the watch mount), if known.
     pub bridge_eye: Option<DVec3>,
+    /// The bridge and gun eyes of the player's boat model.
+    pub stations: StationEyes,
+    /// Zoom step at a gun (index into its camera's zoom levels; above 0 at the deck gun:
+    /// its sight).
+    pub gun_zoom: usize,
+    /// The flak gun looked from (index into [`StationEyes::flak_eyes`], wrapping).
+    pub flak_index: usize,
     /// Free camera eye (mission frame, metres).
     pub free_eye: DVec3,
     /// Free camera view direction (compass bearing, radians).
@@ -171,6 +194,9 @@ impl Default for View {
             optic_radius: periscope::OPTIC_RADIUS,
             uzo_eye: None,
             bridge_eye: None,
+            stations: StationEyes::default(),
+            gun_zoom: 0,
+            flak_index: 0,
             free_eye: DVec3::new(0.0, 10.0, 0.0),
             free_yaw: 0.0,
             free_pitch: 0.0,
@@ -213,15 +239,90 @@ impl View {
 
     /// Magnification of the active camera.
     pub fn magnification(&self) -> f32 {
+        if let Some(c) = self.gun_camera() {
+            return c.zoom(self.gun_zoom);
+        }
         self.optic().map_or(1.0, |o| o.magnification(self.zoomed))
     }
 
-    /// Takes the bridge and UZO eye points from the player's boat model.
+    /// The library camera of a gun view (the deck gun's sight when zoomed), if at a gun.
+    pub fn gun_camera(&self) -> Option<&'static StationCamera> {
+        let c = station_eye::cameras();
+        match self.mode {
+            ViewMode::DeckGun if self.deck_sight() => Some(&c.deck_sight),
+            ViewMode::DeckGun => Some(&c.deck_gun),
+            ViewMode::Flak if self.flak().is_some_and(|f| f.heavy) => Some(&c.heavy_flak),
+            ViewMode::Flak => Some(&c.flak),
+            _ => None,
+        }
+    }
+
+    /// Looking through the deck gun's sight: zoomed past the first level (*our reading*:
+    /// the deck gun page's frame belongs to the sight camera, and the observed open view at
+    /// 1× showed no frame; the zoom steps of the sight then follow).
+    pub fn deck_sight(&self) -> bool {
+        self.mode == ViewMode::DeckGun && self.gun_zoom > 0
+    }
+
+    /// The flak gun looked from, if the boat has one.
+    pub fn flak(&self) -> Option<&station_eye::FlakEye> {
+        self.stations.flak_at(self.flak_index)
+    }
+
+    /// The camera of the bridge view (not zoomed: the binoculars are an optic).
+    fn bridge_camera(&self) -> Option<&'static StationCamera> {
+        (self.mode == ViewMode::Bridge && !self.zoomed).then(|| &station_eye::cameras().bridge)
+    }
+
+    /// The zoom levels of the active gun camera (1 when none).
+    pub fn gun_zoom_steps(&self) -> usize {
+        match self.mode {
+            ViewMode::DeckGun => {
+                let c = station_eye::cameras();
+                // The open view's level, then the sight's levels above the first.
+                1 + c.deck_sight.zoom_levels.len().saturating_sub(1)
+            }
+            _ => self.gun_camera().map_or(1, |c| c.zoom_levels.len().max(1)),
+        }
+    }
+
+    /// Next zoom step of a gun (wrapping; Tab).
+    pub fn cycle_gun_zoom(&mut self) {
+        self.gun_zoom = (self.gun_zoom + 1) % self.gun_zoom_steps().max(1);
+    }
+
+    /// Takes the bridge, gun and UZO eye points from the player's boat model.
     pub fn set_eyes(&mut self, shape: &crate::world::HullShape) {
         self.uzo_eye = shape.uzo.map(|p| p.as_dvec3() + DVec3::Y * UZO_EYE_ABOVE);
+        self.stations = shape.stations;
         self.bridge_eye = shape
-            .watch
-            .map(|p| p.as_dvec3() + DVec3::Y * WATCH_EYE_ABOVE);
+            .stations
+            .bridge
+            .map(|e| e.position.as_dvec3())
+            .or_else(|| {
+                shape
+                    .watch
+                    .map(|p| p.as_dvec3() + DVec3::Y * WATCH_EYE_ABOVE)
+            });
+    }
+
+    /// Enters a gun station: the gun's rest direction, the first zoom step; `flak` picks the
+    /// flak gun (`None`: keep the current one).
+    pub fn enter_gun(&mut self, mode: ViewMode, flak: Option<usize>) {
+        if self.mode != mode {
+            self.look = 0.0;
+            self.look_pitch = 0.0;
+            self.gun_zoom = 0;
+        }
+        if let Some(i) = flak {
+            if i != self.flak_index {
+                self.look = 0.0;
+                self.look_pitch = 0.0;
+            }
+            self.flak_index = i;
+        }
+        self.mode = mode;
+        self.zoomed = false;
     }
 
     /// Switches to the free camera, starting where the current camera is and looking the
@@ -285,11 +386,27 @@ impl View {
             (mode, Some(boat)) if mode.first_person() => {
                 // Eye in the boat's model space: the periscope head above the reference
                 // point, else the model's UZO / watch position, else a fixed height.
+                let deck = if self.deck_sight() {
+                    self.stations.deck_sight.or(self.stations.deck_gun)
+                } else {
+                    self.stations.deck_gun
+                };
+                let gun_eye = match mode {
+                    ViewMode::DeckGun => deck,
+                    ViewMode::Flak => self.flak().map(|f| f.eye),
+                    _ => None,
+                };
                 let model_eye = match mode {
                     ViewMode::Uzo => self.uzo_eye.or(self.bridge_eye),
                     ViewMode::Bridge => self.bridge_eye,
+                    // Without the gun in the model: from the bridge.
+                    ViewMode::DeckGun | ViewMode::Flak => {
+                        gun_eye.map(|e| e.position.as_dvec3()).or(self.bridge_eye)
+                    }
                     _ => None,
                 };
+                // A gun looks along its rest direction plus the turn.
+                let rest = gun_eye.map_or(0.0, |e| e.yaw);
                 let local = if mode.periscope() {
                     DVec3::Y * self.periscope_height
                 } else {
@@ -300,10 +417,16 @@ impl View {
                     * local;
                 // Mounts ride with the hull; a fixed height stays level.
                 let eye = if model_eye.is_some() { eye } else { local };
-                let fov_y = self.optic().map_or(DEFAULT_FOV_Y, |o| {
-                    periscope::fov_y(o, o.magnification(self.zoomed), self.optic_radius)
-                });
-                let bearing = (boat.heading + self.look).rem_euclid(TAU);
+                let station_cam = self.gun_camera().or(self.bridge_camera());
+                let fov_y = match (self.optic(), station_cam) {
+                    (Some(o), _) => {
+                        periscope::fov_y(o, o.magnification(self.zoomed), self.optic_radius)
+                    }
+                    (None, Some(c)) => c.fov_y(self.magnification()),
+                    (None, None) => DEFAULT_FOV_Y,
+                };
+                let near = station_cam.map_or(0.2, |c| c.near.clamp(0.05, 1.0));
+                let bearing = (boat.heading + rest + self.look).rem_euclid(TAU);
                 let rotation = Quat::from_rotation_y(-bearing as f32)
                     * Quat::from_rotation_x(self.look_pitch as f32);
                 ViewFrame {
@@ -311,7 +434,7 @@ impl View {
                         position: Vec3::ZERO,
                         rotation,
                         fov_y,
-                        near: 0.2,
+                        near,
                         far: FAR,
                     },
                     origin: boat.position + eye,
@@ -371,7 +494,12 @@ impl View {
             _ => {
                 let k = LOOK_SPEED / f64::from(self.magnification());
                 self.look = (self.look - f64::from(dx) * k).rem_euclid(TAU);
-                self.look_pitch = (self.look_pitch + f64::from(dy) * k).clamp(-0.5, 0.8);
+                let pitch = self.look_pitch + f64::from(dy) * k;
+                // The data's elevation limits at the bridge and the guns.
+                self.look_pitch = match self.gun_camera().or(self.bridge_camera()) {
+                    Some(c) => c.clamp_pitch(pitch),
+                    None => pitch.clamp(-0.5, 0.8),
+                };
             }
         }
     }
@@ -391,6 +519,14 @@ impl View {
                 },
                 1.0,
             ),
+            ViewMode::DeckGun | ViewMode::Flak => {
+                let top = self.gun_zoom_steps().saturating_sub(1);
+                if lines > 0.0 {
+                    self.gun_zoom = (self.gun_zoom + 1).min(top);
+                } else if lines < 0.0 {
+                    self.gun_zoom = self.gun_zoom.saturating_sub(1);
+                }
+            }
             _ if lines > 0.0 => self.zoomed = true,
             _ if lines < 0.0 => self.zoomed = false,
             _ => {}
@@ -399,7 +535,12 @@ impl View {
 
     /// Turns the first-person view to a true bearing, given the boat's heading.
     pub fn look_towards(&mut self, bearing: f64, heading: f64) {
-        self.look = (bearing - heading).rem_euclid(TAU);
+        let rest = match self.mode {
+            ViewMode::DeckGun => self.stations.deck_gun.map_or(0.0, |e| e.yaw),
+            ViewMode::Flak => self.flak().map_or(0.0, |f| f.eye.yaw),
+            _ => 0.0,
+        };
+        self.look = (bearing - heading - rest).rem_euclid(TAU);
         self.look_pitch = 0.0;
     }
 }

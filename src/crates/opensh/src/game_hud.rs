@@ -18,8 +18,8 @@ use opensh_ui::gpu::GpuUi;
 use opensh_ui::hud::{
     AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageCommand, DamageCompartmentModel,
     DamageModel, DamageSystemModel, Hud, HudCommand, HudModel, LogLine, MapView, Officer,
-    OrdersModel, PageCommand, PatternModel, RecognitionModel, StadimeterModel, Station, TdcModel,
-    TdcSetting, Telegraph, TubeLamp, TubeModel, ViewArea,
+    OrdersModel, PageCommand, PatternModel, RecognitionModel, StadimeterModel, Station, TargetCard,
+    TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel, ViewArea, WeaponsModel, WeaponsTube,
 };
 use opensh_ui::placement::Viewport;
 use opensh_ui::recognition::BookPage;
@@ -30,7 +30,7 @@ use opensh_vfs::Vfs;
 use crate::controls::{Action, FireControl, FireSpec, HARD_RUDDER_DEG};
 use crate::events::EventLog;
 use crate::session::{MS_TO_KNOTS, MissionInfo};
-use crate::tdc_panel::{AttackAction, AttackUi};
+use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick};
 use crate::view::{View, ViewMode};
 
 /// Log lines handed to the HUD (it shows the newest and scrolls back through these).
@@ -78,6 +78,8 @@ pub struct HudContext<'a> {
     pub captains_log: &'a [String],
     /// Radio messages, newest last.
     pub radio: &'a [LogLine],
+    /// The player's gun stations (the gun pages).
+    pub guns: &'a [opensh_sim::guns::StationView],
 }
 
 fn degrees(radians: f64) -> f32 {
@@ -257,6 +259,41 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
         radio_messages: c.radio.to_vec(),
         ..HudModel::default()
     };
+    // The gun pages: the station's shells and counts; the flak gun's position names the
+    // page.
+    let gun_station = match c.station {
+        Station::DeckGun => Some(opensh_sim::guns::GunStation::Deck),
+        Station::FlakGun => Some(opensh_sim::guns::GunStation::Flak),
+        _ => None,
+    };
+    if let Some(gs) = gun_station {
+        let station = c.guns.iter().find(|v| v.station == gs);
+        let mut gun = crate::guns_ui::panel(station, c.view);
+        // The laid range: the horizontal distance to the station's target.
+        let pos = |id: opensh_sim::UnitId| {
+            c.snapshot
+                .units
+                .get(id.index())
+                .filter(|u| u.id == id && u.alive && !u.removed)
+                .map(|u| u.position)
+        };
+        gun.range = c.snapshot.player.as_ref().and_then(|p| {
+            let t = pos(station?.target?)?;
+            let own = pos(p.id)?;
+            let d = t - own;
+            Some(d.x.hypot(d.z) as f32)
+        });
+        m.gun = Some(gun);
+        if gs == opensh_sim::guns::GunStation::Flak {
+            m.title = c.view.flak().map(|f| f.seat.title());
+        }
+    }
+    // The optic's aim for the UZO's bearing strip (relative to the bow; our reading: the
+    // observed boat headed north, so true and relative bearings were the same).
+    m.optic_look = c
+        .view
+        .optic()
+        .map(|_| c.view.look.to_degrees().rem_euclid(360.0) as f32);
     // The open manual page: the game's book page by class in the original's book.
     if c.attack.book.open
         && let Some(page) = c.attack.book.current()
@@ -347,11 +384,82 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
         }
     });
     m.attack = p.tdc.map(|t| attack_model(p, &t));
+    if c.view.optic().is_some() {
+        m.card = target_card(c);
+    }
+    if c.attack.weapons_screen {
+        m.weapons = Some(weapons_model(
+            p,
+            &m.tubes,
+            boat.map_or(1, |b| boat_type(&b.class)),
+            c.attack.torpedo_card,
+        ));
+    }
     m.damage = p
         .damage
         .as_ref()
         .map(|d| damage_model(d, boat.map(|b| boat_type(&b.class)), has_repair_team(p)));
     m
+}
+
+/// The weapons screen (`HudModel.weapons`): tubes with their lamps (the HUD's tube
+/// lamps) and torpedo types, the reserves and external containers, the open card. Auto
+/// loading is always on (the simulation reloads empty tubes by itself).
+pub fn weapons_model(
+    p: &opensh_sim::snapshot::PlayerView,
+    lamps: &[TubeModel],
+    boat_type: usize,
+    card: Option<u8>,
+) -> WeaponsModel {
+    let ty = |t: i32| u8::try_from(t).ok();
+    let tubes = |stern: bool| {
+        p.tubes
+            .iter()
+            .zip(lamps)
+            .filter(|(t, _)| t.stern == stern)
+            .map(|(t, l)| WeaponsTube {
+                torpedo: t.type_index.and_then(ty),
+                lamp: l.lamp,
+            })
+            .collect()
+    };
+    let list = |v: &[i32]| v.iter().filter_map(|&t| ty(t)).collect();
+    WeaponsModel {
+        boat_type,
+        auto_loading: true,
+        fore_tubes: tubes(false),
+        aft_tubes: tubes(true),
+        fore_reserve: list(&p.stores.fore_reserve),
+        aft_reserve: list(&p.stores.aft_reserve),
+        fore_external: list(&p.stores.fore_external),
+        aft_external: list(&p.stores.aft_external),
+        card,
+    }
+}
+
+/// The optics' target card (`HudModel.card`): the crew's estimate of the ship under the
+/// crosshair or locked (assisted targeting), else the notepad; the class shown by its
+/// recognition-manual name.
+pub fn target_card(c: &HudContext<'_>) -> TargetCard {
+    let ctx = AttackContext {
+        snap: c.snapshot,
+        view_bearing: crate::headless::view_bearing(c.view, c.snapshot),
+        pick: TargetPick::of_view(c.view),
+    };
+    let card = c.attack.card(&ctx);
+    TargetCard {
+        ship: card.class.map(|class| {
+            c.book
+                .iter()
+                .find(|b| b.class.eq_ignore_ascii_case(&class))
+                .map(|b| b.entry.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or(class)
+        }),
+        range: card.range.map(|r| r as f32),
+        angle_on_bow: card.aob.map(signed_degrees),
+        speed: card.speed.map(|v| (v * MS_TO_KNOTS) as f32),
+    }
 }
 
 /// The TDC page's pattern dials and FaT/LuT buttons (`HudModel.attack`): which tubes hold
@@ -488,9 +596,11 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
         "no return to course" => vec![HudOp::Game(GameOp::ReturnToCourse)],
         _ if n.contains("keel") => vec![HudOp::Game(GameOp::DepthUnderKeel)],
         "wp fire torpedo" => order_op(Action::Fire(FireSpec::default())),
-        _ if n.contains("target nearest") || n.contains("target recommended") => {
-            order_op(Action::Attack(AttackAction::Lock))
-        }
+        // The weapons officer locks and gives his estimate (the card's tick).
+        _ if n.contains("target nearest") || n.contains("target recommended") => vec![
+            HudOp::Order(Action::Attack(AttackAction::Lock)),
+            HudOp::Order(Action::Attack(AttackAction::Send)),
+        ],
         "one sweep" | "continuous sweep" if officer == Officer::Sonar => {
             order_op(Action::SonarPing)
         }
@@ -520,6 +630,9 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
         HudCommand::TimeCompression(d) => game(GameOp::Compression(*d)),
         HudCommand::TogglePause => game(GameOp::TogglePause),
         HudCommand::OfficerOrder { officer, order } => officer_order(*officer, order),
+        HudCommand::OpenPage(page) if page.trim().eq_ignore_ascii_case("page torpedo") => {
+            attack(AttackAction::WeaponsScreen(Some(true)))
+        }
         HudCommand::OpenPage(page) => game(GameOp::Unavailable(page.clone())),
         HudCommand::SelectTube(t) => attack(AttackAction::Tube(*t)),
         HudCommand::Fire => order(Action::Fire(FireSpec::default())),
@@ -670,9 +783,10 @@ pub fn station_view(station: Station) -> Option<(ViewMode, bool)> {
         Station::ObsPeriscope => (ViewMode::ObsPeriscope, false),
         Station::Uzo => (ViewMode::Uzo, false),
         Station::Bridge => (ViewMode::Bridge, false),
-        // The gun pages look through a sight opening: the bridge eye with the binoculars'
-        // magnification (*our choice*: OpenSH has no eye at the gun yet).
-        Station::Binoculars | Station::DeckGun | Station::FlakGun => (ViewMode::Bridge, true),
+        Station::Binoculars => (ViewMode::Bridge, true),
+        // At the gun: its camera dummy (`crate::station_eye`).
+        Station::DeckGun => (ViewMode::DeckGun, false),
+        Station::FlakGun => (ViewMode::Flak, false),
         Station::FreeCamera => (ViewMode::Free, false),
         Station::CommandRoom | Station::RadioRoom => (ViewMode::External, false),
         _ => return None,
@@ -692,6 +806,8 @@ pub fn station_of_view(view: &View, chosen: Station) -> Station {
         ViewMode::Uzo => Station::Uzo,
         ViewMode::Bridge if view.zoomed => Station::Binoculars,
         ViewMode::Bridge => Station::Bridge,
+        ViewMode::DeckGun => Station::DeckGun,
+        ViewMode::Flak => Station::FlakGun,
         ViewMode::External => Station::CommandRoom,
         ViewMode::Free => Station::FreeCamera,
     }
@@ -874,6 +990,18 @@ pub struct GameHud {
     mask: Option<UiTextureHandle>,
     under: Option<(UiTextureHandle, u32, u32)>,
     commands: Vec<UiCommand>,
+    /// The event camera's window and icons over the HUD ([`Self::set_event_cam`]).
+    event_cam: Option<EventCamHud>,
+}
+
+/// The event camera as the HUD shows it ([`GameHud::set_event_cam`]).
+#[derive(Debug, Clone)]
+pub struct EventCamHud {
+    /// The window (border and close button) with the picture: the renderer's secondary
+    /// view texture and its size; `None` while the window is closed.
+    pub window: Option<(crate::event_cam::WindowLayout, UiTextureHandle, (u32, u32))>,
+    /// The torpedo icons.
+    pub icons: Vec<opensh_ui::draw::DrawCmd>,
 }
 
 impl GameHud {
@@ -891,6 +1019,7 @@ impl GameHud {
             mask: None,
             under: None,
             commands: Vec::new(),
+            event_cam: None,
         })
     }
 
@@ -995,6 +1124,38 @@ impl GameHud {
         }
     }
 
+    /// The event camera's window drawn from the layout for a `width`×`height` screen.
+    pub fn event_cam_window(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Option<crate::event_cam::WindowLayout> {
+        crate::event_cam::WindowLayout::draw(&mut self.ui, width, height)
+    }
+
+    /// Torpedo icons (one per entry, true for a steam torpedo) for a screen `height`
+    /// lines high.
+    pub fn event_cam_icons(
+        &mut self,
+        steam: &[bool],
+        height: u32,
+    ) -> Vec<opensh_ui::draw::DrawCmd> {
+        crate::event_cam::icons(&mut self.ui, steam, height)
+    }
+
+    /// Sets (or clears) the event camera shown over the HUD by [`Self::present`].
+    pub fn set_event_cam(&mut self, cam: Option<EventCamHud>) {
+        self.event_cam = cam;
+    }
+
+    /// The event camera's close button, if its window shows.
+    pub fn event_cam_close(&self) -> Option<Rect> {
+        self.event_cam
+            .as_ref()
+            .and_then(|c| c.window.as_ref())
+            .and_then(|w| w.0.close)
+    }
+
     /// Sets the HUD as the renderer's interface layer over `under`.
     pub fn present(
         &mut self,
@@ -1005,6 +1166,8 @@ impl GameHud {
         height: u32,
     ) -> Result<()> {
         self.gpu.upload(renderer, &self.ui.textures);
+        // The HUD is drawn on the GPU only: the uploaded images need no CPU copy.
+        self.ui.textures.release_pixels(self.gpu.uploaded());
         let mut out = std::mem::take(&mut self.commands);
         out.clear();
         let (w, h) = (width as f32, height as f32);
@@ -1058,6 +1221,26 @@ impl GameHud {
             }
         }
         out.extend(self.gpu.commands(list));
+        // The event camera over the HUD: the picture, then its border and button.
+        if let Some(cam) = &self.event_cam {
+            if let Some((layout, picture, (pw, ph))) = &cam.window {
+                let r = layout.picture;
+                out.push(UiCommand::Image {
+                    texture: *picture,
+                    src: UiRect::new(0.0, 0.0, *pw as f32, *ph as f32),
+                    dst: UiRect::new(r.x, r.y, r.w, r.h),
+                    tint: [255; 4],
+                    clip: None,
+                });
+                out.extend(self.gpu.commands(&layout.list));
+            }
+            if !cam.icons.is_empty() {
+                out.extend(self.gpu.commands(&DrawList {
+                    cmds: cam.icons.clone(),
+                    placed: Vec::new(),
+                }));
+            }
+        }
         let result = renderer.set_ui(Some(&UiFrame {
             width,
             height,

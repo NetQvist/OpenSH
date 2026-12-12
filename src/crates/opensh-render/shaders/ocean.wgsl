@@ -34,6 +34,13 @@ struct Ocean {
     // x: sub-grid slope variance, y: foam Jacobian threshold, z: whitecap coverage,
     // w: width of the foam ramp around the threshold (narrower on a calm sea).
     micro: vec4<f32>,
+    // The water look (ocean::WaterLook, documentation/rendering.md "Water look"):
+    // [0] lit body reflectance (linear, scaled to the frame's light), w = weight of the
+    // smallest cascade's slopes in the shading normal; [1] dark body reflectance, w = crest
+    // light strength; [2] reflectance straight down, at grazing angles, Fresnel exponent;
+    // w = weight of the middle cascade's slopes; [3] camera offset in the turned copy of
+    // the smallest cascade (xy), its cos and sin.
+    look: array<vec4<f32>, 4>,
 };
 @group(1) @binding(0) var<uniform> ocean: Ocean;
 // (Dx, h, Dz, dDx/dz), one layer per cascade, full mip chains.
@@ -61,19 +68,35 @@ struct Wakes {
 @group(1) @binding(4) var<uniform> wakes: Wakes;
 // Foam pattern for wakes (procedural, or a foam texture from the data); tiles in the world.
 @group(1) @binding(5) var foam_tex: texture_2d<f32>;
+// Hulls in the water (src/hullwater.rs, documentation/rendering.md "Hulls in the water"):
+// height (m), foam, aerated water round the hulls near the camera.
+@group(1) @binding(6) var hull_map_tex: texture_2d<f32>;
+// xy: corner of the map relative to the camera (x, z), z: texel size (m), w: 1 = in use.
+@group(1) @binding(7) var<uniform> hull_map: vec4<f32>;
+// Texels along a side of the hull map (hullwater::MAP_SIZE).
+const HULL_MAP_SIZE: f32 = 256.0;
+
+// The hull map at the camera-relative surface point `p` (x, z); zero outside.
+fn hull_map_at(p: vec2<f32>) -> vec4<f32> {
+    let uv = (p - hull_map.xy) / (hull_map.z * HULL_MAP_SIZE);
+    if hull_map.w < 0.5 || any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
+        return vec4<f32>(0.0);
+    }
+    return textureSampleLevel(hull_map_tex, ocean_samp, uv, 0.0);
+}
 
 const TAU: f32 = 6.28318531;
 // Normal-incidence reflectance of water: ((1.33 - 1) / (1.33 + 1))^2.
 const WATER_F0: f32 = 0.02;
-// Diffuse reflectance of the deep water body (light scattered back out of the water,
-// irradiance-weighted): deep blue-green open ocean.
-const BODY_ALBEDO: vec3<f32> = vec3<f32>(0.0035, 0.014, 0.020);
+// The water body's diffuse reflectance comes from the water look (ocean.look[0..1]).
 // Light through thin, sunlit wave crests (subsurface scattering, green-tinted).
 const CREST_COLOR: vec3<f32> = vec3<f32>(0.004, 0.030, 0.026);
 const FOAM_ALBEDO: f32 = 0.8;
 // Slope variance of the sun's own disc (about 0.5 degrees): keeps the glint finite.
 const SUN_SLOPE_VARIANCE: f32 = 0.0001;
-const REFLECTION_STEPS: u32 = 12u;
+// Steps of the reflected sky (the flattened reflection varies slowly; 8 instead of 12 pays
+// for the second detail sample).
+const REFLECTION_STEPS: u32 = 8u;
 const AERIAL_STEPS: u32 = 8u;
 // Cap of the glint radiance (half-float target).
 const GLINT_MAX: f32 = 30000.0;
@@ -82,6 +105,18 @@ const GLINT_MAX: f32 = 30000.0;
 const WAKE_FOAM_TILE: f32 = 9.0;
 const AERATED_ALBEDO: vec3<f32> = vec3<f32>(0.025, 0.075, 0.080);
 const GRAVITY: f32 = 9.81;
+// Scale of the turned copy of the smallest cascade (ocean::DETAIL_SCALE).
+const DETAIL_SCALE: f32 = 0.77;
+// The shading normal is read this many mip levels coarser than the pixel footprint; the
+// slopes it drops count as unresolved (glint roughness). Soft, broad waves instead of a
+// fine pattern of bright dashes at grazing angles (fitted to the original's sea).
+const NORMAL_BIAS: f32 = 1.0;
+// Elevation scale of the reflected sky ray (1 = a mirror); fitted to the original's grey
+// sea under a blue sky.
+const REFLECTION_FLATTEN: f32 = 0.5;
+// e-folding distance (m) of the sea's fade into the horizon colour; fitted to the
+// original's gradual blend (half way at about 5 km).
+const SEA_HAZE_DISTANCE: f32 = 15000.0;
 // tan of the Kelvin wedge half-angle, asin(1/3) = 19.47°: 1 / (2 sqrt 2).
 const KELVIN_TAN: f32 = 0.35355339;
 
@@ -110,6 +145,8 @@ fn vs_main(@location(0) grid: vec2<f32>) -> VsOut {
         d += textureSampleLevel(displacement_tex, ocean_samp, cascade_uv(c, grid), c, lod).xyz;
     }
     let horizontal = grid + d.xz;
+    // The water raised and lowered round the hulls.
+    d.y += hull_map_at(horizontal).x;
     let drop = dot(horizontal, horizontal) * ocean.surface.x;
     let rel = vec3<f32>(horizontal.x, ocean.params.w + d.y - drop - frame.camera_pos.y, horizontal.y);
     var out: VsOut;
@@ -178,6 +215,20 @@ fn v_smith_ggx_correlated(n_dot_v: f32, n_dot_l: f32, a2: f32) -> f32 {
 
 fn fresnel_water(cos_theta: f32) -> f32 {
     return WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - clamp(cos_theta, 0.0, 1.0), 5.0);
+}
+
+// Mean reflectance of the sky in the water by the water look: from straight down to
+// grazing with the look's exponent (Schlick's form; the defaults are water's), averaged
+// over the slopes the pixel does not resolve (variance `var_v` along the view): the
+// exponent of the fit of Bruneton, Neyret and Holzschuch 2010 (eq. 15, the look's
+// exponent for their 5) widens the rise towards grazing on rough water. Their overall
+// damping factor is left out: with it the sea at grazing angles (bridge views) came out
+// much darker than the original's.
+fn fresnel_look(cos_theta: f32, var_v: f32) -> f32 {
+    let f = ocean.look[2];
+    let sigma = sqrt(max(var_v, 0.0));
+    let grazing = pow(1.0 - clamp(cos_theta, 0.0, 1.0), f.z * exp(-2.69 * sigma));
+    return f.x + (f.y - f.x) * grazing;
 }
 
 // Sky radiance along `dir` (upwards) seen from the sea surface.
@@ -279,9 +330,13 @@ fn wake_streaks(w: vec2<f32>, fwd: vec2<f32>) -> f32 {
         + 0.35 * wake_value_noise(q * vec2<f32>(1.0 / 2.5, 1.0 / 0.6) + vec2<f32>(17.3, 5.1));
 }
 
-// Every wake at the surface point `p` (camera-relative x, z; undisplaced, so foam moves
-// with the water). `pattern` is the foam texture value there (0 … 1).
-fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> WakeSample {
+// Every wake at the surface point `p` (camera-relative x, z; undisplaced, so trail foam
+// moves with the water). `hp` is the same point where the waves moved it (the displaced
+// surface): the bow wave and the wash along the hull are laid out on it, so they stay on
+// the hull's waterline however far the waves move the water sideways (laid on `p`, the
+// band once slid metres off the hull in a sea with long waves, and ahead of the stem).
+// `pattern` is the foam texture value there (0 … 1).
+fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> WakeSample {
     // `footprint`: the longer axis of the pixel on the surface (grazing views alias first).
     var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0);
     let count = u32(wakes.params.x);
@@ -290,7 +345,7 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
         let b = wakes.wakes[4u * w + 1u];
         let c = wakes.wakes[4u * w + 2u];
         let d = wakes.wakes[4u * w + 3u];
-        if distance(p, d.yz) > d.w {
+        if min(distance(p, d.yz), distance(hp, d.yz)) > d.w {
             continue;
         }
         let fwd = a.zw;
@@ -298,6 +353,10 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
         let q = p - a.xy;
         let x = -dot(q, fwd);
         let y = dot(q, side);
+        // The hull's frame on the displaced surface.
+        let qh = hp - a.xy;
+        let xh = -dot(qh, fwd);
+        let yh = dot(qh, side);
         let speed = b.x;
         let hull_len = b.y;
         let beam = b.z;
@@ -313,40 +372,46 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
         // hugging both sides that widens towards the stern and runs into the trail.
         // World-anchored streak noise breaks up the band and the trail.
         let streak = wake_streaks(p + frame.camera_pos.xz, fwd);
-        if c.z > 0.0 && x > -0.05 * hull_len && x < 1.3 * hull_len {
-            let ay = abs(y);
-            let xp = max(x, 0.0);
+        if c.z > 0.0 && xh > -0.02 * hull_len && xh < 1.3 * hull_len {
+            let ay = abs(yh);
+            let xp = max(xh, 0.0);
             let along = clamp(xp / hull_len, 0.0, 1.0);
             // Waterline half breadth: a fine entry over the first 15 %, narrower at the stern.
             let hb = 0.5 * beam * sqrt(clamp(xp / (0.15 * hull_len), 0.0, 1.0))
                 * (1.0 - 0.35 * smoothstep(0.85 * hull_len, hull_len, xp));
-            // Width of the foam band beside the hull (m): more aft and at speed; on big
-            // hulls a smaller share of the beam (observed).
-            // Narrow at the stem (no white cap ahead of the bow), full from the shoulders.
+            // Width of the foam band beside the hull (m): about half a beam each side
+            // amidships at standard speed, more aft and at speed; on big hulls a smaller
+            // share of the beam (notes/observed/wake.md). Narrow at the stem.
             let entry = 0.25 + 0.75 * smoothstep(0.0, 0.15 * hull_len, xp);
-            let margin = min(beam, 9.0) * (0.8 + 0.8 * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.4;
-            let off = ay - hb;
-            // Dense white against the hull, thinning outwards to a ragged, streaky edge.
-            let ragged = 1.0 + 0.7 * (streak - 0.5) + 0.3 * (pattern - 0.5) + 0.3 * (patches - 0.5);
-            let edge = off / (margin * ragged);
+            let margin = min(beam, 9.0) * (0.45 + 0.4 * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.3;
+            // From the centre line out (the hull hides the inside): no strip of open water
+            // between the hull and its foam whatever the hull's exact waterline.
+            let off = max(ay - hb, 0.0);
+            // Ragged, meandering outer edge.
+            let ragged = 1.0 + 0.9 * (streak - 0.5) + 0.5 * (pattern - 0.5) + 0.6 * (patches - 0.5);
+            let edge = off / (margin * max(ragged, 0.3));
             // Brightest at the bow shoulders, then along the sides.
             let shoulder = (along - 0.15) / 0.12;
-            var bow = (1.0 - smoothstep(0.25, 1.0, edge))
-                * smoothstep(-0.6, 0.0, off + 0.3)
-                * (0.8 + 0.3 * exp(-shoulder * shoulder) + 0.1 * along)
-                * mix(0.75 + 0.5 * streak, 1.0, 1.0 - smoothstep(0.1, 0.5, edge));
+            var bow = (1.0 - smoothstep(0.15, 1.0, edge))
+                * (0.8 + 0.3 * exp(-shoulder * shoulder) + 0.1 * along);
+            // Solid white only in a thin rim at the waterline; outside it streaks and the
+            // foam pattern break the sheet into patches and lace.
+            let rim = 1.0 - smoothstep(0.0, 0.3, edge);
+            let broken = smoothstep(0.2, 0.65, 0.6 * pattern + 0.6 * streak + 0.3 * patches - 0.25);
+            bow *= mix(0.15 + 0.95 * broken, 1.6, rim);
             // The curl at the stem.
             let stem = exp(-xp / (0.05 * hull_len))
                 * (1.0 - smoothstep(0.4 + 0.1 * xp, 1.2 + 0.15 * xp, off));
-            bow = max(bow, 1.2 * stem);
+            bow = max(bow, 1.1 * stem);
             // A short, weak diverging crest.
             let crest = hb + 0.15 * xp;
             let o = (ay - crest) / (0.6 + 0.05 * xp);
-            bow = max(bow, 0.5 * exp(-xp / (0.2 * hull_len)) * exp(-o * o));
-            // Fade in over the stem and out past the stern: no straight patch edge.
-            bow *= smoothstep(-0.04 * hull_len, 0.03 * hull_len, x)
-                * (1.0 - smoothstep(1.0 * hull_len, 1.3 * hull_len, x));
-            out.foam = max(out.foam, 1.5 * c.z * bow);
+            bow = max(bow, 0.4 * exp(-xp / (0.2 * hull_len)) * exp(-o * o) * (0.4 + 0.8 * broken));
+            // Fade in at the stem (nothing ahead of it) and out past the stern: no straight
+            // patch edge.
+            bow *= smoothstep(-0.01 * hull_len, 0.02 * hull_len, xh)
+                * (1.0 - smoothstep(1.0 * hull_len, 1.3 * hull_len, xh));
+            out.foam = max(out.foam, 1.15 * c.z * bow);
             out.aerated = max(out.aerated, 0.6 * c.z * bow);
         }
         // Foam trail along the stern positions.
@@ -362,8 +427,8 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
         // The trail starts at the stern: nothing ahead of the bow on the track (a track
         // given in the wrong order or direction must not draw a band there).
         let gate = max(
-            smoothstep(-0.1 * hull_len, 0.1 * hull_len, x),
-            smoothstep(1.5 * beam, 4.0 * beam, abs(y)),
+            smoothstep(-0.1 * hull_len, 0.1 * hull_len, xh),
+            smoothstep(1.5 * beam, 4.0 * beam, abs(yh)),
         );
         for (var i = first; i + 1u < first + n; i++) {
             let p0 = wakes.points[i];
@@ -397,7 +462,9 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
         } else if kind == 0u {
             // A surface hull's white strip, fading over its time and breaking up into lace at
             // its end, then a faint smoother band.
-            out.foam = max(out.foam, min(0.8 * best * (0.6 + 0.8 * streak), 1.1));
+            // Broken by the streaks and the foam pattern (patches of white, not a sheet).
+            let lace = smoothstep(0.15, 0.6, 0.6 * pattern + 0.6 * streak + 0.3 * patches - 0.25);
+            out.foam = max(out.foam, min(0.8 * best * (0.35 + 0.9 * lace), 1.1));
             out.aerated = max(out.aerated, 0.5 * min(best, 1.0));
             out.slick = max(out.slick, min(best * 4.0, 1.0));
         } else {
@@ -476,7 +543,7 @@ fn fire_glint(pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, a2: f32, n_dot_v: f32)
         let d2 = max(dot(to, to), 1.0);
         let l = to * inverseSqrt(d2);
         let e = frame.lights[2u * i + 1u].rgb / d2;
-        sum += glint_of(n, v, l, a2, n_dot_v, e) + BODY_ALBEDO / PI * e * max(l.y, 0.0);
+        sum += glint_of(n, v, l, a2, n_dot_v, e) + ocean.look[0].rgb / PI * e * max(l.y, 0.0);
     }
     return sum;
 }
@@ -528,11 +595,43 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let foam_count = select(count, count - 1u, count > 1u);
     var foam_der = vec4<f32>(0.0);
     var foam_dxz = 0.0;
+    // Slope variance of the smallest cascade's ripples moved from the normal into the glint.
+    var softened = 0.0;
+    // Large-scale blend between the smallest cascade and its turned copy (world-anchored,
+    // tens of metres; tiles with the largest patch).
+    let turn_mix = tiled_noise(cascade_uv(0u, in.ref_xz), 40);
     for (var c = 0u; c < count; c++) {
         let uv = cascade_uv(c, in.ref_xz);
+        let lod = log2(footprint * ocean.cascades[c].x * cells);
         disp += textureSample(displacement_tex, ocean_samp, uv, c);
-        der += textureSample(derivatives_tex, ocean_samp, uv, c);
-        unresolved += unresolved_variance(c, log2(footprint * ocean.cascades[c].x * cells));
+        var g = textureSampleBias(derivatives_tex, ocean_samp, uv, c, NORMAL_BIAS);
+        let u_c = unresolved_variance(c, lod + NORMAL_BIAS);
+        if count > 1u && c + 1u == count {
+            // The short ripples: shaded from two copies of the patch (the second turned and
+            // scaled, mixed by a large-scale noise with weights a² + b² = 1, so the slope
+            // statistics stay), at a reduced weight; the rest of their resolved slope
+            // variance widens the glint (ocean::DETAIL_WEIGHT).
+            let t = ocean.look[3];
+            let q = vec2<f32>(t.z * in.ref_xz.x - t.w * in.ref_xz.y, t.w * in.ref_xz.x + t.z * in.ref_xz.y);
+            let uv2 = q * (DETAIL_SCALE * ocean.cascades[c].x) + t.xy;
+            let g2 = textureSampleBias(derivatives_tex, ocean_samp, uv2, c, NORMAL_BIAS).xy;
+            // Slopes of the turned copy back in the world frame (R^T).
+            let s2 = vec2<f32>(t.z * g2.x + t.w * g2.y, -t.w * g2.x + t.z * g2.y);
+            let w = smoothstep(0.25, 0.75, turn_mix) * (0.5 * PI);
+            let slope = cos(w) * g.xy + sin(w) * s2;
+            let k = ocean.look[0].w;
+            g = vec4<f32>(slope * k, g.zw);
+            let resolved = max(ocean.slope_variance[c * 4u + 3u].w - u_c, 0.0);
+            softened += (1.0 - k * k) * resolved;
+        } else if count > 2u && c + 2u == count {
+            // The middle cascade's short waves, softened less: the swells read broad.
+            let k = ocean.look[2].w;
+            g = vec4<f32>(g.xy * k, g.zw);
+            let resolved = max(ocean.slope_variance[c * 4u + 3u].w - u_c, 0.0);
+            softened += (1.0 - k * k) * resolved;
+        }
+        der += g;
+        unresolved += u_c;
         total += ocean.slope_variance[c * 4u + 3u].w;
         if c + 1u == foam_count {
             foam_der = der;
@@ -557,9 +656,22 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if wakes.params.x > 0.5 {
         // Large patches of thicker and thinner foam (tens of metres).
         wake_patches = foam_octave(mid, 6, in.ref_xz, footprint);
-        wake = sample_wakes(in.ref_xz, footprint_max, wake_pattern, wake_patches);
+        wake = sample_wakes(in.ref_xz, in.rel.xz, footprint_max, wake_pattern, wake_patches);
         der.x += wake.slope.x;
         der.y += wake.slope.y;
+    }
+    // Hulls in the water: the slopes of their waves (central differences over a texel),
+    // their white and aerated water.
+    if hull_map.w > 0.5 {
+        let hm = hull_map_at(in.rel.xz);
+        let e = hull_map.z;
+        let hx = hull_map_at(in.rel.xz + vec2<f32>(e, 0.0)).x - hull_map_at(in.rel.xz - vec2<f32>(e, 0.0)).x;
+        let hz = hull_map_at(in.rel.xz + vec2<f32>(0.0, e)).x - hull_map_at(in.rel.xz - vec2<f32>(0.0, e)).x;
+        der.x += hx / (2.0 * e);
+        der.y += hz / (2.0 * e);
+        // Broken by the foam pattern like the wakes' foam.
+        wake.foam = max(wake.foam, hm.y * (0.75 + 0.5 * wake_pattern));
+        wake.aerated = max(wake.aerated, hm.z);
     }
 
     var sea_patch = PatchSample(0.0, 0.0, 0.0);
@@ -589,7 +701,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if !front && in.rel.y > 0.0 {
         // The underside seen from above the water (a wave face turned away): dark water.
         let e = frame.sun_color.rgb * sun_up + PI * frame.sky_color.rgb;
-        return vec4<f32>(BODY_ALBEDO / PI * e * 0.5, 1.0);
+        return vec4<f32>(ocean.look[1].rgb / PI * e, 1.0);
     }
 
     let dist = max(length(in.rel), 1e-3);
@@ -618,9 +730,6 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Reflected sky (rays turned down by steep slopes graze the horizon instead).
     var r = reflect(-v, n);
     r = normalize(vec3<f32>(r.x, max(r.y, 0.0), r.z));
-    let fresnel = fresnel_water(n_dot_v);
-    let reflected = sky_radiance(r) * fresnel;
-
     // Sun glint: GGX with the unresolved slope variance as roughness (alpha^2).
     // Rain roughens the surface: a duller, wider glint.
     var micro = ocean.micro.x + 0.006 * frame.weather.wind.w;
@@ -628,7 +737,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // Turbulence damps the ripples: a smoother, glossier band.
         micro *= 1.0 - 0.6 * wake.slick;
     }
-    let a2 = clamp(unresolved + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
+    let a2 = clamp(unresolved + softened + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
+    let fresnel = fresnel_look(n_dot_v, 0.5 * a2);
+    // The sky is reflected as if lower than it is (REFLECTION_FLATTEN): the sea carries the
+    // pale horizon colour, not the deep blue of the upper sky.
+    let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * REFLECTION_FLATTEN, r.z)));
+    let reflected = sky_r * fresnel;
     var glint = glint_of(n, v, l, a2, n_dot_v, e_sun);
     // The moon's glint (its light dimmed by the deck), and its light in the water body.
     let lm = frame.weather.moon_dir.xyz;
@@ -645,12 +759,20 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Oil: a dark film without glint (*guess*: the look of slicks from a ship's deck).
     glint *= 1.0 - 0.9 * sea_patch.oil;
 
-    // Water body and thin crests lit through (stronger looking towards the sun).
-    let body = BODY_ALBEDO / PI * (e_sun * sun_up + e_moon * max(lm.y, 0.0) + e_sky)
+    // Water body: the look's dark colour looking straight down, its light colour towards
+    // grazing views (light scattered out of the water travels a shorter path), modulated
+    // by the wave faces turned to or from the sun (soft broad swells); thin crests lit
+    // through (stronger looking towards the sun).
+    var shade = 1.0;
+    if sun_up > 0.0 {
+        shade = clamp(1.0 + 2.0 * (dot(n, l) - l.y), 0.7, 1.3);
+    }
+    let albedo = mix(ocean.look[1].rgb, ocean.look[0].rgb, 1.0 - n_dot_v * n_dot_v) * shade;
+    let body = albedo / PI * (e_sun * sun_up + e_moon * max(lm.y, 0.0) + e_sky)
         * (1.0 - 0.85 * sea_patch.oil);
     let crest = clamp(disp.y / max(2.0 * ocean.surface.w, 0.05), 0.0, 1.0);
     let towards_sun = pow(clamp(dot(-v, l), 0.0, 1.0), 4.0);
-    let through = CREST_COLOR * e_sun * crest * (0.2 + towards_sun);
+    let through = CREST_COLOR * ocean.look[1].w * e_sun * crest * (0.2 + towards_sun);
     var color = reflected * (1.0 - 0.45 * sea_patch.oil) + glint
         + (1.0 - fresnel) * (body + through * (1.0 - sea_patch.oil));
     if wake.aerated > 0.0 {
@@ -666,12 +788,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let local = clamp((ocean.micro.y - jacobian) / max(ocean.micro.w, 1e-4) + 0.5, 0.0, 1.0);
     // No foam at all where the surface is not folding: the brightest bits of the pattern
     // used to survive everywhere as small white cracks.
-    let lacy = clamp((foam_pattern - (1.0 - local)) * 4.0, 0.0, 1.0) * smoothstep(0.2, 0.7, local);
+    // Even the core of a whitecap stays broken up by the pattern (solid patches read as
+    // floating sheets from above).
+    // The pattern fades to its mean 0.5 far away: there the cover is about half, soft.
+    let lacy = smoothstep(0.65 - 0.3 * local, 0.95 - 0.3 * local, foam_pattern)
+        * smoothstep(0.1, 0.9, local);
     let foam = clamp(mix(lacy, ocean.micro.z, filtered) * ocean.surface.z, 0.0, 1.0);
     // Foam lit as a diffuse surface, thinner (darker, more transparent) in the pattern's gaps.
     let foam_light = FOAM_ALBEDO * (0.7 + 0.3 * foam_pattern) / PI
         * (e_sun * max(dot(n, l), 0.0) + e_sky);
-    color = mix(color, foam_light, foam * 0.9);
+    color = mix(color, foam_light, foam * 0.75);
     if wake.foam > 0.0 {
         // Wake foam: dense where strong, lacy towards its edges (the pattern decides which
         // bits survive), lit like the whitecaps.
@@ -681,10 +807,22 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let lacy = clamp((pattern + 0.25 - (1.0 - amount)) * 2.5, 0.0, 1.0)
             * smoothstep(0.0, 0.3, amount) * mix(0.35, 1.0, smoothstep(0.0, 0.7, amount));
         let cover = clamp(max(lacy, amount * amount * amount), 0.0, 1.0) * min(ocean.surface.z, 1.0);
+        // A thick, multiply-scattering layer, lit through the bright water round it: a hull's
+        // shadow only greys it (fully shadowed, it read as a band of dark water beside the
+        // hull; observed, the foam along the hull stays white).
+        var open_sun = 0.0;
+        if sun_up > 0.0 {
+            open_sun = wx_cloud_shadow(surface_pos, l);
+        }
+        let e_foam = frame.sun_color.rgb * max(shadow, 0.55 * open_sun);
         let wake_light = FOAM_ALBEDO * (0.75 + 0.25 * pattern) / PI
-            * (e_sun * max(dot(n, l), 0.0) + e_sky);
+            * (e_foam * max(dot(n, l), 0.0) + e_sky);
         color = mix(color, wake_light, cover * 0.95);
     }
+
+    // Sea haze: the far water fades into the horizon colour (the reflected sky there is the
+    // horizon), so the sea meets the sky without a seam.
+    color = mix(color, sky_r, 1.0 - exp(-dist / SEA_HAZE_DISTANCE));
 
     // Aerial perspective: the sky model along the view ray from the camera.
     if frame.sun_illuminance.w > 0.5 {

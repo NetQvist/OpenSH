@@ -11,7 +11,7 @@ formats: `notes/formats/sdl.md` (the sound definition table) and `notes/formats/
 |--------|------|
 | `opensh_formats::sdl` | `SoundTable::parse`: the full record tree (name, file, folder, loop, play, volume ± var, pitch ± var, 3D, Doppler, min/max radius, category, priority, delay; unknown keys kept), `find`/`get` by name, `parent`/`children`/`roots`, `sounds_under(prefix)`. |
 | `bank` | `SoundBank::open(files)` finds the one `.sdl` under `data/Sound` by extension, resolves every `WaveName` (as a path below `data/Sound`, else by file name in any sub-folder), converts records to `SoundDef` (linear gain, bus, radii …), decodes lazily into an LRU cache with a byte budget (`with_budget`, default 256 MiB), `preload` for worker threads, `variants(path)` for numbered file series. `SoundFiles` abstracts the file source (`Vfs`, or `MemoryFiles` in tests). |
-| `pcm` | `PcmBuffer` (interleaved `i16`, mono/stereo), `decode` by magic: own RIFF/WAVE reader, Ogg Vorbis via `lewton`, MP3 via `mp3`; `encode_wav` for tools. |
+| `pcm` | `PcmBuffer` (interleaved `i16`, mono/stereo), `decode` by magic: own RIFF/WAVE reader, Ogg Vorbis via `lewton` (a stream it refuses, e.g. one GWX speech file, falls back to `symphonia` Vorbis through `mp3::Mp3Reader::vorbis`; see below), MP3 via `mp3`; `encode_wav` for tools. |
 | `mp3` | `Mp3Reader`: pull decoder over `symphonia` (MP3 only, MPL-2.0; ADR 0018). |
 | `stream` | Streaming decode: `PcmSource` (Vorbis, MP3, WAV), `Pump` fills a wait-free ring of stereo `i16` from a decoder thread (`spawn`) or by hand (`step`, tests); looping restarts the decoder and keeps pushing (no gap); `StreamShared` counters (pushed/consumed frames, underruns, ended). |
 | `music` | `MusicPlayer`: a playlist per situation from `music.cfg` (`opensh_formats::music`), debounce, shuffle or sequence, streamed tracks, equal-power cross-fades (`crossfade_gains`). |
@@ -138,7 +138,7 @@ looping, one per ship class; Likely the distant/combined noise of the ship).
 | Gunfire and shells | `Particles.P02_$MGun_muzzle_flash`, `P03_$Big_muzzle_flash`, `P09_$Gun_muzzle_flash` (guns firing), `Weapons.ShellNoise` / `BigShellNoise` (incoming shell, 3D loop), `P01`/`P08` shell water explosions, `P06` splinter, `P10` shell fire explosion, `P04_@Bulet_spark` (+ unreferenced numbered variants). |
 | Aircraft | `Air.<type>.Engine` (3D loop), `.EngineDmg` when damaged, `Air.JU87Stuka.Siren`; bombs: `Particles.P17_@ref_bomb_explosion`, crash: `P12`/`P13`; hedgehog `P20`. |
 | Collisions | `Collisions.ShipImpact`, `Collisions.AntiSubmarineNet_ext` / `_int`. |
-| Officers' voice lines | Not in the table: `SpeechIndex` over `data/Sound/Speech/<set>/` (9 sets; `Speech_En/` likewise). Roles: `SoM` sonar man (`SO` in the message log, e.g. "Sound contact" + bearing read as digits, last digit `_end`: `SpeechIndex::number_lines`), `WeO` weapons officer (`WE`), `ChE` chief engineer (`CE`), `NaO` navigator, `RaM` radio man, `WaO` watch officer. Mood letter `K`/`P`/`S` (Likely calm / pressed / silent running). Played through `SpeechPlayer` ("Crew speech"); which report says what: `documentation/game.md` "Sound" and the game's `speech.rs`. Crowd sounds (`Cheers01` …) via `SpeechIndex::crowd`. |
+| Officers' voice lines | Not in the table: `SpeechIndex` over `data/Sound/Speech/<set>/` (9 sets; `Speech_En/` likewise). Roles: `SoM` sonar man (`SO` in the message log, e.g. "Sound contact" + bearing read as digits, last digit `_end`: `SpeechIndex::number_lines`), `WeO` weapons officer (`WE`), `ChE` chief engineer (`CE`), `NaO` navigator, `RaM` radio man, `WaO` watch officer. Mood letter `K`/`P`/`S` (Likely calm / pressed / silent running). Played through `SpeechPlayer` ("Crew speech"); which report says what: `documentation/game.md` "Sound" and the game's `speech.rs`. Crowd sounds (`Cheers01` …) via `SpeechIndex::crowd`. Files at the folder root (OAE/GWX, 2 lines) form the pseudo set `SHARED_SET` (0), tried after the numbered sets. The voice language picks one folder (`audio::speech_index`): a language whose folder the data lacks has **no** voice lines (OAE has German only: English chosen = silence, no fallback); the option stays as the data's menu has it, the default is `en` (`Main.cfg` `VoicesLanguage=0` is index 0 of `Localization.cfg` `[Speech]` = English). |
 | Ambience by weather and view | Surface/bridge: `Ambient.OceanSkyline` (or `…Light` in calm sea), `Ambient.Wind` (volume by wind speed), `Ambient.Rain` / `Ambient.RainLocal` when raining, thunder `Particles.P21..P24_@Lightning0n` with lightning; an unreferenced `Wave Bad Weather` file exists for storms. Under water camera: `Ambient.Underwater`. Inside: `Ambient.Interior`, radio room `Ambient.RadioRoom`, sound station `Ambient.Hydrophone`, `Interior.Clock`. Harbour: `Ambient.Harbour`, `Ambient.SantierSub` (yard), `Animations.*` (crowd, band, tools), `Animations.Seagulls.Seagull` (`random_variant` over `Seagull_0..6`), `Ambient.ShipSirens.ShipSiren`. Cross-fade beds over 1-2 s when the view changes; inside the hull set `Environment::exterior_cutoff_hz` ≈ 900 Hz. |
 | Interface | `Menu.Click`, `Confirm`, `Back`, `Scroll`, `Check_ON/OFF`, `TypeWriter`, `Arrows_*`, `Snd_Mute/UnMute`; TDC dials `Menu.TDC.*`; periscope `Menu.Periscope.Move/RotClick*/Chrono`. |
 | Music | `Menu.Music.Track1` (menu, a looping Vorbis file: `MusicPlayer::play_file`); in a mission `MusicPlayer` over `Music/music.cfg` (`notes/formats/music-cfg.md`): 8 situations (`Situation`: Begin, Normal, Battle, Tension, HighTension, Victory, Defeat, Joy), set by the game from the simulation. Timing from the config (1 s certainty, 20 s minimum play, 2 s fade; meanings Likely); shuffle (seeded bag, no immediate repeat) is our default; files with `LOOP` in the name repeat until the situation changes (ours); Victory and Defeat skip the minimum play time (ours); placeholder `Empty` tracks and missing files are skipped and a situation with nothing playable keeps the current music. The gramophone is the one MP3 (`data/Sound/Gramophone/`, 109.5 s, `audio.play_stream` or `play_file`); `Music.GramophoneNoise` is its crackle loop (play both while the gramophone runs). |
@@ -188,7 +188,8 @@ deterministic.
   override / `LOOP`, cross-fade without a gap, placeholder and missing tracks; unit tests for the
   pump, the creak model and `MusicConfig`.
 - Real data (`#[ignore]`): `real_sdl_*` (formats), `real_audio_*` (resolved files per set,
-  WAV + Vorbis + voice-line decode, decode of every table sound, offline render
+  WAV + Vorbis + voice-line decode, decode of every table sound, `decode_every_sound_file`
+  (every .ogg/.wav of each set, whole-file and streaming open), offline render
   determinism, `music_config` on all three sets, `stream_music_matches_full_decode`,
   `mp3_gramophone`, `music_player_offline`, `hull_creak_files`). Stress: `stress_audio_mixer_voices`.
 - The example browses and plays:
@@ -208,3 +209,17 @@ deterministic.
   buffers).
 - Crew speech: how the original orders, interrupts and drops reports (the queue rules above
   are ours); a real intercom/voice-pipe sound reference.
+
+## Vorbis decoder fallback
+
+`lewton` decodes every Vorbis file in the stock and OAE sets and all but one in GWX: a German
+speech file at the speech folder's root fails with "Vorbis bitstream header decode problem".
+Its Ogg framing, identification and comment headers are ordinary and the setup header (3.9 KB,
+44 codebooks, 2 floor-1 configs, 2 residue-2, 2 mappings, 2 modes) parses cleanly to its
+framing bit by an independent reader, so the stream is valid; the refusal is `lewton`'s
+setup-header strictness (the file uses many sparse codebooks, one ordered lookup codebook and
+an unusual value range, any of which its checker may reject). Fix: `pcm::decode_vorbis` and
+`stream::open_source` retry a refused stream with `symphonia`'s Vorbis decoder
+(`mp3::Mp3Reader::vorbis`, features `ogg` and `vorbis` on the crate dependency); all other files
+still go through `lewton` unchanged. A scan of every .ogg/.wav in the three sets finds no other
+failure (stock 19412, OAE 10340, GWX 19499 files, all decoding now; before the fix GWX had the one failure).

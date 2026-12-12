@@ -4,13 +4,23 @@
 //! through the normal [`Order`] path (exactly like the player), so physics treats AI and
 //! player units alike. Orders are only emitted when they change. Everything is a pure
 //! function of the state, the tick and [`SimState::seed`], so runs are deterministic.
+//!
+//! Alarm ([`alarm`]): a ship that is attacked (shells fired at it, a hit, an explosion
+//! close by; not a torpedo launch alone) stays alerted, and so does an armed merchant
+//! that sees a surfaced hostile boat within its guns' reach; an alerted merchant runs at
+//! flank speed on its course and opens fire with any guns it has (`guns`). Observed by an
+//! agent playing the original stock game (2026-12-12): a stopped armed merchant went from
+//! 0 to 7 kn within 60 s and its deck gun opened fire; in later runs a stopped armed merchant 900 m from the surfaced boat reported "Enemy
+//! ship engaging us" at the mission start, before any shot, got under way at once (6–7 kn,
+//! 1099 m after about 85 s) and fired within seconds.
 
 use glam::DVec3;
 
 use crate::command::{Command, EngineOrder, Order};
-use crate::event::SimEvent;
+use crate::event::{SimEvent, SimEventKind};
 use crate::physics::Telegraph;
-use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId};
+use crate::sensors::acoustic::hostile;
+use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};
 
 /// Default distance in metres at which a waypoint counts as reached.
@@ -22,6 +32,8 @@ const OVERSHOOT_FACTOR: f64 = 4.0;
 const COURSE_EPSILON: f64 = 0.1_f64 * std::f64::consts::PI / 180.0;
 /// Speeds below this (m/s) mean "stop".
 const STOP_SPEED: f64 = 0.05;
+/// An explosion within this distance of a ship alerts it (m). *Guess* (as `attention`).
+pub const ALARM_EXPLOSION_RANGE: f64 = 2000.0;
 
 /// Ahead telegraph positions an AI helmsman chooses from.
 const AHEAD: [EngineOrder; 5] = [
@@ -202,12 +214,35 @@ impl Helmsman {
 #[derive(Debug, Clone, Default)]
 pub struct AiState {
     rows: Vec<Option<Helmsman>>,
+    /// When each unit was alerted ([`alarm`]); `None` = not yet.
+    alerted: Vec<Option<Tick>>,
 }
 
 impl AiState {
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId, _class: &UnitClass) {
         self.rows.push(None);
+        self.alerted.push(None);
+    }
+
+    /// Whether a unit has been attacked ([`alarm`]): merchants then run and use their
+    /// guns.
+    pub fn alerted(&self, id: UnitId) -> bool {
+        self.alerted.get(id.index()).is_some_and(Option::is_some)
+    }
+
+    /// Since when a unit is alerted.
+    pub fn alerted_since(&self, id: UnitId) -> Option<Tick> {
+        self.alerted.get(id.index()).copied().flatten()
+    }
+
+    /// Alerts a unit (scripts and tests; [`alarm`] does it from the tick's events).
+    pub fn alert(&mut self, id: UnitId, tick: Tick) {
+        if let Some(a) = self.alerted.get_mut(id.index())
+            && a.is_none()
+        {
+            *a = Some(tick);
+        }
     }
 
     /// Puts a unit under AI control with a route (replaces any previous one).
@@ -350,10 +385,89 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
             continue;
         }
         let evade = evasions.get(index).copied().flatten();
-        steer(h, id, *tick, *seed, body, evade, orders);
+        // An alerted merchant runs at flank speed (its course stays the route's).
+        let flank = match classes.get(info.class.0 as usize).map(|c| &c.params) {
+            Some(ClassParams::Ship(p))
+                if p.is_merchant() && ai.alerted.get(index).is_some_and(Option::is_some) =>
+            {
+                Some(p.max_speed())
+            }
+            _ => None,
+        };
+        steer(h, id, *tick, *seed, body, evade, flank, orders);
     }
 }
 
+/// Alerts ships from this tick's events `events[first..]` (after damage): a hostile round
+/// fired at the ship, a hit on it, an explosion within [`ALARM_EXPLOSION_RANGE`]; and an armed merchant
+/// (a surface gun) that holds a surfaced hostile boat in sight within its guns' reach
+/// (`guns::surface_reach`; observed, see the module doc). Unarmed merchants are alerted
+/// only by attacks. A torpedo launch alone alerts nobody (observed by an agent playing the
+/// original stock game, 2026-12-12: a C2 steaming at 6-7 kn still made 7 kn 32 s after a
+/// torpedo was fired at it from 500 m and was hit amidships). The player's boat is never
+/// alerted (it has no helmsman).
+pub fn alarm(state: &mut SimState, first: usize, events: &[SimEvent]) {
+    let tick = state.tick;
+    let ships: Vec<UnitId> = state
+        .ids()
+        .filter(|&id| {
+            let u = &state.units[id.index()];
+            u.alive && !u.player && u.kind == UnitKind::Ship && !state.ai.alerted(id)
+        })
+        .collect();
+    if ships.is_empty() {
+        return;
+    }
+    let near = |id: UnitId, p: DVec3, range: f64| {
+        let q = state.bodies[id.index()].position;
+        (p.x - q.x).hypot(p.z - q.z) <= range
+    };
+    let side = |id: UnitId| state.units[id.index()].side;
+    let mut alert: Vec<UnitId> = Vec::new();
+    for e in events.get(first..).unwrap_or(&[]) {
+        match e.kind {
+            SimEventKind::GunFired {
+                unit,
+                target: Some(t),
+                ..
+            } if ships.contains(&t) && hostile(side(t), side(unit)) => alert.push(t),
+            SimEventKind::ShellHit { target, .. } if ships.contains(&target) => alert.push(target),
+            SimEventKind::Damaged { unit, .. } if ships.contains(&unit) => alert.push(unit),
+            SimEventKind::Explosion { position, .. } => alert.extend(
+                ships
+                    .iter()
+                    .copied()
+                    .filter(|&s| near(s, position, ALARM_EXPLOSION_RANGE)),
+            ),
+            _ => {}
+        }
+    }
+    for &s in &ships {
+        let armed_merchant =
+            matches!(&state.class_of(s).params, ClassParams::Ship(p) if p.is_merchant());
+        let Some(reach) = crate::guns::surface_reach(state, s).filter(|_| armed_merchant) else {
+            continue;
+        };
+        let sighted = state.ids().any(|t| {
+            let u = &state.units[t.index()];
+            u.alive
+                && hostile(side(s), u.side)
+                && crate::guns::surfaced_boat(state, t)
+                && state.sensors.holds(s, t)
+                && near(s, state.bodies[t.index()].position, reach)
+        });
+        if sighted {
+            alert.push(s);
+        }
+    }
+    alert.sort();
+    alert.dedup();
+    for id in alert {
+        state.ai.alert(id, tick);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn steer(
     h: &mut Helmsman,
     id: UnitId,
@@ -361,6 +475,7 @@ fn steer(
     seed: u64,
     body: &Body,
     evade: Option<f64>,
+    flank: Option<f64>,
     orders: &mut Vec<Order>,
 ) {
     let (position, heading) = (body.position, body.heading);
@@ -441,6 +556,7 @@ fn steer(
     } else {
         h.leg_speed
     };
+    let speed = flank.map_or(speed, |f| f.max(speed));
     if h.last_speed != Some(speed) {
         h.last_speed = Some(speed);
         emit(Command::Speed(speed));

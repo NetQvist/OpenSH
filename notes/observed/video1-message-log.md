@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Likely (video evidence only, partial); sampled every 10 s from the bottom log crop, gaps between samples are not transcribed |
-| **Provenance** | Third-party gameplay video 1 (user-approved 2026-12-12, install: not yet stated by the user), 960x720, 29:15. Timestamps are video mm:ss. Frames local only: `tools/local/observations/video1/log/`. The user judged this video of limited value; work was cut short. |
+| **Status** | Weak: an old recording of little use (user, 2026-12-12); superseded wherever a newer observation exists. Likely (video evidence only, partial); sampled every 10 s from the bottom log crop, gaps between samples are not transcribed |
+| **Provenance** | Third-party gameplay video 1 (user-approved 2026-12-12, install: stock, stated by the user 2026-12-12; an old recording, about 15 years old, patch level unknown), 960x720, 29:15. Timestamps are video mm:ss. Frames local only: `tools/local/observations/video1/log/`. The user judged this video of little use and the experiment a failure; work was cut short. |
 
 Boat shown on the U-boat screen: a Type VIIB, November 1939, renown 3048. Time compression varies in
 this video (the game clock sometimes jumps by minutes within 10 s), so no 1x timings were taken

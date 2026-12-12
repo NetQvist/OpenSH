@@ -1,0 +1,569 @@
+//! Gun mounts that train and elevate (`documentation/rendering.md`, "Gun mounts";
+//! `notes/formats/dat.md`, "Gun mounts").
+//!
+//! A unit model's [`opensh_assets::Turret`]s name the node that trains (turns about its own
+//! up axis) and the node that elevates (turns about its own across axis). Each frame
+//! [`GunAims::update`] lays every mount: the gun the player looks from follows the view
+//! (bearing and elevation), a gun with a target in the simulation trains on it (elevated
+//! by its range table, or along the line of sight at an aircraft), every other gun returns
+//! to its rest pose; all at the data's training and elevating speeds, inside the data's
+//! limits. [`World::draw_list`] then turns the scene instances under the moving nodes
+//! (the per-node draw path, as for propellers), and [`World::posed_station_eyes`] moves
+//! the station cameras that hang under them (the flak and deck-gun camera dummies are
+//! children of the gun's body, so the eye rides with the gun; the view stays level).
+
+use std::collections::HashMap;
+use std::f64::consts::{PI, TAU};
+use std::ops::Range;
+use std::sync::Arc;
+
+use glam::{Mat4, Vec3};
+use opensh_assets::Model;
+use opensh_render::DrawInstance;
+use opensh_sim::guns::GunParams;
+use opensh_sim::snapshot::UnitView;
+use opensh_sim::{SimState, UnitId, UnitKind};
+
+use super::World;
+use crate::interp::UnitPose;
+use crate::station_eye::{StationEye, StationEyes};
+use crate::view::{View, ViewMode};
+
+/// A gun mount of a loaded model, ready to pose.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GunRig {
+    /// The gun's library name, lower case (matches the simulation's mount).
+    pub name: String,
+    /// The training node's rest transform (model space).
+    train_pivot: Mat4,
+    /// The elevating node's rest transform (model space), if the mount has one.
+    barrel_pivot: Option<Mat4>,
+    /// Model nodes under the training node (pre-order: one range).
+    train_nodes: Range<usize>,
+    /// Model nodes under the elevating node.
+    barrel_nodes: Range<usize>,
+    /// Scene instances that train only, and those that also elevate.
+    train_instances: Vec<usize>,
+    barrel_instances: Vec<usize>,
+    /// The gun's rest bearing from the bow (rad, clockwise) and elevation (rad): the
+    /// elevating node's forward axis (−z; Likely, see `dat.md`), else the training node's.
+    rest_yaw: f64,
+    rest_elevation: f64,
+    /// Training arc (rad from the bow, clockwise; `None` = all round) and speed (rad/s).
+    arc: Option<(f64, f64)>,
+    train_speed: f64,
+    /// Elevation limits (rad) and speed (rad/s).
+    elevation: (f64, f64),
+    elevation_speed: f64,
+}
+
+/// The nodes `node` and below: pre-order puts a subtree in one run of indices.
+fn subtree(model: &Model, node: usize) -> Range<usize> {
+    let end = (node + 1..model.nodes.len())
+        .find(|&i| !model.is_descendant(i, node))
+        .unwrap_or(model.nodes.len());
+    node..end
+}
+
+/// Bearing from the bow (clockwise) and elevation of a model-space direction.
+fn bearing_elevation(dir: Vec3) -> (f64, f64) {
+    let d = dir.normalize_or_zero();
+    let yaw = f64::from(d.x).atan2(-f64::from(d.z)).rem_euclid(TAU);
+    (yaw, f64::from(d.y.clamp(-1.0, 1.0)).asin())
+}
+
+/// `a` in (−π, π].
+fn wrap(a: f64) -> f64 {
+    let a = a.rem_euclid(TAU);
+    if a > PI { a - TAU } else { a }
+}
+
+impl GunRig {
+    /// The rigs of a model's turrets; `parts` are the scene instances of each model part
+    /// (`SceneImporter::add_model`).
+    pub fn of(model: &Model, parts: &[Range<usize>]) -> Vec<GunRig> {
+        let world = opensh_app::sinking::node_transforms(model);
+        model
+            .turrets
+            .iter()
+            .filter_map(|t| {
+                let train_pivot = *world.get(t.train)?;
+                let barrel = t.barrel.filter(|&b| model.is_descendant(b, t.train));
+                let barrel_pivot = barrel.and_then(|b| world.get(b).copied());
+                let train_nodes = subtree(model, t.train);
+                let barrel_nodes = barrel.map_or(0..0, |b| subtree(model, b));
+                let mut train_instances = Vec::new();
+                let mut barrel_instances = Vec::new();
+                for (p, range) in model.parts.iter().zip(parts) {
+                    if barrel_nodes.contains(&p.node) {
+                        barrel_instances.extend(range.clone());
+                    } else if train_nodes.contains(&p.node) {
+                        train_instances.extend(range.clone());
+                    }
+                }
+                let aim = barrel_pivot.unwrap_or(train_pivot);
+                let (rest_yaw, rest_elevation) =
+                    bearing_elevation(aim.transform_vector3(Vec3::NEG_Z));
+                let (lo, hi) = (f64::from(t.traverse.0), f64::from(t.traverse.1));
+                Some(GunRig {
+                    name: t.name.to_ascii_lowercase(),
+                    train_pivot,
+                    barrel_pivot,
+                    train_nodes,
+                    barrel_nodes,
+                    train_instances,
+                    barrel_instances,
+                    rest_yaw,
+                    rest_elevation,
+                    arc: (hi - lo < 359.0).then(|| (lo.to_radians(), hi.to_radians())),
+                    train_speed: f64::from(t.traverse_speed).to_radians(),
+                    elevation: (
+                        f64::from(t.elevation.0).to_radians(),
+                        f64::from(t.elevation.1).to_radians(),
+                    ),
+                    elevation_speed: f64::from(t.elevation_speed).to_radians(),
+                })
+            })
+            .collect()
+    }
+
+    /// The lay (training and elevation away from rest, rad) that points the gun at a
+    /// bearing from the bow and an elevation, inside the mount's limits.
+    pub fn lay_for(&self, bearing: f64, elevation: f64) -> Lay {
+        let mut b = bearing.rem_euclid(TAU);
+        if let Some((lo, hi)) = self.arc {
+            let inside = |x: f64| {
+                let (lo, hi, x) = (lo.rem_euclid(TAU), hi.rem_euclid(TAU), x.rem_euclid(TAU));
+                if lo <= hi {
+                    (lo..=hi).contains(&x)
+                } else {
+                    x >= lo || x <= hi
+                }
+            };
+            if !inside(b) {
+                b = if wrap(b - lo).abs() <= wrap(b - hi).abs() {
+                    lo
+                } else {
+                    hi
+                };
+            }
+        }
+        Lay {
+            train: wrap(b - self.rest_yaw),
+            elevation: elevation.clamp(self.elevation.0, self.elevation.1) - self.rest_elevation,
+        }
+    }
+
+    /// The model-space turn of the training node's subtree and of the elevating node's
+    /// subtree (which includes the training turn) at `lay`.
+    pub fn transforms(&self, lay: Lay) -> (Mat4, Mat4) {
+        // Clockwise seen from above: a negative turn about the node's up axis.
+        let train = self.train_pivot
+            * Mat4::from_rotation_y(-lay.train as f32)
+            * self.train_pivot.inverse();
+        let barrel = self.barrel_pivot.map_or(train, |p| {
+            train * p * Mat4::from_rotation_x(lay.elevation as f32) * p.inverse()
+        });
+        (train, barrel)
+    }
+
+    /// The turn that moves model node `node` at `lay`, if it hangs on this mount.
+    fn transform_of(&self, node: usize, lay: Lay) -> Option<Mat4> {
+        let (train, barrel) = self.transforms(lay);
+        if self.barrel_nodes.contains(&node) {
+            Some(barrel)
+        } else if self.train_nodes.contains(&node) {
+            Some(train)
+        } else {
+            None
+        }
+    }
+
+    /// Whether model node `node` hangs on this mount (trains with it).
+    pub fn carries(&self, node: usize) -> bool {
+        self.train_nodes.contains(&node)
+    }
+
+    /// Steps `from` towards `to` at the mount's speeds over `seconds` (`None`: at once).
+    fn slew(&self, from: Lay, to: Lay, seconds: Option<f64>) -> Lay {
+        let Some(s) = seconds else { return to };
+        let step = |a: f64, b: f64, rate: f64| {
+            let d = b - a;
+            let max = rate * s.max(0.0);
+            if d.abs() <= max {
+                b
+            } else {
+                a + max * d.signum()
+            }
+        };
+        // Training takes the short way round (the all-round mounts) or stays inside the
+        // arc (limited mounts: the lays are measured from rest, which lies in it).
+        let d = if self.arc.is_none() {
+            wrap(to.train - from.train)
+        } else {
+            to.train - from.train
+        };
+        Lay {
+            train: wrap(step(0.0, d, self.train_speed) + from.train),
+            elevation: step(from.elevation, to.elevation, self.elevation_speed),
+        }
+    }
+}
+
+/// A mount's lay away from its rest pose (rad): training clockwise, elevation up.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Lay {
+    /// Training.
+    pub train: f64,
+    /// Elevation.
+    pub elevation: f64,
+}
+
+/// A simulation gun mount and its target (every unit's mounts, in mount order), captured
+/// with the combat view (`crate::combat::CombatView`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MountTarget {
+    /// The unit carrying it.
+    pub unit: UnitId,
+    /// The gun (its name matches the model's turret; its range table gives the elevation).
+    pub gun: Arc<GunParams>,
+    /// The unit it is laid on, if any.
+    pub target: Option<UnitId>,
+}
+
+/// Every unit's mounts with their targets.
+pub fn mount_targets(state: &SimState) -> Vec<MountTarget> {
+    state
+        .ids()
+        .flat_map(|id| {
+            state.guns.mounts(id).iter().map(move |m| MountTarget {
+                unit: id,
+                gun: m.gun.clone(),
+                target: m.target(),
+            })
+        })
+        .collect()
+}
+
+/// The gun the player looks from and where (the gun stations).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayerAim {
+    /// The player's boat.
+    pub unit: UnitId,
+    /// The station camera's model node (picks the gun it hangs on).
+    pub eye_node: usize,
+    /// View bearing from the bow (rad, clockwise).
+    pub bearing: f64,
+    /// View elevation (rad).
+    pub elevation: f64,
+}
+
+impl PlayerAim {
+    /// The aim of `view` when it is at a gun of the player's boat.
+    pub fn of(view: &View, player: Option<UnitId>) -> Option<Self> {
+        let eye: StationEye = match view.mode {
+            ViewMode::DeckGun => view.stations.deck_gun.or(view.stations.deck_sight)?,
+            ViewMode::Flak => view.flak()?.eye,
+            _ => return None,
+        };
+        Some(Self {
+            unit: player?,
+            eye_node: eye.node,
+            bearing: eye.yaw + view.look,
+            elevation: view.look_pitch,
+        })
+    }
+}
+
+/// What lays the guns this frame.
+#[derive(Debug, Clone, Copy)]
+pub struct AimInput<'a> {
+    /// Every unit.
+    pub units: &'a [UnitView],
+    /// Their poses.
+    pub poses: &'a [UnitPose],
+    /// The simulation's mounts and targets ([`mount_targets`]).
+    pub targets: &'a [MountTarget],
+    /// The gun the player looks from.
+    pub player: Option<PlayerAim>,
+    /// Simulation seconds since the last update (`None`: lay at once, e.g. a still).
+    pub sim_seconds: Option<f64>,
+    /// Wall seconds since the last update (the player's own gun follows the view in real
+    /// time, also while paused).
+    pub wall_seconds: Option<f64>,
+}
+
+/// Every mount's current lay.
+#[derive(Debug, Clone, Default)]
+pub struct GunAims {
+    lays: HashMap<UnitId, Vec<Lay>>,
+}
+
+impl GunAims {
+    /// The lays of a unit's rigs (rig order), if laid.
+    pub fn of(&self, id: UnitId) -> Option<&[Lay]> {
+        self.lays.get(&id).map(Vec::as_slice)
+    }
+
+    /// Lays every mount of the units in `input` with a rigged model in `world`.
+    pub fn update(&mut self, world: &World, input: &AimInput<'_>) {
+        let pose_of = |id: UnitId| {
+            input
+                .poses
+                .get(id.index())
+                .filter(|p| p.id == id)
+                .or_else(|| input.poses.iter().find(|p| p.id == id))
+        };
+        self.lays.retain(|id, _| pose_of(*id).is_some());
+        for unit in input.units {
+            let rigs = world.gun_rigs(unit);
+            if rigs.is_empty() || !unit.alive {
+                continue;
+            }
+            let Some(pose) = pose_of(unit.id) else {
+                continue;
+            };
+            let mounts: Vec<&MountTarget> =
+                input.targets.iter().filter(|m| m.unit == unit.id).collect();
+            let lays = self
+                .lays
+                .entry(unit.id)
+                .or_insert_with(|| vec![Lay::default(); rigs.len()]);
+            lays.resize(rigs.len(), Lay::default());
+            // The n-th rig of a gun name is the n-th simulation mount of that name.
+            let mut seen: HashMap<&str, usize> = HashMap::new();
+            for (rig, lay) in rigs.iter().zip(lays.iter_mut()) {
+                let nth = seen.entry(rig.name.as_str()).or_insert(0);
+                let mount = mounts
+                    .iter()
+                    .filter(|m| m.gun.name.eq_ignore_ascii_case(&rig.name))
+                    .nth(*nth);
+                *nth += 1;
+                let player = input
+                    .player
+                    .filter(|p| p.unit == unit.id && rig.carries(p.eye_node));
+                let (want, seconds) = if let Some(p) = player {
+                    (rig.lay_for(p.bearing, p.elevation), input.wall_seconds)
+                } else if let Some((m, t)) =
+                    mount.and_then(|m| m.target.and_then(|t| pose_of(t).map(|p| (m, p))))
+                {
+                    let target = input.units.get(t.id.index()).filter(|u| u.id == t.id);
+                    let air = target.is_some_and(|u| u.kind == UnitKind::Aircraft);
+                    let (bearing, elevation) = lay_on(pose, t, &m.gun, air);
+                    (rig.lay_for(bearing, elevation), input.sim_seconds)
+                } else {
+                    (Lay::default(), input.sim_seconds)
+                };
+                *lay = rig.slew(*lay, want, seconds);
+            }
+        }
+    }
+}
+
+/// Bearing from the bow and elevation that lay a gun on `boat` at `target`: the range
+/// table's elevation for a surface target, the line of sight at an aircraft.
+fn lay_on(boat: &UnitPose, target: &UnitPose, gun: &GunParams, air: bool) -> (f64, f64) {
+    let d = target.position - boat.position;
+    let range = d.x.hypot(d.z);
+    let bearing = d.x.atan2(-d.z) - boat.heading;
+    let elevation = if air {
+        d.y.atan2(range.max(1.0))
+    } else {
+        gun.table
+            .at(range)
+            .map_or(gun.elevation.1.to_radians(), |p| p.elevation)
+    };
+    (bearing, elevation)
+}
+
+/// Turns the instances of a unit's mounts drawn from `first` on (its model's instances in
+/// order) to their lays; `transform` is the unit's pose.
+pub(super) fn pose_instances(
+    out: &mut [DrawInstance],
+    first: usize,
+    rest: &[DrawInstance],
+    rigs: &[GunRig],
+    lays: &[Lay],
+    transform: Mat4,
+) {
+    for (rig, lay) in rigs.iter().zip(lays) {
+        if *lay == Lay::default() {
+            continue;
+        }
+        let (train, barrel) = rig.transforms(*lay);
+        for (list, turn) in [
+            (&rig.train_instances, train),
+            (&rig.barrel_instances, barrel),
+        ] {
+            for &i in list {
+                if let (Some(d), Some(r)) = (out.get_mut(first + i), rest.get(i)) {
+                    d.transform = transform * turn * r.transform;
+                }
+            }
+        }
+    }
+}
+
+impl World {
+    /// The gun mounts of a unit's model (empty without a model or guns).
+    pub fn gun_rigs(&self, unit: &UnitView) -> &[GunRig] {
+        match self.models.get(&unit.model) {
+            Some(Some(m)) => &m.guns,
+            _ => &[],
+        }
+    }
+
+    /// The station eyes of a boat with every camera on a gun moved with the gun's lay.
+    pub fn posed_station_eyes(&self, unit: &UnitView, aims: &GunAims) -> StationEyes {
+        let mut eyes = self.shape(unit).stations;
+        let (rigs, Some(lays)) = (self.gun_rigs(unit), aims.of(unit.id)) else {
+            return eyes;
+        };
+        let pose = |e: &mut StationEye| {
+            for (rig, lay) in rigs.iter().zip(lays) {
+                if let Some(m) = rig.transform_of(e.node, *lay) {
+                    e.position = m.transform_point3(e.position);
+                    return;
+                }
+            }
+        };
+        for e in [&mut eyes.deck_gun, &mut eyes.deck_sight]
+            .into_iter()
+            .flatten()
+        {
+            pose(e);
+        }
+        for f in eyes.flak.iter_mut().flatten() {
+            pose(&mut f.eye);
+        }
+        eyes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_assets::{ModelNode, Turret};
+
+    fn node(name: &str, parent: Option<usize>, local: Mat4) -> ModelNode {
+        ModelNode {
+            name: name.into(),
+            parent,
+            local,
+        }
+    }
+
+    /// A gun facing aft (its slot turned half round) 2 m to starboard: root, training
+    /// node, body with a camera 1 m behind the pivot (forward of it as the gun faces).
+    fn aft_gun() -> Model {
+        Model {
+            nodes: vec![
+                node(
+                    "cfg#A01",
+                    None,
+                    Mat4::from_rotation_translation(
+                        glam::Quat::from_rotation_y(std::f32::consts::PI),
+                        Vec3::new(2.0, 5.0, 0.0),
+                    ),
+                ),
+                node("Gun_Rotation", Some(0), Mat4::IDENTITY),
+                node("Gun_Body", Some(1), Mat4::from_translation(Vec3::Y)),
+                node(
+                    "DMY_Gun_Camera",
+                    Some(2),
+                    Mat4::from_translation(Vec3::new(0.0, 0.0, 1.0)),
+                ),
+                node("Other", Some(0), Mat4::IDENTITY),
+            ],
+            turrets: vec![Turret {
+                name: "Gun".into(),
+                root: 0,
+                train: 1,
+                barrel: Some(2),
+                traverse: (0.0, 360.0),
+                traverse_speed: 90.0,
+                elevation: (-10.0, 75.0),
+                elevation_speed: 45.0,
+            }],
+            ..Model::default()
+        }
+    }
+
+    #[test]
+    fn rigs_rest_aft_and_lay_on_a_bearing() {
+        let rig = &GunRig::of(&aft_gun(), &[])[0];
+        assert_eq!(rig.train_nodes, 1..4);
+        assert_eq!(rig.barrel_nodes, 2..4);
+        assert!((rig.rest_yaw - PI).abs() < 1e-5, "{}", rig.rest_yaw);
+        assert!(rig.arc.is_none());
+        // Aft and level: no lay; abeam to starboard: a quarter turn back (anticlockwise).
+        let lay = rig.lay_for(PI, 0.0);
+        assert!(lay.train.abs() < 1e-6 && lay.elevation.abs() < 1e-6);
+        let lay = rig.lay_for(0.5 * PI, 2.0);
+        assert!((lay.train + 0.5 * PI).abs() < 1e-6);
+        assert!((lay.elevation - 75f64.to_radians()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_camera_rides_with_the_gun() {
+        let model = aft_gun();
+        let rig = &GunRig::of(&model, &[])[0];
+        let world = opensh_app::sinking::node_transforms(&model);
+        let cam = world[3].transform_point3(Vec3::ZERO);
+        // At rest the gun looks aft; the camera 1 m behind the pivot sits forward of it.
+        assert!(cam.abs_diff_eq(Vec3::new(2.0, 6.0, -1.0), 1e-5), "{cam}");
+        // Trained to starboard (from aft: 90° anticlockwise): the camera swings inboard.
+        let lay = rig.lay_for(0.5 * PI, 0.0);
+        let m = rig.transform_of(3, lay).unwrap();
+        let p = m.transform_point3(cam);
+        assert!(p.abs_diff_eq(Vec3::new(1.0, 6.0, 0.0), 1e-5), "{p}");
+        // Elevated: the camera behind the trunnion drops.
+        let up = rig
+            .transform_of(
+                3,
+                Lay {
+                    train: 0.0,
+                    elevation: 0.3,
+                },
+            )
+            .unwrap();
+        assert!(up.transform_point3(cam).y < cam.y);
+        // Nodes off the gun do not move.
+        assert!(rig.transform_of(4, lay).is_none());
+    }
+
+    #[test]
+    fn slewing_keeps_to_the_speeds_and_the_short_way() {
+        let rig = &GunRig::of(&aft_gun(), &[])[0];
+        let from = Lay {
+            train: 170f64.to_radians(),
+            elevation: 0.0,
+        };
+        let to = Lay {
+            train: -170f64.to_radians(),
+            elevation: 1.0,
+        };
+        let one = rig.slew(from, to, Some(0.1));
+        // 9° of training (90°/s) across ±180°, 4.5° of elevation.
+        assert!(
+            (one.train - 179f64.to_radians()).abs() < 1e-9,
+            "{}",
+            one.train
+        );
+        assert!((one.elevation - 4.5f64.to_radians()).abs() < 1e-9);
+        assert_eq!(rig.slew(from, to, None), to);
+    }
+
+    #[test]
+    fn limited_arcs_clamp_to_the_nearer_edge() {
+        let mut model = aft_gun();
+        model.turrets[0].traverse = (30.0, 330.0);
+        model.nodes[0].local = Mat4::IDENTITY;
+        let rig = &GunRig::of(&model, &[])[0];
+        assert!(rig.rest_yaw.abs() < 1e-6 || (rig.rest_yaw - TAU).abs() < 1e-6);
+        let lay = rig.lay_for(10f64.to_radians(), 0.0);
+        assert!((lay.train - 30f64.to_radians()).abs() < 1e-6);
+        let lay = rig.lay_for(-10f64.to_radians(), 0.0);
+        assert!((wrap(lay.train) - wrap(330f64.to_radians())).abs() < 1e-6);
+    }
+}

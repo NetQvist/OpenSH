@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (container, packing, tile addressing, grid sizes); Likely (data semantics: relief byte and land mask) |
-| **Provenance** | Bytes of `data/Terrain/Data/TerrainData.BFI` and `.BFD` in all three data sets; decoded entries cross-checked with `Maps/Map2/21600_10800.raw`, with each other (tile overlaps) and with `Terrain/TerMaps.cfg`. Rendered decoded world and a Brittany cell and recognised the coastline. |
+| **Provenance** | Bytes of `data/Terrain/Data/TerrainData.BFI` and `.BFD` in all three data sets; decoded entries cross-checked with `Maps/Map2/21600_10800.raw`, with each other (tile overlaps) and with `Terrain/TerMaps.cfg`. Rendered decoded world and a Brittany cell; the recognisable coastline is a plausibility check only, not evidence for the layout. |
 | **Files** | One pair per set: stock `Terrain/Data/TerrainData.{BFD,BFI}` (247,354,382 + 3,564,004 bytes); GWX same path (247,370,280 + 3,564,004); OAE `Terrain/data/TerrainData.{BFD,BFI}` (lower-case `data` folder; 252,843,013 + 3,564,004). Directory `Terrain/Pal/` exists but is empty in all sets. |
 | **OpenSH parser** | `opensh-formats::bfd` (`BfdIndex`, `CellId`, `decode_mask`, `decode_relief`; index only, cells decoded on demand from byte ranges); `opensh-world::TerrainDatabase` (positional reads, `TerrainCell`, coastlines). Tests `real_bfd`, `real_world`. |
 
@@ -39,7 +39,8 @@ stock: 64,800 `MK.RL2` = 19,899,582 bytes (min 40, 58,171 of them are exactly 40
 64,800 cells = 360 x 180 one-degree cells (equals `Tiles=360,180`). Name `[EW]lll[NS]bbb`:
 `lll`/`bbb` are 3-digit degrees. Verified by comparing every cell's mean relief with the 1-degree block
 means of `Map2` (mean abs diff 0.17 on a 0..255 scale for the correct placement vs >= 5.0 for any
-shift of one cell; 64,800 cells) and by recognising the Brest/Brittany coast in `W005N049`:
+shift of one cell; 64,800 cells). Plausibility check after the fact only: the Brest/Brittany
+coast is recognisable in `W005N049`.
 
 - **Longitude**: the label is the signed *west edge* of the cell in whole degrees: `E001` covers
   1..2 deg E, `E179` covers 179..180 deg E, `W000` covers 0..1 deg E, `W001` covers -1..0, ...,
@@ -122,8 +123,9 @@ only makes sense at ~10 m/unit).
 
 ### Relief byte: what the data says (46 / 49 spikes, scale)
 Histogram of `Map1` (stock, 9.3 M samples): 0 = 5.40 M (deep ocean), 49 = 114,227, 46 = 83,400,
-then a broad land continuum with a peak around 218..230 (ice sheets). Mapped geographically (scratch
-`spikes.jpg`):
+then a broad land continuum with a peak around 218..230. The readings below rest on `SeaInf`
+(sea vs land) and the value statistics; the places named (from a map plot, scratch `spikes.jpg`)
+are only a plausibility check after the fact:
 - **46 = sea level / shallowest water**: 80,135 of the 83,400 are sea pixels (`SeaInf` != 255) in
   shallow shelf seas: Baltic and Bothnia margins, Wadden/Danish waters, Kara and Siberian shelf,
   Sunda/Arafura shelf, Persian Gulf, Yellow Sea. Values 0..45 are deeper shelf/slope, 47..48 are
@@ -137,12 +139,12 @@ then a broad land continuum with a peak around 218..230 (ice sheets). Mapped geo
   Michigan-Huron 108, Great Bear 104, Baikal 145, Tanganyika 164, Victoria 182, Titicaca 232).
 - Highest values: max 252 (Himalaya/Karakoram; area maxima: Himalaya 251, Aconcagua area 241, Alps
   228, Kilimanjaro 239); polar plateau 221, Greenland ice 226. Nothing above 252.
-- **Metres per step (our note, Low)**: using general world geography as ground truth (not from the data):
-  surface heights ~156/183/456/773/1135/3812 m map to 104/109/145/164/182/232, i.e. the byte rises ~40
-  per e-fold of height above ~sea level (v ~ 46 + 40 ln(1 + h/50 m) fits within ~5-10 steps) so the
-  scale is **strongly compressive (roughly logarithmic), not linear**; 1 step is about 1 m near sea
-  level and ~40 m at 3000 m. The 10 km `Map1` pixel averaging blurs peaks. Settling this needs the
-  engine's own terrain heights (black-box: observed land heights in a harbour scene, `Locations.cfg`
+- **Metres per step: Unknown from the bytes.** The data give no metre scale for the land bytes
+  above the mission units' range (next section). A stand-in fitted to general geography (a
+  roughly logarithmic, strongly compressive scale) is listed with its values in
+  `documentation/open-values.md` ("Format-note fits"); it is a fit, not an identification.
+  The 10 km `Map1` pixel averaging blurs peaks. Settling this needs the engine's own terrain
+  heights (black-box: land heights in a harbour scene, not yet observed; `Locations.cfg`
   `MinBuildingTerrainHeight` = 3 m is a game-unit height).
 
 ### Relief heights (metres per byte)
@@ -152,24 +154,22 @@ Two data sources, no recalled values:
   `real_world_relief_survey` (opensh-world, `#[ignore]`) writes them with the 4 x 4 relief
   neighbourhood to `tools/local/analysis/relief/<set>_units.csv`: 391 stock, 2,112 OAE, 2,616
   GWX units; 1,913 usable (heights 4.0 / 5.0 and <= 0 are editor defaults or sea and are
-  excluded). Bilinear interpolation in byte space at offset 3, then a fit of `h(v)`:
-  `h = 83 m x (exp((v - 46)/54) - 1)` for bytes 46..~110 (median error ~3 m).
+  excluded). Bilinear interpolation in byte space at offset 3, then a fit of `h(v)` for
+  bytes 46..~110 (formula and error in `documentation/open-values.md`, "Format-note fits").
 - **Lake surfaces.** The relief over large lakes is flat at the lake's surface level; the mode
   of a 7 x 7 block (stock): Ladoga 48, Neagh 53, Onega 60, Ontario 83, Erie 108, Michigan 109,
   Superior 110, Winnipeg 115, Geneva 135, Constance 138, Baikal 144, Malawi 146, Victoria 182,
   Great Salt Lake 187, Kivu 192, Issyk-Kul 197, Van 198, Tana 202, Sevan and Tahoe 206,
-  Titicaca 232 (weak modes: Vänern 71, Garda 81, Balaton 90). Their surface elevations are
-  general geography (history tier) and give the knots of the land table.
-- **Table** (`opensh_world::relief`, log-linear in `ln(1 + h/50 m)` between knots): 46 -> 0,
-  48 -> 4, 50 -> 6, 53 -> 13, 60 -> 27, 70 -> 45, 83 -> 78, 100 -> 145, 110 -> 183,
-  115 -> 217, 136 -> 380, 145 -> 460, 182 -> 1,134, 192 -> 1,460, 197 -> 1,610, 206 -> 1,900,
-  232 -> 3,812, 255 -> 7,060 m. Likely up to ~2,000 m; the top is extrapolated.
-- **Sea floor.** Bytes at points of known shelf depth (general geography): stock Dogger Bank 39,
-  central North Sea 27, Norwegian Trench 6, western Channel 29, Celtic Sea 21, Gotland Deep 7,
-  northern Adriatic 26, Persian Gulf 28, abyssal plain 0. OAE re-made the shelf (Dogger 42,
-  North Sea 33, Trench 19, Channel 33, Celtic 30, Gotland 20, Adriatic 28); GWX equals stock at
-  these points. Fit: `depth = 90 m x (exp((46 - v)/30) - 1)`; byte 0 = deep ocean (open: the
-  real depth; we use -1,000 m). Low.
+  Titicaca 232 (weak modes: Vänern 71, Garda 81, Balaton 90). The flat modes are data; the
+  lakes' real surface elevations are general geography, used only as knots of a stand-in
+  table, not to identify the byte's meaning.
+- **Table** (`opensh_world::relief`, log-linear in `ln(1 + h/50 m)` between knots): a fit;
+  its knots are listed in `documentation/open-values.md` ("Format-note fits").
+- **Sea floor.** The sea bytes fall from 46 (shallowest water) towards 0 (deep ocean, from
+  `SeaInf` and the value statistics above). OAE re-made the shelf bytes; GWX equals stock at
+  the points sampled. No metre scale is in the data: the depth curve OpenSH uses is a fit to
+  general geography at points of known shelf depth (a plausibility-level stand-in, Low),
+  listed with its sample bytes in `documentation/open-values.md` ("Format-note fits").
 
 ## Terrain configs
 

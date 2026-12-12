@@ -251,7 +251,29 @@ fn moving_boat_dead_reckons_and_still_hits() {
 }
 
 #[test]
-fn lock_gives_the_target_data_and_hits() {
+fn lock_alone_gives_the_bearing_only_and_misses() {
+    let (mut state, boat, ship) =
+        scenario(0.0, DVec3::new(900.0, 0.0, -1300.0), 1.5 * PI, 8.0 * KNOT);
+    let mut events = Vec::new();
+    for _ in 0..30 * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    step(
+        &mut state,
+        &[tdc(boat, TdcCommand::Lock(Some(ship)))],
+        &mut events,
+    );
+    let t = *state.tdc.get(boat).unwrap();
+    let (bearing, _, _, _) = truth(&state, boat, ship);
+    assert_eq!(t.lock, Some(ship));
+    assert!((t.bearing - bearing).abs() < 1e-9);
+    assert_eq!((t.range, t.target_speed), (0.0, 0.0));
+    let events = run(&mut state, &[tdc(boat, TdcCommand::Fire)], 300.0);
+    assert!(!hit(&events, ship), "{events:#?}");
+}
+
+#[test]
+fn estimate_gives_the_target_data_and_hits() {
     let (mut state, boat, ship) =
         scenario(0.0, DVec3::new(900.0, 0.0, -1300.0), 1.5 * PI, 8.0 * KNOT);
     let mut events = Vec::new();
@@ -261,14 +283,22 @@ fn lock_gives_the_target_data_and_hits() {
     assert!(state.sensors.holds(boat, ship), "contact held");
     step(
         &mut state,
-        &[tdc(boat, TdcCommand::Lock(Some(ship)))],
+        &[
+            tdc(boat, TdcCommand::Lock(Some(ship))),
+            tdc(boat, TdcCommand::Estimate(ship)),
+        ],
         &mut events,
     );
     let view = Snapshot::capture(&state).player.unwrap().tdc.unwrap();
     let (bearing, range, aob, speed) = truth(&state, boat, ship);
     assert_eq!(view.tdc.lock, Some(ship));
     assert!((view.tdc.bearing - bearing).abs() < 1e-9);
-    assert!((view.tdc.range - range).abs() < 1e-6);
+    // Taken at the order, dead-reckoned over the tick.
+    assert!(
+        (view.tdc.range - range).abs() < 0.05,
+        "{} {range}",
+        view.tdc.range
+    );
     assert!((view.aob - aob).abs() < 1e-6);
     assert!((view.tdc.target_speed - speed).abs() < 1e-6);
     assert!(view.solution.is_some_and(|s| s.gyro_ok && s.range_ok));
@@ -306,6 +336,14 @@ fn manual_targeting_lock_gives_the_bearing_only() {
     let t = *state.tdc.get(boat).unwrap();
     let (bearing, _, _, _) = truth(&state, boat, ship);
     assert!((t.bearing - bearing).abs() < 1e-9);
+    assert_eq!((t.range, t.target_speed), (0.0, 0.0));
+    // The crew's estimate is not available: the player measures.
+    step(
+        &mut state,
+        &[tdc(boat, TdcCommand::Estimate(ship))],
+        &mut events,
+    );
+    let t = *state.tdc.get(boat).unwrap();
     assert_eq!((t.range, t.target_speed), (0.0, 0.0));
 }
 

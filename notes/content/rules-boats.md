@@ -22,7 +22,7 @@ within a type is the order of the versions below. "Renown" is the in-game curren
 Keys per version `k`: `Version<k>`, `Name<k>`, `Month<k>`, `Year<k>`; plus `NbVersion`,
 `DaysSpentInBase`, `NrMin/MaxOff`, `NrMin/MaxPO`, `NrMin/MaxSeamen`.
 
-- The observed IIA barracks bars (officers 4/4, petty 6/9, sailors 13/14) match the stock maxima
+- The IIA barracks bars (observed in the owner's screenshots of the original (2026-12-11, `career-menus.md`) (officers 4/4, petty 6/9, sailors 13/14) match the stock maxima
   (4/9/14, total 27). The manual gives no crew size (new fact).
 - Dates are the dockyard availability month in the career. The manual's "first launched" years differ
   (IID 1940, VIIC/42 1943, IXC 1939, IXC/40 1941, IXD2 1942): the data lags the launch year by 0 to
@@ -30,8 +30,13 @@ Keys per version `k`: `Version<k>`, `Name<k>`, `Month<k>`, `Year<k>`; plus `NbVe
   purchase date (e.g. the 7th flotilla 1943 start boat VIIC/41, available from 1943-10).
 - The second half of each block is a **compartment/equipment table**: `NbComp`, then per compartment k:
   `Comp<k>=<compartment id>; <name>`, `Nb<k>` (number of equipment slots), and per slot j
-  `Subs<kj>=<slot name>`, `<slot name>=<slot index>; <E_slot name>`, `TimeRecovery<kj>` (1, 2 or 3,
-  Likely days to repair/replace the part in base). Compartment ids: 0 tower watch (periscopes,
+  `Subs<kj>=<slot name>`, `<slot name>=<slot index>; <E_slot name>`, `TimeRecovery<kj>` (1, 2 or 3:
+  a per-item repair class, Likely; the time unit is not in the data. Not days in base: the
+  base stay has its own keys, `[TIME] NbDaysInBase` 28 / 21 / 20 in stock / OAE / GWX and
+  `DaysSpentInBase` 28 in each of the four `[SUBMARINEn]` blocks of all three sets, while the
+  137 `TimeRecovery` values, 53 × 1, 28 × 2, 56 × 3, identical in the three sets, sit with
+  each equipment slot and rise with the item: periscopes and antennas 1, diesels and electric
+  engines 3; repair time: `damage-page.md`, `documentation/open-values.md`). Compartment ids: 0 tower watch (periscopes,
   antennas, warning receiver), 1 radio/sonar (hydrophone, radio, radar, sonar), 2 command room (main
   pump, fuel tank), 3 diesel engines, 4 electric engines (+ compressor), 5 bow torpedo room (bow
   planes, tubes, hydrophone receivers), 6 bow quarters (forward batteries), 7 stern quarters, 8 stern
@@ -85,7 +90,7 @@ Per year Y (`Year<y>=<year>`, `NbYears` rows, 1939..1945; later boats start late
   `Batteries_` (1263 = first battery), `AftBatteries_`, `Hydrophone_` (1270), `Radar_`,
   `RadarWarningReceiver_`, `Decoy_Launcher_`, `Sonar_`, `Snorkel_` (1262 = snorkel), `SonarCoatings_`,
   `RadarCoatings_`; -1 none.
-- `Renown<y>`: **purchase price in renown** of the boat that year (Likely; observed: the IIA shows
+- `Renown<y>`: **purchase price in renown** of the boat that year (Likely; observed in the owner's screenshots of the original (2026-12-11, `career-menus.md`: the IIA shows
   "Renown 0", `Renown<y>=0` for IIA).
 
 | Boat | Price by year 1939..1945 |
@@ -150,7 +155,7 @@ versions that can mount it), gun kit defaults `A01`, `A02`, `M01`, `S01`, `Renow
 | 11 | IX/3 | 1942-01 | IX | M1 A1 A2 S1 | 1000 |
 | 12 | XXI/1 | 1944-04 | XXI | A1 A2 (no deck gun) | 0 |
 
-Observed (`career-menus.md`): conning tower tab "IIA/1", sheet "deck gun none, heavy flak none, light
+Observed in the owner's screenshots of the original (2026-12-11, `career-menus.md`): conning tower tab "IIA/1", sheet "deck gun none, heavy flak none, light
 flak 1 emplacement, renown 0": **exactly** `CONING_TYPE0`. Manual: XXI has no deck gun (agrees). The
 upgrade of the tower is the big refit: `[Z01] DaysSpent=21`.
 
@@ -207,7 +212,7 @@ install). Special fields: `SpeedBoost` (diesel), `Energy` (battery capacity fact
 | `SPECIAL1` | anti-radar coating | 1944-01, 1500 |
 | `SPECIAL2` | emblems | cost 0 (manual: emblem rights depend on patrol performance, not renown) |
 
-Observed (`career-menus.md`): U-boat > Equipment tab for the IIA in 1939 lists only **Batteries** and
+Observed in the owner's screenshots of the original (2026-12-11, `career-menus.md`): U-boat > Equipment tab for the IIA in 1939 lists only **Batteries** and
 **Hydrophones** (and no radar/sonar/engine items). Data: IIA (type 0) can fit batteries and
 hydrophones from 1939; radar from 1942-02, sonar from 1942-04, decoys 1942-03, snorkel 1943-07 are
 VII/IX only (types 1/2): **agrees**. Manual list (engine upgrades, snorkel, batteries, hydrophones,

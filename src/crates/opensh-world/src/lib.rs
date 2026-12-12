@@ -7,6 +7,7 @@
 //! | [`relief`] | relief byte → metres (provisional mapping, confidence Low) |
 //! | [`coast`] | coastline polylines from a land mask (marching squares) |
 //! | [`regions`] | sea-region map (Atlantic / Mediterranean / Arctic) |
+//! | [`environment`] | environment colours by sun altitude and weather, sea constants |
 //! | [`overview`] | low-resolution whole-world relief rasters (`Map1`/`Map2`) |
 //! | [`tiles`] | terrain tiles for rendering: LOD quadtree selection, tile meshes with the waterline |
 //! | [`streamer`] | [`TerrainStreamer`]: tiles built on worker threads, draw list with fallbacks |
@@ -17,6 +18,7 @@
 //! can be decoded on worker threads (ADR 0010).
 
 pub mod coast;
+pub mod environment;
 pub mod landcover;
 pub mod locations;
 pub mod overview;
@@ -32,10 +34,11 @@ use opensh_formats::FormatError;
 use opensh_vfs::VfsError;
 
 pub use coast::Coastline;
+pub use environment::{EnvColorSet, EnvColors, SeaConstants, WaveBand};
 pub use landcover::{LandCover, TerrainTexturing};
 pub use locations::{Location, Locations};
 pub use opensh_formats::bfd::CellId;
-pub use overview::ReliefOverview;
+pub use overview::{LandBits, ReliefOverview};
 pub use regions::{SeaRegion, SeaRegions};
 pub use streamer::{StreamEvents, StreamStats, TerrainStreamer};
 pub use terrain::{CellCache, TerrainCell, TerrainDatabase};

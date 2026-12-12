@@ -33,11 +33,11 @@ over the small desk).
 | small desk and chair (front) | UBOAT | UBOAT (c11) |
 | door (top right) | RETURN TO MENU | the main menu (the calendar beside it showed the same label) |
 
-- UBOAT (c11): "U-2 Type IIA", the boat's picture, the tabs U-Boats, Conning Towers,
+- UBOAT (c11): the boat's designation and type (Type IIA), the boat's picture, the tabs U-Boats, Conning Towers,
   Weapons, Torpedoes, Equipment, Specials; the type's data sheet (displacement, top speeds,
   ranges, dive depth 100 m, dive time); "Renown 0" for the item shown. Back returns to the
   office (c12). As in `career-menus.md`.
-- BARRACKS (c13): "U-2 Type IIA", officers 4/4, petty officers 6/9, sailors 13/14; the
+- BARRACKS (c13): the boat's designation and type (Type IIA), officers 4/4, petty officers 6/9, sailors 13/14; the
   compartments with their men; crewmen in base to enlist: three Lieutenant Jr. officers of
   renown value 400 each; current renown 500.00. As in `career-menus.md`.
 - LOGS (c14): the desk with papers, a telephone and a model boat; over the telephone the

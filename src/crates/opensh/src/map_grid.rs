@@ -1,154 +1,188 @@
 //! The navigation map's grids: the naval grid squares (`opensh_campaign::grid`,
-//! `notes/content/naval-grid.md`) and the latitude/longitude graticule.
+//! `notes/content/naval-grid.md`), the fine net of the close zooms and the prime meridian
+//! and equator.
 //!
-//! Observed at 500 m per layout pixel (`notes/observed/stations.md`): thin translucent green
-//! lines one two-digit cell apart (a ninth of a large square each way) and grey labels such
-//! as `AN95` at the cells' centres. From `Maps.cfg` `KriegZoom` up (stock 2000; "krieg
-//! labels are separated displayed from this zoom up") the lines and labels are the large
-//! squares' (two letters) instead (*our reading* of that comment). Cells too small for
-//! their label on screen go unlabelled. The graticule is ours: faint lines at a round
-//! step with their values along the chart's left and top edges.
+//! As observed on the original's navigation map (an agent playing the original stock game,
+//! 2026-12-12; `notes/observed/navigation-map.md`):
+//! - Thin dark green lines, one pixel wide, in three strengths: the two-digit squares
+//!   faint (about a quarter of the green), the blocks of nine (first digit) about half, the
+//!   large squares' outlines solid.
+//! - From `Maps.cfg` `KriegZoom` up (stock 2000; "krieg labels are separated displayed from
+//!   this zoom up") the two letters stand once per large square (black) and the two-digit
+//!   squares carry only their digits (grey, `45`); below it each square carries its whole
+//!   name (`AN95`). Labels that do not fit their square are left out (at 10 000 m per layout
+//!   pixel only the letters show).
+//! - Below 50 m per layout pixel (observed: 50 shows the squares' labels, 20 the net; *the
+//!   threshold between is ours*) no squares: a fine net of thin dark lines 50 layout pixels
+//!   apart (`Maps.cfg` `PixPerUnit`), every fifth darker (`MinorSqrs`), which moves with the
+//!   chart and keeps its spacing on screen at every zoom.
+//! - The prime meridian in blue and the equator in red, translucent, at every zoom.
 
 use glam::DVec2;
-use opensh_campaign::grid::{BANDS, Band, GridSquare};
-use opensh_core::coords::{GeoPos, wrap_lon};
+use opensh_campaign::grid::GridSquare;
+use opensh_core::coords::GeoPos;
 
 use crate::map_draw::{Canvas, Rgba};
 use crate::map_font::{ChartFont, chart_text, chart_text_height, chart_text_width};
-use crate::map_view::{MapCamera, MapFrame, angle_label, grid_step};
+use crate::map_view::{MapCamera, MapFrame};
 
-/// Second letters in order (no `I`, `notes/content/naval-grid.md`).
-const LETTERS: &str = "ABCDEFGHJKLMNOPQRSTUVWXYZ";
-/// Grid line colour (measured on the observed chart: about 23 % of a dark green).
-pub const GRID_LINE: Rgba = [0, 120, 60, 70];
-/// Grid label colour (grey, as observed).
+/// Grid line colour (measured: the large squares' solid outline, 40/108/80).
+pub const GRID_LINE: Rgba = [40, 108, 80, 255];
+/// Line strengths: two-digit squares, blocks, large squares (measured: a quarter, half and
+/// all of the green over the chart).
+pub const GRID_ALPHA: [f64; 3] = [0.25, 0.48, 1.0];
+/// Two-digit labels (grey, as observed).
 pub const GRID_LABEL: Rgba = [80, 86, 82, 190];
-/// Graticule colour (*ours*).
-pub const GRATICULE: Rgba = [70, 90, 110, 45];
-/// Graticule label colour (*ours*).
-pub const GRATICULE_LABEL: Rgba = [70, 90, 110, 170];
+/// The large squares' letters (black, as observed).
+pub const SQUARE_LABEL: Rgba = [10, 10, 10, 255];
+/// The fine net (measured: a dark slate at 23 % for the thin lines, 54 % every fifth).
+pub const NET: Rgba = [30, 40, 45, 255];
+/// Fine net strengths: thin, every fifth line.
+pub const NET_ALPHA: [f64; 2] = [0.23, 0.54];
+/// The prime meridian (measured: a blue at about 45 %).
+pub const MERIDIAN: Rgba = [0, 0, 170, 115];
+/// The equator (measured: a red at about 43 %).
+pub const EQUATOR: Rgba = [162, 0, 0, 110];
+/// Below this zoom (metres per layout pixel) the fine net replaces the squares (observed:
+/// squares with labels at 50, the net at 20).
+pub const NET_BELOW: f64 = 50.0;
 
-/// How the naval grid is drawn at a zoom.
+/// How the grid is drawn at a zoom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GridDetail {
-    /// Large squares (two letters).
-    Squares,
-    /// Two-digit cells (`AN95`).
+    /// From `KriegZoom` up: the letters once per large square, digits per square.
+    Separated,
+    /// Below `KriegZoom`: each square's whole name.
     Cells,
+    /// Close in: the fine net, no squares.
+    Net,
 }
 
 impl GridDetail {
     /// The detail at `zoom` metres per layout pixel with `KriegZoom` `krieg`.
     pub fn at(zoom: f64, krieg: f64) -> GridDetail {
         if zoom >= krieg * 0.99 {
-            GridDetail::Squares
+            GridDetail::Separated
+        } else if zoom < NET_BELOW * 0.99 {
+            GridDetail::Net
         } else {
             GridDetail::Cells
         }
     }
+}
 
-    /// Lines per square side.
-    fn divisions(self) -> usize {
-        match self {
-            GridDetail::Squares => 1,
-            GridDetail::Cells => 9,
-        }
-    }
+/// How strong a grid line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineWeight {
+    /// Between two-digit squares of one block.
+    Cell = 0,
+    /// Between blocks of one large square.
+    Block = 1,
+    /// A large square's outline.
+    Square = 2,
+}
+
+/// What a label names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelKind {
+    /// A large square's two letters.
+    Square,
+    /// A two-digit square (its digits or its whole name).
+    Cell,
 }
 
 /// One label: its text and the plane point of its centre.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridLabel {
-    /// Name of the cell or square.
+    /// Name, digits or letters.
     pub text: String,
-    /// Plane point of the cell's centre.
+    /// Plane point of the label's centre.
     pub at: DVec2,
-    /// The cell's size on the plane (metres, east × north).
+    /// The square's size on the plane (metres, east × north); zero for the letters.
     pub size: DVec2,
+    /// What it names.
+    pub kind: LabelKind,
 }
 
-/// The squares of a band: (name, west edge) for each.
-fn band_squares(b: &Band) -> Vec<(String, f64)> {
-    let (Some(first), Some(last)) = (LETTERS.find(b.second), LETTERS.find(b.last)) else {
-        return Vec::new();
-    };
-    (first..=last)
-        .enumerate()
-        .filter_map(|(i, k)| {
-            let second = LETTERS[k..].chars().next()?;
-            Some((format!("{}{second}", b.first), b.west + i as f64 * b.width))
-        })
-        .collect()
+/// The large square, block and square names of the place just outside `cell`'s edge
+/// from `a` to `b` (degrees) compared with the cell's: how strong the edge is.
+fn edge_weight(cell: &GridSquare, own: (&str, &str), a: (f64, f64), b: (f64, f64)) -> LineWeight {
+    let (mx, my) = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+    let centre = cell.centre();
+    let (cx, cy) = (centre.lon, centre.lat);
+    // A step outward of a hundredth of the square.
+    let step = 0.01 * (cell.east - cell.west).min(cell.north - cell.south);
+    let (dx, dy) = (mx - cx, my - cy);
+    let len = dx.hypot(dy).max(1e-12);
+    let out = GeoPos::new(mx + dx / len * step, my + dy / len * step, 0.0);
+    match GridSquare::name_at(out, 0) {
+        Some(n) if n == own.0 => {}
+        _ => return LineWeight::Square,
+    }
+    match GridSquare::name_at(out, 1) {
+        Some(n) if n == own.1 => LineWeight::Cell,
+        _ => LineWeight::Block,
+    }
 }
 
-/// The grid lines (plane segments) and labels for the view `(sw, ne)` (degrees).
+/// The grid lines (plane segments with their strength) and labels for the view `(sw, ne)`
+/// (degrees) at `detail` (none for [`GridDetail::Net`]).
 pub fn naval_grid(
     frame: &MapFrame,
     (gsw, gne): (GeoPos, GeoPos),
     detail: GridDetail,
-) -> (Vec<(DVec2, DVec2)>, Vec<GridLabel>) {
-    let n = detail.divisions();
+) -> (Vec<(DVec2, DVec2, LineWeight)>, Vec<GridLabel>) {
     let mut lines = Vec::new();
     let mut labels = Vec::new();
+    if detail == GridDetail::Net {
+        return (lines, labels);
+    }
     let to = |lon: f64, lat: f64| frame.plane(GeoPos::new(lon, lat, 0.0));
-    for b in BANDS {
-        let squares = band_squares(b);
-        let Some(east) = squares.last().map(|s| s.1 + b.width) else {
+    for cell in GridSquare::cells_in(gsw, gne) {
+        let centre = cell.centre();
+        let (Some(square), Some(block)) = (
+            GridSquare::name_at(centre, 0),
+            GridSquare::name_at(centre, 1),
+        ) else {
             continue;
         };
-        if b.south > gne.lat || b.north < gsw.lat || b.west > gne.lon || east < gsw.lon {
-            continue;
+        let (n, s, w, e) = (cell.north, cell.south, cell.west, cell.east);
+        for (a, b) in [
+            ((w, n), (e, n)),
+            ((e, n), (e, s)),
+            ((e, s), (w, s)),
+            ((w, s), (w, n)),
+        ] {
+            let weight = edge_weight(&cell, (&square, &block), a, b);
+            lines.push((to(a.0, a.1), to(b.0, b.1), weight));
         }
-        let (dlon, dlat) = (b.width / n as f64, (b.north - b.south) / n as f64);
-        let (lat0, lat1) = (b.south.max(gsw.lat), b.north.min(gne.lat));
-        let (lon0, lon1) = (b.west.max(gsw.lon), east.min(gne.lon));
-        // Verticals across the band, horizontals along it.
-        for k in 0..=squares.len() * n {
-            let lon = b.west + k as f64 * dlon;
-            if lon >= gsw.lon && lon <= gne.lon {
-                lines.push((to(lon, lat0), to(lon, lat1)));
-            }
-        }
-        for k in 0..=n {
-            let lat = b.south + k as f64 * dlat;
-            if lat >= gsw.lat && lat <= gne.lat {
-                lines.push((to(lon0, lat), to(lon1, lat)));
-            }
-        }
-        for (name, west) in &squares {
-            for r in 0..n {
-                for c in 0..n {
-                    let lon = west + (c as f64 + 0.5) * dlon;
-                    let lat = b.north - (r as f64 + 0.5) * dlat;
-                    if lon < gsw.lon - dlon || lon > gne.lon + dlon {
-                        continue;
-                    }
-                    if lat < gsw.lat - dlat || lat > gne.lat + dlat {
-                        continue;
-                    }
-                    let centre = GeoPos::new(lon, lat, 0.0);
-                    let text = match detail {
-                        GridDetail::Squares => name.clone(),
-                        // The name the grid gives the centre (overlapping rows: the first).
-                        GridDetail::Cells => match GridSquare::name_at(centre, 2) {
-                            Some(t) if t.starts_with(name.as_str()) => t,
-                            _ => continue,
-                        },
-                    };
-                    labels.push(GridLabel {
-                        text,
-                        at: to(lon, lat),
-                        size: DVec2::new(dlon, dlat) * frame.metres_per_degree(),
-                    });
-                }
-            }
+        let text = match detail {
+            GridDetail::Separated => cell.name[square.len()..].to_string(),
+            _ => cell.name.clone(),
+        };
+        labels.push(GridLabel {
+            text,
+            at: frame.plane(centre),
+            size: DVec2::new(e - w, n - s) * frame.metres_per_degree(),
+            kind: LabelKind::Cell,
+        });
+    }
+    if detail == GridDetail::Separated {
+        for (name, at) in GridSquare::squares_in(gsw, gne) {
+            labels.push(GridLabel {
+                text: name,
+                at: frame.plane(at),
+                size: DVec2::ZERO,
+                kind: LabelKind::Square,
+            });
         }
     }
     (lines, labels)
 }
 
-/// Draws the naval grid of the view: lines (one layer, so crossing and shared edges do
-/// not darken) and the labels that fit their cells.
+/// Draws the naval grid of the view (or the fine net close in) and the prime meridian and
+/// equator. `zoom` is in metres per layout pixel, `layout_scale` screen pixels per layout
+/// pixel.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_naval_grid(
     c: &mut Canvas,
@@ -158,100 +192,118 @@ pub fn draw_naval_grid(
     detail: GridDetail,
     font: Option<&ChartFont>,
     text_scale: f64,
-    line_width: f64,
+    layout_scale: f64,
 ) {
     let (sw, ne) = cam.bounds(size);
-    let (lines, labels) = naval_grid(frame, (frame.geo(sw), frame.geo(ne)), detail);
-    let mut layer = Canvas::new(c.width(), c.height(), [0, 0, 0, 0]);
-    for (a, b) in lines {
-        layer.line(
+    let (gsw, gne) = (frame.geo(sw), frame.geo(ne));
+    if detail == GridDetail::Net {
+        draw_net(c, cam, size, layout_scale);
+    }
+    let (lines, labels) = naval_grid(frame, (gsw, gne), detail);
+    if !lines.is_empty() {
+        // One layer per strength, so shared edges and crossings do not darken.
+        let mut layers: Vec<Canvas> = (0..3)
+            .map(|_| Canvas::new(c.width(), c.height(), [0, 0, 0, 0]))
+            .collect();
+        let width = layout_scale.max(1.0);
+        for (a, b, weight) in lines {
+            layers[weight as usize].line(
+                cam.to_screen(a, size),
+                cam.to_screen(b, size),
+                width,
+                [255, 255, 255, 255],
+            );
+        }
+        let w = c.width() as usize;
+        let images: Vec<&[u8]> = layers.iter().map(|l| l.image().pixels.as_slice()).collect();
+        for i in 0..w * c.height() as usize {
+            let a = (0..3)
+                .map(|k| f64::from(images[k][i * 4 + 3]) / 255.0 * GRID_ALPHA[k])
+                .fold(0.0, f64::max);
+            if a > 0.0 {
+                c.blend((i % w) as i32, (i / w) as i32, GRID_LINE, a);
+            }
+        }
+    }
+    // Prime meridian and equator.
+    if gsw.lon <= 0.0 && gne.lon >= 0.0 {
+        let (a, b) = (
+            frame.plane(GeoPos::new(0.0, gsw.lat, 0.0)),
+            frame.plane(GeoPos::new(0.0, gne.lat, 0.0)),
+        );
+        c.line(
             cam.to_screen(a, size),
             cam.to_screen(b, size),
-            line_width,
-            [GRID_LINE[0], GRID_LINE[1], GRID_LINE[2], 255],
+            1.0,
+            MERIDIAN,
         );
     }
-    let w = c.width() as usize;
-    for (i, p) in layer.image().pixels.chunks_exact(4).enumerate() {
-        if p[3] > 0 {
-            let (x, y) = ((i % w) as i32, (i / w) as i32);
-            c.blend(x, y, GRID_LINE, f64::from(p[3]) / 255.0);
-        }
+    if gsw.lat <= 0.0 && gne.lat >= 0.0 {
+        let (a, b) = (
+            frame.plane(GeoPos::new(gsw.lon, 0.0, 0.0)),
+            frame.plane(GeoPos::new(gne.lon, 0.0, 0.0)),
+        );
+        c.line(cam.to_screen(a, size), cam.to_screen(b, size), 1.0, EQUATOR);
     }
     let th = chart_text_height(font, text_scale);
     for l in labels {
         let w = chart_text_width(font, &l.text, text_scale);
-        let cell_px = l.size / cam.mpp;
-        if cell_px.x < w * 1.3 || cell_px.y < th * 1.5 {
-            continue;
-        }
         let s = cam.to_screen(l.at, size);
+        let color = match l.kind {
+            LabelKind::Square => SQUARE_LABEL,
+            LabelKind::Cell => {
+                let cell_px = l.size / cam.mpp;
+                if cell_px.x < w * 1.3 || cell_px.y < th * 1.5 {
+                    continue;
+                }
+                GRID_LABEL
+            }
+        };
         chart_text(
             c,
             font,
             s - DVec2::new(w * 0.5, th * 0.5),
             &l.text,
-            GRID_LABEL,
+            color,
             text_scale,
         );
     }
 }
 
-/// The graticule: lines every round step at least `min_px` apart, values along the left
-/// and top edges of `rect` (screen x, y, w, h).
-#[allow(clippy::too_many_arguments)]
-pub fn draw_graticule(
-    c: &mut Canvas,
-    cam: &MapCamera,
-    frame: &MapFrame,
-    size: DVec2,
-    rect: (f64, f64, f64, f64),
-    min_px: f64,
-    font: Option<&ChartFont>,
-    text_scale: f64,
-) {
-    let step = grid_step(cam.mpp, min_px);
-    let (sw, ne) = cam.bounds(size);
-    let (gsw, gne) = (frame.geo(sw), frame.geo(ne));
-    let th = chart_text_height(font, text_scale);
-    let (rx, ry, rw, rh) = rect;
-    let mut lat = (gsw.lat / step).floor() * step;
-    while lat <= gne.lat + step {
-        let y = cam
-            .to_screen(frame.plane(GeoPos::new(gsw.lon, lat, 0.0)), size)
-            .y;
-        if y > ry && y < ry + rh {
-            c.line(DVec2::new(rx, y), DVec2::new(rx + rw, y), 1.0, GRATICULE);
-            let text = angle_label(lat, ['N', 'S']);
-            chart_text(
-                c,
-                font,
-                DVec2::new(rx + 4.0, y - th - 1.0),
-                &text,
-                GRATICULE_LABEL,
-                text_scale,
-            );
-        }
-        lat += step;
+/// The fine net: lines 50 layout pixels apart on the plane's own grid, every fifth darker.
+fn draw_net(c: &mut Canvas, cam: &MapCamera, size: DVec2, layout_scale: f64) {
+    let step = 50.0 * layout_scale * cam.mpp;
+    if !(step.is_finite() && step > 0.0) {
+        return;
     }
-    let mut lon = (gsw.lon / step).floor() * step;
-    while lon <= gne.lon + step {
+    let (sw, ne) = cam.bounds(size);
+    let color = |k: i64| {
+        let a = if k.rem_euclid(5) == 0 {
+            NET_ALPHA[1]
+        } else {
+            NET_ALPHA[0]
+        };
+        [NET[0], NET[1], NET[2], (a * 255.0).round() as u8]
+    };
+    let mut k = (sw.x / step).floor() as i64;
+    while (k as f64) * step <= ne.x {
         let x = cam
-            .to_screen(frame.plane(GeoPos::new(lon, gsw.lat, 0.0)), size)
-            .x;
-        if x > rx && x < rx + rw {
-            c.line(DVec2::new(x, ry), DVec2::new(x, ry + rh), 1.0, GRATICULE);
-            let text = angle_label(wrap_lon(lon), ['E', 'W']);
-            chart_text(
-                c,
-                font,
-                DVec2::new(x + 3.0, ry + 2.0),
-                &text,
-                GRATICULE_LABEL,
-                text_scale,
-            );
-        }
-        lon += step;
+            .to_screen(DVec2::new(k as f64 * step, 0.0), size)
+            .x
+            .round()
+            + 0.5;
+        c.line(DVec2::new(x, 0.0), DVec2::new(x, size.y), 1.0, color(k));
+        k += 1;
+    }
+    let mut k = (sw.y / step).floor() as i64;
+    while (k as f64) * step <= ne.y {
+        let y = cam
+            .to_screen(DVec2::new(0.0, k as f64 * step), size)
+            .y
+            .round()
+            + 0.5;
+        c.line(DVec2::new(0.0, y), DVec2::new(size.x, y), 1.0, color(k));
+        k += 1;
     }
 }
 
@@ -260,29 +312,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cells_near_wilhelmshaven_are_named_as_the_grid_names_them() {
+    fn squares_near_wilhelmshaven_are_named_as_the_grid_names_them() {
         let frame = MapFrame::new((53.5, 8.0));
-        let view = (GeoPos::new(6.0, 52.9, 0.0), GeoPos::new(10.0, 55.0, 0.0));
+        let view = (GeoPos::new(6.0, 51.5, 0.0), GeoPos::new(10.0, 55.0, 0.0));
         let (lines, labels) = naval_grid(&frame, view, GridDetail::Cells);
         assert!(!lines.is_empty());
-        // Every label is the grid's own name of its centre.
         for l in &labels {
             let g = frame.geo(l.at);
             assert_eq!(GridSquare::name_at(g, 2).as_deref(), Some(l.text.as_str()));
         }
-        let wilhelmshaven = GeoPos::new(8.1, 53.5, 0.0);
-        let name = GridSquare::name_at(wilhelmshaven, 2).unwrap();
-        assert!(labels.iter().any(|l| l.text == name), "{name} labelled");
+        for name in ["AN95", "AN96", "AN97", "AN98", "AN99", "AN09"] {
+            assert!(labels.iter().any(|l| l.text == name), "{name} labelled");
+        }
+        // AN's east edge at 9.5 E is a large square's outline, 8.0 E between AN97 and AN98
+        // a thin line, 6.5 E between the blocks AN8 and AN9 a block line.
+        let weight_at = |lon: f64| {
+            lines
+                .iter()
+                .filter(|(a, b, _)| {
+                    let (ga, gb) = (frame.geo(*a), frame.geo(*b));
+                    (ga.lon - lon).abs() < 1e-6
+                        && (gb.lon - lon).abs() < 1e-6
+                        && ga.lat.min(gb.lat) >= 52.79
+                        && ga.lat.max(gb.lat) <= 53.71
+                })
+                .map(|l| l.2)
+                .max_by_key(|w| *w as u8)
+        };
+        assert_eq!(weight_at(9.5), Some(LineWeight::Square));
+        assert_eq!(weight_at(8.0), Some(LineWeight::Cell));
+        assert_eq!(weight_at(6.5), Some(LineWeight::Block));
     }
 
     #[test]
-    fn far_out_only_the_large_squares() {
+    fn far_out_the_letters_once_and_close_in_the_net() {
         let frame = MapFrame::new((45.0, -30.0));
         let view = (GeoPos::new(-50.0, 35.0, 0.0), GeoPos::new(-10.0, 60.0, 0.0));
-        let (_, labels) = naval_grid(&frame, view, GridDetail::Squares);
-        assert!(labels.iter().all(|l| l.text.len() == 2));
-        assert!(labels.iter().any(|l| l.text == "BE"));
-        assert_eq!(GridDetail::at(2000.0, 2000.0), GridDetail::Squares);
+        let (_, labels) = naval_grid(&frame, view, GridDetail::Separated);
+        let squares: Vec<&GridLabel> = labels
+            .iter()
+            .filter(|l| l.kind == LabelKind::Square)
+            .collect();
+        assert!(squares.iter().any(|l| l.text == "BE"));
+        assert_eq!(squares.iter().filter(|l| l.text == "BE").count(), 1);
+        assert!(
+            labels
+                .iter()
+                .filter(|l| l.kind == LabelKind::Cell)
+                .all(|l| l.text.len() == 2)
+        );
+        assert_eq!(GridDetail::at(2000.0, 2000.0), GridDetail::Separated);
         assert_eq!(GridDetail::at(500.0, 2000.0), GridDetail::Cells);
+        assert_eq!(GridDetail::at(50.0, 2000.0), GridDetail::Cells);
+        assert_eq!(GridDetail::at(20.0, 2000.0), GridDetail::Net);
+        let (lines, labels) = naval_grid(&frame, view, GridDetail::Net);
+        assert!(lines.is_empty() && labels.is_empty());
     }
 }

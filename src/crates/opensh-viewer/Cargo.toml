@@ -10,7 +10,6 @@ rust-version.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 glam.workspace = true
-image.workspace = true
 opensh-app.workspace = true
 opensh-assets.workspace = true
 opensh-core.workspace = true
@@ -20,7 +19,6 @@ opensh-render.workspace = true
 opensh-vfs.workspace = true
 opensh-world.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 winit.workspace = true
 
 [lints]

@@ -42,7 +42,7 @@ works.
 
 ## Layout items (`Page barracks`)
 
-The crew page carries templates the engine re-places per boat (all `BitmapArray`, laid out
+The crew page carries templates the engine (Likely) re-places per boat (all `BitmapArray`, laid out
 for the Type II sheet `comp-2`):
 
 | Ids | Use |

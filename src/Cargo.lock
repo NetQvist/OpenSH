@@ -1610,6 +1610,7 @@ dependencies = [
  "opensh-campaign",
  "opensh-core",
  "opensh-formats",
+ "opensh-memtrack",
  "opensh-ocean",
  "opensh-render",
  "opensh-sim",
@@ -1631,6 +1632,7 @@ dependencies = [
  "opensh-assets",
  "opensh-core",
  "opensh-formats",
+ "opensh-memtrack",
  "opensh-ocean",
  "opensh-render",
  "opensh-vfs",
@@ -1645,6 +1647,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "opensh-formats",
+ "opensh-memtrack",
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",
@@ -1660,6 +1663,7 @@ dependencies = [
  "glam",
  "lewton",
  "opensh-formats",
+ "opensh-memtrack",
  "opensh-vfs",
  "rtrb",
  "symphonia",
@@ -1710,6 +1714,10 @@ dependencies = [
  "opensh-vfs",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "opensh-memtrack"
+version = "0.1.0"
 
 [[package]]
 name = "opensh-ocean"
@@ -1780,7 +1788,6 @@ dependencies = [
  "anyhow",
  "clap",
  "glam",
- "image",
  "opensh-app",
  "opensh-assets",
  "opensh-core",
@@ -1790,7 +1797,6 @@ dependencies = [
  "opensh-vfs",
  "opensh-world",
  "tracing",
- "tracing-subscriber",
  "winit",
 ]
 
@@ -1802,6 +1808,7 @@ dependencies = [
  "image",
  "opensh-core",
  "opensh-formats",
+ "opensh-memtrack",
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",
@@ -2339,7 +2346,9 @@ checksum = "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039"
 dependencies = [
  "lazy_static",
  "symphonia-bundle-mp3",
+ "symphonia-codec-vorbis",
  "symphonia-core",
+ "symphonia-format-ogg",
  "symphonia-metadata",
 ]
 
@@ -2356,6 +2365,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "symphonia-codec-vorbis"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f025837c309cd69ffef572750b4a2257b59552c5399a5e49707cc5b1b85d1c73"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "symphonia-utils-xiph",
+]
+
+[[package]]
 name = "symphonia-core"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2369,6 +2389,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "symphonia-format-ogg"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b4955c67c1ed3aa8ae8428d04ca8397fbef6a19b2b051e73b5da8b1435639cb"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+ "symphonia-utils-xiph",
+]
+
+[[package]]
 name = "symphonia-metadata"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2378,6 +2410,16 @@ dependencies = [
  "lazy_static",
  "log",
  "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-utils-xiph"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee27c85ab799a338446b68eec77abf42e1a6f1bb490656e121c6e27bfbab9f16"
+dependencies = [
+ "symphonia-core",
+ "symphonia-metadata",
 ]
 
 [[package]]

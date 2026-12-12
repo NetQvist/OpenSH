@@ -26,6 +26,7 @@
 //! weapons and sensors read.
 
 pub mod equipment;
+pub mod keel;
 pub mod repair;
 pub mod ship;
 
@@ -44,6 +45,10 @@ pub use ship::{CargoKind, LossMode, ShipModel};
 /// Flooded share of the reserve buoyancy above which a boat rigged for silent running
 /// pumps anyway (the crew would rather be heard than sink). *Guess.*
 pub const SILENT_PUMP_LIMIT: f64 = 0.25;
+/// Seepage into a whole boat rigged for silent running at the seepage depth (m³/s), for
+/// data sets that have it (`tuning::SilentSeepage`; OAE's profile). *Guess*: the documents
+/// only say the boat sinks "very slowly".
+pub const SILENT_SEEPAGE_RATE: f64 = 0.0002;
 /// Charge of the stock torpedo warhead (`amun_Torpedo.Detonating.impulse`, `.sim`); the
 /// reference for all damage constants below.
 pub const REFERENCE_CHARGE: f64 = 2000.0;
@@ -132,7 +137,9 @@ pub const CRUSH_SPAN: f64 = 30.0;
 /// Interval of the crush-depth warning event (s).
 const CRUSH_WARNING_INTERVAL: f64 = 10.0;
 
-/// A boat compartment: `Zones.cfg` zone (stock values) and its place along the hull.
+/// A boat compartment: `Zones.cfg` zone and its place along the hull. Each boat reads its
+/// set's values ([`equipment::compartment_zones`]); [`BOAT_COMPARTMENTS`] holds the stock
+/// ones for boats whose data is not loaded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CompartmentZone {
     /// Zone name in `Zones.cfg`.
@@ -148,7 +155,7 @@ pub struct CompartmentZone {
 }
 
 /// The pressure-hull compartments of a Type VII/IX boat, stern first (*data*: stock
-/// `Zones.cfg` values, `notes/content/rules-damage-zones.md`; the order along the hull is
+/// `Zones.cfg` values (the packs' are higher: OAE and GWX 400–450 hit points), `notes/content/rules-damage-zones.md`; the order along the hull is
 /// the historical Type VIIC layout, `notes/history/uboat-performance.md`; equal lengths
 /// *(guess)*).
 pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
@@ -439,6 +446,9 @@ struct Row {
     equipment: Vec<EquipmentDef>,
     /// Damage per equipment item (charge units).
     item_damage: Vec<f64>,
+    /// The boat's compartment zones (submarines: its set's `Zones.cfg` values, stock until
+    /// loaded; empty for ships).
+    zones: Vec<CompartmentZone>,
     /// Items destroyed (not repairable at sea).
     item_destroyed: Vec<bool>,
     /// Last reported status per item.
@@ -466,17 +476,11 @@ impl Row {
         let n = hull.map_or(0, |h| h.compartments);
         let capacity = match hull {
             Some(Hull { ship: Some(m), .. }) => (0..n).map(|i| m.capacity(i)).collect(),
-            Some(h) if h.submarine => {
-                let total: f64 = BOAT_COMPARTMENTS.iter().map(|c| c.flotability).sum();
-                BOAT_COMPARTMENTS
-                    .iter()
-                    .map(|c| h.capacity * n as f64 * c.flotability / total)
-                    .collect()
-            }
+            Some(h) if h.submarine => boat_capacities(&h, &BOAT_COMPARTMENTS),
             Some(h) => vec![h.capacity; n],
             None => Vec::new(),
         };
-        let submarine = hull.is_some_and(|h| h.submarine);
+        let submarine = submarine_hull(hull);
         let mut row = Self {
             hull,
             flooded: vec![0.0; n],
@@ -487,6 +491,11 @@ impl Row {
             zone_damage: vec![0.0; n],
             destroyed: vec![false; n],
             flood_level: vec![FloodLevel::None; n],
+            zones: if submarine_hull(hull) {
+                BOAT_COMPARTMENTS.to_vec()
+            } else {
+                Vec::new()
+            },
             depths,
             flood: hull.and_then(|h| h.ship).map(|m| ship::Flood::new(&m)),
             ..Self::default()
@@ -504,6 +513,29 @@ impl Row {
         self.item_damage = vec![0.0; n];
         self.item_destroyed = vec![false; n];
         self.item_status = vec![SystemStatus::Functional; n];
+    }
+
+    /// Replaces a boat's compartment zones (their hit points, flotability and flooding
+    /// times) and splits the floodable volume by the new flotability shares.
+    fn set_zones(&mut self, zones: &[CompartmentZone]) {
+        let Some(h) = self.hull.filter(|h| h.submarine) else {
+            return;
+        };
+        if zones.len() != self.capacity.len() {
+            return;
+        }
+        self.zones = zones.to_vec();
+        self.capacity = boat_capacities(&h, zones);
+        for (f, c) in self.flooded.iter_mut().zip(&self.capacity) {
+            *f = f.min(*c);
+        }
+    }
+
+    /// Compartment zone `c` (the stock values for a row without its own).
+    pub(crate) fn zone(&self, c: usize) -> &CompartmentZone {
+        self.zones
+            .get(c)
+            .unwrap_or(&BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)])
     }
 
     /// Working health of item `k`: 0 when destroyed or not working.
@@ -546,10 +578,35 @@ impl Row {
     }
 }
 
+/// A submarine hull.
+fn submarine_hull(hull: Option<Hull>) -> bool {
+    hull.is_some_and(|h| h.submarine)
+}
+
+/// Floodable volume of each boat compartment (m³): the hull's total split by the zones'
+/// `Flotability` shares (equal shares if they sum to zero).
+fn boat_capacities(h: &Hull, zones: &[CompartmentZone]) -> Vec<f64> {
+    let n = zones.len().max(1) as f64;
+    let total: f64 = zones.iter().map(|c| c.flotability.max(0.0)).sum();
+    zones
+        .iter()
+        .map(|c| {
+            let share = if total > 0.0 {
+                c.flotability.max(0.0) / total
+            } else {
+                1.0 / n
+            };
+            h.capacity * h.compartments as f64 * share
+        })
+        .collect()
+}
+
 /// Damage table: one row per unit.
 #[derive(Debug, Clone, Default)]
 pub struct DamageState {
     rows: Vec<Row>,
+    /// Keel zones and hull sections from the data ([`keel`]).
+    pub keel: keel::KeelState,
 }
 
 impl DamageState {
@@ -571,6 +628,7 @@ impl DamageState {
             _ => None,
         };
         self.rows.push(Row::new(hull, depths));
+        self.keel.on_spawn();
     }
 
     /// Hull integrity 0..1: the lower of structural strength left and reserve buoyancy left.
@@ -599,15 +657,21 @@ impl DamageState {
         }
     }
 
-    /// Gives a boat its equipment (from the data: [`BoatEquipment::load`]; at spawn every
-    /// boat has the stock Type VII table). Resets the equipment's damage. Ignored for
-    /// ships.
+    /// Gives a boat its equipment and compartment zones (from the data:
+    /// [`BoatEquipment::load`]; at spawn every boat has the stock Type VII table and the
+    /// stock zones). Resets the equipment's damage. Ignored for ships.
     pub fn set_equipment(&mut self, id: UnitId, equipment: BoatEquipment) {
         if let Some(row) = self.rows.get_mut(id.index())
             && row.hull.is_some_and(|h| h.submarine)
         {
             row.set_equipment(equipment.items);
+            row.set_zones(&equipment.compartments);
         }
+    }
+
+    /// A boat's compartment zones, stern first (empty for ships).
+    pub fn compartment_zones(&self, id: UnitId) -> &[CompartmentZone] {
+        self.rows.get(id.index()).map_or(&[], |r| &r.zones)
     }
 
     /// A boat's equipment (empty for ships).
@@ -656,13 +720,11 @@ impl DamageState {
     /// Damages a boat compartment's structure to `share` 0..1 of its hit points (scripts
     /// and tests; no event, its equipment untouched).
     pub fn set_compartment_damage(&mut self, id: UnitId, compartment: usize, share: f64) {
-        if let Some(d) = self
-            .rows
-            .get_mut(id.index())
-            .and_then(|r| r.zone_damage.get_mut(compartment))
+        if let Some(row) = self.rows.get_mut(id.index())
+            && compartment < row.zone_damage.len()
         {
-            let hp = BOAT_COMPARTMENTS[compartment.min(BOAT_COMPARTMENTS.len() - 1)].hit_points;
-            *d = share.clamp(0.0, 1.0) * hp * ZONE_HP_SCALE;
+            let hp = row.zone(compartment).hit_points;
+            row.zone_damage[compartment] = share.clamp(0.0, 1.0) * hp * ZONE_HP_SCALE;
         }
     }
 
@@ -798,7 +860,7 @@ impl DamageState {
         if !row.hull.is_some_and(|h| h.submarine) {
             return Vec::new();
         }
-        BOAT_COMPARTMENTS
+        row.zones
             .iter()
             .enumerate()
             .map(|(c, z)| CompartmentView {
@@ -1123,7 +1185,7 @@ pub(crate) fn seabed_hit(
     }
     row.damage += blow.structure.max(0.0);
     row.zone_damage[c] += blow.structure.max(0.0);
-    let zone = &BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)];
+    let zone = *row.zone(c);
     if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
         row.destroyed[c] = true;
         row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
@@ -1196,14 +1258,42 @@ pub(crate) fn seabed_hit(
 /// *Guess.*
 pub const SHELL_STRUCTURE: f64 = 0.1;
 
+/// Share of a shell's charge one exposed item takes (the bridge's and the guns' equipment
+/// on the tower or the casing, struck directly). *Guess*, fitted to the observation (by an
+/// agent playing the original stock game, 2026-12-12) of a boat shelled for ten minutes
+/// at 900 m: the deck gun and the bridge items were damaged, not destroyed, and repaired.
+pub const SHELL_EXPOSED_ITEM: f64 = 0.25;
+/// Share of a shell's charge a boat's compartment (and one item in it) takes from a round
+/// that strikes below the water line: only solid shot gets there, and it punches a hole
+/// (the leak does the rest) rather than bursting inside. *Guess* (was 0.5, which let one
+/// of the packs' 5-inch AP rounds, effect up to 400, destroy a compartment).
+pub const SHELL_BELOW_WATER: f64 = 0.1;
+/// Share of a shell hole below a boat's water line that opens the pressure hull (the rest
+/// holes the saddle tanks and the free-flooding casing around it). *Guess*; *history*:
+/// the Type VII's saddle tanks flank the pressure hull at the water line.
+pub const SHELL_PRESSURE_HULL: f64 = 0.05;
+/// Share of a boat compartment's hit points that rounds bursting above the water (on the
+/// casing or the tower, outside the pressure hull) can take at most. *Guess* (was 0.99:
+/// the packs' hundreds of 5-inch bursts then left every compartment one hit from
+/// destruction).
+pub const SHELL_CASING_LIMIT: f64 = 0.5;
+/// Share of a boat's hull hit points that shells can take at most.
+/// *Guess.*
+pub const SHELL_GIRDER_LIMIT: f64 = 0.9;
+
 /// A shell hit (`guns`): `charge` on the damage model's scale (the `AmmoDamageInfo`
 /// effect × `REFERENCE_CHARGE / guns::data::TORPEDO_EFFECT`), a hole of `hole_area` m² at
 /// `position` if it is within [`BREACH_MAX_HEIGHT`] of the sea, no critical roll and no
 /// girder rule. Ships take [`SHELL_STRUCTURE`] of the charge as structural damage; so do
-/// submarines, whose compartment at the hit takes the charge as zone and system damage
-/// (all of it below the water line, [`SHELL_STRUCTURE`] of it above); a boat's hole becomes a leak only below the water line (above it the round
-/// strikes the free-flooding casing or the tower; `DISCHARGE · A · √(2g·max(depth, 1 m))`,
-/// *Torricelli; the 1 m floor a guess*). Emits `Damaged`.
+/// submarines. A boat's round strikes one place ([`boat_shell_hit`]): below the water line
+/// the compartment and one item in it take [`SHELL_BELOW_WATER`] of the charge and the
+/// hole becomes a leak
+/// (`DISCHARGE · A · √(2g·max(depth, 1 m))`, *Torricelli; the 1 m floor a guess*); above
+/// it the round bursts in the casing or the tower: one exposed item there (the tower's
+/// bridge and flak items, the casing's deck gun) takes [`SHELL_EXPOSED_ITEM`] of the
+/// charge, or one item inside [`SHELL_STRUCTURE`], and the compartment under it
+/// [`SHELL_STRUCTURE`], never past destruction (a hole above the water does not flood
+/// it). Emits `Damaged`.
 pub(crate) fn shell_hit(
     state: &mut SimState,
     unit: UnitId,
@@ -1219,7 +1309,11 @@ pub(crate) fn shell_hit(
     let Some(hull) = state.damage.rows[i].hull else {
         return;
     };
-    crate::fire::hit(state, unit, position, charge);
+    // Shells start no fires on a boat (*guess*: none in the observed ten minutes of
+    // shelling; a boat carries little that burns above the pressure hull).
+    if !hull.submarine {
+        crate::fire::hit(state, unit, position, charge);
+    }
     let tick = state.tick;
     let body = state.bodies[i];
     let (_, along, across) = hull_relation(&body, &hull.dims, position);
@@ -1237,24 +1331,37 @@ pub(crate) fn shell_hit(
             flood.break_hull(&m, along);
         }
     } else {
-        row.damage += charge * SHELL_STRUCTURE;
+        // A boat's hull is holed by shells, not broken: they leave the girder short of
+        // breaking (*guess*, as the compartments above the water).
+        let structure = charge * SHELL_STRUCTURE;
+        row.damage = if hull.submarine {
+            (row.damage + structure).min(row.damage.max(SHELL_GIRDER_LIMIT * hull.hit_points))
+        } else {
+            row.damage + structure
+        };
         let seg = hull.dims.length / hull.compartments as f64;
         let c = (((along + hull.dims.length / 2.0) / seg).floor() as isize)
             .clamp(0, hull.compartments as isize - 1) as usize;
-        // Above the water line the round strikes the casing or the tower: light structure
-        // in front of the pressure hull, but the tower's and the guns' equipment itself.
-        let (inside, outside) = if position.y < 0.0 {
-            (charge, charge * SHELL_STRUCTURE)
-        } else {
-            (charge * SHELL_STRUCTURE, charge)
-        };
         if hull.submarine {
-            compartment_hit(row, unit, c, inside, outside, tick, events);
+            let roll = unit_random(
+                state.seed,
+                tick,
+                unit,
+                0x5E_0000 ^ position.x.to_bits() ^ position.z.to_bits().rotate_left(21),
+            );
+            let row = &mut state.damage.rows[i];
+            boat_shell_hit(row, unit, c, position.y, charge, roll, tick, events);
         }
+        let row = &mut state.damage.rows[i];
         if position.y < 0.0 && hole_area > 0.0 {
             let head = (-position.y).max(1.0);
             let pf = repair::pressure_factor(keel_of(row, &body));
-            row.leak[c] += ship::DISCHARGE * hole_area * (2.0 * 9.81 * head).sqrt() / pf;
+            let share = if hull.submarine {
+                SHELL_PRESSURE_HULL
+            } else {
+                1.0
+            };
+            row.leak[c] += share * ship::DISCHARGE * hole_area * (2.0 * 9.81 * head).sqrt() / pf;
             events.push(SimEvent {
                 tick,
                 kind: SimEventKind::Leak {
@@ -1298,7 +1405,7 @@ fn compartment_hit(
         return;
     }
     row.zone_damage[c] += inside;
-    let zone = &BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)];
+    let zone = *row.zone(c);
     if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
         row.destroyed[c] = true;
         row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
@@ -1337,6 +1444,97 @@ fn compartment_hit(
         report_item(row, unit, k, tick, events);
     }
     for system in hit_systems {
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::SystemDamaged {
+                unit,
+                system,
+                health: row.system_health(system),
+            },
+        });
+    }
+}
+
+/// One shell on boat compartment `c` (see [`shell_hit`]) at `height` above the sea:
+/// the structure share and one item, picked by `roll` (0..1) among the places the round
+/// can reach: on the tower (above the casing) the bridge and flak items over `c`'s host,
+/// on the casing the exposed items over `c` and the items inside, below the water the
+/// items inside.
+#[allow(clippy::too_many_arguments)]
+fn boat_shell_hit(
+    row: &mut Row,
+    unit: UnitId,
+    c: usize,
+    height: f64,
+    charge: f64,
+    roll: f64,
+    tick: Tick,
+    events: &mut Vec<SimEvent>,
+) {
+    use crate::crew::Compartment;
+    if c >= row.zone_damage.len() {
+        return;
+    }
+    let below = height < 0.0;
+    let tower = height > crate::guns::BOAT_DECK;
+    let exposed = |loc: Compartment| {
+        matches!(
+            loc,
+            Compartment::Bridge | Compartment::Flak | Compartment::DeckGun
+        )
+    };
+    let candidates: Vec<usize> = (0..row.equipment.len())
+        .filter(|&k| !row.item_destroyed[k])
+        .filter(|&k| {
+            let loc = row.equipment[k].location;
+            if tower {
+                matches!(loc, Compartment::Bridge | Compartment::Flak)
+            } else if below {
+                equipment::hull_index(loc) == Some(c)
+            } else {
+                equipment::host_index(loc) == Some(c)
+                    && (exposed(loc) || equipment::hull_index(loc) == Some(c))
+            }
+        })
+        .collect();
+    // Structure: the pressure hull under the burst (the tower stands over its host).
+    let zone = *row.zone(c);
+    let limit = zone.hit_points * ZONE_HP_SCALE;
+    if below {
+        row.zone_damage[c] += charge * SHELL_BELOW_WATER;
+    } else if row.zone_damage[c] < SHELL_CASING_LIMIT * limit {
+        row.zone_damage[c] =
+            (row.zone_damage[c] + charge * SHELL_STRUCTURE).min(SHELL_CASING_LIMIT * limit);
+    }
+    if !row.destroyed[c] && row.zone_damage[c] >= limit {
+        row.destroyed[c] = true;
+        row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::CompartmentDestroyed {
+                unit,
+                compartment: c as u8,
+            },
+        });
+    }
+    if candidates.is_empty() {
+        return;
+    }
+    let k = candidates[((roll * candidates.len() as f64) as usize).min(candidates.len() - 1)];
+    let amount = if below {
+        charge * SHELL_BELOW_WATER
+    } else if exposed(row.equipment[k].location) {
+        charge * SHELL_EXPOSED_ITEM
+    } else {
+        charge * SHELL_STRUCTURE
+    };
+    let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
+    row.item_damage[k] = (row.item_damage[k] + amount).min(cap);
+    if row.item_damage[k] >= cap && row.equipment[k].destructible {
+        row.item_destroyed[k] = true;
+    }
+    report_item(row, unit, k, tick, events);
+    if let Some(system) = row.equipment[k].system {
         events.push(SimEvent {
             tick,
             kind: SimEventKind::SystemDamaged {
@@ -1497,6 +1695,35 @@ fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
     };
     let body = state.bodies[i];
     let roll = unit_random(state.seed, state.tick, hit.unit, 0xDA_0000 + salt);
+    // A contact hit whose effect on a keel box of the data passes its hit points breaks
+    // the keel (`keel`): the ship is lost moments later.
+    let keel_break = hit.contact
+        && state.damage.keel.of(hit.unit).is_some_and(|k| {
+            k.breaks(crate::fire::model_position(&body, hit.position), hit.charge)
+        });
+    if keel_break {
+        state.damage.keel.broke(hit.unit, state.tick);
+        // Fire on the break at once (observed 2026-12-12: smoke and fire on the break of a
+        // C2 within 2 s, three burning pieces by 10 s): the burn zones near the hit go up
+        // as big fires.
+        let at = crate::fire::model_position(&body, hit.position);
+        let near: Vec<usize> = state
+            .fire
+            .zones(hit.unit)
+            .iter()
+            .enumerate()
+            .filter(|(_, z)| z.distance(at) <= keel::BREAK_FIRE_REACH)
+            .map(|(k, _)| k)
+            .collect();
+        for k in near {
+            state.fire.ignite_at(
+                hit.unit,
+                k,
+                crate::fire::FireKind::Big,
+                keel::BREAK_FIRE_INTENSITY,
+            );
+        }
+    }
     let row = &mut state.damage.rows[i];
     row.damage += hit.charge;
     let (_, along, across) = hull_relation(&body, &hull.dims, hit.position);
@@ -1514,7 +1741,7 @@ fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
             && m.length < ship::GIRDER_LENGTH
             && along.abs() <= ship::GIRDER_ZONE * m.length
             && row.damage > 0.5 * hull.hit_points;
-        if critical || girder || row.damage >= hull.hit_points {
+        if critical || girder || keel_break || row.damage >= hull.hit_points {
             row.broken = true;
             row.damage = row.damage.max(hull.hit_points);
             flood.break_hull(&m, along);
@@ -1611,10 +1838,31 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     // Water the boat's pumps put overboard submerged (`physics`, trimming against damage
     // water) leaves the compartments.
     let pumped_out = state.physics.take_pumped_out(id);
+    let seepage = state
+        .tuning
+        .silent_seepage
+        .filter(|_| state.sensors.acoustic.silent_running(id));
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull.filter(|h| h.submarine) else {
         return;
     };
+    // A data set's seepage while rigged for silent running deep (`tuning::SilentSeepage`;
+    // stock none), shared out by the intact compartments' volumes.
+    if let Some(s) = seepage
+        && !row.broken
+    {
+        let water = s.inflow(keel_of(row, &body)) * DT;
+        let room: f64 = (0..hull.compartments)
+            .filter(|&c| !row.destroyed[c])
+            .map(|c| row.capacity[c])
+            .sum();
+        if water > 0.0 && room > 0.0 {
+            for c in (0..hull.compartments).filter(|&c| !row.destroyed[c]) {
+                row.flooded[c] =
+                    (row.flooded[c] + water * row.capacity[c] / room).min(row.capacity[c]);
+            }
+        }
+    }
     // The bilge pumps empty the fullest compartment first (not a destroyed one, nor a
     // broken hull), together with the water the trim pump put overboard (`physics`).
     row.pumping = false;
@@ -1667,6 +1915,8 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
 fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let keel = keel_of(&state.damage.rows[i], &state.bodies[i]);
+    let keel_loss = state.damage.keel.loss_due(id, state.tick);
+    let sections = state.damage.keel.has_sections(id);
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
     let mode = match (hull.ship, row.flood.as_mut()) {
@@ -1681,6 +1931,7 @@ fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             body.roll = flood.list;
             match flood.loss(&m) {
                 Some(mode) => mode,
+                None if keel_loss => LossMode::Break,
                 None => return,
             }
         }
@@ -1706,7 +1957,13 @@ fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
         .depth_at(body.position.x, body.position.z)
         .map(|f| keel - f);
     row.sinking = Some(Sinking::start(
-        state.seed, state.tick, id, &hull.dims, &body, mode, on_floor,
+        state.seed,
+        state.tick,
+        id,
+        &hull.dims,
+        &body,
+        (mode, sections),
+        on_floor,
     ));
     state.units[i].alive = false;
     events.push(SimEvent {
@@ -1721,7 +1978,9 @@ impl Sinking {
     /// listed 5–20°; a plunge goes by its end in a third of that time, steepening to
     /// 35–60°; a capsize rolls her over to 150–175° in 30–70 s; a broken hull goes in
     /// 30–60 s, its heavier end first, 25–45°. *Guesses*; signs follow the pose, else a
-    /// seeded coin. The wreck comes to rest with its keel on the sea floor (`on_floor`: the
+    /// seeded coin. A broken hull whose model has sections (`sections`, the data's hull
+    /// halves) stays level where it is for [`keel::SECTIONS_GONE`] while the sections roll
+    /// over and go under on their own (drawn by the renderer), then goes down. The wreck comes to rest with its keel on the sea floor (`on_floor`: the
     /// reference point's height then, from `seabed`), else at [`WRECK_REST_DEPTH`]; in water
     /// shallower than the awash depth it settles onto the bottom with its upper works out
     /// of the water.
@@ -1731,7 +1990,7 @@ impl Sinking {
         id: UnitId,
         d: &HullProfile,
         body: &Body,
-        mode: LossMode,
+        (mode, sections): (LossMode, bool),
         on_floor: Option<f64>,
     ) -> Self {
         let r1 = unit_random(seed, tick, id, 0x51_0001);
@@ -1769,6 +2028,7 @@ impl Sinking {
                 trim_sign * (3.0 + 7.0 * r1).to_radians(),
                 list_sign * (150.0 + 25.0 * r2).to_radians(),
             ),
+            LossMode::Break if sections => (keel::SECTIONS_GONE, 0.0, 0.0),
             LossMode::Break => (
                 30.0 + 30.0 * r3,
                 trim_sign * (25.0 + 20.0 * r1).to_radians(),
@@ -1776,7 +2036,11 @@ impl Sinking {
             ),
         };
         let y0 = body.position.y;
-        let awash_y = -(d.freeboard() + 1.0);
+        let awash_y = if mode == LossMode::Break && sections {
+            y0
+        } else {
+            -(d.freeboard() + 1.0)
+        };
         let rest_y = match on_floor {
             // Keel on the floor, never above where she is now.
             Some(y) if y.is_finite() => y.min(y0),
@@ -1816,7 +2080,9 @@ fn sink_motion(state: &mut SimState, id: UnitId) {
     body.position += body.forward() * body.speed * DT;
     match s.phase {
         Phase::Founder => {
-            if s.y0 <= s.awash_y {
+            // Already below the awash depth: straight down (a broken hull with sections
+            // stays at its depth, awash = start).
+            if s.y0 < s.awash_y {
                 s.phase = Phase::Plunge;
             } else {
                 let k = smoothstep(t / s.founder_seconds);

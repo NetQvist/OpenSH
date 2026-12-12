@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use opensh_assets::unit::select_equipment;
 use opensh_assets::{AssetCache, UnitOptions, load_unit};
+use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
@@ -168,4 +170,122 @@ fn real_units_merchant_superstructure_and_paint() {
     }
     assert!(untextured.is_empty(), "{untextured:?}");
     assert!(cache.textures.missing().is_empty());
+}
+
+/// The playable boats' unit models: submarine folders whose `.cfg` says
+/// `HumanPlayable=YES` (`notes/content/submarines.md`).
+fn playable_boats(vfs: &Vfs) -> Vec<String> {
+    unit_paths(vfs)
+        .into_iter()
+        .filter(|p| p.starts_with("data/Submarine/"))
+        .filter(|p| {
+            let cfg = format!("{}.cfg", stem(p));
+            vfs.read(&cfg).is_ok_and(|b| {
+                Ini::parse(&b, Comments::Inline).sections.iter().any(|s| {
+                    s.get("HumanPlayable")
+                        .is_some_and(|v| v.trim().eq_ignore_ascii_case("YES"))
+                })
+            })
+        })
+        .collect()
+}
+
+/// Every playable boat's dated equipment attaches (`notes/formats/eqp.md`; `dat.md`,
+/// "Gun mounts"): for each class and date the deck gun the `.eqp` puts on slot `M01` is
+/// in the model with its turret and camera dummies; the gun and flak models attached are
+/// listed. Every gun turret's barrel points along the elevating node's −z.
+#[test]
+#[ignore]
+fn real_units_playable_guns_by_date() {
+    let dates: Vec<u32> = (1939..=1945)
+        .flat_map(|y| [y * 10000 + 101, y * 10000 + 701])
+        .filter(|&d| d >= 19390901 || d == 19390701)
+        .collect();
+    for (set, vfs) in data_sets() {
+        let t = Instant::now();
+        let mut cache = AssetCache::new();
+        let boats = playable_boats(&vfs);
+        assert_eq!(boats.len(), 8, "{set}: playable boats {boats:?}");
+        let (mut checked, mut decks, mut turrets, mut forward) = (0, 0, 0, 0);
+        let mut problems = Vec::new();
+        for path in &boats {
+            let eqp = vfs.read(&format!("{}.eqp", stem(path))).unwrap_or_default();
+            let class = path.rsplit('/').next().unwrap_or(path);
+            let mut last = String::new();
+            for &date in &dates {
+                let options = UnitOptions {
+                    date: Some(date),
+                    ..UnitOptions::default()
+                };
+                let want: Vec<String> = select_equipment(&eqp, &options)
+                    .into_iter()
+                    .filter(|e| e.node.eq_ignore_ascii_case("M01"))
+                    .map(|e| e.link)
+                    .collect();
+                let m = load_unit(&vfs, &mut cache, path, &options).unwrap();
+                checked += 1;
+                let guns: Vec<&str> = m.turrets.iter().map(|t| t.name.as_str()).collect();
+                let line = format!("{guns:?}");
+                if line != last {
+                    println!("  {set} {class} {date}: {line}");
+                    last = line;
+                }
+                for link in &want {
+                    let Some(t) = m.turrets.iter().find(|t| t.name.eq_ignore_ascii_case(link))
+                    else {
+                        problems.push(format!("{class} {date}: deck gun {link} not attached"));
+                        continue;
+                    };
+                    decks += 1;
+                    let camera = m.mount_points.iter().any(|mp| {
+                        mp.name.to_ascii_lowercase().ends_with("_camera")
+                            && m.is_descendant(mp.node, t.train)
+                    });
+                    if !camera {
+                        problems.push(format!("{class} {date}: {link} has no camera dummy"));
+                    }
+                }
+                for t in &m.turrets {
+                    turrets += 1;
+                    let aim = t.barrel.unwrap_or(t.train);
+                    let Some((lo, hi)) = m.subtree_bounds(aim) else {
+                        continue;
+                    };
+                    let rest = node_world(&m, aim);
+                    let c = rest.inverse().transform_point3(0.5 * (lo + hi));
+                    if c.z < 0.0 && c.z.abs() > c.x.abs() {
+                        forward += 1;
+                    } else {
+                        problems.push(format!("{class} {date}: {} barrel centre {c}", t.name));
+                    }
+                }
+            }
+        }
+        println!(
+            "{set}: {} boats, {checked} class-dates, {decks} deck guns where the eqp puts one, \
+             {forward} of {turrets} turrets with the barrel along -z; {:?}",
+            boats.len(),
+            t.elapsed()
+        );
+        for p in problems.iter().take(20) {
+            println!("  {p}");
+        }
+        assert!(problems.is_empty(), "{set}: {} problems", problems.len());
+    }
+}
+
+/// A path without its extension.
+fn stem(path: &str) -> &str {
+    path.rsplit_once('.').map_or(path, |(s, _)| s)
+}
+
+/// Model-space rest transform of a node.
+fn node_world(m: &opensh_assets::Model, node: usize) -> glam::Mat4 {
+    let mut out = glam::Mat4::IDENTITY;
+    let mut at = Some(node);
+    while let Some(i) = at {
+        out = m.nodes[i].local * out;
+        at = m.nodes[i].parent.filter(|&p| p < i);
+    }
+    out
 }

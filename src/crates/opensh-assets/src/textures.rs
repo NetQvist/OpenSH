@@ -3,13 +3,21 @@
 //! A material names a bare `.tga` file. Lookup order: the texture embedded right after the
 //! material; the model's own folder; `data/Textures/TNormal/tex/`; `data/Textures/TLowRes/tex/`;
 //! a texture embedded under the same name in any `.dat` (global index, built on first need).
-//! Decoded images are cached by their source, so shared textures are decoded once.
+//! Decoded images are cached by their source, so shared textures are decoded once while they
+//! stay in the cache; the cache is capped by bytes ([`TEXTURE_CACHE_BYTES`], least recently
+//! used out first), so a long session does not keep every texture it ever drew.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use opensh_formats::{scene, tga};
 use opensh_vfs::Vfs;
+
+use crate::lru::ByteLru;
+
+/// Default cap of the decoded textures kept (RGBA bytes). *Our choice*: holds the textures
+/// shared between the units in view; the GPU keeps its own copies.
+pub const TEXTURE_CACHE_BYTES: usize = 24 << 20;
 
 /// Folders searched after the model's own folder, in order.
 pub const TEXTURE_FOLDERS: [&str; 2] = ["data/Textures/TNormal/tex", "data/Textures/TLowRes/tex"];
@@ -42,13 +50,29 @@ pub enum TextureSource {
 }
 
 /// Resolves and caches textures for all models.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct TextureLibrary {
-    decoded: HashMap<TextureSource, Option<Arc<TextureAsset>>>,
+    decoded: ByteLru<TextureSource, Arc<TextureAsset>>,
+    /// Sources that did not decode (not tried again).
+    failed: HashSet<TextureSource>,
+    /// Textures decoded so far.
+    decoded_total: usize,
     /// Lower-case texture name → `.dat` that embeds it (first in path order).
     embedded_index: Option<HashMap<String, String>>,
     /// Names that could not be resolved (lower case), for reporting.
     missing: Vec<String>,
+}
+
+impl Default for TextureLibrary {
+    fn default() -> Self {
+        Self {
+            decoded: ByteLru::new(TEXTURE_CACHE_BYTES),
+            failed: HashSet::new(),
+            decoded_total: 0,
+            embedded_index: None,
+            missing: Vec::new(),
+        }
+    }
 }
 
 impl TextureLibrary {
@@ -118,9 +142,20 @@ impl TextureLibrary {
         &self.missing
     }
 
-    /// Number of distinct decoded textures.
+    /// Number of textures decoded so far (a texture dropped from the cache and needed again
+    /// counts again).
     pub fn decoded_count(&self) -> usize {
-        self.decoded.values().filter(|t| t.is_some()).count()
+        self.decoded_total
+    }
+
+    /// Decoded bytes held now.
+    pub fn cached_bytes(&self) -> usize {
+        self.decoded.bytes()
+    }
+
+    /// Sets the cap of the decoded textures kept (bytes).
+    pub fn set_capacity(&mut self, bytes: usize) {
+        self.decoded.set_capacity(bytes);
     }
 
     fn decode_cached(
@@ -130,8 +165,12 @@ impl TextureLibrary {
         bytes: impl FnOnce() -> Option<Vec<u8>>,
     ) -> Option<Arc<TextureAsset>> {
         if let Some(hit) = self.decoded.get(&source) {
-            return hit.clone();
+            return Some(hit);
         }
+        if self.failed.contains(&source) {
+            return None;
+        }
+        let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::TEXTURES);
         let result = bytes().and_then(|b| match tga::decode(&b) {
             Ok(img) => Some(Arc::new(TextureAsset {
                 name: name.to_string(),
@@ -144,7 +183,15 @@ impl TextureLibrary {
                 None
             }
         });
-        self.decoded.insert(source, result.clone());
+        match &result {
+            Some(t) => {
+                self.decoded_total += 1;
+                self.decoded.insert(source, t.clone(), t.rgba.len());
+            }
+            None => {
+                self.failed.insert(source);
+            }
+        }
         result
     }
 

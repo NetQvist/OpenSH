@@ -31,7 +31,8 @@ borrow another port's model (e.g. `Salamis` uses the Trondheim model, `Firth of 
 Djakarta one: placeholders). Unreferenced files in all sets: `AntiSubNet`, `AntiSubNet01`,
 `Large_harbor_type_I`, `LaRochelle` (+ `Istanbul` in OAE/GWX).
 
-Georeferencing check: plotted on `SeaInf.raw`, all points fall on or next to coastlines
+Georeferencing check (data against data; real-world geography is not used): plotted on
+`SeaInf.raw`, all points fall on or next to coastlines
 (`OnLand=false` points: 43/68 fall on a "land" pixel of the 10 km map, the rest on sea; harbours are
 coastal so expected). `Kiel` lies on TerrainTypes pixel (1140, 213) (`raw.md`).
 
@@ -101,7 +102,8 @@ metres per pixel. Pixel extents are 0.6-1.0 of the model's instance extents in u
   group node at the location.
 - `Heading` read as clockwise from north (yaw = −heading about the vertical axis, model frame
   of `opensh_assets::frame`). With it, Brest's breakwater runs parallel to the mask coast and
-  Lorient's and Kiel's quays lie in their estuaries (viewer `--map`; Likely, not exhaustive).
+  Lorient's and Kiel's quays lie in the mask's estuaries (viewer `--map`; Likely, not
+  exhaustive; the reading rests on the mask, real geography is only consistent with it).
 - OAE locations reference library pieces OpenSH does not resolve yet (Wilhelmshaven: 1,661 of
   4,154 instances), probably pieces in files outside `data/Library/*.dat`.
 - Whether model-local units are exactly 10 m.

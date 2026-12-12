@@ -76,7 +76,10 @@ pub enum AttackAction {
     Stadimeter(Option<f64>),
     /// Speed clock: first press takes a sighting, the second gives speed and AOB.
     Clock,
-    /// Send the notepad's range, AOB and speed (and the optic bearing) to the TDC.
+    /// The card's tick: with assisted targeting the crew's estimate of the card's ship
+    /// (locked, else under the crosshair) goes to the TDC (`TdcCommand::Estimate`); under
+    /// manual targeting, or with no ship on the card, the notepad's range, AOB and speed
+    /// (and the optic bearing).
     Send,
     /// Clear the notepad's data and reset the TDC (manual: the X).
     Reset,
@@ -126,6 +129,14 @@ pub enum AttackAction {
     BookPage(usize),
     /// Identify the target as the open page's class (mast height to the notepad).
     Identify,
+    /// Open (true) or close the selected tube's door (`Q` / `W`): the weapons officer's
+    /// report (observed: "Opening tube 1!"); the doors open by themselves on firing (the
+    /// data's `auto_open`), so nothing else changes.
+    TubeDoor(bool),
+    /// Show (`Some(true)`), hide or toggle (`None`) the weapons screen (`I`).
+    WeaponsScreen(Option<bool>),
+    /// The weapons screen's torpedo card: a `[TORPEDO_TYPEn]` index, `None` closes it.
+    TorpedoCard(Option<u8>),
 }
 
 impl AttackAction {
@@ -201,6 +212,54 @@ impl Notepad {
     }
 }
 
+/// The target card's figures ([`AttackUi::card`]); `None` shows a dash.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Card {
+    /// The ship on the card.
+    pub target: Option<UnitId>,
+    /// Its class (the recognition manual's key), if known.
+    pub class: Option<String>,
+    /// Range (metres).
+    pub range: Option<f64>,
+    /// Angle on bow (radians, positive = starboard).
+    pub aob: Option<f64>,
+    /// Speed (m/s).
+    pub speed: Option<f64>,
+}
+
+/// A held, live contact (not a torpedo).
+fn live_contact(snap: &Snapshot, id: UnitId) -> bool {
+    snap.contacts.iter().any(|c| c.target == id)
+        && snap
+            .units
+            .get(id.index())
+            .is_some_and(|u| u.alive && !u.removed)
+}
+
+/// The contact the lock would pick in this context.
+fn pick<'a>(ctx: &AttackContext<'a>) -> Option<&'a opensh_sim::sensors::ContactView> {
+    match ctx.pick {
+        TargetPick::Crosshair(half) => {
+            periscope::target_under_crosshair(ctx.snap, ctx.view_bearing, half)
+        }
+        TargetPick::Nearest => periscope::nearest_contact(ctx.snap),
+    }
+}
+
+/// The crew's estimate of a contact from the boat (range m, AOB radians, speed m/s): the
+/// snapshot's true values, as `TdcCommand::Estimate` takes them in the simulation.
+pub fn estimate(snap: &Snapshot, target: UnitId) -> Option<(f64, f64, f64)> {
+    let p = snap.player.as_ref()?;
+    let own = snap.units.get(p.id.index())?;
+    let t = snap.units.get(target.index())?;
+    let rel =
+        opensh_sim::tdc::solve::plane(t.position) - opensh_sim::tdc::solve::plane(own.position);
+    let bearing = opensh_sim::tdc::solve::compass(rel);
+    // Sternway reverses the true course.
+    let course = t.heading + if t.speed < 0.0 { PI } else { 0.0 };
+    Some((rel.length(), notepad::aob(bearing, course), t.speed.abs()))
+}
+
 /// How the lock picks its target.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TargetPick {
@@ -208,6 +267,17 @@ pub enum TargetPick {
     Crosshair(Option<f64>),
     /// Nearest by range.
     Nearest,
+}
+
+impl TargetPick {
+    /// The pick of a view: in an optic the crosshair within half its field, else the
+    /// nearest contact.
+    pub fn of_view(view: &crate::view::View) -> TargetPick {
+        match view.optic() {
+            Some(o) => TargetPick::Crosshair(Some(o.field(view.magnification()) / 2.0)),
+            None => TargetPick::Nearest,
+        }
+    }
 }
 
 /// What an action is relative to.
@@ -241,6 +311,10 @@ pub struct AttackUi {
     pub book: RecognitionBook,
     /// Stadimeter line elevation (radians above the aim) while measuring.
     pub stadimeter: Option<f64>,
+    /// The weapons screen (`Page torpedo`) is shown.
+    pub weapons_screen: bool,
+    /// The torpedo type whose card the weapons screen shows.
+    pub torpedo_card: Option<u8>,
     /// The last lock request (used until the snapshot shows the lock).
     target: Option<UnitId>,
 }
@@ -272,6 +346,54 @@ impl AttackUi {
             .or(self.target)
     }
 
+    /// The ship the target card is about: the lock (or the lock just asked for) while it
+    /// is a live contact, else the one the lock would pick (under the crosshair). Observed
+    /// by an agent playing the original stock game (2026-12-12): the card is filled as soon
+    /// as the crosshair rests on a ship, before any lock.
+    pub fn card_target(&self, ctx: &AttackContext<'_>) -> Option<UnitId> {
+        let snap = ctx.snap;
+        self.target(snap)
+            .filter(|&t| live_contact(snap, t))
+            .or_else(|| pick(ctx).map(|c| c.target))
+    }
+
+    /// The target card as the crew fills it (assisted targeting: the estimate of
+    /// [`AttackUi::card_target`]) or as the player measured it (manual targeting: the
+    /// notepad).
+    pub fn card(&self, ctx: &AttackContext<'_>) -> Card {
+        let snap = ctx.snap;
+        let manual = snap
+            .player
+            .as_ref()
+            .is_some_and(|p| p.realism.manual_targeting);
+        if manual {
+            return Card {
+                target: self.target(snap),
+                class: self
+                    .notepad
+                    .ship
+                    .and_then(|i| self.book.get(i))
+                    .map(|p| p.class.clone()),
+                range: self.notepad.range,
+                aob: self.notepad.aob,
+                speed: self.notepad.speed,
+            };
+        }
+        let Some(target) = self.card_target(ctx) else {
+            return Card::default();
+        };
+        let Some((range, aob, speed)) = estimate(snap, target) else {
+            return Card::default();
+        };
+        Card {
+            target: Some(target),
+            class: snap.units.get(target.index()).map(|u| u.class.clone()),
+            range: Some(range),
+            aob: Some(aob),
+            speed: Some(speed),
+        }
+    }
+
     /// Applies an action: updates the notepad, the fire control and the book, and returns
     /// the TDC commands to send.
     pub fn apply(
@@ -287,18 +409,15 @@ impl AttackUi {
         };
         let tdc = player.tdc;
         let tdc_cmd = |c: TdcCommand| Command::Tdc(c);
+        let estimate_of = (!player.realism.manual_targeting)
+            .then(|| self.card_target(ctx))
+            .flatten();
         let note = &mut self.notepad;
         match action {
             AttackAction::Lock | AttackAction::ToggleLock
                 if action == AttackAction::Lock || tdc.and_then(|t| t.tdc.lock).is_none() =>
             {
-                let found = match ctx.pick {
-                    TargetPick::Crosshair(half) => {
-                        periscope::target_under_crosshair(snap, ctx.view_bearing, half)
-                    }
-                    TargetPick::Nearest => periscope::nearest_contact(snap),
-                };
-                match found {
+                match pick(ctx) {
                     Some(c) => {
                         out.commands.push(tdc_cmd(TdcCommand::Lock(Some(c.target))));
                         out.locked = Some(c.target);
@@ -355,6 +474,9 @@ impl AttackUi {
             AttackAction::Send => {
                 if tdc.is_none() {
                     out.message = Some("No TDC on this boat".into());
+                } else if let Some(target) = estimate_of {
+                    out.commands.push(tdc_cmd(TdcCommand::Estimate(target)));
+                    out.message = Some("Target data sent to the TDC".into());
                 } else {
                     if tdc.is_some_and(|t| t.tdc.lock.is_none()) {
                         out.commands
@@ -393,6 +515,21 @@ impl AttackUi {
                     out.commands = tdc_fire_commands(&at, fire);
                 }
             }
+            AttackAction::TubeDoor(open) => {
+                let n = tdc.map_or(fire.tube, |t| t.tdc.tube) + 1;
+                out.message = Some(if open {
+                    format!("WE: Opening tube {n}!")
+                } else {
+                    format!("WE: Closing tube {n}!")
+                });
+            }
+            AttackAction::WeaponsScreen(show) => {
+                self.weapons_screen = show.unwrap_or(!self.weapons_screen);
+                if !self.weapons_screen {
+                    self.torpedo_card = None;
+                }
+            }
+            AttackAction::TorpedoCard(t) => self.torpedo_card = t,
             AttackAction::Tube(t) => {
                 fire.tube = t;
                 out.commands.push(tdc_cmd(TdcCommand::Tube(t)));

@@ -23,6 +23,6 @@ Test tiers, grouping and when to run them: `testing.md`.
   (never commit original asset bytes). Tests against real `assets/` are `#[ignore]` integration
   tests that read the data root from `OPENSH_DATA` and skip cleanly if unset
   (ADR 0004).
-- Licences of new dependencies must be GPL-3-compatible (ADR 0002).
+- Licences of new dependencies must be GPL-3-compatible (ADR 0002). New or updated dependencies must pass `cargo deny check` (policy `src/deny.toml`) and `cargo audit`; do not add allowed licences without checking the ADR. Only `opensh-memtrack` may use `unsafe`.
 - Run `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` before committing.
 - Keep paths case-insensitive when resolving game data (original data was authored on Windows).

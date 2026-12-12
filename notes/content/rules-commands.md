@@ -103,7 +103,7 @@ watch, radio, sonar), tube selection (`Select_tube_1..6`), TDC value setters, to
 gramophone control, patrol/contact reports, search patterns, knuckles (`Knuckle_port` ... ids 196-199), silent
 running rig/secure, hydrophone volume, sonar ping, radar controls.
 
-## Comparison with the manual and the observed help overlay
+## Comparison with the manual and the help overlay (observed in the owner's screenshots of the original (2026-12-11, `stations.md`)
 - **Agrees** with `controls.md` for nearly every row: stations F2-F12 (command room, attack periscope,
   bridge, navigation map, TDC, crew/damage, mission orders, radio room, deck gun, flak, free camera),
   tools (U UZO, B binoculars, O observation periscope, F/T/G flak guns, H hydrophone, M messages, K log, N recognition
@@ -139,6 +139,6 @@ running rig/secure, hydrophone volume, sonar ping, radar controls.
 
 ## Open questions
 - Which commands are shown in the in-game help pages beyond the navigation page (only that page was
-  observed); the use of `Key1..5` secondary bindings; precedence between the arrow-key look and move
+  observed, in the owner's screenshots of 2026-12-11); the use of `Key1..5` secondary bindings; precedence between the arrow-key look and move
   commands (`m`/`n` mouse-capture flags).
 - Meaning of the `MnID` hex values (menu item ids 0x3F...).

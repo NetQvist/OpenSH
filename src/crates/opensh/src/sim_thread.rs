@@ -118,6 +118,7 @@ impl SimThread {
         let handle = std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
+                let _tag = crate::memory::scope(crate::memory::Tag::SIM);
                 let mut runner = Runner::new(state, compression, paused, control_rx, publish_tx);
                 runner.patrol = patrol;
                 runner.run()

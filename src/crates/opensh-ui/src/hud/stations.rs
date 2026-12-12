@@ -9,7 +9,7 @@
 //! | navigation map | `Page navigation map` (the game draws the chart beneath) |
 //! | attack map | `Page attack map`, `Page TDC` |
 //! | crew, orders, log, radio messages | `Page barracks`, `Page mission order`, `Page captain log`, `Page radio messages` |
-//! | deck gun, flak | `Page deckgun`, `Page 20mm gun` |
+//! | deck gun, flak | `Page deckgun`; `Page 20mm gun` or `Page 37mm gun` by the flak gun |
 //! | command room, bridge, radio room, free camera | none: the 3D view with the HUD |
 //!
 //! The recognition manual (`Page recognition manual`) opens over the optics.
@@ -18,10 +18,11 @@ use std::collections::HashMap;
 
 use opensh_formats::menu::ItemId;
 
-use super::model::{HudCommand, HudModel, PageCommand, Station, TubeLamp};
+use super::model::{GunPanel, HudCommand, HudModel, PageCommand, Station, TubeLamp};
 use super::pages::{CaptainLog, Crew, Radio};
 use super::{Hot, PageState, find};
 use crate::Ui;
+use crate::draw::DrawCmd;
 use crate::format::{Arg, format};
 use crate::state::UiState;
 use crate::tree::{NodeIndex, Rect, UiTree};
@@ -41,7 +42,7 @@ pub fn page_names(station: Station) -> &'static [&'static str] {
         Station::CaptainsLog => &["Page captain log"],
         Station::RadioMessages => &["Page radio messages"],
         Station::DeckGun => &["Page deckgun"],
-        Station::FlakGun => &["Page 20mm gun"],
+        Station::FlakGun => &["Page 20mm gun", "Page 37mm gun"],
         Station::CommandRoom | Station::Bridge | Station::RadioRoom | Station::FreeCamera => &[],
     }
 }
@@ -129,15 +130,17 @@ impl Tubes {
         }
     }
 
-    /// Lamp bitmap per state: slot 0 green (ready), 1 red (loading), 2 dark (empty)
-    /// (Likely: the three cells of the lamp sheet, compared with the observed lamps).
+    /// Lamp bitmap per state: the lamp sheet's three cells are grey (slot 0), red (1) and
+    /// green (2) (read from the bitmap). Observed (an agent playing the original stock
+    /// game, 2026-12-12): a loaded tube's lamp is green, red after firing; grey is ours
+    /// for a tube with nothing to load.
     fn update(&self, state: &mut UiState, model: &HudModel) {
         for (i, &(lamp, sel)) in self.lamps.iter().enumerate() {
             let tube = model.tubes.get(i);
             let slot = match tube.map(|t| t.lamp) {
-                Some(TubeLamp::Ready) => 0,
+                Some(TubeLamp::Ready) => 2,
                 Some(TubeLamp::Loading) => 1,
-                Some(TubeLamp::Empty) | None => 2,
+                Some(TubeLamp::Empty) | None => 0,
             };
             let selected = tube.is_some() && model.selected_tube == i;
             // The "sel" twin is a ring drawn over the lamp (observed: a yellow ring around
@@ -363,33 +366,35 @@ impl Optic {
             state.set_visible(e, false);
         }
         let tdc = model.tdc.as_ref();
+        // The card: the crew's estimate (or the notepad), in the observed form `501m`,
+        // `99Stb`, `6Kts` (strings 2027, 2704/2705, 2700).
+        let card = &model.card;
         let dash = || "-".to_string();
         let set = |state: &mut UiState, id: Option<ItemId>, s: String| {
             if let Some(id) = id {
                 state.set_text(id, s);
             }
         };
-        set(
-            state,
-            self.ship,
-            tdc.and_then(|t| t.target_name.clone()).unwrap_or_else(dash),
-        );
+        let metres = super::pages::string(ui, 2027);
+        let knots = super::pages::string(ui, 2700);
+        set(state, self.ship, card.ship.clone().unwrap_or_else(dash));
         set(
             state,
             self.range,
-            tdc.filter(|t| t.range > 0.0)
-                .map_or_else(dash, |t| format!("{:.0} m", t.range)),
+            card.range.map_or_else(dash, |r| format!("{r:.0}{metres}")),
         );
         set(
             state,
             self.aob,
-            tdc.map_or_else(dash, |t| aob_text(ui, t.angle_on_bow)),
+            card.angle_on_bow
+                .map_or_else(dash, |a| aob_text(ui, a).replace(' ', "")),
         );
         set(
             state,
             self.speed,
-            tdc.map_or_else(dash, |t| format!("{:.0} kn", t.target_speed)),
+            card.speed.map_or_else(dash, |v| format!("{v:.0}{knots}")),
         );
+        // The counter follows the TDC's solution (the card's tick feeds the TDC).
         let gyro = tdc.map_or(0.0, |t| t.gyro_angle).rem_euclid(360.0).round() as i64 % 360;
         let digits = format("%03d", &[Arg::Int(gyro)]);
         for (id, c) in self.digits.iter().zip(digits.chars()) {
@@ -433,8 +438,11 @@ impl Optic {
     /// The measuring sheets' readouts (range: stadimeter; angle on bow; speed).
     fn update_sheets(&self, ui: &Ui, state: &mut UiState, model: &HudModel) {
         let tdc = model.tdc.as_ref();
-        let ship = tdc
-            .and_then(|t| t.target_name.clone())
+        let ship = model
+            .card
+            .ship
+            .clone()
+            .or_else(|| tdc.and_then(|t| t.target_name.clone()))
             .unwrap_or("-".into());
         let st = model.stadimeter.clone().unwrap_or_default();
         let m = super::pages::string(ui, 2027);
@@ -672,11 +680,380 @@ pub(crate) struct Orders {
     states: Option<ItemId>,
 }
 
+/// A gun page (`Page deckgun`, `Page 37mm gun`, `Page 20mm gun`): the shells, the sight's
+/// frame and the loading bar's place (`notes/observed/stations.md`, "Surfaced stations").
+#[derive(Debug, Default)]
+pub(crate) struct GunPage {
+    page: Option<ItemId>,
+    /// The 3.7 cm flak page.
+    heavy: bool,
+    /// A flak page (shown only for its calibre).
+    flak: bool,
+    /// AP, HE, AA, SS shell sheets.
+    shells: [Option<ItemId>; 4],
+    /// The deck gun's full-screen frame (the sight's).
+    frame: Option<ItemId>,
+    /// The invisible box under the shells where the loading bar and the counts go.
+    bar: Option<ItemId>,
+    /// The deck gun page's `Range` box (left edge, tooltip "Range"): the laid range.
+    range: Option<ItemId>,
+}
+
+/// Top of the deck gun's range scale (m): the deck gun's open-fire range
+/// (`opensh_sim::guns::DECK_OPEN_FIRE`, a guess); our choice, the original's scale is not
+/// observed.
+const RANGE_SCALE_MAX: f32 = 5000.0;
+/// The range scale's colours: ticks light grey, the laid range orange (the layout's
+/// highlight orange).
+const RANGE_TICK: [u8; 4] = [210, 210, 210, 200];
+const RANGE_MARK: [u8; 4] = [0xE2, 0x65, 0x22, 0xFF];
+
+/// The loading bar's white (observed: a light grey bar across the shells).
+const BAR_COLOUR: [u8; 4] = [228, 228, 228, 255];
+/// The ready count's white and the stock count's grey (observed).
+const READY_COLOUR: [u8; 4] = [236, 236, 236, 255];
+const STOCK_COLOUR: [u8; 4] = [150, 150, 150, 255];
+/// The deck gun page's range scale in the `Range` box: a vertical rule from 0 m at the
+/// bottom to [`RANGE_SCALE_MAX`] at the top, a tick every 500 m (long every 1000 m), and
+/// the laid range as an orange bar from the bottom (our drawing: the layout gives only
+/// the box and its "Range" tooltip).
+fn range_scale(r: Rect, range: Option<f32>, out: &mut Vec<DrawCmd>) {
+    let x = r.x + r.w * 0.5;
+    let w = (r.w / 64.0).max(1.0);
+    out.push(DrawCmd::Fill {
+        dst: Rect::new(x - w * 0.5, r.y, w, r.h),
+        color: RANGE_TICK,
+    });
+    for k in 0..=10 {
+        let y = r.bottom() - r.h * k as f32 / 10.0;
+        let len = if k % 2 == 0 { r.w * 0.35 } else { r.w * 0.18 };
+        out.push(DrawCmd::Fill {
+            dst: Rect::new(x - len, y - w * 0.5, len, w),
+            color: RANGE_TICK,
+        });
+    }
+    if let Some(m) = range {
+        let h = r.h * (m / RANGE_SCALE_MAX).clamp(0.0, 1.0);
+        out.push(DrawCmd::Fill {
+            dst: Rect::new(x + w, r.bottom() - h, (r.w * 0.12).max(2.0), h),
+            color: RANGE_MARK,
+        });
+    }
+}
+
+/// The deck gun's centre mark (observed: a thin translucent red cross).
+const AIM_COLOUR: [u8; 4] = [235, 60, 70, 180];
+
+impl GunPage {
+    fn bind(tree: &UiTree, page: NodeIndex, name: &str) -> GunPage {
+        let f = |n: &str| find::id(tree, page, n);
+        GunPage {
+            page: Some(tree.layout.items[page].id),
+            heavy: name.contains("37mm"),
+            flak: !name.contains("deckgun"),
+            shells: [f("AP_shell"), f("HE_shell"), f("AA_shell"), f("SS_shell")],
+            frame: (!name.contains("37mm") && !name.contains("20mm"))
+                .then(|| f("Background"))
+                .flatten(),
+            bar: f("Bkgr Tooltip Loading bar"),
+            range: (!name.contains("37mm") && !name.contains("20mm"))
+                .then(|| f("Range"))
+                .flatten(),
+        }
+    }
+
+    fn update(&self, state: &mut UiState, gun: Option<&GunPanel>) {
+        if self.flak
+            && let Some(p) = self.page
+        {
+            state.set_visible(p, gun.is_none_or(|g| g.heavy == self.heavy));
+        }
+        if let Some(f) = self.frame {
+            state.set_visible(f, gun.is_some_and(|g| g.sight));
+        }
+        if let Some(g) = gun {
+            for (id, &cell) in self.shells.iter().zip(&g.shells) {
+                if let Some(id) = id {
+                    state.set_value(*id, usize::from(cell.min(2)));
+                }
+            }
+        }
+    }
+
+    /// The loading bar, the two counts and the aim mark, drawn over the page (the layout
+    /// has only an invisible box for them). Placed in the box: the bar along its top
+    /// 5/47 under the shells' span (x 5..101 of 109), the counts below it (left: ready,
+    /// white; right: aboard, grey), in the layout's shell-number font (`ShellsNr`) (fitted
+    /// to the observed 1024 × 768 screen).
+    fn overlay(
+        &self,
+        ui: &mut Ui,
+        placed: &[crate::state::Placed],
+        gun: &GunPanel,
+        out: &mut Vec<DrawCmd>,
+    ) {
+        let rect_of = |id: ItemId| {
+            placed
+                .iter()
+                .rev()
+                .find(|p| ui.tree.layout.items[p.node].id == id)
+                .map(|p| p.rect)
+        };
+        if self.flak && gun.heavy != self.heavy {
+            return;
+        }
+        if let Some(r) = self.range.and_then(rect_of) {
+            range_scale(r, gun.range, out);
+        }
+        let Some(r) = self.bar.and_then(rect_of) else {
+            return;
+        };
+        let sx = r.w / 109.0;
+        let sy = r.h / 47.0;
+        let (x0, x1) = (r.x + 5.0 * sx, r.x + 101.0 * sx);
+        let bar_h = (8.0 * sy).max(2.0);
+        out.push(DrawCmd::Fill {
+            dst: Rect::new(x0, r.y, (x1 - x0) * gun.loaded.clamp(0.0, 1.0), bar_h),
+            color: BAR_COLOUR,
+        });
+        let font_id = ui
+            .tree
+            .layout
+            .fonts
+            .iter()
+            .find(|f| f.path.to_ascii_lowercase().contains("shellsnr"))
+            .map(|f| f.id);
+        let Some(font) = font_id.and_then(|id| {
+            ui.fonts
+                .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, id)
+                .cloned()
+        }) else {
+            return;
+        };
+        let text = Rect::new(x0, r.y + bar_h + 1.0 * sy, x1 - x0, r.h - bar_h - 1.0 * sy);
+        let scale = sy.max(0.25);
+        if let (Some(range), Some(rr)) = (gun.range, self.range.and_then(rect_of)) {
+            // The laid range in metres above the scale.
+            let t = Rect::new(rr.x, rr.y - 14.0 * sy, rr.w, 12.0 * sy);
+            crate::draw::layout_text(
+                &font,
+                &format!("{range:.0}"),
+                t,
+                &crate::draw::TextStyle::new(0x1, scale, RANGE_MARK),
+                out,
+            );
+        }
+        // Left / right aligned, top.
+        for (value, flags, colour) in [
+            (gun.ready, 0x0, READY_COLOUR),
+            (gun.stock, 0x2, STOCK_COLOUR),
+        ] {
+            crate::draw::layout_text(
+                &font,
+                &value.to_string(),
+                text,
+                &crate::draw::TextStyle::new(flags, scale, colour),
+                out,
+            );
+        }
+    }
+}
+
+/// The deck gun's aim mark at the centre of a `width` × `height` screen: four 1-pixel arms
+/// 12 px long starting 8 px from the centre at 768 lines (observed), scaled with the height.
+pub(crate) fn aim_mark(width: f32, height: f32, out: &mut Vec<DrawCmd>) {
+    let k = height / 768.0;
+    let (cx, cy) = ((width * 0.5).floor(), (height * 0.5).floor());
+    let (gap, len, t) = (8.0 * k, 12.0 * k, k.max(1.0).round());
+    for dst in [
+        Rect::new(cx, cy - gap - len, t, len),
+        Rect::new(cx, cy + gap, t, len),
+        Rect::new(cx - gap - len, cy, len, t),
+        Rect::new(cx + gap, cy, len, t),
+    ] {
+        out.push(DrawCmd::Fill {
+            dst,
+            color: AIM_COLOUR,
+        });
+    }
+}
+
+/// The UZO page's engine-drawn parts: the reticle, the scrolling bearing strip and the
+/// lock mark. Observed (an agent playing the original stock game, 2026-12-12, 1024 × 768):
+/// a dark reticle in the lens (a horizontal ruler at y 176 across the whole lens with ticks
+/// down every 11.45 px, long every tenth; the centre line at x 388 from top to bottom; a
+/// vertical ruler at x 216 with ticks to the right every 11.45 px, long every 25th from
+/// y 176); the `Compass` strip in black, fading out towards its ends, centred on the aim's
+/// bearing; after locking (L) a small green triangle under the crosshair. The reticle's
+/// angular meaning is unobserved: it is drawn in layout pixels (fitted), like the strip.
+#[derive(Debug, Default)]
+pub(crate) struct UzoPage {
+    compass: Option<ItemId>,
+    background: Option<ItemId>,
+}
+
+/// UZO reticle geometry in layout pixels (1024 × 768), fitted to the observation.
+mod uzo_fit {
+    pub const CX: f32 = 388.0;
+    pub const RULER_Y: f32 = 176.0;
+    pub const LEFT_X: f32 = 216.0;
+    pub const STEP: f32 = 11.45;
+    pub const LENS: (f32, f32, f32, f32) = (30.0, 120.0, 745.0, 580.0);
+    pub const INK: [u8; 4] = [8, 8, 8, 235];
+    pub const LOCK: [u8; 4] = [40, 190, 40, 255];
+}
+
+impl UzoPage {
+    /// Binds only the stock page's look (the `Compass` strip and the binocular picture
+    /// `uzo.tga`); the mods' UZO pages bring their own reticle and scale.
+    fn bind(tree: &UiTree, page: NodeIndex) -> Option<UzoPage> {
+        let background = find::node(tree, page, "Background")?;
+        let stock = tree.layout.items[background]
+            .materials
+            .iter()
+            .flatten()
+            .any(|m| {
+                m.path
+                    .to_ascii_lowercase()
+                    .replace('\\', "/")
+                    .ends_with("/uzo.tga")
+            });
+        stock.then(|| UzoPage {
+            compass: find::id(tree, page, "Compass"),
+            background: Some(tree.layout.items[background].id),
+        })
+    }
+
+    /// Adds the reticle under the page's frame (so the frame cuts it at the lens edge),
+    /// scrolls and darkens the bearing strip, and draws the lock mark.
+    fn overlay(
+        &self,
+        ui: &Ui,
+        placed: &[crate::state::Placed],
+        model: &HudModel,
+        out: &mut Vec<DrawCmd>,
+    ) {
+        use uzo_fit::*;
+        let place = |id: ItemId| {
+            placed
+                .iter()
+                .rev()
+                .find(|p| ui.tree.layout.items[p.node].id == id)
+        };
+        let Some(bg) = self.background.and_then(place) else {
+            return;
+        };
+        let (x0, y0, k) = (bg.rect.x, bg.rect.y, bg.scale);
+        let t = k.max(1.0).round();
+        let px = |x: f32, y: f32, w: f32, h: f32| Rect::new(x0 + x * k, y0 + y * k, w * k, h * k);
+        let mut reticle = Vec::new();
+        let mut fill = |dst: Rect| reticle.push(DrawCmd::Fill { dst, color: INK });
+        let (lx0, ly0, lx1, ly1) = LENS;
+        // Horizontal ruler with ticks below, long every tenth (from the centre line).
+        fill(Rect::new(
+            x0 + lx0 * k,
+            y0 + RULER_Y * k,
+            (lx1 - lx0) * k,
+            t,
+        ));
+        let n = ((CX - lx0) / STEP) as i32;
+        for i in -n..=n {
+            let x = CX + i as f32 * STEP;
+            let long = i % 10 == 0;
+            let r = px(x, RULER_Y, 0.0, if long { 8.0 } else { 6.0 });
+            fill(Rect::new(r.x, r.y, if long { 2.0 * t } else { t }, r.h));
+        }
+        // Centre line, top to bottom.
+        let r = px(CX, ly0, 0.0, ly1 - ly0);
+        fill(Rect::new(r.x, r.y, t, r.h));
+        // Vertical ruler with ticks to the right, long every 25th from the ruler's row.
+        let r = px(LEFT_X, ly0, 0.0, ly1 - ly0);
+        fill(Rect::new(r.x, r.y, t, r.h));
+        let m = ((ly1 - ly0) / STEP) as i32;
+        for i in -m..=m {
+            let y = RULER_Y + i as f32 * STEP;
+            if !(ly0..=ly1).contains(&y) {
+                continue;
+            }
+            let long = i % 25 == 0;
+            let r = px(LEFT_X, y, if long { 8.0 } else { 6.0 }, 0.0);
+            fill(Rect::new(r.x, r.y, r.w, if long { 2.0 * t } else { t }));
+        }
+        // Under the frame: before the background's picture.
+        let bg_at = out.iter().position(|c| {
+            matches!(c, DrawCmd::Image { dst, .. } if (dst.x - bg.rect.x).abs() < 1.0
+                && (dst.y - bg.rect.y).abs() < 1.0
+                && (dst.w - bg.rect.w).abs() < 1.0)
+        });
+        let at = bg_at.unwrap_or(out.len());
+        out.splice(at..at, reticle);
+        // The bearing strip: the aim's bearing at its centre, black, fading to the ends.
+        if let (Some(look), Some(c)) = (model.optic_look, self.compass.and_then(place)) {
+            let found = out.iter().position(|cmd| {
+                matches!(cmd, DrawCmd::Image { dst, .. } if (dst.x - c.rect.x).abs() < 1.0
+                    && (dst.y - c.rect.y).abs() < 1.0)
+            });
+            if let Some(i) = found
+                && let DrawCmd::Image {
+                    texture, src, dst, ..
+                } = out[i]
+                && let Some(tex) = ui.textures.get(texture)
+            {
+                let full = tex.levels[0].width as f32;
+                let (sw, n) = (src.w.abs().max(1.0), 13);
+                let start = look.rem_euclid(360.0) / 360.0 * full - sw / 2.0;
+                let mut strip = Vec::new();
+                for j in 0..n {
+                    let (a, b) = (j as f32 / n as f32, (j + 1) as f32 / n as f32);
+                    let d = ((a + b) - 1.0).abs();
+                    let alpha = (1.0 - d * d).clamp(0.0, 1.0);
+                    let mut s0 = (start + a * sw).rem_euclid(full);
+                    let mut left = (b - a) * sw;
+                    let mut x = dst.x + a * dst.w;
+                    while left > 0.01 {
+                        let piece = left.min(full - s0);
+                        let w = piece / sw * dst.w;
+                        strip.push(DrawCmd::Image {
+                            texture,
+                            src: Rect::new(s0, src.y, piece, src.h),
+                            dst: Rect::new(x, dst.y, w, dst.h),
+                            tint: [0, 0, 0, (alpha * 255.0) as u8],
+                            clip: None,
+                        });
+                        x += w;
+                        left -= piece;
+                        s0 = 0.0;
+                    }
+                }
+                out.splice(i..=i, strip);
+            }
+        }
+        // Lock mark: a small green triangle, tip at the crosshair.
+        if model.tdc.as_ref().is_some_and(|t| t.locked) {
+            let (cx, cy) = (x0 + CX * k, y0 + ((ly0 + ly1) / 2.0 - 2.0) * k);
+            for row in 0..7 {
+                let half = (7 - row) as f32 * 0.6 * k;
+                out.push(DrawCmd::Fill {
+                    dst: Rect::new(
+                        cx - half,
+                        cy - (7 - row) as f32 * k,
+                        2.0 * half + t,
+                        k.max(1.0),
+                    ),
+                    color: LOCK,
+                });
+            }
+        }
+    }
+}
+
 /// One station's pages and bound items.
 #[derive(Debug, Default)]
 pub(crate) struct StationView {
     pub pages: Vec<NodeIndex>,
     optic: Option<Optic>,
+    uzo: Option<UzoPage>,
+    guns: Vec<GunPage>,
     tdc: Option<Tdc>,
     attack_map: Option<AttackMap>,
     pub nav: Option<NavMap>,
@@ -717,8 +1094,14 @@ impl StationView {
                 | "page uzo"
                 | "page binocular" => {
                     v.optic = Some(Optic::bind(&ui.vfs, tree, p, hot));
+                    if name == "page uzo" {
+                        v.uzo = UzoPage::bind(tree, p);
+                    }
                 }
                 "page tdc" => v.tdc = Some(Tdc::bind(tree, p, hot)),
+                "page deckgun" | "page 37mm gun" | "page 20mm gun" => {
+                    v.guns.push(GunPage::bind(tree, p, &name));
+                }
                 "page attack map" => v.attack_map = Some(AttackMap::bind(tree, p, hot)),
                 "page navigation map" => {
                     map_buttons(tree, p, hot);
@@ -782,6 +1165,9 @@ impl StationView {
         if let Some(o) = &self.optic {
             o.update(ui, state, model, ps.sheet);
         }
+        for g in &self.guns {
+            g.update(state, model.gun.as_ref());
+        }
         if let Some(l) = &self.log {
             l.update(ui, state, model, ps.log_entry);
         }
@@ -832,6 +1218,31 @@ impl StationView {
                 !self.briefing_tab,
                 orders.states.join("||"),
             );
+        }
+    }
+
+    /// What the engine draws over the layout: the UZO's reticle, bearing strip and lock
+    /// mark; the gun pages' loading bar, counts and the deck gun's aim mark (`screen`: the
+    /// screen's size).
+    pub fn engine_overlay(
+        &self,
+        ui: &mut Ui,
+        placed: &[crate::state::Placed],
+        model: &HudModel,
+        screen: (f32, f32),
+        out: &mut Vec<DrawCmd>,
+    ) {
+        if let Some(u) = &self.uzo {
+            u.overlay(ui, placed, model, out);
+        }
+        let Some(gun) = model.gun.as_ref() else {
+            return;
+        };
+        if gun.aim_mark && !gun.sight {
+            aim_mark(screen.0, screen.1, out);
+        }
+        for g in &self.guns {
+            g.overlay(ui, placed, gun, out);
         }
     }
 

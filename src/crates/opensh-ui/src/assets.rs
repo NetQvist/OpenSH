@@ -43,6 +43,11 @@ impl Texture {
         }
     }
 
+    /// Bytes of all levels.
+    pub fn bytes(&self) -> usize {
+        self.levels.iter().map(|l| l.pixels.len()).sum()
+    }
+
     /// Width of level 0.
     pub fn width(&self) -> u32 {
         self.levels[0].width
@@ -54,12 +59,21 @@ impl Texture {
     }
 }
 
-/// All textures loaded so far, by normalised path.
+/// All textures loaded so far, by normalised path, and the rotated sprites made from them.
 #[derive(Debug, Default)]
 pub struct TextureStore {
     textures: Vec<Texture>,
+    /// Per texture: bumped when its slot gets a new image (a rotated sprite replaced), so a
+    /// GPU copy knows to upload it again.
+    generations: Vec<u32>,
     by_path: HashMap<String, Option<TextureId>>,
-    rotated: HashMap<RotationKey, TextureId>,
+    /// Rotated sprites: their slot and when they were last asked for.
+    rotated: HashMap<RotationKey, (TextureId, u64)>,
+    /// Textures below this id were offered to [`TextureStore::release_pixels`].
+    released_upto: usize,
+    /// Bytes of the rotated sprites (all levels).
+    rotated_bytes: usize,
+    tick: u64,
 }
 
 /// Cache key of a rotated sprite: base texture, crop and size bits, angle in quarter degrees.
@@ -67,6 +81,11 @@ type RotationKey = (TextureId, [u32; 4], [u32; 2], i32);
 
 /// Angle step of the rotated-sprite cache in degrees.
 pub const ROTATION_STEP_DEG: f32 = 0.25;
+/// Most bytes of rotated sprites kept (all mip levels): beyond it the least recently used
+/// sprite's slot takes the new one. *Our choice*: every needle on a page at a few angles;
+/// without a cap a gauge sweeping its dial left up to 1440 sprites behind
+/// (`documentation/architecture.md`, "Memory").
+pub const ROTATED_BYTES: usize = 16 << 20;
 
 impl TextureStore {
     /// Loads (once) the TGA at `path`; `None` if missing or undecodable (logged once).
@@ -93,6 +112,7 @@ impl TextureStore {
     /// Adds a texture and returns its id.
     pub fn insert(&mut self, texture: Texture) -> TextureId {
         self.textures.push(texture);
+        self.generations.push(0);
         TextureId(self.textures.len() as u32 - 1)
     }
 
@@ -116,7 +136,10 @@ impl TextureStore {
     ) -> Option<TextureId> {
         let q = (degrees.rem_euclid(360.0) / ROTATION_STEP_DEG).round() as i32;
         let key = (base, src.map(f32::to_bits), size.map(f32::to_bits), q);
-        if let Some(id) = self.rotated.get(&key) {
+        self.tick += 1;
+        let tick = self.tick;
+        if let Some((id, used)) = self.rotated.get_mut(&key) {
+            *used = tick;
             return Some(*id);
         }
         let tex = self.get(base)?;
@@ -130,9 +153,91 @@ impl TextureStore {
             side,
             q as f32 * ROTATION_STEP_DEG,
         );
-        let id = self.insert(Texture::from_rgba(&tex.path, side, side, pixels));
-        self.rotated.insert(key, id);
+        let sprite = Texture::from_rgba(&tex.path, side, side, pixels);
+        let bytes = sprite.bytes();
+        // Over the cap: the least recently used sprite gives up its slot.
+        let reuse = if self.rotated_bytes + bytes > ROTATED_BYTES {
+            self.rotated
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(k, (id, _))| (*k, *id))
+        } else {
+            None
+        };
+        let id = match reuse {
+            Some((old, id)) => {
+                self.rotated.remove(&old);
+                let slot = id.0 as usize;
+                self.rotated_bytes -= self.textures[slot].bytes();
+                self.textures[slot] = sprite;
+                self.generations[slot] += 1;
+                id
+            }
+            None => self.insert(sprite),
+        };
+        self.rotated_bytes += bytes;
+        self.rotated.insert(key, (id, tick));
         Some(id)
+    }
+
+    /// Frees the CPU pixels of the textures loaded from files with ids below `upto` (for a
+    /// GPU-only interface once they are uploaded; `documentation/architecture.md`,
+    /// "Memory"). Sizes stay; [`TextureStore::restore_pixels`] reads one again when it is
+    /// needed on the CPU (a needle's base for [`TextureStore::rotated`]). Rotated sprites
+    /// keep theirs (they are made, not read).
+    pub fn release_pixels(&mut self, upto: usize) {
+        let upto = upto.min(self.textures.len());
+        for i in self.released_upto..upto {
+            let t = &self.textures[i];
+            if self.by_path.get(&t.path) == Some(&Some(TextureId(i as u32))) {
+                for level in &mut self.textures[i].levels {
+                    level.pixels = Vec::new();
+                }
+            }
+        }
+        self.released_upto = self.released_upto.max(upto);
+    }
+
+    /// True if the texture's pixels are in memory.
+    pub fn has_pixels(&self, id: TextureId) -> bool {
+        self.get(id)
+            .is_some_and(|t| t.levels.first().is_some_and(|l| !l.pixels.is_empty()))
+    }
+
+    /// Reads a texture released by [`TextureStore::release_pixels`] again from its file;
+    /// false if it cannot.
+    pub fn restore_pixels(&mut self, vfs: &Vfs, id: TextureId) -> bool {
+        if self.has_pixels(id) {
+            return true;
+        }
+        let Some(path) = self.get(id).map(|t| t.path.clone()) else {
+            return false;
+        };
+        match vfs
+            .read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| tga::decode(&bytes).map_err(|e| e.to_string()))
+        {
+            Ok(img) => {
+                self.textures[id.0 as usize] =
+                    Texture::from_rgba(&path, img.width, img.height, img.rgba);
+                true
+            }
+            Err(err) => {
+                tracing::warn!(%path, %err, "ui: texture not read again");
+                false
+            }
+        }
+    }
+
+    /// The generation of a texture's slot: it changes when the slot gets a new image.
+    pub fn generation(&self, id: TextureId) -> u32 {
+        self.generations.get(id.0 as usize).copied().unwrap_or(0)
+    }
+
+    /// Bytes of all textures held (all levels).
+    pub fn bytes(&self) -> usize {
+        self.textures.iter().map(Texture::bytes).sum()
     }
 
     /// Number of textures loaded (ids are `0..len`).
@@ -437,6 +542,25 @@ mod tests {
         assert_eq!(at(0, 0)[3], 0, "corners stay empty");
         let again = store.rotated(base, [0.0, 0.0, 4.0, 1.0], [4.0, 1.0], 90.1);
         assert_eq!(again, Some(id), "same angle step");
+    }
+
+    #[test]
+    fn rotated_sprites_reuse_slots_beyond_the_cap() {
+        let mut store = TextureStore::default();
+        let base = store.insert(Texture::from_rgba("needle", 64, 4, vec![255; 64 * 4 * 4]));
+        // A 400 x 400 needle sprite (~0.85 MB with mips): a full sweep would hold 1440.
+        let mut slots = std::collections::HashSet::new();
+        for step in 0..400 {
+            let id = store
+                .rotated(base, [0.0, 0.0, 64.0, 4.0], [280.0, 280.0], step as f32)
+                .unwrap();
+            slots.insert(id);
+        }
+        assert!(store.rotated_bytes <= ROTATED_BYTES);
+        assert!(store.len() < 40, "{} textures", store.len());
+        // A reused slot has a new generation; the base keeps its own.
+        assert!(slots.iter().any(|&id| store.generation(id) > 0));
+        assert_eq!(store.generation(base), 0);
     }
 
     #[test]
