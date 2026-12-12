@@ -106,7 +106,7 @@ impl ViewMode {
         !matches!(self, Self::External | Self::Free)
     }
 
-    /// Looks through a periscope (eye at the periscope head, own boat hidden).
+    /// Looks through a periscope (eye at the periscope head; the own boat is drawn).
     pub fn periscope(self) -> bool {
         matches!(self, Self::Periscope | Self::ObsPeriscope)
     }
@@ -439,9 +439,10 @@ impl View {
                     },
                     origin: boat.position + eye,
                     bearing,
-                    // Without the model's mount the UZO's eye would sit inside the tower.
-                    hidden: (mode.periscope() || (mode == ViewMode::Uzo && model_eye.is_none()))
-                        .then_some(boat.id),
+                    // The own boat stays in every optic (the periscope sees its deck, bow
+                    // and wake); only without the model's mount would the UZO's eye sit
+                    // inside the tower.
+                    hidden: (mode == ViewMode::Uzo && model_eye.is_none()).then_some(boat.id),
                     mode: self.mode,
                 }
             }
@@ -591,8 +592,44 @@ mod tests {
             f.origin,
             DVec3::new(1.0e6, -11.0 + PERISCOPE_HEIGHT, -2.0e6)
         );
-        assert_eq!(f.hidden, Some(UnitId(0)));
+        // The own boat is drawn through the periscope (its deck, bow and wake).
+        assert_eq!(f.hidden, None);
         assert!((bearing_of(fwd) - f.bearing).abs() < 1e-5);
+    }
+
+    #[test]
+    fn own_boat_drawn_in_the_optics_and_on_the_bridge() {
+        let poses = [boat(0.0)];
+        for mode in [
+            ViewMode::Periscope,
+            ViewMode::ObsPeriscope,
+            ViewMode::Bridge,
+            ViewMode::External,
+        ] {
+            let view = View {
+                mode,
+                ..View::default()
+            };
+            assert_eq!(view.frame(&poses, Some(UnitId(0))).hidden, None, "{mode:?}");
+        }
+        // The UZO without the model's mount would look from inside the tower.
+        let uzo = View {
+            mode: ViewMode::Uzo,
+            ..View::default()
+        };
+        assert_eq!(uzo.frame(&poses, Some(UnitId(0))).hidden, Some(UnitId(0)));
+    }
+
+    #[test]
+    fn periscope_eye_at_the_head_height() {
+        // A head 0.5 m under the water: the camera is under the sea level too.
+        let view = View {
+            mode: ViewMode::Periscope,
+            periscope_height: 10.5,
+            ..View::default()
+        };
+        let f = view.frame(&[boat(0.0)], Some(UnitId(0)));
+        assert!((f.origin.y - (-0.5)).abs() < 1e-9, "{}", f.origin.y);
     }
 
     #[test]

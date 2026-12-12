@@ -17,7 +17,7 @@ use opensh_sim::{
     EngineOrder, Side, SimEvent, SimEventKind, Snapshot, TICKS_PER_SECOND, Tick, UnitId, UnitKind,
 };
 
-use crate::messages::{FloodLevel, Messages};
+use crate::messages::{FloodLevel, Messages, id};
 use crate::speech::{Allegiance, Report, Sighting, depth_order, whole_degrees};
 
 /// Lines kept.
@@ -488,6 +488,60 @@ impl EventLog {
             for r in self.reports_of(e, snapshot) {
                 self.report(e.tick, r);
             }
+            for line in self.mission_lines(e) {
+                self.push(e.tick, line);
+            }
+        }
+    }
+
+    /// The log lines of a mission script's event (`documentation/game.md`, "Debriefing"):
+    /// a mission message is the radio man's "Radio Message Received" (string 4191, the
+    /// observed line) followed by its text, also from the radio man (*ours*); an objective
+    /// shown is "Mission objectives: <name>" (2719), one completed or failed
+    /// "<name> - Complete|Failed" (580, 581, as the debriefing lists it); the mission
+    /// accomplished is "Primary Objectives Completed" (4215), failed "Mission failed" (no
+    /// data string). Objective and status lines carry no officer.
+    pub fn mission_lines(&self, event: &SimEvent) -> Vec<String> {
+        use opensh_sim::mission::script::{MissionStatus, ObjectiveStatus};
+        let m = &self.messages;
+        match &event.kind {
+            SimEventKind::MissionMessage { text, .. } => vec![
+                format!(
+                    "RA: {}",
+                    m.text(id::RADIO_MESSAGE_RECEIVED, "Radio Message Received")
+                ),
+                format!("RA: {}", text.trim()),
+            ],
+            SimEventKind::ObjectiveChanged {
+                name,
+                status,
+                shown: true,
+                ..
+            } => {
+                let state = |i: u32, fallback: &'static str| {
+                    m.text(id::OBJECTIVE_STATES + i, fallback)
+                        .trim()
+                        .to_string()
+                };
+                vec![match status {
+                    ObjectiveStatus::Incomplete => format!(
+                        "{}: {name}",
+                        m.text(id::MISSION_OBJECTIVES, "Mission objectives").trim()
+                    ),
+                    ObjectiveStatus::Complete => format!("{name} - {}", state(1, "Complete")),
+                    ObjectiveStatus::Failed => format!("{name} - {}", state(2, "Failed")),
+                }]
+            }
+            SimEventKind::MissionStatusChanged { status } => match status {
+                MissionStatus::Accomplished => vec![
+                    m.text(id::PRIMARY_COMPLETED, "Primary Objectives Completed")
+                        .trim()
+                        .to_string(),
+                ],
+                MissionStatus::Failed => vec!["Mission failed".to_string()],
+                MissionStatus::InProgress | MissionStatus::BoatLost => Vec::new(),
+            },
+            _ => Vec::new(),
         }
     }
 
@@ -717,6 +771,55 @@ mod tests {
 
     fn texts(log: &EventLog, n: usize) -> Vec<&str> {
         log.recent(n).map(|(_, s)| s.as_str()).collect()
+    }
+
+    #[test]
+    fn mission_events_become_log_lines() {
+        use opensh_sim::mission::script::{MissionStatus, ObjectiveStatus};
+        let mut log = EventLog::default();
+        let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+        let objective = |status, shown| {
+            event(
+                1,
+                SimEventKind::ObjectiveChanged {
+                    objective: 0,
+                    name: "Sink the battleship".into(),
+                    status,
+                    shown,
+                },
+            )
+        };
+        log.extend(
+            &[
+                event(
+                    1,
+                    SimEventKind::MissionMessage {
+                        text: "Head home!".into(),
+                        critical: false,
+                    },
+                ),
+                objective(ObjectiveStatus::Incomplete, true),
+                objective(ObjectiveStatus::Complete, false),
+                objective(ObjectiveStatus::Complete, true),
+                event(
+                    1,
+                    SimEventKind::MissionStatusChanged {
+                        status: MissionStatus::Accomplished,
+                    },
+                ),
+            ],
+            Some(&s),
+        );
+        assert_eq!(
+            texts(&log, 10),
+            vec![
+                "RA: Radio Message Received",
+                "RA: Head home!",
+                "Mission objectives: Sink the battleship",
+                "Sink the battleship - Complete",
+                "Primary Objectives Completed",
+            ]
+        );
     }
 
     #[test]

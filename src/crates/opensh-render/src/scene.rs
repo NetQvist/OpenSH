@@ -10,6 +10,7 @@ use glam::{Mat4, Vec2, Vec3, Vec4};
 use thiserror::Error;
 
 use crate::bounds::Aabb;
+use crate::mipmap::AlphaUse;
 use crate::sky::SkyDesc;
 
 /// Invalid CPU-side input (mesh, texture, material or instance).
@@ -444,6 +445,38 @@ impl SceneDesc {
         });
     }
 
+    /// What each texture's alpha means, from the materials that use it (decides its mip
+    /// filter, [`crate::mipmap::generate_with`]): coverage when a masked or blended
+    /// material takes it as base colour, or when no material uses it; otherwise (base
+    /// colour of opaque materials only, light maps) the alpha is no coverage — model
+    /// textures of opaque materials carry a gloss mask there — and is filtered on its own.
+    /// Out-of-range texture references are ignored (see [`SceneDesc::validate`]).
+    pub fn texture_alpha_uses(&self) -> Vec<AlphaUse> {
+        let mut used = vec![false; self.textures.len()];
+        let mut coverage = vec![false; self.textures.len()];
+        for m in &self.materials {
+            if let Some(r) = &m.base_color_texture
+                && let Some(u) = used.get_mut(r.texture)
+            {
+                *u = true;
+                coverage[r.texture] |= m.alpha_mode != AlphaMode::Opaque;
+            }
+            if let Some(u) = m.light_map.as_ref().and_then(|r| used.get_mut(r.texture)) {
+                *u = true;
+            }
+        }
+        used.iter()
+            .zip(&coverage)
+            .map(|(&used, &coverage)| {
+                if coverage || !used {
+                    AlphaUse::Coverage
+                } else {
+                    AlphaUse::Independent
+                }
+            })
+            .collect()
+    }
+
     /// Validates every resource and every cross-reference.
     pub fn validate(&self) -> Result<(), SceneError> {
         for m in &self.meshes {
@@ -485,6 +518,41 @@ impl SceneDesc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texture_alpha_use_follows_the_materials() {
+        let tex = |label: &str| TextureData {
+            label: label.into(),
+            width: 1,
+            height: 1,
+            pixels: vec![0; 4],
+            color_space: ColorSpace::Srgb,
+        };
+        let mut s = SceneDesc::default();
+        let gloss = s.add_texture(tex("hull, gloss in alpha"));
+        let cut = s.add_texture(tex("railing, cut-out"));
+        let shared = s.add_texture(tex("opaque and masked"));
+        let light = s.add_texture(tex("light map"));
+        let unused = s.add_texture(tex("unused"));
+        let mat = |t: usize, alpha_mode| MaterialDesc {
+            base_color_texture: Some(TextureRef::repeat(t)),
+            alpha_mode,
+            ..MaterialDesc::default()
+        };
+        s.add_material(MaterialDesc {
+            light_map: Some(TextureRef::repeat(light)),
+            ..mat(gloss, AlphaMode::Opaque)
+        });
+        s.add_material(mat(cut, AlphaMode::Mask { cutoff: 0.5 }));
+        s.add_material(mat(shared, AlphaMode::Opaque));
+        s.add_material(mat(shared, AlphaMode::Blend));
+        let uses = s.texture_alpha_uses();
+        assert_eq!(uses[gloss], AlphaUse::Independent);
+        assert_eq!(uses[cut], AlphaUse::Coverage);
+        assert_eq!(uses[shared], AlphaUse::Coverage);
+        assert_eq!(uses[light], AlphaUse::Independent);
+        assert_eq!(uses[unused], AlphaUse::Coverage);
+    }
 
     fn triangle() -> MeshData {
         MeshData {

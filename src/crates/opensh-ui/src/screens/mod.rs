@@ -86,6 +86,9 @@ pub enum Action {
     StartCareer(career::CareerLaunch),
     /// Return to the mission in progress (main menu "GO TO GAME").
     ResumeGame,
+    /// Leave the mission in progress for good (the debriefing's "Exit To Menu"): the game
+    /// ends it; the menus are on the main menu already.
+    EndMission,
     /// The settings changed (applied or accepted on an options page).
     SettingsChanged(Settings),
     /// Quit (confirmed).
@@ -107,6 +110,10 @@ pub struct FrontEndData {
     pub missions: Vec<MissionEntry>,
     /// A mission is in progress (the main menu shows GO TO GAME).
     pub game_running: bool,
+    /// The running mission's debriefing as it stands (missions with a script): EXIT GAME
+    /// over the running mission opens it first, as the page shown on leaving a mission
+    /// (`debrief::Debrief`, with "Continue mission").
+    pub mission_summary: Option<debrief::DebriefModel>,
 }
 
 /// A modal message box (the layout's `Page message` group: title, text and up to four

@@ -138,6 +138,43 @@ base (41 MB with mips) is now on the GPU instead of its 82 MB sprite. A night co
 with star shells and fires was not measured (no data mission with a big night convoy
 was found among the 19 mission files; the AI escorts do fire star shells in the simulation).
 
+Map redraws (2026-12-12, "the map screen is extremely laggy"): the navigation map is
+rasterised on the CPU (`map.rs`, `game.md`, "Maps") and every redraw after a mouse move
+rebuilt the whole chart: the paper times the relief tints (a `powf` per pixel), the naval
+grid through three newly allocated full-screen layers merged pixel by pixel, places and
+patrol area, then a full-screen copy and an upload that copied the image again. Now the
+chart is two layers: the tinted paper (tints per relief byte worked out once, row bands
+on several threads) and the marks (grid, labels, patrol area, places) on a transparent
+layer that a drag moves by whole pixels, redrawn every 250 ms while dragging and once the
+drag ends; the grid's line layers are kept while the map is open and cleared only where
+lines lay; missing chart tiles render on several threads; the window hands the image to
+the renderer without a copy (`GameHud::set_under_image`). A settled chart differs from
+the old one by at most one level in 0.2-6 % of the pixels (rounding of the marks layer;
+compared on 28 stills, stock and OAE). The 3D frame still renders under the map: measured headless it adds only
+about 1 ms at 2560 × 1440 (6.6 ms blank vs 7.6 ms with the scene, incl. readback).
+Release build, `MapState::draw` of the slice scenario, temporary probes; the machine was
+fully loaded by parallel builds, so the numbers are inflated and noisy (two runs each;
+read them as relative costs). Mean ms per redraw:
+
+| Scenario (2560 × 1440; 1280 × 720 in brackets) | stock before | after | OAE before | after |
+|---|---|---|---|---|
+| still (cached chart) | 3.0-3.3 (1.0-4.7) | 2.4-3.9 (0.9-1.0) | 3.5-3.8 (1.1) | 1.8-2.9 (0.9) |
+| drag, 60 mouse moves | 109-151 (30-36) | 11-18 (3.3-4.9) | 128-129 (28) | 11-21 (2.7-5.1) |
+| zoom, one wheel step (until complete) | 155-223 (48-52) | 37-50 (9-13) | 173-210 (47-48) | 37-55 (9-17) |
+| time compression ×256 | 3.6-4.5 (1.3-2.1) | 2.6-2.9 (1.1) | 3.0-4.4 (1.4-2.1) | 1.9-2.5 (0.7-1.6) |
+| 20 000-point track, 200 drawings, still | 16-21 (7-9) | 13-14 (5-7) | 9-11 (5) | 6-9 (3.5-4.7) |
+| the same, drag (far zoom, dense grid) | 177-224 (79-84) | 30-54 (12-13) | 207-251 (83-89) | 27-53 (7-10) |
+| texture upload per redraw | 6-12 (1.5-2) | 1.5-3 (0.3-0.6) | 7-11 (1.4-1.7) | 1.5-2.4 (0.2-0.5) |
+
+Where a drag redraw's time went before (stock, 2560 × 1440): tints 62-66 %, grid 27-30 % (most
+of it the three fresh layers and their merge), storing the chart 4 %, terrain tiles 2 %.
+After: tints about half, the moved marks layer's blend about a fifth, the rest terrain
+tiles, overlays and the marks refresh. A zoom step still rebuilds everything (new tiles,
+tints, grid). The stress group `stress_map_frame` (`opensh/tests/stress_map.rs`) times
+still, drag, full rebuild, zoom and ×256 redraws at 2560 × 1440 and checks a drag redraw
+against a full rebuild (under 0.8 of it; measured 0.5-0.75) and still / ×256 redraws
+(under 0.3; measured 0.05-0.15), with loose absolute caps.
+
 **Rules** (keep them when adding caches or loaders):
 - Caches are capped by bytes, least recently used out first (`opensh_assets::lru::ByteLru`):
   parsed scene files 24 MB of file bytes and decoded textures 24 MB per `AssetCache`
@@ -162,3 +199,86 @@ in the driver (per-frame objects or pools); a soak run with the driver's object 
 is the next step. Further cuts: GPU textures are uncompressed RGBA8 with mips and not
 shared between models (the boat alone is 49 MB of texels); the HUD's GPU images (137 MB on OAE, 41 of it the big bearing ring);
 the shadow cascades (4 × 2048², 67 MB). Reaching well under 1 GB on OAE needs these.
+
+## Mission lifetime (window)
+
+The window (`opensh/src/window.rs`) has two scopes. **Window-wide** (`Shell`): the renderer
+and its surface, the data (`Vfs`), the settings, the front end, the sound output
+(`GameAudio`, with its loaded sounds and music playlists), the world data for the land
+(`LandData`), the original HUD's loaded interface (kept between missions), the data
+profile's limits and tuning, the performance overlay. **Per mission** (`Game`, held as
+`Shell::game: Option<Game>`): everything else, created by `Game::new` at the start and
+dropped on leaving: the simulation thread (stopped and joined on drop), the sea worker
+thread, the interpolator, event log, radio and captain's log, maps and drawings, effects,
+sinking and combat trackers, crews, interiors, the camera and station, time compression,
+the event camera, the 3D world and land on the GPU. Nothing mission-scoped lives outside
+`Game`, so nothing survives by accident.
+
+Every way out of a mission (Exit To Menu on the debriefing, also after the boat's loss;
+another mission started from the menu; the career patrol over; a failed load; closing
+the window) goes through `Shell::leave_game`: `Game::release` frees the mission's GPU
+resources and clears every per-frame renderer input (sea, weather, night sky, effects,
+ships, combat, propellers, hull water, terrain, interior, secondary view, UI, overlay;
+the auto-exposure forgets its adaptation), hands back the HUD with its state reset
+(`GameHud::release`: a fresh `Hud` binding, no event camera window), and the sound's
+`GameAudio::stop_mission` stops every mission sound, forgets its units, beds, voice
+queue, music situation and boat state, and plays the menu track. Escape over a running
+game only pauses it (`Game::pause_for_menu`; sound `enter_menu`). The test
+`window::mission_reset_tests::real_mission_reset_a_menu_b_equals_a_fresh_b` plays one
+mission hard, goes to the menu, starts another and compares it with a fresh start.
+
+## Display time
+
+The window shows the simulation through one smooth clock (`opensh/src/interp.rs`,
+`Interpolator::advance`, once per frame): simulated seconds that advance by the frame's wall
+time × the published rate, gently corrected (+10 % / −50 %) to stay a delay behind the
+snapshots' timeline. The delay is one mean publish interval plus the worst recent lateness
+of a snapshot (so it grows under load, up to 0.3 s, and shrinks over about 30 s). Poses are
+interpolated at the clock's time between the held snapshots; the sea, effects, propellers,
+gun lays and sound take the same time; crew clips run on the frame's wall time with their
+bodies blended between baked frames (`opensh-assets` `crew.rs`, `BODY_BLEND_STEPS`). The
+sea worker evaluates grids ahead of that time and each frame blends the two around it
+(`opensh_app::sea::SeaWorker::present`, `game.md`, "Sea"). Headless runs do not use the
+clock (they step and evaluate at exact ticks).
+
+Measured on a fake clock (`interp.rs` tests; temporary probe, 2026-12-12), per frame the
+shown-time step divided by wall dt × rate (ideal 1): arrivals 2–32 ms late with 5 % a further
+80 ms ("loaded"), frames ±15 % with 3 % 30 ms hitches; sea evaluations 5–12 ms idle,
+8–30 ms loaded.
+
+| Case | Before: sd / frozen frames / sea frozen | After: sd / frozen / sea frozen |
+|---|---|---|
+| 60 Hz ×1 idle | 0.000 / 0 / 0 | 0.000 / 0 / 0 |
+| 144 Hz ×1 idle | 0.168 / 0 / 974 of 2306 | 0.003 / 0 / 0 |
+| 144 Hz ×8 idle | 0.288 / 4 / 977 | 0.002 / 0 / 0 |
+| 60 Hz ×1 loaded | 0.655 / 99 / 359 of 902 | 0.014 / 0 / 0 |
+| 144 Hz ×1 loaded | 0.990 / 260 / 1421 of 2042 | 0.024 / 0 / 0 |
+| 144 Hz ×8 loaded | 2.008 / 899 / 1493 of 2048 | 0.009 / 0 / 0 |
+
+Before, the shown time was `prev + (curr − prev) × alpha` with `alpha` over the smoothed
+arrival interval: a late snapshot froze it at the newest, an early one jumped it, and at
+×8 (publishes every 6 ms) it ran a sawtooth; the sea showed the newest finished grids,
+which at 144 Hz advanced only every second frame (one frame still, the next a double step).
+
+## Diagnostics
+
+The game's performance overlay and log (`opensh/src/perf.rs`; keys, flags and what it shows
+in `game.md`, "Performance overlay"):
+
+- **Stage timers**: `perf::scope(Stage::…)` guards at the stage boundaries of the window
+  frame (`window.rs`, one line per stage); a guard charges the time since the last boundary
+  to the running stage, so nested stages are exclusive and the stages add up to the CPU
+  frame. Thread-local clock on the main thread; off, a guard is one relaxed atomic load.
+- **Simulation thread**: `perf::sim_clock` / `sim_ticks` / `sim_snapshot` add the tick and
+  snapshot times to atomics (`sim_thread.rs`), read by the panel four times a second.
+- **Frames**: a fixed-capacity ring buffer (`perf::Ring`, 2048 frames) of per-frame samples
+  (interval, CPU time, stages, the renderer's wait / encode / present times), summarized
+  as mean / 95th percentile / worst (`perf::summarize`).
+- **Renderer**: `FrameStats` (draw counts, `acquire_micros`, `cpu_micros`,
+  `present_micros`), GPU pass times from timestamp queries (`Renderer::set_gpu_timing`,
+  `gpu_times`; `rendering.md`, "GPU timing"), `gpu_memory`.
+- **Memory**: private bytes and the heap by subsystem from `opensh-memtrack` (see
+  "Memory"), the HUD's GPU images (`GameHud::texture_bytes`).
+- **Drawing**: the panel is drawn on the CPU with `OverlayCanvas` (8×8 font), uploaded as
+  one interface texture and shown with `Renderer::set_ui_top` over whatever interface the
+  screen sets (menus, HUD, interim HUD); `--perf-log` writes the same per frame as CSV.

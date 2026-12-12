@@ -52,14 +52,19 @@ pub(crate) struct ParticleRaw {
     /// (0 … 1), w: occlusion (1 = "over", 0 = additive).
     pub light: [f32; 4],
     /// xyz: half-length vector of a stretched billboard (tracers, falling bombs, propeller
-    /// wedges: the quad runs along it and `size` is its width); zero = a round billboard.
+    /// wedges, hull wash: the quad runs along it and `size` is its width); zero = a round
+    /// billboard. w: edge-on fade (0 … 1; the share of opacity lost as the line of sight
+    /// turns along the axis).
     pub streak: [f32; 4],
+    /// xyz: half-height vector of a sheet fixed in the world (spanned with `streak`; the
+    /// hull wash); zero = the quad faces the camera.
+    pub sheet: [f32; 4],
 }
 
 impl ParticleRaw {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
         0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-        5 => Float32x4, 6 => Float32x4
+        5 => Float32x4, 6 => Float32x4, 7 => Float32x4
     ];
 
     pub fn layout() -> wgpu::VertexBufferLayout<'static> {
@@ -89,6 +94,12 @@ pub(crate) struct Particle {
     pub extinction: f32,
     /// Half-length vector of a stretched billboard (zero: round).
     pub streak: Vec3,
+    /// How much a stretched billboard fades when seen along its axis (0: not at all, 1:
+    /// gone end-on; flat sheets of white water, not tracers).
+    pub edge_fade: f32,
+    /// Half-height vector of a sheet fixed in the world, spanned with `streak` (zero: the
+    /// quad faces the camera). Nothing of it turns with the view: white water on the sea.
+    pub sheet: Vec3,
 }
 
 impl Particle {
@@ -105,6 +116,8 @@ impl Particle {
             occlusion: 1.0,
             extinction: 0.6,
             streak: Vec3::ZERO,
+            edge_fade: 0.0,
+            sheet: Vec3::ZERO,
         }
     }
 }
@@ -396,6 +409,10 @@ fn drift(v: Vec3, w: Vec3, a: f32, tau: f32) -> Vec3 {
     -v * a + w * a + (v - w) * tau * (1.0 - (-a / tau).exp())
 }
 
+/// Speed (m/s) at which a fire's smoke column keeps climbing once its first rush is spent
+/// (*guess*: columns of burning ships stood hundreds of metres high).
+pub(crate) const COLUMN_CLIMB: f32 = 2.0;
+
 /// Funnel smoke or a fire's flames and smoke column.
 fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
     let d = s.density.clamp(0.0, 1.5);
@@ -449,23 +466,30 @@ fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Pa
                 p.rotation = 0.3 * (r(4) - 0.5);
                 out.push(p);
             }
-            // The black column.
+            // The black column: hot smoke shoots up, then keeps climbing slowly (a buoyant
+            // plume) while it widens, leans downwind and thins out (*guesses*; it used to
+            // level off at about 60 m and swell into one opaque ball there).
             let (interval, life) = (0.3, 60.0);
             let count = scaled((life / interval) as u32, density);
             for (k, a) in emitted(time, interval / density, life, count) {
                 let r = |j| rand3(s.seed, k, j);
                 let rise_speed = 4.0 + 2.0 * r(0);
-                let rise = rise_speed * 12.0 * (1.0 - (-a / 12.0).exp());
-                let spread = random_dir(s.seed, k, 1) * (0.4 * s.size * a.sqrt());
+                let rise = rise_speed * 8.0 * (1.0 - (-a / 8.0).exp()) + COLUMN_CLIMB * a;
+                let spread = random_dir(s.seed, k, 1) * (0.3 * s.size * a.sqrt());
                 let pos = s.position
                     + drift(s.velocity, wind, a, 3.0)
                     + Vec3::Y * (rise + 0.5 * s.size)
                     + spread;
-                let size = s.size * (1.0 + 0.5 * r(3)) * (1.0 + 0.2 * a).powf(0.9);
+                let size = s.size * (1.0 + 0.5 * r(3)) * (1.0 + 0.1 * a);
                 let mut p = Particle::new(pos, size, SpriteLayer::Puff);
                 p.albedo = Vec3::splat(0.05);
                 p.extinction = 1.0;
-                p.opacity = (d * 0.9 * smoothstep(0.0, 1.0, a) * (-a / 25.0).exp()).min(1.0);
+                p.opacity = (d
+                    * 0.85
+                    * smoothstep(0.0, 1.0, a)
+                    * (-a / 18.0).exp()
+                    * (1.0 - smoothstep(0.75 * life, life, a)))
+                .min(1.0);
                 // Lit from below by the flames while young.
                 p.emissive = fire_color(0.4) * 3.0 * d * (-a / 1.5).exp();
                 p.rotation = TAU * r(4) + a * 0.04 * (r(5) - 0.5);
@@ -777,7 +801,8 @@ pub(crate) fn build_with(
                 through_layer: through.extend(p.layer.index()).to_array(),
                 inscatter_soft: inscatter.extend(0.35 * p.size).to_array(),
                 light: [sun_t, sky_v, p.forward, p.occlusion],
-                streak: p.streak.extend(0.0).to_array(),
+                streak: p.streak.extend(p.edge_fade).to_array(),
+                sheet: p.sheet.extend(0.0).to_array(),
             };
             (dist, raw)
         })
@@ -928,6 +953,51 @@ mod tests {
         // A puff keeps its identity: half an interval later the plume changes only a little.
         let q = at(100.2);
         assert_eq!(p.len(), q.len());
+    }
+
+    #[test]
+    fn fire_smoke_is_a_rising_thinning_column() {
+        let light = Lighting::daylight(sun_direction(120.0, 30.0), SkyDesc::default());
+        let cam = Vec3::new(0.0, 10.0, 400.0);
+        let fire = SmokeEmitter {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            size: 6.0,
+            density: 1.0,
+            kind: SmokeKind::Fire,
+            seed: 7,
+        };
+        let p = build(
+            &state(vec![], vec![fire], 200.0),
+            200.0,
+            &[],
+            &[],
+            1.0,
+            cam,
+            &light,
+        );
+        let smoke: Vec<_> = p
+            .iter()
+            .filter(|p| p.albedo_opacity[0] < 0.1 && p.center_size[1] > 10.0)
+            .collect();
+        let top = smoke
+            .iter()
+            .max_by(|a, b| a.center_size[1].total_cmp(&b.center_size[1]))
+            .unwrap();
+        let low = smoke
+            .iter()
+            .min_by(|a, b| a.center_size[1].total_cmp(&b.center_size[1]))
+            .unwrap();
+        // Climbs far above the old 60 m ceiling, stays narrower than tall, thins as it goes.
+        assert!(top.center_size[1] > 120.0, "{:?}", top.center_size);
+        assert!(
+            top.center_size[3] < 0.5 * top.center_size[1],
+            "{:?}",
+            top.center_size
+        );
+        assert!(top.albedo_opacity[3] < 0.2 * low.albedo_opacity[3].max(0.05));
+        // Downwind (+x).
+        assert!(top.center_size[0] > 100.0, "{:?}", top.center_size);
     }
 
     #[test]

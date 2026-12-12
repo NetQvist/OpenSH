@@ -16,6 +16,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use opensh_sim::mission::debrief::Debriefing;
 use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, step};
 
 /// Selectable time compression levels (the original's range is ×1 to ×1024,
@@ -53,6 +54,9 @@ pub struct Published {
     pub events: Vec<SimEvent>,
     /// The guns and aircraft tables at the same tick (`crate::combat`).
     pub combat: Arc<crate::combat::CombatView>,
+    /// The mission's debriefing at the same tick (`None` without a mission script; career
+    /// patrols have their own report).
+    pub mission: Option<Arc<Debriefing>>,
     /// Requested compression.
     pub compression: u32,
     /// Achieved simulated seconds per wall second (0 while paused).
@@ -222,10 +226,12 @@ impl Runner {
     }
 
     fn send_snapshot(&mut self) {
+        let perf = crate::perf::sim_clock();
         let events = std::mem::take(&mut self.events);
         let published = Published {
             snapshot: Arc::new(Snapshot::capture(&self.state)),
             combat: Arc::new(crate::combat::CombatView::capture(&self.state, &events)),
+            mission: Debriefing::of(&self.state, None).map(Arc::new),
             events,
             compression: self.compression,
             effective: self.effective,
@@ -234,6 +240,7 @@ impl Runner {
         if self.publish.send(published).is_err() {
             self.quit = true;
         }
+        crate::perf::sim_snapshot(perf);
     }
 
     fn run(mut self) {
@@ -260,6 +267,7 @@ impl Runner {
             let due = self.pacer.due(now);
             let behind = due.saturating_sub(self.state.tick.0);
             let n = behind.min(MAX_TICKS_PER_BATCH);
+            let (perf, first_tick) = (crate::perf::sim_clock(), self.state.tick.0);
             for _ in 0..n {
                 let orders = std::mem::take(&mut self.orders);
                 let first = self.events.len();
@@ -278,6 +286,7 @@ impl Runner {
                     break;
                 }
             }
+            crate::perf::sim_ticks(perf, self.state.tick.0 - first_tick);
             if behind > MAX_TICKS_PER_BATCH {
                 // Too slow for this compression: drop the backlog (budget, ADR 0010).
                 self.pacer = Pacer::new(Instant::now(), self.state.tick.0, self.compression);

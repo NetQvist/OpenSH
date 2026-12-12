@@ -23,10 +23,13 @@ impl Canvas {
     /// A canvas filled with `fill`.
     pub fn new(width: u32, height: u32, fill: Rgba) -> Self {
         let n = width as usize * height as usize;
-        let mut pixels = Vec::with_capacity(n * 4);
-        for _ in 0..n {
-            pixels.extend_from_slice(&fill);
-        }
+        // One byte value throughout (transparent, black, white): a zeroed or filled
+        // allocation, far quicker than pixel by pixel at full screen.
+        let pixels = if fill.iter().all(|&b| b == fill[0]) {
+            vec![fill[0]; n * 4]
+        } else {
+            fill.repeat(n)
+        };
         Self {
             image: RgbaImage {
                 width,
@@ -54,6 +57,11 @@ impl Canvas {
     /// The image.
     pub fn image(&self) -> &RgbaImage {
         &self.image
+    }
+
+    /// The image, to change in place.
+    pub fn image_mut(&mut self) -> &mut RgbaImage {
+        &mut self.image
     }
 
     /// The image, consuming the canvas.
@@ -292,17 +300,25 @@ impl Canvas {
 
     /// Blends `top` over this canvas with its top-left corner at (`x`, `y`).
     pub fn composite_at(&mut self, top: &RgbaImage, x: i32, y: i32) {
-        for ty in 0..top.height as i32 {
-            for tx in 0..top.width as i32 {
-                let i = (ty as usize * top.width as usize + tx as usize) * 4;
-                let c = [
-                    top.pixels[i],
-                    top.pixels[i + 1],
-                    top.pixels[i + 2],
-                    top.pixels[i + 3],
-                ];
-                if c[3] != 0 {
-                    self.blend(x + tx, y + ty, c, 1.0);
+        // The overlapping rows and columns only, row slice by row slice (full-screen
+        // layers go over the map every redraw).
+        let (w, h) = (self.image.width as i64, self.image.height as i64);
+        let (tw, th) = (i64::from(top.width), i64::from(top.height));
+        let (x, y) = (i64::from(x), i64::from(y));
+        let (x0, x1) = (x.max(0), (x + tw).min(w));
+        let (y0, y1) = (y.max(0), (y + th).min(h));
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let len = (x1 - x0) as usize * 4;
+        for dy in y0..y1 {
+            let src = (((dy - y) * tw + (x0 - x)) * 4) as usize;
+            let dst = ((dy * w + x0) * 4) as usize;
+            let from = &top.pixels[src..src + len];
+            let to = &mut self.image.pixels[dst..dst + len];
+            for (s, d) in from.chunks_exact(4).zip(to.chunks_exact_mut(4)) {
+                if s[3] != 0 {
+                    blend_pixel(d, [s[0], s[1], s[2], s[3]], f64::from(s[3]) / 255.0);
                 }
             }
         }

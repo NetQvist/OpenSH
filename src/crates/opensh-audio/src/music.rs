@@ -219,22 +219,37 @@ impl MusicPlayer {
         }
     }
 
+    /// Config name of the situation asked for (`None`: none, e.g. while a free file such
+    /// as the menu track plays).
+    pub fn situation(&self) -> Option<&str> {
+        self.desired.map(|i| self.config.states[i].name.as_str())
+    }
+
+    /// Forgets the requested situation (what plays plays on).
+    pub fn clear_situation(&mut self) {
+        self.desired = None;
+        self.desired_for = 0.0;
+    }
+
     /// Fades the music out and forgets the requested situation.
     pub fn stop(&mut self, audio: &mut Audio, fade: f32) {
-        self.desired = None;
+        self.clear_situation();
         if let Some(c) = self.current.take() {
             self.begin_fade_out(audio, c.id, fade);
         }
     }
 
-    /// Plays one file now, cross-fading from what plays (the menu track, credits). The file
-    /// loops when asked; it stays until [`MusicPlayer::stop`] or a situation change.
+    /// Plays one file now, cross-fading from what plays (the menu track, credits), and
+    /// forgets the requested situation, so the situation music does not come back over it.
+    /// The file loops when asked; it stays until [`MusicPlayer::stop`] or the next
+    /// situation asked for.
     pub fn play_file(
         &mut self,
         audio: &mut Audio,
         path: &str,
         looping: bool,
     ) -> Result<(), crate::AudioError> {
+        self.clear_situation();
         self.start_track(audio, path, path, looping, None)
     }
 

@@ -101,16 +101,24 @@ pub fn power_ramp(p: &ShipParams) -> Option<f64> {
 
 impl Machinery {
     /// Astern thrust as a share of the ahead thrust at the same rpm fraction. *Guess*
-    /// (turbines weak astern: history).
+    /// (turbines weak astern: history); the submarine's is [`SUBMARINE_ASTERN`].
     pub fn astern_factor(self) -> f64 {
         match self {
             Machinery::TripleExpansion => 0.8,
             Machinery::Turbine => 0.5,
             Machinery::TurboElectric | Machinery::Diesel => 0.7,
-            Machinery::Submarine => 1.0,
+            Machinery::Submarine => SUBMARINE_ASTERN,
         }
     }
 }
+
+/// A submarine's astern thrust as a share of the ahead thrust at the same telegraph
+/// fraction. *Tuning* to the owner's runs on the stock game at 1×, default realism, Type
+/// VIIC, 2026-12-12 (`notes/observed/handling-response.md`): Back full (data −0.53 of
+/// 17 kn) makes 7 kn and Back emergency (−0.66) 9 kn, both about 0.8 of the data's
+/// fraction; with the surfaced drag and thrust laws that is 0.54 of the thrust (model 7.1
+/// and 8.9 kn). Was 1.0 (*guess*).
+pub const SUBMARINE_ASTERN: f64 = 0.54;
 
 /// The stock Type VIIC's data values that anchor [`SubmarineHandling`]: with them every
 /// derived term equals the constant it replaces, so the VIIC keeps its observed and
@@ -137,9 +145,9 @@ pub mod anchor {
     /// Submerged flank speed (m/s; `E_propulsion.max_speed` 7.6 kt).
     pub const SUBMERGED_SPEED: f64 = (7.6_f32 as f64) * KNOT;
     /// Seconds to flood the main tanks per second of `reserve / ManBT_flood_speed`:
-    /// the VIIC's 104 t / 10 000 = 10.4 s against the observed 10 s
+    /// the VIIC's 104 t / 10 000 = 10.4 s against the fitted 13 s
     /// ([`super::super::vertical::FLOOD_TIME`]).
-    pub const FLOOD_RATIO: f64 = 10.0 / 10.4;
+    pub const FLOOD_RATIO: f64 = 13.0 / 10.4;
 }
 
 /// Authority of a control surface with no propeller wash over it, from the owner
@@ -153,10 +161,12 @@ pub const NO_WASH_AUTHORITY: f64 = 0.05_f32 as f64;
 /// 9 s would give less than 0).
 const FLOOD_TIME_RANGE: (f64, f64) = (4.0, 60.0);
 /// Main-tank flood time per second of the museum's dive time above the VIIC's 27 s:
-/// `T_f = 10 s + 2.5·(t_museum − 27 s)`. *Fit* to the crash dives from flank of a Type IXC
+/// `T_f = T_VIIC + 2.5·(t_museum − 27 s)` (`T_VIIC` = [`super::vertical::FLOOD_TIME`], 13 s). *Fit* to the crash dives from flank of a Type IXC
 /// (museum 37 s; best flood time 35 s, depth within 3.6 m over 75 s) and a Type IIA (35 s;
 /// best 30 s, within 4.1 m) observed by an agent playing the original stock game
-/// (2026-12-12), with the VIIC's observed 10 s: three boats, two parameters; the museum time
+/// (2026-12-12), with the VIIC's then observed 10 s: three boats, two parameters (refit
+/// 2026-12-12 with the VIIC's 13 s from the owner's runs: IXC 38 s and IIA 33 s, both
+/// within 0.4 m of the observed depth at 75 s, test `real_handling_response_crash_dive`); the museum time
 /// reads as about 23 s of other phases plus 0.4 × the flood time. The tanks' own data
 /// (`reserve / ManBT_flood_speed`) predicts 8 s and 15 s for these two, far from the fit.
 pub const FLOOD_PER_DIVE_SECOND: f64 = 2.5;
@@ -215,7 +225,7 @@ pub struct SubmarineHandling {
     /// [`FLOOD_PER_DIVE_SECOND`] (fit to the observed IXC and IIA), else
     /// [`vertical::FLOOD_TIME`](super::vertical::FLOOD_TIME) × (reserve /
     /// `ManBT_flood_speed`) / (104 t / 10 000) (the VIIC's 104 000 kg / 10 000 = 10.4 s
-    /// against the observed 10 s; *guess* for other boats), within 4-60 s.
+    /// against the fitted 13 s; *guess* for other boats), within 4-60 s.
     pub flood_time: f64,
 }
 
@@ -650,13 +660,13 @@ mod tests {
         p.museum_dive_time = Some(35.0);
         let h = SubmarineHandling::derive(&p);
         assert!((h.rudder_gain - 0.8).abs() < 1e-6);
-        assert!((h.flood_time - 30.0).abs() < 1e-9);
+        assert!((h.flood_time - 33.0).abs() < 1e-9);
         assert!(h.yaw_inertia < 0.6);
-        // Without the museum, the tanks over their flood rate (104 t / 10 000 → 10 s).
+        // Without the museum, the tanks over their flood rate (104 t / 10 000 → 13 s).
         p.museum_dive_time = None;
         p.ship.mass = 761.0e3;
         p.ballast_flood_speed = 5_000.0;
-        assert!((SubmarineHandling::derive(&p).flood_time - 20.0).abs() < 1e-9);
+        assert!((SubmarineHandling::derive(&p).flood_time - 26.0).abs() < 1e-9);
         // `prop_fact` 0 on a boat with planes = no wash term.
         p.dive_plane_prop_fact = [0.0, 0.0];
         assert_eq!(SubmarineHandling::derive(&p).stern_no_wash, 1.0);

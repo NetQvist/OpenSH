@@ -590,7 +590,13 @@ impl SeaView {
                 ships: &[ship],
             }));
             self.ships_set = true;
-            let debris = ship.debris(sink.parts.debris_kinds, DEBRIS_PIECES, wind, clock);
+            let debris = ship.debris(&opensh_render::sinking::DebrisSetup::new(
+                sink.parts.debris_kinds,
+                DEBRIS_PIECES,
+                wind,
+                clock,
+                0.0,
+            ));
             let height = |x: f32, z: f32| {
                 grids.map_or(0.0, |g| {
                     g.height(DVec2::new(origin.x + f64::from(x), origin.z + f64::from(z))) as f32

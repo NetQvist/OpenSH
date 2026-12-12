@@ -167,6 +167,15 @@ pub mod id {
     pub const FLAK_ROUGH: u32 = 713;
     /// "Transfer not possible!" (a refused move on the weapons page).
     pub const TRANSFER_NOT_POSSIBLE: u32 = 721;
+    /// "Radio Message Received" (the radio man's log line, observed as
+    /// `RA: Radio Message Received`).
+    pub const RADIO_MESSAGE_RECEIVED: u32 = 4191;
+    /// "Mission objectives" (a newly shown objective's log line).
+    pub const MISSION_OBJECTIVES: u32 = 2719;
+    /// Objective states: Incomplete, Complete, Failed (+0 … +2; the debriefing's words).
+    pub const OBJECTIVE_STATES: u32 = 579;
+    /// "Primary Objectives Completed" (the mission accomplished).
+    pub const PRIMARY_COMPLETED: u32 = 4215;
 }
 
 /// Loaded message text and range classes.

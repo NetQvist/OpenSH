@@ -37,8 +37,13 @@ struct Instance {
     @location(3) through_layer: vec4<f32>,
     @location(4) inscatter_soft: vec4<f32>,
     @location(5) light: vec4<f32>,
-    // xyz: half-length vector of a stretched billboard (tracers, bombs); zero = round.
+    // xyz: half-length vector of a stretched billboard (tracers, bombs, hull wash);
+    // zero = round. w: how much it fades as the view turns along it (0 … 1).
     @location(6) streak: vec4<f32>,
+    // xyz: half-height vector of a sheet fixed in the world (with `streak` as its
+    // half-length; hull wash): nothing about it turns with the view; zero = facing the
+    // camera.
+    @location(7) sheet: vec4<f32>,
 };
 
 struct VsOut {
@@ -66,30 +71,70 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     var world = inst.center_size.xyz
         + (fx.camera_right.xyz * rc.x + fx.camera_up.xyz * rc.y) * (0.5 * size);
     var corner = rc;
-    if dot(inst.streak.xyz, inst.streak.xyz) > 0.0 {
+    var edge_fade = 1.0;
+    if dot(inst.sheet.xyz, inst.sheet.xyz) > 0.0 {
+        // A sheet fixed in the world, spanned by the half-length (`streak`, along `v`) and
+        // the half-height (`sheet`, `u` from its base at -sheet to its top): it stays where
+        // it is whatever the camera does (a view-facing quad turns about its centre, and a
+        // heap whose base is on the waterline slid over the sea as the view changed). It
+        // fades as the view turns edge-on to it.
+        let axis = inst.streak.xyz;
+        let rise = inst.sheet.xyz;
+        let off = axis * c.y + rise * c.x;
+        world = inst.center_size.xyz + off;
+        let n = normalize(cross(axis, rise));
+        let view = normalize(inst.center_size.xyz - frame.camera_pos.xyz);
+        edge_fade = mix(1.0, smoothstep(0.08, 0.4, abs(dot(n, view))), inst.streak.w);
+        let reach = max(max(length(axis), length(rise)), 1e-3);
+        corner = clamp(
+            vec2<f32>(dot(off, fx.camera_right.xyz), dot(off, fx.camera_up.xyz)) / reach,
+            vec2<f32>(-1.0),
+            vec2<f32>(1.0),
+        );
+    } else if dot(inst.streak.xyz, inst.streak.xyz) > 0.0 {
         // Stretched: along the axis by its half length, across it (facing the camera) by
         // half the size. A streak seen end-on shrinks to a round dot.
         let axis = inst.streak.xyz;
+        let axis_len = length(axis);
         let view = normalize(inst.center_size.xyz - frame.camera_pos.xyz);
-        var across = cross(axis, view);
-        let len = length(across);
-        if len > 1e-5 {
-            across = across / len;
+        var across = cross(axis / axis_len, view);
+        // Sine of the angle between the axis and the line of sight (1: seen broadside).
+        let side_on = length(across);
+        if side_on > 1e-4 {
+            across = across / side_on;
         } else {
             across = fx.camera_right.xyz;
         }
-        // The quad's length is at least its width on screen (an end-on streak is a dot).
-        let up = normalize(cross(across, view));
-        let along = axis * c.y + up * (c.y * 0.5 * size);
+        // The sprite's u runs upwards across a stretched quad (white water heaped on the
+        // sea keeps its dense edge down).
+        if dot(across, fx.camera_up.xyz) < 0.0 {
+            across = -across;
+        }
+        // The axis's direction on screen (`cross(view, across)` points along the axis, not
+        // against it: the reverse once made every short quad shorter than its width, a
+        // row of thin upright slivers seen broadside). The quad is at least as long on
+        // screen as it is wide (an end-on streak is a dot).
+        let up = normalize(cross(view, across));
+        let extra = max(0.5 * size - axis_len * side_on, 0.0);
+        let along = axis * c.y + up * (c.y * extra);
         world = inst.center_size.xyz + along + across * c.x * (0.5 * size);
-        corner = c;
+        // Screen-aligned corner for the puff normal.
+        let off = along + across * c.x;
+        let reach = max(axis_len * side_on + extra, 0.5 * size);
+        corner = vec2<f32>(
+            dot(off, fx.camera_right.xyz) / reach,
+            dot(off, fx.camera_up.xyz) / (0.5 * size),
+        );
+        corner = clamp(corner, vec2<f32>(-1.0), vec2<f32>(1.0));
+        // Flat sheets fade as the view turns along them (w: how much; tracers keep 0).
+        edge_fade = mix(1.0, smoothstep(0.15, 0.6, side_on), inst.streak.w);
     }
     var out: VsOut;
     out.clip = frame.view_proj * vec4<f32>(world, 1.0);
     out.world = world;
     out.corner = corner;
     out.uv = vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
-    out.albedo_opacity = inst.albedo_opacity;
+    out.albedo_opacity = vec4<f32>(inst.albedo_opacity.rgb, inst.albedo_opacity.a * edge_fade);
     out.emissive_size = vec4<f32>(inst.emissive_rotation.xyz, size);
     out.through_layer = inst.through_layer;
     out.inscatter_soft = inst.inscatter_soft;

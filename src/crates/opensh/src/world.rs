@@ -43,6 +43,7 @@ use crate::view::ViewFrame;
 
 pub mod crew;
 pub mod guns;
+pub mod masts;
 pub mod weapons;
 
 pub use weapons::{WeaponKind, WeaponPose, weapon_poses};
@@ -364,6 +365,8 @@ struct LoadedModel {
     propellers: Vec<Propeller>,
     /// Gun mounts that train and elevate.
     guns: Vec<guns::GunRig>,
+    /// Periscope masts that rise and lower.
+    masts: Vec<masts::MastRig>,
     /// Per scene instance (empty: every instance is drawn as is).
     roles: Vec<Role>,
     sink: SinkModel,
@@ -377,6 +380,7 @@ struct BuiltModel {
     shape: HullShape,
     propellers: Vec<Propeller>,
     guns: Vec<guns::GunRig>,
+    masts: Vec<masts::MastRig>,
     roles: Vec<Role>,
     sink: SinkModel,
     crew: Arc<crew::CrewSockets>,
@@ -542,6 +546,7 @@ fn load_model(
     let shape = HullShape::of(&model);
     let props = propellers(&model, &placed.parts, false);
     let gun_rigs = guns::GunRig::of(&model, &placed.parts);
+    let mast_rigs = masts::MastRig::of(&model, &placed.parts);
     let mut roles = Vec::new();
     let mut sink = SinkModel {
         break_z: shape.centre.z,
@@ -598,6 +603,7 @@ fn load_model(
         shape,
         propellers: props,
         guns: gun_rigs,
+        masts: mast_rigs,
         roles,
         sink,
         crew: Arc::new(crew::CrewSockets::of(&model)),
@@ -628,6 +634,7 @@ fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltModel {
         shape,
         propellers: props,
         guns: Vec::new(),
+        masts: Vec::new(),
         roles: Vec::new(),
         crew: Arc::default(),
     }
@@ -640,6 +647,7 @@ fn upload(renderer: &mut Renderer, m: BuiltModel) -> Result<LoadedModel> {
         shape: m.shape,
         propellers: m.propellers,
         guns: m.guns,
+        masts: m.masts,
         roles: m.roles,
         sink: m.sink,
         crew: m.crew,
@@ -1129,9 +1137,14 @@ impl World {
                         let first = out.len();
                         push_spinning(out, m, transform, ship, angle);
                         let lays = options.guns.and_then(|g| g.of(unit.id));
-                        if let Some(lays) = lays.filter(|_| !ship.is_some_and(|s| s.broken())) {
-                            let rest = &m.scene.instances;
+                        let whole = !ship.is_some_and(|s| s.broken());
+                        let rest = &m.scene.instances;
+                        if let Some(lays) = lays.filter(|_| whole) {
                             guns::pose_instances(out, first, rest, &m.guns, lays, transform);
+                        }
+                        if whole && !m.masts.is_empty() {
+                            let ext = unit.periscopes;
+                            masts::pose_instances(out, first, rest, &m.masts, ext, transform);
                         }
                     }
                     // Not loaded because it is far from the focus: not drawn.

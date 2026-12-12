@@ -114,6 +114,9 @@ const NORMAL_BIAS: f32 = 1.0;
 // Elevation scale of the reflected sky ray (1 = a mirror); fitted to the original's grey
 // sea under a blue sky.
 const REFLECTION_FLATTEN: f32 = 0.5;
+// Half-angle of the reflected rays' cone per unit of the glint roughness alpha (sqrt 2:
+// slope s.d. alpha / sqrt 2, doubled by the reflection).
+const REFLECTION_CONE: f32 = 1.41421356;
 // e-folding distance (m) of the sea's fade into the horizon colour; fitted to the
 // original's gradual blend (half way at about 5 km).
 const SEA_HAZE_DISTANCE: f32 = 15000.0;
@@ -231,15 +234,20 @@ fn fresnel_look(cos_theta: f32, var_v: f32) -> f32 {
     return f.x + (f.y - f.x) * grazing;
 }
 
-// Sky radiance along `dir` (upwards) seen from the sea surface.
-fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
+// Sky radiance along `dir` (upwards) seen from the sea surface, the cloud deck averaged
+// over a cone of `cone` radians (the spread of the reflected rays in the pixel).
+fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
     if frame.sun_illuminance.w < 0.5 {
         return frame.sky_color.rgb;
     }
     let r = EARTH_RADIUS + MIN_ALTITUDE;
     let sun = frame.sun_dir.xyz;
     let s = integrate_scattering(r, dir.y, sun.y, dot(dir, sun), distance_to_top(r, dir.y), REFLECTION_STEPS);
-    return wx_sky_with_clouds(s.light * frame.sun_illuminance.rgb + wx_night_sky_mean(), dir);
+    let sky = wx_sky_with_clouds(s.light * frame.sun_illuminance.rgb + wx_night_sky_mean(), dir, cone);
+    // Through the weather's fog as the sky pass draws it (sky.wgsl): reflected rays near
+    // the horizon then carry the visible horizon's colour, not the dark far deck behind
+    // the fog (thin dark lines on wave faces turned away at grazing views).
+    return wx_fog_ray(sky, dir, WX_FAR);
 }
 
 // Reflected light of a directional source (sun or moon) of irradiance `e` along unit `l`:
@@ -570,9 +578,9 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
     if dot(t, t) > 1e-6 {
         let tt = normalize(t);
         let f = fresnel_water(max(dot(tt, n_up), 0.0));
-        let sky = sky_radiance(normalize(vec3<f32>(tt.x, max(tt.y, 0.0), tt.z)));
-        let l = frame.sun_dir.xyz;
         let a2 = clamp(unresolved + ocean.micro.x + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
+        let sky = sky_radiance(normalize(vec3<f32>(tt.x, max(tt.y, 0.0), tt.z)), REFLECTION_CONE * sqrt(a2));
+        let l = frame.sun_dir.xyz;
         let lobe = exp(-max(1.0 - dot(tt, l), 0.0) / a2) / (TAU * a2);
         let sun = min(frame.sun_color.rgb * lobe, vec3<f32>(GLINT_MAX));
         color = (1.0 - f) * WATER_IOR * WATER_IOR * (sky + sun) + f * below;
@@ -691,6 +699,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     der.x += ripples.x;
     der.y += ripples.y;
 
+    // How fast the shading normal turns across the pixel (screen derivatives here, in
+    // uniform control flow): the reflected rays spread over about twice that angle.
+    let n_screen = normalize(vec3<f32>(-der.x, 1.0, -der.y));
+    let normal_spread = max(length(dpdx(n_screen)), length(dpdy(n_screen)));
+
     let l = frame.sun_dir.xyz;
     let sun_up = max(l.y, 0.0);
     let ray_len = max(length(in.rel), 1e-3);
@@ -740,8 +753,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let a2 = clamp(unresolved + softened + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
     let fresnel = fresnel_look(n_dot_v, 0.5 * a2);
     // The sky is reflected as if lower than it is (REFLECTION_FLATTEN): the sea carries the
-    // pale horizon colour, not the deep blue of the upper sky.
-    let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * REFLECTION_FLATTEN, r.z)));
+    // pale horizon colour, not the deep blue of the upper sky. The clouds in it are
+    // averaged over the reflected rays' cone: the slopes the pixel does not resolve
+    // (slope s.d. about alpha / sqrt 2, doubled by the reflection) and the turn of the
+    // resolved normal across the pixel. A single sharp ray per pixel turned the rippled
+    // sea into a hard, pixel-sharp cloud/gap mask (grey and dark blotches, and dotted
+    // white lines at grazing views).
+    let cone = REFLECTION_CONE * sqrt(a2) + 2.0 * normal_spread;
+    let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * REFLECTION_FLATTEN, r.z)), cone);
     let reflected = sky_r * fresnel;
     var glint = glint_of(n, v, l, a2, n_dot_v, e_sun);
     // The moon's glint (its light dimmed by the deck), and its light in the water body.

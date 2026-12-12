@@ -228,8 +228,11 @@ and the crew counts, item 0x20000002), the primary and secondary objectives as
 `name - state` lines (strings 577..581, scroll texts 0x27D50001/2), "Mission completed"
 (33, item 0x20000020) when accomplished; Continue mission (575; hidden once the mission
 ended) → `ResumeGame` and `Pop`; the button written "Return to base" (576) relabelled "Exit
-To Menu" (175) → `game_running = false`, `Nav::Root(MainMenu)`; Escape does Continue while
-the mission runs, else Exit.
+To Menu" (175) → `Action::EndMission`, `game_running = false`, `Nav::Root(MainMenu)`;
+Escape does Continue while the mission runs, else Exit. The main menu over a running
+mission with a script (`FrontEndData::mission_summary`, the game's current
+`DebriefModel`) opens the page from EXIT GAME instead of the quit question (*ours*: the
+page observed on leaving a mission); without a summary EXIT GAME asks to quit as before.
 
 `Action`s: `StartMission(MissionLaunch{mission, boat, realism})`,
 `StartCareer(CareerLaunch)`, `ResumeGame`, `SettingsChanged(Settings)`, `Quit`,
@@ -360,7 +363,9 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   come as `HudCommand::MapTool`. The game (`MapState::set_page`) drops its own toolbar,
   fits its chart paper, scale bar and zoom (`Maps.cfg` layout pixels) to `chart`, and maps
   the stock names (Zoom in/out, Waypoints, Ruler, Range, Marks, Angle, Eraser, Clear map,
-  Help) to its tools (`documentation/game.md`, "Maps").
+  Help) to its tools (`documentation/game.md`, "Maps"). The chart itself is the game's CPU
+  image (its layers cached, a drag moves the marks layer), set under the page with
+  `GameHud::set_under_image` (handed over, not copied) at each redraw.
 - Slide-out panels (`hud::slides`): groups with `HorizSlide`/`VertSlide` start pushed off
   by that amount and slide in while the pointer is over their visible sliver or open
   extent, at the layout's `SlidingSpeed` (px/s) when `tick` is called, at once otherwise.

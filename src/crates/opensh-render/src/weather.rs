@@ -832,7 +832,8 @@ const PROCEDURAL_SIZE: u32 = 256;
 /// The cloud map the shaders read (`weather.wgsl`): RGBA8, linear, tiling.
 /// R: broken-cloud density, equalised so that thresholding at 1 − cover covers that share
 /// of the sky; G: overcast brightness detail (0 … 1); B: low-frequency variation (sampled
-/// at a quarter of the scale, equalised).
+/// at a quarter of the scale, equalised); A: R² (its mips give the density's variance
+/// inside a texel, for soft-edged blurred reflections of the deck).
 ///
 /// `broken` is the data's partial-cloud texture (density in its alpha, Likely) and
 /// `overcast` the overcast one (detail in its brightness); either may be `None` for the
@@ -881,7 +882,9 @@ pub fn cloud_map(broken: Option<&TextureData>, overcast: Option<&TextureData>) -
     let mut pixels = Vec::with_capacity(n * 4);
     for i in 0..n {
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        pixels.extend_from_slice(&[q(r[i]), q(g[i]), q(b[i]), 255]);
+        // A: R², so the mips hold the mean square and the shader the density's spread
+        // inside a texel (`wx_cloud_level_filtered`).
+        pixels.extend_from_slice(&[q(r[i]), q(g[i]), q(b[i]), q(r[i] * r[i])]);
     }
     TextureData {
         label: "cloud map".into(),

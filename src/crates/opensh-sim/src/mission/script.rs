@@ -817,6 +817,7 @@ fn settle(
         tick,
         SimEventKind::ObjectiveChanged {
             objective: i as u16,
+            name: o.name.clone(),
             status,
             shown: o.shown,
         },
@@ -907,6 +908,7 @@ fn run_events(s: &mut MissionScript, state: &mut SimState, events: &mut Vec<SimE
                         state.tick,
                         SimEventKind::ObjectiveChanged {
                             objective: i as u16,
+                            name: s.objectives[i].name.clone(),
                             status: s.objectives[i].status,
                             shown: true,
                         },

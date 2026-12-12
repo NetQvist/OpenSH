@@ -201,6 +201,12 @@ impl Screen for MainMenu {
             Some(strings::CAREER) => Nav::Push(Box::new(super::career::Profiles::default())),
             Some(strings::MULTIPLAYER) => stub(cx, "multiplayer", &["Net Main"]),
             Some(strings::MUSEUM) => stub(cx, "museum", &["Museum"]),
+            // Over a running mission with a script, leaving goes through its summary first
+            // (the observed page shown on leaving a mission; *ours*: reached by EXIT GAME).
+            Some(strings::EXIT) if cx.data.game_running && cx.data.mission_summary.is_some() => {
+                let model = cx.data.mission_summary.clone().unwrap_or_default();
+                Nav::Push(Box::new(super::debrief::Debrief::new(model)))
+            }
             Some(strings::EXIT) => Nav::Ask(Dialog {
                 tag: "quit",
                 title: String::new(),

@@ -8,7 +8,9 @@
 // helpers).
 
 // The cloud map (src/weather.rs `cloud_map`): R broken-cloud density (equalised), G
-// overcast detail, B macro variation. Tiles; repeat sampler with mips.
+// overcast detail, B macro variation, A the square of R (its mips give the variance of
+// the density inside a texel: soft edges where reflections blur the deck). Tiles; repeat
+// sampler with mips.
 @group(0) @binding(6) var cloud_tex: texture_2d<f32>;
 @group(0) @binding(7) var cloud_samp: sampler;
 
@@ -112,10 +114,15 @@ fn wx_macro_uv(xz: vec2<f32>) -> vec2<f32> {
 
 // Density (x, 0 … 1) and detail (y) of the deck from a map texel and the macro noise.
 fn wx_cloud_density(t: vec4<f32>, macro_noise: f32) -> vec2<f32> {
+    return wx_cloud_density_edge(t, macro_noise, WX_EDGE);
+}
+
+// As `wx_cloud_density` with the broken clouds' edge `edge` wide (in equalised density).
+fn wx_cloud_density_edge(t: vec4<f32>, macro_noise: f32, edge: f32) -> vec2<f32> {
     let w = frame.weather;
     let cover = w.clouds.x;
     let m = clamp(t.r + (macro_noise - 0.5) * 0.35, 0.0, 1.0);
-    let broken = clamp((m - (1.0 - cover)) / WX_EDGE, 0.0, 1.0);
+    let broken = clamp((m - (1.0 - cover)) / edge + 0.5 - 0.5 * WX_EDGE / edge, 0.0, 1.0);
     let overcast = clamp(cover * 1.6 - 0.6 + (t.g - 0.5) * 0.5 + (macro_noise - 0.5) * 0.3, 0.0, 1.0);
     return vec2<f32>(mix(broken, overcast, w.clouds.w), t.g);
 }
@@ -125,6 +132,18 @@ fn wx_cloud_level(xz: vec2<f32>, lod: f32) -> vec2<f32> {
     let t = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(xz), lod);
     let m = textureSampleLevel(cloud_tex, cloud_samp, wx_macro_uv(xz), max(lod - 2.0, 0.0)).b;
     return wx_cloud_density(t, m);
+}
+
+// The deck at local (x, z) averaged over a footprint of mip level `lod`: the share of the
+// footprint under cloud, not a threshold of its mean density. The density's spread inside
+// the footprint (from the map's R² channel) widens the edge (about the width of a normal
+// distribution's rise), so a blurred deck has blurred edges (sea reflections).
+fn wx_cloud_level_filtered(xz: vec2<f32>, lod: f32) -> vec2<f32> {
+    let t = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(xz), lod);
+    let m = textureSampleLevel(cloud_tex, cloud_samp, wx_macro_uv(xz), max(lod - 2.0, 0.0)).b;
+    let sigma = sqrt(max(t.a - t.r * t.r, 0.0));
+    let edge = sqrt(WX_EDGE * WX_EDGE + 6.25 * sigma * sigma);
+    return wx_cloud_density_edge(t, m, edge);
 }
 
 // The deck at local (x, z) with the screen derivatives `dx`, `dy` of (x, z) (anisotropic).
@@ -193,9 +212,12 @@ fn wx_over_sky(behind: vec3<f32>, cloud: vec4<f32>, dist: f32) -> vec3<f32> {
     return behind * (1.0 - cloud.a) + cloud.rgb * air + hazed * cloud.a * (1.0 - air);
 }
 
-// The sky radiance `behind` along upward `dir` with the deck in front, sampled at a mip
-// level from the distance (for reflections; no screen derivatives).
-fn wx_sky_with_clouds(behind: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+// The sky radiance `behind` along upward `dir` with the deck in front, averaged over a
+// cone of `cone` radians around `dir` (for reflections: the spread of the reflected rays
+// over the pixel and the unresolved slopes; no screen derivatives here). The cone's
+// footprint on the deck sets the mip level and the softness of the cloud edges, so a
+// rippled sea reflects blurred clouds instead of a hard cloud/gap mask per pixel.
+fn wx_sky_with_clouds(behind: vec3<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32> {
     let w = frame.weather;
     if w.cloud_map.w < 0.5 {
         return behind;
@@ -204,10 +226,10 @@ fn wx_sky_with_clouds(behind: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     if deck.z <= 0.0 {
         return behind;
     }
-    // About a 2 mrad footprint, widened at grazing angles; 1024-texel tiles.
-    let footprint = deck.z * 0.002 / max(dir.y, 0.05);
+    // The cone's footprint on the deck, widened at grazing angles; 1024-texel tiles.
+    let footprint = deck.z * max(cone, 0.002) / max(dir.y, 0.05);
     let lod = clamp(log2(footprint * w.cloud_map.z * 1024.0), 0.0, 12.0);
-    let c = wx_cloud_shade(dir, wx_cloud_level(deck.xy, lod));
+    let c = wx_cloud_shade(dir, wx_cloud_level_filtered(deck.xy, lod));
     return wx_over_sky(behind, c, deck.z);
 }
 

@@ -473,6 +473,8 @@ pub enum SimEventKind {
     ObjectiveChanged {
         /// Index into `MissionScript::objectives`.
         objective: u16,
+        /// Its text (`ObjName`; the game's message log names it).
+        name: String,
         /// Its state now.
         status: crate::mission::script::ObjectiveStatus,
         /// Shown to the player.

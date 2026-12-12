@@ -88,6 +88,36 @@ fn hemisphere(dir_y: f32) -> vec3<f32> {
     return mix(frame.ground_color.rgb, frame.sky_color.rgb, clamp(dir_y * 0.5 + 0.5, 0.0, 1.0));
 }
 
+// Cosine of Snell's window's half-angle seen from the water (sin = 1 / WATER_IOR).
+const SNELL_COS: f32 = 0.666;
+
+// How far a point is inside the water volume: 0 at and above the mean sea level, 1 from
+// 0.6 m below it (documentation/rendering.md, "Under water", "Surfaces under water").
+fn underwater_weight(y: f32) -> f32 {
+    if frame.water.y < 0.5 {
+        return 0.0;
+    }
+    return smoothstep(0.0, 0.6, water_depth(y));
+}
+
+// The light arriving from direction `dir` at a point just under the surface (the depth
+// falloff is applied with the rest of the lighting): the sky inside Snell's window, the
+// water's own glow outside it (below, and the total internal reflection of that glow
+// above the window's edge). Replaces the above-water sky/ground hemisphere there.
+fn water_environment(dir_y: f32, dir: vec3<f32>) -> vec3<f32> {
+    let down = normalize(vec3<f32>(dir.x, -max(abs(dir_y), 0.05), dir.z));
+    let glow = water_inscatter(down, 1e4, 0.0);
+    let window = smoothstep(SNELL_COS - 0.06, SNELL_COS + 0.06, dir_y);
+    return mix(glow, frame.sky_color.rgb, window);
+}
+
+// Diffuse light under water by the normal's up component: the window's sky from above
+// (it carries the whole sky's light), the water's glow from below.
+fn water_hemisphere(n_y: f32) -> vec3<f32> {
+    let glow = water_inscatter(vec3<f32>(0.0, -1.0, 0.0), 1e4, 0.0);
+    return mix(glow, frame.sky_color.rgb, clamp(n_y * 0.5 + 0.5, 0.0, 1.0));
+}
+
 // Damaged ships (src/sinking.rs, documentation/rendering.md "Sinking ships"): inside a
 // ship's hull box, wet below its intact waterline and within the wash band just above the
 // sea (darker, glossier); soot around fires; fires light surfaces (point lights, no
@@ -185,7 +215,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let metallic = clamp(material.params.y, 0.0, 1.0);
     let a = roughness * roughness;
     let a2 = a * a;
-    let f0 = mix(vec3<f32>(0.04), base.rgb, metallic);
+    // Under water a painted surface meets water (IOR 1.34), not air: its reflectance at
+    // normal incidence drops from 4 % to about 0.3 % ((1.5 − 1.34)² / (1.5 + 1.34)²).
+    let under = underwater_weight(in.world_pos.y);
+    let f0 = mix(vec3<f32>(mix(0.04, 0.003, under)), base.rgb, metallic);
     let soot = fire_soot(in.world_pos);
     let diffuse_color = base.rgb * (1.0 - metallic) * light_map * (1.0 - 0.45 * wet)
         * (1.0 - 0.75 * soot);
@@ -208,11 +241,20 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let f_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - n_dot_v, 5.0);
     // Indoors the room is the environment: its reflection is as dark as the baked light map
     // says (no bright rims on dark pipes).
-    var env_spec = f_env * hemisphere(mix(r.y, n.y, roughness)) * (1.0 - 0.5 * roughness);
+    let env_y = mix(r.y, n.y, roughness);
+    var env = hemisphere(env_y);
+    var sky_fill = hemisphere(n.y);
+    if under > 0.0 {
+        // Under water the surroundings are the water, not the sky and the sea: a hull
+        // seen from below reflects the dark water at grazing angles, not a bright sky.
+        env = mix(env, water_environment(env_y, r), under);
+        sky_fill = mix(sky_fill, water_hemisphere(n.y), under);
+    }
+    var env_spec = f_env * env * (1.0 - 0.5 * roughness);
     if frame.interior[0].w > 0.5 {
         env_spec *= light_map * base.rgb;
     }
-    let ambient = diffuse_color * hemisphere(n.y) + env_spec;
+    let ambient = diffuse_color * sky_fill + env_spec;
 
     var color = direct + ambient + material.emissive.rgb * base.rgb * frame.interior[0].rgb;
     if frame.interior[0].w > 0.5 {

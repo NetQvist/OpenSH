@@ -102,6 +102,9 @@ Reference values, all tested:
   - `height(pos)` returns the height only;
   - `displacement(x₀)`;
   - `texels(x₀)` returns values in the grid layout.
+  - `height_slope4([x₀; 4])` returns height and slope at four points in one pass, one SIMD
+    lane per point (`trig::sincos_turns4`), bit-identical to `sample_reference` per point
+    (the simulation's hull stations).
 - `SurfaceSample` holds `reference`, `displacement`, `height`, `slope`, `normal`,
   `velocity` (surface particle `(∂Dx/∂t, ∂h/∂t, ∂Dz/∂t)`) and `jacobian`.
 - Accuracy:
@@ -122,6 +125,17 @@ Reference values, all tested:
 - Bilinear grid sampling: at the band edge (8 cells per wavelength) the error is at most
   `1 − cos(π/8)` ≈ 8 % of that wave's amplitude, and much less for the waves that carry
   the energy.
+
+## Display between evaluations
+
+The renderer gets grids for the window's shown time every frame without an FFT per frame:
+the sea worker evaluates ahead of it and the window blends the two sets around the shown
+time texel by texel (`opensh_app::sea::blend_grids`; `game.md`, "Sea"). The blend is not the
+field at that time (each wave's phase is linear in `ω·t`, a texel blend is not), but sets
+are one evaluation or a fifth of the request lead apart, whichever is longer (about 5–20 ms
+simulated at ×1): a wave of period `P` loses at most `1 − cos(π·Δt/P)` of its amplitude half
+way, about 1 % for the shortest default waves (0.29 m, `P` ≈ 0.43 s) at `Δt` = 20 ms. At high compression the sets
+are further apart in simulated time and the shortest ripples soften between them.
 
 ## Reproducibility
 

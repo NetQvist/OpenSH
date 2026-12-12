@@ -317,6 +317,34 @@ fn situation_change_waits_for_certainty_and_minimum_duration() {
     assert_eq!(rig.mixer.active_streams(), 0);
 }
 
+/// The menu track played over battle music (a mission left for the menu) stays: the
+/// battle asked for before is forgotten, and a new mission's own situation takes over.
+#[test]
+fn a_played_file_forgets_the_situation() {
+    let mut files = MemoryFiles::default();
+    files.insert("data/Sound/Music/fight.wav", constant(8000, 30.0, 8192));
+    files.insert("data/Sound/Music/start.wav", constant(8000, 30.0, 4096));
+    files.insert("data/Sound/Music/menu LOOP.wav", constant(8000, 2.0, 4096));
+    let cfg = config(
+        &[("BEGIN", &["start.wav"]), ("BATTLE", &["fight.wav"])],
+        "CertainityTime=0.2\r\nMinDuration=0.5\r\nFadeTime=0.25",
+    );
+    let mut rig = Rig::new(files);
+    let mut player = MusicPlayer::new(cfg, 1);
+    player.set_situation(Situation::Battle);
+    tracks_played(&mut rig, &mut player, 1.0);
+    assert_eq!(player.current_track(), Some("fight.wav"));
+    let menu = rig.audio.bank().resolve("Music/menu LOOP.wav").unwrap();
+    player.play_file(&mut rig.audio, &menu, true).unwrap();
+    assert_eq!(player.situation(), None, "the battle is forgotten");
+    let seq = tracks_played(&mut rig, &mut player, 5.0);
+    assert_eq!(seq, [menu.as_str()], "no battle music over the menu");
+    player.set_situation(Situation::Begin);
+    assert_eq!(player.situation(), Some("BEGIN"));
+    tracks_played(&mut rig, &mut player, 1.0);
+    assert_eq!(player.current_track(), Some("start.wav"));
+}
+
 #[test]
 fn tracks_cross_fade_without_a_gap() {
     let mut files = MemoryFiles::default();

@@ -50,7 +50,7 @@ use crate::sinking::{self, ShipsFrame, ShipsState};
 use crate::surface::WindowSurface;
 use crate::targets::FrameTargets;
 use crate::terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc};
-use crate::ui2d::{UiFrame, UiTextureHandle};
+use crate::ui2d::{UiCommand, UiFrame, UiTextureHandle};
 use crate::upload::{SceneUpload, UploadStep};
 use crate::weather::{
     NightSky, Weather, WeatherSettings, WeatherState, WeatherUniforms, cloud_map,
@@ -225,6 +225,11 @@ pub struct FrameStats {
     pub triangles: u64,
     /// CPU time spent recording and submitting the frame (µs), excluding readback.
     pub cpu_micros: u64,
+    /// Window frames: time waiting for the next swap-chain image (µs; the GPU or the
+    /// display's refresh holding the CPU back).
+    pub acquire_micros: u64,
+    /// Window frames: time to submit the commands and present (µs).
+    pub present_micros: u64,
 }
 
 /// Offscreen output texture plus its readback buffer.
@@ -300,6 +305,8 @@ pub struct Renderer {
     /// The secondary view drawn before each frame ([`Self::set_secondary_view`]).
     secondary: Option<secondary::Secondary>,
     stats: FrameStats,
+    /// GPU time per pass ([`Self::set_gpu_timing`]).
+    gpu_timer: crate::gpu_timer::GpuTimer,
 }
 
 fn supports_samples(adapter: &wgpu::Adapter, format: wgpu::TextureFormat, n: u32) -> bool {
@@ -351,7 +358,7 @@ impl Renderer {
         let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let precip = PrecipPass::new(device, forward.frame_layout(), samples);
-        let cloud_view = Self::upload_texture_view(&ctx, &cloud_map(None, None));
+        let cloud_view = Self::upload_data_texture_view(&ctx, &cloud_map(None, None));
         let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -413,6 +420,7 @@ impl Renderer {
                     pixels: vec![255; 4],
                     color_space: ColorSpace::Srgb,
                 },
+                mipmap::AlphaUse::Coverage,
             ),
             frame_buffer,
             frame_bind_group,
@@ -430,6 +438,7 @@ impl Renderer {
             offscreen: None,
             secondary: None,
             stats: FrameStats::default(),
+            gpu_timer: crate::gpu_timer::GpuTimer::default(),
             interior: None,
             ctx,
         })
@@ -816,7 +825,7 @@ impl Renderer {
         for t in [broken, overcast].into_iter().flatten() {
             t.validate()?;
         }
-        self.cloud_map = Self::upload_texture_view(&self.ctx, &cloud_map(broken, overcast));
+        self.cloud_map = Self::upload_data_texture_view(&self.ctx, &cloud_map(broken, overcast));
         self.rebuild_frame_bind_group();
         Ok(())
     }
@@ -833,6 +842,17 @@ impl Renderer {
     /// Counters of the last frame.
     pub fn last_frame_stats(&self) -> FrameStats {
         self.stats
+    }
+
+    /// Turns GPU timing of the main frame's passes on or off (`gpu_timer`); `false` when
+    /// asked on but the device has no timestamp queries (nothing is timed then).
+    pub fn set_gpu_timing(&mut self, on: bool) -> bool {
+        self.gpu_timer.enable(&self.ctx.device, &self.ctx.queue, on)
+    }
+
+    /// The newest GPU pass times (a frame or two old), while GPU timing is on.
+    pub fn gpu_times(&self) -> Option<crate::gpu_timer::GpuTimes> {
+        self.gpu_timer.latest().filter(|_| self.gpu_timer.enabled())
     }
 
     pub(crate) fn context(&self) -> &GpuContext {
@@ -903,8 +923,19 @@ impl Renderer {
         })
     }
 
-    fn upload_texture_view(ctx: &GpuContext, t: &TextureData) -> wgpu::TextureView {
-        let mips = mipmap::generate(t.width, t.height, &t.pixels, t.color_space);
+    fn upload_texture_view(
+        ctx: &GpuContext,
+        t: &TextureData,
+        alpha: mipmap::AlphaUse,
+    ) -> wgpu::TextureView {
+        let mips = mipmap::generate_with(t.width, t.height, &t.pixels, t.color_space, alpha);
+        Self::upload_texture_mips(ctx, t, &mips)
+    }
+
+    /// A linear data texture whose mips average every channel independently
+    /// ([`mipmap::generate_unweighted`]; the cloud map).
+    fn upload_data_texture_view(ctx: &GpuContext, t: &TextureData) -> wgpu::TextureView {
+        let mips = mipmap::generate_unweighted(t.width, t.height, &t.pixels);
         Self::upload_texture_mips(ctx, t, &mips)
     }
 
@@ -961,10 +992,21 @@ impl Renderer {
         texture.create_view(&wgpu::TextureViewDescriptor::default())
     }
 
-    /// Uploads a texture and generates its full mip chain.
+    /// Uploads a texture and generates its full mip chain, its alpha taken as coverage
+    /// ([`mipmap::AlphaUse::Coverage`]; see [`Renderer::add_texture_as`]).
     pub fn add_texture(&mut self, texture: &TextureData) -> Result<TextureHandle, RenderError> {
+        self.add_texture_as(texture, mipmap::AlphaUse::Coverage)
+    }
+
+    /// Uploads a texture and generates its full mip chain, filtered for what its alpha
+    /// means (scene uploads take it from the materials, [`SceneDesc::texture_alpha_uses`]).
+    pub fn add_texture_as(
+        &mut self,
+        texture: &TextureData,
+        alpha: mipmap::AlphaUse,
+    ) -> Result<TextureHandle, RenderError> {
         texture.validate()?;
-        let view = Self::upload_texture_view(&self.ctx, texture);
+        let view = Self::upload_texture_view(&self.ctx, texture, alpha);
         Ok(self.textures.insert(GpuTexture { view }))
     }
 
@@ -1061,7 +1103,8 @@ impl Renderer {
         let textures = scene
             .textures
             .iter()
-            .map(|t| self.add_texture(t))
+            .zip(scene.texture_alpha_uses())
+            .map(|(t, alpha)| self.add_texture_as(t, alpha))
             .collect::<Result<Vec<_>, _>>()?;
         let meshes = scene
             .meshes
@@ -1325,11 +1368,31 @@ impl Renderer {
     /// changes. Images with removed textures are skipped.
     pub fn set_ui(&mut self, frame: Option<&UiFrame<'_>>) -> Result<(), RenderError> {
         let recreated = self.ui.set(&self.ctx.device, &self.ctx.queue, frame)?;
+        self.ui_recreated(recreated);
+        Ok(())
+    }
+
+    /// Sets the 2D commands drawn over every following interface frame's own (and alone,
+    /// on a `width`×`height` layer, while no interface is set); empty removes them. For
+    /// diagnostics panels that must show over whichever screen sets the interface.
+    pub fn set_ui_top(
+        &mut self,
+        width: u32,
+        height: u32,
+        commands: &[UiCommand],
+    ) -> Result<(), RenderError> {
+        let recreated =
+            self.ui
+                .set_top(&self.ctx.device, &self.ctx.queue, (width, height), commands)?;
+        self.ui_recreated(recreated);
+        Ok(())
+    }
+
+    fn ui_recreated(&mut self, recreated: bool) {
         if recreated && let Some(t) = &self.targets {
             let bg = self.tonemap_bind_group(&t.hdr, t.bloom.as_ref().map(|b| &b.views[0]));
             self.targets.as_mut().expect("checked").tonemap_bind_group = bg;
         }
-        Ok(())
     }
 
     /// Records the whole frame into `encoder`, ending in `output`: CPU preparation, then
@@ -1640,8 +1703,19 @@ impl Renderer {
             ..Default::default()
         };
 
+        // GPU timing (`gpu_timer::PASSES`): a stamp before the first pass and after each.
+        let timed = main && self.gpu_timer.begin(device);
+        let timer = &self.gpu_timer;
+        let mark = |encoder: &mut wgpu::CommandEncoder, i: u32| {
+            if timed {
+                timer.mark(encoder, i);
+            }
+        };
+
         // The frame graph: passes in order. Add a pass here and in documentation/rendering.md.
+        mark(encoder, 0);
         self.shadow.record(encoder, &cx, cascades.len(), &mut stats);
+        mark(encoder, 1);
         self.forward.record(
             encoder,
             &cx,
@@ -1652,15 +1726,25 @@ impl Renderer {
             self.effects_pass.count() > 0 || self.precip.count() > 0,
             &mut stats,
         );
+        mark(encoder, 2);
         self.effects_pass.record(device, encoder, &cx, &mut stats);
+        mark(encoder, 3);
         self.precip.record(device, encoder, &cx, &mut stats);
+        mark(encoder, 4);
         self.exposure_pass
             .record(encoder, &cx, auto_exposure && main, &mut stats);
+        mark(encoder, 5);
         self.bloom_pass.record(encoder, &cx, &mut stats);
+        mark(encoder, 6);
         if main {
             self.ui.record(encoder, &mut stats);
         }
+        mark(encoder, 7);
         self.tonemap.record(encoder, &cx, output, output_format);
+        mark(encoder, 8);
+        if timed {
+            self.gpu_timer.resolve(encoder);
+        }
 
         stats.cpu_micros = start.elapsed().as_micros() as u64;
         self.stats = stats;
@@ -1759,6 +1843,7 @@ impl Renderer {
             },
         );
         self.ctx.queue.submit([encoder.finish()]);
+        self.gpu_timer.after_submit();
 
         let (tx, rx) = std::sync::mpsc::channel();
         out.readback.map_async(wgpu::MapMode::Read, .., move |r| {
@@ -1808,9 +1893,11 @@ impl Renderer {
         surface: &mut WindowSurface,
         frame: &FrameDesc<'_>,
     ) -> Result<(), RenderError> {
+        let acquire = Instant::now();
         let Some(texture) = surface.acquire(&self.ctx) else {
             return Ok(());
         };
+        let acquire_micros = acquire.elapsed().as_micros() as u64;
         self.render_secondary(frame)?;
         let (width, height, format) = surface.size_and_format();
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
@@ -1824,8 +1911,12 @@ impl Renderer {
                 label: Some("window frame"),
             });
         self.encode_frame(&mut encoder, frame, &view, format, width, height, None)?;
+        let present = Instant::now();
         self.ctx.queue.submit([encoder.finish()]);
+        self.gpu_timer.after_submit();
         self.ctx.queue.present(texture);
+        self.stats.acquire_micros = acquire_micros;
+        self.stats.present_micros = present.elapsed().as_micros() as u64;
         Ok(())
     }
 }

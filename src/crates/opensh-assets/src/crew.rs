@@ -57,6 +57,10 @@ pub const STATE_CONTROLLER_CLASS: &str = "StateMachineCtl";
 /// keys are 0.04–0.16 s apart; 12 per second keeps the slow idle motion smooth at a few
 /// MB per clip.
 pub const BAKE_RATE: f64 = 12.0;
+/// Steps between two baked frames at which the body is blended (*our choice*: with
+/// [`BAKE_RATE`] about 100 poses a second, so the body moves smoothly at any frame rate
+/// while a figure's mesh is rewritten at most that often).
+pub const BODY_BLEND_STEPS: u8 = 8;
 /// Most baked frames per clip (*our choice*; caps the memory of long clips).
 pub const MAX_BAKED_FRAMES: usize = 64;
 /// The body's socket for the head.
@@ -717,6 +721,27 @@ impl BakedClip {
         (((t / d).clamp(0.0, 1.0) * (n - 1) as f64).round() as usize).min(n - 1)
     }
 
+    /// The baked frames around `t` seconds into the clip and the weight of the second:
+    /// `(i, j, w)` with `j = i + 1` between frames, `w` rounded to [`BODY_BLEND_STEPS`]ths
+    /// (`w` 0 and `i == j` on a frame).
+    pub fn frames_around(&self, t: f64) -> (usize, usize, f32) {
+        let n = self.times.len();
+        let d = self.duration();
+        if n < 2 || d <= 0.0 || !t.is_finite() {
+            return (0, 0, 0.0);
+        }
+        let x = (t / d).clamp(0.0, 1.0) * (n - 1) as f64;
+        let steps = f64::from(BODY_BLEND_STEPS);
+        let x = (x * steps).round() / steps;
+        let i = (x.floor() as usize).min(n - 1);
+        let w = (x - i as f64) as f32;
+        if w <= 0.0 || i + 1 >= n {
+            (i, i, 0.0)
+        } else {
+            (i, i + 1, w)
+        }
+    }
+
     /// The stored positions of frame `i` (engine frame).
     pub fn positions(&self, i: usize) -> Option<Vec<Vec3>> {
         let (offset, step) = self.quant;
@@ -946,6 +971,8 @@ pub struct CrewFigure {
     pose: Pose,
     /// (clip, baked frame) of the current pose.
     current: Option<(usize, usize)>,
+    /// Between baked frames: the next frame of the clip and its weight.
+    between: Option<(usize, f32)>,
 }
 
 impl CrewFigure {
@@ -1151,17 +1178,19 @@ impl CrewFigure {
         }
     }
 
-    /// Poses the nodes at `t` seconds of the playing clip's baked frames, blended with the
-    /// pose the fade started from.
+    /// Poses the nodes at `t` seconds of the playing clip (the body between its baked
+    /// frames), blended with the pose the fade started from.
     fn pose_at(&mut self, t: f64) {
         let model = &self.figure.model;
         self.pose.reset(model);
         self.current = None;
+        self.between = None;
         if let Some((baked, binding)) = self.playing.and_then(|p| self.clips.get(p)) {
-            let frame = baked.frame_at(t);
-            let at = baked.times.get(frame).copied().unwrap_or(t);
-            self.pose.apply(binding, at);
+            let (frame, next, w) = baked.frames_around(t);
+            self.pose
+                .apply(binding, t.clamp(0.0, baked.duration().max(0.0)));
             self.current = self.playing.map(|p| (p, frame));
+            self.between = (next != frame).then_some((next, w));
         }
         if let Some(f) = &self.fade {
             let w = fade_weight(f.elapsed);
@@ -1188,8 +1217,10 @@ impl CrewFigure {
             from.bodies.get(ff)?;
             ((fc, ff) != (c, f)).then(|| ((&**from, ff), fade_weight(fade.elapsed)))
         });
+        let between = self.between.filter(|&(n, _)| clip.bodies.get(n).is_some());
         Some(BodyPose {
             to: (clip, f),
+            between,
             from,
             key: (c, f),
         })
@@ -1242,6 +1273,8 @@ pub fn blend(a: Mat4, b: Mat4, w: f32) -> Mat4 {
 pub struct BodyPose<'a> {
     /// The current clip and baked frame.
     pub to: (&'a BakedClip, usize),
+    /// Between baked frames: the clip's next frame and its weight.
+    pub between: Option<(usize, f32)>,
     /// During a cross-fade: the pose it started from and the weight of `to`.
     pub from: Option<((&'a BakedClip, usize), f32)>,
     /// (clip index, frame) of `to`.
@@ -1253,6 +1286,14 @@ impl BodyPose<'_> {
     pub fn mesh(&self) -> Option<MeshAsset> {
         let rest = self.to.0.rest.as_ref()?;
         let mut positions = self.to.0.positions(self.to.1)?;
+        if let Some((next, w)) = self.between
+            && let Some(q) = self.to.0.positions(next)
+            && q.len() == positions.len()
+        {
+            for (p, q) in positions.iter_mut().zip(q) {
+                *p = p.lerp(q, w);
+            }
+        }
         if let Some(((clip, frame), w)) = self.from
             && let Some(from) = clip.positions(frame)
             && from.len() == positions.len()
@@ -1721,6 +1762,7 @@ impl CrewKit {
             face_state: None,
             pose,
             current: None,
+            between: None,
         })
     }
 }
@@ -2063,6 +2105,7 @@ mod tests {
             face_state: None,
             pose,
             current: None,
+            between: None,
         }
     }
 
@@ -2378,5 +2421,10 @@ mod tests {
         assert_eq!(b.frame_at(1.9), 4);
         assert_eq!(b.frame_at(5.0), 4);
         assert_eq!(b.frame_at(f64::NAN), 0);
+        assert_eq!(b.frames_around(0.0), (0, 0, 0.0));
+        assert_eq!(b.frames_around(0.75), (1, 2, 0.5));
+        assert_eq!(b.frames_around(0.5625), (1, 2, 0.125));
+        assert_eq!(b.frames_around(2.0), (4, 4, 0.0));
+        assert_eq!(b.frames_around(9.0), (4, 4, 0.0));
     }
 }

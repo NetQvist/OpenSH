@@ -152,7 +152,10 @@ pub(crate) struct Escort {
     last_speed: Option<f64>,
     partner: Option<UnitId>,
     creeping: bool,
-    noticed: Option<Tick>,
+    /// A contact noticed on patrol: when, and the best fix quality since (0 hydrophone,
+    /// 1 visual or radar, 2 sonar). Acted on after the crew's reaction delay even if the
+    /// contact fades meanwhile.
+    noticed: Option<(Tick, u8)>,
     approach_since: Tick,
     hedgehog_ready: Tick,
     hedgehog_salvos: u32,
@@ -461,11 +464,23 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         let mut give_up = false;
         match row.mode {
             EscortMode::Patrol => {
+                // A contact once reported is acted on after the reaction delay, on its
+                // last fix: a brief one (a boat heard for a few seconds as she passes)
+                // used to be forgotten the moment it faded and was never investigated.
                 if let Some(q) = fresh_quality {
-                    let noticed = *row.noticed.get_or_insert(tick);
-                    if age(tick, noticed) >= row.skill.reaction() {
+                    let n = row.noticed.get_or_insert((tick, q));
+                    n.1 = n.1.max(q);
+                }
+                if row
+                    .target
+                    .is_none_or(|t| !state.units.get(t.index()).is_some_and(|u| u.alive))
+                {
+                    row.noticed = None;
+                }
+                if let Some((since, q)) = row.noticed {
+                    if age(tick, since) >= row.skill.reaction() {
                         row.noticed = None;
-                        let mode = if q >= 1 && armed {
+                        let mode = if q >= 1 && armed && fix_age <= cfg.attack_fix_age {
                             EscortMode::Attack
                         } else {
                             EscortMode::Investigate

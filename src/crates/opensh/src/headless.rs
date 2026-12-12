@@ -216,6 +216,45 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         save_image(out, &image)?;
         println!("wrote {}", out.display());
     }
+    if let Some(out) = &args.debrief {
+        debrief_page(args, &vfs, &session.state, out)?;
+    }
+    Ok(())
+}
+
+/// Ends the mission of `state` (the player leaving it, unless it already ended), prints its
+/// debriefing and renders the debriefing page (`Page final`) to `out` at the
+/// `--width`×`--height` screen.
+pub fn debrief_page(
+    args: &Args,
+    vfs: &opensh_vfs::Vfs,
+    state: &opensh_sim::SimState,
+    out: &Path,
+) -> Result<()> {
+    use opensh_sim::mission::debrief::Debriefing;
+    use opensh_sim::mission::script::EndReason;
+    let mut d = Debriefing::of(state, None)
+        .context("--debrief: the mission has no script (single missions and academy courses)")?;
+    d.end = d.end.or(Some(EndReason::Quit));
+    print!("{}", d.to_text());
+    let realism = crate::menu::realism_model(vfs);
+    let settings = crate::config::load(args.config.as_deref(), &realism);
+    let mut front = FrontEnd::open(vfs.roots(), settings, realism, false)?;
+    front.debrief(crate::menu::debrief_model(&d));
+    let size = (args.width, args.height);
+    let list = front.draw(size.0, size.1);
+    let mut renderer = Renderer::new(renderer_options(args))?;
+    let mut gpu = GpuUi::default();
+    let image = opensh_ui::gpu::render_image(
+        &mut renderer,
+        &mut gpu,
+        &list,
+        &front.ui.textures,
+        size,
+        [0, 0, 0],
+    )?;
+    save_image(out, &image)?;
+    println!("wrote {}", out.display());
     Ok(())
 }
 
@@ -673,6 +712,17 @@ fn screenshot(
             stats.draw_calls
         );
     }
+    let image = if args.perf_overlay {
+        let context = crate::perf::Context {
+            compression: args.compression,
+            effective: f64::from(args.compression),
+            hud_texture_bytes: shot.as_ref().map(|s| s.ghud.texture_bytes()),
+            ..Default::default()
+        };
+        crate::perf::headless_still(&mut renderer, &desc, (args.width, args.height), context, 30)?
+    } else {
+        image
+    };
     drop(land);
     Ok(image)
 }

@@ -821,8 +821,21 @@ impl<'a> ModelBuilder<'a> {
                     t.texture.embedded.as_deref(),
                 )
             });
+        // A texture the material names (or a paint-scheme slot) that does not resolve: the
+        // stored diffuse is the slot's grey code, near white (`dat.md`, "Material slots of
+        // mounted equipment"), not the surface's colour, so the faces would come out blank
+        // white. They get a neutral mid-grey instead (the miss is logged by the library).
+        let wanted = m.texture.is_some()
+            || name.to_lowercase().starts_with(PAINT_SCHEME_PREFIX)
+            || is_slot_code(name, m.diffuse);
         let base_color = if base_texture.is_some() {
             Vec4::ONE
+        } else if wanted {
+            tracing::warn!(
+                "material {name:?} of {path}: texture {:?} not found; drawn mid-grey",
+                m.texture.as_ref().map_or(name, |t| t.name.as_str())
+            );
+            MISSING_TEXTURE_GREY
         } else {
             let c = |v: u8| srgb_to_linear(v as f32 / 255.0);
             Vec4::new(c(m.diffuse[0]), c(m.diffuse[1]), c(m.diffuse[2]), 1.0)
@@ -872,6 +885,10 @@ impl<'a> ModelBuilder<'a> {
 /// Material-name prefix of paint-scheme materials (`dat.md`, "Paint-scheme textures").
 const PAINT_SCHEME_PREFIX: &str = "cfg#txr_";
 
+/// Linear base colour of a material whose texture does not resolve: a neutral mid-grey
+/// (sRGB 128; OpenSH choice).
+pub const MISSING_TEXTURE_GREY: Vec4 = Vec4::new(0.22, 0.22, 0.22, 1.0);
+
 /// The texture file name for a texture-less paint-scheme material `name` of the `.dat` at
 /// `path`: `<file stem>_T<nn>.tga` next to it, scheme `variant`, else scheme 1; `None` if
 /// the material is not a paint-scheme slot or no such file exists.
@@ -886,6 +903,20 @@ fn paint_scheme(vfs: &Vfs, name: &str, path: &str, variant: u32) -> Option<Strin
         vfs.exists(&format!("{dir}/{candidate}"))
             .then_some(candidate)
     })
+}
+
+/// True for a texture-less equipment slot material (`normal`, `complete`, `2 sided`,
+/// `shadow`) whose stored diffuse is the slot's grey code (255 / 245 / 235 / 225), not a
+/// colour (`dat.md`, "Material slots of mounted equipment").
+fn is_slot_code(name: &str, diffuse: [u8; 3]) -> bool {
+    let lower = name.trim().to_lowercase();
+    let slot = matches!(
+        lower.as_str(),
+        "normal" | "complete" | "2 sided" | "2sided" | "shadow"
+    );
+    slot && diffuse[0] == diffuse[1]
+        && diffuse[1] == diffuse[2]
+        && [255, 245, 235, 225].contains(&diffuse[0])
 }
 
 /// The clip name and value range of an `ExtAnimCtl` controller (`controllers.md`).

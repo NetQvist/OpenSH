@@ -41,8 +41,10 @@ pub const MAX_SHIP_LIGHTS: usize = 8;
 pub const MAX_WET_BOXES: usize = 8;
 /// Most sea-surface patches (waterline foam, boils, slicks) per frame.
 pub const MAX_PATCHES: usize = 24;
-/// A sinking hull's fire this far under the water (m) still burns at the waterline.
-pub const FIRE_AT_WATERLINE: f32 = 6.0;
+/// A sinking hull's fire this far under the water (m) still burns at the waterline
+/// (*guess*; was 6 m, which kept a slowly settling hull's fires burning for minutes after
+/// they had gone under).
+pub const FIRE_AT_WATERLINE: f32 = 3.0;
 /// Most fire spots used per ship.
 pub const MAX_FIRES_PER_SHIP: usize = 6;
 
@@ -178,14 +180,54 @@ impl HalfPoses {
     }
 }
 
+/// What [`ShipVisual::debris`] needs besides the ship.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DebrisSetup {
+    /// Debris models (`0` = none drawn).
+    pub kinds: usize,
+    /// Pieces per ship.
+    pub count: usize,
+    /// Wind at 10 m (m/s, render frame; x and z used).
+    pub wind: Vec3,
+    /// The effects clock (bob phase).
+    pub time: f64,
+    /// Mean sea level in the render frame (−origin height: the render origin may be a
+    /// camera's eye high above the sea).
+    pub sea_level: f32,
+    /// Model → render frame of the ship at its first damage (`None`: estimated from the
+    /// pose now and the velocity).
+    pub hit_pose: Option<Mat4>,
+    /// Model → render frame of the ship when its loss began (`None`: estimated likewise).
+    pub loss_pose: Option<Mat4>,
+}
+
+impl DebrisSetup {
+    /// `kinds` models, `count` pieces, the sea at render height `sea_level`, no anchors.
+    pub fn new(kinds: usize, count: usize, wind: Vec3, time: f64, sea_level: f32) -> Self {
+        Self {
+            kinds,
+            count,
+            wind,
+            time,
+            sea_level,
+            hit_pose: None,
+            loss_pose: None,
+        }
+    }
+}
+
 /// A floating piece of debris to draw.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DebrisPiece {
     /// Which of the caller's debris models (`0 … kinds − 1`).
     pub kind: usize,
-    /// Model → render frame (at mean sea level; add the wave height at its x, z).
+    /// Model → render frame: afloat at mean sea level (add the wave height at its x, z),
+    /// in flight above it.
     pub transform: Mat4,
 }
+
+/// Gravity on thrown debris (m/s²).
+const DEBRIS_G: f32 = 9.81;
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
@@ -364,49 +406,117 @@ impl ShipVisual<'_> {
         }
     }
 
-    /// Floating debris: `count` pieces of `kinds` models, released over the first two
-    /// minutes of the loss (a few at the first damage) at random points along the hull,
-    /// spreading out and drifting downwind at 3 % of the wind (*guesses*: leeway of
-    /// floating wreckage). `time` is the effects clock (slow spin and bob phase).
-    pub fn debris(&self, kinds: usize, count: usize, wind: Vec3, time: f64) -> Vec<DebrisPiece> {
-        if kinds == 0 {
+    /// Debris: `count` pieces of `kinds` models. A quarter are thrown up by the first
+    /// damage (from the middle third of the hull) and, for a ship breaking in two, another
+    /// quarter by the break; they fly on ballistic arcs (launched at 50–80° and 9–21 m/s
+    /// from the deck), tumbling, and land on the sea. The rest come to the surface beside
+    /// the hull over the first two minutes of the loss. Afloat, every piece spreads out
+    /// (0.2–0.6 m/s, decaying over 60 s), drifts downwind at 3 % of the wind, bobs and
+    /// turns slowly, and after 10–20 minutes becomes waterlogged and sinks out of sight
+    /// (*guesses*: the data's debris controller has no properties).
+    ///
+    /// Pieces leave the ship where it was when they were released: [`DebrisSetup`]'s
+    /// anchors, else the pose now less the ship's velocity times their age.
+    pub fn debris(&self, setup: &DebrisSetup) -> Vec<DebrisPiece> {
+        let DebrisSetup {
+            kinds,
+            count,
+            wind,
+            time,
+            sea_level,
+            hit_pose,
+            loss_pose,
+        } = *setup;
+        if kinds == 0 || !sea_level.is_finite() {
             return Vec::new();
         }
         let mut out = Vec::new();
         let since_hit = self.damaged_for.max(0.0);
         let since_loss = self.loss.map(|_| self.since_loss.max(0.0));
+        let broken = self.is_broken();
         let wind = Vec3::new(wind.x, 0.0, wind.z);
+        let ship_velocity = Vec3::new(self.velocity.x, 0.0, self.velocity.z);
         for i in 0..count as u32 {
             let r = |k| rand3(self.seed ^ 0x6465_6272, i, k);
-            // A quarter of the pieces come off at the hit, the rest while sinking.
-            let age = if r(0) < 0.25 {
-                since_hit - 5.0 * r(1)
+            let class = r(0);
+            // (age, model z, thrown, the ship's pose at the release)
+            let (age, along, thrown, anchor) = if class < 0.25 {
+                let z = self.hull.centre.z + (r(2) - 0.5) * self.hull.length / 3.0;
+                (since_hit - 0.5 * r(1), z, true, hit_pose)
+            } else if broken && class < 0.5 {
+                let Some(t) = since_loss else { continue };
+                let z = self.break_z + 4.0 * (r(2) - 0.5);
+                (t - 0.5 * r(1), z, true, loss_pose)
             } else {
-                match since_loss {
-                    Some(t) => t - 120.0 * r(1),
-                    None => continue,
-                }
+                let Some(t) = since_loss else { continue };
+                let z = self.hull.centre.z + (r(2) - 0.5) * 0.9 * self.hull.length;
+                (t - 120.0 * r(1), z, false, loss_pose)
             };
             if age <= 0.0 {
                 continue;
             }
-            let along = (r(2) - 0.5) * 0.9 * self.hull.length;
             let side = if r(3) < 0.5 { -1.0 } else { 1.0 };
-            let local =
-                self.hull.centre + Vec3::new(side * (0.5 * self.hull.beam + 1.0), 0.0, along);
-            let start = self.pose.transform_point3(local);
+            let local = if thrown {
+                let deck = self.hull.centre.y + self.hull.freeboard;
+                Vec3::new(self.hull.centre.x, deck, along)
+            } else {
+                let x = self.hull.centre.x + side * (0.5 * self.hull.beam + 1.0);
+                Vec3::new(x, 0.0, along)
+            };
+            // Where it left the ship (the whole ship's pose: the halves' motion would drag
+            // landed pieces along); the ship has moved on since.
+            let start = match anchor {
+                Some(pose) => pose.transform_point3(local),
+                None => self.pose.transform_point3(local) - ship_velocity * age,
+            };
+            let start_h = if thrown {
+                (start.y - sea_level).max(0.0)
+            } else {
+                0.0
+            };
             let dir = Vec2::from_angle(TAU * r(4));
-            let spread = (0.2 + 0.4 * r(5)) * 60.0 * (1.0 - (-age / 60.0).exp());
-            let pos = Vec3::new(start.x, 0.0, start.z)
-                + Vec3::new(dir.x, 0.0, dir.y) * spread
-                + wind * 0.03 * age;
-            let yaw = TAU * r(6) + 0.02 * (r(7) - 0.5) * age;
+            let dir3 = Vec3::new(dir.x, 0.0, dir.y);
+            let (vh, vy) = if thrown {
+                let el = (50.0 + 30.0 * r(10)).to_radians();
+                let v = 9.0 + 12.0 * r(11);
+                (v * el.cos(), v * el.sin())
+            } else {
+                (0.0, 0.0)
+            };
+            let t_land = if thrown {
+                (vy + (vy * vy + 2.0 * DEBRIS_G * start_h).sqrt()) / DEBRIS_G
+            } else {
+                0.0
+            };
+            let flight = age.min(t_land);
+            let afloat = (age - t_land).max(0.0);
+            let height = start_h + vy * flight - 0.5 * DEBRIS_G * flight * flight;
+            let spread = (0.2 + 0.4 * r(5)) * 60.0 * (1.0 - (-afloat / 60.0).exp());
+            // Waterlogged: it settles and sinks out of sight.
+            let life = 600.0 + 600.0 * r(12);
+            let sink = 0.05 * (afloat - life).max(0.0);
+            if sink > 3.0 {
+                continue;
+            }
+            let horizontal = Vec3::new(start.x, 0.0, start.z)
+                + dir3 * (vh * flight + spread)
+                + wind * 0.03 * afloat;
+            let pos = horizontal + Vec3::Y * (sea_level + height.max(0.0) - sink);
+            // Tumbling in flight, settling flat within two seconds of landing.
+            let axis = Vec3::new(r(13) - 0.5, r(14) - 0.5, r(15) - 0.5).normalize_or(Vec3::X);
+            let tumble = Quat::from_axis_angle(axis, (4.0 + 6.0 * r(16)) * flight)
+                .slerp(Quat::IDENTITY, (afloat / 2.0).min(1.0));
+            let yaw = TAU * r(6) + 0.02 * (r(7) - 0.5) * afloat;
             let phase = time as f32 * (0.6 + 0.4 * r(8)) + TAU * r(9);
-            let tilt = Quat::from_rotation_x(0.08 * phase.sin())
-                * Quat::from_rotation_z(0.06 * (1.3 * phase).cos());
+            let bob = (afloat / 2.0).min(1.0);
+            let tilt = Quat::from_rotation_x(0.08 * bob * phase.sin())
+                * Quat::from_rotation_z(0.06 * bob * (1.3 * phase).cos());
             out.push(DebrisPiece {
                 kind: (hash_kind(self.seed, i) as usize) % kinds,
-                transform: Mat4::from_rotation_translation(Quat::from_rotation_y(yaw) * tilt, pos),
+                transform: Mat4::from_rotation_translation(
+                    Quat::from_rotation_y(yaw) * tumble * tilt,
+                    pos,
+                ),
             });
         }
         out
@@ -771,6 +881,7 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
             }
         }
         // Fires: above the water they burn, light and soot; under it they go out.
+        let mut burning = 0.0f32;
         for (j, f) in ship.fires.iter().enumerate() {
             let mut pos = v.part_pose(f.position.z).transform_point3(f.position);
             let height = pos.y - sea_level;
@@ -783,6 +894,7 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
                 }
                 pos.y = sea_level + 0.3;
             }
+            burning = burning.max(f.intensity);
             let size = f.size * f.intensity.clamp(0.0, 1.0).sqrt();
             d.smoke.push(SmokeEmitter {
                 position: pos,
@@ -822,7 +934,8 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
                 strength: (0.5 + 0.5 * ship.oil) * smoothstep(0.0, 20.0, t),
                 seed: ship.seed ^ 0x6f69_6c00,
             });
-            let burning: f32 = ship.fires.iter().map(|f| f.intensity).fold(0.0, f32::max);
+            // Only while a fire still burns above the water: a hull gone under feeds no
+            // flames here (the simulation's burning oil on the sea is drawn on its own).
             if burning > 0.0 && ship.oil >= 0.5 {
                 let r = radius.min(0.6 * ship.hull.length);
                 d.particles.push(ShipParticles::OilFire {
@@ -1069,6 +1182,33 @@ mod tests {
         };
         let deep_fire = sinking_at(-12.0);
         assert!(deep_fire.smoke.is_empty() && deep_fire.lights.is_empty());
+        assert!(sinking_at(-7.0).smoke.is_empty(), "out a few metres under");
+        // A tanker's fire gone under feeds no burning oil at the hull either.
+        let tanker = ShipVisual {
+            fires: &fires,
+            oil: 1.0,
+            damaged_for: 300.0,
+            ..ship(
+                Some(ShipLoss::Founder),
+                200.0,
+                Mat4::from_translation(Vec3::Y * -12.0),
+            )
+        };
+        let d = derive(
+            &ShipsState::from_frame(&ShipsFrame {
+                time: 3.0,
+                wind: Vec3::ZERO,
+                ships: &[tanker],
+            }),
+            0.0,
+            Vec3::ZERO,
+        );
+        assert!(d.smoke.is_empty() && d.lights.is_empty());
+        assert!(
+            !d.particles
+                .iter()
+                .any(|p| matches!(p, ShipParticles::OilFire { .. }))
+        );
         let d = sinking_at(-4.0);
         assert_eq!(d.smoke.len(), 1);
         assert!((d.smoke[0].position.y - 0.3).abs() < 1e-4);
@@ -1103,10 +1243,10 @@ mod tests {
     fn debris_appears_and_drifts() {
         let s = ship(Some(ShipLoss::Founder), 300.0, Mat4::IDENTITY);
         let wind = Vec3::new(10.0, 0.0, 0.0);
-        let a = s.debris(12, 40, wind, 5.0);
+        let a = s.debris(&DebrisSetup::new(12, 40, wind, 5.0, 0.0));
         assert!(a.len() > 30, "{}", a.len());
         assert!(a.iter().all(|p| p.kind < 12 && p.transform.is_finite()));
-        assert_eq!(a, s.debris(12, 40, wind, 5.0));
+        assert_eq!(a, s.debris(&DebrisSetup::new(12, 40, wind, 5.0, 0.0)));
         let mean_x = a.iter().map(|p| p.transform.w_axis.x).sum::<f32>() / a.len() as f32;
         assert!(mean_x > 20.0, "{mean_x}");
         // Afloat and undamaged: none.
@@ -1114,8 +1254,111 @@ mod tests {
             damaged_for: 0.0,
             ..ship(None, 0.0, Mat4::IDENTITY)
         };
-        assert!(intact.debris(12, 40, wind, 5.0).is_empty());
-        assert!(s.debris(0, 40, wind, 5.0).is_empty());
+        assert!(
+            intact
+                .debris(&DebrisSetup::new(12, 40, wind, 5.0, 0.0))
+                .is_empty()
+        );
+        assert!(
+            s.debris(&DebrisSetup::new(0, 40, wind, 5.0, 0.0))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn debris_flies_lands_and_floats_at_sea_level() {
+        // The render origin is a camera 60 m up: the sea is at y = −60.
+        let level = -60.0;
+        let pose = Mat4::from_translation(Vec3::new(0.0, level, 0.0));
+        let wind = Vec3::new(5.0, 0.0, 0.0);
+        let at = |since_hit: f32, since_loss: f32| {
+            let s = ShipVisual {
+                damaged_for: since_hit,
+                since_loss,
+                ..ship(Some(ShipLoss::BreakInTwo), since_loss, pose)
+            };
+            s.debris(&DebrisSetup::new(12, 48, wind, 3.0, level))
+        };
+        // Right after the hit, pieces are in the air above the deck, none below the sea.
+        let early = at(1.2, 0.0);
+        assert!(!early.is_empty());
+        assert!(early.iter().all(|p| p.transform.w_axis.y >= level - 1e-3));
+        assert!(early.iter().any(|p| p.transform.w_axis.y > level + 10.0));
+        // A minute on, every piece floats at the sea's mean level (waves are added by
+        // the caller), spread out around the ship, not in a row.
+        let late = at(120.0, 60.0);
+        assert!(late.len() > 20, "{}", late.len());
+        for p in &late {
+            let y = p.transform.w_axis.y;
+            assert!((y - level).abs() < 0.01, "{y}");
+        }
+        let xs: Vec<f32> = late.iter().map(|p| p.transform.w_axis.x).collect();
+        let zs: Vec<f32> = late.iter().map(|p| p.transform.w_axis.z).collect();
+        let spread = |v: &[f32]| {
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt()
+        };
+        assert!(
+            spread(&xs) > 5.0 && spread(&zs) > 5.0,
+            "{} {}",
+            spread(&xs),
+            spread(&zs)
+        );
+        // Long after, waterlogged pieces have sunk out of sight.
+        assert!(at(3600.0, 3600.0).is_empty());
+    }
+
+    #[test]
+    fn debris_does_not_follow_the_render_origin_height() {
+        // The same ship seen from two camera heights: the pieces move with the frame
+        // exactly (their world height is the same), whatever the eye's height.
+        let s = |dy: f32| {
+            let pose = Mat4::from_translation(Vec3::new(0.0, -dy, 0.0));
+            ship(Some(ShipLoss::Founder), 30.0, pose).debris(&DebrisSetup::new(
+                12,
+                40,
+                Vec3::X,
+                2.0,
+                -dy,
+            ))
+        };
+        let (low, high) = (s(5.0), s(400.0));
+        assert_eq!(low.len(), high.len());
+        for (a, b) in low.iter().zip(&high) {
+            let d = a.transform.w_axis - b.transform.w_axis;
+            assert!(
+                (d.y - 395.0).abs() < 1e-2 && d.x.abs() < 1e-3 && d.z.abs() < 1e-3,
+                "{d}"
+            );
+        }
+    }
+
+    #[test]
+    fn landed_debris_stays_where_it_was_released() {
+        // A damaged ship steaming on and turning: the pieces thrown at the hit stay where
+        // the hit was, not following (or circling with) the ship.
+        let hit = Mat4::IDENTITY;
+        let at = |pose: Mat4| {
+            let s = ShipVisual {
+                velocity: Vec3::new(0.0, 0.0, -4.0),
+                ..ship(None, 0.0, pose)
+            };
+            s.debris(&DebrisSetup {
+                hit_pose: Some(hit),
+                ..DebrisSetup::new(12, 40, Vec3::ZERO, 1.0, 0.0)
+            })
+        };
+        let a = at(Mat4::from_translation(Vec3::new(0.0, 0.0, -240.0)));
+        let b = at(Mat4::from_rotation_translation(
+            Quat::from_rotation_y(2.0),
+            Vec3::new(-150.0, 0.0, -300.0),
+        ));
+        assert!(!a.is_empty());
+        for (p, q) in a.iter().zip(&b) {
+            let d = (p.transform.w_axis - q.transform.w_axis).truncate();
+            assert!(d.length() < 1e-3, "{d}");
+            assert!(p.transform.w_axis.truncate().length() < 100.0);
+        }
     }
 
     #[test]

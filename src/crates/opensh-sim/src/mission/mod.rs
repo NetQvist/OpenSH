@@ -14,7 +14,7 @@ pub mod debrief;
 pub mod mis;
 pub mod script;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use glam::DVec3;
 use opensh_core::coords::{GeoPos, WorldPos};
@@ -340,6 +340,19 @@ pub fn build_scenario(
     };
 
     let mut names = script::NameTable::default();
+    // Names a spawn event brings into the mission (unit `Name`s and `GroupName`s).
+    let spawn_targets: HashSet<&str> = file
+        .events
+        .iter()
+        .filter_map(|e| match &e.action {
+            mis::EventAction::Instance { instance, command }
+                if command & script::CMD_SPAWN != 0 =>
+            {
+                Some(instance.as_str())
+            }
+            _ => None,
+        })
+        .collect();
     let groups = file
         .groups
         .iter()
@@ -349,10 +362,15 @@ pub fn build_scenario(
         .iter()
         .map(|u| (std::slice::from_ref(u), None, None));
     for (units, command, group) in groups.chain(singles) {
+        let event_spawned = group.is_some_and(|g| spawn_targets.contains(g.as_str()))
+            || units
+                .iter()
+                .any(|u| spawn_targets.contains(u.name.as_str()));
         let ids = spawner.spawn(
             &mut state,
             units,
             command,
+            event_spawned,
             &mut report,
             &mut load_class,
             &mut load_fit,
@@ -406,6 +424,13 @@ pub fn build_scenario(
     }
 }
 
+/// `DelayMin` of 99 days (142 560 min), the data's only start delay outside random groups:
+/// the mission editor's "held until an event spawns it" (`notes/formats/mis.md`). A unit or
+/// group with it that no spawn event names enters at the start: the academy courses hold
+/// their convoy or large merchant so, yet their briefings, objectives and messages need
+/// them from the start (*Likely*, `documentation/simulation.md`, "Missions").
+pub const UNTIL_SPAWNED_MIN: i64 = 142_560;
+
 /// The spawning loop shared by [`build_scenario`] and [`spawn_group`]: date and type
 /// filters, class cache, the player (first commander submarine), group routes.
 struct Spawner {
@@ -424,12 +449,15 @@ struct Spawner {
 
 impl Spawner {
     /// Spawns `units` (a group with its command unit index, or one single unit); returns the
-    /// new ids in order.
+    /// new ids in order. `event_spawned`: a spawn event of the mission names the group or
+    /// one of its units (an [`UNTIL_SPAWNED_MIN`] delay holds only those).
+    #[allow(clippy::too_many_arguments)]
     fn spawn(
         &mut self,
         state: &mut SimState,
         units: &[MisUnit],
         command: Option<usize>,
+        event_spawned: bool,
         report: &mut LoadReport,
         load_class: &mut impl FnMut(&str) -> Result<UnitClass, DataError>,
         load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
@@ -455,11 +483,15 @@ impl Spawner {
                 continue;
             }
             // The player's boat never waits.
-            let delay = if unit.commander {
+            let mut delay = if unit.commander {
                 0
             } else {
                 group_delay.unwrap_or(unit.delay_min).max(0)
             };
+            // The "until spawned" marker with no event to spawn it: in at the start.
+            if delay >= UNTIL_SPAWNED_MIN && !event_spawned {
+                delay = 0;
+            }
             if delay > 0 && !self.hold_delayed {
                 report.delayed += 1;
                 continue;
@@ -631,6 +663,7 @@ pub fn spawn_group(
         state,
         &group.units,
         Some(group.command_index()),
+        true,
         &mut report,
         &mut |name| catalog.load(vfs, name),
         &mut |name| submarine_fit(vfs, name, year),

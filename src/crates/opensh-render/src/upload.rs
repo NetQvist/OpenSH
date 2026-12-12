@@ -35,7 +35,10 @@ impl SceneUpload {
         let mips = desc
             .textures
             .iter()
-            .map(|t| mipmap::generate(t.width, t.height, &t.pixels, t.color_space))
+            .zip(desc.texture_alpha_uses())
+            .map(|(t, alpha)| {
+                mipmap::generate_with(t.width, t.height, &t.pixels, t.color_space, alpha)
+            })
             .collect();
         let vertices = desc
             .meshes

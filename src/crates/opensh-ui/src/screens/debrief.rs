@@ -13,8 +13,10 @@
 //! "Return to base" (576) that the observed single-mission page labels "Exit To Menu"
 //! (string 175; `notes/observed/front-end-menus.md`, "Mission Summary").
 //!
-//! Continue (hidden when the boat is lost) resumes the game; Exit returns to the main menu
-//! with no mission running.
+//! Continue (hidden once the mission has ended: the boat lost) resumes the game; Exit
+//! ends the mission ([`Action::EndMission`]) and returns to the main menu with no mission
+//! running. The game opens the page when the boat is lost, and the main menu's EXIT GAME
+//! opens it over a running mission (`FrontEndData::mission_summary`).
 
 use opensh_formats::menu::ItemKind;
 
@@ -115,9 +117,10 @@ impl DebriefModel {
         (list(true), list(false))
     }
 
-    /// The value column: a blank line beside "Mission ended", the six numbers through
-    /// string 583 (`template`; joined with `|` when missing), the crew lines as the observed
-    /// page writes them ("23 healthy, 0 wounded, 0 dead").
+    /// The value column: the six numbers through string 583 (`template`; joined with `|`
+    /// when missing), the crew lines as the observed page writes them ("23 healthy, 0
+    /// wounded, 0 dead"). The layout places the column one line below the labels, so its
+    /// first line stands beside "Allied tonnage sunk" (nothing beside "Mission ended").
     pub fn value_lines(&self, template: &str) -> String {
         let numbers = if template.is_empty() {
             self.numbers.map(|n| n.to_string()).join("|")
@@ -126,7 +129,7 @@ impl DebriefModel {
             format(template, &args)
         };
         let crew = |(h, w, d): (u32, u32, u32)| format!("{h} healthy, {w} wounded, {d} dead");
-        format!("|{numbers}|{}|{}", crew(self.crew[0]), crew(self.crew[1]))
+        format!("{numbers}|{}|{}", crew(self.crew[0]), crew(self.crew[1]))
     }
 }
 
@@ -217,6 +220,8 @@ impl Screen for Debrief {
 impl Debrief {
     fn exit(&mut self, cx: &mut ScreenCtx<'_>) -> Nav {
         cx.data.game_running = false;
+        cx.data.mission_summary = None;
+        cx.emit(Action::EndMission);
         Nav::Root(Box::new(MainMenu))
     }
 }
@@ -243,9 +248,11 @@ mod tests {
         [G20 I7]\r\nType=1040\r\nItemID=0x27D50001\r\nParentID=0x20000000\r\nPos=50,580,520,85\r\n\
         [G20 I8]\r\nType=1040\r\nItemID=0x27D50002\r\nParentID=0x20000000\r\nPos=50,465,520,85\r\n\
         [G20 I9]\r\nType=1029\r\nItemID=0x20000020\r\nParentID=0x20000000\r\nPos=275,235,295,32\r\n\
-        [G63 I1]\r\nType=1027\r\nItemID=0x63000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n";
+        [G63 I1]\r\nType=1027\r\nItemID=0x63000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G63 I2]\r\nType=1032\r\nItemID=0x63000009\r\nParentID=0x63000000\r\nPos=0,500,200,40\r\nText=71\r\n";
 
-    const S: &[u8] = b"33= Mission completed\r\n175=Exit To Menu \r\n575=Continue mission\r\n\
+    const S: &[u8] =
+        b"33= Mission completed\r\n71=EXIT GAME\r\n175=Exit To Menu \r\n575=Continue mission\r\n\
         576=Return to base\r\n579=Incomplete\r\n580=Complete\r\n581=Failed\r\n\
         582=Mission ended|Allied tonnage sunk: |Axis tonnage sunk: \r\n583=%d|%d|%d|%d|%d|%d\r\n";
 
@@ -286,7 +293,7 @@ mod tests {
         assert_eq!(st.text(ItemId(ids::TITLE)), Some("Test"));
         assert_eq!(
             st.text(ItemId(ids::VALUES)),
-            Some("|5000|0|0|1|0|0|23 healthy, 0 wounded, 0 dead|22 healthy, 1 wounded, 0 dead")
+            Some("5000|0|0|1|0|0|23 healthy, 0 wounded, 0 dead|22 healthy, 1 wounded, 0 dead")
         );
         assert_eq!(st.text(ItemId(ids::PRIMARY)), Some("Sink it - Complete"));
         assert_eq!(
@@ -302,8 +309,31 @@ mod tests {
             .click_item(&mut ui, ItemId(0x2000_0004))
             .expect("on screen");
         assert!(!out.contains(&Action::ResumeGame));
+        assert!(out.contains(&Action::EndMission));
         assert_eq!(s.current(), "main menu");
         assert!(!s.data.game_running);
+
+        // EXIT GAME over a running mission opens its summary; Continue goes back.
+        let data = FrontEndData {
+            game_running: true,
+            mission_summary: Some(model(false)),
+            ..Default::default()
+        };
+        let mut s = ScreenStack::new(&mut ui, data, Box::new(MainMenu));
+        s.draw(&mut ui, vp);
+        let exit = s
+            .item_by_text(&ui, crate::screens::frontend::strings::EXIT)
+            .expect("EXIT GAME");
+        let out = s.click_item(&mut ui, exit).expect("on screen");
+        assert!(!out.contains(&Action::Quit));
+        assert_eq!(s.current(), "debriefing");
+        s.draw(&mut ui, vp);
+        let out = s
+            .click_item(&mut ui, ItemId(0x2000_0003))
+            .expect("Continue on screen");
+        assert!(out.contains(&Action::ResumeGame));
+        assert_eq!(s.current(), "main menu");
+        assert!(s.data.game_running);
 
         // A lost boat: no Continue.
         let mut s = ScreenStack::new(

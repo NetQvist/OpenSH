@@ -502,6 +502,10 @@ platform library). Reading: equipment takes the host unit's material of the same
 it wears the ship's texture atlas. Rendered that way, the platforms and 4.7-inch guns of the
 stock ships check show plausible painted detail instead of blank white (OpenSH: match by
 name, else by diffuse grey). Stock units after this: 9 of 356 used materials untextured.
+A slot material that finds no host (stock: one, a `Shadow` slot on the battleship's radar)
+and a named texture that is absent from the data (OAE 1, GWX 8 unit materials; stock none)
+have no colour of their own: OpenSH draws them mid-grey, not in the grey code
+(`real_units_materials_resolve`, 2026-12-12).
 
 #### Gun mounts (2026-12-12)
 A mounted library gun carries a `wpn_Cannon` controller on its root node, in the library

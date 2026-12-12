@@ -232,6 +232,28 @@ fn inversion_finds_the_point_above_a_position() {
 }
 
 #[test]
+fn four_point_height_and_slope_equal_full_samples_bit_for_bit() {
+    let field = WaveField::new(small_params(14.0), 5).unwrap();
+    let sampler = SurfaceSampler::new(&field, SamplerBudget::default());
+    for time in [0.0, 3.7, 1234.5] {
+        let at = sampler.at(time);
+        for i in 0..200 {
+            let base = DVec2::new(i as f64 * 37.3 - 3000.0, (i * 17 % 500) as f64 * 3.1);
+            // Near and far from the origin (ADR 0013), one point repeated.
+            let far = DVec2::new(-7.5e6, 2.0e6) + base;
+            let points = [base, base + DVec2::new(40.0, -12.5), far, base];
+            let four = at.height_slope4(points);
+            for (p, (h, slope)) in points.into_iter().zip(four) {
+                let s = at.sample_reference(p);
+                assert_eq!(s.height.to_bits(), h.to_bits(), "{p} at {time}");
+                assert_eq!(s.slope.x.to_bits(), slope.x.to_bits(), "{p}");
+                assert_eq!(s.slope.y.to_bits(), slope.y.to_bits(), "{p}");
+            }
+        }
+    }
+}
+
+#[test]
 fn pruned_sampler_error_matches_dropped_variance() {
     let field = WaveField::new(small_params(10.0), 21).unwrap();
     let full = SurfaceSampler::new(&field, SamplerBudget::ALL);

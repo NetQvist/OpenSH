@@ -12,7 +12,9 @@
 use std::collections::HashMap;
 
 use glam::{DVec3, Mat4, Vec3};
-use opensh_render::sinking::{DebrisPiece, FireSpot, HullBox, ShipLoss, ShipVisual, ShipsFrame};
+use opensh_render::sinking::{
+    DebrisPiece, DebrisSetup, FireSpot, HullBox, ShipLoss, ShipVisual, ShipsFrame,
+};
 use opensh_sim::damage::LossMode;
 use opensh_sim::fire::FireKind;
 use opensh_sim::snapshot::UnitView;
@@ -105,6 +107,10 @@ pub struct ShipEntry {
     pub oil: f32,
     /// Random variation.
     pub seed: u32,
+    /// Model → render at the first damage (where the thrown debris left it).
+    pub hit_pose: Option<Mat4>,
+    /// Model → render when the loss began (where the rest of the debris surfaces).
+    pub loss_pose: Option<Mat4>,
 }
 
 impl ShipEntry {
@@ -137,6 +143,9 @@ pub struct ShipsBuffers {
     pub time: f64,
     /// Wind (render frame).
     pub wind: Vec3,
+    /// Mean sea level in the render frame (−origin height: the origin may be a camera's
+    /// eye high above the sea).
+    pub sea_level: f32,
     /// The damaged and sinking ships.
     pub ships: Vec<ShipEntry>,
 }
@@ -157,17 +166,20 @@ impl ShipsBuffers {
         self.ships.iter().find(|s| s.id == id)
     }
 
-    /// The debris pieces of the lost ships (render frame), `kinds` debris models.
+    /// The debris pieces of the damaged and lost ships (render frame), `kinds` debris
+    /// models: afloat at mean sea level (the world lifts them onto the waves) or in flight.
     pub fn debris(&self, kinds: usize) -> Vec<DebrisPiece> {
         if kinds == 0 {
             return Vec::new();
         }
         self.ships
             .iter()
-            .filter(|s| s.loss.is_some())
             .flat_map(|s| {
-                s.visual()
-                    .debris(kinds, DEBRIS_PIECES, self.wind, self.time)
+                s.visual().debris(&DebrisSetup {
+                    hit_pose: s.hit_pose,
+                    loss_pose: s.loss_pose,
+                    ..DebrisSetup::new(kinds, DEBRIS_PIECES, self.wind, self.time, self.sea_level)
+                })
             })
             .collect()
     }
@@ -178,6 +190,9 @@ impl ShipsBuffers {
 pub struct SinkTracker {
     damaged: HashMap<UnitId, f64>,
     lost: HashMap<UnitId, f64>,
+    /// The ship's pose at its first damage, then when its loss began (noted from the
+    /// first snapshot after: the debris is released there).
+    anchors: HashMap<UnitId, (Option<UnitPose>, Option<UnitPose>)>,
 }
 
 fn hurt(u: &UnitView) -> bool {
@@ -232,12 +247,30 @@ impl SinkTracker {
     /// that starts so, a missed batch).
     pub fn observe(&mut self, snap: &Snapshot) {
         let now = snap.tick.seconds();
+        // Units gone from the mission (removed, no longer reported) are forgotten.
+        if !self.damaged.is_empty() || !self.lost.is_empty() {
+            let present: std::collections::HashSet<UnitId> = snap
+                .units
+                .iter()
+                .filter(|u| !u.removed)
+                .map(|u| u.id)
+                .collect();
+            self.damaged.retain(|id, _| present.contains(id));
+            self.lost.retain(|id, _| present.contains(id));
+        }
         for u in snap.units.iter().filter(|u| u.kind == UnitKind::Ship) {
             if hurt(u) {
                 self.damaged.entry(u.id).or_insert(now);
             }
             if u.loss.is_some() || !u.alive {
                 self.lost.entry(u.id).or_insert(now);
+            }
+            let (hit, loss) = self.anchors.entry(u.id).or_default();
+            if hit.is_none() && self.damaged.contains_key(&u.id) {
+                *hit = Some(UnitPose::of(u));
+            }
+            if loss.is_none() && self.lost.contains_key(&u.id) {
+                *loss = Some(UnitPose::of(u));
             }
         }
     }
@@ -247,6 +280,7 @@ impl SinkTracker {
         let mut out = ShipsBuffers {
             time: input.time,
             wind: input.wind,
+            sea_level: -input.origin.y as f32,
             ships: Vec::new(),
         };
         for pose in input.poses {
@@ -270,6 +304,7 @@ impl SinkTracker {
                 continue;
             };
             let lost = self.lost.get(&u.id).copied();
+            let anchor = self.anchors.get(&u.id).copied().unwrap_or_default();
             let loss = u
                 .loss
                 .map(ship_loss)
@@ -311,6 +346,8 @@ impl SinkTracker {
                 fires,
                 oil,
                 seed: u.id.0.wrapping_mul(0x9E37_79B9),
+                hit_pose: anchor.0.map(|p| pose_transform(&p, input.origin)),
+                loss_pose: anchor.1.map(|p| pose_transform(&p, input.origin)),
             });
         }
         out
@@ -336,6 +373,10 @@ mod tests {
     }
 
     fn build(t: &SinkTracker, units: &[UnitView], time: f64) -> ShipsBuffers {
+        build_from(t, units, time, DVec3::ZERO)
+    }
+
+    fn build_from(t: &SinkTracker, units: &[UnitView], time: f64, origin: DVec3) -> ShipsBuffers {
         let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
         let model = |_: &UnitView| {
             Some((
@@ -350,7 +391,7 @@ mod tests {
             time,
             units,
             poses: &poses,
-            origin: DVec3::ZERO,
+            origin,
             wind: Vec3::ZERO,
             model: &model,
         })
@@ -400,5 +441,55 @@ mod tests {
             depth_charges: Vec::new(),
         });
         assert!(build(&t, &[wreck], 10.0).ships.is_empty());
+    }
+
+    #[test]
+    fn debris_stays_on_the_sea_whatever_the_camera_height() {
+        let mut t = SinkTracker::default();
+        let mut hit = ship(true, 0.4, Some(LossMode::Break));
+        hit.position = DVec3::new(1000.0, 0.0, -500.0);
+        t.on_events(&[SimEvent {
+            tick: Tick(0),
+            kind: SimEventKind::Damaged {
+                unit: UnitId(0),
+                integrity: 0.4,
+            },
+        }]);
+        t.on_events(&[SimEvent {
+            tick: Tick(100),
+            kind: SimEventKind::Sunk { unit: UnitId(0) },
+        }]);
+        t.observe(&Snapshot {
+            tick: Tick(100),
+            units: vec![hit.clone()],
+            player: None,
+            contacts: Vec::new(),
+            depth_charges: Vec::new(),
+        });
+        let world = |time: f64, origin: DVec3| -> Vec<DVec3> {
+            build_from(&t, std::slice::from_ref(&hit), time, origin)
+                .debris(12)
+                .iter()
+                .map(|p| origin + p.transform.w_axis.truncate().as_dvec3())
+                .collect()
+        };
+        // The camera moves (and climbs) between two frames: the debris stays put.
+        let low = world(90.0, DVec3::new(900.0, 3.0, -450.0));
+        let high = world(90.0, DVec3::new(1200.0, 450.0, -700.0));
+        assert!(low.len() >= 6, "{}", low.len());
+        assert_eq!(low.len(), high.len());
+        for (a, b) in low.iter().zip(&high) {
+            assert!((*a - *b).length() < 0.05, "{a} {b}");
+        }
+        // Landed: every piece floats at sea level (world y 0), none at the camera's height.
+        for p in &high {
+            assert!(p.y.abs() < 0.05, "{p}");
+        }
+        // Right after the hit: on ballistic arcs from the ship, within reach of a throw.
+        for p in world(1.5, DVec3::new(0.0, 300.0, 0.0)) {
+            assert!(p.y > -0.05 && p.y < 40.0, "{p}");
+            let off = DVec3::new(p.x - 1000.0, 0.0, p.z + 500.0).length();
+            assert!(off < 100.0, "{off}");
+        }
     }
 }

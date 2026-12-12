@@ -12,9 +12,36 @@ use crate::{ai, air, asw, attention, crew, damage, guns, physics, sensors, tdc, 
 /// Advances `state` by one tick. `orders` are applied first (in the given order, then by
 /// the systems in order); events of the tick are appended to `events`.
 pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) {
+    step_probed(state, orders, events, &mut ());
+}
+
+/// A hook called after each system of a tick with the system's name (performance tests
+/// time the systems with it; the simulation itself never reads a clock, ADR 0013). The
+/// unit type `()` is the no-op probe of [`step`].
+pub trait StepProbe {
+    /// The system `system` has just run.
+    fn after(&mut self, system: &'static str);
+}
+
+impl StepProbe for () {
+    #[inline(always)]
+    fn after(&mut self, _system: &'static str) {}
+}
+
+/// [`step`] with a probe called after each system (in the order of the module docs; names:
+/// `daylight`, `orders`, `physics`, `seabed`, `collision`, `air`, `weapons`, `guns`, `asw`,
+/// `convoy`, `damage`, `alarm`, `fire`, `sensors`, `tdc`, `supplies`, `crew`, `mission`,
+/// `attention`). Same results as [`step`].
+pub fn step_probed<P: StepProbe>(
+    state: &mut SimState,
+    orders: &[Order],
+    events: &mut Vec<SimEvent>,
+    probe: &mut P,
+) {
     let first = events.len();
     // The light of the hour first: the escorts' night tactics read it as well as the sensors.
     sensors::daylight::update(state);
+    probe.after("daylight");
     let mut all: Vec<Order> = orders.to_vec();
     ai::update(state, &mut all, events);
     crate::convoy::orders(state, &mut all, events);
@@ -38,22 +65,40 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
             let _ = crew::apply_command(state, order.unit, command);
         }
     }
+    probe.after("orders");
     physics::update(state, events);
+    probe.after("physics");
     crate::seabed::update(state, events);
+    probe.after("seabed");
     crate::collision::update(state, events);
+    probe.after("collision");
     air::update(state, events);
+    probe.after("air");
     weapons::update(state, events);
+    probe.after("weapons");
     guns::update(state, events);
+    probe.after("guns");
     asw::update(state, events);
+    probe.after("asw");
     crate::convoy::update(state, events);
+    probe.after("convoy");
     damage::update(state, events);
+    probe.after("damage");
     ai::alarm(state, first, events);
+    probe.after("alarm");
     crate::fire::update(state, events);
+    probe.after("fire");
     sensors::update(state, events);
+    probe.after("sensors");
     tdc::update(state);
+    probe.after("tdc");
     crate::supplies::update(state, first, events);
+    probe.after("supplies");
     crew::update(state, first, events);
+    probe.after("crew");
     crate::mission::script::update(state, events);
+    probe.after("mission");
     attention::update(state, first, events);
+    probe.after("attention");
     state.tick = state.tick.next();
 }

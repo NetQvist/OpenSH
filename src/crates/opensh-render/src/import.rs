@@ -284,10 +284,15 @@ struct FigureMeshes {
     face: Dynamic,
     /// Placed (not hidden) at the last update.
     visible: bool,
-    /// What was last written: the body pose (clip, frame, fade weight bits) and the face.
-    body_key: Option<(usize, usize, u32)>,
+    /// What was last written: the body pose (clip, frame, fade weight bits, the next
+    /// frame and its weight bits between baked frames) and the face.
+    body_key: Option<BodyKey>,
     face_key: Option<FaceState>,
 }
+
+/// A written body pose: clip, baked frame, fade weight bits, and between baked frames the
+/// next frame with its weight bits.
+type BodyKey = (usize, usize, u32, Option<(usize, u32)>);
 
 /// One animated mesh: per written submesh (index into the mesh asset's submeshes) its
 /// scene mesh, and after the upload its handle.
@@ -441,7 +446,8 @@ impl CrewInstances {
                 && let Some(pose) = f.body_pose()
             {
                 let w = pose.from.map_or(1.0f32, |(_, w)| w);
-                let key = (pose.key.0, pose.key.1, w.to_bits());
+                let between = pose.between.map(|(n, b)| (n, b.to_bits()));
+                let key = (pose.key.0, pose.key.1, w.to_bits(), between);
                 if own.body_key != Some(key)
                     && let Some(mesh) = pose.mesh()
                 {

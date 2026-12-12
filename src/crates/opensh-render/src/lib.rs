@@ -43,6 +43,7 @@ mod batch;
 mod context;
 mod error;
 mod gpu;
+mod gpu_timer;
 mod pass;
 mod renderer;
 mod resources;
@@ -88,6 +89,7 @@ pub use effects::{
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
+pub use gpu_timer::{GpuTimes, PASSES as GPU_PASSES};
 pub use hullwater::{HullWater, HullWaterFrame};
 pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,

@@ -9,7 +9,7 @@ use opensh_render::sky::sun_direction;
 use opensh_render::{
     AlphaMode, Background, BloomSettings, ColorSpace, FrameDesc, Lighting, MaterialDesc,
     OceanCascade, OceanFrame, RenderError, Renderer, RendererOptions, SceneDesc, ShadowSettings,
-    SkyDesc, TextureData, TextureRef, demo,
+    SkyDesc, TextureData, TextureRef, Weather, WeatherPreset, demo,
 };
 
 fn renderer() -> Option<Renderer> {
@@ -546,6 +546,62 @@ fn gpu_render_ocean_sea_and_horizon() {
     // The sea is blue-ish (more blue than red).
     let p = img.pixel(w / 2, h - 5);
     assert!(p[2] > p[0], "{p:?}");
+}
+
+/// Share of horizontally adjacent sea pixels (rows `y0..y1`) whose luminance jumps by more
+/// than `step` (sRGB levels): a hard, binary-looking split of the surface shows as many
+/// large jumps; smooth shading as few.
+fn hard_edge_share(img: &opensh_render::RgbaImage, y0: u32, y1: u32, step: f32) -> f32 {
+    let (mut hard, mut all) = (0u32, 0u32);
+    for y in y0..y1 {
+        for x in 1..img.width {
+            let d = (luminance(img.pixel(x, y)) - luminance(img.pixel(x - 1, y))).abs();
+            hard += u32::from(d > step);
+            all += 1;
+        }
+    }
+    hard as f32 / all.max(1) as f32
+}
+
+#[test]
+fn gpu_render_ocean_cloud_reflection_has_no_hard_split() {
+    // A rippled sea under broken cloud reflected the deck with one sharp ray per pixel: a
+    // pixel-sharp mask of grey (cloud) and dark (gap) blotches looking down from a bridge,
+    // and dotted bright lines at grazing views. The reflection now averages the deck over
+    // the reflected rays' cone, so neighbouring pixels change gradually.
+    let Some(mut r) = renderer() else { return };
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(150.0, 25.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    r.set_weather(Some(&Weather::preset(WeatherPreset::Partly)));
+    let (w, h) = (640, 360);
+    for wind in [5.0, 8.0, 12.0] {
+        let grids = ocean_grids(wind);
+        r.set_ocean(Some(&ocean_frame(&grids, wind as f32)))
+            .unwrap();
+        for (pitch, eye, rows) in [(-30.0f32, 12.0, (0, h)), (-3.0, 3.0, (h / 2 + 4, h))] {
+            let (s, c) = pitch.to_radians().sin_cos();
+            let cam = Camera::look_at(
+                Vec3::new(0.0, eye, 0.0),
+                Vec3::new(0.0, eye + 100.0 * s, -100.0 * c),
+                DEFAULT_FOV_Y,
+                0.5,
+                100_000.0,
+            );
+            let img = r.render_image(&scene.frame(cam), w, h).unwrap();
+            // Measured 2026-12-12: 4.4–8.2 % of the pairs jump by more than 8 levels with the
+            // sharp reflection, 0–0.3 % with the cone.
+            let share = hard_edge_share(&img, rows.0, rows.1, 8.0);
+            eprintln!("wind {wind}, pitch {pitch}: hard-edge share {share:.4}");
+            assert!(
+                share < 0.015,
+                "wind {wind}, pitch {pitch}: {share} of the sea's neighbours jump hard"
+            );
+        }
+    }
 }
 
 #[test]

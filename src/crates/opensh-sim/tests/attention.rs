@@ -296,3 +296,43 @@ fn player_view_carries_class_figures() {
     assert!(!p.crash_diving);
     assert_eq!(p.telegraph, opensh_sim::EngineOrder::OneThird);
 }
+
+#[test]
+fn mission_messages_and_status_changes_slow_down() {
+    use opensh_sim::mission::script::MissionStatus;
+    let w = world();
+    let tick = w.state.tick;
+    let ev = |kind| SimEvent { tick, kind };
+    let mut events = vec![
+        ev(SimEventKind::MissionMessage {
+            text: "Head home".into(),
+            critical: false,
+        }),
+        ev(SimEventKind::MissionMessage {
+            text: "Now".into(),
+            critical: true,
+        }),
+        ev(SimEventKind::MissionStatusChanged {
+            status: MissionStatus::Accomplished,
+        }),
+        // The boat's loss is the sinking's attention, not the status's.
+        ev(SimEventKind::MissionStatusChanged {
+            status: MissionStatus::BoatLost,
+        }),
+    ];
+    attention::update(&w.state, 0, &mut events);
+    assert_eq!(
+        reasons(&events),
+        vec![
+            (AttentionReason::MissionMessage { critical: false }, 8),
+            (AttentionReason::MissionMessage { critical: true }, 1),
+            (
+                AttentionReason::MissionStatus {
+                    status: MissionStatus::Accomplished
+                },
+                8
+            ),
+        ]
+    );
+    assert_eq!(attention::limit(&events), Some(1));
+}

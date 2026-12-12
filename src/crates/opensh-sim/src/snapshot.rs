@@ -77,6 +77,10 @@ pub struct UnitView {
     pub fires: Vec<crate::fire::FireSpot>,
     /// Burning oil on the sea that the unit spilled (mission frame; stays after it sank).
     pub burning_oil: Vec<crate::fire::BurningOil>,
+    /// Raised share of the attack and observation periscope masts (0 housed ..= 1 fully
+    /// raised; `sensors::periscope::Scope::index` order; 0 without periscopes): the model's
+    /// masts rise with it.
+    pub periscopes: [f64; 2],
 }
 
 impl Default for UnitView {
@@ -106,6 +110,7 @@ impl Default for UnitView {
             ramming: false,
             fires: Vec::new(),
             burning_oil: Vec::new(),
+            periscopes: [0.0; 2],
         }
     }
 }
@@ -288,6 +293,13 @@ impl Snapshot {
                     ramming: state.ram.target(id).is_some(),
                     fires: state.fire.spots(id),
                     burning_oil: state.fire.oil_of(id),
+                    periscopes: sensors::periscope::Scope::ALL.map(|s| {
+                        state
+                            .sensors
+                            .periscopes
+                            .mast(id, s)
+                            .map_or(0.0, |m| m.extension)
+                    }),
                 }
             })
             .collect();

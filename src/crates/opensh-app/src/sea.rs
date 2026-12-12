@@ -13,6 +13,7 @@
 //! [`WaterTables`] turns the data's environment tables into the renderer's
 //! [`WaterLook`] (`documentation/rendering.md`, "Ocean", "Water look").
 
+use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -213,15 +214,154 @@ struct Request {
     recycle: Option<FieldGrids>,
 }
 
+/// Most grid sets held for blending: those after the shown time and the last one before
+/// it (more only when time stands still).
+const SEA_SETS: usize = 8;
+/// How far ahead of the shown time a request asks, in mean evaluation turnarounds (request
+/// sent → grids taken by a frame). The newest set must stay ahead of the shown time until
+/// the next one arrives, two turnarounds later at worst (frame quantisation makes them
+/// uneven); 3 leaves a margin.
+pub const LEAD_TURNAROUNDS: f64 = 3.0;
+/// At least this many recent worst turnarounds ahead (uneven evaluation times under load).
+pub const LEAD_PEAKS: f64 = 2.2;
+/// The remembered worst turnaround decays over this time (seconds).
+const PEAK_MEMORY: f64 = 30.0;
+/// Weight of a new turnaround in its average.
+const TURNAROUND_SMOOTHING: f64 = 0.2;
+/// Longest turnaround taken into the average (seconds).
+const MAX_TURNAROUND: f64 = 0.25;
+
+/// When the window asks the sea worker for grids, on wall times in seconds (pure, so the
+/// timing is testable on a fake clock).
+#[derive(Debug, Clone, Default)]
+pub struct SeaPacer {
+    /// Wall time the running request was sent.
+    sent: Option<f64>,
+    /// Mean turnaround (seconds).
+    turnaround: f64,
+    /// Recent worst turnaround (seconds, decaying over [`PEAK_MEMORY`]) and when it was
+    /// last updated.
+    peak: (f64, f64),
+}
+
+impl SeaPacer {
+    /// A request is running.
+    pub fn busy(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    /// Mean turnaround of a request (seconds; 0 before the first).
+    pub fn turnaround(&self) -> f64 {
+        self.turnaround
+    }
+
+    /// The running request's grids were taken at wall time `wall`.
+    pub fn arrived(&mut self, wall: f64) {
+        if let Some(s) = self.sent.take() {
+            let t = (wall - s).clamp(0.0, MAX_TURNAROUND);
+            let (peak, at) = self.peak;
+            self.peak = (
+                (peak * (-(wall - at).max(0.0) / PEAK_MEMORY).exp()).max(t),
+                wall,
+            );
+            self.turnaround = if self.turnaround > 0.0 {
+                self.turnaround + TURNAROUND_SMOOTHING * (t - self.turnaround)
+            } else {
+                t
+            };
+        }
+    }
+
+    /// The running request is lost (the worker stopped).
+    pub fn cancel(&mut self) {
+        self.sent = None;
+    }
+
+    /// The time to ask for at wall time `wall` when the shown time is `time` at `rate`
+    /// simulated seconds per wall second, unless a request runs or `newest` (the newest
+    /// grids' time) already is that time. Marks the request sent. The lead is
+    /// [`LEAD_TURNAROUNDS`] mean or [`LEAD_PEAKS`] worst recent turnarounds, the larger;
+    /// the requested times are at least a fifth of the lead apart.
+    pub fn request(&mut self, wall: f64, time: f64, rate: f64, newest: Option<f64>) -> Option<f64> {
+        if self.busy() {
+            return None;
+        }
+        let ahead = if rate > 0.0 && rate.is_finite() {
+            rate * (LEAD_TURNAROUNDS * self.turnaround).max(LEAD_PEAKS * self.peak.0)
+        } else {
+            0.0
+        };
+        let want = time + ahead;
+        // Spread the sets over the lead so that those ahead fit in [`SEA_SETS`] (the
+        // worker rests in between).
+        let spacing = ahead / (SEA_SETS - 3) as f64;
+        if newest.is_some_and(|n| n == want || (ahead > 0.0 && want - n < spacing)) {
+            return None;
+        }
+        self.sent = Some(wall);
+        Some(want)
+    }
+}
+
+/// The grid sets to show at `time` from sets at `times` (ascending): `(i, j, w)` blends set
+/// `i` with weight `1 − w` and set `j` with `w`. Outside the sets: the nearest one.
+pub fn bracket(times: &[f64], time: f64) -> Option<(usize, usize, f32)> {
+    let last = times.len().checked_sub(1)?;
+    if time <= times[0] {
+        return Some((0, 0, 0.0));
+    }
+    if time >= times[last] {
+        return Some((last, last, 0.0));
+    }
+    let j = times.iter().position(|&t| t > time)?;
+    let i = j - 1;
+    let w = ((time - times[i]) / (times[j] - times[i])) as f32;
+    Some((i, j, w))
+}
+
+/// Writes `a·(1 − w) + b·w` of every texel into `out` (same layout). Returns `false` (and
+/// writes nothing) when the layouts differ.
+pub fn blend_grids(out: &mut FieldGrids, a: &FieldGrids, b: &FieldGrids, w: f32) -> bool {
+    let same = |x: &FieldGrids, y: &FieldGrids| {
+        x.cascades.len() == y.cascades.len()
+            && x.cascades.iter().zip(&y.cascades).all(|(p, q)| {
+                p.displacement.len() == q.displacement.len()
+                    && p.derivatives.len() == q.derivatives.len()
+            })
+    };
+    if !same(out, a) || !same(a, b) {
+        return false;
+    }
+    let mix = |o: &mut [[f32; 4]], x: &[[f32; 4]], y: &[[f32; 4]]| {
+        for ((o, x), y) in o.iter_mut().zip(x).zip(y) {
+            for k in 0..4 {
+                o[k] = x[k] + (y[k] - x[k]) * w;
+            }
+        }
+    };
+    // One thread: about 1 ms for 3 × 256² even on a loaded machine, where waking helper
+    // threads each frame cost tens of milliseconds (measured).
+    for ((o, x), y) in out.cascades.iter_mut().zip(&a.cascades).zip(&b.cascades) {
+        mix(&mut o.displacement, &x.displacement, &y.displacement);
+        mix(&mut o.derivatives, &x.derivatives, &y.derivatives);
+    }
+    true
+}
+
 /// The wave-grid worker thread (window mode).
 #[derive(Debug)]
 pub struct SeaWorker {
     requests: Option<Sender<Request>>,
     results: Receiver<SeaGrids>,
     thread: Option<JoinHandle<()>>,
-    in_flight: bool,
-    latest: Option<SeaGrids>,
-    spare: Option<FieldGrids>,
+    /// Wall-clock origin of the pacer's times.
+    epoch: Instant,
+    pacer: SeaPacer,
+    /// Finished grids, ascending in time (at most [`SEA_SETS`]).
+    sets: VecDeque<SeaGrids>,
+    /// The blend shown ([`SeaWorker::present`]).
+    shown: Option<SeaGrids>,
+    spare: Vec<FieldGrids>,
 }
 
 impl SeaWorker {
@@ -241,34 +381,103 @@ impl SeaWorker {
             requests: Some(requests),
             results,
             thread: Some(thread),
-            in_flight: false,
-            latest: None,
-            spare: None,
+            epoch: Instant::now(),
+            pacer: SeaPacer::default(),
+            sets: VecDeque::new(),
+            shown: None,
+            spare: Vec::new(),
         })
+    }
+
+    fn wall(&self) -> f64 {
+        self.epoch.elapsed().as_secs_f64()
     }
 
     /// Takes a finished evaluation if there is one, then asks for `sea` at `time` unless a
     /// request is running or the newest grids are already for it. Returns `true` when new
-    /// grids arrived.
+    /// grids arrived. [`SeaWorker::latest`] is then the newest grids (the viewer).
     pub fn update(&mut self, sea: SeaState, time: f64) -> bool {
         let arrived = self.poll();
-        let current = self
-            .latest
-            .as_ref()
-            .is_some_and(|g| g.time == time && g.sea == sea);
-        if !self.in_flight
-            && !current
-            && let Some(tx) = &self.requests
-        {
-            let recycle = self.spare.take();
-            self.in_flight = tx.send(Request { time, sea, recycle }).is_ok();
+        while self.sets.len() > 1 {
+            self.retire_oldest();
         }
+        if let Some(s) = self.shown.take() {
+            self.keep_spare(s.grids);
+        }
+        self.ask(sea, time, 0.0);
         arrived
+    }
+
+    /// For a smoothly running clock (the game window): takes finished evaluations, asks
+    /// for `sea` ahead of `time` by [`LEAD_TURNAROUNDS`] mean turnarounds at `rate`
+    /// simulated seconds per wall second, and makes [`SeaWorker::latest`] the grids at
+    /// exactly `time`, blended from the two finished sets around it (the nearest set when
+    /// the worker is late). Returns `true` when new grids arrived.
+    pub fn present(&mut self, sea: SeaState, time: f64, rate: f64) -> bool {
+        let arrived = self.poll();
+        self.ask(sea, time, rate);
+        self.compose(time);
+        arrived
+    }
+
+    /// Sends a request when the pacer wants one.
+    fn ask(&mut self, sea: SeaState, time: f64, rate: f64) {
+        let wall = self.wall();
+        let newest = self.sets.back().filter(|g| g.sea == sea).map(|g| g.time);
+        let Some(tx) = &self.requests else { return };
+        if let Some(want) = self.pacer.request(wall, time, rate, newest) {
+            let recycle = self.spare.pop();
+            if tx
+                .send(Request {
+                    time: want,
+                    sea,
+                    recycle,
+                })
+                .is_err()
+            {
+                self.pacer.cancel();
+            }
+        }
+    }
+
+    /// Makes `shown` the grids at `time`.
+    fn compose(&mut self, time: f64) {
+        // Keep one set at or before the shown time.
+        while self.sets.len() > 2 && self.sets[1].time <= time {
+            self.retire_oldest();
+        }
+        let times: Vec<f64> = self.sets.iter().map(|g| g.time).collect();
+        let Some((i, j, w)) = bracket(&times, time) else {
+            return;
+        };
+        let (a, b) = (&self.sets[i], &self.sets[j]);
+        let at = if i == j { a.time } else { time };
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.time == at && s.sea == b.sea)
+        {
+            return;
+        }
+        let mut out = match self.shown.take() {
+            Some(s) => s.grids,
+            None => self.spare.pop().unwrap_or_else(|| b.grids.clone()),
+        };
+        if !blend_grids(&mut out, &a.grids, &b.grids, w) {
+            out = b.grids.clone();
+        }
+        let cost = self.sets.back().map_or(Duration::ZERO, |g| g.cost);
+        self.shown = Some(SeaGrids {
+            time: at,
+            sea: b.sea,
+            grids: out,
+            cost,
+        });
     }
 
     /// Blocks up to `timeout` for the first grids (window start).
     pub fn wait_first(&mut self, timeout: Duration) {
-        if self.latest.is_some() || !self.in_flight {
+        if !self.sets.is_empty() || !self.pacer.busy() {
             return;
         }
         if let Ok(g) = self.results.recv_timeout(timeout) {
@@ -276,9 +485,15 @@ impl SeaWorker {
         }
     }
 
-    /// The newest grids.
+    /// The grids to show: after [`SeaWorker::present`] the blend at its time, else the
+    /// newest grids.
     pub fn latest(&self) -> Option<&SeaGrids> {
-        self.latest.as_ref()
+        self.shown.as_ref().or(self.sets.back())
+    }
+
+    /// Mean wall time from a request to its grids being taken (seconds).
+    pub fn turnaround(&self) -> f64 {
+        self.pacer.turnaround()
     }
 
     fn poll(&mut self) -> bool {
@@ -291,7 +506,7 @@ impl SeaWorker {
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    self.in_flight = false;
+                    self.pacer.cancel();
                     self.requests = None;
                     break;
                 }
@@ -301,9 +516,34 @@ impl SeaWorker {
     }
 
     fn accept(&mut self, g: SeaGrids) {
-        self.in_flight = false;
-        if let Some(old) = self.latest.replace(g) {
-            self.spare = Some(old.grids);
+        self.pacer.arrived(self.wall());
+        // Older than every set held: time went back (a new state), the others no longer
+        // apply. Otherwise in time order (a shorter lead can ask for an earlier time).
+        if self.sets.front().is_some_and(|f| g.time < f.time) {
+            while !self.sets.is_empty() {
+                self.retire_oldest();
+            }
+        }
+        let at = self
+            .sets
+            .iter()
+            .position(|s| s.time > g.time)
+            .unwrap_or(self.sets.len());
+        self.sets.insert(at, g);
+        while self.sets.len() > SEA_SETS {
+            self.retire_oldest();
+        }
+    }
+
+    fn retire_oldest(&mut self) {
+        if let Some(old) = self.sets.pop_front() {
+            self.keep_spare(old.grids);
+        }
+    }
+
+    fn keep_spare(&mut self, grids: FieldGrids) {
+        if self.spare.len() < 2 {
+            self.spare.push(grids);
         }
     }
 }
@@ -448,9 +688,9 @@ mod tests {
         }
         // Asking again for the same time sends nothing; a new time does.
         assert!(!w.update(sea, 12.5));
-        assert!(!w.in_flight);
+        assert!(!w.pacer.busy());
         w.update(sea, 13.0);
-        assert!(w.in_flight);
+        assert!(w.pacer.busy());
     }
 
     #[test]
@@ -471,5 +711,96 @@ mod tests {
         assert_eq!(f.sea_level, 12.0);
         assert!(f.validate().is_ok());
         assert!(sea.height(DVec2::new(3.0, 4.0)).is_finite());
+    }
+
+    /// Fake clock: frames at `fps` ± 15 % (3 % hitches of 30 ms), evaluations taking
+    /// `cost` ± 50 % (a loaded machine), the shown time running at `rate`. Returns the
+    /// fraction of frames whose grids are blended at exactly the shown time, and the
+    /// largest gap (wall seconds) between shown time and the grids' time.
+    fn fake_sea(fps: f64, cost: f64, rate: f64) -> (f64, f64) {
+        let mut seed = 7u64;
+        let mut rnd = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut pacer = SeaPacer::default();
+        let mut times: Vec<f64> = Vec::new();
+        let mut running: Option<(f64, f64)> = None; // (done at, time)
+        let (mut wall, mut exact, mut frames, mut worst) = (0.0, 0, 0, 0.0f64);
+        while wall < 20.0 {
+            let mut dt = (0.85 + 0.3 * rnd()) / fps;
+            if rnd() < 0.03 {
+                dt += 0.03;
+            }
+            wall += dt;
+            let shown = 100.0 + rate * wall;
+            if let Some((done, t)) = running
+                && done <= wall
+            {
+                pacer.arrived(wall);
+                let at = times.iter().position(|&s| s > t).unwrap_or(times.len());
+                times.insert(at, t);
+                if times.len() > SEA_SETS {
+                    times.remove(0);
+                }
+                while times.len() > 2 && times[1] <= shown {
+                    times.remove(0);
+                }
+                running = None;
+            }
+            if let Some(t) = pacer.request(wall, shown, rate, times.last().copied()) {
+                running = Some((wall + cost * (0.5 + rnd()), t));
+            }
+            if wall < 2.0 {
+                continue;
+            }
+            frames += 1;
+            let (i, j, _) = bracket(&times, shown).expect("sets");
+            if i != j || times[i] == shown {
+                exact += 1;
+            } else {
+                worst = worst.max((shown - times[i]).abs() / rate);
+            }
+        }
+        (f64::from(exact) / f64::from(frames), worst)
+    }
+
+    #[test]
+    fn requests_ahead_keep_the_shown_time_between_sets() {
+        for fps in [60.0, 144.0] {
+            for cost in [0.008, 0.02] {
+                for rate in [1.0, 8.0] {
+                    let (exact, worst) = fake_sea(fps, cost, rate);
+                    assert!(
+                        exact > 0.97,
+                        "{fps} Hz, {cost} s, ×{rate}: {exact} exact, worst {worst}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bracket_and_blend() {
+        assert_eq!(bracket(&[], 1.0), None);
+        assert_eq!(bracket(&[1.0, 2.0, 4.0], 0.5), Some((0, 0, 0.0)));
+        assert_eq!(bracket(&[1.0, 2.0, 4.0], 3.0), Some((1, 2, 0.5)));
+        assert_eq!(bracket(&[1.0, 2.0, 4.0], 9.0), Some((2, 2, 0.0)));
+        let mut params = OceanParams::new(SeaState::default());
+        for c in &mut params.cascades {
+            c.resolution = 16;
+        }
+        let field = WaveField::new(params, 7).unwrap();
+        let (a, b) = (field.evaluate(1.0, 1), field.evaluate(1.5, 1));
+        let mut out = field.new_grids();
+        assert!(blend_grids(&mut out, &a, &b, 0.25));
+        let (x, y, o) = (
+            a.cascades[1].displacement[5][1],
+            b.cascades[1].displacement[5][1],
+            out.cascades[1].displacement[5][1],
+        );
+        assert!((o - (0.75 * x + 0.25 * y)).abs() < 1e-5);
     }
 }

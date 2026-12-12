@@ -70,5 +70,6 @@ pub fn front_end_data(vfs: &Vfs, lang: &str) -> FrontEndData {
         realism,
         missions: list_single_missions(vfs, lang),
         game_running: false,
+        mission_summary: None,
     }
 }

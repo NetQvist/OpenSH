@@ -49,3 +49,11 @@ multiplayer later (`roadmap.md`).
 - Tests run world-scale code near the date line, the poles and far from the origin.
 - The renderer is already camera-relative `f32` and is exempt from the reproducibility
   rules.
+
+**Amendment (2026-12-12):** speed-ups that keep results bit-identical need only a
+bit-equality test: per-unit terms computed once per tick instead of per pair, conservative
+culling bounds checked on squared distances before the exact rule, and SIMD lanes that run
+the scalar operations in the same order per lane (`opensh_ocean`'s `sincos_turns4`,
+`SurfaceAt::height_slope4`; never a reordered reduction). A lower evaluation rate changes
+results and documents its bound (`sensors::HELD_RECHECK_TICKS`; `documentation/simulation.md`,
+"Performance").

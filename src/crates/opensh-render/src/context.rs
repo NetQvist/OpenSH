@@ -91,6 +91,16 @@ impl fmt::Display for AdapterSummary {
     }
 }
 
+/// The timestamp features the GPU timer needs, if the adapter has both.
+fn timestamp_features(adapter: &wgpu::Adapter) -> wgpu::Features {
+    let both = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+    if adapter.features().contains(both) {
+        both
+    } else {
+        wgpu::Features::empty()
+    }
+}
+
 /// wgpu instance, adapter, device and queue. Window-independent; surfaces are created from
 /// it later.
 #[derive(Debug)]
@@ -163,8 +173,10 @@ impl GpuContext {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("opensh device"),
-                // Optional: filtered `Rgba32Float` ocean grids (else `Rgba16Float`).
-                required_features: adapter.features() & wgpu::Features::FLOAT32_FILTERABLE,
+                // Optional: filtered `Rgba32Float` ocean grids (else `Rgba16Float`); GPU
+                // pass timing (`gpu_timer`, both timestamp features or neither).
+                required_features: adapter.features()
+                    & (wgpu::Features::FLOAT32_FILTERABLE | timestamp_features(&adapter)),
                 required_limits: adapter.limits(),
                 // Smaller memory blocks (8–64 MB device, 4–32 MB host instead of
                 // 128–256 / 64–128 MB): far less memory reserved but unused, which the process is

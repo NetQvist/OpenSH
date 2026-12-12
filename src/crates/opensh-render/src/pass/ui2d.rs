@@ -13,7 +13,9 @@ use crate::handle::Slots;
 use crate::mipmap::MipLevel;
 use crate::renderer::FrameStats;
 use crate::scene::{MAX_TEXTURE_SIZE, SceneError};
-use crate::ui2d::{EdgeParams, Packed, QuadRaw, Step, UiFrame, UiTextureHandle, UiTextureKind};
+use crate::ui2d::{
+    EdgeParams, Packed, QuadRaw, Step, UiCommand, UiFrame, UiTextureHandle, UiTextureKind,
+};
 
 /// The layer's format: linear, premultiplied, blendable.
 pub(crate) const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -96,6 +98,13 @@ pub(crate) struct Ui2dPass {
     /// The layer must be redrawn.
     dirty: bool,
     max_edge_len: u32,
+    /// The last frame given to [`Self::set`] (size and commands), kept so that the top
+    /// commands can be changed without it.
+    base: Option<(u32, u32, Vec<UiCommand>)>,
+    /// Commands drawn after the base frame's ([`Self::set_top`]; diagnostics panels).
+    top: Vec<UiCommand>,
+    /// The size of a layer of top commands alone (no base frame set).
+    top_size: (u32, u32),
 }
 
 impl Ui2dPass {
@@ -294,6 +303,9 @@ impl Ui2dPass {
             active: false,
             dirty: false,
             max_edge_len: limits.max_texture_dimension_2d,
+            base: None,
+            top: Vec::new(),
+            top_size: (0, 0),
         }
     }
 
@@ -432,9 +444,90 @@ impl Ui2dPass {
         }
     }
 
-    /// Prepares `frame` for drawing (or with `None` stops compositing). Returns `true`
-    /// when the layer texture was recreated (bind groups reading it must be rebuilt).
+    /// Prepares `frame` for drawing (or with `None` stops compositing), with the top
+    /// commands ([`Self::set_top`]) after its own. Returns `true` when the layer texture
+    /// was recreated (bind groups reading it must be rebuilt).
     pub fn set(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: Option<&UiFrame<'_>>,
+    ) -> Result<bool, RenderError> {
+        match frame {
+            Some(f) => match &mut self.base {
+                Some((w, h, commands)) => {
+                    (*w, *h) = (f.width, f.height);
+                    commands.clear();
+                    commands.extend_from_slice(f.commands);
+                }
+                None => self.base = Some((f.width, f.height, f.commands.to_vec())),
+            },
+            None => self.base = None,
+        }
+        self.prepare(device, queue)
+    }
+
+    /// Sets the commands drawn over every following frame's own (a `width`×`height`
+    /// layer of them alone while no frame is set); empty removes them.
+    pub fn set_top(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        (width, height): (u32, u32),
+        top: &[UiCommand],
+    ) -> Result<bool, RenderError> {
+        self.top.clear();
+        self.top.extend_from_slice(top);
+        self.top_size = (width, height);
+        self.prepare(device, queue)
+    }
+
+    /// The base frame with the top commands after it.
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<bool, RenderError> {
+        let base = self.base.take();
+        let result = match &base {
+            Some((w, h, commands)) if self.top.is_empty() => self.set_frame(
+                device,
+                queue,
+                Some(&UiFrame {
+                    width: *w,
+                    height: *h,
+                    commands,
+                }),
+            ),
+            Some((w, h, commands)) => {
+                let merged: Vec<UiCommand> = commands.iter().chain(&self.top).copied().collect();
+                self.set_frame(
+                    device,
+                    queue,
+                    Some(&UiFrame {
+                        width: *w,
+                        height: *h,
+                        commands: &merged,
+                    }),
+                )
+            }
+            None if !self.top.is_empty() => {
+                let top = std::mem::take(&mut self.top);
+                let r = self.set_frame(
+                    device,
+                    queue,
+                    Some(&UiFrame {
+                        width: self.top_size.0,
+                        height: self.top_size.1,
+                        commands: &top,
+                    }),
+                );
+                self.top = top;
+                r
+            }
+            None => self.set_frame(device, queue, None),
+        };
+        self.base = base;
+        result
+    }
+
+    fn set_frame(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

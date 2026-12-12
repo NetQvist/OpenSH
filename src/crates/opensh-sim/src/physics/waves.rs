@@ -7,8 +7,8 @@
 //! slope (roll). Each drives a second-order hull response (natural period from the class's
 //! mass, dimensions and centre of gravity; damping ratio per motion), scaled by the data's
 //! `Waves amplitude` and attenuated with depth by `Waves attenuation`. The points are
-//! sampled at 4 Hz ([`SAMPLE_TICKS`]) for the time of the next sample and interpolated
-//! linearly between samples; the response integrates every tick. Units far from the player
+//! sampled at 4 Hz ([`SAMPLE_TICKS`]) for the time of the next sample (the three stations
+//! in one SIMD pass, `SurfaceAt::height_slope4`) and interpolated linearly between samples; the response integrates every tick. Units far from the player
 //! ([`DETAIL_RANGE`]) and boats too deep for visible motion ([`MIN_MOTION`]) are not
 //! sampled: their motion dies out with the hull's own damping. Plain `f64` in unit order,
 //! sea queries bit-reproducible (ADR 0015): deterministic.
@@ -327,12 +327,15 @@ fn excite(at: &SurfaceAt<'_>, hull: &HullResponse, body: &Body, ahead: f64) -> E
     let stbd = DVec2::new(heading.cos(), heading.sin());
     let half_station = STATION * hull.length;
     let c = DVec2::new(centre.x, centre.z);
-    // Height and the surface's downward slope to starboard at [aft, mid, fore].
-    let [aft, mid, fore] = [-1.0, 0.0, 1.0].map(|s| {
-        let sample = at.sample_reference(c + fwd * (s * half_station));
-        let slope = DVec2::new(f64::from(sample.slope.x), f64::from(sample.slope.y));
-        (f64::from(sample.height), -slope.dot(stbd))
-    });
+    // Height and the surface's downward slope to starboard at [aft, mid, fore], the three
+    // points in one pass over the components (bit-identical to three full samples).
+    let [aft, mid, fore] = [-1.0, 0.0, 1.0].map(|s| c + fwd * (s * half_station));
+    let [aft, mid, fore, _] = at
+        .height_slope4([aft, mid, fore, mid])
+        .map(|(height, slope)| {
+            let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y));
+            (f64::from(height), -slope.dot(stbd))
+        });
     Excitation {
         heave: (aft.0 + 2.0 * mid.0 + fore.0) / 4.0,
         pitch: ((fore.0 - aft.0) / (2.0 * half_station)).atan(),

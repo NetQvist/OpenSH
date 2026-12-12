@@ -10,6 +10,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_campaign::career::{Career, CareerData};
 use opensh_formats::menu::ItemId;
+use opensh_sim::mission::debrief::Debriefing;
+use opensh_sim::mission::script::{CrewCount, MissionStatus, ObjectiveStatus};
 use opensh_sim::realism::{Preset, Realism, RealismSettings};
 use opensh_ui::Ui;
 use opensh_ui::draw::DrawList;
@@ -18,6 +20,7 @@ use opensh_ui::placement::Viewport;
 use opensh_ui::screens::career::{
     CareerLaunch, CareerOffice, PatrolHistory, SavedCareer, careers_dir, set_careers_dir,
 };
+use opensh_ui::screens::debrief::{Debrief, DebriefModel, ObjectiveState};
 use opensh_ui::screens::frontend::MainMenu;
 use opensh_ui::screens::{Action, FrontEndData, Input, MissionLaunch, ScreenStack};
 use opensh_ui::settings::{RealismModel, Settings};
@@ -66,6 +69,34 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
         own_weather: true,
         patrol: None,
     })
+}
+
+/// The debriefing page's model from the simulation's [`Debriefing`]
+/// (`documentation/game.md`, "Debriefing"): accomplished when the status is; ended (no
+/// "Continue mission") once the mission has an end reason (the boat lost, or left); the
+/// tons and units rounded to whole numbers; the crew as (healthy, wounded, dead).
+pub fn debrief_model(d: &Debriefing) -> DebriefModel {
+    let state = |s: ObjectiveStatus| match s {
+        ObjectiveStatus::Incomplete => ObjectiveState::Incomplete,
+        ObjectiveStatus::Complete => ObjectiveState::Complete,
+        ObjectiveStatus::Failed => ObjectiveState::Failed,
+    };
+    let whole = |v: f64| v.max(0.0).round() as i64;
+    let [a, b, c] = d.tonnage_sunk.values().map(whole);
+    let [e, f, g] = d.units_lost.values().map(whole);
+    let crew = |c: CrewCount| (c.healthy, c.wounded, c.dead);
+    DebriefModel {
+        title: d.title.clone(),
+        accomplished: d.status == MissionStatus::Accomplished,
+        ended: d.end.is_some(),
+        objectives: d
+            .objectives
+            .iter()
+            .map(|o| (o.name.clone(), o.primary, state(o.status)))
+            .collect(),
+        numbers: [a, b, c, e, f, g],
+        crew: [crew(d.crew_start), crew(d.crew_end)],
+    }
 }
 
 /// Traffic radius of a career patrol (map metres; the `--radius-km` default).
@@ -356,6 +387,7 @@ impl FrontEnd {
             realism,
             missions,
             game_running,
+            mission_summary: None,
         };
         let stack = ScreenStack::new(&mut ui, data, Box::new(MainMenu));
         Ok(FrontEnd {
@@ -371,10 +403,22 @@ impl FrontEnd {
     }
 
     /// Back to a fresh main menu (GO TO GAME when `game_running`); the settings stay.
-    pub fn main_menu(&mut self, game_running: bool) {
+    /// `summary`: the running mission's debriefing as it stands, opened by EXIT GAME.
+    pub fn main_menu(&mut self, game_running: bool, summary: Option<DebriefModel>) {
         let mut data = std::mem::take(&mut self.stack.data);
         data.game_running = game_running;
+        data.mission_summary = summary.filter(|_| game_running);
         self.stack = ScreenStack::new(&mut self.ui, data, Box::new(MainMenu));
+        self.loading = None;
+    }
+
+    /// The debriefing page (`Page final`) for `model` alone: its Exit goes to the main menu
+    /// ([`Action::EndMission`]), its Continue (a mission not ended) back to the game.
+    pub fn debrief(&mut self, model: DebriefModel) {
+        let mut data = std::mem::take(&mut self.stack.data);
+        data.game_running = !model.ended;
+        data.mission_summary = None;
+        self.stack = ScreenStack::new(&mut self.ui, data, Box::new(Debrief::new(model)));
         self.loading = None;
     }
 
@@ -647,6 +691,70 @@ pub fn run_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debriefing_to_page_model() {
+        use opensh_sim::mission::debrief::{DebriefObjective, SideTotals};
+        use opensh_sim::mission::script::EndReason;
+        let objective = |name: &str, primary, status| DebriefObjective {
+            name: name.into(),
+            primary,
+            status,
+            renown: 100.0,
+        };
+        let mut d = Debriefing {
+            title: "Battleship".into(),
+            status: MissionStatus::Accomplished,
+            end: None,
+            elapsed: 600.0,
+            objectives: vec![
+                objective("Sink it", true, ObjectiveStatus::Complete),
+                objective("Come home", false, ObjectiveStatus::Incomplete),
+                objective("Spare", false, ObjectiveStatus::Failed),
+            ],
+            kills: Vec::new(),
+            tonnage_sunk: SideTotals {
+                allied: 29_149.6,
+                axis: 0.0,
+                neutral: 0.4,
+            },
+            units_lost: SideTotals {
+                allied: 2.0,
+                axis: 1.0,
+                neutral: 0.0,
+            },
+            crew_start: CrewCount {
+                healthy: 23,
+                wounded: 0,
+                dead: 0,
+            },
+            crew_end: CrewCount {
+                healthy: 20,
+                wounded: 2,
+                dead: 1,
+            },
+            renown: 100.0,
+        };
+        let m = debrief_model(&d);
+        assert_eq!(m.title, "Battleship");
+        assert!(m.accomplished);
+        assert!(!m.ended, "still running: Continue offered");
+        assert_eq!(m.numbers, [29_150, 0, 0, 2, 1, 0]);
+        assert_eq!(m.crew, [(23, 0, 0), (20, 2, 1)]);
+        assert_eq!(
+            m.objectives,
+            vec![
+                ("Sink it".into(), true, ObjectiveState::Complete),
+                ("Come home".into(), false, ObjectiveState::Incomplete),
+                ("Spare".into(), false, ObjectiveState::Failed),
+            ]
+        );
+        d.status = MissionStatus::BoatLost;
+        d.end = Some(EndReason::BoatLost);
+        let m = debrief_model(&d);
+        assert!(!m.accomplished);
+        assert!(m.ended);
+    }
 
     #[test]
     fn script_syntax() {

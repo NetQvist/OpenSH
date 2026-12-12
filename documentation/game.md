@@ -33,6 +33,8 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--config <file>` | the user settings file (see "Settings file"); headless runs read one only when given |
 | `--campaign`, `--date <YYYY-MM-DD[THH:MM]>`, `--at <lat>N\|S,<lon>E\|W`, `--boat <class>`, `--radius-km <km>` | campaign patrol (see "Campaign patrol"): start time (default 1941-06-01T12:00), position (default 47.5N,5W), boat class (default `SSTypeVIIC`), traffic radius (default 200 km) |
 | `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
+| `--perf-overlay` | show the performance overlay (window: Ctrl+Shift+F12 toggles it; headless: drawn over the `--screenshot` after 30 timed frames of it); see "Performance overlay" |
+| `--perf-log <file.csv>` | window: write one CSV row of timings per frame (a path outside the repository); see "Performance overlay" |
 | `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
 | `--spotting <kind>[:hover\|:ticked]` | headless: show the contact dialog (warship, merchant, submarine, aircraft) in the screenshot, with the pointer on its first line or its tick box ticked |
 | `--seed N` | simulation seed (default 1; also seeds the waves) |
@@ -42,6 +44,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--script "<orders>"` | scripted orders (headless and window), see below |
 | `--screenshot <png\|jpg>` | headless: render the final state with the HUD (alone: at tick 0) |
 | `--dump <file>` | write the state dump to a file instead of stdout |
+| `--debrief <image>` | end the mission after the run, print its debriefing and render the debriefing page (missions with a script; "Debriefing") |
 | `--view external\|bridge\|periscope`, `--look <deg>`, `--zoom` | start camera; `--look` is relative to the bow |
 | `--station <name>` | start station of the original HUD (overrides `--view`): `command-room`, `command-aft` (the command room's second spot, Shift+F2), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
 | `--overlay-hud` | the interim text HUD instead of the original's HUD and station pages (a debugging aid) |
@@ -73,7 +76,18 @@ game, all on one renderer and one sound output.
   `data/Sound/Music`, `notes/formats/music-cfg.md`), played looping through
   `MusicPlayer::play_file` when a menu opens and through the loading screen; the
   situation music takes over in the game by the config's timing. Game sounds stop while a
-  menu shows (`GameAudio::enter_menu`, `update_menu`).
+  menu shows (`GameAudio::enter_menu`, `update_menu`). Playing a file (the menu track)
+  forgets the situation asked for (`MusicPlayer::play_file`), so a mission's battle music
+  never comes back over the menu, and the menu track plays at full volume even when the
+  game was left above the music's compression limit.
+- **Leaving a mission** (Exit To Menu on the debriefing, the boat-lost debriefing's
+  exit, a new mission started from the menu, the career patrol's end): the whole mission
+  goes (`Shell::leave_game`; `documentation/architecture.md`, "Mission lifetime"): the
+  simulation thread is stopped and joined, the event log, radio, maps, effects, fires,
+  debris, crews, station, camera and time compression go with the game; the HUD is kept
+  loaded with its state reset; the sound stops every mission sound and returns to the
+  menu track (`GameAudio::stop_mission`). The next mission starts as from a fresh
+  program start: compression ×1, the command room, its own music (Begin).
 - **Actions**: `StartMission(MissionLaunch)` ends a running mission and loads the chosen
   one: the mission file with the launch's realism switches (`SimState::set_realism`;
   the boat list's configuration year is logged, not applied: the simulation fits the boat
@@ -174,10 +188,16 @@ it at start and writes it on every `SettingsChanged`; headless runs read it only
 - **Main thread** (`window.rs`): winit events, input → `Order`s over the channel, drains
   the published snapshots each frame and renders. Orders given while paused apply when
   time runs again.
-- **Interpolation** (`interp.rs`): the main thread keeps the last two snapshots and shows
-  the newest one a publish interval late, interpolating poses (positions linearly in
-  `f64`, angles the short way round) over the measured interval between arrivals. No
-  extrapolation; nothing shared mutably between the threads.
+- **Interpolation** (`interp.rs`): a display clock gives the simulation time shown each
+  frame; poses are interpolated (positions linearly in `f64`, angles the short way round)
+  between the two held snapshots around it. The clock advances by the frame's wall time ×
+  the published rate (`effective`; 0 paused), 10 % faster or up to 50 % slower to stay a
+  delay behind the snapshots' timeline (the upper envelope of `tick time − rate × arrival`,
+  since snapshots can arrive late but never early): one mean publish interval plus the
+  worst recent lateness (decaying over 30 s), at most 0.3 s. It never goes back or steps
+  (except forward after a 0.5 s stall, or a new state), never passes the newest snapshot
+  (no extrapolation). Poses, the sea, effects, propellers and sound all use it
+  (`documentation/architecture.md`, "Display time").
 - **Headless** runs (`headless.rs`, `session.rs`) step the same `opensh_sim::step` directly
   on the calling thread: deterministic for a given seed and script.
 
@@ -269,7 +289,10 @@ already is).
     moved from the unit's reference point to the wake's own point by the offset turned to
     the sample's heading; a unit that jumps more than 30 m beyond twice its speed since
     the last sample, or a sample from a later time, starts a new trail, so no foam band
-    joins an old place to a new one); the wake foam pattern is the data's
+    joins an old place to a new one; a stopped unit, a removed one or one no longer
+    reported frees its trail; a spent torpedo's trail (hit, ran out, sank) stays as a
+    bubble wake with speed 0 at its end point, fading from its oldest end, and is freed
+    90 s after the end, `TORPEDO_TRAIL_LIFETIME`, *open value*); the wake foam pattern is the data's
     `Misc/foam01.tga` (`opensh_app::foam::apply`, once per data set, window and headless);
     effects particles stay on (the hull wash of surface hulls is particles);
   - hits: `TorpedoHit` → a big water column at the hit (strength 2.5) and two more 14 m
@@ -291,8 +314,9 @@ already is).
   - burning oil on the sea (`UnitView::burning_oil`, `simulation.md` "Fires"): fire
     emitters (`SmokeKind::Fire`) at the sea surface, one per 15 m of the patch's radius, at
     most three (the centre and seeded points at 0.55 of the radius), each `0.6 × radius / n`
-    wide (3–8 m; *our fit* to the observed fire on the water: one tall column), density the patch's intensity; drawn while the patch burns, after the
-    ship has gone (`oil_fires`).
+    wide (3–8 m; *our fit* to the observed fire on the water: one tall column) × √intensity
+    (the flames shrink as it dies down), density the patch's intensity; drawn while the
+    patch burns, after the ship has gone, about 4 min in all (`oil_fires`).
   Window: wind from the sea state; headless: the same, built at the final tick (the log
   line "effects: N wakes, N bursts, N smoke sources").
 - **Sinking ships** (`sinking.rs`, renderer `set_ships`, `rendering.md` "Sinking ships"):
@@ -356,13 +380,16 @@ already is).
     overrides the speed. Seed: the simulation's seed. The field is rebuilt
     (`WaveField::set_sea_state`, same random numbers) when the requested sea state changes;
     today the weather is fixed for a mission.
-  - Time: the simulation time of what is shown, i.e. between the two interpolated
-    snapshots (`tick / 20` seconds), so waves move at the time compression's rate.
+  - Time: the display clock's simulation time (`interp.rs`), so waves move at the time
+    compression's rate.
   - Window: a worker thread (`SeaWorker`, thread "sea") runs `evaluate_into` with half the
-    cores (1–8; the result does not depend on it). Each frame takes the newest finished
-    grids and asks for the current time if no request is running, so the sea is at most one
-    evaluation (≈ 7 ms) behind; grid buffers are recycled. Before the first frame the window
-    waits up to 5 s for the first grids.
+    cores (1–8; the result does not depend on it). `SeaWorker::present` asks for grids
+    ahead of the shown time (`SeaPacer`: 3 mean or 2.2 worst recent turnarounds ahead,
+    request times at least a fifth of that apart) and each frame blends the two finished
+    sets around the shown time (`blend_grids`, per texel, about 1 ms), so the sea is at the
+    exact shown time every frame; only a worker later than the lead holds the nearest set.
+    At most 8 sets are held; buffers are recycled. Before the first frame the window waits
+    up to 5 s for the first grids. The viewer keeps `SeaWorker::update` (newest grids).
   - Headless: `sea::evaluate` synchronously at the exact final tick, so screenshots are
     deterministic.
   - Every frame `Renderer::set_ocean` gets the grids with `origin` = the render frame's
@@ -441,8 +468,11 @@ already is).
   - attack (F3) and observation (`O`) periscope: at the head of that periscope, which rises
     and falls with its mast (`PeriscopeView::head_above_reference`,
     `session::periscope_camera_height`, every frame): fully raised 1 m above the water at the
-    class's periscope depth, under water when lowered or deeper; the own boat hidden; UZO (`U`): the bridge
-    eye (below), own boat drawn. Optics, fields and zoom levels: "Periscope and TDC".
+    class's periscope depth, under water when lowered or deeper (the camera then sits under
+    the sea level: the under-water look, "Under water" in `rendering.md`); the own boat is
+    drawn (its deck, bow, stern and wake when looking fore or aft, as in the original:
+    owner's report, 2026-12-12); UZO (`U`): the bridge eye (below), own boat drawn (hidden
+    only for a model without a UZO mount, whose eye would sit inside the tower). Optics, fields and zoom levels: "Periscope and TDC".
   - deck gun (F10) and flak (F11): first person at the gun's camera dummy (below);
     `Tab` or the wheel step the zoom. Horizon level, the eye rides with the boat's pose
     and with the gun: the gun looked from trains and elevates to the view (at its own
@@ -556,6 +586,7 @@ kept where the function exists. F1 shows the list in the window.
 | Shift+`H` | active sonar ping along the view bearing (sent even if the boat has no sonar; the snapshot does not say) | new |
 | F7 | crew and damage screen (below; again or Esc: close) | yes (crew management) |
 | Shift+F12 | debug marker poles on / off | new |
+| Ctrl+Shift+F12 | performance overlay on / off (also in the menus) | new (F12, Ctrl+F12 and Shift+F12 are bound in the command tables of all three sets, Ctrl+Shift+F12 in none) |
 | Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
 | Backspace or Pause | pause | yes (Backspace) |
 | `\` or Numpad `*` | sound off / on (message in the log) | new (both keys are unbound in the stock command table, `notes/content/rules-commands.md`) |
@@ -744,7 +775,8 @@ original stock game (2026-12-12; `notes/observed/torpedo-camera.md`, `sinking.md
   tonemapped frame) every frame. Under it: nothing on the 3D stations; on the optics black
   around the page's opening and a circular mask in it (periscopes), the 3D view showing
   through; on the maps and the crew screen OpenSH's own image (the map raster, the crew
-  screen) as a texture, redrawn at the HUD interval. The navigation and attack map pages
+  screen) as a texture, redrawn at the HUD interval and at once after input (handed to
+  the renderer without a copy, `GameHud::set_under_image`). The navigation and attack map pages
   (tool buttons, the TDC dials) lie over our chart; the crew page (`Page barracks`) shows
   the crew model (see "Pages"; OpenSH's crew screen only for a boat without one). The
   recognition manual (our pages, when the original book lacks the class) and the F1 list
@@ -777,8 +809,11 @@ original stock game (2026-12-12; `notes/observed/torpedo-camera.md`, `sinking.md
   radio messages, K captain's log; X raises/lowers the snorkel, Page Up/Down raise/lower
   the station's periscope a step (Ctrl: all the way; Shift: volume), the HUD lever raises
   a lowered one fully and lowers a raised one; the periscope stations show the original's
-  cover over the view unless their periscope is raised, working and clear of the water
-  (`game_hud::optic_open`), Esc closes a 2D page before opening the menu. The command
+  cover (black) over the view while their periscope is lowered or out of action (observed:
+  black before the scope rose, `notes/observed/stations.md`); once it leaves the well the
+  view shows, from the head's real height: water while the head is under (rising, a wave
+  over it, or the boat deeper than periscope depth; *open value*), the world above once it
+  clears the surface (`game_hud::optic_open`, `mast_shows`), Esc closes a 2D page before opening the menu. The command
   room and radio room show the boat's interior (see "Interiors"; a boat without the room
   keeps the external camera and the log says so once); the deck and flak gun look from
   the gun (see "Cameras"). The UZO page gets the engine-drawn reticle, the scrolling
@@ -941,8 +976,11 @@ mask (opaque outside, a dark band inside the rim) is composited under the overla
 (1°/5°/10° ticks as space allows, labels every 10°), the reticle (horizontal ruler with the
 graduations, labels in degrees; ticks on the centre post for heights), the readout "BRG
 true, REL relative, zoom" under it, brackets on the locked contact, and the stadimeter line
-while measuring. Dark with a note when the periscope is lowered, out of action or its head
-under water, or the UZO is used submerged. With a lock the optic follows the target (from the interpolated poses);
+while measuring. Dark with a note when the periscope is lowered or out of action, or the
+UZO is used submerged; a raised head under water shows the water (the under-water look)
+with the note "periscope head under water" (`periscope::awash_note`; the sensor side,
+`PeriscopeView::sees`, is blind then too). A head 2 m under lowers the scope
+(`AUTO_LOWER_SUBMERGENCE`), so deeper the view goes black. With a lock the optic follows the target (from the interpolated poses);
 turning it is then ignored until unlocked.
 
 **Lock.** `L` (or LOCK) locks the TDC (`TdcCommand::Lock`) on the live ship or submarine
@@ -1074,10 +1112,19 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   below (bilinear 200 m mask with the cells' vector coastlines as a faint ink, *ours*).
   `Map2` (233 MB) is read on a thread when first needed (`Map1` meanwhile); cells load
   nearest first within 12 ms per redraw. Land/ink come from 256-pixel tiles cached per
-  scale (at most 320 tiles), so a pan reuses them; the composed chart is cached until the
-  view, page rectangle or goal changes. Costs (release, 1280 × 720, everything loaded):
-  35 ms (rasters) to 85-205 ms (cells, first draw) per full redraw; a cached frame only
-  copies the image.
+  scale (at most 320 tiles; missing tiles are rendered on several threads), so a pan
+  reuses them. The chart is built in two layers (*ours*): the paper times the tints (row
+  bands on several threads, the tints of each relief byte worked out once) and, over it,
+  the marks (naval grid, prime meridian and equator, labels, patrol area, places) on a
+  transparent layer drawn for one camera. The composed chart is cached until the view,
+  page rectangle or goal changes. While the chart is dragged the marks layer moves with
+  it by whole pixels and is redrawn at most every 250 ms (`MARKS_REFRESH`) and once the
+  drag ends; meanwhile the map reports itself incomplete, so the window draws it again.
+  The grid's three line layers are kept while the map is open and cleared only where
+  lines lay (`map_grid::GridScratch`). The overlays (tracks, contacts, course, drawings,
+  tools, frame) are drawn over a copy of the cached chart at each redraw. The layered
+  chart differs from the earlier single-pass one by at most one level in about 0.2–6 %
+  of the pixels (rounding of the marks layer). Costs: `architecture.md`, "Memory" (map redraws).
 - **Naval grid** (`map_grid.rs`, `opensh_campaign::grid`, `cells_in`/`squares_in`; AN
   irregular as seen in game): one-pixel dark green lines (40/108/80) at 25 % between the
   two-digit squares, 48 % between blocks, solid on the large squares' outlines (each edge
@@ -1299,13 +1346,95 @@ hidden once the mission has ended) and the second button relabelled "Exit To Men
 in the observed single-mission summary (`notes/observed/front-end-menus.md`). Continue sends
 `ResumeGame`; Exit goes to the main menu with no mission running.
 
-Not wired yet: the window does not open the page (on leaving a mission through the menu, or
-when the boat is lost) and does not show mission messages in the message log; the sim thread
-would publish `Debriefing::of` with the snapshot, or the menu would build it on Escape. Until
-then the data is reachable through the state (headless runs, tests).
+The game (`menu::debrief_model` turns a `Debriefing` into the page's `DebriefModel`:
+accomplished when the status is, ended once there is an end reason, tons and units rounded,
+crew as healthy/wounded/dead):
+
+- The simulation thread publishes `Debriefing::of(state, None)` with every snapshot
+  (`Published::mission`; `None` without a script, so career patrols keep their own report).
+- Leaving: Escape opens the main menu as before; over a running mission with a script its
+  EXIT GAME opens the debriefing (the page observed on leaving a mission, with "Continue
+  mission" and "Exit To Menu"; reaching it through EXIT GAME is *ours*: the data's in-game
+  pages offer no mission exit the game uses). Continue goes back to the paused game; Exit To
+  Menu ends the mission (`Action::EndMission`: the game is released and its debriefing,
+  ended `Quit`, is logged) and shows the main menu. An accomplished or failed mission plays
+  on until the player leaves this way.
+- The boat lost: the debriefing opens by itself 8 s (wall time, *ours*) after the loss is
+  published, without Continue; Exit To Menu (or Escape) ends the mission.
+- Message log (`EventLog::mission_lines`): a mission message is the radio man's
+  `RA: Radio Message Received` (string 4191; observed line) followed by `RA: <text>`
+  (*ours*), and the text also goes to the radio messages page with the radio man's code; an
+  objective shown is `Mission objectives: <name>` (2719), completed or failed
+  `<name> - Complete|Failed` (580, 581, as the page lists it); the mission accomplished
+  `Primary Objectives Completed` (4215), failed `Mission failed` (no data string). The
+  log's colours are its own (newest line orange); objective and status lines have no
+  officer code.
+- Attention: mission messages and the mission accomplished or failed drop time compression
+  to the data's `RadioReport` (8; 1 for a message marked critical, *guess*;
+  `documentation/simulation.md`, "Attention").
+- Headless: `--debrief <image>` ends the mission after the run (`Quit`, unless the boat was
+  lost), prints `to_text()` and renders the page at `--width`×`--height`, e.g.
+  `cargo run --release -p opensh -- --data ../assets/stock --mission
+  "data/SingleMissions/English/Barham/Barham.mis" --seconds 60 --debrief out.jpg`.
+- Tests: `menu::tests::debriefing_to_page_model`, the page's screen test, and
+  `tests/real_debrief.rs` (`python tools/test.py area debrief`: the battleship mission won
+  with scripted torpedo hits fills the model and the page on the stock layout; the harbour
+  mission, its warship tonnage credited to the player's record (the file holds only the
+  boat), sends its message, which drops time compression and reaches the log).
+
+## Performance overlay
+
+`perf.rs`; for the owner to see what is heavy when the game lags, and to send a log.
+Ctrl+Shift+F12 (window, menus included) or `--perf-overlay` shows a small panel at the top
+right (8×8 text, doubled from 1440 lines up; 40 columns, so it fits 4:3 to 21:9), redrawn
+four times a second:
+
+- **FPS and frame time** (start to start of the window frames): mean, 95th percentile and
+  worst over the last 5 s, and a graph of the last frames (one bar each, newest right,
+  0–50 ms; lines at 60 and 30 FPS; green, yellow above 16.9 ms, red above 34.5 ms).
+- **CPU frame by stage**, mean and worst over the last 2 s (`perf::Stage`, exclusive:
+  nested stages are not counted in their parent, and the stages add up to the frame):
+  `sim` (taking the simulation's snapshots and events, script orders), `hud_build` (the
+  HUD's draw list), `audio`, `world` (unit models, ships, guns, crews, draw list),
+  `land` (terrain and harbours), `effects`, `sea` (wave grids to the GPU), `hud_upload`
+  (the HUD and the screens under it to the renderer), `map` (the map image, while a map
+  is open), `render` (split into `gpu wait`: waiting for the swap-chain image, i.e. the GPU
+  or the display's refresh; `encode`: recording the frame; `present`: submitting and
+  presenting), `other` (everything else on the main thread).
+- **GPU frame** and time per pass (shadow, forward, effects, precip, exposure, bloom, ui,
+  tonemap) from timestamp queries, a frame or two old; "no timestamp queries" where the
+  device lacks them (`rendering.md`, "GPU timing").
+- **Simulation**: mean tick time and ticks per second on the simulation thread, snapshot
+  capture time, the time compression asked for and achieved (or "paused").
+- **Draws**: draw calls, instances, triangles, shadow draw calls, interface draw calls,
+  particles of the last frame.
+- **Memory (MB)**, sampled once a second: private bytes, the HUD's images on the GPU,
+  wgpu's allocated / reserved GPU memory, and in a `memtrack` build the heap and its six
+  largest subsystems (`architecture.md`, "Memory").
+
+`--perf-log <file.csv>` writes one row per window frame (also with the overlay hidden),
+times in ms and memory in MB: `time_s, frame_ms, cpu_ms`, one `<stage>_ms` column per
+stage, `gpu_wait_ms, encode_ms, present_ms`, `gpu_<pass>_ms` per pass and `gpu_total_ms`
+(empty without timestamp queries), `draw_calls, instances, triangles, shadow_draw_calls,
+ui_draw_calls, particles`, `sim_tick_ms, sim_ticks_per_s, sim_snapshot_ms` (per panel
+interval), `compression, effective, paused`, `private_mb, gpu_allocated_mb,
+gpu_reserved_mb, hud_textures_mb` (per second). Example:
+
+```
+cargo run --release -p opensh -- --data ../assets/oae --campaign --perf-overlay --perf-log ../../opensh-perf.csv
+```
+
+Cost: off, each stage boundary is one relaxed atomic load and nothing is recorded; on,
+two clock reads per boundary, a 400 × 300 panel drawn and uploaded four times a second
+and the timestamp queries.
 
 ## Tests
 
+- `opensh` unit tests `perf::tests`: the ring buffer, the mean / 95th / worst summary,
+  exclusive nested stage scopes, the panel size and the CSV header's column count.
+  Headless still with the overlay: `cargo run --release -p opensh -- --data ../assets/stock
+  --seconds 5 --perf-overlay --screenshot <out.jpg>` (`--width`/`--height` 1024×768,
+  1920×1080 and 2560×1080 for 4:3, 16:9 and 21:9).
 - `tests/real_weapon_models.rs` (`#[ignore]`, stock/OAE/GWX, each skipped when its root
   is unset): every torpedo class has its library model (5-9 m along Z, origin inside the
   body, screws aft on the body's axis); every depth charge and hedgehog bomb of the ASW

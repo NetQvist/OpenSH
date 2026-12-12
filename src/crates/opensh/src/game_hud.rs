@@ -830,17 +830,25 @@ pub fn station_scope(station: Station) -> Scope {
     }
 }
 
-/// Whether the station's optic shows the world: at a periscope station only while that
-/// periscope is raised with its head above the water and working
-/// (`PeriscopeView::sees`); the other optics always (the UZO's own blind reason is drawn
-/// by `periscope::blind_reason`).
+/// Whether the station's optic shows the world: at a periscope station while that
+/// periscope is working and out of its well (any share raised; lowered it is black, as
+/// observed by an agent playing the original stock game, `notes/observed/stations.md`). A
+/// raised head under the water still shows the world, seen from the head's real height
+/// under the surface (`periscope::awash_note`; *open value*); the other optics always (the
+/// UZO's own blind reason is drawn by `periscope::blind_reason`).
 pub fn optic_open(station: Station, player: Option<&PlayerView>) -> bool {
     match (station, player) {
         (Station::AttackPeriscope | Station::ObsPeriscope, Some(p)) => {
-            p.periscopes[station_scope(station).index()].sees
+            mast_shows(&p.periscopes[station_scope(station).index()])
         }
         _ => true,
     }
+}
+
+/// Whether a periscope's optic shows the world ([`optic_open`]): working and not lowered,
+/// whatever its head's height (under the water: the under-water view, not black).
+pub fn mast_shows(mast: &opensh_sim::sensors::periscope::PeriscopeView) -> bool {
+    mast.working && mast.extension > 0.0
 }
 
 /// The camera of a 3D station (`None` for the 2D screens). F12 is the free camera
@@ -1176,6 +1184,11 @@ impl GameHud {
 
     /// Sets (or clears) the image drawn under the HUD for [`Under::Image`].
     pub fn set_under(&mut self, renderer: &mut Renderer, image: Option<&RgbaImage>) {
+        self.set_under_image(renderer, image.cloned());
+    }
+
+    /// [`Self::set_under`] with the image handed over (no copy of a full-screen image).
+    pub fn set_under_image(&mut self, renderer: &mut Renderer, image: Option<RgbaImage>) {
         if let Some((old, ..)) = self.under.take() {
             renderer.remove_ui_texture(old);
         }
@@ -1185,7 +1198,7 @@ impl GameHud {
         let level = MipLevel {
             width: img.width,
             height: img.height,
-            pixels: img.pixels.clone(),
+            pixels: img.pixels,
         };
         match renderer.add_ui_texture(std::slice::from_ref(&level)) {
             Ok(h) => self.under = Some((h, img.width, img.height)),
@@ -1329,13 +1342,23 @@ impl GameHud {
         result.context("setting the HUD layer")
     }
 
+    /// Bytes of the interface textures on the GPU (all mip levels).
+    pub fn texture_bytes(&self) -> usize {
+        self.gpu.bytes()
+    }
+
     /// Frees the GPU images of the map and the mask (the interface textures stay with the
-    /// renderer for the next mission).
+    /// renderer for the next mission) and resets the HUD's state for the next mission.
     pub fn release(&mut self, renderer: &mut Renderer) {
         self.set_under(renderer, None);
         if let Some(m) = self.mask.take() {
             renderer.remove_ui_texture(m);
         }
+        // The next mission gets the HUD as loaded: no page, dialog, scroll position, dial
+        // or slide of this one (the interface's textures and fonts stay loaded).
+        self.hud = Hud::new(&self.ui);
+        self.commands.clear();
+        self.event_cam = None;
     }
 }
 
@@ -1343,6 +1366,41 @@ impl GameHud {
 mod tests {
     use super::*;
     use glam::Vec3;
+
+    #[test]
+    fn periscope_cover_only_when_lowered_or_broken() {
+        use opensh_sim::sensors::periscope::PeriscopeView;
+        let up = PeriscopeView {
+            extension: 1.0,
+            ordered: 1.0,
+            head_height: 1.0,
+            working: true,
+            sees: true,
+            ..PeriscopeView::default()
+        };
+        assert!(mast_shows(&up));
+        // A raised head under the water still shows (the under-water view), also while
+        // the scope is still rising.
+        assert!(mast_shows(&PeriscopeView {
+            head_height: -1.5,
+            sees: false,
+            ..up
+        }));
+        assert!(mast_shows(&PeriscopeView {
+            extension: 0.25,
+            head_height: -2.0,
+            sees: false,
+            ..up
+        }));
+        assert!(!mast_shows(&PeriscopeView {
+            extension: 0.0,
+            ..up
+        }));
+        assert!(!mast_shows(&PeriscopeView {
+            working: false,
+            ..up
+        }));
+    }
 
     #[test]
     fn roles_split_off_log_lines() {

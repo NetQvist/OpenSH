@@ -376,6 +376,7 @@ pub fn apply_order(state: &mut SimState, order: Order) {
         p.command = order.command;
         p.shown = shown;
         p.remaining = p.remaining.min(delay);
+        p.logged = false;
     } else {
         pending.push(orders::PendingOrder {
             unit: order.unit,
@@ -383,6 +384,7 @@ pub fn apply_order(state: &mut SimState, order: Order) {
             station,
             remaining: delay,
             shown,
+            logged: false,
         });
     }
 }
@@ -398,7 +400,11 @@ fn shown_order(state: &SimState, order: Order) -> orders::Shown {
             } else {
                 p.electric.max_speed
             };
-            (&p.ship.telegraph, max, Some(p.depths.crash))
+            (
+                &p.ship.telegraph,
+                max,
+                Some(vertical::crash_level(&p.depths)),
+            )
         }
         ClassParams::Ship(p) => (&p.telegraph, p.max_speed(), None),
         ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return orders::Shown::default(),
@@ -442,18 +448,30 @@ fn indicate(helm: &mut Helm, shown: &orders::Shown, command: &Command) {
     }
 }
 
-/// Carries out the crew's orders whose delay ran out this tick (the machinery starts to
-/// follow them), with an
-/// [`SimEventKind::OrderAcknowledged`] each (orders of dead units are dropped).
+/// Gives the crew's reply to each new order at once (an
+/// [`SimEventKind::OrderAcknowledged`] in the tick it arrives) and carries out the orders
+/// whose delay ran out this tick (the machinery starts to follow them); orders of dead
+/// units are dropped.
 fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>) {
     if state.physics.pending.is_empty() {
         return;
     }
     let mut due = Vec::new();
     let units = &state.units;
+    let tick = state.tick;
     state.physics.pending.retain_mut(|p| {
         if !units.get(p.unit.index()).is_some_and(|u| u.alive) {
             return false;
+        }
+        if !p.logged {
+            p.logged = true;
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::OrderAcknowledged {
+                    unit: p.unit,
+                    command: p.command,
+                },
+            });
         }
         p.remaining -= DT;
         if p.remaining <= 1e-9 {
@@ -465,13 +483,17 @@ fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>) {
     });
     for p in due {
         // A depth order reaches the planes only after the planesmen's own delay: until
-        // then they steer for the depth they had.
+        // then the planes stay as they are and the ballast works for the depth they had.
+        // A newer order while they wait keeps them waiting at least
+        // `orders::PLANES_REORDER_DELAY`.
         if let Command::Depth(_) = p.command {
             let row = &mut state.physics.rows[p.unit.index()];
-            if row.planes_wait <= 0.0 {
+            row.planes_wait = if row.planes_wait <= 0.0 {
                 row.planes_target = row.helm.ordered_depth;
-                row.planes_wait = orders::PLANES_DELAY;
-            }
+                orders::PLANES_DELAY
+            } else {
+                row.planes_wait.max(orders::PLANES_REORDER_DELAY)
+            };
         }
         execute_order(
             state,
@@ -480,13 +502,6 @@ fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 command: p.command,
             },
         );
-        events.push(SimEvent {
-            tick: state.tick,
-            kind: SimEventKind::OrderAcknowledged {
-                unit: p.unit,
-                command: p.command,
-            },
-        });
     }
 }
 
@@ -530,7 +545,7 @@ fn execute_order(state: &mut SimState, order: Order) {
         }
         Command::CrashDive => {
             row.planes_wait = 0.0;
-            if let Some(depth) = sub.as_ref().map(|p| p.depths.crash) {
+            if let Some(depth) = sub.as_ref().map(|p| vertical::crash_level(&p.depths)) {
                 row.helm.ordered_depth = depth;
                 row.helm.telegraph = EngineOrder::Flank;
                 row.helm.ordered_speed = None;
@@ -893,7 +908,11 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
             ship.mass,
         )
     } else if surfaced {
-        SpeedDynamics::new(&ship.propulsion, ship.mass)
+        // The surfaced hull drags more than the power implies (the observed coast).
+        let mut d = SpeedDynamics::new(&ship.propulsion, ship.mass);
+        d.kappa *= model::SURFACED_DRAG;
+        d.lambda = d.kappa * model::SURFACED_LOW_SPEED_DRAG;
+        d
     } else {
         let mut d = SpeedDynamics::new(
             &p.electric,
@@ -909,6 +928,7 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         dynamics.max_speed = 0.0;
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
+    dynamics.astern = Machinery::Submarine.astern_factor();
     if surfaced && !on_motors {
         dynamics.bollard = h.surfaced_bollard;
         dynamics.thrust_exponent = model::SURFACED_THRUST_EXPONENT;
@@ -934,7 +954,9 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         &dynamics,
         Plant {
             machinery: Machinery::Submarine,
-            power_ramp: None,
+            // The electric motors raise their power gradually; the diesels at once.
+            power_ramp: (on_motors || !(surfaced || row.snorkelling))
+                .then_some(model::MOTOR_POWER_RAMP),
         },
         max_speed,
         ship.hull.length,
@@ -1043,13 +1065,19 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     let plane_flow = p
         .handling
         .plane_flow(body.speed, wash, depth >= v::AWASH_DEPTH);
-    let steered = if row.planes_wait > 0.0 {
+    // Until a new depth order reaches the planes they stay where they are (the dead time
+    // of `orders::PLANES_DELAY`). Under water the vents and the air answer the order at
+    // once; on the surface the dive itself (opening the vents) waits with the planes.
+    let holding = row.planes_wait > 0.0;
+    if holding {
         row.planes_wait -= DT;
+    }
+    let ordered = if holding && SubmarineParams::surfaced(body) {
         row.planes_target
     } else {
         row.helm.ordered_depth
     };
-    let target = steered.clamp(p.depths.surface, p.depths.max) - p.depths.surface;
+    let target = ordered.clamp(p.depths.surface, p.depths.max) - p.depths.surface;
     let surfacing = target <= 0.0;
     let diving = hurt.diving.max(0.0);
     // Surfacing: the helmsman comes up on the planes and blows near the surface (or at
@@ -1109,11 +1137,20 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     // the helmsman.
     // A heavier hull pitches slower (yaw/pitch inertia; never quicker than the VIIC).
     let inertia = p.handling.yaw_inertia.max(1.0);
+    // Surfacing he aims to bring the deck out ([`vertical::AWASH_DEPTH`] above the
+    // surfaced trim); a crash dive is levelled off harder.
+    let aim = if surfacing { -v::AWASH_DEPTH } else { target };
+    let brake = if row.crash {
+        v::CRASH_BRAKE_SHARE
+    } else {
+        v::BRAKE_SHARE
+    };
     let wanted = v::helmsman_rate(
-        target - depth,
+        aim - depth,
         body.vertical_speed,
         body.speed,
         hurt.planes * diving.min(1.0) / inertia,
+        brake,
     );
     // Near-surface suction in a seaway pulls the boat up (item 8).
     let suction = if depth >= v::AWASH_DEPTH {
@@ -1173,8 +1210,16 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         down = down.min(afloat);
         up = up.min(afloat);
     }
-    let wanted_pitch = if surfacing {
-        if depth > v::AWASH_DEPTH { up } else { 0.0 }
+    let wanted_pitch = if holding {
+        row.path.clamp(-down, up)
+    } else if surfacing {
+        // Up on the planes, easing towards the surface as the helmsman does towards any
+        // depth (the blow's lift counts); level once the deck is out.
+        if depth > v::AWASH_DEPTH {
+            v::wanted_pitch(wanted, drift, body.speed, (down, up)).max(0.0)
+        } else {
+            0.0
+        }
     } else {
         v::wanted_pitch(wanted, drift, body.speed, (down, up))
     };
@@ -1201,7 +1246,7 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         body.position.y = v::AWASH_DEPTH;
         body.vertical_speed = body.vertical_speed.min(0.0);
     }
-    if row.crash && (p.keel_depth(body) - p.depths.crash).abs() < model::CRASH_REACHED {
+    if row.crash && (p.keel_depth(body) - v::crash_level(&p.depths)).abs() < model::CRASH_REACHED {
         row.crash = false;
     }
 }

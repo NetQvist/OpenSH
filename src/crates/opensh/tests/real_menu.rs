@@ -175,7 +175,7 @@ fn real_menu_in_game_resume_and_quit() {
             .step(&parse_script("click:1").unwrap()[0], SIZE.0, SIZE.1)
             .is_err()
     );
-    front.main_menu(true);
+    front.main_menu(true, None);
     let resume = front
         .step(&parse_script("click:1").unwrap()[0], SIZE.0, SIZE.1)
         .unwrap();

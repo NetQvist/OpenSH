@@ -74,5 +74,5 @@ pub use snapshot::Snapshot;
 pub use state::{
     Body, ClassId, ShipCategory, Side, SimState, UnitClass, UnitId, UnitInfo, UnitKind,
 };
-pub use step::step;
+pub use step::{StepProbe, step, step_probed};
 pub use time::{DT, TICKS_PER_SECOND, Tick};

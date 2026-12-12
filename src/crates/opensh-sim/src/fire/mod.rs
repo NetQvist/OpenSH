@@ -108,10 +108,15 @@ pub const OIL_RADIUS_SHARE: f64 = 0.4;
 /// Spreading speed of burning oil (m/s). *Guess.*
 pub const OIL_SPREAD: f64 = 0.3;
 /// Seconds burning oil burns at full intensity, and then dies down over
-/// [`OIL_FADE`]. *Guess.*
-pub const OIL_BURN: f64 = 3600.0;
-/// Seconds burning oil takes to die down. *Guess.*
-pub const OIL_FADE: f64 = 600.0;
+/// [`OIL_FADE`]. *Open value*: observed only that oil still burned on the sea by the
+/// broken C2 about 80 s after her loss, after the hull parts had gone
+/// (`notes/observed/sinking.md`); how long it went on was not seen. Chosen so a patch
+/// still burns then and is out about four minutes after the spill (was 1 h + 10 min,
+/// far too long in play).
+pub const OIL_BURN: f64 = 90.0;
+/// Seconds burning oil takes to die down (flames shrink, the smoke thins). *Open value*
+/// (see [`OIL_BURN`]).
+pub const OIL_FADE: f64 = 150.0;
 /// Hull damage to a surfaced boat inside burning oil of intensity 1 (charge units per
 /// second; a VIIC's hull holds about 1100). *Guess*: a boat that stays in the fire is
 /// lost within about 20 minutes; one that dives at once is scorched only.
@@ -752,19 +757,31 @@ fn oil_fuel(what: Holds) -> f64 {
     }
 }
 
-/// Burning oil spreads on the sea below `at`.
+/// Burning oil spreads on the sea below `at`. Oil from a ship that already has a patch
+/// burning within its reach feeds that patch (one fire on the water per wreck, its clock
+/// not restarted by each bunker that goes under).
 fn spill(state: &mut SimState, id: UnitId, at: DVec3) {
     let (l, _) = state.class_of(id).length_beam();
+    let reach = (OIL_RADIUS_SHARE * l).clamp(15.0, 80.0);
+    let here = DVec3::new(at.x, 0.0, at.z);
+    if state
+        .fire
+        .oil
+        .iter()
+        .any(|o| o.source == id && o.position.distance(here) <= o.max_radius.max(reach))
+    {
+        return;
+    }
     if state.fire.oil.len() >= MAX_OIL {
         state.fire.oil.remove(0);
     }
     state.fire.oil.push(BurningOil {
         source: id,
-        position: DVec3::new(at.x, 0.0, at.z),
+        position: here,
         radius: 5.0,
         intensity: 1.0,
         since: state.tick,
-        max_radius: (OIL_RADIUS_SHARE * l).clamp(15.0, 80.0),
+        max_radius: reach,
     });
     tracing::debug!(unit = id.0, "burning oil on the sea");
 }

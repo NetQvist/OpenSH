@@ -29,7 +29,21 @@ Plain CPU types (`opensh_render::scene`), no GPU needed to build them:
 - `MeshData { positions, normals, uv0, uv1: Option, indices: Vec<u32> }` — triangle list;
   `validate()` checks lengths, index range, finiteness. Missing `uv1` falls back to `uv0`.
 - `TextureData { width, height, pixels (RGBA8), color_space }` — full mip chain generated on
-  upload (`mipmap::generate`: 2×2 box in linear light for sRGB, alpha-weighted colour).
+  upload (`mipmap::generate_with`: 2×2 box, colour averaged in linear light for sRGB). The
+  filter follows what the alpha means (`mipmap::AlphaUse`):
+  - `Coverage` (default; `mipmap::generate`): colour weighted by alpha, so transparent
+    texels lend no colour and cut-out edges keep their colour; alpha a plain average, so
+    alpha-tested railings, masts and nets keep their mean coverage.
+  - `Independent` (`generate_unweighted` for linear data such as the cloud map): every
+    channel a plain average of its own; the mean colour is the same at every level.
+  - Scene uploads (`upload_scene`, `SceneUpload::prepare`) take it from the materials,
+    `SceneDesc::texture_alpha_uses`: coverage when a masked or blended material uses the
+    texture as base colour (or no material uses it), otherwise independent (base colour of
+    opaque materials only, light maps). Model materials are opaque when their texture's
+    alpha is a gloss mask (`dat.md`, texture flag bit 15), so ship paint is no longer
+    weighted by its gloss: before (2026-12-12) glossy light patches outweighed dull dark
+    ones and distant camouflage came out 10–20 % lighter. `Renderer::add_texture` keeps
+    coverage; `add_texture_as` takes the choice.
 - `MaterialDesc<T> { base_color_factor, base_color_texture, light_map, alpha_mode, roughness,
   metallic, double_sided }`; texture references are `TextureRef<T> { texture, address:
   Repeat | ClampToEdge }`, where `T` is a scene-local index (`usize`) or a `TextureHandle`.
@@ -124,8 +138,14 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
    shadows are off, the sun is below the horizon (`sun_color` zero) or nothing casts.
 3. **Forward pass** (`shaders/forward.wgsl`): 6 pipeline variants (opaque/mask/blend ×
    culled/double-sided) selected by WGSL override constants. Bind group 0 = frame,
-   1 = material (uniform, base texture + sampler, light map + sampler; missing textures bind a
-   1×1 white texture). Shading: Lambert diffuse + GGX specular (height-correlated Smith,
+   1 = material (uniform, base texture + sampler, light map + sampler; a material without a
+   texture binds a 1×1 white texture, so its base colour factor alone counts).
+   - **Missing textures** (`opensh_assets::model`, `MISSING_TEXTURE_GREY`): a model material
+     whose named texture, paint-scheme slot or equipment slot (`dat.md`) does not resolve
+     gets a neutral mid-grey base colour (sRGB 128) and a warning naming the file, never the
+     stored diffuse (a slot's grey code near white). Survey `real_units_materials_resolve`:
+     stock 0 misses in 356 used unit materials, OAE 1 in 1951, GWX 8 in 2473 (files absent
+     from the mod data); no unit material is emissive or blank white in any set. Shading: Lambert diffuse + GGX specular (height-correlated Smith,
    Schlick Fresnel, F0 = 0.04 mixed to base colour by metalness) from the sun, multiplied by
    the shadow term; hemispheric ambient for diffuse (normal-indexed sky/ground blend) and a
    rough environment estimate for specular (reflection-indexed). Light maps (uv1) multiply
@@ -268,6 +288,24 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     (`REFLECTION_FLATTEN`): the original's sea carries its pale horizon colour, not the
     deep blue of the upper sky (observed in the owner's screenshots of the original,
     2026-12-11, `notes/observed/environment.md`, "Sea surface"; the flattening is our fit). No reflections of objects yet;
+  - the reflected sky is averaged over a cone around the reflected ray, half-angle
+    `√2·α` (`REFLECTION_CONE`: slope s.d. `α/√2` of the glint's roughness, doubled by the
+    reflection) plus twice the turn of the shading normal across the pixel (its screen
+    derivatives): the cloud deck is read at the mip of the cone's footprint on the deck,
+    and the broken clouds' edge is widened by the density's spread inside that footprint
+    (`wx_cloud_level_filtered`: edge `√(0.3² + (2.5σ)²)`, σ from the map's R² channel),
+    so the result is the share of the footprint under cloud, not a threshold of its mean.
+    The reflected sky also passes the weather's fog out to 200 km as the sky pass draws
+    it, so rays near the horizon carry the visible horizon's colour. Before (2026-12-12,
+    the owner's screenshots under broken cloud): one sharp ray per pixel through the
+    rippled normals turned the sea into a pixel-sharp mask of flat grey (cloud) and dark
+    navy (gap) blotches at every distance, and dotted white lines at grazing views; the
+    unfogged far deck behind the horizon drew thin dark lines on wave faces turned away
+    from a low eye. Stills before/after in `tools/local/game/water/`
+    (`before_*`/`after_*`, viewer `--demo --ocean --weather partly|overcast|storm`);
+    `gpu_render_ocean_cloud_reflection_has_no_hard_split` (640×360, broken cloud, 5/8/12
+    m/s, looking 30° down from 12 m and 3° down from 3 m: neighbours jumping by more than
+    8 sRGB levels were 4.4–8.2 % of the sea before, 0–0.3 % after; limit 1.5 %);
   - sun glint: GGX with `α²` = unresolved slope variance of the pixel footprint (table above,
     by the footprint's mip level per cascade) + sub-grid ripples (Cox & Munk 1954 total
     `0.003 + 5.12·10⁻³ U` minus what the grids hold, at least 0.002) + the sun disc. Distant
@@ -429,6 +467,19 @@ from the data ("From the data").
   4.8 / c ≈ 60 m (green).
 - **Light falloff** (Beer–Lambert): any lit point below the mean sea level is multiplied by
   `exp(−K_d·depth)` (forward pass), so hulls darken and turn blue-green with depth.
+- **Surfaces under water** (`forward.wgsl`, `underwater_weight`, `water_environment`,
+  `water_hemisphere`): below the mean sea level (blended in over the first 0.6 m) a
+  surface's surroundings are the water, not the above-water sky and sea. Ambient light by
+  the normal runs from the water's glow below (`water_inscatter` looking down) to the sky
+  above (Snell's window carries the whole sky's light); the reflection is the sky inside
+  the window (`cos θ > 0.666`, IOR 1.34, edge smoothed ±0.06) and the water's glow outside
+  it (total internal reflection of the water below). Paint meets water, not air: its
+  normal-incidence reflectance drops from 4 % to 0.3 % (`(1.5 − 1.34)² / (1.5 + 1.34)²`,
+  history). Before (2026-12-12), a wet, glossy hull bottom seen from below at a grazing
+  angle reflected the above-water sky at full Fresnel and showed as a smooth, pale
+  blue-white shape (the owner's screenshot of the stock academy navigation course, the
+  destroyer's hull near the surface beside the darker, deeper boat); the hull now shows
+  its red bottom paint, dark (`tools/local/game/hullmat/`).
 - **Fog along the view ray**: `color·exp(−c·d) + L_in`, with `L_in` the single scattering of
   the downwelling light (sun and sky just below the surface, ≈ 3 % reflected) along the
   ray, integrated analytically because the light at depth `z − s·dir.y` is
@@ -487,9 +538,14 @@ renderer.set_effects(Some(&EffectsFrame {
 - `Wake::kind`: `Hull` (surface: Kelvin waves, bow wave, side wash, foam trail),
   `Submerged { depth }` (no bow wave; waves decay as `e^(−k·depth)`, a fainter band),
   `Bubbles { visibility }` (torpedo: a white line appearing ≈ 4 s behind the source and
-  widening with age; 1 = steam G7a, ≈ 0.05 = electric G7e, `notes/history/torpedoes.md`).
+  widening with age and fading from its oldest end: brightness `e^(−a/25 s)`, smoothly to
+  zero between 58 and 90 s, points older than 90 s dropped (`BUBBLE_LIFETIME`,
+  `BUBBLE_DECAY`, *open values*; were 180 s and 45 s: the track stood for minutes in play);
+  1 = steam G7a, ≈ 0.05 = electric G7e, `notes/history/torpedoes.md`).
   `heading` is compass radians (0 = −Z = north, ADR 0014). `trail` = recent hull-centre
-  positions with ages, newest first (empty: a straight track along the heading).
+  positions with ages, newest first (empty: a straight track along the heading; for
+  `Bubbles` none: a torpedo's track starts at its launch). A spent torpedo's trail is given
+  with `speed` 0 at the point where it ended (see the game mapping below).
 - `PointEffectKind`: `WaterColumn` (≈ 45 m × strength^(1/3)), `ShellSplash` (≈ 18 m),
   `Explosion` (flash, fireball, black smoke); `strength` 1 = a torpedo warhead; `age` in
   seconds; `duration()` says when it is over. Water effects start at `position.y` (the
@@ -578,9 +634,13 @@ has none:
   nearest surface hulls within 1.5 km faster than 1 m/s): white water heaped against both
   sides, rising with speed to `H = 1.2 U²/2g` (the flow's stagnation height plus spray;
   0.4 m at 5 kn, 2.0 m at 11 kn, 3.6 m at 15 kn, at most half the beam), highest at
-  the stem, lower amidships, up again at the stern quarter. Per side a lane of billboards
-  stretched along the hull (white sheets 1.3× as tall as the water climbs, opacity 0.8,
-  their inner edge on the waterline) and one lane of low flat puffs over the inner half of
+  the stem, lower amidships, up again at the stern quarter. Per side a lane of heaps of
+  white water (quads stretched along the hull with the procedural foam sprite, dense along
+  the lower edge with a ragged crest; quad 1.5× the water's rise plus 0.3 m reaching under
+  the sea, at least 1.2× as long as the tallest heap, opacity 0.8, inner edge on the
+  waterline; heights 0.35–1 × the local rise and a whole spacing of jitter in place, so
+  side-on they merge into a ragged bank; they settle into the trail's flat foam 0.95–1.3 L
+  behind the stem) and one lane of low flat puffs over the inner half of
   the foam band (denser and more opaque near the hull, a quarter of their size above the
   sea so the soft-particle fade does not eat them; the band itself is the sea's foam: two
   wide lanes of grey sheets floating over it once read as paper strips beside the hull),
@@ -593,7 +653,14 @@ has none:
   Stateless (emission slots), about 360 particles for the boat at 15 kn near the camera.
   *Level of detail* (`wake::wash_detail`): full count within 180 m of the hull, then
   `180 m / distance` of it (at least 20 %), each puff stretched along the hull over the
-  wider gap so the cover stays (`wash_thins_out_with_distance`).
+  wider gap so the cover stays (`wash_thins_out_with_distance`). Seen along the hull
+  (from ahead or astern) heaps and puffs fade (edge-on fade 0.7 / 0.5), the sea's foam
+  band carries the wash there. Seen broadside from the waterline it is a bank, not a row
+  of upright streaks (`gpu_wash_seen_broadside_is_no_picket_fence`: per screen column the
+  rows the wash brightens above the waterline band, no column far taller than its
+  neighbours). Once every stretched quad came out shorter than it was wide (its
+  on-screen axis pointed backwards), and side-on the wash was a picket fence of thin grey
+  stakes 2–5 m tall along the hull and behind the stern.
 - *Real data* (`opensh-viewer` `tests/real_wake.rs`, `real_wake_strips`, `#[ignore]`):
   wake strips in stock 97 (70 `.val`, strip times 5–120 s, median 30 s), OAE 304 (2–400 s,
   median 60 s), GWX 270 (2–120 s, median 60 s); every strip names foam frames; `foam01`
@@ -615,7 +682,10 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   (`x = x_e + w a + (v − w) τ (1 − e^(−a/τ))`, τ = 3 s), √age spread, 45 s life. Fire:
   additive flame tongues living 0.9 + 0.08 × size s and rising at 5 + 0.9 × size m/s (a
   big fire's about 3 × its size tall: 20 m for an 8 m hold fire, *our fit* to the observed
-  burning C2) and a thick black column (60 s).
+  burning C2) and a black column (60 s): puffs shoot up (4–6 m/s, decaying over 8 s), then
+  keep climbing at 2 m/s (`COLUMN_CLIMB`, *guess*: a buoyant plume; it used to level off
+  near 60 m and swell into one opaque ball), widen to about 7 × the fire's size, drift with
+  the wind and thin out (`e^(−a/18 s)`, gone over the last quarter of their life).
 - Lighting: sprite alpha = coverage, sprite grey = density detail; a sphere normal across
   the billboard (wrapped Lambert) for volume; forward scattering (Henyey–Greenstein,
   g = 0.6) for thin spray and mist; per-group **self-shadow**: the coverage of up to 64
@@ -628,7 +698,18 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   fragment reads the forward pass's depth (sample 0 with MSAA; stored only when particles
   are drawn), rebuilds the scene distance and fades over 0.35 × size; also fades near the
   camera. Premultiplied alpha with an occlusion share (1 = "over", 0 = additive).
-- Sprites: three procedural 128² layers (puff, spray, flame) with mips, made at start-up.
+- **Stretched billboards** (tracers, falling stores, propeller wedges, hull wash): the quad
+  runs along the particle's half-length axis and faces the camera around it, `size` wide;
+  on screen it is at least as long as it is wide (`max(|axis| sin θ, size/2)` each way, θ
+  between the axis and the line of sight; end-on a round dot). The sprite's `u` runs up
+  across the quad, `v` along it. An optional edge-on fade (`Particle::edge_fade`, the
+  instance's `streak.w`) lowers the opacity as θ falls below about 35° (flat sheets of
+  white water, not tracers).
+- Sprites: six procedural 128² layers (puff, spray, flame, bubbles, glow, foam) with mips,
+  made at start-up; the first five can be replaced by data textures
+  (`set_effect_sprite`, e.g. the data's shell splash for spray), the foam heap never is:
+  the hull wash keeps its own shape whatever replaces the spray (a splash column stretched
+  along the hull would stand up as a column).
 
 **Quality** (`EffectsSettings`): `wakes`, `kelvin_waves`, `particles`,
 `particle_density` (0.1–1, scales every particle count and emission rate, like the
@@ -661,7 +742,10 @@ orange fireball and black smoke, plumes drifting downwind and reddened at a low 
 the player's or an AI `Submarine` → `Hull` when surfaced, else `Submerged { depth: keel
 depth }`; `Torpedo` → `Bubbles { visibility: 1.0 }` for steam types, `0.05` for electric
 ones. Trails from a per-unit ring buffer of positions sampled every ≈ 5 s (ages from sim
-time). `SimEventKind::TorpedoHit` → `WaterColumn` at the hit position (on the surface) plus
+time); a stopped unit or one no longer reported frees its trail; a spent torpedo's
+(hit, ran out, sank) is kept as a `Bubbles` wake with speed 0 at its end point, fading,
+and freed `TORPEDO_TRAIL_LIFETIME` (90 s, *open value*) after the end
+(`opensh::effects`, `a_spent_torpedo_trail_fades_and_is_freed`). `SimEventKind::TorpedoHit` → `WaterColumn` at the hit position (on the surface) plus
 an `Explosion` a few metres up; `Explosion { strength }` → `Explosion` (or `WaterColumn` when
 below the surface), strength normalised to a torpedo warhead; the effect is kept with its
 start tick and `age = (now − start)` until `duration()`. Funnel `SmokeEmitter`s per ship with
@@ -908,10 +992,10 @@ What it draws:
 | Boil | Once the hull is under: a disc of aerated water above it, strength `e^(−depth/15)`. |
 | Bubbles | Streams rising (0.6–1.1 m/s) from five points along the submerged side or deck edge, life = depth / 0.8 m/s (1–40 s); bubble sprite. |
 | Burst | Spray puffs on the footprint rim and low foam mist: 8 m puffs, opacity 0.29, life 20 s, growing to 1.8× (the particle library's sinking foam). |
-| Fire | Per fire above the water (on a sinking hull also one just under it, down to 6 m, which burns on at the waterline beside the hull: `FIRE_AT_WATERLINE`, *guess* after the observed C2's fire on the water by her overturned half): a `SmokeKind::Fire` column (flames and long smoke drifting with the wind) and a point light (colour (1, 0.42, 0.12), intensity `3.5·size²·intensity·flicker`) that lights hulls (diffuse + GGX) and puts a glint on the sea; soot darkens the hull within 1.2 × size. Up to 8 lights, nearest the camera first. |
-| Oil | A slick radius `(0.5·beam + 2.5·√t)·oil^(1/3)` m (≤ 500 m), drifting at 1.5 % of the wind, 1.4× long; darkens the sea, removes its glint, reflection and foam. Oil ≥ 0.5 on a burning ship burns: flames over the slick, smoke and a light. |
+| Fire | Per fire above the water (on a sinking hull also one just under it, down to 3 m, which burns on at the waterline beside the hull: `FIRE_AT_WATERLINE`, *guess* after the observed C2's fire on the water by her overturned half; was 6 m, which kept a settling hull's fires burning for minutes after they went under): a `SmokeKind::Fire` column (flames and long smoke drifting with the wind) and a point light (colour (1, 0.42, 0.12), intensity `3.5·size²·intensity·flicker`) that lights hulls (diffuse + GGX) and puts a glint on the sea; soot darkens the hull within 1.2 × size. Up to 8 lights, nearest the camera first. |
+| Oil | A slick radius `(0.5·beam + 2.5·√t)·oil^(1/3)` m (≤ 500 m), drifting at 1.5 % of the wind, 1.4× long; darkens the sea, removes its glint, reflection and foam. Oil ≥ 0.5 on a burning ship burns: flames over the slick, smoke and a light, only while one of her fires is still drawn above the water (a hull gone under feeds no flames there; the simulation's burning oil on the sea is drawn on its own, "Effects"). |
 | Wet hull | Up to 8 world-space hull boxes in the frame uniform; inside one, surfaces below the deck line or below sea level + 1.2 m are wet (darker, glossier; the weather's wetness model). |
-| Debris | `ShipVisual::debris(kinds, count, wind, time)` → `DebrisPiece { kind, transform }`: a quarter at the hit, the rest released over 120 s of the loss, spreading at 0.2–0.6 m/s (decaying over 60 s), leeway 3 % of the wind, bobbing. The caller draws its debris models there (lifted onto the waves). |
+| Debris | `ShipVisual::debris(&DebrisSetup { kinds, count, wind, time, sea_level, hit_pose, loss_pose })` → `DebrisPiece { kind, transform }`; `sea_level` is mean sea level in the render frame (−origin height: the origin can be a free camera's eye, and pieces once placed at render y = 0 hung in a row on the horizon at the camera's height). A quarter of the pieces are thrown at the first damage from the deck of the middle third, a quarter by a break from the break (within 0.5 s): ballistic arcs at 50–80°, 9–21 m/s, tumbling, landing on the sea and settling flat within 2 s. The rest surface beside the hull over 120 s of the loss. Afloat: spreading at 0.2–0.6 m/s (decaying over 60 s), leeway 3 % of the wind, bobbing; waterlogged after 10–20 min they sink at 5 cm/s and are dropped 3 m down. Pieces leave the ship where it was at their release: `hit_pose`/`loss_pose` (the game's `SinkTracker` notes the ship's pose in the first snapshot after the damage and after the loss began), else the pose now less the velocity times their age (a damaged ship steaming on or circling does not drag them along). All *guesses* (the data's debris controller has no properties). The caller draws its debris models there, lifted onto the waves (the game's world samples the shared wave field at each piece). |
 
 Hull halves: `is_broken()`, `half_poses()` → `HalfPoses { fore, aft }`,
 `half_motion(half)` → `HalfMotion { pitch, roll, offset }`, `capsizing_half()` (seeded),
@@ -1298,7 +1382,9 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   (`data/Misc`, the two 1024² cloud layers, see `notes/content/missions-and-misc.md`);
   without them a procedural 256² map is used. The map packs R = broken-cloud density from
   the first texture's alpha, equalised so that cover c leaves the densest c share of the
-  sky clouded; G = overcast detail (luminance, percentile-normalised); B = macro noise.
+  sky clouded; G = overcast detail (luminance, percentile-normalised); B = macro noise;
+  A = R² (mips average every channel independently, `mipmap::generate_unweighted`, so a
+  mip's `A − R²` is the density's variance inside its texel).
 
 ### Mission keys → `Weather` (`Weather::from_mission`)
 
@@ -1322,7 +1408,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
   `notes/observed/storm.md`). Applied to geometry, terrain, the ocean (whose reflected sky is
   already fogged), particles (premultiplied) and the sky (rays out to 200 km).
 - **Clouds**: one 2.5D deck on a sphere shell at the cloud base, ray-intersected per pixel
-  (sky) or per reflection (ocean, mip from the distance). Optical depth from the map ×
+  (sky) or per reflection (ocean: averaged over the reflected rays' cone, below). Optical depth from the map ×
   kind; opacity 1 − e^−τ, light under it two-stream diffuse transmittance 1 / (1 + 0.1125 τ)
   of the light on top (sun at the deck, sky, moon), greyed towards the overcast
   tint observed in the owner's storm screenshots of the original (2026-12-11, sRGB ≈ 80, 85, 97), plus a forward-scattered sun rim on thin
@@ -1509,7 +1595,11 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
   an RGBA8 sRGB texture with the caller's mip chain (`mipmap::generate` rules) and returns a
   `UiTextureHandle`; `Renderer::set_ui(Some(&UiFrame { width, height, commands }))` takes
   `UiCommand::{Image, Rotated, Fill, ExtendEdges}` in screen pixels (sRGB straight-alpha colours);
-  `None` stops compositing. `opensh_ui::gpu::GpuUi` converts a `DrawList` and uploads the
+  `None` stops compositing. `Renderer::set_ui_top(width, height, &commands)` sets
+  commands drawn after every following frame's own (and alone, on a layer of that size,
+  while no interface is set; empty removes them): the pass keeps the last `UiFrame`'s
+  commands so either can change alone (the game's performance overlay).
+  `opensh_ui::gpu::GpuUi` converts a `DrawList` and uploads the
   `TextureStore` on demand. `ui2d::blank_frame()` is a black, empty 3D frame for 2D-only
   screens and headless UI renders.
 - **Layer** (`pass/ui2d.rs`, `shaders/ui2d.wgsl`): `Rgba16Float`, linear, premultiplied,
@@ -1576,6 +1666,20 @@ GPU memory from 738 to 495 MB on an OAE patrol at no measurable frame cost.
 `Renderer::gpu_memory` returns wgpu's allocated and reserved bytes and `gpu_allocations` the
 allocations by resource label (both `None` where the backend has no report);
 `documentation/architecture.md` "Memory" has the budget.
+
+## GPU timing
+
+`gpu_timer.rs`: GPU time per pass of the main frame (the game's performance overlay,
+`game.md`). The device requests `TIMESTAMP_QUERY` and `TIMESTAMP_QUERY_INSIDE_ENCODERS`
+when the adapter has both (else neither, and `Renderer::set_gpu_timing(true)` returns
+`false`; the overlay then says so). Off by default: no query is written. On,
+`encode_frame` writes a timestamp before the shadow pass and after each pass of the frame
+graph (`GPU_PASSES`: shadow, forward with terrain, ocean and sky, effects, precip,
+exposure, bloom, ui, tonemap), resolves the 9 stamps into one of 3 readback buffers and
+maps it after the submission; a later frame reads it after a non-blocking poll
+(`Renderer::gpu_times`, a frame or two old). A frame with no free buffer is not timed;
+secondary views are not timed. `FrameStats::acquire_micros` (waiting for the swap-chain
+image) and `present_micros` (submit and present) complete `cpu_micros` for window frames.
 
 ## Tests
 

@@ -49,6 +49,11 @@ pub const SURFACED_WAKE_DEPTH: f64 = 4.0;
 /// Reference-point depth below which a submerged boat leaves no wake at all (metres; *our
 /// choice*: the renderer's submerged wake has faded to nothing well before).
 pub const SUBMERGED_WAKE_DEPTH: f64 = 25.0;
+/// Seconds a torpedo's bubble trail lasts: the renderer has faded its oldest end to nothing
+/// by then (`opensh_render::effects::wake`, the `Bubbles` lifetime). A spent torpedo's
+/// trail (hit, ran out, sank) stays on the sea until its newest point is this old, then it
+/// is freed. *Open value* (no observed time; `documentation/open-values.md`).
+pub const TORPEDO_TRAIL_LIFETIME: f64 = 90.0;
 /// Bubble track strength of an electric torpedo (only its screw wash). Observed in the
 /// original (`notes/observed/torpedo-camera.md`): a short, faint white streak, fainter than
 /// a steam torpedo's wake but visible (historically "no wake",
@@ -165,6 +170,20 @@ pub struct EffectsTracker {
     hits: HashMap<UnitId, (f64, DVec3)>,
     /// Each ship's last heading (radians; the impact's columns spread along its hull).
     headings: HashMap<UnitId, f64>,
+    /// Trails of torpedoes that are gone (hit, ran out, sank), fading on the sea until
+    /// [`TORPEDO_TRAIL_LIFETIME`] after their end.
+    spent: HashMap<UnitId, SpentTrail>,
+}
+
+/// A spent torpedo's trail: where and when it ended, how visible its bubbles are, and its
+/// samples (newest first).
+#[derive(Debug, Clone, PartialEq)]
+struct SpentTrail {
+    end: f64,
+    position: DVec3,
+    heading: f64,
+    visibility: f32,
+    samples: VecDeque<(f64, DVec3, f64)>,
 }
 
 /// Everything the tracker needs of a frame.
@@ -269,6 +288,15 @@ pub fn steam_torpedo(class: &str) -> bool {
     class.to_ascii_lowercase().contains("g7a")
 }
 
+/// Bubble track strength of a torpedo class (steam visible, electric faint).
+fn torpedo_track(class: &str) -> f32 {
+    if steam_torpedo(class) {
+        1.0
+    } else {
+        ELECTRIC_TRACK
+    }
+}
+
 /// Compass heading → horizontal unit vector (mission frame `x` east, `z` south).
 fn forward(heading: f64) -> DVec3 {
     DVec3::new(heading.sin(), 0.0, -heading.cos())
@@ -335,8 +363,35 @@ impl EffectsTracker {
         {
             self.headings.insert(u.id, u.heading);
         }
+        // A torpedo that is gone leaves its trail to fade; units no longer reported, or
+        // stopped, free theirs.
+        for u in &snap.units {
+            let spent = u.kind == UnitKind::Torpedo && (!u.alive || u.removed);
+            if spent && let Some(samples) = self.trails.remove(&u.id).filter(|t| !t.is_empty()) {
+                self.spent.entry(u.id).or_insert(SpentTrail {
+                    end: now,
+                    position: u.position,
+                    heading: u.heading,
+                    visibility: torpedo_track(&u.class),
+                    samples,
+                });
+            }
+        }
+        self.spent
+            .retain(|_, s| now >= s.end && now - s.end <= TORPEDO_TRAIL_LIFETIME);
+        let present: std::collections::HashSet<UnitId> = snap
+            .units
+            .iter()
+            .filter(|u| !u.removed)
+            .map(|u| u.id)
+            .collect();
+        self.trails.retain(|id, _| present.contains(id));
         for u in &snap.units {
             let moving = u.alive && !u.removed && u.speed.abs() > 0.1;
+            if !moving {
+                self.trails.remove(&u.id);
+                continue;
+            }
             let trail = self.trails.entry(u.id).or_default();
             // A sample from the future (a restart) or one the unit cannot have come from
             // (a teleport, a slot taken by another unit) starts a new trail: kept, it would
@@ -345,11 +400,8 @@ impl EffectsTracker {
                 let dt = now - t;
                 dt < 0.0 || (u.position - *p).length() > TRAIL_JUMP_M + 2.0 * u.speed.abs() * dt
             });
-            if !moving || jumped {
+            if jumped {
                 trail.clear();
-            }
-            if !moving {
-                continue;
             }
             if trail
                 .front()
@@ -366,6 +418,9 @@ impl EffectsTracker {
             }
         }
         self.bursts.retain(|b| !b.over(now));
+        // A hit no loss followed within the window no longer matters.
+        self.hits
+            .retain(|_, (t, _)| now >= *t && now - *t <= BREAK_BURST_WINDOW);
     }
 
     fn burst(
@@ -524,13 +579,10 @@ impl EffectsTracker {
             let centre = pose_point(pose, shape.centre);
             match u.kind {
                 UnitKind::Torpedo if u.alive => {
-                    let visibility = if steam_torpedo(&u.class) {
-                        1.0
-                    } else {
-                        ELECTRIC_TRACK
-                    };
                     wake(
-                        WakeKind::Bubbles { visibility },
+                        WakeKind::Bubbles {
+                            visibility: torpedo_track(&u.class),
+                        },
                         pose.position,
                         2.0 * TORPEDO_HALF.x,
                         2.0 * TORPEDO_HALF.z,
@@ -627,6 +679,42 @@ impl EffectsTracker {
                 });
             }
         }
+        // Spent torpedoes' trails, fading from their oldest end (the renderer drops points
+        // past the lifetime; the end point itself is as old as the torpedo's end).
+        let mut spent: Vec<(&UnitId, &SpentTrail)> = self.spent.iter().collect();
+        spent.sort_by_key(|(id, _)| **id);
+        for (_, s) in spent {
+            let gone = input.time - s.end;
+            if !(0.0..=TORPEDO_TRAIL_LIFETIME).contains(&gone) {
+                continue;
+            }
+            out.trails.push(
+                s.samples
+                    .iter()
+                    .filter(|(when, _, _)| input.time - when > gone)
+                    .map(|(when, p, _)| TrailPoint {
+                        position: Vec2::new(
+                            (p.x - input.origin.x) as f32,
+                            (p.z - input.origin.z) as f32,
+                        ),
+                        age: (input.time - when) as f32,
+                    })
+                    .collect(),
+            );
+            out.wakes.push((
+                WakeSpec {
+                    position: rel(s.position),
+                    heading: s.heading as f32,
+                    speed: 0.0,
+                    beam: 2.0 * TORPEDO_HALF.x,
+                    length: 2.0 * TORPEDO_HALF.z,
+                    kind: WakeKind::Bubbles {
+                        visibility: s.visibility,
+                    },
+                },
+                out.trails.len() - 1,
+            ));
+        }
         // Burning oil on the sea: fires at the surface over the patch.
         for u in input.units {
             for (k, o) in u.burning_oil.iter().enumerate() {
@@ -659,6 +747,12 @@ impl EffectsTracker {
     pub fn burst_count(&self) -> usize {
         self.bursts.len()
     }
+
+    /// Units with a trail kept, and spent torpedo trails still fading (tests, memory
+    /// checks).
+    pub fn trail_count(&self) -> (usize, usize) {
+        (self.trails.len(), self.spent.len())
+    }
 }
 
 /// The fires of a patch of burning oil (`to_render` places a mission-frame point on the
@@ -674,7 +768,9 @@ pub fn oil_fires(
 ) -> Vec<SmokeEmitter> {
     let n = ((oil.radius / OIL_FIRE_SPACING).ceil() as usize).clamp(1, OIL_FIRES);
     let seed = unit.wrapping_mul(0x2C1B_3C6D) ^ k.wrapping_mul(0x297A_2D39) ^ 0x6f69_6c66;
-    let size = (0.6 * oil.radius / n as f64).clamp(3.0, 8.0) as f32;
+    // The flames shrink as the oil burns down (the smoke thins with the density).
+    let size = ((0.6 * oil.radius / n as f64).clamp(3.0, 8.0)
+        * oil.intensity.clamp(0.0, 1.0).sqrt()) as f32;
     (0..n)
         .map(|j| {
             let p = if j == 0 {
@@ -963,6 +1059,55 @@ mod tests {
         assert_eq!(depth_charge_burst(500.0), None);
         let shallow = depth_charge_burst(10.0).unwrap();
         assert_eq!(shallow.0, PointEffectKind::WaterColumn);
+    }
+
+    #[test]
+    fn a_spent_torpedo_trail_fades_and_is_freed() {
+        let mut t = EffectsTracker::default();
+        let mut u = unit(3, UnitKind::Torpedo, 15.0, -3.0);
+        u.class = "G7a_TI".into();
+        for s in 0..=12u64 {
+            u.position.z = -15.0 * s as f64;
+            t.observe(&snap(s * 20, vec![u.clone()]));
+        }
+        assert_eq!(t.trail_count(), (1, 0));
+        // It hits at 12 s: the trail stays on the sea, no longer behind a running torpedo.
+        u.alive = false;
+        u.speed = 0.0;
+        t.observe(&snap(12 * 20, vec![u.clone()]));
+        assert_eq!(t.trail_count(), (0, 1));
+        let b = build(&t, std::slice::from_ref(&u), 20.0);
+        assert_eq!(b.wakes.len(), 1);
+        let (w, i) = b.wakes[0];
+        assert_eq!(w.kind, WakeKind::Bubbles { visibility: 1.0 });
+        assert_eq!(w.speed, 0.0);
+        assert!(
+            b.trails[i].iter().all(|p| p.age >= 8.0),
+            "{:?}",
+            b.trails[i]
+        );
+        assert_eq!(b.trails[i].len(), 3, "the samples at 0, 5 and 10 s");
+        // Gone once its newest point has outlived the trail's life.
+        let end = 12.0 + TORPEDO_TRAIL_LIFETIME + 1.0;
+        t.observe(&snap((end * 20.0) as u64, vec![u.clone()]));
+        assert_eq!(t.trail_count(), (0, 0));
+        assert!(build(&t, std::slice::from_ref(&u), end).wakes.is_empty());
+    }
+
+    #[test]
+    fn trails_of_stopped_or_vanished_units_are_freed() {
+        let mut t = EffectsTracker::default();
+        let mut ship = unit(0, UnitKind::Ship, 5.0, 0.0);
+        let still = unit(1, UnitKind::Ship, 0.0, 0.0);
+        t.observe(&snap(0, vec![ship.clone(), still.clone()]));
+        assert_eq!(t.trail_count(), (1, 0), "a ship at rest keeps no trail");
+        ship.removed = true;
+        t.observe(&snap(20, vec![ship.clone(), still.clone()]));
+        assert_eq!(t.trail_count(), (0, 0));
+        ship.removed = false;
+        t.observe(&snap(40, vec![ship.clone()]));
+        t.observe(&snap(60, vec![still]));
+        assert_eq!(t.trail_count(), (0, 0), "no longer reported");
     }
 
     #[test]

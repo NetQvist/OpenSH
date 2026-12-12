@@ -316,6 +316,29 @@ fn velocity_of(heading: f64, speed: f64) -> Vec3 {
     )
 }
 
+/// The mission state the sound holds ([`GameAudio::mission_sounds`]; tests and reports).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissionSounds {
+    /// Units with sound loops.
+    pub units: usize,
+    /// Ambience beds playing.
+    pub beds: usize,
+    /// Sinking ships sounding.
+    pub sinking: usize,
+    /// No voice line waits or plays.
+    pub speech_idle: bool,
+    /// An alarm or damage sound was given (they repeat only after a while).
+    pub alarm: bool,
+    /// The music piece playing.
+    pub music_track: Option<String>,
+    /// The music situation asked for.
+    pub music_situation: Option<String>,
+    /// The time compression the mix follows.
+    pub compression: u32,
+    /// Game sounds stopped (menu or pause).
+    pub paused: bool,
+}
+
 impl GameAudio {
     /// Opens the sound for the data roots; `None` for [`Output::Off`] or when the data has
     /// no sound table (logged).
@@ -487,6 +510,10 @@ impl GameAudio {
         let Some(music) = self.music.as_mut() else {
             return;
         };
+        // The menu track at full volume (a game left above the music's compression limit
+        // had silenced the player), and no situation music coming back over it.
+        music.set_volume(1.0);
+        music.clear_situation();
         if music.current_track() == track.as_deref() && music.is_playing() {
             return;
         }
@@ -512,6 +539,42 @@ impl GameAudio {
     /// situation and boat state (the loaded sounds and the menu music stay; the
     /// situation music takes over by the config's timing).
     pub fn begin_mission(&mut self) {
+        self.forget_mission();
+    }
+
+    /// The mission is left (Exit To Menu, the boat lost, another mission started, the
+    /// patrol over): every mission sound stops, its units, beds, voice lines, music
+    /// situation and boat state are forgotten, and the menu track plays
+    /// ([`GameAudio::enter_menu`]).
+    pub fn stop_mission(&mut self) {
+        self.forget_mission();
+        self.enter_menu();
+    }
+
+    /// What of the mission the sound still holds ([`GameAudio::stop_mission`] empties it).
+    pub fn mission_sounds(&self) -> MissionSounds {
+        MissionSounds {
+            units: self.units.len(),
+            beds: self.beds.len(),
+            sinking: self.sinking.len(),
+            speech_idle: self.speaker.is_idle(),
+            alarm: self.last_alarm.is_some() || self.last_damage.is_some(),
+            music_track: self
+                .music
+                .as_ref()
+                .and_then(|m| m.current_track().map(str::to_string)),
+            music_situation: self
+                .music
+                .as_ref()
+                .and_then(|m| m.situation().map(str::to_string)),
+            compression: self.compression,
+            paused: self.paused,
+        }
+    }
+
+    /// Stops the mission's sounds and forgets its state (the loaded sounds and the music
+    /// player's playlists stay).
+    fn forget_mission(&mut self) {
         self.stop_everything(0.3);
         self.units.clear();
         self.listening = None;

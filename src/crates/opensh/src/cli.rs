@@ -87,6 +87,10 @@ pub struct Args {
     /// Headless: write the final state dump to this file instead of stdout.
     #[arg(long)]
     pub dump: Option<PathBuf>,
+    /// Headless: after the run, end the mission (the player leaving it, unless the boat
+    /// was lost), print its debriefing and render the debriefing page to this image.
+    #[arg(long)]
+    pub debrief: Option<PathBuf>,
     /// Use OpenSH's interim text HUD instead of the original's HUD and station pages (a
     /// debugging aid).
     #[arg(long)]
@@ -172,6 +176,14 @@ pub struct Args {
     /// Music volume 0..1 (default 1, or the settings file's in the menus).
     #[arg(long)]
     pub music_volume: Option<f32>,
+    /// Show the performance overlay (window: Ctrl+Shift+F12 toggles it; headless: drawn
+    /// over the `--screenshot` after timing 30 frames of it).
+    #[arg(long)]
+    pub perf_overlay: bool,
+    /// Window: write one CSV row of frame timings per frame to this file (a path outside
+    /// the repository; `documentation/game.md`, "Performance overlay").
+    #[arg(long)]
+    pub perf_log: Option<PathBuf>,
     /// Headless: show the contact dialog in the screenshot, for a kind (`warship`,
     /// `merchant`, `submarine`, `aircraft`); `<kind>:hover` with the pointer on its first
     /// line, `<kind>:ticked` with "Set as default action" ticked.
@@ -227,7 +239,10 @@ impl Args {
     pub fn headless_ticks(&self) -> Option<u64> {
         self.ticks
             .or_else(|| self.seconds.map(crate::session::seconds_to_ticks))
-            .or_else(|| (self.screenshot.is_some() || self.menu_script.is_some()).then_some(0))
+            .or_else(|| {
+                (self.screenshot.is_some() || self.menu_script.is_some() || self.debrief.is_some())
+                    .then_some(0)
+            })
     }
 
     /// Window mode starts in the main menu: asked for, or nothing else to play given.

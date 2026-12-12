@@ -226,18 +226,28 @@ impl Chart {
             land: vec![0; width * height],
             relief: vec![SEA_LEVEL_RELIEF; width * height],
         };
+        // The missing tiles, rendered on several threads (a zoom step needs a screenful).
+        let missing: Vec<(i64, i64)> = (ty0..=ty1)
+            .flat_map(|ty| (tx0..=tx1).map(move |tx| (tx, ty)))
+            .filter(|&(tx, ty)| {
+                !self
+                    .tiles
+                    .contains_key(&(mpp.to_bits(), source as u8, tx, ty))
+            })
+            .collect();
+        let rendered = self.render_tiles(frame, mpp, source, &missing);
+        for ((tx, ty), (tile, done)) in missing.into_iter().zip(rendered) {
+            if done {
+                self.tiles
+                    .insert((mpp.to_bits(), source as u8, tx, ty), tile);
+            } else {
+                complete = false;
+                blit(&mut out, &tile, (tx * t - ox, ty * t - oy));
+            }
+        }
         for ty in ty0..=ty1 {
             for tx in tx0..=tx1 {
                 let key = (mpp.to_bits(), source as u8, tx, ty);
-                if !self.tiles.contains_key(&key) {
-                    let (tile, done) = self.render_tile(frame, mpp, source, tx, ty);
-                    if !done {
-                        complete = false;
-                        blit(&mut out, &tile, (tx * t - ox, ty * t - oy));
-                        continue;
-                    }
-                    self.tiles.insert(key, tile);
-                }
                 let frame_no = self.frame_no;
                 if let Some(tile) = self.tiles.get_mut(&key) {
                     tile.used = frame_no;
@@ -329,12 +339,56 @@ impl Chart {
         all
     }
 
-    /// Renders one tile; false if a cell it needs is not loaded (then it is not cached).
-    fn render_tile(
+    /// Renders the tiles `at` (columns, rows), on several threads when there are a few.
+    fn render_tiles(
         &mut self,
         frame: &MapFrame,
         mpp: f64,
         source: TerrainSource,
+        at: &[(i64, i64)],
+    ) -> Vec<(Tile, bool)> {
+        let map2 = match source {
+            TerrainSource::Map2 if !at.is_empty() => self.map2(false),
+            _ => None,
+        };
+        let this = &*self;
+        let map2 = map2.as_deref();
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(8)
+            .min(at.len());
+        if threads < 2 {
+            return at
+                .iter()
+                .map(|&(tx, ty)| this.render_tile(frame, mpp, source, map2, tx, ty))
+                .collect();
+        }
+        let per = at.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = at
+                .chunks(per)
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter()
+                            .map(|&(tx, ty)| this.render_tile(frame, mpp, source, map2, tx, ty))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .flat_map(|j| j.join().expect("a chart tile thread panicked"))
+                .collect()
+        })
+    }
+
+    /// Renders one tile (`map2`: `Map2`'s land bits when read); false if a cell it needs
+    /// is not loaded (then it is not cached).
+    fn render_tile(
+        &self,
+        frame: &MapFrame,
+        mpp: f64,
+        source: TerrainSource,
+        map2: Option<&LandBits>,
         tx: i64,
         ty: i64,
     ) -> (Tile, bool) {
@@ -381,17 +435,14 @@ impl Chart {
                 }
             }
             TerrainSource::Map1 | TerrainSource::Map2 => {
-                let map2 = match source {
-                    TerrainSource::Map2 => self.map2(false),
-                    _ => None,
-                };
-                let map1 = self.overview.clone().filter(|_| map2.is_none());
+                let map2 = map2.filter(|_| source == TerrainSource::Map2);
+                let map1 = self.overview.as_deref().filter(|_| map2.is_none());
                 if map2.is_some() || map1.is_some() {
                     for y in 0..n {
                         let lat = lat0 - (y as f64 + 0.5) * deg_per_px;
                         for x in 0..n {
                             let lon = lon0 + (x as f64 + 0.5) * deg_per_px;
-                            let is_land = match (&map2, &map1) {
+                            let is_land = match (map2, map1) {
                                 (Some(b), _) => b.is_land_at(lon, lat),
                                 (None, Some(o)) => {
                                     o.relief_at(GeoPos::new(lon, lat, 0.0)) > SEA_LEVEL_RELIEF
@@ -409,8 +460,7 @@ impl Chart {
         // The relief for the shading: the overview raster (the finer raster is kept only as
         // land bits, `overview::LandBits`, to save memory).
         let mut relief = vec![SEA_LEVEL_RELIEF; n * n];
-        let raster = self.overview.clone();
-        if let Some(o) = raster {
+        if let Some(o) = self.overview.as_deref() {
             for y in 0..n {
                 let lat = lat0 - (y as f64 + 0.5) * deg_per_px;
                 for x in 0..n {

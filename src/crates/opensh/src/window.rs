@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use opensh_app::coast::UploadCap;
 use opensh_ocean::SeaState;
 use opensh_render::{DrawInstance, FrameDesc, Renderer, WindowSurface};
-use opensh_sim::{EngineOrder, Order, Snapshot, TdcCommand, Tick, UnitKind};
+use opensh_sim::{EngineOrder, Order, Snapshot, TdcCommand, UnitKind};
 use opensh_ui::gpu::GpuUi;
 use opensh_ui::hud::{HudCommand, OrdersModel, Station};
 use opensh_ui::screens::frontend::MainMenu;
@@ -68,6 +68,8 @@ const LAND_LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const LAND_SHARE: f32 = 0.1;
 /// Wall time between two memory reports while a game runs (`crate::memory`).
 const MEMORY_REPORT_INTERVAL: Duration = Duration::from_secs(60);
+/// Wall time from the boat's loss to its debriefing page (*ours*: time to see it go).
+const LOST_DEBRIEF_DELAY: Duration = Duration::from_secs(8);
 
 struct Running {
     window: Arc<Window>,
@@ -160,8 +162,6 @@ struct Game {
     sea_state: SeaState,
     sea_upload: SeaUpload,
     sea_stats: SeaStats,
-    /// Ticks of the two snapshots the interpolator holds (previous, newest).
-    shown_ticks: (Option<Tick>, Option<Tick>),
     /// The original's HUD and station pages (`None`: the interim text HUD,
     /// `--overlay-hud`).
     ghud: Option<GameHud>,
@@ -187,6 +187,11 @@ struct Game {
     board: Option<crate::campaign::career::BoardReader>,
     /// The career patrol ended (the shell then shows the report).
     patrol_end: Option<crate::campaign::career::PatrolEnd>,
+    /// The mission's debriefing as last published (missions with a script).
+    mission: Option<Arc<opensh_sim::mission::debrief::Debriefing>>,
+    /// When the boat's loss was first seen (the debriefing opens [`LOST_DEBRIEF_DELAY`]
+    /// later); `Some` also once the page has opened.
+    lost_seen: Option<(Instant, bool)>,
     /// The data set's time-compression limits (`crate::profile`).
     limits: crate::profile::CompressionLimits,
     /// The contact dialog: contacts asked about, default answers (`crate::spotting`).
@@ -452,7 +457,6 @@ impl Game {
             sea_state,
             sea_upload: SeaUpload::default(),
             sea_stats: SeaStats::default(),
-            shown_ticks: (None, None),
             ghud,
             external_station: Station::CommandRoom,
             page: None,
@@ -464,6 +468,8 @@ impl Game {
             radio: Vec::new(),
             board,
             patrol_end: None,
+            mission: None,
+            lost_seen: None,
             limits: crate::profile::CompressionLimits::default(),
             spotting: crate::spotting::Spotting::default(),
             event_cam: crate::event_cam::EventCam::new(true),
@@ -606,8 +612,14 @@ impl Game {
         if let Some(e) = self.outdoor_exposure.take() {
             renderer.set_exposure_settings(e);
         }
+        renderer.set_interior(None);
         renderer.set_effects(None);
+        renderer.set_ships(None);
+        renderer.set_combat(None);
+        renderer.set_screws(None);
         renderer.set_hull_water(None);
+        renderer.set_terrain(None);
+        renderer.reset_exposure();
         renderer.set_overlay(None);
         renderer.set_weather(None);
         renderer.set_night_sky(None);
@@ -632,6 +644,16 @@ impl Game {
     /// Current view bearing (from the newest snapshot, uninterpolated).
     fn view_bearing(&self, snap: &Snapshot) -> f64 {
         crate::headless::view_bearing(&self.view, snap)
+    }
+
+    /// What the performance overlay shows of the game (`crate::perf`).
+    fn perf_context(&self) -> crate::perf::Context {
+        crate::perf::Context {
+            compression: self.compression,
+            effective: self.effective,
+            paused: self.paused,
+            hud_texture_bytes: self.ghud.as_ref().map(GameHud::texture_bytes),
+        }
     }
 
     fn order(&mut self, action: Action) {
@@ -957,8 +979,7 @@ impl Game {
 
     /// Switches the camera to the free camera, starting at the current view.
     fn enter_free_camera(&mut self) {
-        let now = Instant::now();
-        let poses = self.interp.poses(now);
+        let poses = self.interp.poses();
         let player = self.player_id();
         self.view.enter_free(&poses, player);
     }
@@ -1372,17 +1393,9 @@ impl Game {
         true
     }
 
-    /// Simulation time of what is shown at `now`: between the two held snapshots by the
-    /// interpolation factor.
-    fn shown_time(&self, now: Instant) -> f64 {
-        match self.shown_ticks {
-            (Some(a), Some(b)) => {
-                let t = self.interp.alpha(now);
-                a.seconds() + (b.seconds() - a.seconds()) * t
-            }
-            (None, Some(b)) => b.seconds(),
-            _ => 0.0,
-        }
+    /// Simulation time of what is shown: the interpolator's display clock (`interp.rs`).
+    fn shown_time(&self) -> f64 {
+        self.interp.time()
     }
 
     /// Logs the average sea costs.
@@ -1702,6 +1715,10 @@ impl Game {
             self.combat.observe(&p.combat, p.snapshot.tick.seconds());
             self.combat.on_events(&p.events, &p.snapshot);
             self.combat_view = p.combat.clone();
+            if p.mission.is_some() {
+                self.mission = p.mission.clone();
+            }
+            self.mission_radio(&p.events);
             if !p.events.is_empty() {
                 self.log.extend(&p.events, Some(&p.snapshot));
                 self.hud_dirty = true;
@@ -1719,8 +1736,8 @@ impl Game {
             self.compression = p.compression;
             self.effective = p.effective;
             self.paused = p.paused;
-            self.shown_ticks = (self.shown_ticks.1, Some(p.snapshot.tick));
-            self.interp.push(p.snapshot, now);
+            let rate = if p.paused { 0.0 } else { p.effective };
+            self.interp.push(p.snapshot, now, rate);
         }
         for r in spotted {
             self.spotting_reaction(r);
@@ -1738,6 +1755,43 @@ impl Game {
                 self.patrol_end = s.ended;
             }
         }
+    }
+
+    /// Mission messages also go to the radio messages page (`F10`/`radio-messages`) with
+    /// the radio man's code.
+    fn mission_radio(&mut self, events: &[opensh_sim::SimEvent]) {
+        for e in events {
+            if let opensh_sim::SimEventKind::MissionMessage { text, .. } = &e.kind {
+                let t = self.info.time_at(e.tick.seconds());
+                self.radio.push(opensh_ui::hud::LogLine {
+                    time: (t.hour, t.minute),
+                    role: "RA".to_string(),
+                    text: text.trim().to_string(),
+                });
+                self.hud_dirty = true;
+            }
+        }
+    }
+
+    /// The debriefing page's model as the mission stands (`None` without a script).
+    fn mission_summary(&self) -> Option<opensh_ui::screens::debrief::DebriefModel> {
+        self.mission.as_deref().map(crate::menu::debrief_model)
+    }
+
+    /// The debriefing to open now: the boat was lost [`LOST_DEBRIEF_DELAY`] ago (once).
+    fn lost_debrief(&mut self) -> Option<opensh_ui::screens::debrief::DebriefModel> {
+        use opensh_sim::mission::script::EndReason;
+        let d = self.mission.as_deref()?;
+        if d.end != Some(EndReason::BoatLost) {
+            return None;
+        }
+        let now = Instant::now();
+        let (since, shown) = self.lost_seen.get_or_insert((now, false));
+        if *shown || now - *since < LOST_DEBRIEF_DELAY {
+            return None;
+        }
+        *shown = true;
+        Some(crate::menu::debrief_model(d))
     }
 
     /// Lays the guns (the one looked from follows the view) and moves the gun cameras with
@@ -1828,8 +1882,10 @@ impl Game {
         surface: &mut WindowSurface,
         mut sound: Option<&mut GameAudio>,
     ) -> Result<()> {
+        let perf = crate::perf::scope(crate::perf::Stage::Sim);
         self.drain(sound.as_deref_mut());
         self.run_script();
+        drop(perf);
         if self.memory.tick(|| renderer.gpu_memory()) {
             crate::memory::log_gpu_allocations(renderer.gpu_allocations());
         }
@@ -1849,7 +1905,9 @@ impl Game {
         if let Some(p) = &snap.player {
             self.view.periscope_height = crate::session::periscope_camera_height(p, self.view.mode);
         }
-        let poses = self.interp.poses(now);
+        // The display clock: smooth simulation time for poses, sea and effects.
+        self.interp.advance(now);
+        let poses = self.interp.poses();
         // What the crew reacts to this frame, outside and in the room (`world::crew::cues`).
         let crew_cues = self.crews.frame_cues(
             vfs,
@@ -1858,8 +1916,10 @@ impl Game {
             sound.as_deref().map(GameAudio::speech_player),
         );
         self.interiors.set_crew_cues(crew_cues);
-        // The sea at the interpolated time; the worker's newest grids (≤ one request old).
-        if self.sea.update(self.sea_state, self.shown_time(now))
+        // The sea at the shown time: the worker's grids asked ahead, blended (`sea.rs`).
+        if self
+            .sea
+            .present(self.sea_state, self.shown_time(), self.interp.rate())
             && let Some(g) = self.sea.latest()
         {
             self.sea_stats.grids += 1;
@@ -1872,13 +1932,14 @@ impl Game {
         self.follow_lock(&snap, &poses);
         let player = snap.player.as_ref().map(|p| p.id);
         let size = self.size;
-        let time = self.shown_time(now);
+        let time = self.shown_time();
         let (w, h) = (size.width.max(1), size.height.max(1));
         // The original HUD first: its optic opening sets the camera's field and aim.
         let hud_frame = if self.ghud.is_some() {
             let model = self.hud_model(&snap, time);
             self.ghud.as_mut().map(|g| {
                 g.tick(dt.unwrap_or(0.0));
+                let _perf = crate::perf::scope(crate::perf::Stage::HudBuild);
                 let list =
                     crate::memory::with_tag(crate::memory::Tag::HUD, || g.frame(&model, w, h));
                 (list, g.view_area(), g.map_view())
@@ -1906,6 +1967,7 @@ impl Game {
             crate::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
         }
         if let Some(sound) = sound {
+            let _perf = crate::perf::scope(crate::perf::Stage::Audio);
             // Station screens put the listener inside the hull.
             let station = self.map.is_open() || self.crew.open || self.attack.book.open;
             let audio = AudioFrame {
@@ -1921,6 +1983,7 @@ impl Game {
             });
         }
         // Models of units that appeared since (e.g. a new class) load on first sight.
+        let world_perf = crate::perf::scope(crate::perf::Stage::World);
         let models_tag = crate::memory::scope(crate::memory::Tag::MODELS);
         self.world.set_focus(Some(frame.origin));
         self.world.prepare(renderer, vfs, &snap.units);
@@ -2003,6 +2066,7 @@ impl Game {
         );
         if let Some(land) = self.land.as_mut() {
             let _tag = crate::memory::scope(crate::memory::Tag::LAND);
+            let _perf = crate::perf::scope(crate::perf::Stage::Land);
             if let Err(e) = land.update(renderer, &frame, UploadCap::FRAME) {
                 tracing::warn!("land: {e:#}");
             }
@@ -2038,6 +2102,8 @@ impl Game {
         }
         let world = &self.world;
         let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
+        drop(world_perf);
+        let effects_perf = crate::perf::scope(crate::perf::Stage::Effects);
         let effects_tag = crate::memory::scope(crate::memory::Tag::EFFECTS);
         let effects = self.effects.build(&EffectsInput {
             time,
@@ -2053,11 +2119,13 @@ impl Game {
             shape: &shape,
         });
         drop(effects_tag);
+        drop(effects_perf);
         effects.with_frame(|f| renderer.set_effects(Some(f)));
         renderer.set_hull_water(Some(&opensh_render::HullWaterFrame {
             hulls: &effects.hulls,
         }));
         if let Some(g) = self.sea.latest() {
+            let _perf = crate::perf::scope(crate::perf::Stage::Sea);
             match self.sea_upload.apply(renderer, g, frame.origin) {
                 Ok(d) if !d.is_zero() => {
                     self.sea_stats.uploads += 1;
@@ -2073,6 +2141,7 @@ impl Game {
         self.update_event_cam(renderer, &poses, &frame, time);
         if let Some((list, _, _)) = hud_frame {
             let _tag = crate::memory::scope(crate::memory::Tag::HUD);
+            let _perf = crate::perf::scope(crate::perf::Stage::HudUpload);
             self.present_hud(renderer, vfs, &snap, &list, optic_area, now)?;
         } else if self.hud_dirty || self.hud_drawn.is_none_or(|t| now - t >= HUD_INTERVAL) {
             let hud = HudInput {
@@ -2095,6 +2164,7 @@ impl Game {
                 let hud_image =
                     hud::draw(&HudInput { view: &view, ..hud }, self.help, hud_w, hud_h);
                 let map_tag = crate::memory::scope(crate::memory::Tag::MAP);
+                let map_perf = crate::perf::scope(crate::perf::Stage::Map);
                 let drawn = self.map.draw(
                     &snap,
                     &self.info,
@@ -2103,6 +2173,7 @@ impl Game {
                     Some(MAP_LOAD_BUDGET),
                 );
                 drop(map_tag);
+                drop(map_perf);
                 match drawn {
                     Some((map, complete)) => {
                         chart_loading = !complete;
@@ -2201,6 +2272,7 @@ impl Game {
                 }
             }
         };
+        let _perf = crate::perf::scope(crate::perf::Stage::Render);
         renderer.render_to_surface(surface, &desc)?;
         self.frame_stats
             .times
@@ -2292,6 +2364,7 @@ impl Game {
         if self.hud_dirty || self.hud_drawn.is_none_or(|t| now - t >= HUD_INTERVAL) {
             let mut chart_loading = false;
             let under = if self.map.is_open() {
+                let _perf = crate::perf::scope(crate::perf::Stage::Map);
                 self.map
                     .draw(snap, &self.info, w, h, Some(MAP_LOAD_BUDGET))
                     .map(|(img, complete)| {
@@ -2317,7 +2390,7 @@ impl Game {
                 None
             };
             if let Some(g) = self.ghud.as_mut() {
-                g.set_under(renderer, under.as_ref());
+                g.set_under_image(renderer, under);
             }
             // On top: the recognition manual (OpenSH's pages; the original's manual page
             // is not bound beyond its frame) and the F1 list.
@@ -2523,6 +2596,8 @@ struct Shell {
     limits: crate::profile::CompressionLimits,
     /// The data set's simulation tuning (`crate::profile::load_tuning`).
     tuning: opensh_sim::tuning::Tuning,
+    /// The performance overlay and log (`crate::perf`).
+    perf: crate::perf::Perf,
 }
 
 impl Shell {
@@ -2561,16 +2636,59 @@ impl Shell {
     /// Shows the main menu (with GO TO GAME over a running game) and plays the menu track.
     fn open_menu(&mut self) -> Result<()> {
         let running = self.game.is_some();
+        let summary = self.game.as_ref().and_then(Game::mission_summary);
         if let Some(g) = self.game.as_mut() {
             g.pause_for_menu();
         }
-        self.front()?.main_menu(running);
+        self.front()?.main_menu(running, summary);
         if let Some(s) = self.sound.as_mut() {
             s.enter_menu();
         }
         self.renderer.set_overlay(None);
         self.mode = Mode::Menu;
         Ok(())
+    }
+
+    /// The debriefing page over the paused game (the boat lost: no "Continue mission").
+    fn open_debrief(&mut self, model: opensh_ui::screens::debrief::DebriefModel) -> Result<()> {
+        if let Some(g) = self.game.as_mut() {
+            g.pause_for_menu();
+        }
+        self.front()?.debrief(model);
+        if let Some(s) = self.sound.as_mut() {
+            s.enter_menu();
+        }
+        self.renderer.set_overlay(None);
+        self.mode = Mode::Menu;
+        Ok(())
+    }
+
+    /// The player left the mission (the debriefing's Exit To Menu, also after the boat's
+    /// loss): the game ends; its debriefing goes to the log.
+    fn end_mission(&mut self) {
+        if let Some(d) = self.game.as_ref().and_then(|g| g.mission.as_deref()) {
+            let mut d = d.clone();
+            d.end = d.end.or(Some(opensh_sim::mission::script::EndReason::Quit));
+            tracing::info!("mission ended:\n{}", d.to_text());
+        }
+        self.leave_game();
+    }
+
+    /// Ends the running game, if any: everything mission-scoped is in [`Game`] and goes
+    /// with it (the simulation thread is stopped and joined, the sea thread too, the
+    /// mission's GPU resources are freed); what outlives missions is reset: the HUD
+    /// (kept loaded for the next mission, its state fresh) and the sound (every mission
+    /// sound stopped, the menu track playing: [`GameAudio::stop_mission`]). Every way out
+    /// of a mission comes through here (Exit To Menu, the boat lost, another mission
+    /// started, the career patrol over, a failed load).
+    fn leave_game(&mut self) {
+        let Some(g) = self.game.take() else {
+            return;
+        };
+        self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
+        if let Some(s) = self.sound.as_mut() {
+            s.stop_mission();
+        }
     }
 
     /// Back to the game from the menu.
@@ -2593,9 +2711,7 @@ impl Shell {
         launch: Option<crate::menu::Launch>,
         ready: Option<Loaded>,
     ) -> Result<()> {
-        if let Some(g) = self.game.take() {
-            self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
-        }
+        self.leave_game();
         let mission = match (&launch, &self.args.mission) {
             (Some(l), _) => l.mission_path().map(str::to_string),
             (None, m) => m.clone(),
@@ -2749,6 +2865,10 @@ impl Shell {
                     self.resume_game();
                     Ok(())
                 }
+                UiAction::EndMission => {
+                    self.end_mission();
+                    Ok(())
+                }
                 UiAction::SettingsChanged(s) => {
                     self.apply_settings(s);
                     Ok(())
@@ -2880,6 +3000,7 @@ impl Shell {
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         // Frame work not tagged by a subsystem counts as rendering.
         let _tag = crate::memory::scope(crate::memory::Tag::RENDER);
+        self.perf.begin_frame();
         let now = Instant::now();
         let dt = self
             .last_frame
@@ -2906,10 +3027,7 @@ impl Shell {
                         tracing::error!("loading failed: {e:#}");
                         eprintln!("error: loading failed: {e:#}");
                         self.load = None;
-                        if let Some(g) = self.game.take() {
-                            self.spare_hud =
-                                g.release(&mut self.renderer).or(self.spare_hud.take());
-                        }
+                        self.leave_game();
                         self.open_menu()?;
                         return Ok(());
                     }
@@ -2931,20 +3049,30 @@ impl Shell {
                     &mut run.surface,
                     self.sound.as_mut(),
                 )?;
+                // A mission whose boat was lost: its debriefing (Exit To Menu only).
+                if let Some(model) = game.lost_debrief() {
+                    self.open_debrief(model)?;
+                    return Ok(());
+                }
                 // A career patrol back in base: the report, then the office.
                 if let Some(end) = game.patrol_end.take() {
-                    if let Some(g) = self.game.take() {
-                        self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
-                    }
+                    self.leave_game();
                     self.front()?.after_patrol(end.save.as_deref());
-                    if let Some(s) = self.sound.as_mut() {
-                        s.enter_menu();
-                    }
                     self.renderer.set_overlay(None);
                     self.mode = Mode::Menu;
                 }
             }
         }
+        let perf = self
+            .game
+            .as_ref()
+            .map(Game::perf_context)
+            .unwrap_or_default();
+        self.perf.end_frame(
+            &mut self.renderer,
+            perf,
+            (self.size.width, self.size.height),
+        );
         self.frames += 1;
         if self.exit_after.is_some_and(|n| self.frames >= n) {
             println!("presented {} frames", self.frames);
@@ -2988,6 +3116,9 @@ impl ApplicationHandler for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.perf.key(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -3076,9 +3207,7 @@ impl ApplicationHandler for Shell {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        if let Some(g) = self.game.take() {
-            self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
-        }
+        self.leave_game();
     }
 }
 
@@ -3148,6 +3277,7 @@ pub fn run(args: &Args) -> Result<()> {
         orders: None,
         limits,
         tuning,
+        perf: crate::perf::Perf::new(args.perf_overlay, args.perf_log.as_deref())?,
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;
@@ -3187,5 +3317,307 @@ mod voice_tests {
             s.languages.voice = code.into();
             assert_eq!(german_voice(&s), german, "{code}");
         }
+    }
+}
+
+/// Leaving a mission for the menu and starting another (`documentation/game.md`, "Leaving
+/// a mission"): the second mission must start as from a fresh program start.
+#[cfg(test)]
+mod mission_reset_tests {
+    use super::*;
+    use crate::audio::{AudioOptions, MissionSounds, Output};
+    use clap::Parser;
+    use opensh_sim::{SimEvent, SimEventKind};
+    use opensh_ui::hud::{Officer, SpottedKind};
+
+    /// The data root from `OPENSH_DATA` (relative roots against `src/`).
+    fn data_root() -> Option<String> {
+        let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
+        let root = if root.is_relative() {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(root)
+        } else {
+            root
+        };
+        Some(root.to_string_lossy().into_owned())
+    }
+
+    /// The window's shell without a window: offline sound with music, a headless
+    /// renderer, no land. `None` (skipped) without a GPU.
+    fn shell(root: &str) -> Option<Shell> {
+        let args = Args::parse_from([
+            "opensh",
+            "--data",
+            root,
+            "--no-land",
+            "--width",
+            "640",
+            "--height",
+            "360",
+            "--seed",
+            "7",
+        ]);
+        let (vfs, profile) = crate::session::open_data(&args).unwrap();
+        let limits = crate::profile::CompressionLimits::load(&vfs, &profile.settings);
+        let tuning = crate::profile::load_tuning(&vfs, &profile.settings, &limits);
+        let realism = crate::menu::realism_model(&vfs);
+        let settings = crate::config::load_for(None, &realism, &profile.settings);
+        let output = Output::Offline {
+            path: None,
+            sample_rate: 22_050,
+        };
+        let sound = GameAudio::open(vfs.roots(), &output, AudioOptions::default(), 7).unwrap();
+        assert!(sound.is_some(), "the data has sound");
+        let renderer = match Renderer::new(renderer_options(&args)) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("no GPU ({e}); skipped");
+                return None;
+            }
+        };
+        Some(Shell {
+            size: PhysicalSize::new(args.width, args.height),
+            args,
+            renderer,
+            vfs,
+            running: None,
+            sound,
+            config: None,
+            settings,
+            realism,
+            front: None,
+            gpu: GpuUi::default(),
+            game: None,
+            mode: Mode::Menu,
+            load: None,
+            cursor: (0.0, 0.0),
+            last_frame: None,
+            frames: 0,
+            exit_after: None,
+            error: None,
+            land: None,
+            spare_hud: None,
+            orders: None,
+            limits,
+            tuning,
+            perf: crate::perf::Perf::new(false, None).unwrap(),
+        })
+    }
+
+    /// Starts a built-in scenario as the menu does and loads it to the game.
+    fn start(shell: &mut Shell, scenario: &str) {
+        let mut args = shell.args.clone();
+        args.scenario = Some(scenario.into());
+        let loaded = load_from_args(&shell.vfs, &args).unwrap();
+        shell.start_loading(None, Some(loaded)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(300);
+        while shell.mode == Mode::Loading {
+            shell.load_step().unwrap();
+            assert!(Instant::now() < deadline, "{scenario} did not load");
+        }
+        assert_eq!(shell.mode, Mode::Game);
+    }
+
+    /// One sound update of the game as a frame gives it (the newest snapshot first).
+    fn sound_step(shell: &mut Shell, events: &[SimEvent]) {
+        let (Some(g), Some(s)) = (shell.game.as_mut(), shell.sound.as_mut()) else {
+            return;
+        };
+        g.drain(Some(&mut *s));
+        let snap = g.latest().unwrap();
+        s.on_events(events, &snap);
+        let poses = crate::headless::snapshot_poses(&snap);
+        let frame = g.view.frame(&poses, snap.player.as_ref().map(|p| p.id));
+        let audio = AudioFrame {
+            snapshot: &snap,
+            poses: &poses,
+            ears: Ears::at(&frame, false),
+            compression: g.compression,
+            paused: g.paused,
+            time: snap.tick.seconds(),
+        };
+        s.update(&audio, 0.1);
+    }
+
+    /// What a mission start leaves in every subsystem the test can see.
+    #[derive(Debug, PartialEq)]
+    struct Digest {
+        log: usize,
+        radio: usize,
+        captains_log: usize,
+        compression: u32,
+        paused: bool,
+        station: Station,
+        external_station: Station,
+        page: Option<Station>,
+        view: View,
+        help: bool,
+        map_open: bool,
+        drawings: usize,
+        bursts: usize,
+        trails: (usize, usize),
+        combat: usize,
+        interior: Option<crate::interior::Place>,
+        event_cam_open: bool,
+        chronometer: Option<f64>,
+        lost: bool,
+        hud_officer: Option<Officer>,
+        hud_spotting: Option<SpottedKind>,
+        hud_popup: bool,
+        hud_pages: usize,
+        hud_model: String,
+        sound: Option<MissionSounds>,
+    }
+
+    fn digest(shell: &Shell) -> Digest {
+        let g = shell.game.as_ref().unwrap();
+        let hud = g.ghud.as_ref().map(|h| &h.hud);
+        Digest {
+            log: g.log.len(),
+            radio: g.radio.len(),
+            captains_log: g.captains_log.len(),
+            compression: g.compression,
+            paused: g.paused,
+            station: g.station(),
+            external_station: g.external_station,
+            page: g.page,
+            view: g.view,
+            help: g.help,
+            map_open: g.map.is_open(),
+            drawings: g.map.drawings.len(),
+            bursts: g.effects.burst_count(),
+            trails: g.effects.trail_count(),
+            combat: g.combat.running(),
+            interior: g.interiors.place(),
+            event_cam_open: g.event_cam.is_open(),
+            chronometer: g.chronometer_start,
+            lost: g.lost_seen.is_some(),
+            hud_officer: hud.and_then(|h| h.officer()),
+            hud_spotting: hud.and_then(|h| h.spotting()),
+            hud_popup: hud.is_some_and(|h| h.popup().is_some()),
+            hud_pages: hud.map_or(0, |h| h.pages().len()),
+            hud_model: format!("{:?}", hud.map(|h| h.model())),
+            sound: shell.sound.as_ref().map(GameAudio::mission_sounds),
+        }
+    }
+
+    /// Plays mission A hard: compression, a station and the raised periscope, a torpedo,
+    /// the map with a drawing, log and radio lines, a HUD officer and contact dialog,
+    /// battle music.
+    fn play_hard(shell: &mut Shell) {
+        let g = shell.game.as_mut().unwrap();
+        for _ in 0..3 {
+            g.set_compression(true);
+        }
+        g.set_station(Station::AttackPeriscope);
+        g.move_periscope(Some(true));
+        g.order(Action::Fire(FireSpec::default()));
+        g.captains_log.push("a line of mission A".into());
+        g.help = true;
+        if let Some(h) = g.ghud.as_mut() {
+            h.hud.select_officer(Some(Officer::Navigator));
+            h.hud.show_spotting(&h.ui, SpottedKind::Merchant);
+        }
+        let snap = g.latest().unwrap();
+        g.log.push(snap.tick, "a message of mission A".to_string());
+        let player = snap.player.as_ref().unwrap().id;
+        let fired = SimEvent {
+            tick: snap.tick,
+            kind: SimEventKind::TorpedoFired {
+                shooter: player,
+                torpedo: player,
+                tube: 0,
+            },
+        };
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut first = true;
+        while Instant::now() < end {
+            let events = if first {
+                vec![fired.clone()]
+            } else {
+                Vec::new()
+            };
+            first = false;
+            sound_step(shell, &events);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let s = shell.sound.as_ref().unwrap().mission_sounds();
+        assert_eq!(s.music_situation.as_deref(), Some("BATTLE"), "{s:?}");
+        assert!(s.units > 0, "{s:?}");
+    }
+
+    /// The sound in the menu after a mission: nothing of it, the menu track.
+    fn assert_menu_sound(shell: &Shell) {
+        let s = shell.sound.as_ref().unwrap();
+        let m = s.mission_sounds();
+        assert_eq!(m.units, 0, "{m:?}");
+        assert_eq!(m.beds, 0, "{m:?}");
+        assert_eq!(m.sinking, 0, "{m:?}");
+        assert!(m.speech_idle, "{m:?}");
+        assert!(!m.alarm, "{m:?}");
+        assert_eq!(m.music_situation, None, "no situation music over the menu");
+        assert_eq!(m.music_track, s.menu_track(), "the menu track plays");
+    }
+
+    #[test]
+    #[ignore]
+    fn real_mission_reset_a_menu_b_equals_a_fresh_b() {
+        let Some(root) = data_root() else {
+            eprintln!("OPENSH_DATA not set; skipped");
+            return;
+        };
+        // A fresh program: the menu, then mission B.
+        let Some(mut fresh) = shell(&root) else {
+            return;
+        };
+        fresh.open_menu().unwrap();
+        start(&mut fresh, "escort");
+        let want = digest(&fresh);
+        sound_step(&mut fresh, &[]);
+        let want_sound = fresh.sound.as_ref().unwrap().mission_sounds();
+        drop(fresh);
+
+        // Mission A played, Escape to the menu, SINGLE MISSION → B.
+        let mut shell = shell(&root).unwrap();
+        shell.open_menu().unwrap();
+        start(&mut shell, "slice");
+        play_hard(&mut shell);
+        let a = digest(&shell);
+        assert_ne!(a, want, "mission A was changed");
+        // Escape pauses the game under the menu (its units' loops are kept, silent, for
+        // GO TO GAME); the music is already the menu's.
+        shell.open_menu().unwrap();
+        let m = shell.sound.as_ref().unwrap().mission_sounds();
+        assert!(m.paused && m.beds == 0 && m.speech_idle, "{m:?}");
+        assert_eq!(m.music_situation, None, "no situation music over the menu");
+        assert_eq!(m.music_track, shell.sound.as_ref().unwrap().menu_track());
+        start(&mut shell, "escort");
+        assert_eq!(digest(&shell), want, "B after A differs from a fresh B");
+        sound_step(&mut shell, &[]);
+        let got = shell.sound.as_ref().unwrap().mission_sounds();
+        assert_eq!(
+            got.music_situation, want_sound.music_situation,
+            "B's own music"
+        );
+        assert_eq!(got.music_track, want_sound.music_track);
+        assert_eq!(got.compression, 1);
+
+        // Exit To Menu (the debriefing; the boat-lost page ends the same way).
+        play_hard(&mut shell);
+        let model = opensh_ui::screens::debrief::DebriefModel {
+            ended: true,
+            ..Default::default()
+        };
+        shell.open_debrief(model).unwrap();
+        shell.end_mission();
+        assert!(shell.game.is_none());
+        assert_menu_sound(&shell);
+        let hud = &shell.spare_hud.as_ref().expect("the HUD is kept").hud;
+        assert_eq!(hud.officer(), None);
+        assert_eq!(hud.spotting(), None);
+        assert!(hud.popup().is_none());
+        start(&mut shell, "escort");
+        assert_eq!(digest(&shell), want, "B after Exit To Menu differs");
     }
 }

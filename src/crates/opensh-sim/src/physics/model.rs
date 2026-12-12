@@ -51,15 +51,37 @@ pub const THROTTLE_RATE: f64 = 2.0;
 pub const BOLLARD_SPEED: f64 = 1.7;
 /// Thrust of a submarine's diesels (surfaced) below the ordered speed:
 /// `T(u_t)·(u_t/max(|u|, u_b))^n` with this `u_b` (m/s) and
-/// [`SURFACED_THRUST_EXPONENT`] `n`. Observed (2026-12-12): a Type VIIC surfaced in a calm
-/// sea, ahead flank from rest, shows 1 kt 3.2 s after the key, then gains about 2 kt/s to
-/// 10 kt (8.5 s), 13 kt at 12.8 s, 15 kt at 18 s, 16 kt at 31.5 s and the data's 17 kt from
-/// about 40 s on (`notes/observed/orders.md`); the constant-power law (`n` = 1, `u_b`
-/// 1.7 m/s) was 2-3 kt slow from 8 to 21 s. *Tuning* of `u_b` and `n` to that curve (was
-/// [`BOLLARD_SPEED`] with `n` = 1).
-pub const SURFACED_BOLLARD_SPEED: f64 = 3.3;
-/// Exponent `n` of the surfaced thrust law, see [`SURFACED_BOLLARD_SPEED`]. *Tuning*.
-pub const SURFACED_THRUST_EXPONENT: f64 = 1.75;
+/// [`SURFACED_THRUST_EXPONENT`] `n`. *Tuning*, refit (2026-12-12) with [`SURFACED_DRAG`]
+/// and [`SURFACED_LOW_SPEED_DRAG`] to the owner's runs on the stock game at 1×, default
+/// realism, Type VIIC, 2026-12-12 (`notes/observed/handling-response.md`: ahead flank from a
+/// standstill 1 kn at 3 s, 7 at 6 s, 10 at 10 s, 13 at 13 s, 15 at 18 s, 16 at 31 s, then 17;
+/// all stop from flank 8 kn at 30 s, 4 at 60 s, 2 at 150 s) and the agent's earlier series
+/// (`notes/observed/orders.md`). Was 3.3 m/s with `n` = 1.75 on the power-derived drag
+/// alone, which coasted far too long (10 kn at 30 s after all stop).
+pub const SURFACED_BOLLARD_SPEED: f64 = 2.3;
+/// Exponent `n` of the surfaced thrust law, see [`SURFACED_BOLLARD_SPEED`] (1 = constant
+/// power). *Tuning* (was 1.75).
+pub const SURFACED_THRUST_EXPONENT: f64 = 1.0;
+/// A surfaced submarine's hull drag as a multiple of the power-derived one
+/// ([`SpeedDynamics::new`]); the steady speeds are unchanged (the thrust scales with it).
+/// *Tuning* to the owner's all-stop coast from flank (the owner's runs on the stock game at
+/// 1×, default realism, Type VIIC, 2026-12-12: 8 kn at 30 s, 4 kn at 60 s, still 2 kn at
+/// 150 s). The data's power (3 200 hp) and mass (761 t) at [`PROPULSIVE_EFFICIENCY`] give
+/// only 0.20 m/s² of drag at flank, and 10 kn 30 s after all stop; the observed coast needs
+/// about 0.33 m/s², an efficiency near 1 (`notes/observed/handling-response.md`).
+pub const SURFACED_DRAG: f64 = 1.4;
+/// The low-speed drag term `u_f` (m/s, see [`LOW_SPEED_DRAG`]) of a surfaced submarine.
+/// *Tuning* with [`SURFACED_DRAG`] to the same coast (the slow tail: 4 kn at 60 s, 2 kn at
+/// 150 s; the ships' 0.3 m/s left 7 kn at 60 s).
+pub const SURFACED_LOW_SPEED_DRAG: f64 = 2.0;
+/// Seconds a submarine's electric motors take from no power to full power when they speed
+/// up: their power (∝ throttle³) rises by at most 1 / this per second, less what they give
+/// at once at the boat's speed (`handling::power_at_once`, as the merchants' ramp).
+/// *Tuning* to the owner's runs on the stock game at 1×, default realism, Type VIIC,
+/// 2026-12-12: standard to flank at 24 m stays at 6 kn on the gauge for 7 s, then 7 (the
+/// motors alone at the telegraph's rate took 4 s); a step settles in 15-30 s. The diesels
+/// have no ramp: from a standstill the boat gains 2 kn/s at once.
+pub const MOTOR_POWER_RAMP: f64 = 15.0;
 /// Speeds below this (m/s) with the engines stopped snap to zero.
 pub const REST_SPEED: f64 = 0.005;
 

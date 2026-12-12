@@ -65,6 +65,13 @@ const WAVES_MASK_LOSS: f64 = 0.6;
 /// sharp than escorts'.
 pub const MERCHANT_PERISCOPE_LOOKOUT: f64 = 0.5;
 
+/// A held contact in sight is re-evaluated every this many ticks (staggered by observer and
+/// target), and taken as still in sight in between: a contact leaving sight is noticed up to
+/// 0.2 s late, against the 60 s it is kept out of sight (`Contacts.cfg`). Contacts being
+/// gained are evaluated every tick, so detection times are unchanged. Performance only
+/// (`documentation/simulation.md`, "Performance").
+pub const HELD_RECHECK_TICKS: u64 = 5;
+
 /// Time (s) over which an interrupted detection's full progress fades away. *Guess.*
 pub const PROGRESS_FADE: f64 = 60.0;
 /// The light a hull above the water (a ship, a surfaced boat) is seen by at night, at
@@ -312,6 +319,9 @@ struct Track {
     last_velocity: DVec3,
     /// When the contact was last lost (tracking bonus), if ever.
     lost_at: Option<Tick>,
+    /// In sight at the last evaluation (a held contact is re-evaluated every
+    /// [`HELD_RECHECK_TICKS`]).
+    in_view: bool,
 }
 
 /// Sensor table: one row per unit (observer), each with one track per target.
@@ -438,20 +448,19 @@ pub fn wave_masking(cfg: &VisualConfig, hs: f64, visible: f64) -> f64 {
     1.0 - kw * WAVES_MASK_LOSS * hidden
 }
 
-/// A target's silhouette as seen from `from`: (area m², top height m, visible height m),
-/// or `None` if it is not visible at all (submerged submarine, torpedo, wreck under
-/// water). A boat below the surface is seen while its tower breaks the waves
-/// ([`tower_exposure`]; only where the waves are sampled) or by its raised periscopes
-/// (`scope`: [`periscope::exposure`], area and head height), whichever shows more.
+/// A target's silhouette, independent of the observer: its shape (area or side/end
+/// areas), top height (m) and visible height (m), or `None` if it is not visible at all
+/// (submerged submarine, torpedo, wreck under water). A boat below the surface is seen
+/// while its tower breaks the waves ([`tower_exposure`]; only where the waves are sampled)
+/// or by its raised periscopes (`scope`: [`periscope::exposure`], area and head height),
+/// whichever shows more.
 fn silhouette(
     kind: UnitKind,
     body: &Body,
     dims: &crate::damage::HullProfile,
-    from: DVec3,
-    aspect_weight: f64,
     wave: &WaveView,
     scope: Option<(f64, f64)>,
-) -> Option<(f64, f64, f64)> {
+) -> Option<(Shape, f64, f64)> {
     let tower = match kind {
         UnitKind::Submarine if body.depth() > SURFACED_MAX_DEPTH && wave.active => {
             Some(tower_exposure(body, dims.height, wave)).filter(|e| *e > 0.0)
@@ -466,7 +475,9 @@ fn silhouette(
         UnitKind::Submarine => {
             let tower_area = tower.map_or(0.0, |e| dims.length * e.min(SUBMARINE_SILHOUETTE));
             match (tower, scope) {
-                (_, Some((area, head))) if area >= tower_area => return Some((area, head, head)),
+                (_, Some((area, head))) if area >= tower_area => {
+                    return Some((Shape::Fixed(area), head, head));
+                }
                 (Some(exposed), _) => (exposed.min(SUBMARINE_SILHOUETTE), exposed),
                 _ => return None,
             }
@@ -476,14 +487,65 @@ fn silhouette(
     if top <= 0.0 {
         return None;
     }
-    let side = dims.length * visible;
-    let end = dims.beam * visible;
-    let los = body.position - from;
-    let bearing = los.x.atan2(-los.z);
-    let aspect = (bearing - body.heading).sin().abs();
-    let seen = side * aspect + end * (1.0 - aspect);
-    let area = (1.0 - aspect_weight) * side + aspect_weight * seen;
-    Some((area, top, visible))
+    let shape = Shape::Aspect {
+        side: dims.length * visible,
+        end: dims.beam * visible,
+    };
+    Some((shape, top, visible))
+}
+
+/// A silhouette's area: fixed, or blended between side-on and end-on by the aspect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shape {
+    /// The same from every side (an aircraft, periscope heads).
+    Fixed(f64),
+    /// A hull: side-on and end-on areas (m²).
+    Aspect { side: f64, end: f64 },
+}
+
+impl Shape {
+    /// The area (m²) of a target at `body` seen from `from`, with the aspect weight
+    /// `aspect_weight`.
+    fn area(self, body: &Body, from: DVec3, aspect_weight: f64) -> f64 {
+        match self {
+            Self::Fixed(area) => area,
+            Self::Aspect { side, end } => {
+                let los = body.position - from;
+                let bearing = los.x.atan2(-los.z);
+                let aspect = (bearing - body.heading).sin().abs();
+                let seen = side * aspect + end * (1.0 - aspect);
+                (1.0 - aspect_weight) * side + aspect_weight * seen
+            }
+        }
+    }
+
+    /// An upper bound of [`Shape::area`] from any side.
+    fn max_area(self, aspect_weight: f64) -> f64 {
+        match self {
+            Self::Fixed(area) => area,
+            Self::Aspect { side, end } => {
+                (1.0 - aspect_weight).abs() * side.abs() + aspect_weight.abs() * side.max(end).abs()
+            }
+        }
+    }
+}
+
+/// The observer's terms of the visual range (computed once per observer and tick).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct EyeTerms {
+    /// Range gain of the eye height (`(eye / 5 m)^(0.5 × height factor)`).
+    gain: f64,
+    /// √eye (horizon distance).
+    root: f64,
+}
+
+impl EyeTerms {
+    fn new(cfg: &VisualConfig, eye: f64) -> Self {
+        Self {
+            gain: (eye / REFERENCE_EYE_HEIGHT).powf(0.5 * cfg.height_factor),
+            root: eye.max(0.0).sqrt(),
+        }
+    }
 }
 
 /// Effective visual range (m) of an observer with eye height `eye` against a target of
@@ -496,18 +558,123 @@ pub fn visual_range(
     top: f64,
     speed: f64,
 ) -> f64 {
+    visual_range_from(
+        cfg,
+        env,
+        EyeTerms::new(cfg, eye),
+        area,
+        top.max(0.0).sqrt(),
+        speed,
+    )
+}
+
+/// [`visual_range`] from the observer's precomputed terms and √top (same arithmetic).
+fn visual_range_from(
+    cfg: &VisualConfig,
+    env: &SensorEnvironment,
+    eye: EyeTerms,
+    area: f64,
+    top_root: f64,
+    speed: f64,
+) -> f64 {
     let mut r = cfg.nominal_range * cfg.range_factor;
     r *= (area / cfg.enemy_surface).sqrt().clamp(0.02, 3.0);
     r *= 1.0 + cfg.enemy_speed_weight * (speed.abs() / cfg.enemy_speed).min(2.0);
-    r *= (eye / REFERENCE_EYE_HEIGHT).powf(0.5 * cfg.height_factor);
+    r *= eye.gain;
     let kf = (cfg.fog_factor * cfg.family_fog).clamp(0.0, 1.0);
     r *= 1.0 - kf + kf * (env.visibility / r).min(1.0);
     let kl = (cfg.light_factor * cfg.family_light).clamp(0.0, 1.0);
     r *= 1.0 - kl * (1.0 - env.daylight.clamp(0.0, 1.0));
     let kw = (cfg.waves_factor * cfg.family_waves).clamp(0.0, 1.0);
     r *= 1.0 - kw * WAVES_MAX_LOSS * (env.sea_state / 9.0).clamp(0.0, 1.0);
-    let horizon = HORIZON_PER_SQRT_M * (eye.max(0.0).sqrt() + top.max(0.0).sqrt());
+    let horizon = HORIZON_PER_SQRT_M * (eye.root + top_root);
     r.min(horizon)
+}
+
+/// What a target shows this tick, whoever looks (computed once per target and tick).
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    shape: Shape,
+    /// Top height above the water (m) and its square root.
+    top: f64,
+    top_root: f64,
+    /// Crest masking factor (1 for aircraft).
+    masking: f64,
+    /// The environment by the light on the target (night, fire, star shells).
+    env: SensorEnvironment,
+    /// A hull above the water: seen against the night horizon close in.
+    outline: bool,
+    /// A submerged boat shown by its periscopes.
+    periscope: bool,
+    /// Upper bound of the effective range per unit of eye gain and lookout efficiency,
+    /// below the horizon (culling only; [`Shown::bound`]).
+    reach: f64,
+    /// Largest light-of-night factor on the horizon-capped range.
+    night_max: f64,
+}
+
+/// Margin on the culling bound for the rounding of its different order of operations.
+const CULL_MARGIN: f64 = 1.0e-6;
+
+impl Shown {
+    /// Sets the culling bounds ([`Shown::reach`], [`Shown::night_max`]) for a target moving
+    /// at `speed`.
+    fn with_bounds(mut self, cfg: &VisualConfig, speed: f64, night_visibility: f64) -> Self {
+        let (shape, masking, env, outline) = (self.shape, self.masking, self.env, self.outline);
+        // Each factor of `visual_range_from` bounded alone: fog ≤ 1, area at its largest,
+        // the light (and the night visibility on top) at the larger of the target's light and
+        // the night outline's.
+        let kl = (cfg.light_factor * cfg.family_light).clamp(0.0, 1.0);
+        let kw = (cfg.waves_factor * cfg.family_waves).clamp(0.0, 1.0);
+        let night = |d: f64| 1.0 - (1.0 - night_visibility) * (1.0 - d.clamp(0.0, 1.0));
+        let light = |d: f64| 1.0 - kl * (1.0 - d.clamp(0.0, 1.0));
+        let levels = [
+            env.daylight,
+            if outline && env.daylight < SILHOUETTE_NIGHT_LIGHT {
+                SILHOUETTE_NIGHT_LIGHT
+            } else {
+                env.daylight
+            },
+        ];
+        let (mut night_max, mut lit_max) = (0.0f64, 0.0f64);
+        let mut bounded = true;
+        for d in levels {
+            bounded &= night(d) >= 0.0;
+            night_max = night_max.max(night(d));
+            lit_max = lit_max.max(light(d) * night(d));
+        }
+        let speed_gain = 1.0 + cfg.enemy_speed_weight * (speed.abs() / cfg.enemy_speed).min(2.0);
+        // Odd data (negative factors) could flip signs: no culling then.
+        bounded &= cfg.nominal_range * cfg.range_factor > 0.0 && speed_gain > 0.0;
+        let reach = if bounded {
+            cfg.nominal_range
+                * cfg.range_factor
+                * (shape.max_area(cfg.aspect) / cfg.enemy_surface)
+                    .sqrt()
+                    .clamp(0.02, 3.0)
+                * speed_gain
+                * (1.0 - kw * WAVES_MAX_LOSS * (env.sea_state / 9.0).clamp(0.0, 1.0))
+                * lit_max
+                * masking.abs()
+        } else {
+            f64::INFINITY
+        };
+        self.reach = if reach.is_nan() { f64::INFINITY } else { reach };
+        self.night_max = if bounded {
+            night_max * masking.abs()
+        } else {
+            f64::INFINITY
+        };
+        self
+    }
+
+    /// An upper bound of the effective range (m) for an observer with `eye` and lookout
+    /// efficiency `lookouts`, before the observer's caps.
+    fn bound(&self, eye: EyeTerms, lookouts: f64) -> f64 {
+        let horizon = HORIZON_PER_SQRT_M * (eye.root + self.top_root);
+        let b = (eye.gain * self.reach).min(horizon * self.night_max) * lookouts;
+        b * (1.0 + CULL_MARGIN) + CULL_MARGIN
+    }
 }
 
 /// Time (s) to detect a target at `range` with effective range `max_range`; `None`
@@ -547,9 +714,64 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .map(|b| state.asw.illumination(b.position, tick))
         .collect();
     let night_visibility = state.tuning.night_visibility;
-    let sensors = &mut state.sensors;
-    let cfg = sensors.visual;
+    let cfg = state.sensors.visual;
     let hs = state.sea.significant_height();
+    // What each target shows, whoever looks.
+    let shown: Vec<Option<Shown>> = (0..n)
+        .map(|t| {
+            let info = &state.units[t];
+            let tb = &state.bodies[t];
+            let (shape, top, masking) = if info.kind == UnitKind::Aircraft {
+                // An aircraft: its presented area at its height, never hidden by crests.
+                let ClassParams::Aircraft(p) = &state.classes[info.class.0 as usize].params else {
+                    return None;
+                };
+                if !info.alive {
+                    return None;
+                }
+                (
+                    Shape::Fixed(p.presented_area()),
+                    tb.position.y.max(1.0),
+                    1.0,
+                )
+            } else {
+                let target = UnitId(t as u32);
+                let dims = state.damage.hull(target)?;
+                let wave = state.physics.waves(target);
+                let (shape, top, visible) = silhouette(info.kind, tb, &dims, &wave, scopes[t])?;
+                (shape, top, wave_masking(&cfg, hs, visible))
+            };
+            let lit = glow.get(t).copied().unwrap_or(0.0);
+            let flared = flare.get(t).copied().unwrap_or(0.0);
+            let env = if lit > 0.0 || flared > 0.0 {
+                let mut e = env;
+                e.daylight += (1.0 - e.daylight.clamp(0.0, 1.0))
+                    * (crate::fire::FIRE_NIGHT_LIGHT * lit).max(flared);
+                e
+            } else {
+                env
+            };
+            let shown = Shown {
+                shape,
+                top,
+                top_root: top.max(0.0).sqrt(),
+                masking,
+                env,
+                // A hull above the water stands out against the night sky's horizon (a
+                // periscope head does not).
+                outline: info.kind == UnitKind::Ship
+                    || (info.kind == UnitKind::Submarine && tb.depth() <= SURFACED_MAX_DEPTH),
+                periscope: info.kind == UnitKind::Submarine
+                    && tb.depth() > SURFACED_MAX_DEPTH
+                    && scopes[t].is_some(),
+                reach: f64::INFINITY,
+                night_max: f64::INFINITY,
+            };
+            Some(shown.with_bounds(&cfg, tb.speed, night_visibility))
+        })
+        .collect();
+    let velocities: Vec<DVec3> = state.bodies.iter().map(|b| b.forward() * b.speed).collect();
+    let sensors = &mut state.sensors;
     sensors.positions.clear();
     sensors
         .positions
@@ -575,91 +797,80 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             Some(dims) if info.alive => eye_height(info.kind, body, dims.height, scope_eye),
             _ => None,
         };
+        let eye_terms = eye.map(|e| EyeTerms::new(&cfg, e));
+        let lookout = lookouts.get(o).copied().unwrap_or(1.0);
+        // The observer's own caps on the range.
+        let mut cap = f64::INFINITY;
+        if aircraft_observer {
+            cap = cap.min(AIRCRAFT_VISUAL_RANGE);
+        }
+        if through_periscope {
+            cap = cap.min(cfg.periscope_range);
+        }
         for (t, track) in row.iter_mut().enumerate() {
             let target = UnitId(t as u32);
             let tb = &state.bodies[t];
-            let in_sight = eye.filter(|_| t != o).and_then(|eye| {
-                let (area, top, masking) = if state.units[t].kind == UnitKind::Aircraft {
-                    // An aircraft: its presented area at its height, never hidden by
-                    // crests.
-                    let ClassParams::Aircraft(p) =
-                        &state.classes[state.units[t].class.0 as usize].params
-                    else {
-                        return None;
-                    };
-                    if !state.units[t].alive {
-                        return None;
-                    }
-                    (p.presented_area(), tb.position.y.max(1.0), 1.0)
-                } else {
-                    let dims = state.damage.hull(target)?;
-                    let wave = state.physics.waves(target);
-                    let (area, top, visible) = silhouette(
-                        state.units[t].kind,
-                        tb,
-                        &dims,
-                        body.position,
-                        cfg.aspect,
-                        &wave,
-                        scopes[t],
-                    )?;
-                    (area, top, wave_masking(&cfg, hs, visible))
-                };
-                if ai_observer && top < cfg.ai_min_height {
+            // A held contact in sight between its re-evaluations stays in sight.
+            let kept = track.held
+                && track.in_view
+                && eye_terms.is_some()
+                && !(tick.0 + o as u64 + t as u64).is_multiple_of(HELD_RECHECK_TICKS);
+            if kept {
+                track.last_seen = tick;
+                track.last_position = tb.position;
+                track.last_velocity = velocities[t];
+                continue;
+            }
+            let in_sight = eye_terms.filter(|_| t != o).and_then(|eye| {
+                let s = shown[t].as_ref()?;
+                if ai_observer && s.top < cfg.ai_min_height {
                     return None;
                 }
                 let d = tb.position - body.position;
-                let range = (d.x * d.x + d.z * d.z).sqrt();
-                let lit = glow.get(t).copied().unwrap_or(0.0);
-                let flared = flare.get(t).copied().unwrap_or(0.0);
-                let env = if lit > 0.0 || flared > 0.0 {
-                    let mut e = env;
-                    e.daylight += (1.0 - e.daylight.clamp(0.0, 1.0))
-                        * (crate::fire::FIRE_NIGHT_LIGHT * lit).max(flared);
-                    e
-                } else {
-                    env
-                };
+                let d2 = d.x * d.x + d.z * d.z;
+                // Cheap early-out: beyond any range this observer could reach (exact: the
+                // bound is never below the effective range).
+                let bound = s.bound(eye, lookout).min(cap * (1.0 + CULL_MARGIN));
+                if !(bound > 0.0 && d2 <= bound * bound) {
+                    return None;
+                }
+                let range = d2.sqrt();
+                let area = s.shape.area(tb, body.position, cfg.aspect);
                 // The range by the light on the target (night, fire, star shells).
                 let lit_range = |env: &SensorEnvironment| {
-                    visual_range(&cfg, env, eye, area, top, tb.speed)
+                    visual_range_from(&cfg, env, eye, area, s.top_root, tb.speed)
                         * (1.0 - (1.0 - night_visibility) * (1.0 - env.daylight.clamp(0.0, 1.0)))
                 };
-                let mut max = lit_range(&env);
+                let mut max = lit_range(&s.env);
                 // A hull above the water stands out against the night sky's horizon: close
                 // in it is seen as by `SILHOUETTE_NIGHT_LIGHT`, out to
-                // `SILHOUETTE_NIGHT_RANGE` (a periscope head is not).
-                let silhouette = state.units[t].kind == UnitKind::Ship
-                    || (state.units[t].kind == UnitKind::Submarine
-                        && tb.depth() <= SURFACED_MAX_DEPTH);
-                if silhouette && env.daylight < SILHOUETTE_NIGHT_LIGHT {
+                // `SILHOUETTE_NIGHT_RANGE`.
+                if s.outline && s.env.daylight < SILHOUETTE_NIGHT_LIGHT {
                     let outline = lit_range(&SensorEnvironment {
                         daylight: SILHOUETTE_NIGHT_LIGHT,
-                        ..env
+                        ..s.env
                     })
                     .min(SILHOUETTE_NIGHT_RANGE);
                     max = max.max(outline);
                 }
-                max *= masking * lookouts.get(o).copied().unwrap_or(1.0);
+                max *= s.masking * lookout;
                 if aircraft_observer {
                     max = max.min(AIRCRAFT_VISUAL_RANGE);
                 }
                 if through_periscope {
                     max = max.min(cfg.periscope_range);
                 }
-                let periscope_target = state.units[t].kind == UnitKind::Submarine
-                    && tb.depth() > SURFACED_MAX_DEPTH
-                    && scopes[t].is_some();
-                if merchant_observer && periscope_target {
+                if merchant_observer && s.periscope {
                     max *= MERCHANT_PERISCOPE_LOOKOUT;
                 }
                 detection_time(&cfg, range, max)
             });
             match in_sight {
                 Some(time) => {
+                    track.in_view = true;
                     track.last_seen = tick;
                     track.last_position = tb.position;
-                    track.last_velocity = tb.forward() * tb.speed;
+                    track.last_velocity = velocities[t];
                     if !track.held {
                         let bonus = track
                             .lost_at
@@ -677,6 +888,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     }
                 }
                 None => {
+                    track.in_view = false;
                     // Progress fades rather than resets: a lookout who half-saw something
                     // keeps looking there (a periscope raised again soon is seen sooner).
                     track.progress = (track.progress - DT / PROGRESS_FADE).max(0.0);

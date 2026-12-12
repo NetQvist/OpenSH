@@ -26,6 +26,9 @@ pub struct AttentionCaps {
     pub sunk: u32,
     /// An ordered depth is reached.
     pub order_completed: u32,
+    /// A mission message arrives or the mission is accomplished or failed (`Main.cfg`
+    /// `RadioReport`).
+    pub radio_report: u32,
 }
 
 impl Default for AttentionCaps {
@@ -37,6 +40,7 @@ impl Default for AttentionCaps {
             torpedo_impact: attention::TORPEDO_IMPACT,
             sunk: attention::SUNK,
             order_completed: attention::ORDER_COMPLETED,
+            radio_report: attention::RADIO_REPORT,
         }
     }
 }

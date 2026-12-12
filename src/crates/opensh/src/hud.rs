@@ -352,6 +352,7 @@ pub fn draw_with(
             mast: attack.and_then(|a| a.notepad.mast),
             blind,
             blurred: periscope::view_blurred(h.view, snap),
+            awash: periscope::awash_note(h.view, snap),
         };
         periscope::draw_optic(&mut c, &g, optic, &marks);
         (g, blind.is_some())

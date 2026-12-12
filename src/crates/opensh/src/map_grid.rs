@@ -203,6 +203,29 @@ pub fn naval_grid(
     (lines, labels)
 }
 
+/// The naval grid's line layers (one per strength), kept between redraws and left clear
+/// after each, so a redraw neither allocates nor clears full-screen layers (*ours*: that
+/// was most of a redraw's grid time at 2560 × 1440).
+#[derive(Debug, Default)]
+pub struct GridScratch {
+    layers: Vec<Canvas>,
+}
+
+impl GridScratch {
+    /// The three clear layers at `width` × `height`.
+    fn layers(&mut self, width: u32, height: u32) -> &mut [Canvas] {
+        if self.layers.len() != 3
+            || self.layers[0].width() != width
+            || self.layers[0].height() != height
+        {
+            self.layers = (0..3)
+                .map(|_| Canvas::new(width, height, [0, 0, 0, 0]))
+                .collect();
+        }
+        &mut self.layers
+    }
+}
+
 /// Draws the naval grid of the view (or the fine net close in) and the prime meridian and
 /// equator. `layout_scale` is screen pixels per layout pixel. The two-digit squares carry
 /// their digits (or names) only in the large squares of `labelled` (observed: the square the
@@ -218,6 +241,7 @@ pub fn draw_naval_grid(
     text_scale: f64,
     layout_scale: f64,
     labelled: &[String],
+    scratch: &mut GridScratch,
 ) {
     let (sw, ne) = cam.bounds(size);
     let (gsw, gne) = (frame.geo(sw), frame.geo(ne));
@@ -227,9 +251,8 @@ pub fn draw_naval_grid(
     let (lines, labels) = naval_grid(frame, (gsw, gne), detail);
     if !lines.is_empty() {
         // One layer per strength, so shared edges and crossings do not darken.
-        let mut layers: Vec<Canvas> = (0..3)
-            .map(|_| Canvas::new(c.width(), c.height(), [0, 0, 0, 0]))
-            .collect();
+        let (cw, ch) = (c.width(), c.height());
+        let layers = scratch.layers(cw, ch);
         let width = layout_scale.max(1.0);
         // The lines are axis-aligned; each sits on one row or column of pixels (observed:
         // crisp one-pixel lines).
@@ -244,18 +267,54 @@ pub fn draw_naval_grid(
             }
             (p, q)
         };
+        // The pixels each line may touch (x0, y0, x1, y1; on the canvas).
+        let mut boxes: Vec<[i64; 4]> = Vec::with_capacity(lines.len());
+        let reach = width + 2.0;
         for (a, b, weight) in lines {
             let (sa, sb) = snap(cam.to_screen(a, size), cam.to_screen(b, size));
             layers[weight as usize].line(sa, sb, width, [255, 255, 255, 255]);
+            let lo = sa.min(sb) - DVec2::splat(reach);
+            let hi = sa.max(sb) + DVec2::splat(reach);
+            if lo.is_finite() && hi.is_finite() {
+                boxes.push([
+                    (lo.x.floor() as i64).max(0),
+                    (lo.y.floor() as i64).max(0),
+                    (hi.x.ceil() as i64 + 1).min(i64::from(cw)),
+                    (hi.y.ceil() as i64 + 1).min(i64::from(ch)),
+                ]);
+            }
         }
-        let w = c.width() as usize;
-        let images: Vec<&[u8]> = layers.iter().map(|l| l.image().pixels.as_slice()).collect();
-        for i in 0..w * c.height() as usize {
-            let a = (0..3)
-                .map(|k| f64::from(images[k][i * 4 + 3]) / 255.0 * GRID_ALPHA[k])
-                .fold(0.0, f64::max);
-            if a > 0.0 {
-                c.blend((i % w) as i32, (i / w) as i32, GRID_LINE, a);
+        // Each line pixel blended once with the strongest layer, and the layers cleared
+        // again for the next redraw (only where lines may lie).
+        let w = cw as usize;
+        let [l0, l1, l2] = layers else {
+            unreachable!("three layers")
+        };
+        let (l0, l1, l2) = (
+            &mut l0.image_mut().pixels,
+            &mut l1.image_mut().pixels,
+            &mut l2.image_mut().pixels,
+        );
+        for [x0, y0, x1, y1] in boxes {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = (y as usize * w + x as usize) * 4;
+                    let alpha = [l0[i + 3], l1[i + 3], l2[i + 3]];
+                    if alpha == [0, 0, 0] {
+                        continue;
+                    }
+                    let a = alpha
+                        .iter()
+                        .zip(GRID_ALPHA)
+                        .map(|(&v, k)| f64::from(v) / 255.0 * k)
+                        .fold(0.0, f64::max);
+                    if a > 0.0 {
+                        c.blend(x as i32, y as i32, GRID_LINE, a);
+                    }
+                    for l in [&mut *l0, &mut *l1, &mut *l2] {
+                        l[i..i + 4].fill(0);
+                    }
+                }
             }
         }
     }
@@ -403,5 +462,46 @@ mod tests {
         assert_eq!(GridDetail::at(20.0, 2000.0), GridDetail::Net);
         let (lines, labels) = naval_grid(&frame, view, GridDetail::Net);
         assert!(lines.is_empty() && labels.is_empty());
+    }
+
+    #[test]
+    fn reused_layers_are_left_clear_and_draw_as_new_ones() {
+        let frame = MapFrame::new((53.5, 8.0));
+        let size = DVec2::new(320.0, 200.0);
+        let draw = |scratch: &mut GridScratch, centre: DVec2| {
+            let mut c = Canvas::new(320, 200, [200, 210, 220, 255]);
+            let cam = MapCamera { centre, mpp: 700.0 };
+            let detail = GridDetail::Cells;
+            draw_naval_grid(
+                &mut c,
+                &cam,
+                &frame,
+                size,
+                detail,
+                None,
+                1.0,
+                1.0,
+                &[],
+                scratch,
+            );
+            c.into_image()
+        };
+        let mut kept = GridScratch::default();
+        let first = draw(&mut kept, DVec2::ZERO);
+        assert_ne!(
+            first,
+            Canvas::new(320, 200, [200, 210, 220, 255]).into_image()
+        );
+        assert!(
+            kept.layers
+                .iter()
+                .all(|l| l.image().pixels.iter().all(|&b| b == 0)),
+            "the layers are clear after a redraw"
+        );
+        let moved = DVec2::new(12_345.0, -6_789.0);
+        assert_eq!(
+            draw(&mut kept, moved),
+            draw(&mut GridScratch::default(), moved)
+        );
     }
 }

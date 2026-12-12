@@ -335,7 +335,6 @@ fn target_kind(snap: &Snapshot, c: &ContactView) -> bool {
 /// Why the optic shows nothing, if it does.
 pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<&'static str> {
     let p = snap.player.as_ref()?;
-    let boat = snap.units.get(p.id.index())?;
     let scope = match view.mode {
         ViewMode::ObsPeriscope => 1,
         _ => 0,
@@ -350,13 +349,21 @@ pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<&'static str> {
         ViewMode::Periscope | ViewMode::ObsPeriscope if has_scopes && mast.extension <= 0.0 => {
             Some("periscope lowered (Page Up raises it)")
         }
-        ViewMode::Periscope | ViewMode::ObsPeriscope
-            if boat.position.y + view.periscope_height < 0.0 =>
-        {
-            Some("periscope head under water")
-        }
         _ => None,
     }
+}
+
+/// A raised periscope whose head is under the water (the boat too deep for it, or a wave
+/// over it): the optic is not dark, it shows the water from the head's real height (the
+/// renderer's under-water look), with this note. *Open value*: the original's view of a
+/// head under water is not observed (`documentation/open-values.md`).
+pub fn awash_note(view: &View, snap: &Snapshot) -> Option<&'static str> {
+    let p = snap.player.as_ref()?;
+    let boat = snap.units.get(p.id.index())?;
+    (view.mode.periscope()
+        && blind_reason(view, snap).is_none()
+        && boat.position.y + view.periscope_height < 0.0)
+        .then_some("periscope head under water")
 }
 
 /// The periscope in use shakes: the boat is faster than the data set's blur speed (OAE
@@ -392,6 +399,8 @@ pub struct OpticMarks<'a> {
     pub blind: Option<&'static str>,
     /// The view shakes and blurs (`view_blurred`).
     pub blurred: bool,
+    /// The head is under the water (`awash_note`): the scene shows, with this note.
+    pub awash: Option<&'static str>,
 }
 
 /// Draws the reticle, bearing scale, readout, lock marker and stadimeter line.
@@ -407,6 +416,10 @@ pub fn draw_optic(c: &mut OverlayCanvas, g: &OpticGeometry, optic: &Optic, m: &O
     if m.blurred {
         let y = g.cy + 0.6 * g.radius;
         centred_text(c, g.cx, y, "view blurred: too fast", SCALE_TEXT, text_scale);
+    }
+    if let Some(note) = m.awash {
+        let y = g.cy + 0.7 * g.radius;
+        centred_text(c, g.cx, y, note, SCALE_TEXT, text_scale);
     }
     if !optic.binocular || optic.reticle != Reticle::Cross {
         draw_bearing_scale(c, g, m.relative, t, text_scale);

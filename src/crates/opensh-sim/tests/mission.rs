@@ -202,16 +202,48 @@ fn parses_header_groups_units_and_objectives() {
     assert_eq!(f.triggers.len(), 1);
 }
 
+/// The 99-day `DelayMin` (the data's "until spawned" marker) holds a unit only when a
+/// spawn event names it or its group; a real start delay holds it either way. The
+/// academy's convoy course holds its convoy so with no event, yet its briefing and
+/// objectives need the convoy from the start.
+#[test]
+fn until_spawned_delay_needs_a_spawn_event() {
+    let event = "[Trigger 9]\r\nTrigName=Late\r\nType=1\r\nTime=5\r\n\
+                 [Event 9]\r\nEventName=Come\r\nType=2\r\nTriggersNo=1\r\nTrigger1=Late\r\n\
+                 Inst=Escort#1\r\nCmd=1\r\n";
+    let held = |text: &str| {
+        let s = build_scenario(&mis::parse(text.as_bytes()).unwrap(), 1, hand_class, |_| {
+            None
+        });
+        let i = s
+            .state
+            .units
+            .iter()
+            .position(|u| u.name == "Escort#1")
+            .unwrap();
+        (s.state.units[i].removed, s.report.delayed)
+    };
+    assert_eq!(held(SAMPLE), (false, 0), "no event: in play at the start");
+    assert_eq!(
+        held(&format!("{SAMPLE}{event}")),
+        (true, 1),
+        "an event spawns it"
+    );
+    let timed = SAMPLE.replace("DelayMin=142560", "DelayMin=30");
+    assert_eq!(held(&timed), (true, 1), "a real delay holds it");
+}
+
 #[test]
 fn builds_scenario_with_player_origin_and_skips() {
     let f = mis::parse(SAMPLE.as_bytes()).unwrap();
     let s = build_scenario(&f, 1, hand_class, |_| None);
     let r = &s.report;
-    assert_eq!(r.spawned, 4, "{r:?}");
+    // `Escort#1` carries the 99-day "until spawned" delay but no event spawns it: in play.
+    assert_eq!(r.spawned, 5, "{r:?}");
     assert_eq!(r.unsupported, 0);
     assert_eq!(r.missing_classes.get("Unknown"), Some(&1));
     assert_eq!(r.out_of_service, 1);
-    assert_eq!(r.delayed, 1, "spawned dormant");
+    assert_eq!(r.delayed, 0, "nothing waits for an event");
     assert_eq!(r.skipped(), 2);
     assert_eq!(s.start_utc, (1941, 6, 1, 12, 30, 0));
     // Origin = the player's start: -20 E (= 20 W), 49.991667 N.

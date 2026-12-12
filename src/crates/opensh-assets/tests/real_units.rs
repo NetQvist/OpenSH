@@ -289,3 +289,68 @@ fn node_world(m: &opensh_assets::Model, node: usize) -> glam::Mat4 {
     }
     out
 }
+
+/// Every unit's used materials (`documentation/rendering.md`, "Surfaces under water" and
+/// "Missing textures"): textures that do not resolve (by unit; none in stock), untextured
+/// materials with a bright base colour (the "blank white hull" symptom; none) and emissive
+/// ones (none).
+#[test]
+#[ignore]
+fn real_units_materials_resolve() {
+    for (set, vfs) in data_sets() {
+        let t = Instant::now();
+        let mut cache = AssetCache::new();
+        let (mut units, mut used_total) = (0, 0);
+        let mut misses = Vec::new();
+        let mut bright = Vec::new();
+        let mut emissive = Vec::new();
+        for path in unit_paths(&vfs) {
+            let before = cache.textures.missing().len();
+            let Ok(model) = load_unit(&vfs, &mut cache, &path, &UnitOptions::default()) else {
+                continue;
+            };
+            units += 1;
+            for name in &cache.textures.missing()[before..] {
+                misses.push(format!("{path}: {name}"));
+            }
+            let mut used = std::collections::BTreeMap::new();
+            for p in &model.parts {
+                for s in &p.mesh.submeshes {
+                    used.entry(s.material).or_insert(p.name.as_str());
+                }
+            }
+            used_total += used.len();
+            for (&i, part) in &used {
+                let m = &model.materials[i];
+                let c = m.base_color;
+                if m.base_texture.is_none() && c.x.min(c.y).min(c.z) > 0.6 {
+                    bright.push(format!("{path}: {:?} on {part:?} base {c}", m.name));
+                }
+                if m.emissive != glam::Vec3::ZERO {
+                    emissive.push(format!("{path}: {:?}", m.name));
+                }
+            }
+        }
+        println!(
+            "{set}: {units} units, {used_total} used materials; {} texture misses, {} untextured \
+             bright, {} emissive; {:?}",
+            misses.len(),
+            bright.len(),
+            emissive.len(),
+            t.elapsed()
+        );
+        for l in misses.iter().chain(&bright).chain(&emissive) {
+            println!("  {l}");
+        }
+        // The data flags no unit material as self-lit (the light-map kind `selfillu` is a
+        // baked light map, `dat.md`), and a texture miss draws mid-grey, never white.
+        assert!(
+            emissive.is_empty(),
+            "{set}: unit materials are never emissive"
+        );
+        assert!(bright.is_empty(), "{set}: no blank white unit material");
+        if set == "stock" {
+            assert!(misses.is_empty(), "stock: every unit texture resolves");
+        }
+    }
+}

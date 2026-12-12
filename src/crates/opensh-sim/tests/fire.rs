@@ -268,3 +268,57 @@ fn a_burning_ship_is_seen_farther_at_night() {
     println!("night: tanker seen from {dark} km dark, {lit} km burning");
     assert!(lit > dark, "{lit} vs {dark}");
 }
+
+#[test]
+fn a_sunk_ships_fires_and_burning_oil_end() {
+    // A tanker broken by a hit: her fires go out as she goes under, the oil burning
+    // on the sea is out within its stated time after the last spill.
+    // A small tanker (one torpedo breaks a hull this small, `damage` tests).
+    let small = ship_class("small tanker", 70.0, 10.0, 4.5, 2300.0, 101);
+    let (mut state, t) = scenario(2, small);
+    let at = state.bodies[t.index()].position + DVec3::new(0.0, -3.0, 0.0);
+    let hit = explosion(&state, at, 2000.0, Some(t));
+    let mut ev = run(&mut state, 1.0, hit);
+    for k in 0..3 {
+        let fuel = state.fire.zones(t).len().min(3 + k);
+        let _ = state.fire.ignite(t, fuel - 1, FireKind::Oil);
+    }
+    let lost = |ev: &[SimEvent]| {
+        count(
+            ev,
+            |k| matches!(k, SimEventKind::Sunk { unit } if *unit == t),
+        )
+    };
+    let mut under = None;
+    let mut last_spill = 0.0;
+    let mut patches = 0;
+    for s in 1..=1200 {
+        ev = run(&mut state, 1.0, ev);
+        let n = state.fire.oil_of(t).len();
+        if n > patches {
+            last_spill = f64::from(s);
+        }
+        patches = n;
+        if under.is_none() && state.bodies[t.index()].position.y < -30.0 {
+            under = Some(s);
+        }
+        if let Some(u) = under
+            && s == u + 1
+        {
+            assert!(!state.fire.burning(t), "fires out once the hull is under");
+        }
+    }
+    assert_eq!(lost(&ev), 1, "the tanker is lost");
+    let under = under.expect("the tanker went under within 20 min");
+    assert!(state.fire.spots(t).is_empty());
+    assert!(
+        state.fire.oil_of(t).len() <= 1,
+        "one fire on the water per wreck: {}",
+        state.fire.oil_of(t).len()
+    );
+    let end = last_spill + opensh_sim::fire::OIL_BURN + opensh_sim::fire::OIL_FADE + 1.0;
+    eprintln!("under at {under} s, last spill {last_spill} s, oil out by {end} s");
+    assert!(end < 1200.0, "{end}");
+    assert!(state.fire.oil().is_empty(), "{:?}", state.fire.oil());
+    assert_eq!(state.fire.glow(t), 0.0);
+}

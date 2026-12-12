@@ -991,3 +991,28 @@ fn depth_alone_does_not_hide_the_boat_slow_and_silent_does() {
     println!("sonar on a boat 100 m down at 1500 m: gained after {t:?} s");
     assert!(t.is_some());
 }
+
+/// A contact the hydrophone holds only for a moment (the boat heard as she slips past) is
+/// still investigated once the crew's reaction delay has run: it used to be forgotten the
+/// moment it faded.
+#[test]
+fn a_brief_hydrophone_contact_is_investigated() {
+    let mut w = World::new(at(0.0, 1200.0, 60.0), 90.0, 7.0 * KNOT, 0.0, Side::Allies);
+    let (escort, boat) = (w.escort, w.boat);
+    w.run_until(90.0, |w| w.state.sensors.acoustic.hears(escort, boat))
+        .expect("heard");
+    // Gone at once: far away and stopped.
+    w.state.bodies[boat.index()].position = at(180.0, 30_000.0, 60.0);
+    w.state.bodies[boat.index()].speed = 0.0;
+    let mode = |w: &World| w.state.asw.escort(escort).map(|v| v.mode);
+    assert_eq!(mode(&w), Some(asw::EscortMode::Patrol));
+    let t = w
+        .run_until(120.0, |w| mode(w) == Some(asw::EscortMode::Investigate))
+        .expect("investigates the datum");
+    let datum = w.state.asw.escort(escort).unwrap().datum;
+    println!("investigating after {t:.1} s, datum {datum:?}");
+    assert!(
+        datum.z < 0.0,
+        "the datum is where the boat was heard (north)"
+    );
+}

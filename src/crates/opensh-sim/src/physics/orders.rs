@@ -3,47 +3,62 @@
 //! A submarine is commanded, not driven: the player's helm, telegraph, depth and snorkel
 //! orders show on the order indicators at once (the ordered telegraph, course, depth and
 //! rudder: `PhysicsState::helm`, `PhysicsState::ordered_rudder`) and go to the crew, who
-//! repeat them back and set the machinery going after a short delay (`ACK_*`), slower with
-//! a thin or tired crew at the station (`crew::efficiency`); until then the answering
-//! telegraph needle and the machinery follow the previous order (`PhysicsState::answered`).
-//! Once acknowledged an order is carried out at the machinery's own rates, which the physics
-//! already limits: rudder put over at the steering rate, engines following the telegraph at
-//! the throttle rate, planes turning the hull at [`super::vertical::PITCH_RATE`], vents
-//! and tanks at their flood and blow times. AI units act at once (their own reaction time is
-//! the AI's business).
+//! repeat them back at once (`SimEventKind::OrderAcknowledged` in the tick the order arrives:
+//! the owner's runs on the stock game at 1×, default realism, Type VIIC, 2026-12-12, every
+//! order acknowledged at once in the log) but set the machinery going only after a delay
+//! (`ACK_*`), slower with a thin or tired crew at the station (`crew::efficiency`); until
+//! then the answering telegraph needle and the machinery follow the previous order
+//! (`PhysicsState::answered`). Once carried out an order works at the machinery's own
+//! rates, which the physics already limits: rudder put over at the steering rate, engines
+//! following the telegraph at the throttle rate (the motors' power ramp), planes turning the
+//! hull at [`super::vertical::PITCH_RATE`], vents and tanks at their flood and blow times.
+//! AI units act at once (their own reaction time is the AI's business).
 //!
 //! No data key gives these delays (the `.sim` and `.cfg` have no response or delay
 //! values; `notes/formats/sim.md`); the original's order acknowledgement voice clips
-//! (`notes/content/sound-and-voice.md`) show that orders are repeated back. Helm and
-//! telegraph delays are observed (2026-12-12, `notes/observed/orders.md`): the order's
-//! message line appears and the rudder or telegraph starts to move about 2.7 s after the
-//! key, the same for both; depth orders and the crash dive take the same delay (their
-//! messages appear within 5 s), and a depth order reaches the planes [`PLANES_DELAY`]
-//! later (the depth curves, `notes/observed/diving.md`). Where nothing is observed (the
-//! snorkel) the crew answers at once.
+//! (`notes/content/sound-and-voice.md`) show that orders are repeated back. The delays are
+//! observed (`notes/observed/handling-response.md`, `orders.md`, `diving.md`): the rudder
+//! starts to move 4-5 s after the key, the telegraph needle and the speed about 2.7 s after
+//! it; depth orders and the crash dive take the telegraph's delay, and a depth order reaches
+//! the planes [`PLANES_DELAY`] later (the depth curves). Where nothing is observed (the
+//! snorkel) the crew acts at once.
 
 use crate::command::{Command, EngineOrder};
 use crate::crew::System;
 use crate::state::UnitId;
 
-/// Repeat-back delay of a helm order (course or rudder) at a normal crew (s). Observed
-/// (2026-12-12): hard to port and amidships, the readout starts to move 2.7-2.8 s after the
-/// key, with the message line (was a 1.5 s *guess*).
-pub const ACK_HELM: f64 = 2.75;
+/// Delay of a helm order (course or rudder) before the rudder moves, at a normal crew (s).
+/// The owner's runs on the stock game at 1×, default realism, Type VIIC, 2026-12-12
+/// (`notes/observed/handling-response.md`): nothing on the rudder readout for 4-5 s after
+/// the key, then about 10°/s to the full 40° about 8 s after it, surfaced and submerged (the
+/// agent's earlier run, `orders.md`, saw the first movement at 2.7 s; the owner's runs win;
+/// was 2.75 s).
+pub const ACK_HELM: f64 = 4.0;
 /// Delay of a telegraph or speed order: telegraph rung, answered by the engine room (s).
 /// Observed (2026-12-12): ahead flank, the message and the swinging needle between 2.2 and
 /// 3.2 s after the key, the needle at flank at 4.3 s (was a 3 s *guess*).
 pub const ACK_ENGINES: f64 = 2.7;
-/// Delay of a depth order's answer: the chief repeats it (s). Observed (2026-12-12): the
-/// message line within 5 s, taken as the helm's 2.7 s; the planes follow after
-/// [`PLANES_DELAY`] (was a 2 s *guess*).
-pub const ACK_DEPTH: f64 = 2.7;
-/// After a depth order is acknowledged the planesmen keep steering for the old depth this
-/// long before the boat answers (s). Observed (2026-12-12): the order's message appears
-/// within 5 s, but the depth rate does not change until about 9-10 s after the key (a
-/// boat diving at 1.2 m/s ordered to hold goes on sinking at that rate for 10 s and more;
-/// the dive from periscope depth starts about 9 s after the key; `notes/observed/diving.md`).
-pub const PLANES_DELAY: f64 = 6.5;
+/// Delay before a depth order is carried out (s): none. The planes then stay where they
+/// are for [`PLANES_DELAY`] (the dead time of a depth order is all there), so a boat in a
+/// dive does not steer on towards the old depth meanwhile. The owner's runs on the stock
+/// game at 1×, default realism, Type VIIC, 2026-12-12 (`notes/observed/handling-response.md`):
+/// the order shows in the log at once. Was 2.7 s steering for the old depth, then 6.5 s.
+pub const ACK_DEPTH: f64 = 0.0;
+/// After a depth order the planes stay where they are this long before the planesmen
+/// steer for the new depth (s; under water the vents and the air answer at once, on the
+/// surface the dive waits with the planes).
+/// *Tuning* to the owner's runs on the stock game at 1×, default realism, Type VIIC,
+/// 2026-12-12 (`notes/observed/handling-response.md`): after "maintain depth" pressed at
+/// 42 m in a 1.2 m/s dive the boat goes on down for about 20 s and 17 m (15 m from 23 m,
+/// 9 m from 10 m), and after "dive" the depth barely changes for 10-15 s; with the
+/// planes' turn ([`super::vertical::PITCH_RATE`]) that is a dead time of about 7 s from
+/// the key. Was 6.5 s steering for the old depth (the agent's curves, `diving.md`).
+pub const PLANES_DELAY: f64 = 7.2;
+/// A depth order given while the planes still wait for the previous one keeps them
+/// waiting at least this long (s). *Tuning* to the agent's run (`diving.md`): surface
+/// ordered 5.1 s after "maintain depth" at 139 m, the boat sank to 160 m (restarting the
+/// whole [`PLANES_DELAY`] gave 163 m, not restarting it 157 m).
+pub const PLANES_REORDER_DELAY: f64 = 4.4;
 /// Delay of a crash dive: the alarm, then the vents open and the planes go hard down at
 /// once (s). Observed (2026-12-12): the message within 5 s, and the depth curve fits the
 /// helm's delay with [`super::vertical::FLOOD_TIME`] (was a 1 s *guess*).
@@ -138,6 +153,9 @@ pub struct PendingOrder {
     pub remaining: f64,
     /// What the order indicators show for it meanwhile.
     pub shown: Shown,
+    /// The crew's reply (`SimEventKind::OrderAcknowledged`) has been given: at once, in the
+    /// tick the order arrives; the machinery waits for [`remaining`](Self::remaining).
+    pub logged: bool,
 }
 
 #[cfg(test)]

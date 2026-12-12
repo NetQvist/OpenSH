@@ -1024,6 +1024,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             Some((body, dims, keel, noises[t]))
         })
         .collect();
+    // Target velocities (horizontal, m/s) for the tracks.
+    let velocities: Vec<DVec3> = state.bodies.iter().map(|b| b.forward() * b.speed).collect();
     for o in 0..n {
         let observer = UnitId(o as u32);
         for table in [&mut acoustic.hydro[o], &mut acoustic.sonar[o]] {
@@ -1055,15 +1057,19 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let listener_disturbed = acoustic.disturbed(ob.position, tick, disturbance_time);
         // Hydrophone.
         let hset = acoustic.hydrophones[o]
-            .clone()
+            .as_ref()
             .filter(|s| !deaf[o] && listening(s, okeel));
         let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone) * operators[o];
+        // No range beats the set's own (`hydrophone_range`: every other factor ≤ 1).
+        let hreach = hset.map_or(0.0, |s| s.max_range * cfg.hydrophone.range_factor);
         for t in 0..n {
             let det = hset
-                .as_ref()
                 .filter(|_| t != o && !listener_disturbed)
                 .and_then(|set| {
                     let (tb, _, tk, noise) = targets[t]?;
+                    if beyond(&ob, &tb, hreach) {
+                        return None;
+                    }
                     if acoustic.disturbed(tb.position, tick, disturbance_time) {
                         return None;
                     }
@@ -1072,7 +1078,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                         return None;
                     }
                     let r = hydrophone_range(&cfg, &env, set, ob.speed, noise, hhealth);
-                    acoustic_detection_time(&cfg.hydrophone, g.range, r).map(|time| (time, tb))
+                    acoustic_detection_time(&cfg.hydrophone, g.range, r)
+                        .map(|time| (time, tb.position, velocities[t]))
                 });
             let gained = track_step(
                 &mut acoustic.hydro[o][t],
@@ -1130,15 +1137,19 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         // Active sonar.
         let sset = acoustic.sonars[o]
-            .clone()
+            .as_ref()
             .filter(|s| acoustic.sonar_active[o] && listening(s, okeel));
         let shealth = state.damage.system_health(observer, BoatSystem::Sonar) * operators[o];
+        // `sonar_range` never exceeds the set's own.
+        let sreach = sset.map_or(0.0, |s| s.max_range * cfg.sonar.range_factor);
         for (t, target) in targets.iter().enumerate() {
             let det = sset
-                .as_ref()
                 .filter(|_| t != o && !listener_disturbed)
                 .and_then(|set| {
                     let (tb, td, tk, _) = (*target)?;
+                    if beyond(&ob, &tb, sreach) {
+                        return None;
+                    }
                     if acoustic.disturbed(tb.position, tick, disturbance_time) {
                         return None;
                     }
@@ -1154,7 +1165,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                         echo_area(&td, tb.heading, g.bearing),
                         shealth,
                     );
-                    acoustic_detection_time(&cfg.sonar, g.range, r).map(|time| (time, tb))
+                    acoustic_detection_time(&cfg.sonar, g.range, r)
+                        .map(|time| (time, tb.position, velocities[t]))
                 });
             track_step(
                 &mut acoustic.sonar[o][t],
@@ -1165,7 +1177,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             );
         }
         // "Enemy is pinging us": the player hears an active sonar in range.
-        if let (Some(set), Some(p)) = (&sset, player)
+        if let (Some(set), Some(p)) = (sset, player)
             && p != observer
             && hostile(state.units[o].side, state.units[p.index()].side)
             && let Some((pb, ..)) = targets[p.index()]
@@ -1185,19 +1197,28 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     }
 }
 
-/// Advances one track; returns true when the contact is gained this tick.
+/// True when `target` lies horizontally farther from `listener` than `reach` (m), with a
+/// margin for rounding: a cheap test before the exact geometry (`reach` ≤ 0: always).
+fn beyond(listener: &Body, target: &Body, reach: f64) -> bool {
+    let d = target.position - listener.position;
+    let b = reach * (1.0 + 1.0e-6) + 1.0e-6;
+    !(reach > 0.0 && d.x * d.x + d.z * d.z <= b * b)
+}
+
+/// Advances one track with a detection (time to detect, position, velocity) or none;
+/// returns true when the contact is gained this tick.
 fn track_step(
     track: &mut Track,
-    det: Option<(f64, Body)>,
+    det: Option<(f64, DVec3, DVec3)>,
     tick: Tick,
     f: &AcousticFamily,
     decay: f64,
 ) -> bool {
     match det {
-        Some((time, tb)) => {
+        Some((time, position, velocity)) => {
             track.last_seen = tick;
-            track.last_position = tb.position;
-            track.last_velocity = tb.forward() * tb.speed;
+            track.last_position = position;
+            track.last_velocity = velocity;
             if !track.held {
                 let bonus = track
                     .lost_at

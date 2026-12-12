@@ -33,7 +33,7 @@ use crate::map_contacts::{ContactBook, KnownContact, group};
 use crate::map_course::{NavReport, PlottedCourse};
 use crate::map_draw::{Canvas, Rgba};
 use crate::map_font::{ChartFont, chart_text, chart_text_height, chart_text_width};
-use crate::map_grid::{GridDetail, draw_naval_grid};
+use crate::map_grid::{GridDetail, GridScratch, draw_naval_grid};
 use crate::map_style::{Art, MapArt, MapSettings, SymbolKind};
 use crate::map_terrain::Chart;
 use crate::map_tools::{
@@ -253,6 +253,33 @@ struct Background {
     complete: bool,
 }
 
+/// What the chart's marks layer depends on besides the camera's centre.
+#[derive(Debug, Clone, PartialEq)]
+struct MarksKey {
+    mpp: f64,
+    zoom: f64,
+    size: (u32, u32),
+    rect: [f64; 4],
+    goal: Option<String>,
+    labelled: Vec<String>,
+}
+
+/// The chart's marks for one camera (naval grid, prime meridian and equator, their labels,
+/// the patrol area, the places) on a transparent layer laid over the tinted paper. While
+/// the chart is dragged the layer moves with it and is redrawn at most every
+/// [`MARKS_REFRESH`], and once the drag ends (*our design*: the redraw of the whole
+/// chart per mouse move made dragging lag).
+#[derive(Debug)]
+struct Marks {
+    key: MarksKey,
+    centre: DVec2,
+    layer: RgbaImage,
+    drawn: Instant,
+}
+
+/// How often the chart's marks are redrawn while the chart is being dragged.
+const MARKS_REFRESH: Duration = Duration::from_millis(250);
+
 /// The paper art scaled to the chart rectangle.
 #[derive(Debug)]
 struct ScaledPaper {
@@ -420,6 +447,8 @@ pub struct MapState {
     chart: Chart,
     messages: Messages,
     background: Option<Background>,
+    marks: Option<Marks>,
+    grid_scratch: GridScratch,
     own: Option<OwnBoat>,
     own_track: Vec<DVec2>,
     torpedoes: Vec<TorpedoTrack>,
@@ -494,6 +523,8 @@ impl MapState {
             chart: vfs.map(Chart::open).unwrap_or_default(),
             messages,
             background: None,
+            marks: None,
+            grid_scratch: GridScratch::default(),
             own: None,
             own_track: Vec::new(),
             torpedoes: Vec::new(),
@@ -547,6 +578,8 @@ impl MapState {
         self.screen = None;
         self.press = None;
         self.tools.cancel();
+        // The grid's full-screen layers are only needed while the map is open.
+        self.grid_scratch = GridScratch::default();
         out
     }
 
@@ -1451,32 +1484,71 @@ impl MapState {
             .chart
             .coverage(&self.nav, &self.frame, (w, h), source, budget);
         self.scale_paper(rect, (width, height));
-        let mut pixels = vec![0u8; w * h * 4];
         let paper = self.paper.as_ref().map(|p| p.rgb.as_slice());
-        for i in 0..w * h {
-            let base = match paper {
-                Some(rgb) => [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]],
-                None => [PAPER_MEAN[0], PAPER_MEAN[1], PAPER_MEAN[2]],
-            };
-            let t = f64::from(cover.land[i]) / 255.0;
-            let (sea, land) = relief_tints(cover.relief[i]);
-            for k in 0..3 {
-                let tint = sea[k] * (1.0 - t) + land[k] * t;
-                // No coast line is drawn (observed: the land's edge is the colour change).
-                pixels[i * 4 + k] = (f64::from(base[k]) * tint).min(255.0).round() as u8;
-            }
-            pixels[i * 4 + 3] = 255;
-        }
+        let pixels = tint_chart(paper, &cover);
         let mut c = Canvas::from_image(RgbaImage {
             width,
             height,
             pixels,
         });
+        let marks_key = MarksKey {
+            mpp: self.nav.mpp,
+            zoom,
+            size: (width, height),
+            rect,
+            goal: key.goal.clone(),
+            labelled: key.labelled.clone(),
+        };
+        // The layer drawn for another centre lies `shift` screen pixels off; it is used
+        // moved while the chart is dragged and the shift is whole pixels.
+        let dragging = self.press.is_some() && self.drag_waypoint.is_none();
+        let shift = self
+            .marks
+            .as_ref()
+            .filter(|m| m.key == marks_key)
+            .and_then(|m| {
+                let d = (m.centre - self.nav.centre) / self.nav.mpp;
+                let d = DVec2::new(d.x, -d.y);
+                let r = d.round();
+                let whole = (d - r).abs().max_element() < 0.01;
+                let fresh = r == DVec2::ZERO || (dragging && m.drawn.elapsed() < MARKS_REFRESH);
+                (whole && fresh).then_some(r)
+            });
+        let shift = match shift {
+            Some(d) => d,
+            None => {
+                let layer = self.draw_marks(width, height, zoom, &marks_key.labelled);
+                self.marks = Some(Marks {
+                    key: marks_key,
+                    centre: self.nav.centre,
+                    layer,
+                    drawn: Instant::now(),
+                });
+                DVec2::ZERO
+            }
+        };
+        if let Some(m) = &self.marks {
+            c.composite_at(&m.layer, shift.x as i32, shift.y as i32);
+        }
+        // A moved layer stands in until it is redrawn: draw again soon.
+        let complete = complete && shift == DVec2::ZERO;
+        if complete {
+            self.background = Some(Background {
+                key,
+                image: c.image().clone(),
+                complete,
+            });
+        }
+        (c, complete)
+    }
+
+    /// The chart's marks for the present camera on a transparent layer: the naval grid
+    /// (no graticule: the observed chart shows the naval grid only, and the prime meridian
+    /// and equator), the patrol area and, far enough in, the places.
+    fn draw_marks(&mut self, width: u32, height: u32, zoom: f64, labelled: &[String]) -> RgbaImage {
+        let mut c = Canvas::new(width, height, [0, 0, 0, 0]);
+        let mut scratch = std::mem::take(&mut self.grid_scratch);
         let size = DVec2::new(f64::from(width), f64::from(height));
-        let ts = self.text_scale();
-        let font = self.art.font.as_ref();
-        // No graticule: the observed chart shows the naval grid only (and the prime
-        // meridian and equator).
         let detail = GridDetail::at(zoom, self.settings.nav.krieg_zoom);
         draw_naval_grid(
             &mut c,
@@ -1484,21 +1556,18 @@ impl MapState {
             &self.frame,
             size,
             detail,
-            font,
-            ts,
+            self.art.font.as_ref(),
+            self.text_scale(),
             self.layout_scale(),
-            &key.labelled,
+            labelled,
+            &mut scratch,
         );
+        self.grid_scratch = scratch;
         self.draw_goal(&mut c, size);
         if zoom < self.settings.nav.city_zoom * 0.99 {
             self.draw_places(&mut c, size);
         }
-        self.background = Some(Background {
-            key,
-            image: c.image().clone(),
-            complete,
-        });
-        (c, complete)
+        c.into_image()
     }
 
     /// Scales the paper art to the chart rectangle (cached per rectangle and screen).
@@ -2726,6 +2795,47 @@ fn blit_tinted(c: &mut Canvas, img: &Art, centre: DVec2, scale: f64, tint: Rgba)
     }
 }
 
+/// The chart's sea and land over the paper (`None`: its mean colour), one RGBA pixel per
+/// coverage pixel. Row bands run on several threads at full-screen sizes.
+fn tint_chart(paper: Option<&[u8]>, cover: &crate::map_terrain::Coverage) -> Vec<u8> {
+    let (w, h) = (cover.width, cover.height);
+    let mut pixels = vec![0u8; w * h * 4];
+    // The tints of each relief byte, worked out once instead of per pixel.
+    let tints: Vec<([f64; 3], [f64; 3])> = (0..=255u8).map(relief_tints).collect();
+    let band = |first: usize, out: &mut [u8]| {
+        for (j, px) in out.chunks_exact_mut(4).enumerate() {
+            let i = first + j;
+            let base = match paper {
+                Some(rgb) => [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]],
+                None => [PAPER_MEAN[0], PAPER_MEAN[1], PAPER_MEAN[2]],
+            };
+            let t = f64::from(cover.land[i]) / 255.0;
+            let (sea, land) = tints[usize::from(cover.relief[i])];
+            for k in 0..3 {
+                let tint = sea[k] * (1.0 - t) + land[k] * t;
+                // No coast line is drawn (observed: the land's edge is the colour change).
+                px[k] = (f64::from(base[k]) * tint).min(255.0).round() as u8;
+            }
+            px[3] = 255;
+        }
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8);
+    if threads < 2 || w * h < 256 * 1024 {
+        band(0, &mut pixels);
+        return pixels;
+    }
+    let rows = h.div_ceil(threads);
+    std::thread::scope(|scope| {
+        for (n, out) in pixels.chunks_mut(rows * w * 4).enumerate() {
+            let band = &band;
+            scope.spawn(move || band(n * rows * w, out));
+        }
+    });
+    pixels
+}
+
 /// The sea and land tints over the paper at relief byte `v` (`map_terrain`): the sea
 /// darkens with depth, the land browns with height (observed on the original's chart;
 /// the curves are ours).
@@ -2920,6 +3030,41 @@ mod tests {
             assert!(complete);
             assert_eq!((img.width, img.height), (640, 400));
         }
+    }
+
+    #[test]
+    fn a_drag_moves_the_chart_marks_and_redraws_them_when_it_ends() {
+        let mut m = MapState::new(&info(), None, Messages::default());
+        let snap = snapshot(40);
+        m.update(&snap);
+        m.open(MapScreen::Navigation);
+        let (w, h) = (640, 400);
+        assert!(m.draw(&snap, &info(), w, h, None).unwrap().1);
+        let drawn = m.marks.as_ref().map(|k| k.drawn).unwrap();
+        let start = DVec2::new(300.0, 200.0);
+        let end = start + DVec2::new(40.0, 25.0);
+        m.mouse_down(MouseButton::Left, start);
+        m.mouse_move(start + DVec2::new(20.0, 10.0));
+        m.mouse_move(end);
+        let (_, complete) = m.draw(&snap, &info(), w, h, None).unwrap();
+        assert!(!complete, "the moved layer stands in: draw again soon");
+        assert_eq!(
+            m.marks.as_ref().map(|k| k.drawn),
+            Some(drawn),
+            "not redrawn"
+        );
+        m.mouse_up(MouseButton::Left, end);
+        let (img, complete) = m.draw(&snap, &info(), w, h, None).unwrap();
+        assert!(complete);
+        assert!(m.marks.as_ref().is_some_and(|k| k.drawn > drawn), "redrawn");
+        // The settled chart is the one drawn afresh at that camera.
+        let mut fresh = MapState::new(&info(), None, Messages::default());
+        fresh.update(&snap);
+        fresh.open(MapScreen::Navigation);
+        fresh.nav = m.nav;
+        fresh.cursor = m.cursor;
+        let (again, _) = fresh.draw(&snap, &info(), w, h, None).unwrap();
+        assert!(img == again, "the settled chart matches a fresh one");
     }
 
     #[test]

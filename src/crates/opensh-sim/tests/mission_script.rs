@@ -256,6 +256,7 @@ fn unit_destroyed_trigger_completes_an_objective_by_event() {
     assert!(ev.iter().any(|e| e.kind
         == SimEventKind::ObjectiveChanged {
             objective: 0,
+            name: "Sink the escort".into(),
             status: ObjectiveStatus::Complete,
             shown: true
         }));

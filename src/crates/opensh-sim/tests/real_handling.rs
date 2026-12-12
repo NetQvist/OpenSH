@@ -465,7 +465,10 @@ fn real_handling_observed_classes() {
     }
     for (class, (flank, depth, speed)) in worst {
         assert!(flank < 1.5, "{class} flank {flank}");
-        assert!(depth < 4.5, "{class} depth {depth}");
+        // 6 m: the owner's later runs (notes/observed/handling-response.md: IIA and IXC
+        // barely change for 20-30 s, 45-46 m at 75 s) take precedence; the model meets
+        // those, and this earlier series breaks away about 5 s sooner (35-45 s).
+        assert!(depth < 6.0, "{class} depth {depth}");
         assert!(speed < 5.5, "{class} speed {speed}");
     }
 }

@@ -44,6 +44,7 @@
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music; [`sound_map`] what plays when, [`unit_sounds`] a model's sound sources, [`speech`] the crew's reports as text and voice, [`music`] the music situation |
 //! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
+//! | [`perf`] | Performance overlay (Ctrl+Shift+F12, `--perf-overlay`) and CSV log (`--perf-log`): stage timers, frame statistics, GPU pass times |
 //! | [`window`] | Window mode (winit): menus, loading screen, game |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
 
@@ -79,6 +80,7 @@ pub mod memory;
 pub mod menu;
 pub mod messages;
 pub mod music;
+pub mod perf;
 pub mod periscope;
 pub mod profile;
 pub mod recognition_ui;

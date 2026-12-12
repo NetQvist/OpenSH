@@ -59,6 +59,12 @@ pub const PITCH_RATE: f64 = 2.0 * DEG;
 /// Share of the planes' full pitch-rate deceleration the depth helmsman counts on when he
 /// checks the boat before the ordered depth. *Tuning* (no overshoot past the depth).
 pub const BRAKE_SHARE: f64 = 0.35;
+/// The same share when he levels off a crash dive at [`crash_level`]: later and harder.
+/// *Tuning* to the owner's runs on the stock game at 1×, default realism, Type VIIC,
+/// 2026-12-12 (`notes/observed/handling-response.md`): the crash dive stops at 58-61 m, yet
+/// a periscope-depth order given at 58 m in the agent's run (`diving.md`) found her still
+/// going down at about 1 m/s (7 m further down).
+pub const CRASH_BRAKE_SHARE: f64 = 1.0;
 /// The pitch rate never drops below this share of [`PITCH_RATE`] (a damaged plane or a
 /// thin crew is slow, not frozen). *Guess.*
 pub const PITCH_RATE_FLOOR: f64 = 0.25;
@@ -82,13 +88,15 @@ pub const NEGATIVE_FLOOD_TIME: f64 = 5.0;
 /// Time to blow the negative tank (s). *Tuning.*
 pub const NEGATIVE_BLOW_TIME: f64 = 10.0;
 /// Time to flood the main ballast tanks with the vents open (s), the stock VIIC's; other
-/// boats scale it with their reserve over `ManBT_flood_speed`
-/// ([`SubmarineHandling::flood_time`](super::handling::SubmarineHandling::flood_time)). Observed (2026-12-12): a
-/// stock Type VIIC crash-diving from 10 kt surfaced is awash about 10 s after the order and
-/// at periscope depth (12-13 m keel) after about 20 s, the crew's answer included
-/// (`notes/observed/diving.md`; was 22 s, tuned to the manual's 27 s). The same for the
-/// normal dive (not yet observed from the surface).
-pub const FLOOD_TIME: f64 = 10.0;
+/// boats scale it with their museum dive time or their reserve over `ManBT_flood_speed`
+/// ([`SubmarineHandling::flood_time`](super::handling::SubmarineHandling::flood_time)).
+/// *Tuning* to the owner's runs on the stock game at 1×, default realism, Type VIIC,
+/// 2026-12-12 (`notes/observed/handling-response.md`): crash-diving from 10 kn she is awash
+/// after about 15 s and fully under after about 25 s (model 14 s and 26 s), and from the
+/// surface to periscope depth under after about 20 s; with the per-boat law the IXC and IIA
+/// crash dives from flank (45-46 m at 75 s) come out within 0.4 m. Was 10 s (the agent's
+/// crash dive, `notes/observed/diving.md`: awash at 10-15 s).
+pub const FLOOD_TIME: f64 = 13.0;
 /// Time to blow the main tanks with HP air down to [`EXHAUST_SHARE`] at the surface (s).
 /// Observed (2026-12-12): a VIIC at periscope depth stopped and ordered up rises only
 /// about 3 m per 10 s (12, 9, 6 m at 10, 20, 30 s; `notes/observed/orders.md`); was a
@@ -139,6 +147,22 @@ pub const SNORKEL_DEPTH_MARGIN: f64 = 1.0;
 pub const SNORKEL_HEAD: f64 = 1.5;
 /// The diesels stop after the head valve stayed shut this long (s). *Tuning* (review).
 pub const SNORKEL_SHUT_TIME: f64 = 10.0;
+
+/// A crash dive levels off this far above the data's `CrashDepth` (m). *Tuning* to the
+/// owner's runs on the stock game at 1×, default realism, Type VIIC, 2026-12-12
+/// (`notes/observed/handling-response.md`): a VIIC crash-diving from 10 kn stops at about
+/// 58-61 m on the gauge, the data's crash depth being 70 m (the agent's run,
+/// `notes/observed/diving.md`, had slowed to 1.0 m/s by 58 m). Whether the original reads
+/// the crash depth at another point of the hull or ends the dive early is not known.
+pub const CRASH_LEVEL_MARGIN: f64 = 9.0;
+
+/// The keel depth a crash dive levels off at: the data's `CrashDepth` less
+/// [`CRASH_LEVEL_MARGIN`], no shallower than 10 m below periscope depth (odd data).
+pub fn crash_level(depths: &super::params::Depths) -> f64 {
+    (depths.crash - CRASH_LEVEL_MARGIN)
+        .max(depths.periscope + 10.0)
+        .min(depths.max)
+}
 
 /// Rigged for silent running, the crew pumps anyway once the boat sinks this far past the
 /// ordered depth (m). *Guess.*
@@ -277,19 +301,18 @@ pub fn pitch_step(pitch: f64, wanted: f64, authority: f64, tau: f64, dt: f64) ->
 /// The depth helmsman's wanted vertical speed (m/s, up positive) for a depth error `error`
 /// (m, positive when the ordered depth is deeper) at vertical speed `w` and speed `u`:
 /// `−error / DEPTH_TAU`, but no faster than he can still check before the depth. He takes
-/// the angle off at [`PITCH_RATE`] × `authority` (a deceleration of about `u·θ̇`) after the
-/// vertical lag, so the cap is `√(2·a·(|error| − w_closing·VERTICAL_TAU))`.
-pub fn helmsman_rate(error: f64, w: f64, u: f64, authority: f64) -> f64 {
+/// the angle off at `brake` ([`BRAKE_SHARE`], [`CRASH_BRAKE_SHARE`]) × [`PITCH_RATE`] ×
+/// `authority` (a deceleration of about `u·θ̇`) after the vertical lag, so the cap is
+/// `√(2·a·(|error| − w_closing·VERTICAL_TAU))`.
+pub fn helmsman_rate(error: f64, w: f64, u: f64, authority: f64, brake: f64) -> f64 {
     use super::model::{DEPTH_TAU, VERTICAL_TAU};
     // Never more than the planes' steepest path gives: the helmsman takes out-of-trim
     // drift (the negative tank) off the angle instead of adding it.
     let steepest = u.abs() * PATH_CAP.sin();
     let wanted = (-error / DEPTH_TAU).clamp(-steepest, steepest);
     let closing = (-w * error.signum()).max(0.0);
-    let brake = BRAKE_SHARE
-        * u.abs().max(PLANE_MIN_SPEED)
-        * PITCH_RATE
-        * authority.clamp(PITCH_RATE_FLOOR, 1.0);
+    let brake =
+        brake * u.abs().max(PLANE_MIN_SPEED) * PITCH_RATE * authority.clamp(PITCH_RATE_FLOOR, 1.0);
     let reach = (error.abs() - closing * VERTICAL_TAU).max(0.0);
     let cap = (2.0 * brake * reach).sqrt();
     wanted.clamp(-cap, cap)

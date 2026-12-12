@@ -183,6 +183,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     {
         log_value("RadioReport", &r);
         t.attention.order_completed = r.value;
+        t.attention.radio_report = r.value;
     }
     let global = GlobalTuning::find(vfs);
     // The pack's `hsie.ini` (data) comes before the profile's stand-ins.

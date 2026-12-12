@@ -125,8 +125,11 @@ fn contact_lost_after_decay_and_reacquired_quickly() {
     );
     run(&mut state, 2.0, &mut events);
     let lost = first(&events, false, boat, merchant).expect("lost");
+    // A held contact is re-checked every `HELD_RECHECK_TICKS`: its loss of sight is
+    // noticed up to that many ticks late.
+    let recheck = opensh_sim::sensors::HELD_RECHECK_TICKS as f64 * opensh_sim::time::DT;
     assert!(
-        (lost - gone - 60.0).abs() <= 0.1,
+        (lost - gone - 60.0).abs() <= 0.1 + recheck,
         "lost {} s after",
         lost - gone
     );

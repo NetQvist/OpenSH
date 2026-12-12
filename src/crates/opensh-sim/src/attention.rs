@@ -9,6 +9,7 @@
 //! runs stay identical at any compression.
 
 use crate::event::{SimEvent, SimEventKind};
+use crate::mission::script::MissionStatus;
 use crate::state::{Side, SimState, UnitId};
 use crate::time::Tick;
 use crate::tuning::AttentionCaps;
@@ -59,6 +60,17 @@ pub enum AttentionReason {
         /// The depth reached.
         depth: f64,
     },
+    /// A mission message reached the player (`SimEventKind::MissionMessage`).
+    MissionMessage {
+        /// Marked critical in the mission.
+        critical: bool,
+    },
+    /// The mission was accomplished or failed (`SimEventKind::MissionStatusChanged`; the
+    /// boat's loss raises [`AttentionReason::Sunk`]).
+    MissionStatus {
+        /// The new status.
+        status: crate::mission::script::MissionStatus,
+    },
 }
 
 /// Largest compression while an enemy is detected. *Data* (Likely): OAE/GWX `Main.cfg`
@@ -80,6 +92,14 @@ pub const SUNK: u32 = 1;
 /// Largest compression when an ordered depth is reached. *Guess*, at the level the data
 /// gives reports (`Main.cfg` `RadioReport=8`).
 pub const ORDER_COMPLETED: u32 = 8;
+
+/// Largest compression when a mission message arrives or the mission is accomplished or
+/// failed. *Data* (Likely): `Main.cfg [TIME COMPRESSION] RadioReport=8` (OAE/GWX; stock
+/// ships no such file): a mission message is a radio message.
+pub const RADIO_REPORT: u32 = 8;
+/// Largest compression when a message marked critical arrives. *Guess*: real time, like
+/// the data's `CriticalDamage=1`.
+pub const CRITICAL_MESSAGE: u32 = 1;
 
 /// Explosions within this horizontal distance of the player's boat raise attention
 /// (metres). *Guess.*
@@ -104,6 +124,10 @@ impl AttentionReason {
             Self::TorpedoImpact { .. } => caps.torpedo_impact,
             Self::Sunk { .. } => caps.sunk,
             Self::DepthReached { .. } => caps.order_completed,
+            Self::MissionMessage { critical: true } => CRITICAL_MESSAGE,
+            Self::MissionMessage { critical: false } | Self::MissionStatus { .. } => {
+                caps.radio_report
+            }
         }
         .max(1)
     }
@@ -192,6 +216,12 @@ pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
             }
             SimEventKind::Sunk { unit } if unit == player || state.sensors.holds(player, unit) => {
                 Some(AttentionReason::Sunk { unit })
+            }
+            SimEventKind::MissionMessage { critical, .. } => {
+                Some(AttentionReason::MissionMessage { critical })
+            }
+            SimEventKind::MissionStatusChanged { status } if status != MissionStatus::BoatLost => {
+                Some(AttentionReason::MissionStatus { status })
             }
             _ => None,
         };

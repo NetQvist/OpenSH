@@ -13,8 +13,8 @@
 
 use crate::fft::Complex;
 use crate::field::{MAX_CASCADES, WaveField};
-use crate::trig::{frac, sincos_turns};
-use glam::{DVec2, Vec2, Vec3};
+use crate::trig::{frac, frac_nonneg, sincos_turns, sincos_turns4};
+use glam::{DVec2, Vec2, Vec3, Vec4};
 use std::f64::consts::TAU;
 
 /// The surface at one point.
@@ -202,15 +202,20 @@ impl SurfaceSampler {
     /// The surface at `time` seconds: rotates every component once, then samples cheaply.
     pub fn at(&self, time: f64) -> SurfaceAt<'_> {
         let t_frac = frac(time / self.loop_period);
-        let amps = self
-            .components
-            .iter()
-            .map(|c| {
-                let turns = frac(f64::from(c.omega_steps) * t_frac) as f32;
-                let (s, co) = sincos_turns(turns);
-                c.amp * Complex::new(co, -s)
-            })
-            .collect();
+        // Four components at a time (bit-identical to the scalar `sincos_turns`); the
+        // phase steps are non-negative, so `frac_nonneg` equals `frac`.
+        let mut amps = Vec::with_capacity(self.components.len());
+        for chunk in self.components.chunks(4) {
+            let mut turns = [0.0f32; 4];
+            for (t, c) in turns.iter_mut().zip(chunk) {
+                *t = frac_nonneg(f64::from(c.omega_steps) * t_frac) as f32;
+            }
+            let (s, co) = sincos_turns4(Vec4::from_array(turns));
+            let (s, co) = (s.to_array(), co.to_array());
+            for (k, c) in chunk.iter().enumerate() {
+                amps.push(c.amp * Complex::new(co[k], -s[k]));
+            }
+        }
         SurfaceAt {
             sampler: self,
             amps,
@@ -259,6 +264,36 @@ impl SurfaceAt<'_> {
         SurfaceSample::from_parts(reference, d, g, vel)
     }
 
+    /// Height `h` and height slope `(∂h/∂x₀, ∂h/∂z₀)` at four reference points at once
+    /// (one per SIMD lane; repeat a point to fill the lanes). Bit-identical to
+    /// [`SurfaceAt::sample_reference`]'s `height` and `slope` at each point (same operations
+    /// in the same order per lane), at a fraction of the cost of four full samples: what the
+    /// simulation's hull motion needs.
+    pub fn height_slope4(&self, points: [DVec2; 4]) -> [(f32, Vec2); 4] {
+        let uv = points.map(|p| self.turns(p));
+        let lanes = |ci: usize, f: fn((f32, f32)) -> f32| {
+            Vec4::new(f(uv[0][ci]), f(uv[1][ci]), f(uv[2][ci]), f(uv[3][ci]))
+        };
+        let mut u = [Vec4::ZERO; MAX_CASCADES];
+        let mut v = [Vec4::ZERO; MAX_CASCADES];
+        for ci in 0..MAX_CASCADES {
+            u[ci] = lanes(ci, |p| p.0);
+            v[ci] = lanes(ci, |p| p.1);
+        }
+        let (mut h, mut gx, mut gz) = (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO);
+        for (c, a) in self.sampler.components.iter().zip(&self.amps) {
+            let ci = usize::from(c.cascade);
+            let (s, co) = sincos_turns4(u[ci] * c.mx + v[ci] * c.mz);
+            let wr = co * a.re - s * a.im;
+            let wi = s * a.re + co * a.im;
+            h += wr;
+            gx -= wi * c.kx;
+            gz -= wi * c.kz;
+        }
+        let (h, gx, gz) = (h.to_array(), gx.to_array(), gz.to_array());
+        [0, 1, 2, 3].map(|k| (h[k], Vec2::new(gx[k], gz[k])))
+    }
+
     /// Raw values at `x₀` in the grid texel layout, `(Dx, h, Dz, ∂Dx/∂z)` and
     /// `(∂h/∂x, ∂h/∂z, ∂Dx/∂x, ∂Dz/∂z)`, plus the particle velocity.
     pub fn texels(&self, reference: DVec2) -> ([f32; 4], [f32; 4], Vec3) {
@@ -300,5 +335,30 @@ impl SurfaceAt<'_> {
     /// Surface height above world `position`, m.
     pub fn height(&self, position: DVec2) -> f32 {
         self.sample(position).height
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{OceanParams, SeaState};
+
+    #[test]
+    fn rotation_matches_the_scalar_bit_for_bit() {
+        let field = WaveField::new(OceanParams::new(SeaState::wind(9.0, DVec2::X)), 3).unwrap();
+        let sampler = SurfaceSampler::new(&field, SamplerBudget::default());
+        assert!(sampler.len() > 4);
+        for time in [0.0, 0.05, 17.3, 3600.0, 123_456.75] {
+            let at = sampler.at(time);
+            let t_frac = frac(time / sampler.loop_period);
+            for (c, a) in sampler.components.iter().zip(&at.amps) {
+                let turns = frac(f64::from(c.omega_steps) * t_frac) as f32;
+                let (s, co) = sincos_turns(turns);
+                let want = c.amp * Complex::new(co, -s);
+                assert_eq!(want.re.to_bits(), a.re.to_bits(), "{time}");
+                assert_eq!(want.im.to_bits(), a.im.to_bits(), "{time}");
+            }
+            assert_eq!(at.amps.len(), sampler.len());
+        }
     }
 }
