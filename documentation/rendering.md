@@ -62,6 +62,7 @@ GPU side (`Renderer`):
 | `set_effects(Option<&EffectsFrame>)` | Wakes, explosions, water columns, smoke and fire for the following frames (call every frame; "Effects"). |
 | `set_effects_settings(EffectsSettings)` / `effects_settings()` / `set_wake_foam_texture(Option<&TextureData>)` | Effects quality (wakes, Kelvin waves, particles, particle density); the wake foam pattern (procedural by default). |
 | `set_ships(Option<&ShipsFrame>)` | Damaged and sinking ships for the following frames (call every frame): waterline foam, bubbles, fires lighting the scene, smoke, oil slicks, wet hulls ("Sinking ships"). |
+| `set_screws(Option<&ScrewsFrame>)` | Propeller wash for the following frames (call every frame): cavitation bubbles, spiral trail, haze, foam boil and spray ("Propeller wash"). |
 | `set_effect_sprite(EffectSprite, Option<(&TextureData, SpriteAlpha)>)` | Replaces a particle sprite (smoke, spray, flame, bubbles) with a data texture, `None` restores the procedural one. |
 | `last_frame_stats()` | Draw calls, instances, triangles (ocean triangles separately too), shadow cascades and shadow draw calls, bloom levels, whether auto-exposure ran, CPU record time. |
 
@@ -390,6 +391,11 @@ first; positions relative to the camera, exact far from the origin):
   wave grids' slopes; amplitude `0.09 U²/g · √(beam/8)` decaying as `√(L/(L+r))`, range
   15 L (≤ 800 m), an Airy-like fade outside the cusp line, waves shorter than the pixel's
   long footprint axis faded out (no moiré at grazing views).
+- *Patch edges fade*: the bow wave and side wash fade in over the stem (`−0.04 L … 0.06 L`) and
+  out past the stern (`0.9 L … 1.3 L`), the trail is gated to zero ahead of the bow
+  (`gate` in `sample_wakes`), and the lacy part of whitecaps and wake foam is multiplied by
+  a smoothstep of its own strength, so no straight patch edge and no stray white cracks
+  where the foam strength is about zero (`gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched`).
 - *Bow wave and side wash*: foam on a crest spreading from the stem (`|y| ≈ hull half-beam +
   0.3 x`) and along the hull sides, from about 3 kn, decaying over 0.35 L.
 - *Trail*: a polyline of stern positions (the given track shifted by half a length), each
@@ -466,6 +472,59 @@ shadows of ships on smoke and of smoke on the sea, foam memory when a wake's tra
 supplied (a straight track is drawn), wake foam seen from below, spray at the bow and
 rain/snow particles, bioluminescent or night-lit wakes (the original draws them bright at
 night), particle LOD by distance and GPU-side particle generation.
+
+## Propeller wash
+
+Code: `src/screws.rs` (input types, derivation, unit tests), the particle groups join the
+effects pass (`renderer.rs`), the surface boil is a sea patch of `shaders/ocean.wgsl`
+(the same `Boil` patch "Sinking ships" uses). Observations: bubbles and turbulence behind
+the screw seen from under water (`notes/observed/environment.md`, `exterior-rendering.md`);
+the particle library's bubble generators (`notes/formats/controllers.md`, 10 s lives) name
+no propeller effect, so the numbers are ours (*guess*) with the physical trend of
+cavitation (strong at the surface and at high tip speed, faint at depth).
+
+```rust
+renderer.set_screws(Some(&ScrewsFrame {
+    time,                    // f64 s, the same clock as set_effects / set_ships
+    screws: &[ScrewVisual { hub, axis, radius, velocity, rpm, load, seed }],
+}));
+```
+
+- `hub` render-frame metres (waves included if the hull rides them); `axis` unit vector of
+  the thrust (forward when going ahead); `radius` blade length; `velocity` the hub's
+  velocity (m/s) in the render frame, so the trail stays where the water was left (a frame
+  that moves with the ship passes the ship's velocity relative to the water); `rpm` signed
+  (negative = backing: the wash goes forward along the axis); `load` 0 to 1 (about 0.3
+  steady, towards 1 when accelerating, backing or crash-stopping); `seed` fixed per screw.
+  The depth is not an input: the renderer takes the sea's height at the hub (waves
+  included, `ocean.surface_height`; level 0 without a sea) so the two cannot disagree.
+- Strength (`screws::strength`): cavitation = `smoothstep(3, 12 m/s, tip speed)` × pressure
+  `(0.12 + 0.88 e^(−(depth − r)/8r))` × `(0.35 + 0.65 load)`; churn of the surface likewise
+  with `e^(−(depth − r)/1.5r)` and tip speed 2 to 7 m/s. Nothing below 0.15 rev/s.
+- Bubbles: a spiral of 26/s from three tip strands (radius `0.85 r + 0.3 r √a`, swirl
+  `0.35 ω` relaxing over 1 s), pushed aft by the wash (speed `1 + 0.3 v_tip`, at most 7 m/s,
+  relaxing over 1.5 s), rising 0.25 m/s, clipped at the surface, 3.5 to 6.5 s life, bigger
+  and brighter while young (the cloud at the tips); 12/s milky haze puffs; with churn over
+  0.03, spray (14/s) thrown above the sea and a `Boil` patch stretched aft by the ship's
+  speed (so the hull wake's own foam takes over behind it).
+- Stateless like the other effect sets: closed form in age and seeded random numbers, same
+  input, same bytes (`gpu_screws_deterministic_without_history`); `set_screws(None)`, an
+  empty frame, a stopped screw or `EffectsSettings::OFF` leave frames byte-identical
+  (`gpu_screws_off_leaves_frames_unchanged`). `particles` gates bubbles and spray, `wakes`
+  the boil, `particle_density` scales the counts. At most 16 screws (nearest).
+- Seen from below the bubbles use the under-water fog and light of "Under water".
+
+**Game call** (`opensh` crate): each frame, for every screw of every visible ship or
+submarine (the model's propeller nodes posed with the hull; the player's and AI units),
+`hub` = node position in the render frame, `axis` = hull forward, `radius` from the node's
+mesh, `velocity` = the unit's velocity, `rpm` = engine order scaled by the shaft speed
+(signed), `load` = `|d(order)/dt|`-style demand (high for the first seconds after an order
+change), then `set_screws(Some(..))` with the effects' `time`. Clear with `None` when no unit
+is in view.
+
+**Viewer**: `--screws` (two screws at the stern, speed from `--speed`), `--screws-depth <m>`
+(lowers the hull: a submerged boat), `--screws-rpm <rpm>` (negative backs), `--screws-load`;
+use with `--ocean` and a negative `--pitch` to look from under the sea.
 
 ## Sinking ships
 

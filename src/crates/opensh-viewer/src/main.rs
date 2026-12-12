@@ -9,6 +9,7 @@ mod gunfire;
 mod hull;
 mod library;
 mod light;
+mod screws;
 mod seascape;
 mod sink;
 mod ui;
@@ -231,6 +232,20 @@ pub struct Args {
     /// scrubs the 30 s script (`gunfire.rs`). Use with `--ocean`.
     #[arg(long)]
     gunfire: bool,
+    /// Propeller wash: two screws at the stern (cavitation bubbles, a spiral trail, a foam
+    /// boil when shallow) at `--speed` knots, also without `--wake`. Use with `--ocean`;
+    /// look from below with a negative `--pitch`.
+    #[arg(long)]
+    screws: bool,
+    /// With `--screws`: the hull is this many metres deeper than it floats (a submerged boat).
+    #[arg(long, default_value_t = 0.0)]
+    screws_depth: f32,
+    /// With `--screws`: revolutions per minute (negative: backing); default follows the speed.
+    #[arg(long, allow_negative_numbers = true)]
+    screws_rpm: Option<f32>,
+    /// With `--screws`: how hard the screws work, 0 … 1 (accelerating or backing: high).
+    #[arg(long, default_value_t = 0.3)]
+    screws_load: f32,
     /// Orbit target as `x,y,z` metres (render frame, the model at the origin): aims stills
     /// at the action of `--gunfire`.
     #[arg(long, value_parser = parse_vec3, allow_negative_numbers = true)]
@@ -277,7 +292,7 @@ impl Args {
             wind: self.wind_speed().clamp(0.0, seascape::MAX_WIND),
             wind_heading: self.wind_heading,
             seed: self.sea_seed,
-            under_way: self.wake,
+            under_way: self.wake || self.screws,
             speed_kn: self.speed.clamp(0.0, seascape::MAX_SPEED_KN),
             smoke: self.smoke,
             // A sinking ship's fires are its own (`sink`).
@@ -315,6 +330,13 @@ impl Args {
                 &loaded.hull,
                 w,
             ));
+        }
+        if self.screws {
+            sea.screws = Some(screws::ScrewsDemo {
+                depth: self.screws_depth.clamp(0.0, 300.0),
+                rpm: self.screws_rpm,
+                load: self.screws_load.clamp(0.0, 1.0),
+            });
         }
         sea.clock = self.time;
         sea

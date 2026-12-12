@@ -42,6 +42,7 @@ use crate::scene::{
     AddressMode, AlphaMode, Background, ColorSpace, Lighting, MaterialDesc, MeshData, SceneDesc,
     SceneError, TextureData,
 };
+use crate::screws::{self, ScrewsFrame, ScrewsState};
 use crate::shadow::{ShadowSettings, fit_cascades};
 use crate::sinking::{self, ShipsFrame, ShipsState};
 use crate::surface::WindowSurface;
@@ -252,6 +253,8 @@ pub struct Renderer {
     ships: ShipsState,
     /// Gunfire and air combat of the following frames ([`Self::set_combat`]).
     combat: CombatState,
+    /// Propeller wash of the following frames ([`Self::set_screws`]).
+    screws: ScrewsState,
     meshes: Slots<MeshKind, GpuMesh>,
     textures: Slots<TextureKind, GpuTexture>,
     materials: Slots<MaterialKind, GpuMaterial>,
@@ -372,6 +375,7 @@ impl Renderer {
             effects_settings: EffectsSettings::default(),
             ships: ShipsState::default(),
             combat: CombatState::default(),
+            screws: ScrewsState::default(),
             meshes: Slots::default(),
             textures: Slots::default(),
             materials: Slots::default(),
@@ -645,6 +649,16 @@ impl Renderer {
     /// [`EffectsSettings::particles`] switches them (and their flashes' light) off.
     pub fn set_combat(&mut self, frame: Option<&CombatFrame<'_>>) {
         self.combat = frame.map(CombatState::from_frame).unwrap_or_default();
+    }
+
+    /// Sets (or with `None` clears) the propellers of every following frame (call every
+    /// frame; `documentation/rendering.md`, "Propeller wash"): cavitation bubbles at the
+    /// blade tips, a spiral bubble trail streaming aft, a milky haze and, where a shallow
+    /// screw churns the sea, a boil of foam and spray. Nothing accumulates between frames.
+    /// [`EffectsSettings::particles`] gates the bubbles and spray, [`EffectsSettings::wakes`]
+    /// the foam.
+    pub fn set_screws(&mut self, frame: Option<&ScrewsFrame<'_>>) {
+        self.screws = frame.map(ScrewsState::from_frame).unwrap_or_default();
     }
 
     /// Replaces a particle sprite with a texture (e.g. the data's smoke, flame or bubble
@@ -1301,6 +1315,18 @@ impl Renderer {
             };
             sinking::derive(&self.ships, level, camera.position)
         };
+        // Propeller wash: bubbles and spray as particle groups, foam boils as sea patches.
+        let screws = if self.screws.is_empty() {
+            screws::Derived::default()
+        } else {
+            let sea = &self.ocean;
+            let level = sea.sea_level().unwrap_or(0.0);
+            let surface = |x: f32, z: f32| sea.surface_height(x, z).unwrap_or(level);
+            screws::derive(&self.screws, fx.particle_density, camera.position, &surface)
+        };
+        if fx.wakes {
+            ships.patches.extend(screws.patches.iter().copied());
+        }
         let mut patches = 0;
         if ocean && fx.wakes && !ships.patches.is_empty() {
             wake::pack_patches(&mut wake_uniforms, &ships.patches, camera.position);
@@ -1309,7 +1335,7 @@ impl Renderer {
         self.ocean
             .write_wakes(queue, &wake_uniforms, wakes + patches);
         // Gunfire and air combat: particle groups, and flashes among the fires' lights.
-        let combat = if fx.particles && !self.combat.is_empty() {
+        let mut combat = if fx.particles && !self.combat.is_empty() {
             let view = combat::View {
                 camera: camera.position,
                 per_px: 2.0 * (0.5 * camera.fov_y).tan() / height as f32,
@@ -1318,6 +1344,9 @@ impl Renderer {
         } else {
             combat::Derived::default()
         };
+        if fx.particles {
+            combat.groups.extend(screws.groups);
+        }
         if !combat.lights.is_empty() {
             ships.lights.extend(combat.lights.iter().copied());
             ships.lights.sort_by(|a, b| {

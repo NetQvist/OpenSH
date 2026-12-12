@@ -63,6 +63,7 @@ pub mod ocean;
 pub mod overlay;
 pub mod primitives;
 pub mod scene;
+pub mod screws;
 pub mod shadow;
 pub mod sinking;
 pub mod sky;
@@ -93,6 +94,7 @@ pub use scene::{
     AddressMode, AlphaMode, Background, ColorSpace, InstanceDesc, Lighting, MaterialDesc, MeshData,
     SceneDesc, SceneError, TextureData, TextureRef,
 };
+pub use screws::{ScrewVisual, ScrewsFrame};
 pub use shadow::ShadowSettings;
 pub use sinking::{
     DebrisPiece, FireSpot, HalfPoses, HullBox, HullHalf, ShipLoss, ShipVisual, ShipsFrame,

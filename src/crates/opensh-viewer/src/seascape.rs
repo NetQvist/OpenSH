@@ -336,6 +336,10 @@ pub struct SeaView {
     pub sink: Option<Sinking>,
     /// A gun action (`--gunfire`).
     pub gunfire: Option<crate::gunfire::Gunfire>,
+    /// Propeller wash (`--screws`).
+    pub screws: Option<crate::screws::ScrewsDemo>,
+    /// The renderer holds screws ([`Renderer::set_screws`]).
+    screws_set: bool,
     /// The renderer holds ships ([`Renderer::set_ships`]).
     ships_set: bool,
     /// The sink's data sprites were handed to the renderer.
@@ -366,6 +370,8 @@ impl SeaView {
             instances: Vec::new(),
             sink: None,
             gunfire: None,
+            screws: None,
+            screws_set: false,
             ships_set: false,
             sprites_applied: false,
         }
@@ -382,13 +388,14 @@ impl SeaView {
             || !self.hits.is_empty()
             || self.sink.is_some()
             || self.gunfire.is_some()
+            || self.screws.is_some()
     }
 
     /// True if [`SeaView::prepare`] must run (something is shown, or the renderer still
     /// holds the sea or effects of an earlier frame); frames then use
     /// [`SeaView::instances`].
     pub fn needs_prepare(&self) -> bool {
-        self.active() || self.ocean_set || self.effects_set || self.ships_set
+        self.active() || self.ocean_set || self.effects_set || self.ships_set || self.screws_set
     }
 
     /// Adds a torpedo hit now on `side` (+1 = starboard).
@@ -426,10 +433,11 @@ impl SeaView {
             }
             None => {}
         }
-        let motion = grids.map_or(Mat4::IDENTITY, |g| ship_motion(&self.hull, g, origin));
+        let dive = self.screws.map_or(Mat4::IDENTITY, |s| s.dive());
+        let motion = dive * grids.map_or(Mat4::IDENTITY, |g| ship_motion(&self.hull, g, origin));
         let clock = self.clock;
         self.hits.retain(|h| !h.over(clock));
-        let fx = SeaEffects::build(
+        let mut fx = SeaEffects::build(
             &self.settings,
             &self.hull,
             top,
@@ -438,6 +446,12 @@ impl SeaView {
             clock,
             grids,
         );
+        if let Some(s) = self.screws.filter(|s| s.depth > 0.5) {
+            // A submerged boat leaves no bow wave.
+            for w in &mut fx.wakes {
+                w.kind = WakeKind::Submerged { depth: s.depth };
+            }
+        }
         if !fx.is_empty() {
             renderer.set_effects(Some(&fx.frame()));
             self.effects_set = true;
@@ -445,6 +459,18 @@ impl SeaView {
         } else if self.effects_set {
             renderer.set_effects(None);
             self.effects_set = false;
+        }
+        if let Some(demo) = self.screws {
+            let screws = demo.visuals(&self.hull, motion, self.settings.speed());
+            renderer.set_screws(Some(&opensh_render::ScrewsFrame {
+                time: clock,
+                screws: &screws,
+            }));
+            self.screws_set = true;
+            done.effects = true;
+        } else if self.screws_set {
+            renderer.set_screws(None);
+            self.screws_set = false;
         }
         if let Some(gun) = self.gunfire.as_mut() {
             gun.apply_sprites(renderer);

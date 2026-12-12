@@ -294,10 +294,12 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
             let wc = 0.8 + 0.08 * max(x, 0.0);
             let o = (ay - crest) / wc;
             var bow = exp(-max(x, 0.0) / (0.35 * hull_len)) * exp(-o * o);
-            if x < hull_len {
-                let ow = (ay - hb - 0.6) / (0.8 + 0.03 * x);
-                bow = max(bow, 0.6 * exp(-ow * ow));
-            }
+            // The side wash along the hull dies away over the last quarter, never in a cut.
+            let ow = (ay - hb - 0.6) / (0.8 + 0.03 * x);
+            bow = max(bow, 0.6 * exp(-ow * ow) * (1.0 - smoothstep(0.7 * hull_len, hull_len, x)));
+            // Fade in over the stem and out past the stern: no straight patch edge.
+            bow *= smoothstep(-0.04 * hull_len, 0.06 * hull_len, x)
+                * (1.0 - smoothstep(0.9 * hull_len, 1.3 * hull_len, x));
             out.foam = max(out.foam, 1.6 * c.z * bow);
             out.aerated = max(out.aerated, c.z * bow);
         }
@@ -308,6 +310,12 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
         var core = 0.0;
         // Ragged, meandering edges from the foam pattern and the large patches.
         let ragged = 1.0 + 0.4 * (pattern - 0.5) + 0.7 * (patches - 0.5);
+        // The trail starts at the stern: nothing ahead of the bow on the track (a track
+        // given in the wrong order or direction must not draw a band there).
+        let gate = max(
+            smoothstep(-0.1 * hull_len, 0.1 * hull_len, x),
+            smoothstep(1.5 * beam, 4.0 * beam, abs(y)),
+        );
         for (var i = first; i + 1u < first + n; i++) {
             let p0 = wakes.points[i];
             let p1 = wakes.points[i + 1u];
@@ -317,7 +325,7 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
             let hw = mix(p0.z, p1.z, t);
             let rel = dist * ragged / hw;
             if rel < 2.0 {
-                let intensity = mix(p0.w, p1.w, t);
+                let intensity = mix(p0.w, p1.w, t) * gate;
                 best = max(best, intensity * exp(-2.5 * rel * rel));
                 core = max(core, intensity * exp(-14.0 * rel * rel));
             }
@@ -592,7 +600,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Foam ramps in over ocean.micro.w around the threshold ocean.micro.y (both set on the
     // CPU so whitecaps cover the measured fraction of the sea for the wind).
     let local = clamp((ocean.micro.y - jacobian) / max(ocean.micro.w, 1e-4) + 0.5, 0.0, 1.0);
-    let lacy = clamp((foam_pattern - (1.0 - local)) * 4.0, 0.0, 1.0);
+    // No foam at all where the surface is not folding: the brightest bits of the pattern
+    // used to survive everywhere as small white cracks.
+    let lacy = clamp((foam_pattern - (1.0 - local)) * 4.0, 0.0, 1.0) * smoothstep(0.2, 0.7, local);
     let foam = clamp(mix(lacy, ocean.micro.z, filtered) * ocean.surface.z, 0.0, 1.0);
     // Foam lit as a diffuse surface, thinner (darker, more transparent) in the pattern's gaps.
     let foam_light = FOAM_ALBEDO * (0.7 + 0.3 * foam_pattern) / PI
@@ -603,7 +613,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // bits survive), lit like the whitecaps.
         let pattern = wake_pattern;
         let amount = clamp(wake.foam * (0.55 + 0.9 * wake_patches), 0.0, 1.0);
-        let lacy = clamp((pattern + 0.25 - (1.0 - amount)) * 2.5, 0.0, 1.0);
+        let lacy = clamp((pattern + 0.25 - (1.0 - amount)) * 2.5, 0.0, 1.0)
+            * smoothstep(0.0, 0.3, amount);
         let cover = clamp(max(lacy, amount * amount * amount), 0.0, 1.0) * min(ocean.surface.z, 1.0);
         let wake_light = FOAM_ALBEDO * (0.75 + 0.25 * pattern) / PI
             * (e_sun * max(dot(n, l), 0.0) + e_sky);
