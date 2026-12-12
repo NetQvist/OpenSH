@@ -1,14 +1,17 @@
-//! Interaction state of the items on screen (hover, pressed, selected, disabled, hidden,
-//! bitmap index) and hit-testing. No game logic: screens read clicks and set values.
+//! Run-time state of the items on screen and pointer/keyboard handling. No game logic:
+//! screens fill in values (texts, list rows, slider positions, needle angles, which groups
+//! show) and react to the [`UiEvent`]s returned by the input methods.
 //!
 //! The four tint states follow `CmdStatesColors`/`StatesColors` in the layout file: not
 //! selectable, selectable, selected, highlighted (`menu-ini.md`, order Likely).
+//! Widget readings (check box slots, list arrows, slider thumbs) are in [`crate::widgets`].
 
 use std::collections::{HashMap, HashSet};
 
 use opensh_formats::menu::{ItemId, ItemKind};
 
 use crate::tree::{NodeIndex, Rect, UiTree};
+use crate::widgets;
 
 /// The tint state of an item (index into `StatesColors`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,7 +38,8 @@ pub fn is_interactive(tree: &UiTree, node: NodeIndex) -> bool {
         | ItemKind::Slider
         | ItemKind::EditBox
         | ItemKind::ListBox
-        | ItemKind::HorizListBox => true,
+        | ItemKind::HorizListBox
+        | ItemKind::ScrollText => true,
         ItemKind::BitmapArray => {
             item.need_focus == Some(true) && item.materials.iter().any(Option::is_some)
         }
@@ -50,6 +54,88 @@ pub struct Placed {
     pub node: NodeIndex,
     /// Screen rectangle.
     pub rect: Rect,
+    /// Canvas → screen scale of its page.
+    pub scale: f32,
+}
+
+/// The rows of a list box (`1037`) or the values of a horizontal list box (`1041`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ListState {
+    /// Row texts (the list's own `TextID<n>` strings unless a screen sets them).
+    pub rows: Vec<String>,
+    /// The selected row.
+    pub selected: Option<usize>,
+    /// First visible row (vertical lists).
+    pub first: usize,
+}
+
+/// What an input did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UiEvent {
+    /// A button, clickable image or radio button was clicked.
+    Clicked(ItemId),
+    /// A check box changed.
+    Toggled(ItemId, bool),
+    /// A list row or a horizontal list value was chosen.
+    Selected {
+        /// The list.
+        item: ItemId,
+        /// The row.
+        row: usize,
+    },
+    /// A list or scroll text scrolled to a new first row/line.
+    Scrolled {
+        /// The list.
+        item: ItemId,
+        /// First visible row or line.
+        first: usize,
+    },
+    /// A dial (a `Display=5` image the pointer turns: volume knobs, HUD dials) was turned
+    /// to point at the pointer.
+    DialTurned {
+        /// The dial's needle or knob.
+        item: ItemId,
+        /// Pointer direction from the item centre, degrees clockwise from up (-180..180).
+        degrees: f32,
+    },
+    /// A slider moved (fraction 0..1 of its range).
+    SliderChanged {
+        /// The slider.
+        item: ItemId,
+        /// New position.
+        fraction: f32,
+    },
+    /// The text of an edit box changed.
+    TextEdited(ItemId),
+    /// Enter was pressed in an edit box.
+    TextSubmitted(ItemId),
+}
+
+impl UiEvent {
+    /// The item the event is about.
+    pub fn item(&self) -> ItemId {
+        match *self {
+            UiEvent::Clicked(id)
+            | UiEvent::Toggled(id, _)
+            | UiEvent::TextEdited(id)
+            | UiEvent::TextSubmitted(id) => id,
+            UiEvent::Selected { item, .. }
+            | UiEvent::Scrolled { item, .. }
+            | UiEvent::DialTurned { item, .. }
+            | UiEvent::SliderChanged { item, .. } => item,
+        }
+    }
+}
+
+/// Editing keys for [`UiState::key`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    /// Delete the last character.
+    Backspace,
+    /// Confirm.
+    Enter,
+    /// Leave the field.
+    Escape,
 }
 
 /// Mutable UI state of the pages on screen.
@@ -59,10 +145,19 @@ pub struct UiState {
     pub hovered: Option<ItemId>,
     /// Item the pointer went down on.
     pub pressed: Option<ItemId>,
+    /// Edit box with the keyboard focus.
+    pub focus: Option<ItemId>,
     selected: HashSet<ItemId>,
     disabled: HashSet<ItemId>,
     hidden: HashSet<ItemId>,
     values: HashMap<ItemId, usize>,
+    texts: HashMap<ItemId, String>,
+    lists: HashMap<ItemId, ListState>,
+    sliders: HashMap<ItemId, f32>,
+    angles: HashMap<ItemId, f32>,
+    scroll: HashMap<ItemId, usize>,
+    ticker: f32,
+    dragging: Option<ItemId>,
 }
 
 impl UiState {
@@ -79,7 +174,7 @@ impl UiState {
         }
     }
 
-    /// Marks an item selected or not.
+    /// Marks an item selected or not (check boxes: checked).
     pub fn set_selected(&mut self, id: ItemId, on: bool) {
         if on {
             self.selected.insert(id);
@@ -88,7 +183,7 @@ impl UiState {
         }
     }
 
-    /// True if selected.
+    /// True if selected (check boxes: checked).
     pub fn is_selected(&self, id: ItemId) -> bool {
         self.selected.contains(&id)
     }
@@ -127,66 +222,218 @@ impl UiState {
         self.values.get(&id).copied().unwrap_or(0)
     }
 
+    /// Replaces an item's text (e.g. a string filled with [`crate::format::format`], a
+    /// mission briefing, a player name). `|` breaks lines as in the string tables.
+    pub fn set_text(&mut self, id: ItemId, text: impl Into<String>) {
+        self.texts.insert(id, text.into());
+    }
+
+    /// Goes back to the item's own `Text` string.
+    pub fn clear_text(&mut self, id: ItemId) {
+        self.texts.remove(&id);
+    }
+
+    /// The text set at run time, if any.
+    pub fn text(&self, id: ItemId) -> Option<&str> {
+        self.texts.get(&id).map(String::as_str)
+    }
+
+    /// Sets the rows of a list (selection and scroll are kept when still valid).
+    pub fn set_rows(&mut self, id: ItemId, rows: Vec<String>) {
+        let l = self.lists.entry(id).or_default();
+        l.selected = l.selected.filter(|&s| s < rows.len());
+        l.first = l.first.min(rows.len().saturating_sub(1));
+        l.rows = rows;
+    }
+
+    /// Selects a row (and scrolls a vertical list so that it shows when `visible` rows fit).
+    pub fn select_row(&mut self, id: ItemId, row: Option<usize>, visible: usize) {
+        let l = self.lists.entry(id).or_default();
+        l.selected = row.filter(|&r| r < l.rows.len());
+        if let Some(r) = l.selected {
+            let v = visible.max(1);
+            if r < l.first {
+                l.first = r;
+            } else if r >= l.first + v {
+                l.first = r + 1 - v;
+            }
+        }
+    }
+
+    /// A list's rows, selection and scroll.
+    pub fn list(&self, id: ItemId) -> Option<&ListState> {
+        self.lists.get(&id)
+    }
+
+    /// The selected row of a list.
+    pub fn selected_row(&self, id: ItemId) -> Option<usize> {
+        self.lists.get(&id).and_then(|l| l.selected)
+    }
+
+    /// Sets a slider position (fraction 0..1 of its range).
+    pub fn set_slider(&mut self, id: ItemId, fraction: f32) {
+        self.sliders.insert(id, fraction.clamp(0.0, 1.0));
+    }
+
+    /// The slider position if set at run time.
+    pub fn slider(&self, id: ItemId) -> Option<f32> {
+        self.sliders.get(&id).copied()
+    }
+
+    /// Turns a `Display=5` item (needle, knob) by `degrees` clockwise; use
+    /// [`crate::dials::DialDef::angle`] to map a value.
+    pub fn set_angle(&mut self, id: ItemId, degrees: f32) {
+        self.angles.insert(id, degrees);
+    }
+
+    /// The angle of a `Display=5` item (0 by default).
+    pub fn angle(&self, id: ItemId) -> f32 {
+        self.angles.get(&id).copied().unwrap_or(0.0)
+    }
+
+    /// Scrolls a scroll text to its `line`-th line.
+    pub fn set_scroll(&mut self, id: ItemId, line: usize) {
+        self.scroll.insert(id, line);
+    }
+
+    /// First visible line of a scroll text.
+    pub fn scroll(&self, id: ItemId) -> usize {
+        self.scroll.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Advances animations (the main-menu ticker) by `dt` seconds.
+    pub fn tick(&mut self, dt: f32) {
+        self.ticker += dt.max(0.0);
+    }
+
+    /// Seconds of animation time so far (ticker position).
+    pub fn ticker_time(&self) -> f32 {
+        self.ticker
+    }
+
     /// Hides the modal pop-ups of a page: groups (below the page) covering at least 90 %
     /// of the canvas, i.e. a dialog with its full-screen click-capture layer. The game
-    /// shows them on events; a preview starts without them. Our heuristic.
+    /// shows them on events; a screen starts without them. Our heuristic.
     pub fn hide_modal_groups(&mut self, tree: &UiTree, page: NodeIndex) {
-        let canvas = tree.canvas(page);
-        for node in tree.subtree(page) {
-            let item = &tree.layout.items[node];
-            if item.kind == ItemKind::Group
-                && tree.nodes[node]
-                    .rect
-                    .is_some_and(|r| r.w >= 0.9 * canvas.width && r.h >= 0.9 * canvas.height)
-            {
-                self.hidden.insert(item.id);
-            }
+        for node in modal_groups(tree, page) {
+            self.hidden.insert(tree.layout.items[node].id);
         }
     }
 
     /// The topmost visible, enabled, interactive item at a screen point. `placed` is in
     /// draw order (later = on top).
     pub fn hit_test(&self, tree: &UiTree, placed: &[Placed], x: f32, y: f32) -> Option<ItemId> {
+        self.hit(tree, placed, x, y)
+            .map(|p| tree.layout.items[p.node].id)
+    }
+
+    fn hit<'p>(&self, tree: &UiTree, placed: &'p [Placed], x: f32, y: f32) -> Option<&'p Placed> {
         placed
             .iter()
             .rev()
             .filter(|p| p.rect.contains(x, y) && is_interactive(tree, p.node))
-            .map(|p| tree.layout.items[p.node].id)
-            .find(|id| !self.disabled.contains(id))
+            .find(|p| !self.disabled.contains(&tree.layout.items[p.node].id))
     }
 
-    /// Pointer moved: updates the hovered item.
-    pub fn pointer_moved(&mut self, tree: &UiTree, placed: &[Placed], x: f32, y: f32) {
+    /// Pointer moved: updates the hovered item; while a slider is dragged, moves it.
+    pub fn pointer_moved(
+        &mut self,
+        tree: &UiTree,
+        placed: &[Placed],
+        x: f32,
+        y: f32,
+    ) -> Option<UiEvent> {
         self.hovered = self.hit_test(tree, placed, x, y);
+        let id = self.dragging?;
+        let p = placed.iter().find(|p| tree.layout.items[p.node].id == id)?;
+        Some(self.drag(tree, p, x, y))
     }
 
-    /// Primary button pressed.
-    pub fn pointer_pressed(&mut self, tree: &UiTree, placed: &[Placed], x: f32, y: f32) {
-        self.hovered = self.hit_test(tree, placed, x, y);
+    fn drag(&mut self, tree: &UiTree, p: &Placed, x: f32, y: f32) -> UiEvent {
+        let item = &tree.layout.items[p.node];
+        if item.kind == ItemKind::Slider {
+            return self.drag_slider(tree, p, x, y);
+        }
+        let (cx, cy) = (p.rect.x + p.rect.w * 0.5, p.rect.y + p.rect.h * 0.5);
+        UiEvent::DialTurned {
+            item: item.id,
+            degrees: (x - cx).atan2(cy - y).to_degrees(),
+        }
+    }
+
+    fn drag_slider(&mut self, tree: &UiTree, p: &Placed, x: f32, y: f32) -> UiEvent {
+        let item = &tree.layout.items[p.node];
+        let f = self.slider(item.id).unwrap_or(0.0);
+        let layout = widgets::slider(item, p.rect, f);
+        let (steps, _) = widgets::slider_steps(item);
+        let raw = layout.fraction_at(x, y);
+        let fraction = (raw * steps as f32).round() / steps as f32;
+        self.set_slider(item.id, fraction);
+        UiEvent::SliderChanged {
+            item: item.id,
+            fraction,
+        }
+    }
+
+    /// Primary button pressed. Sliders and dials (`Display=5` items the pointer can
+    /// focus) start a drag and jump to the pointer.
+    pub fn pointer_pressed(
+        &mut self,
+        tree: &UiTree,
+        placed: &[Placed],
+        x: f32,
+        y: f32,
+    ) -> Option<UiEvent> {
+        let hit = self.hit(tree, placed, x, y).copied();
+        self.hovered = hit.map(|p| tree.layout.items[p.node].id);
         self.pressed = self.hovered;
+        let p = hit?;
+        let item = &tree.layout.items[p.node];
+        if item.kind == ItemKind::Slider || item.display == Some(5) {
+            self.dragging = Some(item.id);
+            return Some(self.drag(tree, &p, x, y));
+        }
+        None
     }
 
-    /// Primary button released: returns the clicked item (pressed and released on the same
+    /// Primary button released: the event of a click (pressed and released on the same
     /// item). Clicking selects: check boxes toggle; items with `IdGroup` != 0 (radio
-    /// groups, tab rows) select exclusively among their siblings with the same group id.
+    /// groups, tab rows) select exclusively among their siblings with the same group id;
+    /// list rows select, list arrows scroll (vertical) or step the value (horizontal);
+    /// edit boxes take the keyboard focus.
     pub fn pointer_released(
         &mut self,
         tree: &UiTree,
         placed: &[Placed],
         x: f32,
         y: f32,
-    ) -> Option<ItemId> {
-        let over = self.hit_test(tree, placed, x, y);
+    ) -> Option<UiEvent> {
+        let hit = self.hit(tree, placed, x, y).copied();
         let pressed = self.pressed.take();
-        self.hovered = over;
-        let id = over.filter(|o| Some(*o) == pressed)?;
-        let node = tree.node(id)?;
+        let was_dragging = self.dragging.take();
+        self.hovered = hit.map(|p| tree.layout.items[p.node].id);
+        if was_dragging.is_some() {
+            return None;
+        }
+        let p = hit.filter(|p| Some(tree.layout.items[p.node].id) == pressed)?;
+        let node = p.node;
         let item = &tree.layout.items[node];
+        let id = item.id;
+        if item.kind != ItemKind::EditBox {
+            self.focus = None;
+        }
         match (item.kind, item.id_group) {
             (ItemKind::CheckBox, _) => {
                 let on = !self.is_selected(id);
                 self.set_selected(id, on);
+                Some(UiEvent::Toggled(id, on))
             }
+            (ItemKind::ListBox | ItemKind::HorizListBox, _) => self.list_click(tree, &p, x, y),
+            (ItemKind::EditBox, _) => {
+                self.focus = Some(id);
+                Some(UiEvent::Clicked(id))
+            }
+            (ItemKind::ScrollText, _) => Some(UiEvent::Clicked(id)),
             (_, Some(group)) if group != 0 => {
                 if let Some(parent) = tree.nodes[node].parent {
                     for &sib in &tree.nodes[parent].children {
@@ -197,14 +444,147 @@ impl UiState {
                     }
                 }
                 self.selected.insert(id);
+                Some(UiEvent::Clicked(id))
             }
             (ItemKind::Radio, _) => {
                 self.selected.insert(id);
+                Some(UiEvent::Clicked(id))
             }
-            _ => {}
+            _ => Some(UiEvent::Clicked(id)),
         }
-        Some(id)
     }
+
+    fn list_click(&mut self, tree: &UiTree, p: &Placed, x: f32, y: f32) -> Option<UiEvent> {
+        let item = &tree.layout.items[p.node];
+        let id = item.id;
+        let layout = widgets::list(item, p.rect, p.scale);
+        let visible = layout.rows.len();
+        let horizontal = item.kind == ItemKind::HorizListBox;
+        let l = self.lists.entry(id).or_default();
+        let n = l.rows.len();
+        let dir: Option<isize> = if layout.prev.is_some_and(|r| r.contains(x, y)) {
+            Some(-1)
+        } else if layout.next.is_some_and(|r| r.contains(x, y)) {
+            Some(1)
+        } else {
+            None
+        };
+        if let Some(d) = dir {
+            if n == 0 {
+                return None;
+            }
+            if horizontal {
+                let cur = l.selected.unwrap_or(0) as isize;
+                let row = (cur + d).clamp(0, n as isize - 1) as usize;
+                l.selected = Some(row);
+                return Some(UiEvent::Selected { item: id, row });
+            }
+            let max_first = n.saturating_sub(visible);
+            let first = (l.first as isize + d).clamp(0, max_first as isize) as usize;
+            l.first = first;
+            return Some(UiEvent::Scrolled { item: id, first });
+        }
+        if horizontal {
+            return Some(UiEvent::Clicked(id));
+        }
+        let i = layout.rows.iter().position(|r| r.contains(x, y))?;
+        let row = l.first + i;
+        (row < n).then(|| {
+            l.selected = Some(row);
+            UiEvent::Selected { item: id, row }
+        })
+    }
+
+    /// Mouse wheel over a list or scroll text: scrolls by `lines` (positive = down). A
+    /// scroll text's first line is limited when it is drawn.
+    pub fn wheel(
+        &mut self,
+        tree: &UiTree,
+        placed: &[Placed],
+        x: f32,
+        y: f32,
+        lines: i32,
+    ) -> Option<UiEvent> {
+        // Lists, scroll texts and wrapped static texts (briefings) scroll.
+        let p = *placed.iter().rev().find(|p| {
+            let item = &tree.layout.items[p.node];
+            p.rect.contains(x, y)
+                && self.is_visible(item.id)
+                && (matches!(item.kind, ItemKind::ListBox | ItemKind::ScrollText)
+                    || (item.kind == ItemKind::StaticText
+                        && item.text_flags.unwrap_or(0) & crate::draw::TEXT_WRAP != 0))
+        })?;
+        let item = &tree.layout.items[p.node];
+        let id = item.id;
+        match item.kind {
+            ItemKind::ListBox => {
+                let visible = widgets::list(item, p.rect, p.scale).rows.len();
+                let l = self.lists.entry(id).or_default();
+                let max_first = l.rows.len().saturating_sub(visible);
+                let first = (l.first as i64 + i64::from(lines)).clamp(0, max_first as i64) as usize;
+                (first != l.first).then(|| {
+                    l.first = first;
+                    UiEvent::Scrolled { item: id, first }
+                })
+            }
+            ItemKind::ScrollText | ItemKind::StaticText => {
+                let cur = self.scroll(id) as i64;
+                let first = (cur + i64::from(lines)).max(0) as usize;
+                self.set_scroll(id, first);
+                Some(UiEvent::Scrolled { item: id, first })
+            }
+            _ => None,
+        }
+    }
+
+    /// Types text into the focused edit box (at most `TextMaxLen` characters when the
+    /// item has it).
+    pub fn text_input(&mut self, tree: &UiTree, text: &str) -> Option<UiEvent> {
+        let id = self.focus?;
+        let max = tree
+            .node(id)
+            .and_then(|n| widgets::key_f32(&tree.layout.items[n], "TextMaxLen"))
+            .map_or(usize::MAX, |m| m.max(1.0) as usize);
+        let s = self.texts.entry(id).or_default();
+        let mut changed = false;
+        for c in text.chars().filter(|c| !c.is_control()) {
+            if s.chars().count() < max {
+                s.push(c);
+                changed = true;
+            }
+        }
+        changed.then_some(UiEvent::TextEdited(id))
+    }
+
+    /// An editing key for the focused edit box.
+    pub fn key(&mut self, key: Key) -> Option<UiEvent> {
+        let id = self.focus?;
+        match key {
+            Key::Backspace => {
+                let s = self.texts.entry(id).or_default();
+                s.pop().map(|_| UiEvent::TextEdited(id))
+            }
+            Key::Enter => Some(UiEvent::TextSubmitted(id)),
+            Key::Escape => {
+                self.focus = None;
+                None
+            }
+        }
+    }
+}
+
+/// The modal pop-up groups of a page (see [`UiState::hide_modal_groups`]).
+pub fn modal_groups(tree: &UiTree, page: NodeIndex) -> Vec<NodeIndex> {
+    let canvas = tree.canvas(page);
+    tree.subtree(page)
+        .into_iter()
+        .filter(|&node| {
+            tree.layout.items[node].kind == ItemKind::Group
+                && tree.nodes[node]
+                    .rect
+                    .is_some_and(|r| r.w >= 0.9 * canvas.width && r.h >= 0.9 * canvas.height)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -219,7 +599,11 @@ mod tests {
         [G0A I4]\r\nType=1031\r\nItemID=0xA000003\r\nParentID=0xA000000\r\nPos=100,768,100,50\r\nNeedFocus=true\r\nIdGroup=2\r\nMat 0=a.tga\r\n\
         [G0A I7]\r\nType=1031\r\nItemID=0xA000006\r\nParentID=0xA000000\r\nPos=0,768,1024,768\r\nNeedFocus=true\r\n\
         [G0A I5]\r\nType=1033\r\nItemID=0xA000004\r\nParentID=0xA000000\r\nPos=300,768,100,50\r\n\
-        [G0A I6]\r\nType=1029\r\nItemID=0xA000005\r\nParentID=0xA000000\r\nPos=500,768,100,50\r\n";
+        [G0A I6]\r\nType=1029\r\nItemID=0xA000005\r\nParentID=0xA000000\r\nPos=500,768,100,50\r\n\
+        [G0A I8]\r\nType=1037\r\nItemID=0xA000007\r\nParentID=0xA000000\r\nPos=0,600,300,100\r\nMaterials=12\r\nMat 8=u.tga\r\nMat 10=d.tga\r\nVisibleItems=4\r\n\
+        [G0A I9]\r\nType=1041\r\nItemID=0xA000008\r\nParentID=0xA000000\r\nPos=400,600,200,32\r\nMaterials=12\r\nMat 8=l.tga\r\nMat 10=r.tga\r\n\
+        [G0A I10]\r\nType=1034\r\nItemID=0xA000009\r\nParentID=0xA000000\r\nPos=0,400,200,16\r\nSliderNumSteps=10\r\n\
+        [G0A I11]\r\nType=1035\r\nItemID=0xA00000A\r\nParentID=0xA000000\r\nPos=0,300,200,30\r\nTextMaxLen=3\r\n";
 
     fn setup() -> (UiTree, Vec<Placed>) {
         let t = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);
@@ -227,9 +611,15 @@ mod tests {
             .map(|n| Placed {
                 node: n,
                 rect: t.nodes[n].rect.unwrap(),
+                scale: 1.0,
             })
             .collect();
         (t, placed)
+    }
+
+    fn click(s: &mut UiState, t: &UiTree, p: &[Placed], x: f32, y: f32) -> Option<UiEvent> {
+        s.pointer_pressed(t, p, x, y);
+        s.pointer_released(t, p, x, y)
     }
 
     #[test]
@@ -251,20 +641,87 @@ mod tests {
         assert_eq!(s.interaction(ItemId(0x0A00_0002)), Interaction::Highlighted);
         assert_eq!(
             s.pointer_released(&t, &p, 10.0, 10.0),
-            Some(ItemId(0x0A00_0002))
+            Some(UiEvent::Clicked(ItemId(0x0A00_0002)))
         );
-        s.pointer_pressed(&t, &p, 110.0, 10.0);
-        s.pointer_released(&t, &p, 110.0, 10.0);
+        click(&mut s, &t, &p, 110.0, 10.0);
         assert!(!s.is_selected(ItemId(0x0A00_0002)));
         assert!(s.is_selected(ItemId(0x0A00_0003)));
         s.pointer_moved(&t, &p, 900.0, 10.0);
         assert_eq!(s.interaction(ItemId(0x0A00_0003)), Interaction::Selected);
         // Check box toggles; release elsewhere is no click.
-        s.pointer_pressed(&t, &p, 310.0, 10.0);
-        s.pointer_released(&t, &p, 310.0, 10.0);
-        assert!(s.is_selected(ItemId(0x0A00_0004)));
+        assert_eq!(
+            click(&mut s, &t, &p, 310.0, 10.0),
+            Some(UiEvent::Toggled(ItemId(0x0A00_0004), true))
+        );
         s.pointer_pressed(&t, &p, 310.0, 10.0);
         assert_eq!(s.pointer_released(&t, &p, 10.0, 10.0), None);
         assert!(s.is_selected(ItemId(0x0A00_0004)));
+    }
+
+    #[test]
+    fn lists_select_scroll_and_step() {
+        let (t, p) = setup();
+        let mut s = UiState::default();
+        let list = ItemId(0x0A00_0007);
+        s.set_rows(list, (0..10).map(|i| format!("row {i}")).collect());
+        // Rows are 25 high from top-down y 168; second row.
+        assert_eq!(
+            click(&mut s, &t, &p, 10.0, 168.0 + 30.0),
+            Some(UiEvent::Selected { item: list, row: 1 })
+        );
+        // Down arrow at the bottom right scrolls.
+        assert_eq!(
+            click(&mut s, &t, &p, 290.0, 265.0),
+            Some(UiEvent::Scrolled {
+                item: list,
+                first: 1
+            })
+        );
+        assert_eq!(
+            s.wheel(&t, &p, 10.0, 200.0, 10),
+            Some(UiEvent::Scrolled {
+                item: list,
+                first: 6
+            })
+        );
+        s.select_row(list, Some(2), 4);
+        assert_eq!(s.list(list).unwrap().first, 2);
+        let sel = ItemId(0x0A00_0008);
+        s.set_rows(sel, vec!["English".into(), "German".into()]);
+        assert_eq!(
+            click(&mut s, &t, &p, 590.0, 180.0),
+            Some(UiEvent::Selected { item: sel, row: 1 })
+        );
+        assert_eq!(
+            click(&mut s, &t, &p, 590.0, 180.0),
+            Some(UiEvent::Selected { item: sel, row: 1 }),
+            "clamped at the end"
+        );
+    }
+
+    #[test]
+    fn sliders_drag_in_steps_and_edit_boxes_type() {
+        let (t, p) = setup();
+        let mut s = UiState::default();
+        let slider = ItemId(0x0A00_0009);
+        let y = 368.0 + 8.0;
+        assert!(matches!(
+            s.pointer_pressed(&t, &p, 8.0, y),
+            Some(UiEvent::SliderChanged { fraction, .. }) if fraction == 0.0
+        ));
+        let ev = s.pointer_moved(&t, &p, 100.0, y);
+        assert!(
+            matches!(ev, Some(UiEvent::SliderChanged { item, fraction }) if item == slider && (fraction - 0.5).abs() < 1e-6)
+        );
+        assert_eq!(s.pointer_released(&t, &p, 100.0, y), None);
+        assert_eq!(s.pointer_moved(&t, &p, 190.0, y), None, "drag ended");
+        let edit = ItemId(0x0A00_000A);
+        click(&mut s, &t, &p, 10.0, 470.0);
+        assert_eq!(s.focus, Some(edit));
+        s.text_input(&t, "Hans");
+        assert_eq!(s.text(edit), Some("Han"), "TextMaxLen");
+        s.key(Key::Backspace);
+        assert_eq!(s.text(edit), Some("Ha"));
+        assert_eq!(s.key(Key::Enter), Some(UiEvent::TextSubmitted(edit)));
     }
 }

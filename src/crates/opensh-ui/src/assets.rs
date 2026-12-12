@@ -59,7 +59,14 @@ impl Texture {
 pub struct TextureStore {
     textures: Vec<Texture>,
     by_path: HashMap<String, Option<TextureId>>,
+    rotated: HashMap<RotationKey, TextureId>,
 }
+
+/// Cache key of a rotated sprite: base texture, crop and size bits, angle in quarter degrees.
+type RotationKey = (TextureId, [u32; 4], [u32; 2], i32);
+
+/// Angle step of the rotated-sprite cache in degrees.
+pub const ROTATION_STEP_DEG: f32 = 0.25;
 
 impl TextureStore {
     /// Loads (once) the TGA at `path`; `None` if missing or undecodable (logged once).
@@ -94,6 +101,40 @@ impl TextureStore {
         self.textures.get(id.0 as usize)
     }
 
+    /// A sprite for `Display=5` items (needles, knobs): the `src` crop of `base` (texels,
+    /// negative sizes mirror) stretched to `size` (canvas pixels) and turned by `degrees`
+    /// clockwise about its centre, in a square texture whose side is the size's diagonal
+    /// (so nothing is cut at any angle). Draw it centred on the item, scaled like the
+    /// item. Cached per angle step ([`ROTATION_STEP_DEG`]); the renderer neutral draw list
+    /// has no rotation, so both backends draw the cached sprite axis-aligned.
+    pub fn rotated(
+        &mut self,
+        base: TextureId,
+        src: [f32; 4],
+        size: [f32; 2],
+        degrees: f32,
+    ) -> Option<TextureId> {
+        let q = (degrees.rem_euclid(360.0) / ROTATION_STEP_DEG).round() as i32;
+        let key = (base, src.map(f32::to_bits), size.map(f32::to_bits), q);
+        if let Some(id) = self.rotated.get(&key) {
+            return Some(*id);
+        }
+        let tex = self.get(base)?;
+        let (w, h) = (size[0].max(1.0), size[1].max(1.0));
+        let side = (w.hypot(h).ceil() as u32).clamp(1, 4096);
+        let pixels = rotate_sprite(
+            &tex.levels[0],
+            src,
+            w,
+            h,
+            side,
+            q as f32 * ROTATION_STEP_DEG,
+        );
+        let id = self.insert(Texture::from_rgba(&tex.path, side, side, pixels));
+        self.rotated.insert(key, id);
+        Some(id)
+    }
+
     /// Number of textures loaded (ids are `0..len`).
     pub fn len(&self) -> usize {
         self.textures.len()
@@ -103,6 +144,65 @@ impl TextureStore {
     pub fn is_empty(&self) -> bool {
         self.textures.is_empty()
     }
+}
+
+/// Renders the rotated sprite of [`TextureStore::rotated`]: bilinear, premultiplied, inside
+/// the crop window only; output straight-alpha RGBA8.
+fn rotate_sprite(level: &MipLevel, src: [f32; 4], w: f32, h: f32, side: u32, deg: f32) -> Vec<u8> {
+    let [sx, sy, sw, sh] = src;
+    let (lw, lh) = (level.width as f32, level.height as f32);
+    // Sampling window in texels (mirrored crops have negative sizes).
+    let (wx0, wx1) = (sx.min(sx + sw).max(0.0), sx.max(sx + sw).min(lw));
+    let (wy0, wy1) = (sy.min(sy + sh).max(0.0), sy.max(sy + sh).min(lh));
+    let texel = |x: i64, y: i64| -> [f32; 4] {
+        let x = x.clamp(wx0 as i64, (wx1 as i64 - 1).max(wx0 as i64)) as usize;
+        let y = y.clamp(wy0 as i64, (wy1 as i64 - 1).max(wy0 as i64)) as usize;
+        let i = (y * level.width as usize + x) * 4;
+        let p = &level.pixels[i..i + 4];
+        let a = f32::from(p[3]) / 255.0;
+        [
+            f32::from(p[0]) * a,
+            f32::from(p[1]) * a,
+            f32::from(p[2]) * a,
+            a,
+        ]
+    };
+    let (sin, cos) = (-deg.to_radians()).sin_cos();
+    let c = side as f32 * 0.5;
+    let mut out = vec![0u8; side as usize * side as usize * 4];
+    for oy in 0..side {
+        for ox in 0..side {
+            let (dx, dy) = (ox as f32 + 0.5 - c, oy as f32 + 0.5 - c);
+            // Back-rotate into the unrotated item (origin top-left).
+            let ix = dx * cos - dy * sin + w * 0.5;
+            let iy = dx * sin + dy * cos + h * 0.5;
+            if ix < 0.0 || iy < 0.0 || ix >= w || iy >= h {
+                continue;
+            }
+            let u = sx + ix / w * sw - 0.5;
+            let v = sy + iy / h * sh - 0.5;
+            let (x0, y0) = (u.floor(), v.floor());
+            let (fx, fy) = (u - x0, v - y0);
+            let (x0, y0) = (x0 as i64, y0 as i64);
+            let p00 = texel(x0, y0);
+            let p10 = texel(x0 + 1, y0);
+            let p01 = texel(x0, y0 + 1);
+            let p11 = texel(x0 + 1, y0 + 1);
+            let px: [f32; 4] = std::array::from_fn(|k| {
+                let top = p00[k] + (p10[k] - p00[k]) * fx;
+                let bottom = p01[k] + (p11[k] - p01[k]) * fx;
+                top + (bottom - top) * fy
+            });
+            let i = (oy as usize * side as usize + ox as usize) * 4;
+            if px[3] > 0.0 {
+                for k in 0..3 {
+                    out[i + k] = (px[k] / px[3]).round().clamp(0.0, 255.0) as u8;
+                }
+                out[i + 3] = (px[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
 }
 
 /// One glyph: atlas rectangle in pixels (clamped to the atlas).
@@ -307,6 +407,36 @@ mod tests {
         assert_eq!(f.space, 3.0);
         assert_eq!(f.spacing, 0.0);
         assert_eq!(f.line_width(b"AB C"), 12.0);
+    }
+
+    #[test]
+    fn rotated_sprites_turn_clockwise_and_cache() {
+        // A 4x1 bar: left half red, right half blue.
+        let mut px = Vec::new();
+        for x in 0..4 {
+            px.extend_from_slice(if x < 2 {
+                &[255, 0, 0, 255]
+            } else {
+                &[0, 0, 255, 255]
+            });
+        }
+        let mut store = TextureStore::default();
+        let base = store.insert(Texture::from_rgba("bar", 4, 1, px));
+        let id = store
+            .rotated(base, [0.0, 0.0, 4.0, 1.0], [4.0, 1.0], 90.0)
+            .unwrap();
+        let t = store.get(id).unwrap();
+        assert_eq!(t.width(), 5, "diagonal of 4x1, rounded up");
+        let at = |x: usize, y: usize| {
+            let i = (y * 5 + x) * 4;
+            t.levels[0].pixels[i..i + 4].to_vec()
+        };
+        // Turned 90 degrees clockwise: the left (red) end now points up.
+        assert_eq!(at(2, 1)[0], 255);
+        assert_eq!(at(2, 3)[2], 255);
+        assert_eq!(at(0, 0)[3], 0, "corners stay empty");
+        let again = store.rotated(base, [0.0, 0.0, 4.0, 1.0], [4.0, 1.0], 90.1);
+        assert_eq!(again, Some(id), "same angle step");
     }
 
     #[test]

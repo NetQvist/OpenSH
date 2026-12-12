@@ -14,6 +14,7 @@ use crate::assets::{BitmapFont, TextureId};
 use crate::placement::{Anchor, PageMode, PagePlacement, Viewport, backdrop};
 use crate::state::{Interaction, Placed, UiState, is_interactive};
 use crate::tree::{NodeIndex, Rect};
+use crate::widgets::{self, Display};
 
 /// One drawing command. Colours are sRGB with straight alpha.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,8 +100,20 @@ fn clip_source(src: Rect, dst: Rect, tw: f32, th: f32) -> Option<(Rect, Rect)> {
     ))
 }
 
-/// Horizontal text alignment from `TextFlags` (our reading, Likely: bit 0 centre, bit 1
-/// right, bit 2 vertical centre; see `documentation/ui.md`).
+/// `TextFlags` bit: wrap words to the box (multi-line boxes: briefings, scroll texts,
+/// dialog messages; Likely, `menu-ini.md`).
+pub const TEXT_WRAP: u32 = 0x10;
+/// `TextFlags` bit: bottom alignment (labels under tab icons; Likely).
+pub const TEXT_BOTTOM: u32 = 0x8;
+/// `TextFlags` bit seen on the main-menu ticker (a zero-width text at the right page
+/// edge) and on some check boxes; OpenSH scrolls zero-width static texts with it from the
+/// right (observed ticker). Meaning otherwise Unknown.
+pub const TEXT_TICKER: u32 = 0x20;
+/// Ticker speed in canvas pixels per second (ours; the observed ticker moves slowly).
+pub const TICKER_SPEED: f32 = 60.0;
+
+/// Text alignment from `TextFlags` (our reading, Likely: bit 0 centre, bit 1 right, bit 2
+/// vertical centre, bit 3 bottom; see `documentation/ui.md`).
 fn text_align(flags: u32) -> (f32, f32) {
     let h = if flags & 2 != 0 {
         1.0
@@ -109,54 +122,149 @@ fn text_align(flags: u32) -> (f32, f32) {
     } else {
         0.0
     };
-    let v = if flags & 4 != 0 { 0.5 } else { 0.0 };
+    let v = if flags & 4 != 0 {
+        0.5
+    } else if flags & TEXT_BOTTOM != 0 {
+        1.0
+    } else {
+        0.0
+    };
     (h, v)
 }
 
-/// Splits menu text into lines of cp1252 codes: `|` breaks lines (markup after `|` is
-/// not decoded yet), characters outside cp1252 become `?`.
-pub fn text_lines(text: &str) -> Vec<Vec<u8>> {
-    text.split('|')
-        .map(|line| {
-            line.chars()
-                .map(|c| encode_cp1252_char(c).unwrap_or(b'?'))
-                .collect()
-        })
+fn cp1252(text: &str) -> Vec<u8> {
+    text.chars()
+        .map(|c| encode_cp1252_char(c).unwrap_or(b'?'))
         .collect()
 }
 
-/// Emits glyph quads for `text` inside `rect` (screen pixels, font scaled by `scale`).
+/// Splits menu text into lines of cp1252 codes: `|` breaks lines, `||` leaves a blank
+/// line (no other markup follows `|` in the string tables: the capitals seen after it
+/// start words, e.g. `FORE|TUBES`); characters outside cp1252 become `?`.
+pub fn text_lines(text: &str) -> Vec<Vec<u8>> {
+    text.split('|').map(cp1252).collect()
+}
+
+/// Lines of `text` for a box `width` font pixels wide: `|` breaks, and with `wrap` words
+/// move to the next line when they would cross the width (a word longer than the box
+/// stays on its own line).
+pub fn wrap_lines(font: &BitmapFont, text: &str, width: f32, wrap: bool) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for para in text_lines(text) {
+        if !wrap || font.line_width(&para) <= width {
+            out.push(para);
+            continue;
+        }
+        let mut line: Vec<u8> = Vec::new();
+        for word in para.split(|&c| c == b' ') {
+            if line.is_empty() {
+                line.extend_from_slice(word);
+                continue;
+            }
+            let mut candidate = line.clone();
+            candidate.push(b' ');
+            candidate.extend_from_slice(word);
+            if font.line_width(&candidate) <= width {
+                line = candidate;
+            } else {
+                out.push(std::mem::take(&mut line));
+                line.extend_from_slice(word);
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// How a text is laid out in its box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextStyle {
+    /// `TextFlags` (alignment, wrap).
+    pub flags: u32,
+    /// Canvas → screen scale (the bitmap fonts are drawn at canvas size times this).
+    pub scale: f32,
+    /// Colour.
+    pub tint: [u8; 4],
+    /// Screen clip (wrapped texts clip to their box).
+    pub clip: Option<Rect>,
+    /// Lines scrolled off the top.
+    pub first_line: usize,
+    /// Horizontal shift in screen pixels (ticker).
+    pub shift_x: f32,
+}
+
+impl TextStyle {
+    /// A style with the given flags, scale and colour.
+    pub fn new(flags: u32, scale: f32, tint: [u8; 4]) -> TextStyle {
+        TextStyle {
+            flags,
+            scale,
+            tint,
+            clip: None,
+            first_line: 0,
+            shift_x: 0.0,
+        }
+    }
+}
+
+/// Emits glyph quads for `text` inside `rect` (screen pixels); returns the number of
+/// lines after wrapping.
 pub fn layout_text(
     font: &BitmapFont,
     text: &str,
     rect: Rect,
-    flags: u32,
-    scale: f32,
-    tint: [u8; 4],
+    style: &TextStyle,
     out: &mut Vec<DrawCmd>,
-) {
-    let lines = text_lines(text);
+) -> usize {
+    let scale = style.scale;
+    let wrap = style.flags & TEXT_WRAP != 0;
+    let lines = wrap_lines(font, text, rect.w / scale.max(1e-3), wrap);
     let lh = font.line_height * scale;
-    let (ha, va) = text_align(flags);
-    let total_h = lh * lines.len() as f32;
-    let mut y = rect.y + (rect.h - total_h) * va;
-    for codes in &lines {
+    let (ha, va) = text_align(style.flags);
+    let shown = &lines[style.first_line.min(lines.len())..];
+    let total_h = lh * shown.len() as f32;
+    let mut y = if wrap && total_h > rect.h {
+        rect.y
+    } else {
+        rect.y + (rect.h - total_h) * va
+    };
+    for codes in shown {
+        if let Some(c) = style.clip
+            && y >= c.bottom()
+        {
+            break;
+        }
         let width = font.line_width(codes) * scale;
-        let mut pen = rect.x + (rect.w - width) * ha;
+        let mut pen = rect.x + (rect.w - width) * ha + style.shift_x;
         for &c in codes {
             if let Some(g) = font.glyph(c) {
                 out.push(DrawCmd::Image {
                     texture: font.texture,
                     src: Rect::new(g.x, g.y, g.w, g.h),
                     dst: Rect::new(pen, y, g.w * scale, g.h * scale),
-                    tint,
-                    clip: None,
+                    tint: style.tint,
+                    clip: style.clip,
                 });
             }
             pen += font.advance(c) * scale;
         }
         y += lh;
     }
+    lines.len()
+}
+
+/// Where one item is drawn.
+#[derive(Debug, Clone, Copy)]
+struct ItemPlace {
+    node: NodeIndex,
+    /// Canvas rectangle.
+    canvas: Rect,
+    /// Screen rectangle.
+    rect: Rect,
+    /// Canvas → screen.
+    scale: f32,
+    /// The page's screen rectangle (ticker clip).
+    content: Rect,
 }
 
 impl Ui {
@@ -189,15 +297,19 @@ impl Ui {
                 };
                 let anchor = placement.anchor_of(&self.tree, node);
                 let rect = placement.to_screen(&canvas_rect, anchor);
-                list.placed.push(Placed { node, rect });
-                self.draw_item(
+                list.placed.push(Placed {
                     node,
-                    canvas_rect,
                     rect,
-                    placement.scale,
-                    state,
-                    &mut list.cmds,
-                );
+                    scale: placement.scale,
+                });
+                let place = ItemPlace {
+                    node,
+                    canvas: canvas_rect,
+                    rect,
+                    scale: placement.scale,
+                    content: placement.content,
+                };
+                self.draw_item(&place, state, &mut list.cmds);
                 if Some(node) == backdrop {
                     list.cmds.push(DrawCmd::ExtendEdges {
                         content: placement.content,
@@ -212,7 +324,7 @@ impl Ui {
     /// items falling back to `CmdStatesColors`). Bitmaps use `Color` alone: the state
     /// colours of icon buttons are black for "selectable" (`0xFF`), which only makes
     /// sense for text on paper; the original shows those icons untinted (observed HUD).
-    fn text_tint(&self, item: &Item, interaction: Interaction, stateful: bool) -> [u8; 4] {
+    fn text_tint(&self, item: &Item, slot: usize, stateful: bool) -> [u8; 4] {
         let base = item.color.unwrap_or(Rgba::WHITE).to_bytes();
         let states = item.states_colors.or(if stateful {
             self.tree.layout.cmd_states_colors
@@ -220,93 +332,353 @@ impl Ui {
             None
         });
         match states {
-            Some(s) => mul(base, s[interaction as usize].to_bytes()),
+            Some(s) => mul(base, s[slot.min(3)].to_bytes()),
             None => base,
         }
     }
 
-    fn draw_item(
+    /// The text an item shows: the run-time text, else its `Text` string (of
+    /// `;`-separated alternatives the first: `Kts;knots`, `0;min`; our choice, open).
+    fn item_text(&self, item: &Item, state: &UiState) -> Option<String> {
+        if let Some(t) = state.text(item.id) {
+            return Some(t.to_string());
+        }
+        item.text
+            .and_then(|id| self.strings.get(id))
+            .map(|s| s.split(';').next().unwrap_or(s))
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+    }
+
+    /// Draws `text` with the item's font.
+    fn draw_text(
         &mut self,
-        node: NodeIndex,
-        canvas_rect: Rect,
+        font_id: u32,
+        text: &str,
         rect: Rect,
+        style: &TextStyle,
+        out: &mut Vec<DrawCmd>,
+    ) -> usize {
+        match self
+            .fonts
+            .load(&self.vfs, &self.tree.layout, &mut self.textures, font_id)
+        {
+            Some(font) => layout_text(font, text, rect, style, out),
+            None => 0,
+        }
+    }
+
+    /// Draws material `slot` of the item over `dst` with its `Display` mode.
+    fn draw_bitmap(
+        &mut self,
+        item_node: NodeIndex,
+        slot: usize,
+        dst: Rect,
         scale: f32,
-        state: &UiState,
+        angle: f32,
         out: &mut Vec<DrawCmd>,
     ) {
-        let item = &self.tree.layout.items[node];
-        let interactive = is_interactive(&self.tree, node);
-        let interaction = if interactive {
-            state.interaction(item.id)
-        } else {
-            Interaction::Normal
+        let item = &self.tree.layout.items[item_node];
+        let Some(mat) = item.materials.get(slot).and_then(Option::as_ref) else {
+            return;
         };
-        let tint = item.color.unwrap_or(Rgba::WHITE).to_bytes();
-        let text_tint = self.text_tint(item, interaction, interactive);
-        // Which material slot shows.
-        let slot = match item.kind {
-            ItemKind::Group | ItemKind::Page => return,
-            ItemKind::BitmapArray => Some(state.value(item.id)),
-            ItemKind::Button => [interaction as usize, 1, 0]
-                .into_iter()
-                .find(|&i| item.materials.get(i).is_some_and(Option::is_some)),
-            ItemKind::CheckBox | ItemKind::Radio => Some(usize::from(state.is_selected(item.id))),
-            _ => Some(0),
-        };
-        let material = slot
-            .and_then(|i| item.materials.get(i))
-            .and_then(Option::as_ref)
-            .cloned();
-        if item.kind == ItemKind::Movie
-            || material
-                .as_ref()
-                .is_some_and(|m| m.path.to_ascii_lowercase().ends_with(".bik"))
-        {
+        if item.kind == ItemKind::Movie || mat.path.to_ascii_lowercase().ends_with(".bik") {
             // Videos are not decoded: leave the area to what lies beneath.
-        } else if let Some(mat) = material
-            && let Some(tex) = self.textures.load(&self.vfs, &mat.path)
-            && let Some(t) = self.textures.get(tex)
-        {
-            let (tw, th) = (t.width() as f32, t.height() as f32);
-            let (u, v, w, h) = mat
-                .crop
-                .map_or((0.0, 0.0, 1.0, 1.0), |c| (c[0], c[1], c[2], c[3]));
-            let src = if item.display == Some(0) {
-                // "No stretch": texels 1:1 with canvas pixels from the crop origin; the
-                // crop's size fields are then mostly 1.0 (`documentation/ui.md`).
-                Rect::new(u * tw, v * th, canvas_rect.w, canvas_rect.h)
-            } else {
-                Rect::new(u * tw, v * th, w * tw, h * th)
-            };
-            if let Some((src, dst)) = clip_source(src, rect, tw, th) {
+            return;
+        }
+        let tint = item.color.unwrap_or(Rgba::WHITE).to_bytes();
+        let display = Display::of(item);
+        let (path, crop) = (mat.path.clone(), mat.crop);
+        let Some(tex) = self.textures.load(&self.vfs, &path) else {
+            return;
+        };
+        let Some(t) = self.textures.get(tex) else {
+            return;
+        };
+        let (tw, th) = (t.width() as f32, t.height() as f32);
+        let (u, v, w, h) = crop.map_or((0.0, 0.0, 1.0, 1.0), |c| (c[0], c[1], c[2], c[3]));
+        let crop_px = Rect::new(u * tw, v * th, w * tw, h * th);
+        let image = |texture, src: Rect, dst: Rect, out: &mut Vec<DrawCmd>| {
+            if let Some((src, dst)) = clip_source(src, dst, tw, th) {
                 out.push(DrawCmd::Image {
-                    texture: tex,
+                    texture,
                     src,
                     dst,
                     tint,
                     clip: None,
                 });
             }
-        }
-        // Text.
-        let item = &self.tree.layout.items[node];
-        let text = item
-            .text
-            .and_then(|id| self.strings.get(id))
-            // `;` separates alternatives inside a value (`Kts;knots`, `M;Medium`); which
-            // one the original shows is open, we take the first (fits the small boxes).
-            .map(|s| s.split(';').next().unwrap_or(s))
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_string);
-        if let (Some(text), Some(font_id)) = (text, item.font) {
-            let flags = item.text_flags.unwrap_or(0);
-            if let Some(font) =
-                self.fonts
-                    .load(&self.vfs, &self.tree.layout, &mut self.textures, font_id)
-            {
-                // Trailing blanks count: right-aligned titles end short of their box (observed).
-                layout_text(font, &text, rect, flags, scale, text_tint, out);
+        };
+        match display {
+            Display::NoStretch => {
+                // Texels 1:1 with canvas pixels from the crop origin; the crop's size
+                // fields are then mostly 1.0 (`documentation/ui.md`).
+                let src = Rect::new(crop_px.x, crop_px.y, dst.w / scale, dst.h / scale);
+                image(tex, src, dst, out);
             }
+            Display::Centered => {
+                if let Some(s) = widgets::centered(crop_px, dst, scale) {
+                    image(tex, s.src, s.dst, out);
+                }
+            }
+            Display::Middle | Display::AllDirections if crop_px.w > 0.0 && crop_px.h > 0.0 => {
+                let slices = if display == Display::Middle {
+                    widgets::three_slice(crop_px, dst)
+                } else {
+                    widgets::nine_slice(crop_px, dst, scale)
+                };
+                for s in slices {
+                    image(tex, s.src, s.dst, out);
+                }
+            }
+            Display::Rotation if angle.rem_euclid(360.0) > 1e-3 => {
+                let size = [dst.w / scale, dst.h / scale];
+                let src = [crop_px.x, crop_px.y, crop_px.w, crop_px.h];
+                if let Some(rot) = self.textures.rotated(tex, src, size, angle)
+                    && let Some(r) = self.textures.get(rot)
+                {
+                    let side = r.width() as f32;
+                    let d = side * scale;
+                    let c = (dst.x + dst.w * 0.5, dst.y + dst.h * 0.5);
+                    out.push(DrawCmd::Image {
+                        texture: rot,
+                        src: Rect::new(0.0, 0.0, side, side),
+                        dst: Rect::new(c.0 - d * 0.5, c.1 - d * 0.5, d, d),
+                        tint,
+                        clip: None,
+                    });
+                }
+            }
+            _ => image(tex, crop_px, dst, out),
+        }
+    }
+
+    fn draw_item(&mut self, at: &ItemPlace, state: &UiState, out: &mut Vec<DrawCmd>) {
+        let node = at.node;
+        let (rect, scale) = (at.rect, at.scale);
+        let item = &self.tree.layout.items[node];
+        let id = item.id;
+        let kind = item.kind;
+        let interactive = is_interactive(&self.tree, node);
+        let interaction = if interactive {
+            state.interaction(id)
+        } else {
+            Interaction::Normal
+        };
+        let has = |i: usize| item.materials.get(i).is_some_and(Option::is_some);
+        let font = item.font;
+        let flags = item.text_flags.unwrap_or(0);
+        let text = self.item_text(item, state);
+        match kind {
+            ItemKind::Group | ItemKind::Page => {}
+            ItemKind::CheckBox => {
+                let layout = widgets::check_box(item, rect, scale);
+                let checked = usize::from(state.is_selected(id));
+                // Eight slots: (state, checked) pairs in the four-state order, e.g.
+                // `nc_squarecheck0`/`ch_squarecheck0`, ... (file names: Likely).
+                let slot = if has(4) || has(5) {
+                    interaction as usize * 2 + checked
+                } else {
+                    checked
+                };
+                self.draw_bitmap(node, slot, layout.check, scale, 0.0, out);
+                if let (Some(text), Some(f)) = (text, font) {
+                    let tint =
+                        self.text_tint(&self.tree.layout.items[node], interaction as usize, true);
+                    self.draw_text(
+                        f,
+                        &text,
+                        layout.label,
+                        &TextStyle::new(flags, scale, tint),
+                        out,
+                    );
+                }
+            }
+            ItemKind::ListBox => self.draw_list(at, state, out),
+            ItemKind::HorizListBox => self.draw_selector(at, interaction, state, out),
+            ItemKind::Slider => {
+                let (steps, initial) = widgets::slider_steps(item);
+                let f = state.slider(id).unwrap_or(initial as f32 / steps as f32);
+                let layout = widgets::slider(item, rect, f);
+                let i = interaction as usize;
+                let track = if has(i) { i } else { 0 };
+                let thumb = if has(4 + i) { 4 + i } else { 4 };
+                self.draw_bitmap(node, track, layout.track, scale, 0.0, out);
+                self.draw_thumb(node, thumb, layout.thumb, scale, out);
+            }
+            ItemKind::EditBox => {
+                self.draw_bitmap(node, interaction as usize, rect, scale, 0.0, out);
+                let mut shown = state.text(id).unwrap_or("").to_string();
+                if state.focus == Some(id) {
+                    shown.push('_');
+                }
+                if let Some(f) = font
+                    && !shown.is_empty()
+                {
+                    let tint =
+                        self.text_tint(&self.tree.layout.items[node], interaction as usize, true);
+                    let mut style = TextStyle::new(flags, scale, tint);
+                    style.clip = Some(rect);
+                    self.draw_text(f, &shown, rect, &style, out);
+                }
+            }
+            _ => {
+                // Which material slot shows.
+                let slot = match kind {
+                    ItemKind::BitmapArray => Some(state.value(id)),
+                    ItemKind::Button => [interaction as usize, 1, 0].into_iter().find(|&i| has(i)),
+                    ItemKind::Radio => Some(usize::from(state.is_selected(id))),
+                    _ => Some(0),
+                };
+                if let Some(slot) = slot {
+                    self.draw_bitmap(node, slot, rect, scale, state.angle(id), out);
+                }
+                let (Some(text), Some(f)) = (text, font) else {
+                    return;
+                };
+                let item = &self.tree.layout.items[node];
+                let tint = self.text_tint(item, interaction as usize, interactive);
+                let mut style = TextStyle::new(flags, scale, tint);
+                if flags & TEXT_TICKER != 0 && kind == ItemKind::StaticText && at.canvas.w < 1.0 {
+                    // Zero-width text at the page's right edge: scroll in from the right
+                    // and start again when it has left the page (observed main menu).
+                    let width = self
+                        .fonts
+                        .load(&self.vfs, &self.tree.layout, &mut self.textures, f)
+                        .map_or(0.0, |font| font.line_width(&cp1252(&text)));
+                    let period = (at.content.w / scale + width) / TICKER_SPEED;
+                    let t = state.ticker_time().rem_euclid(period.max(1e-3));
+                    style.shift_x = -t * TICKER_SPEED * scale;
+                    style.clip = Some(at.content);
+                    style.flags &= !3;
+                } else if flags & TEXT_WRAP != 0 || kind == ItemKind::ScrollText {
+                    style.flags |= TEXT_WRAP;
+                    style.clip = Some(rect);
+                    style.first_line = state.scroll(id);
+                }
+                self.draw_text(f, &text, rect, &style, out);
+            }
+        }
+    }
+
+    /// The thumb of a slider: drawn 1:1 (scaled with the canvas) centred on the thumb
+    /// position (the `S_slide` bitmap is a small square).
+    fn draw_thumb(
+        &mut self,
+        node: NodeIndex,
+        slot: usize,
+        thumb: Rect,
+        scale: f32,
+        out: &mut Vec<DrawCmd>,
+    ) {
+        let item = &self.tree.layout.items[node];
+        let Some(mat) = item.materials.get(slot).and_then(Option::as_ref) else {
+            return;
+        };
+        let tint = item.color.unwrap_or(Rgba::WHITE).to_bytes();
+        let path = mat.path.clone();
+        let Some(tex) = self.textures.load(&self.vfs, &path) else {
+            return;
+        };
+        let Some(t) = self.textures.get(tex) else {
+            return;
+        };
+        let (w, h) = (t.width() as f32, t.height() as f32);
+        let k = (thumb.h / (h * scale)).min(1.0) * scale;
+        let (dw, dh) = (w * k, h * k);
+        out.push(DrawCmd::Image {
+            texture: tex,
+            src: Rect::new(0.0, 0.0, w, h),
+            dst: Rect::new(
+                thumb.x + (thumb.w - dw) * 0.5,
+                thumb.y + (thumb.h - dh) * 0.5,
+                dw,
+                dh,
+            ),
+            tint,
+            clip: None,
+        });
+    }
+
+    /// The rows of the list: run-time rows, else the item's own `TextID<n>` strings.
+    fn list_rows(&self, item: &Item, state: &UiState) -> (Vec<String>, Option<usize>, usize) {
+        match state.list(item.id) {
+            Some(l) => (l.rows.clone(), l.selected, l.first),
+            None => (
+                item.text_ids
+                    .iter()
+                    .map(|&t| self.strings.get(t).unwrap_or("").to_string())
+                    .collect(),
+                None,
+                0,
+            ),
+        }
+    }
+
+    /// A vertical list box: rows (unselected rows in `StatesColors` slot 1, the selected
+    /// row in slot 2, as for other items; the single-mission lists then write black on
+    /// their paper and the selection orange, Likely) and the arrows at the right edge,
+    /// shown when there is more to scroll to (ours).
+    fn draw_list(&mut self, at: &ItemPlace, state: &UiState, out: &mut Vec<DrawCmd>) {
+        let item = self.tree.layout.items[at.node].clone();
+        let layout = widgets::list(&item, at.rect, at.scale);
+        let (rows, selected, first) = self.list_rows(&item, state);
+        let flags = item.text_flags.unwrap_or(0);
+        if let Some(f) = item.font {
+            for (i, r) in layout.rows.iter().enumerate() {
+                let row = first + i;
+                let Some(text) = rows.get(row) else { break };
+                let slot = if selected == Some(row) { 2 } else { 1 };
+                let tint = self.text_tint(&item, slot, true);
+                let mut style = TextStyle::new(flags & !TEXT_WRAP, at.scale, tint);
+                style.clip = Some(*r);
+                let pad = 4.0 * at.scale;
+                let inner = Rect::new(r.x + pad, r.y, (r.w - 2.0 * pad).max(0.0), r.h);
+                self.draw_text(f, text, inner, &style, out);
+            }
+        }
+        let more_up = first > 0;
+        let more_down = first + layout.rows.len() < rows.len();
+        if let Some(r) = layout.prev
+            && more_up
+        {
+            self.draw_bitmap(at.node, 8, r, at.scale, 0.0, out);
+        }
+        if let Some(r) = layout.next
+            && more_down
+        {
+            self.draw_bitmap(at.node, 10, r, at.scale, 0.0, out);
+        }
+    }
+
+    /// A horizontal list box (value selector): back (slots 4..7 by state) between the
+    /// arrows (8, 10), the selected value centred.
+    fn draw_selector(
+        &mut self,
+        at: &ItemPlace,
+        interaction: Interaction,
+        state: &UiState,
+        out: &mut Vec<DrawCmd>,
+    ) {
+        let item = self.tree.layout.items[at.node].clone();
+        let layout = widgets::list(&item, at.rect, at.scale);
+        let i = interaction as usize;
+        let has = |k: usize| item.materials.get(k).is_some_and(Option::is_some);
+        let back = if has(4 + i) { 4 + i } else { 4 };
+        self.draw_bitmap(at.node, back, layout.body, at.scale, 0.0, out);
+        if let Some(r) = layout.prev {
+            self.draw_bitmap(at.node, 8, r, at.scale, 0.0, out);
+        }
+        if let Some(r) = layout.next {
+            self.draw_bitmap(at.node, 10, r, at.scale, 0.0, out);
+        }
+        let (rows, selected, _) = self.list_rows(&item, state);
+        if let (Some(f), Some(text)) = (item.font, selected.and_then(|s| rows.get(s))) {
+            let tint = self.text_tint(&item, i, true);
+            let mut style =
+                TextStyle::new(item.text_flags.unwrap_or(0x5) & !TEXT_WRAP, at.scale, tint);
+            style.clip = Some(layout.body);
+            self.draw_text(f, text, layout.body, &style, out);
         }
     }
 }
@@ -332,9 +704,7 @@ mod tests {
             &font,
             "A|AA",
             Rect::new(0.0, 0.0, 100.0, 40.0),
-            0x6,
-            2.0,
-            [255; 4],
+            &TextStyle::new(0x6, 2.0, [255; 4]),
             &mut out,
         );
         let dst: Vec<Rect> = out
@@ -353,6 +723,14 @@ mod tests {
         assert_eq!(dst[1].y, 20.0);
         assert_eq!(text_align(0x1), (0.5, 0.0));
         assert_eq!(text_align(0x0), (0.0, 0.0));
+        assert_eq!(text_align(0x9), (0.5, 1.0));
+        // Wrapping: "A A A" in a box 9 font px wide (A = 4 px, space 4 px) -> "A A", "A".
+        let lines = wrap_lines(&font, "A A A||A", 12.0, true);
+        assert_eq!(
+            lines,
+            vec![b"A A".to_vec(), b"A".to_vec(), vec![], b"A".to_vec()]
+        );
+        assert_eq!(wrap_lines(&font, "A A A", 12.0, false).len(), 1);
         assert_eq!(text_lines("a€|b"), vec![vec![b'a', 0x80], vec![b'b']]);
     }
 

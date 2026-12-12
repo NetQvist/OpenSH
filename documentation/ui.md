@@ -17,7 +17,11 @@ ADR 0008. It has no game logic: screens set item state and read clicks.
 | Draw | `draw` | `Ui::draw(pages, viewport, state, overrides) -> DrawList` (quads, fills, placed rects) |
 | Raster | `raster` | CPU backend: `rasterize(list, textures, w, h, background) -> RgbaImage` |
 | GPU | `gpu` | GPU backend glue: `GpuUi::set(renderer, list, textures, w, h)` → `Renderer::set_ui`; `gpu::render_image` (headless) |
-| State | `state` | `UiState`: hover, pressed, selected, disabled, hidden, bitmap index; hit-testing and clicks |
+| State | `state` | `UiState`: hover, pressed, selected, disabled, hidden, values, texts, list rows, sliders, angles, scroll; hit-testing, `UiEvent`s |
+| Widgets | `widgets` | `Display` modes (centred, three-/nine-slice, rotation), check box, list and slider geometry |
+| Text | `format` | printf subset for the strings' `%d`/`%s`/`%.0f` placeholders (`format(template, &[Arg])`) |
+| Dials | `dials` | `cfg/Dials.cfg`: needle items, value ↔ angle |
+| Front end | `screens`, `missions`, `settings` | screen stack, the menu flow, single-mission list, settings model |
 
 Typical use: `Ui::load(vfs, "en", CanvasPolicy::Auto)`, `ui.tree.find_page("main")`,
 `ui.draw(&[background, main], Viewport::new(w, h), &state, &overrides)`, then either
@@ -97,11 +101,67 @@ A 1920x1080 page renders in 0.2–1 s (release, first use loads and mips the tex
 ## Status (2026-12-12, checked by screenshot at 4:3, 16:9, 21:9 on all three data sets)
 - Correct: main menu (positions, fonts, colours, hover, title alignment match the observed
   original), periscope and TDC screens, HUD pieces (stations column, officers, dials) at the
-  screen edges, crew screen frame and texts.
-- Not yet: runtime content (movies, live values, `%s`/`%d` placeholders, which pop-ups and
-  tabs are visible, dial needle rotation, boat-type sheets on the crew/damage cutaway whose
-  crops refer to another sheet layout), `Display` 1/3/4 specifics, list boxes and scroll
-  texts, text markup after `|`.
+  screen edges, crew screen frame and texts; the front-end flow below.
+- Behaviour per widget (format findings in `notes/formats/menu-ini.md`, "Widgets at
+  runtime"): `Display` 1/3/4/5, check boxes, list boxes (rows, selection, arrows, wheel),
+  horizontal selectors, sliders (drag, steps), knobs and needles (drag or set angle),
+  edit boxes, word wrap and scrolling, the main-menu ticker, `|` line breaks, printf
+  placeholders, modal groups hidden at start, the message box.
+- Not yet: movies (blank), boat-type sheets on the crew/damage cutaway, tooltips, the
+  logarithmic dial, credits text (`credits.crd` not decoded), career/academy/museum/
+  multiplayer logic (pages shown as stubs).
+
+## Runtime state (`state`)
+`UiState` holds everything the data does not: `set_visible`, `set_enabled`,
+`set_selected` (check boxes, radio groups via `IdGroup`), `set_value` (bitmap-array frame),
+`set_text` (replaces an item's string; use `format::format` for templates), `set_rows` /
+`select_row` (lists and selectors), `set_slider` (0..1), `set_angle` (degrees clockwise,
+`Display=5` items), `set_scroll`, `tick(dt)` (ticker). Input:
+`pointer_moved/pressed/released`, `wheel`, `text_input`, `key` with `DrawList::placed`;
+they return `UiEvent`s (`Clicked`, `Toggled`, `Selected{item,row}`, `Scrolled`,
+`DialTurned{item,degrees}`, `SliderChanged{item,fraction}`, `TextEdited`,
+`TextSubmitted`). `state::modal_groups` lists a page's pop-up groups (hidden by
+`hide_modal_groups`). Needles: `dials::load(vfs)` gives each dial's needle item and
+`DialDef::angle(value)`; rotation is drawn by CPU-rotated cached sprites
+(`TextureStore::rotated`, 0.25° steps) so both backends show it.
+
+## Screens and the front end (`screens`)
+A small retained state machine. A `Screen` names its pages (back to front), fills its
+state on `enter`, reacts to `UiEvent`s and returns a `Nav` (`Stay`, `Push`, `Pop`,
+`Replace`, `Ask(Dialog)`); actions for the game go out through `ScreenCtx::emit`.
+`ScreenStack` keeps the screens and one message box (`Page message`, centred on the
+viewport, Escape = last answer), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
+`Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws:
+`stack.handle(&mut ui, input) -> Vec<Action>`, `stack.draw(&mut ui, viewport) -> DrawList`.
+Scripted input: `item_by_text`, `item_named`, `item_rect`, `click_item`, `click_at`,
+`dialog_button`.
+
+`screens::frontend` builds the flow on the original pages, finding items by string id
+(the mods renumber items but keep strings): `MainMenu` (GO TO GAME only while a mission
+runs, EXIT asks "Quit game?"), `SingleMissionMenu` → `SingleMissions` (mission list from
+`data/SingleMissions/<language>/*/*.mis` with title and briefing, boat list = the player
+class from its configuration year to the mission year (ours), "Realism N%", Start) →
+`Realism` (17 switches, presets after "Are you sure?", percentage, descriptions on
+hover, Accept), `Options` (three language selectors) → `Video` (check boxes, particle
+slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB), `Credits` (blank),
+`Stub` pages for career, academy, museum, multiplayer. `Action`s: `StartMission(
+MissionLaunch{mission, boat, realism})`, `ResumeGame`, `SettingsChanged(Settings)`,
+`Quit`, `Entered(name)`, `NotAvailable(name)`.
+
+The game creates `FrontEndData { settings, realism, missions, game_running }`
+(`settings::RealismModel` from `opensh_sim::realism::RealismSettings` presets and
+weights, `missions::list_single_missions(vfs, lang)`), then
+`ScreenStack::new(&mut ui, data, Box::new(MainMenu))`, feeds window input and draws with
+`GpuUi::set` each frame. Station and HUD pages use the same pieces without the stack:
+`ui.draw(&pages, viewport, &state, &overrides)` with a `UiState` updated from game state
+(`set_text`, `set_angle` from `dials`, `set_value`, `set_visible`) and the returned
+`UiEvent`s mapped to orders.
+
+Window demo: `cargo run --release -p opensh-ui --example frontend -- --data ../assets/stock`
+(prints the actions). Real-data flow test, 15 screenshots per data set in
+`tools/local/ui-flow/<set>-NN-<step>.png`:
+`cargo test -p opensh-ui --release --test real_ui_flow -- --ignored --nocapture`
+(stock 10, OAE 7, GWX 57 missions; Normal realism 29/32/36 %).
 
 ## GPU backend
 `opensh_ui::gpu::GpuUi` (one per renderer) uploads each `TextureStore` texture once with its
@@ -131,5 +191,7 @@ main menu (9 draw calls incl. the side extension's 3 passes) and 0.6–1.0 ms fo
 the textures (main menu: 5, under 1 s with the TGA decode and mips on the CPU).
 
 ## Next steps for the game
-- Screens set visibility/values (`UiState::set_visible`, `set_value`, `set_selected`) from
-  game state and act on clicks returned by `pointer_released`.
+- Show the front end before the 3D game (`ScreenStack` + `GpuUi`) and start missions from
+  `Action::StartMission`; persist `Settings`.
+- Drive HUD and station pages from game state through `UiState` and `dials`.
+- Renderer-side rotation for `UiCommand::Image` would replace the CPU-rotated sprites.

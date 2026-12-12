@@ -1,0 +1,142 @@
+//! Dial definitions (`data/Menu/cfg/Dials.cfg`, `notes/formats/menu-ini.md`, "Dials"):
+//! which layout item is a dial's needle and how a value maps to its angle.
+//!
+//! Each `[Dial<k>]` names the needle item (`CrtVal`, a `Display=5` bitmap that turns
+//! about its centre), the dial group (`Dial`), an optional second needle for a new value
+//! (`NewVal`, 0 = none), the screen angle range `DialVal=a0,a1` (degrees, clockwise) and the
+//! value range `RealVal=v0,v1`; the value maps linearly between them (Likely). `Cmd` is the
+//! command a drag sends. `Logarithmic` (one stock dial, the TDC range) is read but mapped
+//! linearly for now (its parameter's meaning is open).
+
+use opensh_formats::ini::{Comments, Ini, parse_bool, parse_f64, split_list};
+use opensh_formats::menu::ItemId;
+use opensh_vfs::Vfs;
+
+/// The dial configuration file.
+pub const DIALS_PATH: &str = "data/Menu/cfg/Dials.cfg";
+
+/// One dial.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DialDef {
+    /// `Name`.
+    pub name: String,
+    /// `Type` number.
+    pub kind: i64,
+    /// `Cmd`: the command a drag sends (empty for display-only dials).
+    pub command: String,
+    /// `Dial`: the dial's group (as stored, e.g. `0x3B0600FF`).
+    pub dial: ItemId,
+    /// `CrtVal`: the needle showing the current value.
+    pub needle: ItemId,
+    /// `NewVal`: a second needle for an ordered value, if any.
+    pub new_needle: Option<ItemId>,
+    /// `DialVal`: screen angles in degrees for the two ends of the range.
+    pub angles: (f32, f32),
+    /// `RealVal`: values at the two ends.
+    pub values: (f32, f32),
+    /// `CmdOnDrag`.
+    pub drag: bool,
+    /// `Logarithmic` parameter, if set (mapping still linear, see the module docs).
+    pub logarithmic: Option<f32>,
+}
+
+impl DialDef {
+    /// The needle angle (degrees, clockwise from the bitmap's own orientation) for a
+    /// value, clamped to the range.
+    pub fn angle(&self, value: f32) -> f32 {
+        let (v0, v1) = self.values;
+        let t = if (v1 - v0).abs() < f32::EPSILON {
+            0.0
+        } else {
+            ((value - v0) / (v1 - v0)).clamp(0.0, 1.0)
+        };
+        self.angles.0 + (self.angles.1 - self.angles.0) * t
+    }
+
+    /// The value for a needle angle (inverse of [`DialDef::angle`], clamped).
+    pub fn value(&self, angle: f32) -> f32 {
+        let (a0, a1) = self.angles;
+        let t = if (a1 - a0).abs() < f32::EPSILON {
+            0.0
+        } else {
+            ((angle - a0) / (a1 - a0)).clamp(0.0, 1.0)
+        };
+        self.values.0 + (self.values.1 - self.values.0) * t
+    }
+}
+
+fn id(s: Option<&str>) -> Option<ItemId> {
+    let s = s?.trim();
+    let hex = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?;
+    u32::from_str_radix(hex, 16)
+        .ok()
+        .filter(|&v| v != 0)
+        .map(ItemId)
+}
+
+fn pair(s: Option<&str>) -> Option<(f32, f32)> {
+    let list = split_list(s?);
+    Some((
+        parse_f64(list.first()?)? as f32,
+        parse_f64(list.get(1)?)? as f32,
+    ))
+}
+
+/// Parses the dial file; sections without a needle or ranges are skipped.
+pub fn parse(bytes: &[u8]) -> Vec<DialDef> {
+    let ini = Ini::parse(bytes, Comments::Inline);
+    ini.sections
+        .iter()
+        .filter(|s| {
+            s.name.len() > 4 && s.name[..4].eq_ignore_ascii_case("dial") && s.name != "DIALS"
+        })
+        .filter_map(|s| {
+            Some(DialDef {
+                name: s.get("Name").unwrap_or("").to_string(),
+                kind: s.get_i64("Type").unwrap_or(0),
+                command: s.get("Cmd").unwrap_or("").to_string(),
+                dial: id(s.get("Dial")).unwrap_or(ItemId(0)),
+                needle: id(s.get("CrtVal"))?,
+                new_needle: id(s.get("NewVal")),
+                angles: pair(s.get("DialVal"))?,
+                values: pair(s.get("RealVal"))?,
+                drag: s.get("CmdOnDrag").and_then(parse_bool).unwrap_or(false),
+                logarithmic: s.get_f64("Logarithmic").map(|v| v as f32),
+            })
+        })
+        .collect()
+}
+
+/// Loads [`DIALS_PATH`] (empty when missing).
+pub fn load(vfs: &Vfs) -> Vec<DialDef> {
+    match vfs.read(DIALS_PATH) {
+        Ok(bytes) => parse(&bytes),
+        Err(e) => {
+            tracing::debug!(%e, "ui: no dial definitions");
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CFG: &str = "[DIALS]\r\nDialsNo=2\r\n\r\n[Dial0]\r\nName=Depth\r\nType=16; DEPTH\r\n\
+        Cmd=Set_depth\r\nDial=0x3B0600FF\r\nCrtVal=0x3B060001\r\nNewVal=0x0\r\nDialVal=30,330\r\n\
+        RealVal=0,25; meters\r\nCircular=Yes\r\nCmdOnDrag=Yes\r\n\r\n[Dial1]\r\nName=Broken\r\n";
+
+    #[test]
+    fn parses_and_maps() {
+        let d = parse(CFG.as_bytes());
+        assert_eq!(d.len(), 1);
+        let dial = &d[0];
+        assert_eq!(dial.needle, ItemId(0x3B06_0001));
+        assert_eq!(dial.new_needle, None);
+        assert!(dial.drag);
+        assert_eq!(dial.angle(0.0), 30.0);
+        assert_eq!(dial.angle(12.5), 180.0);
+        assert_eq!(dial.angle(99.0), 330.0, "clamped");
+        assert_eq!(dial.value(180.0), 12.5);
+    }
+}

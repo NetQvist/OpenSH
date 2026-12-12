@@ -154,10 +154,21 @@ the page id used in item ids (see below).
   -0.34375 on needles) occur on corner pieces of the optics surrounds, e.g. BottomLeft and
   BottomRight share one image with opposite signs.
 - `Display=<n>;<label>`: scaling mode of the bitmap: 0 No stretch, 1 Centered, 2 Linear,
-  3 Middle, 4 All directions, 5 Linear&rotation (stock counts 903/8/899/61/137/59). 0 is
-  1:1 from the crop origin (above), 2 a plain stretch of the crop to the rect, 5 is used by
-  needles and level bars (rotation/value-driven; Likely). 1, 3, 4: drawn as stretch for now;
-  exact behaviour open.
+  3 Middle, 4 All directions, 5 Linear&rotation (stock counts 903/8/899/61/137/59 in the
+  layout; per drawn bitmap item 754/8/795/47/137/59, `real_ui_display_survey`). 0 is 1:1
+  from the crop origin (above), 2 a plain stretch of the crop to the rect. From the sizes
+  of source and rect (all Likely; rendering them so gives the observed screens):
+  - **1 Centered**: the source (mostly smaller than the rect) is drawn 1:1, centred in the
+    rect (e.g. the single-mission Start button).
+  - **3 Middle**: three-slice along the long axis: both end halves 1:1, the middle texel
+    stretched (32x32 `back` on a 359x32 bar, the 32x16 slider track on 300x16, the
+    selector pills of horizontal list boxes).
+  - **4 All directions**: nine-slice: four corners 1:1, edges and centre stretched; 132 of
+    the 137 sources are smaller than the rect (4x4 orange selection frame, 8x8 tooltip
+    border, list and scroll-text backs, message-box paper).
+  - **5 Linear&rotation**: stretched like 2 and turned about the rect centre by a runtime
+    angle: needles of gauges and chronometers, the volume knobs (57x57 crops); the angle
+    comes from `cfg/Dials.cfg` (below) or the screen.
 - `MatFlags` (0x1 ×1449, 0x9, 0x21, 0x29, 0x64, ...) and `TexFmt` (0x9 ×1117, 0x5 ×599, 0xB, 0x29,
   0x2, ...) are bit-flag/format codes (probably texture load options: mipmaps, colour key,
   format). Unknown.
@@ -181,12 +192,16 @@ the page id used in item ids (see below).
   list boxes) one string id per row.
 - `Font=<k>` font id (see `[Fonts]`), `TextFlags=` bit field (0x0 ×333, 0x4, 0x5, 0x6, 0x15,
   0x10, 0x2, ...), `TextPosFlags=` (0x0/0x1/0x2, 95 items), `TextOffsetY=`, `TextMaxLen=`
-  (edit boxes). The bits most likely encode alignment (low bits 0..2 look like
-  left/centre/right and vertical alignment: 0x4/0x5/0x6 are the commonest on Static text,
-  0x0 on Buttons) plus wrap/clip/shadow in higher bits. Reading used by OpenSH (Likely,
-  matches the observed main menu): bit 0 centre, bit 1 right, bit 2 vertically centred
-  (menu entries 0x4 = left + middle, the title 0x2 = right, the version label 0x6 = right +
-  middle). Higher bits (0x10 on scroll texts) Unknown.
+  (edit boxes). Reading used by OpenSH (`real_ui_text_survey`):
+  - bit 0 centre, bit 1 right, bit 2 vertically centred (Likely, matches the observed main
+    menu: entries 0x4 = left + middle, the title 0x2 = right, version label 0x6).
+  - 0x8 bottom aligned (Likely: tab labels sitting under their icons).
+  - 0x10 word wrap (Likely: the 433x516 briefing text, scroll texts, the message-box text
+    0x15; long strings fit only when wrapped).
+  - 0x20 Unknown. On the main menu it marks the zero-width static text at x 1024 in
+    `Page fore` whose string is the motto shown in the observed bottom banner, moving right
+    to left: OpenSH treats 0x20 there as a ticker (ours). Also on the Transfer page's
+    check boxes, where it has no visible meaning yet.
 - Trailing blanks in strings are significant: the title "MAIN MENU" has two, and the
   observed title ends about two glyphs short of its right-aligned box.
 - `CharText=` one character (progress bar glyph), `Text` strings may use the formats described
@@ -208,10 +223,13 @@ Semantics Unknown beyond names.
   comment lines (35 stock), then `<id>=<text>` lines. 2,001 entries in stock en (ids 0..4975,
   unique, sparse; not sorted), de equally 2,001; OAE en 2,138 (max 4999); GWX en 2,172 / de
   2,170 / fr 2,164 (max 5019). Text may be empty (3 empty), have trailing blanks (88).
-- Inline markup: `|` separates lines/parts (609 values; `||` 135 times), `|R`/`|S`/`|D`/...
-  (a vertical bar followed by a capital letter: probably a colour/style code), printf-style
-  placeholders `%s` (143), `%d` (83), `%02d`, `%.0f`, `%03.0f`, `%.02f` etc.; tabs in de. Not
-  decoded further.
+- Inline markup: `|` breaks lines (609 values; `||` 135 times = blank line). In stock en no
+  value has a code after `|`: every `|` + capital letter is the start of a word on the
+  next line (`FORE|TUBES`, `RENOWN|VALUE`), so `|` is only a line break (Likely; the
+  earlier "colour code" guess is withdrawn). Placeholders in stock en are C printf
+  conversions: `%s` 143, `%d` 83, `%02d` 22, `%.0f` 11, `%03.0f` 10, `%.02f` 6, `%03d` 6,
+  `%2d` 6, `%02.0f` 5, `%04d` 4, `%c` 3, `%3d` 2, `%.1f` 2, `%%` (e.g. "Realism %d%%"),
+  plus 7 odd `%, s` and 2 lone `%` (typos; printed as is). Tabs in de.
 - `en_help.txt` (117 lines, small): a short list of key/command descriptions in a
   `<key><TAB><description>` form with `#` heading lines and some backtick-delimited tokens
   (text, not layout).
@@ -220,6 +238,39 @@ Semantics Unknown beyond names.
 - Related small text configs: `MouseCurs/Mouse.cfg` (`[Mouse]`, `Cursors=n`, `[Cursor k]` with
   `Name=<tga stem>`, `XO`, `YO` hotspot offsets; 16 cursors) and `cfg/Dials.cfg`
   (`[DIALS]`, `DialsNo=44`, `[Dial<k>]` instrument definitions: `Type`, `Cmd`, ids, ranges).
+
+## Widgets at runtime (from the bytes and the observed screens)
+- **Check boxes** (`1033`): 8 material slots = interaction state × 2 + checked (slots 0/1
+  disabled, 2/3 normal, 4/5 selected, 6/7 highlighted; file names end `0..3` / `1d,2d,1,2,1o,2o`;
+  Likely). `CheckBoxWidth` (stock 0 ×66, 32 ×27, a few 1/24/40/46) is the box size, drawn
+  square at the left, label to its right (`TextPosFlags=2`; 1 probably box right,
+  Unknown); `TextOffsetY` lowers top-aligned labels.
+- **List boxes** (`1037`): 12 slots; 8..11 are the scroll arrows (8 up, 10 down, 9/11
+  probably pressed); `VisibleItems` rows of equal height over the rect; arrows at the
+  right edge top and bottom (matches the observed lists). Row text colours from
+  `StatesColors`: slot 1 normal, 2 selected (orange), 3 hover. Rows come from the game
+  (missions, boats) or `TextID<n>`.
+- **Horizontal list boxes** (`1041`, the language selectors): slots 4..7 the pill
+  back (`Display=3`), 8/9 left arrow, 10/11 right arrow; the value shows centred; arrows
+  step the value.
+- **Sliders** (`1034`): slots 0..3 the track (`Display=3`), 4..7 the thumb (16x16);
+  `SliderValue`, `SliderNumSteps` (value snaps to steps), `Vertical`. On the video page two
+  separate buttons with ball images sit at the track ends; OpenSH steps the value with them
+  (ours; Unknown).
+- **Edit boxes** (`1035`): `TextMaxLen` characters.
+- **Dials** (`cfg/Dials.cfg`, `[DIALS] DialsNo=44`, `[Dial<k>]`): `Name`, `Type`, `Cmd`
+  (command id), `Dial` (group item id), `CrtVal` (needle item: the current value), `NewVal`
+  (second needle: the ordered value), `DialVal` (angles in degrees, pairs with) `RealVal`
+  (value range), `Circular` (43 of 44), `CmdOnDrag`, `RelativeDrag`, `Logarithmic` (1
+  dial), `Dynamic`, `SndStep`, `SndList`. Value → angle linear between the two pairs
+  (Likely; log mapping of the one logarithmic dial Unknown).
+- **Message box**: root group `Page message` (`0x10000000`; stock at 320,300, centred on
+  the 1024x768 canvas), title `0x10000001` (TextFlags 0x15), text item id `0x64`, four
+  buttons `0x7..0xA` left to right on a nine-sliced paper (`CBS03`). The mods place only
+  buttons `0x7` and `0x8`. Strings: 10 Yes, 11 No, 12 OK, 59/2375 "Are you sure?", 1960
+  "Quit game?". Tooltip group `0x11000000` (`Tip text`, `Tip box` with a nine-sliced border).
+- **Modal groups**: full-canvas groups inside a page are pop-ups (they hold a click-capture
+  layer); hidden until opened.
 
 ## Stock vs OAE vs GWX
 - Same header layout and 87 page entries in all three. Items: 2,812 / 3,242 / 3,296.
@@ -242,12 +293,10 @@ resampling.
   Coordinates): at pixel scale in a corner, centred, or scaled to the 1920x1080 canvas.
   Not in the data; the user doesn't know either (2026-12-12). Answer by observation of a
   mod install (own or approved video), e.g. the pause menu or in-game options.
-- Bit meanings of `TextFlags`, `TextPosFlags`, `MatFlags`, `TexFmt`, `Display` 3/4/5, `BmpState`.
-- Clipping of children outside their group; which pop-up groups are visible at start
-  (the data has no visibility key; OpenSH previews hide full-canvas groups, i.e. modal
-  dialogs with their click-capture layer).
-- `Display` 1, 3, 4 behaviour; what drives 5 (rotation by value, Likely).
+- Bit meanings of `TextFlags` 0x20, `TextPosFlags` 1, `MatFlags`, `TexFmt`, `BmpState`.
+- Clipping of children outside their group.
 - Why the stock main-menu frame (`mask512`, `0,768,1024,768`) draws its top bar about 6
   canvas px lower than observed (texture content, or a different vertical mapping).
-- Text markup after `|`; what the `|R/|S/...` codes select.
+- Mapping of the logarithmic dial; what the slider end buttons do; list rows observed in
+  cream on some lists vs black on paper.
 - `.crd` format; ids that are referenced but missing (2560).

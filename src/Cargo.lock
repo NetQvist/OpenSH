@@ -1751,9 +1751,11 @@ dependencies = [
  "opensh-app",
  "opensh-formats",
  "opensh-render",
+ "opensh-sim",
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",
+ "winit",
 ]
 
 [[package]]

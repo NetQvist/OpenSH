@@ -10,7 +10,12 @@
 //! | [`draw`] | draw list (textured quads, fills) from pages and state; text layout |
 //! | [`raster`] | CPU backend: linear-light premultiplied blending, trilinear/bicubic sampling |
 //! | [`gpu`] | GPU backend glue: texture upload, draw list → `Renderer::set_ui` |
-//! | [`state`] | hover/pressed/selected/disabled/hidden/value state and hit-testing |
+//! | [`state`] | runtime item state (visibility, values, texts, lists, sliders, angles), input → `UiEvent` |
+//! | [`widgets`] | `Display` modes and check box / list / slider geometry |
+//! | [`format`](mod@format) | printf subset for string placeholders |
+//! | [`dials`] | `cfg/Dials.cfg` needles: value ↔ angle |
+//! | [`missions`], [`settings`] | single-mission list; front-end settings model |
+//! | [`screens`] | screen stack, message box and the front-end menu flow |
 //!
 //! Typical use:
 //! ```no_run
@@ -25,12 +30,18 @@
 //! ```
 
 pub mod assets;
+pub mod dials;
 pub mod draw;
+pub mod format;
 pub mod gpu;
+pub mod missions;
 pub mod placement;
 pub mod raster;
+pub mod screens;
+pub mod settings;
 pub mod state;
 pub mod tree;
+pub mod widgets;
 
 use opensh_formats::menu::{MenuLayout, StringTable};
 use opensh_vfs::Vfs;

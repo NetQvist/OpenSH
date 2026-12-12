@@ -17,6 +17,8 @@ tracing.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 opensh-app.workspace = true
+opensh-sim.workspace = true
+winit.workspace = true
 
 [lints]
 workspace = true
