@@ -70,6 +70,30 @@
   `real_world` pass on stock, OAE and GWX. Open: relief→metres scale, the gameplay distance
   metric (black-box tests in ADR 0014).
 
+- Attack and threat (2026-12-12): periscopes, UZO, binoculars, TDC panel with per-tube
+  solutions and FaT/LuT dials, recognition manual, navigation and attack maps (`game.md`);
+  salvos and pattern/acoustic torpedoes; escorts with hydrophone, active sonar and
+  depth-charge patterns, silent running, boat damage with flooding and crush depth
+  (`simulation.md`). Scripted attacks sink the merchant on real data.
+- Crew (2026-12-12): rosters, compartment efficiency from `[COMPARTMENT]`, fatigue, the
+  manual's automatic moves, crew orders in the order stream; slots per boat type from the
+  observed crew screen (`notes/observed/crew-screen.md`); efficiency and damage scale
+  engines, diving, rudder, reloads, lookouts, hydrophone and repairs. F7 crew screen.
+- Game integration (2026-12-12): effects (wakes, torpedo tracks, hits, depth-charge columns,
+  smoke, fire), spinning propellers, escort scenario, HUD messages in the original wording,
+  noise meter. Ships render with full superstructure and paint schemes; underwater view
+  (`rendering.md`); calm-sea foam fixed.
+- 2D interface (2026-12-12): `opensh-ui` draws the original's screens from the layout file
+  (ADR 0008 placement, 1024x768 stock / 1920x1080 mods; `ui.md`). Not yet driven by game state.
+- Audio (2026-12-12): `opensh-audio` (ADR 0018, `audio.md`): the original's sound table and
+  files, own real-time mixer, 3D sound, underwater/inside-hull filter. Not yet in the game.
+- Physics research (2026-12-12): submarine and surface-ship hydrodynamics reviews with ranked
+  model changes (`physics-review-submarine.md`, `physics-review-ships.md`).
+
+## In progress
+Sound in the game; music playlists and streaming; GPU drawing of the 2D screens; campaign
+traffic (`opensh-campaign`); the physics pass from the reviews; unit collision and ramming.
+
 ## Next
 Phase 1 of `roadmap.md` (video playback, multiplayer and the mission editor are later
 phases, but the roadmap lists what must be designed for them now).
@@ -85,4 +109,7 @@ phases, but the roadmap lists what must be designed for them now).
    exposure 1) ~~done~~; ~~a small frame graph~~ done; node animation from the controller tracks;
    Phase 2 (world) started: ~~coordinates, terrain, coastlines~~, ~~astronomy~~ done; ocean.
 7. Vertical slice (Phase 3 start, `documentation/simulation.md`): one VIIC, one merchant,
-   torpedoes, played in the `opensh` executable.
+   torpedoes, played in the `opensh` executable. ~~done~~
+8. Phase 3 remainder: the original-art HUD and station screens on `opensh-ui`; career and
+   front-end menus; campaign patrols from `opensh-campaign`; aircraft; deck gun and flak;
+   convoys with escorts; harbours.
