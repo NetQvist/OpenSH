@@ -399,8 +399,6 @@ pub const AI_ELEVATION_ERROR: f64 = 0.0015;
 pub const UNDERWATER_HIT: f64 = 1.0;
 /// Height of a boat's casing above the waterline (m; *historical*: VIIC deck 1.3 m).
 pub const BOAT_DECK: f64 = 1.3;
-/// Height of a boat's tower top (m; *historical*, as `damage`).
-pub const BOAT_TOWER: f64 = 4.7;
 /// Half length of the tower seen from the side (m). *Guess.*
 pub const TOWER_HALF: f64 = 4.0;
 /// Visible share of a ship's highest point that shells can hit (as `sensors`' silhouette).
@@ -961,6 +959,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         }
         let id = UnitId(i as u32);
+        // A dived boat has no men at the guns, however she went under (a dive order waits
+        // for the deck to clear, [`defer_dives`]; flooding or a forced dive does not): the
+        // guns must be manned again after surfacing.
+        if state.units[i].kind == UnitKind::Submarine
+            && !SubmarineParams::surfaced(&state.bodies[i])
+        {
+            state.guns.rows[i].manned = [false; 2];
+        }
         for mi in 0..state.guns.rows[i].mounts.len() {
             let station = state.guns.rows[i].mounts[mi].station;
             if !usable(state, id, station) {
@@ -1239,7 +1245,11 @@ fn fire_round(
         let top = match target_kind {
             UnitKind::Submarine => {
                 if lateral.abs() <= TOWER_HALF.min(half_width) {
-                    BOAT_TOWER
+                    // The tower's top, from the boat's model (`SubmarineParams::tower_height`).
+                    match &state.class_of(t).params {
+                        ClassParams::Submarine(p) => p.tower_height(),
+                        _ => crate::physics::params::TOWER_HEIGHT,
+                    }
                 } else {
                     BOAT_DECK
                 }
@@ -1424,4 +1434,169 @@ fn wound_crew(state: &mut SimState, t: UnitId, point: DVec3, effect: f64, salt: 
     }
     let pick = (unit_random(seed, tick, t, 0x6E_0000 + salt) * men.len() as f64) as usize;
     let _ = crew.wound(men[pick.min(men.len() - 1)], WOUND_DAMAGE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::{HullDims, KNOT, Propulsion, ShipParams};
+    use crate::state::{Side, UnitClass};
+    use crate::{Body, Order, step};
+
+    fn class(params: ClassParams) -> UnitClass {
+        UnitClass {
+            name: "unit".into(),
+            model: String::new(),
+            params,
+        }
+    }
+
+    /// The player's boat (deck gun and one flak gun) with a merchant 1.5 km north, the
+    /// boat's reference point `depth` m under the sea.
+    fn world(depth: f64) -> (SimState, UnitId, UnitId) {
+        let mut state = SimState::new(3);
+        let hull = HullDims {
+            length: 67.1,
+            beam: 6.2,
+            draught: 4.8,
+        };
+        let b = state.add_class(class(ClassParams::Submarine(SubmarineParams {
+            ship: ShipParams {
+                hull,
+                mass: 761.0e3,
+                propulsion: Propulsion {
+                    max_speed: 17.0 * KNOT,
+                    ..Propulsion::default()
+                },
+                ..ShipParams::default()
+            },
+            submerged_mass: 865.0e3,
+            ..SubmarineParams::default()
+        })));
+        let s = state.add_class(class(ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 78.3,
+                beam: 10.6,
+                draught: 6.8,
+            },
+            mass: 2.325e6,
+            unit_type: 102,
+            ..ShipParams::default()
+        })));
+        let boat = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            Side::Axis,
+            b,
+            true,
+            Body {
+                position: DVec3::new(0.0, -depth, 0.0),
+                ..Body::default()
+            },
+        );
+        let ship = state.spawn(
+            "ship",
+            UnitKind::Ship,
+            Side::Allies,
+            s,
+            false,
+            Body {
+                position: DVec3::new(0.0, 0.0, -1500.0),
+                ..Body::default()
+            },
+        );
+        state.guns.set_mounts(
+            boat,
+            vec![
+                Arc::new(GunParams::stand_in_deck_gun()),
+                Arc::new(GunParams::stand_in_flak()),
+            ],
+        );
+        (state, boat, ship)
+    }
+
+    fn man_and_fire(state: &mut SimState, boat: UnitId, ship: UnitId, events: &mut Vec<SimEvent>) {
+        let mut orders = Vec::new();
+        for station in [GunStation::Deck, GunStation::Flak] {
+            for c in [
+                GunCommand::Man {
+                    station,
+                    manned: true,
+                },
+                GunCommand::Target {
+                    station,
+                    target: Some(ship),
+                },
+                GunCommand::Mode {
+                    station,
+                    mode: FireMode::FireAtWill,
+                },
+            ] {
+                orders.push(Order {
+                    unit: boat,
+                    command: Command::Guns(c),
+                });
+            }
+        }
+        step(state, &orders, events);
+    }
+
+    fn fired(events: &[SimEvent]) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e.kind, SimEventKind::GunFired { .. }))
+            .count()
+    }
+
+    /// Holds the boat at `depth` for `seconds` (no physics order keeps her there).
+    fn hold(state: &mut SimState, boat: UnitId, depth: f64, seconds: f64, ev: &mut Vec<SimEvent>) {
+        for _ in 0..(seconds / DT).round() as u64 {
+            state.bodies[boat.index()].position.y = -depth;
+            step(state, &[], ev);
+        }
+    }
+
+    #[test]
+    fn submerged_guns_cannot_be_manned_aimed_or_fired() {
+        // At periscope depth (and just awash, the casing under) nothing is manned, laid
+        // or fired, whatever the scripted orders.
+        for depth in [1.0, 7.5] {
+            let (mut state, boat, ship) = world(depth);
+            let mut events = Vec::new();
+            man_and_fire(&mut state, boat, ship, &mut events);
+            hold(&mut state, boat, depth, 60.0, &mut events);
+            assert_eq!(fired(&events), 0, "{depth} m");
+            let row = &state.guns.rows[boat.index()];
+            assert_eq!(row.manned, [false; 2], "{depth} m");
+            assert!(row.mounts.iter().all(|m| m.target.is_none()), "{depth} m");
+            assert!(
+                station_views(&state, boat)
+                    .iter()
+                    .all(|v| !v.ready && !v.firing),
+                "{depth} m"
+            );
+        }
+    }
+
+    #[test]
+    fn surfaced_guns_fire_and_a_dive_sends_the_crews_below() {
+        let (mut state, boat, ship) = world(0.0);
+        let mut events = Vec::new();
+        man_and_fire(&mut state, boat, ship, &mut events);
+        hold(&mut state, boat, 0.0, 60.0, &mut events);
+        assert!(fired(&events) > 0, "surfaced: the deck gun fires");
+        // Pushed under without a dive order (no deck clearing): the men are gone at once
+        // and stay gone when she comes up again.
+        hold(&mut state, boat, 3.0, 1.0, &mut events);
+        events.clear();
+        hold(&mut state, boat, 3.0, 30.0, &mut events);
+        assert_eq!(fired(&events), 0, "under: no rounds");
+        hold(&mut state, boat, 0.0, 60.0, &mut events);
+        assert_eq!(
+            fired(&events),
+            0,
+            "surfaced again: the guns wait to be manned"
+        );
+        assert_eq!(state.guns.rows[boat.index()].manned, [false; 2]);
+    }
 }

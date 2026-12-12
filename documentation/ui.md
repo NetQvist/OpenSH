@@ -300,7 +300,9 @@ for c in hud.damage_clocks(&ui, viewport) { /* draw c.text in c.rect (crew stati
 if let Some(v) = hud.view_area(&ui) { /* render the 3D optics view into v.rect */ }
 if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are the original's tool buttons */ }
 ```
-- `HudModel` (all optional data `Option`/defaults): `station`, `clock` (s since midnight),
+- `HudModel` (all optional data `Option`/defaults): `station`, `unavailable` (stations that
+  cannot be manned now: their stations-column buttons disabled, `UiState::set_enabled`),
+  `clock` (s since midnight),
   `compression`, `compression_limited`, `paused`, `heading`, `ordered_course`, `speed` and
   `ordered_speed` (knots), `telegraph` (the order), `answered_telegraph` (the engine room's
   answer), `rudder` (degrees, + = starboard), `ordered_rudder` (`None` while steering a

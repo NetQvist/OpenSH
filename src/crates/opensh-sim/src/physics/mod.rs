@@ -1102,8 +1102,10 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         depth < v::BLOW_DEPTH || planes_lift < v::BLOW_PLANE_RATE || sinking < -v::BLOW_PLANE_RATE;
     if surfacing {
         // HP air down to the exhaust share (Boyle: more air per tank volume at depth),
-        // then the diesel exhaust finishes on the surface.
-        if !blow {
+        // then the diesel exhaust finishes on the surface. The blow waits with the planes
+        // for the order's dead time (the owner, 2026-12-12: every depth order starts with
+        // a delay; stopped at periscope depth the gauge does not move for about 10 s).
+        if !blow || holding {
         } else if row.flood > v::EXHAUST_SHARE && (row.air > 0.0 || !hurt.air_limited) {
             let step = (diving * DT * (1.0 - v::EXHAUST_SHARE) / v::AIR_BLOW_TIME)
                 .min(row.flood - v::EXHAUST_SHARE);

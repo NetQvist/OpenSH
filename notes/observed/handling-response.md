@@ -64,6 +64,9 @@ Every depth order starts with a delay; holding a depth overshoots.
   going down at about 1 m/s at 58 m, while a crash dive left alone stops at 58–61 m: the
   two runs differ in how far the crash dive had got.
 - Speeds were not given for the depth runs (D, A, P, S).
+- The depths are gauge readings, the keel (the owner, 2026-12-13, `periscope-exposure.md`:
+  zero about 4½ m below the surfaced waterline on the VIIC); refit to that datum on
+  2026-12-13 (`documentation/simulation.md`, "Depth datum").
 
 ## Not yet observed
 - The speed in the depth runs; maintain depth from a dive at a known speed.

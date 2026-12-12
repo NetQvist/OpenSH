@@ -272,8 +272,9 @@ fn real_handling_table() {
                         failures.push(format!("{label} {small} circle not tighter than {big}"));
                     }
                     // To periscope depth from 10 kt (the IIA and the IXB share the museum's
-                    // 35 s: no slower by more than 1 s).
-                    if a.4 >= b.4 + 1.0 {
+                    // 35 s: no slower by more than 1.5 s; under the keel datum the IIA's
+                    // periscope depth lies only 0.4 m above the IXB's, was 0.7 m).
+                    if a.4 >= b.4 + 1.5 {
                         failures.push(format!("{label} {small} not under before {big}"));
                     }
                 }

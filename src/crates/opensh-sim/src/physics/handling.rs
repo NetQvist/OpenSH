@@ -161,15 +161,19 @@ pub const NO_WASH_AUTHORITY: f64 = 0.05_f32 as f64;
 /// 9 s would give less than 0).
 const FLOOD_TIME_RANGE: (f64, f64) = (4.0, 60.0);
 /// Main-tank flood time per second of the museum's dive time above the VIIC's 27 s:
-/// `T_f = T_VIIC + 2.5·(t_museum − 27 s)` (`T_VIIC` = [`super::vertical::FLOOD_TIME`], 13 s). *Fit* to the crash dives from flank of a Type IXC
+/// `T_f = T_VIIC + 2.3·(t_museum − 27 s)` (`T_VIIC` = [`super::vertical::FLOOD_TIME`], 13 s). *Fit* to the crash dives from flank of a Type IXC
 /// (museum 37 s; best flood time 35 s, depth within 3.6 m over 75 s) and a Type IIA (35 s;
 /// best 30 s, within 4.1 m) observed by an agent playing the original stock game
 /// (2026-12-12), with the VIIC's then observed 10 s: three boats, two parameters (refit
 /// 2026-12-12 with the VIIC's 13 s from the owner's runs: IXC 38 s and IIA 33 s, both
-/// within 0.4 m of the observed depth at 75 s, test `real_handling_response_crash_dive`); the museum time
+/// within 0.4 m of the observed depth at 75 s, test `real_handling_response_crash_dive`;
+/// refit 2026-12-13 to 2.3 under the keel datum, the owner's figures of that day: IXC 36 s
+/// and IIA 31.4 s, within 1.5 m of the owner's 45-46 m at 75 s and within 3.7 / 5.3 m of
+/// the agent's series, `real_handling_observed_classes`; 2.5 left the IIA's series 6.6 m
+/// off, the IIA now reading 1.2 m shallower throughout); the museum time
 /// reads as about 23 s of other phases plus 0.4 × the flood time. The tanks' own data
 /// (`reserve / ManBT_flood_speed`) predicts 8 s and 15 s for these two, far from the fit.
-pub const FLOOD_PER_DIVE_SECOND: f64 = 2.5;
+pub const FLOOD_PER_DIVE_SECOND: f64 = 2.3;
 /// Range of the submerged drag factor relative to the VIIC's. *Guess* (the same purpose).
 const SUBMERGED_DRAG_RANGE: (f64, f64) = (0.25, 4.0);
 /// Rudder flow (m/s) a kick of the screws gives a boat at rest or nearly so: the turn rate
@@ -660,7 +664,7 @@ mod tests {
         p.museum_dive_time = Some(35.0);
         let h = SubmarineHandling::derive(&p);
         assert!((h.rudder_gain - 0.8).abs() < 1e-6);
-        assert!((h.flood_time - 33.0).abs() < 1e-9);
+        assert!((h.flood_time - 31.4).abs() < 1e-9);
         assert!(h.yaw_inertia < 0.6);
         // Without the museum, the tanks over their flood rate (104 t / 10 000 → 13 s).
         p.museum_dive_time = None;

@@ -596,7 +596,9 @@ has none:
   slid by the waves' horizontal displacement, opening strips of open water between hull and
   foam and pushing foam ahead of the stem (`gpu_hull_wash_hugs_the_hull_in_a_choppy_sea`,
   2026-12-12).
-- *Patch edges fade*: the bow wave and side wash fade in over the stem (`−0.01 L … 0.02 L`) and
+- *Patch edges fade*: the bow wave and side wash fade in over the stem (`−0.01 L … max(0.02 L, 0.8 m)`, and the side wash's
+  0.3 m base margin grows in with the entry, so a short hull, the periscope's feather, starts
+  as a V at its stem rather than a square-fronted strip) and
   out past the stern (`1.0 L … 1.3 L`), the trail is gated to zero ahead of the bow
   (`gate` in `sample_wakes`), and the lacy part of whitecaps and wake foam is multiplied by
   a smoothstep of its own strength (wake foam also gets fainter, not only lacier, as it
@@ -667,6 +669,19 @@ has none:
   on the sea surface at their position (`ocean.surface_height`), plus a little spray at the
   stem. So a low casing goes awash from about standard speed and a high freeboard does not
   (observed by an agent playing the original stock game (2026-12-12), `wake.md`: the boat's deck dry at 5 kn, awash at 11 kn, in white water at 15 kn).
+  **The wash stays put in the world while the hull slides through it**, straight or
+  turning, at any speed: the slot clock is fixed (as fine as a hull at 12 m/s needs,
+  `WASH_SLOT_SPEED`) and a slower hull keeps an evenly spread share `U / 12 m/s` of the
+  slots (a golden-ratio rank, so a higher share keeps a superset); a puff's distance from
+  the stem is the water's travel over its age (the present speed, then the track's
+  speeds), so a change of speed moves no puff that is out (a clock of `spacing / U`
+  renumbered every puff on the slightest change of speed, and late in a run they raced
+  along the hull, forward in a turn as the speed dropped). Behind the stern the puffs
+  follow the stern's path, the circle through the hull's centre and its two newest track
+  samples, not the present heading (`wash_stays_put_in_the_world_straight_and_turning`:
+  8 and 16 kn, straight and turning 2.5°/s, frames 1/20 s and 0.4 s apart: no puff moves
+  forward faster than 0.1 U, none behind the stern faster than 0.1 U;
+  `wash_does_not_jump_when_the_speed_changes`).
   Stateless (emission slots), about 360 particles for the boat at 15 kn near the camera;
   the same particles for any camera within full detail (`wash_sheets_are_fixed_in_the_world`).
   *Level of detail* (`wake::wash_detail`): full count within 180 m of the hull, then

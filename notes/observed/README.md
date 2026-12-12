@@ -26,6 +26,7 @@ branding or third-party overlays visible.
 | `navigation-map.md` | The navigation map (2026-12-12): opening, zoom levels and the grid at each, the square AN's labels and lines, colours, the tool drawer and tools, plotting a course. |
 | `orders.md` | Order acknowledgement and response (2026-12-12): telegraph, flank acceleration, rudder hard over and back, surfacing from periscope depth. |
 | `handling-response.md` | The owner's runs (2026-12-12): every order logged at once, the machinery after a delay; flank from a standstill, step changes, the all-stop coast, astern, steady speeds; rudder delay and rate; dive, maintain depth, periscope depth, surface and crash dive (VIIC, IXC, IIA). |
+| `periscope-exposure.md` | The owner's figures (2026-12-13, stock VIIC): draught about 4.5 m, the gauge reads the keel; at 12 m the tower top is about 1.5 m under and the fully raised attack scope shows about 2.5–3 m; the tower breaks the surface at about 10.5 m. |
 | `diving.md` | Diving (2026-12-12): crash dive, periscope depth, deep dive, hold, surfacing from 145 m; depth curves and hull angles. |
 | `sinking.md` | Torpedo attack on a stopped armed merchant (2026-12-12): the contact dialog, the torpedo camera, the merchant's alarm, ten minutes of its gunfire and the damage. |
 | `torpedo-camera.md` | A running torpedo (2026-12-12): steam and electric types aboard, the torpedo camera's shots over a run and at the hit, the torpedo icons, colours and trails. |

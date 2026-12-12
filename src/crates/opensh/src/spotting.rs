@@ -70,8 +70,13 @@ pub fn station_for(kind: SpottedKind) -> Option<GunStation> {
 }
 
 impl GunGate {
-    /// From the player's gun stations, the damage page's equipment and the storm limit.
+    /// From the player's gun stations, the damage page's equipment and the storm limit;
+    /// none while the boat is dived (`game_hud::bridge_above_water`).
     pub fn of(snap: &Snapshot, combat: &CombatView) -> Self {
+        let surfaced = snap
+            .player
+            .as_ref()
+            .is_none_or(crate::game_hud::bridge_above_water);
         let equipment = snap
             .player
             .as_ref()
@@ -83,7 +88,10 @@ impl GunGate {
                 .iter()
                 .find(|v| v.station == station)
                 .is_some_and(|v| {
-                    !v.manned && !combat.guns_too_rough && working(equipment, prefix, v.guns.len())
+                    surfaced
+                        && !v.manned
+                        && !combat.guns_too_rough
+                        && working(equipment, prefix, v.guns.len())
                 })
         };
         GunGate {
@@ -539,6 +547,47 @@ mod tests {
             system: None,
             repair_time: None,
         }
+    }
+
+    #[test]
+    fn no_gun_prompt_while_dived() {
+        use opensh_sim::guns::StationView;
+        use opensh_sim::physics::Depths;
+        use opensh_sim::snapshot::PlayerView;
+        let station = |station| StationView {
+            station,
+            guns: vec!["gun".into()],
+            manned: false,
+            ready: false,
+            mode: FireMode::Hold,
+            target: None,
+            ammo: None,
+            rounds: Vec::new(),
+            firing: false,
+            clip: 0,
+            loaded: 0.0,
+        };
+        let combat = CombatView {
+            stations: vec![station(GunStation::Deck), station(GunStation::Flak)],
+            ..CombatView::default()
+        };
+        let depths = Depths::default();
+        let at = |keel: f64| Snapshot {
+            tick: Tick(0),
+            units: Vec::new(),
+            player: Some(PlayerView {
+                keel_depth: keel,
+                depths,
+                ..PlayerView::default()
+            }),
+            contacts: Vec::new(),
+            depth_charges: Vec::new(),
+        };
+        assert_eq!(GunGate::of(&at(depths.keel), &combat), BOTH);
+        assert_eq!(
+            GunGate::of(&at(depths.periscope), &combat),
+            GunGate::default()
+        );
     }
 
     #[test]

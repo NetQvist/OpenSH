@@ -59,6 +59,9 @@ pub struct ConvoyConfig {
     /// Length of one leg of an escort's weave (s). *Historical*: 15-17 course changes in a
     /// plan of about 57 minutes ([ASW]).
     pub weave_leg: f64,
+    /// Escorts weave only this close to their station; farther off they steer straight
+    /// for it (m).
+    pub weave_distance: f64,
     /// Ships torpedoed within [`ConvoyConfig::loss_window`] that make a convoy without
     /// escorts scatter.
     pub scatter_losses: usize,
@@ -88,6 +91,7 @@ impl Default for ConvoyConfig {
             escort_min_speed: 12.0 * KNOT,
             escort_extra: 2.0 * KNOT,
             weave_leg: 210.0,
+            weave_distance: 1000.0,
             scatter_losses: 3,
             loss_window: 3600.0,
             raider_range: 15_000.0,
@@ -398,6 +402,16 @@ fn max_speed(state: &SimState, id: UnitId) -> f64 {
     }
 }
 
+/// Share of its class's flank speed a member can make now: what flooding leaves
+/// (`DamageState::speed_factor`, as the physics applies it to the engines). A speed order
+/// is a share of the undamaged flank speed, so a ship at share `s` makes `s` times the
+/// speed it is ordered. Planned with the class's flank speed and ordered as planned, a
+/// flooded escort was given weave legs it could not make and sat at `rejoin_distance`
+/// for ever.
+fn speed_share(state: &SimState, id: UnitId) -> f64 {
+    state.damage.speed_factor(id).clamp(0.05, 1.0)
+}
+
 fn is_merchant(state: &SimState, id: UnitId) -> bool {
     matches!(&state.class_of(id).params, ClassParams::Ship(p) if p.is_merchant())
 }
@@ -618,7 +632,10 @@ fn drive(state: &mut SimState, ci: usize, orders: &mut Vec<Order>, events: &mut 
         let body = state.bodies[unit.index()];
         let escort = !merchant && is_escort(state, unit);
         let hunting = state.asw.controls(unit);
-        let top = max_speed(state, unit);
+        let flank = max_speed(state, unit);
+        let share = speed_share(state, unit);
+        // Courses and speeds are planned with the speed the ship can make now ...
+        let top = flank * share;
         let c = &mut state.convoy.convoys[ci];
         let target = c.station_point(c.members[k].station);
         let m = &mut c.members[k];
@@ -656,10 +673,14 @@ fn drive(state: &mut SimState, ci: usize, orders: &mut Vec<Order>, events: &mut 
             } else {
                 (axis + offset).rem_euclid(std::f64::consts::TAU)
             };
-            if escort {
+            if escort && dist <= cfg.weave_distance {
                 // Weave about the station course: legs at ±θ whose run along it makes
                 // good the wanted speed (weave speed: the wanted speed + `escort_extra`,
-                // at least `escort_min_speed`, at most 90 % of flank).
+                // at least `escort_min_speed`, at most 90 % of flank). Farther off its
+                // station an escort steers straight for it: the turns of a weave cost
+                // speed, and an escort whose weave made good less than the convoy's speed
+                // sat at `rejoin_distance` for ever, alternating between the run and the
+                // weave.
                 let ve = (d + cfg.escort_extra)
                     .max(cfg.escort_min_speed)
                     .min(0.9 * top)
@@ -698,6 +719,8 @@ fn drive(state: &mut SimState, ci: usize, orders: &mut Vec<Order>, events: &mut 
                 command: Command::Course(course),
             });
         }
+        // ... and ordered as a share of the undamaged flank speed.
+        let speed = (speed / share).min(flank);
         let speed = (speed / 0.05).round() * 0.05;
         if m.last_speed.is_none_or(|s| (s - speed).abs() > 0.06) {
             m.last_speed = Some(speed);

@@ -35,6 +35,16 @@ use crate::interp::UnitPose;
 use crate::sea::SeaGrids;
 use crate::world::{HullShape, TORPEDO_HALF, pose_point};
 
+/// The periscope's feather: a narrow hull this long and wide (m), its stem this far
+/// behind the front of the scope's head (*our choice*: a small V and a short streak).
+const FEATHER_LENGTH: f32 = 2.0;
+const FEATHER_BEAM: f32 = 0.4;
+const FEATHER_SET_BACK: f64 = 0.1;
+/// The bridge rail above the watch's mount point (m; *our choice*).
+const TOWER_RAIL: f32 = 0.5;
+/// Points along a boat's length tested against the sea for [`piercing_span`].
+const PIERCE_SAMPLES: usize = 64;
+
 /// Seconds of simulation time between two trail samples of a unit (the renderer derives
 /// each point's speed from the history, so a speed change shows as lag along the wake).
 pub const TRAIL_INTERVAL: f64 = 5.0;
@@ -204,6 +214,9 @@ pub struct EffectsInput<'a> {
     /// The player's boat and the height of its periscope head above its reference point
     /// (the periscope leaves a feather while the head is above the water).
     pub periscope: Option<(UnitId, f64)>,
+    /// Where that periscope's drawn head is in the boat's model space (`View::
+    /// periscope_eye`), if the model has the mast: its feather starts there.
+    pub periscope_head: Option<DVec3>,
     /// The hull shape of a unit's model.
     pub shape: &'a dyn Fn(&UnitView) -> HullShape,
 }
@@ -216,6 +229,7 @@ impl std::fmt::Debug for EffectsInput<'_> {
             .field("origin", &self.origin)
             .field("wind", &self.wind)
             .field("periscope", &self.periscope)
+            .field("periscope_head", &self.periscope_head)
             .finish_non_exhaustive()
     }
 }
@@ -304,6 +318,71 @@ fn forward(heading: f64) -> DVec3 {
 
 fn surface(sea: Option<&SeaGrids>, p: DVec3) -> f64 {
     sea.map_or(0.0, |s| s.height(DVec2::new(p.x, p.z)))
+}
+
+/// The part of a boat's hull that pierces the sea: where its casing (or its tower) stands
+/// above the local sea surface, from the pose (pitch included) and the waves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pierce {
+    /// Centre of the piercing part at its waterplane (mission frame).
+    centre: DVec3,
+    /// Its length (m).
+    length: f32,
+    /// Model-space `z` of that centre.
+    local_z: f32,
+}
+
+/// The piercing part of a boat (`None`: wholly under). Its casing is `FREEBOARD_PER_BEAM`
+/// beams above the model's waterline from stem to stern; the tower (round the bridge
+/// watch, 14 % of the length) stands to its bridge rail. The whole hull when everything is
+/// out.
+fn piercing_span(
+    pose: &UnitPose,
+    shape: &HullShape,
+    length: f32,
+    beam: f32,
+    sea: Option<&SeaGrids>,
+) -> Option<Pierce> {
+    let deck = (FREEBOARD_PER_BEAM * f64::from(beam)) as f32;
+    let stem = shape.centre.z - 0.5 * length;
+    // The tower's top: the bridge rail, just above the watch's mount (not the model's top,
+    // which counts the masts and periscopes: they leave no wake of the tower's breadth).
+    let tower = shape.watch.map(|w| {
+        let rail = (w.y + TOWER_RAIL).min(shape.top).max(deck);
+        (w.z + 0.03 * length, 0.07 * length, rail)
+    });
+    let mut span: Option<(f32, f32)> = None;
+    for i in 0..=PIERCE_SAMPLES {
+        let z = stem + length * i as f32 / PIERCE_SAMPLES as f32;
+        let mut top = deck;
+        if let Some((tz, half, height)) = tower
+            && (z - tz).abs() <= half
+        {
+            top = height;
+        }
+        let p = pose_point(pose, Vec3::new(shape.centre.x, top, z));
+        if p.y > surface(sea, p) {
+            span = Some(span.map_or((z, z), |(a, b)| (a.min(z), b.max(z))));
+        }
+    }
+    let (front, back) = span?;
+    let step = length / PIERCE_SAMPLES as f32;
+    if back - front >= length - 1.5 * step {
+        return Some(Pierce {
+            centre: pose_point(pose, shape.centre),
+            length,
+            local_z: shape.centre.z,
+        });
+    }
+    // Half a sample beyond the outermost piercing points, at least the feather's length.
+    let (front, back) = (front - 0.5 * step, back + 0.5 * step);
+    let len = (back - front).max(FEATHER_LENGTH);
+    let mid = 0.5 * (front + back);
+    Some(Pierce {
+        centre: pose_point(pose, Vec3::new(shape.centre.x, 0.0, mid)),
+        length: len,
+        local_z: mid,
+    })
 }
 
 impl EffectsTracker {
@@ -577,6 +656,11 @@ impl EffectsTracker {
                     ));
                 };
             let centre = pose_point(pose, shape.centre);
+            let pierce = if u.kind == UnitKind::Submarine && u.alive {
+                piercing_span(pose, &shape, length, beam, input.sea)
+            } else {
+                None
+            };
             match u.kind {
                 UnitKind::Torpedo if u.alive => {
                     wake(
@@ -594,10 +678,14 @@ impl EffectsTracker {
                     wake(WakeKind::Hull, centre, beam, length, &mut out);
                 }
                 UnitKind::Submarine if u.alive && speed > 0.1 => {
-                    if depth <= SURFACED_WAKE_DEPTH {
-                        wake(WakeKind::Hull, centre, beam, length, &mut out);
-                    } else if depth <= SUBMERGED_WAKE_DEPTH {
-                        wake(
+                    // Only the part of the hull piercing the sea makes a surface wake: as the
+                    // boat dives its front retreats aft with the waterline, the tower's own
+                    // when only the tower is out, none once it is under.
+                    match pierce {
+                        Some(span) => {
+                            wake(WakeKind::Hull, span.centre, beam, span.length, &mut out)
+                        }
+                        None if depth <= SUBMERGED_WAKE_DEPTH => wake(
                             WakeKind::Submerged {
                                 depth: depth as f32,
                             },
@@ -605,18 +693,30 @@ impl EffectsTracker {
                             beam,
                             length,
                             &mut out,
-                        );
+                        ),
+                        None => {}
                     }
                     if let Some((id, height)) = input.periscope
                         && id == u.id
-                        && depth > SURFACED_WAKE_DEPTH
-                        && pose.position.y + height > surface(input.sea, pose.position)
+                        && pierce.is_none()
                     {
-                        // The periscope's feather: a narrow hull at the periscope standard.
-                        let at = shape.watch.map_or(pose.position, |w| {
-                            pose_point(pose, Vec3::new(w.x, 0.0, w.z))
-                        });
-                        wake(WakeKind::Hull, at, 0.4, 2.0, &mut out);
+                        // The periscope's feather: a narrow hull whose stem is at the scope's
+                        // head (a little behind its front), nothing ahead of it.
+                        let head = input.periscope_head.map_or_else(
+                            || {
+                                let at = shape.watch.map_or(pose.position, |w| {
+                                    pose_point(pose, Vec3::new(w.x, 0.0, w.z))
+                                });
+                                DVec3::new(at.x, pose.position.y + height, at.z)
+                            },
+                            |h| pose_point(pose, h.as_vec3()),
+                        );
+                        if head.y > surface(input.sea, head) {
+                            let fwd = forward(pose.heading);
+                            let at = DVec3::new(head.x, 0.0, head.z)
+                                - fwd * (0.5 * f64::from(FEATHER_LENGTH) + FEATHER_SET_BACK);
+                            wake(WakeKind::Hull, at, FEATHER_BEAM, FEATHER_LENGTH, &mut out);
+                        }
                     }
                 }
                 _ => {}
@@ -632,12 +732,18 @@ impl EffectsTracker {
                 if let Some(deck) = deck {
                     let track = self.hulls.get(&u.id);
                     let freeboard = (FREEBOARD_PER_BEAM * f64::from(beam)) as f32;
-                    let tower = shape.watch.map_or(0.0, |w| shape.centre.z - w.z);
+                    // A boat partly under: the waves and the white water of the part that
+                    // still pierces the sea (not of the whole hull out to the drowned bow).
+                    let (wet_centre, wet_length, wet_z) = match pierce {
+                        Some(span) => (span.centre, span.length, span.local_z),
+                        None => (centre, length, shape.centre.z),
+                    };
+                    let tower = shape.watch.map_or(0.0, |w| wet_z - w.z);
                     out.hulls.push(HullWater {
-                        position: rel(DVec3::new(centre.x, 0.0, centre.z)),
+                        position: rel(DVec3::new(wet_centre.x, 0.0, wet_centre.z)),
                         heading: pose.heading as f32,
                         speed: speed as f32,
-                        length,
+                        length: wet_length,
                         beam,
                         deck,
                         rise_rate: track.map_or(0.0, |t| t.rate as f32),
@@ -847,8 +953,140 @@ mod tests {
             sea: None,
             wind: DVec2::new(3.0, 0.0),
             periscope: Some((UnitId(1), 9.0)),
+            periscope_head: None,
             shape: &shape,
         })
+    }
+
+    /// A 67 m boat (beam 6.2 m: casing 1.86 m up) with its tower round z = −3 m, 5 m tall.
+    fn boat_shape() -> HullShape {
+        HullShape {
+            watch: Some(Vec3::new(0.0, 4.5, -3.0)),
+            ..HullShape::from_half_extents(Vec3::new(3.1, 5.0, 33.5))
+        }
+    }
+
+    /// The boat at reference height `y` and `pitch` (bow down negative) under way at
+    /// 4 m/s; its periscope head at `head` (model space) if given.
+    fn dive_frame(y: f64, pitch: f64, head: Option<DVec3>) -> EffectsBuffers {
+        let mut u = unit(0, UnitKind::Submarine, 4.0, y);
+        u.length = 67.0;
+        u.beam = 6.2;
+        u.pitch = pitch;
+        let units = vec![u];
+        let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
+        let shape = |_: &UnitView| boat_shape();
+        EffectsTracker::default().build(&EffectsInput {
+            time: 10.0,
+            units: &units,
+            poses: &poses,
+            origin: DVec3::ZERO,
+            sea: None,
+            wind: DVec2::ZERO,
+            periscope: Some((UnitId(0), 12.0)),
+            periscope_head: head,
+            shape: &shape,
+        })
+    }
+
+    #[test]
+    fn a_diving_boats_wake_starts_where_its_hull_pierces_the_sea() {
+        // Bow down 4°, going under: the surface wake's stem (and the hull-water footprint's)
+        // is the forward-most point of casing or tower still above the sea, retreating aft
+        // as the boat goes down; once the tower is under, only the submerged wake.
+        let pitch = -4f64.to_radians();
+        let shape = boat_shape();
+        let pose = |y: f64| UnitPose {
+            position: DVec3::new(0.0, y, 0.0),
+            pitch,
+            ..UnitPose::of(&unit(0, UnitKind::Submarine, 4.0, y))
+        };
+        let fwd = forward(0.0);
+        let mut last = f64::INFINITY;
+        let mut report = Vec::new();
+        for y in [0.5, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -5.0, -7.0] {
+            // The forward-most point above the sea, sampled finely here.
+            let front = (0..=670)
+                .filter_map(|i| {
+                    let z = -33.5 + 0.1 * i as f32;
+                    let tower = (z - (-3.0 + 0.03 * 67.0)).abs() <= 0.07 * 67.0;
+                    let top = if tower { 5.0 } else { 1.86 };
+                    let p = pose_point(&pose(y), Vec3::new(0.0, top, z));
+                    (p.y > 0.0).then(|| p.dot(fwd))
+                })
+                .fold(f64::NEG_INFINITY, f64::max);
+            let b = dive_frame(y, pitch, None);
+            let hull = b
+                .wakes
+                .iter()
+                .find(|(w, _)| w.kind == WakeKind::Hull && w.beam > 1.0);
+            report.push(format!(
+                "y {y}: front {front:.1}, wakes {:?}",
+                b.wakes
+                    .iter()
+                    .map(|(w, _)| (w.kind, w.length))
+                    .collect::<Vec<_>>()
+            ));
+            if front.is_finite() {
+                let (w, _) = hull.unwrap_or_else(|| panic!("no surface wake: {report:?}"));
+                let stem = f64::from(w.position.dot(fwd.as_vec3())) + 0.5 * f64::from(w.length);
+                assert!(
+                    (stem - front).abs() < 1.2,
+                    "stem {stem:.2} vs front {front:.2}: {report:?}"
+                );
+                assert!(stem <= last + 1e-6, "front moved forward: {report:?}");
+                last = stem;
+                let h = &b.hulls[0];
+                assert!((h.length - w.length).abs() < 1e-3, "{report:?}");
+            } else {
+                assert!(
+                    hull.is_none(),
+                    "a surface wake with nothing out: {report:?}"
+                );
+                assert!(
+                    b.wakes
+                        .iter()
+                        .any(|(w, _)| matches!(w.kind, WakeKind::Submerged { .. })),
+                    "{report:?}"
+                );
+            }
+        }
+        // It did retreat, and went from the whole hull to none.
+        assert!(last < 0.0, "{report:?}");
+        let surfaced = dive_frame(0.5, 0.0, None);
+        assert_eq!(surfaced.wakes[0].0.length, 67.0);
+        let _ = shape;
+    }
+
+    #[test]
+    fn no_foam_ahead_of_the_periscope() {
+        // At periscope depth, only the scope's head out (1 m above the sea): its feather's
+        // stem a little behind the head, nothing of the hull's wake or footprint ahead.
+        let head = DVec3::new(0.0, 12.0, 2.0);
+        let b = dive_frame(-11.0, 0.0, Some(head));
+        let fwd = forward(0.0);
+        let head_along = pose_point(
+            &UnitPose::of(&unit(0, UnitKind::Submarine, 4.0, -11.0)),
+            head.as_vec3(),
+        )
+        .dot(fwd);
+        let surface: Vec<&WakeSpec> = b
+            .wakes
+            .iter()
+            .map(|(w, _)| w)
+            .filter(|w| w.kind == WakeKind::Hull)
+            .collect();
+        assert_eq!(surface.len(), 1, "{:?}", b.wakes);
+        let w = surface[0];
+        assert_eq!(w.beam, FEATHER_BEAM);
+        let stem = f64::from(w.position.dot(fwd.as_vec3())) + 0.5 * f64::from(w.length);
+        assert!(
+            stem <= head_along && stem > head_along - 0.5,
+            "stem {stem} head {head_along}"
+        );
+        // The scope down (head under): no feather.
+        let b = dive_frame(-11.0, 0.0, Some(DVec3::new(0.0, 9.0, 2.0)));
+        assert!(b.wakes.iter().all(|(w, _)| w.kind != WakeKind::Hull));
     }
 
     #[test]
@@ -949,6 +1187,7 @@ mod tests {
             sea: None,
             wind: DVec2::new(3.0, 0.0),
             periscope: None,
+            periscope_head: None,
             shape: &shape,
         });
         let (w, i) = &b.wakes[0];

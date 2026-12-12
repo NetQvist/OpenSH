@@ -528,6 +528,9 @@ pub struct HudModel {
     /// The optic's aim, degrees relative to the bow (the UZO's bearing strip); `None`
     /// away from an optic.
     pub optic_look: Option<f32>,
+    /// Stations that cannot be manned now (the bridge and the guns while submerged): their
+    /// stations-column buttons are disabled (the layout's disabled look, not clickable).
+    pub unavailable: Vec<Station>,
 }
 
 impl Default for HudModel {
@@ -581,6 +584,7 @@ impl Default for HudModel {
             gun: None,
             optic_look: None,
             title: None,
+            unavailable: Vec::new(),
         }
     }
 }

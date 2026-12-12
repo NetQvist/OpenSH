@@ -44,6 +44,7 @@ fn viic() -> SubmarineParams {
         submerged_mass: 865.0e3,
         depths: Depths {
             surface: SURFACE,
+            keel: SURFACE,
             periscope: 12.0,
             snorkel: 10.0,
             crash: 70.0,

@@ -899,10 +899,31 @@ impl Game {
         }
     }
 
-    /// The player's boat is surfaced (true without a snapshot yet).
-    fn surfaced(&self) -> bool {
-        self.latest()
-            .is_none_or(|s| s.player.as_ref().is_none_or(|p| p.surfaced))
+    /// Whether a station can be manned now: the bridge and the guns only while the bridge
+    /// is above water (`game_hud::station_available`; true without a snapshot yet).
+    fn station_available(&self, s: Station) -> bool {
+        let snap = self.latest();
+        crate::game_hud::station_available(s, snap.as_ref().and_then(|n| n.player.as_ref()))
+    }
+
+    /// Switches to a station the player asked for (key, HUD button): a deck station while
+    /// the boat is dived does nothing, as observed (the view stays; no message in the data).
+    fn pick_station(&mut self, s: Station) {
+        if self.station_available(s) {
+            self.set_station(s);
+        } else {
+            tracing::info!("{s:?}: not while submerged");
+        }
+    }
+
+    /// The boat dived (or a start station is on the dived boat's deck): off the bridge and
+    /// the guns to the command room (`game_hud::available_station`).
+    fn leave_flooded_station(&mut self) {
+        let s = self.station();
+        if !self.station_available(s) {
+            tracing::info!("{s:?}: the bridge is under water, to the command room");
+            self.set_station(Station::CommandRoom);
+        }
     }
 
     /// The station shown (from the open screen or the camera).
@@ -1179,7 +1200,7 @@ impl Game {
 
     fn game_op(&mut self, op: GameOp) {
         match op {
-            GameOp::Station(s) => self.set_station(s),
+            GameOp::Station(s) => self.pick_station(s),
             GameOp::Compression(d) => self.set_compression(d > 0),
             GameOp::TogglePause => {
                 self.paused = !self.paused;
@@ -1542,22 +1563,14 @@ impl Game {
             && !self.ctrl
             && let Some(s) = crate::game_hud::station_key(code)
         {
-            // The bridge and the guns cannot be manned submerged: the view stays
-            // (observed).
-            let deck = matches!(
-                s,
-                Station::Bridge | Station::Binoculars | Station::DeckGun | Station::FlakGun
-            );
-            if deck && !self.surfaced() {
-                return GameSignal::None;
-            }
             // F11 again: the next flak gun (the original's "cycle flak cameras").
             if s == Station::FlakGun && self.station() == Station::FlakGun {
                 let next = self.view.flak_index + 1;
                 self.view.enter_gun(ViewMode::Flak, Some(next));
                 return GameSignal::None;
             }
-            self.set_station(s);
+            // The bridge and the guns cannot be manned submerged: the view stays (observed).
+            self.pick_station(s);
             return GameSignal::None;
         }
         if self.crew_key(code) {
@@ -1612,7 +1625,7 @@ impl Game {
             && let Some(seat) = flak_seat_key(code)
             && let Some(i) = self.view.stations.flak_index(seat)
         {
-            if self.surfaced() {
+            if self.station_available(Station::FlakGun) {
                 self.set_station(Station::FlakGun);
                 self.view.enter_gun(ViewMode::Flak, Some(i));
             }
@@ -1773,6 +1786,7 @@ impl Game {
         for r in spotted {
             self.spotting_reaction(r);
         }
+        self.leave_flooded_station();
         if let Some(b) = self.board.as_mut() {
             let s = b.sync(&mut self.orders, &mut self.radio);
             self.hud_dirty |= s.changed;
@@ -2154,6 +2168,7 @@ impl Game {
                 .player
                 .as_ref()
                 .map(|p| (p.id, self.view.periscope_height)),
+            periscope_head: self.view.periscope_eye,
             shape: &shape,
         });
         drop(effects_tag);

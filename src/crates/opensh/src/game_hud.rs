@@ -257,6 +257,10 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
         orders: c.orders.cloned(),
         captains_log: c.captains_log.to_vec(),
         radio_messages: c.radio.to_vec(),
+        unavailable: Station::ALL
+            .into_iter()
+            .filter(|&s| !station_available(s, c.snapshot.player.as_ref()))
+            .collect(),
         ..HudModel::default()
     };
     // The gun pages: the station's shells and counts; the flak gun's position names the
@@ -868,6 +872,42 @@ pub fn station_view(station: Station) -> Option<(ViewMode, bool)> {
         Station::CommandRoom | Station::RadioRoom => (ViewMode::External, false),
         _ => return None,
     })
+}
+
+/// A station on the bridge or the deck (the bridge, its binoculars, the UZO, the deck and
+/// flak guns): manned only while the bridge is above water ([`station_available`]).
+pub fn on_deck(station: Station) -> bool {
+    matches!(
+        station,
+        Station::Bridge | Station::Binoculars | Station::Uzo | Station::DeckGun | Station::FlakGun
+    )
+}
+
+/// Whether the boat's bridge is above water: the reference point (the surfaced waterline,
+/// `Depths::reference_depth` of the gauge's keel depth) at most the simulation's surfaced
+/// tolerance under the sea, the same rule that sends the bridge watch and the gun crews
+/// below (`crew` `on_dive`). A dived boat's bridge is under: an agent playing the original
+/// stock game found the bridge, deck gun and flak keys doing nothing at 12 m
+/// (`notes/observed/stations.md`, 2026-12-12). The sea's waves are not counted (the
+/// simulation has none).
+pub fn bridge_above_water(p: &PlayerView) -> bool {
+    p.depths.reference_depth(p.keel_depth) <= opensh_sim::sensors::SURFACED_MAX_DEPTH
+}
+
+/// Whether a station can be manned now: the deck stations ([`on_deck`]) only while the
+/// bridge is above water; every station without a player boat.
+pub fn station_available(station: Station, player: Option<&PlayerView>) -> bool {
+    !on_deck(station) || player.is_none_or(bridge_above_water)
+}
+
+/// The station shown for `station`: itself while it can be manned, else the command room
+/// (a deck station when the boat dives, or a start station the dived boat cannot man).
+pub fn available_station(station: Station, player: Option<&PlayerView>) -> Station {
+    if station_available(station, player) {
+        station
+    } else {
+        Station::CommandRoom
+    }
 }
 
 /// The station a camera mode shows: `chosen` (the last camera station picked) while the
@@ -1485,6 +1525,76 @@ mod tests {
         };
         assert_eq!(station_of_view(&free, Station::Bridge), Station::FreeCamera);
         assert_eq!(parse_station("nonsense"), None);
+    }
+
+    #[test]
+    fn deck_stations_need_the_bridge_above_water() {
+        use opensh_sim::physics::Depths;
+        let depths = Depths::default();
+        let at = |keel: f64| PlayerView {
+            keel_depth: keel,
+            depths,
+            ..PlayerView::default()
+        };
+        // Surfaced (the gauge reads the draught), a little deeper in a seaway's squat,
+        // at the surfaced tolerance: the bridge is out.
+        for keel in [depths.keel, depths.keel + 0.3, depths.keel + 0.5] {
+            assert!(bridge_above_water(&at(keel)), "{keel}");
+        }
+        // Going down, at periscope depth, deep: under.
+        for keel in [depths.keel + 0.6, 8.0, depths.periscope, depths.crash] {
+            let p = at(keel);
+            assert!(!bridge_above_water(&p), "{keel}");
+            for s in Station::ALL {
+                assert_eq!(
+                    station_available(s, Some(&p)),
+                    !on_deck(s),
+                    "{s:?} at {keel}"
+                );
+            }
+        }
+        let deck = [
+            Station::Bridge,
+            Station::Binoculars,
+            Station::Uzo,
+            Station::DeckGun,
+            Station::FlakGun,
+        ];
+        assert_eq!(Station::ALL.into_iter().filter(|&s| on_deck(s)).count(), 5);
+        assert!(deck.into_iter().all(on_deck));
+        // No boat: nothing is refused; a ship (no depths) floats.
+        assert!(Station::ALL.into_iter().all(|s| station_available(s, None)));
+        assert!(station_available(
+            Station::Bridge,
+            Some(&PlayerView::default())
+        ));
+    }
+
+    #[test]
+    fn diving_moves_the_player_off_the_deck() {
+        use opensh_sim::physics::Depths;
+        let depths = Depths::default();
+        let surfaced = PlayerView {
+            keel_depth: depths.keel,
+            depths,
+            ..PlayerView::default()
+        };
+        let dived = PlayerView {
+            keel_depth: depths.periscope,
+            ..surfaced.clone()
+        };
+        for s in Station::ALL {
+            assert_eq!(available_station(s, Some(&surfaced)), s);
+            let want = if on_deck(s) { Station::CommandRoom } else { s };
+            assert_eq!(available_station(s, Some(&dived)), want, "{s:?}");
+        }
+        // The disabled buttons of the HUD model follow the same rule.
+        let unavailable: Vec<Station> = Station::ALL
+            .into_iter()
+            .filter(|&s| !station_available(s, Some(&dived)))
+            .collect();
+        assert_eq!(unavailable.len(), 5);
+        assert!(!unavailable.contains(&Station::AttackPeriscope));
     }
 
     #[test]

@@ -295,6 +295,8 @@ pub(crate) enum Hot {
 #[derive(Debug, Default)]
 struct Items {
     officers: Vec<(Officer, ItemId, Option<ItemId>)>,
+    /// The stations column's station buttons.
+    station_buttons: Vec<(ItemId, Station)>,
     popups: Vec<ItemId>,
     hidden: Vec<ItemId>,
     selection: Option<ItemId>,
@@ -671,6 +673,10 @@ impl Hud {
         let strip = !stations::without_strip(model.station);
         for &g in &it.strip {
             st.set_visible(g, strip);
+        }
+        // Stations that cannot be manned now: their buttons disabled.
+        for &(id, s) in &it.station_buttons {
+            st.set_enabled(id, !model.unavailable.contains(&s));
         }
         // Officers, their category rows and the open order row.
         for &(o, button, menu) in &it.officers {
@@ -1745,7 +1751,10 @@ fn bind_layout(
                 continue;
             }
             let h = match Station::from_button(&name) {
-                Some(s) => Hot::Station(s),
+                Some(s) => {
+                    it.station_buttons.push((id, s));
+                    Hot::Station(s)
+                }
                 None => Hot::Shortcut(find::name(tree, n).trim_start_matches('&').to_string()),
             };
             hot.insert(id, h);

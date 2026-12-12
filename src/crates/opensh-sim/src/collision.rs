@@ -48,9 +48,6 @@ impl Contacts {
         self.pairs.contains(&p)
     }
 }
-/// Height of a submarine's tower top above its surfaced waterline (m). *Historical*: Type
-/// VIIC about 4.7 m (`physics-review-submarine.md` item 1).
-pub const TOWER_HEIGHT: f64 = 4.7;
 /// Freeboard of a surface ship as a share of its draught. *Guess* (only matters against a
 /// boat rising under it).
 pub const FREEBOARD_SHARE: f64 = 0.8;
@@ -96,7 +93,7 @@ fn shape(state: &SimState, id: UnitId) -> Option<Shape> {
                 p.ship.hull.beam,
                 mass,
                 -p.depths.datum(),
-                TOWER_HEIGHT,
+                p.tower_height(),
                 true,
             )
         }

@@ -45,9 +45,10 @@ real-data run to those sets, `--target-dir target/<task>` keeps a private build
 | Who / when | Command | What runs |
 |------------|---------|-----------|
 | Agent, while coding | `python tools/test.py quick <crate>...` (or `cargo test -p <crate> <module>::`) | unit tests of the touched crates, debug, no GPU |
-| Agent, its area | `python tools/test.py area <area> [-p <crate>] [--sets stock]` | `real_<area>*`, `realtest` profile (release without LTO), ignored only, without slow tests; `--slow` adds the slow ones and `stress_<area>*` |
+| Agent, its area | `python tools/test.py area <area> [-p <crate>] --sets stock` (all three sets only when the change depends on the data set: mod-pack values, pack-only units or files) | `real_<area>*`, `realtest` profile (release without LTO), ignored only, without slow tests; `--slow` adds the slow ones and `stress_<area>*` |
 | Agent, before reporting | `quick` of its crates + `area` of its area, plus fmt/clippy of its crates | |
-| Coordinator, before a commit | `python tools/test.py full` on the clean snapshot | fmt check, clippy `-D warnings`, all unit + gpu tests, doctests, every ignored test (real incl. slow, stress), dependency audit (`cargo audit`, RustSec advisories: a known vulnerability fails, an unmaintained crate only warns; `python tools/test.py audit` alone) |
+| Coordinator, before a commit | on the clean snapshot: fmt check, clippy `-D warnings`, `cargo test --workspace` (unit + gpu), and the `area` groups the commit touches | |
+| Coordinator, daily and at milestones | `python tools/test.py full` | fmt check, clippy `-D warnings`, all unit + gpu tests, doctests, every ignored test (real incl. slow, stress), dependency audit (`cargo audit`, RustSec advisories: a known vulnerability fails, an unmaintained crate only warns; `python tools/test.py audit` alone) |
 | Anyone, wide check | `python tools/test.py real-fast [--sets ...]` | all real-data groups except slow ones and stress |
 
 Area names are the test-name prefix after `real_` (`tdc`, `map`, `breakup`, `shelling`,
@@ -67,9 +68,12 @@ of every test binary takes most of an hour, see below).
   If an agent suspects its change breaks something elsewhere, it says so in its report
   instead of running everything.
 - **Full suites** (`python tools/test.py full`: `cargo test --workspace` plus all `real_*`
-  groups over stock/OAE/GWX, and `gpu_*`) are run only by the coordinator: once per commit on
-  the clean snapshot, at a **milestone** (`documentation-workflow.md`, milestone review) and
-  when the user asks.
+  groups over stock/OAE/GWX incl. slow and stress, `gpu_*`, the audit) are run only by the
+  coordinator: once a day, at a **milestone** (`documentation-workflow.md`, milestone review)
+  and when the user asks. A commit needs the lighter gate in the table (unit + gpu tests of
+  the whole workspace and the real-data groups of the areas it touches); anything the daily
+  full run finds is fixed in a follow-up commit. The owner's priority (2026-12-13): less time
+  testing, more time writing code.
 - **Stress/perf tests:** minimal during development; run them when a performance-relevant part
   is finished, at milestones, or when investigating a regression.
 - **A real-data scenario misbehaving on one data set only:** print the units' events (hits,

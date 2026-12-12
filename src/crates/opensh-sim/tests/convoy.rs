@@ -421,6 +421,88 @@ fn escort_hunts_a_contact_then_rejoins_its_station() {
     assert!(c.count(|k| matches!(k, SimEventKind::EscortGaveUp { .. })) >= 1);
 }
 
+/// Tops `id`'s flooding up to about `share` of its reserve buoyancy, spread over its
+/// compartments (a leak its pumps just hold).
+fn flood(state: &mut SimState, id: UnitId, share: f64) {
+    let n = state.damage.compartments(id).len();
+    let volume = (share - state.damage.flooding(id)).max(0.0) * state.damage.reserve_buoyancy(id);
+    for k in 0..n {
+        state.damage.add_water(id, k, volume / n as f64);
+    }
+}
+
+#[test]
+fn escort_regains_its_station_from_the_rejoin_boundary() {
+    // An escort placed just outside and just inside `rejoin_distance` behind (and ahead
+    // of) its station, whole or flooded down to about half its flank speed, regains its
+    // station while the convoy steams on at 7 kn, within a time bounded by the speed it
+    // has over the convoy. Flooded, it used to sit at the boundary for ever: it was
+    // ordered weave legs its engines could not make, dropped back out, ran in, and wove
+    // again.
+    let cfg = convoy::ConvoyConfig::default();
+    let rejoin = cfg.rejoin_distance;
+    let mut worst = 0.0f64;
+    for flooding in [0.0, 0.57, 0.71] {
+        for (along, label) in [
+            (-(rejoin + 50.0), "behind, outside"),
+            (-(rejoin - 50.0), "behind, inside"),
+            (rejoin + 50.0, "ahead, outside"),
+            (rejoin - 50.0, "ahead, inside"),
+        ] {
+            let mut c = convoy(2, 2, 3, 7.0, 19_410_601, 23);
+            let lead = c.escorts[0];
+            flood(&mut c.state, lead, flooding);
+            let share = c.state.damage.speed_factor(lead);
+            let flank = match &c.state.class_of(lead).params {
+                ClassParams::Ship(p) => p.max_speed(),
+                _ => unreachable!(),
+            };
+            // Let the orders settle, then move the escort `along` metres ahead of its
+            // station (negative: astern) at the convoy's course and speed.
+            c.run(30.0, |_| {});
+            let s = c.state.convoy.station_position(lead).expect("on station");
+            let v = c.state.convoy.view(c.id).unwrap();
+            let fwd = DVec3::new(v.course.sin(), 0.0, -v.course.cos());
+            let b = &mut c.state.bodies[lead.index()];
+            b.position = s + fwd * along;
+            b.heading = v.course;
+            b.speed = v.speed;
+            // Twice the time at the speed it has over (or under) the convoy, with the
+            // correction limit, plus ten minutes to turn and settle.
+            let closing = if along < 0.0 {
+                (share * flank - v.speed).min(2.0 * cfg.max_correction)
+            } else {
+                v.speed.min(2.0 * cfg.max_correction)
+            };
+            assert!(closing > 0.2, "{label}: share {share:.2} cannot close");
+            let bound = 2.0 * along.abs() / closing + 600.0;
+            let mut regained = None;
+            let mut t = 0.0;
+            while t < bound + 600.0 {
+                c.run(10.0, |_| {});
+                flood(&mut c.state, lead, flooding);
+                t += 10.0;
+                if c.station_error(lead) < 300.0 {
+                    regained = Some(t);
+                    break;
+                }
+            }
+            eprintln!(
+                "{label}, speed share {share:.2} -> {:.2}: regained in {regained:?} s (bound {bound:.0} s)",
+                c.state.damage.speed_factor(lead)
+            );
+            let t = regained.unwrap_or(f64::INFINITY);
+            assert!(
+                t <= bound,
+                "{label}, share {share:.2}: station error {:.0} m after {t:.0} s",
+                c.station_error(lead)
+            );
+            worst = worst.max(t / bound);
+        }
+    }
+    eprintln!("worst time / bound {worst:.2}");
+}
+
 #[test]
 fn a_1943_escort_calls_a_partner() {
     let mut c = convoy(2, 2, 4, 7.0, 19_430_901, 22);

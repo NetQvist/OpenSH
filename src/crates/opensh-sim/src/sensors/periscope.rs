@@ -77,22 +77,13 @@ impl MastSpec {
     }
 }
 
-/// The attack and observation periscopes of the boat whose model is `model`, from its
-/// assembled model (the last conning tower of its `.eqp`, geometry only): travel and time
-/// from the tower's `obj_Extensible` controllers, the housed head from the tube's geometry.
-/// `None` for a scope the model lacks.
-pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
-    let mut cache = opensh_assets::AssetCache::new();
-    let options = opensh_assets::UnitOptions {
-        geometry_only: true,
-        ..opensh_assets::UnitOptions::default()
-    };
-    let Ok(m) = opensh_assets::load_unit(vfs, &mut cache, model, &options) else {
-        tracing::debug!("{model}: no model; periscope fallbacks");
-        return [None; 2];
-    };
+/// The attack and observation periscopes of a boat's assembled model `m` (the last conning
+/// tower of its `.eqp`, geometry only; `data::load_unit_class`): travel and time from the
+/// tower's `obj_Extensible` controllers, the housed head from the tube's geometry. `None`
+/// for a scope the model lacks.
+pub fn masts_of(m: &opensh_assets::Model) -> [Option<MastSpec>; 2] {
     let mut out = [None; 2];
-    for g in opensh_assets::masts::periscope_masts(&m) {
+    for g in opensh_assets::masts::periscope_masts(m) {
         if let Some(slot) = out.get_mut(g.scope) {
             *slot = Some(MastSpec {
                 travel: f64::from(g.travel),
@@ -103,6 +94,12 @@ pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
     }
     out
 }
+
+/// [`masts_of`] the model at `model` (`[None; 2]` without one).
+pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
+    crate::data::boat_model(vfs, model).map_or([None; 2], |m| masts_of(&m))
+}
+
 /// Seen area of the attack periscope per metre of head out of the water (m²/m): the visual
 /// model's equivalent silhouette of the head, its standard and the swirl round it, not its
 /// geometric size. *Guess*, set by the owner's rule of thumb (2026-12-12, from play; not

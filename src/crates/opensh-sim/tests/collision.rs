@@ -54,6 +54,7 @@ fn boat() -> SubmarineParams {
         submerged_mass: 873.0e3,
         depths: Depths {
             surface: 5.8,
+            keel: 5.8,
             periscope: 12.0,
             snorkel: 10.0,
             crash: 70.0,

@@ -186,20 +186,24 @@ impl ShipParams {
 }
 
 /// Depths of a submarine, keel depths in metres as the depth gauge shows them
-/// (cfg `[Properties]`).
+/// (cfg `[Properties]`), and the gauge's datum.
 ///
-/// The gauge's datum: the reference point (the model origin, at the waterline when
-/// surfaced) lies [`Depths::surface`] above the gauge's zero, so a surfaced boat reads
-/// `SurfaceDepth` (observed by an agent playing the original stock game, 2026-12-12: 6 m
-/// for the VIIC's 5.8). [`Depths::keel_depth`] and [`Depths::reference_depth`] are the
-/// only conversions between gauge and reference depth; physics, the gauge, the orders and
-/// the sensors go through them (`documentation/simulation.md`, "Depth datum").
+/// The gauge reads the keel: its zero lies the surfaced draught [`Depths::keel`] below the
+/// reference point (the model origin, at the waterline when surfaced), so a surfaced boat
+/// in calm water reads her draught (the owner, 2026-12-13, stock Type VIIC: draws about
+/// 4½ m surfaced; at 12 m on the gauge the surfaced waterline mark is about 7½ m under).
+/// [`Depths::keel_depth`] and [`Depths::reference_depth`] are the only conversions between
+/// gauge and reference depth; physics, the gauge, the orders and the sensors go through
+/// them (`documentation/simulation.md`, "Depth datum").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Depths {
-    /// Keel depth when surfaced (`SurfaceDepth`; stock VIIC 5.8): the gauge's reading with
-    /// the reference point at sea level, and the shallowest ordered depth (an order at or
-    /// above it surfaces the boat).
+    /// `SurfaceDepth` (stock VIIC 5.8): the shallowest ordered depth (an order at or above
+    /// it surfaces the boat). Not the gauge's surfaced reading ([`Depths::keel`]).
     pub surface: f64,
+    /// The gauge's datum: the surfaced draught, keel below the reference point (m), from
+    /// the boat's model (its hull's lowest point), else the data's draught
+    /// (`data::load_unit_class`; stock VIIC 4.53 from the model, cfg `Draft` 4.8).
+    pub keel: f64,
     /// Periscope depth (`PeriscopeDepth`; stock VIIC 12).
     pub periscope: f64,
     /// Snorkel depth (`SnorkelDepth`).
@@ -216,6 +220,7 @@ impl Default for Depths {
     fn default() -> Self {
         Self {
             surface: 5.8,
+            keel: 4.5,
             periscope: 12.0,
             snorkel: 10.0,
             crash: 70.0,
@@ -226,10 +231,10 @@ impl Default for Depths {
 }
 
 impl Depths {
-    /// The gauge's zero below the reference point (m): the keel depth the gauge reads
-    /// surfaced ([`Depths::surface`]).
+    /// The gauge's zero below the reference point (m): the surfaced draught
+    /// ([`Depths::keel`]), which the gauge reads surfaced in calm water.
     pub fn datum(&self) -> f64 {
-        self.surface
+        self.keel
     }
 
     /// Keel depth (the gauge) of reference-point depth `reference`.
@@ -294,4 +299,26 @@ pub struct SubmarineParams {
     /// The attack and observation periscopes' travel, time and housed head, from the boat's
     /// conning tower (`sensors::periscope::load_masts`); `None`: the fallbacks.
     pub masts: Box<[Option<crate::sensors::periscope::MastSpec>; 2]>,
+    /// Height of the conning tower's top above the surfaced waterline (m), from the boat's
+    /// model (`data::load_unit_class`; stock VIIC 5.72); `None`: [`TOWER_HEIGHT`]. Use
+    /// [`SubmarineParams::tower_height`].
+    pub tower_top: Option<f64>,
+}
+
+/// Height of a submarine's tower top above its surfaced waterline (m) for a class whose
+/// model gives none ([`SubmarineParams::tower_top`]). *Historical*: Type VIIC about 4.7 m
+/// (`physics-review-submarine.md` item 1; tower top 9.40 m above the keel at a 4.74 m
+/// draught, `notes/history/uboat-performance.md`).
+pub const TOWER_HEIGHT: f64 = 4.7;
+
+impl SubmarineParams {
+    /// Height of the tower's top above the surfaced waterline (m): the model's
+    /// ([`SubmarineParams::tower_top`]), else [`TOWER_HEIGHT`]. Collisions (the boat's box
+    /// reaches up to it), shell hits on the tower and the boat's silhouette and eye height
+    /// (`damage::HullProfile`) use it.
+    pub fn tower_height(&self) -> f64 {
+        self.tower_top
+            .filter(|t| t.is_finite() && *t > 0.0)
+            .unwrap_or(TOWER_HEIGHT)
+    }
 }

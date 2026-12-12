@@ -335,6 +335,9 @@ const HEAP_LEAN: f32 = 1.4;
 /// Mean lean of the outer puffs' sheets (radians, about 17°): foam lying on the water.
 const PUFF_LEAN: f32 = 0.3;
 
+/// Speed (m/s) whose wash needs every emission slot; slower hulls keep a share of them.
+const WASH_SLOT_SPEED: f32 = 12.0;
+
 /// Hulls whose wash is drawn as particles (the nearest).
 const MAX_WASH_HULLS: usize = 8;
 /// No wash particles beyond this distance from the camera (m): the sea foam carries it
@@ -398,6 +401,7 @@ pub(crate) fn wash(
                 wash_detail(d),
                 surface,
                 &mut group,
+                None,
             );
             group
         })
@@ -415,6 +419,27 @@ fn band_margin(w: &OwnedWake, x: f32, strength: f32) -> f32 {
     w.beam.min(9.0) * (0.45 + 0.4 * along) * entry * (0.4 + 0.6 * strength.min(1.0))
 }
 
+/// The turn the hull is in, from its centre now (`c0`) and its two newest track samples:
+/// the circle's centre and the signed rotation (rad per metre of path) that takes a point
+/// back along it in time. `None` on a straight (or nearly straight) track.
+fn turn_centre(c0: Vec2, p1: Vec2, p2: Vec2) -> Option<(Vec2, f32)> {
+    let (a, b) = (p1 - c0, p2 - c0);
+    let d = 2.0 * a.perp_dot(b);
+    if d.abs() < 1e-6 {
+        return None;
+    }
+    let (aa, bb) = (a.length_squared(), b.length_squared());
+    let off = Vec2::new(b.y * aa - a.y * bb, a.x * bb - b.x * aa) / d;
+    let radius = off.length();
+    if !(radius.is_finite() && radius < 5000.0) {
+        return None;
+    }
+    let centre = c0 + off;
+    let (r0, r1) = (c0 - centre, p1 - centre);
+    let sign = r0.perp_dot(r1).signum();
+    Some((centre, sign / radius))
+}
+
 /// Waterline half breadth `x` metres behind the stem (as the ocean shader's side wash).
 fn half_breadth(w: &OwnedWake, x: f32) -> f32 {
     let l = w.length;
@@ -423,6 +448,7 @@ fn half_breadth(w: &OwnedWake, x: f32) -> f32 {
         * (1.0 - 0.35 * smoothstep(0.85 * l, l, x))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hull_wash(
     w: &OwnedWake,
     index: u32,
@@ -431,7 +457,15 @@ fn hull_wash(
     detail: f32,
     surface: &dyn Fn(f32, f32) -> f32,
     out: &mut Vec<Particle>,
+    mut keys: Option<&mut Vec<u64>>,
 ) {
+    // Each puff's identity (lane, slot), for following it from frame to frame (tests).
+    let mut emit = |key: u64, p: Particle| {
+        out.push(p);
+        if let Some(k) = keys.as_deref_mut() {
+            k.push(key);
+        }
+    };
     let v = w.speed;
     let strength = foam_opacity(v).min(1.0);
     if strength < 0.02 {
@@ -455,12 +489,74 @@ fn hull_wash(
     // moves or turns when only the camera does. Emission does not depend on the camera
     // either: far away a hash thins the puffs out (fading at the cut) and the kept ones
     // grow longer, both continuously with distance.
+    // The emission clock does not depend on the speed either: puffs are numbered on a
+    // fixed interval (as many as the fastest hull needs) and a hash keeps the share the
+    // present speed needs (`v / WASH_SLOT_SPEED`), so a puff's age, and with it its place,
+    // never jumps when the speed changes (an interval of `spacing / v` renumbered every
+    // puff with the slightest change of speed: at 1000 s of simulation time 0.01 m/s moved
+    // them 10 m, racing along the hull in a turn).
     let spacing = (0.2 * w.beam).max(1.2);
     let rate = density.max(0.1);
     let gap = spacing / detail;
     let life = 1.6 * l / v;
-    let interval = spacing / v / rate;
-    let count = ((life / interval).ceil() as u32 + 1).min(400);
+    let interval = spacing / WASH_SLOT_SPEED / rate;
+    let share = (v / WASH_SLOT_SPEED).min(1.0);
+    let count = ((life / interval).ceil() as u32 + 1).min(4000);
+    // Behind the stern the water stays where the stern passed: puffs follow the stern's
+    // path (world-fixed), not the hull's present heading (which swept them sideways in a
+    // turn). The path is the circle through the hull's centre now and its two newest
+    // track samples (exact in a steady turn, and the same circle whichever frame of it is
+    // drawn; a chord to the newest sample swung with the hull).
+    let track = stern_trail(w);
+    let centre = Vec2::new(w.position.x, w.position.z);
+    let turn = match (w.trail.first(), w.trail.get(1)) {
+        (Some(p1), Some(p2)) => turn_centre(centre, p1.position, p2.position),
+        _ => None,
+    };
+    let place = |x: f32, y: f32| -> (Vec2, Vec2, Vec2) {
+        if x <= l {
+            return (at(x, y), fwd, side);
+        }
+        let s = x - l;
+        match turn {
+            Some((c, back)) => {
+                // Where the water left the hull at the stern, turned back along the circle
+                // (`back`: rotation per metre of the centre's path going back in time).
+                let r = at(l, y) - c;
+                let (sn, cs) = (back * s).sin_cos();
+                let q = Vec2::new(r.x * cs - r.y * sn, r.x * sn + r.y * cs);
+                // Forward along the path: against the rotation going back.
+                let t = (Vec2::new(-q.y, q.x) * -back.signum())
+                    .try_normalize()
+                    .unwrap_or(fwd);
+                (c + q, t, Vec2::new(-t.y, t.x))
+            }
+            None => (at(l, y) - fwd * s, fwd, side),
+        }
+    };
+    // How far the water has run past the stem in `a` seconds: the speed integrated over the
+    // track's history (the present speed now, the track's own speeds further back), so a
+    // change of speed moves no puff that is already out (only the newest stretch).
+    let speeds: Vec<(f32, f32)> = std::iter::once((0.0, v))
+        .chain(track.iter().skip(1).map(|p| (p.1, p.3)))
+        .collect();
+    let travel = |a: f32| -> f32 {
+        let mut d = 0.0;
+        for pair in speeds.windows(2) {
+            let ((t0, v0), (t1, v1)) = (pair[0], pair[1]);
+            if a <= t0 {
+                return d;
+            }
+            let t = a.min(t1);
+            let vt = v0 + (v1 - v0) * (t - t0) / (t1 - t0).max(1e-3);
+            d += 0.5 * (v0 + vt) * (t - t0);
+            if a <= t1 {
+                return d;
+            }
+        }
+        let (t_last, v_last) = speeds[speeds.len() - 1];
+        d + v_last * (a - t_last).max(0.0)
+    };
     // Half the longest reach of a heap or puff along the hull: their front edges stay
     // behind the stem.
     let heap_max = (HEAP_SIZE * height + HEAP_DEPTH).max(0.5);
@@ -473,8 +569,13 @@ fn hull_wash(
         let phase = f64::from(lane) * 0.25 * f64::from(interval);
         for (k, a) in emitted(time + phase, interval, life, count) {
             let r = |j| rand3(seed ^ lane.wrapping_mul(0x9e37_79b9), k, j);
-            // Level of detail: kept while the hash is under the share, faded at the cut.
-            let keep = ((detail - r(7)) / 0.05).clamp(0.0, 1.0);
+            // Level of detail and speed share: kept while the slot's rank is under the
+            // share, faded at the cut. The rank is a golden-ratio sequence, not a hash: any
+            // share keeps evenly spread slots (a hash left clumps and gaps, upright
+            // streaks seen broadside), and a higher share keeps a superset (a change of
+            // speed adds or drops a few, moves none).
+            let rank = (f64::from(k) * 0.618_033_988_75 + 0.37 * f64::from(lane)).fract() as f32;
+            let keep = ((detail * share - rank) / 0.05).clamp(0.0, 1.0);
             if keep <= 0.0 {
                 continue;
             }
@@ -486,7 +587,7 @@ fn hull_wash(
                 ((1.0 + 1.2 * r(3)) * gap).max(0.6 * heap_max * (1.0 + 0.5 * r(6)))
             };
             // A whole spacing of jitter: no two heaps a fixed step apart.
-            let x = v * a + half + front + 1.2 * spacing * r(0);
+            let x = travel(a) + half + front + 1.2 * spacing * r(0);
             // Highest at the stem, low amidships, a little up again at the stern quarter.
             let profile = (1.0 - smoothstep(0.0, 0.25 * l, x)) * 0.3
                 + 0.7
@@ -494,8 +595,10 @@ fn hull_wash(
             let margin = band_margin(w, x, strength);
             let fade = smoothstep(0.0, 0.25, a) * (1.0 - smoothstep(1.0 * l, 1.6 * l, x));
             let breadth = half_breadth(w, x);
-            let dir = -fwd * half;
-            let outward = side * sign;
+            let (_, along, across) = place(x, 0.0);
+            let dir = -along * half;
+            let outward = across * sign;
+            let at = |x: f32, y: f32| place(x, y).0;
             if outer {
                 // Over the inner half of the foam band, denser near the hull; low, nearly
                 // flat on the water.
@@ -513,7 +616,7 @@ fn hull_wash(
                 p.forward = 0.5;
                 p.extinction = 0.05;
                 p.edge_fade = 0.8;
-                out.push(p);
+                emit(u64::from(lane) << 32 | u64::from(k), p);
             } else {
                 // Behind the stern the heaps settle into the flat foam bed of the trail.
                 let settle = 1.0 - smoothstep(0.95 * l, 1.3 * l, x);
@@ -536,7 +639,7 @@ fn hull_wash(
                 // Seen along the hull (from ahead or astern) a heap is a thin line of
                 // white: mostly faded, the sea's foam band carries it.
                 p.edge_fade = 0.6;
-                out.push(p);
+                emit(u64::from(lane) << 32 | u64::from(k), p);
             }
         }
     }
@@ -567,7 +670,7 @@ fn hull_wash(
         p.forward = 0.6;
         p.extinction = 0.1;
         p.rotation = TAU * r(5);
-        out.push(p);
+        emit(5 << 32 | u64::from(k), p);
     }
 }
 
@@ -723,6 +826,116 @@ mod tests {
         } else {
             Vec2::new(p.sheet.x, p.sheet.z).dot(fwd).abs()
         }
+    }
+
+    /// A hull at `v` m/s turning at `omega` rad/s (0: straight) since time 0, at time `t`,
+    /// with its track sampled every 5 s as the game passes it.
+    fn moving_hull(v: f64, omega: f64, t: f64) -> OwnedWake {
+        let centre = |t: f64| -> Vec2 {
+            let p = if omega.abs() < 1e-9 {
+                glam::DVec2::new(0.0, -v * t)
+            } else {
+                let h = omega * t;
+                glam::DVec2::new(1.0 - h.cos(), -h.sin()) * (v / omega)
+            };
+            Vec2::new(p.x as f32 + 100.0, p.y as f32 - 50.0)
+        };
+        let c = centre(t);
+        // Samples on the 5 s grid, as the game takes them.
+        let last = (t / 5.0).floor() * 5.0;
+        let trail = (0..40)
+            .map(|i| last - 5.0 * f64::from(i))
+            .filter(|&ts| ts >= 0.0 && t - ts > 1e-6)
+            .map(|ts| TrailPoint {
+                position: centre(ts),
+                age: (t - ts) as f32,
+            })
+            .collect();
+        OwnedWake {
+            position: Vec3::new(c.x, 0.0, c.y),
+            heading: (omega * t) as f32,
+            speed: v as f32,
+            beam: 6.2,
+            length: 67.0,
+            kind: WakeKind::Hull,
+            trail,
+        }
+    }
+
+    /// The wash's puffs at `t` with their identities.
+    fn keyed_wash(w: &OwnedWake, t: f64) -> Vec<(u64, Particle)> {
+        let flat = |_: f32, _: f32| 0.0;
+        let (mut ps, mut keys) = (Vec::new(), Vec::new());
+        hull_wash(w, 0, t, 1.0, 1.0, &flat, &mut ps, Some(&mut keys));
+        keys.into_iter().zip(ps).collect()
+    }
+
+    #[test]
+    fn wash_stays_put_in_the_world_straight_and_turning() {
+        // Straight and in a hard turn (about 2.5°/s), at 8 and 16 kn, frames 1/20 s apart
+        // (×1) and 0.4 s apart (×8): every puff moves with the water, which stays where it
+        // is behind the stern and is pushed aside alongside, never forward. Late in a long
+        // run (t = 1000 s): once a puff's slot clock depended on the speed, the slightest
+        // change of speed renumbered them all and they raced along the hull.
+        for v in [4.1, 8.2] {
+            for omega in [0.0, 0.044] {
+                for dt in [0.05, 0.4] {
+                    let t = 1000.0;
+                    let (w1, w2) = (moving_hull(v, omega, t), moving_hull(v, omega, t + dt));
+                    let a = keyed_wash(&w1, t);
+                    let b: std::collections::HashMap<u64, Particle> =
+                        keyed_wash(&w2, t + dt).into_iter().collect();
+                    let fwd = heading_forward(w1.heading);
+                    let (mut n, mut worst_fwd, mut worst_behind) = (0, f32::MIN, 0.0f32);
+                    for (key, p) in &a {
+                        let Some(q) = b.get(key) else { continue };
+                        if key >> 32 == 5 || p.opacity < 0.05 || q.opacity < 0.05 {
+                            continue;
+                        }
+                        let base =
+                            |p: &Particle| Vec2::new(p.pos.x - p.sheet.x, p.pos.z - p.sheet.z);
+                        let vel = (base(q) - base(p)) / dt as f32;
+                        let (x, _) = hull_frame(&w1, base(p));
+                        n += 1;
+                        worst_fwd = worst_fwd.max(vel.dot(fwd));
+                        if x > 1.1 * w1.length {
+                            worst_behind = worst_behind.max(vel.length());
+                        }
+                    }
+                    let msg = format!(
+                        "{v} m/s, {omega} rad/s, dt {dt}: {n} puffs, forward {worst_fwd:.2} m/s, \
+                         behind the stern {worst_behind:.2} m/s"
+                    );
+                    eprintln!("{msg}");
+                    assert!(n > 50, "{msg}");
+                    assert!(worst_fwd < 0.1 * v as f32, "{msg}");
+                    assert!(worst_behind < 0.1 * v as f32, "{msg}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wash_does_not_jump_when_the_speed_changes() {
+        // A slight speed change between two frames (the turn's speed loss, a wave): the
+        // puffs already out stay where they are (only the newest stretch of water moves).
+        let t = 1000.0;
+        let w1 = moving_hull(8.2, 0.0, t);
+        let w2 = OwnedWake {
+            speed: 8.15,
+            ..w1.clone()
+        };
+        let a = keyed_wash(&w1, t);
+        let b: std::collections::HashMap<u64, Particle> = keyed_wash(&w2, t).into_iter().collect();
+        let mut worst = 0.0f32;
+        for (key, p) in &a {
+            if let Some(q) = b.get(key)
+                && key >> 32 != 5
+            {
+                worst = worst.max(p.pos.distance(q.pos));
+            }
+        }
+        assert!(worst < 0.3, "moved {worst:.2} m");
     }
 
     #[test]

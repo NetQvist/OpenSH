@@ -251,6 +251,7 @@ impl Default for PlayerView {
 /// Depths of a player that is not a submarine.
 const NO_DEPTHS: Depths = Depths {
     surface: 0.0,
+    keel: 0.0,
     periscope: 0.0,
     snorkel: 0.0,
     crash: 0.0,

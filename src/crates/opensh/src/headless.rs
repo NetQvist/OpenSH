@@ -186,6 +186,8 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     if let Some(out) = &args.screenshot {
         // A locked optic looks at its target; the open manual page needs its silhouette.
         let snap = Snapshot::capture(&session.state);
+        // A deck station the dived boat cannot man: the command room, as in the window.
+        let args = &*available_station_args(args, &snap);
         // The start station's camera first (a gun sight looks at the lock too).
         if !args.overlay_hud
             && let Some((mode, zoomed)) = args
@@ -254,6 +256,26 @@ pub fn debrief_page(
     save_image(out, &image)?;
     println!("wrote {}", out.display());
     Ok(())
+}
+
+/// `args` with `--station` set to the command room when the boat cannot man the station
+/// it names (`game_hud::available_station`: the bridge and the guns of a dived boat).
+fn available_station_args<'a>(args: &'a Args, snap: &Snapshot) -> std::borrow::Cow<'a, Args> {
+    let Some(asked) = args
+        .station
+        .as_deref()
+        .and_then(crate::game_hud::parse_station)
+    else {
+        return std::borrow::Cow::Borrowed(args);
+    };
+    let shown = crate::game_hud::available_station(asked, snap.player.as_ref());
+    if shown == asked {
+        return std::borrow::Cow::Borrowed(args);
+    }
+    tracing::info!("station {asked:?}: the bridge is under water, the command room instead");
+    let mut moved = args.clone();
+    moved.station = Some("command-room".into());
+    std::borrow::Cow::Owned(moved)
 }
 
 /// Sets a station's camera; the free camera starts where the orbit camera of the flags
@@ -507,6 +529,7 @@ fn screenshot(
         sea: Some(sea),
         wind: wind2,
         periscope: snap.player.as_ref().map(|p| (p.id, view.periscope_height)),
+        periscope_head: view.periscope_eye,
         shape: &shape,
     });
     tracing::info!(

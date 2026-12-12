@@ -18,7 +18,7 @@ use opensh_sim::{
 const HP: f64 = 745.7;
 
 /// Stock Type VIIC: cfg 17.0 / 7.6 kt, 67.4 × 5.3 m; `.sim` 761 / 865 t, 3200 / 750 hp,
-/// draught 4.8 m; `[Properties]` depths.
+/// draught 4.8 m (the model's keel 4.53 m, the gauge's datum); `[Properties]` depths.
 fn viic() -> SubmarineParams {
     SubmarineParams {
         ship: ShipParams {
@@ -43,6 +43,7 @@ fn viic() -> SubmarineParams {
         submerged_mass: 865.0e3,
         depths: Depths {
             surface: 5.8,
+            keel: 4.53,
             periscope: 12.0,
             snorkel: 10.0,
             crash: 70.0,
@@ -611,7 +612,7 @@ fn spawn_state_is_kept() {
     assert!((b.heading - 1.0).abs() < 1e-12);
 
     let mut body = Body::default();
-    body.position.y = -(30.0 - 5.8);
+    body.position.y = -viic().depths.reference_depth(30.0);
     let (mut s, id) = sub_world(body);
     run(&mut s, &[], 300.0);
     assert!((viic().keel_depth(&s.bodies[id.index()]) - 30.0).abs() < 1e-6);
@@ -798,7 +799,7 @@ fn snorkel_share(
     valve: bool,
 ) -> (SimState, UnitId, f64) {
     let (mut s, id) = sub_world(Body {
-        position: DVec3::new(0.0, -(keel - 5.8), 0.0),
+        position: DVec3::new(0.0, -viic().depths.reference_depth(keel), 0.0),
         speed: kt * KNOT,
         ..Body::default()
     });
@@ -1308,7 +1309,10 @@ fn observed_rudder_timing() {
 }
 
 /// Surfacing from periscope depth at 4 kt with all stop (`orders.md`): 12, 12, 9, 6 m at
-/// 0-30 s, then riding at the surfaced reading (6 m, the data's `SurfaceDepth` 5.8 m).
+/// 0-30 s, then riding at 6 m for at least 30 s. The gauge reads the keel (surfaced in calm
+/// water the draught, 4.5 m, shown 5): the freshly surfaced boat of the original rides
+/// about 1-1.5 m lower than that for a minute or more (the owner, 2026-12-13: the datum;
+/// `documentation/simulation.md`, "Depth datum"), ours 0.4 m (the exhaust share).
 #[test]
 fn observed_surfacing_from_periscope_depth() {
     let p = viic();
@@ -1340,16 +1344,40 @@ fn observed_surfacing_from_periscope_depth() {
     );
 }
 
-/// Crash dive from 10 kt surfaced, then periscope depth from 58 m (`diving.md`).
+/// The agent's run (`diving.md`): surface and ahead full from 12 m at 4 kt (12, 11, 8, 7,
+/// 6, 6, 6 m every 10 s), then a crash dive surfaced at 10 kt, then periscope depth from
+/// 58 m. The crash dive starts from the boat the surfacing left, riding low.
 #[test]
 fn observed_crash_dive_and_periscope_depth() {
     let p = viic();
     let (mut s, id) = sub_world(Body {
-        speed: 10.0 * KNOT,
+        position: DVec3::new(0.0, -p.depths.reference_depth(12.0), 0.0),
+        speed: 4.0 * KNOT,
         ..Body::default()
     });
     s.physics.set_crew_orders(true);
     let keel = |s: &SimState| viic().keel_depth(&s.bodies[id.index()]);
+    let times = [10.1, 20.3, 30.5, 40.5, 50.6, 60.7];
+    let observed = [11.0, 8.0, 7.0, 6.0, 6.0, 6.0];
+    let up = sample_at(
+        &mut s,
+        &[
+            order(id, Command::Depth(0.0)),
+            order(id, Command::Telegraph(EngineOrder::Full)),
+        ],
+        &times,
+        keel,
+    );
+    check_series(
+        "surface and ahead full from 12 m, m",
+        &times,
+        &observed,
+        &up,
+        2.5,
+    );
+    // The crash dive about 5 s after the last shot, at the observed 10 kt.
+    run(&mut s, &[], 5.0);
+    s.bodies[id.index()].speed = 10.0 * KNOT;
     let times = [
         0.1, 5.2, 10.3, 15.3, 20.6, 25.8, 30.9, 36.0, 41.2, 46.2, 51.3, 56.3, 61.4,
     ];
@@ -1520,7 +1548,11 @@ fn ordered_speed_is_held_at_low_and_high_speeds() {
 /// Heading change (rad) after `seconds` with the rudder hard over, from `kt` knots
 /// (surfaced, or at 30 m keel) with the telegraph at `telegraph`.
 fn swing(kt: f64, telegraph: EngineOrder, submerged: bool, seconds: f64) -> (f64, f64) {
-    let depth = if submerged { 30.0 - 5.8 } else { 0.0 };
+    let depth = if submerged {
+        viic().depths.reference_depth(30.0)
+    } else {
+        0.0
+    };
     let (mut s, id) = sub_world(Body {
         speed: kt * KNOT,
         position: DVec3::new(0.0, -depth, 0.0),
@@ -1605,7 +1637,7 @@ fn stern_planes_answer_the_screws() {
     let pitch = |telegraph| {
         let (mut s, id) = sub_world(Body {
             speed: 1.0 * KNOT,
-            position: DVec3::new(0.0, -(30.0 - 5.8), 0.0),
+            position: DVec3::new(0.0, -viic().depths.reference_depth(30.0), 0.0),
             ..Body::default()
         });
         run(

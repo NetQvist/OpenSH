@@ -21,6 +21,10 @@ use opensh_vfs::Vfs;
 
 const DT: f64 = 1.0 / TICKS_PER_SECOND as f64;
 
+/// Gauge reading (m) at which the stock VIIC's tower top goes under: "the tower top breaks
+/// the surface at about 10½ m on the gauge" (the owner, 2026-12-13).
+const TOWER_UNDER: f64 = 10.5;
+
 fn data_set(var: &str) -> Option<Vfs> {
     let mut root = PathBuf::from(std::env::var_os(var)?);
     if root.is_relative() {
@@ -474,14 +478,22 @@ fn real_handling_response_depth() {
     // given). At 10 m the model's boat already sinks 0.8 m/s and overshoots by 15 m (at
     // one-third 9 m, but then only 8 m from 23 and 42 m): the original's dive from the
     // surface gathers its rate more slowly (open, `documentation/open-values.md`), hence
-    // the wider tolerance there.
-    for (at, overshoot, tol) in [(10.0, 9.0, 7.0), (23.0, 15.0, 3.0), (42.0, 17.0, 3.0)] {
+    // the wider tolerance there. The keel datum (the owner, 2026-12-13) puts 10 m on the
+    // gauge 1.3 m deeper into the dive than the old `SurfaceDepth` datum (0.9 m/s there):
+    // 16.0 m, was 15.1 m.
+    for (at, overshoot, tol) in [(10.0, 9.0, 7.5), (23.0, 15.0, 3.0), (42.0, 17.0, 3.0)] {
         let mut r = Run::new(&class, &p, p.depths.surface, 17.0);
         r.order(Command::Telegraph(EngineOrder::Flank));
         r.to(1.0);
         r.order(dive);
         r.until(300.0, |r| r.keel() >= at);
         let pressed = r.keel();
+        println!(
+            "A at {at} m: pressed {:.0} s after D at {:.2} m/s, {:.1} kn",
+            r.t,
+            -r.body().vertical_speed,
+            r.kt()
+        );
         r.order(Command::Depth(pressed));
         let h = watch(&mut r, pressed);
         t.add(
@@ -593,7 +605,8 @@ fn real_handling_response_depth() {
 }
 
 /// Crash dive from 10 kn (VIIC): awash about 15 s, fully under about 25 s (taken as the
-/// keel at 16 m: the bridge about 10 m above the keel, our estimate), stops at 58-61 m.
+/// keel at 10.5 m on the gauge, where the tower top goes under: the owner, 2026-12-13),
+/// stops at 58-61 m.
 /// Straight from flank, IXC and IIA: barely a change for 20-30 s, at 45-46 m after 75 s.
 #[test]
 #[ignore]
@@ -605,7 +618,7 @@ fn real_handling_response_crash_dive() {
     r.order(Command::CrashDive);
     let awash = r.until(60.0, |r| r.body().depth() >= vertical::AWASH_DEPTH);
     t.add("VIIC crash from 10 kn: awash (s)", 15.0, awash, 5.0);
-    let under = r.until(90.0, |r| r.keel() >= 16.0);
+    let under = r.until(90.0, |r| r.keel() >= TOWER_UNDER);
     t.add("VIIC crash from 10 kn: fully under (s)", 25.0, under, 5.0);
     let h = watch(&mut r, 60.0);
     t.add("VIIC crash from 10 kn: stops at (m)", 59.5, h.deepest, 2.5);

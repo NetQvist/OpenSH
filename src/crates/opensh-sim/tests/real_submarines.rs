@@ -262,18 +262,22 @@ fn real_submarine_telegraph_speeds() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// The raised attack periscope at the data's periscope depth on the gauge, calm sea: the
-/// head above the water (m) for every boat with masts, per set, under the gauge datum
-/// (`Depths::reference_depth`: the reference point `SurfaceDepth` above the gauge's zero),
-/// and, for comparison, what a keel datum at the surfaced draught would give
-/// (`documentation/simulation.md`, "Depth datum"). Asserts only that the head clears the
-/// water (≥ 0.3 m): the owner's "only a little shows" (about 0.5–1.5 m) is not met by
-/// the drawn head and the data's full travel under either datum (stock VIIC 4.1 m / 3.1 m).
+/// The periscopes and the tower against the water at the data's periscope depth on the
+/// gauge, calm sea, under the keel datum (`Depths::reference_depth`: the gauge's zero the
+/// surfaced draught below the waterline; `documentation/simulation.md`, "Depth datum"), for
+/// every boat with masts, per set: the attack head fully raised and a third raised, the
+/// observation head, the tower top, and the gauge at which the tower top breaks the
+/// surface. Asserts the owner's figures for the stock Type VIIC (the owner, 2026-12-13;
+/// `notes/observed/periscope-exposure.md`): the housed head about level with the bridge,
+/// 5 m above the waterline mark; fully raised 2.5-3.2 m above calm water at 12 m; the tower
+/// top 1-2 m under there and at the surface at about 10.5 m; the observation scope about
+/// the same. Every boat's raised attack head clears the water (≥ 0.3 m).
 #[test]
 #[ignore]
 fn real_periscope_head_at_periscope_depth() {
     use opensh_sim::sensors::periscope::MastSpec;
     let mut checked = 0;
+    let mut viic = false;
     for (label, vfs) in data_sets() {
         let catalog = UnitCatalog::build(&vfs);
         for entry in catalog.entries() {
@@ -291,25 +295,56 @@ fn real_periscope_head_at_periscope_depth() {
                 continue;
             };
             let d = &p.depths;
-            let raised = attack.head_above_reference(0.0, 1.0);
-            let above = raised - d.reference_depth(d.periscope);
-            let keel_datum = raised - (d.periscope - p.ship.hull.draught);
+            let scope = d.reference_depth(d.periscope);
+            let housed = attack.head_above_reference(0.0, 0.0);
+            let raised = attack.head_above_reference(0.0, 1.0) - scope;
+            let third = attack.head_above_reference(0.0, 1.0 / 3.0) - scope;
             let obs = p.masts[1].map_or(f64::NAN, |m: MastSpec| {
-                m.head_above_reference(0.0, 1.0) - d.reference_depth(d.periscope)
+                m.head_above_reference(0.0, 1.0) - scope
             });
+            // The tower's top from the model (`SubmarineParams::tower_top`).
+            let top = p.tower_top.unwrap_or(f64::NAN);
             println!(
-                "{label} {}: surface {:.1} periscope {:.1} draught {:.2}, attack head {:.2} \
-                 above the reference raised; above water at periscope depth {above:.2} m \
-                 (observation {obs:.2}; keel datum {keel_datum:.2})",
-                entry.class_name, d.surface, d.periscope, p.ship.hull.draught, raised
+                "{label} {}: keel {:.2} (draught {:.2}) periscope depth {:.1}: attack housed \
+                 {housed:.2}, raised {raised:.2} m out, a third raised {third:.2}; observation \
+                 {obs:.2}; tower top {top:.2} above the waterline, {:.2} at periscope depth, \
+                 at the surface at {:.1} m",
+                entry.class_name,
+                d.keel,
+                p.ship.hull.draught,
+                d.periscope,
+                top - scope,
+                d.keel_depth(top),
             );
             assert!(
-                above >= 0.3,
-                "{label} {}: head {above:.2} m",
+                raised >= 0.3,
+                "{label} {}: head {raised:.2} m",
                 entry.class_name
             );
+            if label == "stock" && entry.class_name == "SSTypeVIIC" {
+                viic = true;
+                assert!((4.3..4.8).contains(&d.keel), "keel {:.2}", d.keel);
+                assert!((4.5..5.5).contains(&housed), "housed head {housed:.2}");
+                assert!((2.5..3.2).contains(&raised), "raised head {raised:.2}");
+                assert!((obs - raised).abs() < 0.5, "observation head {obs:.2}");
+                assert!((5.5..6.2).contains(&top), "tower top {top:.2}");
+                assert!((p.tower_height() - top).abs() < 1e-12);
+                assert!(
+                    (-2.0..-1.0).contains(&(top - scope)),
+                    "tower top {:.2}",
+                    top - scope
+                );
+                assert!(
+                    (d.keel_depth(top) - 10.5).abs() <= 0.5,
+                    "tower at the surface at {:.2} m",
+                    d.keel_depth(top)
+                );
+            }
             checked += 1;
         }
     }
     println!("{checked} boats checked");
+    if std::env::var_os("OPENSH_DATA").is_some() {
+        assert!(viic, "stock VIIC not checked");
+    }
 }

@@ -278,10 +278,19 @@ already is).
 - **Effects** (`effects.rs`, renderer `effects` API, `rendering.md`): built every frame from
   the interpolated poses and the sim events (`EffectsTracker`, owned by the session):
   - wakes: a hull wake (bow wave, stern wake, Kelvin arms; scaled by speed and the unit's
-    length and beam from the snapshot, else the model's bounds) for ships and for the
-    player's boat while its reference point is shallower than 4 m; a submerged wake down to
-    25 m (fading with depth), none deeper; a periscope feather (a narrow hull wake 2 m long)
-    while the player's periscope head is above the surface; torpedo bubble tracks (steam
+    length and beam from the snapshot, else the model's bounds) for ships and for a boat
+    as far as its hull pierces the sea (`piercing_span`: the casing, `0.3 beam` above the
+    waterline from stem to stern, and the tower, 14 % of the length round the bridge watch
+    up to 0.5 m above the watch's mount, posed with pitch and roll against the local
+    wave height at 65 points): a diving boat's surface wake and its hull-water footprint
+    cover only the part still out, their front retreating aft with the point where the
+    casing goes under, the tower's alone once the deck is under
+    (`a_diving_boats_wake_starts_where_its_hull_pierces_the_sea`); with nothing out a
+    submerged wake down to 25 m (fading with depth), none deeper; a periscope feather (a
+    narrow hull wake 2 m long, 0.4 m wide) whose stem is 0.1 m behind the drawn scope head
+    (`View::periscope_eye`; else the watch point under the head) while the head is above
+    the surface and the hull is under, nothing ahead of the scope
+    (`no_foam_ahead_of_the_periscope`); torpedo bubble tracks (steam
     torpedoes, class `G7a…`: visible; electric: 0.05, nearly invisible), all with trails
     sampled every 5 s of simulation time and kept 600 s (newest first, with ages: the
     renderer derives each point's speed from them, so a speed change lags along the wake;
@@ -574,12 +583,12 @@ kept where the function exists. F1 shows the list in the window.
 | Insert | next torpedo speed setting | new |
 | `L` | lock the TDC on the contact nearest the crosshair inside the optic's field (external view: the nearest contact, camera turned to it); again: unlock | yes ("lock view to target") |
 | `N` | recognition manual (Left/Right page, Space identify, `N`/Esc close) | yes (manual p. 17; p. 39 says `M`) |
-| F2 / F3 / F4 | command room (the boat's interior, camera 3) / attack periscope / bridge view | yes |
+| F2 / F3 / F4 | command room (the boat's interior, camera 3) / attack periscope / bridge view (surfaced only, see "Deck stations" below) | yes |
 | Shift+F2 | the command room's second spot at the periscope column (camera 4; else the conning tower) | yes (observed by an agent playing the original stock game, 2026-12-12) |
 | F9 | radio room (camera 8) | yes |
 | Mouse drag / wheel in a room | look round inside the eye point's limits / zoom | yes |
 | F12 | free camera (below) | yes |
-| `O` / `U` / `B` | observation periscope / UZO / bridge binoculars | yes |
+| `O` / `U` / `B` | observation periscope / UZO / bridge binoculars (UZO and binoculars surfaced only) | yes |
 | Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |
 | F5 / F6 | navigation map / attack map (again: close); map keys and Ctrl+key tools in "Maps" | yes (F6 is the TDC station there, whose chart is the attack map) |
 | Tab, wheel | zoom | Tab yes |
@@ -603,9 +612,28 @@ locked contact (else the one nearest the view bearing) and fires at will, again 
 (the original's Space locks the target and fires by hand; OpenSH's crews aim and fire
 themselves), `Shift+G` man the gun / crew below, `V` next ammunition (AP, HE, AA, SS), `Tab`
 or the wheel zoom; F11 again the next flak gun, `F`/`T`/`G` the main, `A01`, `A02` flak gun
-(the original's defaults). The bridge and gun stations stay where they are while
-submerged (observed by an agent playing the original stock game, 2026-12-12,
-`notes/observed/stations.md`). The gun page (`opensh-ui` `GunPage`): the four shell pictures with
+(the original's defaults).
+
+**Deck stations** (`game_hud::{on_deck, bridge_above_water, station_available,
+available_station}`): the bridge (F4), binoculars (`B`), UZO (`U`), deck gun (F10) and flak
+(F11, `F`/`T`/`G`) can be manned only while the bridge is above water: the boat's reference
+point (the surfaced waterline, `Depths::reference_depth` of the gauge) at most the
+simulation's surfaced tolerance (0.5 m, `sensors::SURFACED_MAX_DEPTH`) under the sea, the
+rule that also sends the bridge watch and the gun crews below (stock VIIC: keel depth up to
+about 5 m). Dived, their keys and stations-column buttons do nothing and the view stays
+(observed by an agent playing the original stock game, 2026-12-12, at 12 m:
+`notes/observed/stations.md`; the UZO and binoculars were not tried, *ours by the same
+rule*). The data has no message for it (the menu strings' "submerged" refusals are for the
+crew screen, burials, repairs, the radio and returning to base), so none is shown; the
+program log notes it. The column's buttons for these stations are disabled while dived
+(`HudModel::unavailable`, the layout's disabled look). A player on one of them when the
+boat goes under is moved to the command room (*ours*: not observed; the crew leave the
+bridge and the guns at the same moment, `crew` `on_dive`, and a dive order with gun crews on
+deck waits for them, below). A headless `--station` the dived boat cannot man shows the
+command room (the log says so). The contact dialog does not offer the guns while dived
+(`spotting::GunGate`). In the simulation a dived boat's guns cannot be manned, laid or fired,
+scripted orders included, and any men at the guns are gone, however she went under
+(`guns::update`; they must be manned again after surfacing). The gun page (`opensh-ui` `GunPage`): the four shell pictures with
 the chosen kind lit, the loading bar and the counts (ready in the clip white, the kind's
 rounds aboard grey, in the page's shell-number font), the deck gun's red aim mark at 1×
 (observed by an agent playing the original stock game, 2026-12-12,

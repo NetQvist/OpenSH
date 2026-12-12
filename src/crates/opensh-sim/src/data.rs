@@ -261,7 +261,13 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
         UnitKind::Submarine => {
             let museum = museum_dive_time(vfs, entry);
             let mut params = submarine_params(&ini, unit, tree.as_ref(), museum);
-            params.masts = Box::new(crate::sensors::periscope::load_masts(vfs, &model));
+            if let Some(m) = boat_model(vfs, &model) {
+                params.masts = Box::new(crate::sensors::periscope::masts_of(&m));
+                if let Some(keel) = model_keel(&m, params.ship.hull.length) {
+                    params.depths.keel = keel;
+                }
+                params.tower_top = model_tower_top(&m, params.ship.hull.length);
+            }
             ClassParams::Submarine(params)
         }
         _ => ClassParams::Ship(ship_params(
@@ -337,6 +343,76 @@ fn signed_f(tree: &PropertyTree, path: &str) -> f64 {
 /// A positive float from a tree path (no prefix).
 fn tree_f(tree: &PropertyTree, path: &str) -> Option<f64> {
     UnitTree { tree, prefix: "" }.f(path)
+}
+
+/// The geometry of a boat's assembled model (`None`: no model; the periscope fallbacks and
+/// the data's draught apply).
+pub(crate) fn boat_model(vfs: &Vfs, model: &str) -> Option<opensh_assets::Model> {
+    let mut cache = opensh_assets::AssetCache::new();
+    let options = opensh_assets::UnitOptions {
+        geometry_only: true,
+        ..opensh_assets::UnitOptions::default()
+    };
+    opensh_assets::load_unit(vfs, &mut cache, model, &options)
+        .inspect_err(|e| tracing::debug!("{model}: no model ({e}); periscope fallbacks"))
+        .ok()
+}
+
+/// Keel depths of a hull's model below its waterline as a share of its length that are
+/// believed (stock 0.060–0.093; beyond: a model without hull geometry). *Our bounds.*
+const MODEL_KEEL_SHARE: (f64, f64) = (0.02, 0.15);
+
+/// The surfaced draught from a boat's model (m): the lowest point of its hull, the longest
+/// part (the model's origin is the surfaced waterline, `notes/formats/dat.md`). Stock VIIC
+/// 4.53 (cfg `Draft` 4.8): the owner's "draws about 4½ m surfaced" (2026-12-13) and the
+/// gauge's datum (`documentation/simulation.md`, "Depth datum"). `None` when the hull is
+/// implausible against `length` ([`MODEL_KEEL_SHARE`]; OAE/GWX: a model without geometry).
+fn model_keel(m: &opensh_assets::Model, length: f64) -> Option<f64> {
+    let span = |p: &opensh_assets::model::Part| {
+        let (a, b) = p.mesh.bounds;
+        let (a, b) = (
+            p.transform.transform_point3(a),
+            p.transform.transform_point3(b),
+        );
+        ((a.z - b.z).abs(), a.y.min(b.y))
+    };
+    let (_, low) = m
+        .parts
+        .iter()
+        .map(span)
+        .max_by(|x, y| x.0.total_cmp(&y.0))?;
+    let keel = -f64::from(low);
+    (keel >= MODEL_KEEL_SHARE.0 * length && keel <= MODEL_KEEL_SHARE.1 * length).then_some(keel)
+}
+
+/// Tower heights above the waterline as a share of the boat's length that are believed
+/// (stock 0.05-0.12). *Our bounds.*
+const MODEL_TOWER_SHARE: (f64, f64) = (0.03, 0.2);
+
+/// Height of the conning tower's top above the surfaced waterline from a boat's model (m):
+/// the highest point of the tower that carries the periscopes (the parent of the attack
+/// tube, else the observation tube), the masts left out and the standards and rails
+/// included (stock VIIC 5.72; the owner: about 6 m). `None` without periscope masts or
+/// when implausible against `length` ([`MODEL_TOWER_SHARE`]).
+fn model_tower_top(m: &opensh_assets::Model, length: f64) -> Option<f64> {
+    let masts = opensh_assets::masts::periscope_masts(m);
+    let tower = m.nodes.get(masts.first()?.node)?.parent?;
+    let top = m
+        .parts
+        .iter()
+        .filter(|p| {
+            m.is_descendant(p.node, tower) && !masts.iter().any(|g| g.nodes.contains(&p.node))
+        })
+        .map(|p| {
+            let (a, b) = p.mesh.bounds;
+            p.transform
+                .transform_point3(a)
+                .y
+                .max(p.transform.transform_point3(b).y)
+        })
+        .reduce(f32::max)?;
+    let top = f64::from(top);
+    (top >= MODEL_TOWER_SHARE.0 * length && top <= MODEL_TOWER_SHARE.1 * length).then_some(top)
 }
 
 /// A positive cfg float; tolerates a decimal comma (one mod cfg) and inline comments.
@@ -508,6 +584,7 @@ fn submarine_params(
         submerged_mass: submerged_tonnes * 1000.0,
         depths: Depths {
             surface: depth("SurfaceDepth", defaults.surface),
+            keel: ship.hull.draught,
             periscope: depth("PeriscopeDepth", defaults.periscope),
             snorkel: depth("SnorkelDepth", defaults.snorkel),
             crash: depth("CrashDepth", defaults.crash),
@@ -531,6 +608,7 @@ fn submarine_params(
         ship,
         handling: Box::default(),
         masts: Box::default(),
+        tower_top: None,
     };
     params.handling = Box::new(SubmarineHandling::derive(&params));
     params
@@ -569,6 +647,92 @@ mod tests {
         assert_eq!(p.ship.telegraph.fractions[0], -0.5);
         assert_eq!(p.ship.telegraph.fractions[8], 1.0);
         assert!(p.ship.mass > 0.0 && p.submerged_mass > p.ship.mass);
+    }
+
+    /// The keel comes from the longest part (the hull), not a lower small one (a pack's
+    /// tower emblem hangs 18 m down); an implausible hull gives none.
+    #[test]
+    fn model_keel_from_the_hull() {
+        use glam::{Mat4, Vec3};
+        use opensh_assets::model::{MeshAsset, Part};
+        use std::sync::Arc;
+        let part = |lo: Vec3, hi: Vec3| Part {
+            name: String::new(),
+            node: 0,
+            transform: Mat4::IDENTITY,
+            mesh: Arc::new(MeshAsset {
+                bounds: (lo, hi),
+                ..MeshAsset::default()
+            }),
+        };
+        let mut m = opensh_assets::Model::default();
+        m.parts.push(part(
+            Vec3::new(-3.0, -4.53, -33.0),
+            Vec3::new(3.0, 2.0, 34.0),
+        ));
+        m.parts.push(part(
+            Vec3::new(0.0, -18.0, -3.0),
+            Vec3::new(0.1, -17.0, -2.8),
+        ));
+        assert_eq!(model_keel(&m, 67.4), Some(f64::from(4.53f32)));
+        assert_eq!(model_keel(&m, 400.0), None);
+        assert_eq!(model_keel(&opensh_assets::Model::default(), 67.4), None);
+    }
+
+    /// The tower's top is the highest point under the periscopes' parent node, the masts
+    /// left out (a raised-at-rest mast would stand far above it); none without masts.
+    #[test]
+    fn model_tower_top_leaves_out_the_masts() {
+        use glam::{Mat4, Vec3};
+        use opensh_assets::model::{Extensible, MeshAsset, ModelNode, Part};
+        use std::sync::Arc;
+        let node = |name: &str, parent| ModelNode {
+            name: name.into(),
+            parent,
+            local: Mat4::IDENTITY,
+        };
+        let part = |node, lo: Vec3, hi: Vec3| Part {
+            name: String::new(),
+            node,
+            transform: Mat4::IDENTITY,
+            mesh: Arc::new(MeshAsset {
+                bounds: (lo, hi),
+                ..MeshAsset::default()
+            }),
+        };
+        let mut m = opensh_assets::Model {
+            nodes: vec![
+                node("hull", None),
+                node("tower", Some(0)),
+                node("tube", Some(1)),
+            ],
+            ..opensh_assets::Model::default()
+        };
+        m.parts.push(part(
+            0,
+            Vec3::new(-3.0, -4.5, -33.0),
+            Vec3::new(3.0, 2.0, 34.0),
+        ));
+        m.parts.push(part(
+            1,
+            Vec3::new(-1.0, 1.0, -4.0),
+            Vec3::new(1.0, 5.72, 4.0),
+        ));
+        m.parts.push(part(
+            2,
+            Vec3::new(-0.1, 2.0, 0.0),
+            Vec3::new(0.1, 10.0, 0.2),
+        ));
+        assert_eq!(model_tower_top(&m, 67.0), None, "no masts");
+        m.extensibles.push(Extensible {
+            node: 2,
+            kind: 0,
+            max_height: 5.0,
+            ext_time: 10.0,
+            snorkel: false,
+        });
+        assert_eq!(model_tower_top(&m, 67.0), Some(f64::from(5.72f32)));
+        assert_eq!(model_tower_top(&m, 400.0), None, "implausible");
     }
 
     #[test]

@@ -360,14 +360,10 @@ pub struct CompartmentView {
     pub destroyed: bool,
 }
 
-/// Height of a submarine's conning tower above the waterline when surfaced (m; not in the
-/// data). Historical: Type VIIC tower top 9.40 m above the keel at a 4.74 m draught
-/// (`notes/history/uboat-performance.md`).
-const SUBMARINE_TOWER_HEIGHT: f64 = 4.7;
-
 /// What damage and sensors need of a hull (metres, tonnes): built from the class's
 /// `physics::ShipParams` (length, beam, draught, mass, mast; the mast is estimated from
-/// the length where the cfg has none).
+/// the length where the cfg has none); a submarine's height is its tower's
+/// (`SubmarineParams::tower_height`, from the model).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullProfile {
     /// Length overall.
@@ -386,9 +382,9 @@ impl HullProfile {
     /// The profile of a class; `None` for torpedoes (not damageable, not visible) and aircraft
     /// (their damage is `air`'s).
     pub fn for_class(class: &UnitClass) -> Option<HullProfile> {
-        let (ship, submarine) = match &class.params {
-            ClassParams::Ship(p) => (p, false),
-            ClassParams::Submarine(p) => (&p.ship, true),
+        let (ship, tower) = match &class.params {
+            ClassParams::Ship(p) => (p, None),
+            ClassParams::Submarine(p) => (&p.ship, Some(p.tower_height())),
             ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return None,
         };
         let h = ship.hull;
@@ -396,13 +392,11 @@ impl HullProfile {
             length: h.length,
             beam: h.beam,
             draft: h.draught,
-            height: if submarine {
-                SUBMARINE_TOWER_HEIGHT
-            } else {
+            height: tower.unwrap_or_else(|| {
                 ship.mast
                     .filter(|m| m.is_finite() && *m > 0.0)
                     .unwrap_or_else(|| Self::mast_estimate(h.length))
-            },
+            }),
             displacement: ship.mass / 1000.0,
         })
     }
