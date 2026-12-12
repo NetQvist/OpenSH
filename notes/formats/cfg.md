@@ -231,10 +231,26 @@ Likely (from names and `notes/manual/career.md`).
 Loading pictures (`data/Menu/Loading/`, stock, from the bytes): `SingleMissions.tga` and
 `museum.tga` are 1024x1024 16-bit (1 alpha bit, clear in every pixel sampled), `Intro.tga`
 and `Map.tga` 1024x1024 24-bit; the image occupies the top 1024x768 (the 4:3 screen; rows
-below 764 are black). The two 16-bit pictures carry the empty progress-bar frame at the
-same place: light outline texels x 57-615, y 688-705 (top-down), black inside x 59-613,
-y 690-703, matching the observed bar (`loading-screens.md`). Likely: the engine draws the
-picture opaque and fills the inside of that frame. OpenSH: `crates/opensh/src/loading.rs`.
+below 764 are black). Every picture carries the empty progress-bar frame (thin light
+outline round a dark rectangle) but its place differs per data set (from the pixels,
+1024x768 canvas, inside rectangle x, y, w, h; the 1440x1440 GWX pictures are the same layout
+scaled by 1440/1024):
+
+| Data set | Pictures | Frame inside |
+|----------|----------|--------------|
+| stock | `SingleMissions`, `museum`, `Map` | 59, 690, 555, 14 (outline x 57-615, y 688-705; black inside) |
+| stock | `Intro` (start-up logo) | 303, 679, 410, 14 |
+| OAE | `SingleMissions`, `Museum`, `Map` | 59, 378, 532, 36 (middle left; white outline, dark grey inside, luma about 29) |
+| OAE | `Intro` | tick marks inside the bar; not found by the detector |
+| GWX | `SingleMissions`, `Map` | 57, 686, 535, 21 (faint outline, luma about 45, black inside) |
+| GWX | `museum` | 210, 688, 581, 20 (translucent over the picture, inside luma 28-32) |
+| GWX | `intro` | 302, 676, 412, 20 |
+
+The frame matches the observed bar (`loading-screens.md`). Likely: the engine draws the
+picture opaque and fills the inside of that frame (the fill length may be capped by the
+frame; GWX's is shorter than stock's). OpenSH finds the frame per picture
+(`detect_frame`) and fills its inside; `crates/opensh/src/loading.rs`, real-data test
+`tests/real_loading.rs`.
 
 ## Menu cfg (UI fragments, `Menu/cfg/...`, `Menu/MouseCurs/Mouse.cfg`)
 Each file is a set of UI element definitions with rectangles and texture crops:
@@ -275,4 +291,6 @@ gadgets, `[Dial<n>]` (`Name`, `Type`, `Dial`/`CrtVal`/`NewVal` hex ids, `DialVal
 - `Zones.cfg` zone names are not found as plain strings in the unit binaries; how zones attach to units (by `.zon`/`.val` index?) is for the zon/val notes.
 - Meaning of the `Basic.cfg` id ranges 1260-1305 (look like string-table ids in `*_menu.txt`: to verify against `txt.md`).
 - `Flotilla.cfg` monthly tables (`Jan0000`, `TN_NNN`): row/column meaning.
-- Whether `Message_*.cfg` sound names resolve to files under `Sound/` (not checked here).
+- ~~Whether `Message_*.cfg` sound names resolve to files under `Sound/`~~: they do, as
+  `Sound/Speech*/<set>/<Role>_<Mood>_<name>.ogg` (`notes/content/sound-and-voice.md`; parser
+  `opensh_audio::speech::MessageTable`).

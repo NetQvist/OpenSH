@@ -4,15 +4,22 @@
 //!
 //! The layout file has no loading page. The picture comes from the mission folder's
 //! `Media.cfg` (`[Loading] Map=<file>` in `data/Menu/Loading/`, `notes/formats/cfg.md`).
-//! The stock pictures are 1024×1024 textures whose top 1024×768 is the 4:3 screen, the
-//! empty bar frame included (texels x 57–615, y 688–705; black inside x 59–613, y
-//! 690–703), matching the observed loading screens (`notes/observed/loading-screens.md`:
-//! a thin outlined bar at the lower left, dark red fill growing from the left, no text).
-//! OpenSH fills the inside of that frame; the picture is placed like a stock screen page
+//! The pictures are 1024×1024 textures (GWX: 1440×1440, the same layout scaled) whose top
+//! 4:3 part is the screen, the empty bar frame included. Its place differs per data set, so
+//! [`detect_frame`] finds it in the pixels (a dark rectangle with a thin lighter outline,
+//! wide and short) and the result is cached per picture; the stock position is the fallback.
+//! Frames on the 1024×768 canvas, inside rectangle x, y, w, h (`notes/formats/cfg.md`):
+//! stock (59, 690, 555, 14), OAE (59, 378, 532, 36), GWX (57, 686, 535, 21); the observed
+//! loading screens (`notes/observed/loading-screens.md`) show a thin outlined bar with a
+//! dark red fill growing from the left, no text. OpenSH fills the inside of the frame; the
+//! picture is placed like a stock screen page
 //! (ADR 0008: uniform scale, centred, sides extended).
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::tga;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
 use opensh_ui::Ui;
 use opensh_ui::assets::{Texture, TextureId};
 use opensh_ui::draw::{DrawCmd, DrawList};
@@ -27,8 +34,148 @@ pub const DEFAULT_PICTURE: &str = "SingleMissions.tga";
 
 /// The stock canvas the picture fills (4:3).
 const CANVAS: (f32, f32) = (1024.0, 768.0);
-/// The inside of the picture's bar frame on the 1024×768 canvas (data; module docs).
-const BAR: (f32, f32, f32, f32) = (59.0, 690.0, 555.0, 14.0);
+/// The inside of the stock pictures' bar frame on the 1024×768 canvas (data; module docs),
+/// the fallback when a picture shows no frame.
+const BAR: Bar = (59.0, 690.0, 555.0, 14.0);
+/// A bar rectangle (x, y, w, h) in texels of the 1024×768 canvas.
+pub type Bar = (f32, f32, f32, f32);
+
+/// Frames found so far, by picture path (`None`: the picture has none).
+static FRAMES: Mutex<BTreeMap<String, Option<Bar>>> = Mutex::new(BTreeMap::new());
+
+/// Luma (0..255) of an RGBA pixel.
+fn luma(px: &[u8]) -> u32 {
+    (px[0] as u32 * 77 + px[1] as u32 * 150 + px[2] as u32 * 29) >> 8
+}
+
+/// Finds the empty bar frame in a picture's pixels (ours): a dark rectangle, wide and short,
+/// enclosed by a thin light outline. Dark runs per row are chained into candidates; a
+/// candidate scores by the share of its four sides that has a light texel within two texels
+/// of the dark area. Returns the dark inside (x, y, w, h) of the best candidate on the
+/// 1024×768 canvas (larger pictures are scaled down), or `None`.
+pub fn detect_frame(rgba: &[u8], width: u32, height: u32) -> Option<Bar> {
+    // The second pass bridges single noisy texels inside the bar (GWX museum picture); it is
+    // not the first because it would bridge a faint outline into the surroundings.
+    detect_pass(rgba, width, height, false).or_else(|| detect_pass(rgba, width, height, true))
+}
+
+/// One detection pass of [`detect_frame`]; `bridge` lets a dark run cross a single lighter texel.
+fn detect_pass(rgba: &[u8], width: u32, height: u32, bridge: bool) -> Option<Bar> {
+    // Thresholds are on luma: the inside is black (stock, GWX) or dark grey (OAE, about 29);
+    // the outline is white (stock, OAE) or faint (GWX, about 45), so it only has to be a
+    // clear step above the inside.
+    const DARK: u32 = 40;
+    const STEP: u32 = 25;
+    let (w, h) = (width as usize, height as usize);
+    // Pictures are 1024 wide or scaled copies of that canvas (1440).
+    let k = w as f32 / CANVAS.0;
+    let min_run = (64.0 * k) as usize;
+    let max_h = (80.0 * k) as usize;
+    // Only the 4:3 screen part of the picture.
+    let rows = h.min(w * 3 / 4);
+    let at = |x: usize, y: usize| luma(&rgba[(y * w + x) * 4..]);
+    // Candidate: (x0, x1, y0, y1) with inclusive extents.
+    let mut cands: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for y in 0..rows {
+        let mut now = Vec::new();
+        let mut x = 0;
+        while x < w {
+            if at(x, y) >= DARK {
+                x += 1;
+                continue;
+            }
+            let x0 = x;
+            // A single lighter texel (noise) does not end a run.
+            while x < w && (at(x, y) < DARK || (bridge && x + 1 < w && at(x + 1, y) < DARK)) {
+                x += 1;
+            }
+            let x1 = x - 1;
+            if x1 + 1 - x0 < min_run {
+                continue;
+            }
+            let hit = open.iter().copied().find(|&i| {
+                let c = &cands[i];
+                c.0.abs_diff(x0) <= 2 && c.1.abs_diff(x1) <= 2
+            });
+            match hit {
+                Some(i) => {
+                    cands[i].3 = y;
+                    now.push(i);
+                }
+                None => {
+                    cands.push((x0, x1, y, y));
+                    now.push(cands.len() - 1);
+                }
+            }
+        }
+        open = now;
+    }
+    // Pieces of one bar that a few noisy rows split are joined again.
+    let mut i = 0;
+    while i < cands.len() {
+        let a = cands[i];
+        let joined = (0..cands.len()).find(|&j| {
+            let b = cands[j];
+            j != i
+                && a.0.abs_diff(b.0) <= 2
+                && a.1.abs_diff(b.1) <= 2
+                && b.2 > a.3
+                && b.2 - a.3 <= 3
+        });
+        match joined {
+            Some(j) => {
+                cands[i].3 = cands[j].3;
+                cands.remove(j);
+                i = 0;
+            }
+            None => i += 1,
+        }
+    }
+    let side = |n: usize, f: &dyn Fn(usize) -> bool| -> f32 {
+        (0..n).filter(|&i| f(i)).count() as f32 / n as f32
+    };
+    let mut best: Option<(f32, usize, Bar)> = None;
+    for &(x0, x1, y0, y1) in &cands {
+        let (cw, ch) = (x1 + 1 - x0, y1 + 1 - y0);
+        if ch < 4 || ch > max_h || cw < 6 * ch || y0 < 2 || x0 < 2 || x1 + 3 >= w || y1 + 3 >= rows
+        {
+            continue;
+        }
+        let mid = y0 + ch / 2;
+        let inside = (x0..=x1).map(|x| at(x, mid)).sum::<u32>() / cw as u32;
+        let light = |x: usize, y: usize| at(x, y) >= inside + STEP;
+        let top = side(cw, &|i| (1..=2).any(|d| light(x0 + i, y0 - d)));
+        let bottom = side(cw, &|i| (1..=2).any(|d| light(x0 + i, y1 + d)));
+        let left = side(ch, &|i| (1..=2).any(|d| light(x0 - d, y0 + i)));
+        let right = side(ch, &|i| (1..=2).any(|d| light(x1 + d, y0 + i)));
+        let score = top.min(bottom).min(left).min(right);
+        if score < 0.8 {
+            continue;
+        }
+        if best.is_none_or(|(s, a, _)| (score, cw * ch) > (s, a)) {
+            best = Some((
+                score,
+                cw * ch,
+                (x0 as f32 / k, y0 as f32 / k, cw as f32 / k, ch as f32 / k),
+            ));
+        }
+    }
+    best.map(|b| b.2)
+}
+
+/// The bar of a texture: detected once per picture path, else the stock [`BAR`].
+fn bar_of(t: &Texture) -> Bar {
+    let mut cache = FRAMES.lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .entry(t.path.clone())
+        .or_insert_with(|| {
+            let l0 = &t.levels[0];
+            detect_frame(&l0.pixels, l0.width, l0.height)
+        })
+        .unwrap_or(BAR)
+}
+
 /// Fill colour (ours: the observed dark red, by eye).
 const FILL: [u8; 4] = [122, 18, 14, 255];
 
@@ -87,6 +234,7 @@ pub fn picture_rect(w: f32, h: f32) -> Rect {
 pub fn draw(ui: &Ui, picture: Option<TextureId>, progress: f32, (w, h): (u32, u32)) -> DrawList {
     let (w, h) = (w as f32, h as f32);
     let page = picture_rect(w, h);
+    let mut bar = BAR;
     let mut list = DrawList::default();
     list.cmds.push(DrawCmd::Fill {
         dst: Rect::new(0.0, 0.0, w, h),
@@ -96,6 +244,7 @@ pub fn draw(ui: &Ui, picture: Option<TextureId>, progress: f32, (w, h): (u32, u3
         && let Some(t) = ui.textures.get(id)
     {
         // The screen is the top 4:3 part of the texture.
+        bar = bar_of(t);
         let (tw, th) = (t.width() as f32, t.height() as f32);
         list.cmds.push(DrawCmd::Image {
             texture: id,
@@ -111,10 +260,10 @@ pub fn draw(ui: &Ui, picture: Option<TextureId>, progress: f32, (w, h): (u32, u3
     if p > 0.0 {
         list.cmds.push(DrawCmd::Fill {
             dst: Rect::new(
-                page.x + BAR.0 * s,
-                page.y + BAR.1 * s,
-                BAR.2 * s * p,
-                BAR.3 * s,
+                page.x + bar.0 * s,
+                page.y + bar.1 * s,
+                bar.2 * s * p,
+                bar.3 * s,
             ),
             color: FILL,
         });
@@ -133,5 +282,33 @@ mod tests {
         assert_eq!(r.x, 240.0);
         let r = picture_rect(1024.0, 1024.0);
         assert_eq!((r.w, r.h, r.y), (1024.0, 768.0, 128.0));
+    }
+
+    /// A grey picture with a light-outlined black frame (inside x 100..400, y 300..312).
+    fn synthetic(frame: (usize, usize, usize, usize)) -> Vec<u8> {
+        let (w, h) = (1024usize, 1024usize);
+        let mut px = vec![60u8; w * h * 4];
+        let (x0, y0, x1, y1) = frame;
+        for y in y0 - 2..=y1 + 2 {
+            for x in x0 - 2..=x1 + 2 {
+                let inside = (x0..=x1).contains(&x) && (y0..=y1).contains(&y);
+                let v = if inside { 0 } else { 220 };
+                px[(y * w + x) * 4..][..3].fill(v);
+            }
+        }
+        // Rows below the 4:3 screen are black and must not count.
+        px[768 * w * 4..].fill(0);
+        px
+    }
+
+    #[test]
+    fn detects_outlined_frame() {
+        let px = synthetic((100, 300, 399, 311));
+        assert_eq!(
+            detect_frame(&px, 1024, 1024),
+            Some((100.0, 300.0, 300.0, 12.0))
+        );
+        // No frame: a plain picture finds none.
+        assert_eq!(detect_frame(&vec![60; 1024 * 1024 * 4], 1024, 1024), None);
     }
 }

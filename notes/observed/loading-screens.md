@@ -62,6 +62,12 @@ Comparison with the manual: the manual notes only an intro video before the Main
 **New**: loading screens exist for start-up (with logo), for the Museum and for a patrol launch,
 and the patrol one shows the departure data.
 
+## Data cross-check (pictures, from the bytes)
+The empty bar frame is part of each loading picture, at a per-data-set place: stock lower left
+(canvas y ~0.90), OAE in the middle left (y ~0.49-0.54, user screenshot 2026-12-12: the fill
+must sit inside that frame, not at the stock place), GWX lower left, shorter than stock's.
+Rectangles per picture: `notes/formats/cfg.md`.
+
 ## Install state
 Nothing mod-related visible; the start-up screen shows the stock logo and a 2005 copyright line.
 
