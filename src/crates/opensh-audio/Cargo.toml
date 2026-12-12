@@ -1,0 +1,30 @@
+[package]
+name = "opensh-audio"
+description = "Sound playback: the original sound table, decoding, a real-time mixer with 3D sound, device and null backends (ADR 0018)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["device"]
+# Real audio output through cpal. Without it only the null and offline backends exist.
+device = ["dep:cpal"]
+
+[dependencies]
+opensh-formats.workspace = true
+opensh-vfs.workspace = true
+glam.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+lewton.workspace = true
+rtrb.workspace = true
+cpal = { workspace = true, optional = true }
+
+[dev-dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

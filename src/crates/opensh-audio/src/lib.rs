@@ -1,0 +1,39 @@
+//! Sound for OpenSH (ADR 0018, `documentation/audio.md`).
+//!
+//! Plays the original game's own sound files the way its sound table describes them
+//! (`notes/formats/sdl.md`): the table gives every sound a dotted name, a file, loop and 3D
+//! flags, volume, pitch, radii and a category.
+//!
+//! | Module | Purpose |
+//! |--------|---------|
+//! | [`bank`] | sound table + file index + lazy decode cache (`SoundBank`, `SoundDef`, `Bus`) |
+//! | [`pcm`] | decoded buffers; WAV (own reader) and Ogg Vorbis (`lewton`) decoding |
+//! | [`spatial`] | listener, distance attenuation, panning, Doppler, low-pass maths |
+//! | [`mixer`] | the real-time mixer and its command/event protocol |
+//! | [`audio`] | game-thread front end and backends (device, null, offline) |
+//! | [`speech`] | index of crew voice lines (not in the table) |
+//!
+//! Threads (ADR 0010): the game thread owns [`Audio`] and sends commands through a
+//! lock-free ring; the [`Mixer`] runs on the audio thread and never blocks, allocates or
+//! decodes; decoding happens on the game thread or on workers via [`SoundBank::preload`].
+
+mod error;
+
+pub mod audio;
+pub mod bank;
+#[cfg(feature = "device")]
+mod device;
+pub mod mixer;
+pub mod pcm;
+pub mod spatial;
+pub mod speech;
+
+pub use audio::{Audio, PlayParams};
+pub use bank::{Bus, MemoryFiles, SoundBank, SoundDef, SoundFiles, SoundId};
+#[cfg(feature = "device")]
+pub use device::DeviceOutput;
+pub use error::AudioError;
+pub use mixer::{Environment, Mixer, MixerSettings, VoiceId};
+pub use pcm::PcmBuffer;
+pub use spatial::Listener;
+pub use speech::SpeechIndex;

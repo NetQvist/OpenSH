@@ -1,7 +1,8 @@
 # Building
 
 Requirements: stable Rust >= 1.95 (x86-64, MSVC on Windows), a Vulkan-capable GPU/driver,
-Python 3 (repo tooling and hooks).
+Python 3 (repo tooling and hooks). Linux: the ALSA development package (`libasound2-dev` or
+`alsa-lib-devel`) for sound output (`opensh-audio`'s default `device` feature).
 
 After cloning: `git config core.hooksPath tools/git-hooks` (see `tools/README.md`).
 

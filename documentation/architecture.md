@@ -31,6 +31,7 @@ A crate depends only on crates in lower layers. `opensh-inspect` needs only laye
 | `opensh-app` | lib, layer 5 | shared application shell: logging setup, data roots (`--data` / `OPENSH_DATA`), screenshot writing (PNG/JPG), unit-to-scene import, renderer options from flags, F1 controls panel and overlay colours, the sea (wave grids on a worker thread or synchronous); the viewer uses it, the game switches over next |
 | `opensh-viewer` | bin | orbit and first-person cameras, F1 controls list, model search and swap; demo or data scene, headless `--screenshot` (PNG/JPG) or a winit window with orbit camera; plays model animation clips (`P`, `,`/`.`, `--anim`, `--anim-time`); the model at sea with wake, funnel smoke, fire and torpedo hits (`--ocean`, `--wake`, `--smoke`, `--fire`, `--hit`) |
 | `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `tga` (`--png` writes the decoded image) subcommands over the VFS; `crop` enlarges part of a screenshot (observation work, no data root) |
+| `opensh-audio` | lib, layer 3 | Sound engine (ADR 0018, `audio.md`): sound bank from the data's sound table (lazy decode, LRU byte budget), own real-time mixer in the device callback (voices, buses, 3D pan and attenuation from the table's radii, Doppler, environment/occlusion low-pass), device / null / offline backends, voice-line index; `play` example |
 | all others | lib / bin | planned |
 
 `opensh-formats` keeps the file-level model raw (ids, stored Euler angles, the original

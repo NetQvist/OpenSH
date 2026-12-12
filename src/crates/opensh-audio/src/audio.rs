@@ -1,0 +1,414 @@
+//! The game-thread front end: plays sounds from the bank, controls voices, the listener,
+//! buses and the environment, and owns the backend (device, null or offline).
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use glam::Vec3;
+
+use crate::AudioError;
+use crate::bank::{Bus, SoundBank, SoundDef, SoundId};
+use crate::mixer::{
+    Command, Environment, Event, Mixer, MixerLink, MixerSettings, Spatial, VoiceId, VoiceStart,
+};
+use crate::pcm::PcmBuffer;
+use crate::spatial::Listener;
+
+/// Per-play options; everything defaults to the table's values.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayParams {
+    /// Gain multiplier on top of the table's volume.
+    pub volume: f32,
+    /// Pitch multiplier on top of the table's pitch.
+    pub pitch: f32,
+    /// Source position for 3D sounds (ignored for non-3D table entries unless
+    /// `force_3d`); `None` plays at the listener.
+    pub position: Option<Vec3>,
+    /// Source velocity, m/s (Doppler).
+    pub velocity: Vec3,
+    /// Overrides the table's loop flag.
+    pub looping: Option<bool>,
+    /// Overrides the bus.
+    pub bus: Option<Bus>,
+    /// Fade-in seconds.
+    pub fade_in: f32,
+    /// Overrides "outside the hull" (default: 3D sounds are exterior).
+    pub exterior: Option<bool>,
+    /// Occlusion 0..1.
+    pub occlusion: f32,
+    /// Overrides the table's start delay (seconds).
+    pub delay: Option<f32>,
+    /// Positions a sound the table marks as non-3D.
+    pub force_3d: bool,
+    /// Plays a random one of the file's numbered variants ([`SoundBank::variants`]).
+    pub random_variant: bool,
+}
+
+impl Default for PlayParams {
+    fn default() -> Self {
+        PlayParams {
+            volume: 1.0,
+            pitch: 1.0,
+            position: None,
+            velocity: Vec3::ZERO,
+            looping: None,
+            bus: None,
+            fade_in: 0.0,
+            exterior: None,
+            occlusion: 0.0,
+            delay: None,
+            force_3d: false,
+            random_variant: false,
+        }
+    }
+}
+
+impl PlayParams {
+    /// Default parameters at a position.
+    pub fn at(position: Vec3) -> PlayParams {
+        PlayParams {
+            position: Some(position),
+            ..PlayParams::default()
+        }
+    }
+}
+
+enum Backend {
+    /// The caller owns the mixer and renders it.
+    Offline,
+    /// The mixer is advanced by [`Audio::update`] and its output discarded.
+    Null {
+        mixer: Box<Mixer>,
+        scratch: Vec<f32>,
+        carry: f64,
+    },
+    #[cfg(feature = "device")]
+    Device,
+}
+
+/// Sound playback for the game thread. Not shared between threads: one owner sends all
+/// commands (single-producer ring to the mixer).
+pub struct Audio {
+    bank: Arc<SoundBank>,
+    link: MixerLink,
+    backend: Backend,
+    sample_rate: u32,
+    next_id: u64,
+    rng: u64,
+    live: HashSet<VoiceId>,
+    finished: Vec<VoiceId>,
+}
+
+impl std::fmt::Debug for Audio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let backend = match self.backend {
+            Backend::Offline => "offline",
+            Backend::Null { .. } => "null",
+            #[cfg(feature = "device")]
+            Backend::Device => "device",
+        };
+        f.debug_struct("Audio")
+            .field("backend", &backend)
+            .field("sample_rate", &self.sample_rate)
+            .field("live_voices", &self.live.len())
+            .finish()
+    }
+}
+
+impl Audio {
+    fn with_link(bank: Arc<SoundBank>, link: MixerLink, backend: Backend, rate: u32) -> Audio {
+        Audio {
+            bank,
+            link,
+            backend,
+            sample_rate: rate,
+            next_id: 1,
+            rng: 0x9E37_79B9_7F4A_7C15,
+            live: HashSet::new(),
+            finished: Vec::new(),
+        }
+    }
+
+    /// Offline backend: the caller renders the returned mixer (tests, rendering to a file).
+    pub fn offline(bank: Arc<SoundBank>, settings: MixerSettings) -> (Audio, Mixer) {
+        let (mixer, link) = Mixer::new(settings);
+        let rate = mixer.sample_rate();
+        (Audio::with_link(bank, link, Backend::Offline, rate), mixer)
+    }
+
+    /// Null backend: no output; [`Audio::update`] advances the mixer by the elapsed time,
+    /// so voices end and events arrive as with a device (headless runs, servers).
+    pub fn null(bank: Arc<SoundBank>, settings: MixerSettings) -> Audio {
+        let (mixer, link) = Mixer::new(settings);
+        let rate = mixer.sample_rate();
+        let backend = Backend::Null {
+            mixer: Box::new(mixer),
+            scratch: vec![0.0; 2 * 4096],
+            carry: 0.0,
+        };
+        Audio::with_link(bank, link, backend, rate)
+    }
+
+    /// Opens the default output device. `buffer_frames` requests a device period (e.g.
+    /// 512); the device default is used if it is refused. Keep the returned
+    /// [`crate::DeviceOutput`] alive while sound should play.
+    #[cfg(feature = "device")]
+    pub fn open_device(
+        bank: Arc<SoundBank>,
+        settings: MixerSettings,
+        buffer_frames: Option<u32>,
+    ) -> Result<(Audio, crate::DeviceOutput), AudioError> {
+        let (out, link) = crate::device::open(settings, buffer_frames)?;
+        let rate = out.sample_rate;
+        Ok((Audio::with_link(bank, link, Backend::Device, rate), out))
+    }
+
+    /// Device output if one can be opened, otherwise the null backend (logged).
+    #[cfg(feature = "device")]
+    pub fn open_device_or_null(
+        bank: Arc<SoundBank>,
+        settings: MixerSettings,
+        buffer_frames: Option<u32>,
+    ) -> (Audio, Option<crate::DeviceOutput>) {
+        match Audio::open_device(bank.clone(), settings, buffer_frames) {
+            Ok((a, out)) => (a, Some(out)),
+            Err(e) => {
+                tracing::warn!(error = %e, "no audio device; sound is muted");
+                (Audio::null(bank, settings), None)
+            }
+        }
+    }
+
+    /// The sound bank.
+    pub fn bank(&self) -> &Arc<SoundBank> {
+        &self.bank
+    }
+
+    /// Output sample rate.
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Seeds the random volume/pitch variation (deterministic runs).
+    pub fn set_seed(&mut self, seed: u64) {
+        self.rng = seed | 1;
+    }
+
+    fn random(&mut self) -> f32 {
+        // xorshift64*: deterministic, no dependency.
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        let v = x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40;
+        v as f32 / (1u64 << 24) as f32 * 2.0 - 1.0 // -1..1
+    }
+
+    fn send(&mut self, cmd: Command) -> Result<(), AudioError> {
+        self.link
+            .commands
+            .push(cmd)
+            .map_err(|_| AudioError::QueueFull)
+    }
+
+    /// Plays a table sound by dotted name.
+    pub fn play(&mut self, name: &str, params: PlayParams) -> Result<VoiceId, AudioError> {
+        let id = self
+            .bank
+            .id(name)
+            .ok_or_else(|| AudioError::UnknownSound(name.to_string()))?;
+        self.play_id(id, params)
+    }
+
+    /// Plays a table sound by id (decodes it now if it is not cached).
+    pub fn play_id(&mut self, id: SoundId, params: PlayParams) -> Result<VoiceId, AudioError> {
+        let def = self
+            .bank
+            .def(id)
+            .cloned()
+            .ok_or_else(|| AudioError::UnknownSound(format!("#{}", id.0)))?;
+        let buffer = match (&def.path, params.random_variant) {
+            (Some(path), true) => {
+                let variants = self.bank.variants(path);
+                let pick = ((self.random() * 0.5 + 0.5) * variants.len() as f32) as usize;
+                self.bank
+                    .file_buffer(&variants[pick.min(variants.len() - 1)])?
+            }
+            _ => self.bank.buffer(id)?,
+        };
+        self.start(buffer, &def, params)
+    }
+
+    /// Plays any sound file by virtual path (e.g. a voice line) on a bus, with neutral
+    /// table values (full volume, 2D unless a position is given).
+    pub fn play_file(
+        &mut self,
+        path: &str,
+        bus: Bus,
+        params: PlayParams,
+    ) -> Result<VoiceId, AudioError> {
+        let buffer = self.bank.file_buffer(path)?;
+        let def = SoundDef {
+            name: path.to_string(),
+            path: Some(path.to_string()),
+            is_folder: false,
+            looping: false,
+            autoplay: false,
+            gain: 1.0,
+            gain_var: 0.0,
+            pitch: 1.0,
+            pitch_var: 0.0,
+            is_3d: params.position.is_some(),
+            doppler: 0.0,
+            min_radius: 10.0,
+            max_radius: 1000.0,
+            bus,
+            priority: 128,
+            delay: 0.0,
+        };
+        self.start(buffer, &def, params)
+    }
+
+    fn start(
+        &mut self,
+        buffer: Arc<PcmBuffer>,
+        def: &SoundDef,
+        p: PlayParams,
+    ) -> Result<VoiceId, AudioError> {
+        let gain = (def.gain + def.gain_var * self.random()).clamp(0.0, 1.0) * p.volume.max(0.0);
+        let pitch = (def.pitch + def.pitch_var * self.random()).max(0.05) * p.pitch.max(0.01);
+        let positional = def.is_3d || p.force_3d;
+        let spatial = match (positional, p.position) {
+            (true, Some(position)) => Some(Spatial {
+                position,
+                velocity: p.velocity,
+                min_radius: def.min_radius,
+                max_radius: def.max_radius,
+                doppler: def.doppler,
+            }),
+            _ => None,
+        };
+        let id = VoiceId(self.next_id);
+        self.next_id += 1;
+        let delay = p.delay.unwrap_or(def.delay).max(0.0);
+        let start = VoiceStart {
+            id,
+            buffer,
+            bus: p.bus.unwrap_or(def.bus),
+            gain,
+            pitch,
+            looping: p.looping.unwrap_or(def.looping),
+            delay_frames: (delay * self.sample_rate as f32) as u32,
+            fade_in: p.fade_in,
+            exterior: p.exterior.unwrap_or(spatial.is_some()),
+            spatial,
+            occlusion: p.occlusion,
+            priority: def.priority,
+        };
+        self.send(Command::Play(start))?;
+        self.live.insert(id);
+        Ok(id)
+    }
+
+    /// Stops a voice with a fade-out (seconds).
+    pub fn stop(&mut self, id: VoiceId, fade: f32) {
+        self.send_quiet(Command::Stop { id, fade });
+    }
+
+    /// Ramps a voice's volume (multiplier relative to full scale, not to the table value).
+    pub fn set_volume(&mut self, id: VoiceId, gain: f32, ramp: f32) {
+        self.send_quiet(Command::SetGain { id, gain, ramp });
+    }
+
+    /// Ramps a voice's pitch (playback-rate factor), e.g. engine revs by telegraph.
+    pub fn set_pitch(&mut self, id: VoiceId, pitch: f32, ramp: f32) {
+        self.send_quiet(Command::SetPitch { id, pitch, ramp });
+    }
+
+    /// Moves a 3D voice.
+    pub fn set_position(&mut self, id: VoiceId, position: Vec3, velocity: Vec3) {
+        self.send_quiet(Command::SetPosition {
+            id,
+            position,
+            velocity,
+        });
+    }
+
+    /// Sets a voice's occlusion 0..1.
+    pub fn set_occlusion(&mut self, id: VoiceId, amount: f32) {
+        self.send_quiet(Command::SetOcclusion { id, amount });
+    }
+
+    /// Moves the listener (camera).
+    pub fn set_listener(&mut self, listener: Listener) {
+        self.send_quiet(Command::SetListener(listener));
+    }
+
+    /// Sets the environment (inside hull / under water low-pass, speed of sound).
+    pub fn set_environment(&mut self, env: Environment) {
+        self.send_quiet(Command::SetEnvironment(env));
+    }
+
+    /// Ramps a bus volume (linear gain).
+    pub fn set_bus_volume(&mut self, bus: Bus, gain: f32, ramp: f32) {
+        self.send_quiet(Command::SetBusGain { bus, gain, ramp });
+    }
+
+    /// Ramps the master volume.
+    pub fn set_master_volume(&mut self, gain: f32, ramp: f32) {
+        self.send_quiet(Command::SetMasterGain { gain, ramp });
+    }
+
+    /// Stops all voices, or those of one bus, with a fade.
+    pub fn stop_all(&mut self, bus: Option<Bus>, fade: f32) {
+        self.send_quiet(Command::StopAll { bus, fade });
+    }
+
+    fn send_quiet(&mut self, cmd: Command) {
+        if self.send(cmd).is_err() {
+            tracing::warn!("audio command queue full; command dropped");
+        }
+    }
+
+    /// True while a voice has not reported its end.
+    pub fn is_playing(&self, id: VoiceId) -> bool {
+        self.live.contains(&id)
+    }
+
+    /// Number of voices not yet reported finished.
+    pub fn live_voices(&self) -> usize {
+        self.live.len()
+    }
+
+    /// Call once per frame: advances the null backend by `dt` seconds and collects voice
+    /// ends (see [`Audio::finished`]); releases finished buffers off the audio thread.
+    pub fn update(&mut self, dt: f32) {
+        if let Backend::Null {
+            mixer,
+            scratch,
+            carry,
+        } = &mut self.backend
+        {
+            let exact = dt.max(0.0) as f64 * self.sample_rate as f64 + *carry;
+            let mut frames = exact.floor() as usize;
+            *carry = exact - frames as f64;
+            while frames > 0 {
+                let n = frames.min(scratch.len() / 2);
+                mixer.render(&mut scratch[..2 * n], 2);
+                frames -= n;
+            }
+        }
+        self.finished.clear();
+        while let Ok(Event::Finished { id, buffer }) = self.link.events.pop() {
+            drop(buffer);
+            self.live.remove(&id);
+            self.finished.push(id);
+        }
+    }
+
+    /// Voices that ended since the previous [`Audio::update`].
+    pub fn finished(&self) -> &[VoiceId] {
+        &self.finished
+    }
+}

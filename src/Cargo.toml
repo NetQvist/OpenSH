@@ -20,6 +20,7 @@ opensh-ocean = { path = "crates/opensh-ocean" }
 opensh-sim = { path = "crates/opensh-sim" }
 opensh-app = { path = "crates/opensh-app" }
 opensh-ui = { path = "crates/opensh-ui" }
+opensh-audio = { path = "crates/opensh-audio" }
 # External crates (licences must be GPL-3-compatible, ADR 0002)
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
@@ -33,6 +34,10 @@ clap = { version = "4", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"
+# Audio (ADR 0018)
+cpal = "0.18"
+lewton = { version = "0.10", default-features = false, features = ["ogg"] }
+rtrb = "0.4"
 
 [profile.dev.package."*"]
 opt-level = 2

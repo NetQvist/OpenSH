@@ -5,7 +5,7 @@
 | **Status** | Confirmed for the container (all 1008 records in 3 files parse to the byte with no leftovers); Likely for field meanings (inferred from names, value ranges and file references). |
 | **Provenance** | Bytes of the three `.sdl` files, cross-checked against the contents of `data/Sound/` in each data set. No documentation used. |
 | **Files** | One per data set: `data/Sound/<abbreviation>.sdl` (the stem is the original game's abbreviation, so the name is not written here). Stock 77 617 bytes / 264 records; OAE 127 353 / 437; GWX 90 156 / 307. |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh_formats::sdl::SoundTable` (record tree, lookup by name, unknown keys kept); played by `opensh-audio` (`documentation/audio.md`). Real-data test `real_sdl_all_tables` confirms the counts below on all three sets. |
 
 ## Layout
 
@@ -82,6 +82,52 @@ record `Menu.Music.Track1` (all three sets) has `WaveName` = a relative path wit
 (`Music/<file>.ogg`), so `WaveName` may be a path relative to `data/Sound/` and the extension is
 not always `.wav` (stock: 259 `.wav`, 1 `.ogg`, 4 without extension). Stock has 37 of 211 top-level `.wav` files that no record
 references.
+
+### Values per category and priority (from the parser, 2026-12-12)
+
+Counts over leaf records (`IsFolder=0`); meanings Likely, from the names in each group:
+
+| `Category` | Stock | OAE | GWX | Records |
+|-----------:|------:|----:|----:|---------|
+| 0 | 2 | 2 | 2 | `Music.Gramophone`, `Music.AudioTrack01` (music) |
+| 2 | 5 | 5 | 5 | `Ambient.OceanSkyline`, `…Light`, `Ambient.Hydrophone`, `Ambient.Interior`, `Ambient.Underwater` (background beds) |
+| 3 | 1 | 1 | 1 | `Speech.Voice` (speech; `WaveName` = `ignored`) |
+| 4 | 211 | 358 | 244 | everything else (generic effects) |
+| 5 | 2 | 6 | 2 | `Fire.ShipFire`, `Fire.ShipFireBig`; OAE adds four flare-launch records |
+| 6 | 0 | 8 | 0 | OAE only: `Particles.WaterSplash*` and their `_hyd` versions |
+
+Other `Ambient.*` records (wind, rain, harbour) use category 4. `Priority` over leaves:
+stock 1 ×87 / 128 ×134; OAE 1 ×124 / 128 ×256; GWX 1 ×97 / 128 ×157. Menu, aircraft and
+ambient-animation sounds tend to have 1, ship, submarine, weapon and explosion sounds 128;
+which value wins is Unknown.
+
+The five stock leaves without a file (GWX: the first four only, it ships the fifth file) are `Speech.Voice`
+(`ignored`), `Music.AudioTrack01` (`M`), `Interior.Playlist.DepthCranks` (`none`),
+`Music.Gramophone` (`Gramophone`, the name of the sub-folder that holds the one `.mp3`) and
+`Animations.Fanfara02` (a `.wav` name not shipped). Name suffixes recur across groups:
+`_hyd` records (hydrophone versions) are non-3D with large radii, `_int`/`_ext` pairs exist
+for inside/outside the hull.
+
+### Sound files the table does not reference
+
+- Stock has 37 top-level `.wav` files no record names. Most continue a numbered series of
+  which the table names one file (e.g. a seagull sound `_0` in the table, `_1`..`_6` not;
+  `ShipSiren_01` vs `_02`..`_05`; nine numbered bullet-spark files), plus four
+  `Creaks_Level1`..`Creaks_Level4` files (Likely hull creaks by depth: the table's
+  `Interior.Playlist.DepthCranks` record points to `none`), door-closing sounds, a
+  bad-weather wave loop and a few one-offs. Whether the original picks random variants
+  of a series is Unknown.
+- Voice lines: `data/Sound/Speech/<n>/` (stock: folders 1-9, 1101-1103 files each) and
+  `Speech_En/<n>/` hold `.ogg` files named `<Role>_<Mood>_<Line>.ogg`: a three-letter role
+  code (`ChE`, `NaO`, `RaM`, `SoM`, `WaO`, `WeO`, and 12 `Ono…` files that do not follow
+  the pattern), a mood letter `K`, `P` or `S` (about a third each; meaning Unknown) and the
+  spoken text with `_` for spaces (`…_Contact`, `…_Tube_3_ready_sir`). Digits `0`-`9` exist
+  as lines with and without an `_end` suffix (Likely for reading out numbers, the last
+  digit with the closing intonation). A few files are crowd sounds (`Cheers01`,
+  `Coughing01`, `Screams01` …). Role lines per set (parser count over all 9 sets): stock
+  9803, OAE 9900, GWX 9804. The role codes match the message-log prefixes `SO`, `WE`, `CE`
+  (`notes/observed/hud.md`). Confidence: Likely (file names only).
+- `data/Sound/Music/` holds the music `.ogg` files and a `music.cfg` (not yet analysed).
 
 ## Stock vs OAE vs GWX
 

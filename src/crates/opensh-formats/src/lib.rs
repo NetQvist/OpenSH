@@ -13,6 +13,7 @@
 //! | [`scene`] | 3D scene records in the container (meshes, materials, nodes, …) | `dat.md` |
 //! | [`controllers`] | typed controller property trees | `controllers.md` |
 //! | [`menu`] | 2D interface layout and menu string tables | `menu-ini.md` |
+//! | [`sdl`] | Sound definition table (sound records, loop, 3D, radii, volume) | `sdl.md` |
 //! | [`off`] | bitmap fonts | `off.md` |
 //! | [`rl`] | terrain run-length data | `rl.md` |
 //! | [`raw`] | raw terrain/height data | `raw.md` |
@@ -30,6 +31,7 @@ pub mod off;
 pub mod raw;
 pub mod rl;
 pub mod scene;
+pub mod sdl;
 pub mod text;
 pub mod tga;
 

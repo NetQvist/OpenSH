@@ -12,6 +12,8 @@ described in `notes/formats/`; docs here link there rather than repeating them.
 | `decisions/` | Architecture decision records. |
 | `rendering.md` | Renderer design, passes, viewer. |
 | `world.md` | `opensh-world`: terrain database, heights, coastlines, sea regions. |
+| `ui.md` | The 2D interface crate: layout file, page placement (ADR 0008), draw list, rasterizer. |
+| `audio.md` | The sound engine: sound bank, mixer, 3D sound, event → sound mapping for the game. |
 | `game.md` | The `opensh` executable: the playable slice, threads, controls, HUD, headless scripts. |
 | `simulation.md` | Simulation core contract and systems (physics, weapons, damage, sensors, missions, AI); value sources. |
 | `ocean.md` | Ocean wave model (`opensh-ocean`): spectrum, cascades, simulation queries, render inputs. |
