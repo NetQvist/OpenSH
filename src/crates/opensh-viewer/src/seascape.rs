@@ -110,6 +110,10 @@ impl SeaSettings {
     }
 
     /// The wind relative to the ship (m/s, render frame).
+    pub fn wind_vector(&self) -> Vec3 {
+        self.relative_wind()
+    }
+
     fn relative_wind(&self) -> Vec3 {
         let w = compass_xz(self.wind_heading.to_radians()) * self.wind.max(0.0);
         let ship = DVec2::new(0.0, -self.speed());
@@ -330,6 +334,8 @@ pub struct SeaView {
     instances: Vec<DrawInstance>,
     /// A sinking ship (`--sink`).
     pub sink: Option<Sinking>,
+    /// A gun action (`--gunfire`).
+    pub gunfire: Option<crate::gunfire::Gunfire>,
     /// The renderer holds ships ([`Renderer::set_ships`]).
     ships_set: bool,
     /// The sink's data sprites were handed to the renderer.
@@ -359,6 +365,7 @@ impl SeaView {
             effects_set: false,
             instances: Vec::new(),
             sink: None,
+            gunfire: None,
             ships_set: false,
             sprites_applied: false,
         }
@@ -371,7 +378,10 @@ impl SeaView {
 
     /// True if anything at sea is shown.
     pub fn active(&self) -> bool {
-        self.settings.any() || !self.hits.is_empty() || self.sink.is_some()
+        self.settings.any()
+            || !self.hits.is_empty()
+            || self.sink.is_some()
+            || self.gunfire.is_some()
     }
 
     /// True if [`SeaView::prepare`] must run (something is shown, or the renderer still
@@ -435,6 +445,13 @@ impl SeaView {
         } else if self.effects_set {
             renderer.set_effects(None);
             self.effects_set = false;
+        }
+        if let Some(gun) = self.gunfire.as_mut() {
+            gun.apply_sprites(renderer);
+            let script = gun.script(clock, crate::gunfire::sea_fn(grids, origin));
+            renderer.set_combat(Some(&script.frame()));
+            gun.set = true;
+            done.effects = true;
         }
         let hide = self.ground.filter(|_| self.settings.ocean);
         self.instances.clear();

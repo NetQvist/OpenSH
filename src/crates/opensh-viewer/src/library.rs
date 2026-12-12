@@ -32,6 +32,8 @@ pub struct LoadedModel {
     pub ground: Option<usize>,
     /// Hull halves, debris and sprites for `--sink` (`None` otherwise).
     pub sink: Option<SinkParts>,
+    /// Data sprites for `--gunfire` (empty otherwise).
+    pub gun_sprites: crate::gunfire::GunSprites,
 }
 
 impl LoadedModel {
@@ -50,6 +52,7 @@ impl LoadedModel {
             anim: None,
             ground,
             sink: None,
+            gun_sprites: Vec::new(),
         }
     }
 }
@@ -80,6 +83,8 @@ pub struct ModelLoader {
     options: UnitOptions,
     /// Load units for `--sink` (hull halves, debris, sprites).
     sink: bool,
+    /// Look up the gun effects' sprites for `--gunfire`.
+    gunfire: bool,
 }
 
 impl ModelLibrary {
@@ -105,6 +110,7 @@ impl ModelLibrary {
                     ..UnitOptions::default()
                 },
                 sink: args.sink.is_some(),
+                gunfire: args.gunfire,
             },
         }))
     }
@@ -135,6 +141,7 @@ impl ModelLoader {
                 anim: None,
                 ground: None,
                 sink: Some(parts),
+                gun_sprites: Vec::new(),
             });
         }
         let start = Instant::now();
@@ -160,12 +167,18 @@ impl ModelLoader {
             hull.funnels,
             hull.fire
         );
+        let gun_sprites = if self.gunfire {
+            crate::gunfire::load_sprites(&self.vfs, &mut self.cache)
+        } else {
+            Vec::new()
+        };
         Ok(LoadedModel {
             scene,
             anim,
             hull,
             ground: None,
             sink: None,
+            gun_sprites,
         })
     }
 }

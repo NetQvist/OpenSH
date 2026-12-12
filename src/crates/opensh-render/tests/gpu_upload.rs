@@ -95,6 +95,26 @@ fn gpu_upload_large_scene_in_short_steps() {
     );
     assert_eq!(scene.instances.len(), 4000);
     assert!(steps.len() > 5, "several steps, got {}", steps.len());
+    r.release_scene(scene);
+}
+
+/// Timing tier (`instructions/testing.md`, "stress"): every step of a large upload stays
+/// short. Run with `-- --ignored`.
+#[test]
+#[ignore]
+fn stress_upload_steps_are_short() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = renderer() else { return };
+    let mut up = SceneUpload::prepare(harbour_sized_scene()).unwrap();
+    let budget = Duration::from_micros(1500);
+    let mut worst = Duration::ZERO;
+    let scene = loop {
+        let (scene, step) = r.step_scene_upload(&mut up, budget).unwrap();
+        worst = worst.max(step.elapsed);
+        if let Some(s) = scene {
+            break s;
+        }
+    };
     assert!(
         worst < Duration::from_millis(4),
         "worst step {worst:?} over 4 ms"

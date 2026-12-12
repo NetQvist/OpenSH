@@ -381,7 +381,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);
         assert_eq!(
             std::mem::size_of::<crate::effects::particles::ParticleRaw>(),
-            96
+            112
         );
         assert_eq!(
             std::mem::size_of::<crate::effects::wake::WakeUniforms>(),

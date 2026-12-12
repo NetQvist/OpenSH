@@ -803,6 +803,9 @@ impl App {
                     s.fire_anchor = hull.fire;
                     self.sea.sprites_applied = false;
                 }
+                if let Some(g) = self.sea.gunfire.as_mut() {
+                    g.set_hull(&hull);
+                }
                 self.sea.hull = hull;
                 self.sea.ground = ground;
                 self.sea.hits.clear();

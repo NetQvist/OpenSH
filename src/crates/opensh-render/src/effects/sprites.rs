@@ -9,7 +9,7 @@ use super::hash_triple;
 /// Edge of each particle sprite (texels).
 pub(crate) const SPRITE_SIZE: u32 = 128;
 /// Sprite layers, in the order of [`SpriteLayer`].
-pub(crate) const SPRITE_LAYERS: u32 = 4;
+pub(crate) const SPRITE_LAYERS: u32 = 5;
 /// Edge of the procedural foam pattern (texels; tiles seamlessly).
 pub(crate) const FOAM_SIZE: u32 = 256;
 
@@ -24,6 +24,9 @@ pub(crate) enum SpriteLayer {
     Flame = 2,
     /// A cluster of small air bubbles.
     Bubble = 3,
+    /// A smooth hot glow (gaussian falloff, no noise): muzzle flashes, tracers, sparks,
+    /// bombs and propeller blur.
+    Glow = 4,
 }
 
 impl SpriteLayer {
@@ -136,6 +139,12 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                         let keep = smooth(((keep - 0.25) * 2.5).clamp(0.0, 1.0));
                         let a = fall * (0.9 * ring + 0.45 * fill) * keep;
                         (0.6 + 0.4 * ring, a.min(1.0))
+                    }
+                    4 => {
+                        // Glow: a gaussian core inside a soft halo (stretched, it is a
+                        // tracer line; round, a flash).
+                        let g = (-r * r * 7.0).exp();
+                        (0.9, (0.15 * (1.0 - r * r).max(0.0) + g).min(1.0))
                     }
                     _ => {
                         // Flame: a tongue narrowing upwards (v = 0 is the top), with

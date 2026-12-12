@@ -426,3 +426,175 @@ fn stress_render_sinking_cost() {
         off.0, off.1, on.0, on.1, s.effect_particles
     );
 }
+
+/// Cost of a busy gun action (`documentation/rendering.md`, "Gunfire and air combat"): 30
+/// recent muzzle flashes, 24 tracers, 12 splashes, 12 flak bursts, a bomb stick, propeller
+/// discs, a burning aircraft and a crash, 1920×1080 over the sea.
+#[test]
+#[ignore]
+fn stress_render_combat_cost() {
+    use glam::{DVec2, Vec3};
+    use opensh_render::camera::Camera;
+    use opensh_render::sky::sun_direction;
+    use opensh_render::{
+        Burst, BurstKind, CombatFrame, Crash, FallingStore, Lighting, MuzzleFlash, OceanCascade,
+        OceanFrame, PropDisc, SceneDesc, ShellVisual, SkyDesc, SmokeTrail, StoreKind,
+    };
+    let mut r = match Renderer::new(RendererOptions::default()) {
+        Ok(r) => r,
+        Err(RenderError::NoAdapter(why)) => {
+            eprintln!("skipping: {why}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let sea = opensh_ocean::SeaState::wind(6.0, DVec2::new(0.8, -0.6));
+    let grids = opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1)
+        .unwrap()
+        .evaluate(100.0, 8);
+    r.set_ocean(Some(&OceanFrame {
+        cascades: grids
+            .cascades
+            .iter()
+            .map(|c| OceanCascade {
+                patch_size: c.patch_size,
+                resolution: c.resolution as u32,
+                displacement: &c.displacement,
+                derivatives: &c.derivatives,
+            })
+            .collect(),
+        origin: DVec2::ZERO,
+        sea_level: 0.0,
+        wind_speed: 6.0,
+    }))
+    .unwrap();
+    let now = 500.0;
+    let flashes: Vec<MuzzleFlash> = (0..30)
+        .map(|i| MuzzleFlash {
+            position: Vec3::new(-6.0 + 0.4 * i as f32, 5.0, -20.0),
+            direction: Vec3::new(0.2, 0.15, -1.0),
+            fired: now - 0.2 * i as f64,
+            calibre: if i % 10 == 0 { 0.088 } else { 0.02 },
+            seed: i,
+        })
+        .collect();
+    let shells: Vec<ShellVisual> = (0..24)
+        .map(|i| ShellVisual {
+            origin: Vec3::new(0.0, 5.0, -20.0),
+            end: Vec3::new(-100.0 + 12.0 * i as f32, 120.0, -500.0),
+            fired: now - 0.9 + 0.03 * i as f64,
+            impact: now + 0.5 + 0.03 * i as f64,
+            calibre: 0.02,
+            tracer: true,
+            seed: i,
+        })
+        .collect();
+    let mut bursts: Vec<Burst> = (0..12)
+        .map(|i| Burst {
+            kind: BurstKind::Splash,
+            position: Vec3::new(-80.0 + 15.0 * i as f32, 0.0, -300.0 - 10.0 * i as f32),
+            time: now - 0.5 * i as f64,
+            size: if i % 3 == 0 { 0.088 } else { 0.02 },
+            seed: i,
+        })
+        .collect();
+    bursts.extend((0..12).map(|i| Burst {
+        kind: BurstKind::Flak,
+        position: Vec3::new(-60.0 + 12.0 * i as f32, 110.0, -350.0),
+        time: now - 0.7 * i as f64,
+        size: 0.088,
+        seed: 40 + i,
+    }));
+    let stores: Vec<FallingStore> = (0..4)
+        .map(|i| FallingStore {
+            kind: StoreKind::Bomb,
+            position: Vec3::new(30.0, 80.0 - 5.0 * i as f32, -200.0 - 18.0 * i as f32),
+            velocity: Vec3::new(0.0, -40.0, -120.0),
+            length: 2.0,
+            diameter: 0.45,
+        })
+        .collect();
+    let props: Vec<PropDisc> = (0..4)
+        .map(|i| PropDisc {
+            hub: Vec3::new(-100.0 + 60.0 * i as f32, 90.0, -400.0),
+            axis: Vec3::NEG_Z,
+            radius: 1.8,
+            strength: 1.0,
+        })
+        .collect();
+    let trails = [SmokeTrail {
+        position: Vec3::new(120.0, 70.0, -400.0),
+        velocity: Vec3::new(-20.0, -25.0, -60.0),
+        size: 20.0,
+        density: 1.0,
+        burning: true,
+        falling: true,
+        seed: 1,
+    }];
+    let crashes = [Crash {
+        position: Vec3::new(-150.0, 0.0, -450.0),
+        time: now - 6.0,
+        size: 20.0,
+        seed: 9,
+    }];
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(200.0, 45.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    let cam = Camera::look_at(
+        Vec3::new(0.0, 12.0, 20.0),
+        Vec3::new(0.0, 40.0, -350.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    let frame = scene.frame(cam);
+    let time = |r: &mut Renderer, on: bool| {
+        let combat = CombatFrame {
+            time: now,
+            wind: Vec3::new(6.0, 0.0, -2.0),
+            flashes: &flashes,
+            shells: &shells,
+            bursts: &bursts,
+            stores: &stores,
+            props: &props,
+            trails: &trails,
+            crashes: &crashes,
+        };
+        r.set_combat(on.then_some(&combat));
+        r.render_image(&frame, 1920, 1080).unwrap();
+        let n: u32 = 50;
+        let mut cpu = 0;
+        let t = Instant::now();
+        for _ in 0..n {
+            r.render_image(&frame, 1920, 1080).unwrap();
+            cpu += r.last_frame_stats().cpu_micros;
+        }
+        (
+            t.elapsed().as_secs_f64() * 1e3 / f64::from(n),
+            cpu / u64::from(n),
+        )
+    };
+    let (mut off, mut on) = ((f64::MAX, 0), (f64::MAX, 0));
+    for _ in 0..3 {
+        let o = time(&mut r, false);
+        let a = time(&mut r, true);
+        if o.0 < off.0 {
+            off = o;
+        }
+        if a.0 < on.0 {
+            on = a;
+        }
+    }
+    eprintln!(
+        "1920x1080, frame + readback (CPU record): no combat {:.3} ms ({} µs), busy gun action \
+         {:.3} ms ({} µs); {} particles",
+        off.0,
+        off.1,
+        on.0,
+        on.1,
+        r.last_frame_stats().effect_particles
+    );
+}

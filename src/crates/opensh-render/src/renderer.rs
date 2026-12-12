@@ -12,6 +12,7 @@ use crate::batch::{DrawItem, PassKind, PipelineKey, build_batches};
 use crate::bloom::{BloomSettings, chain_levels};
 use crate::bounds::Aabb;
 use crate::camera::Camera;
+use crate::combat::{self, CombatFrame, CombatState};
 use crate::context::{AdapterSummary, ContextOptions, GpuContext};
 use crate::effects::wake::{self, WakeUniforms};
 use crate::effects::{
@@ -249,6 +250,8 @@ pub struct Renderer {
     effects_settings: EffectsSettings,
     /// Damaged ships of the following frames ([`Self::set_ships`]).
     ships: ShipsState,
+    /// Gunfire and air combat of the following frames ([`Self::set_combat`]).
+    combat: CombatState,
     meshes: Slots<MeshKind, GpuMesh>,
     textures: Slots<TextureKind, GpuTexture>,
     materials: Slots<MaterialKind, GpuMaterial>,
@@ -368,6 +371,7 @@ impl Renderer {
             effects: EffectsState::default(),
             effects_settings: EffectsSettings::default(),
             ships: ShipsState::default(),
+            combat: CombatState::default(),
             meshes: Slots::default(),
             textures: Slots::default(),
             materials: Slots::default(),
@@ -632,6 +636,15 @@ impl Renderer {
     /// and `wakes` switch the particles and the sea patches as for [`Self::set_effects`].
     pub fn set_ships(&mut self, frame: Option<&ShipsFrame<'_>>) {
         self.ships = frame.map(ShipsState::from_frame).unwrap_or_default();
+    }
+
+    /// Sets (or with `None` clears) the gunfire and air combat of every following frame
+    /// (call every frame; `documentation/rendering.md`, "Gunfire and air combat"): muzzle
+    /// flashes, tracers, splashes, flak bursts, falling stores, propeller discs, smoking
+    /// aircraft and crashes, each a function of its start time and the frame's clock.
+    /// [`EffectsSettings::particles`] switches them (and their flashes' light) off.
+    pub fn set_combat(&mut self, frame: Option<&CombatFrame<'_>>) {
+        self.combat = frame.map(CombatState::from_frame).unwrap_or_default();
     }
 
     /// Replaces a particle sprite with a texture (e.g. the data's smoke, flame or bubble
@@ -1278,7 +1291,7 @@ impl Renderer {
             (WakeUniforms::default(), 0)
         };
         // Damaged ships: their fires, bubbles, sea patches, lights and wet hulls.
-        let ships = if self.ships.is_empty() {
+        let mut ships = if self.ships.is_empty() {
             sinking::Derived::default()
         } else {
             let level = if ocean {
@@ -1295,6 +1308,25 @@ impl Renderer {
         }
         self.ocean
             .write_wakes(queue, &wake_uniforms, wakes + patches);
+        // Gunfire and air combat: particle groups, and flashes among the fires' lights.
+        let combat = if fx.particles && !self.combat.is_empty() {
+            let view = combat::View {
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / height as f32,
+            };
+            combat::derive(&self.combat, fx.particle_density, &view)
+        } else {
+            combat::Derived::default()
+        };
+        if !combat.lights.is_empty() {
+            ships.lights.extend(combat.lights.iter().copied());
+            ships.lights.sort_by(|a, b| {
+                a.position
+                    .distance(camera.position)
+                    .total_cmp(&b.position.distance(camera.position))
+            });
+            ships.lights.truncate(sinking::MAX_SHIP_LIGHTS);
+        }
         let particles = if fx.particles {
             // One clock: the ships' when set (the game passes the same time to both).
             let time = if self.ships.is_empty() {
@@ -1302,11 +1334,12 @@ impl Renderer {
             } else {
                 self.ships.time
             };
-            particles::build(
+            particles::build_with(
                 &self.effects,
                 time,
                 &ships.smoke,
                 &ships.particles,
+                &combat.groups,
                 fx.particle_density,
                 camera.position,
                 lighting,

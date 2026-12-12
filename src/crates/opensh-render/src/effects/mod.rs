@@ -34,6 +34,8 @@ pub enum EffectSprite {
     Flame,
     /// Air bubbles under water.
     Bubbles,
+    /// Hot glow of muzzle flashes, tracers and sparks ("Gunfire and air combat").
+    Glow,
 }
 
 impl EffectSprite {
@@ -43,6 +45,7 @@ impl EffectSprite {
             Self::Spray => sprites::SpriteLayer::Spray as u32,
             Self::Flame => sprites::SpriteLayer::Flame as u32,
             Self::Bubbles => sprites::SpriteLayer::Bubble as u32,
+            Self::Glow => sprites::SpriteLayer::Glow as u32,
         }
     }
 }

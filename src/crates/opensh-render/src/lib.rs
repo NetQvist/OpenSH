@@ -13,6 +13,7 @@
 //! | [`ocean`] | Sea surface input ([`OceanFrame`]) and quality settings |
 //! | [`terrain`] | Terrain height tiles ([`TerrainTileDesc`]), ground textures ([`TerrainLook`]), draw list ([`TerrainFrame`]) |
 //! | [`effects`] | Wakes, explosions, water columns, smoke and fire ([`EffectsFrame`]) |
+//! | [`combat`] | Gunfire and air combat: muzzle flashes, tracers, splashes, flak, falling bombs, propeller discs, crashes ([`CombatFrame`]) |
 //! | [`sinking`] | Damaged, burning and sinking ships: hull halves, fire light, foam, bubbles, oil, debris ([`ShipsFrame`]) |
 //! | [`weather`] | Fog, clouds, rain and snow ([`Weather`]), moon and stars ([`NightSky`]), mission weather mapping |
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
@@ -51,6 +52,7 @@ mod upload;
 pub mod bloom;
 pub mod bounds;
 pub mod camera;
+pub mod combat;
 pub mod demo;
 pub mod effects;
 pub mod exposure;
@@ -71,6 +73,10 @@ pub mod weather;
 pub use bloom::BloomSettings;
 pub use bounds::Aabb;
 pub use camera::{Camera, FlyCamera, Orbit};
+pub use combat::{
+    Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, ShellVisual,
+    SmokeTrail, StoreKind,
+};
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
 pub use effects::{
     EffectSprite, EffectsFrame, EffectsSettings, PointEffect, PointEffectKind, SmokeEmitter,

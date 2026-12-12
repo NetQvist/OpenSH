@@ -37,6 +37,8 @@ struct Instance {
     @location(3) through_layer: vec4<f32>,
     @location(4) inscatter_soft: vec4<f32>,
     @location(5) light: vec4<f32>,
+    // xyz: half-length vector of a stretched billboard (tracers, bombs); zero = round.
+    @location(6) streak: vec4<f32>,
 };
 
 struct VsOut {
@@ -61,12 +63,31 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     let sn = sin(angle);
     let rc = vec2<f32>(c.x * cs - c.y * sn, c.x * sn + c.y * cs);
     let size = inst.center_size.w;
-    let world = inst.center_size.xyz
+    var world = inst.center_size.xyz
         + (fx.camera_right.xyz * rc.x + fx.camera_up.xyz * rc.y) * (0.5 * size);
+    var corner = rc;
+    if dot(inst.streak.xyz, inst.streak.xyz) > 0.0 {
+        // Stretched: along the axis by its half length, across it (facing the camera) by
+        // half the size. A streak seen end-on shrinks to a round dot.
+        let axis = inst.streak.xyz;
+        let view = normalize(inst.center_size.xyz - frame.camera_pos.xyz);
+        var across = cross(axis, view);
+        let len = length(across);
+        if len > 1e-5 {
+            across = across / len;
+        } else {
+            across = fx.camera_right.xyz;
+        }
+        // The quad's length is at least its width on screen (an end-on streak is a dot).
+        let up = normalize(cross(across, view));
+        let along = axis * c.y + up * (c.y * 0.5 * size);
+        world = inst.center_size.xyz + along + across * c.x * (0.5 * size);
+        corner = c;
+    }
     var out: VsOut;
     out.clip = frame.view_proj * vec4<f32>(world, 1.0);
     out.world = world;
-    out.corner = rc;
+    out.corner = corner;
     out.uv = vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
     out.albedo_opacity = inst.albedo_opacity;
     out.emissive_size = vec4<f32>(inst.emissive_rotation.xyz, size);

@@ -542,6 +542,92 @@ own fire texture, smoke shadows, hull damage decals and holes, the camera follow
 sinking ship under water (visibility under water is short; a sunk hull fades within about
 40 m), and the debris library's pieces sorted by ship type.
 
+## Gunfire and air combat
+
+Module `combat` (`opensh-render/src/combat.rs`): muzzle flashes, tracers, shell splashes,
+flak bursts, hits, falling bombs and depth charges, propeller discs, smoking aircraft and
+crashes into the sea. Stateless like "Sinking ships": every event carries the clock time it
+began and each particle is a closed-form function of its age and seeded numbers.
+
+```rust
+renderer.set_combat(Some(&CombatFrame {
+    time, wind,                       // the effects clock (sim seconds), wind at 10 m
+    flashes: &[MuzzleFlash { position, direction, fired, calibre, seed }],
+    shells:  &[ShellVisual { origin, end, fired, impact, calibre, tracer, seed }],
+    bursts:  &[Burst { kind: Splash | Flak | Hit, position, time, size, seed }],
+    stores:  &[FallingStore { kind: Bomb | DepthCharge, position, velocity, length, diameter }],
+    props:   &[PropDisc { hub, axis, radius, strength }],
+    trails:  &[SmokeTrail { position, velocity, size, density, burning, falling, seed }],
+    crashes: &[Crash { position, time, size, seed }],
+}));
+```
+
+| Effect | How |
+|--------|-----|
+| Muzzle flash | 25 ms flash (a glow and a stretched jet along the barrel, radiance up to 300, so bloom and the exposure react) and 5 powder-smoke puffs thrown forward, drifting with the wind (7 s). Scaled by `calibre / 0.088`. A point light (900 s² at the start, decaying in 25 ms) lights hulls, sea and smoke at night. |
+| Tracer | Only for `tracer` shells: a stretched streak (50 ms of flight, 2-40 m) with a bright head on the ballistic path through `origin` and `end` (constant horizontal speed, gravity bending it), red-orange, min. 2 px wide at any distance, and a thin 1 s smoke trail of puffs every 60 ms. Non-tracer shells draw nothing; the sim's `guns.shells` fired/impact ticks give `fired`/`impact`. |
+| Splash | The library's shell splash (`water_column`, spray, mist, base surge) with strength `(size/0.1)^3.6` clamped to 8: about 15 m high for 8.8 cm, 3 m for 2 cm, 36 m at most for a bomb or depth charge (*guess*). Position on the sea surface. 12 s (shorter when small). |
+| Flak burst | 7 black puffs expanding for 0.15 s to a radius `6 m·√(size/0.088)` (2-10 m), 14 s, drifting up and with the wind, a 20 ms orange flash and a light (4000, decaying). |
+| Hit | A flash, 6 ballistic sparks (short streaks), 3 dark smoke puffs, 4 s, with a short light. |
+| Falling store | A dark streak along the velocity (`length` × `diameter`), lit like a particle; `FallingStore::pose()` gives the model transform for a game that draws the real model instead (then leave the store out). |
+| Propeller disc | 10 radial wedges (stretched, soft) making a translucent disc; the wedge width follows how face-on the disc is, so it thins to a line edge-on. |
+| Smoking aircraft | Puffs every 0.1 s placed where the aircraft was (`falling`: free fall, so the trail curves), grey when only smoking, black when `burning` or falling; flames and a flickering light when burning. |
+| Crash | Water column (about half the span high), a fireball and black smoke (library explosion at `(size/30)^3`), burning fuel on the water for 45 s (flames, a smoke column, a light, a brief blast light). 60 s. |
+
+Additive API only: `EffectsFrame`, `ShipsFrame` and `FrameDesc` are unchanged. A frame with no
+combat, an empty one, `set_combat(None)` or `EffectsSettings::OFF` is byte-identical to a
+frame without it (`gpu_combat_empty_and_off_leave_frames_unchanged`). Caps (nearest to the
+camera kept): 64 flashes, 128 shells, 128 bursts, 64 stores, 32 props, 16 trails, 8 crashes;
+`particle_density` scales counts. Particles share the effects pass (16,384 in all). Light
+list: flashes, flak, hits, burning aircraft and crash fires join the ship fires' point
+lights, which stay limited to the 8 nearest the camera (`MAX_SHIP_LIGHTS`), so a flash only
+lights the scene while it is among them.
+
+Renderer changes behind it: a stretched billboard (`ParticleRaw::streak`, a half-length
+vector; the quad runs along it, `size` is the width, end-on it stays a dot), a smooth
+`Glow` sprite layer (5th) and `EffectSprite::Glow`. Data: the viewer's `--gunfire` resolves
+`amun_Shell.trace/splash/explosion` (`Shells.sim`) and `wpn_Cannon.Fire.effect`
+(`GUNS_SUB.sim`) to particle-library effects and their materials' textures (stock: the
+tracer effect uses `cloud_blob_add` (additive blob), the shell splashes `cloud_w_small_spots`
+and `twirl_soft_big`, the big shells `splash_vert`, bullets `parapluie`, the muzzle flash
+`Fire_add` and `blured_spikey_star_add`, explosions `Fire_add`, `expl_hallo_add`,
+`explosion` (512²)). Handed to the renderer: `Spray` from the shell splash and `Glow` from
+the trace blob (`set_effect_sprite`, once at load). The flash's star and fire textures, the
+explosion textures and the particle generators' own timings are not used yet; the values
+above are stand-ins (marked *guess* in the code).
+
+**Game hook** (per frame): `time` = sim time, `wind` from the weather. `GunFired` ->
+`MuzzleFlash` (position of the muzzle, direction to the target, `calibre` from the gun's
+data) for the next 7 s. Each of `state.guns.shells` still in flight (`fired` <= now <
+`impact`) -> `ShellVisual` with `tracer = true` for light flak (every 3rd round) and false
+for the deck gun. `ShellHit` -> `Burst::Hit` on a hull or aircraft; a miss on the sea ->
+`Burst::Splash` at the sea surface (add the wave height) at the impact time; `ShellBurst {
+air: true }` -> `Burst::Flak`. `StoreReleased`..`StoreHit` and `state.air.stores_in_air` ->
+`FallingStore` (the store lands: a `Splash` with the store's diameter, or its explosion);
+`AircraftDestroyed` -> a `SmokeTrail { burning, falling }` until `AircraftCrashed` -> `Crash`
+at the sea position. Flying aircraft: `PropDisc` per engine from the model's propeller nodes.
+Keep each burst, flash and crash until its life (`FLASH_LIFE`, `SPLASH_LIFE`, `FLAK_LIFE`,
+`HIT_LIFE`, `CRASH_LIFE`) is over. Call `set_effect_sprite` for `Spray` and `Glow` once
+with the data textures.
+
+**Cost** (`stress_render_combat_cost`, RTX 4090, 1920x1080, release, MSAA 4x): 30 recent
+flashes, 24 tracers, 12 splashes, 12 flak bursts, a stick of 4 bombs, 4 propeller discs, a
+burning falling aircraft and a crash = 916 particles: frame + readback 2.19 -> 2.46 ms
+(+0.27 ms), CPU record 21 -> 271 us.
+
+**Viewer**: `--gunfire` (with `--ocean`, `--look-at=x,y,z` to aim the orbit, `--time` to scrub
+the 30 s script in `gunfire.rs`: the deck gun every 4 s at a target 1.5 km off, light flak
+at a patrol aircraft that is hit at 17 s, burns, falls and crashes, and a bomber's stick
+at 5.6 s). Screenshots in `tools/local/gunfire/` (`flash.png` the deck gun firing,
+`tracers.png`, `plane.png` flak bursts around a tracer, `splash_col.png` two shell splashes,
+`crash.png` the fireball and splash of the crash). The viewer has no aircraft model: only the
+effects are drawn at the aircraft.
+
+**Not yet**: the flash and explosion textures, the data's smoke trace of heavy shells, a
+shock ring on the sea for bombs, bullet splashes as short streaks, shadows of the smoke,
+sinking aircraft wreckage, a muzzle flash lighting the gun's own model (only the point
+light), tracer colours by nation, and more than 8 simultaneous lights.
+
 ## Shadows
 
 Cascaded shadow maps for the sun (`opensh_render::shadow`, ADR 0009 "Lighting and shadows").

@@ -5,6 +5,7 @@
 mod anim;
 mod coast;
 mod environment;
+mod gunfire;
 mod hull;
 mod library;
 mod light;
@@ -225,6 +226,15 @@ pub struct Args {
     /// Oil leaking from the sinking ship: 0 none, 0.3 a merchant's bunkers, 1 a tanker.
     #[arg(long, default_value_t = 0.3)]
     oil: f32,
+    /// A gun action: the unit's deck gun and flak firing (muzzle flashes, tracers, splashes,
+    /// flak bursts), an aircraft shot down into the sea and a bomber's stick; `--time`
+    /// scrubs the 30 s script (`gunfire.rs`). Use with `--ocean`.
+    #[arg(long)]
+    gunfire: bool,
+    /// Orbit target as `x,y,z` metres (render frame, the model at the origin): aims stills
+    /// at the action of `--gunfire`.
+    #[arg(long, value_parser = parse_vec3, allow_negative_numbers = true)]
+    look_at: Option<glam::Vec3>,
 }
 
 impl Args {
@@ -298,6 +308,14 @@ impl Args {
             sea.clock = t;
             sea.hit(side);
         }
+        if self.gunfire {
+            let w = sea.settings.wind_vector();
+            sea.gunfire = Some(gunfire::Gunfire::new(
+                loaded.gun_sprites.clone(),
+                &loaded.hull,
+                w,
+            ));
+        }
         sea.clock = self.time;
         sea
     }
@@ -366,7 +384,22 @@ fn initial_orbit(args: &Args, scene: &SceneDesc, aspect: f32) -> Orbit {
     if let Some(d) = args.distance {
         orbit.distance = d;
     }
+    if let Some(t) = args.look_at {
+        orbit.target = t;
+    }
     orbit
+}
+
+/// Parses `x,y,z`.
+fn parse_vec3(s: &str) -> Result<glam::Vec3, String> {
+    let v: Vec<f32> = s
+        .split(',')
+        .map(|p| p.trim().parse::<f32>().map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    match v[..] {
+        [x, y, z] => Ok(glam::Vec3::new(x, y, z)),
+        _ => Err("expected x,y,z".into()),
+    }
 }
 
 fn renderer_options(args: &Args) -> RendererOptions {

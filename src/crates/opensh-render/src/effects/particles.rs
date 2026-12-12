@@ -30,7 +30,7 @@ use crate::sinking::ShipParticles;
 
 /// Most particles drawn in one frame (the farthest are dropped beyond it).
 pub(crate) const MAX_PARTICLES: usize = 16_384;
-const G: f32 = 9.81;
+pub(crate) const G: f32 = 9.81;
 /// Occluders per group for the self-shadow sum.
 const MAX_OCCLUDERS: usize = 64;
 
@@ -51,12 +51,15 @@ pub(crate) struct ParticleRaw {
     /// x: sun transmittance through the group, y: sky visibility, z: forward scattering
     /// (0 … 1), w: occlusion (1 = "over", 0 = additive).
     pub light: [f32; 4],
+    /// xyz: half-length vector of a stretched billboard (tracers, falling bombs, propeller
+    /// wedges: the quad runs along it and `size` is its width); zero = a round billboard.
+    pub streak: [f32; 4],
 }
 
 impl ParticleRaw {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
         0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-        5 => Float32x4
+        5 => Float32x4, 6 => Float32x4
     ];
 
     pub fn layout() -> wgpu::VertexBufferLayout<'static> {
@@ -70,24 +73,26 @@ impl ParticleRaw {
 
 /// A particle before lighting and packing.
 #[derive(Debug, Clone, Copy)]
-struct Particle {
-    pos: Vec3,
-    size: f32,
-    albedo: Vec3,
-    opacity: f32,
-    emissive: Vec3,
-    rotation: f32,
-    layer: SpriteLayer,
+pub(crate) struct Particle {
+    pub pos: Vec3,
+    pub size: f32,
+    pub albedo: Vec3,
+    pub opacity: f32,
+    pub emissive: Vec3,
+    pub rotation: f32,
+    pub layer: SpriteLayer,
     /// Strength of forward (silver-lining) scattering: spray and thin mist.
-    forward: f32,
-    occlusion: f32,
+    pub forward: f32,
+    pub occlusion: f32,
     /// How strongly it shadows the rest of its group (optical depth per unit coverage):
     /// white spray scatters most light on (weak), black smoke absorbs (strong).
-    extinction: f32,
+    pub extinction: f32,
+    /// Half-length vector of a stretched billboard (zero: round).
+    pub streak: Vec3,
 }
 
 impl Particle {
-    fn new(pos: Vec3, size: f32, layer: SpriteLayer) -> Self {
+    pub fn new(pos: Vec3, size: f32, layer: SpriteLayer) -> Self {
         Self {
             pos,
             size,
@@ -99,18 +104,19 @@ impl Particle {
             forward: 0.0,
             occlusion: 1.0,
             extinction: 0.6,
+            streak: Vec3::ZERO,
         }
     }
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// Colour of glowing gas from hot (1) to cooling (0): white-yellow, orange, dark red
 /// (a hand-made ramp along the black-body colours).
-fn fire_color(heat: f32) -> Vec3 {
+pub(crate) fn fire_color(heat: f32) -> Vec3 {
     let h = heat.clamp(0.0, 1.0);
     let red = Vec3::new(1.0, 0.22, 0.03);
     let orange = Vec3::new(1.0, 0.52, 0.15);
@@ -123,23 +129,29 @@ fn fire_color(heat: f32) -> Vec3 {
 }
 
 /// Uniform random direction on the unit sphere.
-fn random_dir(seed: u32, j: u32, k: u32) -> Vec3 {
+pub(crate) fn random_dir(seed: u32, j: u32, k: u32) -> Vec3 {
     let z = 2.0 * rand3(seed, j, k) - 1.0;
     let phi = TAU * rand3(seed, j, k + 1);
     let s = (1.0 - z * z).max(0.0).sqrt();
     Vec3::new(s * phi.cos(), z, s * phi.sin())
 }
 
-fn horizontal(v: Vec3) -> Vec3 {
+pub(crate) fn horizontal(v: Vec3) -> Vec3 {
     Vec3::new(v.x, 0.0, v.z)
 }
 
-fn scaled(n: u32, density: f32) -> u32 {
+pub(crate) fn scaled(n: u32, density: f32) -> u32 {
     ((n as f32 * density).ceil() as u32).max(1)
 }
 
 /// Spray, mist and base surge of a water column (`tall` m for strength 1).
-fn water_column(e: &PointEffect, tall: f32, counts: [u32; 3], wind: Vec3, out: &mut Vec<Particle>) {
+pub(crate) fn water_column(
+    e: &PointEffect,
+    tall: f32,
+    counts: [u32; 3],
+    wind: Vec3,
+    out: &mut Vec<Particle>,
+) {
     let c = e.strength.cbrt();
     let height = tall * c;
     let base = e.position;
@@ -233,7 +245,7 @@ fn water_column(e: &PointEffect, tall: f32, counts: [u32; 3], wind: Vec3, out: &
 }
 
 /// Flash, fireball and the black smoke cloud of an explosion.
-fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
+pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
     let c = e.strength.cbrt();
     let base = e.position;
     let (seed, age) = (e.seed, e.age);
@@ -296,7 +308,12 @@ fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>)
 }
 
 /// Puffs of a continuous source alive at `time`, oldest first: (slot k, age).
-fn emitted(time: f64, interval: f32, life: f32, count: u32) -> impl Iterator<Item = (u32, f32)> {
+pub(crate) fn emitted(
+    time: f64,
+    interval: f32,
+    life: f32,
+    count: u32,
+) -> impl Iterator<Item = (u32, f32)> {
     let interval_f64 = f64::from(interval);
     let now = (time / interval_f64).floor();
     (0..count).rev().filter_map(move |i| {
@@ -571,11 +588,37 @@ fn group_light(group: &[Particle], sun: Vec3) -> Vec<(f32, f32)> {
 
 /// All particles of the frame, lit, with aerial perspective, sorted back to front and
 /// packed for the GPU (at most [`MAX_PARTICLES`], the nearest kept).
+#[cfg(test)]
 pub(crate) fn build(
     state: &EffectsState,
     time: f64,
     ship_smoke: &[SmokeEmitter],
     ships: &[ShipParticles],
+    density: f32,
+    camera: Vec3,
+    lighting: &Lighting,
+) -> Vec<ParticleRaw> {
+    build_with(
+        state,
+        time,
+        ship_smoke,
+        ships,
+        &[],
+        density,
+        camera,
+        lighting,
+    )
+}
+
+/// [`build`] with extra groups of ready-made particles (gunfire and air combat,
+/// `crate::combat`), each shaded as one group.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_with(
+    state: &EffectsState,
+    time: f64,
+    ship_smoke: &[SmokeEmitter],
+    ships: &[ShipParticles],
+    extra: &[Vec<Particle>],
     density: f32,
     camera: Vec3,
     lighting: &Lighting,
@@ -647,6 +690,10 @@ pub(crate) fn build(
         ship_particles(src, time, density, wind, &mut group);
         flush(&mut group, &mut particles);
     }
+    for g in extra {
+        group.extend_from_slice(g);
+        flush(&mut group, &mut particles);
+    }
     let mut items: Vec<(f32, ParticleRaw)> = particles
         .iter()
         .zip(&lights)
@@ -660,6 +707,7 @@ pub(crate) fn build(
                 through_layer: through.extend(p.layer.index()).to_array(),
                 inscatter_soft: inscatter.extend(0.35 * p.size).to_array(),
                 light: [sun_t, sky_v, p.forward, p.occlusion],
+                streak: p.streak.extend(0.0).to_array(),
             };
             (dist, raw)
         })
