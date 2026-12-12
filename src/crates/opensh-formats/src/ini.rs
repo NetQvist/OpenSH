@@ -7,6 +7,8 @@
 //! [`Warning`]: duplicate keys (last wins), duplicate sections (merged), keys before the
 //! first section (section `""`), unparseable lines (ignored) and headers with trailing text.
 
+use std::collections::HashMap;
+
 use crate::text::decode_cp1252;
 
 /// How inline `;` comments are treated.
@@ -135,6 +137,9 @@ impl Ini {
     /// Parses already decoded text.
     pub fn parse_str(text: &str, comments: Comments) -> Ini {
         let mut ini = Ini::default();
+        // Section index by lowercase name: keeps parsing linear in the number of sections
+        // (the campaign layers have tens of thousands).
+        let mut by_name: HashMap<String, usize> = HashMap::new();
         let mut current: Option<usize> = None;
         for (i, raw) in text.split('\n').enumerate() {
             let line_no = i + 1;
@@ -150,7 +155,7 @@ impl Ini {
                 if !trailing.is_empty() && !trailing.starts_with(';') {
                     ini.warn(line_no, WarningKind::HeaderTrailingText);
                 }
-                current = Some(ini.open_section(name, line_no));
+                current = Some(ini.open_section(&mut by_name, name, line_no));
                 continue;
             }
             let Some(eq) = line.find('=') else {
@@ -174,7 +179,7 @@ impl Ini {
                 Some(i) => i,
                 None => {
                     ini.warn(line_no, WarningKind::KeyBeforeSection);
-                    let i = ini.open_section("", line_no);
+                    let i = ini.open_section(&mut by_name, "", line_no);
                     current = Some(i);
                     i
                 }
@@ -228,12 +233,13 @@ impl Ini {
     }
 
     /// Returns the index of the section `name`, creating it if new.
-    fn open_section(&mut self, name: &str, line: usize) -> usize {
-        if let Some(i) = self
-            .sections
-            .iter()
-            .position(|s| s.name.eq_ignore_ascii_case(name))
-        {
+    fn open_section(
+        &mut self,
+        by_name: &mut HashMap<String, usize>,
+        name: &str,
+        line: usize,
+    ) -> usize {
+        if let Some(&i) = by_name.get(&name.to_ascii_lowercase()) {
             // The implicit "" section is only opened once, by the first global key.
             if !name.is_empty() {
                 self.warn(line, WarningKind::DuplicateSection(name.to_string()));
@@ -244,6 +250,7 @@ impl Ini {
             name: name.to_string(),
             entries: Vec::new(),
         });
+        by_name.insert(name.to_ascii_lowercase(), self.sections.len() - 1);
         self.sections.len() - 1
     }
 }

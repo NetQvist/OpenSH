@@ -1,0 +1,27 @@
+//! The campaign world (`documentation/campaign.md`): the land, random and scripted
+//! layers of `data/Campaigns/Campaign` (`notes/formats/mis.md`, "Campaign layers") and
+//! which groups exist where at a given time.
+//!
+//! [`Campaign::load`] reads the layers and the roster; [`Campaign::spawns_in`] places
+//! every group alive at a time inside an [`Area`] (random-group instances, scripted groups,
+//! land units), dead-reckoned along their routes and deterministic for a seed; the result
+//! converts to the sim's mission types ([`SpawnGroup::to_mis_group`]). [`Streamer`]
+//! reports groups entering and leaving a radius around the player as time passes.
+
+mod area;
+mod campaign;
+pub mod layers;
+mod rng;
+pub mod roster;
+mod route;
+mod spawn;
+mod stream;
+pub mod time;
+
+pub use area::Area;
+pub use campaign::{CAMPAIGN_DIR, Campaign, CampaignError, CampaignReport, RADIUS_UNIT_M};
+pub use layers::{GroupCategory, Layer, UnitKind};
+pub use route::MotionState;
+pub use spawn::{ESCORT_SCREEN_M, GroupKey, SpawnGroup, SpawnUnit, formation, to_mis_file};
+pub use stream::{StreamUpdate, Streamer};
+pub use time::CampaignTime;

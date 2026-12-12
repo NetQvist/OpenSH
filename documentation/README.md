@@ -14,6 +14,7 @@ described in `notes/formats/`; docs here link there rather than repeating them.
 | `world.md` | `opensh-world`: terrain database, heights, coastlines, sea regions. |
 | `ui.md` | The 2D interface crate: layout file, page placement (ADR 0008), draw list, rasterizer. |
 | `audio.md` | The sound engine: sound bank, mixer, 3D sound, event → sound mapping for the game. |
+| `campaign.md` | The campaign world: layers, spawning, traffic around the player. |
 | `game.md` | The `opensh` executable: the playable slice, threads, controls, HUD, headless scripts. |
 | `simulation.md` | Simulation core contract and systems (physics, weapons, damage, sensors, missions, AI); value sources. |
 | `physics-review-ships.md` | Review of surface-ship physics (surge, stopping, turning, roll, flooding, ramming) against history; ranked problems, proposed model and validation numbers. |

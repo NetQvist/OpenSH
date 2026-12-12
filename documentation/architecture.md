@@ -7,7 +7,7 @@ Full decision and rules: `decisions/0006-workspace-layout.md`.
  executables   opensh (game)   opensh-viewer   opensh-inspect   ...tools
                      \               |               /
  layer 5                         opensh-app  (window/event loop, headless runner)
- layer 4                   opensh-sim            opensh-ui
+ layer 4          opensh-sim   opensh-campaign   opensh-ui
  layer 3          opensh-render    opensh-audio    opensh-input
  layer 2                         opensh-assets
  layer 1          opensh-formats   opensh-vfs      opensh-config
@@ -27,6 +27,7 @@ A crate depends only on crates in lower layers. `opensh-inspect` needs only laye
 | `opensh-world` | lib, layer 2 | the world from the original data (`world.md`): `TerrainDatabase` (one-degree cells decoded on demand, thread-safe, LRU `CellCache`), heights (provisional scale), coastlines (marching squares), sea regions, overview relief maps |
 | `opensh-render` | lib, layer 3 | wgpu renderer v1 (`documentation/rendering.md`): engine-neutral `SceneDesc`, generational handles, HDR forward pass (Lambert + GGX sun, hemispheric ambient, light maps, alpha-to-coverage masks), MSAA 4x, ACES tonemap, reverse-Z; headless `render_image` and window surfaces; Vulkan first |
 | `opensh-sim` | lib, layer 4 | deterministic fixed-step simulation (ADR 0013, 0016; `simulation.md`): `SimState` tables, 20 Hz ticks, orders → AI → physics → weapons → damage → sensors, events and snapshots; unit classes from `.sim`/`.cfg`, `.mis` missions, AI helmsmen |
+| `opensh-campaign` | lib, layer 4 | campaign world (`campaign.md`): the three campaign layers, random/scripted/land groups placed and dead-reckoned at a time and area (deterministic by seed), streaming in and out around the player, as the sim's mission types; depends on `opensh-sim` |
 | `opensh-ui` | lib, layer 4 | 2D interface from the original layout file (`ui.md`): item tree with per-page canvas (1024x768 / 1920x1080), ADR 0008 placement (centred screen pages, anchored HUD pieces), textures with mips and bitmap fonts, renderer-neutral draw list, CPU rasterizer (linear premultiplied, trilinear/bicubic), hover/click state and hit-testing; headless `page` example |
 | `opensh-app` | lib, layer 5 | shared application shell: logging setup, data roots (`--data` / `OPENSH_DATA`), screenshot writing (PNG/JPG), unit-to-scene import, renderer options from flags, F1 controls panel and overlay colours, the sea (wave grids on a worker thread or synchronous); the viewer uses it, the game switches over next |
 | `opensh-viewer` | bin | orbit and first-person cameras, F1 controls list, model search and swap; demo or data scene, headless `--screenshot` (PNG/JPG) or a winit window with orbit camera; plays model animation clips (`P`, `,`/`.`, `--anim`, `--anim-time`); the model at sea with wake, funnel smoke, fire and torpedo hits (`--ocean`, `--wake`, `--smoke`, `--fire`, `--hit`) |

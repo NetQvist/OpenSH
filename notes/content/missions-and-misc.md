@@ -32,6 +32,29 @@ Formats: [mis.md](../formats/mis.md), [cfg.md](../formats/cfg.md), [log.md](../f
   convoy routes drawn from a pool; suffix guess: random);
   `SCR` 13 580 sections: 1 942 `Unit`, 124 `OrdnanceUnit`, with waypoints (scripted/historical
   units; suffix guess: scripted). (our note; the file stems are the only evidence of the suffix meaning)
+  The manual notes confirm the suffixes: random layer = all naval traffic (convoys to fishing
+  boats), scripted layer = warship patrols, hunter-killer groups, task forces, minefields,
+  land layer = naval and air bases, coastal defences. How the keys behave (spawn intervals,
+  route jumps, radii, categories): `notes/formats/mis.md`, "How the layers' keys behave";
+  OpenSH's use: `documentation/campaign.md`.
+- What the layers contain (2026-12-12 survey). Random templates by name family (stock): 363
+  unnamed-prefix, about 190 British and 100 US patrol templates, regional traffic
+  (Mediterranean 120, Atlantic 114, English waters 117, Indian Ocean 96, Caribbean 78, South
+  Atlantic 54, Western Europe 49, North Sea 45, Norwegian waters 37 ...), 60 iceberg templates,
+  hunter-killer and task-force groups, 10 liners and about 64 convoy templates named after the
+  historical series (homeward Halifax, slow Sydney-NS, outward, Freetown, Gibraltar, Russian,
+  US-Mediterranean, tanker convoys; often one template per series and year). GWX renames most
+  templates by home port (Halifax 58, Gibraltar 69, Southend 59, Hartlepool 49, ...).
+- Convoy templates (at least 5 merchants and 1 escort): stock 64, OAE 225, GWX 255;
+  nominal size 14.6 / 13.7 / 14.4 merchants and 5.5 / 6.2 / 5.8 escorts, expected after the
+  per-unit spawn chances 13.7 / 10.8 / 11.1 and 4.8 / 5.3 / 5.0. Historical convoys were
+  30-70 ships (`notes/history/merchant-ships.md`), so the layers' convoys are a third to a
+  half of historical size. Monthly snapshots and escort growth: `documentation/campaign.md`.
+- Scripted layer: stock is mostly 1942 stand-alone dated units (warships on patrol loops,
+  harbour ships with `DockedShip=true`); the mod sets add 505 / 662 dated groups (historical
+  convoys and operations, air raids with `Category=1`). Land layer: coastal batteries
+  (stock 37 groups of 4..10 bunkers) and stand-alone harbour objects (anti-aircraft, nets,
+  buildings: types 404..408); the mod sets have 1702 / 2202 stand-alone land units.
 - `messages_<lang>.txt`: the campaign radio message table (rows begin date/time, end date/time,
   type, probability, interval, text): stock en 59 rows / de 39 rows; OAE en 1 636 (306 KB); GWX
   en 2 587 / de about 1 777 / fr about 1 155 (see txt.md). Content is text only (no voiced lines).
@@ -130,7 +153,8 @@ GWX adds `frenchNames.cfg`.
 - Mod packs grow the editor, effect and texture libraries (OAE `Misc` +26, GWX `Textures` x2.5).
 
 ## Open questions
-- The exact meaning of the `LND` / `RND` / `SCR` layers and how they are merged at campaign start.
+- How the original merges the layers at campaign start (whether random instances that would
+  already be under way are placed along their routes, as OpenSH does, or start fresh).
 - Which `.mis` keys in the academy courses script the tutorial video (the videos have no stored
   link to a `.mis` besides the folder).
 - How `Zones.cfg` zone names are attached to unit models (zone names equal node names?).

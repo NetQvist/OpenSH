@@ -1,0 +1,21 @@
+[package]
+name = "opensh-campaign"
+description = "Layer 4: the campaign world from the three campaign layer files: scripted, random and land units at a date and place."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+opensh-core.workspace = true
+opensh-formats.workspace = true
+opensh-sim.workspace = true
+opensh-vfs.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+clap.workspace = true
+
+[lints]
+workspace = true

@@ -21,6 +21,7 @@ opensh-sim = { path = "crates/opensh-sim" }
 opensh-app = { path = "crates/opensh-app" }
 opensh-ui = { path = "crates/opensh-ui" }
 opensh-audio = { path = "crates/opensh-audio" }
+opensh-campaign = { path = "crates/opensh-campaign" }
 # External crates (licences must be GPL-3-compatible, ADR 0002)
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }

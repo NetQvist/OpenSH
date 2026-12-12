@@ -1,0 +1,104 @@
+//! Deterministic random draws for the campaign: every roll is a pure hash of the caller's
+//! seed and the identity of what is rolled (group, spawn attempt, unit, waypoint, pass),
+//! so results do not depend on query order, area or thread count.
+
+/// SplitMix64 finaliser.
+fn mix(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// What a roll decides (keeps rolls for different purposes independent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u64)]
+pub(crate) enum Purpose {
+    /// Whether a spawn attempt of a random group succeeds.
+    Spawn = 1,
+    /// Whether one copy of a random unit is in an instance.
+    UnitPresent = 2,
+    /// Class choice for a random unit without a class.
+    Class = 3,
+    /// Hull (ship name) choice.
+    Hull = 4,
+    /// Waypoint placement inside its radius (two draws).
+    Waypoint = 5,
+    /// Start placement inside the start radius.
+    Start = 6,
+    /// A `Loop` jump taken or not.
+    Jump = 7,
+}
+
+/// A stream of draws keyed by a seed and identity words.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Roll(u64);
+
+impl Roll {
+    /// The roll for `seed`, `purpose` and identity words `ids`.
+    pub(crate) fn new(seed: u64, purpose: Purpose, ids: &[u64]) -> Self {
+        let mut h = mix(seed ^ (purpose as u64).wrapping_mul(0xA24B_AED4_963E_E407));
+        for &id in ids {
+            h = mix(h ^ id);
+        }
+        Roll(h)
+    }
+
+    /// The `n`-th raw draw of this roll.
+    pub(crate) fn u64(self, n: u64) -> u64 {
+        mix(self.0 ^ n.wrapping_mul(0x9FB2_1C65_1E98_DF25))
+    }
+
+    /// The `n`-th draw as a float in `[0, 1)`.
+    pub(crate) fn unit(self, n: u64) -> f64 {
+        (self.u64(n) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// True with `percent` percent probability (draw `n`).
+    pub(crate) fn chance(self, percent: i64, n: u64) -> bool {
+        percent >= 100 || (percent > 0 && self.unit(n) * 100.0 < percent as f64)
+    }
+
+    /// A uniform point in a disc of `radius` (draws 0 and 1): (east, north).
+    pub(crate) fn in_disc(self, radius: f64) -> (f64, f64) {
+        if radius <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let r = radius * self.unit(0).sqrt();
+        let a = std::f64::consts::TAU * self.unit(1);
+        (r * a.sin(), r * a.cos())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deterministic_and_independent() {
+        let a = Roll::new(7, Purpose::Spawn, &[1, 2]);
+        let b = Roll::new(7, Purpose::Spawn, &[1, 2]);
+        let c = Roll::new(7, Purpose::Class, &[1, 2]);
+        assert_eq!(a.u64(0), b.u64(0));
+        assert_ne!(a.u64(0), c.u64(0));
+        assert_ne!(a.u64(0), a.u64(1));
+    }
+
+    #[test]
+    fn chance_rate() {
+        let hits = (0..10_000)
+            .filter(|&i| Roll::new(1, Purpose::Spawn, &[i]).chance(30, 0))
+            .count();
+        assert!((2700..3300).contains(&hits), "{hits}");
+        assert!(Roll::new(1, Purpose::Spawn, &[0]).chance(100, 0));
+        assert!(!Roll::new(1, Purpose::Spawn, &[0]).chance(0, 0));
+    }
+
+    #[test]
+    fn disc_stays_inside() {
+        for i in 0..1000 {
+            let (e, n) = Roll::new(3, Purpose::Waypoint, &[i]).in_disc(50.0);
+            assert!(e.hypot(n) <= 50.0);
+        }
+    }
+}
