@@ -1,0 +1,294 @@
+//! Combat in the game on the real data (`#[ignore]`, `OPENSH_DATA`; relative roots are
+//! resolved against `src/`): a torpedo salvo breaks the slice's merchant in two, the `air`
+//! scenario's patrol aircraft attacks the surfaced boat, and the deck gun engages the
+//! merchant. Each run is checked through the session (events, loss mode) and then drawn by
+//! the headless path to `tools/local/game/` for looking at.
+//!
+//! Run: `cd src && OPENSH_DATA=../assets/stock cargo test -p opensh --release --test
+//! real_combat_game -- --ignored --nocapture --test-threads 1`.
+
+use std::path::{Path, PathBuf};
+
+use clap::Parser;
+use opensh::cli::Args;
+use opensh::script;
+use opensh::session::{Session, load_scenario, open_vfs};
+use opensh_sim::damage::LossMode;
+use opensh_sim::{SimEventKind, TICKS_PER_SECOND, UnitId, UnitKind};
+
+/// The slice's merchant.
+const MERCHANT: UnitId = UnitId(1);
+/// A four-torpedo salvo along the assisted solution (the merchant is sighted after 8 s).
+const SALVO: &str = "t=10:tdc lock; t=11:tdc salvo 0,1,2,3; t=12:tdc fire";
+/// Deck gun on the merchant (the locked contact).
+const DECK_GUN: &str = "t=10:tdc lock; t=11:gun deck man; t=11:gun deck target; t=11:gun deck fire";
+
+fn data_root() -> Option<PathBuf> {
+    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
+    Some(if root.is_relative() {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(root)
+    } else {
+        root
+    })
+}
+
+fn out(name: &str) -> String {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tools/local/game");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name).to_string_lossy().into_owned()
+}
+
+/// Runs `scenario` with `script` for `seconds` in a session.
+fn session(root: &PathBuf, scenario: &str, seed: u64, script: &str, seconds: f64) -> Session {
+    let vfs = open_vfs(std::slice::from_ref(root)).unwrap();
+    let mut s = Session::new(load_scenario(&vfs, None, scenario, seed).unwrap()).unwrap();
+    let ticks = (seconds * f64::from(TICKS_PER_SECOND)).round() as u64;
+    s.run(&script::parse(script).unwrap(), ticks, |_| 0.0);
+    s
+}
+
+/// The first time (s) an event matched.
+fn first(s: &Session, f: impl Fn(&SimEventKind) -> bool) -> Option<f64> {
+    s.events
+        .iter()
+        .find(|e| f(&e.kind))
+        .map(|e| e.tick.seconds())
+}
+
+/// Draws the scenario headless after `seconds` with the extra flags.
+fn still(
+    root: &Path,
+    name: &str,
+    scenario: &str,
+    seed: u64,
+    script: &str,
+    seconds: f64,
+    view: &[&str],
+) {
+    let root = root.to_string_lossy().into_owned();
+    let path = out(name);
+    let dump = out(&name.replace(".jpg", ".txt"));
+    let seed = seed.to_string();
+    let seconds = format!("{seconds:.1}");
+    let mut argv = vec![
+        "opensh",
+        "--data",
+        &root,
+        "--scenario",
+        scenario,
+        "--seed",
+        &seed,
+        "--script",
+        script,
+        "--seconds",
+        &seconds,
+        "--width",
+        "1280",
+        "--height",
+        "720",
+        "--screenshot",
+        &path,
+        "--dump",
+        &dump,
+    ];
+    argv.extend_from_slice(view);
+    let args = Args::parse_from(argv);
+    opensh::headless::run(&args, args.headless_ticks().unwrap_or(0)).unwrap();
+    assert!(std::fs::metadata(&path).is_ok(), "{path} not written");
+}
+
+#[test]
+#[ignore]
+fn real_combat_game_merchant_breaks_in_two() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    // The first seed whose salvo breaks the merchant's back.
+    let mut found = None;
+    for seed in 0..6 {
+        let s = session(&root, "slice", seed, SALVO, 600.0);
+        let sunk = first(
+            &s,
+            |k| matches!(k, SimEventKind::Sunk { unit } if *unit == MERCHANT),
+        );
+        let loss = s.state.damage.loss_mode(MERCHANT);
+        println!("seed {seed}: sunk at {sunk:?}, loss {loss:?}");
+        if let (Some(t), Some(LossMode::Break)) = (sunk, loss) {
+            found = Some((seed, t));
+            break;
+        }
+    }
+    let Some((seed, t)) = found else {
+        panic!("no seed broke the merchant in two");
+    };
+    for (name, after, view) in [
+        (
+            "sink_break_early.jpg",
+            15.0,
+            [
+                "--focus",
+                "1",
+                "--yaw",
+                "60",
+                "--pitch",
+                "12",
+                "--distance",
+                "260",
+            ],
+        ),
+        (
+            "sink_break_late.jpg",
+            70.0,
+            [
+                "--focus",
+                "1",
+                "--yaw",
+                "100",
+                "--pitch",
+                "15",
+                "--distance",
+                "220",
+            ],
+        ),
+    ] {
+        still(&root, name, "slice", seed, SALVO, t + after, &view);
+    }
+}
+
+#[test]
+#[ignore]
+fn real_combat_game_aircraft_attacks_surfaced_boat() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let s = session(&root, "air", 0, "", 150.0);
+    let plane = s
+        .state
+        .units
+        .iter()
+        .position(|u| u.kind == UnitKind::Aircraft)
+        .map(|i| UnitId(i as u32))
+        .expect("the air scenario has an aircraft");
+    let attack = first(
+        &s,
+        |k| matches!(k, SimEventKind::AircraftAttacking { aircraft, .. } if *aircraft == plane),
+    );
+    let release = first(&s, |k| matches!(k, SimEventKind::StoreReleased { .. }));
+    let fired = first(
+        &s,
+        |k| matches!(k, SimEventKind::GunFired { unit, .. } if *unit == plane),
+    );
+    println!("aircraft {plane:?}: attacking {attack:?}, guns {fired:?}, stores {release:?}");
+    let lines: Vec<&str> = s.log.recent(usize::MAX).map(|l| l.1.as_str()).collect();
+    println!("log: {lines:#?}");
+    assert!(attack.is_some(), "the aircraft did not attack");
+    let release = release.expect("no stores released");
+    assert!(
+        lines.iter().any(|l| l.contains("aircraft")),
+        "no aircraft report in the log"
+    );
+    let plane_id = plane.0.to_string();
+    still(
+        &root,
+        "air_attack_close.jpg",
+        "air",
+        0,
+        "",
+        release - 1.0,
+        &[
+            "--focus",
+            &plane_id,
+            "--yaw",
+            "30",
+            "--pitch",
+            "10",
+            "--distance",
+            "60",
+        ],
+    );
+    still(
+        &root,
+        "air_attack_boat.jpg",
+        "air",
+        0,
+        "",
+        release + 0.5,
+        &["--yaw", "0", "--pitch", "8", "--distance", "350"],
+    );
+    still(
+        &root,
+        "air_attack_blasts.jpg",
+        "air",
+        0,
+        "",
+        release + 5.0,
+        &["--yaw", "200", "--pitch", "10", "--distance", "200"],
+    );
+}
+
+#[test]
+#[ignore]
+fn real_combat_game_deck_gun_action() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let s = session(&root, "slice", 0, DECK_GUN, 240.0);
+    let fired = s
+        .events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::GunFired { unit, .. } if unit == UnitId(0)))
+        .count();
+    let hits = s
+        .events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::ShellHit { target, .. } if target == MERCHANT))
+        .count();
+    let lines: Vec<&str> = s.log.recent(usize::MAX).map(|l| l.1.as_str()).collect();
+    println!("deck gun: {fired} rounds, {hits} hits; log {lines:#?}");
+    assert!(fired > 0, "the deck gun did not fire");
+    assert!(
+        lines.iter().any(|l| l.contains("at will")),
+        "no gunner reply in the log"
+    );
+    still(
+        &root,
+        "gun_deck_boat.jpg",
+        "slice",
+        0,
+        DECK_GUN,
+        60.0,
+        &["--yaw", "200", "--pitch", "6", "--distance", "60"],
+    );
+    still(
+        &root,
+        "gun_deck_merchant.jpg",
+        "slice",
+        0,
+        DECK_GUN,
+        200.0,
+        &[
+            "--focus",
+            "1",
+            "--yaw",
+            "220",
+            "--pitch",
+            "8",
+            "--distance",
+            "250",
+        ],
+    );
+    still(
+        &root,
+        "gun_deck_station.jpg",
+        "slice",
+        0,
+        DECK_GUN,
+        60.0,
+        &["--station", "deck-gun"],
+    );
+}

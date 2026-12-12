@@ -1,0 +1,669 @@
+//! Gunfire and air combat in the game (`documentation/game.md`, "Gunfire and aircraft"):
+//! what the simulation's guns and aircraft tables hold that the snapshot does not
+//! ([`CombatView`], captured next to every snapshot), and the renderer's combat input built
+//! from it and the events ([`CombatTracker`] → `Renderer::set_combat`,
+//! `documentation/rendering.md`, "Gunfire and air combat").
+//!
+//! Like the effects (`crate::effects`), everything is a function of simulation time: each
+//! flash, burst and crash keeps the time it began and is dropped when the renderer's life for
+//! it is over.
+
+use std::collections::{HashMap, HashSet};
+
+use glam::{DVec2, DVec3, Vec3};
+use opensh_render::combat::{CRASH_LIFE, FLAK_LIFE, FLASH_LIFE, HIT_LIFE, SPLASH_LIFE};
+use opensh_render::{
+    Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, ShellVisual,
+    SmokeTrail, StoreKind,
+};
+use opensh_sim::air::{AirMode, AircraftView};
+use opensh_sim::guns::{self, GunParams, GunRole, StationView};
+use opensh_sim::snapshot::UnitView;
+use opensh_sim::{SimEvent, SimEventKind, SimState, Snapshot, UnitId, UnitKind};
+
+use crate::interp::UnitPose;
+use crate::sea::SeaGrids;
+use crate::world::pose_rotation;
+
+/// Bore of a gun whose name gives none: surface guns (m). *Guess* (a 4-inch).
+const SURFACE_CALIBRE: f32 = 0.1;
+/// Bore of an anti-aircraft gun whose name gives none (m). *Guess* (20 mm).
+const AA_CALIBRE: f32 = 0.02;
+/// Every n-th light flak round burns a tracer (*historical*: belts mixed one tracer in
+/// two to five rounds).
+const TRACER_EVERY: u64 = 3;
+/// Bombs: body length and diameter (m). *Guess* (a 250 lb bomb).
+const BOMB_SIZE: (f32, f32) = (1.4, 0.3);
+/// Aerial depth charges: body length and diameter (m). *Guess* (a Mk VIII, 250 lb).
+const AIR_CHARGE_SIZE: (f32, f32) = (1.3, 0.45);
+/// Aircraft below this health trail smoke (0..1). *Guess.*
+const SMOKE_HEALTH: f64 = 0.6;
+/// Aircraft below this health burn. *Guess.*
+const BURN_HEALTH: f64 = 0.3;
+
+/// A round in flight as the game draws it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShellView {
+    /// Firing unit.
+    pub shooter: UnitId,
+    /// Muzzle at firing (mission frame).
+    pub origin: DVec3,
+    /// Where it ends (mission frame).
+    pub end: DVec3,
+    /// Fired (simulation seconds).
+    pub fired: f64,
+    /// Arrives (simulation seconds).
+    pub impact: f64,
+    /// Bore (m).
+    pub calibre: f32,
+    /// Burns a tracer.
+    pub tracer: bool,
+}
+
+/// A bomb or depth charge falling.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StoreView {
+    /// Position (mission frame).
+    pub position: DVec3,
+    /// Velocity (m/s).
+    pub velocity: DVec3,
+    /// A contact-fused bomb (else a depth charge).
+    pub bomb: bool,
+}
+
+/// What the game needs of the simulation's guns and aircraft (the snapshot carries none of
+/// it), captured with every snapshot.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CombatView {
+    /// The player's gun stations.
+    pub stations: Vec<StationView>,
+    /// Seconds until the player's dive, while gun crews clear the deck.
+    pub clearing: Option<f64>,
+    /// Rounds in flight.
+    pub shells: Vec<ShellView>,
+    /// Stores falling.
+    pub stores: Vec<StoreView>,
+    /// Every aircraft.
+    pub aircraft: Vec<AircraftView>,
+    /// Bore of the mounts that fired in the events captured with this view.
+    pub calibres: Vec<((UnitId, u8), f32)>,
+}
+
+/// The bore of a gun (m) from its library name (`88mm…`, `20mm…`, `4inch…`, `2cm…`), else by
+/// role.
+pub fn calibre_of(gun: &GunParams) -> f32 {
+    let name = gun.name.to_ascii_lowercase();
+    let bytes = name.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                i += 1;
+            }
+            let value: f32 = name[start..i].parse().unwrap_or(0.0);
+            let rest = &name[i..];
+            let metres = if rest.starts_with("mm") {
+                value / 1000.0
+            } else if rest.starts_with("cm") {
+                value / 100.0
+            } else if rest.starts_with("in") {
+                value * 0.0254
+            } else {
+                0.0
+            };
+            if (0.005..0.5).contains(&metres) {
+                return metres;
+            }
+        }
+        i += 1;
+    }
+    match gun.role {
+        GunRole::Surface => SURFACE_CALIBRE,
+        GunRole::AntiAircraft => AA_CALIBRE,
+    }
+}
+
+fn mix(a: u64, b: u64) -> u64 {
+    let mut z = a ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+impl CombatView {
+    /// Captures the tables of `state`; `events` are the events published with it (the bore
+    /// of each gun that fired).
+    pub fn capture(state: &SimState, events: &[SimEvent]) -> Self {
+        let player = state.player();
+        let mount = |id: UnitId, m: u8| state.guns.mounts(id).get(usize::from(m));
+        let shells = state
+            .guns
+            .shells
+            .iter()
+            .map(|s| {
+                let gun = mount(s.shooter, s.mount).map(|m| m.gun.clone());
+                let light = gun
+                    .as_ref()
+                    .is_some_and(|g| g.role == GunRole::AntiAircraft);
+                let seed = mix(u64::from(s.shooter.0) << 8 | u64::from(s.mount), s.fired.0);
+                ShellView {
+                    shooter: s.shooter,
+                    origin: s.origin,
+                    end: s.end,
+                    fired: s.fired.seconds(),
+                    impact: s.impact.seconds(),
+                    calibre: gun.as_deref().map_or(AA_CALIBRE, calibre_of),
+                    tracer: light && seed.is_multiple_of(TRACER_EVERY),
+                }
+            })
+            .collect();
+        let stores = state
+            .air
+            .stores_in_air()
+            .iter()
+            .map(|s| StoreView {
+                position: s.position,
+                velocity: s.velocity,
+                bomb: s.params.contact_fuse,
+            })
+            .collect();
+        let calibres = events
+            .iter()
+            .filter_map(|e| match e.kind {
+                SimEventKind::GunFired { unit, mount: m, .. } => {
+                    mount(unit, m).map(|g| ((unit, m), calibre_of(&g.gun)))
+                }
+                _ => None,
+            })
+            .collect();
+        Self {
+            stations: player.map_or_else(Vec::new, |p| guns::station_views(state, p)),
+            clearing: player.and_then(|p| state.guns.clearing(p, state.tick)),
+            shells,
+            stores,
+            aircraft: state.air.views(),
+            calibres,
+        }
+    }
+
+    /// The view of an aircraft.
+    pub fn aircraft(&self, id: UnitId) -> Option<&AircraftView> {
+        self.aircraft.iter().find(|a| a.id == id)
+    }
+}
+
+/// A burst with its start (mission frame).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pending {
+    kind: BurstKind,
+    position: DVec3,
+    on_surface: bool,
+    time: f64,
+    size: f32,
+    seed: u32,
+}
+
+/// A gun that fired (mission frame).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Flash {
+    position: DVec3,
+    direction: DVec3,
+    fired: f64,
+    calibre: f32,
+    seed: u32,
+}
+
+/// A crash (mission frame).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Crashed {
+    position: DVec3,
+    time: f64,
+    size: f32,
+    seed: u32,
+}
+
+/// The running flashes, bursts and crashes, and the aircraft falling.
+#[derive(Debug, Clone, Default)]
+pub struct CombatTracker {
+    flashes: Vec<Flash>,
+    bursts: Vec<Pending>,
+    crashes: Vec<Crashed>,
+    falling: HashSet<UnitId>,
+    calibres: HashMap<(UnitId, u8), f32>,
+    /// Ends and bores of the rounds of the last view (sizes of their splashes).
+    ends: Vec<(DVec3, f32)>,
+    count: u32,
+}
+
+/// Everything [`CombatTracker::build`] needs of a frame.
+#[derive(Clone, Copy)]
+pub struct CombatInput<'a> {
+    /// Simulation time of the frame (seconds).
+    pub time: f64,
+    /// Units of the newest snapshot.
+    pub units: &'a [UnitView],
+    /// Their poses at `time`.
+    pub poses: &'a [UnitPose],
+    /// Render origin (mission frame).
+    pub origin: DVec3,
+    /// The sea for surface heights (flat sea level without).
+    pub sea: Option<&'a SeaGrids>,
+    /// Wind (m/s, mission frame `(x, z)`).
+    pub wind: DVec2,
+    /// The newest combat view.
+    pub view: &'a CombatView,
+    /// Running propellers (render frame).
+    pub props: &'a [PropDisc],
+}
+
+impl std::fmt::Debug for CombatInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CombatInput")
+            .field("time", &self.time)
+            .field("units", &self.units.len())
+            .field("origin", &self.origin)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One frame's combat effects, owned (the renderer's frame borrows from it).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CombatBuffers {
+    /// Simulation time.
+    pub time: f64,
+    /// Wind (render frame).
+    pub wind: Vec3,
+    /// Muzzle flashes.
+    pub flashes: Vec<MuzzleFlash>,
+    /// Rounds in flight.
+    pub shells: Vec<ShellVisual>,
+    /// Splashes, flak bursts, hits.
+    pub bursts: Vec<Burst>,
+    /// Falling stores.
+    pub stores: Vec<FallingStore>,
+    /// Propeller discs.
+    pub props: Vec<PropDisc>,
+    /// Smoking and falling aircraft.
+    pub trails: Vec<SmokeTrail>,
+    /// Crashes.
+    pub crashes: Vec<Crash>,
+}
+
+impl CombatBuffers {
+    /// Calls `f` with the renderer's frame view of these buffers.
+    pub fn with_frame<R>(&self, f: impl FnOnce(&CombatFrame<'_>) -> R) -> R {
+        f(&CombatFrame {
+            time: self.time,
+            wind: self.wind,
+            flashes: &self.flashes,
+            shells: &self.shells,
+            bursts: &self.bursts,
+            stores: &self.stores,
+            props: &self.props,
+            trails: &self.trails,
+            crashes: &self.crashes,
+        })
+    }
+
+    /// Nothing to draw.
+    pub fn is_empty(&self) -> bool {
+        self.flashes.is_empty()
+            && self.shells.is_empty()
+            && self.bursts.is_empty()
+            && self.stores.is_empty()
+            && self.props.is_empty()
+            && self.trails.is_empty()
+            && self.crashes.is_empty()
+    }
+}
+
+fn surface(sea: Option<&SeaGrids>, p: DVec3) -> f64 {
+    sea.map_or(0.0, |s| s.height(DVec2::new(p.x, p.z)))
+}
+
+fn unit_of(snap: &Snapshot, id: UnitId) -> Option<&UnitView> {
+    snap.units.get(id.index()).filter(|u| u.id == id)
+}
+
+/// Forward unit vector of a pose (mission frame, with pitch).
+pub fn pose_forward(pose: &UnitPose) -> DVec3 {
+    (pose_rotation(pose.heading, pose.pitch, pose.roll) * Vec3::NEG_Z).as_dvec3()
+}
+
+fn life(kind: BurstKind) -> f64 {
+    f64::from(match kind {
+        BurstKind::Splash => SPLASH_LIFE,
+        BurstKind::Flak => FLAK_LIFE,
+        BurstKind::Hit => HIT_LIFE,
+    })
+}
+
+impl CombatTracker {
+    fn seed(&mut self) -> u32 {
+        self.count = self.count.wrapping_add(1);
+        self.count.wrapping_mul(0x9E37_79B9)
+    }
+
+    /// Takes a new view (bores of the guns that fired, the rounds' ends).
+    pub fn observe(&mut self, view: &CombatView, now: f64) {
+        self.calibres.extend(view.calibres.iter().copied());
+        self.ends = view.shells.iter().map(|s| (s.end, s.calibre)).collect();
+        self.flashes
+            .retain(|f| now - f.fired <= f64::from(FLASH_LIFE));
+        self.bursts.retain(|b| now - b.time <= life(b.kind));
+        self.crashes
+            .retain(|c| now - c.time <= f64::from(CRASH_LIFE));
+    }
+
+    /// Bore of the round that ended at `p` (the last view's), else `fallback`.
+    fn size_at(&self, p: DVec3, fallback: f32) -> f32 {
+        self.ends
+            .iter()
+            .filter(|(e, _)| e.distance_squared(p) < 25.0)
+            .map(|(_, c)| *c)
+            .next()
+            .unwrap_or(fallback)
+    }
+
+    /// Starts the flashes, bursts and crashes of `events` (`snap`: the state they belong
+    /// to, for aim directions and sizes).
+    pub fn on_events(&mut self, events: &[SimEvent], snap: &Snapshot) {
+        for e in events {
+            let t = e.tick.seconds();
+            match e.kind {
+                SimEventKind::GunFired {
+                    unit,
+                    mount,
+                    position,
+                    target,
+                    ..
+                } => {
+                    let aim = target
+                        .and_then(|t| unit_of(snap, t))
+                        .map(|t| t.position - position)
+                        .filter(|d| d.length_squared() > 1.0)
+                        .or_else(|| {
+                            unit_of(snap, unit)
+                                .map(|u| DVec3::new(u.heading.sin(), 0.05, -u.heading.cos()))
+                        })
+                        .unwrap_or(DVec3::NEG_Z);
+                    let calibre = self
+                        .calibres
+                        .get(&(unit, mount))
+                        .copied()
+                        .unwrap_or(AA_CALIBRE);
+                    let seed = self.seed();
+                    self.flashes.push(Flash {
+                        position,
+                        direction: aim,
+                        fired: t,
+                        calibre,
+                        seed,
+                    });
+                }
+                SimEventKind::ShellBurst { position, air } => {
+                    let size = self.size_at(position, AA_CALIBRE);
+                    let seed = self.seed();
+                    self.bursts.push(Pending {
+                        kind: if air {
+                            BurstKind::Flak
+                        } else {
+                            BurstKind::Splash
+                        },
+                        position,
+                        on_surface: !air,
+                        time: t,
+                        size,
+                        seed,
+                    });
+                }
+                SimEventKind::ShellHit { position, .. } => {
+                    let size = self.size_at(position, AA_CALIBRE);
+                    let seed = self.seed();
+                    self.bursts.push(Pending {
+                        kind: BurstKind::Hit,
+                        position,
+                        on_surface: false,
+                        time: t,
+                        size,
+                        seed,
+                    });
+                }
+                SimEventKind::AircraftDestroyed { unit, .. } => {
+                    self.falling.insert(unit);
+                }
+                SimEventKind::AircraftCrashed { unit, position } => {
+                    self.falling.remove(&unit);
+                    let size =
+                        unit_of(snap, unit).map_or(20.0, |u| u.beam.max(u.length).max(5.0) as f32);
+                    let seed = self.seed();
+                    self.crashes.push(Crashed {
+                        position,
+                        time: t,
+                        size,
+                        seed,
+                    });
+                }
+                SimEventKind::AircraftLanded { unit, .. } => {
+                    self.falling.remove(&unit);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Flashes, bursts and crashes running (tests, the log).
+    pub fn running(&self) -> usize {
+        self.flashes.len() + self.bursts.len() + self.crashes.len()
+    }
+
+    /// The combat effects of a frame.
+    pub fn build(&self, input: &CombatInput<'_>) -> CombatBuffers {
+        let rel = |p: DVec3| (p - input.origin).as_vec3();
+        let now = input.time;
+        let mut out = CombatBuffers {
+            time: now,
+            wind: Vec3::new(input.wind.x as f32, 0.0, input.wind.y as f32),
+            props: input.props.to_vec(),
+            ..CombatBuffers::default()
+        };
+        out.flashes = self
+            .flashes
+            .iter()
+            .filter(|f| f.fired <= now && now - f.fired <= f64::from(FLASH_LIFE))
+            .map(|f| MuzzleFlash {
+                position: rel(f.position),
+                direction: f.direction.as_vec3(),
+                fired: f.fired,
+                calibre: f.calibre,
+                seed: f.seed,
+            })
+            .collect();
+        out.shells = input
+            .view
+            .shells
+            .iter()
+            .filter(|s| s.fired <= now && now < s.impact)
+            .map(|s| ShellVisual {
+                origin: rel(s.origin),
+                end: rel(s.end),
+                fired: s.fired,
+                impact: s.impact,
+                calibre: s.calibre,
+                tracer: s.tracer,
+                seed: (mix(u64::from(s.shooter.0), s.fired.to_bits()) & 0xFFFF_FFFF) as u32,
+            })
+            .collect();
+        out.bursts = self
+            .bursts
+            .iter()
+            .filter(|b| b.time <= now && now - b.time <= life(b.kind))
+            .map(|b| {
+                let mut p = b.position;
+                if b.on_surface {
+                    p.y = surface(input.sea, p);
+                }
+                Burst {
+                    kind: b.kind,
+                    position: rel(p),
+                    time: b.time,
+                    size: b.size,
+                    seed: b.seed,
+                }
+            })
+            .collect();
+        out.stores = input
+            .view
+            .stores
+            .iter()
+            .map(|s| {
+                let (length, diameter) = if s.bomb { BOMB_SIZE } else { AIR_CHARGE_SIZE };
+                FallingStore {
+                    kind: if s.bomb {
+                        StoreKind::Bomb
+                    } else {
+                        StoreKind::DepthCharge
+                    },
+                    position: rel(s.position),
+                    velocity: s.velocity.as_vec3(),
+                    length,
+                    diameter,
+                }
+            })
+            .collect();
+        for pose in input.poses {
+            let Some(u) = input
+                .units
+                .get(pose.id.index())
+                .filter(|u| u.id == pose.id && u.kind == UnitKind::Aircraft && !u.removed)
+            else {
+                continue;
+            };
+            let falling = self.falling.contains(&u.id)
+                || input
+                    .view
+                    .aircraft(u.id)
+                    .is_some_and(|a| a.mode == AirMode::Down);
+            let health = if falling { 0.0 } else { u.integrity };
+            if !(falling || health < SMOKE_HEALTH) || (falling && pose.position.y <= 0.0) {
+                continue;
+            }
+            out.trails.push(SmokeTrail {
+                position: rel(pose.position),
+                velocity: (pose_forward(pose) * u.speed).as_vec3(),
+                size: u.beam.max(u.length).max(5.0) as f32,
+                density: (1.0 - health / SMOKE_HEALTH).clamp(0.3, 1.0) as f32,
+                burning: falling || health < BURN_HEALTH,
+                falling,
+                seed: u.id.0.wrapping_mul(7919),
+            });
+        }
+        out.crashes = self
+            .crashes
+            .iter()
+            .filter(|c| c.time <= now && now - c.time <= f64::from(CRASH_LIFE))
+            .map(|c| {
+                let mut p = c.position;
+                p.y = surface(input.sea, p);
+                Crash {
+                    position: rel(p),
+                    time: c.time,
+                    size: c.size,
+                    seed: c.seed,
+                }
+            })
+            .collect();
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_sim::Tick;
+
+    fn gun(name: &str, role: GunRole) -> GunParams {
+        GunParams {
+            name: name.into(),
+            role,
+            ..GunParams::stand_in_deck_gun()
+        }
+    }
+
+    #[test]
+    fn calibres_from_names() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(
+            calibre_of(&gun("88mm_UDeck_Gun_High", GunRole::Surface)),
+            0.088
+        ));
+        assert!(near(
+            calibre_of(&gun("2cm_Flak", GunRole::AntiAircraft)),
+            0.02
+        ));
+        assert!(near(
+            calibre_of(&gun("4inch_gun", GunRole::Surface)),
+            0.1016
+        ));
+        assert!(near(
+            calibre_of(&gun("DeckGun", GunRole::AntiAircraft)),
+            AA_CALIBRE
+        ));
+    }
+
+    #[test]
+    fn events_become_bursts_and_end() {
+        let snap = Snapshot {
+            tick: Tick(0),
+            units: vec![UnitView::default()],
+            player: None,
+            contacts: Vec::new(),
+            depth_charges: Vec::new(),
+        };
+        let mut t = CombatTracker::default();
+        let ev = |tick: u64, kind| SimEvent {
+            tick: Tick(tick),
+            kind,
+        };
+        t.on_events(
+            &[
+                ev(
+                    20,
+                    SimEventKind::GunFired {
+                        unit: UnitId(0),
+                        mount: 0,
+                        position: DVec3::ZERO,
+                        target: None,
+                        time: 2.0,
+                    },
+                ),
+                ev(
+                    60,
+                    SimEventKind::ShellBurst {
+                        position: DVec3::new(0.0, 0.0, -1500.0),
+                        air: false,
+                    },
+                ),
+            ],
+            &snap,
+        );
+        let view = CombatView::default();
+        let input = |time| CombatInput {
+            time,
+            units: &snap.units,
+            poses: &[],
+            origin: DVec3::ZERO,
+            sea: None,
+            wind: DVec2::ZERO,
+            view: &view,
+            props: &[],
+        };
+        let b = t.build(&input(3.5));
+        assert_eq!(b.flashes.len(), 1);
+        assert_eq!(b.bursts.len(), 1);
+        assert_eq!(b.bursts[0].kind, BurstKind::Splash);
+        t.observe(&view, 100.0);
+        assert_eq!(t.running(), 0);
+    }
+}

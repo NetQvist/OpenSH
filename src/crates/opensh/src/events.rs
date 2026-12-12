@@ -295,6 +295,24 @@ impl EventLog {
             SimEventKind::CrushDepth { unit, .. } if is_player(snapshot, *unit) => {
                 say(CE, m.text(id::TAKING_DAMAGE, "We're taking damage, sir!"))
             }
+            SimEventKind::AircraftAttacking { target, .. } if is_player(snapshot, *target) => say(
+                WO,
+                m.text(id::AIRCRAFT_ATTACKING, "Enemy aircraft engaging us, sir!"),
+            ),
+            // fallback: the data has no report for clearing the deck before a dive.
+            SimEventKind::DeckClearing { unit, seconds } if is_player(snapshot, *unit) => say(
+                WO,
+                &format!("Clear the deck! Gun crews below, diving in {seconds:.0} seconds!"),
+            ),
+            // fallback: the data has no report for an aircraft shot down.
+            SimEventKind::AircraftDestroyed { by, .. }
+                if by.is_some_and(|b| is_player(snapshot, b)) =>
+            {
+                say(WO, "Aircraft shot down, sir!")
+            }
+            SimEventKind::StoreHit { target, .. } if is_player(snapshot, *target) => {
+                say(CE, m.text(id::TAKING_DAMAGE, "We're taking damage, sir!"))
+            }
             _ => return None,
         })
     }

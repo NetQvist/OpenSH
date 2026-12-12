@@ -3,6 +3,11 @@
 //! placeholder for torpedoes and sinking depth charges, and (debug only) surface markers over
 //! submerged torpedoes and boats. The sea itself is the renderer's ocean pass (`crate::sea`).
 //!
+//! Ship models also carry their hidden hull halves (`opensh_app::sinking::load_halves`): a
+//! ship broken in two (`crate::sinking`) shows the halves instead of the whole hull, every
+//! part following the half it hangs under. The debris library's pieces float where the
+//! renderer's debris poses put them.
+//!
 //! Poses are in the mission frame, which has the engine axes (`documentation/simulation.md`),
 //! so a unit's transform is its heading/pitch/roll rotation and its position relative to the
 //! frame's `f64` origin (ADR 0013). Models face −Z (bow) in the engine frame (ADR 0011).
@@ -16,16 +21,21 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use glam::{DVec2, DVec3, Mat4, Quat, Vec3, Vec4};
+use opensh_app::sinking::{
+    DataSprite, apply_sprites, break_z, data_sprites, debris_models, load_halves, node_transforms,
+};
 use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
 use opensh_render::import::SceneImporter;
 use opensh_render::primitives::cuboid;
-use opensh_render::{DrawInstance, MaterialDesc, Renderer, SceneDesc, UploadedScene};
+use opensh_render::sinking::{DebrisPiece, HullHalf};
+use opensh_render::{DrawInstance, MaterialDesc, PropDisc, Renderer, SceneDesc, UploadedScene};
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{UnitId, UnitKind};
 use opensh_vfs::Vfs;
 
 use crate::interp::UnitPose;
 use crate::sea::SeaGrids;
+use crate::sinking::{ShipsBuffers, SinkModel};
 use crate::view::ViewFrame;
 
 /// Torpedo placeholder half extents (metres): about 7 m long, 0.53 m across.
@@ -48,6 +58,9 @@ pub const SUB_RPM_PER_KNOT: f64 = 28.0;
 /// Shaft turns per minute per knot of a surface ship. *Guess* (a slow merchant's engine
 /// turns about 75 rpm at 9 kn).
 pub const SHIP_RPM_PER_KNOT: f64 = 8.0;
+/// Propeller turns per second of a flying aircraft. *Guess* (the era's propellers turned
+/// about 1,200-1,500 rpm behind the reduction gear; the data gives none).
+pub const AIRCRAFT_PROP_TURNS: f64 = 22.0;
 
 /// Rotation of a unit pose: heading about +Y (compass sense), then pitch (bow up) and roll
 /// (starboard down) about the unit's own axes.
@@ -82,6 +95,8 @@ pub struct HullShape {
     pub beam: f32,
     /// Highest point (masts included).
     pub top: f32,
+    /// Lowest point (the keel of a ship, below the waterline).
+    pub bottom: f32,
     /// Funnel smoke outlets (the `obj_Funnel` nodes of the unit's `.sim`); empty = none.
     pub funnels: Vec<Vec3>,
     /// The UZO mount (`DMY_UZO` node), if the model has one.
@@ -98,6 +113,7 @@ impl HullShape {
             length: 2.0 * half.z,
             beam: 2.0 * half.x,
             top: half.y,
+            bottom: -half.y,
             funnels: Vec::new(),
             uzo: None,
             watch: None,
@@ -121,6 +137,7 @@ impl HullShape {
             length: (max.z - min.z).max(1.0),
             beam: (max.x - min.x).max(0.5),
             top: max.y,
+            bottom: min.y,
             funnels: model.funnels().iter().map(|f| f.outlet).collect(),
             uzo: uzo_eye(model).or_else(|| mount(&|n| n == "dmy_uzo")),
             watch: mount(&|n| n.starts_with("dmy") && n.contains("watch")),
@@ -151,29 +168,39 @@ struct Propeller {
     instances: Range<usize>,
     /// Hub (model space): the centre of the propeller's geometry.
     hub: Vec3,
+    /// Blade length (m): half the larger extent across the shaft.
+    radius: f32,
     /// +1 or −1: the port screw of a twin-screw ship turns the other way.
     sense: f32,
 }
 
 /// Propeller parts of a model: parts under a node whose name contains `propeller` (the
-/// stock models' screws, e.g. `…_propeller_L`/`_R`; `aud_…` sound anchors have no parts).
+/// stock models' screws, e.g. `…_propeller_L`/`_R`; `aud_…` sound anchors have no parts)
+/// or `helix` (aircraft: the drawn blur disc `…fake_helix…`; the hidden blades are not
+/// built).
 fn propellers(model: &Model, parts: &[Range<usize>]) -> Vec<Propeller> {
     let mut out = Vec::new();
     for (i, node) in model.nodes.iter().enumerate() {
         let name = node.name.to_ascii_lowercase();
-        if !name.contains("propeller") || name.starts_with("aud_") {
+        if !(name.contains("propeller") || name.contains("helix")) || name.starts_with("aud_") {
             continue;
         }
         let Some((min, max)) = model.subtree_bounds(i) else {
             continue;
         };
         let hub = 0.5 * (min + max);
-        let sense = if name.ends_with("_l") { -1.0 } else { 1.0 };
+        let radius = 0.5 * (max.x - min.x).max(max.y - min.y);
+        let sense = if name.ends_with("_l") || name.contains("_l0") {
+            -1.0
+        } else {
+            1.0
+        };
         for (p, range) in model.parts.iter().zip(parts) {
             if model.is_descendant(p.node, i) && !range.is_empty() {
                 out.push(Propeller {
                     instances: range.clone(),
                     hub,
+                    radius,
                     sense,
                 });
             }
@@ -182,12 +209,36 @@ fn propellers(model: &Model, parts: &[Range<usize>]) -> Vec<Propeller> {
     out
 }
 
+/// What a scene instance is to a sinking ship.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Role {
+    /// The whole hull: hidden when the ship is in two.
+    WholeHull,
+    /// A hull half: shown only when the ship is in two.
+    Half(HullHalf),
+    /// Anything else: follows its half when broken (the half it hangs under, else the one
+    /// its origin's z lies in).
+    Body { half: Option<HullHalf>, z: f32 },
+}
+
 /// A model ready to draw.
 #[derive(Debug)]
 struct LoadedModel {
     scene: UploadedScene,
     shape: HullShape,
     propellers: Vec<Propeller>,
+    /// Per scene instance (empty: every instance is drawn as is).
+    roles: Vec<Role>,
+    sink: SinkModel,
+}
+
+/// A loaded model before upload.
+struct BuiltModel {
+    scene: SceneDesc,
+    shape: HullShape,
+    propellers: Vec<Propeller>,
+    roles: Vec<Role>,
+    sink: SinkModel,
 }
 
 /// Shaft angles of every unit's propellers, advanced with simulation time.
@@ -204,7 +255,10 @@ impl PropellerPhases {
         let rpm_per_knot = match unit.kind {
             UnitKind::Submarine => SUB_RPM_PER_KNOT,
             UnitKind::Ship => SHIP_RPM_PER_KNOT,
-            UnitKind::Torpedo | UnitKind::Aircraft => 0.0,
+            UnitKind::Torpedo => 0.0,
+            UnitKind::Aircraft => {
+                return if unit.alive { AIRCRAFT_PROP_TURNS } else { 0.0 };
+            }
         };
         if unit.alive {
             knots * rpm_per_knot / 60.0
@@ -242,6 +296,10 @@ pub struct DrawOptions<'a> {
     pub propellers: &'a PropellerPhases,
     /// Depth charges sinking in the water (mission frame).
     pub depth_charges: &'a [DVec3],
+    /// Damaged and sinking ships (broken ones show their halves).
+    pub ships: Option<&'a ShipsBuffers>,
+    /// Debris pieces (render frame), lifted onto the waves of the sea.
+    pub debris: &'a [DebrisPiece],
 }
 
 /// Loads unit models and builds the draw list.
@@ -254,6 +312,10 @@ pub struct World {
     depth_charge: UploadedScene,
     torpedo_marker: UploadedScene,
     boat_marker: UploadedScene,
+    /// The debris library's pieces (loaded with the first ship).
+    debris: Option<Vec<UploadedScene>>,
+    /// The data's particle sprites (handed to the renderer with the debris).
+    sprites: Vec<DataSprite>,
     cache: AssetCache,
     options: UnitOptions,
 }
@@ -275,13 +337,14 @@ fn placeholder(label: &str, half: Vec3, color: Vec4) -> SceneDesc {
 }
 
 /// Builds a unit model (equipment mounted per `options`) as a render scene, with its hull
-/// shape and the instance ranges of its parts.
+/// shape, propellers and, for a model with hull halves, the halves appended to the scene
+/// and every instance's role in a break.
 fn load_model(
     vfs: &Vfs,
     cache: &mut AssetCache,
     path: &str,
     options: &UnitOptions,
-) -> Result<(SceneDesc, HullShape, Vec<Propeller>)> {
+) -> Result<BuiltModel> {
     let start = Instant::now();
     let model = load_unit(vfs, cache, path, options).with_context(|| format!("loading {path}"))?;
     if model.parts.is_empty() {
@@ -289,20 +352,63 @@ fn load_model(
     }
     let mut importer = SceneImporter::new();
     let placed = importer.add_model(&model, Mat4::IDENTITY);
-    let scene = importer.finish();
     let shape = HullShape::of(&model);
     let props = propellers(&model, &placed.parts);
+    let mut roles = Vec::new();
+    let mut sink = SinkModel {
+        break_z: shape.centre.z,
+        has_halves: false,
+    };
+    if let Some((whole, halves)) = load_halves(vfs, cache, path, &model) {
+        let world = node_transforms(&model);
+        let half_node = |h: HullHalf| halves.iter().find(|(k, _)| *k == h).map(|(_, p)| p.node);
+        for (part, range) in model.parts.iter().zip(&placed.parts) {
+            let role = if part.node == whole {
+                Role::WholeHull
+            } else {
+                let half = [HullHalf::Fore, HullHalf::Aft]
+                    .into_iter()
+                    .find(|&h| half_node(h).is_some_and(|n| model.is_descendant(part.node, n)));
+                Role::Body {
+                    half,
+                    z: world[part.node].w_axis.z,
+                }
+            };
+            roles.extend(std::iter::repeat_n(role, range.len()));
+        }
+        let halves_model = Model {
+            parts: halves.iter().map(|(_, p)| p.clone()).collect(),
+            materials: model.materials.clone(),
+            ..Model::default()
+        };
+        let placed = importer.add_model(&halves_model, Mat4::IDENTITY);
+        for ((h, _), range) in halves.iter().zip(&placed.parts) {
+            roles.extend(std::iter::repeat_n(Role::Half(*h), range.len()));
+        }
+        sink = SinkModel {
+            break_z: break_z(&halves).unwrap_or(shape.centre.z),
+            has_halves: true,
+        };
+    }
+    let scene = importer.finish();
     tracing::info!(
-        "loaded {path}: {} parts, {} triangles, {} propeller part(s), {} funnel(s), UZO {:?}, watch {:?} in {:.2?}",
+        "loaded {path}: {} parts, {} triangles, {} propeller part(s), {} funnel(s), UZO {:?}, watch {:?}, hull halves {} in {:.2?}",
         model.parts.len(),
         model.triangle_count(),
         props.len(),
         shape.funnels.len(),
         shape.uzo,
         shape.watch,
+        if sink.has_halves { "yes" } else { "no" },
         start.elapsed()
     );
-    Ok((scene, shape, props))
+    Ok(BuiltModel {
+        scene,
+        shape,
+        propellers: props,
+        roles,
+        sink,
+    })
 }
 
 fn push_scene(out: &mut Vec<DrawInstance>, scene: &UploadedScene, transform: Mat4) {
@@ -310,6 +416,39 @@ fn push_scene(out: &mut Vec<DrawInstance>, scene: &UploadedScene, transform: Mat
         transform: transform * i.transform,
         ..*i
     }));
+}
+
+/// A model's instances at `transform`, its hull halves hidden; a ship broken in two
+/// (`ship`) shows the halves instead of the whole hull, each part with its half. Every
+/// instance of the model's own parts keeps its index (the halves come after them), so the
+/// propeller ranges stay valid when nothing is skipped.
+fn push_model(
+    out: &mut Vec<DrawInstance>,
+    m: &LoadedModel,
+    transform: Mat4,
+    ship: Option<&crate::sinking::ShipEntry>,
+) {
+    if m.roles.is_empty() {
+        push_scene(out, &m.scene, transform);
+        return;
+    }
+    let broken = ship.filter(|s| s.broken());
+    let visual = broken.map(|s| s.visual());
+    let halves = visual.as_ref().map(|v| v.half_poses());
+    for (d, role) in m.scene.instances.iter().zip(&m.roles) {
+        let pose = match (*role, &halves, &visual) {
+            (Role::WholeHull, Some(_), _) => continue,
+            (Role::Half(h), Some(hp), _) => hp.of(h),
+            (Role::Half(_), None, _) => continue,
+            (Role::Body { half: Some(h), .. }, Some(hp), _) => hp.of(h),
+            (Role::Body { z, .. }, Some(_), Some(v)) => v.part_pose(z),
+            _ => transform,
+        };
+        out.push(DrawInstance {
+            transform: pose * d.transform,
+            ..*d
+        });
+    }
 }
 
 impl World {
@@ -345,6 +484,8 @@ impl World {
                 BOAT_MARKER_HALF,
                 Vec4::new(1.0, 0.85, 0.1, 1.0),
             )?,
+            debris: None,
+            sprites: Vec::new(),
             cache: AssetCache::new(),
             options: UnitOptions {
                 date: Some(date),
@@ -360,15 +501,18 @@ impl World {
             if self.is_prepared(u) {
                 continue;
             }
-            let loaded = load_model(vfs, &mut self.cache, &u.model, &self.options).and_then(
-                |(desc, shape, propellers)| {
-                    Ok(LoadedModel {
-                        scene: renderer.upload_scene(&desc)?,
-                        shape,
-                        propellers,
-                    })
-                },
-            );
+            if u.kind == UnitKind::Ship && self.debris.is_none() {
+                self.load_debris(renderer, vfs);
+            }
+            let loaded = load_model(vfs, &mut self.cache, &u.model, &self.options).and_then(|m| {
+                Ok(LoadedModel {
+                    scene: renderer.upload_scene(&m.scene)?,
+                    shape: m.shape,
+                    propellers: m.propellers,
+                    roles: m.roles,
+                    sink: m.sink,
+                })
+            });
             let entry = match loaded {
                 Ok(m) => Some(m),
                 Err(e) => {
@@ -382,6 +526,34 @@ impl World {
         if !missing.is_empty() {
             tracing::debug!("missing textures: {missing:?}");
         }
+    }
+
+    /// Loads the debris library's pieces and the data's particle sprites (once).
+    fn load_debris(&mut self, renderer: &mut Renderer, vfs: &Vfs) {
+        let start = Instant::now();
+        let mut scenes = Vec::new();
+        for d in debris_models(vfs, &mut self.cache) {
+            let mut importer = SceneImporter::new();
+            importer.add_model(&d, Mat4::IDENTITY);
+            match renderer.upload_scene(&importer.finish()) {
+                Ok(s) => scenes.push(s),
+                Err(e) => tracing::warn!("debris upload failed: {e}"),
+            }
+        }
+        self.sprites = data_sprites(vfs, &mut self.cache);
+        apply_sprites(renderer, &self.sprites);
+        tracing::info!(
+            "sinking: {} debris kinds, {} data sprites in {:.2?}",
+            scenes.len(),
+            self.sprites.len(),
+            start.elapsed()
+        );
+        self.debris = Some(scenes);
+    }
+
+    /// Debris kinds loaded.
+    pub fn debris_kinds(&self) -> usize {
+        self.debris.as_ref().map_or(0, Vec::len)
     }
 
     /// True when `unit` needs no model loading (loaded or failed before, or drawn without
@@ -410,6 +582,9 @@ impl World {
         for m in self.models.into_values().flatten() {
             renderer.release_scene(m.scene);
         }
+        for d in self.debris.into_iter().flatten() {
+            renderer.release_scene(d);
+        }
         for s in [
             self.torpedo,
             self.fallback,
@@ -435,6 +610,45 @@ impl World {
                 _ => HullShape::from_half_extents(FALLBACK_HALF),
             },
         }
+    }
+
+    /// The hull shape and sinking setup of a unit drawn with a model.
+    pub fn sink_model(&self, unit: &UnitView) -> Option<(HullShape, SinkModel)> {
+        match self.models.get(&unit.model) {
+            Some(Some(m)) => Some((m.shape.clone(), m.sink)),
+            _ => None,
+        }
+    }
+
+    /// Propeller discs of the flying aircraft (render frame): one per propeller of the
+    /// model, the axis along the aircraft's nose.
+    pub fn prop_discs(
+        &self,
+        units: &[UnitView],
+        poses: &[UnitPose],
+        origin: DVec3,
+    ) -> Vec<PropDisc> {
+        let mut out = Vec::new();
+        for pose in poses {
+            let Some(u) = units.get(pose.id.index()).filter(|u| {
+                u.id == pose.id && u.kind == UnitKind::Aircraft && u.alive && !u.removed
+            }) else {
+                continue;
+            };
+            let Some(Some(m)) = self.models.get(&u.model) else {
+                continue;
+            };
+            let rot = pose_rotation(pose.heading, pose.pitch, pose.roll);
+            for p in &m.propellers {
+                out.push(PropDisc {
+                    hub: (pose_point(pose, p.hub) - origin).as_vec3(),
+                    axis: rot * Vec3::NEG_Z,
+                    radius: p.radius.max(0.5),
+                    strength: 1.0,
+                });
+            }
+        }
+        out
     }
 
     /// The draw list for a frame: every unit of `units` at its pose in `poses` (live
@@ -466,19 +680,23 @@ impl World {
                 UnitKind::Torpedo => push_scene(out, &self.torpedo, transform),
                 _ => match self.models.get(&unit.model) {
                     Some(Some(m)) => {
+                        let ship = options.ships.and_then(|s| s.get(unit.id));
                         let first = out.len();
-                        push_scene(out, &m.scene, transform);
-                        let angle = options.propellers.angle(unit.id);
-                        for p in &m.propellers {
-                            // Turn about the hub around the shaft (the model's Z axis).
-                            let spin = Mat4::from_translation(p.hub)
-                                * Mat4::from_rotation_z(angle * p.sense)
-                                * Mat4::from_translation(-p.hub);
-                            for i in p.instances.clone() {
-                                if let (Some(d), Some(rest)) =
-                                    (out.get_mut(first + i), m.scene.instances.get(i))
-                                {
-                                    d.transform = transform * spin * rest.transform;
+                        push_model(out, m, transform, ship);
+                        // Propellers keep the whole-ship pose (a broken ship's screws stop).
+                        if ship.is_none_or(|s| !s.broken()) {
+                            let angle = options.propellers.angle(unit.id);
+                            for p in &m.propellers {
+                                // Turn about the hub around the shaft (the model's Z axis).
+                                let spin = Mat4::from_translation(p.hub)
+                                    * Mat4::from_rotation_z(angle * p.sense)
+                                    * Mat4::from_translation(-p.hub);
+                                for i in p.instances.clone() {
+                                    if let (Some(d), Some(rest)) =
+                                        (out.get_mut(first + i), m.scene.instances.get(i))
+                                    {
+                                        d.transform = transform * spin * rest.transform;
+                                    }
                                 }
                             }
                         }
@@ -521,6 +739,17 @@ impl World {
                 &self.depth_charge,
                 Mat4::from_translation((p - frame.origin).as_vec3()),
             );
+        }
+        let debris = self.debris.as_deref().unwrap_or(&[]);
+        for piece in options.debris {
+            let Some(scene) = debris.get(piece.kind) else {
+                continue;
+            };
+            let at = piece.transform.w_axis;
+            let world = frame.origin + at.truncate().as_dvec3();
+            let wave = sea.map_or(0.0, |s| s.height(DVec2::new(world.x, world.z)));
+            let lift = Mat4::from_translation(Vec3::Y * wave as f32);
+            push_scene(out, scene, lift * piece.transform);
         }
     }
 }

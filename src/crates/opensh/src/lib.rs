@@ -28,7 +28,10 @@
 //! | [`recognition_ui`] | Recognition manual: ship pages with silhouettes from the data |
 //! | [`world`] | Unit models, hull shapes, propellers, placeholders, draw lists |
 //! | [`land`] | Terrain tiles streamed around the eye, harbour areas built on a worker |
-//! | [`effects`] | Wakes, torpedo tracks, bursts, smoke and fire from the simulation |
+//! | [`effects`] | Wakes, torpedo tracks, bursts and funnel smoke from the simulation |
+//! | [`sinking`] | Damaged, burning and sinking ships for the renderer (broken hulls, debris, oil) |
+//! | [`combat`] | Guns and aircraft: the sim's gun and air tables per publish, flashes, tracers, bursts, stores, crashes |
+//! | [`guns_ui`] | The gun stations: orders, the gun page, gun messages |
 //! | [`crew_ui`] | Crew and damage screen (F7) |
 //! | [`sea`] | Sea state from the weather, wave grids (worker thread), cosmetic wave motion |
 //! | [`sky`] | Sun and sky from the mission date, time and place |
@@ -41,12 +44,14 @@
 pub mod audio;
 pub mod campaign;
 pub mod cli;
+pub mod combat;
 pub mod config;
 pub mod controls;
 pub mod crew_ui;
 pub mod effects;
 pub mod events;
 pub mod game_hud;
+pub mod guns_ui;
 pub mod headless;
 pub mod hud;
 pub mod interp;
@@ -67,6 +72,7 @@ pub mod script;
 pub mod sea;
 pub mod session;
 pub mod sim_thread;
+pub mod sinking;
 pub mod sky;
 pub mod sound_map;
 pub mod tdc_panel;

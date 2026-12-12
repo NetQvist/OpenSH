@@ -16,10 +16,12 @@ use opensh_ui::Ui;
 use opensh_ui::draw::DrawList;
 use opensh_ui::gpu::GpuUi;
 use opensh_ui::hud::{
-    Hud, HudCommand, HudModel, LogLine, Officer, OrdersModel, Station, TdcModel, TdcSetting,
-    Telegraph, TubeLamp, TubeModel, ViewArea,
+    CompartmentModel, CrewModel, Hud, HudCommand, HudModel, LogLine, MapView, Officer, OrdersModel,
+    PageCommand, RecognitionModel, StadimeterModel, Station, TdcModel, TdcSetting, Telegraph,
+    TubeLamp, TubeModel, ViewArea,
 };
 use opensh_ui::placement::Viewport;
+use opensh_ui::recognition::BookPage;
 use opensh_ui::screens::Input;
 use opensh_ui::tree::{CanvasPolicy, Rect};
 use opensh_vfs::Vfs;
@@ -69,6 +71,12 @@ pub struct HudContext<'a> {
     pub chronometer: f32,
     /// Mission orders, if the mission has a briefing.
     pub orders: Option<&'a OrdersModel>,
+    /// The original recognition manual's pages (`opensh_ui::recognition::load_book`).
+    pub book: &'a [BookPage],
+    /// The captain's log entries the player wrote.
+    pub captains_log: &'a [String],
+    /// Radio messages, newest last.
+    pub radio: &'a [LogLine],
 }
 
 fn degrees(radians: f64) -> f32 {
@@ -110,7 +118,8 @@ pub fn engine_order(t: Telegraph) -> EngineOrder {
 }
 
 /// A log line split into the role code and the report (`"CE: Ahead flank"`); lines
-/// without a role (the game's own notices) get `--`.
+/// without a role (the game's own notices) get an empty role (the HUD then drops the role
+/// column).
 pub fn split_role(text: &str) -> (&str, &str) {
     match text.split_once(": ") {
         Some((role, rest))
@@ -118,8 +127,98 @@ pub fn split_role(text: &str) -> (&str, &str) {
         {
             (role, rest)
         }
-        _ => ("--", text),
+        _ => ("", text),
     }
+}
+
+/// The crew page's compartment name (menu strings 245–256, `bridge` … `damage control
+/// team`; the layout's check boxes carry the same strings).
+pub fn compartment_key(m: &crate::messages::Messages, c: opensh_sim::crew::Compartment) -> String {
+    const FALLBACK: [&str; 12] = [
+        "bridge",
+        "sonar radio",
+        "command room",
+        "diesel engines",
+        "electric engines",
+        "bow torpedo",
+        "bow quarters",
+        "stern quarters",
+        "stern torpedo",
+        "deck casing",
+        "flak",
+        "damage control team",
+    ];
+    let i = c.id().min(FALLBACK.len() - 1);
+    m.text(245 + i as u32, FALLBACK[i]).to_ascii_lowercase()
+}
+
+/// The cutaway picture of a boat class (0 Type II, 1 VII, 2 IX, 3 XXI in stock), from the
+/// class name (`…TypeVIIC…`).
+pub fn boat_type(class: &str) -> usize {
+    let c = class.to_ascii_uppercase();
+    let c = c.split("TYPE").nth(1).unwrap_or(&c);
+    if c.starts_with("XXI") {
+        3
+    } else if c.starts_with("IX") {
+        2
+    } else if c.starts_with("VII") {
+        1
+    } else {
+        0
+    }
+}
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// The crew page's model from the crew model (`None` without one): compartments with
+/// their efficiency and one figure per man (the figure by grade, *our choice*), hull
+/// integrity, the boat line and the date.
+fn crew_model(c: &HudContext<'_>, p: &opensh_sim::snapshot::PlayerView) -> Option<CrewModel> {
+    let crew = p.crew.as_ref()?;
+    let m = c.log.messages();
+    let boat = c.snapshot.units.get(p.id.index());
+    let d = c.info.time_at(c.snapshot.tick.seconds());
+    Some(CrewModel {
+        date: format!(
+            "{} {}, {}",
+            MONTHS[usize::from(d.month.clamp(1, 12)) - 1],
+            d.day,
+            d.year
+        ),
+        boat: boat.map_or_else(String::new, |b| format!("{} {}", b.name, b.class)),
+        hull_integrity: boat.map_or(1.0, |b| b.integrity as f32),
+        boat_type: boat.map_or(1, |b| boat_type(&b.class)),
+        compartments: crew
+            .compartments
+            .iter()
+            .map(|v| CompartmentModel {
+                name: compartment_key(m, v.compartment),
+                efficiency: v.efficiency.clamp(0.0, 1.0) as f32,
+                crew: v
+                    .crew
+                    .iter()
+                    .map(|&i| {
+                        crew.members
+                            .get(usize::from(i))
+                            .map_or(0, |mm| usize::from(mm.grade).min(12))
+                    })
+                    .collect(),
+            })
+            .collect(),
+    })
 }
 
 /// The HUD's instruments from the snapshot.
@@ -153,11 +252,33 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
         recognition_manual: c.attack.book.open,
         log,
         orders: c.orders.cloned(),
+        captains_log: c.captains_log.to_vec(),
+        radio_messages: c.radio.to_vec(),
         ..HudModel::default()
     };
+    // The open manual page: the game's book page by class in the original's book.
+    if c.attack.book.open
+        && let Some(page) = c.attack.book.current()
+        && let Some(entry) = c
+            .book
+            .iter()
+            .find(|b| b.class.eq_ignore_ascii_case(&page.class))
+    {
+        m.recognition = Some(RecognitionModel {
+            entry: entry.entry.clone(),
+            selected: c.attack.notepad.ship == Some(c.attack.book.page),
+        });
+    }
+    m.stadimeter = Some(StadimeterModel {
+        mast: c.attack.notepad.mast.map(|v| v as f32),
+        angle: None,
+        range: c.attack.notepad.range.map(|v| v as f32),
+        measuring: c.attack.stadimeter.is_some(),
+    });
     let Some(p) = snap.player.as_ref() else {
         return m;
     };
+    m.crew = crew_model(c, p);
     let boat = snap.units.get(p.id.index()).filter(|u| u.id == p.id);
     let heading = boat.map_or(0.0, |b| b.heading);
     m.heading = degrees(heading);
@@ -262,6 +383,13 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
     let n = order.to_ascii_lowercase();
     let n = n.as_str();
     let order_op = |a| vec![HudOp::Order(a)];
+    let guns = crate::guns_ui::officer_order(n);
+    if !guns.is_empty() {
+        return guns
+            .into_iter()
+            .map(|g| HudOp::Order(Action::Gun(g)))
+            .collect();
+    }
     match n {
         "rise snorkel" | "raise snorkel" => order_op(Action::Snorkel(Some(true))),
         "lower snorkel" => order_op(Action::Snorkel(Some(false))),
@@ -410,33 +538,38 @@ pub fn station_view(station: Station) -> Option<(ViewMode, bool)> {
         Station::ObsPeriscope => (ViewMode::ObsPeriscope, false),
         Station::Uzo => (ViewMode::Uzo, false),
         Station::Bridge => (ViewMode::Bridge, false),
-        Station::Binoculars => (ViewMode::Bridge, true),
-        Station::CommandRoom
-        | Station::RadioRoom
-        | Station::DeckGun
-        | Station::FlakGun
-        | Station::FreeCamera => (ViewMode::External, false),
+        // The gun pages look through a sight opening: the bridge eye with the binoculars'
+        // magnification (*our choice*: OpenSH has no eye at the gun yet).
+        Station::Binoculars | Station::DeckGun | Station::FlakGun => (ViewMode::Bridge, true),
+        Station::CommandRoom | Station::RadioRoom | Station::FreeCamera => {
+            (ViewMode::External, false)
+        }
         _ => return None,
     })
 }
 
-/// The station a camera mode shows (the external camera: `external`, the last external
-/// station chosen).
-pub fn station_of_view(view: &View, external: Station) -> Station {
+/// The station a camera mode shows: `chosen` (the last camera station picked) while the
+/// camera is still the one it set, else the station of the camera mode (the external
+/// camera: `chosen` if external, else the free camera).
+pub fn station_of_view(view: &View, chosen: Station) -> Station {
+    if station_view(chosen) == Some((view.mode, view.zoomed)) {
+        return chosen;
+    }
     match view.mode {
         ViewMode::Periscope => Station::AttackPeriscope,
         ViewMode::ObsPeriscope => Station::ObsPeriscope,
         ViewMode::Uzo => Station::Uzo,
         ViewMode::Bridge if view.zoomed => Station::Binoculars,
         ViewMode::Bridge => Station::Bridge,
-        ViewMode::External => external,
+        ViewMode::External => Station::FreeCamera,
     }
 }
 
 /// The station's own pages are replaced by an OpenSH screen drawn under the HUD: the crew
-/// page (`Page barracks`) is not bound yet, so OpenSH's crew screen shows instead.
-pub fn replaces_pages(station: Station) -> bool {
-    station == Station::Crew
+/// page (`Page barracks`) shows only with a crew model; a boat without one gets OpenSH's
+/// crew screen instead.
+pub fn replaces_pages(station: Station, crew_bound: bool) -> bool {
+    station == Station::Crew && !crew_bound
 }
 
 /// The optic's radius as a fraction of the screen height for a view opening (the
@@ -550,6 +683,8 @@ pub struct GameHud {
     pub ui: Ui,
     /// The HUD binding.
     pub hud: Hud,
+    /// The original recognition manual's pages.
+    pub book: Vec<BookPage>,
     gpu: GpuUi,
     mask: Option<UiTextureHandle>,
     under: Option<(UiTextureHandle, u32, u32)>,
@@ -560,11 +695,13 @@ impl GameHud {
     /// Loads the interface of `roots` in the text language `lang` and binds the HUD.
     pub fn load(roots: &[PathBuf], lang: &str) -> Result<GameHud> {
         let vfs = Vfs::new(roots.to_vec()).context("opening data roots for the HUD")?;
+        let book = opensh_ui::recognition::load_book(&vfs, lang);
         let ui = Ui::load(vfs, lang, CanvasPolicy::Auto).context("loading the interface")?;
         let hud = Hud::new(&ui);
         Ok(GameHud {
             ui,
             hud,
+            book,
             gpu: GpuUi::default(),
             mask: None,
             under: None,
@@ -577,22 +714,21 @@ impl GameHud {
     pub fn frame(&mut self, model: &HudModel, width: u32, height: u32) -> DrawList {
         self.hud.update(&self.ui, model);
         let viewport = Viewport::new(width, height);
-        let list = self.hud.draw(&mut self.ui, viewport);
-        if !replaces_pages(model.station) {
-            return list;
+        if replaces_pages(model.station, model.crew.is_some()) {
+            let own = opensh_ui::hud::stations::page_names(model.station);
+            return self.hud.draw_except(&mut self.ui, viewport, own);
         }
-        let own: Vec<_> = opensh_ui::hud::stations::page_names(model.station)
-            .iter()
-            .filter_map(|n| self.ui.tree.find_page(n))
-            .collect();
-        let pages: Vec<_> = self
-            .hud
-            .pages()
-            .into_iter()
-            .filter(|p| !own.contains(p))
-            .collect();
-        self.ui
-            .draw(&pages, viewport, self.hud.state(), &Default::default())
+        self.hud.draw(&mut self.ui, viewport)
+    }
+
+    /// Advances the slide-out panels by `dt` wall seconds.
+    pub fn tick(&mut self, dt: f32) {
+        self.hud.tick(dt);
+    }
+
+    /// The map station's chart area and tool buttons of the last draw.
+    pub fn map_view(&self) -> Option<MapView> {
+        self.hud.map_view(&self.ui)
     }
 
     /// The optic opening of the last frame.
@@ -600,10 +736,15 @@ impl GameHud {
         self.hud.view_area(&self.ui)
     }
 
-    /// Feeds one pointer input; whether the HUD used it, and the player's commands.
-    pub fn input(&mut self, input: &Input) -> (bool, Vec<HudCommand>) {
+    /// Feeds one input; whether the HUD used it, the player's commands and the 2D pages'
+    /// commands.
+    pub fn input(&mut self, input: &Input) -> (bool, Vec<HudCommand>, Vec<PageCommand>) {
         let used = self.hud.handle(&self.ui, input);
-        (used, self.hud.take_commands())
+        (
+            used,
+            self.hud.take_commands(),
+            self.hud.take_page_commands(),
+        )
     }
 
     /// Sets (or clears) the image drawn under the HUD for [`Under::Image`].
@@ -715,8 +856,12 @@ mod tests {
     #[test]
     fn roles_split_off_log_lines() {
         assert_eq!(split_role("CE: Ahead flank"), ("CE", "Ahead flank"));
-        assert_eq!(split_role("Sound off"), ("--", "Sound off"));
-        assert_eq!(split_role("Note: x"), ("--", "Note: x"));
+        assert_eq!(split_role("Sound off"), ("", "Sound off"));
+        assert_eq!(split_role("Note: x"), ("", "Note: x"));
+        assert_eq!(boat_type("SSTypeVIIC"), 1);
+        assert_eq!(boat_type("SSTypeIXB"), 2);
+        assert_eq!(boat_type("SSTypeXXI"), 3);
+        assert_eq!(boat_type("SSTypeIIA"), 0);
     }
 
     #[test]
@@ -766,12 +911,14 @@ mod tests {
                     zoomed,
                     ..View::default()
                 };
-                let external = if mode == ViewMode::External {
-                    s
+                assert_eq!(station_of_view(&view, s), s);
+                let other = if mode == ViewMode::External {
+                    Station::Bridge
                 } else {
-                    Station::FreeCamera
+                    Station::CommandRoom
                 };
-                assert_eq!(station_of_view(&view, external), s);
+                let derived = station_of_view(&view, other);
+                assert_eq!(station_view(derived), Some((mode, zoomed)), "{s:?}");
             }
         }
         assert_eq!(parse_station("nav-map"), Some(Station::NavigationMap));

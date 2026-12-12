@@ -17,14 +17,17 @@
 //! | `crew man\|rest <compartment>` | man a compartment / send its crew to the quarters (`bridge`, `radio`, `command`, `diesel`, `electric`, `bow-torpedo`, `bow-quarters`, `stern-quarters`, `stern-torpedo`, `deck-gun`, `flak`, `damage-control`) |
 //! | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire (tube numbers from 0; defaults as in the window), bypassing the TDC |
 //! | `tdc <order>` | attack station: `lock`, `unlock`, `range <m>`, `aob <deg>[s\|p]`, `speed <kn>`, `mast <m>`, `stadimeter [deg]`, `clock`, `send`, `reset`, `fire`, `tube <n>`, `salvo <n,n,…>`, `single`, `spread <deg>`, `depth <m>`, `book`, `page <n>`, `identify` |
+//! | `gun deck\|flak <order>` | guns: `man`, `rest` (crew below), `fire` (fire at will), `hold`, `target` (the locked contact, else the one nearest the view bearing), `clear`, `ammo ap\|he\|aa\|ss` |
 //!
 //! Example: `t=0:telegraph full; t=0:course 90; t=30:periscope; t=60:fire 0 bearing=45`.
 
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_sim::crew::{Compartment, CrewCommand};
+use opensh_sim::guns::FireMode;
 use opensh_sim::{EngineOrder, Tick};
 
 use crate::controls::{Action, DEPTH_STEP, FireSpec};
+use crate::guns_ui::GunAction;
 use crate::session::MS_TO_KNOTS;
 use crate::tdc_panel::AttackAction;
 
@@ -148,6 +151,7 @@ fn parse_order(s: &str) -> Result<Action> {
             Action::Fire(spec)
         }
         "tdc" => Action::Attack(parse_attack(&mut words)?),
+        "gun" => Action::Gun(parse_gun(&mut words)?),
         other => bail!("unknown order `{other}`"),
     };
     if let Some(extra) = words.next() {
@@ -192,6 +196,37 @@ fn parse_aob(word: Option<&str>) -> Result<f64> {
         _ => (w.as_str(), 1.0),
     };
     Ok(sign * number(Some(number_part), "AOB")?.to_radians())
+}
+
+/// The `gun <deck|flak> <order>` gun orders: `man`, `rest` (crew below), `fire` (fire at
+/// will), `hold`, `target` (the locked contact or the one nearest the view), `clear`,
+/// `ammo <ap|he|aa|ss>`.
+fn parse_gun<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<GunAction> {
+    let name = words
+        .next()
+        .ok_or_else(|| anyhow!("gun: missing station"))?;
+    let station = crate::guns_ui::parse_station(name)
+        .ok_or_else(|| anyhow!("gun: unknown station `{name}` (deck or flak)"))?;
+    let verb = words.next().ok_or_else(|| anyhow!("gun: missing order"))?;
+    Ok(match verb {
+        "man" => GunAction::Man(station, Some(true)),
+        "rest" => GunAction::Man(station, Some(false)),
+        "fire" => GunAction::Mode(station, FireMode::FireAtWill),
+        "hold" => GunAction::Mode(station, FireMode::Hold),
+        "target" => GunAction::Target(station),
+        "clear" => GunAction::ClearTarget(station),
+        "ammo" => {
+            let w = words
+                .next()
+                .ok_or_else(|| anyhow!("gun: missing ammunition"))?;
+            GunAction::Ammo(
+                station,
+                crate::guns_ui::parse_ammo(w)
+                    .ok_or_else(|| anyhow!("gun: unknown ammunition `{w}`"))?,
+            )
+        }
+        other => bail!("gun: unknown order `{other}`"),
+    })
 }
 
 /// The `tdc …` attack-station orders (`documentation/game.md`, "Periscope and TDC").

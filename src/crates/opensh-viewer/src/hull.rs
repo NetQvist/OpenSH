@@ -7,7 +7,8 @@
 //! and nodes whose last `_`-separated word is `Cos`, `Cosh` or `cos` + digits. Without a
 //! funnel, smoke rises above the hull centre.
 
-use glam::{Mat4, Vec3};
+use glam::Vec3;
+pub(crate) use opensh_app::sinking::node_transforms;
 use opensh_assets::Model;
 use opensh_render::bounds::Aabb;
 
@@ -129,16 +130,6 @@ fn vertical_hit(a: Vec3, b: Vec3, c: Vec3, x: f32, z: f32) -> Option<f32> {
     (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then_some(a.y + u * (b.y - a.y) + v * (c.y - a.y))
 }
 
-/// Model-space transform of every node (parents precede children).
-pub(crate) fn node_transforms(model: &Model) -> Vec<Mat4> {
-    let mut world: Vec<Mat4> = Vec::with_capacity(model.nodes.len());
-    for n in &model.nodes {
-        let parent = n.parent.and_then(|p| world.get(p)).copied();
-        world.push(parent.map_or(n.local, |p| p * n.local));
-    }
-    world
-}
-
 /// True for funnel node names: the last `_` word is `cos`, `cosh` or `cos` + digits
 /// (any case); shadow and reflection helpers (`SHD_…`, `reflect_…`) are not funnels.
 pub fn is_funnel_name(name: &str) -> bool {
@@ -159,6 +150,7 @@ pub fn is_funnel_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Mat4;
     use opensh_assets::{ModelNode, MountPoint};
 
     #[test]

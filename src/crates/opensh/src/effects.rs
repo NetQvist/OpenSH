@@ -6,11 +6,13 @@
 //!   periscope while its head is above the water (a narrow feather), torpedoes (a bubble
 //!   track: steam types visible, electric faint). Each unit's trail is its position sampled
 //!   every [`TRAIL_INTERVAL`] seconds of simulation time.
-//! - Bursts from events: a torpedo hit (water column plus explosion), a depth charge (water
-//!   column when shallow, a low boil of white water when deep), a charge entering the water
-//!   (a small splash); each kept with its start time until its effect is over.
-//! - Smoke: funnel smoke from every ship under way (density from its speed), fire on ships
-//!   badly damaged or sinking, while above the water.
+//! - Bursts from events: a torpedo hit (water column plus explosion), a bomb striking a hull
+//!   (an explosion), a depth charge (water column when shallow, a low boil of white water
+//!   when deep), a charge entering the water (a small splash); each kept with its start time
+//!   until its effect is over.
+//! - Smoke: funnel smoke from every ship under way (density from its speed). Fires on
+//!   damaged ships are the renderer's sinking ships (`crate::sinking`, from the
+//!   simulation's fires); gunfire and aircraft are `crate::combat`.
 //!
 //! Everything is a function of simulation time (`time`), so a headless frame is
 //! deterministic and a window frame shows the interpolated moment.
@@ -54,8 +56,9 @@ pub const SILENT_DEPTH: f64 = 200.0;
 pub const DEPTH_CHARGE_STRENGTH: f32 = 0.5;
 /// Speed (m/s) at which funnel smoke is thickest (about 15 kn). *Guess.*
 const FULL_SMOKE_SPEED: f64 = 7.7;
-/// Hull integrity below which a ship burns. *Guess* (the renderer's suggestion).
-pub const FIRE_INTEGRITY: f64 = 0.5;
+/// A bomb's explosion relative to a torpedo warhead (*guess*: a 250 lb bomb's charge
+/// against the 280 kg warhead).
+pub const BOMB_STRENGTH: f32 = 0.25;
 
 /// A point effect with its start (simulation seconds, mission frame).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -253,6 +256,15 @@ impl EffectsTracker {
                         self.burst(kind, position, true, t, strength);
                     }
                 }
+                SimEventKind::StoreHit { position, .. } => {
+                    self.burst(
+                        PointEffectKind::Explosion,
+                        position,
+                        false,
+                        t,
+                        BOMB_STRENGTH,
+                    );
+                }
                 SimEventKind::DepthChargeLaunched { position, .. } => {
                     self.burst(PointEffectKind::ShellSplash, position, true, t, 0.02);
                 }
@@ -367,44 +379,28 @@ impl EffectsTracker {
                 }
                 _ => {}
             }
-            // Smoke and fire.
-            if u.kind == UnitKind::Torpedo {
+            // Funnel smoke.
+            if u.kind != UnitKind::Ship || !u.alive || speed <= 0.3 {
                 continue;
             }
             let top = shape.top.max(2.0);
-            let above_water = depth < 0.3 * f64::from(top);
             let velocity = (forward(pose.heading) * u.speed).as_vec3();
             let seed = u.id.0.wrapping_mul(7919);
-            if u.kind == UnitKind::Ship && u.alive && speed > 0.3 {
-                let density = (0.25 + 0.75 * speed / FULL_SMOKE_SPEED).clamp(0.2, 1.0) as f32;
-                let size = (0.22 * beam).clamp(1.5, 6.0);
-                let outlets = if shape.funnels.is_empty() {
-                    vec![Vec3::new(shape.centre.x, 0.7 * top, shape.centre.z)]
-                } else {
-                    shape.funnels.clone()
-                };
-                for (i, o) in outlets.iter().enumerate() {
-                    out.smoke.push(SmokeEmitter {
-                        position: rel(pose_point(pose, *o)),
-                        velocity,
-                        size,
-                        density,
-                        kind: SmokeKind::Funnel,
-                        seed: seed.wrapping_add(i as u32),
-                    });
-                }
-            }
-            let burning = !u.alive || u.integrity < FIRE_INTEGRITY;
-            if burning && above_water && u.kind == UnitKind::Ship {
-                // On deck a fifth of the length forward of the centre.
-                let deck = Vec3::new(shape.centre.x, 0.3 * top, shape.centre.z - 0.2 * length);
+            let density = (0.25 + 0.75 * speed / FULL_SMOKE_SPEED).clamp(0.2, 1.0) as f32;
+            let size = (0.22 * beam).clamp(1.5, 6.0);
+            let outlets = if shape.funnels.is_empty() {
+                vec![Vec3::new(shape.centre.x, 0.7 * top, shape.centre.z)]
+            } else {
+                shape.funnels.clone()
+            };
+            for (i, o) in outlets.iter().enumerate() {
                 out.smoke.push(SmokeEmitter {
-                    position: rel(pose_point(pose, deck)),
+                    position: rel(pose_point(pose, *o)),
                     velocity,
-                    size: (0.5 * beam).clamp(3.0, 12.0),
-                    density: (1.0 - u.integrity).clamp(0.5, 1.0) as f32,
-                    kind: SmokeKind::Fire,
-                    seed: seed.wrapping_add(101),
+                    size,
+                    density,
+                    kind: SmokeKind::Funnel,
+                    seed: seed.wrapping_add(i as u32),
                 });
             }
         }
@@ -574,14 +570,12 @@ mod tests {
     }
 
     #[test]
-    fn damaged_ships_burn_until_under() {
-        let mut u = unit(0, UnitKind::Ship, 0.0, 0.0);
-        u.integrity = 0.2;
+    fn ships_under_way_smoke() {
+        let mut u = unit(0, UnitKind::Ship, 5.0, 0.0);
         let b = build(&EffectsTracker::default(), std::slice::from_ref(&u), 0.0);
         assert_eq!(b.smoke.len(), 1);
-        assert_eq!(b.smoke[0].kind, SmokeKind::Fire);
+        assert_eq!(b.smoke[0].kind, SmokeKind::Funnel);
         u.alive = false;
-        u.position.y = -40.0;
         let b = build(&EffectsTracker::default(), std::slice::from_ref(&u), 0.0);
         assert!(b.smoke.is_empty());
     }

@@ -81,6 +81,9 @@ pub enum Action {
     /// The TDC's target bearing relative to the bow in degrees (the TDC page's bearing
     /// dial); hand-set, so the optic input is switched off.
     TdcRelativeBearing(f64),
+    /// A gun order; resolved against the gun stations and contacts by
+    /// [`crate::guns_ui::command`], not by [`to_command`].
+    Gun(crate::guns_ui::GunAction),
 }
 
 /// A fire order; unset fields come from the [`FireControl`] and the view.
@@ -217,7 +220,7 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
         Action::TdcRelativeBearing(deg) => Command::Tdc(TdcCommand::Bearing(wrap_bearing(
             at.heading + deg.to_radians(),
         ))),
-        Action::Attack(_) => return None,
+        Action::Attack(_) | Action::Gun(_) => return None,
     })
 }
 
@@ -317,6 +320,11 @@ pub const CONTROLS: &[(&str, &str)] = &[
         "Panel buttons",
         "notepad, stadimeter, clock, send, TDC dials, tubes",
     ),
+    ("", "Guns (at the deck gun F10 / flak F11)"),
+    ("G", "man the gun / send the crew below"),
+    ("Space", "fire at will / hold fire"),
+    ("T", "engage the locked contact (else the one in view)"),
+    ("V", "next ammunition"),
     ("", "Views"),
     ("F2 or F12", "external camera around the focused unit"),
     (

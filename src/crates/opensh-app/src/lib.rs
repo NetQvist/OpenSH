@@ -12,6 +12,7 @@
 //! - [`coast`]: the land in a frame: ground textures, streamed terrain tiles with an upload
 //!   cap.
 //! - [`harbour`]: harbours and settlements assembled from the library pieces.
+//! - [`sinking`]: hull halves, debris models and particle sprites for sinking ships.
 
 pub mod clouds;
 pub mod coast;
@@ -23,3 +24,4 @@ pub mod logging;
 pub mod options;
 pub mod scene;
 pub mod sea;
+pub mod sinking;

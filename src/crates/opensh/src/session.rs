@@ -11,10 +11,12 @@ use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, UnitKind, step};
 use opensh_vfs::Vfs;
 
+use crate::combat::{CombatTracker, CombatView};
 use crate::controls::{Action, FireControl, Instruments, PERISCOPE_DEPTH, to_commands};
 use crate::effects::EffectsTracker;
 use crate::events::EventLog;
 use crate::script::ScriptEntry;
+use crate::sinking::SinkTracker;
 use crate::tdc_panel::{AttackContext, AttackUi, TargetPick};
 
 /// What the game needs to know about the mission besides the simulation state.
@@ -88,7 +90,60 @@ pub fn open_vfs(roots: &[PathBuf]) -> Result<Vfs> {
 }
 
 /// Built-in scenarios (`--scenario`).
-pub const SCENARIOS: [&str; 2] = ["slice", "escort"];
+pub const SCENARIOS: [&str; 3] = ["slice", "escort", "air"];
+
+/// Where the `air` scenario's aircraft starts: north of the boat at 300 m, 8 km out,
+/// flying south at 60 m/s (*our choice*, a minute or two from its attack).
+const AIR_START: (f64, f64, f64) = (300.0, 8000.0, 60.0);
+
+/// The slice plus the data's longest-ranged patrol aircraft that carries depth charges,
+/// coming in on the surfaced boat (`None` if the data has no such aircraft).
+pub fn air_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario> {
+    use opensh_sim::state::ClassParams;
+    let mut scenario = mission::slice_scenario(vfs, seed)?;
+    let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+    let plane = catalog
+        .entries()
+        .iter()
+        .filter(|e| e.kind == UnitKind::Aircraft)
+        .filter_map(|e| {
+            let class = catalog.load(vfs, &e.class_name).ok()?;
+            let ClassParams::Aircraft(p) = &class.params else {
+                return None;
+            };
+            let depth = p.asw_loadout().is_some_and(|l| {
+                l.stores
+                    .iter()
+                    .any(|s| s.to_ascii_lowercase().contains("depth"))
+            });
+            let radius = p.radius;
+            depth.then_some((radius, class))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, c)| c)
+        .context("no aircraft with depth charges in the data")?;
+    let state = &mut scenario.state;
+    let class = state.add_class(plane);
+    let (height, out, speed) = AIR_START;
+    let id = state.spawn(
+        "Aircraft",
+        UnitKind::Aircraft,
+        opensh_sim::Side::Allies,
+        class,
+        false,
+        opensh_sim::Body {
+            position: glam::DVec3::new(0.0, height, -out),
+            heading: std::f64::consts::PI,
+            speed,
+            ..Default::default()
+        },
+    );
+    let date = state.air.date;
+    opensh_sim::guns::equip_units(vfs, state, date, &[id]);
+    opensh_sim::air::equip_units(vfs, state, date, &[id]);
+    scenario.title = format!("{} with a patrol aircraft", scenario.title);
+    Ok(scenario)
+}
 
 /// Loads a mission by virtual path, or a built-in scenario by name ([`SCENARIOS`]).
 pub fn load_scenario(
@@ -97,11 +152,12 @@ pub fn load_scenario(
     builtin: &str,
     seed: u64,
 ) -> Result<Scenario> {
-    let scenario = match (mission, builtin) {
-        (Some(path), _) => mission::load_mission(vfs, path, seed),
-        (None, "slice") => mission::slice_scenario(vfs, seed),
-        (None, "escort") => opensh_sim::asw::slice_escort_scenario(vfs, seed),
-        (None, other) => bail!("unknown scenario `{other}` (slice or escort)"),
+    let scenario: Result<Scenario> = match (mission, builtin) {
+        (Some(path), _) => mission::load_mission(vfs, path, seed).map_err(Into::into),
+        (None, "slice") => mission::slice_scenario(vfs, seed).map_err(Into::into),
+        (None, "escort") => opensh_sim::asw::slice_escort_scenario(vfs, seed).map_err(Into::into),
+        (None, "air") => air_scenario(vfs, seed),
+        (None, other) => bail!("unknown scenario `{other}` (slice, escort or air)"),
     };
     let scenario = scenario.with_context(|| match mission {
         Some(p) => format!("loading mission {p}"),
@@ -177,6 +233,10 @@ pub struct Session {
     pub attack: AttackUi,
     /// Trails and bursts for the effects of a screenshot.
     pub effects: EffectsTracker,
+    /// Gun flashes, bursts and crashes (`crate::combat`).
+    pub combat: CombatTracker,
+    /// Damaged and sinking ships (`crate::sinking`).
+    pub ships: SinkTracker,
     /// Campaign traffic streaming (a patrol), run after every tick.
     pub patrol: Option<crate::campaign::PatrolStreamer>,
 }
@@ -194,6 +254,8 @@ impl Session {
             weather: scenario.weather,
             attack: AttackUi::default(),
             effects: EffectsTracker::default(),
+            combat: CombatTracker::default(),
+            ships: SinkTracker::default(),
             patrol: None,
         })
     }
@@ -259,6 +321,16 @@ impl Session {
                     self.log.extend(&tick_events, Some(&snap));
                     self.effects.on_events(&tick_events);
                     self.effects.observe(&snap);
+                    self.ships.on_events(&tick_events);
+                    self.ships.observe(&snap);
+                    if tick_events
+                        .iter()
+                        .any(|e| matches!(e.kind, opensh_sim::SimEventKind::GunFired { .. }))
+                    {
+                        let view = CombatView::capture(&self.state, &tick_events);
+                        self.combat.observe(&view, snap.tick.seconds());
+                    }
+                    self.combat.on_events(&tick_events, &snap);
                 }
                 if let Some(observe) = observer.as_mut() {
                     observe(&snap, &tick_events, &mut self.log);
@@ -303,6 +375,19 @@ impl Session {
                         self.log.push(snap.tick, text);
                     }
                     out.commands
+                }
+                Action::Gun(g) => {
+                    let stations = opensh_sim::guns::station_views(&self.state, player.id);
+                    let c = crate::guns_ui::command(g, &stations, &snap, view_bearing);
+                    match &c {
+                        Some(cmd) => {
+                            if let Some(text) = crate::guns_ui::reply(cmd, self.log.messages()) {
+                                self.log.push(snap.tick, text);
+                            }
+                        }
+                        None => tracing::warn!("scripted gun order {g:?} has no effect"),
+                    }
+                    c.into_iter().collect()
                 }
                 action => {
                     let commands = to_commands(action, &at, &self.fire);

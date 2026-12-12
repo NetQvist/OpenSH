@@ -55,6 +55,9 @@ impl Run {
             night: false,
             chronometer: 0.0,
             orders: None,
+            book: &self.ghud.book,
+            captains_log: &[],
+            radio: &[],
         });
         self.ghud.frame(&model, W, H);
     }

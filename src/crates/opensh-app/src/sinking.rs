@@ -1,0 +1,282 @@
+//! What a sinking ship needs from the data (`documentation/rendering.md`, "Sinking ships"),
+//! shared by the game and the viewer's `--sink`:
+//!
+//! - **Hull halves**: ship models carry hidden fore and aft hull meshes (`<hull>_F`,
+//!   `<hull>_B`, `notes/formats/dat.md`, "Hidden hull halves") that the model builder
+//!   skips; [`load_halves`] builds them from the unit's file with the model's materials, and
+//!   [`break_z`] says where they meet.
+//! - **Debris**: the debris library's roots (`data/Library/debris.dat`), one kind each
+//!   ([`debris_models`]).
+//! - **Sprites**: the particle library's smoke, flame and bubble generators name their
+//!   materials (`data/Library/particles.dat` → `Materials.dat`); their textures replace the
+//!   renderer's procedural sprites when the data set has them ([`data_sprites`],
+//!   [`apply_sprites`]).
+
+use std::sync::Arc;
+
+use glam::Mat4;
+use opensh_assets::model::build_mesh;
+use opensh_assets::{AssetCache, Model, Part, TextureAsset, UnitOptions, load_unit};
+use opensh_formats::container::ObjectId;
+use opensh_formats::controllers;
+use opensh_formats::scene::Scene;
+use opensh_render::sinking::HullHalf;
+use opensh_render::{ColorSpace, EffectSprite, Renderer, SpriteAlpha, TextureData};
+use opensh_vfs::Vfs;
+
+/// The debris library.
+pub const DEBRIS_LIBRARY: &str = "data/Library/debris.dat";
+/// The particle library.
+pub const PARTICLE_LIBRARY: &str = "data/Library/particles.dat";
+/// The library's material file.
+pub const MATERIAL_LIBRARY: &str = "data/Library/Materials.dat";
+
+/// Model-space transform of every node (parents precede children).
+pub fn node_transforms(model: &Model) -> Vec<Mat4> {
+    let mut world: Vec<Mat4> = Vec::with_capacity(model.nodes.len());
+    for n in &model.nodes {
+        let parent = n.parent.and_then(|p| world.get(p)).copied();
+        world.push(parent.map_or(n.local, |p| p * n.local));
+    }
+    world
+}
+
+/// The hidden fore and aft hull meshes of a ship model as parts (with the model's
+/// materials, matched by name), and the whole hull's node; `None` unless the model has
+/// both halves.
+pub fn load_halves(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    path: &str,
+    model: &Model,
+) -> Option<(usize, Vec<(HullHalf, Part)>)> {
+    let scene = cache.scene(vfs, path).ok()?;
+    let world = node_transforms(model);
+    let mut whole = None;
+    let mut out = Vec::new();
+    for (index, node) in model.nodes.iter().enumerate() {
+        let lower = node.name.to_ascii_lowercase();
+        let half = if lower.ends_with("_f") {
+            HullHalf::Fore
+        } else if lower.ends_with("_b") {
+            HullHalf::Aft
+        } else {
+            continue;
+        };
+        // The halves hang under the whole hull, named like it.
+        let Some(parent) = node.parent else { continue };
+        let stem = &lower[..lower.len() - 2];
+        if model.nodes[parent].name.to_ascii_lowercase() != stem {
+            continue;
+        }
+        let Some(src) = scene.node_by_name(&node.name) else {
+            continue;
+        };
+        let Some(mesh) = scene.mesh(src.mesh) else {
+            continue;
+        };
+        let slots: Vec<usize> = src
+            .materials
+            .iter()
+            .map(|&id| material_slot(&scene, model, id))
+            .collect();
+        let built = build_mesh(mesh, &slots, 0, None);
+        if built.indices.is_empty() {
+            continue;
+        }
+        whole = Some(parent);
+        out.push((
+            half,
+            Part {
+                name: node.name.clone(),
+                node: index,
+                transform: world[index],
+                mesh: Arc::new(built),
+            },
+        ));
+    }
+    let both = out.iter().any(|(h, _)| *h == HullHalf::Fore)
+        && out.iter().any(|(h, _)| *h == HullHalf::Aft);
+    both.then(|| (whole.unwrap_or(0), out))
+}
+
+/// Model-space z where the halves meet: between the fore half's aft end and the aft half's
+/// fore end; `None` without both halves.
+pub fn break_z(halves: &[(HullHalf, Part)]) -> Option<f32> {
+    let end = |h: HullHalf, aft_end: bool| {
+        halves
+            .iter()
+            .filter(|(k, _)| *k == h)
+            .flat_map(|(_, p)| {
+                p.mesh
+                    .positions
+                    .iter()
+                    .map(|&v| p.transform.transform_point3(v).z)
+            })
+            .fold(if aft_end { f32::MIN } else { f32::MAX }, |a, z| {
+                if aft_end { a.max(z) } else { a.min(z) }
+            })
+    };
+    let (fore_end, aft_start) = (end(HullHalf::Fore, true), end(HullHalf::Aft, false));
+    (fore_end.is_finite() && aft_start.is_finite() && fore_end > f32::MIN && aft_start < f32::MAX)
+        .then_some(0.5 * (fore_end + aft_start))
+}
+
+/// The model material with the scene material's name (the builder made one per name for
+/// the unit's own file), else the first.
+fn material_slot(scene: &Scene, model: &Model, id: ObjectId) -> usize {
+    let name = scene.name(id).unwrap_or("");
+    model
+        .materials
+        .iter()
+        .position(|m| m.name == name)
+        .unwrap_or(0)
+}
+
+/// The debris library's roots as separate models (parts relative to their root); empty
+/// when the data set has no debris library.
+pub fn debris_models(vfs: &Vfs, cache: &mut AssetCache) -> Vec<Model> {
+    if !vfs.exists(DEBRIS_LIBRARY) {
+        return Vec::new();
+    }
+    let Ok(model) = load_unit(vfs, cache, DEBRIS_LIBRARY, &UnitOptions::default()) else {
+        return Vec::new();
+    };
+    let world = node_transforms(&model);
+    let root_of = |mut n: usize| {
+        while let Some(p) = model.nodes[n].parent {
+            n = p;
+        }
+        n
+    };
+    let roots: Vec<usize> = (0..model.nodes.len())
+        .filter(|&n| model.nodes[n].parent.is_none())
+        .collect();
+    roots
+        .into_iter()
+        .filter_map(|root| {
+            let inv = world[root].inverse();
+            let parts: Vec<Part> = model
+                .parts
+                .iter()
+                .filter(|p| root_of(p.node) == root)
+                .map(|p| Part {
+                    transform: inv * p.transform,
+                    ..p.clone()
+                })
+                .collect();
+            (!parts.is_empty()).then(|| Model {
+                parts,
+                materials: model.materials.clone(),
+                ..Model::default()
+            })
+        })
+        .collect()
+}
+
+/// The texture of `BitmapParticles[index]` of the particle library's generator `effect`
+/// (its material in the library's material file), if the data set has it.
+pub fn particle_texture(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    effect: &str,
+    index: usize,
+) -> Option<Arc<TextureAsset>> {
+    let scene = cache.scene(vfs, PARTICLE_LIBRARY).ok()?;
+    let node = scene.node_by_name(effect)?;
+    let material = scene.controllers_of(node.id).find_map(|c| {
+        if !c.class.ends_with("ParticleGenerator") {
+            return None;
+        }
+        let body = controllers::decode(c).ok()?;
+        let items = body.tree()?.get("BitmapParticles")?.as_array()?;
+        items.get(index)?.get("Material")?.as_id()
+    })?;
+    for path in [MATERIAL_LIBRARY, PARTICLE_LIBRARY] {
+        let Ok(lib) = cache.scene(vfs, path) else {
+            continue;
+        };
+        if let Some(m) = lib.material(material)
+            && let Some(t) = &m.texture
+        {
+            return cache
+                .textures
+                .resolve(vfs, &t.name, path, t.embedded.as_deref());
+        }
+    }
+    None
+}
+
+/// The sprites from the data: (sprite, generator, bitmap index, alpha mode). Smoke from
+/// the big ship fire's smoke, flames from burning oil, bubbles from the sinking bubbles.
+pub const SPRITES: [(EffectSprite, &str, usize, SpriteAlpha); 3] = [
+    (EffectSprite::Smoke, "#Smoke_big", 0, SpriteAlpha::Alpha),
+    (
+        EffectSprite::Flame,
+        "#Burnning_oil_fire",
+        0,
+        SpriteAlpha::Luminance,
+    ),
+    (
+        EffectSprite::Bubbles,
+        "#sink_bubbles",
+        0,
+        SpriteAlpha::Alpha,
+    ),
+];
+
+/// A data texture for one of the renderer's particle sprites.
+pub type DataSprite = (EffectSprite, Arc<TextureAsset>, SpriteAlpha);
+
+/// The [`SPRITES`] the data set has.
+pub fn data_sprites(vfs: &Vfs, cache: &mut AssetCache) -> Vec<DataSprite> {
+    SPRITES
+        .iter()
+        .filter_map(|&(sprite, effect, index, mode)| {
+            particle_texture(vfs, cache, effect, index).map(|t| (sprite, t, mode))
+        })
+        .collect()
+}
+
+/// Hands data sprites to the renderer (once per renderer).
+pub fn apply_sprites(renderer: &mut Renderer, sprites: &[DataSprite]) {
+    for (sprite, t, mode) in sprites {
+        let data = TextureData {
+            label: t.name.clone(),
+            width: t.width,
+            height: t.height,
+            pixels: t.rgba.clone(),
+            color_space: ColorSpace::Srgb,
+        };
+        renderer.set_effect_sprite(*sprite, Some((&data, *mode)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_assets::model::MeshAsset;
+
+    fn part(z: &[f32]) -> Part {
+        let mesh = MeshAsset {
+            positions: z.iter().map(|&z| glam::Vec3::new(0.0, 0.0, z)).collect(),
+            ..MeshAsset::default()
+        };
+        Part {
+            name: String::new(),
+            node: 0,
+            transform: Mat4::IDENTITY,
+            mesh: Arc::new(mesh),
+        }
+    }
+
+    #[test]
+    fn halves_meet_between_their_ends() {
+        let halves = [
+            (HullHalf::Fore, part(&[-60.0, 2.0])),
+            (HullHalf::Aft, part(&[-1.0, 70.0])),
+        ];
+        assert_eq!(break_z(&halves), Some(0.5));
+        assert_eq!(break_z(&halves[..1]), None);
+    }
+}

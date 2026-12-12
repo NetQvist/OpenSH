@@ -125,6 +125,12 @@ struct Game {
     crew_buttons: Vec<CrewButton>,
     /// Wakes, bursts and smoke.
     effects: EffectsTracker,
+    /// Damaged and sinking ships.
+    ships: crate::sinking::SinkTracker,
+    /// Gunfire and aircraft effects.
+    combat: crate::combat::CombatTracker,
+    /// The newest guns and aircraft tables.
+    combat_view: Arc<crate::combat::CombatView>,
     /// Propeller angles and the simulation time they were advanced to.
     propellers: PropellerPhases,
     propeller_time: Option<f64>,
@@ -143,7 +149,8 @@ struct Game {
     /// The original's HUD and station pages (`None`: the interim text HUD,
     /// `--overlay-hud`).
     ghud: Option<GameHud>,
-    /// The station shown with the external camera (command room, free camera, ...).
+    /// The last camera station chosen (shown while the camera is the one it set: the
+    /// command room's or the free camera, the deck gun's or the binoculars').
     external_station: Station,
     /// A 2D page without a screen of its own (mission orders, captain's log, radio
     /// messages).
@@ -158,6 +165,10 @@ struct Game {
     night: bool,
     /// The left button went down on the HUD (its release goes there too).
     hud_pressed: bool,
+    /// The captain's log entries the player wrote.
+    captains_log: Vec<String>,
+    /// Radio messages (the reports sent), newest last.
+    radio: Vec<opensh_ui::hud::LogLine>,
 }
 
 /// Game frame times for the exit report.
@@ -194,6 +205,40 @@ struct SeaStats {
     fft: Duration,
     uploads: u32,
     upload: Duration,
+}
+
+/// The gun order of a key at a gun station (F10 deck gun, F11 flak): Space fire at will /
+/// hold fire, G man the gun / crew below, T engage the locked contact (else the one in
+/// view), V next ammunition. (The original fires the gun by hand with Space; OpenSH's gun
+/// crews aim and fire themselves.)
+fn gun_key(station: Station, code: KeyCode) -> Option<crate::guns_ui::GunAction> {
+    use crate::guns_ui::GunAction as G;
+    use opensh_sim::guns::GunStation;
+    let s = match station {
+        Station::DeckGun => GunStation::Deck,
+        Station::FlakGun => GunStation::Flak,
+        _ => return None,
+    };
+    Some(match code {
+        KeyCode::Space => G::ToggleMode(s),
+        KeyCode::KeyG => G::Man(s, None),
+        KeyCode::KeyT => G::Target(s),
+        KeyCode::KeyV => G::NextAmmo(s),
+        _ => return None,
+    })
+}
+
+/// Why a gun order did nothing (for the log).
+fn gun_refusal(g: crate::guns_ui::GunAction, stations: &[opensh_sim::guns::StationView]) -> String {
+    use crate::guns_ui::GunAction as G;
+    if !stations.iter().any(|v| v.station == g.station()) {
+        return "We have no such gun, sir!".into();
+    }
+    match g {
+        G::Target(_) => "No target in view, sir!".into(),
+        G::NextAmmo(_) => "No more ammunition!".into(),
+        _ => format!("Cannot do that: {g:?}"),
+    }
 }
 
 /// The order a key gives, if any.
@@ -307,6 +352,9 @@ impl Game {
             },
             crew_buttons: Vec::new(),
             effects: EffectsTracker::default(),
+            ships: crate::sinking::SinkTracker::default(),
+            combat: crate::combat::CombatTracker::default(),
+            combat_view: Arc::default(),
             propellers: PropellerPhases::default(),
             propeller_time: None,
             markers: args.markers,
@@ -327,6 +375,8 @@ impl Game {
             orders,
             night: false,
             hud_pressed: false,
+            captains_log: Vec::new(),
+            radio: Vec::new(),
         };
         if let Some(name) = &args.station {
             match crate::game_hud::parse_station(name) {
@@ -502,6 +552,23 @@ impl Game {
             periscope_depth: crate::session::periscope_depth(player),
             view_bearing: self.view_bearing(&snap),
         };
+        if let Action::Gun(g) = action {
+            match crate::guns_ui::command(g, &self.combat_view.stations, &snap, at.view_bearing) {
+                Some(command) => {
+                    if let Some(text) = crate::guns_ui::reply(&command, self.log.messages()) {
+                        self.log.push(snap.tick, text);
+                    }
+                    self.sim.send(SimControl::Order(Order {
+                        unit: player.id,
+                        command,
+                    }));
+                }
+                None => self
+                    .log
+                    .push(snap.tick, gun_refusal(g, &self.combat_view.stations)),
+            }
+            return;
+        }
         if action == Action::Fire(FireSpec::default()) && player.tdc.is_some() {
             for command in crate::controls::tdc_fire_commands(&at, &self.fire) {
                 self.sim.send(SimControl::Order(Order {
@@ -695,9 +762,7 @@ impl Game {
                 if let Some((mode, zoomed)) = crate::game_hud::station_view(s) {
                     self.view.mode = mode;
                     self.view.zoomed = zoomed;
-                    if mode == ViewMode::External {
-                        self.external_station = s;
-                    }
+                    self.external_station = s;
                 }
             }
         }
@@ -726,7 +791,55 @@ impl Game {
             night: self.night,
             chronometer,
             orders: self.orders.as_ref(),
+            book: self.ghud.as_ref().map_or(&[], |g| g.book.as_slice()),
+            captains_log: &self.captains_log,
+            radio: &self.radio,
         })
+    }
+
+    /// The crew page of the original HUD shows the crew model (else OpenSH's screen).
+    fn crew_page_bound(&self, snap: &Snapshot) -> bool {
+        self.ghud.is_some() && snap.player.as_ref().is_some_and(|p| p.crew.is_some())
+    }
+
+    /// The original manual page shows the open book page (else OpenSH's manual on top).
+    fn book_page_bound(&self) -> bool {
+        self.attack.book.current().is_some_and(|page| {
+            self.ghud.as_ref().is_some_and(|g| {
+                g.book
+                    .iter()
+                    .any(|b| b.class.eq_ignore_ascii_case(&page.class))
+            })
+        })
+    }
+
+    /// Carries out the 2D pages' commands (manual, notepad, captain's log, radio).
+    fn apply_pages(&mut self, commands: Vec<opensh_ui::hud::PageCommand>) {
+        use opensh_ui::hud::PageCommand as P;
+        for c in commands {
+            match c {
+                P::RecognitionPage(d) => self.attack_action(AttackAction::BookTurn(d)),
+                P::RecognitionSelect => self.attack_action(AttackAction::Identify),
+                P::Stadimeter => self.attack_action(AttackAction::StadimeterStart),
+                P::LogEntry(text) => self.captains_log.push(text),
+                P::SendStatusReport | P::SendContactReport => {
+                    let Some(snap) = self.latest() else { continue };
+                    let t = self.info.time_at(snap.tick.seconds());
+                    let text = if c == P::SendStatusReport {
+                        "Status report sent to headquarters.".to_string()
+                    } else {
+                        format!("Contact report sent: {} contacts.", snap.contacts.len())
+                    };
+                    self.radio.push(opensh_ui::hud::LogLine {
+                        time: (t.hour, t.minute),
+                        role: String::new(),
+                        text: text.clone(),
+                    });
+                    self.log.push(snap.tick, text);
+                }
+            }
+            self.hud_dirty = true;
+        }
     }
 
     /// Carries out the HUD's commands.
@@ -782,9 +895,12 @@ impl Game {
         let Some(h) = self.ghud.as_mut() else {
             return false;
         };
-        let (used, commands) = h.input(&input);
+        let (used, commands, pages) = h.input(&input);
         if !commands.is_empty() {
             self.apply_hud(commands);
+        }
+        if !pages.is_empty() {
+            self.apply_pages(pages);
         }
         used
     }
@@ -997,6 +1113,10 @@ impl Game {
         if !self.map.is_open() && self.attack_key(code) {
             return GameSignal::None;
         }
+        if let Some(g) = gun_key(self.station(), code) {
+            self.order(Action::Gun(g));
+            return GameSignal::None;
+        }
         if let Some(action) = key_action(code, self.shift) {
             self.order(action);
             return GameSignal::None;
@@ -1091,6 +1211,11 @@ impl Game {
             self.log.observe(&p.snapshot);
             self.effects.on_events(&p.events);
             self.effects.observe(&p.snapshot);
+            self.ships.on_events(&p.events);
+            self.ships.observe(&p.snapshot);
+            self.combat.observe(&p.combat, p.snapshot.tick.seconds());
+            self.combat.on_events(&p.events, &p.snapshot);
+            self.combat_view = p.combat.clone();
             if !p.events.is_empty() {
                 self.log.extend(&p.events, Some(&p.snapshot));
                 self.hud_dirty = true;
@@ -1148,12 +1273,19 @@ impl Game {
         let hud_frame = if self.ghud.is_some() {
             let model = self.hud_model(&snap, time);
             self.ghud.as_mut().map(|g| {
+                g.tick(dt.unwrap_or(0.0));
                 let list = g.frame(&model, w, h);
-                (list, g.view_area())
+                (list, g.view_area(), g.map_view())
             })
         } else {
             None
         };
+        // The original map page brings its own tool buttons (their clicks come as
+        // `MapTool` commands): the chart then drops OpenSH's strip, panel and scale bar.
+        self.map.original_tools = hud_frame
+            .as_ref()
+            .and_then(|f| f.2.as_ref())
+            .is_some_and(|v| v.tools.iter().any(|t| t.1.is_some()));
         let optic_area = hud_frame
             .as_ref()
             .and_then(|f| f.1)
@@ -1188,6 +1320,32 @@ impl Game {
         }
         self.propeller_time = Some(time);
         let charges: Vec<_> = snap.depth_charges.iter().map(|c| c.position).collect();
+        let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
+        let wind3 = glam::Vec3::new(wind.x as f32, 0.0, wind.y as f32);
+        let world = &self.world;
+        let sink_model = |u: &opensh_sim::snapshot::UnitView| world.sink_model(u);
+        let ships = self.ships.build(&crate::sinking::ShipsInput {
+            time,
+            units: &snap.units,
+            poses: &poses,
+            origin: frame.origin,
+            wind: wind3,
+            model: &sink_model,
+        });
+        let debris = ships.debris(self.world.debris_kinds());
+        ships.with_frame(|f| renderer.set_ships(Some(f)));
+        let props = self.world.prop_discs(&snap.units, &poses, frame.origin);
+        let combat = self.combat.build(&crate::combat::CombatInput {
+            time,
+            units: &snap.units,
+            poses: &poses,
+            origin: frame.origin,
+            sea: self.sea.latest(),
+            wind,
+            view: &self.combat_view,
+            props: &props,
+        });
+        combat.with_frame(|f| renderer.set_combat(Some(f)));
         self.world.draw_list(
             &snap.units,
             &poses,
@@ -1197,6 +1355,8 @@ impl Game {
                 markers: self.markers,
                 propellers: &self.propellers,
                 depth_charges: &charges,
+                ships: Some(&ships),
+                debris: &debris,
             },
             &mut self.instances,
         );
@@ -1208,7 +1368,6 @@ impl Game {
         }
         let world = &self.world;
         let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
-        let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
         let effects = self.effects.build(&EffectsInput {
             time,
             units: &snap.units,
@@ -1236,7 +1395,7 @@ impl Game {
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
-        if let Some((list, _)) = hud_frame {
+        if let Some((list, _, _)) = hud_frame {
             self.present_hud(renderer, vfs, &snap, &list, optic_area, now)?;
         } else if self.hud_dirty || self.hud_drawn.is_none_or(|t| now - t >= HUD_INTERVAL) {
             let hud = HudInput {
@@ -1358,7 +1517,12 @@ impl Game {
     fn station_is_optic(&self) -> bool {
         matches!(
             self.station(),
-            Station::AttackPeriscope | Station::ObsPeriscope | Station::Uzo | Station::Binoculars
+            Station::AttackPeriscope
+                | Station::ObsPeriscope
+                | Station::Uzo
+                | Station::Binoculars
+                | Station::DeckGun
+                | Station::FlakGun
         )
     }
 
@@ -1376,7 +1540,8 @@ impl Game {
         now: Instant,
     ) -> Result<()> {
         let (w, h) = (self.size.width.max(1), self.size.height.max(1));
-        let screen = self.map.is_open() || self.crew.open;
+        let crew_bound = self.crew_page_bound(snap);
+        let screen = self.map.is_open() || (self.crew.open && !crew_bound);
         if self.hud_dirty || self.hud_drawn.is_none_or(|t| now - t >= HUD_INTERVAL) {
             let mut chart_loading = false;
             let under = if self.map.is_open() {
@@ -1387,6 +1552,7 @@ impl Game {
                         img
                     })
             } else if self.crew.open
+                && !crew_bound
                 && let Some(p) = snap.player.as_ref()
             {
                 let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
@@ -1409,9 +1575,10 @@ impl Game {
             // On top: the recognition manual (OpenSH's pages; the original's manual page
             // is not bound beyond its frame) and the F1 list.
             self.buttons.clear();
-            if self.attack.book.open || self.help {
+            let own_book = self.attack.book.open && !self.book_page_bound();
+            if own_book || self.help {
                 let mut c = opensh_render::overlay::OverlayCanvas::new(w, h);
-                if self.attack.book.open {
+                if own_book {
                     self.attack.book.prepare(vfs);
                     let bw = ((f64::from(h) * 0.8) as i32).min(w as i32 - 8);
                     let bh = (f64::from(h) * 0.42) as i32;

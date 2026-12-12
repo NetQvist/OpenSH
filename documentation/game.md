@@ -25,7 +25,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 |------|---------|
 | `--data <dir>` (repeatable) | data roots, later overlay earlier; default `OPENSH_DATA` |
 | `--mission <vpath>` | a `.mis` file (window default: the main menu; headless default: the built-in slice scenario) |
-| `--scenario slice\|escort` | built-in scenario when no mission is given (headless default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario`) |
+| `--scenario slice\|escort\|air` | built-in scenario when no mission is given (headless default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario`; `air`: the slice with the data's longest-ranged depth-charge patrol aircraft 8 km north at 300 m flying south at 60 m/s, `session::air_scenario`) |
 | `--menu` | window: start in the main menu (also the default without `--mission`, `--scenario`, `--campaign`) |
 | `--menu-script "<steps>"` | headless: drive the menus first (see "Front end"); a launched mission then runs for `--seconds`/`--ticks` (alone: 0 ticks) |
 | `--config <file>` | the user settings file (see "Settings file"); headless runs read one only when given |
@@ -175,7 +175,10 @@ already is).
   for ships (*guesses*; the data gives no shaft rpm), sign from ahead/astern, and a node
   ending `_l` (port screw of a twin-screw boat) turns the other way. The phase is per unit
   and integrated over the shown time, so it stops when paused and speeds up with time
-  compression.
+  compression. Aircraft: nodes named `…helix…` turn at 22 turns per second (*guess*) while
+  the aircraft is alive (port engines, `_L0…`, the other way); the data's drawn blur quads
+  (`fake_helix…`) stay as they are, and each propeller also gets a renderer `PropDisc`
+  (hub, shaft axis, radius from the node's bounds).
 - **Effects** (`effects.rs`, renderer `effects` API, `rendering.md`): built every frame from
   the interpolated poses and the sim events (`EffectsTracker`, owned by the session):
   - wakes: a hull wake (bow wave, stern wake, Kelvin arms; scaled by speed and the unit's
@@ -189,11 +192,44 @@ already is).
     `DepthChargeLaunched` → a small splash; `DepthChargeDetonated` → a water column when the
     burst is shallower than 40 m, fading to a boil at 200 m, strength 0.5 (a 290 lb amatol
     charge against the 280 kg torpedo warhead, `notes/history/convoy-escort-practice.md`);
+  - bombs: `StoreHit` → an explosion burst (strength 0.25, *guess*);
   - smoke: funnel smoke for ships under way (density from speed, full at 7.7 m/s; from the
-    model's funnel outlets, else 0.7 of the height at the centre), fire on ships below 50 %
-    integrity or sunk until the deck goes under.
+    model's funnel outlets, else 0.7 of the height at the centre). Ship fires are the
+    sinking pass's (below).
   Window: wind from the sea state; headless: the same, built at the final tick (the log
   line "effects: N wakes, N bursts, N smoke sources").
+- **Sinking ships** (`sinking.rs`, renderer `set_ships`, `rendering.md` "Sinking ships"):
+  `SinkTracker` (owned by the session and by the window's game) records the first damage
+  (`Damaged`) and the loss (`Sunk`, or a unit seen dead in a snapshot) of every ship and
+  submarine; every frame `ShipsInput` builds a `ShipVisual` for each damaged or sinking one:
+  pose from the interpolated body, the hull box from the model bounds (draught from the
+  model's bottom; freeboard 6 % of the length, 1–12 m, *guess*), velocity from heading and
+  speed, `loss` from `UnitView::loss`, the times since loss and first damage, `break_z`
+  where the model's hull halves meet, the fires from the simulation (`UnitView::fires`:
+  zone position in model space, size, intensity; oil fires make `oil` 1, else 0.3), a seed
+  from the unit id. A wreck deeper than 100 m with no fire left is dropped. The model loader
+  (`world.rs`) appends the ship's hidden fore/aft hull meshes (`opensh_app::sinking::
+  load_halves`) to the importer and tags every node: whole hull, a half, or a part by its
+  Z. Afloat, the halves stay hidden; broken (`ShipVisual::is_broken`), the whole hull hides,
+  the halves are drawn at `half_poses`, every other part at `part_pose(z)`, and the
+  propellers stop. Debris (`ShipVisual::debris`, 24 pieces per lost ship) uses the data's
+  debris models (`opensh_app::sinking::debris_models`, uploaded at the first ship) lifted
+  onto the waves. The data's smoke, flame and bubble sprites are set once
+  (`opensh_app::sinking::data_sprites`). The headless log prints "ships: N damaged or
+  sinking (N broken), N debris pieces".
+- **Gunfire and air combat** (`combat.rs`, renderer `set_combat`, `rendering.md` "Gunfire
+  and air combat"): the snapshot has no guns or aircraft state, so the sim thread (and the
+  headless session) also publishes a `CombatView` (`Published::combat`, captured from the
+  `SimState` with the batch): the player's gun stations (`guns::station_views`), deck
+  clearing, shells in flight (shooter, origin, end, fire and impact times, calibre parsed
+  from the gun's name, else 0.1 m surface / 0.02 m AA; one AA round in three a tracer),
+  stores falling (`air.stores_in_air`) and the aircraft views. `CombatTracker` turns events
+  into timed effects: `GunFired` → muzzle flash aimed at the target; `ShellBurst` → splash
+  or flak burst; `ShellHit` → hit flash; `AircraftDestroyed` → the aircraft trails smoke
+  (also any aircraft below 60 % health); `AircraftCrashed` → crash splash. Each is kept for
+  its renderer life constant (`FLASH_LIFE`, `SPLASH_LIFE`, `FLAK_LIFE`, `HIT_LIFE`,
+  `CRASH_LIFE`); store sizes are *guesses* (bomb 1.4 × 0.3 m, depth charge 1.3 × 0.45 m).
+  The headless log prints "combat: N flashes, N shells, …".
 - **Frame**: the mission frame has the engine axes, so a pose becomes `translate(position −
   origin) · Ry(−heading) · Rx(pitch) · Rz(−roll)` (bow = −Z, ADR 0011). The subtraction is
   done in `f64` against the camera's origin (orbit target or eye) before converting to
@@ -345,6 +381,15 @@ kept where the function exists. F1 shows the list in the window.
 | F1 | controls list | yes |
 | Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
 
+**Guns** (`guns_ui.rs`; at the deck gun F10 or the flak gun F11 station): Space fire at
+will / hold fire, `G` man the gun / crew below, `T` target the locked contact (else the one
+nearest the view bearing), `V` next ammunition (AP, HE, AA, SS). The officer orders "man
+deck gun", "man flak", "clear deck", "fire at will" and "hold fire" do the same. Orders go
+out as `Command::Guns`; the gunner answers in the log ("WO: Firing at will", strings
+1054/1055 deck, 1063/1064 flak). Before a dive with the crews on deck the simulation's
+`DeckClearing` gives "Clear the deck! Gun crews below, diving in N seconds!" (fallback
+text).
+
 Enter fires through the TDC (`simulation.md`, "TDC"): the fire control's tube, running
 depth and speed setting go to the TDC (also whenever `Y`, Home/End or Insert change them),
 then, unless the TDC is locked, the view's compass bearing as the optic bearing (in the
@@ -378,6 +423,7 @@ time, same-time entries in their written order.
 | `silent [on\|off]` | silent running (no argument: on) |
 | `ping` | active sonar ping along the start view's bearing |
 | `crew man\|rest <compartment>` | man a compartment / send its men to quarters; names `bridge radio command diesel electric bow-torpedo bow-quarters stern-quarters stern-torpedo deck-gun flak damage-control` |
+| `gun deck\|flak <order>` | guns (`Command::Guns`): `man`, `rest` (crew below), `fire` (fire at will), `hold`, `target` (the TDC's lock, else the contact within 15° of the view bearing), `clear`, `ammo ap\|he\|aa\|ss` |
 
 ## HUD
 
@@ -398,16 +444,17 @@ text HUD described further below.
   identified class from the recognition manual), periscope up, zoom, night (sun below
   −6°), the chronometer (running from the player's last launch), the recognition manual
   open, the last 40 log lines (`CE: ...` split into role and text; the game's own notices
-  get `--`) and the mission orders (the single mission's briefing). Fuel, compressed air
+  an empty role) and the mission orders (the single mission's briefing). Fuel, compressed air
   and CO₂ have no simulation values yet (needles hidden).
 - **Drawing.** The HUD's draw list goes to the renderer's interface layer (GPU, over the
   tonemapped frame) every frame. Under it: nothing on the 3D stations; on the optics black
   around the page's opening and a circular mask in it (periscopes), the 3D view showing
   through; on the maps and the crew screen OpenSH's own image (the map raster, the crew
   screen) as a texture, redrawn at the HUD interval. The navigation and attack map pages
-  (tool buttons, the TDC dials) lie over our chart; the crew page (`Page barracks`) is not
-  bound yet and is left out, our crew screen shows between the title and the bottom strip.
-  The recognition manual (our pages) and the F1 list are on the overlay above.
+  (tool buttons, the TDC dials) lie over our chart; the crew page (`Page barracks`) shows
+  the crew model (see "Pages"; OpenSH's crew screen only for a boat without one). The
+  recognition manual (our pages, when the original book lacks the class) and the F1 list
+  are on the overlay above.
 - **Optics.** The camera's field follows the opening (`optic_radius_of`: its radius as a
   share of the screen height, `periscope::fov_y`), and the camera is turned so its view
   direction lands on the opening's centre (`aim_camera`; the projection stays centred, so
@@ -431,13 +478,29 @@ text HUD described further below.
   deck gun, F11 flak gun, F12 free camera, U UZO, O observation periscope, B binoculars, M
   radio messages, K captain's log; X raises/lowers the snorkel, Page Up/Down raise/lower
   the periscope (Shift: volume), Esc closes a 2D page before opening the menu. The command
-  room, radio room and gun stations use the external camera (no interiors or gun cameras
-  yet).
+  room and radio room use the external camera (no interiors yet); the deck and flak gun
+  pages look through their sight opening with the bridge eye at binocular magnification
+  (no eye at the gun yet). The station shown is the last one picked while the camera is
+  still the one it set.
+- **Pages** (`ui.md` follow-ups): log lines without a role pass an empty role; the crew
+  page (`Page barracks`) shows the crew model (`HudModel::crew`: compartments by the menu
+  strings 245–256 with efficiency and one figure per man by grade, the boat line, date,
+  hull integrity and the cutaway by class: Type II/VII/IX/XXI), drawn with
+  `Hud::draw_except` only for a boat without a crew model (then OpenSH's crew screen shows
+  under it); `GameHud::tick` runs the slide-out panels every frame; the recognition page
+  shows the original book (`recognition::load_book`) for the open class of our manual
+  (ticked when identified; our overlay manual only for a class the original book lacks);
+  the notepad's range sheet gets the mast and range (`StadimeterModel`); the 2D pages'
+  commands (`take_page_commands`) turn pages, identify, start the stadimeter, add a captain's
+  log entry, and send a status or contact report (a radio message line plus a log line);
+  on a map page with the original tool buttons (`Hud::map_view`) our chart leaves out its
+  own tool strip, info panel, scale bar and compass rose.
 - **Gaps.** The mods' extra optic and TDC panels all show (their toggles are unknown) and
-  the GWX observation periscope has no opening, so it shows the scene without a mask; the
-  crew page, the captain's log and radio messages pages are not bound; no stadimeter line
-  or optic reticle of ours in the original's optics (the page art has its own); the right
-  mouse button does not leave a station yet.
+  the GWX observation periscope has no opening, so it shows the scene without a mask; no
+  stadimeter line or optic reticle of ours in the original's optics (the page art has its
+  own); the gun pages' ammunition buttons and range dial are not bound (keys and officer
+  orders do it); radio messages are only the reports the player sent; the right mouse
+  button does not leave a station yet.
 
 ### The interim text HUD (`--overlay-hud`)
 
@@ -630,9 +693,9 @@ and the latitude/longitude grid is straight. North is up.
   track dashed (a point per 100 m).
 - Contacts (the player's held contacts at bearing and range from the boat, so a lost contact
   stays at its last known position): ships a red diamond, submarines a purple flat hexagon,
-  wrecks a grey cross; the TDC's locked target boxed in red. With
-  `MapRealism::contact_vectors` a heading/speed vector (10 minutes of travel here, 1 minute
-  on the attack map; at least 12 px).
+  aircraft an orange cross of wings and fuselage, wrecks a grey cross; the TDC's locked
+  target boxed in red. With `MapRealism::contact_vectors` a heading/speed vector (10
+  minutes of travel here, 1 minute on the attack map; at least 12 px; none for aircraft).
 - Plotted course: waypoints joined from the boat, each labelled with its number, the
   distance along the course and the time to it at the current speed; passed legs dimmed.
   The info panel gives the waypoints left, distance and time to the end and whether the
@@ -704,6 +767,7 @@ ours; the data gives names, files, loop flags, volumes and radii.
 | Listener | at the camera every frame (mission-frame metres as `f32`). Place: **inside the hull** at a station (periscopes, maps F5/F6, crew F7, recognition manual) — exterior sounds low-passed at 800 Hz, ×0.55; **deck** (bridge, UZO); **outside** above water; **under water** (camera below sea level: 1200 Hz, ×0.8, sound speed 1500 m/s). |
 | Unit loops | every unit's looping `SoundSource`s from its model's `.dsd` (`notes/formats/dsd.md`; not the `_hyd`/`_mix` channels), else engine/propeller/wake of a table class by category and length. Started within the sound's `MaxRadius` of the listener, stopped beyond 1.15×, faded out when the unit dies. Ships: engine pitch 0.7-1.15 and volume from revolutions = `StdByMaxRpm` (idle share) + rest × speed / 9 m/s; propeller and wake volume √(speed share). Running torpedoes: `Torpedo.Cruise`. Sunk ships: `Ship.Sink` for 45 s. |
 | Own boat | its `.dsd`: diesels (`DieselEx`; `DieselUw` for an under-water camera) on the surface, electric motors submerged, both off at All stop, pitch/volume from the telegraph's revolutions (Slow 0.3 … Flank 1.0); propeller by speed share; wake and wave lap on the surface (lap by wind). Inside the hull its voices play unfiltered (restarted when the listener moves in or out). |
+| Guns and aircraft | `GunFired` at the gun: aircraft guns and any gun firing at an aircraft the machine-gun report (`P02`), a submarine's deck gun the gun report (`P09`), ships' guns the big gun's (`P03`) (*our choice*); `ShellBurst` the shell's water explosion (`P08`) or the flak burst (`P19`); `ShellHit` the shell fire explosion (`P10`; on an aircraft the small splinter explosion `P06`; on the player's boat heard inside when the listener is aboard); `StoreHit` the bomb explosion (`P17`); `AircraftDestroyed` the plane splinter explosion (`P13`), `AircraftCrashed` its version on the water (`P12`). Aircraft engines are their models' `.dsd` loops like any unit's. |
 | Events | torpedo fired by the player: tube door, then launch 0.8 s later; hit: the great torpedo explosion at the impact; dud at the torpedo; depth charges: inside the hull within 300 m the near interior blast, else the deep-water blast; outside the outside blast (deep-water version below 60 m); player damaged: two interior damage sounds (pipes, glass) in the hull, system damage sparks, leaks a pipe break, at most one per 0.35 s; enemy ping on the boat: the ping (+ the hull "coat" ping submerged); own ping echo: the ping. |
 | Diving | dive ordered on the surface or crash dive: dive alarm, tanks flooding 1.5 s later; leaving the surface: the diving sound; surfacing ordered submerged: tanks blowing; reaching the surface: the surfacing sound (not repeated within 20 s: a boat at the surface line). Alarm and tanks play in the boat when the listener is aboard, else from the boat. |
 | Hull creaks | inside the hull, submerged, at 1×: `opensh_audio::creaks` (`HullCreaks` + `CreakSounds`, the four unreferenced `Creaks_Level1..4` files; `documentation/audio.md`) with the stress = keel depth / current crush depth + diving speed + hull damage (the scheduler's test depth is 1, so its thresholds 0.35/0.55/0.75/0.95 are shares of the crush depth); seeded; below crush depth the level-4 creak with each warning. |
@@ -736,6 +800,15 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
 0.2 s (release). With 20 km at 49.0N 5.1W the patrol boat nearby leaves after 27 minutes.
 
 ## Tests
+
+- `tests/real_combat_game.rs` (`#[ignore]`, stock; `--test-threads 1`): a four-torpedo
+  salvo from the slice breaks the merchant in two (the first seed whose loss is `Break`;
+  stock seed 0, sunk at 200 s) with stills 15 s and 70 s after the loss
+  (`tools/local/game/sink_break_*.jpg`); the `air` scenario's aircraft attacks the
+  surfaced boat (attacking, guns, depth charges released, an aircraft report in the log;
+  stills `air_attack_close/boat/blasts.jpg` around the release); a deck-gun action on the
+  merchant by script (rounds fired, "Firing at will" in the log; stills
+  `gun_deck_boat/merchant/station.jpg`, the last through the deck gun page's sight).
 
 - Unit tests next to the code: script parsing, order conversion, pacing and the thread,
   interpolation, cameras, pose transforms, HUD text, propeller phases, effects (wakes by
@@ -828,3 +901,12 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
   when a second crate needs it).
 - `world::HullShape` (model bounds, funnels, eye mounts) overlaps the viewer's `hull.rs`;
   candidate for a shared helper in `opensh-app`.
+- Combat effects: the gun sprites (`EffectSprite::Spray`, `Glow`) are not set by the game
+  (their loader is in the viewer's `gunfire.rs`; move it to `opensh-app` and call it once
+  like the sinking sprites), so the renderer's procedural sprites show. Shell calibres
+  come from gun names; the store sizes, the sinking hull's freeboard (6 % of the length)
+  and the aircraft propeller speed are guesses. The gun station looks from the bridge,
+  not from the gun; the gun page's ammunition buttons and range dial are not bound.
+- The `air` scenario's aircraft reports "engaging us" before the watch has sighted it
+  (the simulation's attack decision comes from its radar); one pass sinks the stopped
+  boat in stock.

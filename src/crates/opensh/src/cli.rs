@@ -17,8 +17,9 @@ pub struct Args {
     #[arg(long)]
     pub mission: Option<String>,
     /// Built-in scenario when no mission is given: `slice` (the boat and a merchant, the
-    /// default of headless runs) or `escort` (the slice plus an escort that hunts the boat
-    /// with sonar and depth charges).
+    /// default of headless runs), `escort` (the slice plus an escort that hunts the boat
+    /// with sonar and depth charges) or `air` (the slice plus a patrol aircraft with depth
+    /// charges coming in on the surfaced boat).
     #[arg(long, conflicts_with = "mission")]
     pub scenario: Option<String>,
     /// Window: start in the main menu (the default when no mission, scenario or campaign

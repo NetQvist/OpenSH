@@ -10,7 +10,7 @@
 use glam::DVec3;
 use opensh_audio::Environment;
 use opensh_audio::spatial::{SPEED_OF_SOUND_AIR, SPEED_OF_SOUND_WATER};
-use opensh_sim::{EngineOrder, SimEvent, SimEventKind, Snapshot, UnitId};
+use opensh_sim::{EngineOrder, SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
 use crate::unit_sounds::Listening;
 use crate::view::ViewMode;
@@ -165,7 +165,67 @@ pub fn event_cues(event: &SimEvent, snap: &Snapshot, ctx: &CueContext) -> Vec<Cu
         SimEventKind::SonarEcho { observer, .. } if ctx.is_player(*observer) => {
             vec![Cue::inside("Sonar.Ping", None)]
         }
+        SimEventKind::GunFired {
+            unit,
+            position,
+            target,
+            ..
+        } => vec![Cue::at(gun_sound(snap, *unit, *target), *position)],
+        SimEventKind::ShellBurst { position, air } => vec![Cue::at(
+            if *air {
+                "Particles.P19_@AAGun_explosion"
+            } else {
+                "Particles.P08_&Shell_water_explosion"
+            },
+            *position,
+        )],
+        SimEventKind::ShellHit {
+            target, position, ..
+        } => {
+            let aircraft = unit_kind(snap, *target) == Some(UnitKind::Aircraft);
+            let sound = if aircraft {
+                "Particles.P06_#SmlSplinter_explosion"
+            } else {
+                "Particles.P10_#Shell_fire_explosion"
+            };
+            let inside = ctx.is_player(*target) && ctx.listening == Listening::Interior;
+            vec![Cue {
+                interior: inside,
+                ..Cue::at(sound, *position)
+            }]
+        }
+        SimEventKind::StoreHit { position, .. } => {
+            vec![Cue::at("Particles.P17_@ref_bomb_explosion", *position)]
+        }
+        SimEventKind::AircraftDestroyed { unit, .. } => unit_position(snap, *unit)
+            .map(|at| Cue::at("Particles.P13_#Plane_splinter_explosion", at))
+            .into_iter()
+            .collect(),
+        SimEventKind::AircraftCrashed { position, .. } => vec![Cue::at(
+            "Particles.P12_#Plane_splinter_explosion_on_water",
+            *position,
+        )],
         _ => Vec::new(),
+    }
+}
+
+fn unit_kind(snap: &Snapshot, id: UnitId) -> Option<UnitKind> {
+    snap.units
+        .get(id.index())
+        .filter(|u| u.id == id)
+        .map(|u| u.kind)
+}
+
+/// The report of a gun firing (*our choice*, the table names say only machine gun, gun and
+/// big gun): aircraft guns and guns firing at aircraft (light flak) the machine-gun report,
+/// a boat's deck gun the gun report, a ship's guns the big gun's.
+pub fn gun_sound(snap: &Snapshot, shooter: UnitId, target: Option<UnitId>) -> &'static str {
+    let at_aircraft = target.and_then(|t| unit_kind(snap, t)) == Some(UnitKind::Aircraft);
+    match unit_kind(snap, shooter) {
+        Some(UnitKind::Aircraft) => "Particles.P02_$MGun_muzzle_flash",
+        _ if at_aircraft => "Particles.P02_$MGun_muzzle_flash",
+        Some(UnitKind::Submarine) => "Particles.P09_$Gun_muzzle_flash",
+        _ => "Particles.P03_$Big_muzzle_flash",
     }
 }
 
@@ -378,8 +438,55 @@ mod tests {
         }
     }
 
+    fn sounds(c: &[Cue]) -> Vec<&'static str> {
+        c.iter().map(|c| c.sound).collect()
+    }
+
     fn names(c: &[Cue]) -> Vec<&str> {
         c.iter().map(|c| c.sound).collect()
+    }
+
+    #[test]
+    fn guns_shells_and_aircraft() {
+        let mut s = snap();
+        s.units.push(opensh_sim::snapshot::UnitView {
+            id: UnitId(1),
+            kind: UnitKind::Aircraft,
+            ..Default::default()
+        });
+        s.units[0].kind = UnitKind::Submarine;
+        let c = ctx(Listening::AboveWater);
+        let fired = |unit, target| {
+            sounds(&event_cues(
+                &ev(SimEventKind::GunFired {
+                    unit: UnitId(unit),
+                    mount: 0,
+                    position: DVec3::ZERO,
+                    target,
+                    time: 1.0,
+                }),
+                &s,
+                &c,
+            ))
+        };
+        assert_eq!(fired(0, None), ["Particles.P09_$Gun_muzzle_flash"]);
+        assert_eq!(
+            fired(0, Some(UnitId(1))),
+            ["Particles.P02_$MGun_muzzle_flash"]
+        );
+        assert_eq!(
+            fired(1, Some(UnitId(0))),
+            ["Particles.P02_$MGun_muzzle_flash"]
+        );
+        let burst = sounds(&event_cues(
+            &ev(SimEventKind::ShellBurst {
+                position: DVec3::ZERO,
+                air: false,
+            }),
+            &s,
+            &c,
+        ));
+        assert_eq!(burst, ["Particles.P08_&Shell_water_explosion"]);
     }
 
     #[test]

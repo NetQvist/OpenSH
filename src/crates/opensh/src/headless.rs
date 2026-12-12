@@ -12,6 +12,7 @@ use opensh_ui::hud::{OrdersModel, Station};
 
 use crate::audio::GameAudio;
 use crate::cli::{Args, audio_options, start_view};
+use crate::combat::{CombatInput, CombatView};
 use crate::crew_ui::CrewScreen;
 use crate::effects::EffectsInput;
 use crate::events::EventLog;
@@ -26,6 +27,7 @@ use crate::recognition_ui::RecognitionBook;
 use crate::script;
 use crate::sea::{self, SeaUpload};
 use crate::session::{Loaded, Session, load_from_args, open_vfs};
+use crate::sinking::ShipsInput;
 use crate::sky::{self, MissionSky, mission_weather};
 use crate::view::View;
 use crate::world::{DrawOptions, PropellerPhases, World};
@@ -120,6 +122,17 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     if let Some(out) = &args.screenshot {
         // A locked optic looks at its target; the open manual page needs its silhouette.
         let snap = Snapshot::capture(&session.state);
+        // The start station's camera first (a gun sight looks at the lock too).
+        if !args.overlay_hud
+            && let Some((mode, zoomed)) = args
+                .station
+                .as_deref()
+                .and_then(crate::game_hud::parse_station)
+                .and_then(crate::game_hud::station_view)
+        {
+            view.mode = mode;
+            view.zoomed = zoomed;
+        }
         if view.mode.first_person()
             && let Some(p) = snap.player.as_ref()
             && let Some(t) = p.tdc.filter(|t| t.tdc.lock.is_some())
@@ -233,6 +246,48 @@ fn screenshot(
     let mut propellers = PropellerPhases::default();
     propellers.advance(&snap.units, snap.tick.seconds());
     let charges: Vec<_> = snap.depth_charges.iter().map(|c| c.position).collect();
+    let wind2 = sea.sea.wind.direction * sea.sea.wind.speed;
+    let wind = glam::Vec3::new(wind2.x as f32, 0.0, wind2.y as f32);
+    let sink_model = |u: &opensh_sim::snapshot::UnitView| world.sink_model(u);
+    let ships = session.ships.build(&ShipsInput {
+        time: snap.tick.seconds(),
+        units: &snap.units,
+        poses: &poses,
+        origin: frame.origin,
+        wind,
+        model: &sink_model,
+    });
+    let debris = ships.debris(world.debris_kinds());
+    tracing::info!(
+        "ships: {} damaged or sinking ({} broken), {} debris pieces",
+        ships.ships.len(),
+        ships.ships.iter().filter(|s| s.broken()).count(),
+        debris.len()
+    );
+    ships.with_frame(|f| renderer.set_ships(Some(f)));
+    let combat_view = CombatView::capture(&session.state, &[]);
+    let props = world.prop_discs(&snap.units, &poses, frame.origin);
+    let combat = session.combat.build(&CombatInput {
+        time: snap.tick.seconds(),
+        units: &snap.units,
+        poses: &poses,
+        origin: frame.origin,
+        sea: Some(sea),
+        wind: wind2,
+        view: &combat_view,
+        props: &props,
+    });
+    tracing::info!(
+        "combat: {} flashes, {} shells, {} bursts, {} stores, {} propellers, {} trails, {} crashes",
+        combat.flashes.len(),
+        combat.shells.len(),
+        combat.bursts.len(),
+        combat.stores.len(),
+        combat.props.len(),
+        combat.trails.len(),
+        combat.crashes.len()
+    );
+    combat.with_frame(|f| renderer.set_combat(Some(f)));
     let mut instances = Vec::new();
     world.draw_list(
         &snap.units,
@@ -243,6 +298,8 @@ fn screenshot(
             markers: args.markers,
             propellers: &propellers,
             depth_charges: &charges,
+            ships: Some(&ships),
+            debris: &debris,
         },
         &mut instances,
     );
@@ -266,7 +323,7 @@ fn screenshot(
         poses: &poses,
         origin: frame.origin,
         sea: Some(sea),
-        wind: sea.sea.wind.direction * sea.sea.wind.speed,
+        wind: wind2,
         periscope: snap.player.as_ref().map(|p| (p.id, view.periscope_height)),
         shape: &shape,
     });
@@ -429,6 +486,9 @@ impl HudShot {
             night,
             chronometer: 0.0,
             orders: self.orders.as_ref(),
+            book: &self.ghud.book,
+            captains_log: &[],
+            radio: &[],
         });
         self.list = self
             .ghud
@@ -439,7 +499,12 @@ impl HudShot {
     fn optic(&self, view: &View) -> Option<opensh_ui::hud::ViewArea> {
         let optic = matches!(
             self.station,
-            Station::AttackPeriscope | Station::ObsPeriscope | Station::Uzo | Station::Binoculars
+            Station::AttackPeriscope
+                | Station::ObsPeriscope
+                | Station::Uzo
+                | Station::Binoculars
+                | Station::DeckGun
+                | Station::FlakGun
         );
         (optic && view.optic().is_some())
             .then(|| self.ghud.view_area())
@@ -470,11 +535,16 @@ impl HudShot {
         let under = if let Some(screen) = screen {
             let mut map = MapState::new(&session.info, Some(vfs), Messages::load(vfs));
             map.open(screen);
+            map.original_tools = self
+                .ghud
+                .map_view()
+                .is_some_and(|v| v.tools.iter().any(|t| t.1.is_some()));
             let _ = map.update(snap);
             map.draw(snap, &session.info, w, h, None)
                 .map(|(img, _)| img)
         } else if self.station == Station::Crew
             && let Some(p) = snap.player.as_ref()
+            && p.crew.is_none()
         {
             let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
             let screen = CrewScreen {

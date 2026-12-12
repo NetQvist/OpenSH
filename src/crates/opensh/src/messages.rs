@@ -135,6 +135,26 @@ pub mod id {
     pub const WATCH_AND_GUNS: u32 = 507;
     /// "Cannot assign crew to tower deck or guns compartments when submerged."
     pub const OUTSIDE_SUBMERGED: u32 = 715;
+    /// "Enemy aircraft engaging us, sir!"
+    pub const AIRCRAFT_ATTACKING: u32 = 600;
+    /// "Aircraft spotted, sir! Bearing %03d! %s range!"
+    pub const AIRCRAFT_SPOTTED: u32 = 811;
+    /// "Men down on the deck!"
+    pub const MEN_DOWN: u32 = 591;
+    /// "No more ammunition!"
+    pub const NO_AMMUNITION: u32 = 654;
+    /// "Firing at will" (deck gunner's reply; 1063 the flak gunner's).
+    pub const DECK_FIRING_AT_WILL: u32 = 1054;
+    /// "Holding fire" (deck gunner's reply; 1064 the flak gunner's).
+    pub const DECK_HOLDING_FIRE: u32 = 1055;
+    /// "Firing at will" (flak gunner).
+    pub const FLAK_FIRING_AT_WILL: u32 = 1063;
+    /// "Holding fire" (flak gunner).
+    pub const FLAK_HOLDING_FIRE: u32 = 1064;
+    /// "Cannot man the deck gun! Sea is too rough, sir!"
+    pub const DECK_ROUGH: u32 = 712;
+    /// "Cannot man the flak gun! Sea is too rough, sir!"
+    pub const FLAK_ROUGH: u32 = 713;
 }
 
 /// Loaded message text and range classes.

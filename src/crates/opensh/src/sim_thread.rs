@@ -48,6 +48,8 @@ pub struct Published {
     pub snapshot: Arc<Snapshot>,
     /// Events of every tick since the previous publish.
     pub events: Vec<SimEvent>,
+    /// The guns and aircraft tables at the same tick (`crate::combat`).
+    pub combat: Arc<crate::combat::CombatView>,
     /// Requested compression.
     pub compression: u32,
     /// Achieved simulated seconds per wall second (0 while paused).
@@ -213,9 +215,11 @@ impl Runner {
     }
 
     fn send_snapshot(&mut self) {
+        let events = std::mem::take(&mut self.events);
         let published = Published {
             snapshot: Arc::new(Snapshot::capture(&self.state)),
-            events: std::mem::take(&mut self.events),
+            combat: Arc::new(crate::combat::CombatView::capture(&self.state, &events)),
+            events,
             compression: self.compression,
             effective: self.effective,
             paused: self.paused,

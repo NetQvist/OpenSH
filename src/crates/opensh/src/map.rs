@@ -149,6 +149,8 @@ const OWN: Rgba = [15, 25, 55, 255];
 const SHIP: Rgba = [170, 30, 30, 255];
 const SUB: Rgba = [110, 40, 140, 255];
 const DEAD: Rgba = [110, 110, 110, 255];
+/// Aircraft contacts (*our colour*).
+const AIRCRAFT: Rgba = [200, 110, 20, 255];
 const COURSE: Rgba = [25, 60, 170, 255];
 const COURSE_DONE: Rgba = [25, 60, 170, 110];
 const DRAW: Rgba = [30, 30, 30, 255];
@@ -240,6 +242,9 @@ pub struct MapState {
     pub last_measurement: Option<Measurement>,
     /// What the realism settings allow.
     pub realism: MapRealism,
+    /// The original HUD's map page shows its own tool buttons (`Hud::map_view`): the
+    /// chart then leaves out OpenSH's tool strip, info panel and scale bar.
+    pub original_tools: bool,
     frame: MapFrame,
     chart: Chart,
     messages: Messages,
@@ -273,6 +278,7 @@ impl MapState {
             drawings: Vec::new(),
             last_measurement: None,
             realism: MapRealism::default(),
+            original_tools: false,
             frame: MapFrame::new(info.origin_lat_lon),
             chart: vfs.map(Chart::open).unwrap_or_default(),
             messages,
@@ -830,6 +836,9 @@ impl MapState {
     }
 
     fn button_at(&self, screen: MapScreen, pos: DVec2) -> Option<Button> {
+        if self.original_tools {
+            return None;
+        }
         self.strip(screen, self.size.x, STRIP_SCALE)
             .into_iter()
             .find(|(_, [x, y, w, h])| {
@@ -1091,9 +1100,12 @@ impl MapState {
             let color = match (u.alive, u.kind) {
                 (false, _) => DEAD,
                 (_, UnitKind::Submarine) => SUB,
+                (_, UnitKind::Aircraft) => AIRCRAFT,
                 _ => SHIP,
             };
-            if self.realism.contact_vectors && u.alive && u.speed > 0.05 {
+            // Aircraft move too fast for a course vector at the map's time scale.
+            let vector = u.kind != UnitKind::Aircraft;
+            if self.realism.contact_vectors && vector && u.alive && u.speed > 0.05 {
                 let end = p.cam.to_screen(
                     pos + direction(u.heading) * u.speed * vector_seconds,
                     p.size,
@@ -1119,6 +1131,7 @@ impl MapState {
             if screen == MapScreen::Attack {
                 let kind = match u.kind {
                     UnitKind::Submarine => "Sub",
+                    UnitKind::Aircraft => "Aircraft",
                     _ => "Ship",
                 };
                 let mut text = format!(
@@ -1339,6 +1352,10 @@ impl MapState {
     fn draw_frame(&self, c: &mut Canvas, p: &Plot, screen: MapScreen, snap: &Snapshot) {
         let s = p.scale;
         let th = Canvas::text_height(s);
+        // The original page has its own compass and scale (under the gauges here).
+        if self.original_tools {
+            return;
+        }
         // Tool strip.
         let strip = self.strip(screen, p.size.x, STRIP_SCALE);
         let strip_bottom = strip.first().map_or(0, |(_, r)| r[1] + r[3]);
@@ -1437,7 +1454,13 @@ impl MapState {
         }
         c.text(bx, by - th - 8, "0", TEXT, s);
         c.text(bx + bar + 6, by - th / 2, &label, TEXT, s);
-        // Compass rose, bottom right.
+        self.draw_rose(c, p);
+    }
+
+    /// The compass rose, bottom right.
+    fn draw_rose(&self, c: &mut Canvas, p: &Plot) {
+        let s = p.scale;
+        let th = Canvas::text_height(s);
         let r = 22.0 * f64::from(s);
         let centre = DVec2::new(
             p.size.x - r - 16.0,
@@ -1532,6 +1555,28 @@ fn symbol(c: &mut Canvas, s: DVec2, kind: UnitKind, alive: bool, color: Rgba, sc
         return;
     }
     let pts: Vec<DVec2> = match kind {
+        // An aircraft: a cross of wings and fuselage.
+        UnitKind::Aircraft => {
+            c.line(
+                s + DVec2::new(-k * 1.4, 0.0),
+                s + DVec2::new(k * 1.4, 0.0),
+                3.0,
+                color,
+            );
+            c.line(
+                s + DVec2::new(0.0, -k),
+                s + DVec2::new(0.0, k * 1.2),
+                3.0,
+                color,
+            );
+            c.line(
+                s + DVec2::new(-k * 0.5, k * 1.1),
+                s + DVec2::new(k * 0.5, k * 1.1),
+                2.5,
+                color,
+            );
+            return;
+        }
         UnitKind::Submarine => vec![
             s + DVec2::new(-k * 1.3, 0.0),
             s + DVec2::new(-k * 0.6, -k * 0.6),
