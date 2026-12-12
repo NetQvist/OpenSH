@@ -1,0 +1,74 @@
+# Shared code: reuse before writing
+
+Where the shared building blocks live. Load before adding a helper. **Keep this file
+current**: add a row when a shared building block appears, change it when one moves.
+
+## Reuse before writing
+- Before adding a helper, search the workspace (`Grep` for the concept, read the crate's
+  `lib.rs` docs and `documentation/architecture.md`) and this table. Extend the existing
+  helper rather than writing a second one.
+- Something needed by two crates moves down to the lowest layer that both may depend on
+  (ADR 0006). Never copy code between crates; if a lower crate lacks it, add it there.
+
+## Shared building blocks
+
+| Need | Use | Crate |
+|------|-----|-------|
+| Bounds-checked little-endian reading, `FormatError` | `reader::Reader` (crate-private), `FormatError` | `opensh-formats` |
+| cp1252 text | `text::decode_cp1252` | `opensh-formats` |
+| INI dialect, value parsing (`parse_bool/f64/i64`, `split_list`) | `ini` | `opensh-formats` |
+| Images | `tga::decode` → RGBA8 top-left | `opensh-formats` |
+| 2D layout file, menu strings, colours `0xRRGGBBAA` | `menu::{MenuLayout, StringTable, Rgba}` | `opensh-formats` |
+| Original 2D screens: page lookup, canvas, ADR 0008 placement, bitmap fonts, draw list, CPU 2D raster, hit-testing | `Ui`, `tree::UiTree`, `placement::PagePlacement`, `draw::DrawList`, `raster::rasterize`, `state::UiState` | `opensh-ui` |
+| Save files: header, upgrade steps, end marker, atomic write, fields with named errors (ADR 0021) | `opensh_save::{Schema, load, compose, write_atomic, SaveDoc, SaveProfile}`; kinds define their own save types (`opensh_campaign::save`) | `opensh-save` |
+| Container records, object ids | `container::{Container, Record, ObjectId}` | `opensh-formats` |
+| File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
+| World positions, lat/long, mission coordinates, origin rebasing, distance/bearing | `coords::{WorldPos, GeoPos, LocalFrame}` (ADR 0014) | `opensh-core` |
+| Sun/moon position, moon phase, twilight from UTC and place | `astro::{UtcDateTime, sky_state, sun_events}`; `Horizontal::direction()` gives the engine-frame vector | `opensh-core` |
+| Mission weather → render weather (fog visibility, clouds, rain/snow), effective visibility for sensors, moon and stars | `weather::{Weather::from_mission, Weather::effective_visibility_m, NightSky::new}`, `Renderer::{set_weather, set_night_sky}` | `opensh-render` |
+| Sea surface: height, normal, velocity at a point; GPU wave grids | `WaveField`, `SurfaceSampler`, `FieldGrids` (one field from `(SeaState, seed)`) | `opensh-ocean` |
+| Terrain heights, land mask, coastlines, sea regions | `TerrainDatabase`, `CellCache`, `TerrainCell::{height_at, coastlines}`, `SeaRegions` | `opensh-world` |
+| Vector/matrix math | `glam` (no hand-written matrix code); world positions `DVec3`, local hot math `f32` SIMD types, no fast-math (ADR 0013) | workspace dep |
+| Original → engine frame/units conversion | `frame::{point, direction, local_transform}` (ADR 0011) — nowhere else | `opensh-assets` |
+| Controller bodies → typed values | `controllers::decode` (`PropertyTree::get("A.B")`, `Value::as_*`) | `opensh-formats` |
+| Bounding boxes | `bounds::Aabb` (move to `opensh-core` when it exists) | `opensh-render` |
+| Camera, orbit, framing a box | `camera::{Camera, Orbit}` | `opensh-render` |
+| Generational resource handles | `handle::{Handle<K>, Slots<K, V>}` (move to `opensh-core` later) | `opensh-render` |
+| sRGB-correct mip chains | `mipmap::generate` | `opensh-render` |
+| Test meshes | `primitives::{quad, cuboid, uv_sphere}` | `opensh-render` |
+| Debug/tool text and panels over a frame | `overlay::OverlayCanvas` + `Renderer::set_overlay` | `opensh-render` |
+| 2D interface on the GPU (textured quads, fills, side extension over the tonemapped frame) | `ui2d::{UiCommand, UiFrame}` + `Renderer::{add_ui_texture, set_ui}`; from a `DrawList` via `opensh_ui::gpu::GpuUi` | `opensh-render`, `opensh-ui` |
+| CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `map_draw::Canvas` (move to `opensh-ui` when it exists) | `opensh` |
+| Map plane ↔ latitude/longitude, map camera, scale bars, grid steps | `map_view::{MapFrame, MapCamera}` | `opensh` |
+| First-person camera | `camera::FlyCamera` (`from_orbit`/`to_orbit`) | `opensh-render` |
+| Engine-neutral render input, screenshot image | `scene::SceneDesc`, `RgbaImage` | `opensh-render` |
+| Sun/sky lighting, sky radiance, sun direction from degrees | `Lighting::daylight`, `sky::{radiance, sun_at, sun_direction}` (one atmosphere model; `atmosphere.wgsl` mirrors it) | `opensh-render` |
+| Sea surface on screen (wave grids in, world-anchored) | `ocean::{OceanFrame, OceanSettings}` + `Renderer::set_ocean` | `opensh-render` |
+| Wakes, torpedo tracks, explosions, water columns, smoke and fire on screen | `effects::EffectsFrame` + `Renderer::set_effects` | `opensh-render` |
+| Sun shadow quality | `shadow::ShadowSettings` (`Renderer::set_shadow_settings`) | `opensh-render` |
+| Exposure (auto from a luminance histogram, or manual) | `exposure::ExposureSettings` (`Renderer::set_exposure_settings`, `reset_exposure`), `FrameDesc::delta_time` for adaptation | `opensh-render` |
+| Glare around bright pixels | `bloom::BloomSettings` (`Renderer::set_bloom_settings`) | `opensh-render` |
+| Background loading with one owner thread, newest request wins | `worker::LoadWorker` (viewer; move to a shared crate when a second crate needs it) | `opensh-viewer` |
+| Logging setup in a binary | `logging::init_logging` | `opensh-app` |
+| Open data roots and mod layers from flags / `OPENSH_DATA` / `OPENSH_MODS` | `data::{open_layers, try_open_layers, open_vfs, try_open_vfs}` | `opensh-app` |
+| Which layer a file comes from, what a layer replaces | `Vfs::{provenance, files_from_layer, overrides_of_layer}` | `opensh-vfs` |
+| Per-set differences (ADR 0019): data first, then detection from the data, then profile settings | `profile::{detect, choose, Profile, ProfileId, ProfileSettings, Resolved, Source}` (layering rule: `code-conventions.md`) | `opensh-app` |
+| Write a screenshot (PNG/JPG) | `image_io::save_image` | `opensh-app` |
+| Wave grids for the ocean pass: worker thread (window) or synchronous (stills), upload once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (the game's `sea.rs` still has its own copy; switch it over) | `opensh-app` |
+| Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
+| F1 controls panel | `help::draw_help` | `opensh-app` |
+| Renderer options from flags | `options::renderer_options` | `opensh-app` |
+| Terrain in a frame: ground textures of a date, streamed tiles → renderer with an upload cap and ancestor fallback | `coast::{terrain_look, TerrainStream, UploadCap, tile_desc, apply_events}` | `opensh-app` |
+| Harbours and settlements from the library pieces; terrain heights for placing | `harbour::{HarbourKit, build, TerrainGround, BuildingRules}` | `opensh-app` |
+| The data's cloud textures for the renderer | `clouds::apply` | `opensh-app` |
+| Keyframe clips, poses, binding to model nodes | `anim::{Clip, ClipBinding, Pose}`, `AssetCache::clips` | `opensh-assets` |
+| Part → instance map for moving parts | `import::ModelInstances` | `opensh-render` |
+| Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |
+| Sound table, sound files and playback | `opensh_formats::sdl::SoundTable`, `SoundBank`, `Audio` (`play`, `set_listener`, buses), `spatial` (attenuation, pan, Doppler), `SpeechIndex` | `opensh-audio` |
+| Campaign traffic at a time and place, streaming around the player | `Campaign::load`, `spawns_in`, `Area`, `CampaignTime`, `Streamer`, `SpawnGroup::to_mis_group` | `opensh-campaign` |
+| A unit model's sound sources (`.dsd`: `SoundSource`, `AmbientVolume`, `ShipSound`) | `unit_sounds::parse_dsd` (move to `opensh-assets` when a second crate needs it) | `opensh` |
+| What the game plays for an event, place, depth band; officers' voice lines for reports | `sound_map`, `speech::{Report, resolve, channel}`, `audio::GameAudio`; the queue and intercom `opensh_audio::speaker` | `opensh` |
+| Memory accounting: heap by subsystem (`scope(Tag::…)` at loading sites, worker threads tag themselves), private bytes; GPU memory | `opensh_memtrack::{Tracking, scope, with_tag, report, private_bytes}` (the one crate with `unsafe`), `Renderer::{gpu_memory, gpu_allocations}`, `opensh::memory::log_report` | `opensh-memtrack` |
+| A cache capped by bytes (least recently used out first); every long-lived cache uses one (`code-conventions.md`) | `lru::ByteLru` | `opensh-assets` |
+| Land or sea of an overview raster in one bit per sample, read from a file in chunks | `overview::LandBits` | `opensh-world` |
+| Real-data test roots, data sets indexed once per process, per-process cache of expensive loads | `opensh_testkit::{data_sets, first_set, stock_root, data_root, shared, repo_root}` (dev-dependency only; never copy a `data_sets()` helper into a test file) | `opensh-testkit` |

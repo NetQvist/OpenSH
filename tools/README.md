@@ -1,6 +1,6 @@
 # Tools
 
-Scripts and helpers for developing OpenSH. Every tool is listed here. Rules: `instructions/tools.md`.
+Scripts and helpers for developing OpenSH. Every tool is listed here. Rules: `instructions/tools.md`; working with the guard hook: `instructions/guard-hook.md`.
 
 | Path | Purpose |
 |------|---------|
@@ -13,7 +13,7 @@ Scripts and helpers for developing OpenSH. Every tool is listed here. Rules: `in
 | `git-hooks/pre-commit` | Blocks commits touching `assets/`; runs the name check on staged files; refuses if the terms are missing (`OPENSH_NAME_CHECK_OPTOUT=1` overrides). Finds `python3`/`python`. Tracked as executable. |
 | `git-hooks/commit-msg` | Name check on the commit message, same rules. |
 | `../src/deny.toml` | Policy for `cargo deny` (licences must be GPL-3-compatible, crates.io only, advisories, duplicate versions warn). Audit, from `src/`: `cargo deny check` (all), `cargo audit` (RustSec), `cargo machete` (unused deps; verify hits by grep), `cargo outdated -R` (root deps). Install once: `cargo install --locked cargo-deny cargo-audit` (machete/outdated: use versions that build on the pinned rustc). |
-| `local/` | **Gitignored.** Local-only files (currently empty). |
+| `local/` | **Gitignored.** Local-only files: analysis work folders and the agents' common briefs (`analysis/`), the analysis venv (`venv/`), observation frames (`observations/`), clean copies and the shared check target (`wt*`). |
 
 ## Setup after cloning
 1. `git config core.hooksPath tools/git-hooks`

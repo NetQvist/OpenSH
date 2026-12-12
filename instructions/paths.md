@@ -10,8 +10,8 @@
 - Scripts locate the repo from their own file (`Path(__file__)`, `git rev-parse --show-toplevel`)
   and Claude hooks use `$CLAUDE_PROJECT_DIR`.
 - Code reads env vars at the edge (CLI/`main`) and passes paths down; libraries take paths as
-  arguments.
-- In docs and notes, write `$OPENSH_GAME/...`, never the expanded path.
+  arguments. Test output paths: `testing.md`.
+- In docs and notes, write `$OPENSH_GAME/...`, never the expanded path (`naming.md`).
 - Check before committing:
   `git grep -nIE '(^|[^A-Za-z])[A-Za-z]:[\\/]|(^|[\s"'"'"'])/[a-z]/|Users[\\/]' -- ':!LICENSE' ':!src/Cargo.lock'`
   should only match examples.

@@ -1,7 +1,8 @@
-# Agent workflow (subagents and model choice)
+# Agent workflow (subagents, model choice, briefs)
 
 Goal: get the most work out of the available usage. Use the cheapest model that can do a job
-well, and keep the main session's context for coordination and judgement.
+well, and keep the main session's context for coordination and judgement. Build folders and
+disk clean-up: `build-folders.md`.
 
 ## Model choice
 | Model | Use for |
@@ -26,30 +27,29 @@ well, and keep the main session's context for coordination and judgement.
   brief unless the job really needs the whole conversation context.
 
 ## Delegation
+- Do small lookups (a handful of tool calls) yourself; delegation has a fixed overhead.
 - Delegate independent work in parallel (one message, several agent calls), split so that no
   two agents edit the same file.
+- Agents edit only the files their task names. They never edit `src/Cargo.toml`, `lib.rs`
+  module lists they don't own, `README.md` indexes or other agents' files: the coordinator
+  integrates. They use only dependencies already in `[workspace.dependencies]`; if one truly
+  needs another, it stops and reports.
+- Agents read the data only as `guard-hook.md` allows, test only what they change
+  (`testing.md`), clean up their build folders (`build-folders.md`) and don't commit.
+
+## Briefs
 - Briefs must be self-contained: goal, exact input paths, the files the agent owns, and the
   project's hard rules that apply (naming, clean-room, read-only `assets/`, no verbatim
-  copying of copyrighted text, provenance header, images saved as JPG). Agents don't read `CLAUDE.md` reliably on
-  their own: repeat what matters.
-- Data is read only by `cargo run` / `cargo test` from `src/`, never by scratch scripts or
-  copied binaries (the guard hook cannot see what a script does).
-- Commit finished agent work promptly so shared docs always have a committed copy to restore
-  (an agent's failed edit script once truncated a shared doc).
-- Agents report back briefly: files changed, open questions, inconsistencies.
-- The main session verifies results (name check, spot checks against the source, overlap
-  check for copied text) before reporting or committing. Agents don't commit.
-- Do small lookups (a handful of tool calls) yourself; delegation has a fixed overhead.
+  copying of copyrighted text, provenance header, images saved as JPG). Agents don't read
+  `CLAUDE.md` reliably on their own: repeat what matters.
+- Common briefs (local, gitignored, in `tools/local/analysis/`): `brief-code.md` for coding
+  agents, `brief-common.md` for data-analysis agents. They may repeat the critical rules as
+  one-liners and point to the instruction files for the rest; keep them in step with the
+  instructions.
+- Agents report back briefly: files changed, public API, test results (with counts), open
+  questions, inconsistencies.
 
-## Disk space: clean up after yourself
-Build folders grow by 4–7 GB each, and leftover clean copies grew to over 100 GB in total.
-- Agents build in a target dir named for their task (`--target-dir target/<task>`) only when
-  they must not block others. When done, the agent deletes it (`rm -rf src/target/<task>`)
-  and any scratch output it no longer needs (probe renders, dumps, temporary tests). Keep
-  only the screenshots and files named in its report.
-- The coordinator deletes each clean copy (`tools/local/wt*`), its private index and entry
-  lists right after the commit, and clears an agent's leftover target dir when the agent
-  finishes. One shared check target (`tools/local/wt-target`) is kept for incremental
-  builds; delete its `debug/incremental` when it passes about 30 GB.
-- At a quiet point, check `src/target` and `tools/local` sizes (`du -sh src/target/*
-  tools/local/*`) and remove what no running agent uses.
+## Verification
+- The main session verifies results (name check, spot checks against the source, overlap
+  check for copied text) before reporting or committing; it runs the full suites
+  (`testing.md`) and commits promptly (`git.md`).

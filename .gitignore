@@ -2,6 +2,8 @@
 /assets/
 # Rust build output
 /src/target/
+# Any Cargo build folder, including one created by a relative --target-dir from the wrong folder
+**/target/
 **/*.rs.bk
 # Local tooling
 .claude/settings.local.json

@@ -2,8 +2,14 @@
 
 OpenSH must be an independent implementation. Treat these as absolute.
 Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended by
-`0007-gameplay-level-public-sources.md`, `0012-historical-reference-sources.md` and
-`0017-reviewed-gameplay-videos.md`.
+`0007-gameplay-level-public-sources.md`, `0012-historical-reference-sources.md`,
+`0017-reviewed-gameplay-videos.md` and `0020-audited-mod-pack-documentation.md`.
+
+- If unsure whether a source is allowed, don't use it — ask the user.
+- If anything you meet may cross the boundary (a tool built on the original's code, community
+  internals, a forbidden source), stop at once and tell the user (an agent tells only its
+  coordinator). Never write it into notes, docs, `mistakes.md` or comments.
+- How to record where knowledge came from: `provenance.md`.
 
 ## Forbidden
 - Decompiling, disassembling, debugging-into, or hex-inspecting **code** in original
@@ -23,14 +29,14 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
   any file describing offsets or memory addresses of the original. Never read them.
   Mod-pack *data files* (`data/`) are fine.
 - Copying text, art, audio or other copyrighted content into the repository.
-- Naming the original game (see `instructions/naming.md`).
+- Naming the original game (`naming.md`).
 
 ## Allowed
 - Reading and analysing **data files** (models, textures, configs, missions, sounds...) in
-  `assets/` — stock, OAE and GWX — to learn their structure.
+  `assets/` — stock, OAE and GWX — to learn their structure (`format-analysis.md`).
 - Running the original as a black box: playing it, screenshots, recording, logging its
   observable output (its own log files, timing, on-screen behaviour). No debuggers/memory
-  inspection.
+  inspection. Details: `original-install.md`.
 - The stock install's own manuals and readmes.
 - **Gameplay videos the user has reviewed and approved** (ADR 0017), with the installation
   the user states: picture and on-screen text only (no commentary, captions or comments),
@@ -43,7 +49,7 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
   naval-history sites (e.g. uboat.net), history books, national archives, museum sites and
   encyclopedia articles on historical subjects. Only pages about real history; skip anything
   about games, simulators or mods, and skip forums and comment sections. Record facts in our
-  own words with source, page and access date in `notes/history/`; never copy text, tables or
+  own words in `notes/history/` (citation: `provenance.md`); never copy text, tables or
   images. Never use a historical value to identify or confirm a field in the original's
   data; formats come from the bytes only.
 - **Public specifications of standard formats and libraries** (TGA, BMP, DDS, WAV, Ogg
@@ -51,18 +57,11 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
   graphics/physics literature). These are not knowledge about the original.
 - **The user's own knowledge and observations**: screenshots, videos, logs of observable
   output, and descriptions of how the game plays and behaves, from the user's own play.
-  Record these in `notes/` with provenance "user observation (YYYY-MM-DD)". This is
+  Record these in `notes/` as "user observation" (`provenance.md`). This is
   black-box, observed behaviour, the core of clean-room work. It must not include knowledge
   the user got from decompilation, memory inspection or community reverse-engineering
   documents. If something sounds like that kind of knowledge (addresses, internal function
   names, exact hidden formulas), ask where it came from.
-
-Use of the user's original install: `instructions/original-install.md`.
-
-## Provenance
-Every note in `notes/` states how the knowledge was obtained ("inspected 40 `.dat` files in
-stock/data/Objects", "observed in-game", "stock manual"). If unsure whether a source is
-allowed, don't use it — ask the user.
 
 ## Audited mod-pack documentation (ADR 0020)
 - The clean-room rewrites of the documentation bundled with the released OAE and GWX mod
@@ -72,10 +71,8 @@ allowed, don't use it — ask the user.
 - Only documents in the register `notes/mod-docs/README.md` whose fingerprint still matches
   (`python tools/mod_docs_check.py`). Anything else there is not approved.
 - Read-only; never copy their text or images into the repository; write our own notes in our
-  own words. Cite as "mod-pack documentation (clean-room rewrite, <document folder>)".
+  own words. Citation and precedence: `provenance.md`.
 - Never for the original's formats or internals: formats are learnt from the bytes only.
-- Precedence: data files first, then observation of the original; a mod document's values rank
-  above history and guesses for that mod's behaviour.
 - If a document holds anything this file forbids (code, addresses, patch or loader mechanics,
   internals, format layouts, the original's name), stop, tell the user, and record nothing
   from it.

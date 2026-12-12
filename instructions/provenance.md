@@ -1,0 +1,39 @@
+# Provenance, confidence and value precedence
+
+How every fact in `notes/` (and every value the engine takes from them) records where it came
+from. Which sources are allowed at all: `clean-room.md`.
+
+## Every note states its provenance
+- Every note in `notes/` states how the knowledge was obtained and its confidence. If unsure
+  whether a source is allowed, don't use it — ask the user (`clean-room.md`).
+- Write it in these forms:
+
+| Source | Provenance to write |
+|--------|---------------------|
+| Data files | What was inspected and how many files, per data set: "inspected 40 `.dat` files in stock/data/Objects". Every note states the data sets and file counts it was verified against. |
+| Stock manuals/readmes | "stock manual" |
+| Our own play of the original | "observed in original (YYYY-MM-DD)" (older notes: "observed in-game") |
+| The user's own play and knowledge | "user observation (YYYY-MM-DD)" |
+| An agent playing the original | only "observed by an agent playing the original stock game (YYYY-MM-DD)" |
+| Reviewed gameplay videos (ADR 0017) | as allowed in `clean-room.md`; confidence at most Likely |
+| History sources (ADR 0012) | source, page and access date, in `notes/history/` |
+| Audited mod-pack documents (ADR 0020) | "mod-pack documentation (clean-room rewrite, <document folder>)" |
+
+- Notes from the original install also record which data set the observation came from
+  (stock / OAE / GWX) and the install state (stock + compatibility fix, resolution).
+
+## Confidence
+Every note and every documented field carries one of:
+- **Confirmed**: holds for all files and its meaning is evident.
+- **Likely**: holds, but the meaning is inferred.
+- **Unknown**: not known; list it under "Open questions" rather than guessing.
+
+## Value precedence
+- Data files first, then observation of the original. For a mod pack's behaviour, its
+  audited mod document's values rank above history and guesses. Historical values come
+  next; guesses last.
+- Observations by an agent playing the original stock game are the reference for timings and
+  behaviour: fit the simulation to them, and never explain a measured time away (as
+  screenshot spacing, say) or let a guess, a historical value or a recollection override it.
+  Where they are silent, the usual precedence applies.
+- History never identifies or confirms a field of the original's data (`clean-room.md`).

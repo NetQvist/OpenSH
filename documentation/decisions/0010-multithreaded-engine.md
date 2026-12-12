@@ -69,4 +69,4 @@ The original has problems at time compression above ×1024 (the owner's own play
 
 **Consequences:** Library choices (job system, ECS or custom storage, channels) are made by
 crate when first needed and recorded here or in a follow-up ADR. Code must be `Send`/`Sync`
-clean; global mutable state is not allowed (`instructions/rust-style.md`).
+clean; global mutable state is not allowed (`instructions/code-conventions.md`).
