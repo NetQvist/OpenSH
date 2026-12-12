@@ -5,7 +5,7 @@
 | **Status** | Likely (headers parsed for every file of each extension; meaning of the Bink header fields not confirmed) |
 | **Provenance** | Header bytes of all files with these extensions in `assets/stock/data`, `assets/oae/data`, `assets/gwx/data`, read with inline Python. Layouts from the public specifications (Ogg/Vorbis, RIFF/WAVE, MPEG-1 audio, ASF/WMV, Windows BMP, DDS, JPEG marker syntax). A magic-number scan of every other extension found no media files hidden under another name. |
 | **Files** | Stock / OAE / GWX: ogg 19189 / 10011 / 19230 (folder `Sound`); wav 223 / 329 / 269 (`Sound`); wmv 12 / 1 / 12 (`Movies`, `NavalAcademy`); bik 1 / 1 / 1 (`Movies`); mp3 1 / 1 / 1 (`Sound`); bmp 1 / 1 / 1 (`Env`); dds 0 / 0 / 1 (`Sea`); jpg 0 / 0 / 0. |
-| **OpenSH parser** | WAV and Ogg Vorbis: `opensh_audio::pcm::decode` (own RIFF/WAVE reader, Vorbis via `lewton`); every file the sound table references decodes in all three sets (`real_audio_decode_all_table_sounds`). MP3, WMV, Bink, BMP, DDS: not yet. |
+| **OpenSH parser** | WAV and Ogg Vorbis: `opensh_audio::pcm::decode` (own RIFF/WAVE reader, Vorbis via `lewton`); every file the sound table references decodes in all three sets (`real_audio_decode_all_table_sounds`). MP3: `opensh_audio::mp3` (`symphonia`, ADR 0018); streaming decode of Vorbis, MP3 and WAV in `opensh_audio::stream`. WMV, Bink, BMP, DDS: not yet. |
 
 ## Mismatches
 None. Every file with one of these extensions has the magic bytes of its extension (Ogg `OggS`, RIFF `WAVE`, MP3 frame or ID3 tag, ASF GUID, Bink `BIK`, `BM`, `DDS `). No file of another extension carries media magic.
@@ -52,7 +52,7 @@ Extra chunks (count of files):
 | `fact` | 0 | 0 | 3 | |
 
 ## MP3 (.mp3)
-One file per set, in `Sound`, the same size in all three (2097804 bytes). MPEG-1 Layer III, 160 kbit/s, 44.1 kHz, stereo, no leading ID3v2 tag.
+One file per set, in `Sound`, the same size in all three (2097804 bytes). MPEG-1 Layer III, 44.1 kHz, stereo, no leading ID3v2 tag. The first frame header says 160 kbit/s, but the bit rate varies per frame: a frame walk over the bytes finds 4192 frames (2827 at 160, 864 at 128, 315 at 192, 155 at 112 kbit/s and a few at others), 109.505 s, the last frame ending exactly at the end of the file. `symphonia` decodes it to 109.48 s (about 1100 samples of encoder delay dropped), 44.1 kHz stereo, in 0.13-0.18 s (all three sets, identical). It sits in the folder `data/Sound/Gramophone/`, which the sound table record `Music.Gramophone` names as its `WaveName`.
 
 ## WMV / ASF (.wmv)
 All files are ASF containers (header GUID matches; file-properties size equals file size in all 25 files).
@@ -101,4 +101,4 @@ No `.jpg` files in any data set.
 - Bink: meaning of the offset 8 value and of offsets 20/24; the video size and frame rate need to be identified before a decoder can be specified.
 - WMV: which movie tracks are referenced by the game and which are unused (only the file list is known)?
 - DDS: which texture uses the `Sea` DDS file and does the engine need DXT1 only, or also other FourCCs?
-- MP3: single file in each set; is it used?
+- MP3: single file in each set (Likely the gramophone track, `Music.Gramophone` in the sound table); when the original plays it is not observed.

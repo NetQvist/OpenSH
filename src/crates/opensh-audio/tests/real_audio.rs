@@ -199,3 +199,241 @@ fn real_audio_offline_render_deterministic() {
     assert!(peak > 0.01 && peak <= 1.0);
     assert!(r > l);
 }
+
+fn music_config(bank: &SoundBank) -> opensh_formats::music::MusicConfig {
+    let path = bank
+        .resolve("Music/music.cfg")
+        .expect("music.cfg below data/Sound/Music");
+    let bytes = bank.read_file(&path).expect("music.cfg readable");
+    opensh_formats::music::MusicConfig::parse(&bytes).expect("music.cfg parses")
+}
+
+/// A track of the config is playable when it is not a placeholder and resolves to a file.
+fn playable_tracks(bank: &SoundBank, cfg: &opensh_formats::music::MusicConfig) -> Vec<String> {
+    cfg.states
+        .iter()
+        .flat_map(|s| s.tracks.iter())
+        .filter(|t| !t.to_lowercase().starts_with("empty"))
+        .filter_map(|t| bank.resolve(&format!("Music/{t}")))
+        .collect()
+}
+
+#[test]
+#[ignore]
+fn real_audio_music_config() {
+    for (label, vfs) in data_sets() {
+        let bank = bank(&vfs);
+        let cfg = music_config(&bank);
+        let names: Vec<&str> = cfg.states.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "BEGIN",
+                "NORMAL",
+                "BATTLE",
+                "TENSION",
+                "HIGH TENSION",
+                "VICTORY",
+                "DEFEAT",
+                "JOY"
+            ],
+            "[{label}]"
+        );
+        assert_eq!(cfg.general.certainty_time, 1.0);
+        assert_eq!(cfg.general.min_duration, 20.0);
+        assert_eq!(cfg.general.fade_time, 2.0);
+        let counts: Vec<usize> = cfg.states.iter().map(|s| s.tracks.len()).collect();
+        let playable = playable_tracks(&bank, &cfg);
+        println!(
+            "[{label}] tracks per state {counts:?}; {} of {} playable (resolve, not placeholder)",
+            playable.len(),
+            counts.iter().sum::<usize>()
+        );
+        match label {
+            "stock" => {
+                assert_eq!(counts, [3, 5, 6, 5, 5, 3, 2, 3]);
+                assert_eq!(playable.len(), 32);
+            }
+            // Mod packs: mostly placeholders (`Empty.ogg`) and replacement files; every
+            // other entry must exist.
+            _ => {
+                for s in &cfg.states {
+                    for t in &s.tracks {
+                        let placeholder = t.to_lowercase().starts_with("empty");
+                        assert!(
+                            placeholder || bank.resolve(&format!("Music/{t}")).is_some(),
+                            "[{label}] {}: {t} missing",
+                            s.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Streams a file through the pump to its end and returns (frames, sample rate).
+fn stream_all(bank: &SoundBank, path: &str) -> (usize, u32) {
+    let bytes = bank.read_file(path).expect("file readable");
+    let source = opensh_audio::stream::open_source(bytes, path).expect("stream opens");
+    let mut s = opensh_audio::stream::open(source, false, 2.0);
+    let mut samples = 0usize;
+    loop {
+        let step = s.pump.step();
+        while s.consumer.pop().is_ok() {
+            samples += 1;
+        }
+        if step == opensh_audio::stream::Step::Ended {
+            while s.consumer.pop().is_ok() {
+                samples += 1;
+            }
+            break;
+        }
+    }
+    (samples / 2, s.sample_rate)
+}
+
+#[test]
+#[ignore]
+fn real_audio_stream_music_matches_full_decode() {
+    for (label, vfs) in data_sets() {
+        let bank = bank(&vfs);
+        let cfg = music_config(&bank);
+        let mut tracks = playable_tracks(&bank, &cfg);
+        tracks.sort();
+        tracks.dedup();
+        let (mut secs, mut time) = (0.0f64, Duration::ZERO);
+        let mut formats = std::collections::BTreeSet::new();
+        for path in &tracks {
+            let t = Instant::now();
+            let (frames, rate) = stream_all(&bank, path);
+            time += t.elapsed();
+            let full = bank.file_buffer(path).unwrap();
+            assert_eq!(full.sample_rate, rate, "[{label}] {path}");
+            assert_eq!(full.frames(), frames, "[{label}] {path}: frames");
+            formats.insert((full.sample_rate, full.channels));
+            secs += frames as f64 / rate as f64;
+        }
+        println!(
+            "[{label}] formats (rate, channels) {formats:?}; streamed {} tracks, {secs:.0} s of music in {time:?} ({:.0}x real time, \
+             including the ring hand-off)",
+            tracks.len(),
+            secs / time.as_secs_f64().max(1e-9)
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn real_audio_mp3_gramophone() {
+    for (label, vfs) in data_sets() {
+        let bank = bank(&vfs);
+        let files = bank.list_files("data/Sound/Gramophone");
+        let mp3: Vec<&String> = files.iter().filter(|f| f.ends_with(".mp3")).collect();
+        assert_eq!(mp3.len(), 1, "[{label}] one MP3 file");
+        let path = mp3[0];
+        let t = Instant::now();
+        let buf = bank.file_buffer(path).expect("MP3 decodes");
+        let took = t.elapsed();
+        // MPEG-1 Layer III, 44.1 kHz stereo, 4192 frames of 1152 samples = 109.505 s (the
+        // bit rate varies from frame to frame, `notes/formats/media.md`); the decoder
+        // drops about 1100 samples of encoder delay.
+        assert_eq!(buf.sample_rate, 44_100);
+        assert_eq!(buf.channels, 2);
+        assert!(
+            (buf.duration() - 109.505).abs() < 0.1,
+            "[{label}] {:.2} s",
+            buf.duration()
+        );
+        let peak = buf.samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
+        assert!(peak > 2000, "[{label}] not silent: {peak}");
+        let (frames, rate) = stream_all(&bank, path);
+        assert_eq!((frames, rate), (buf.frames(), 44_100));
+        println!(
+            "[{label}] MP3: {:.2} s, {} Hz, {} ch, peak {peak}, decoded in {took:?} ({:.0}x real time)",
+            buf.duration(),
+            buf.sample_rate,
+            buf.channels,
+            buf.duration() / took.as_secs_f64()
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn real_audio_music_player_offline() {
+    use opensh_audio::music::{MusicPlayer, Situation};
+    for (label, vfs) in data_sets() {
+        let bank = bank(&vfs);
+        let cfg = music_config(&bank);
+        if playable_tracks(&bank, &cfg).is_empty() {
+            println!("[{label}] no playable music tracks, skipped");
+            continue;
+        }
+        let (mut audio, mut mixer) = Audio::offline(bank.clone(), MixerSettings::default());
+        let mut player = MusicPlayer::new(cfg, 42);
+        let mut heard = Vec::new();
+        let mut peak = 0.0f32;
+        let mut buf = vec![0.0f32; 2 * 2400];
+        let t = Instant::now();
+        // 3 minutes: normal, battle from 40 s, victory from 120 s.
+        for k in 0..3600 {
+            let now = k as f32 * 0.05;
+            player.set_situation(match now {
+                n if n < 40.0 => Situation::Normal,
+                n if n < 120.0 => Situation::Battle,
+                _ => Situation::Victory,
+            });
+            // Stay ahead like a device would: the decoder threads are real.
+            let wait = Instant::now();
+            while let Some(id) = player.current_voice()
+                && let Some(i) = audio.stream_info(id)
+                && i.played_seconds > 0.0
+                && !i.decoder_ended
+                && i.queued_seconds < 0.2
+                && wait.elapsed() < Duration::from_secs(2)
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            mixer.render(&mut buf, 2);
+            peak = buf.iter().fold(peak, |p, s| p.max(s.abs()));
+            audio.update(0.0);
+            player.update(&mut audio, 0.05);
+            if let Some(tr) = player.current_track()
+                && heard.last().map(String::as_str) != Some(tr)
+            {
+                heard.push(tr.to_string());
+            }
+        }
+        println!(
+            "[{label}] 180 s of music rendered in {:?}; tracks: {heard:?}; peak {peak:.2}",
+            t.elapsed()
+        );
+        assert!(peak > 0.05);
+        if label == "stock" {
+            assert!(heard.iter().any(|t| t.starts_with("Battle_")), "{heard:?}");
+            assert!(
+                heard.last().is_some_and(|t| t.starts_with("Victory_")),
+                "{heard:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn real_audio_hull_creak_files() {
+    use opensh_audio::creaks::CreakSounds;
+    for (label, vfs) in data_sets() {
+        let bank = bank(&vfs);
+        let sounds = CreakSounds::from_bank(&bank);
+        for (i, f) in sounds.files.iter().enumerate() {
+            let path = f
+                .as_ref()
+                .unwrap_or_else(|| panic!("[{label}] Creaks_Level{}", i + 1));
+            let b = bank.file_buffer(path).unwrap();
+            println!("[{label}] level {}: {:.1} s", i + 1, b.duration());
+            assert!(b.frames() > 1000);
+        }
+    }
+}

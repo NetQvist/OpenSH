@@ -1,18 +1,21 @@
 //! The game-thread front end: plays sounds from the bank, controls voices, the listener,
 //! buses and the environment, and owns the backend (device, null or offline).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use glam::Vec3;
 
 use crate::AudioError;
 use crate::bank::{Bus, SoundBank, SoundDef, SoundId};
 use crate::mixer::{
-    Command, Environment, Event, Mixer, MixerLink, MixerSettings, Spatial, VoiceId, VoiceStart,
+    Command, Environment, Event, Mixer, MixerLink, MixerSettings, Spatial, StreamStart, VoiceId,
+    VoiceStart,
 };
 use crate::pcm::PcmBuffer;
 use crate::spatial::Listener;
+use crate::stream::{self, StreamShared};
 
 /// Per-play options; everything defaults to the table's values.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +76,52 @@ impl PlayParams {
     }
 }
 
+/// Options for a streamed sound ([`Audio::play_stream`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StreamParams {
+    /// Bus (music by default).
+    pub bus: Bus,
+    /// Linear gain.
+    pub volume: f32,
+    /// Fade-in seconds.
+    pub fade_in: f32,
+    /// Restart at the end of the file, seamlessly.
+    pub looping: bool,
+    /// Seconds of decoded audio kept ahead of the mixer.
+    pub ring_seconds: f32,
+}
+
+impl Default for StreamParams {
+    fn default() -> Self {
+        StreamParams {
+            bus: Bus::Music,
+            volume: 1.0,
+            fade_in: 0.0,
+            looping: false,
+            ring_seconds: stream::DEFAULT_RING_SECONDS,
+        }
+    }
+}
+
+/// Progress of a streamed voice ([`Audio::stream_info`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StreamInfo {
+    /// Decoded audio waiting for the mixer, seconds (source time).
+    pub queued_seconds: f32,
+    /// The decoder has reached the end of the file (never for a looping stream): the voice
+    /// ends when `queued_seconds` has played out.
+    pub decoder_ended: bool,
+    /// Mixer blocks that found no data (should stay 0).
+    pub underruns: u32,
+    /// Seconds of source audio played so far.
+    pub played_seconds: f64,
+}
+
+struct StreamEntry {
+    shared: Arc<StreamShared>,
+    sample_rate: u32,
+}
+
 enum Backend {
     /// The caller owns the mixer and renders it.
     Offline,
@@ -96,6 +145,7 @@ pub struct Audio {
     next_id: u64,
     rng: u64,
     live: HashSet<VoiceId>,
+    streams: HashMap<VoiceId, StreamEntry>,
     finished: Vec<VoiceId>,
 }
 
@@ -125,6 +175,7 @@ impl Audio {
             next_id: 1,
             rng: 0x9E37_79B9_7F4A_7C15,
             live: HashSet::new(),
+            streams: HashMap::new(),
             finished: Vec::new(),
         }
     }
@@ -311,6 +362,60 @@ impl Audio {
         Ok(id)
     }
 
+    /// Streams a long file (music, long ambience) from its decoder thread: the file is
+    /// decoded a few seconds ahead of the mixer, never on the audio thread, and loops
+    /// seamlessly when asked. `path` is a virtual path ([`SoundBank::resolve`]). The
+    /// first half second is decoded here so the voice starts without a gap.
+    pub fn play_stream(&mut self, path: &str, p: StreamParams) -> Result<VoiceId, AudioError> {
+        let bytes = self
+            .bank
+            .read_file(path)
+            .ok_or_else(|| AudioError::FileNotFound(path.to_string()))?;
+        let source = stream::open_source(bytes, path)?;
+        let mut st = stream::open(source, p.looping, p.ring_seconds);
+        st.pump.prime(st.sample_rate as usize / 2);
+        let id = VoiceId(self.next_id);
+        let cmd = Command::PlayStream(StreamStart {
+            id,
+            ring: st.consumer,
+            shared: st.shared.clone(),
+            sample_rate: st.sample_rate,
+            bus: p.bus,
+            gain: p.volume.max(0.0),
+            fade_in: p.fade_in,
+        });
+        self.send(cmd)?;
+        self.next_id += 1;
+        self.live.insert(id);
+        self.streams.insert(
+            id,
+            StreamEntry {
+                shared: st.shared,
+                sample_rate: st.sample_rate,
+            },
+        );
+        stream::spawn(st.pump);
+        Ok(id)
+    }
+
+    /// Progress of a streamed voice; `None` for other or finished voices.
+    pub fn stream_info(&self, id: VoiceId) -> Option<StreamInfo> {
+        let e = self.streams.get(&id)?;
+        let rate = e.sample_rate.max(1) as f64;
+        Some(StreamInfo {
+            queued_seconds: (e
+                .shared
+                .pushed_frames
+                .load(Ordering::Acquire)
+                .saturating_sub(e.shared.consumed_frames.load(Ordering::Acquire))
+                as f64
+                / rate) as f32,
+            decoder_ended: e.shared.ended.load(Ordering::Acquire),
+            underruns: e.shared.underruns.load(Ordering::Relaxed),
+            played_seconds: e.shared.consumed_frames.load(Ordering::Relaxed) as f64 / rate,
+        })
+    }
+
     /// Stops a voice with a fade-out (seconds).
     pub fn stop(&mut self, id: VoiceId, fade: f32) {
         self.send_quiet(Command::Stop { id, fade });
@@ -400,8 +505,18 @@ impl Audio {
             }
         }
         self.finished.clear();
-        while let Ok(Event::Finished { id, buffer }) = self.link.events.pop() {
-            drop(buffer);
+        while let Ok(ev) = self.link.events.pop() {
+            let id = match ev {
+                Event::Finished { id, buffer } => {
+                    drop(buffer);
+                    id
+                }
+                Event::StreamFinished { id, ring } => {
+                    drop(ring);
+                    self.streams.remove(&id);
+                    id
+                }
+            };
             self.live.remove(&id);
             self.finished.push(id);
         }
@@ -410,5 +525,13 @@ impl Audio {
     /// Voices that ended since the previous [`Audio::update`].
     pub fn finished(&self) -> &[VoiceId] {
         &self.finished
+    }
+}
+
+impl Drop for Audio {
+    fn drop(&mut self) {
+        for e in self.streams.values() {
+            e.shared.stop.store(true, Ordering::Relaxed);
+        }
     }
 }

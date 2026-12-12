@@ -17,6 +17,8 @@ use glam::Vec3;
 use crate::bank::Bus;
 use crate::pcm::PcmBuffer;
 use crate::spatial::{self, Listener};
+use crate::stream::StreamShared;
+use std::sync::atomic::Ordering;
 
 /// Frames mixed per inner block; gains and pitch are updated (and ramped linearly) per block.
 pub const BLOCK_FRAMES: usize = 256;
@@ -112,11 +114,32 @@ pub struct VoiceStart {
     pub priority: u32,
 }
 
+/// Everything needed to start a streamed voice ([`crate::stream`]).
+#[derive(Debug)]
+pub struct StreamStart {
+    /// The voice's id.
+    pub id: VoiceId,
+    /// Ring of stereo `i16` samples filled by the decoder thread.
+    pub ring: rtrb::Consumer<i16>,
+    /// Counters shared with the decoder and the game side.
+    pub shared: Arc<StreamShared>,
+    /// Sample rate of the ring's audio.
+    pub sample_rate: u32,
+    /// Bus.
+    pub bus: Bus,
+    /// Linear gain.
+    pub gain: f32,
+    /// Fade-in time, seconds.
+    pub fade_in: f32,
+}
+
 /// Game thread → audio thread.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum Command {
     /// Starts a voice.
     Play(VoiceStart),
+    /// Starts a streamed voice (music, long ambience): 2D, stereo, no pitch.
+    PlayStream(StreamStart),
     /// Stops a voice after a fade (seconds; 0 = at once, still click-free over one block).
     Stop {
         /// Voice.
@@ -198,6 +221,13 @@ pub enum Event {
         /// Its samples.
         buffer: Arc<PcmBuffer>,
     },
+    /// A streamed voice ended; carries its ring so it is freed off the audio thread.
+    StreamFinished {
+        /// Voice.
+        id: VoiceId,
+        /// The ring's consumer end.
+        ring: rtrb::Consumer<i16>,
+    },
 }
 
 /// A value moving linearly towards a target over a number of frames.
@@ -276,11 +306,39 @@ struct Voice {
     loudness: f32,
 }
 
+/// A voice fed from a decoder ring instead of a buffer: linear resampling from the ring's
+/// rate, gain and fade ramps, bus; no 3D, no filter.
+#[derive(Debug)]
+struct StreamVoice {
+    id: VoiceId,
+    ring: rtrb::Consumer<i16>,
+    shared: Arc<StreamShared>,
+    bus: usize,
+    /// Source rate / output rate.
+    rate: f64,
+    /// Fraction between `cur` and `next`; at least 1 means a frame must be pulled.
+    frac: f64,
+    cur: [f32; 2],
+    next: [f32; 2],
+    /// Frames pulled so far, capped at 2 (needs two to interpolate).
+    have: u8,
+    gain: Ramp,
+    fade: Ramp,
+    stopping: bool,
+    /// Combined gain at the end of the previous block.
+    last: f32,
+    fresh: bool,
+}
+
+/// Streams that can play at once.
+pub const MAX_STREAMS: usize = 8;
+
 /// Output-side state of the mixer and its voices.
 #[derive(Debug)]
 pub struct Mixer {
     sample_rate: u32,
     voices: Vec<Voice>,
+    streams: Vec<StreamVoice>,
     max_voices: usize,
     commands: rtrb::Consumer<Command>,
     events: rtrb::Producer<Event>,
@@ -313,6 +371,7 @@ impl Mixer {
         let mixer = Mixer {
             sample_rate: settings.sample_rate.max(1),
             voices: Vec::with_capacity(max_voices),
+            streams: Vec::with_capacity(MAX_STREAMS),
             max_voices,
             commands: cmd_rx,
             events: ev_tx,
@@ -341,6 +400,11 @@ impl Mixer {
     /// Voices currently active (including delayed and fading ones).
     pub fn active_voices(&self) -> usize {
         self.voices.len()
+    }
+
+    /// Streamed voices currently active.
+    pub fn active_streams(&self) -> usize {
+        self.streams.len()
     }
 
     /// Frames rendered since creation.
@@ -387,17 +451,23 @@ impl Mixer {
     fn apply(&mut self, cmd: Command) {
         match cmd {
             Command::Play(start) => self.start(start),
+            Command::PlayStream(start) => self.start_stream(start),
             Command::Stop { id, fade } => {
                 let frames = self.seconds_to_frames(fade);
                 if let Some(v) = self.voice_mut(id) {
                     v.stopping = true;
                     v.fade.set(0.0, frames.max(BLOCK_FRAMES as f32));
+                } else if let Some(s) = self.streams.iter_mut().find(|s| s.id == id) {
+                    s.stopping = true;
+                    s.fade.set(0.0, frames.max(BLOCK_FRAMES as f32));
                 }
             }
             Command::SetGain { id, gain, ramp } => {
                 let frames = self.seconds_to_frames(ramp);
                 if let Some(v) = self.voice_mut(id) {
                     v.gain.set(gain.max(0.0), frames);
+                } else if let Some(s) = self.streams.iter_mut().find(|s| s.id == id) {
+                    s.gain.set(gain.max(0.0), frames);
                 }
             }
             Command::SetPitch { id, pitch, ramp } => {
@@ -439,6 +509,12 @@ impl Mixer {
                     if bus.is_none_or(|b| b as usize == v.bus) {
                         v.stopping = true;
                         v.fade.set(0.0, frames);
+                    }
+                }
+                for s in &mut self.streams {
+                    if bus.is_none_or(|b| b as usize == s.bus) {
+                        s.stopping = true;
+                        s.fade.set(0.0, frames);
                     }
                 }
             }
@@ -505,8 +581,41 @@ impl Mixer {
         });
     }
 
+    fn start_stream(&mut self, s: StreamStart) {
+        if self.streams.len() >= MAX_STREAMS {
+            s.shared.ended.store(true, Ordering::Release);
+            self.retire_event(Event::StreamFinished {
+                id: s.id,
+                ring: s.ring,
+            });
+            return;
+        }
+        let fade_frames = self.seconds_to_frames(s.fade_in);
+        let mut fade = Ramp::new(if fade_frames > 1.0 { 0.0 } else { 1.0 });
+        fade.set(1.0, fade_frames);
+        self.streams.push(StreamVoice {
+            id: s.id,
+            ring: s.ring,
+            shared: s.shared,
+            bus: s.bus as usize,
+            rate: s.sample_rate as f64 / self.sample_rate as f64,
+            frac: 2.0,
+            cur: [0.0; 2],
+            next: [0.0; 2],
+            have: 0,
+            gain: Ramp::new(s.gain.max(0.0)),
+            fade,
+            stopping: false,
+            last: 0.0,
+            fresh: true,
+        });
+    }
+
     fn retire(&mut self, id: VoiceId, buffer: Arc<PcmBuffer>) {
-        let ev = Event::Finished { id, buffer };
+        self.retire_event(Event::Finished { id, buffer });
+    }
+
+    fn retire_event(&mut self, ev: Event) {
         if let Err(rtrb::PushError::Full(ev)) = self.events.push(ev) {
             if self.pending.len() < self.pending.capacity() {
                 self.pending.push(ev);
@@ -568,6 +677,19 @@ impl Mixer {
         for b in &mut self.buses {
             b.advance(frames);
         }
+        let mut i = 0;
+        while i < self.streams.len() {
+            if self.mix_stream(i, frames) {
+                let s = self.streams.swap_remove(i);
+                s.shared.ended.store(true, Ordering::Release);
+                self.retire_event(Event::StreamFinished {
+                    id: s.id,
+                    ring: s.ring,
+                });
+            } else {
+                i += 1;
+            }
+        }
         let master_start = self.master.value;
         let master_end = self.master.advance(frames);
 
@@ -589,6 +711,60 @@ impl Mixer {
             pair[0] *= m;
             pair[1] *= m;
         }
+    }
+
+    /// Mixes stream `i` into the accumulator; returns true when it has ended. Never decodes:
+    /// an empty ring yields silence (counted as an underrun) until the decoder catches up.
+    fn mix_stream(&mut self, i: usize, frames: usize) -> bool {
+        let bus = self.buses[self.streams[i].bus].value;
+        let s = &mut self.streams[i];
+        let gain = s.gain.advance(frames);
+        let f0 = s.fade.value;
+        let f1 = s.fade.advance(frames);
+        let target = gain * bus * f1;
+        let from = if s.fresh { gain * bus * f0 } else { s.last };
+        s.fresh = false;
+        let inv = 1.0 / frames.max(1) as f32;
+        let mut finished = false;
+        let mut starved = false;
+        for k in 0..frames {
+            while s.frac >= 1.0 {
+                // The decoder pushes whole stereo frames, so a left sample implies its
+                // right. It sets `ended` after its last push: with `ended` read first, a
+                // pop that still finds nothing means the stream is over.
+                let mut left = s.ring.pop().ok();
+                if left.is_none() && s.shared.ended.load(Ordering::Acquire) {
+                    left = s.ring.pop().ok();
+                    finished = left.is_none();
+                }
+                let Some(l) = left else { break };
+                let r = s.ring.pop().unwrap_or(0);
+                s.cur = s.next;
+                s.next = [l as f32 * (1.0 / 32768.0), r as f32 * (1.0 / 32768.0)];
+                s.frac -= 1.0;
+                s.have = (s.have + 1).min(2);
+                s.shared.consumed_frames.fetch_add(1, Ordering::Release);
+            }
+            if finished {
+                break;
+            }
+            if s.frac >= 1.0 {
+                // No data yet (not counted before playback began).
+                starved = s.have == 2;
+                break;
+            }
+            let t = (k + 1) as f32 * inv;
+            let g = from + (target - from) * t;
+            let fr = s.frac as f32;
+            self.acc[2 * k] += (s.cur[0] + (s.next[0] - s.cur[0]) * fr) * g;
+            self.acc[2 * k + 1] += (s.cur[1] + (s.next[1] - s.cur[1]) * fr) * g;
+            s.frac += s.rate;
+        }
+        if starved {
+            s.shared.underruns.fetch_add(1, Ordering::Relaxed);
+        }
+        s.last = target;
+        finished || (s.stopping && s.fade.done() && s.fade.value <= 0.0)
     }
 
     /// Mixes voice `i` into the accumulator; returns true when it has ended.

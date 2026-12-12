@@ -11,7 +11,11 @@ formats: `notes/formats/sdl.md` (the sound definition table) and `notes/formats/
 |--------|------|
 | `opensh_formats::sdl` | `SoundTable::parse`: the full record tree (name, file, folder, loop, play, volume ± var, pitch ± var, 3D, Doppler, min/max radius, category, priority, delay; unknown keys kept), `find`/`get` by name, `parent`/`children`/`roots`, `sounds_under(prefix)`. |
 | `bank` | `SoundBank::open(files)` finds the one `.sdl` under `data/Sound` by extension, resolves every `WaveName` (as a path below `data/Sound`, else by file name in any sub-folder), converts records to `SoundDef` (linear gain, bus, radii …), decodes lazily into an LRU cache with a byte budget (`with_budget`, default 256 MiB), `preload` for worker threads, `variants(path)` for numbered file series. `SoundFiles` abstracts the file source (`Vfs`, or `MemoryFiles` in tests). |
-| `pcm` | `PcmBuffer` (interleaved `i16`, mono/stereo), `decode` by magic: own RIFF/WAVE reader, Ogg Vorbis via `lewton`; `encode_wav` for tools. |
+| `pcm` | `PcmBuffer` (interleaved `i16`, mono/stereo), `decode` by magic: own RIFF/WAVE reader, Ogg Vorbis via `lewton`, MP3 via `mp3`; `encode_wav` for tools. |
+| `mp3` | `Mp3Reader`: pull decoder over `symphonia` (MP3 only, MPL-2.0; ADR 0018). |
+| `stream` | Streaming decode: `PcmSource` (Vorbis, MP3, WAV), `Pump` fills a wait-free ring of stereo `i16` from a decoder thread (`spawn`) or by hand (`step`, tests); looping restarts the decoder and keeps pushing (no gap); `StreamShared` counters (pushed/consumed frames, underruns, ended). |
+| `music` | `MusicPlayer`: a playlist per situation from `music.cfg` (`opensh_formats::music`), debounce, shuffle or sequence, streamed tracks, equal-power cross-fades (`crossfade_gains`). |
+| `creaks` | `HullCreaks` (seeded scheduler: depth, dive rate, damage -> level 1..4 and timing) and `CreakSounds` (the four files). |
 | `spatial` | `Listener`, `distance_gain`, `pan`/`pan_gains`, `doppler`, `cutoff`/`lowpass_coefficient`, `occlusion_gain` — pure functions. |
 | `mixer` | `Mixer` (audio thread) + `MixerLink` (game side): `Command`s in, `Event::Finished` out through `rtrb` rings. |
 | `audio` | `Audio`: the game-thread API and the backends. |
@@ -31,6 +35,22 @@ audio.set_environment(Environment { exterior_cutoff_hz: 900.0, exterior_gain: 0.
 audio.set_bus_volume(Bus::Music, 0.5, 1.0);
 audio.stop(engine, 0.3);                                 // fade out
 audio.update(dt);                                        // once per frame; audio.finished()
+
+// Music: playlists per situation (`Music/music.cfg`), streamed, cross-faded.
+let cfg = MusicConfig::parse(&bank.read_file(&bank.resolve("Music/music.cfg").unwrap()).unwrap())?;
+let mut music = MusicPlayer::new(cfg, seed);             // shuffle; .with_order(Order::Sequence)
+music.set_situation(Situation::Battle);                  // takes effect after the config's timing rules
+music.update(&mut audio, dt);                            // every frame, after audio.update(dt)
+music.play_file(&mut audio, &bank.resolve("Menu_Master LOOP.ogg").unwrap(), true)?; // menu/credits
+
+// Any long file: decoded ahead on its own thread, never on the audio thread.
+let id = audio.play_stream(&path, StreamParams { looping: true, ..Default::default() })?;
+audio.stream_info(id);                                   // queued seconds, underruns, ended
+
+// Hull creaks: the game feeds depth, dive rate and damage.
+let mut creaks = HullCreaks::new(CreakConfig { test_depth: 100.0, ..Default::default() }, seed);
+let sounds = CreakSounds::from_bank(&bank);
+if let Some(c) = creaks.update(dt, &HullState { depth, depth_rate, damage }) { sounds.play(&mut audio, &c); }
 ```
 
 - `PlayParams` defaults to the table's values; it can override loop, bus, delay, add a
@@ -38,6 +58,7 @@ audio.update(dt);                                        // once per frame; audi
 - `play_file(path, bus, params)` plays any file (voice lines) with neutral values.
 - Positions are `f32` metres in the engine frame around the local origin (ADR 0011/0014);
   the listener and sources must use the same frame.
+- Streams (`play_stream`) are 2D stereo on a bus (music by default) with gain and fades through `set_volume`/`stop`; up to 8 at once; the ring holds 4 s by default, so the player sees a piece end 4 s ahead and can start the next one under the fade.
 - Backends: `Audio::open_device` (cpal), `Audio::null` (headless: `update(dt)` advances
   the mixer), `Audio::offline` (returns the `Mixer`; call `render(&mut buf, channels)`).
 - One owner thread for `Audio` (single-producer ring). `SoundBank` is `Send + Sync`.
@@ -85,6 +106,10 @@ The options screen's General / Music / FX / Speech dials map to master / Music /
 | Decode the menu music (Vorbis, stereo, 116-257 s) | 0.3-0.7 s (≈ 240-450× real time) — preload it on a worker |
 | Mixer load, 48 kHz, looping 3D voices with Doppler, low-pass and resampling | 16 voices 0.7 %, 64 voices 3.2 %, 96 voices 4.6 % of one core |
 | Device latency | 512-frame period accepted (5.3 ms at 96 kHz, 10.7 ms at 48 kHz) + the OS mixer |
+| Stream decode (pump to the ring, release) | stock music 32 tracks, 2803 s: 7.5-9.7 s (about 290-370x real time); GWX 6 tracks 559 s in 1.6-1.9 s |
+| MP3 (the gramophone file, 109.5 s) | whole-file decode 0.13-0.18 s (600-870x real time) |
+| Music player, 180 s offline render with 3 situation changes (stock) | 0.8 s, zero underruns |
+| Streaming ring | 4 s of stereo `i16` per stream (768 KiB at 48 kHz, 705 KiB at 44.1 kHz) |
 | Memory | 16-bit samples: about 5.3 MiB per minute of 44.1 kHz stereo; budgeted cache |
 
 ## Event → sound mapping for the game
@@ -108,14 +133,14 @@ looping, one per ship class; Likely the distant/combined noise of the ship).
 | Depth charges | Near: `Particles.P05_DepthCharge_Explosion_int` inside the hull (plus a shake), far / outside: `Particles.P05_@Depthcharge_explosion` (3D, 300-3000 m), deep: `Particles.P14_@Depthcharge_deepwater`; hydrophone: the `_hyd` versions. Choose by distance to the boat and listener inside/outside; then interior damage sounds. |
 | Interior damage | `Interior.PipeBreak`, `PipeSteamBreak`, `SteamBurst`, `WaterBurst`, `ElectricSparkPanou`, `ElectricSparkCutie`, `GlassBreak1..4` (3D, 2-30 m: place them in the compartment). |
 | Sonar pings | Escort ASDIC: `Sonar.Ping` (2D); ping hitting the hull: `Sonar.Ping_Coat` / `Sonar.Ping_Coat_imp` (Likely: the hull "coat"; `imp` an impulse variant). Own echo sounder: `Menu.Echolot_ping`. |
-| Hull creaks by depth | Not in the table (`Interior.Playlist.DepthCranks` is a placeholder with `WaveName` "none"); the data has four unreferenced files `Creaks_Level1..4` (`SoundBank::variants` returns them in order): play level 1-4 by depth band below test depth (thresholds are ours to choose), as interior one-shots at random intervals. |
+| Hull creaks by depth | Not in the table (`Interior.Playlist.DepthCranks` is a placeholder with `WaveName` "none"); the data has four unreferenced files `Creaks_Level1..4`. `HullCreaks` maps a stress value (depth / test depth + 0.04 per m/s of diving, capped at 3 m/s + 0.25 x hull damage) to level 0 (silent) / 1..4 at 0.35 / 0.55 / 0.75 / 0.95, with an average interval from 40 s (at 0.35) to 6 s (at 1.2) and a random factor 0.5-1.5 (one creak in five a level lower). **All of these numbers are guesses**; the data gives none. `CreakSounds::play` plays the file as an interior one-shot (not low-passed). |
 | Gunfire and shells | `Particles.P02_$MGun_muzzle_flash`, `P03_$Big_muzzle_flash`, `P09_$Gun_muzzle_flash` (guns firing), `Weapons.ShellNoise` / `BigShellNoise` (incoming shell, 3D loop), `P01`/`P08` shell water explosions, `P06` splinter, `P10` shell fire explosion, `P04_@Bulet_spark` (+ unreferenced numbered variants). |
 | Aircraft | `Air.<type>.Engine` (3D loop), `.EngineDmg` when damaged, `Air.JU87Stuka.Siren`; bombs: `Particles.P17_@ref_bomb_explosion`, crash: `P12`/`P13`; hedgehog `P20`. |
 | Collisions | `Collisions.ShipImpact`, `Collisions.AntiSubmarineNet_ext` / `_int`. |
 | Officers' voice lines | Not in the table: `SpeechIndex` over `data/Sound/Speech/<set>/` (9 sets; `Speech_En/` likewise). Roles: `SoM` sonar man (`SO` in the message log, e.g. "Sound contact" + bearing read as digits, last digit `_end`: `SpeechIndex::number_lines`), `WeO` weapons officer (`WE`), `ChE` chief engineer (`CE`), `NaO` navigator, `RaM` radio man, `WaO` watch officer. Mood letter `K`/`P`/`S` (Unknown; pick one per situation). Play with `play_file(path, Bus::Speech, …)`, chain parts on `finished()`. Crowd sounds (`Cheers01` …) via `SpeechIndex::crowd`. |
 | Ambience by weather and view | Surface/bridge: `Ambient.OceanSkyline` (or `…Light` in calm sea), `Ambient.Wind` (volume by wind speed), `Ambient.Rain` / `Ambient.RainLocal` when raining, thunder `Particles.P21..P24_@Lightning0n` with lightning; an unreferenced `Wave Bad Weather` file exists for storms. Under water camera: `Ambient.Underwater`. Inside: `Ambient.Interior`, radio room `Ambient.RadioRoom`, sound station `Ambient.Hydrophone`, `Interior.Clock`. Harbour: `Ambient.Harbour`, `Ambient.SantierSub` (yard), `Animations.*` (crowd, band, tools), `Animations.Seagulls.Seagull` (`random_variant` over `Seagull_0..6`), `Ambient.ShipSirens.ShipSiren`. Cross-fade beds over 1-2 s when the view changes; inside the hull set `Environment::exterior_cutoff_hz` ≈ 900 Hz. |
 | Interface | `Menu.Click`, `Confirm`, `Back`, `Scroll`, `Check_ON/OFF`, `TypeWriter`, `Arrows_*`, `Snd_Mute/UnMute`; TDC dials `Menu.TDC.*`; periscope `Menu.Periscope.Move/RotClick*/Chrono`. |
-| Music | `Menu.Music.Track1` (menu, Vorbis); the other tracks are `Music/*.ogg` with a `music.cfg` (not parsed yet; names suggest Battle, Tension, Stalker, Victory, Defeat …). The gramophone (`Music.Gramophone`, `WaveName` = the `Gramophone` folder, an MP3) is not playable yet; `Music.GramophoneNoise` is its crackle loop. |
+| Music | `Menu.Music.Track1` (menu, a looping Vorbis file: `MusicPlayer::play_file`); in a mission `MusicPlayer` over `Music/music.cfg` (`notes/formats/music-cfg.md`): 8 situations (`Situation`: Begin, Normal, Battle, Tension, HighTension, Victory, Defeat, Joy), set by the game from the simulation. Timing from the config (1 s certainty, 20 s minimum play, 2 s fade; meanings Likely); shuffle (seeded bag, no immediate repeat) is our default; files with `LOOP` in the name repeat until the situation changes (ours); Victory and Defeat skip the minimum play time (ours); placeholder `Empty` tracks and missing files are skipped and a situation with nothing playable keeps the current music. The gramophone is the one MP3 (`data/Sound/Gramophone/`, 109.5 s, `audio.play_stream` or `play_file`); `Music.GramophoneNoise` is its crackle loop (play both while the gramophone runs). |
 
 ## Tests
 
@@ -123,9 +148,16 @@ looping, one per ship class; Likely the distant/combined noise of the ship).
   looping, resampling and pitch, delay, stealing, buses and ramps, pan, attenuation curve,
   low-pass, Doppler, determinism; WAV round trip/chunks/8-bit; bank resolution, variants,
   cache eviction; speech index; `sdl` round trip, tree and error cases.
+- Streaming and music (`tests/streaming.rs`, default, offline backend with synthetic WAV files in
+  memory and real decoder threads): equal-power curve, a stream plays once and ends, a 120 s
+  looping render (resampled 22.05 -> 48 kHz) with zero underruns and no step at the loop point,
+  playlist in sequence and as a seeded shuffle bag, debounce / minimum duration / victory
+  override / `LOOP`, cross-fade without a gap, placeholder and missing tracks; unit tests for the
+  pump, the creak model and `MusicConfig`.
 - Real data (`#[ignore]`): `real_sdl_*` (formats), `real_audio_*` (resolved files per set,
   WAV + Vorbis + voice-line decode, decode of every table sound, offline render
-  determinism). Stress: `stress_audio_mixer_voices`.
+  determinism, `music_config` on all three sets, `stream_music_matches_full_decode`,
+  `mp3_gramophone`, `music_player_offline`, `hull_creak_files`). Stress: `stress_audio_mixer_voices`.
 - The example browses and plays:
   `cargo run --release -p opensh-audio --example play -- --data ../assets/stock --list [prefix]`,
   `--sound <name> [--at X,Y,Z] [--seconds S] [--render out.wav]`, `--file <path>`,
@@ -133,8 +165,11 @@ looping, one per ship class; Likely the distant/combined noise of the ship).
 
 ## Open items
 
-- Music playlists (`Music/music.cfg`) and the gramophone's MP3; streaming decode for long
-  music.
+- Whether the original shuffles and cross-fades the way `MusicPlayer` does (the config only gives
+  three timing values); how the game picks the situation.
 - Exact meaning of `Play`, `Priority`, `Category` 1/5/6, `_mix`, mood letters.
-- Hull-creak thresholds, engine pitch curve and hydrophone bearing model are game-side
-  choices still to make.
+- Hull-creak numbers are guesses (see above), engine pitch curve and hydrophone bearing model
+  are game-side choices still to make.
+- Game wiring: the game must call `MusicPlayer::update` after `Audio::update`, feed the
+  situation, and add the long ambience beds as streams if memory matters (short loops stay
+  buffers).

@@ -435,6 +435,11 @@ impl SoundBank {
         }
     }
 
+    /// Raw bytes of a file by virtual path (for streaming decoders).
+    pub fn read_file(&self, path: &str) -> Option<Vec<u8>> {
+        self.files.read(path)
+    }
+
     /// Lists files under a virtual directory (e.g. a speech folder).
     pub fn list_files(&self, dir: &str) -> Vec<String> {
         self.files.list(dir)

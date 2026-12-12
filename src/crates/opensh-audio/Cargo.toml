@@ -19,6 +19,7 @@ thiserror.workspace = true
 tracing.workspace = true
 lewton.workspace = true
 rtrb.workspace = true
+symphonia.workspace = true
 cpal = { workspace = true, optional = true }
 
 [dev-dependencies]

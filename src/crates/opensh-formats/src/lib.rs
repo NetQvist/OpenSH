@@ -14,6 +14,7 @@
 //! | [`controllers`] | typed controller property trees | `controllers.md` |
 //! | [`menu`] | 2D interface layout and menu string tables | `menu-ini.md` |
 //! | [`sdl`] | Sound definition table (sound records, loop, 3D, radii, volume) | `sdl.md` |
+//! | [`music`] | Music configuration (playlists per situation, fade timing) | `music-cfg.md` |
 //! | [`off`] | bitmap fonts | `off.md` |
 //! | [`rl`] | terrain run-length data | `rl.md` |
 //! | [`raw`] | raw terrain/height data | `raw.md` |
@@ -27,6 +28,7 @@ pub mod container;
 pub mod controllers;
 pub mod ini;
 pub mod menu;
+pub mod music;
 pub mod off;
 pub mod raw;
 pub mod rl;

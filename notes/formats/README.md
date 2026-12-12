@@ -20,7 +20,7 @@ Counts are files; sizes in MB. Extensions are case-insensitive.
 | sns | 98 / 0.1 | 288 / 0.2 | 326 / 0.2 | INI-style text | `sns.md` |
 | log | 150 / 0.1 | 251 / 0.0 | 782 / 0.3 | INI-style text (museum info) | `log.md` |
 | mis | 38–45 / 9 | 15 / 18.5 | 59 / 22.5 | INI-style text (missions) | `mis.md` |
-| ini, txt | few | few | few | Text | `ini.md`, `txt.md`, `menu-ini.md` (UI layout) |
+| ini, txt | few | few | few | Text | `ini.md`, `txt.md`, `menu-ini.md` (UI layout), `music-cfg.md` (music playlists) |
 | sdl | 1 | 1 | 1 | Binary with strings (sound definitions) | `sdl.md` |
 | crd | 2 | 1 | 3 | Opaque bytes (credits) | `crd.md` (undecoded) |
 | bfd / bfi | 1 / 1 | 1 / 1 | 1 / 1 | Binary terrain database + index | `bfd.md` |

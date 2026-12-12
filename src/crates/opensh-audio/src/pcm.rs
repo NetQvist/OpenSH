@@ -1,11 +1,12 @@
 //! Decoded sample buffers and the two decoders the data needs (`notes/formats/media.md`):
-//! RIFF/WAVE PCM (own reader) and Ogg Vorbis (`lewton`).
+//! RIFF/WAVE PCM (own reader), Ogg Vorbis (`lewton`) and MP3 (`symphonia`, [`crate::mp3`]).
 //!
 //! Buffers are kept as interleaved 16-bit samples (half the memory of `f32`; every sound
 //! file in the data is 8- or 16-bit or Vorbis), mono or stereo. Files with more channels
 //! are down-mixed to stereo on decode.
 
 use std::io::Cursor;
+use std::sync::Arc;
 
 use crate::AudioError;
 
@@ -50,7 +51,7 @@ pub enum Encoding {
     Wav,
     /// Ogg (Vorbis).
     Ogg,
-    /// MPEG audio (not supported; one unreferenced file in the data).
+    /// MPEG audio (Layer III, via `symphonia`; one file per data set).
     Mp3,
     /// Anything else.
     Unknown,
@@ -81,13 +82,13 @@ pub fn sniff(bytes: &[u8]) -> Encoding {
     }
 }
 
-/// Decodes a WAV or Ogg Vorbis file (chosen by magic, not by name). `path` is only used in
+/// Decodes a WAV, Ogg Vorbis or MP3 file (chosen by magic, not by name). `path` is only used in
 /// error messages.
 pub fn decode(bytes: &[u8], path: &str) -> Result<PcmBuffer, AudioError> {
     match sniff(bytes) {
         Encoding::Wav => decode_wav(bytes, path),
         Encoding::Ogg => decode_vorbis(bytes, path),
-        Encoding::Mp3 => Err(err(path, "MPEG audio is not supported")),
+        Encoding::Mp3 => decode_mp3(bytes, path),
         Encoding::Unknown => Err(err(path, "not a WAV or Ogg file")),
     }
 }
@@ -258,6 +259,28 @@ pub fn decode_vorbis(bytes: &[u8], path: &str) -> Result<PcmBuffer, AudioError> 
     Ok(PcmBuffer {
         sample_rate: rate,
         channels: out_channels as u16,
+        samples,
+    })
+}
+
+/// Decodes a whole MP3 file (a long track: prefer streaming, [`crate::stream`]).
+pub fn decode_mp3(bytes: &[u8], path: &str) -> Result<PcmBuffer, AudioError> {
+    let mut reader = crate::mp3::Mp3Reader::new(Arc::from(bytes), path)?;
+    let mut samples = Vec::with_capacity(bytes.len() * 12);
+    loop {
+        match reader.next_chunk(&mut samples) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) if samples.is_empty() => return Err(e),
+            Err(e) => {
+                tracing::warn!(path, error = %e, "MP3 stream ends with an error; kept what decoded");
+                break;
+            }
+        }
+    }
+    Ok(PcmBuffer {
+        sample_rate: reader.sample_rate,
+        channels: reader.channels,
         samples,
     })
 }

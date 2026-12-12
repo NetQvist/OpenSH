@@ -21,14 +21,18 @@ mod error;
 
 pub mod audio;
 pub mod bank;
+pub mod creaks;
 #[cfg(feature = "device")]
 mod device;
 pub mod mixer;
+pub mod mp3;
+pub mod music;
 pub mod pcm;
 pub mod spatial;
 pub mod speech;
+pub mod stream;
 
-pub use audio::{Audio, PlayParams};
+pub use audio::{Audio, PlayParams, StreamInfo, StreamParams};
 pub use bank::{Bus, MemoryFiles, SoundBank, SoundDef, SoundFiles, SoundId};
 #[cfg(feature = "device")]
 pub use device::DeviceOutput;
