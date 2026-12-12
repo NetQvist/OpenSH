@@ -302,9 +302,10 @@ fn diving_rate_follows_the_control_room_and_the_planes() {
 }
 
 /// Rudder angle 2 s after a hard-starboard order.
+/// The rudder 2 s after the helmsman acknowledged the order (`physics::orders`).
 fn rudder_after_2s(w: &mut World) -> f64 {
     w.order(Command::Rudder(0.5));
-    w.run(2.0);
+    w.run(2.0 + opensh_sim::physics::orders::ACK_HELM);
     w.view().rudder
 }
 

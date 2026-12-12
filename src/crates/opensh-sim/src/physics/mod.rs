@@ -13,6 +13,7 @@
 
 pub mod handling;
 pub mod model;
+pub mod orders;
 pub mod params;
 pub mod vertical;
 pub mod waves;
@@ -26,7 +27,7 @@ use crate::attention::AttentionReason;
 use crate::command::{Command, EngineOrder, Order};
 use crate::crew::{self, System};
 use crate::damage::BoatSystem;
-use crate::event::SimEvent;
+use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::DT;
 
@@ -144,9 +145,24 @@ impl Default for Row {
 }
 
 /// Physics table: one row per unit.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PhysicsState {
     rows: Vec<Row>,
+    /// Orders given to the player's crew and not yet carried out ([`orders`]), in the
+    /// order given.
+    pending: Vec<orders::PendingOrder>,
+    /// The player's orders wait for the crew ([`orders`]); off, they act at once.
+    crew_orders: bool,
+}
+
+impl Default for PhysicsState {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            pending: Vec::new(),
+            crew_orders: true,
+        }
+    }
 }
 
 impl PhysicsState {
@@ -167,6 +183,21 @@ impl PhysicsState {
         self.rows
             .get(id.index())
             .map_or_else(WaveView::default, |r| r.waves.view())
+    }
+
+    /// Whether the player's orders wait for the crew to acknowledge them ([`orders`];
+    /// on by default). Off, every order acts at once (tests, tools).
+    pub fn set_crew_orders(&mut self, on: bool) {
+        self.crew_orders = on;
+        if !on {
+            self.pending.clear();
+        }
+    }
+
+    /// Orders of unit `id` given to the crew and not yet carried out (oldest first; the
+    /// helm shows only what was carried out).
+    pub fn pending_orders(&self, id: UnitId) -> impl Iterator<Item = &orders::PendingOrder> {
+        self.pending.iter().filter(move |p| p.unit == id)
     }
 
     /// The helm of a unit.
@@ -248,8 +279,82 @@ impl SubmarineParams {
     }
 }
 
-/// Applies a helm/engine/depth order (fire orders are the weapons module's).
+/// Takes a helm/engine/depth order (fire orders are the weapons module's). The player's
+/// orders go to the crew and are carried out after their delay ([`orders`]; a newer order
+/// for the same station replaces the waiting one, the crew already on its way); AI units'
+/// orders act at once.
 pub fn apply_order(state: &mut SimState, order: Order) {
+    let Some(station) = orders::Station::of(&order.command) else {
+        return;
+    };
+    let crewed = state.physics.crew_orders
+        && state
+            .units
+            .get(order.unit.index())
+            .is_some_and(|u| u.player && matches!(u.kind, UnitKind::Submarine | UnitKind::Ship));
+    if !crewed {
+        execute_order(state, order);
+        return;
+    }
+    let eff = crew::efficiency(state, order.unit, station.system());
+    let delay = orders::delay(&order.command, eff);
+    let pending = &mut state.physics.pending;
+    if let Some(p) = pending
+        .iter_mut()
+        .find(|p| p.unit == order.unit && p.station == station)
+    {
+        p.command = order.command;
+        p.remaining = p.remaining.min(delay);
+    } else {
+        pending.push(orders::PendingOrder {
+            unit: order.unit,
+            command: order.command,
+            station,
+            remaining: delay,
+        });
+    }
+}
+
+/// Carries out the crew's orders whose delay ran out this tick, with an
+/// [`SimEventKind::OrderAcknowledged`] each (orders of dead units are dropped).
+fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    if state.physics.pending.is_empty() {
+        return;
+    }
+    let mut due = Vec::new();
+    let units = &state.units;
+    state.physics.pending.retain_mut(|p| {
+        if !units.get(p.unit.index()).is_some_and(|u| u.alive) {
+            return false;
+        }
+        p.remaining -= DT;
+        if p.remaining <= 1e-9 {
+            due.push(*p);
+            false
+        } else {
+            true
+        }
+    });
+    for p in due {
+        execute_order(
+            state,
+            Order {
+                unit: p.unit,
+                command: p.command,
+            },
+        );
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::OrderAcknowledged {
+                unit: p.unit,
+                command: p.command,
+            },
+        });
+    }
+}
+
+/// Carries out a helm/engine/depth order at once.
+fn execute_order(state: &mut SimState, order: Order) {
     let sub = match &state.class_of(order.unit).params {
         ClassParams::Submarine(p) => Some(p.clone()),
         _ => None,
@@ -310,6 +415,7 @@ pub fn apply_order(state: &mut SimState, order: Order) {
 /// Integrates one tick of motion for every live ship and submarine. Emits an attention
 /// event when the player's boat reaches an ordered depth.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    carry_out_orders(state, events);
     let sea = WaveSea::new(state);
     let clock = waves::SeaClock::new(&state.sea, state.tick);
     for i in 0..state.units.len() {
@@ -688,7 +794,7 @@ fn step_snorkel(p: &SubmarineParams, row: &mut Row, body: &Body, surfaced: bool)
 }
 
 /// The vertical plane (`vertical`): ballast, negative tank and HP air, planes-set pitch and
-/// the buoyancy drift; the depth helmsman orders a vertical speed `error / DEPTH_TAU`.
+/// the buoyancy drift; the depth helmsman orders a vertical speed ([`vertical::helmsman_rate`]).
 fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
     use vertical as v;
     let ship = &p.ship;
@@ -706,7 +812,7 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     // once when the planes cannot lift her: too slow, or sinking).
     let planes_lift = v::plane_rate(
         body.speed,
-        v::pitch_limit(body.speed, false, hurt.planes * diving.min(1.0)),
+        v::pitch_limits(body.speed, false, hurt.planes * diving.min(1.0)).1,
     );
     let blow = depth < v::BLOW_DEPTH
         || planes_lift < v::BLOW_PLANE_RATE
@@ -741,7 +847,12 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     // Net force: buoyancy less out-of-trim weight (damage water, negative tank); under
     // way submerged, the hull and planes carry part of that weight when it works against
     // the helmsman.
-    let wanted = -(target - depth) / model::DEPTH_TAU;
+    let wanted = v::helmsman_rate(
+        target - depth,
+        body.vertical_speed,
+        body.speed,
+        hurt.planes * diving.min(1.0),
+    );
     // Near-surface suction in a seaway pulls the boat up (item 8).
     let suction = if depth >= v::AWASH_DEPTH {
         vert.suction(hurt.sea.0, hurt.sea.1, depth + 0.5 * ship.hull.draught)
@@ -789,19 +900,26 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     }
     let drift = vert.drift(vert.buoyancy(depth, row.flood, trim) + suction);
 
-    // Planes: the helmsman's pitch, rise-to-surface bow up while blowing.
+    // Planes: the helmsman's pitch within the ordered-angle caps (bow up to rise to the
+    // surface while blowing); afloat the waterplane holds her nearly level until the
+    // tanks fill; the angle changes no faster than the planes can turn the hull.
     let authority = hurt.planes * diving.min(1.0);
-    let limit = v::pitch_limit(body.speed, row.crash, authority);
+    let (mut down, mut up) = v::pitch_limits(body.speed, row.crash, authority);
+    if depth < v::AWASH_DEPTH {
+        let afloat = v::afloat_pitch(row.flood);
+        down = down.min(afloat);
+        up = up.min(afloat);
+    }
     let wanted_pitch = if surfacing {
-        if depth > v::AWASH_DEPTH { limit } else { 0.0 }
+        if depth > v::AWASH_DEPTH { up } else { 0.0 }
     } else {
-        v::wanted_pitch(wanted, drift, body.speed, limit)
+        v::wanted_pitch(wanted, drift, body.speed, (down, up))
     };
-    body.pitch = model::lag(body.pitch, wanted_pitch, model::PITCH_TAU, DT);
-    // Floating (deck not yet under): the planes only add their lift to the buoyancy; under
-    // water the boat glides along its pitch.
+    body.pitch = v::pitch_step(body.pitch, wanted_pitch, authority, model::PITCH_TAU, DT);
+    // Floating (deck not yet under): the planes only add their lift to the buoyancy (all
+    // of it at the largest afloat angle); under water the boat glides along its pitch.
     let rate = if depth < v::AWASH_DEPTH {
-        let planes = vert.lift(body.speed) * body.pitch.sin() / v::CRASH_PITCH_CAP.sin();
+        let planes = vert.lift(body.speed) * body.pitch.sin() / v::AFLOAT_PITCH_MAX.sin();
         vert.drift(vert.buoyancy(depth, row.flood, trim) + planes)
     } else {
         v::plane_rate(body.speed, body.pitch) + drift

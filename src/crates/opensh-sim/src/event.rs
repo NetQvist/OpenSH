@@ -305,6 +305,14 @@ pub enum SimEventKind {
         /// Charge (the damage model's units).
         strength: f64,
     },
+    /// The crew acknowledged an order and is carrying it out (`physics::orders`; the
+    /// player's boat only): the game shows or plays the crew's reply.
+    OrderAcknowledged {
+        /// The unit.
+        unit: UnitId,
+        /// The order.
+        command: crate::command::Command,
+    },
     /// Something the player should see: the game lowers time compression to at most
     /// `max_compression` (ADR 0010; `crate::attention`).
     Attention {

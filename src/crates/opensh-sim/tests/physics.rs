@@ -87,6 +87,8 @@ fn world(params: ClassParams, kind: UnitKind, body: Body) -> (SimState, UnitId) 
         params,
     });
     let id = s.spawn("u", kind, Side::Axis, class, true, body);
+    // Physics behaviour: orders act at once (the crew's delays have their own tests).
+    s.physics.set_crew_orders(false);
     (s, id)
 }
 
@@ -502,12 +504,17 @@ fn crash_dive() {
         speed: 12.0 * KNOT,
         ..Body::default()
     });
+    // From the alarm: the crew's delay counts (the manual's 27 s is from the order).
+    s.physics.set_crew_orders(true);
     let mut events = Vec::new();
     step(&mut s, &[order(id, Command::CrashDive)], &mut events);
+    for _ in 0..TICKS_PER_SECOND {
+        step(&mut s, &[], &mut events);
+    }
     assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Flank);
     assert_eq!(s.physics.helm(id).ordered_depth, 70.0);
     let p = viic();
-    let mut t = 0.05;
+    let mut t = 1.05;
     let mut periscope = None;
     let mut min_pitch: f64 = 0.0;
     while p.keel_depth(&s.bodies[id.index()]) < 69.0 {
@@ -864,4 +871,222 @@ fn snorkel_head_valve_shuts_in_a_high_sea() {
     println!("snorkel head valve shut: 8 m/s {calm:.4}, 16 m/s {rough:.4}");
     assert_eq!(calm, 0.0);
     assert!(rough > 0.0, "{rough}");
+}
+
+/// One second of a dive trace: (time s, keel m, vertical speed m/s, pitch °).
+type Sample = (f64, f64, f64, f64);
+
+/// Runs until `done` (at most `limit` s), sampling every tick; returns the samples.
+fn trace(
+    s: &mut SimState,
+    id: UnitId,
+    limit: f64,
+    mut done: impl FnMut(&Body) -> bool,
+) -> Vec<Sample> {
+    let p = viic();
+    let mut events = Vec::new();
+    let mut out = Vec::new();
+    let mut t = 0.0;
+    while t < limit {
+        step(s, &[], &mut events);
+        t += 1.0 / TICKS_PER_SECOND as f64;
+        let b = s.bodies[id.index()];
+        out.push((t, p.keel_depth(&b), b.vertical_speed, b.pitch.to_degrees()));
+        if done(&b) {
+            break;
+        }
+    }
+    out
+}
+
+fn print_trace(name: &str, samples: &[Sample]) {
+    for (t, keel, w, pitch) in samples.iter().step_by(4 * TICKS_PER_SECOND as usize) {
+        println!("{name}: t {t:5.0} s keel {keel:6.2} m w {w:5.2} m/s pitch {pitch:5.1}°");
+    }
+}
+
+/// The user's playtest: crash dive from flank on the surface, catch her at 60 m, then
+/// periscope depth. The angles stay historical (`vertical::CRASH_PITCH_CAP` down,
+/// `vertical::RISE_PITCH_CAP` up, the angle builds at most `vertical::PITCH_RATE`), the
+/// boat is under in history's time and she comes up to periscope depth without broaching.
+#[test]
+fn crash_dive_and_periscope_return_angles() {
+    let (mut s, id) = sub_world(Body {
+        speed: 17.0 * KNOT,
+        ..Body::default()
+    });
+    s.physics.set_crew_orders(true);
+    let p = viic();
+    let mut events = Vec::new();
+    step(&mut s, &[order(id, Command::CrashDive)], &mut events);
+    let dive = trace(&mut s, id, 300.0, |b| p.keel_depth(b) >= 40.0);
+    step(&mut s, &[order(id, Command::Depth(60.0))], &mut events);
+    let catch = trace(&mut s, id, 300.0, |b| {
+        (p.keel_depth(b) - 60.0).abs() < 0.3 && b.vertical_speed.abs() < 0.02
+    });
+    let deepest = catch.iter().map(|x| x.1).fold(0.0, f64::max);
+    step(
+        &mut s,
+        &[order(id, Command::Depth(p.depths.periscope))],
+        &mut events,
+    );
+    let rise = trace(&mut s, id, 400.0, |_| false);
+    print_trace("crash dive", &dive);
+    print_trace("catch at 60 m", &catch);
+    print_trace("to periscope depth", &rise);
+
+    let periscope = dive.iter().find(|x| x.1 >= p.depths.periscope).unwrap().0;
+    let deepest_dive = dive.iter().chain(&catch).map(|x| x.3).fold(0.0, f64::min);
+    let steepest_rise = rise.iter().map(|x| x.3).fold(0.0, f64::max);
+    let at_depth = rise
+        .iter()
+        .find(|x| (x.1 - p.depths.periscope).abs() < 1.0)
+        .unwrap()
+        .0;
+    let highest = rise.iter().map(|x| x.1).fold(f64::MAX, f64::min);
+    let rate = dive
+        .iter()
+        .chain(&catch)
+        .chain(&rise)
+        .collect::<Vec<_>>()
+        .windows(2)
+        .map(|w| (w[1].3 - w[0].3).abs() * TICKS_PER_SECOND as f64)
+        .fold(0.0, f64::max);
+    println!(
+        "crash dive: periscope depth after {periscope:.0} s, down {deepest_dive:.1}°; \
+         deepest {deepest:.2} m; 60 m to periscope depth {at_depth:.0} s, up {steepest_rise:.1}°, highest keel \
+         {highest:.2} m; fastest pitch change {rate:.2}°/s"
+    );
+    // History: 25-35 s to periscope depth (the manual's 27 s), 10-15° down.
+    assert!((24.0..32.0).contains(&periscope), "{periscope}");
+    assert!(deepest < 61.0, "caught at {deepest:.2} m");
+    assert!((-15.5..-10.0).contains(&deepest_dive), "{deepest_dive}");
+    // History: bow up 5-10° coming up, easing off near the depth; no broach.
+    assert!((5.0..10.0).contains(&steepest_rise), "{steepest_rise}");
+    assert!(at_depth < 200.0, "{at_depth}");
+    assert!(highest > p.depths.periscope - 1.0, "{highest}");
+    let last = rise.last().unwrap();
+    assert!((last.1 - p.depths.periscope).abs() < 0.5 && last.3.abs() < 0.5);
+    let near = rise
+        .iter()
+        .find(|x| x.1 < p.depths.periscope + 2.0)
+        .unwrap();
+    assert!(near.3 < 3.0, "still {:.1}° up 2 m from the depth", near.3);
+    assert!(rate <= vertical::PITCH_RATE.to_degrees() + 1e-6, "{rate}");
+}
+
+/// The crash dive to the class's crash depth (70 m) is checked there, not far below.
+#[test]
+fn crash_dive_levels_off_at_crash_depth() {
+    let (mut s, id) = sub_world(Body {
+        speed: 17.0 * KNOT,
+        ..Body::default()
+    });
+    let p = viic();
+    let mut events = Vec::new();
+    step(&mut s, &[order(id, Command::CrashDive)], &mut events);
+    let samples = trace(&mut s, id, 400.0, |_| false);
+    let deepest = samples.iter().map(|x| x.1).fold(0.0, f64::max);
+    let steepest = samples.iter().map(|x| x.3).fold(0.0, f64::min);
+    let last = samples.last().unwrap();
+    println!(
+        "crash dive to 70 m: deepest {deepest:.2} m, {steepest:.1}°, ends {:.2} m",
+        last.1
+    );
+    assert!(deepest < p.depths.crash + 1.5, "{deepest}");
+    assert!((last.1 - p.depths.crash).abs() < 0.5);
+}
+
+/// A normal dive from the surface stays within the normal angle, and the boat floats
+/// nearly level until the tanks are full (2° rising to 10°, history).
+#[test]
+fn normal_dive_angles() {
+    let (mut s, id) = sub_world(Body {
+        speed: 17.0 * KNOT,
+        ..Body::default()
+    });
+    let mut events = Vec::new();
+    step(&mut s, &[order(id, Command::Depth(80.0))], &mut events);
+    let samples = trace(&mut s, id, 300.0, |b| viic().keel_depth(b) >= 79.0);
+    let afloat = samples
+        .iter()
+        .filter(|x| x.1 - 5.8 < vertical::AWASH_DEPTH)
+        .map(|x| x.3)
+        .fold(0.0, f64::min);
+    let deepest = samples.iter().map(|x| x.3).fold(0.0, f64::min);
+    println!("normal dive from 17 kt: afloat {afloat:.1}°, under {deepest:.1}°");
+    assert!(afloat >= -10.0 - 1e-6, "{afloat}");
+    assert!(
+        deepest >= -vertical::DIVE_PITCH_CAP.to_degrees() - 1e-6,
+        "{deepest}"
+    );
+}
+
+fn acknowledged(events: &[opensh_sim::SimEvent]) -> Vec<Command> {
+    events
+        .iter()
+        .filter_map(|e| match e.kind {
+            opensh_sim::SimEventKind::OrderAcknowledged { command, .. } => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The player's orders go to the crew: carried out after the station's delay with an
+/// acknowledgement event; a repeated order does not restart the crew; AI boats act at once.
+#[test]
+fn crew_carries_out_orders_after_a_delay() {
+    use opensh_sim::physics::orders;
+    let (mut s, id) = sub_world(Body::default());
+    s.physics.set_crew_orders(true);
+    let mut events = Vec::new();
+    let full = Command::Telegraph(EngineOrder::Full);
+    step(
+        &mut s,
+        &[order(id, full), order(id, Command::Rudder(0.3))],
+        &mut events,
+    );
+    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Stop);
+    assert_eq!(s.physics.pending_orders(id).count(), 2);
+    let mut helm_at = None;
+    let mut engines_at = None;
+    let mut t = 1.0 / TICKS_PER_SECOND as f64;
+    while engines_at.is_none() {
+        let before = events.len();
+        // The same telegraph order again half-way: the engine room is already answering.
+        let again = if (t - 1.5).abs() < 1e-6 {
+            vec![order(id, full)]
+        } else {
+            vec![]
+        };
+        step(&mut s, &again, &mut events);
+        t += 1.0 / TICKS_PER_SECOND as f64;
+        for c in acknowledged(&events[before..]) {
+            match c {
+                Command::Rudder(_) => helm_at = Some(t),
+                Command::Telegraph(_) => engines_at = Some(t),
+                _ => {}
+            }
+        }
+        assert!(t < 10.0);
+    }
+    println!("acknowledged: helm {helm_at:?} s, engines {engines_at:?} s");
+    let (h, e) = (helm_at.unwrap(), engines_at.unwrap());
+    assert!((h - orders::ACK_HELM).abs() < 0.1, "{h}");
+    assert!((e - orders::ACK_ENGINES).abs() < 0.1, "{e}");
+    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Full);
+    assert_eq!(s.physics.pending_orders(id).count(), 0);
+    // The rudder then goes over at the steering rate, not at once.
+    assert!(s.physics.helm(id).rudder < 0.3);
+
+    // Switched off (tools, an AI boat): at once, no acknowledgement.
+    s.physics.set_crew_orders(false);
+    let before = events.len();
+    step(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Slow))],
+        &mut events,
+    );
+    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Slow);
+    assert!(acknowledged(&events[before..]).is_empty());
 }

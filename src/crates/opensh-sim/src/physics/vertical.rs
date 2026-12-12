@@ -24,10 +24,35 @@ pub const AWASH_DEPTH: f64 = 1.3;
 /// Reserve buoyancy as a share of the surfaced mass when the class has no submerged mass.
 /// *Historical*: Type VIIC 104 t on 769 t.
 pub const RESERVE_SHARE: f64 = 0.135;
-/// Largest pitch the planes hold in a normal depth change (15°). *Historical* 12-15°.
-pub const PITCH_CAP: f64 = 15.0 * DEG;
-/// Largest pitch in a crash dive (25°). *Historical* (up to 30°).
-pub const CRASH_PITCH_CAP: f64 = 25.0 * DEG;
+/// Largest bow-down angle the depth helmsman orders in a normal dive (12°). *Historical*:
+/// "12-15° down normally" (`notes/history/submarine-hydrodynamics.md` §4), the low end: at
+/// 4 kt it gives the history's 0.43-0.46 m/s.
+pub const DIVE_PITCH_CAP: f64 = 12.0 * DEG;
+/// Largest bow-up angle in a normal rise or when surfacing (8°). *Historical*: "bow up
+/// 5-10°" when surfacing (same note); with the user's playtest (15° up looked far too
+/// steep) the middle of that range.
+pub const RISE_PITCH_CAP: f64 = 8.0 * DEG;
+/// Largest bow-down angle in a crash dive (15°). *Historical*: the top of the normal
+/// 12-15° (the note's "up to 30°" are extreme cases, not the drill); the user's playtest
+/// found 25° far too steep.
+pub const CRASH_PITCH_CAP: f64 = 15.0 * DEG;
+/// While the boat still floats on its waterplane (deck not yet under) the angle grows from
+/// this (2°) ... *Historical*: "about 2° rising to 10° as the bridge screen dips" (same
+/// note).
+pub const AFLOAT_PITCH_MIN: f64 = 2.0 * DEG;
+/// ... to this (10°) as the main tanks fill.
+pub const AFLOAT_PITCH_MAX: f64 = 10.0 * DEG;
+/// Fastest change of the pitch angle with the planes hard over (rad/s, 1.5°/s), times the
+/// planes' authority (plane health × diving crew). *Guess* (planes go hard over in a few
+/// seconds; a 67 m hull with a 45-60 s natural pitch period takes its angle over several
+/// seconds, so 10° in about 7 s).
+pub const PITCH_RATE: f64 = 1.5 * DEG;
+/// Share of the planes' full pitch-rate deceleration the depth helmsman counts on when he
+/// checks the boat before the ordered depth. *Tuning* (no overshoot past the depth).
+pub const BRAKE_SHARE: f64 = 0.35;
+/// The pitch rate never drops below this share of [`PITCH_RATE`] (a damaged plane or a
+/// thin crew is slow, not frozen). *Guess.*
+pub const PITCH_RATE_FLOOR: f64 = 0.25;
 /// Pitch the planes reach at [`PLANE_SPEED_REF`]; it grows with the square of the speed
 /// (plane lift ∝ u²). *Tuning* to the history's 0.46 m/s at about 4 kt and 12-15°. The
 /// review text gives 7° at 2 m/s, which yields only 0.25 m/s and contradicts its own
@@ -49,7 +74,7 @@ pub const NEGATIVE_FLOOD_TIME: f64 = 5.0;
 pub const NEGATIVE_BLOW_TIME: f64 = 10.0;
 /// Time to flood the main ballast tanks with the vents open (s). *Tuning* to the manual's
 /// crash dive (Type VIIC 27 s to periscope depth, *data*); the review's shared default.
-pub const FLOOD_TIME: f64 = 26.0;
+pub const FLOOD_TIME: f64 = 22.0;
 /// Time to blow the main tanks with HP air down to [`EXHAUST_SHARE`] at the surface (s).
 /// *Tuning.*
 pub const AIR_BLOW_TIME: f64 = 20.0;
@@ -178,22 +203,67 @@ pub fn pump_rate(depth: f64) -> f64 {
     PUMP_RATE * (1.0 - depth.max(0.0) / PUMP_DEPTH).max(0.0)
 }
 
-/// Largest pitch the planes can hold at speed `u` (rad): `min(cap, θ_ref·(u/u_ref)²)`,
-/// times `authority` (plane health × diving crew, 0..1).
-pub fn pitch_limit(u: f64, crash: bool, authority: f64) -> f64 {
-    let cap = if crash { CRASH_PITCH_CAP } else { PITCH_CAP };
+/// Largest pitch the planes can hold at speed `u` (rad): `θ_ref·(u/u_ref)²` (plane lift
+/// ∝ u²), times `authority` (plane health × diving crew, 0..1).
+pub fn plane_authority(u: f64, authority: f64) -> f64 {
     let r = u / PLANE_SPEED_REF;
-    cap.min(PLANE_PITCH_REF * r * r) * authority.clamp(0.0, 1.0)
+    PLANE_PITCH_REF * r * r * authority.clamp(0.0, 1.0)
+}
+
+/// The depth helmsman's pitch limits `(down, up)` (rad, both ≥ 0) at speed `u`: the
+/// ordered-angle caps ([`DIVE_PITCH_CAP`] or [`CRASH_PITCH_CAP`] down, [`RISE_PITCH_CAP`]
+/// up), no more than the planes can hold ([`plane_authority`]).
+pub fn pitch_limits(u: f64, crash: bool, authority: f64) -> (f64, f64) {
+    let planes = plane_authority(u, authority);
+    let down = if crash {
+        CRASH_PITCH_CAP
+    } else {
+        DIVE_PITCH_CAP
+    };
+    (down.min(planes), RISE_PITCH_CAP.min(planes))
+}
+
+/// The angle limit while the boat still floats (reference depth above [`AWASH_DEPTH`]):
+/// [`AFLOAT_PITCH_MIN`] rising to [`AFLOAT_PITCH_MAX`] as the main tanks `flood`.
+pub fn afloat_pitch(flood: f64) -> f64 {
+    AFLOAT_PITCH_MIN + (AFLOAT_PITCH_MAX - AFLOAT_PITCH_MIN) * flood.clamp(0.0, 1.0)
 }
 
 /// The pitch the depth helmsman wants for the vertical speed `wanted` (+ = up) when the
-/// buoyancy alone gives `drift`: `asin(clamp((w* − w_b)/u, ±sin θ_max))`.
-pub fn wanted_pitch(wanted: f64, drift: f64, u: f64, limit: f64) -> f64 {
-    if u.abs() < PLANE_MIN_SPEED || limit <= 0.0 {
+/// buoyancy alone gives `drift`: `asin(clamp((w* − w_b)/u, −sin θ_down, sin θ_up))`.
+pub fn wanted_pitch(wanted: f64, drift: f64, u: f64, (down, up): (f64, f64)) -> f64 {
+    if u.abs() < PLANE_MIN_SPEED || (down <= 0.0 && up <= 0.0) {
         return 0.0;
     }
-    let s = limit.sin();
-    ((wanted - drift) / u.abs()).clamp(-s, s).asin()
+    ((wanted - drift) / u.abs())
+        .clamp(-down.max(0.0).sin(), up.max(0.0).sin())
+        .asin()
+}
+
+/// The pitch after one tick of `dt` towards `wanted`: a first-order lag of `tau`, no faster
+/// than [`PITCH_RATE`] × the planes' `authority` (at least [`PITCH_RATE_FLOOR`] of it).
+pub fn pitch_step(pitch: f64, wanted: f64, authority: f64, tau: f64, dt: f64) -> f64 {
+    let rate = PITCH_RATE * authority.clamp(PITCH_RATE_FLOOR, 1.0);
+    let lagged = pitch + (wanted - pitch) * (dt / tau).min(1.0);
+    pitch + (lagged - pitch).clamp(-rate * dt, rate * dt)
+}
+
+/// The depth helmsman's wanted vertical speed (m/s, up positive) for a depth error `error`
+/// (m, positive when the ordered depth is deeper) at vertical speed `w` and speed `u`:
+/// `−error / DEPTH_TAU`, but no faster than he can still check before the depth. He takes
+/// the angle off at [`PITCH_RATE`] × `authority` (a deceleration of about `u·θ̇`) after the
+/// vertical lag, so the cap is `√(2·a·(|error| − w_closing·VERTICAL_TAU))`.
+pub fn helmsman_rate(error: f64, w: f64, u: f64, authority: f64) -> f64 {
+    use super::model::{DEPTH_TAU, VERTICAL_TAU};
+    let wanted = -error / DEPTH_TAU;
+    let closing = (-w * error.signum()).max(0.0);
+    let brake = BRAKE_SHARE
+        * u.abs().max(PLANE_MIN_SPEED)
+        * PITCH_RATE
+        * authority.clamp(PITCH_RATE_FLOOR, 1.0);
+    let reach = (error.abs() - closing * VERTICAL_TAU).max(0.0);
+    let cap = (2.0 * brake * reach).sqrt();
+    wanted.clamp(-cap, cap)
 }
 
 /// Settled vertical speed from the planes at speed `u` and pitch `pitch`: `u·sin θ`.
@@ -230,17 +300,39 @@ mod tests {
 
     #[test]
     fn planes_by_speed() {
+        let down = |u: f64| pitch_limits(u, false, 1.0).0;
         for kt in [1.0, 2.0, 4.0, 6.0] {
             let u = kt * KNOT;
-            let w = plane_rate(u, pitch_limit(u, false, 1.0));
             println!(
-                "{kt} kt: pitch {:.1}°, w {w:.2} m/s",
-                pitch_limit(u, false, 1.0) / DEG
+                "{kt} kt: pitch {:.1}°, w {:.2} m/s",
+                down(u) / DEG,
+                plane_rate(u, down(u))
             );
         }
-        let w4 = plane_rate(4.0 * KNOT, pitch_limit(4.0 * KNOT, false, 1.0));
-        let w2 = plane_rate(2.0 * KNOT, pitch_limit(2.0 * KNOT, false, 1.0));
+        let w4 = plane_rate(4.0 * KNOT, down(4.0 * KNOT));
+        let w2 = plane_rate(2.0 * KNOT, down(2.0 * KNOT));
         assert!((0.40..0.55).contains(&w4) && w2 < 0.1, "{w4} {w2}");
+    }
+
+    #[test]
+    fn angle_caps() {
+        let fast = 8.0 * KNOT;
+        assert_eq!(
+            pitch_limits(fast, false, 1.0),
+            (DIVE_PITCH_CAP, RISE_PITCH_CAP)
+        );
+        assert_eq!(pitch_limits(fast, true, 1.0).0, CRASH_PITCH_CAP);
+        const { assert!(CRASH_PITCH_CAP <= 20.0 * DEG && RISE_PITCH_CAP <= 10.0 * DEG) };
+        assert!((afloat_pitch(0.0) - 2.0 * DEG).abs() < 1e-12);
+        assert!((afloat_pitch(1.0) - 10.0 * DEG).abs() < 1e-12);
+        // Asymmetric: a wanted rise is clamped at the rise cap.
+        let up = wanted_pitch(5.0, 0.0, fast, pitch_limits(fast, false, 1.0));
+        assert!((up - RISE_PITCH_CAP).abs() < 1e-9);
+        // Rate-limited: at most 1.5°/s whatever the lag asks.
+        let p = pitch_step(0.0, 15.0 * DEG, 1.0, 0.1, 1.0);
+        assert!((p - PITCH_RATE).abs() < 1e-12);
+        // Damaged planes are slow, not frozen.
+        assert!(pitch_step(0.0, 15.0 * DEG, 0.0, 0.1, 1.0) > 0.0);
     }
 
     #[test]

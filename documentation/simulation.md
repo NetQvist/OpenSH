@@ -184,12 +184,23 @@ the reference point is at sea level when surfaced. Ordered depth is clamped to [
   (1.3 m − d)/1.3 m`, ≥ 0 (1.3 m to the deck, *historical*; above the trim the hull out of
   the water pushes down). Flooding the main tanks lets the boat settle; once under, a
   trimmed boat with flooded tanks is neutral.
-- *Planes set pitch*: the depth helmsman wants `w* = −error/16 s` and orders the pitch
-  `θ* = asin(clamp((w* − w_b)/u, ±sin θ_max(u)))`, `θ_max = min(15° (crash 25°),
-  13°·(u/4 kt)²)` × plane health × diving crew (≤ 1); pitch lags 3 s. `w = u·sin θ + w_b`,
+- *Planes set pitch* (`vertical::{helmsman_rate, pitch_limits, wanted_pitch,
+  pitch_step}`): the depth helmsman wants `w* = −error/16 s`, but no faster than he can
+  still check before the depth: `|w*| ≤ √(2·a·(|error| − w_closing·4 s))` with the
+  braking `a = 0.35·u·θ̇_max` *(tuning: no overshoot)*. He orders the pitch `θ* =
+  asin(clamp((w* − w_b)/u, −sin θ_down, sin θ_up))`: down at most 12° (crash dive 15°), up
+  at most 8°, and never more than the planes hold, `13°·(u/4 kt)²` × plane health × diving
+  crew (≤ 1). *Historical* (`notes/history/submarine-hydrodynamics.md` §4): 12–15° down
+  normally (the low end gives the 0.46 m/s at 4 kt), surfacing bow up 5–10°; the crash
+  dive's 15° is the top of the normal band (the note's "up to 30°" are extremes), after the
+  user's playtest found 25° down and 15° up far too steep. While the deck is not yet under
+  the waterplane holds her nearly level: the angle grows from 2° to 10° as the tanks flood
+  *(historical: "2° rising to 10° as the bridge screen dips")*. The pitch follows `θ*` with a
+  3 s lag but at most 1.5°/s × plane authority (at least a quarter of it) *(guess: planes
+  hard over in seconds, the hull takes its angle over several)*. `w = u·sin θ + w_b`,
   lagged 4 s. 13° at 4 kt is *tuned* to history's 0.46 m/s (the review's own "7° at 2 m/s"
   contradicts its validation table; the table won). While the deck is not yet under, the
-  planes only add their lift `c_L·u²·m·sin θ/sin 25°` to the buoyancy.
+  planes only add their lift `c_L·u²·m·sin θ/sin 10°` to the buoyancy.
 - *Drift*: `w_b = ±√(2g|F|/(ρ·C_D·L·B))`, C_D = 1 *(tuning)*: stopped 1 t heavy 0.21 m/s,
   5 t 0.48 m/s. Dynamic lift `c_L·u²·m_sub` (c_L = 0.0012 s²/m², *tuning*: 10 t at 6 kt)
   carries out-of-trim weight that works against the helmsman.
@@ -218,8 +229,8 @@ the reference point is at sea level when surfaced. Ordered depth is clamped to [
   stays open up to about 14 m/s wind (H_s 4.4 m) and shuts for a few seconds per crest at
   16 m/s; above about 17 m/s the sea's suction lifts the boat out of snorkel depth at 4 kt
   (keel 7.1 m; it stays on the snorkel there).
-- *Ballast*: vents flood the main tanks in 26 s *(tuned to the manual's 27 s crash dive,
-  data)*. Surfacing: the boat rises bow up on the planes and blows near the surface (above
+- *Ballast*: vents flood the main tanks in 22 s *(tuned to the manual's 27 s crash dive
+  from the order, data, including the crew's 1 s delay and the gentler angles)*. Surfacing: the boat rises bow up on the planes and blows near the surface (above
   6 m reference depth), or at once when the planes give less than 0.2 m/s or she sinks.
   HP air blows to 30 % flooded in 20 s at the surface; each m³ of tank costs `1 + d/10` m³ of
   free air (Boyle); capacity 7.9 m³ free air per m³ of reserve *(historical: VIIC 800 m³)*,
@@ -233,6 +244,25 @@ the reference point is at sea level when surfaced. Ordered depth is clamped to [
 - `CrashDive` = ordered depth `CrashDepth` (manual: to 70 m at flank) + telegraph flank,
   ends within 1 m of it. While damage says a boat is sinking, physics leaves its depth and
   attitude alone.
+
+**Order execution** (`physics::orders`). The player's helm, telegraph/speed, depth, crash
+dive and snorkel orders go to the crew: queued per station (engine room, helmsman, diving
+station, snorkel), carried out after a delay, each with a `SimEventKind::OrderAcknowledged
+{ unit, command }` for the crew's reply (sound, message). A newer order for a waiting
+station replaces it without restarting the delay (the crew is already on its way);
+`PhysicsState::pending_orders` lists the waiting ones, `Helm` shows what was carried out.
+Delays at a normal crew: helm 1.5 s, telegraph 3 s (rung and answered), depth 2 s, crash
+dive 1 s (the alarm, then the vents), snorkel 5 s; divided by the station's crew
+efficiency (`crew::efficiency`: Steering, Propulsion, Diving) clamped to 0.25–1.25 (an
+unmanned station answers four times slower). *Sources*: no delay or response key in the
+`.sim`/`.cfg`; the original's acknowledgement voice clips show orders are repeated back;
+the user's observation (orders are crew-executed, not instant); the values are *guesses*
+from the history's dive sequence. Once acknowledged, the machinery's own rates do the
+rest: the throttle follows at 0.2 of flank per second, the rudder at the steering rate ×
+crew × rudder health, the pitch at 1.5°/s × plane authority, the tanks at their flood and
+blow times × diving crew. AI units act at once; `set_crew_orders(false)` turns the delays
+off (physics tests, tools). Tests: `crew_carries_out_orders_after_a_delay`,
+`physics::orders` unit tests.
 
 **Attitude.** Submarine pitch is dynamic (above). Submarine heel = (u·r/g) rad, outward on
 the surface, inward submerged, ±10°, 4 s lag *(guess)*. Surface ships heel outward by
@@ -258,9 +288,18 @@ flank from rest in 68 s (140 m cargo ship: 369 s); flank to 0.5 kt with engines 
 history 270 m), at slow 229 m (history 230 m); reciprocal heading 69 s from flank, 148 s
 from slow (history 70 s, 143 s); course change 90° at flank settles in 65 s; planes settled
 at 2 / 4 / 6 kt: 0.06 / 0.46 / 0.80 m/s at 3.2° / 13° / 15°, at rest 0; dive at standard to
-periscope depth 45 s, to 50 m 106 s (overshoot 0.3 m); surfacing from 50 m 59 s (bow up
-15°, rises 0.3 m out of the water, then floats at the trim); crash dive from 12 kt to
-periscope depth 26 s (manual 27 s), to 69 m 64 s, pitch 25°. Crew and damage (tests
+periscope depth 45 s, to 50 m 118 s (overshoot 0.2 m); surfacing from 50 m 102 s (bow up
+8°, rises 0.2 m out of the water, then floats at the trim); crash dive from 12 kt to
+periscope depth 28 s from the order (manual 27 s), to 69 m 82 s, pitch 15°. The user's
+playtest (test `crash_dive_and_periscope_return_angles`): crash dive from 17 kt surfaced,
+periscope depth after 27 s, 15° down, levelled at 60 m (0.3 m past), then 60 m to
+periscope depth in 100 s at 8° up, the angle easing from 19 m, 0.2 m above at most, no
+broach; the pitch never changes faster than 1.5°/s. Before (same run): 25° down in the
+crash dive, 15° down while still afloat, 15° up held for 35 s on the way up. Real data
+(`real_submarine_dive_angles`, stock/OAE/GWX IIA, VIIC, IXC, XXI): periscope depth after
+23–28 s, 15° down and 8° up at most, levelled at 60 m within 0.3 m (XXI 1.4 m: 2.3 m/s
+down at 17 kt), back to periscope depth in 98–112 s (XXI 53 s), never more than 0.2 m
+(XXI 0.4 m) above it. Crew and damage (tests
 `tests/wiring.rs`): from 10 m at rest, standard, 60 s: 16.0 m (the planes bite as the speed
 builds); control room empty or planes wrecked: 10.0 m (a trimmed boat without planes stays).
 10 % of the reserve flooded at 40 m: holds at standard (lift), sinks to 76 m in 5 min at
@@ -286,13 +325,19 @@ one of these):
 11. Surfacing time from 50 m and from periscope depth; emergency surface.
 12. Depth reading when surfaced (does the gauge show `SurfaceDepth`?).
 13. Battery: hours at 4 kt and at flank submerged; recharge time on the surface.
-14. Heel in a hard turn surfaced and submerged; pitch when diving.
+14. Heel in a hard turn surfaced and submerged; pitch when diving, in a crash dive and
+    coming up to periscope depth (largest angle, how it eases off near the depth).
+15. Order acknowledgement: time from a telegraph, rudder, depth and crash-dive order to
+    the crew's reply and to the first response of the telegraph, rudder and planes; with a
+    tired or thinned crew.
 
 Open: rudder/plane drag and `drag.LR/UD` are unused (the turn drag is a calibrated
 model, not from them); merchants use the VIIC's turning calibration; speed
 with a flat battery; fuel; the snorkel's own noise and wake (it is as loud as a surfaced
 boat on diesels); depth keeping on the snorkel in a heavy sea; `MaxDepth` is a helmsman limit only
-(hull crushing belongs to damage).
+(hull crushing belongs to damage); one main-tank flood time for every class (IX and the
+larger boats reach periscope depth in 24–28 s, history 35–45 s; the raw
+`Ballast.ManBT_flood_speed` is unused); the order delays are guesses (item 15).
 
 ## Sea
 
