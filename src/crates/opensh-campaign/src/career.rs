@@ -29,9 +29,17 @@ pub const STATION_HOURS: u32 = 24;
 /// A patrol ends when the boat comes within this distance of its base's departure point,
 /// surfaced, after it has been farther than twice the distance (map metres; *ours*).
 pub const BASE_RADIUS_M: f64 = 8_000.0;
-/// Hour of day (UTC) patrols leave the base (*ours*: the observed first patrol shows only
-/// the date).
-pub const DEPARTURE_HOUR: u32 = 8;
+/// The minute of the day (0..1440) patrol `number` leaves the base: a seeded dice roll of
+/// hour and minute, any time of day or night (the owner, 2026-12-12, from play; no other
+/// rule). Deterministic in the career seed and the patrol number.
+pub fn departure_minute(seed: u64, number: u32) -> i64 {
+    let mut z = seed ^ u64::from(number).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z % MINUTES_PER_DAY as u64) as i64
+}
 /// The war ends in May 1945 whatever the start (`notes/manual/career.md`).
 pub const WAR_END: (i32, u32, u32) = (1945, 5, 8);
 /// Torpedo designations by `[TORPEDO_TYPE<n>]` index (the file's section comments).
@@ -787,8 +795,9 @@ impl CareerData {
     }
 
     /// The first departure of a career starting at the flotilla's dated entry `entry`.
-    fn departure(year: i32, month: u32) -> CampaignTime {
-        CampaignTime::from_ymd_hm(year, month, 1, DEPARTURE_HOUR, 0).unwrap_or_default()
+    fn departure(year: i32, month: u32, seed: u64) -> CampaignTime {
+        let day = CampaignTime::from_ymd_hm(year, month, 1, 0, 0).unwrap_or_default();
+        CampaignTime(day.0 + departure_minute(seed, 1))
     }
 
     /// A new career at flotilla `f`'s dated entry `entry`.
@@ -804,7 +813,7 @@ impl CareerData {
         let e = fl.entries.get(entry)?;
         let ym = e.from;
         let (year, month) = (ym.div_euclid(12), ym.rem_euclid(12) as u32 + 1);
-        let start = Self::departure(year, month);
+        let start = Self::departure(year, month, seed);
         let orders = self.orders(f, 1, start, e.boat, seed)?;
         let crew = self
             .rules
@@ -886,7 +895,8 @@ impl CareerData {
         // Time in base: the boat's days (the refit), from the day after the return.
         let days = i64::from(r.base_days(career.boat).max(1));
         let day0 = end.0.div_euclid(MINUTES_PER_DAY) + days;
-        let next = CampaignTime(day0 * MINUTES_PER_DAY + i64::from(DEPARTURE_HOUR) * 60);
+        let number = career.patrols.len() as u32 + 1;
+        let next = CampaignTime(day0 * MINUTES_PER_DAY + departure_minute(career.seed, number));
         career.date = next;
         let (y, m, d, ..) = next.ymd_hm();
         if (y, m, d) > WAR_END {
@@ -914,7 +924,6 @@ impl CareerData {
             career.supply = e.torpedoes.clone();
         }
         career.torpedoes = r.default_load(career.boat, y);
-        let number = career.patrols.len() as u32 + 1;
         career.orders = self.orders(career.flotilla, number, next, career.boat, career.seed);
         record
     }
@@ -1009,7 +1018,14 @@ pub(crate) mod tests {
         assert_eq!((o.number, o.base_name.as_str()), (1, "Home"));
         assert!(["AN47", "AN56"].contains(&o.grid.as_str()), "{}", o.grid);
         let grid = o.grid.clone();
-        assert_eq!(o.start.ymd_hm(), (1939, 9, 1, 8, 0));
+        let (y, mo, dd, h, mi) = o.start.ymd_hm();
+        assert_eq!((y, mo, dd), (1939, 9, 1));
+        assert_eq!(i64::from(h * 60 + mi), departure_minute(5, 1));
+        // Deterministic per seed; the seeds spread over the day and night.
+        let minutes: Vec<i64> = (0..64).map(|s| departure_minute(s, 1)).collect();
+        assert_eq!(minutes[5], departure_minute(5, 1));
+        assert!(minutes.iter().all(|m| (0..MINUTES_PER_DAY).contains(m)));
+        assert!(minutes.iter().any(|m| *m < 5 * 60) && minutes.iter().any(|m| *m > 12 * 60));
         assert_eq!((c.renown, c.boat_name.as_str()), (500.0, "IIA"));
         let radio =
             parse_messages(b"19390901\t1200\t19390905\t1200\t1\t100\t20\t@HQ@^...^Hello\r\n");

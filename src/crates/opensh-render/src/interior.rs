@@ -9,15 +9,19 @@
 //!   scene once, then per frame poses the gauges and hanging items from an
 //!   [`InteriorState`], tilts the room with the hull, turns glows to the camera and returns
 //!   the camera, lighting and lamps of the frame. [`InteriorCamera`] is the look-around
-//!   from the room's fixed eye points.
+//!   from the room's fixed eye points. Crew figures stand at the room's sockets
+//!   ([`InteriorView::with_crew`], their state graphs driven by [`InteriorView::set_crew_cues`],
+//!   bodies and faces written by [`InteriorView::flush_crew`]; hidden from their own
+//!   station's camera).
 //!
 //! Like `import`, this is the only place besides `import` that knows asset types.
 
 use glam::{Mat4, Quat, Vec3};
+use opensh_assets::crew::{CrewCues, CrewFigure, CrewSet};
 use opensh_assets::interior::{Eye, HullAttitude, Interior, InteriorPose, InteriorState};
 
 use crate::camera::Camera;
-use crate::import::{ModelInstances, SceneImporter};
+use crate::import::{CrewInstances, ModelInstances, SceneImporter};
 use crate::renderer::DrawInstance;
 use crate::scene::{Background, Lighting, SceneDesc};
 use crate::sinking::MAX_SHIP_LIGHTS;
@@ -253,14 +257,30 @@ pub struct InteriorView {
     billboards: Vec<(usize, Vec3)>,
     /// Look tunables.
     pub look: InteriorLook,
+    /// Crew figures at the room's sockets ([`InteriorView::with_crew`]).
+    crew: CrewSet,
+    crew_instances: CrewInstances,
+    /// Running time of the crew's clips (seconds of `prepare`'s `dt`).
+    crew_time: f64,
+    /// What the crew reacts to ([`InteriorView::set_crew_cues`]).
+    crew_cues: CrewCues,
 }
 
 impl InteriorView {
     /// The view and the room's scene (upload it with [`crate::Renderer::upload_scene`] and
     /// pass the uploaded instances to [`InteriorView::prepare`]).
     pub fn new(interior: Interior) -> (Self, SceneDesc) {
+        Self::with_crew(interior, CrewSet::default())
+    }
+
+    /// Like [`InteriorView::new`], with crew figures standing at the room's sockets
+    /// (`opensh_assets::crew::CrewKit::crew_for` on the room's model). After the upload,
+    /// pass the uploaded scene to [`InteriorView::bind_crew`]. A figure is hidden from the
+    /// cameras the room's `HideObj` lists give its socket (the player's own station).
+    pub fn with_crew(interior: Interior, crew: CrewSet) -> (Self, SceneDesc) {
         let mut importer = SceneImporter::new();
         let instances = importer.add_model(&interior.model, Mat4::IDENTITY);
+        let crew_instances = CrewInstances::add(&mut importer, &crew);
         let billboards = interior
             .billboards
             .iter()
@@ -278,6 +298,10 @@ impl InteriorView {
                 instances,
                 billboards,
                 look: InteriorLook::default(),
+                crew,
+                crew_instances,
+                crew_time: 0.0,
+                crew_cues: CrewCues::default(),
             },
             importer.finish(),
         )
@@ -286,6 +310,33 @@ impl InteriorView {
     /// The room.
     pub fn interior(&self) -> &Interior {
         &self.interior
+    }
+
+    /// The crew figures.
+    pub fn crew(&self) -> &CrewSet {
+        &self.crew
+    }
+
+    /// Takes the uploaded scene's meshes for the crew's bodies and faces.
+    pub fn bind_crew(&mut self, uploaded: &crate::UploadedScene) {
+        self.crew_instances.bind(&uploaded.meshes);
+    }
+
+    /// Sets what the crew reacts to from the next `prepare` on (the boat's state, orders,
+    /// shocks, who speaks; events in it are seen once).
+    pub fn set_crew_cues(&mut self, cues: CrewCues) {
+        self.crew_cues = cues;
+    }
+
+    /// Writes the crew's posed bodies and faces into their meshes (after `prepare`, before
+    /// the frame is drawn). Returns the number of meshes written.
+    pub fn flush_crew(&mut self, renderer: &mut crate::Renderer) -> usize {
+        self.crew_instances.flush(&self.crew, renderer)
+    }
+
+    /// Sets the crew's running time (seconds; `prepare` advances it by `dt`).
+    pub fn set_crew_time(&mut self, seconds: f64) {
+        self.crew_time = seconds;
     }
 
     /// The eye of a camera, falling back to the first.
@@ -338,6 +389,7 @@ impl InteriorView {
         self.instances.world = world;
         self.instances
             .update(self.pose.part_transforms(&self.interior.model), instances);
+        self.pose_crew(input, world, instances);
         // Glows turn their face to the eye.
         let parts = self.pose.world();
         for &(p, normal) in &self.billboards {
@@ -366,6 +418,37 @@ impl InteriorView {
             }
         }
         self.lighting(input, world, camera)
+    }
+
+    /// Poses the crew figures at their sockets (room → `world`), hiding those whose socket
+    /// the eye's camera hides.
+    fn pose_crew(
+        &mut self,
+        input: &InteriorInput<'_>,
+        world: Mat4,
+        instances: &mut [DrawInstance],
+    ) {
+        if self.crew.figures.is_empty() {
+            return;
+        }
+        if input.dt.is_finite() {
+            self.crew_time += f64::from(input.dt.max(0.0));
+        }
+        self.crew.update(self.crew_time, &self.crew_cues, |_| None);
+        // Orders and shocks are events: seen by one update only.
+        self.crew_cues.orders.clear();
+        self.crew_cues.shock = None;
+        self.crew_cues.collision = false;
+        let camera = self.eye(input.camera).map(|e| e.camera);
+        let hidden = &self.interior.hidden;
+        let nodes = self.pose.world();
+        let place = |f: &CrewFigure| {
+            let hide = hidden
+                .iter()
+                .any(|(n, cams)| *n == f.node && camera.is_some_and(|c| cams.contains(&c)));
+            (!hide).then(|| world * nodes.get(f.node).copied().unwrap_or(Mat4::IDENTITY))
+        };
+        self.crew_instances.update(&self.crew, place, instances);
     }
 
     fn lighting(&self, input: &InteriorInput<'_>, world: Mat4, camera: Camera) -> PreparedInterior {

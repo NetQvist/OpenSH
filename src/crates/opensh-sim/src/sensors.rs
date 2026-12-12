@@ -15,6 +15,8 @@
 //! tower breaks the surface, and crests hide low targets ([`wave_masking`]).
 
 pub mod acoustic;
+pub mod daylight;
+pub mod periscope;
 
 use glam::DVec3;
 use opensh_formats::ini::{Comments, Ini};
@@ -42,7 +44,7 @@ pub const PERISCOPE_EYE_HEIGHT: f64 = 1.0;
 pub const SURFACED_MAX_DEPTH: f64 = crate::physics::model::SURFACED_TOLERANCE;
 /// Margin below the ordered periscope depth at which the periscope still clears the water
 /// (m).
-const PERISCOPE_MARGIN: f64 = 0.5;
+pub(crate) const PERISCOPE_MARGIN: f64 = 0.5;
 /// Visible height of a surfaced submarine's silhouette (hull and tower, m; guess between
 /// the historical Type VIIC deck, 1.3 m, and tower top, 4.7 m above the waterline).
 const SUBMARINE_SILHOUETTE: f64 = 2.5;
@@ -58,7 +60,34 @@ const WAVES_MAX_LOSS: f64 = 0.5;
 /// height), before the waves factor. *Guess.*
 const WAVES_MASK_LOSS: f64 = 0.6;
 
-/// Light, weather and sea for detection; set by the game (mission weather, time of day).
+/// Merchant lookouts' range against a periscope, as a share of a warship's. *Guess*, from the
+/// owner's rule of thumb (2026-12-12, from play; not data): merchant lookouts are much less
+/// sharp than escorts'.
+pub const MERCHANT_PERISCOPE_LOOKOUT: f64 = 0.5;
+
+/// Time (s) over which an interrupted detection's full progress fades away. *Guess.*
+pub const PROGRESS_FADE: f64 = 60.0;
+/// The light a hull above the water (a ship, a surfaced boat) is seen by at night, at
+/// least: its silhouette against the night sky's horizon. *Fit* to the observation (by an
+/// agent playing the original stock game, 2026-12-12; `documentation/simulation.md`,
+/// "Escorts at night"): on a clear, calm, moonless night destroyers sighted a surfaced
+/// Type VIIC coming at 9–10 kn at about 2.3 km within a minute (and the boat's watch
+/// reported the ships at long range), which the stock light factors give only at this
+/// light (at 0 the boat was sighted after about 6 min at 1.3 km). Periscope heads keep the
+/// full darkness (the owner's rule of thumb: night shrinks periscope sightings a great
+/// deal). The light holds only out to [`SILHOUETTE_NIGHT_RANGE`]: beyond it a dark hull is
+/// seen by the night's own light, and a burning or lit ship farther. Open: overcast or
+/// moonlit nights (`daylight` gives their light; not observed).
+pub const SILHOUETTE_NIGHT_LIGHT: f64 = 0.7;
+/// How far (m) a dark hull's silhouette against the night horizon carries
+/// ([`SILHOUETTE_NIGHT_LIGHT`]). *Fit* to the same observation (destroyers sighted the boat at
+/// about 2.3 km within a minute; at 3 km the detection time is about 40 s at 2.3–2.5 km)
+/// and the owner's rule of thumb that night shrinks sightings a great deal: without the
+/// cap the floor let a dark tanker be seen from 13 km.
+pub const SILHOUETTE_NIGHT_RANGE: f64 = 3000.0;
+
+/// Light, weather and sea for detection. The daylight comes from the mission's clock
+/// (`daylight::SkyClock`: date, time, place, moon, clouds) when one is set.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SensorEnvironment {
     /// Daylight 0 (dark night) .. 1 (full day); dusk and moonlight in between.
@@ -121,6 +150,13 @@ pub struct VisualConfig {
     /// Nominal visual range before `range_factor` (m). No data value is known; the long
     /// contact range of `Contacts.cfg` (`[ContactRange] Long`) is used.
     pub nominal_range: f64,
+    /// Longest range seen through a periscope (m): the boats' `Periscope` set of
+    /// `Sensors.dat` (`MaxRange`; stock and OAE 6000, GWX 5000).
+    pub periscope_range: f64,
+    /// Lowest target height above the water the AI's eyes see (m): the `AI_Visual` set of
+    /// `AI_Sensors.dat` (`MinHeight`; stock 0, OAE and GWX 0.1); it hides a periscope head
+    /// just breaking the surface.
+    pub ai_min_height: f64,
 }
 
 impl Default for VisualConfig {
@@ -144,13 +180,16 @@ impl Default for VisualConfig {
             tracking_decay: 200.0,
             contact_decay: 60.0,
             nominal_range: 20_000.0,
+            periscope_range: 6000.0,
+            ai_min_height: 0.0,
         }
     }
 }
 
 impl VisualConfig {
-    /// Reads `data/Cfg/Sim.cfg`, `Sensors.cfg` and `Contacts.cfg`; missing files or keys
-    /// keep the stock default (logged).
+    /// Reads `data/Cfg/Sim.cfg`, `Sensors.cfg`, `Contacts.cfg` and the sensor libraries
+    /// (`Sensors.dat` `Periscope`, `AI_Sensors.dat` `AI_Visual`); missing files or keys keep
+    /// the stock default (logged).
     pub fn load(vfs: &Vfs) -> Self {
         let mut c = Self::default();
         let read = |path: &str| match vfs.read(path) {
@@ -206,8 +245,45 @@ impl VisualConfig {
             &mut c.contact_decay,
         );
         set(&contacts, "ContactRange", "Long", &mut c.nominal_range);
+        if let Some(r) = sensor_set_value(vfs, BOAT_SENSORS, "SensorData", "Periscope", "MaxRange")
+            .filter(|r| *r > 0.0)
+        {
+            c.periscope_range = r;
+        }
+        if let Some(h) = sensor_set_value(vfs, AI_SENSORS, "obj_Sensor", "AI_Visual", "MinHeight") {
+            c.ai_min_height = h.max(0.0);
+        }
         c
     }
+}
+
+/// The boats' sensor library.
+const BOAT_SENSORS: &str = "data/Library/Sensors.dat";
+/// The AI units' sensor library.
+const AI_SENSORS: &str = "data/Library/AI_Sensors.dat";
+
+/// One value of the sensor set `name` (controller class `class`) in the library `path`;
+/// `None` (logged) when the file, the set or the value is missing.
+fn sensor_set_value(vfs: &Vfs, path: &str, class: &str, name: &str, key: &str) -> Option<f64> {
+    use opensh_formats::controllers::{self, Value};
+    let bytes = vfs
+        .read(path)
+        .map_err(|e| tracing::warn!("{path}: {e}; visual sensor defaults used"))
+        .ok()?;
+    let dat = opensh_formats::scene::Scene::parse(&bytes)
+        .map_err(|e| tracing::warn!("{path}: {e}"))
+        .ok()?;
+    let found = dat.controllers.iter().find_map(|c| {
+        if c.class != class || !dat.name(c.target)?.trim().eq_ignore_ascii_case(name) {
+            return None;
+        }
+        let body = controllers::decode(c).ok()?;
+        body.tree()?.get(key).and_then(Value::as_f32).map(f64::from)
+    });
+    if found.is_none() {
+        tracing::warn!("{path}: {name} {key} missing; default used");
+    }
+    found
 }
 
 /// One contact as an observer knows it.
@@ -241,16 +317,19 @@ struct Track {
 /// Sensor table: one row per unit (observer), each with one track per target.
 #[derive(Debug, Clone, Default)]
 pub struct SensorState {
-    /// Light, weather and sea (set by the game).
+    /// Light, weather and sea. The daylight follows [`SensorState::sky`] when it is set.
     pub environment: SensorEnvironment,
+    /// The mission's clock for the daylight (sun, moon, clouds; [`daylight::update`]), set
+    /// by the mission loader; `None` keeps the environment's daylight as set by hand.
+    pub sky: Option<daylight::SkyClock>,
     /// Visual constants (stock defaults; `VisualConfig::load` for a data set).
     pub visual: VisualConfig,
     tracks: Vec<Vec<Track>>,
     positions: Vec<DVec3>,
-    /// Deepest reference-point depth with the periscope above water (submarines).
-    periscope_limit: Vec<f64>,
     /// Hydrophone and active sonar.
     pub acoustic: acoustic::AcousticState,
+    /// The boats' periscopes (raised, lowered).
+    pub periscopes: periscope::PeriscopeState,
 }
 
 impl SensorState {
@@ -258,11 +337,12 @@ impl SensorState {
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         self.tracks.push(Vec::new());
         self.positions.push(DVec3::ZERO);
+        // Deepest reference-point depth with a raised periscope above water (submarines).
         let limit = match &class.params {
             ClassParams::Submarine(p) => p.depths.periscope - p.depths.surface + PERISCOPE_MARGIN,
             _ => 0.0,
         };
-        self.periscope_limit.push(limit);
+        self.periscopes.on_spawn(class, limit);
         self.acoustic.on_spawn(class);
     }
 
@@ -307,24 +387,16 @@ impl SensorState {
 }
 
 /// An observer's eye: height above the water, or `None` if it cannot see (dead, torpedo,
-/// submarine below periscope depth, periscope under a wave).
-fn eye_height(
-    kind: UnitKind,
-    body: &Body,
-    height: f64,
-    periscope_limit: f64,
-    wave: &WaveView,
-) -> Option<f64> {
+/// submarine without a raised periscope above the water: `scope_eye`,
+/// [`periscope::eye`]).
+fn eye_height(kind: UnitKind, body: &Body, height: f64, scope_eye: Option<f64>) -> Option<f64> {
     match kind {
         UnitKind::Ship => Some((0.6 * height).max(BRIDGE_EYE_HEIGHT)),
         UnitKind::Submarine => {
-            let depth = body.depth();
-            if depth <= SURFACED_MAX_DEPTH {
+            if body.depth() <= SURFACED_MAX_DEPTH {
                 Some(BRIDGE_EYE_HEIGHT)
-            } else if depth <= periscope_limit && !periscope_dipped(body, periscope_limit, wave) {
-                Some(PERISCOPE_EYE_HEIGHT)
             } else {
-                None
+                scope_eye
             }
         }
         UnitKind::Aircraft => Some(body.position.y.max(1.0)),
@@ -369,7 +441,8 @@ pub fn wave_masking(cfg: &VisualConfig, hs: f64, visible: f64) -> f64 {
 /// A target's silhouette as seen from `from`: (area m², top height m, visible height m),
 /// or `None` if it is not visible at all (submerged submarine, torpedo, wreck under
 /// water). A boat below the surface is seen while its tower breaks the waves
-/// ([`tower_exposure`]; only where the waves are sampled).
+/// ([`tower_exposure`]; only where the waves are sampled) or by its raised periscopes
+/// (`scope`: [`periscope::exposure`], area and head height), whichever shows more.
 fn silhouette(
     kind: UnitKind,
     body: &Body,
@@ -377,18 +450,26 @@ fn silhouette(
     from: DVec3,
     aspect_weight: f64,
     wave: &WaveView,
+    scope: Option<(f64, f64)>,
 ) -> Option<(f64, f64, f64)> {
+    let tower = match kind {
+        UnitKind::Submarine if body.depth() > SURFACED_MAX_DEPTH && wave.active => {
+            Some(tower_exposure(body, dims.height, wave)).filter(|e| *e > 0.0)
+        }
+        _ => None,
+    };
     let (visible, top) = match kind {
         UnitKind::Ship => (SHIP_SILHOUETTE * dims.height, dims.height + body.position.y),
         UnitKind::Submarine if body.depth() <= SURFACED_MAX_DEPTH => {
             (SUBMARINE_SILHOUETTE, dims.height + body.position.y)
         }
-        UnitKind::Submarine if wave.active => {
-            let exposed = tower_exposure(body, dims.height, wave);
-            if exposed <= 0.0 {
-                return None;
+        UnitKind::Submarine => {
+            let tower_area = tower.map_or(0.0, |e| dims.length * e.min(SUBMARINE_SILHOUETTE));
+            match (tower, scope) {
+                (_, Some((area, head))) if area >= tower_area => return Some((area, head, head)),
+                (Some(exposed), _) => (exposed.min(SUBMARINE_SILHOUETTE), exposed),
+                _ => return None,
             }
-            (exposed.min(SUBMARINE_SILHOUETTE), exposed)
         }
         _ => return None,
     };
@@ -448,24 +529,32 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .collect();
     // A burning unit lights itself: less of the darkness loss (`fire::FIRE_NIGHT_LIGHT`).
     let glow: Vec<f64> = state.ids().map(|id| state.fire.glow(id)).collect();
+    // The periscopes move first; then what each boat sees through them and shows of them.
+    periscope::update(state);
+    let mut env = state.sensors.environment;
+    if let Some(s) = state.sea.douglas_sea_state() {
+        env.sea_state = s;
+    }
+    let scope_eyes: Vec<Option<f64>> = state.ids().map(|id| periscope::eye(state, id)).collect();
+    let scopes: Vec<Option<(f64, f64)>> = state
+        .ids()
+        .map(|id| periscope::exposure(state, id, env.sea_state))
+        .collect();
     // Star shells light the targets under them (`asw::AswState::illumination`).
     let flare: Vec<f64> = state
         .bodies
         .iter()
         .map(|b| state.asw.illumination(b.position, tick))
         .collect();
+    let night_visibility = state.tuning.night_visibility;
     let sensors = &mut state.sensors;
     let cfg = sensors.visual;
-    let mut env = sensors.environment;
-    if let Some(s) = state.sea.douglas_sea_state() {
-        env.sea_state = s;
-    }
     let hs = state.sea.significant_height();
     sensors.positions.clear();
     sensors
         .positions
         .extend(state.bodies.iter().map(|b| b.position));
-    for o in 0..n {
+    for (o, &scope_eye) in scope_eyes.iter().enumerate().take(n) {
         let observer = UnitId(o as u32);
         let row = &mut sensors.tracks[o];
         if row.len() < n {
@@ -474,15 +563,16 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let info = &state.units[o];
         let body = &state.bodies[o];
         let aircraft_observer = info.kind == UnitKind::Aircraft;
+        let ai_observer = !info.player;
+        let through_periscope =
+            info.kind == UnitKind::Submarine && body.depth() > SURFACED_MAX_DEPTH;
+        let merchant_observer = matches!(
+            &state.classes[info.class.0 as usize].params,
+            ClassParams::Ship(p) if p.is_merchant()
+        );
         let eye = match state.damage.hull(observer) {
             _ if aircraft_observer && info.alive => Some(body.position.y.max(1.0)),
-            Some(dims) if info.alive => eye_height(
-                info.kind,
-                body,
-                dims.height,
-                sensors.periscope_limit[o],
-                &state.physics.waves(observer),
-            ),
+            Some(dims) if info.alive => eye_height(info.kind, body, dims.height, scope_eye),
             _ => None,
         };
         for (t, track) in row.iter_mut().enumerate() {
@@ -511,9 +601,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                         body.position,
                         cfg.aspect,
                         &wave,
+                        scopes[t],
                     )?;
                     (area, top, wave_masking(&cfg, hs, visible))
                 };
+                if ai_observer && top < cfg.ai_min_height {
+                    return None;
+                }
                 let d = tb.position - body.position;
                 let range = (d.x * d.x + d.z * d.z).sqrt();
                 let lit = glow.get(t).copied().unwrap_or(0.0);
@@ -526,11 +620,38 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 } else {
                     env
                 };
-                let mut max = visual_range(&cfg, &env, eye, area, top, tb.speed)
-                    * masking
-                    * lookouts.get(o).copied().unwrap_or(1.0);
+                // The range by the light on the target (night, fire, star shells).
+                let lit_range = |env: &SensorEnvironment| {
+                    visual_range(&cfg, env, eye, area, top, tb.speed)
+                        * (1.0 - (1.0 - night_visibility) * (1.0 - env.daylight.clamp(0.0, 1.0)))
+                };
+                let mut max = lit_range(&env);
+                // A hull above the water stands out against the night sky's horizon: close
+                // in it is seen as by `SILHOUETTE_NIGHT_LIGHT`, out to
+                // `SILHOUETTE_NIGHT_RANGE` (a periscope head is not).
+                let silhouette = state.units[t].kind == UnitKind::Ship
+                    || (state.units[t].kind == UnitKind::Submarine
+                        && tb.depth() <= SURFACED_MAX_DEPTH);
+                if silhouette && env.daylight < SILHOUETTE_NIGHT_LIGHT {
+                    let outline = lit_range(&SensorEnvironment {
+                        daylight: SILHOUETTE_NIGHT_LIGHT,
+                        ..env
+                    })
+                    .min(SILHOUETTE_NIGHT_RANGE);
+                    max = max.max(outline);
+                }
+                max *= masking * lookouts.get(o).copied().unwrap_or(1.0);
                 if aircraft_observer {
                     max = max.min(AIRCRAFT_VISUAL_RANGE);
+                }
+                if through_periscope {
+                    max = max.min(cfg.periscope_range);
+                }
+                let periscope_target = state.units[t].kind == UnitKind::Submarine
+                    && tb.depth() > SURFACED_MAX_DEPTH
+                    && scopes[t].is_some();
+                if merchant_observer && periscope_target {
+                    max *= MERCHANT_PERISCOPE_LOOKOUT;
                 }
                 detection_time(&cfg, range, max)
             });
@@ -556,7 +677,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     }
                 }
                 None => {
-                    track.progress = 0.0;
+                    // Progress fades rather than resets: a lookout who half-saw something
+                    // keeps looking there (a periscope raised again soon is seen sooner).
+                    track.progress = (track.progress - DT / PROGRESS_FADE).max(0.0);
                     let unseen = (tick.0 - track.last_seen.0) as f64 * DT;
                     let gone = eye.is_none() && !state.units[o].alive;
                     if track.held && (unseen >= cfg.contact_decay || gone) {

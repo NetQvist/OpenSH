@@ -114,3 +114,29 @@ fn real_weapons_screen_slice_boat() {
         eprintln!("no data set; skipped");
     }
 }
+
+/// The refusal texts of the weapons page and the deck gun, and the tick's label.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_weapons_screen_strings() {
+    use opensh::messages::{Messages, id};
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some(r) = root(var) else {
+            eprintln!("{var} not set; skipped");
+            continue;
+        };
+        let vfs = open_vfs(&[r]).unwrap();
+        let m = Messages::load(&vfs);
+        let deck = m.text(id::DECK_ROUGH, "");
+        let flak = m.text(id::FLAK_ROUGH, "");
+        let transfer = m.text(id::TRANSFER_NOT_POSSIBLE, "");
+        println!("{var}: {deck:?} / {flak:?} / {transfer:?}");
+        assert!(deck.starts_with("Cannot man the deck gun!"), "{var}");
+        assert!(deck.contains("too rough"), "{var}");
+        assert!(flak.starts_with("Cannot man the flak gun!"), "{var}");
+        assert_eq!(transfer, "Transfer not possible!", "{var}");
+        let strings = opensh_ui::assets::load_strings(&vfs, "en");
+        let tick = strings.get(29).unwrap_or("");
+        println!("{var}: tick {tick:?}");
+    }
+}

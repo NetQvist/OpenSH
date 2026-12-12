@@ -56,7 +56,27 @@ pub fn defaults(model: &RealismModel) -> Settings {
 
 /// Reads the settings file; defaults (logged) when it is missing or unreadable.
 pub fn load(path: Option<&Path>, model: &RealismModel) -> Settings {
-    let defaults = defaults(model);
+    load_over(path, defaults(model))
+}
+
+/// [`load`] with the data set's defaults: the profile's `[LANGUAGES] DefaultVoice` (OAE:
+/// German, the pack's only speech) when the file names no speech language.
+pub fn load_for(
+    path: Option<&Path>,
+    model: &RealismModel,
+    profile: &opensh_app::profile::ProfileSettings,
+) -> Settings {
+    let mut defaults = defaults(model);
+    if let Some(v) = profile.get("LANGUAGES", "DefaultVoice") {
+        let v = v.value.trim();
+        if !v.is_empty() {
+            defaults.languages.voice = v.to_ascii_lowercase();
+        }
+    }
+    load_over(path, defaults)
+}
+
+fn load_over(path: Option<&Path>, defaults: Settings) -> Settings {
     let Some(path) = path else {
         return defaults;
     };
@@ -301,5 +321,23 @@ mod tests {
     fn path_flag_wins() {
         let p = Path::new("x/settings.ini");
         assert_eq!(path(Some(p)).as_deref(), Some(p));
+    }
+
+    #[test]
+    fn profile_voice_default_only_without_a_file_choice() {
+        use opensh_app::profile::{ProfileId, ProfileSettings};
+        let model = RealismModel::default();
+        let dir = std::env::temp_dir().join(format!("opensh-voice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(FILE_NAME);
+        let oae = ProfileSettings::built_in(ProfileId::Oae);
+        let stock = ProfileSettings::built_in(ProfileId::Stock);
+        // No file: the set's default (OAE has German speech only).
+        assert_eq!(load_for(Some(&file), &model, &oae).languages.voice, "de");
+        assert_eq!(load_for(Some(&file), &model, &stock).languages.voice, "en");
+        // The user's choice wins.
+        std::fs::write(&file, "[Languages]\nVoice=en\n").unwrap();
+        assert_eq!(load_for(Some(&file), &model, &oae).languages.voice, "en");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

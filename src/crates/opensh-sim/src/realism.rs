@@ -42,17 +42,18 @@ impl Preset {
 
 /// The 17 realism switches (keys of the preset sections, in file order). `true` = the
 /// realistic, harder behaviour. Effects are *Likely* (from the key names and the manual);
-/// the simulation applies `manual_targeting` (TDC) and `limited_batteries` (battery drain)
-/// so far, the game the view options.
+/// the simulation applies `manual_targeting` (TDC), `limited_batteries` (battery drain) and
+/// the three supplies (`supplies`: compressed air, O2, fuel), the game the view options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Realism {
     /// `LimitedBatteries`: the battery drains submerged (off: it never runs flat).
     pub limited_batteries: bool,
-    /// `LimitedCompressedAir`.
+    /// `LimitedCompressedAir`: blowing the tanks, torpedo launches and diesel starts use HP
+    /// air (off: it never runs out; `supplies`).
     pub limited_compressed_air: bool,
-    /// `LimitedO2`.
+    /// `LimitedO2`: the air fouls submerged (off: it never does; `supplies::atmosphere`).
     pub limited_o2: bool,
-    /// `LimitedFuel`.
+    /// `LimitedFuel`: the diesels burn fuel (off: the tanks never run dry; `supplies`).
     pub limited_fuel: bool,
     /// `RealisticVulnerability`.
     pub realistic_vulnerability: bool,

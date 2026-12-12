@@ -1,40 +1,52 @@
 //! Hull creaks by depth. The data has four unreferenced one-shot files `Creaks_Level1..4`
-//! (the table's `Interior.Playlist.DepthCranks` is a placeholder), so which depth plays which
-//! level, and how often, is ours: every threshold and interval below is a **guess**
-//! (`documentation/audio.md`). The model is pure and seeded: same inputs and seed, same
-//! creaks.
+//! (the table's `Interior.Playlist.DepthCranks` is a placeholder). Which depth plays which
+//! level follows the owner, 2026-12-12 (stock Type VIIC, `MaxDepth` 300 m): faint creaks
+//! from about 10 m, about every 30 s; louder past 100 m, again past 150 m, worst past
+//! 200 m; heard only inside the boat. The depths are kept as shares of the class's
+//! `MaxDepth` so other classes and data sets scale; the faster creaking deeper and the
+//! volumes are **guesses** (`documentation/audio.md`). The model is pure and seeded: same
+//! inputs and seed, same creaks.
 
 use crate::audio::{Audio, PlayParams};
 use crate::bank::{Bus, SoundBank};
 use crate::mixer::VoiceId;
 
-/// Tuning of [`HullCreaks`] (all values guesses).
+/// Tuning of [`HullCreaks`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CreakConfig {
-    /// Depth the hull is rated for, metres (guess: the boat's test depth; pass the real
-    /// one from the unit's data).
-    pub test_depth: f32,
-    /// Stress (see [`HullCreaks::stress`]) at which level 1, 2, 3 and 4 begin.
+    /// The depth the shares below are of, metres: the class's `MaxDepth` (*data*) for a
+    /// healthy hull; the game shrinks it with the hull as the sim's crush depth shrinks.
+    pub reference_depth: f32,
+    /// Stress (see [`HullCreaks::stress`]) at which level 1, 2, 3 and 4 begin: 10, 100,
+    /// 150 and 200 m of a 300 m `MaxDepth` (the owner, 2026-12-12).
     pub thresholds: [f32; 4],
-    /// Seconds between creaks at the lowest level (average).
+    /// Seconds between creaks at the lowest level (average; the owner: about 30 s).
     pub slow_interval: f32,
-    /// Seconds between creaks at the highest stress (average).
+    /// Seconds between creaks at [`CreakConfig::fast_at`] and deeper (average; guess).
     pub fast_interval: f32,
-    /// Stress added at full hull damage.
+    /// Stress at which the creaks come at [`CreakConfig::fast_interval`] (guess: where the
+    /// sea starts to wear the healthy hull, 0.8 of `MaxDepth`).
+    pub fast_at: f32,
+    /// Gain of each level 1..4 (guess: faint to full).
+    pub volumes: [f32; 4],
+    /// Stress added at full hull damage (default 0: the game scales the reference depth).
     pub damage_weight: f32,
-    /// Stress added per m/s of descent (dive rate), capped at 3 m/s; ascent adds nothing.
+    /// Stress added per m/s of descent (dive rate), capped at 3 m/s; ascent adds nothing
+    /// (default 0: the owner's schedule is by depth only).
     pub dive_rate_weight: f32,
 }
 
 impl Default for CreakConfig {
     fn default() -> Self {
         CreakConfig {
-            test_depth: 100.0,
-            thresholds: [0.35, 0.55, 0.75, 0.95],
-            slow_interval: 40.0,
-            fast_interval: 6.0,
-            damage_weight: 0.25,
-            dive_rate_weight: 0.04,
+            reference_depth: 300.0,
+            thresholds: [10.0 / 300.0, 100.0 / 300.0, 150.0 / 300.0, 200.0 / 300.0],
+            slow_interval: 30.0,
+            fast_interval: 12.0,
+            fast_at: 0.8,
+            volumes: [0.3, 0.55, 0.8, 1.0],
+            damage_weight: 0.0,
+            dive_rate_weight: 0.0,
         }
     }
 }
@@ -88,14 +100,14 @@ impl HullCreaks {
         (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1u64 << 24) as f32 // 0..1
     }
 
-    /// Stress of the hull: depth as a fraction of the test depth, plus diving speed and
-    /// damage. Level thresholds are compared with this.
+    /// Stress of the hull: depth as a fraction of the reference depth, plus diving speed
+    /// and damage (weights 0 by default). Level thresholds are compared with this.
     pub fn stress(&self, s: &HullState) -> f32 {
         if s.depth <= 0.0 {
             return 0.0;
         }
         let c = &self.cfg;
-        s.depth / c.test_depth.max(1.0)
+        s.depth / c.reference_depth.max(1e-3)
             + s.depth_rate.clamp(0.0, 3.0) * c.dive_rate_weight
             + s.damage.clamp(0.0, 1.0) * c.damage_weight
     }
@@ -106,11 +118,11 @@ impl HullCreaks {
     }
 
     /// Average seconds between creaks at `stress` (slow at the first threshold, fast at
-    /// the last threshold plus 0.25).
+    /// [`CreakConfig::fast_at`]).
     pub fn mean_interval(&self, stress: f32) -> f32 {
         let c = &self.cfg;
         let lo = c.thresholds[0];
-        let hi = c.thresholds[3] + 0.25;
+        let hi = c.fast_at.max(lo + 0.01);
         let t = ((stress - lo) / (hi - lo).max(0.01)).clamp(0.0, 1.0);
         c.slow_interval + (c.fast_interval - c.slow_interval) * t
     }
@@ -139,8 +151,8 @@ impl HullCreaks {
         } else {
             level
         };
-        let volume = (0.35 + 0.65 * (stress / (self.cfg.thresholds[3] + 0.25)).clamp(0.0, 1.0))
-            * (0.8 + 0.2 * self.rand());
+        let volume =
+            self.cfg.volumes[usize::from(level - 1)].clamp(0.0, 1.0) * (0.8 + 0.2 * self.rand());
         Some(Creak { level, volume })
     }
 }
@@ -196,45 +208,75 @@ mod tests {
         }
     }
 
-    #[test]
-    fn levels_follow_depth_fraction() {
+    /// The level at `depth` m for a 300 m `MaxDepth` (stock Type VIIC).
+    fn level_at(depth: f32) -> u8 {
         let c = HullCreaks::new(CreakConfig::default(), 1);
-        assert_eq!(c.level(c.stress(&at(0.0))), 0);
-        assert_eq!(c.level(c.stress(&at(20.0))), 0);
-        assert_eq!(c.level(c.stress(&at(40.0))), 1);
-        assert_eq!(c.level(c.stress(&at(60.0))), 2);
-        assert_eq!(c.level(c.stress(&at(80.0))), 3);
-        assert_eq!(c.level(c.stress(&at(120.0))), 4);
+        c.level(c.stress(&at(depth)))
     }
 
     #[test]
-    fn diving_fast_and_damage_raise_the_level() {
-        let c = HullCreaks::new(CreakConfig::default(), 1);
-        let calm = at(50.0);
+    fn levels_follow_the_owners_depths() {
+        // Silent above about 10 m, faint below, louder past 100, 150 and 200 m.
+        assert_eq!(level_at(0.0), 0);
+        assert_eq!(level_at(9.0), 0);
+        assert_eq!(level_at(12.0), 1);
+        assert_eq!(level_at(99.0), 1);
+        assert_eq!(level_at(101.0), 2);
+        assert_eq!(level_at(149.0), 2);
+        assert_eq!(level_at(151.0), 3);
+        assert_eq!(level_at(199.0), 3);
+        assert_eq!(level_at(201.0), 4);
+        assert_eq!(level_at(280.0), 4);
+    }
+
+    #[test]
+    fn reference_depth_scales_the_schedule() {
+        // A hull rated for half the depth (or worn to it) creaks at half the depths.
+        let c = HullCreaks::new(
+            CreakConfig {
+                reference_depth: 150.0,
+                ..CreakConfig::default()
+            },
+            1,
+        );
+        assert_eq!(c.level(c.stress(&at(55.0))), 2);
+        assert_eq!(c.level(c.stress(&at(101.0))), 4);
+    }
+
+    #[test]
+    fn diving_fast_and_damage_add_only_when_weighted() {
+        let plain = HullCreaks::new(CreakConfig::default(), 1);
+        let calm = at(90.0);
         let diving = HullState {
             depth_rate: 3.0,
-            ..calm
-        };
-        let hurt = HullState {
             damage: 1.0,
             ..calm
         };
-        assert!(c.level(c.stress(&diving)) > c.level(c.stress(&calm)));
-        assert!(c.level(c.stress(&hurt)) > c.level(c.stress(&calm)));
+        assert_eq!(plain.stress(&diving), plain.stress(&calm));
+        let weighted = HullCreaks::new(
+            CreakConfig {
+                damage_weight: 0.25,
+                dive_rate_weight: 0.04,
+                ..CreakConfig::default()
+            },
+            1,
+        );
+        assert!(weighted.level(weighted.stress(&diving)) > weighted.level(weighted.stress(&calm)));
         // Ascending adds nothing.
         let up = HullState {
             depth_rate: -3.0,
             ..calm
         };
-        assert_eq!(c.stress(&up), c.stress(&calm));
+        assert_eq!(weighted.stress(&up), weighted.stress(&calm));
     }
 
     #[test]
     fn deeper_means_more_often() {
         let c = HullCreaks::new(CreakConfig::default(), 1);
-        assert!(c.mean_interval(0.4) > c.mean_interval(0.8));
-        assert!(c.mean_interval(0.8) > c.mean_interval(1.3));
-        assert_eq!(c.mean_interval(5.0), CreakConfig::default().fast_interval);
+        let d = CreakConfig::default();
+        assert_eq!(c.mean_interval(d.thresholds[0]), d.slow_interval);
+        assert!(c.mean_interval(0.4) > c.mean_interval(0.7));
+        assert_eq!(c.mean_interval(5.0), d.fast_interval);
     }
 
     fn run(seed: u64, depth: f32, seconds: u32) -> Vec<(u32, Creak)> {
@@ -250,18 +292,34 @@ mod tests {
 
     #[test]
     fn silent_near_the_surface() {
-        assert!(run(5, 10.0, 600).is_empty());
+        assert!(run(5, 8.0, 600).is_empty());
+    }
+
+    #[test]
+    fn faint_and_about_every_half_minute_when_shallow() {
+        // Periscope depth (12 m keel): level 1, about one creak in 30 s.
+        let a = run(3, 12.0, 3000);
+        assert!((70..=130).contains(&a.len()), "{}", a.len());
+        assert!(a.iter().all(|(_, k)| k.level == 1));
+        let loud = run(3, 250.0, 600);
+        let faint_max = a.iter().map(|(_, k)| k.volume).fold(0.0, f32::max);
+        let loud_min = loud
+            .iter()
+            .filter(|(_, k)| k.level == 4)
+            .map(|(_, k)| k.volume)
+            .fold(1.0, f32::min);
+        assert!(faint_max < loud_min, "{faint_max} vs {loud_min}");
     }
 
     #[test]
     fn seeded_and_irregular() {
-        let a = run(7, 90.0, 600);
-        assert_eq!(a, run(7, 90.0, 600));
-        assert_ne!(a, run(8, 90.0, 600));
+        let a = run(7, 180.0, 600);
+        assert_eq!(a, run(7, 180.0, 600));
+        assert_ne!(a, run(8, 180.0, 600));
         assert!(a.len() > 20, "{}", a.len());
         let gaps: Vec<u32> = a.windows(2).map(|w| w[1].0 - w[0].0).collect();
         assert!(gaps.iter().max() != gaps.iter().min());
-        assert!(a.iter().all(|(_, k)| (1..=4).contains(&k.level)));
+        assert!(a.iter().all(|(_, k)| (2..=3).contains(&k.level)));
         assert!(a.iter().all(|(_, k)| k.volume > 0.0 && k.volume <= 1.0));
         // Deeper: more creaks than shallower.
         assert!(run(7, 45.0, 600).len() < a.len());

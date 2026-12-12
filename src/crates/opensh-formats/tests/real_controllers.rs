@@ -5,39 +5,13 @@
 //! Expected counts come from `notes/formats/controllers.md` ("Verification").
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use opensh_formats::controllers::{self, ControllerBody, DiagnosticKind, MorphFrames, TrackKeys};
 use opensh_formats::scene::Scene;
-use opensh_vfs::Vfs;
+use opensh_testkit::data_sets;
 
 const CONTAINER_EXTS: [&str; 7] = ["dat", "sim", "zon", "dsd", "val", "cam", "anm"];
-
-/// The configured data sets as (label, VFS). Relative roots are taken relative to the
-/// workspace (`src/`), like `cargo run`.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Class name for reports: the zones class name starts with the game abbreviation, which
 /// must not appear in output that may be pasted into tracked files.

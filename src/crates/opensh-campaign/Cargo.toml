@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 opensh-core.workspace = true
 opensh-formats.workspace = true
+opensh-save.workspace = true
 opensh-sim.workspace = true
 opensh-vfs.workspace = true
 thiserror.workspace = true

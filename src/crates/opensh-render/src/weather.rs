@@ -17,6 +17,7 @@ use std::str::FromStr;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, Mat3, Vec3};
+use opensh_core::visibility;
 
 use crate::scene::{Background, ColorSpace, Lighting, TextureData};
 use crate::sky::{self, MIN_ALTITUDE, SkyDesc};
@@ -178,12 +179,12 @@ pub struct MissionWeather {
     pub month: Option<u32>,
 }
 
-/// Visibility in metres for the mission's `Fog` levels 0..3, which the menu text names
-/// None, Light, Medium, Heavy (data: menu strings 4100–4103, order Likely the level).
-/// The distances are *guesses*: 20 km for "none" is the simulation's default visibility;
-/// the others span mist (a few km) to thick fog (under 1 km, history: in May 1943 fog on the
-/// Grand Banks closed in to 1 nmi and then 100 yd, `notes/history/weather-and-sea.md`).
-pub const FOG_LEVEL_VISIBILITY_M: [f32; 4] = [20_000.0, 5_000.0, 1_500.0, 500.0];
+/// Visibility in metres for the mission's `Fog` levels 0..3: the shared table
+/// (`opensh_core::visibility::FOG_LEVEL_VISIBILITY_M`, also the simulation's), as `f32`.
+pub const FOG_LEVEL_VISIBILITY_M: [f32; 4] = {
+    let v = visibility::FOG_LEVEL_VISIBILITY_M;
+    [v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32]
+};
 /// Scale height of the haze (fog level 0) and of sea fog (levels 1..3), metres. *Guess.*
 pub const HAZE_HEIGHT_M: f32 = 400.0;
 /// See [`HAZE_HEIGHT_M`].
@@ -191,11 +192,12 @@ pub const SEA_FOG_HEIGHT_M: f32 = 200.0;
 /// Cloud cover for the mission's `Clouds` levels 0..2, named Clear, Partial, Overcast in
 /// the menu text (data: strings 4110–4112); the fractions are the natural reading.
 pub const CLOUD_LEVEL_COVER: [f32; 3] = [0.0, 0.5, 1.0];
-/// Precipitation intensity for `Precip` levels 0..2, named None, Medium, Heavy (data:
-/// strings 4120–4122; the random-mission screen says "rain" and "heavy rain").
-pub const PRECIP_LEVEL_INTENSITY: [f32; 3] = [0.0, 0.5, 1.0];
-/// Sea type of the Arctic colour table (`notes/formats/env.md`).
-const ARCTIC_SEA_TYPE: i64 = 150;
+/// Precipitation intensity for `Precip` levels 0..2: the shared table
+/// (`opensh_core::visibility::PRECIP_LEVEL_INTENSITY`), as `f32`.
+pub const PRECIP_LEVEL_INTENSITY: [f32; 3] = {
+    let v = visibility::PRECIP_LEVEL_INTENSITY;
+    [v[0] as f32, v[1] as f32, v[2] as f32]
+};
 
 impl Weather {
     /// A named weather (wind along the engine's −Z, "north").
@@ -279,12 +281,11 @@ impl Weather {
             } else {
                 CloudKind::Overcast
             };
-            let cold_month = m.month.is_some_and(|mo| !(6..=9).contains(&mo));
-            precipitation = if m.sea_type == Some(ARCTIC_SEA_TYPE) && cold_month {
-                PrecipitationKind::Snow
-            } else {
-                PrecipitationKind::Rain
-            };
+            precipitation =
+                match visibility::Precipitation::of_mission(m.precip, m.sea_type, m.month) {
+                    visibility::Precipitation::Snow => PrecipitationKind::Snow,
+                    _ => PrecipitationKind::Rain,
+                };
         }
         let speed = if m.wind_speed.is_finite() {
             m.wind_speed.max(0.0) as f32
@@ -321,29 +322,35 @@ impl Weather {
 
     /// Extinction coefficients at sea level (1/m) of the fog/haze, the precipitation and
     /// the wind's spray, each over the clear air's own.
+    /// (`opensh_core::visibility::extinctions`, the simulation's too.)
     fn extinctions(&self) -> (f32, f32, f32) {
-        let fog = (KOSCHMIEDER / self.visibility_m.max(10.0) - CLEAR_AIR_EXTINCTION).max(0.0);
-        let i = self.precipitation_intensity.clamp(0.0, 1.0);
-        let precip = match self.precipitation {
-            _ if i <= 0.0 => 0.0,
-            PrecipitationKind::None => 0.0,
-            PrecipitationKind::Rain => KOSCHMIEDER / lerp(RAIN_VISIBILITY_M, i),
-            PrecipitationKind::Snow => KOSCHMIEDER / lerp(SNOW_VISIBILITY_M, i),
-        };
-        let wind = self.wind.x.hypot(self.wind.z);
-        let spray = smoothstep(SPRAY_WIND.0, SPRAY_WIND.1, wind);
-        (
-            fog,
-            precip,
-            spray * spray * KOSCHMIEDER / SPRAY_VISIBILITY_M,
-        )
+        let (f, p, s) = visibility::extinctions(
+            f64::from(self.visibility_m),
+            self.core_precipitation(),
+            f64::from(self.precipitation_intensity),
+            f64::from(self.wind.x.hypot(self.wind.z)),
+        );
+        (f as f32, p as f32, s as f32)
+    }
+
+    fn core_precipitation(&self) -> visibility::Precipitation {
+        match self.precipitation {
+            PrecipitationKind::None => visibility::Precipitation::None,
+            PrecipitationKind::Rain => visibility::Precipitation::Rain,
+            PrecipitationKind::Snow => visibility::Precipitation::Snow,
+        }
     }
 
     /// The visibility at sea level from everything together (m): what the simulation's
-    /// visual sensors should use, so the picture and detection agree.
+    /// visual sensors use (`opensh_core::visibility::effective_visibility_m`), so the
+    /// picture and detection agree.
     pub fn effective_visibility_m(&self) -> f32 {
-        let (f, p, s) = self.extinctions();
-        KOSCHMIEDER / (f + p + s + CLEAR_AIR_EXTINCTION)
+        visibility::effective_visibility_m(
+            f64::from(self.visibility_m),
+            self.core_precipitation(),
+            f64::from(self.precipitation_intensity),
+            f64::from(self.wind.x.hypot(self.wind.z)),
+        ) as f32
     }
 
     /// Mean transmittance of the deck for direct light (0 under a full thick deck).
@@ -353,31 +360,9 @@ impl Weather {
     }
 }
 
-/// ln(1/0.02): Koschmieder's constant for a 2 % contrast threshold (physics).
-const KOSCHMIEDER: f32 = 3.912;
-/// The clear-sky atmosphere's own extinction at sea level (green; `sky.rs` Rayleigh +
-/// Mie), already in the sky model, so fog adds only what is beyond it.
-const CLEAR_AIR_EXTINCTION: f32 = 1.8e-5;
-/// Visibility in rain at intensity 0 → 1 (m). *Guess*: light rain several km, heavy rain
-/// about 1.5 km (the storm screenshots show the horizon dissolving, `storm.md`).
-const RAIN_VISIBILITY_M: (f32, f32) = (12_000.0, 1_500.0);
-/// Visibility in snow at intensity 0 → 1 (m). *Guess*: snow hides more than rain.
-const SNOW_VISIBILITY_M: (f32, f32) = (4_000.0, 500.0);
-/// Wind (m/s) where spray haze starts and where it is full. *Guess* (whitecaps and blown
-/// spray from about a strong breeze up to storm force, `notes/history/weather-and-sea.md`).
-const SPRAY_WIND: (f32, f32) = (11.0, 25.0);
-/// Visibility in full spray (m), in a layer of [`SPRAY_HEIGHT_M`]. *Guess.*
-const SPRAY_VISIBILITY_M: f32 = 2500.0;
+/// Depth of the spray layer (m; its visibility is `opensh_core::visibility`'s
+/// `SPRAY_VISIBILITY_M`). *Guess.*
 const SPRAY_HEIGHT_M: f32 = 25.0;
-
-fn lerp((a, b): (f32, f32), t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
 
 /// The night sky: the moon and the stars' orientation.
 #[derive(Debug, Clone, Copy, PartialEq)]

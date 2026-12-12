@@ -5,7 +5,8 @@
 // (opensh_ui::raster): texels are fetched with textureLoad, premultiplied in linear light,
 // clamped to the quad's source window at every level; Catmull-Rom bicubic on level 0 when
 // magnifying, trilinear over the mip chain when minifying; edges get the pixel's area
-// coverage.
+// coverage. Rotated quads (mode 2) are turned here: each pixel centre is turned back into
+// the quad's own frame about the pivot and sampled there (no CPU-rotated sprites).
 
 struct Screen {
     // x, y: layer size in pixels.
@@ -19,7 +20,9 @@ struct Quad {
     @location(1) dst: vec4<f32>,
     @location(2) src: vec4<f32>,
     @location(3) color: vec4<f32>,
-    @location(4) mode: u32,
+    // Mode 2: cos, sin of the clockwise turn, pivot x, y.
+    @location(4) rot: vec4<f32>,
+    @location(5) mode: u32,
 };
 
 struct QuadOut {
@@ -28,7 +31,8 @@ struct QuadOut {
     @location(1) @interpolate(flat) dst: vec4<f32>,
     @location(2) @interpolate(flat) src: vec4<f32>,
     @location(3) @interpolate(flat) color: vec4<f32>,
-    @location(4) @interpolate(flat) mode: u32,
+    @location(4) @interpolate(flat) rot: vec4<f32>,
+    @location(5) @interpolate(flat) mode: u32,
 };
 
 @vertex
@@ -42,6 +46,7 @@ fn vs_quad(@builtin(vertex_index) vi: u32, q: Quad) -> QuadOut {
     out.dst = q.dst;
     out.src = q.src;
     out.color = q.color;
+    out.rot = q.rot;
     out.mode = q.mode;
     return out;
 }
@@ -110,16 +115,30 @@ fn fs_quad(v: QuadOut) -> @location(0) vec4<f32> {
     let fy = floor(v.pos.y);
     let cov_x = clamp(min(v.area.z, fx + 1.0) - max(v.area.x, fx), 0.0, 1.0);
     let cov_y = clamp(min(v.area.w, fy + 1.0) - max(v.area.y, fy), 0.0, 1.0);
-    let cov = cov_x * cov_y;
+    var cov = cov_x * cov_y;
     if cov <= 0.0 {
         discard;
     }
     if v.mode == 1u {
         return v.color * cov;
     }
+    // The pixel centre in the quad's own (unturned) frame.
+    var p = vec2<f32>(fx, fy) + 0.5;
+    if v.mode == 2u {
+        let d = p - v.rot.zw;
+        p = v.rot.zw + vec2<f32>(d.x * v.rot.x + d.y * v.rot.y, d.y * v.rot.x - d.x * v.rot.y);
+        // Coverage of a pixel-sized box there by the quad (exact at 0 and 90 degrees).
+        let lo = v.dst.xy;
+        let hi = v.dst.xy + v.dst.zw;
+        let c = clamp(min(p + 0.5, hi) - max(p - 0.5, lo), vec2<f32>(0.0), vec2<f32>(1.0));
+        cov *= c.x * c.y;
+        if cov <= 0.0 {
+            discard;
+        }
+    }
     let scale = v.src.zw / v.dst.zw;
     let footprint = max(abs(scale.x), abs(scale.y));
-    let uv = v.src.xy + (vec2<f32>(fx, fy) + 0.5 - v.dst.xy) * scale;
+    let uv = v.src.xy + (p - v.dst.xy) * scale;
     // The sampling window (mirrored sources have negative sizes).
     let window = vec4<f32>(min(v.src.xy, v.src.xy + v.src.zw), abs(v.src.zw));
     var s: vec4<f32>;

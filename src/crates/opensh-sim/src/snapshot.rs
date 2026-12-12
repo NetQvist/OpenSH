@@ -158,6 +158,8 @@ pub struct PlayerView {
     pub max_speed_submerged: f64,
     /// Battery charge 0..1 (1 for a ship).
     pub battery: f64,
+    /// Fuel, compressed air and the air aboard (`supplies`; `None` for a ship).
+    pub supplies: Option<crate::supplies::SuppliesView>,
     /// A crash dive is in progress.
     pub crash_diving: bool,
     /// The crew per compartment with efficiency and fatigue (F7 screen); `None` without a
@@ -167,6 +169,8 @@ pub struct PlayerView {
     pub silent_running: bool,
     /// The snorkel is ordered up.
     pub snorkel_ordered: bool,
+    /// The attack and observation periscopes (`sensors::periscope::Scope::index` order).
+    pub periscopes: [sensors::periscope::PeriscopeView; 2],
     /// The diesels run on the snorkel (submerged, head valve open; charging the battery).
     pub snorkelling: bool,
     /// The pumps are discharging water overboard (noisy).
@@ -218,10 +222,12 @@ impl Default for PlayerView {
             max_speed_surfaced: 0.0,
             max_speed_submerged: 0.0,
             battery: 1.0,
+            supplies: None,
             crash_diving: false,
             crew: None,
             silent_running: false,
             snorkel_ordered: false,
+            periscopes: Default::default(),
             snorkelling: false,
             pumping: false,
             noise: 0.0,
@@ -315,10 +321,12 @@ impl Snapshot {
                 max_speed_surfaced: surfaced_max,
                 max_speed_submerged: submerged_max,
                 battery: state.physics.battery(id),
+                supplies: crate::supplies::view(state, id),
                 crash_diving: state.physics.crash_diving(id),
                 crew: crew::view(state, id),
                 silent_running: state.sensors.acoustic.silent_running(id),
                 snorkel_ordered: state.physics.snorkel_ordered(id),
+                periscopes: sensors::periscope::views(state, id),
                 snorkelling: state.physics.snorkelling(id),
                 pumping: state.physics.pumping(id) || state.damage.pumping(id),
                 noise: player_noise(state, id),

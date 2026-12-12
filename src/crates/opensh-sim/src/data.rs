@@ -15,7 +15,7 @@ use opensh_vfs::Vfs;
 
 use crate::physics::{
     Depths, Endurance, HullDims, HydroDrag, KNOT, NAUTICAL_MILE, Propulsion, ShipParams,
-    SubmarineParams, Telegraph, params::HORSEPOWER,
+    SubmarineParams, Telegraph, handling::SubmarineHandling, params::HORSEPOWER,
 };
 use crate::state::{ClassParams, UnitClass, UnitKind};
 
@@ -258,7 +258,10 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
         vfs.entry(&dat).map_or(dat, |e| e.path.clone())
     };
     let params = match entry.kind {
-        UnitKind::Submarine => ClassParams::Submarine(submarine_params(&ini, unit, tree.as_ref())),
+        UnitKind::Submarine => {
+            let museum = museum_dive_time(vfs, entry);
+            ClassParams::Submarine(submarine_params(&ini, unit, tree.as_ref(), museum))
+        }
         _ => ClassParams::Ship(ship_params(
             unit,
             tree.as_ref().map(|t| UnitTree {
@@ -313,6 +316,22 @@ impl UnitTree<'_> {
     }
 }
 
+impl UnitTree<'_> {
+    /// A finite float of either sign at `path` below the prefix (0 if missing).
+    fn signed(&self, path: &str) -> f64 {
+        signed_f(self.tree, &format!("{}{path}", self.prefix))
+    }
+}
+
+/// A finite float of either sign at a tree path (0 if missing).
+fn signed_f(tree: &PropertyTree, path: &str) -> f64 {
+    tree.get(path)
+        .and_then(|v| v.as_f32().or_else(|| v.as_i32().map(|i| i as f32)))
+        .map(f64::from)
+        .filter(|x| x.is_finite())
+        .unwrap_or(0.0)
+}
+
 /// A positive float from a tree path (no prefix).
 fn tree_f(tree: &PropertyTree, path: &str) -> Option<f64> {
     UnitTree { tree, prefix: "" }.f(path)
@@ -363,6 +382,7 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
         },
         telegraph: Telegraph::STOCK,
         rudder_drag: f("Rudders.drag").unwrap_or(0.0),
+        rudder_prop_fact: sim.map_or(0.0, |s| s.signed("Rudders.prop_fact")),
         drag_surfaced: drag("Surfaced"),
         drag_submerged: drag("Submerged"),
         gc_height: sim
@@ -385,7 +405,39 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
 /// XXI's submerged speed).
 const SPEED_MISMATCH: f64 = 0.5 * KNOT;
 
-fn submarine_params(ini: &Ini, unit: &Section, tree: Option<&PropertyTree>) -> SubmarineParams {
+/// The museum's dive time of a boat (s): `Dive time: <n> sec` in the `Text` of the unit's
+/// English museum log `<stem>_en.log` (`notes/formats/log.md`); `None` without one.
+fn museum_dive_time(vfs: &Vfs, entry: &UnitEntry) -> Option<f64> {
+    let path = entry.companion("log");
+    let path = format!("{}_en.log", path.strip_suffix(".log").unwrap_or(&path));
+    let bytes = vfs.read(&path).ok()?;
+    let ini = Ini::parse(&bytes, Comments::for_extension("log"));
+    museum_field(ini.get("MUSEUM", "Text")?, "Dive time")
+}
+
+/// The first number of the `Label: value` field `label` of a museum `Text` (fields
+/// separated by `|`, label case-insensitive).
+fn museum_field(text: &str, label: &str) -> Option<f64> {
+    text.split('|').find_map(|field| {
+        let (key, value) = field.split_once(':')?;
+        if !key.trim().eq_ignore_ascii_case(label) {
+            return None;
+        }
+        let number: String = value
+            .trim()
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        number.parse::<f64>().ok().filter(|x| *x > 0.0)
+    })
+}
+
+fn submarine_params(
+    ini: &Ini,
+    unit: &Section,
+    tree: Option<&PropertyTree>,
+    museum_dive_time: Option<f64>,
+) -> SubmarineParams {
     // A `unit_Submarine` tree embeds `unit_Ship`; a few mod boats carry a bare `unit_Ship`.
     let ship_tree = tree.map(|t| UnitTree {
         tree: t,
@@ -444,7 +496,7 @@ fn submarine_params(ini: &Ini, unit: &Section, tree: Option<&PropertyTree>) -> S
         ship.propulsion.max_speed = s;
         electric_speed = e;
     }
-    SubmarineParams {
+    let mut params = SubmarineParams {
         cfg_speeds,
         electric: Propulsion {
             max_speed: electric_speed,
@@ -467,8 +519,18 @@ fn submarine_params(ini: &Ini, unit: &Section, tree: Option<&PropertyTree>) -> S
             sub("Front_diveplane.drag").unwrap_or(0.0),
             sub("Rear_diveplane.drag").unwrap_or(0.0),
         ],
+        dive_plane_prop_fact: tree.map_or([0.0; 2], |t| {
+            [
+                signed_f(t, "Front_diveplane.prop_fact"),
+                signed_f(t, "Rear_diveplane.prop_fact"),
+            ]
+        }),
+        museum_dive_time,
         ship,
-    }
+        handling: Box::default(),
+    };
+    params.handling = Box::new(SubmarineHandling::derive(&params));
+    params
 }
 
 /// File stem of a virtual path.
@@ -492,7 +554,7 @@ mod tests {
              Width=5.3\n[Properties]\nCrashDepth=70;meters\nSurfaceDepth=5.8;meters\n\
              [EngineProperties]\nAheadSlow=0.2\nBackFull=-0.5\n",
         );
-        let p = submarine_params(&ini, ini.section("Unit").unwrap(), None);
+        let p = submarine_params(&ini, ini.section("Unit").unwrap(), None, None);
         assert!((p.ship.max_speed() - 17.0 * KNOT).abs() < 1e-12);
         assert!((p.electric.max_speed - 7.6 * KNOT).abs() < 1e-12);
         assert_eq!(p.ship.hull.length, 67.4);
@@ -504,6 +566,14 @@ mod tests {
         assert_eq!(p.ship.telegraph.fractions[0], -0.5);
         assert_eq!(p.ship.telegraph.fractions[8], 1.0);
         assert!(p.ship.mass > 0.0 && p.submerged_mass > p.ship.mass);
+    }
+
+    #[test]
+    fn museum_dive_time_field() {
+        let text = "Displacement (surfaced): 761 tons||Diving depth: 150 m|Dive time: 27 sec|";
+        assert_eq!(museum_field(text, "Dive time"), Some(27.0));
+        assert_eq!(museum_field(text, "diving depth"), Some(150.0));
+        assert_eq!(museum_field(text, "Range"), None);
     }
 
     #[test]

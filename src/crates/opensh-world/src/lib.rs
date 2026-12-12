@@ -34,7 +34,7 @@ use opensh_formats::FormatError;
 use opensh_vfs::VfsError;
 
 pub use coast::Coastline;
-pub use environment::{EnvColorSet, EnvColors, SeaConstants, WaveBand};
+pub use environment::{EnvColorSet, EnvColors, SeaConstants, UnderwaterConstants, WaveBand};
 pub use landcover::{LandCover, TerrainTexturing};
 pub use locations::{Location, Locations};
 pub use opensh_formats::bfd::CellId;

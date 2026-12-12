@@ -1,0 +1,351 @@
+//! A boat's consumables: diesel fuel, compressed (HP) air and the air the crew breathes
+//! (`documentation/simulation.md`, "Supplies"; owner: physics).
+//!
+//! - **Fuel** ([`fuel`]): burnt while the diesels run (surfaced, or on the snorkel), by the
+//!   boat's range table (`Ranges.Surfaced`, data) and while they charge the battery. An
+//!   empty tank stops the diesels: the boat runs on its battery (physics reads
+//!   [`SuppliesState::fuel`]). Realism `LimitedFuel` off: nothing is burnt.
+//! - **Compressed air**: the store is the physics row's (`PhysicsState::air`, a share of
+//!   the capacity): physics blows the tanks with it and the compressors refill it surfaced
+//!   or on the snorkel; here each torpedo launch and each diesel start take their share.
+//!   Out of air the tanks cannot be blown. Realism `LimitedCompressedAir` off: nothing is
+//!   used.
+//! - **Breathing air** ([`atmosphere`]): the data set's model (`Tuning::air`: stock CO2,
+//!   the packs' oxygen with bottles), foul while submerged, vented surfaced or on the
+//!   snorkel; foul air tires the crew and finally costs men. Realism `LimitedO2` off: the
+//!   air never fouls.
+//!
+//! Everything starts full ([`replenish`] fills it again, as a base or a supply ship does).
+
+pub mod atmosphere;
+pub mod fuel;
+
+pub use atmosphere::{AirModel, Atmosphere};
+
+use crate::damage::{BoatSystem, unit_random};
+use crate::event::{SimEvent, SimEventKind};
+use crate::physics::SubmarineParams;
+use crate::state::{ClassParams, SimState, UnitId, UnitKind};
+use crate::time::DT;
+
+/// HP air a torpedo launch takes (share of the capacity). *Guess* (the documents say only
+/// that launching uses compressed air).
+pub const TORPEDO_AIR: f64 = 0.01;
+/// HP air a diesel start takes (share of the capacity). *Guess* (mod-pack documentation,
+/// clean-room rewrite, `oae/oae-edition-manual`: the diesels are started with compressed
+/// air; no amount).
+pub const DIESEL_START_AIR: f64 = 0.005;
+
+/// One boat's supplies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Row {
+    /// Fuel left, share of the tanks.
+    fuel: f64,
+    /// The air aboard.
+    air: Atmosphere,
+    /// The diesels ran last tick (a start takes air).
+    diesels: bool,
+    /// Updated before (the first tick's running diesels are no start).
+    seen: bool,
+}
+
+impl Default for Row {
+    fn default() -> Self {
+        Row {
+            fuel: 1.0,
+            air: Atmosphere::default(),
+            diesels: false,
+            seen: false,
+        }
+    }
+}
+
+/// Supplies of every unit (rows made on first use; a unit without one is full).
+#[derive(Debug, Clone, Default)]
+pub struct SuppliesState {
+    rows: Vec<Row>,
+}
+
+impl SuppliesState {
+    fn row(&self, id: UnitId) -> Row {
+        self.rows.get(id.index()).copied().unwrap_or_default()
+    }
+
+    fn row_mut(&mut self, id: UnitId) -> &mut Row {
+        if self.rows.len() <= id.index() {
+            self.rows.resize(id.index() + 1, Row::default());
+        }
+        &mut self.rows[id.index()]
+    }
+
+    /// Fuel left, share of the tanks (1 for a unit that burns none).
+    pub fn fuel(&self, id: UnitId) -> f64 {
+        self.row(id).fuel
+    }
+
+    /// Sets the fuel left (0..1; scenario scripts, saves, tests).
+    pub fn set_fuel(&mut self, id: UnitId, share: f64) {
+        self.row_mut(id).fuel = share.clamp(0.0, 1.0);
+    }
+
+    /// The air aboard.
+    pub fn atmosphere(&self, id: UnitId) -> Atmosphere {
+        self.row(id).air
+    }
+
+    /// Sets the air aboard (scenario scripts, saves, tests).
+    pub fn set_atmosphere(&mut self, id: UnitId, air: Atmosphere) {
+        self.row_mut(id).air = air;
+    }
+
+    /// The tanks are dry: the diesels cannot run.
+    pub fn out_of_fuel(&self, id: UnitId) -> bool {
+        self.row(id).fuel <= 0.0
+    }
+}
+
+/// The supplies as the gauges and reports show them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SuppliesView {
+    /// Fuel left, 0..1 (fuel gauge, `Dials.cfg` type 34).
+    pub fuel: f64,
+    /// HP air left, 0..1 of the capacity (compressed-air gauge, type 35, whose scale is in
+    /// kg/cm²: stock and OAE 0–200, GWX 0–205).
+    pub compressed_air: f64,
+    /// The air model in effect.
+    pub model: AirModel,
+    /// The air aboard.
+    pub atmosphere: Atmosphere,
+    /// What the type-39 dial shows, 0..1 ([`Atmosphere::gauge`]: stock the CO2 level, the
+    /// packs the bottled oxygen used).
+    pub air_gauge: f64,
+    /// How bad the air is ([`Atmosphere::distress`]: 0 none, 1 men collapse).
+    pub distress: f64,
+    /// Range left at the current engine output on the diesels (m), if known.
+    pub range: Option<f64>,
+}
+
+/// The view of unit `id`'s supplies (submarines; `None` for other units).
+pub fn view(state: &SimState, id: UnitId) -> Option<SuppliesView> {
+    let ClassParams::Submarine(p) = &state.class_of(id).params else {
+        return None;
+    };
+    let row = state.supplies.row(id);
+    let model = state.tuning.air;
+    let v = state.physics.throttle(id).abs() * p.ship.max_speed();
+    let range = fuel::range_at(&p.range_surfaced, v).map(|r| r * row.fuel);
+    Some(SuppliesView {
+        fuel: row.fuel,
+        compressed_air: state.physics.air(id),
+        model,
+        atmosphere: row.air,
+        air_gauge: row.air.gauge(model),
+        distress: row.air.distress(model),
+        range,
+    })
+}
+
+/// Fills fuel, HP air, the bottles and the battery and vents the boat (back in base, or a
+/// supply ship alongside).
+pub fn replenish(state: &mut SimState, id: UnitId) {
+    let row = state.supplies.row_mut(id);
+    row.fuel = 1.0;
+    row.air = Atmosphere::default();
+    state.physics.set_air(id, 1.0);
+    state.physics.set_battery(id, 1.0);
+}
+
+/// One tick for every live submarine (after the crew moved; reads the tick's events from
+/// `first` on): fuel burnt, HP air for torpedo launches and diesel starts, the air
+/// breathed or vented and its effects on the crew.
+pub(crate) fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
+    let tick_events = events.get(first..).unwrap_or(&[]);
+    for id in state.ids() {
+        let info = &state.units[id.index()];
+        if !info.alive || info.kind != UnitKind::Submarine {
+            continue;
+        }
+        let ClassParams::Submarine(p) = &state.class_of(id).params else {
+            continue;
+        };
+        let p = p.clone();
+        burn_fuel(state, id, &p);
+        use_air(state, id, tick_events);
+        breathe(state, id, &p);
+    }
+}
+
+/// Fuel: the diesels' propulsion by the range table, plus a charging diesel.
+fn burn_fuel(state: &mut SimState, id: UnitId, p: &SubmarineParams) {
+    if !state.realism.limited_fuel || !state.physics.diesels_running(id) {
+        return;
+    }
+    let throttle = state.physics.throttle(id).abs();
+    let v = if state.physics.snorkelling(id) {
+        let u = throttle
+            * p.electric
+                .max_speed
+                .min(crate::physics::vertical::SNORKEL_MAX_SPEED);
+        fuel::snorkel_equivalent(p, u)
+    } else {
+        throttle * p.ship.max_speed()
+    };
+    let mut rate = fuel::burn_rate(&p.range_surfaced, p.ship.max_speed(), v);
+    if state.physics.battery(id) < 1.0 {
+        rate += fuel::charge_rate(&p.range_surfaced);
+    }
+    let row = state.supplies.row_mut(id);
+    row.fuel = (row.fuel - rate * DT).max(0.0);
+}
+
+/// HP air for the tick's torpedo launches and a diesel start.
+fn use_air(state: &mut SimState, id: UnitId, events: &[SimEvent]) {
+    let diesels = state.physics.diesels_running(id);
+    let row = state.supplies.row_mut(id);
+    let started = diesels && !row.diesels && row.seen;
+    row.diesels = diesels;
+    row.seen = true;
+    if !state.realism.limited_compressed_air {
+        return;
+    }
+    let launches = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::TorpedoFired { shooter, .. } if shooter == id))
+        .count();
+    let used = launches as f64 * TORPEDO_AIR + if started { DIESEL_START_AIR } else { 0.0 };
+    if used > 0.0 {
+        let air = state.physics.air(id);
+        state.physics.set_air(id, air - used);
+    }
+}
+
+/// The air: vented surfaced or on the snorkel, breathed submerged; distress tires the crew
+/// and finally costs men.
+fn breathe(state: &mut SimState, id: UnitId, p: &SubmarineParams) {
+    let model = state.tuning.air;
+    let body = &state.bodies[id.index()];
+    let fresh = SubmarineParams::surfaced(body) || state.physics.snorkelling(id);
+    let mut air = state.supplies.row(id).air;
+    if fresh {
+        air.vent(DT);
+    } else if state.realism.limited_o2 {
+        air.breathe(model, atmosphere::breathing(&work(state, id, p)), DT);
+    }
+    state.supplies.row_mut(id).air = air;
+    let distress = air.distress(model);
+    if distress > 0.0 {
+        crew_distress(state, id, distress);
+    }
+}
+
+/// What the crew is doing, for the breathing rate.
+fn work(state: &SimState, id: UnitId, p: &SubmarineParams) -> atmosphere::Work {
+    let men = state.crew.get(id).map(|c| {
+        c.members
+            .iter()
+            .filter(|m| m.alive() && m.compartment.is_some())
+            .count() as f64
+    });
+    let reloading = state
+        .weapons
+        .tubes(id)
+        .iter()
+        .any(|t| t.reload_seconds > 0.0);
+    let repairing = state.damage.flooding(id) > 0.0
+        || BoatSystem::ALL
+            .iter()
+            .any(|&s| state.damage.system_health(id, s) < 1.0);
+    atmosphere::Work {
+        men,
+        submerged_mass: p.submerged_mass,
+        reloading,
+        repairing,
+        silent: state.sensors.acoustic.silent_running(id),
+    }
+}
+
+/// Foul air: every man aboard tires faster ([`atmosphere::DISTRESS_FATIGUE`] × the
+/// distress up to 1); from distress 1 men collapse ([`atmosphere::LOSS_RATE`] per hour ×
+/// the distress, each collapse [`atmosphere::LOSS_DAMAGE`] of his hit points).
+fn crew_distress(state: &mut SimState, id: UnitId, distress: f64) {
+    let (seed, tick) = (state.seed, state.tick);
+    let Some(crew) = state.crew.get_mut(id) else {
+        return;
+    };
+    let tire = atmosphere::DISTRESS_FATIGUE * distress.min(1.0) * DT / 3600.0;
+    let collapse = if distress >= 1.0 {
+        atmosphere::LOSS_RATE * distress * DT / 3600.0
+    } else {
+        0.0
+    };
+    let mut losses = Vec::new();
+    for (k, m) in crew.members.iter_mut().enumerate() {
+        if !m.alive() || m.compartment.is_none() {
+            continue;
+        }
+        let rank = crew.rules.rank(m.grade);
+        let span = (rank.fatigue_max - rank.fatigue_min).max(0.0);
+        m.fatigue = (m.fatigue + tire * span).min(rank.fatigue_max.max(rank.fatigue_min));
+        if collapse > 0.0 && unit_random(seed, tick, id, 0xA1F0_0000 ^ k as u64) < collapse {
+            losses.push((k, atmosphere::LOSS_DAMAGE * rank.hit_points));
+        }
+    }
+    for (k, damage) in losses {
+        if let Ok(k) = u16::try_from(k) {
+            crew.wound(k, damage);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Body, UnitClass};
+
+    #[test]
+    fn rows_default_to_full() {
+        let mut s = SuppliesState::default();
+        let id = UnitId(3);
+        assert_eq!(s.fuel(id), 1.0);
+        assert!(!s.out_of_fuel(id));
+        s.set_fuel(id, -1.0);
+        assert!(s.out_of_fuel(id));
+        assert_eq!(s.fuel(UnitId(1)), 1.0);
+        assert_eq!(s.atmosphere(id), Atmosphere::default());
+    }
+
+    #[test]
+    fn torpedo_launches_take_air_when_limited() {
+        let mut s = SimState::new(1);
+        let class = s.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let id = s.spawn(
+            "u",
+            UnitKind::Submarine,
+            crate::Side::Axis,
+            class,
+            true,
+            Body::default(),
+        );
+        let fired = |tube| SimEvent {
+            tick: s.tick,
+            kind: SimEventKind::TorpedoFired {
+                shooter: id,
+                torpedo: UnitId(9),
+                tube,
+            },
+        };
+        let events = [fired(0), fired(1)];
+        s.realism.limited_compressed_air = false;
+        update(&mut s, 0, &events);
+        assert_eq!(s.physics.air(id), 1.0);
+        s.realism.limited_compressed_air = true;
+        update(&mut s, 0, &events);
+        assert!((s.physics.air(id) - (1.0 - 2.0 * TORPEDO_AIR)).abs() < 1e-12);
+        replenish(&mut s, id);
+        assert_eq!(s.physics.air(id), 1.0);
+    }
+}

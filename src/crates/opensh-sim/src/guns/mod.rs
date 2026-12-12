@@ -22,6 +22,7 @@
 
 pub mod ballistics;
 pub mod data;
+pub mod manning;
 pub mod stock;
 
 use std::sync::Arc;
@@ -30,6 +31,7 @@ use glam::DVec3;
 use opensh_vfs::Vfs;
 
 pub use data::{AmmoDamage, AmmoKind, GunLibrary, GunParams, GunRole};
+pub use manning::{StormLimit, deck_too_rough, guns_too_rough, storm_limit};
 
 use crate::command::{Command, Order};
 use crate::crew::{Compartment, CrewCommand, System};
@@ -148,6 +150,9 @@ pub struct Mount {
     bias: f64,
     /// Rounds fired in total.
     pub fired: u32,
+    /// The kind of round in the breech (or the clip): a round of another kind first costs
+    /// one reload cycle ([`Mount::change_ammo`]). `None` before the first round.
+    loaded_kind: Option<AmmoKind>,
 }
 
 impl Mount {
@@ -162,7 +167,31 @@ impl Mount {
             train: 0.0,
             bias: 0.0,
             fired: 0,
+            loaded_kind: None,
             gun,
+        }
+    }
+
+    /// One reload cycle of the gun (s): the clip reload (a one-round clip: the round time).
+    fn reload_cycle(&self) -> f64 {
+        if self.gun.clip <= 1 {
+            self.gun.reload.max(self.gun.round_interval)
+        } else {
+            self.gun.round_interval + self.gun.reload
+        }
+    }
+
+    /// Changes the round in the breech to `kind`: one reload cycle before the first round
+    /// of the new kind (the owner, 2026-12-12, from play); nothing if it is already that
+    /// kind or nothing is loaded yet.
+    fn change_ammo(&mut self, kind: AmmoKind) {
+        match self.loaded_kind {
+            Some(k) if k != kind => {
+                self.cooldown = self.cooldown.max(0.0) + self.reload_cycle();
+                self.in_clip = self.gun.clip.max(1);
+                self.loaded_kind = Some(kind);
+            }
+            _ => {}
         }
     }
 
@@ -232,6 +261,8 @@ struct Row {
     /// A dive waiting for the gun crews to get below: when, and the orders.
     clearing: Option<(Tick, Vec<Command>)>,
     player: bool,
+    /// The boat's storm limit (`StormConditions`), read by [`equip`].
+    storm: Option<StormLimit>,
 }
 
 /// Gun table: one row per unit, plus the shells in flight.
@@ -339,7 +370,8 @@ pub const DECK_CLEAR: f64 = 15.0;
 pub const FLAK_CLEAR: f64 = 8.0;
 /// Both stations manned (s). *Guess.*
 pub const BOTH_CLEAR: f64 = 20.0;
-/// Rough-sea limit: no gunnery at or above this WMO sea state (the crew rule's
+/// Rough-sea limit for manning the guns when the boat's storm limit or the wind is not
+/// known ([`guns_too_rough`]): at or above this WMO sea state (the crew rule's
 /// `crew::model::ROUGH_SEA_STATE`; manual: guns only in good weather).
 pub const GUN_SEA_LIMIT: f64 = crate::crew::model::ROUGH_SEA_STATE;
 /// Range at which a boat's deck gun opens fire at will (m). *Guess* (historical gun
@@ -354,6 +386,14 @@ pub const LAY_TIME: f64 = 5.0;
 pub const RANGE_ESTIMATE_ERROR: f64 = 0.05;
 /// Height above the waterline aimed at (m; gunners aimed at the waterline). *Guess.*
 pub const AIM_HEIGHT: f64 = 0.5;
+/// Height above the waterline at which AI guns lay on a surfaced boat (m): the tower,
+/// most of what a boat shows above the sea. *Guess.*
+pub const BOAT_AIM_HEIGHT: f64 = 1.5;
+/// Error in elevation of an AI gun's laying (σ, radians, × the crew factor
+/// [`skill_error_factor`]): the vertical spread at the target is this × the range (about
+/// 1.4 m at 900 m). *Guess* (a layer's error of about a mil); the range error alone gives
+/// almost none on a flat trajectory.
+pub const AI_ELEVATION_ERROR: f64 = 0.0015;
 /// Hits down to this depth below the waterline count (m; a round short by a little
 /// strikes the hull under water). *Guess.*
 pub const UNDERWATER_HIT: f64 = 1.0;
@@ -554,6 +594,8 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     type FitKey = (String, Option<String>);
     let mut fits: std::collections::HashMap<FitKey, Vec<Arc<GunParams>>> =
         std::collections::HashMap::new();
+    let mut storms: std::collections::HashMap<String, Option<StormLimit>> =
+        std::collections::HashMap::new();
     for &id in ids {
         if !matches!(
             state.units[id.index()].kind,
@@ -561,13 +603,22 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         ) {
             continue;
         }
-        let model = &state.class_of(id).model;
+        let model = state.class_of(id).model.clone();
+        let model = &model;
         let loadout = state.units[id.index()].loadout.clone();
         let guns = fits
             .entry((model.clone(), loadout.clone()))
             .or_insert_with(|| lib.unit_guns(vfs, model, date, loadout.as_deref()))
             .clone();
         state.guns.set_mounts(id, guns);
+        if state.units[id.index()].kind == UnitKind::Submarine {
+            let storm = *storms
+                .entry(model.clone())
+                .or_insert_with(|| manning::load_storm_limit(vfs, model));
+            if let Some(r) = state.guns.rows.get_mut(id.index()) {
+                r.storm = storm;
+            }
+        }
         // The player's guns are stocked from `Basic.cfg` ([`stock`]).
         if state.units[id.index()].player && state.units[id.index()].kind == UnitKind::Submarine {
             stock::stock_player(vfs, state, id, date);
@@ -600,8 +651,16 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
                 .bodies
                 .get(id.index())
                 .is_some_and(SubmarineParams::surfaced);
+            // Above the boat's storm limit the crew will not man the guns (one cutoff, no
+            // gradual penalty; the owner, 2026-12-12, from play); men already at the guns
+            // stay ([`usable`]).
+            let rough = manned && guns_too_rough(state, id);
+            if rough {
+                tracing::debug!(?id, ?station, "too rough to man the guns");
+            }
             if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.manned[station.index()] = manned && surfaced;
+                let was = r.manned[station.index()];
+                r.manned[station.index()] = manned && surfaced && (!rough || was);
             }
         }
         GunCommand::Target { station, target } => {
@@ -617,6 +676,17 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         GunCommand::Ammo { station, ammo } => {
             if let Some(r) = state.guns.rows.get_mut(id.index()) {
                 r.ammo[station.index()] = Some(ammo);
+                for m in r.mounts.iter_mut().filter(|m| m.station == station) {
+                    let has = m
+                        .gun
+                        .ammo
+                        .iter()
+                        .zip(&m.ammo)
+                        .any(|(a, &n)| a.kind == ammo && n > 0);
+                    if has {
+                        m.change_ammo(ammo);
+                    }
+                }
             }
         }
     }
@@ -643,8 +713,9 @@ fn sea_state(state: &SimState) -> f64 {
         .unwrap_or(state.sensors.environment.sea_state)
 }
 
-/// Whether a station can fire now: alive, a boat surfaced, manned, sea below the limit,
-/// no dive waiting.
+/// Whether a station can fire now: alive, a boat surfaced, manned, no dive waiting. The
+/// sea limit applies when the guns are manned ([`guns_too_rough`]): a crew at the guns
+/// stays and fires (the owner, 2026-12-12, from play: crews are not washed off).
 fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool {
     let info = &state.units[id.index()];
     if !info.alive {
@@ -656,9 +727,7 @@ fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool {
     }
     match info.kind {
         UnitKind::Submarine => {
-            SubmarineParams::surfaced(&state.bodies[id.index()])
-                && sea_state(state) < GUN_SEA_LIMIT
-                && manned(state, id, station)
+            SubmarineParams::surfaced(&state.bodies[id.index()]) && manned(state, id, station)
         }
         UnitKind::Ship => manned(state, id, station),
         UnitKind::Aircraft => true,
@@ -783,14 +852,16 @@ fn nearest(state: &SimState, me: DVec3, ids: impl Iterator<Item = UnitId>) -> Op
 /// given. Runs before the orders are applied.
 pub fn defer_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
-    // Release dives whose deck is clear.
+    // Release dives whose deck is clear (after the loop below: men who cannot get below,
+    // the wounded and the dead, are left on deck rather than holding the boat up).
+    let mut released = Vec::new();
     for i in 0..state.guns.rows.len() {
         if let Some((until, _)) = &state.guns.rows[i].clearing
             && tick.0 >= until.0
         {
             let (_, cmds) = state.guns.rows[i].clearing.take().expect("clearing");
             let unit = UnitId(i as u32);
-            orders.extend(cmds.into_iter().map(|command| Order { unit, command }));
+            released.extend(cmds.into_iter().map(|command| Order { unit, command }));
         }
     }
     let mut k = 0;
@@ -858,6 +929,7 @@ pub fn defer_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut V
             },
         });
     }
+    orders.extend(released);
 }
 
 /// Whether men are at a station of a boat (crew model: anyone in the compartment; else the
@@ -1049,10 +1121,17 @@ fn fire_round(
     let Some(slot) = pick_ammo(state, id, m, t) else {
         return false;
     };
+    // A round of another kind than the one in the breech (the ordered kind ran out, or
+    // the first round after an order): one reload cycle first.
+    let kind = m.gun.ammo[slot].kind;
+    if m.loaded_kind.is_some_and(|k| k != kind) {
+        state.guns.rows[i].mounts[mi].change_ammo(kind);
+        return false;
+    }
+    let m = &state.guns.rows[i].mounts[mi];
     let gun = m.gun.clone();
     let shell = gun.ammo[slot].shell.clone();
     let damage = shell.as_ref().map_or(AmmoDamage::SMALL, |s| s.damage);
-    let kind = gun.ammo[slot].kind;
     let body = state.bodies[i];
     let tb = state.bodies[t.index()];
     let origin = if state.units[i].kind == UnitKind::Aircraft {
@@ -1138,7 +1217,19 @@ fn fire_round(
         let m = &mut state.guns.rows[i].mounts[mi];
         let along = m.bias + normal(rnd(0), rnd(1)) * sigma.along;
         m.bias *= 0.5;
-        let z = AIM_HEIGHT + along * traj.descent.tan();
+        // AI guns on a surfaced boat lay on its tower with an error in elevation.
+        let z = match ai_class {
+            Some(_) if target_kind == UnitKind::Submarine => {
+                let skill = state.asw.rows.get(i).map_or(0.7, |r| r.skill.0);
+                BOAT_AIM_HEIGHT
+                    + along * traj.descent.tan()
+                    + normal(rnd(4), rnd(5))
+                        * AI_ELEVATION_ERROR
+                        * skill_error_factor(skill)
+                        * range
+            }
+            _ => AIM_HEIGHT + along * traj.descent.tan(),
+        };
         let hull = state.damage.hull(t);
         let (l, b) = state.class_of(t).length_beam();
         let aspect = (crate::air::flight::bearing(origin, future) - tb.heading)
@@ -1185,6 +1276,7 @@ fn fire_round(
     let m = &mut state.guns.rows[i].mounts[mi];
     m.ammo[slot] -= 1;
     m.fired += 1;
+    m.loaded_kind = Some(kind);
     m.in_clip = m.in_clip.saturating_sub(1);
     if m.in_clip == 0 {
         m.in_clip = m.gun.clip.max(1);
@@ -1260,9 +1352,7 @@ fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 let d = hole_diameter(calibre, s.ammo, &s.damage);
                 let area = std::f64::consts::PI * d * d / 4.0;
                 crate::damage::shell_hit(state, t, point, charge, area, events);
-                if local.y > BOAT_DECK {
-                    wound_deck_crew(state, t, s.effect, k as u64);
-                }
+                wound_crew(state, t, point, s.effect, k as u64);
             }
             (ShellOutcome::Aircraft, Some(t)) if state.units[t.index()].alive => {
                 let position = state.bodies[t.index()].position;
@@ -1294,13 +1384,28 @@ fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
     }
 }
 
-/// A hit on a surfaced boat's tower may wound a man on deck (bridge watch or gun crews).
-fn wound_deck_crew(state: &mut SimState, t: UnitId, effect: f64, salt: u64) {
+/// A hit on a surfaced boat may wound a man where it strikes: on the tower the bridge
+/// watch and the flak crews, on the casing the deck-gun crew, through the pressure hull
+/// (below [`crate::damage::SHELL_WATERLINE_BAND`]) the men in that compartment.
+fn wound_crew(state: &mut SimState, t: UnitId, point: DVec3, effect: f64, salt: u64) {
     if state.units[t.index()].kind != UnitKind::Submarine
         || !SubmarineParams::surfaced(&state.bodies[t.index()])
     {
         return;
     }
+    let places: Vec<Compartment> = if point.y > BOAT_DECK {
+        vec![Compartment::Bridge, Compartment::Flak]
+    } else if point.y >= crate::damage::SHELL_WATERLINE_BAND {
+        vec![Compartment::DeckGun]
+    } else if effect < state.damage.hull_armour(t) {
+        // Short of the hull's armour: nobody inside is hurt.
+        Vec::new()
+    } else {
+        crate::damage::boat_compartment(state, t, point)
+            .and_then(crate::damage::equipment::location_of_hull)
+            .into_iter()
+            .collect()
+    };
     let tick = state.tick;
     let seed = state.seed;
     let Some(crew) = state.crew.get_mut(t) else {
@@ -1310,13 +1415,13 @@ fn wound_deck_crew(state: &mut SimState, t: UnitId, effect: f64, salt: u64) {
     if unit_random(seed, tick, t, 0x6D_0000 + salt) >= chance {
         return;
     }
-    let on_deck: Vec<u16> = [Compartment::Bridge, Compartment::DeckGun, Compartment::Flak]
+    let men: Vec<u16> = places
         .into_iter()
         .flat_map(|c| crew.members_in(c))
         .collect();
-    if on_deck.is_empty() {
+    if men.is_empty() {
         return;
     }
-    let pick = (unit_random(seed, tick, t, 0x6E_0000 + salt) * on_deck.len() as f64) as usize;
-    let _ = crew.wound(on_deck[pick.min(on_deck.len() - 1)], WOUND_DAMAGE);
+    let pick = (unit_random(seed, tick, t, 0x6E_0000 + salt) * men.len() as f64) as usize;
+    let _ = crew.wound(men[pick.min(men.len() - 1)], WOUND_DAMAGE);
 }

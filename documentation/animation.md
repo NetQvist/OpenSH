@@ -7,10 +7,10 @@ Keyframe animation of model nodes from the original data's controller tracks. Da
 instance map), `opensh-viewer/src/anim.rs` (playback). Frame conversion only in
 `opensh-assets::frame` (ADR 0011); time and determinism per ADR 0013.
 
-Status: **v1** — node transform clips play (gun traverse and elevation, crew-figure transforms
-where their nodes are in the model). Vertex-morph tracks are parsed and kept but **not played**
-(their packed per-vertex data is not decoded yet). Clips are not yet driven by simulation values
-(that comes with the simulation; the mapping is in place: `Driver::time_for`).
+Status: **v1** — node transform clips play (gun traverse and elevation). Crew figures
+(below) play their station's idle loop, including the body's vertex morph (decoded and baked;
+other morph tracks are parsed and kept but not played). Gun crews follow their gun's lay
+through `Driver::time_for`.
 
 ## Data model (`opensh_assets::anim`)
 
@@ -84,12 +84,84 @@ Headless example (Type VIIC 1941, deck gun turned a quarter of the way round):
 cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Submarine/NSS_Uboat7c/NSS_Uboat7c.dat --date 19410601 --anim 88mm_UDeck_Gun_High_oriz --anim-time 0.5 --screenshot ../tools/local/render/anim.png
 ```
 
+## Crew figures (`opensh_assets::crew`)
+
+A figure is assembled from the crew data (`notes/content/interior-and-crew.md`, "Crew
+figures"): the body mesh, a head at the body's `01_DMY_Head`, headgear at `01_DMY_Helmet`
+(the officer's cap or the sailor's sidecap; the headset instead at the radio and sonar
+posts), binoculars at `DMY_Binocular01` / `DMY_HBinocular01` when the station's clip uses
+them. Skins by index: the body's untextured materials take the set's
+`0n_<OFF|POS>_Body01_D` (index wrapped to the skins present), the neck (`Gat`) the head's
+skin, the rank patches (`Rank_Deco`) the rank atlas `Rank_Deco_ND`; heads and caps their
+folder's `_D` texture. The crew materials' `selfillu` maps are bump maps, not light maps:
+dropped (with the colour tint `ModelBuilder` gives a light-mapped material on a mesh
+without the map's UVs). Clips are bound without the rest correction of "Loading and
+binding": a crew clip's transform tracks rest at the clip's first pose, not at the body
+file's T-pose sockets.
+
+| Type | Meaning |
+|------|---------|
+| `CrewLook { set, head, body, skin, helmet, grade, qualification }` | One man's look (from a roster section, `default_for`, or `default_from` the roster: an empty station takes the look of a rostered man of its kind, so the set's headgear shows; `Grad` 0–8 and `Qualification0` pick the rank patches). |
+| `RosterMan`, `roster`, `read_roster`, `roster_label`, `roster_path` | The crew configs (`Cfg/crew_config_<II/VII/IX/XXI>_<n>.cfg`): type (0 sailor, 1 petty officer, 2 officer), compartment, look. Names are never read. |
+| `Station` | What a socket is for (`Chief`, `HelmAft`, `HelmFore`, `Navigator`, `Pump`, `Weapons`, `Radio`, `Sonar`, `Lookout`, `WatchOfficer`, `DeckGun`, `Flak`), its compartment and whether an officer stands there. |
+| `CrewSocket { node, name, station, alternate, graph, clip }` | A `DMY_Soclu_*` node of a model (`Model::crew_sockets`, filled while building any model): its state graph or `ExtAnimCtl` clip. `alternate`: a second set at the same places (`POSR_*`, `UZOR`), never manned. |
+| `assign(sockets, roster, fill)` | Which man stands where: officers by rank first, then men of the socket's compartment; `fill` sockets nobody is rostered for get a default look. |
+| `BodyMorph`, `BodyRest`, `BodyFrame`, `BakedClip` | The body's vertex morph decoded (`notes/formats/anm.md`, "Vertex morph data": dense or masked frames, i16 × scale + offset) and baked at 12 frames/s (at most 64 frames) as the stored positions quantised to 16 bits over the clip's bounds; `BodyRest` maps them onto the built body mesh and recomputes the normals (`mesh_for`). |
+| `graph::StateGraph`, `GraphRunner` | A station's `StateMachineClass` decoded (`notes/formats/controllers.md`) and run: event branches every update, polled branches when the queued clips have played, branches without clips followed at once (at most 16 a step). `reachable_clips` gives the clips of branches the runner can take (harbour states and unmodelled conditions left out): those are baked. |
+| `CrewCues { state, orders, shock, collision, speaking }` | What the crew reacts to: `UboatState` (`BoatState`), acknowledged orders under the graphs' names (`Order X`, groups `AnyManeuver`, …, rudder value for `OrderPositiveVal/NegativeVal`), a shock strength for `OnHitGreaterThan`, a collision, who speaks (`IsTalking`, `HasExtMsg`, the mouth). Orders, shock and collision are events: one update. |
+| `face::FaceRig`, `FaceState` | A head's face morphs (`notes/formats/anm.md`, "Face clips"): expression with open/closed eyes (blinks at the head's `FacialExpression` timing), mouth shapes of the speech set; `mesh(state)` the posed face. |
+| `lips::LipTable`, `mouth_at`, `envelope` | The lip-sync tables (`Phrases_Voice_<n>.dat`, folder from `Cfg/Localization.cfg`) as (time, shape) keys per phrase stem; the mouth between two shapes at a time. Without a phrase: a level from the voice line's loudness (`envelope`, `MouthPose::from_level`). |
+| `ranks::RankTable` | `Ranks.ini`: the rank and qualification cells cut from the rank atlas into the patch texture the `Rank_Deco` material shows (officer, petty officer, seaman insignia by grade; the qualification; decorations are not given in the rosters). |
+| `CrewKit` | Caches: parts, state graphs (`data/Library/*.dat` holding `StateMachineClass`), figures per (look, gear), baked clips, face rigs, rank textures. `crew_for(vfs, cache, model, roster, fill)` / `crew_on(.., sockets, ..)` give a `CrewSet`; `bytes()` its CPU memory. |
+| `CrewFigure`, `CrewSet` | Per figure: socket, station, look, model, its clips, graph runner. `update(time, cues, value)` runs the graph (or loops the idle clips without a graph; a gun crew's clip at the gun's value; the loader's `…_fire` clip at the seconds since the shot), cross-fades 0.25 s between clips (node transforms by scale/rotation/translation, the body by its positions), turns the figure for the bridge sweep (`StartRotate`, ±45°, about the socket's up axis) and sets the face. `part_transforms()`, `body_pose()` / `body_mesh()`, `face_state()`. |
+
+State graphs: a station's graph starts in its calm idle state and moves on the cues: the
+command room's men turn to the speaker on an order and answer it, switch to their alarmed
+idle when the boat is hunted (`Prey`), brace and stumble under depth charges
+(`ReadyForShake`, `OnHitGreaterThan`), the planesmen and helmsman turn their wheels with the
+rudder order's sign. Chat (`PlayMsg`, `PlayExtMsg`) and harbour states are not played; the
+game's own speech system says the reports. Faces follow the graph's `FacialChangeSet` /
+`LipsChangeSet`; a speaking man's mouth follows the lip-sync keys of the voice line, or its
+loudness. Gun crews have no graph: their `ExtAnimCtl` clip on the socket (`POS_88_vert`,
+`POS_AA_oriz`, ...) is set by the gun's elevation or bearing; the loader's firing cycle by
+the gun's last shot.
+
+Rendering: `opensh-render::import::CrewInstances` gives every figure its own body and face
+meshes, rewritten when the pose or face changes (`flush`, `Renderer::write_mesh`;
+`documentation/rendering.md`, "Interiors"); the game puts the room's crew in the interior
+(`opensh/src/interior.rs`) and the player boat's bridge watch and gun crews outside
+(`opensh/src/world/crew.rs`: surfaced only, as many per compartment as the simulation has
+men there, within 400 m of the camera, the figure at the camera hidden); the cues come from
+`opensh/src/world/crew/cues.rs`. Memory (stock, measured with `CrewKit::bytes`): a type VII
+command room's crew 21 MB (6 figures, 132 clips the graphs can reach, faces 1.7 MB); every
+room and boat of the set together 36 MB (was 360 MB with a mesh per baked frame). On the GPU
+one body and one face mesh per figure.
+
+Viewer: `--interior 7 --crew` (every station of the room), `--unit <boat> --crew` (bridge
+and gun crews), `--crew-time <s>` (the crew runs that long), `--crew-cue calm|alarm|shake|
+order|speak|fire`.
+
 ## Tests
 
 - Unit (`opensh-assets`): `frame::rotation_key` against node Euler angles; linear and held
   positions, short-arc slerp, pivots, duration/wrap/driver mapping, binding keys, hierarchy
   following an animated parent, rest-pose correction. `opensh-render` import: part → instance
   ranges and `update_desc`.
+- Unit (`opensh-assets::crew`): graph decoding and runner (events, idle loops, talking
+  waits, reproducible random branches), playback with cross-fades into an order, transform
+  and body blending, quantised poses and the rest remap, the loader's firing cycle, the
+  bridge sweep, masked morph frames, blinks and mouth shapes on a face, lip-sync keys and
+  the loudness envelope, rank cells and patch composition, socket → station mapping,
+  roster reading, assignment, morph decoding (with offset), baked-frame lookup.
+  `opensh` (`world::crew::cues`): order names, shocks and the boat-state decay.
+- Real data (`real_crew`, `#[ignore]`): every roster's looks assemble on stock/OAE/GWX
+  (623 / 619 / 619 men, 14 / 40 / 70 distinct looks), every boat's rooms and conning towers
+  have manned sockets with clips binding the figure, body morphs decode to a man-sized,
+  smooth shape, heads stay on the morphed necks over the idle loops of every command room;
+  every graph decodes and its reachable clips bind and carry bodies; every command-room
+  crew reacts to an alarm and a depth-charge shake; every head's face decodes (4
+  expressions, 4 speech sets, blinks and mouths of millimetres to centimetres) and the
+  lip-sync tables load (stock 12 tables, 12784 phrases).
 - Real data (`real_anim`, `#[ignore]`): every clip of stock/OAE/GWX loads and samples finite
   (427 / 576 / 504 clips), pivot rule and first keys vs rest, every unit's bindings pose
   finitely and start at rest, the VIIC deck gun turns 180° about the vertical at half its
@@ -97,7 +169,7 @@ cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Subma
 
 ## Not yet
 
-- Morph playback (decode the packed frames, then per-vertex blending on the GPU or CPU).
 - Kind-0 scalar tracks on lights (bound by no `AnimationObject`).
-- Driving clips from simulation values (`Driver`), crew characters and their state machines,
-  `MngExtAnim` semantics, blending between clips.
+- Walking between stations, `MngExtAnim` semantics; crews of other boats; the graphs'
+  camera, contact, timer and harbour conditions; eyeball targets (`EyeBall`).
+- Decorations on the rank patches (the rosters give none).

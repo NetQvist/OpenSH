@@ -51,7 +51,6 @@ impl Run {
             fire: &self.session.fire,
             attack: &self.session.attack,
             log: &self.session.log,
-            periscope_raised: true,
             night: false,
             chronometer: 0.0,
             orders: None,

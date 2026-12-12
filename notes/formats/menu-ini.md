@@ -172,6 +172,16 @@ the page id used in item ids (see below).
   - **5 Linear&rotation**: stretched like 2 and turned about the rect centre by a runtime
     angle: needles of gauges and chronometers, the volume knobs (57x57 crops); the angle
     comes from `cfg/Dials.cfg` (below) or the screen.
+- **Crops of several whole images** (Likely, 2026-12-12): `Crop i=0,0,4,4` (stock 69,
+  OAE 66, GWX 61) and `0,0,8,8` (16, 16, 8) select n×n copies of the image from the
+  origin, i.e. the texture repeats. Every one is on a one-colour swatch of 2×2 to 8×8
+  texels: `bkgr.tga` (4×4 black at alpha 0x80), `bb00.tga` (2×2 black, 0x7F), `bgr00.tga`
+  (2×2 white, 24-bit), GWX `bg-d.tga` (8×8 black, 0xCC): the message boxes' dark panels,
+  the contact dialog's box and answer bars, notepad backs. Read so (OpenSH stretches the
+  swatch over the rect, the same as repeating it); cut at the image edge instead, the
+  contact dialog's panel showed as a small square in its top-left corner. GWX also has
+  three odd crops with a size above 1 off the origin (`29,0,…`, `15.25,8.5,…`,
+  `0.63,0.21,10.1,0.2`): Unknown, not treated as repeats.
 - `MatFlags` (0x1 ×1449, 0x9, 0x21, 0x29, 0x64, ...) and `TexFmt` (0x9 ×1117, 0x5 ×599, 0xB, 0x29,
   0x2, ...) are bit-flag/format codes (probably texture load options: mipmaps, colour key,
   format). Unknown.
@@ -343,6 +353,30 @@ Semantics Unknown beyond names.
 - **GWX big compass overlays**: GWX nests `Group feedback` (1150,230 640x640) and `Large
   Compass` inside the bottom strip's `Group feedback`, far above the strip, without slide
   keys; read as overlays the strip opens on demand and hidden by default (Likely).
+- **GWX HUD strip pictures** (2026-12-12): two check boxes in `Group messages` carry the
+  strip's art: `Dials switch` (910x198, `CheckBoxWidth=910`, i.e. the box is the whole item)
+  with `gwx_dials_0`/`_1` (dark and lit faces of telegraph, rudder with `Hauptruder`, compass
+  ring and depth gauge, plus two small buttons; the dark one has a translucent band, alpha
+  105), and `Icons switch` (942x130) with `gwx_icons_0`/`_1` (the log's icon plate). Slots
+  `0,0,1,0 | 1,0,1,1` by (state, checked); slot 2 (normal, unchecked) is the lit picture,
+  as in the owner's side-by-side screenshot with GWX (2026-12-12). The dial groups
+  (`Throttle`, `Rudder`, `Heading`, `Depth 25/200`, in `Group feedback`, which comes first
+  in the file and so lies in front) draw their scale overlays (`*_m`, `*_s`) and needles
+  over that picture; `Rudder` has no face of its own. Tooltip string 5008. Confidence:
+  Likely. The strip's other backings `Bkgr block 1–4` use `BarBkgrTransp.tga` (4x4, 32-bit,
+  descriptor without alpha bits, every texel 0,0,0,0): transparent (observed: no box);
+  the 50 % dark panels are `bkgr.tga` (`Bkgr msgs`, `Bkgr dials`, `Bar dials`).
+- **32-bit TGAs without alpha bits** (census of all three sets, 2026-12-12): stock 2 (both
+  graded alpha), OAE 30 (13 all 255, 1 all 0, 16 graded), GWX 10 (2 all 255, 1 all 0, 7
+  graded). The interface decodes their fourth byte as alpha (`assets::decode_tga`); the
+  all-zero ones are the transparent dial-bar backings above. Likely.
+- **Anchoring at very wide aspects** (the owner's side-by-side screenshot with GWX,
+  2026-12-12, about 2576 px wide, measured): the bottom strip pieces (`Group messages`
+  394–1205, `Group feedback` 1154–1867) and the `Title` sit at the centred canvas's offset
+  (about 330 px); `Group shortcuts` (x −1) at the left edge; the chart tabs (`Charts`
+  1860–1921, nested in `Group messages`) and the chronometer `Dial` (1890–2207) at the
+  right edge, the sheets running off-screen so only their labelled left strips show. Read
+  as: pieces reaching a canvas edge stick to it, the rest move with the centred canvas.
 - **GWX renames** the observation periscope page `Page night periscope` (same page id
   0x2B) and its night lighting group `DimmedLight` (stock `RedLight`); the frame art is
   `Background` with a transparent lens as in OAE.
@@ -379,6 +413,20 @@ Semantics Unknown beyond names.
   buttons, the Radio rows, crewman detail texts, the title (string 18). Which items the
   at-sea screen shows is our reading of the observation (`notes/observed/stations.md`),
   Likely.
+- **Text of faded items** (Likely, 2026-12-12): a Button or Scroll text with its own
+  `StatesColors` and a `Color` alpha below 0xFF draws its text with the state colour's
+  alpha (`Color` fades the bitmap only). Stock items so: the contact dialog's three answer
+  lines (`0xFFFFFF32`) and its title (`0xFFFFFF00` scroll text), the HUD's time buttons
+  `Plus`, `Minus`, `Pause` (`0xFFFFFF32`; observed legible "+", "−", "P"), the help page's
+  and the in-game options' text buttons (`0xFFFFFF00`), the notepad labels below; the
+  officer-menu entries with alpha 0 are hidden by the HUD anyway.
+- **Contact dialog** (`Page layout` group `Group automatic target spotting`): see
+  `documentation/ui.md`, "Contact dialog"; no frame, and its full-screen `Bkgr capture`
+  is transparent in all three sets (no dimming).
+- **In-game options** (`Page Ingame Options`, 0x3D): `Dialog Box` with `Game options`
+  (title 3032, button `Reset default` = string 3034 "Reset default action"),
+  `Multiplayer options` (title 3033, check boxes 3030/3031), `Btn Ok` (12), `Btn Cancel`
+  (88). Unchanged in OAE; GWX makes the dialog smaller; the mods keep the string ids.
 - **Notepad labels**: the optics' `SolParams` rows `Ship`, `Range`, `Angle on bow`,
   `Speed` are Buttons with `Display=0`, a fully transparent `Color` and their own
   `StatesColors` (`0x111111FF`): the labels are drawn in the state colour alone (dark, as

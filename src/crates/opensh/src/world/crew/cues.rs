@@ -1,0 +1,366 @@
+//! What the player's crew reacts to (`documentation/animation.md`, "Crew figures"): the
+//! simulation's events and state turned into the [`CrewCues`] the stations' state graphs
+//! read. Orders are the acknowledged commands under the graphs' order names; shocks the
+//! depth charges, explosions and hits near the boat; the boat's state the graphs'
+//! `UboatState` (which sim state means which is our reading, `documentation/open-values.md`).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::DVec3;
+use opensh_assets::crew::{BoatState, CrewCues, CrewOrder, MouthPose, Speaking, Station, lips};
+use opensh_audio::speaker::SpeechPlayer;
+use opensh_sim::UnitId;
+use opensh_sim::command::{Command, EngineOrder};
+use opensh_sim::event::{SimEvent, SimEventKind};
+use opensh_sim::guns::GunCommand;
+use opensh_sim::snapshot::Snapshot;
+use opensh_vfs::Vfs;
+
+use crate::speech::Role;
+
+/// Seconds the boat counts as hunted after an alarm event (*guess*).
+pub const PREY_SECONDS: f64 = 120.0;
+/// Seconds the crew braces after a depth charge near the submerged boat (*guess*).
+pub const SHAKE_SECONDS: f64 = 20.0;
+/// Seconds of the damage reaction after a hit (*guess*).
+pub const DAMAGE_SECONDS: f64 = 5.0;
+/// Seconds the crew is on the attack after a torpedo shot (*guess*).
+pub const HUNTER_SECONDS: f64 = 30.0;
+/// A charge or explosion farther than this many times its lethal range shakes nobody
+/// (*guess*).
+const SHOCK_REACH: f64 = 3.0;
+
+/// The graphs' name for an acknowledged command, its group and value (rudder: negative to
+/// starboard, the graphs' `OrderNegativeVal Set_rudder` turns the wheel that way). `None`
+/// for commands no graph reacts to.
+pub fn order_of(command: &Command) -> Vec<CrewOrder> {
+    let one = |name: &str, group: &'static str, value: Option<f64>| {
+        vec![CrewOrder {
+            name: name.into(),
+            group,
+            value,
+        }]
+    };
+    match command {
+        Command::Telegraph(o) => {
+            let name = match o {
+                EngineOrder::FullAstern => "Back_full",
+                EngineOrder::HalfAstern => "Back_standard",
+                EngineOrder::SlowAstern => "Back_slow",
+                EngineOrder::Stop => "All_stop",
+                EngineOrder::Slow => "Ahead_slow",
+                EngineOrder::OneThird => "Ahead_one_third",
+                EngineOrder::Standard => "Ahead_standard",
+                EngineOrder::Full => "Ahead_full",
+                EngineOrder::Flank => "Ahead_flank",
+            };
+            one(name, "AnyManeuver", None)
+        }
+        Command::Speed(v) => one("Set_speed", "AnyManeuver", Some(*v)),
+        Command::Course(v) => one("Set_course", "AnyManeuver", Some(*v)),
+        Command::Rudder(v) if v.abs() < 0.5 => one("Rudder_amidship", "AnyManeuver", Some(0.0)),
+        Command::Rudder(v) => {
+            let mut out = one("Set_rudder", "AnyManeuver", Some(-*v));
+            if v.abs() >= 30.0 {
+                let hard = if *v > 0.0 {
+                    "Rudder_hard_to_starboard"
+                } else {
+                    "Rudder_hard_to_port"
+                };
+                out.extend(one(hard, "AnyManeuver", None));
+            }
+            out
+        }
+        Command::Depth(d) if *d <= 0.5 => one("Surface", "AnyManeuver", Some(*d)),
+        Command::Depth(d) => one("Set_depth", "AnyManeuver", Some(*d)),
+        Command::CrashDive => one("Crash_dive", "AnyManeuver", None),
+        Command::Snorkel(true) => one("Snorkel_depth", "AnyManeuver", None),
+        Command::SilentRunning(true) => one("Rig_for_silent_running", "AnyManeuver", None),
+        Command::Fire { .. } => one("Fire", "AnyWeapons", None),
+        Command::Guns(GunCommand::Man { .. }) => {
+            one("Man_the_deck_and_flak_guns", "AnyWeapons", None)
+        }
+        Command::Guns(_) => one("Guns", "AnyWeapons", None),
+        Command::SonarPing { .. } => one("Ping", "AnySonar", None),
+        _ => Vec::new(),
+    }
+}
+
+/// Tracks the player's boat for its crew: collects the events of a frame and keeps the
+/// times that make the boat's state.
+#[derive(Debug, Clone, Default)]
+pub struct CueTracker {
+    /// Running time (seconds).
+    time: f64,
+    last_alarm: Option<f64>,
+    last_charge: Option<f64>,
+    last_damage: Option<f64>,
+    last_torpedo: Option<f64>,
+    /// This frame's events.
+    orders: Vec<CrewOrder>,
+    shock: Option<f32>,
+    collision: bool,
+    /// Time of each gun mount's last shot (the player's mounts).
+    shots: HashMap<u8, f64>,
+}
+
+impl CueTracker {
+    /// An empty tracker.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Takes in a batch of simulation events (`player`: the player's boat, its position).
+    pub fn on_events(&mut self, events: &[SimEvent], player: Option<(UnitId, DVec3)>) {
+        let Some((me, at)) = player else { return };
+        let now = self.time;
+        let shock = |position: DVec3, range: f64| -> Option<f32> {
+            let reach = range.max(1.0) * SHOCK_REACH;
+            let d = position.distance(at);
+            (d < reach).then(|| (100.0 * (1.0 - d / reach)) as f32)
+        };
+        for e in events {
+            let mut hit = None;
+            match &e.kind {
+                SimEventKind::OrderAcknowledged { unit, command } if *unit == me => {
+                    self.orders.extend(order_of(command));
+                }
+                SimEventKind::DepthChargeDetonated {
+                    position, range, ..
+                } => {
+                    hit = shock(*position, *range);
+                    if hit.is_some() {
+                        self.last_charge = Some(now);
+                        self.last_alarm = Some(now);
+                    }
+                }
+                SimEventKind::Explosion { position, strength } => {
+                    hit = shock(*position, strength.sqrt().max(5.0));
+                }
+                SimEventKind::TorpedoHit { target, .. }
+                | SimEventKind::ShellHit { target, .. }
+                | SimEventKind::StoreHit { target, .. }
+                    if *target == me =>
+                {
+                    hit = Some(100.0);
+                    self.last_damage = Some(now);
+                    self.last_alarm = Some(now);
+                }
+                SimEventKind::Damaged { unit, .. } if *unit == me => {
+                    self.last_damage = Some(now);
+                }
+                SimEventKind::Collision { a, b, .. } if *a == me || *b == me => {
+                    self.collision = true;
+                    hit = Some(50.0);
+                }
+                SimEventKind::Pinged { target, .. } if *target == me => {
+                    self.last_alarm = Some(now);
+                }
+                SimEventKind::AircraftAttacking { target, .. } if *target == me => {
+                    self.last_alarm = Some(now);
+                }
+                SimEventKind::DepthChargesInWater { .. } => self.last_alarm = Some(now),
+                SimEventKind::TorpedoFired { shooter, .. } if *shooter == me => {
+                    self.last_torpedo = Some(now);
+                }
+                SimEventKind::GunFired { unit, mount, .. } if *unit == me => {
+                    self.shots.insert(*mount, now);
+                }
+                _ => {}
+            }
+            if let Some(h) = hit {
+                self.shock = Some(self.shock.map_or(h, |s| s.max(h)));
+            }
+        }
+    }
+
+    /// Seconds since mount `mount`'s last shot (`None` before the first).
+    pub fn since_shot(&self, mount: u8) -> Option<f32> {
+        self.shots.get(&mount).map(|t| (self.time - t) as f32)
+    }
+
+    /// The boat's state for the graphs.
+    pub fn state(&self, surfaced: bool, crash_diving: bool) -> BoatState {
+        let within = |t: Option<f64>, s: f64| t.is_some_and(|t| self.time - t <= s);
+        if within(self.last_damage, DAMAGE_SECONDS) {
+            BoatState::TakingDamage
+        } else if !surfaced && within(self.last_charge, SHAKE_SECONDS) {
+            BoatState::ReadyForShake
+        } else if crash_diving || within(self.last_alarm, PREY_SECONDS) {
+            BoatState::Prey
+        } else if within(self.last_torpedo, HUNTER_SECONDS) {
+            BoatState::Hunter
+        } else {
+            BoatState::Stalker
+        }
+    }
+
+    /// Advances the clock by `dt` and hands out this frame's cues (the events collected
+    /// since the last call, the boat's state, who speaks).
+    pub fn frame(&mut self, dt: f64, snap: &Snapshot, speaking: Vec<Speaking>) -> CrewCues {
+        if dt.is_finite() {
+            self.time += dt.clamp(0.0, 1.0);
+        }
+        let (surfaced, crash) = snap
+            .player
+            .as_ref()
+            .map_or((true, false), |p| (p.surfaced, p.crash_diving));
+        CrewCues {
+            state: self.state(surfaced, crash),
+            orders: std::mem::take(&mut self.orders),
+            shock: self.shock.take(),
+            collision: std::mem::take(&mut self.collision),
+            speaking,
+        }
+    }
+
+    /// Advances the clock only (tests).
+    #[cfg(test)]
+    fn advance(&mut self, dt: f64) {
+        self.time += dt;
+    }
+}
+
+/// The station a speaking officer stands at.
+pub fn station_of(role: Role) -> Station {
+    match role {
+        Role::ChiefEngineer => Station::Chief,
+        Role::Navigator => Station::Navigator,
+        Role::RadioMan => Station::Radio,
+        Role::SoundMan => Station::Sonar,
+        Role::WatchOfficer => Station::WatchOfficer,
+        Role::WeaponsOfficer => Station::Weapons,
+    }
+}
+
+/// The speakers' mouths: the lip-sync keys of the voice line said (per speech folder and
+/// voice set, read once), else the line's loudness (`opensh_assets::crew::lips`).
+#[derive(Debug, Default)]
+pub struct SpeechLips {
+    tables: HashMap<(String, u32), Arc<lips::LipTable>>,
+    envelopes: HashMap<String, Arc<[f32]>>,
+}
+
+impl SpeechLips {
+    /// Who speaks now and how the mouth stands.
+    pub fn speaking(&mut self, vfs: &Vfs, player: &SpeechPlayer) -> Vec<Speaking> {
+        let now = player.clock();
+        let mut out = Vec::new();
+        for u in player.utterances() {
+            let Some(role) = Role::ALL.get(u.speaker as usize).copied() else {
+                continue;
+            };
+            let t = now - u.start;
+            let (phrase, mouth) = match u.part_at(t) {
+                Some((part, at)) => (part.0.clone(), self.mouth(vfs, &part.0, &part.3, at)),
+                None => (String::new(), MouthPose::REST),
+            };
+            out.push(Speaking {
+                station: station_of(role),
+                phrase,
+                time: t,
+                duration: u.duration(),
+                started: true,
+                mouth,
+            });
+        }
+        out
+    }
+
+    fn mouth(
+        &mut self,
+        vfs: &Vfs,
+        file: &str,
+        buffer: &opensh_audio::pcm::PcmBuffer,
+        at: f64,
+    ) -> MouthPose {
+        if let Some((folder, voice, stem)) = lips::split_voice_path(file) {
+            let table = self
+                .tables
+                .entry((folder.to_ascii_lowercase(), voice))
+                .or_insert_with(|| {
+                    Arc::new(
+                        lips::lips_folder(vfs, &folder)
+                            .map(|f| lips::LipTable::load(vfs, &lips::table_path(&f, voice)))
+                            .unwrap_or_default(),
+                    )
+                });
+            if let Some(keys) = table.get(&stem) {
+                return lips::mouth_at(keys, at);
+            }
+        }
+        let env = self
+            .envelopes
+            .entry(opensh_vfs::normalise(file))
+            .or_insert_with(|| {
+                let ch = usize::from(buffer.channels.max(1));
+                let mono: Vec<f32> = buffer
+                    .samples
+                    .chunks(ch)
+                    .map(|c| f32::from(c[0]) / 32768.0)
+                    .collect();
+                Arc::from(lips::envelope(&mono, buffer.sample_rate))
+            });
+        MouthPose::from_level(lips::level_at(env, at))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(kind: SimEventKind) -> SimEvent {
+        SimEvent {
+            tick: Default::default(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn orders_map_to_graph_names() {
+        let o = order_of(&Command::Rudder(35.0));
+        assert_eq!(o[0].name, "Set_rudder");
+        assert_eq!(o[0].value, Some(-35.0));
+        assert_eq!(o[1].name, "Rudder_hard_to_starboard");
+        assert_eq!(order_of(&Command::CrashDive)[0].group, "AnyManeuver");
+        assert_eq!(
+            order_of(&Command::Telegraph(EngineOrder::Stop))[0].name,
+            "All_stop"
+        );
+        assert_eq!(order_of(&Command::Depth(0.0))[0].name, "Surface");
+    }
+
+    #[test]
+    fn charges_shake_then_the_state_decays() {
+        let me = UnitId(0);
+        let mut t = CueTracker::new();
+        let at = DVec3::ZERO;
+        t.on_events(
+            &[event(SimEventKind::DepthChargeDetonated {
+                position: DVec3::new(30.0, 0.0, 0.0),
+                strength: 1.0,
+                range: 20.0,
+            })],
+            Some((me, at)),
+        );
+        assert_eq!(t.state(false, false), BoatState::ReadyForShake);
+        assert_eq!(t.state(true, false), BoatState::Prey);
+        let shock = t.shock.expect("shock");
+        assert!((shock - 50.0).abs() < 1e-3, "{shock}");
+        t.advance(SHAKE_SECONDS + 1.0);
+        assert_eq!(t.state(false, false), BoatState::Prey);
+        t.advance(PREY_SECONDS);
+        assert_eq!(t.state(false, false), BoatState::Stalker);
+        // A far charge shakes nobody.
+        t.on_events(
+            &[event(SimEventKind::DepthChargeDetonated {
+                position: DVec3::new(500.0, 0.0, 0.0),
+                strength: 1.0,
+                range: 20.0,
+            })],
+            Some((me, at)),
+        );
+        assert_eq!(t.state(false, false), BoatState::Stalker);
+    }
+}

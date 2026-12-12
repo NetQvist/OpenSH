@@ -24,3 +24,6 @@
   fonts; bitmaps get high-quality filtering. Test every screen at 4:3, 16:9 and 21:9.
 - Document every pipeline/pass in `documentation/rendering.md` (create it with the first
   pipeline).
+- Judge sea and hull effects (wakes, foam, bow waves, spray) from the owner's camera angles
+  and in a sea with long waves, not only in a calm sea from the default view: effects laid
+  on the undisplaced grid slide off the hull once the waves displace it.

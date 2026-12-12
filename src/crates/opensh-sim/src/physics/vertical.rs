@@ -81,11 +81,13 @@ pub const NEGATIVE_SHARE: f64 = 0.004;
 pub const NEGATIVE_FLOOD_TIME: f64 = 5.0;
 /// Time to blow the negative tank (s). *Tuning.*
 pub const NEGATIVE_BLOW_TIME: f64 = 10.0;
-/// Time to flood the main ballast tanks with the vents open (s). Observed (2026-12-12): a
+/// Time to flood the main ballast tanks with the vents open (s), the stock VIIC's; other
+/// boats scale it with their reserve over `ManBT_flood_speed`
+/// ([`SubmarineHandling::flood_time`](super::handling::SubmarineHandling::flood_time)). Observed (2026-12-12): a
 /// stock Type VIIC crash-diving from 10 kt surfaced is awash about 10 s after the order and
 /// at periscope depth (12-13 m keel) after about 20 s, the crew's answer included
-/// (`notes/observed/diving.md`; was 22 s, tuned to the manual's 27 s). One value for every
-/// class and for the normal dive (not yet observed from the surface).
+/// (`notes/observed/diving.md`; was 22 s, tuned to the manual's 27 s). The same for the
+/// normal dive (not yet observed from the surface).
 pub const FLOOD_TIME: f64 = 10.0;
 /// Time to blow the main tanks with HP air down to [`EXHAUST_SHARE`] at the surface (s).
 /// Observed (2026-12-12): a VIIC at periscope depth stopped and ordered up rises only
@@ -217,17 +219,21 @@ pub fn pump_rate(depth: f64) -> f64 {
     PUMP_RATE * (1.0 - depth.max(0.0) / PUMP_DEPTH).max(0.0)
 }
 
-/// Steepest path the planes can hold at speed `u` (rad): `γ_ref·(u/u_ref)²` (plane lift
-/// ∝ u²), times `authority` (plane health × diving crew, 0..1).
-pub fn plane_authority(u: f64, authority: f64) -> f64 {
-    let r = u / PLANE_SPEED_REF;
-    PLANE_PITCH_REF * r * r * authority.clamp(0.0, 1.0)
+/// Steepest path the planes can hold (rad): `γ_ref·q/u_ref²` (plane lift ∝ the squared
+/// flow `q` over them, m²/s²), times `authority` (plane health × diving crew, 0..1). `q` is
+/// the boat's plane flow ([`SubmarineHandling::plane_flow`](super::handling::SubmarineHandling::plane_flow):
+/// stern planes in the screws' wash, bow planes in the hull's flow when rigged out), `u²`
+/// for the VIIC running steadily submerged.
+pub fn plane_authority(flow: f64, authority: f64) -> f64 {
+    PLANE_PITCH_REF * flow.max(0.0) / (PLANE_SPEED_REF * PLANE_SPEED_REF)
+        * authority.clamp(0.0, 1.0)
 }
 
-/// The depth helmsman's path limits `(down, up)` (rad, both ≥ 0) at speed `u`:
-/// [`PATH_CAP`] both ways, no more than the planes can hold ([`plane_authority`]).
-pub fn path_limits(u: f64, authority: f64) -> (f64, f64) {
-    let planes = plane_authority(u, authority);
+/// The depth helmsman's path limits `(down, up)` (rad, both ≥ 0) for the planes' squared
+/// flow `flow`: [`PATH_CAP`] both ways, no more than the planes can hold
+/// ([`plane_authority`]).
+pub fn path_limits(flow: f64, authority: f64) -> (f64, f64) {
+    let planes = plane_authority(flow, authority);
     (PATH_CAP.min(planes), PATH_CAP.min(planes))
 }
 
@@ -323,7 +329,7 @@ mod tests {
 
     #[test]
     fn planes_by_speed() {
-        let down = |u: f64| path_limits(u, 1.0).0;
+        let down = |u: f64| path_limits(u * u, 1.0).0;
         for kt in [1.0, 2.0, 4.0, 6.0] {
             let u = kt * KNOT;
             println!(
@@ -340,7 +346,7 @@ mod tests {
     #[test]
     fn angle_caps() {
         let fast = 8.0 * KNOT;
-        assert_eq!(path_limits(fast, 1.0), (PATH_CAP, PATH_CAP));
+        assert_eq!(path_limits(fast * fast, 1.0), (PATH_CAP, PATH_CAP));
         const { assert!(CRASH_PITCH_CAP <= 20.0 * DEG && RISE_PITCH_CAP <= 13.0 * DEG) };
         // The hull keeps its own caps while the path is steeper.
         assert_eq!(hull_pitch(-PATH_CAP, false), -DIVE_PITCH_CAP);
@@ -350,7 +356,7 @@ mod tests {
         assert!((afloat_pitch(0.0) - 2.0 * DEG).abs() < 1e-12);
         assert!((afloat_pitch(1.0) - 10.0 * DEG).abs() < 1e-12);
         // A wanted rise is clamped at the cap.
-        let up = wanted_pitch(5.0, 0.0, fast, path_limits(fast, 1.0));
+        let up = wanted_pitch(5.0, 0.0, fast, path_limits(fast * fast, 1.0));
         assert!((up - PATH_CAP).abs() < 1e-9);
         // Rate-limited: at most 1.5°/s whatever the lag asks.
         let p = pitch_step(0.0, 15.0 * DEG, 1.0, 0.1, 1.0);

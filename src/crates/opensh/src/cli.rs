@@ -172,6 +172,11 @@ pub struct Args {
     /// Music volume 0..1 (default 1, or the settings file's in the menus).
     #[arg(long)]
     pub music_volume: Option<f32>,
+    /// Headless: show the contact dialog in the screenshot, for a kind (`warship`,
+    /// `merchant`, `submarine`, `aircraft`); `<kind>:hover` with the pointer on its first
+    /// line, `<kind>:ticked` with "Set as default action" ticked.
+    #[arg(long)]
+    pub spotting: Option<String>,
 }
 
 /// The sound output the flags ask for (`headless` picks the default: off headless, the

@@ -1680,6 +1680,7 @@ dependencies = [
  "glam",
  "opensh-core",
  "opensh-formats",
+ "opensh-save",
  "opensh-sim",
  "opensh-vfs",
  "opensh-world",
@@ -1698,6 +1699,7 @@ dependencies = [
 name = "opensh-formats"
 version = "0.1.0"
 dependencies = [
+ "opensh-testkit",
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",
@@ -1736,11 +1738,21 @@ dependencies = [
  "font8x8",
  "glam",
  "opensh-assets",
+ "opensh-core",
  "opensh-ocean",
  "pollster",
  "thiserror 2.0.21",
  "tracing",
  "wgpu",
+]
+
+[[package]]
+name = "opensh-save"
+version = "0.1.0"
+dependencies = [
+ "opensh-formats",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -1755,6 +1767,13 @@ dependencies = [
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "opensh-testkit"
+version = "0.1.0"
+dependencies = [
+ "opensh-vfs",
 ]
 
 [[package]]

@@ -196,7 +196,7 @@ rough sea.
 0.01 / 0.04 (the busy engine is the high one); GWX the same pattern (0.01 / 0.00075 and
 0.00075 / 0.01); bridge, deck gun and flak (outside, surfaced only) have `k = 0` only. Block 11
 is the damage-control team (GWX comment "repair station"). The unit of time is not in the data
-(OpenSH guesses per hour: a stock seaman on watch reaches 0.5 in 10 h).
+(the owner, 2026-12-12: per 10 minutes, consistent with the values: a hard station 0.05 wears a man out in 100 min, a quiet one 0.01 in 8.3 h; resting recovers one `FatigueStep` per 10 min: seaman ~30 min, petty officer ~50 min, officer ~2 h).
 
 ## Stock vs OAE vs GWX
 - Rank table: both mods raise `FatigueMax` to 0.80 for all ranks, replace `FatigueStep` with small
@@ -216,5 +216,5 @@ is the damage-control team (GWX comment "repair station"). The unit of time is n
 - Selection rule for crew tier 1/2/3 (missions give the player boat `CrewRating` 2-3 in stock,
   0-4 in GWX; OpenSH maps 0-1/2/3-4 to tiers 1/2/3, a guess) and meaning of `Rank=11/12` in
   rosters and `Renown` 11/101/1001.
-- Time unit of the `[FATIGUE_COEF]` rates; meaning of `MoraleStep` and `FatigueStep`.
+- Meaning of `MoraleStep`. The owner remembers a worn-out seaman at about 60 % and a petty officer at 65 %; the data's `CoefFatigue` gives 0.9 and 0.85 (data used).
 - Units of `Experience` gain per patrol (not in these files).

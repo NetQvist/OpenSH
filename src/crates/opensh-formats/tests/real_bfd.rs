@@ -2,38 +2,13 @@
 //! Ignored by default; run with
 //! `cargo test -p opensh-formats --release --test real_bfd -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use opensh_formats::bfd::{self, BfdIndex, CellId};
-use opensh_vfs::Vfs;
+use opensh_testkit::data_sets;
 
 const BFI: &str = "data/Terrain/Data/TerrainData.BFI";
 const BFD: &str = "data/Terrain/Data/TerrainData.BFD";
-
-/// The configured data sets as (label, VFS); see `real_formats.rs`.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Index and every cell of every set: sizes add up, every entry decodes, mask values are
 /// 0/1; prints the cell statistics of the note.

@@ -93,7 +93,9 @@ pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
     InteriorView, PreparedInterior,
 };
-pub use ocean::{OceanCascade, OceanFrame, OceanInputError, OceanSettings, WaterLook};
+pub use ocean::{
+    OceanCascade, OceanFrame, OceanInputError, OceanSettings, UnderwaterLook, WaterLook,
+};
 pub use renderer::{
     DrawInstance, FrameDesc, FrameStats, MAX_OUTPUT_SIZE, MaterialHandle, MaterialKind, MeshHandle,
     MeshKind, Renderer, RendererOptions, RgbaImage, TextureHandle, TextureKind, UploadedScene,

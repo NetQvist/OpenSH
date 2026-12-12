@@ -8,6 +8,7 @@
 
 use std::f64::consts::TAU;
 
+use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Command, EngineOrder, TdcCommand};
 
@@ -33,6 +34,11 @@ pub const HARD_RUDDER_DEG: f64 = 40.0;
 pub const PERISCOPE_DEPTH: f64 = 11.0;
 /// Depth change of one "deeper"/"shallower" step in metres.
 pub const DEPTH_STEP: f64 = 10.0;
+/// One periscope step (Page Up / Page Down) as a share of the travel. The original raises
+/// one step or the whole way (`Commands_en.cfg` `Rise_periscope`, `Rise_whole_periscope`);
+/// the step's size is a guess.
+pub const PERISCOPE_STEP: f64 = 0.25;
+
 /// Torpedo running depth limits in metres.
 pub const TORPEDO_DEPTH_RANGE: (f64, f64) = (1.0, 25.0);
 
@@ -77,6 +83,14 @@ pub enum Action {
     Speed(f64),
     /// Raise (true) or lower the snorkel; `None` toggles.
     Snorkel(Option<bool>),
+    /// Move a periscope by `step` of its travel from its ordered height (±1: all the way,
+    /// [`PERISCOPE_STEP`]: one step; Page Up / Page Down, the HUD lever).
+    Periscope {
+        /// Which periscope.
+        scope: Scope,
+        /// Share of the travel (positive = up).
+        step: f64,
+    },
     /// A TDC dial or switch set directly (the attack map's TDC page).
     Tdc(TdcCommand),
     /// The TDC's target bearing relative to the bow in degrees (the TDC page's bearing
@@ -85,6 +99,8 @@ pub enum Action {
     /// A gun order; resolved against the gun stations and contacts by
     /// [`crate::guns_ui::command`], not by [`to_command`].
     Gun(crate::guns_ui::GunAction),
+    /// A weapons-page order: the "Auto Loading" switch, moving a torpedo.
+    Weapons(opensh_sim::weapons::WeaponsCommand),
 }
 
 /// A fire order; unset fields come from the [`FireControl`] and the view.
@@ -232,7 +248,12 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
         Action::Crew(c) => Command::Crew(c),
         Action::Speed(knots) => Command::Speed(knots / crate::session::MS_TO_KNOTS),
         Action::Snorkel(set) => Command::Snorkel(set.unwrap_or(!at.player.snorkel_ordered)),
+        Action::Periscope { scope, step } => Command::Periscope {
+            scope,
+            extension: (at.player.periscopes[scope.index()].ordered + step).clamp(0.0, 1.0),
+        },
         Action::Tdc(c) => Command::Tdc(c),
+        Action::Weapons(c) => Command::Weapons(c),
         Action::TdcRelativeBearing(deg) => Command::Tdc(TdcCommand::Bearing(wrap_bearing(
             at.heading + deg.to_radians(),
         ))),
@@ -308,6 +329,10 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("", "Sensors and crew"),
     ("Z", "rig for / secure from silent running"),
     ("X", "raise / lower the snorkel (boats with one)"),
+    (
+        "PgUp / PgDn",
+        "raise / lower the periscope one step (Ctrl: all the way; the observation periscope at its station)",
+    ),
     (
         "Shift+H",
         "sonar ping along the view bearing (boats with a sonar)",

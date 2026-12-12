@@ -1,0 +1,76 @@
+# Missing features (backlog)
+
+Gaps found by the owner playing OpenSH against what is implemented (2026-12-12). `status.md`
+tracks what is done; this file tracks what is not. Remove a line when it lands. Pack items
+are behaviour from the packs' data, `hsie.ini` and their audited documentation (ADR 0020),
+never from how the packs patch the original program.
+
+## Shared by all three sets (most value first)
+- **Mission objectives, triggers, events:** read but not evaluated; no win, loss or
+  debriefing. *(agent working, 2026-12-12)*
+- **Supplies, rest:** fuel-tank and compressor damage; the engineer's fuel, range and
+  oxygen reports; resupply (docking, U-tanker) calling `supplies::replenish`; the negative
+  tank's blow using air. (Fuel, compressed air and breathing air themselves landed
+  2026-12-12, `notes/content/rules-supplies.md`.)
+- **Player radar, radar warning receivers (Metox, Naxos), decoys (Bold).**
+- **Dynamic weather:** weather is fixed for a mission; the packs' weather limits
+  (`hsie.ini` Val22/23) are read but unused; enemy ships do not slow in storms.
+- **Career between patrols:** equipment purchases for renown (radar, flak, snorkel, deck
+  gun), boat upgrades and new boat types, barracks, crew transfers, training ashore,
+  medals and awards, crew promotions, the captain's log, personnel files, aces list.
+- **Saves:** only between patrols; no mid-patrol save or quick-save. *(framework per ADR
+  0021 in progress, 2026-12-12)*
+- **Keys:** fixed; no remapping and no reading of the data's keyboard command files.
+- **Settings not applied:** VSync, texture quality, particles, resolution; no screenshot key.
+- **Campaign world:** no wolfpacks, no land units, no air traffic; no resupply at milk cows
+  or neutral ports; no generated objectives beyond the patrol orders; the end-of-patrol
+  rule is our own.
+- **Hazards and aftermath:** no survivors or lifeboats; mines and harbour nets do not act.
+- **Realism options doing nothing:** realistic sinking time, realistic sensors, the
+  noise-meter and weapons-officer toggles (plus the limited O2/air/fuel above).
+- **Stations:** the deck gun page only partly connected (ammo, range dial); TDC manual input
+  unfinished; periscope blur is a flag, no image blur; only the control room, conning tower
+  and radio room interiors.
+- **Crew:** figures shown (step 1); reactions, faces and lip-sync in progress (step 2);
+  some reports text only without speech; no moving single crew members or burying the dead
+  from the screen.
+- **Modes:** academy exam scoring, certificate and renown; multiplayer; the museum screen;
+  the mission editor; video playback (intro, tutorials).
+
+## OAE (on top of the shared gaps)
+- Time compression: radio messages and fog starting or ending drop it to ×16; the ×128
+  minimum key and the warning-dialog rules.
+- Random weather at campaign start; the pack's random sonar, thermocline and weather options.
+- The air model (21 % falling to 17 %, then breathing apparatus and bottled air).
+- Silent-running depth creep; no crash dive with too little water under the keel.
+- Repair estimates in 1-hour steps.
+- Enemy sensor factor by war year (1.0 down to 0.1); thermal layers by region; shallow-water
+  sonar; moonlight affecting visibility *(daylight to the sim in progress)*.
+- Officers' range reports rounded; radar back on after high waves; aircraft acoustic
+  torpedoes from July 1943; fixed front radar plus rotating side radar and their keys;
+  external reloads limited by speed and interrupted; the "smoke on the horizon" report.
+- Career: abandon ship and surrender, U-tanker resupply, asking HQ for a grid change (may be
+  refused), HQ replies graded by tonnage, a replacement grid after a base change, convoy lane
+  spacing; Far East (Monsun) relies on the data only.
+- Interface: the pack's extra keys (UZO, radar, hydrophone, decoys, radio, ×128 minimum); the
+  weather meter in place of the noise meter.
+
+## GWX (on top of the shared gaps)
+- The air model with its CO2 gauge; rounded officer ranges; the visibility report in place of
+  the stealth meter fed from the weather (the HUD shows its `Fog_*` line by
+  `HudModel.visibility`, which the game does not fill yet: always "No fog"); radar back on after high waves; bad-weather and speed limits on external
+  reloads; the pack's extra keys.
+- Partial: weather-change limits (read, unused); near depth charges pushing the boat up or
+  down; hull-integrity ring colours.
+- Fatigue changes only at ×32 or below; fog cut to ×16; the compression minimum key; awards
+  affecting fatigue; the idle engine room counting as rest space.
+- Wolfpack contact reports, grid changes, "smoke on the horizon", abandon ship, surrender,
+  U-tanker.
+- Interface and content: notepad, nomograph, zoomed-map tools; the pack's launcher and
+  options selector (optional mods need layers added by hand); some naval-grid squares guessed.
+
+## Done for OAE and GWX
+Values from both packs' `hsie.ini` read and applied: repair ×60, collision damage, diesel
+overload, periscope blur and auto-lower, snorkel wind limits, night visibility, torpedo
+failure periods, storm reload depth. Compression caps from each pack's `Main.cfg`, fatigue
+rates; OAE's hydrophone deaf on the snorkel and depth-charge disturbance.

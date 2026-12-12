@@ -245,6 +245,25 @@ pub struct SeaConstants {
     pub fog: [f32; 3],
     /// `EnvSim.Wind.WavesProperties`, ascending wind speed.
     pub wave_bands: Vec<WaveBand>,
+    /// `EnvData.Underwater` (all zero when absent).
+    pub underwater: UnderwaterConstants,
+    /// `EnvSim.FogDistances[]` `UnderwaterObjectsRelativeZMin` / `…ZMax`, in file order
+    /// (meaning Unknown; `notes/formats/env.md`).
+    pub underwater_fog_z: Vec<(f32, f32)>,
+}
+
+/// `EnvData.Underwater`: the sky scene's under-water constants (meanings Unknown beyond the
+/// names; `notes/formats/env.md`, "Under water").
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct UnderwaterConstants {
+    /// `Underwater.FresnelCoef`.
+    pub fresnel_coef: f32,
+    /// `Underwater.Fog` (three floats).
+    pub fog: [f32; 3],
+    /// `Underwater.UpLight` colour (sRGB) and factor.
+    pub up_light: (Vec3, f32),
+    /// `Underwater.DownLight` colour (sRGB) and factor.
+    pub down_light: (Vec3, f32),
 }
 
 impl SeaConstants {
@@ -289,6 +308,34 @@ impl SeaConstants {
             .collect();
         wave_bands.sort_by(|a, b| a.wind_speed.total_cmp(&b.wind_speed));
         let fog = data.get("Fog").and_then(Value::as_vec3).unwrap_or([0.0; 3]);
+        let underwater = UnderwaterConstants {
+            fresnel_coef: f("Underwater.FresnelCoef").unwrap_or(0.0),
+            fog: data
+                .get("Underwater.Fog")
+                .and_then(Value::as_vec3)
+                .unwrap_or([0.0; 3]),
+            up_light: data
+                .get("Underwater.UpLight")
+                .and_then(color_with_factor)
+                .unwrap_or((Vec3::ZERO, 0.0)),
+            down_light: data
+                .get("Underwater.DownLight")
+                .and_then(color_with_factor)
+                .unwrap_or((Vec3::ZERO, 0.0)),
+        };
+        let underwater_fog_z = sim
+            .and_then(|s| s.get("FogDistances"))
+            .and_then(Value::as_array)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|d| {
+                let g = |p: &str| d.path(p).and_then(Value::as_f32);
+                Some((
+                    g("UnderwaterObjectsRelativeZMin")?,
+                    g("UnderwaterObjectsRelativeZMax")?,
+                ))
+            })
+            .collect();
         Some(SeaConstants {
             light_color: data.get("LightColor").and_then(srgb)?,
             dark_color: data.get("DarkColor").and_then(srgb)?,
@@ -301,6 +348,8 @@ impl SeaConstants {
             refl_bias: f("ReflBias").unwrap_or(0.0),
             fog,
             wave_bands,
+            underwater,
+            underwater_fog_z,
         })
     }
 
@@ -398,6 +447,8 @@ mod tests {
             refl_bias: 0.0,
             fog: [0.0; 3],
             wave_bands: vec![band(0.0), band(5.0), band(10.0)],
+            underwater: Default::default(),
+            underwater_fog_z: Vec::new(),
         };
         assert_eq!(s.wave_band(7.0).unwrap().wind_speed, 5.0);
         assert_eq!(s.wave_band(12.0).unwrap().wind_speed, 10.0);

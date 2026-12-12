@@ -12,12 +12,22 @@
 //! `Torpedo1`, `Torpedo1_1..3` and bow group `Torpedo2`, `Torpedo2_1..7`; each with its
 //! `BackTorpedo…` plate. Lamps `Tube I..VI` in the bow group, `Tube I..II` in the stern
 //! group (cells grey, red, green as on the optics' panels).
+//!
+//! The bow room's extra places (`ForeResExtra`) are drawn on red plates in the row beside
+//! the layout's "Extra Reserves" label (string 621; slots `Torpedo6_6`, `Torpedo6_12`), the
+//! normal reserve places in the other slots in order. The original draws them among the
+//! normal ones, so they can look like normal reserves (observed by an agent playing the
+//! original stock game, 2026-12-12); OpenSH deliberately follows the layout's group.
+//!
+//! The "Auto Loading" tick switches the reloads; a torpedo dragged onto another place
+//! sends [`PageCommand::MoveTorpedo`] (the simulation decides; a refused move springs
+//! back). While dragging, the torpedo's picture follows the pointer.
 
 use std::collections::HashMap;
 
 use opensh_formats::menu::ItemId;
 
-use super::model::{HudModel, TubeLamp, WeaponsModel};
+use super::model::{HudModel, PageCommand, TubeLamp, WeaponsModel};
 use super::{Hot, find};
 use crate::Ui;
 use crate::state::UiState;
@@ -40,21 +50,61 @@ pub enum WeaponGroup {
     AftExternal,
 }
 
+/// Bow reserve slots (0-based `Torpedo6_n` − 1) of the "Extra Reserves" row: the outer
+/// row of the two full columns, beside the layout's label (string 621).
+const EXTRA_SLOTS: [usize; 2] = [5, 11];
+
+/// The tint of an empty place's picture: drawn clear, still a drop target.
+const CLEAR: [u8; 4] = [0, 0, 0, 0];
+
+/// Plate colour of the bow room's extra places (*ours*: a dull red; the layout's plates
+/// are grey `0x585858`, the original paints these red at run time).
+const EXTRA_PLATE: [u8; 4] = [0x8C, 0x2A, 0x24, 0xFE];
+
 impl WeaponGroup {
-    /// The torpedo type in slot `i` of this group, if any.
-    pub fn torpedo(self, w: &WeaponsModel, i: usize) -> Option<u8> {
+    /// The store place shown in screen slot `slot` of this group (`None`: no place there).
+    pub fn place(self, w: &WeaponsModel, slot: usize) -> Option<usize> {
+        let place = match self {
+            WeaponGroup::ForeReserve => {
+                let intern = w.fore_reserve.len().saturating_sub(w.fore_extra);
+                let row = &EXTRA_SLOTS[..w.fore_extra.min(EXTRA_SLOTS.len())];
+                match row.iter().position(|&s| s == slot) {
+                    Some(e) => intern + e,
+                    None => {
+                        let q = slot - row.iter().filter(|&&s| s < slot).count();
+                        // More extra places than the row holds: they follow the normal ones.
+                        if q < intern { q } else { q + row.len() }
+                    }
+                }
+            }
+            _ => slot,
+        };
+        (place < self.places(w)).then_some(place)
+    }
+
+    /// Whether screen slot `slot` holds one of the bow room's extra places.
+    pub fn extra(self, w: &WeaponsModel, slot: usize) -> bool {
+        self == WeaponGroup::ForeReserve
+            && self
+                .place(w, slot)
+                .is_some_and(|p| p + w.fore_extra >= w.fore_reserve.len())
+    }
+
+    /// The torpedo type in screen slot `slot` of this group, if any.
+    pub fn torpedo(self, w: &WeaponsModel, slot: usize) -> Option<u8> {
+        let i = self.place(w, slot)?;
         match self {
             WeaponGroup::ForeTubes => w.fore_tubes.get(i).and_then(|t| t.torpedo),
             WeaponGroup::AftTubes => w.aft_tubes.get(i).and_then(|t| t.torpedo),
-            WeaponGroup::ForeReserve => w.fore_reserve.get(i).copied(),
-            WeaponGroup::AftReserve => w.aft_reserve.get(i).copied(),
-            WeaponGroup::ForeExternal => w.fore_external.get(i).copied(),
-            WeaponGroup::AftExternal => w.aft_external.get(i).copied(),
+            WeaponGroup::ForeReserve => w.fore_reserve.get(i).copied().flatten(),
+            WeaponGroup::AftReserve => w.aft_reserve.get(i).copied().flatten(),
+            WeaponGroup::ForeExternal => w.fore_external.get(i).copied().flatten(),
+            WeaponGroup::AftExternal => w.aft_external.get(i).copied().flatten(),
         }
     }
 
-    /// Slots the boat has in this group (shown plates).
-    fn slots(self, w: &WeaponsModel) -> usize {
+    /// Places the boat has in this group.
+    fn places(self, w: &WeaponsModel) -> usize {
         match self {
             WeaponGroup::ForeTubes => w.fore_tubes.len(),
             WeaponGroup::AftTubes => w.aft_tubes.len(),
@@ -85,7 +135,8 @@ pub(crate) struct WeaponsPage {
     description: Option<ItemId>,
     desc_text: Option<ItemId>,
     desc_pict: Option<ItemId>,
-    /// Drag-and-drop helpers and the gun-slot markers, hidden (no drag loading yet).
+    /// Drag-and-drop helpers and the gun-slot markers, hidden (the dragged torpedo's own
+    /// picture follows the pointer instead).
     hidden: Vec<ItemId>,
 }
 
@@ -174,6 +225,9 @@ impl WeaponsPage {
                     .collect()
             })
         };
+        if let Some(a) = f("AutoLoading") {
+            hot.insert(a, Hot::Page(PageCommand::ToggleAutoLoading));
+        }
         let description = group("Description");
         let hidden = [
             "Sel", "Sel1", "Shadow", "S01", "S02", "S03", "A01", "A02", "M01", "CT",
@@ -195,6 +249,15 @@ impl WeaponsPage {
         }
     }
 
+    /// The torpedo picture of a screen slot.
+    pub fn pict(&self, group: WeaponGroup, slot: usize) -> Option<ItemId> {
+        self.groups
+            .iter()
+            .find(|(g, _)| *g == group)
+            .and_then(|(_, s)| s.get(slot))
+            .map(|s| s.pict)
+    }
+
     /// Shows the boat's slots and the card.
     pub fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel) {
         let Some(w) = model.weapons.as_ref() else {
@@ -210,15 +273,18 @@ impl WeaponsPage {
             state.set_value(s, w.boat_type.min(3));
         }
         for (g, slots) in &self.groups {
-            let n = g.slots(w);
             for (i, s) in slots.iter().enumerate() {
                 let torpedo = g.torpedo(w, i);
-                state.set_visible(s.pict, i < n && torpedo.is_some());
+                // An empty place keeps its picture, drawn clear, as a drop target: some
+                // layouts (OAE) have no plates under the pictures.
+                state.set_visible(s.pict, torpedo.is_some() || g.place(w, i).is_some());
+                state.set_tint(s.pict, torpedo.is_none().then_some(CLEAR));
                 if let Some(t) = torpedo {
                     state.set_value(s.pict, usize::from(t.min(PICTURE_CELLS - 1)));
                 }
                 if let Some(b) = s.back {
-                    state.set_visible(b, i < n);
+                    state.set_visible(b, g.place(w, i).is_some());
+                    state.set_tint(b, g.extra(w, i).then_some(EXTRA_PLATE));
                 }
             }
         }

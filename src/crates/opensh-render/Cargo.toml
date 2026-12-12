@@ -11,6 +11,7 @@ bytemuck.workspace = true
 font8x8.workspace = true
 glam.workspace = true
 opensh-assets.workspace = true
+opensh-core.workspace = true
 pollster.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

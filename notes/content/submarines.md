@@ -33,7 +33,7 @@ Per-boat files (identical set in all 8; `Interior` and `.cam` are extra to the o
 
 ## Stock cfg values (per boat)
 
-All eight share `UnitType=200`, one common `[EngineProperties]` table (AllStop 0, AheadSlow 0.4, AheadOneThird 0.57, AheadStandard 0.8, AheadFull 0.94, AheadFlank 1.0, BackSlow -0.26, BackStandard -0.4, BackFull -0.53, BackEmergency -0.66), `CrashDepth=70` m, `MaxDepth=300` m, `StormConditions=7,0.1`. Speeds in knots, lengths in metres. Stock cfgs have no `Displacement` or `Mast`; `Draft` exists only in the XXI cfg (6.3). The manual's values are shown for comparison.
+All eight share `UnitType=200`, one common `[EngineProperties]` table (AllStop 0, AheadSlow 0.4, AheadOneThird 0.57, AheadStandard 0.8, AheadFull 0.94, AheadFlank 1.0, BackSlow -0.26, BackStandard -0.4, BackFull -0.53, BackEmergency -0.66), `CrashDepth=70` m, `MaxDepth=300` m, `StormConditions=7,0.1` (max wind m/s, max rain 0..1 by the data's own comment; the data's readme calls them the boats' storm parameters; OpenSH reads the wind as the limit for manning the guns and for deck work, `documentation/simulation.md`, "Guns"; OAE 7-13, GWX 8-13 by boat). Speeds in knots, lengths in metres. Stock cfgs have no `Displacement` or `Mast`; `Draft` exists only in the XXI cfg (6.3). The manual's values are shown for comparison.
 
 | Folder | ClassName | Speed surf/sub (cfg) | Manual | Length (cfg / manual) | Beam (cfg / manual) | Renown | Periscope / snorkel / surface depth | Torp. launch max depth | Salvo presets | Tubes (max tube index) | Interior |
 |--------|-----------|---------------------:|-------:|----------------------:|--------------------:|-------:|-------------------------------------|-----------------------:|--------------:|-------------:|----------|

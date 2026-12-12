@@ -123,8 +123,12 @@ pub struct ShipParams {
     /// Largest rudder angle in radians (not in the data; historical Type VIIC value
     /// [`super::model::MAX_RUDDER`]).
     pub max_rudder: f64,
-    /// Raw `Rudders.drag` (meaning Unknown).
+    /// Raw `Rudders.drag` (submarines: the rudder gain of
+    /// [`SubmarineHandling`](super::handling::SubmarineHandling), *guess*; ships: unused).
     pub rudder_drag: f64,
+    /// Raw `Rudders.prop_fact`, signed (submarines 0 or 0.05: the rudder's authority with no
+    /// propeller wash, *Likely*; ships −10..0.05, meaning Unknown, unused).
+    pub rudder_prop_fact: f64,
     /// Raw surfaced `obj_Hydro` drag factors.
     pub drag_surfaced: HydroDrag,
     /// Raw submerged `obj_Hydro` drag factors.
@@ -154,6 +158,7 @@ impl Default for ShipParams {
             telegraph: Telegraph::STOCK,
             max_rudder: super::model::MAX_RUDDER,
             rudder_drag: 0.0,
+            rudder_prop_fact: 0.0,
             drag_surfaced: HydroDrag::default(),
             drag_submerged: HydroDrag::default(),
             gc_height: 0.0,
@@ -235,10 +240,21 @@ pub struct SubmarineParams {
     pub range_surfaced: Endurance,
     /// Submerged endurance (battery), e.g. VIIC 80 nm at 4 kt.
     pub range_submerged: Endurance,
-    /// Raw `Ballast.ManBT_flood_speed` (units Unknown).
+    /// Raw `Ballast.ManBT_flood_speed` (*Likely* kg/s into the main tanks).
     pub ballast_flood_speed: f64,
-    /// Raw `Front_diveplane.drag` / `Rear_diveplane.drag` (meaning Unknown).
+    /// Raw `Front_diveplane.drag` / `Rear_diveplane.drag` (the planes' gain, *guess*).
     pub dive_plane_drag: [f64; 2],
+    /// Raw `Front_diveplane.prop_fact` / `Rear_diveplane.prop_fact` (0 or 0.05: authority
+    /// with no propeller wash, 0 = no wash term; *Likely*).
+    pub dive_plane_prop_fact: [f64; 2],
+    /// The museum's `Dive time` (s; the unit's English museum log, `notes/formats/log.md`):
+    /// game data the flood time scales with (stock VIIC 27 s).
+    pub museum_dive_time: Option<f64>,
+    /// Handling terms derived from the values above at load
+    /// ([`SubmarineHandling::derive`](super::handling::SubmarineHandling::derive); the
+    /// default is the stock VIIC's, which synthetic classes keep; boxed to keep
+    /// `ClassParams` small).
+    pub handling: Box<super::handling::SubmarineHandling>,
     /// The cfg's `MaxSpeed` / `MaxSpeedSubmerged` (m/s). The physics uses the `.sim`'s
     /// unless these differ by more than half a knot (`documentation/simulation.md`, "Unit
     /// data": the stock IXD2).

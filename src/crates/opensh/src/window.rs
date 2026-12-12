@@ -136,6 +136,8 @@ struct Game {
     propeller_time: Option<f64>,
     /// The gun mounts' lays and the simulation time they were laid at.
     gun_aims: crate::world::guns::GunAims,
+    /// The player's bridge watch and gun crews.
+    crews: crate::world::crew::Crews,
     gun_time: Option<f64>,
     /// Debug marker poles over submerged boats and torpedoes (Shift+F12).
     markers: bool,
@@ -169,8 +171,6 @@ struct Game {
     /// A 2D page without a screen of its own (mission orders, captain's log, radio
     /// messages).
     page: Option<Station>,
-    /// The periscope is up (the HUD's periscope lever; Page Up / Page Down).
-    periscope_raised: bool,
     /// Simulation time of the player's last torpedo launch (the chronometer runs from it).
     chronometer_start: Option<f64>,
     /// Mission orders for the orders page.
@@ -352,6 +352,10 @@ impl Game {
         scenario.state.set_sea_state(sea_state);
         scenario.state.sea.prepare();
         let info = MissionInfo::of(&scenario)?;
+        let sea_type = crate::sky::sea_type(vfs, &info);
+        // The sensors see as far as the picture shows (fog, rain, spray; headless the same).
+        let visibility = crate::sky::sensor_visibility(&weather, &info, sea_type);
+        scenario.state.sensors.environment.visibility = visibility;
         // Dated torpedo failures follow the mission's (or the patrol's) date.
         scenario.state.weapons.config.date = Some(info.date_yyyymmdd());
         let mut view = start_view(args)?;
@@ -381,10 +385,7 @@ impl Game {
         });
         map.goal = board.as_ref().and_then(|b| b.goal());
         let mut log = EventLog::new(messages);
-        let fog = usize::try_from(weather.fog).map_or(0, |f| f.min(3));
-        log.set_visibility(f64::from(
-            opensh_render::weather::FOG_LEVEL_VISIBILITY_M[fog],
-        ));
+        log.set_visibility(visibility);
         let world = crate::memory::with_tag(crate::memory::Tag::MODELS, || {
             World::new(renderer, info.date_yyyymmdd())
         })?;
@@ -407,11 +408,8 @@ impl Game {
             paused_before_menu: false,
             sim,
             interp: Interpolator::default(),
-            sky: {
-                let sea_type = crate::sky::sea_type(vfs, &info);
-                MissionSky::new(info, mission_weather(&weather, &info, sea_type))
-                    .with_water(vfs, sea_type)
-            },
+            sky: MissionSky::new(info, mission_weather(&weather, &info, sea_type))
+                .with_water(vfs, sea_type),
             log,
             compression,
             effective: f64::from(compression),
@@ -438,6 +436,7 @@ impl Game {
             propellers: PropellerPhases::default(),
             propeller_time: None,
             gun_aims: crate::world::guns::GunAims::default(),
+            crews: crate::world::crew::Crews::default(),
             gun_time: None,
             markers: args.markers,
             hud_drawn: None,
@@ -457,7 +456,6 @@ impl Game {
             ghud,
             external_station: Station::CommandRoom,
             page: None,
-            periscope_raised: true,
             chronometer_start: None,
             orders,
             night: false,
@@ -604,6 +602,7 @@ impl Game {
         }
         self.interiors.leave(renderer);
         self.interiors.unload(renderer);
+        self.crews.release(renderer);
         if let Some(e) = self.outdoor_exposure.take() {
             renderer.set_exposure_settings(e);
         }
@@ -987,6 +986,39 @@ impl Game {
         }
     }
 
+    /// Raises (`Some(true)`) or lowers the current station's periscope one step, or all
+    /// the way with Ctrl; `None` (the HUD lever) raises it fully when it is down, else
+    /// lowers it.
+    fn move_periscope(&mut self, up: Option<bool>) {
+        let scope = crate::game_hud::station_scope(self.station());
+        let step = match up {
+            Some(up) => {
+                let s = if self.ctrl {
+                    1.0
+                } else {
+                    crate::controls::PERISCOPE_STEP
+                };
+                if up { s } else { -s }
+            }
+            None => {
+                let ordered = self
+                    .latest()
+                    .and_then(|s| {
+                        s.player
+                            .as_ref()
+                            .map(|p| p.periscopes[scope.index()].ordered)
+                    })
+                    .unwrap_or(0.0);
+                if ordered >= opensh_sim::sensors::periscope::RAISED {
+                    -1.0
+                } else {
+                    1.0
+                }
+            }
+        };
+        self.order(Action::Periscope { scope, step });
+    }
+
     /// The original HUD's instruments for `snap`.
     fn hud_model(&self, snap: &Snapshot, now: f64) -> opensh_ui::hud::HudModel {
         let chronometer = self
@@ -1003,7 +1035,6 @@ impl Game {
             fire: &self.fire,
             attack: &self.attack,
             log: &self.log,
-            periscope_raised: self.periscope_raised,
             night: self.night,
             chronometer,
             orders: self.orders.as_ref(),
@@ -1039,6 +1070,26 @@ impl Game {
                 P::RecognitionSelect => self.attack_action(AttackAction::Identify),
                 P::Stadimeter => self.attack_action(AttackAction::StadimeterStart),
                 P::TorpedoCard(t) => self.attack_action(AttackAction::TorpedoCard(t)),
+                P::ToggleAutoLoading => {
+                    let on = self
+                        .latest()
+                        .and_then(|s| s.player.as_ref().map(|p| p.stores.auto_loading));
+                    if let Some(on) = on {
+                        self.order(Action::Weapons(
+                            opensh_sim::weapons::WeaponsCommand::AutoLoading(!on),
+                        ));
+                    }
+                }
+                P::MoveTorpedo { from, to } => {
+                    let command = self.latest().and_then(|s| {
+                        s.player
+                            .as_ref()
+                            .map(|p| crate::game_hud::move_command(p, from, to))
+                    });
+                    if let Some(opensh_sim::Command::Weapons(c)) = command {
+                        self.order(Action::Weapons(c));
+                    }
+                }
                 P::LogEntry(text) => self.captains_log.push(text),
                 P::SendStatusReport | P::SendContactReport => {
                     let Some(snap) = self.latest() else { continue };
@@ -1083,7 +1134,7 @@ impl Game {
                 self.paused = !self.paused;
                 self.sim.send(SimControl::Pause(self.paused));
             }
-            GameOp::TogglePeriscope => self.periscope_raised = !self.periscope_raised,
+            GameOp::TogglePeriscope => self.move_periscope(None),
             GameOp::ReturnToCourse => {
                 let out = self.map.resume_course();
                 self.apply_map(out);
@@ -1144,23 +1195,23 @@ impl Game {
         used
     }
 
-    /// A new contact: open the contact dialog (time compression to ×1; a second contact
-    /// waits for the open dialog) or give the kind's default answer.
+    /// A new contact: open the contact dialog (time compression to ×1) or give the kind's
+    /// default answer; or close the dialog whose contact was lost.
     fn spotting_reaction(&mut self, r: crate::spotting::Reaction) {
         use crate::spotting::Reaction;
         match r {
-            Reaction::Act(c) => self.spotting_choice(c),
-            Reaction::Ask(kind) => {
-                let Some(h) = self.ghud.as_mut() else {
+            Reaction::Act { unit, kind, choice } => self.spotting_choice(unit, kind, choice),
+            Reaction::Close => {
+                if let Some(h) = self.ghud.as_mut() {
+                    h.hud.close_spotting(&h.ui);
+                }
+                self.hud_dirty = true;
+            }
+            Reaction::Ask { kind, .. } => {
+                let Some(h) = self.ghud.as_mut().filter(|h| h.hud.spotting_bound()) else {
+                    self.spotting.dismiss();
                     return;
                 };
-                if !h.hud.spotting_bound() {
-                    return;
-                }
-                if h.hud.spotting().is_some() {
-                    self.spotting.defer(kind);
-                    return;
-                }
                 h.hud.show_spotting(&h.ui, kind);
                 self.dragging = false;
                 if self.compression > 1 {
@@ -1174,25 +1225,24 @@ impl Game {
 
     /// The player answered the contact dialog.
     fn spotting_answer(&mut self, a: opensh_ui::hud::SpottingAnswer) {
-        if a.set_default {
-            self.spotting.set_default(a.kind, a.choice);
-        }
-        self.spotting_choice(a.choice);
-        if let Some(r) = self.spotting.next_waiting() {
-            self.spotting_reaction(r);
+        if let Some(unit) = self.spotting.answer(&a) {
+            self.spotting_choice(unit, a.kind, a.choice);
         }
     }
 
-    /// Carries out a contact-dialog answer.
-    fn spotting_choice(&mut self, c: opensh_ui::hud::SpottingChoice) {
+    /// Carries out a contact-dialog answer about `unit`.
+    fn spotting_choice(
+        &mut self,
+        unit: opensh_sim::UnitId,
+        kind: opensh_ui::hud::SpottedKind,
+        c: opensh_ui::hud::SpottingChoice,
+    ) {
         use opensh_ui::hud::SpottingChoice;
         match c {
             SpottingChoice::Engage => {
-                let surfaced = self
-                    .latest()
-                    .and_then(|s| s.player.as_ref().map(|p| p.surfaced))
-                    .unwrap_or(true);
-                self.set_station(crate::spotting::engage_station(surfaced));
+                for g in crate::spotting::engage_commands(kind, unit) {
+                    self.send_command(opensh_sim::Command::Guns(g));
+                }
             }
             SpottingChoice::Maintain => {}
             SpottingChoice::Dive => self.order(Action::PeriscopeDepth),
@@ -1612,8 +1662,8 @@ impl Game {
             KeyCode::PageUp if self.shift => self.sound_key(Some(VOLUME_STEP), sound),
             KeyCode::PageDown if self.shift => self.sound_key(Some(-VOLUME_STEP), sound),
             KeyCode::KeyX => self.order(Action::Snorkel(None)),
-            KeyCode::PageUp => self.periscope_raised = true,
-            KeyCode::PageDown => self.periscope_raised = false,
+            KeyCode::PageUp => self.move_periscope(Some(true)),
+            KeyCode::PageDown => self.move_periscope(Some(false)),
             _ => self.hud_dirty = false,
         }
         GameSignal::None
@@ -1640,13 +1690,15 @@ impl Game {
         let now = Instant::now();
         let mut spotted = Vec::new();
         for p in self.sim.drain() {
-            spotted.extend(self.spotting.on_events(&p.events, &p.snapshot));
+            let gate = crate::spotting::GunGate::of(&p.snapshot, &p.combat);
+            spotted.extend(self.spotting.on_events(&p.events, &p.snapshot, gate));
             self.log.observe(&p.snapshot);
             self.effects.on_events(&p.events);
             self.effects.observe(&p.snapshot);
             self.ships.on_events(&p.events);
             self.ships.observe(&p.snapshot);
             self.event_cam.on_events(&p.events, &p.snapshot);
+            self.crews.on_events(&p.events, &p.snapshot);
             self.combat.observe(&p.combat, p.snapshot.tick.seconds());
             self.combat.on_events(&p.events, &p.snapshot);
             self.combat_view = p.combat.clone();
@@ -1794,7 +1846,18 @@ impl Game {
             return Ok(());
         };
         self.apply_interior(renderer, vfs, &snap);
+        if let Some(p) = &snap.player {
+            self.view.periscope_height = crate::session::periscope_camera_height(p, self.view.mode);
+        }
         let poses = self.interp.poses(now);
+        // What the crew reacts to this frame, outside and in the room (`world::crew::cues`).
+        let crew_cues = self.crews.frame_cues(
+            vfs,
+            f64::from(dt.unwrap_or(0.0)),
+            &snap,
+            sound.as_deref().map(GameAudio::speech_player),
+        );
+        self.interiors.set_crew_cues(crew_cues);
         // The sea at the interpolated time; the worker's newest grids (≤ one request old).
         if self.sea.update(self.sea_state, self.shown_time(now))
             && let Some(g) = self.sea.latest()
@@ -1924,6 +1987,18 @@ impl Game {
                 debris: &debris,
                 guns: Some(&self.gun_aims),
             },
+            &mut self.instances,
+        );
+        // The player's bridge watch and gun crews (`world::crew`).
+        self.crews.draw_player(
+            renderer,
+            vfs,
+            &self.world,
+            &snap,
+            &poses,
+            &self.gun_aims,
+            &frame,
+            f64::from(dt.unwrap_or(0.0)),
             &mut self.instances,
         );
         if let Some(land) = self.land.as_mut() {
@@ -2716,6 +2791,8 @@ impl Shell {
         }
         if let Some(g) = self.game.as_mut() {
             g.event_cam_option = s.video.event_camera;
+            // "Reset default action" (options) reaches the running game.
+            g.spotting.set_defaults(s.spotting);
         }
         if s.video.full_screen != self.settings.video.full_screen
             && let Some(w) = self.window()
@@ -3020,7 +3097,7 @@ pub fn run(args: &Args) -> Result<()> {
             .as_deref()
             .and_then(|p| crate::campaign::career::careers_dir(Some(p))),
     );
-    let settings = crate::config::load(config.as_deref(), &realism);
+    let settings = crate::config::load_for(config.as_deref(), &realism, &profile.settings);
     let in_menu = args.starts_in_menu();
     // Direct starts read the scenario before the window opens (errors end the run).
     let ready = if in_menu {

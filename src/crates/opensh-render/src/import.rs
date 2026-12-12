@@ -8,15 +8,22 @@
 //! [`SceneImporter::add_model`] returns a [`ModelInstances`] map (part → scene instances), so a
 //! caller can move parts later (animation) by rewriting instance transforms of the uploaded
 //! scene, without uploading meshes again.
+//!
+//! [`CrewInstances`] does the same for crew figures (`opensh_assets::crew`): every figure's
+//! parts become instances, its body and face meshes of its own; each frame the figures'
+//! instances get their transforms and the posed body and face are written into those
+//! meshes ([`crate::Renderer::write_mesh`]).
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
 use glam::Mat4;
+use glam::Vec3;
+use opensh_assets::crew::{CrewFigure, CrewSet, FaceState};
 use opensh_assets::{AlphaMode as AssetAlpha, MaterialAsset, MeshAsset, Model, TextureAsset};
 
-use crate::renderer::DrawInstance;
+use crate::renderer::{DrawInstance, MeshHandle, Renderer};
 use crate::scene::{
     AddressMode, AlphaMode, ColorSpace, InstanceDesc, MaterialDesc, MeshData, SceneDesc,
     TextureData, TextureRef,
@@ -90,8 +97,19 @@ impl SceneImporter {
         for part in &model.parts {
             let first = self.scene.instances.len();
             for (i, sub) in part.mesh.submeshes.iter().enumerate() {
-                let mesh = self.submesh(&part.mesh, i, &part.name);
-                let material = materials[sub.material];
+                let Some(&material) = materials.get(sub.material) else {
+                    tracing::warn!(
+                        part = %part.name,
+                        submesh = i,
+                        material = sub.material,
+                        materials = materials.len(),
+                        "submesh references a missing material; skipped"
+                    );
+                    continue;
+                };
+                let Some(mesh) = self.submesh(&part.mesh, i, &part.name) else {
+                    continue;
+                };
                 self.scene
                     .add_instance(mesh, material, world * part.transform);
             }
@@ -153,23 +171,78 @@ impl SceneImporter {
         })
     }
 
-    fn submesh(&mut self, mesh: &Arc<MeshAsset>, index: usize, label: &str) -> usize {
+    /// Adds a mesh without an instance (one scene mesh per submesh, each shared mesh
+    /// converted once); returns the scene mesh index of each submesh.
+    pub fn add_mesh_asset(&mut self, mesh: &Arc<MeshAsset>, label: &str) -> Vec<usize> {
+        (0..mesh.submeshes.len())
+            .filter_map(|i| self.submesh(mesh, i, label))
+            .collect()
+    }
+
+    /// Adds a mesh of its own (never shared, so it can be rewritten): per submesh that
+    /// has triangles, (submesh index, scene mesh index).
+    pub fn add_mesh_unshared(&mut self, mesh: &MeshAsset, label: &str) -> Vec<(usize, usize)> {
+        (0..mesh.submeshes.len())
+            .filter_map(|i| {
+                let data = submesh_data(mesh, i, label)?;
+                Some((i, self.scene.add_mesh(data)))
+            })
+            .collect()
+    }
+
+    fn submesh(&mut self, mesh: &Arc<MeshAsset>, index: usize, label: &str) -> Option<usize> {
         let key = (Arc::as_ptr(mesh), index);
         if let Some(&i) = self.meshes.get(&key) {
-            return i;
+            return Some(i);
         }
-        let sub = mesh.submeshes[index];
-        let range = sub.first_index as usize..(sub.first_index + sub.index_count) as usize;
-        let mut remap: HashMap<u32, u32> = HashMap::new();
-        let mut out = MeshData {
-            label: format!("{label}#{index}"),
-            positions: Vec::new(),
-            normals: Vec::new(),
-            uv0: Vec::new(),
-            uv1: mesh.uv1.as_ref().map(|_| Vec::new()),
-            indices: Vec::with_capacity(range.len()),
-        };
-        for &v in &mesh.indices[range] {
+        let out = submesh_data(mesh, index, label)?;
+        let i = self.scene.add_mesh(out);
+        self.meshes.insert(key, i);
+        Some(i)
+    }
+}
+
+/// The vertices and triangles of submesh `index` of `mesh`, compacted to the vertices it
+/// uses (vertex order: first use); `None` without triangles.
+pub fn submesh_data(mesh: &MeshAsset, index: usize, label: &str) -> Option<MeshData> {
+    let sub = *mesh.submeshes.get(index)?;
+    let first = (sub.first_index as usize).min(mesh.indices.len());
+    let end = (sub.first_index as usize)
+        .saturating_add(sub.index_count as usize)
+        .min(mesh.indices.len());
+    let range = first..end;
+    if range.len() != sub.index_count as usize {
+        tracing::warn!(
+            label,
+            index,
+            "submesh index range exceeds the index buffer; clipped"
+        );
+    }
+    let vertex_count = mesh
+        .positions
+        .len()
+        .min(mesh.normals.len())
+        .min(mesh.uv0.len())
+        .min(mesh.uv1.as_ref().map_or(usize::MAX, Vec::len));
+    let mut remap: HashMap<u32, u32> = HashMap::new();
+    let mut out = MeshData {
+        label: format!("{label}#{index}"),
+        positions: Vec::new(),
+        normals: Vec::new(),
+        uv0: Vec::new(),
+        uv1: mesh.uv1.as_ref().map(|_| Vec::new()),
+        indices: Vec::with_capacity(range.len()),
+    };
+    for tri in mesh.indices[range].chunks_exact(3) {
+        if tri.iter().any(|&v| v as usize >= vertex_count) {
+            tracing::warn!(
+                label,
+                index,
+                "triangle references a missing vertex; dropped"
+            );
+            continue;
+        }
+        for &v in tri {
             let next = out.positions.len() as u32;
             let new = *remap.entry(v).or_insert_with(|| {
                 let v = v as usize;
@@ -183,9 +256,210 @@ impl SceneImporter {
             });
             out.indices.push(new);
         }
-        let i = self.scene.add_mesh(out);
-        self.meshes.insert(key, i);
-        i
+    }
+    if out.indices.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+/// Crew figures in an uploaded scene: per figure its parts' instances (scene order) and its
+/// own body and face meshes, rewritten as the figure moves. Build with
+/// [`CrewInstances::add`] before the upload, [`CrewInstances::bind`] the uploaded meshes,
+/// then each frame [`CrewInstances::update`] the instances and [`CrewInstances::flush`] the
+/// meshes.
+#[derive(Debug, Clone, Default)]
+pub struct CrewInstances {
+    /// Per figure (in [`CrewSet::figures`] order): where its parts went.
+    figures: Vec<ModelInstances>,
+    /// Per figure: its animated meshes.
+    meshes: Vec<FigureMeshes>,
+}
+
+/// A figure's own meshes: the body (posed from the baked clips, blended in cross-fades)
+/// and the face (expressions, blinks, mouth).
+#[derive(Debug, Clone, Default)]
+struct FigureMeshes {
+    body: Dynamic,
+    face: Dynamic,
+    /// Placed (not hidden) at the last update.
+    visible: bool,
+    /// What was last written: the body pose (clip, frame, fade weight bits) and the face.
+    body_key: Option<(usize, usize, u32)>,
+    face_key: Option<FaceState>,
+}
+
+/// One animated mesh: per written submesh (index into the mesh asset's submeshes) its
+/// scene mesh, and after the upload its handle.
+#[derive(Debug, Clone, Default)]
+struct Dynamic {
+    submeshes: Vec<(usize, usize)>,
+    handles: Vec<MeshHandle>,
+}
+
+impl Dynamic {
+    fn add(importer: &mut SceneImporter, mesh: Option<&MeshAsset>, label: &str) -> Self {
+        let submeshes = mesh.map_or_else(Vec::new, |m| importer.add_mesh_unshared(m, label));
+        Dynamic {
+            submeshes,
+            handles: Vec::new(),
+        }
+    }
+
+    fn bind(&mut self, meshes: &[MeshHandle]) {
+        self.handles = self
+            .submeshes
+            .iter()
+            .filter_map(|&(_, i)| meshes.get(i).copied())
+            .collect();
+        if self.handles.len() != self.submeshes.len() {
+            self.handles.clear();
+        }
+    }
+
+    /// Points a part's instances at these meshes (when the counts agree).
+    fn attach(&self, range: Option<&Range<usize>>, instances: &mut [DrawInstance]) {
+        let Some(range) = range else { return };
+        if self.handles.is_empty() || range.len() != self.handles.len() {
+            return;
+        }
+        for (i, h) in range.clone().zip(&self.handles) {
+            if let Some(d) = instances.get_mut(i) {
+                d.mesh = *h;
+            }
+        }
+    }
+
+    /// Rewrites the meshes from `mesh` (same topology as when added).
+    fn write(&self, renderer: &mut Renderer, mesh: &MeshAsset, label: &str) {
+        for (&(sub, _), &h) in self.submeshes.iter().zip(&self.handles) {
+            if let Some(data) = submesh_data(mesh, sub, label)
+                && !renderer.write_mesh(h, &data)
+            {
+                tracing::debug!(label, sub, "crew mesh write refused");
+            }
+        }
+    }
+}
+
+impl CrewInstances {
+    /// Adds every figure of `crew` (its parts as instances, at rest) and its own body and
+    /// face meshes (meshes only) to `importer`.
+    pub fn add(importer: &mut SceneImporter, crew: &CrewSet) -> Self {
+        let figures = crew
+            .figures
+            .iter()
+            .map(|f| importer.add_model(&f.figure.model, Mat4::IDENTITY))
+            .collect();
+        let meshes = crew
+            .figures
+            .iter()
+            .map(|f| {
+                let rest = f
+                    .figure
+                    .body
+                    .and_then(|_| f.clips.iter().find_map(|(c, _)| c.rest.clone()))
+                    .map(|r| r.mesh.clone());
+                let face = f
+                    .figure
+                    .face
+                    .as_ref()
+                    .filter(|_| f.figure.head.is_some())
+                    .map(|rig| rig.mesh(&FaceState::default()));
+                FigureMeshes {
+                    body: Dynamic::add(importer, rest.as_deref(), "crew body"),
+                    face: Dynamic::add(importer, face.as_ref(), "crew face"),
+                    ..FigureMeshes::default()
+                }
+            })
+            .collect();
+        CrewInstances { figures, meshes }
+    }
+
+    /// Number of scene instances the figures use.
+    pub fn instance_count(&self) -> usize {
+        self.figures
+            .iter()
+            .flat_map(|m| m.parts.iter())
+            .map(|r| r.len())
+            .sum()
+    }
+
+    /// Takes the uploaded scene's mesh handles (`UploadedScene::meshes`, scene order).
+    pub fn bind(&mut self, meshes: &[MeshHandle]) {
+        for m in &mut self.meshes {
+            m.body.bind(meshes);
+            m.face.bind(meshes);
+            m.body_key = None;
+            m.face_key = None;
+        }
+    }
+
+    /// Writes the figures' current poses ([`CrewSet::update`]) into the uploaded instances:
+    /// `place` gives a figure's socket in the world (`None`: hidden, the instances are
+    /// scaled to nothing); the body and head take the figure's own meshes
+    /// ([`CrewInstances::flush`] writes them).
+    pub fn update(
+        &mut self,
+        crew: &CrewSet,
+        place: impl Fn(&CrewFigure) -> Option<Mat4>,
+        instances: &mut [DrawInstance],
+    ) {
+        for ((f, map), own) in crew
+            .figures
+            .iter()
+            .zip(&mut self.figures)
+            .zip(&mut self.meshes)
+        {
+            let at = place(f);
+            own.visible = at.is_some();
+            map.world = at.unwrap_or(Mat4::from_scale(Vec3::ZERO));
+            map.update(f.part_transforms(), instances);
+            if !own.visible {
+                continue;
+            }
+            if let Some(body) = f.figure.body
+                && f.body_pose().is_some()
+            {
+                own.body.attach(map.parts.get(body), instances);
+            }
+            if let Some(head) = f.figure.head {
+                own.face.attach(map.parts.get(head), instances);
+            }
+        }
+    }
+
+    /// Rewrites the bodies and faces of the visible figures whose pose or face changed
+    /// since the last write. Returns the number of meshes written.
+    pub fn flush(&mut self, crew: &CrewSet, renderer: &mut Renderer) -> usize {
+        let mut written = 0;
+        for (f, own) in crew.figures.iter().zip(&mut self.meshes) {
+            if !own.visible {
+                continue;
+            }
+            if !own.body.handles.is_empty()
+                && let Some(pose) = f.body_pose()
+            {
+                let w = pose.from.map_or(1.0f32, |(_, w)| w);
+                let key = (pose.key.0, pose.key.1, w.to_bits());
+                if own.body_key != Some(key)
+                    && let Some(mesh) = pose.mesh()
+                {
+                    own.body.write(renderer, &mesh, "crew body");
+                    own.body_key = Some(key);
+                    written += own.body.handles.len();
+                }
+            }
+            if !own.face.handles.is_empty()
+                && let (Some(rig), Some(state)) = (&f.figure.face, f.face_state())
+                && own.face_key.as_ref() != Some(state)
+            {
+                own.face.write(renderer, &rig.mesh(state), "crew face");
+                own.face_key = Some(state.clone());
+                written += own.face.handles.len();
+            }
+        }
+        written
     }
 }
 
@@ -248,6 +522,45 @@ mod tests {
         assert_eq!(scene.instances.len(), 4);
         assert_eq!(scene.meshes[1].indices, [0, 1, 2]);
         assert_eq!(scene.meshes[1].positions, [Vec3::ZERO, Vec3::Y, Vec3::Z]);
+        scene.validate().unwrap();
+    }
+
+    #[test]
+    fn bad_submesh_data_is_skipped_not_fatal() {
+        let sub = |material, first_index, index_count| Submesh {
+            material,
+            first_index,
+            index_count,
+        };
+        let mesh = Arc::new(MeshAsset {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            normals: vec![Vec3::Y; 3],
+            uv0: vec![Vec2::ZERO; 3],
+            uv1: None,
+            indices: vec![0, 1, 2, 0, 1, 9],
+            submeshes: vec![
+                sub(0, 0, 3),   // fine
+                sub(5, 0, 3),   // material beyond the model's list
+                sub(0, 3, 3),   // vertex 9 does not exist
+                sub(0, 3, 300), // range past the index buffer
+            ],
+            bounds: (Vec3::ZERO, Vec3::ONE),
+        });
+        let model = Model {
+            parts: vec![Part {
+                name: "bad".into(),
+                node: 0,
+                transform: Mat4::IDENTITY,
+                mesh,
+            }],
+            materials: vec![MaterialAsset::fallback()],
+            ..Model::default()
+        };
+        let mut imp = SceneImporter::new();
+        let map = imp.add_model(&model, Mat4::IDENTITY);
+        let scene = imp.finish();
+        assert_eq!(map.parts, vec![0..1]);
+        assert_eq!(scene.instances.len(), 1);
         scene.validate().unwrap();
     }
 }

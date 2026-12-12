@@ -403,6 +403,17 @@ fn real_world_environment_colours() {
                         byte(s.wake_above),
                         s.sun_light_multiplication
                     );
+                    println!(
+                        "[{label}] {region:?} w{w} {:6.1}: under water fog {} up {} x{} \
+                         down {} x{} wake {}",
+                        s.sun_altitude_deg,
+                        byte(s.underwater_fog),
+                        byte(s.underwater_up.0),
+                        s.underwater_up.1,
+                        byte(s.underwater_down.0),
+                        s.underwater_down.1,
+                        byte(s.wake_under)
+                    );
                 }
             }
         }
@@ -416,6 +427,18 @@ fn real_world_environment_colours() {
             sea.refl_intensity,
             sea.refl_bias,
             sea.fog
+        );
+        let u = sea.underwater;
+        println!(
+            "[{label}] EnvData.Underwater fresnel {} fog {:?} up {} x{} down {} x{}; \
+             FogDistances under water (z min, z max) {:?}",
+            u.fresnel_coef,
+            u.fog,
+            byte(u.up_light.0),
+            u.up_light.1,
+            byte(u.down_light.0),
+            u.down_light.1,
+            sea.underwater_fog_z
         );
         assert!(!sea.wave_bands.is_empty(), "[{label}] wave bands");
         for b in &sea.wave_bands {

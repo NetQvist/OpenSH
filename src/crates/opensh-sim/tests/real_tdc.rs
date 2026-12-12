@@ -1,8 +1,8 @@
 //! Real-data tests of the attack workflow (ADR 0004): a manual-targeting attack on the
 //! slice scenario's merchant with stadimeter ranges from the data's mast height, two timed
 //! fixes and an estimated angle on bow, alone and over an error band; and the dated
-//! torpedo failure rates per year 1939–1942 with the data's torpedo classes, compared with
-//! the history (`notes/history/torpedoes.md`). Ignored by default; run from `src/` with
+//! torpedo failure rates by period and impact angle with the data's torpedo classes,
+//! against the failure model (`weapons::reliability`). Ignored by default; run from `src/` with
 //! `cargo test -p opensh-sim --release --test real_tdc -- --ignored --nocapture`.
 
 use std::f64::consts::PI;
@@ -12,6 +12,7 @@ use std::time::Instant;
 use glam::{DVec2, DVec3};
 use opensh_sim::mission;
 use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
+use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::state::ClassParams;
 use opensh_sim::tdc::notepad::{self, Fix, reticle};
 use opensh_sim::tdc::{Pistol, TdcCommand, solve};
@@ -63,6 +64,16 @@ fn tdc(unit: UnitId, c: TdcCommand) -> Order {
     }
 }
 
+fn raise_scope(unit: UnitId, up: bool) -> Order {
+    Order {
+        unit,
+        command: Command::Periscope {
+            scope: Scope::Attack,
+            extension: if up { 1.0 } else { 0.0 },
+        },
+    }
+}
+
 fn run_for(state: &mut SimState, seconds: f64, events: &mut Vec<SimEvent>) {
     for _ in 0..(seconds * 20.0).round() as usize {
         step(state, &[], events);
@@ -101,9 +112,10 @@ struct Attack {
 }
 
 /// The manual attack on the slice merchant: lock (bearing only), stadimeter fixes at 60 s
-/// and 120 s, speed and course from the fixes, AOB from the course rounded to 5° (the
-/// notepad's estimate), speed rounded to 0.5 kn; send with `errors` added; fire tube 0 at
-/// 4 m, impact pistol, at 130 s; run until the torpedo ends.
+/// and 120 s (the periscope raised only for each fix), speed and course from the fixes, AOB
+/// from the course rounded to 5° (the notepad's estimate), speed rounded to 0.5 kn; send
+/// with `errors` added; fire tube 0 at 4 m, impact pistol, at 130 s; run until the torpedo
+/// ends.
 fn manual_attack(base: &SimState, seed: u64, errors: Errors) -> Attack {
     let mut state = base.clone();
     state.seed = seed;
@@ -122,7 +134,8 @@ fn manual_attack(base: &SimState, seed: u64, errors: Errors) -> Attack {
     // surface, 2.3 km from the merchant, and the mods' armed merchants rightly sound the
     // alarm and run at full speed at the sight of a surfaced boat within their guns' reach
     // (the OAE merchant then accelerates from 8 to 16 kn, spoiling the two-fix speed). A
-    // careful captain approaches submerged and keeps the periscope up only briefly.
+    // careful captain approaches submerged and keeps the periscope up only briefly: it is
+    // raised for each stadimeter fix and lowered between them.
     let (periscope, scope_body) = match &state.class_of(boat).params {
         ClassParams::Submarine(p) => (p.depths.periscope, p.depths.periscope - p.depths.surface),
         _ => (11.0, 1.8),
@@ -137,19 +150,35 @@ fn manual_attack(base: &SimState, seed: u64, errors: Errors) -> Attack {
         }],
         &mut events,
     );
-    run_for(&mut state, 60.0, &mut events);
+    run_for(&mut state, 20.0, &mut events);
+    // Up periscope 40 s before the first fix: 6 s to raise, then the watch needs about half
+    // a minute to sight her at 2.3 km from a 1 m eye (the first, longer look).
+    step(&mut state, &[raise_scope(boat, true)], &mut events);
+    run_for(&mut state, 40.0, &mut events);
+    assert!(
+        state.sensors.holds(boat, merchant),
+        "the merchant is in sight through the raised periscope"
+    );
     // Lock for the optic's bearing; without the lock the TDC dead-reckons it.
     step(
         &mut state,
         &[
             tdc(boat, TdcCommand::Lock(Some(merchant))),
             tdc(boat, TdcCommand::OpticInput(false)),
+            raise_scope(boat, false),
         ],
         &mut events,
     );
     let a = sight(&state, boat, merchant, mast, 60.0);
-    run_for(&mut state, 60.0, &mut events);
+    run_for(&mut state, 50.0, &mut events);
+    step(&mut state, &[raise_scope(boat, true)], &mut events);
+    run_for(&mut state, 10.0, &mut events);
     let b = sight(&state, boat, merchant, mast, 120.0);
+    step(&mut state, &[raise_scope(boat, false)], &mut events);
+    assert!(
+        !state.sensors.holds(merchant, boat),
+        "the merchant has not sighted the briefly raised periscope"
+    );
     let (speed, course) = notepad::track_from_fixes(&a, &b, 5.0).expect("fixes");
     let aob = (notepad::aob(b.bearing, course).to_degrees() / 5.0).round() * 5.0;
     let kn = (speed / KNOT * 2.0).round() / 2.0;
@@ -272,8 +301,9 @@ fn real_tdc_slice_manual_attack_hits_within_the_error_band() {
 }
 
 /// A light scenario with the data's torpedo class `class`: the boat at the origin heading
-/// north, a stopped 120 m merchant broadside 800 m ahead.
-fn shooting_range(class: UnitClass) -> (SimState, UnitId) {
+/// north, a stopped 120 m merchant 800 m ahead, her hull `off_square` radians off a square
+/// (broadside) hit.
+fn shooting_range(class: UnitClass, off_square: f64) -> (SimState, UnitId) {
     let mut state = SimState::new(1);
     let mut sub = SubmarineParams::default();
     sub.ship.hull = HullDims {
@@ -302,6 +332,7 @@ fn shooting_range(class: UnitClass) -> (SimState, UnitId) {
             fore_reload_seconds: 600.0,
             aft_reload_seconds: 600.0,
             transfer_seconds: 600.0,
+            slots: Default::default(),
         },
     );
     let ship_class = state.add_class(UnitClass {
@@ -332,20 +363,28 @@ fn shooting_range(class: UnitClass) -> (SimState, UnitId) {
         false,
         Body {
             position: DVec3::new(0.0, 0.0, -800.0),
-            heading: PI / 2.0,
+            heading: PI / 2.0 - off_square,
             ..Body::default()
         },
     );
     (state, boat)
 }
 
-/// Failed torpedoes among `n` shots (duds + prematures + misses) on `date`.
-fn failures(base: &SimState, boat: UnitId, date: u32, pistol: Pistol, depth: f64, n: u64) -> u32 {
+/// Failed torpedoes among `n` shots (duds + prematures + misses) on `date`, with the
+/// realism switch `DudTorpedoes` as `duds`.
+fn failures(
+    base: &SimState,
+    boat: UnitId,
+    date: u32,
+    (pistol, depth): (Pistol, f64),
+    duds: bool,
+    n: u64,
+) -> u32 {
     let mut failed = 0;
     for i in 0..n {
         let mut state = base.clone();
         state.seed = 0xC0FFEE ^ (i * 7919) ^ u64::from(date);
-        state.realism.dud_torpedoes = true;
+        state.realism.dud_torpedoes = duds;
         state.weapons.config.date = Some(date);
         let mut events = Vec::new();
         step(
@@ -393,20 +432,25 @@ fn failures(base: &SimState, boat: UnitId, date: u32, pistol: Pistol, depth: f64
     failed
 }
 
-/// History bands of the share of torpedoes failing (`notes/history/torpedoes.md`): the
-/// crisis 1939 – mid-1940 ([C]: 30–35 % of attacks failed in Norway; whole salvoes failed),
-/// improved but unreliable to the end of 1941 ([W]), and after it near the British ~2 % ([H]).
-const YEARS: [(u32, f64, f64); 5] = [
-    (19391015, 0.20, 0.45),
-    (19400415, 0.20, 0.45),
-    (19401015, 0.03, 0.20),
-    (19410615, 0.03, 0.20),
-    (19420615, 0.0, 0.10),
+/// The dated failure model (`weapons::reliability`, the owner's description, 2026-12-12):
+/// two periods split at 1943-07-01; the impact pistol fails 1/100 within 40° of square,
+/// 1/3 (early) or 1/20 (late) between 40° and 70°, always beyond (bounces); a circular run
+/// (1/200) misses as well. Cases: (date, degrees off square, `DudTorpedoes`, lowest and
+/// highest share failing over 200 shots, binomial spread included).
+const CASES: [(u32, f64, bool, f64, f64); 7] = [
+    (19410615, 0.0, true, 0.0, 0.06),
+    (19410615, 55.0, true, 0.22, 0.45),
+    (19410615, 80.0, true, 0.98, 1.0),
+    (19430915, 0.0, true, 0.0, 0.06),
+    (19430915, 55.0, true, 0.01, 0.12),
+    (19430915, 80.0, true, 0.98, 1.0),
+    // The switch off: a quarter of the rates (1/12 early in the middle band).
+    (19410615, 55.0, false, 0.03, 0.16),
 ];
 
 #[test]
 #[ignore]
-fn real_tdc_dud_rates_by_year_match_history() {
+fn real_tdc_dud_rates_by_period_and_angle() {
     for (label, vfs) in data_sets() {
         let t0 = Instant::now();
         let classes = load_torpedo_classes(&vfs).expect("torpedo classes");
@@ -416,24 +460,33 @@ fn real_tdc_dud_rates_by_year_match_history() {
                 .find(|c| c.name.eq_ignore_ascii_case(name))
                 .unwrap_or_else(|| panic!("{label}: {name}"))
                 .clone();
-            let (base, boat) = shooting_range(class);
             let n = 200;
             let mut line = format!("{label} {name} impact @4 m:");
-            for (date, lo, hi) in YEARS {
-                let rate =
-                    f64::from(failures(&base, boat, date, Pistol::Impact, 4.0, n)) / n as f64;
-                line.push_str(&format!(" {}: {:.0} %", date / 10_000, rate * 100.0));
+            for (date, off, duds, lo, hi) in CASES {
+                let (base, boat) = shooting_range(class.clone(), off.to_radians());
+                let failed = failures(&base, boat, date, (Pistol::Impact, 4.0), duds, n);
+                let rate = f64::from(failed) / n as f64;
+                line.push_str(&format!(
+                    " {date} {off:.0}°{}: {:.1} %",
+                    if duds { "" } else { " (off)" },
+                    rate * 100.0
+                ));
                 assert!(
                     (lo..=hi).contains(&rate),
-                    "{label} {name} {date}: {rate:.2} outside the history band {lo}..{hi}"
+                    "{label} {name} {date} {off}° duds {duds}: {rate:.3} outside {lo}..{hi}"
                 );
             }
             println!("{line}");
-            let mut line = format!("{label} {name} magnetic @8.5 m:");
-            for (date, ..) in YEARS {
-                let rate =
-                    f64::from(failures(&base, boat, date, Pistol::Magnetic, 8.5, n)) / n as f64;
-                line.push_str(&format!(" {}: {:.0} %", date, rate * 100.0));
+            // The magnetic pistol under the keel in a calm sea (premature 2 % / 1 %, fails to
+            // sense 10 % / 5 %): printed, not bounded.
+            let (base, boat) = shooting_range(class.clone(), 0.0);
+            let mut line = format!("{label} {name} magnetic @8.5 m, calm:");
+            for date in [19410615, 19430915] {
+                let failed = failures(&base, boat, date, (Pistol::Magnetic, 8.5), true, n);
+                line.push_str(&format!(
+                    " {date}: {:.1} %",
+                    f64::from(failed) / n as f64 * 100.0
+                ));
             }
             println!("{line}");
         }

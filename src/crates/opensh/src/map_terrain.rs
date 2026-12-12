@@ -10,9 +10,9 @@
 //! - Cells come from the [`TerrainDatabase`], loaded on demand within a time budget per
 //!   redraw (cells not loaded yet show as sea and the chart says it is incomplete, so the
 //!   caller redraws). Cells the archive does not have are open sea. Zoomed in (a mask pixel
-//!   wider than a screen pixel) the mask is sampled bilinearly and thresholded at ½, which
-//!   follows the same edge midpoints as the cells' vector coastlines, drawn as "ink".
-//! - The result is a land coverage and an ink layer per screen pixel ([`Coverage`]), built
+//!   wider than a screen pixel) the mask is sampled bilinearly and thresholded at ½. No
+//!   coast line is drawn (observed: the land's edge is the colour change).
+//! - The result is a land coverage and a relief layer per screen pixel ([`Coverage`]), built
 //!   from 256-pixel tiles cached per scale (a pan reuses them; *our design*).
 
 use std::collections::HashMap;
@@ -24,11 +24,9 @@ use std::time::{Duration, Instant};
 use glam::DVec2;
 use opensh_core::coords::GeoPos;
 use opensh_vfs::Vfs;
-use opensh_world::coast::Coastline;
 use opensh_world::terrain::{MASK_PER_DEGREE, TerrainCell, TerrainDatabase};
 use opensh_world::{CellId, LandBits, ReliefOverview, WorldError};
 
-use crate::map_draw::Canvas;
 use crate::map_style::TerrainSource;
 use crate::map_view::{MapCamera, MapFrame};
 
@@ -53,8 +51,8 @@ const MAX_KEPT_CELLS: usize = MAX_CELLS + 50;
 enum Slot {
     /// Not in the archive (or unreadable): open sea.
     Sea,
-    /// A decoded cell and, once needed, its coastlines.
-    Cell(Arc<TerrainCell>, Option<Arc<Vec<Coastline>>>),
+    /// A decoded cell.
+    Cell(Arc<TerrainCell>),
 }
 
 /// `Map2`'s land bits, read on a thread.
@@ -69,7 +67,7 @@ enum Lazy {
     Ready(Option<Arc<LandBits>>),
 }
 
-/// Land and ink per screen pixel (0..=255), row-major.
+/// Land and relief per screen pixel (0..=255), row-major.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Coverage {
     /// Width in pixels.
@@ -78,8 +76,6 @@ pub struct Coverage {
     pub height: usize,
     /// Land share.
     pub land: Vec<u8>,
-    /// Coastline ink.
-    pub ink: Vec<u8>,
     /// Relief byte of the rasters (`Map2`, else `Map1`; [`SEA_LEVEL_RELIEF`] where there
     /// is none): sea depth and land height for the chart's shading.
     pub relief: Vec<u8>,
@@ -89,7 +85,6 @@ pub struct Coverage {
 #[derive(Debug)]
 struct Tile {
     land: Vec<u8>,
-    ink: Vec<u8>,
     relief: Vec<u8>,
     used: u64,
 }
@@ -167,7 +162,7 @@ impl Chart {
             return;
         }
         let slot = match self.db.as_ref().map(|db| db.load_cell(id)) {
-            Some(Ok(cell)) => Slot::Cell(Arc::new(cell), None),
+            Some(Ok(cell)) => Slot::Cell(Arc::new(cell)),
             Some(Err(WorldError::MissingCell(_))) | None => Slot::Sea,
             Some(Err(e)) => {
                 tracing::warn!("map: terrain cell {}: {e}", id.label());
@@ -177,7 +172,7 @@ impl Chart {
         self.cells.insert(id, slot);
     }
 
-    /// Land and ink for a `width` × `height` view of `cam`, drawn from `source`. Loads
+    /// Land and relief for a `width` × `height` view of `cam`, drawn from `source`. Loads
     /// missing cells until `budget` is spent (`None` = all, and waits for `Map2`); returns
     /// false if something is still missing (draw again soon).
     pub fn coverage(
@@ -229,7 +224,6 @@ impl Chart {
             width,
             height,
             land: vec![0; width * height],
-            ink: vec![0; width * height],
             relief: vec![SEA_LEVEL_RELIEF; width * height],
         };
         for ty in ty0..=ty1 {
@@ -369,7 +363,7 @@ impl Chart {
                             Some((cid, cell)) if cid == id => cell,
                             _ => {
                                 let cell = match self.cells.get(&id) {
-                                    Some(Slot::Cell(c, _)) => Some(c.as_ref()),
+                                    Some(Slot::Cell(c)) => Some(c.as_ref()),
                                     Some(Slot::Sea) => None,
                                     None => {
                                         complete = false;
@@ -425,60 +419,14 @@ impl Chart {
                 }
             }
         }
-        let ink = if source == TerrainSource::Cells {
-            let cam = MapCamera {
-                centre: corner + DVec2::new(n as f64 * 0.5 * mpp, -(n as f64) * 0.5 * mpp),
-                mpp,
-            };
-            self.coast_ink(&cam, frame, n)
-        } else {
-            vec![0; n * n]
-        };
         (
             Tile {
                 land,
-                ink,
                 relief,
                 used: self.frame_no,
             },
             complete,
         )
-    }
-
-    /// The loaded cells' vector coastlines drawn into an `n` × `n` alpha layer.
-    fn coast_ink(&mut self, cam: &MapCamera, frame: &MapFrame, n: usize) -> Vec<u8> {
-        let size = DVec2::splat(n as f64);
-        let (sw, ne) = cam.bounds(size);
-        let (gsw, gne) = (frame.geo(sw), frame.geo(ne));
-        let mut lines = Vec::new();
-        for slot in self.cells.values_mut() {
-            let Slot::Cell(cell, coast) = slot else {
-                continue;
-            };
-            let (lo, hi) = cell.bounds();
-            if hi.x < gsw.lon || lo.x > gne.lon || hi.y < gsw.lat || lo.y > gne.lat {
-                continue;
-            }
-            let coast = coast.get_or_insert_with(|| Arc::new(cell.coastlines()));
-            lines.push(Arc::clone(coast));
-        }
-        let mut c = Canvas::new(n as u32, n as u32, [0, 0, 0, 0]);
-        let width = if cam.mpp < 50.0 { 1.6 } else { 1.1 };
-        let white = [255, 255, 255, 255];
-        for set in lines {
-            for line in set.iter() {
-                let pts: Vec<DVec2> = line
-                    .points
-                    .iter()
-                    .map(|p| cam.to_screen(frame.plane(GeoPos::new(p.x, p.y, 0.0)), size))
-                    .collect();
-                c.polyline(&pts, width, white);
-                if line.closed && pts.len() > 2 {
-                    c.line(pts[pts.len() - 1], pts[0], width, white);
-                }
-            }
-        }
-        c.image().pixels.chunks_exact(4).map(|p| p[3]).collect()
     }
 }
 
@@ -513,7 +461,6 @@ fn blit(out: &mut Coverage, tile: &Tile, at: (i64, i64)) {
         let dst = (y * w + x0) as usize;
         let len = (x1 - x0) as usize;
         out.land[dst..dst + len].copy_from_slice(&tile.land[src..src + len]);
-        out.ink[dst..dst + len].copy_from_slice(&tile.ink[src..src + len]);
         out.relief[dst..dst + len].copy_from_slice(&tile.relief[src..src + len]);
     }
 }
@@ -593,7 +540,6 @@ mod tests {
     fn blit_clips_at_the_edges() {
         let tile = Tile {
             land: vec![7; TILE * TILE],
-            ink: vec![1; TILE * TILE],
             relief: vec![2; TILE * TILE],
             used: 0,
         };
@@ -601,7 +547,6 @@ mod tests {
             width: 10,
             height: 10,
             land: vec![0; 100],
-            ink: vec![0; 100],
             relief: vec![0; 100],
         };
         blit(&mut out, &tile, (-250, 5));

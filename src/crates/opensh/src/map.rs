@@ -165,8 +165,6 @@ const DEEP_TINT: [f64; 3] = [0.50, 0.70, 0.83];
 const HILL_TINT: [f64; 3] = [0.97, 0.91, 0.78];
 /// Relief bytes above sea level for the full hill tint (*ours*).
 const HILL_RELIEF: f64 = 140.0;
-/// Coastline ink on the close-in chart (*ours*: the observed chart has none at 500 m).
-const COAST_INK: Rgba = [96, 104, 92, 150];
 /// Place names (blue, as observed: 57/60/252 at the letters' cores).
 const PLACE: Rgba = [52, 55, 240, 255];
 /// Enemy ports' names (red, as observed for the British ports).
@@ -244,6 +242,7 @@ struct BackgroundKey {
     size: (u32, u32),
     rect: [f64; 4],
     goal: Option<String>,
+    labelled: Vec<String>,
 }
 
 /// The cached chart image of the navigation map.
@@ -278,10 +277,12 @@ const LAND_LAYER: &str = "data/Campaigns/Campaign/Campaign_LND.mis";
 /// (degrees; *ours*).
 const BASE_RADIUS_DEG: f64 = 0.3;
 
-/// The enemy naval bases active at `start`: the campaign's land layer bases of side 0
-/// (`Origin` British, American, Canadian, Russian ...; German bases are side 2), as
-/// observed: Dover and Southend in red, Wilhelmshaven, Kiel and Kristiansand in blue.
-fn enemy_bases(vfs: &Vfs, start: opensh_core::astro::UtcDateTime) -> Vec<(GeoPos, bool)> {
+/// The naval bases active at `start` (name, place, enemy): the campaign's land layer bases,
+/// those of side 0 being the enemy's (`Origin` British, American, Canadian, Russian ...;
+/// German bases are side 2). As observed, the navigation map's ports are these bases, under
+/// their names there: Dover and Southend in red, Wilhelmshaven, Hamburg, Kiel, Flensburg and
+/// Kristiansand in blue.
+fn naval_bases(vfs: &Vfs, start: opensh_core::astro::UtcDateTime) -> Vec<(String, GeoPos, bool)> {
     let Ok(bytes) = vfs.read(LAND_LAYER) else {
         return Vec::new();
     };
@@ -305,9 +306,41 @@ fn enemy_bases(vfs: &Vfs, start: opensh_core::astro::UtcDateTime) -> Vec<(GeoPos
         .filter(|u| now.is_none_or(|t| u.extras.window.contains(t)))
         .map(|u| {
             (
+                u.unit.name.clone(),
                 GeoPos::new(u.unit.long / mpd, u.unit.lat / mpd, 0.0),
                 u.unit.side == 0,
             )
+        })
+        .collect()
+}
+
+/// The harbours of `Locations.cfg` shown on the map (the fallback when the data has no
+/// campaign land layer), one label per name; `bases` (name-less base places and sides) colour
+/// the enemy's: the nearest base within [`BASE_RADIUS_DEG`].
+fn location_places(vfs: &Vfs, bases: &[(GeoPos, bool)]) -> Vec<Place> {
+    let Some(l) = opensh_world::Locations::open(vfs)
+        .inspect_err(|e| tracing::warn!("map: no locations: {e}"))
+        .ok()
+    else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    l.locations
+        .into_iter()
+        .filter(|l| l.show_on_map && !l.on_land)
+        .filter_map(|l| {
+            let name = l.name?;
+            let enemy = bases
+                .iter()
+                .map(|(p, e)| ((p.lon - l.pos.lon).hypot(p.lat - l.pos.lat), *e))
+                .filter(|(d, _)| *d < BASE_RADIUS_DEG)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .is_some_and(|(_, e)| e);
+            seen.insert(name.to_ascii_lowercase()).then_some(Place {
+                name,
+                pos: l.pos,
+                enemy,
+            })
         })
         .collect()
 }
@@ -415,37 +448,18 @@ impl MapState {
     pub fn new(info: &MissionInfo, vfs: Option<&Vfs>, messages: Messages) -> Self {
         let settings = vfs.map(MapSettings::load).unwrap_or_default();
         let nav_level = settings.nav.nearest_level(settings.nav.initial_zoom);
-        let bases = vfs.map(|v| enemy_bases(v, info.start)).unwrap_or_default();
-        let places = vfs
-            .and_then(|v| {
-                opensh_world::Locations::open(v)
-                    .inspect_err(|e| tracing::warn!("map: no locations: {e}"))
-                    .ok()
-            })
-            .map(|l| {
-                // One label per name (a harbour may have several entries).
-                let mut seen = std::collections::HashSet::new();
-                l.locations
-                    .into_iter()
-                    .filter(|l| l.show_on_map && !l.on_land)
-                    .filter_map(|l| {
-                        let name = l.name?;
-                        // The side of the nearest active naval base, if one is close.
-                        let enemy = bases
-                            .iter()
-                            .map(|(p, e)| ((p.lon - l.pos.lon).hypot(p.lat - l.pos.lat), *e))
-                            .filter(|(d, _)| *d < BASE_RADIUS_DEG)
-                            .min_by(|a, b| a.0.total_cmp(&b.0))
-                            .is_some_and(|(_, e)| e);
-                        seen.insert(name.to_ascii_lowercase()).then_some(Place {
-                            name,
-                            pos: l.pos,
-                            enemy,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let bases = vfs.map(|v| naval_bases(v, info.start)).unwrap_or_default();
+        let places = if bases.is_empty() {
+            vfs.map(|v| location_places(v, &[])).unwrap_or_default()
+        } else {
+            // One dot per name (a base may have several units).
+            let mut seen = std::collections::HashSet::new();
+            bases
+                .into_iter()
+                .filter(|(name, ..)| !name.is_empty() && seen.insert(name.to_ascii_lowercase()))
+                .map(|(name, pos, enemy)| Place { name, pos, enemy })
+                .collect()
+        };
         Self {
             screen: None,
             nav: MapCamera {
@@ -720,6 +734,12 @@ impl MapState {
     }
 
     /// The navigation map's zoom now, in metres per layout pixel (`Maps.cfg` levels).
+    /// The ruler's dot spacing (m): the navigation map's scale bar, five parts of
+    /// `nav_zoom() × 250 / 5` (`draw_scale`), so its full length.
+    fn ruler_step(&self) -> f64 {
+        self.nav_zoom() * 250.0
+    }
+
     pub fn nav_zoom(&self) -> f64 {
         let levels = &self.settings.nav.zoom_levels;
         levels
@@ -1111,14 +1131,20 @@ impl MapState {
         }
         let cam = self.camera(screen);
         if press.travelled > DRAG_THRESHOLD {
-            // A drag with the ruler or the dividers draws from the press to the release
-            // (observed); other drags pan.
-            if !drag_draws(self.tools.tool) {
+            // With no tool in hand a drag pans (done while moving). With a tool in hand it
+            // never pans (observed): the ruler and the dividers start at the press and the
+            // ruler's far end then follows the cursor until the next click; the other tools
+            // act where the button is released (a marker dragged leaves its mark there, an
+            // eraser dragged over a mark removes nothing unless it ends on it).
+            if self.tools.tool == Tool::Pan {
                 return MapOutput::default();
             }
-            if self.tools.pending.is_empty() {
+            if drag_draws(self.tools.tool) && self.tools.pending.is_empty() {
                 let start = cam.to_plane(press.start, self.size);
                 let _ = self.click(screen, start);
+                if self.tools.tool == Tool::Ruler {
+                    return MapOutput::default();
+                }
             }
         }
         let p = cam.to_plane(pos, self.size);
@@ -1174,7 +1200,7 @@ impl MapState {
             if let Some(w) = self.course.waypoints.get_mut(i) {
                 *w = p;
             }
-        } else if travelled > DRAG_THRESHOLD && !drag_draws(self.tools.tool) {
+        } else if travelled > DRAG_THRESHOLD && self.tools.tool == Tool::Pan {
             self.fresh_open = false;
             match screen {
                 MapScreen::Navigation => self.nav.drag(delta),
@@ -1378,6 +1404,24 @@ impl MapState {
         self.layout_scale().clamp(0.75, 4.0)
     }
 
+    /// The large squares whose two-digit squares carry their numbers: the one the boat lies
+    /// in (observed: its neighbours' nets show without numbers) and the patrol area's.
+    fn labelled_squares(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(own) = self.own
+            && let Some(name) = GridSquare::name_at(self.frame.geo(own.pos), 0)
+        {
+            out.push(name);
+        }
+        if let Some(g) = &self.goal
+            && let Some(name) = g.name.get(..2)
+            && !out.iter().any(|n| n == name)
+        {
+            out.push(name.to_string());
+        }
+        out
+    }
+
     /// The chart (paper, sea, land, graticule, naval grid, patrol area, places), from the
     /// cache when nothing it shows changed.
     fn nav_background(
@@ -1392,6 +1436,7 @@ impl MapState {
             size: (width, height),
             rect,
             goal: self.goal.as_ref().map(|g| g.name.clone()),
+            labelled: self.labelled_squares(),
         };
         if let Some(bg) = &self.background
             && bg.complete
@@ -1414,13 +1459,11 @@ impl MapState {
                 None => [PAPER_MEAN[0], PAPER_MEAN[1], PAPER_MEAN[2]],
             };
             let t = f64::from(cover.land[i]) / 255.0;
-            let ink = f64::from(cover.ink[i]) / 255.0 * f64::from(COAST_INK[3]) / 255.0;
             let (sea, land) = relief_tints(cover.relief[i]);
             for k in 0..3 {
                 let tint = sea[k] * (1.0 - t) + land[k] * t;
-                let v = (f64::from(base[k]) * tint).min(255.0);
-                let v = v * (1.0 - ink) + f64::from(COAST_INK[k]) * ink;
-                pixels[i * 4 + k] = v.round() as u8;
+                // No coast line is drawn (observed: the land's edge is the colour change).
+                pixels[i * 4 + k] = (f64::from(base[k]) * tint).min(255.0).round() as u8;
             }
             pixels[i * 4 + 3] = 255;
         }
@@ -1444,9 +1487,10 @@ impl MapState {
             font,
             ts,
             self.layout_scale(),
+            &key.labelled,
         );
         self.draw_goal(&mut c, size);
-        if zoom <= self.settings.nav.city_zoom * 1.01 {
+        if zoom < self.settings.nav.city_zoom * 0.99 {
             self.draw_places(&mut c, size);
         }
         self.background = Some(Background {
@@ -1704,23 +1748,18 @@ impl MapState {
                     live.iter().filter(|k| g.members.contains(&k.id)).collect();
                 let all_fresh = members.iter().all(|k| fresh(k));
                 let color = fade(side_color(g.side), all_fresh);
-                // Course vector of a single, current contact (realism allowing).
+                // A single, current, moving contact carries a short fading line astern, as
+                // observed (an enemy merchant: a red square with the line trailing behind it),
+                // and no vector ahead.
                 if let [k] = members.as_slice()
                     && all_fresh
                     && self.realism.contact_vectors
                     && k.kind != SymbolKind::Aircraft
                     && k.speed > 0.05
                 {
-                    let end = p.cam.to_screen(
-                        k.pos + direction(k.heading) * k.speed * VECTOR_SECONDS.1,
-                        p.size,
-                    );
-                    let end = if (end - s).length() < 12.0 * ls {
-                        s + (end - s).normalize_or_zero() * 12.0 * ls
-                    } else {
-                        end
-                    };
-                    c.line(s, end, 1.5, color);
+                    let fwd = direction(k.heading);
+                    let astern = DVec2::new(-fwd.x, fwd.y);
+                    fading_tail(c, s + astern * 6.0 * ls, astern, 10.0 * ls, color);
                 }
                 match self.art.symbol(g.kind, g.members.len()) {
                     Some(img) => blit_tinted(c, img, s, ls, color),
@@ -1844,7 +1883,8 @@ impl MapState {
             c.line(to(wps[i - 1]), to(wps[i]), 1.0, COURSE_DONE);
         }
         let ts = self.text_scale();
-        let font = self.art.font.as_ref();
+        // The labels are written in the pencil face (observed).
+        let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
         let th = chart_text_height(font, ts);
         let km = {
             let t = self.messages.text(menu_id::KM, "KM");
@@ -1892,7 +1932,14 @@ impl MapState {
             } else {
                 na.clone()
             };
-            let color = if laying { PENDING } else { COURSE };
+            // Red while laid, black while the plotting goes on, grey once it ended (observed).
+            let color = if laying {
+                PENDING
+            } else if self.course.plotting {
+                DRAW
+            } else {
+                DRAW_TEXT
+            };
             let d = format!("{:.0}{km}", dist / 1000.0);
             let x = s.x + 7.0 * k;
             chart_text(c, font, DVec2::new(x, s.y - th), &d, color, ts);
@@ -2095,7 +2142,7 @@ impl MapState {
         let fwd = direction(own.heading);
         let fwd_s = DVec2::new(fwd.x, -fwd.y);
         let length_px = OWN_LENGTH / p.cam.mpp;
-        if length_px >= 14.0 {
+        if length_px >= 14.0 && screen == MapScreen::Attack {
             // Hull outline: pointed bow, rounded-off stern, beam 1/9 of the length.
             let side = DVec2::new(-fwd_s.y, fwd_s.x);
             let (l, b) = (length_px * 0.5, length_px / 18.0);
@@ -2112,17 +2159,7 @@ impl MapState {
             // As observed: a black ring with a short fading line astern, inside a blue
             // ring while zoomed out (from `Maps.cfg` `HarborZoom` up; *ours*).
             let k = self.layout_scale().max(1.0);
-            let tail = 9.0 * k;
-            for j in 0..6 {
-                let (t0, t1) = (f64::from(j) / 6.0, f64::from(j + 1) / 6.0);
-                let a = (200.0 * (1.0 - t0)) as u8;
-                c.line(
-                    s - fwd_s * tail * t0,
-                    s - fwd_s * tail * t1,
-                    2.0,
-                    [60, 64, 66, a],
-                );
-            }
+            fading_tail(c, s, -fwd_s, 9.0 * k, [60, 64, 66, 200]);
             if self.nav_zoom() >= self.settings.nav.harbor_zoom * 0.99 {
                 c.circle(s, 7.0 * k, 1.5, OWN_MARK);
             }
@@ -2165,8 +2202,7 @@ impl MapState {
             let ink = self.ink(i == last && self.tools.pending.is_empty());
             match *d {
                 Drawing::Mark(f) => {
-                    // A small black X with a red `Mark <n>` (string 2254) beside it, no time
-                    // (observed).
+                    // A small black X with `Mark <n>` (string 2254) beside it, no time (observed).
                     marks += 1;
                     let s = to(f.pos);
                     let k = 3.5 * ink.scale.max(1.0);
@@ -2175,9 +2211,10 @@ impl MapState {
                     let n = marks.to_string();
                     let text = self.messages.line(menu_id::MARK, "Mark %d", &[n.as_str()]);
                     let at = s + DVec2::new(k + 3.0, -ink.height() * 0.5);
-                    chart_text(c, ink.font, at, &text, PENDING, ink.scale);
+                    // The newest label is red, the older ones grey (observed).
+                    chart_text(c, ink.font, at, &text, ink.text, ink.scale);
                 }
-                Drawing::Ruler(a, b) => ruler(c, ink, to(a), to(b), a, b),
+                Drawing::Ruler(a, b) => ruler(c, ink, to(a), to(b), a, b, self.ruler_step()),
                 Drawing::Circle(centre, edge) => {
                     let r = (edge - centre).length();
                     dividers(c, ink, to(centre), to(edge), r, p.cam.mpp);
@@ -2213,7 +2250,15 @@ impl MapState {
         let cur = p.cam.to_plane(cursor, p.size);
         let ink = self.ink(true);
         match self.tools.tool {
-            Tool::Ruler => ruler(c, ink, to(first.pos), cursor, first.pos, cur),
+            Tool::Ruler => ruler(
+                c,
+                ink,
+                to(first.pos),
+                cursor,
+                first.pos,
+                cur,
+                self.ruler_step(),
+            ),
             Tool::Compass => {
                 let r = (cur - first.pos).length();
                 dividers(c, ink, to(first.pos), cursor, r, p.cam.mpp);
@@ -2504,7 +2549,23 @@ fn symbol(c: &mut Canvas, s: DVec2, kind: UnitKind, alive: bool, color: Rgba, sc
     );
 }
 
-/// Whether a drag with `tool` draws (ruler, dividers) rather than pans.
+/// A short line from `from` along the unit vector `dir`, fading out over `length` pixels (the
+/// trail behind a moving unit on the navigation map, as observed). The alpha of `color` is
+/// the start strength.
+fn fading_tail(c: &mut Canvas, from: DVec2, dir: DVec2, length: f64, color: Rgba) {
+    for j in 0..6 {
+        let (t0, t1) = (f64::from(j) / 6.0, f64::from(j + 1) / 6.0);
+        let a = (f64::from(color[3]) * (1.0 - t0)) as u8;
+        c.line(
+            from + dir * length * t0,
+            from + dir * length * t1,
+            2.0,
+            [color[0], color[1], color[2], a],
+        );
+    }
+}
+
+/// Whether a drag with `tool` starts a drawing at the press (ruler, dividers).
 fn drag_draws(tool: Tool) -> bool {
     matches!(tool, Tool::Ruler | Tool::Compass)
 }
@@ -2545,31 +2606,48 @@ impl Ink<'_> {
     }
 }
 
-/// The ruler's tick spacing (observed: a tick and label every 50 km).
-const RULER_TICK: f64 = 50_000.0;
-
 /// Kilometres with one decimal, as the ruler writes them (`0.0`, `43.5`, `50.0`).
 fn km_text(metres: f64) -> String {
     format!("{:.1}", metres / 1000.0)
 }
 
-/// The ruler, as observed: a thin line, `0.0` at the start, the length in km at the end,
-/// a tick and its distance every 50 km.
-fn ruler(c: &mut Canvas, ink: Ink, sa: DVec2, sb: DVec2, a: DVec2, b: DVec2) {
+/// The ruler, as observed: a thin line, `0.0` at the start, the length in km at the end, and
+/// a small labelled dot every `step` metres along it, `step` being the scale bar's full length
+/// (observed at four zooms: 125, 25, 5 and 500 km, always about 250 px apart; a line shorter
+/// than one step has none, and no dot was seen falling right at the end).
+fn ruler(c: &mut Canvas, ink: Ink, sa: DVec2, sb: DVec2, a: DVec2, b: DVec2, step: f64) {
     c.line(sa, sb, 1.0, ink.line);
-    let len = (b - a).length();
-    let d = (sb - sa).normalize_or_zero();
-    let side = DVec2::new(-d.y, d.x);
+    // A small cross at each end, the labels right-aligned over the points (observed: `0.0`
+    // left of the start, the length left of the end).
     let h = ink.height();
-    ink.write(c, sa + DVec2::new(4.0, -h - 2.0), "0.0");
-    let mut k = 1.0;
-    while k * RULER_TICK < len - 1.0 {
-        let at = sa + (sb - sa) * (k * RULER_TICK / len);
-        c.line(at - side * 3.0, at + side * 3.0, 1.0, ink.line);
-        ink.write(c, at + DVec2::new(4.0, -h - 2.0), &km_text(k * RULER_TICK));
-        k += 1.0;
+    for s in [sa, sb] {
+        c.line(s - DVec2::X * 3.0, s + DVec2::X * 3.0, 1.0, ink.line);
+        c.line(s - DVec2::Y * 3.0, s + DVec2::Y * 3.0, 1.0, ink.line);
     }
-    ink.write(c, sb + DVec2::new(6.0, -h * 0.5), &km_text(len));
+    let label = |c: &mut Canvas, s: DVec2, text: &str| {
+        ink.write(c, s - DVec2::new(ink.width(text) + 2.0, h + 1.0), text);
+    };
+    label(c, sa, "0.0");
+    let length = (b - a).length();
+    label(c, sb, &km_text(length));
+    for d in ruler_dots(length, step) {
+        let s = sa.lerp(sb, d / length);
+        c.disc(s, 2.0, ink.line);
+        label(c, s, &km_text(d));
+    }
+}
+
+/// The distances along a ruler line of `length` metres at which the labelled dots sit: every
+/// `step` metres, none at the start or right at the end.
+fn ruler_dots(length: f64, step: f64) -> Vec<f64> {
+    if !(step > 0.0 && length.is_finite()) {
+        return Vec::new();
+    }
+    (1..)
+        .map(|k| f64::from(k) * step)
+        .take_while(|d| *d < length - 1e-6)
+        .take(64)
+        .collect()
 }
 
 /// The dividers, as observed: the circle, a radius line with an arrowhead at the rim, a
@@ -2842,6 +2920,24 @@ mod tests {
             assert!(complete);
             assert_eq!((img.width, img.height), (640, 400));
         }
+    }
+
+    #[test]
+    fn ruler_dots_every_scale_bar_length() {
+        // Observed: a 452.8 km line at the 125 km scale has dots at 125, 250 and 375 km; a
+        // 43.5 km line at the same scale has none.
+        assert_eq!(
+            ruler_dots(452_800.0, 125_000.0),
+            vec![125_000.0, 250_000.0, 375_000.0]
+        );
+        assert!(ruler_dots(43_500.0, 125_000.0).is_empty());
+        assert_eq!(
+            ruler_dots(18_100.0, 5_000.0),
+            vec![5_000.0, 10_000.0, 15_000.0]
+        );
+        // None right at the end.
+        assert_eq!(ruler_dots(250_000.0, 125_000.0), vec![125_000.0]);
+        assert!(ruler_dots(1000.0, 0.0).is_empty());
     }
 
     #[test]

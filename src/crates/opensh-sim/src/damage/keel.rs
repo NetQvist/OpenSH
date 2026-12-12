@@ -10,10 +10,12 @@
 //!   "Hidden hull halves"): the sections a broken hull falls into; the keel boxes hang
 //!   under them.
 //!
-//! The break rule ([`KeelData::breaks`], `documentation/simulation.md`, "Damage"): a
+//! The break rule ([`KeelState::load`], `documentation/simulation.md`, "Damage"): a
 //! hit's effect on a keel box (the damage model's falloff from the box: full within the
 //! contact radius; converted to the data's effect units, one torpedo = 150), times the
-//! zone's `Multiplier`, against the zone's `HitPoints`.
+//! zone's `Multiplier`, against the zone's `HitPoints`; the hits on a box add up (the hit
+//! points are a pool). Contact hits, under-keel detonations and cargo explosions inside
+//! the ship load the keel.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -239,6 +241,8 @@ pub struct KeelState {
     classes: HashMap<String, Arc<KeelData>>,
     units: Vec<Option<Arc<KeelData>>>,
     loss_at: Vec<Option<Tick>>,
+    /// Strain taken so far per keel box of each unit (the zone's hit points are a pool).
+    taken: Vec<Vec<f64>>,
 }
 
 impl KeelState {
@@ -246,6 +250,7 @@ impl KeelState {
     pub fn on_spawn(&mut self) {
         self.units.push(None);
         self.loss_at.push(None);
+        self.taken.push(Vec::new());
     }
 
     /// The keel data of a unit.
@@ -258,6 +263,38 @@ impl KeelState {
         if let Some(slot) = self.units.get_mut(id.index()) {
             *slot = Some(Arc::new(data));
         }
+        if let Some(t) = self.taken.get_mut(id.index()) {
+            t.clear();
+        }
+    }
+
+    /// Loads a unit's keel with an explosion of `charge` at model-space `point`: every box
+    /// adds its strain ([`KeelData`]'s effect × multiplier / hit points) to what it has
+    /// taken (the zone's `HitPoints` are a pool that hits use up, *data reading, Likely*).
+    /// Returns the most loaded box's total (≥ 1: the keel breaks), `None` without keel
+    /// data.
+    pub fn load(&mut self, id: UnitId, point: DVec3, charge: f64) -> Option<f64> {
+        let data = self.units.get(id.index())?.clone()?;
+        let taken = self.taken.get_mut(id.index())?;
+        taken.resize(data.boxes.len(), 0.0);
+        let mut most = 0.0f64;
+        for (b, t) in data.boxes.iter().zip(taken.iter_mut()) {
+            let Some(z) = data.zones.get(&b.zone) else {
+                continue;
+            };
+            let e = super::explosion_effect(charge, b.distance(point)) * REFERENCE_EFFECT
+                / super::REFERENCE_CHARGE;
+            *t += e * z.multiplier / z.hit_points;
+            most = most.max(*t);
+        }
+        Some(most)
+    }
+
+    /// The most loaded keel box's strain so far (0 without keel data or hits).
+    pub fn taken(&self, id: UnitId) -> f64 {
+        self.taken
+            .get(id.index())
+            .map_or(0.0, |t| t.iter().copied().fold(0.0, f64::max))
     }
 
     /// True if a unit's model has hull halves (it breaks into sections).
@@ -273,6 +310,11 @@ impl KeelState {
         {
             *slot = Some(Tick::from_seconds(tick.seconds() + BREAK_LOSS_DELAY));
         }
+    }
+
+    /// True once a unit's keel has broken.
+    pub fn is_broken(&self, id: UnitId) -> bool {
+        self.loss_at.get(id.index()).copied().flatten().is_some()
     }
 
     /// True once a broken keel's loss is due.
@@ -532,5 +574,36 @@ mod tests {
         assert!(!data.breaks(DVec3::new(9.0, -4.0, 70.0), 2000.0));
         assert_eq!(data.section_at(-5.0), Section::Fore);
         assert_eq!(data.section_at(5.0), Section::Aft);
+    }
+
+    #[test]
+    fn hits_on_a_keel_add_up() {
+        // A pack-like keel: 200 hit points × 1; one torpedo at full effect loads 0.75.
+        let cfg = "[Zones List]\r\n0=NKeel\r\n[NKeel]\r\nHitPoints=200\r\nMultiplier=1\r\nCategory=Keel\r\n";
+        let t = KeelTable::parse(cfg.as_bytes());
+        let data = KeelData {
+            boxes: vec![KeelBox {
+                zone: 0,
+                section: Section::Whole,
+                centre: DVec3::new(0.0, -6.0, 0.0),
+                half: DVec3::new(1.0, 1.0, 30.0),
+            }],
+            zones: t.zones,
+            sections: Vec::new(),
+            break_z: None,
+        };
+        let mut k = KeelState::default();
+        k.on_spawn();
+        let id = UnitId(0);
+        assert_eq!(k.load(id, DVec3::ZERO, 2000.0), None);
+        k.set(id, data);
+        let under = DVec3::new(0.0, -8.0, 0.0);
+        let first = k.load(id, under, 2000.0).expect("keel data");
+        assert!((first - 0.75).abs() < 1e-9, "{first}");
+        let second = k.load(id, under, 2000.0).expect("keel data");
+        assert!((second - 1.5).abs() < 1e-9 && k.taken(id) >= 1.0);
+        // Three times the charge (an under-keel detonation) breaks it at once.
+        k.set(id, k.of(id).cloned().expect("data"));
+        assert!(k.load(id, under, 6000.0).is_some_and(|s| s >= 1.0));
     }
 }

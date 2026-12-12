@@ -14,7 +14,7 @@ use glam::DVec3;
 use opensh_sim::guns::{self, GunLibrary, GunRole};
 use opensh_sim::mission;
 use opensh_sim::physics::KNOT;
-use opensh_sim::{Command, Order, SimEvent, SimEventKind, SimState, UnitId, step};
+use opensh_sim::{Command, EngineOrder, Order, SimEvent, SimEventKind, SimState, UnitId, step};
 use opensh_vfs::Vfs;
 
 fn data_sets() -> Vec<(&'static str, Vfs)> {
@@ -45,6 +45,10 @@ const DATE: u32 = 19420601;
 /// The stock Liberty's fit, for a stock C2 (whose `.eqp` mounts only platforms; the
 /// observed stock C2 carried a deck gun).
 const ARMED_MERCHANT: &str = "data/Sea/NLL_/NLL_.dat";
+
+/// The one deck gun of [`ARMED_MERCHANT`]'s fit given to a stock C2 (the observed C2 had
+/// one deck gun; its calibre is not known, a 4.7-inch was a common merchant fit).
+const STAND_IN_GUN: &str = "4_7Inch";
 
 /// Gun fits of the stock merchants by date (`.eqp`): the C2 has none, the Liberty a
 /// 3-inch and a 4.7-inch; the packs arm the C2 from 1941.
@@ -86,7 +90,7 @@ fn real_shelling_merchant_gun_fits() {
 
 /// The slice's boat (with its crew and equipment) and merchant, the merchant stopped
 /// broadside 900 m ahead with a surface gun (its own fit for [`DATE`], else
-/// [`ARMED_MERCHANT`]'s); the boat stopped, surfaced, heading north.
+/// [`STAND_IN_GUN`]); the boat stopped, surfaced, heading north.
 fn scenario(vfs: &Vfs, seed: u64) -> Option<(SimState, UnitId, UnitId)> {
     let mut s = mission::slice_scenario(vfs, seed).ok()?.state;
     let boat = s.player()?;
@@ -102,8 +106,12 @@ fn scenario(vfs: &Vfs, seed: u64) -> Option<(SimState, UnitId, UnitId)> {
         .all(|m| m.gun.role != GunRole::Surface)
     {
         let lib = s.guns.library.clone()?;
-        s.guns
-            .set_mounts(ship, lib.unit_guns(vfs, ARMED_MERCHANT, DATE, None));
+        let guns: Vec<_> = lib
+            .unit_guns(vfs, ARMED_MERCHANT, DATE, None)
+            .into_iter()
+            .filter(|g| g.name.starts_with(STAND_IN_GUN))
+            .collect();
+        s.guns.set_mounts(ship, guns);
     }
     let mut events = Vec::new();
     step(
@@ -121,13 +129,6 @@ fn scenario(vfs: &Vfs, seed: u64) -> Option<(SimState, UnitId, UnitId)> {
         &mut events,
     );
     Some((s, boat, ship))
-}
-
-fn run(s: &mut SimState, seconds: f64, orders: &[Order], events: &mut Vec<SimEvent>) {
-    step(s, orders, events);
-    for _ in 1..(seconds * 20.0).round() as u64 {
-        step(s, &[], events);
-    }
 }
 
 /// A torpedo fired east from tube 1 (it passes the merchant; the shot alerts it).
@@ -204,102 +205,271 @@ fn real_shelling_merchant_gets_under_way() {
 /// Seeds of the ten-minute runs (the fall of shot differs per seed).
 const SEEDS: [u64; 4] = [1, 2, 3, 4];
 
-/// Ten minutes of shelling at 900 m, for each of [`SEEDS`], on every set (each boat with
-/// its set's compartment hit points): the boat stays afloat and level with no compartment
-/// destroyed, items are damaged and repaired (observed on stock; the packs' heavier
-/// shells, OAE's 5-inch AP effect 35–400, and GWX's merchant 20 mm are held by the same
-/// rules: holes from the calibre, 0.1 of a below-water charge on the compartment, bursts
-/// outside the pressure hull at most half a compartment's hit points).
-#[test]
-#[ignore]
-fn real_shelling_ten_minutes_at_900_m() {
-    for (label, vfs) in data_sets() {
-        for seed in SEEDS {
-            ten_minutes(label, &vfs, seed);
-        }
-    }
+/// What a shelled boat went through: times (s) of the first hit, the first leak, the first
+/// flooding and the first man wounded or killed, and the state at 3, 5 and 10 minutes.
+#[derive(Debug, Default)]
+struct Timeline {
+    first_hit: Option<f64>,
+    /// First leak into the pressure hull (the chief's "we have flooding").
+    first_leak: Option<f64>,
+    /// First flooding of [`WATER`] or more.
+    first_flooding: Option<f64>,
+    first_casualty: Option<f64>,
+    /// (integrity, flooding, men wounded or dead) at 180 s, 300 s and 600 s (the last
+    /// sample before a loss repeats when the boat sank).
+    at: [(f64, f64, usize); 3],
+    sunk: Option<f64>,
+    fired: usize,
+    hits: usize,
+    destroyed: usize,
+    /// Per mount of the merchant: (name, rounds, hull hits).
+    mounts: Vec<(String, usize, usize)>,
 }
 
-/// One ten-minute run (see [`real_shelling_ten_minutes_at_900_m`]).
-fn ten_minutes(label: &str, vfs: &Vfs, seed: u64) {
-    let Some((mut s, boat, ship)) = scenario(vfs, seed) else {
-        return;
+/// Flooding (share of the reserve buoyancy) counted as water in the boat.
+const WATER: f64 = 0.01;
+
+/// Men of the boat's crew wounded or dead.
+fn casualties(s: &SimState, boat: UnitId) -> usize {
+    s.crew.get(boat).map_or(0, |c| {
+        c.members
+            .iter()
+            .filter(|m| m.health != opensh_sim::crew::Health::Healthy)
+            .count()
+    })
+}
+
+/// Runs the shelling for `seconds`, the boat diving to 40 m at standard speed at `dive`
+/// (s) if given, and
+/// records its [`Timeline`].
+fn shelled(
+    s: &mut SimState,
+    boat: UnitId,
+    ship: UnitId,
+    seconds: f64,
+    dive: Option<f64>,
+    verbose: bool,
+) -> Timeline {
+    let mut t = Timeline {
+        mounts: s
+            .guns
+            .mounts(ship)
+            .iter()
+            .map(|m| (m.gun.name.clone(), 0, 0))
+            .collect(),
+        ..Timeline::default()
     };
-    let verbose = std::env::var_os("OPENSH_VERBOSE").is_some();
-    let mounts: Vec<String> = s
-        .guns
-        .mounts(ship)
-        .iter()
-        .map(|m| m.gun.name.clone())
-        .collect();
-    let mut events: Vec<SimEvent> = Vec::new();
-    run(&mut s, 600.0, &[torpedo(boat)], &mut events);
-    let count = |f: &dyn Fn(&SimEventKind) -> bool| events.iter().filter(|e| f(&e.kind)).count();
-    let fired = count(&|k| matches!(k, SimEventKind::GunFired { unit, .. } if *unit == ship));
-    let hits = count(&|k| matches!(k, SimEventKind::ShellHit { target, .. } if *target == boat));
-    let damaged =
-        count(&|k| matches!(k, SimEventKind::EquipmentDamaged { unit, .. } if *unit == boat));
-    let repaired =
-        count(&|k| matches!(k, SimEventKind::EquipmentRepaired { unit, .. } if *unit == boat));
-    let destroyed =
-        count(&|k| matches!(k, SimEventKind::CompartmentDestroyed { unit, .. } if *unit == boat));
-    let alive = s.units[boat.index()].alive;
-    let range = (s.bodies[ship.index()].position - s.bodies[boat.index()].position).length();
-    println!(
-        "{label} seed {seed}: mounts {mounts:?}; {fired} rounds, {hits} hits; boat alive {alive}, \
-         integrity {:.2}, flooding {:.2}; item reports: {damaged} damaged, {repaired} \
-         repaired; compartments destroyed {destroyed}; merchant {:.1} kn at {range:.0} m",
-        s.damage.integrity(boat),
-        s.damage.flooding(boat),
-        s.bodies[ship.index()].speed / KNOT
-    );
     if verbose {
-        for e in &events {
+        println!(
+            "  hull armour threshold {:.0}, hull hit points {:.0}",
+            s.damage.hull_armour(boat),
+            s.damage.hull_hit_points(boat)
+        );
+    }
+    let mut events: Vec<SimEvent> = Vec::new();
+    let ticks = (seconds * 20.0).round() as u64;
+    let marks = [180 * 20, 300 * 20, 600 * 20];
+    for k in 1..=ticks {
+        let now = k as f64 / 20.0;
+        let mut orders = Vec::new();
+        if k == 1 {
+            orders.push(torpedo(boat));
+        }
+        if dive.is_some_and(|d| (d * 20.0).round() as u64 == k) {
+            orders.push(Order {
+                unit: boat,
+                command: Command::Telegraph(EngineOrder::Standard),
+            });
+            orders.push(Order {
+                unit: boat,
+                command: Command::Depth(40.0),
+            });
+        }
+        let from = events.len();
+        let before = s.tick;
+        step(s, &orders, &mut events);
+        for sh in s.guns.shells.iter().filter(|sh| sh.shooter == ship) {
+            if sh.fired == before
+                && let Some(m) = t.mounts.get_mut(usize::from(sh.mount))
+            {
+                m.1 += 1;
+                if matches!(sh.outcome, guns::ShellOutcome::Hull { .. }) {
+                    m.2 += 1;
+                }
+            }
+        }
+        for e in &events[from..] {
             match e.kind {
-                SimEventKind::ShellHit {
-                    target, position, ..
-                } if target == boat => {
-                    println!("  {:>5.0} s hit at {:.1} m", e.tick.seconds(), position.y)
+                SimEventKind::GunFired { unit, .. } if unit == ship => t.fired += 1,
+                SimEventKind::ShellHit { target, .. } if target == boat => {
+                    t.hits += 1;
+                    t.first_hit.get_or_insert(now);
+                }
+                SimEventKind::Leak { unit, .. } if unit == boat => {
+                    t.first_leak.get_or_insert(now);
+                }
+                SimEventKind::CompartmentDestroyed { unit, compartment } if unit == boat => {
+                    t.destroyed += 1;
+                    if verbose {
+                        println!("  {now:>5.0} s compartment {compartment} destroyed");
+                    }
                 }
                 SimEventKind::EquipmentDamaged {
                     unit, slot, status, ..
-                } if unit == boat => {
-                    println!("  {:>5.0} s slot {slot} {status:?}", e.tick.seconds())
+                } if unit == boat && verbose => {
+                    println!("  {now:>5.0} s slot {slot} {status:?}")
                 }
-                SimEventKind::EquipmentRepaired { unit, slot } if unit == boat => {
-                    println!("  {:>5.0} s slot {slot} repaired", e.tick.seconds())
-                }
-                SimEventKind::CompartmentDestroyed { unit, compartment } if unit == boat => {
-                    println!(
-                        "  {:>5.0} s compartment {compartment} destroyed",
-                        e.tick.seconds()
-                    )
-                }
-                SimEventKind::Explosion { position, strength } => {
-                    let d = (position - s.bodies[boat.index()].position).length();
-                    println!(
-                        "  {:>5.0} s explosion {strength:.0} at {d:.0} m",
-                        e.tick.seconds()
-                    )
+                SimEventKind::EquipmentRepaired { unit, slot } if unit == boat && verbose => {
+                    println!("  {now:>5.0} s slot {slot} repaired")
                 }
                 _ => {}
             }
         }
+        if s.damage.flooding(boat) >= WATER {
+            t.first_flooding.get_or_insert(now);
+        }
+        let men = casualties(s, boat);
+        if men > 0 {
+            t.first_casualty.get_or_insert(now);
+        }
+        let alive = s.units[boat.index()].alive;
+        if !alive && t.sunk.is_none() {
+            t.sunk = Some(now);
+        }
+        let sample = (s.damage.integrity(boat), s.damage.flooding(boat), men);
+        for (j, &m) in marks.iter().enumerate() {
+            if k <= m {
+                t.at[j] = sample;
+            }
+        }
     }
-    assert!(hits > 0, "{label} seed {seed}: the merchant hits");
-    assert!(alive, "{label} seed {seed}: the boat stays afloat");
-    assert_eq!(
-        destroyed, 0,
-        "{label} seed {seed}: no compartment destroyed"
-    );
-    assert!(
-        damaged > 0 && repaired > 0,
-        "{label} seed {seed}: items damaged and repaired"
-    );
-    assert!(
-        s.damage.flooding(boat) < 0.2,
-        "{label} seed {seed}: the boat stays level"
-    );
+    t
+}
+
+/// Ten minutes of shelling at 900 m, for each of [`SEEDS`], on every set (each boat with
+/// its set's compartment hit points, hull armour and hull points, and its set's merchant
+/// guns). A shell counts against the hull only if its effect reaches the armour level ×
+/// the armour factor (the owner, 2026-12-12; *data*: stock VIIC 25 × 4 = 100, the packs'
+/// 10 × 4 = 40). Stock (its unarmed C2 armed with the Liberty's 4.7-inch, effect 12–30):
+/// no round reaches the hull, so the boat stays afloat and level with the hull whole; the
+/// observed stock run (an agent playing the original stock game) lost 7–17 % of the hull,
+/// an open conflict. The packs (5-inch 38, 3-inch 50, 20 mm): the owner, 2026-12-12, from
+/// play, is a ceiling — hits within a minute or two, men down, badly hurt in 3–5 minutes,
+/// in mortal danger by 10. OAE is held to it by the shell-wear stopgap
+/// (`damage::SHELL_WEAR_STOPGAP`); GWX, whose 20 mm and most 5-inch rounds stay below the
+/// armour, comes out lighter.
+#[test]
+#[ignore]
+fn real_shelling_ten_minutes_at_900_m() {
+    let verbose = std::env::var_os("OPENSH_VERBOSE").is_some();
+    let mut failures = Vec::new();
+    for (label, vfs) in data_sets() {
+        for seed in SEEDS {
+            let Some((mut s, boat, ship)) = scenario(&vfs, seed) else {
+                continue;
+            };
+            let t = shelled(&mut s, boat, ship, 600.0, None, verbose);
+            let fmt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.0} s"));
+            println!(
+                "{label} seed {seed}: {} rounds, {} hits {:?}; first hit {}, leak {}, \
+                 flooding {}, casualty {}; (integrity, flooding, men) 3 min {:.2?}, 5 min {:.2?}, \
+                 10 min {:.2?}; sunk {}; compartments destroyed {}",
+                t.fired,
+                t.hits,
+                t.mounts,
+                fmt(t.first_hit),
+                fmt(t.first_leak),
+                fmt(t.first_flooding),
+                fmt(t.first_casualty),
+                t.at[0],
+                t.at[1],
+                t.at[2],
+                fmt(t.sunk),
+                t.destroyed
+            );
+            let mut check = |ok: bool, what: &str| {
+                if !ok {
+                    failures.push(format!("{label} seed {seed}: {what}"));
+                }
+            };
+            if label == "stock" {
+                check(
+                    t.first_hit.is_some_and(|h| h <= 360.0),
+                    "hits within six minutes",
+                );
+                check(
+                    t.at[2].0 >= 0.75,
+                    "the hull holds (integrity at ten minutes)",
+                );
+                check(t.sunk.is_none(), "the boat stays afloat");
+                check(t.destroyed == 0, "no compartment destroyed");
+                check(t.at[2].1 < 0.2, "the boat stays level");
+            } else {
+                check(
+                    t.first_hit.is_some_and(|h| h <= 120.0),
+                    "hits within two minutes",
+                );
+                let (integrity_5, _, men_5) = t.at[1];
+                let (integrity_10, _, _) = t.at[2];
+                check(men_5 > 0, "men down within five minutes");
+                // The ceiling: not lost before five minutes.
+                check(
+                    t.sunk.is_none_or(|s| s >= 300.0),
+                    "not lost within five minutes",
+                );
+                check(integrity_10 < 1.0, "the hull damaged by ten minutes");
+                if label == "oae" {
+                    check(
+                        t.first_leak.is_some_and(|w| w <= 300.0),
+                        "water coming in within five minutes",
+                    );
+                    check(integrity_5 <= 0.7, "badly damaged within five minutes");
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The boat dives to 40 m 90 s into the shelling (hit, holed): on every set and seed she
+/// usually survives the next ten minutes (the crew seals the holes and pumps; at most one
+/// seed per set lost).
+#[test]
+#[ignore]
+fn real_shelling_dive_after_hits() {
+    for (label, vfs) in data_sets() {
+        let mut lost = 0;
+        for seed in SEEDS {
+            let Some((mut s, boat, ship)) = scenario(&vfs, seed) else {
+                continue;
+            };
+            let t = shelled(
+                &mut s,
+                boat,
+                ship,
+                690.0,
+                Some(90.0),
+                std::env::var_os("OPENSH_VERBOSE").is_some(),
+            );
+            let depth = -s.bodies[boat.index()].position.y;
+            println!(
+                "{label} seed {seed}: {} hits before the dive was under; sunk {:?}; \
+                 integrity {:.2}, flooding {:.2}, {} men down; {depth:.0} m",
+                t.hits,
+                t.sunk,
+                s.damage.integrity(boat),
+                s.damage.flooding(boat),
+                casualties(&s, boat)
+            );
+            if t.sunk.is_some() {
+                lost += 1;
+            }
+        }
+        assert!(
+            lost <= 1,
+            "{label}: the diving boat usually survives ({lost} lost)"
+        );
+    }
 }
 
 /// The player's guns are stocked from `Basic.cfg` (`[SUBMARINE_AMMOn]` → `[AMMO_TYPEn]`),

@@ -21,6 +21,7 @@ add it here in the same change; remove rules that no longer hold.
 | Images | `tga::decode` → RGBA8 top-left | `opensh-formats` |
 | 2D layout file, menu strings, colours `0xRRGGBBAA` | `menu::{MenuLayout, StringTable, Rgba}` | `opensh-formats` |
 | Original 2D screens: page lookup, canvas, ADR 0008 placement, bitmap fonts, draw list, CPU 2D raster, hit-testing | `Ui`, `tree::UiTree`, `placement::PagePlacement`, `draw::DrawList`, `raster::rasterize`, `state::UiState` | `opensh-ui` |
+| Save files: header, upgrade steps, end marker, atomic write, fields with named errors (ADR 0021) | `opensh_save::{Schema, load, compose, write_atomic, SaveDoc, SaveProfile}`; kinds define their own save types (`opensh_campaign::save`) | `opensh-save` |
 | Container records, object ids | `container::{Container, Record, ObjectId}` | `opensh-formats` |
 | File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
 | World positions, lat/long, mission coordinates, origin rebasing, distance/bearing | `coords::{WorldPos, GeoPos, LocalFrame}` (ADR 0014) | `opensh-core` |
@@ -71,7 +72,7 @@ add it here in the same change; remove rules that no longer hold.
 | Memory accounting: heap by subsystem (`scope(Tag::…)` at loading sites, worker threads tag themselves), private bytes; GPU memory | `opensh_memtrack::{Tracking, scope, with_tag, report, private_bytes}` (the one crate with `unsafe`), `Renderer::{gpu_memory, gpu_allocations}`, `opensh::memory::log_report` | `opensh-memtrack` |
 | A cache capped by bytes (least recently used out first) — every long-lived cache is capped by bytes, not counts | `lru::ByteLru` | `opensh-assets` |
 | Land or sea of an overview raster in one bit per sample, read from a file in chunks | `overview::LandBits` | `opensh-world` |
-| Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_formats.rs` (to become a shared test-support crate once a third crate needs it) | — |
+| Real-data test roots, data sets indexed once per process, per-process cache of expensive loads | `opensh_testkit::{data_sets, first_set, stock_root, data_root, shared, repo_root}` (dev-dependency only; never copy a `data_sets()` helper into a test file) | `opensh-testkit` |
 
 ## Layering and boundaries
 - Parsers (`opensh-formats`) are pure: byte slices in, raw file-level model out; no file I/O,
@@ -108,3 +109,5 @@ add it here in the same change; remove rules that no longer hold.
   three data sets, with counts compared to the notes.
 - Delete dead code instead of commenting it out; no speculative abstractions — generalise on
   the second real use.
+- When sharing meshes or other data across models, key the cache on everything the shared
+  data refers to by index (material indices, vertex layout), not on names alone.

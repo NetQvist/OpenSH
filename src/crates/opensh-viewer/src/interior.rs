@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail};
 use opensh_app::data::open_vfs;
 use opensh_app::image_io::save_image;
 use opensh_assets::AssetCache;
+use opensh_assets::crew::{self, CrewKit, CrewSet};
 use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room};
 use opensh_render::{FrameDesc, InteriorCamera, InteriorInput, InteriorView, Renderer};
 
@@ -82,7 +83,37 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let (mut view, scene) = InteriorView::new(room_data);
+    let crew = if args.crew {
+        let roster = crew::roster_label(boat)
+            .map(|l| crew::read_roster(&vfs, &crew::roster_path(l, 1)))
+            .unwrap_or_default();
+        let mut kit = CrewKit::new();
+        let set = kit.crew_for(&vfs, &mut cache, &room_data.model, &roster, |s| {
+            s.station.interior()
+        });
+        println!(
+            "crew: {} figures ({}) from {} roster men; {} baked clips, {:.1} MB",
+            set.figures.len(),
+            set.figures
+                .iter()
+                .map(|f| format!("{:?}", f.station))
+                .collect::<Vec<_>>()
+                .join(", "),
+            roster.len(),
+            set.baked_clips().len(),
+            kit.bytes() as f64 / 1e6
+        );
+        set
+    } else {
+        CrewSet::default()
+    };
+    let cue = crate::crew::CueRun::new(
+        &vfs,
+        crate::crew::Cue::parse(args.crew_cue.as_deref())?,
+        &crew,
+    );
+    let (mut view, scene) = InteriorView::with_crew(room_data, crew);
+    view.set_crew_time(0.0);
     let built = t0.elapsed();
 
     let mut renderer = Renderer::new(renderer_options(args))?;
@@ -94,6 +125,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     );
     let t1 = Instant::now();
     let uploaded = renderer.upload_scene(&scene)?;
+    view.bind_crew(&uploaded);
     let upload = t1.elapsed();
 
     let mut camera = InteriorCamera::new(eye);
@@ -118,13 +150,39 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         dt: 1.0 / 60.0,
         light_level: 1.0,
     };
-    // Let the hanging items settle under the hull's tilt (two simulated seconds).
-    for _ in 0..119 {
+    // Let the hanging items settle under the hull's tilt (two simulated seconds) while
+    // the crew runs to `--crew-time` under its cue.
+    let crew_steps = (args.crew_time.max(0.0) / f64::from(input.dt)).round() as usize;
+    let steps = crew_steps.max(119);
+    for k in 0..steps {
+        if k + crew_steps >= steps {
+            let j = k + crew_steps - steps;
+            view.set_crew_time(j as f64 * f64::from(input.dt));
+            view.set_crew_cues(cue.at(j, j as f64 * f64::from(input.dt)));
+        } else {
+            view.set_crew_time(0.0);
+        }
         view.prepare(&input, &mut instances);
     }
+    view.set_crew_cues(cue.at(crew_steps, args.crew_time));
     let t2 = Instant::now();
     let prepared = view.prepare(&input, &mut instances);
     let prepare = t2.elapsed();
+    let written = view.flush_crew(&mut renderer);
+    if written > 0 {
+        println!("crew: {written} body and face meshes written");
+        for f in &view.crew().figures {
+            println!(
+                "  {:?}: clip {:?}{}, face {:?}",
+                f.station,
+                f.playing(),
+                f.fading()
+                    .map_or(String::new(), |w| format!(" (fade {w:.2})")),
+                f.face_state()
+                    .map(|s| (&s.expression, s.closed, s.mouth.a, s.mouth.b, s.mouth.f))
+            );
+        }
+    }
     renderer.set_interior(Some(&prepared.frame()));
     if args.exposure_comp.is_none() {
         let mut settings = renderer.exposure_settings();

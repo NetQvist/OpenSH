@@ -5,41 +5,14 @@
 //! from `notes/formats/`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use opensh_formats::container::Container;
 use opensh_formats::ini::{Comments, Ini, WarningKind};
 use opensh_formats::scene::{NodeKind, Scene};
 use opensh_formats::tga;
-use opensh_vfs::Vfs;
+use opensh_testkit::data_sets;
 
 const CONTAINER_EXTS: [&str; 7] = ["dat", "sim", "zon", "dsd", "val", "cam", "anm"];
-
-/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
-/// Relative roots are taken relative to the workspace (`src/`), like `cargo run`.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            let vfs = Vfs::new([root]).expect("data root readable");
-            out.push((label, vfs));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 #[test]
 #[ignore]

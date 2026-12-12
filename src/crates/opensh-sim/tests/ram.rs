@@ -1,6 +1,7 @@
-//! Merchants ramming a surfaced boat (`ram`): an armed-convoy merchant that sees a hostile
-//! boat surfaced close by turns and runs it down; a boat that dives, a neutral merchant
-//! and a boat farther off are left alone.
+//! Ramming (`ram`): escorts come at a surfaced boat; an unarmed merchant rams only a boat
+//! a few hundred metres off her bow and otherwise, once attacked, runs and zig-zags (the
+//! owner, 2026-12-12, from play); a neutral merchant, a boat farther off or abeam and a
+//! boat that dives are left alone.
 
 use glam::DVec3;
 use opensh_sim::ai::{Route, Waypoint};
@@ -125,57 +126,168 @@ fn run(state: &mut SimState, ship: UnitId, boat: UnitId, seconds: f64) -> (Optio
     (hit, ramming, closest)
 }
 
-/// From any side within the ramming range the merchant gets the boat: abeam inside its
-/// turning circle it opens out and comes back (`ram::OPEN_OUT`), elsewhere it turns onto
-/// the tangent that ends with the boat dead ahead.
+/// The first second at which the merchant takes the boat as its ramming target, and the
+/// range then (m).
+fn ram_start(state: &mut SimState, ship: UnitId, boat: UnitId, seconds: f64) -> Option<(f64, f64)> {
+    let mut events = Vec::new();
+    for tick in 0..(seconds * 20.0) as usize {
+        step(state, &[], &mut events);
+        if state.ram.target(ship) == Some(boat) {
+            let d = state.bodies[ship.index()].position - state.bodies[boat.index()].position;
+            return Some((tick as f64 / 20.0, d.x.hypot(d.z)));
+        }
+    }
+    None
+}
+
+/// A boat stopped a few hundred metres off the merchant's bow, on her course: she runs it
+/// down.
 #[test]
-fn merchant_rams_from_every_side() {
+fn merchant_rams_a_boat_close_off_her_bow() {
+    for (x, z) in [(0.0, -350.0), (40.0, -380.0), (-30.0, -330.0)] {
+        let (mut s, ship, boat) = world(Side::Allies, DVec3::new(x, 0.0, z));
+        let (hit, ramming, closest) = run(&mut s, ship, boat, 300.0);
+        println!("boat at ({x}, {z}): collision at {hit:?} s, closest {closest:.0} m");
+        assert!(ramming, "({x}, {z})");
+        assert!(hit.is_some_and(|t| t < 120.0), "({x}, {z}): {hit:?}");
+    }
+}
+
+/// The owner's rule of thumb: an unarmed freighter does not turn in to ram from a
+/// kilometre or more, nor a boat abeam or astern. One dead ahead on her course is taken
+/// only once it is a few hundred metres off.
+#[test]
+fn merchant_does_not_turn_in_from_afar_or_abeam() {
     for (x, z) in [
         (300.0, -100.0),
         (-300.0, 0.0),
         (600.0, 600.0),
+        (800.0, -400.0),
         (-1000.0, -800.0),
-        (0.0, -1400.0),
         (1200.0, 300.0),
+        (0.0, 300.0),
     ] {
         let (mut s, ship, boat) = world(Side::Allies, DVec3::new(x, 0.0, z));
-        let (hit, ramming, closest) = run(&mut s, ship, boat, 1200.0);
-        println!("boat at ({x}, {z}): collision at {hit:?} s, closest {closest:.0} m");
-        assert!(ramming, "({x}, {z})");
-        assert!(hit.is_some_and(|t| t < 900.0), "({x}, {z}): {hit:?}");
+        let (hit, ramming, closest) = run(&mut s, ship, boat, 600.0);
+        println!("boat at ({x}, {z}): ramming {ramming}, closest {closest:.0} m");
+        assert!(!ramming && hit.is_none(), "({x}, {z})");
+    }
+    // 1.4 km dead ahead: no turn while she is far; if she takes it, only close.
+    let (mut s, ship, boat) = world(Side::Allies, DVec3::new(0.0, 0.0, -1400.0));
+    let start = ram_start(&mut s, ship, boat, 600.0);
+    println!("boat 1.4 km dead ahead: ramming from {start:?} (s, m)");
+    if let Some((_, range)) = start {
+        assert!(
+            range <= opensh_sim::ram::OPPORTUNITY_RANGE + 20.0,
+            "{range}"
+        );
     }
 }
 
+/// Attacked (rounds, a hit), an unarmed merchant runs from the boat it sees at flank speed
+/// and zig-zags; she never comes at it.
 #[test]
-fn merchant_rams_a_surfaced_boat_close_abeam() {
-    // 900 m on the starboard bow: the merchant turns towards it and rams.
-    let (mut s, ship, boat) = world(Side::Allies, DVec3::new(800.0, 0.0, -400.0));
-    let (hit, ramming, closest) = run(&mut s, ship, boat, 900.0);
-    println!("ram from 900 m: collision at {hit:?} s, closest {closest:.0} m");
-    assert!(ramming);
-    assert!(hit.is_some_and(|t| t < 600.0), "{hit:?}");
-    let snap = opensh_sim::Snapshot::capture(&s);
-    assert!(
-        snap.units
-            .iter()
-            .any(|u| u.id == ship && (u.ramming || hit.is_some()))
+fn attacked_merchant_runs_and_zigzags() {
+    // A surfaced boat 1500 m on her starboard beam; the merchant is alerted.
+    let (mut s, ship, boat) = world(Side::Allies, DVec3::new(1500.0, 0.0, 0.0));
+    let now = s.tick;
+    s.ai.alert(ship, now);
+    let mut events = Vec::new();
+    let mut headings = Vec::new();
+    for tick in 0..(900.0 * 20.0) as usize {
+        step(&mut s, &[], &mut events);
+        assert_eq!(s.ram.target(ship), None);
+        if tick >= 3600 && tick % 200 == 0 {
+            headings.push(
+                s.bodies[ship.index()]
+                    .heading
+                    .to_degrees()
+                    .rem_euclid(360.0),
+            );
+        }
+    }
+    let d = s.bodies[ship.index()].position - s.bodies[boat.index()].position;
+    let (lo, hi) = headings
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(lo, hi), &h| (lo.min(h), hi.max(h)));
+    let speed = s.bodies[ship.index()].speed / KNOT;
+    println!(
+        "after 15 min: {:.0} m from the boat, {speed:.1} kn, headings {lo:.0}°..{hi:.0}°, threat {:?}",
+        d.x.hypot(d.z),
+        s.ai.threat(ship)
     );
+    // Away from the boat (west), on legs either side of the run.
+    assert!(d.x.hypot(d.z) > 4000.0);
+    assert!(speed > 10.0, "flank: {speed}");
+    assert!((200.0..340.0).contains(&lo) && (200.0..340.0).contains(&hi));
+    assert!(hi - lo > 35.0, "zig-zag: {lo}..{hi}");
+}
+
+/// An escort comes at a surfaced boat from any side, even close abeam inside its turning
+/// circle (it opens out and comes back in on the tangent, `ram::steer`).
+#[test]
+fn escort_rams_a_boat_close_abeam() {
+    let mut state = SimState::new(11);
+    let e = state.add_class(opensh_sim::asw::stand_in_escort_class());
+    let b = state.add_class(boat());
+    let speed = 10.0 * KNOT;
+    let escort = state.spawn(
+        "escort",
+        UnitKind::Ship,
+        Side::Allies,
+        e,
+        false,
+        Body {
+            speed,
+            ..Body::default()
+        },
+    );
+    state.ai.set_route(
+        escort,
+        Route::new(
+            vec![Waypoint::new(DVec3::new(0.0, 0.0, -40_000.0), speed)],
+            speed,
+        ),
+    );
+    state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        b,
+        true,
+        Body {
+            position: DVec3::new(150.0, 0.0, 50.0),
+            ..Body::default()
+        },
+    );
+    let mut events = Vec::new();
+    let (mut hit, mut opened) = (None, false);
+    for tick in 0..(600.0 * 20.0) as usize {
+        let first = events.len();
+        step(&mut state, &[], &mut events);
+        opened |= state.ram.opening(escort);
+        if events[first..]
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::Collision { .. }))
+        {
+            hit = Some(tick as f64 / 20.0);
+            break;
+        }
+    }
+    println!("escort, boat 150 m abeam: collision at {hit:?} s, opened out {opened}");
+    assert!(hit.is_some_and(|t| t < 400.0), "{hit:?}");
 }
 
 #[test]
-fn neutral_or_distant_merchants_and_dived_boats_are_not_rammed() {
+fn neutral_merchants_and_dived_boats_are_not_rammed() {
     // Neutral merchant: keeps clear instead.
-    let (mut s, ship, boat) = world(Side::Neutral, DVec3::new(800.0, 0.0, -400.0));
-    let (hit, ramming, _) = run(&mut s, ship, boat, 600.0);
+    let (mut s, ship, boat) = world(Side::Neutral, DVec3::new(60.0, 0.0, -350.0));
+    let (hit, ramming, _) = run(&mut s, ship, boat, 300.0);
     assert!(!ramming && hit.is_none());
-    // 3 km off: not close enough.
-    let (mut s, ship, boat) = world(Side::Allies, DVec3::new(3000.0, 0.0, -400.0));
-    let (_, ramming, _) = run(&mut s, ship, boat, 120.0);
-    assert!(!ramming);
-    // The boat dives as the merchant turns: the merchant gives up and resumes its course.
-    let (mut s, ship, boat) = world(Side::Allies, DVec3::new(800.0, 0.0, -400.0));
-    let (_, ramming, _) = run(&mut s, ship, boat, 60.0);
-    assert!(ramming);
+    // The boat dives as the merchant comes at it: she gives up and resumes her course.
+    let (mut s, ship, boat) = world(Side::Allies, DVec3::new(150.0, 0.0, -390.0));
+    let start = ram_start(&mut s, ship, boat, 30.0);
+    assert!(start.is_some(), "she takes the boat close off her bow");
     let mut events = Vec::new();
     step(
         &mut s,
@@ -185,12 +297,11 @@ fn neutral_or_distant_merchants_and_dived_boats_are_not_rammed() {
         }],
         &mut events,
     );
-    let (_, _, _) = run(&mut s, ship, boat, 120.0);
+    let _ = run(&mut s, ship, boat, 120.0);
     assert_eq!(s.ram.target(ship), None);
-    let heading = s.bodies[ship.index()].heading.to_degrees();
-    let (_, _, _) = run(&mut s, ship, boat, 300.0);
+    let _ = run(&mut s, ship, boat, 300.0);
     let later = s.bodies[ship.index()].heading.to_degrees();
-    println!("after the dive: heading {heading:.0}° → {later:.0}°");
+    println!("after the dive: heading {later:.0}°");
     assert!(
         later.rem_euclid(360.0) < 20.0 || later.rem_euclid(360.0) > 340.0,
         "{later}"

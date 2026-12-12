@@ -35,6 +35,14 @@ pub mod strings {
     pub const OPTIONS: u32 = 7;
     /// Yes.
     pub const YES: u32 = 10;
+    /// OK.
+    pub const OK: u32 = 12;
+    /// Cancel.
+    pub const CANCEL: u32 = 88;
+    /// Reset default action (in-game options).
+    pub const RESET_DEFAULT_ACTION: u32 = 3034;
+    /// Options (the in-game options' button to the full settings, ours).
+    pub const FULL_OPTIONS: u32 = 1928;
     /// No.
     pub const NO: u32 = 11;
     /// EXIT GAME.
@@ -183,6 +191,9 @@ impl Screen for MainMenu {
                 Nav::Stay
             }
             Some(strings::SINGLE_MISSION) => Nav::Push(Box::new(SingleMissionMenu)),
+            // Over a running game the options are the in-game options dialog (the
+            // owner, 2026-12-12: the Esc menu's options hold "Reset default action").
+            Some(strings::OPTIONS) if cx.data.game_running => Nav::Push(Box::new(GameOptions)),
             Some(strings::OPTIONS) => Nav::Push(Box::new(Options::default())),
             Some(strings::CREDITS) => Nav::Push(Box::new(Credits)),
             Some(strings::ACADEMY) => Nav::Push(Box::new(super::academy::AcademyMenu)),
@@ -460,6 +471,11 @@ impl Screen for Options {
             let sel = LANGUAGE_CODES.iter().position(|c| c == code).unwrap_or(0);
             cx.state.select_row(id, Some(sel), 1);
         }
+        // Mid-mission the text language is greyed: the HUD's texts are loaded at the
+        // mission's start (the voice language changes at once; the keyboard's is stored).
+        if let Some(id) = Self::selectors(cx)[0].0 {
+            cx.state.set_enabled(id, !cx.data.game_running);
+        }
         self.edit = Some(settings);
     }
 
@@ -493,6 +509,85 @@ impl Screen for Options {
                 }
                 _ => Nav::Stay,
             },
+            _ => Nav::Stay,
+        }
+    }
+}
+
+/// The in-game options dialog (the layout's `Page Ingame Options`: `Game options` with the
+/// button "Reset default action", `Multiplayer options` with two check boxes, OK and
+/// Cancel), over the porthole scene: what OPTIONS opens while a mission runs (as the
+/// original; the owner, 2026-12-12). "Reset default action" wipes the contact dialog's
+/// saved answers for every kind at once (`[Spotting]`); OK and Cancel close it. The
+/// multiplayer group is hidden (no multiplayer; ours). OpenSH adds one button the layout
+/// lacks, "Options" ([`FULL_OPTIONS_BUTTON`], beside the reset button, styled like it),
+/// opening the full settings ([`Options`]) with what cannot change mid-mission greyed.
+#[derive(Debug, Default)]
+pub struct GameOptions;
+
+/// Item id of the added "Options" button (free in the three data sets).
+pub const FULL_OPTIONS_BUTTON: u32 = 0x3D01_0002;
+
+impl GameOptions {
+    /// Adds the "Options" button under `Game options`, a copy of the reset button moved
+    /// to its right (once per interface).
+    fn add_full_options(cx: &mut ScreenCtx<'_>) {
+        let tree = &cx.ui.tree;
+        if tree.node(ItemId(FULL_OPTIONS_BUTTON)).is_some() {
+            return;
+        }
+        let Some(reset) = cx.item_by_text(strings::RESET_DEFAULT_ACTION, Some(ItemKind::Button))
+        else {
+            return;
+        };
+        let Some(node) = tree.node(reset) else {
+            return;
+        };
+        let mut item = tree.layout.items[node].clone();
+        item.id = ItemId(FULL_OPTIONS_BUTTON);
+        item.name = Some("Full options".into());
+        item.text = Some(strings::FULL_OPTIONS);
+        item.tooltip_text = None;
+        if let Some(p) = item.pos.as_mut() {
+            p.x += p.w + 10.0;
+            p.w = p.w.min(200.0);
+        }
+        cx.ui.tree.push_item(item);
+    }
+}
+
+impl Screen for GameOptions {
+    fn name(&self) -> &'static str {
+        "game options"
+    }
+
+    fn pages(&self) -> Vec<&'static str> {
+        vec!["background", "Page Ingame Options"]
+    }
+
+    fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
+        Self::add_full_options(cx);
+        for id in cx.items_named("Multiplayer options") {
+            cx.state.set_visible(id, false);
+        }
+    }
+
+    fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
+        let UiEvent::Clicked(id) = event else {
+            return Nav::Stay;
+        };
+        if id.0 == FULL_OPTIONS_BUTTON {
+            return Nav::Push(Box::new(Options::default()));
+        }
+        match text_of(cx, *id) {
+            Some(strings::RESET_DEFAULT_ACTION) => {
+                let mut s = cx.data.settings.clone();
+                s.spotting = Default::default();
+                cx.data.settings = s.clone();
+                cx.emit(Action::SettingsChanged(s));
+                Nav::Stay
+            }
+            Some(strings::OK | strings::CANCEL) => Nav::Pop,
             _ => Nav::Stay,
         }
     }
@@ -554,6 +649,13 @@ impl Screen for Video {
         for (text, on) in marks {
             if let Some(id) = cx.item_by_text(text, Some(ItemKind::CheckBox)) {
                 cx.state.set_selected(id, on);
+            }
+        }
+        // Mid-mission the switches that need the renderer set up again (vertical sync,
+        // texture quality) are greyed; event camera and full screen change at once.
+        for text in [strings::SYNCHRONIZED, strings::HIGH_TEXTURES] {
+            if let Some(id) = cx.item_by_text(text, Some(ItemKind::CheckBox)) {
+                cx.state.set_enabled(id, !cx.data.game_running);
             }
         }
         self.show_value(cx);
@@ -805,5 +907,121 @@ impl Screen for Credits {
 
     fn event(&mut self, _cx: &mut ScreenCtx<'_>, _event: &UiEvent) -> Nav {
         Nav::Stay
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Ui;
+    use crate::assets::{FontStore, TextureStore};
+    use crate::hud::{SpottedKind, SpottingChoice};
+    use crate::placement::Viewport;
+    use crate::screens::{FrontEndData, Input, ScreenStack};
+    use crate::state::{Interaction, Key};
+    use crate::tree::{CanvasPolicy, UiTree};
+    use opensh_formats::menu::{MenuLayout, StringTable};
+    use opensh_vfs::Vfs;
+
+    /// The main menu's OPTIONS and the in-game options dialog (stock ids and positions).
+    const L: &str = "[Main groups and pages]\r\nGroupsNo=4\r\n1=63;Page main\r\n\
+        2=3D;Page Ingame Options\r\n3=6C;Page settings\r\n4=1D;Page video settings\r\n\r\n\
+        [G6C I1]\r\nType=1027\r\nItemID=0x6C000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G6C I2]\r\nType=1041\r\nItemID=0x6C000001\r\nParentID=0x6C000000\r\nPos=50,600,300,40\r\nName=Texts list\r\n\
+        [G6C I3]\r\nType=1041\r\nItemID=0x6C000002\r\nParentID=0x6C000000\r\nPos=50,500,300,40\r\nName=Voices list\r\n\
+        [G6C I4]\r\nType=1032\r\nItemID=0x6C000003\r\nParentID=0x6C000000\r\nPos=50,400,300,40\r\nText=957\r\n\
+        [G1D I1]\r\nType=1027\r\nItemID=0x1D000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G1D I2]\r\nType=1033\r\nItemID=0x1D000010\r\nParentID=0x1D000000\r\nPos=50,600,300,40\r\nText=1932\r\n\
+        [G1D I3]\r\nType=1033\r\nItemID=0x1D000011\r\nParentID=0x1D000000\r\nPos=50,500,300,40\r\nText=1931\r\n\
+        [G63 I1]\r\nType=1027\r\nItemID=0x63000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G63 I2]\r\nType=1032\r\nItemID=0x63000007\r\nParentID=0x63000000\r\nPos=0,500,200,40\r\nText=7\r\n\
+        [G3D I1]\r\nType=1027\r\nItemID=0x3D000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G3D I2]\r\nType=1026\r\nItemID=0x3D030000\r\nParentID=0x3D000000\r\nPos=374,519,568,385\r\nName=Dialog Box\r\n\
+        [G3D I3]\r\nType=1032\r\nItemID=0x3D030002\r\nParentID=0x3D030000\r\nPos=353,-312,150,30\r\nName=Btn Ok\r\nText=12\r\n\
+        [G3D I4]\r\nType=1026\r\nItemID=0x3D020000\r\nParentID=0x3D030000\r\nPos=19,-134,529,140\r\nName=Multiplayer options\r\n\
+        [G3D I5]\r\nType=1026\r\nItemID=0x3D010000\r\nParentID=0x3D030000\r\nPos=19,-19,529,110\r\nName=Game options\r\n\
+        [G3D I6]\r\nType=1032\r\nItemID=0x3D010001\r\nParentID=0x3D010000\r\nPos=45,-58,250,30\r\nName=Reset default\r\nText=3034\r\n";
+
+    fn ui() -> Ui {
+        Ui {
+            vfs: Vfs::default(),
+            tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
+            strings: StringTable::parse(b"7=OPTIONS\r\n12=OK\r\n3034=Reset default action\r\n"),
+            textures: TextureStore::default(),
+            fonts: FontStore::default(),
+        }
+    }
+
+    #[test]
+    fn in_game_options_reset_defaults_and_open_the_full_settings() {
+        let mut ui = ui();
+        let mut data = FrontEndData {
+            game_running: true,
+            ..Default::default()
+        };
+        data.settings
+            .spotting
+            .set(SpottedKind::Warship, Some(SpottingChoice::Dive));
+        data.settings
+            .spotting
+            .set(SpottedKind::Aircraft, Some(SpottingChoice::Maintain));
+        let mut s = ScreenStack::new(&mut ui, data, Box::new(MainMenu));
+        let vp = Viewport::new(1024, 768);
+        s.draw(&mut ui, vp);
+        s.click_item(&mut ui, ItemId(0x6300_0007));
+        assert_eq!(s.current(), "game options");
+        assert!(!s.state().unwrap().is_visible(ItemId(0x3D02_0000)));
+        s.draw(&mut ui, vp);
+        let out = s
+            .click_item(&mut ui, ItemId(0x3D01_0001))
+            .expect("on screen");
+        let [Action::SettingsChanged(set)] = &out[..] else {
+            panic!("{out:?}")
+        };
+        assert!(
+            SpottedKind::ALL
+                .iter()
+                .all(|&k| set.spotting.get(k).is_none())
+        );
+        // The added "Options" button: right of the reset button, opening the full
+        // settings with what cannot change mid-mission greyed (not hidden).
+        s.draw(&mut ui, vp);
+        let reset = s.item_rect(ItemId(0x3D01_0001), &ui).expect("reset");
+        let full = s
+            .item_rect(ItemId(FULL_OPTIONS_BUTTON), &ui)
+            .expect("added");
+        assert!(full.x > reset.x + reset.w && (full.y - reset.y).abs() < 0.5);
+        s.click_item(&mut ui, ItemId(FULL_OPTIONS_BUTTON));
+        assert_eq!(s.current(), "options");
+        let st = s.state().unwrap();
+        assert_eq!(st.interaction(ItemId(0x6C00_0001)), Interaction::Disabled);
+        assert!(st.is_visible(ItemId(0x6C00_0001)));
+        assert_ne!(st.interaction(ItemId(0x6C00_0002)), Interaction::Disabled);
+        s.draw(&mut ui, vp);
+        s.click_item(&mut ui, ItemId(0x6C00_0003));
+        assert_eq!(s.current(), "video settings");
+        let st = s.state().unwrap();
+        assert_eq!(st.interaction(ItemId(0x1D00_0010)), Interaction::Disabled);
+        assert_ne!(st.interaction(ItemId(0x1D00_0011)), Interaction::Disabled);
+        // Back to the dialog, then OK closes it.
+        s.handle(&mut ui, Input::Key(Key::Escape));
+        s.handle(&mut ui, Input::Key(Key::Escape));
+        assert_eq!(s.current(), "game options");
+        s.draw(&mut ui, vp);
+        s.click_item(&mut ui, ItemId(0x3D03_0002));
+        assert_eq!(s.current(), "main menu");
+    }
+
+    #[test]
+    fn full_settings_from_the_main_menu_are_not_greyed() {
+        let mut ui = ui();
+        let mut s = ScreenStack::new(&mut ui, FrontEndData::default(), Box::new(MainMenu));
+        let vp = Viewport::new(1024, 768);
+        s.draw(&mut ui, vp);
+        s.click_item(&mut ui, ItemId(0x6300_0007));
+        assert_eq!(s.current(), "options");
+        let st = s.state().unwrap();
+        assert_ne!(st.interaction(ItemId(0x6C00_0001)), Interaction::Disabled);
+        assert!(ui.tree.node(ItemId(FULL_OPTIONS_BUTTON)).is_none());
     }
 }

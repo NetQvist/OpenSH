@@ -25,4 +25,7 @@ Test tiers, grouping and when to run them: `testing.md`.
   (ADR 0004).
 - Licences of new dependencies must be GPL-3-compatible (ADR 0002). New or updated dependencies must pass `cargo deny check` (policy `src/deny.toml`) and `cargo audit`; do not add allowed licences without checking the ADR. Only `opensh-memtrack` may use `unsafe`.
 - Run `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` before committing.
+- Before reporting a change, grep it for leftover probes (`println!`, `dbg!`, temporary
+  marker comments). Format single files with the workspace edition:
+  `rustfmt --edition 2024 <files>` (bare `rustfmt` defaults to 2015 and rejects let chains).
 - Keep paths case-insensitive when resolving game data (original data was authored on Windows).

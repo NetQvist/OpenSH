@@ -285,6 +285,16 @@ pub struct StoreParams {
     pub damage: Option<AmmoDamage>,
 }
 
+/// The stock air depth charge's damage record (*data*: effect 100–200, `MinRadius` 1 m,
+/// `MaxRadius` 25 m).
+pub const STOCK_AIR_DEPTH_CHARGE_DAMAGE: AmmoDamage = AmmoDamage {
+    min_effect: 100.0,
+    max_effect: 200.0,
+    penetration: 0.0,
+    min_radius: 1.0,
+    max_radius: 25.0,
+};
+
 impl StoreParams {
     /// The stock air depth charge (`AirDepthCharge`: falls 5 m/s, 10 ± 5 m, 30 m, 1000).
     pub fn stock_air_depth_charge() -> Self {
@@ -297,6 +307,7 @@ impl StoreParams {
                 depth_precision: 5.0,
                 explosion_range: 30.0,
                 impulse: 1000.0,
+                damage: STOCK_AIR_DEPTH_CHARGE_DAMAGE,
             },
             contact_fuse: false,
             damage: None,
@@ -361,6 +372,14 @@ impl AirLibrary {
                     depth_precision: g("depth_precision").unwrap_or(d.depth_precision),
                     explosion_range: g("explosion_range").unwrap_or(d.explosion_range),
                     impulse: g("explosion_impulse").unwrap_or(d.impulse),
+                    // The damage record by node id; bombs that become charges (no record of
+                    // their own) keep the stock air depth charge's.
+                    damage: guns
+                        .damage
+                        .get(&c.target.0)
+                        .map(|d| d.1)
+                        .filter(|d| d.max_effect > 0.0)
+                        .unwrap_or(d.damage),
                 };
                 lib.stores
                     .entry(name.to_ascii_lowercase())

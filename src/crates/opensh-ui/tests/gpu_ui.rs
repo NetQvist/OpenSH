@@ -52,6 +52,21 @@ fn gpu_ui_matches_cpu_raster() {
         tint,
         clip,
     };
+    // Turned about `pivot`, else about the quad's centre.
+    let rot = |src: Rect,
+               dst: Rect,
+               pivot: Option<[f32; 2]>,
+               degrees: f32,
+               tint: [u8; 4],
+               clip: Option<Rect>| DrawCmd::Rotated {
+        texture: tex,
+        src,
+        dst,
+        pivot: pivot.unwrap_or(opensh_ui::draw::rotation_pivot(dst)),
+        degrees,
+        tint,
+        clip,
+    };
     let list = DrawList {
         cmds: vec![
             // Backdrop of the "page" in the middle, then its sides extended.
@@ -96,6 +111,64 @@ fn gpu_ui_matches_cpu_raster() {
                 Rect::new(32.0, 32.0, 32.0, 32.0),
                 Rect::new(190.0, 90.0, 64.7, 100.0),
                 [255, 255, 255, 200],
+                None,
+            ),
+            // Turned quads (needles, bearing rings) at several angles: magnified and
+            // minified, mirrored, tinted, clipped, about their centre and off it.
+            rot(
+                Rect::new(0.0, 0.0, 32.0, 8.0),
+                Rect::new(20.0, 20.0, 60.0, 9.0),
+                None,
+                0.25,
+                [255; 4],
+                None,
+            ),
+            rot(
+                Rect::new(0.0, 0.0, 32.0, 8.0),
+                Rect::new(20.0, 40.0, 60.0, 9.0),
+                None,
+                37.0,
+                [255; 4],
+                None,
+            ),
+            rot(
+                Rect::new(32.0, 0.0, 32.0, 32.0),
+                Rect::new(230.0, 20.0, 50.0, 50.0),
+                None,
+                90.0,
+                [255; 4],
+                None,
+            ),
+            rot(
+                Rect::new(0.0, 32.0, 32.0, 32.0),
+                Rect::new(270.0, 120.0, 40.3, 30.7),
+                Some([275.0, 130.0]),
+                200.5,
+                [255, 230, 200, 210],
+                None,
+            ),
+            rot(
+                Rect::new(0.0, 0.0, 64.0, 64.0),
+                Rect::new(20.0, 150.0, 21.0, 21.0),
+                None,
+                123.0,
+                [255; 4],
+                None,
+            ),
+            rot(
+                Rect::new(64.0, 32.0, -32.0, 32.0),
+                Rect::new(200.0, 140.0, 45.0, 45.0),
+                None,
+                300.0,
+                [255; 4],
+                Some(Rect::new(190.0, 150.0, 40.0, 30.0)),
+            ),
+            rot(
+                Rect::new(32.0, 32.0, 32.0, 32.0),
+                Rect::new(110.0, 120.0, 30.0, 30.0),
+                None,
+                270.0,
+                [255; 4],
                 None,
             ),
             // Anti-aliased fill.

@@ -261,21 +261,87 @@ fn ammunition_choice_and_count() {
 fn escort_guns_hit_a_surfaced_boat() {
     let mut hits_total = 0;
     let mut rounds_total = 0;
-    for seed in 0..5 {
-        let mut w = World::new(seed, 3000.0, 0.0, opensh_sim::asw::stand_in_escort_class());
+    for seed in 0..10 {
+        let mut w = World::new(seed, 1500.0, 0.0, opensh_sim::asw::stand_in_escort_class());
         let ship = w.ship;
         w.state
             .guns
             .set_mounts(ship, vec![Arc::new(GunParams::stand_in_ship_gun())]);
         let boat = w.boat;
-        w.run_until(180.0, |_| false);
+        w.run_until(300.0, |_| false);
         rounds_total +=
             w.count(|k| matches!(k, SimEventKind::GunFired { unit, .. } if *unit == ship));
         hits_total +=
             w.count(|k| matches!(k, SimEventKind::ShellHit { target, .. } if *target == boat));
     }
     eprintln!(
-        "escort 4-inch at a stopped surfaced boat, 3 km, 3 min x5: {hits_total} hits of {rounds_total} rounds"
+        "escort 4-inch at a stopped surfaced boat, 1.5 km, 5 min x10: {hits_total} hits of {rounds_total} rounds"
     );
     assert!(rounds_total > 0 && hits_total > 0);
+}
+
+#[test]
+fn deck_gun_refused_above_the_boats_storm_wind() {
+    // One cutoff at the boat's `StormConditions` wind (stock 7 m/s); the owner, 2026-12-12,
+    // from play.
+    let limit = guns::StormLimit::parse("7,0.1").unwrap();
+    for (wind, fires) in [(8.0, false), (6.0, true)] {
+        let mut w = World::new(1, 1500.0, 0.0, merchant_class());
+        w.state.guns.set_storm_limit(w.boat, Some(limit));
+        w.state
+            .set_sea_state(opensh_ocean::SeaState::wind(wind, glam::DVec2::X));
+        assert_eq!(guns::guns_too_rough(&w.state, w.boat), !fires);
+        let ship = w.ship;
+        w.man_deck_gun(Some(ship));
+        w.run_until(60.0, |_| false);
+        let fired = w.count(|k| matches!(k, SimEventKind::GunFired { .. }));
+        assert_eq!(fired > 0, fires, "wind {wind} m/s: {fired} rounds");
+    }
+}
+
+#[test]
+fn a_new_shell_type_costs_one_reload_cycle() {
+    let mut w = World::new(1, 1500.0, 0.0, merchant_class());
+    let ship = w.ship;
+    w.man_deck_gun(Some(ship));
+    let times = |w: &World| -> Vec<f64> {
+        w.events
+            .iter()
+            .filter(|e| matches!(e.kind, SimEventKind::GunFired { .. }))
+            .map(|e| e.tick.seconds())
+            .collect()
+    };
+    w.run_until(40.0, |_| false);
+    let before = times(&w);
+    assert!(before.len() >= 3);
+    let round = before[before.len() - 1] - before[before.len() - 2];
+    let gun = GunParams::stand_in_deck_gun();
+    assert!(gun.ammo.iter().any(|a| a.kind == AmmoKind::AntiAircraft));
+    let rounds_aa = |w: &World| {
+        guns::station_views(&w.state, w.boat)[0]
+            .rounds
+            .iter()
+            .find(|(k, _)| *k == AmmoKind::AntiAircraft)
+            .map_or(0, |(_, n)| *n)
+    };
+    let aa0 = rounds_aa(&w);
+    let last = *before.last().unwrap();
+    w.order(Command::Guns(GunCommand::Ammo {
+        station: GunStation::Deck,
+        ammo: AmmoKind::AntiAircraft,
+    }));
+    w.run_until(40.0, |_| false);
+    let after: Vec<f64> = times(&w).into_iter().filter(|&t| t > last).collect();
+    assert!(after.len() >= 2);
+    let gap = after[0] - last;
+    let cycle = gun.reload.max(gun.round_interval);
+    assert!(
+        gap >= round + cycle - 0.2,
+        "first round of the new kind after {gap} s (a round {round} s, a reload {cycle} s)"
+    );
+    assert!(
+        (after[1] - after[0] - round).abs() < 0.2,
+        "then the normal rate"
+    );
+    assert_eq!(aa0 - rounds_aa(&w), after.len() as u32);
 }

@@ -227,6 +227,11 @@ pub struct SimState {
     pub seabed: crate::seabed::SeabedState,
     /// Per-data-set tuning (`tuning`); stock by default. Set with [`SimState::set_tuning`].
     pub tuning: crate::tuning::Tuning,
+    /// The mission script (objectives, triggers, events) of a scenario loaded from a
+    /// mission file; `None` for built-in scenarios and campaign patrols.
+    pub mission: Option<Box<crate::mission::script::MissionScript>>,
+    /// Fuel, compressed air and the air aboard (`supplies`).
+    pub supplies: crate::supplies::SuppliesState,
 }
 
 impl SimState {

@@ -111,9 +111,13 @@ fuel tank, compressor, snorkel 3.
 ## Open questions
 
 - Which art row is hover and which selected; whether the big overlays react to the pointer.
-- What `[ICON_DAMk]` / `[ICON_FLk]` show and the clocks' format.
-- The repair speed per class at each crew level, the effect of "Realistic repair time", and
-  whether the local crew repairs without the team (observe: one damaged diesel, team in the
-  diesel room / elsewhere, timed).
+- What `[ICON_DAMk]` / `[ICON_FLk]` show and the clocks' format (OpenSH: stock `mm:ss`; the
+  packs' estimates in whole hours, `hh:mm`, rounded up: mod-pack documentation (clean-room
+  rewrite) and the owner, 2026-12-12).
+- Whether `TimeRecovery` changes the repair speed at all: the owner (2026-12-12) gives one
+  pace for every repair, with "Realistic repair time" halving it and the compartment's crew
+  setting it in proportion (OpenSH follows that, `documentation/simulation.md` "Damage
+  control"); a timed repair of a class-1 and a class-3 item of the same damage would
+  settle it.
 - How the page chooses the sensor variant (`Nb`) and the bridge, deck gun and flak overlays
   for types with only eight `[IDk]`.

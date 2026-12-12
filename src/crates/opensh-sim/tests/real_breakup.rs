@@ -11,7 +11,10 @@ use opensh_sim::damage::LossMode;
 use opensh_sim::damage::keel::{self, KeelTable, Section};
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::state::ClassParams;
-use opensh_sim::{Command, Order, SimEventKind, UnitId, UnitKind, step};
+use opensh_sim::weapons::reliability::UNDER_KEEL_FACTOR;
+use opensh_sim::{
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step,
+};
 use opensh_vfs::Vfs;
 
 fn data_sets() -> Vec<(&'static str, Vfs)> {
@@ -301,4 +304,240 @@ fn attack(vfs: &Vfs, start_x: f64) -> Outcome {
     }
     o.mode = state.damage.loss_mode(ship);
     o
+}
+
+/// The magnetic pistol's under-keel blast ([`UNDER_KEEL_FACTOR`] × the warhead).
+const UNDER_KEEL: f64 = TORPEDO * UNDER_KEEL_FACTOR;
+
+/// Break statistics per data set: one torpedo on contact amidships (4 m down at the side)
+/// against one detonating 1.5 m under the keel amidships (the magnetic pistol), on every
+/// merchant class with keel boxes. Owner input (the owner, 2026-12-12, from play): in the
+/// mod packs one contact hit amidships rarely breaks a medium merchant; breaking her back
+/// mostly comes from a magnetic shot under the keel or a cargo explosion; stock breaks
+/// far more often.
+#[test]
+#[ignore]
+fn real_breakup_contact_against_magnetic() {
+    for (label, vfs) in data_sets() {
+        let table = KeelTable::load(&vfs);
+        let catalog = UnitCatalog::build(&vfs);
+        let (mut keeled, mut contact, mut magnetic) = (0usize, 0usize, 0usize);
+        let (mut medium, mut medium_contact) = (0usize, 0usize);
+        for e in catalog
+            .entries()
+            .iter()
+            .filter(|e| e.kind == UnitKind::Ship)
+        {
+            let Ok(class) = catalog.load(&vfs, &e.class_name) else {
+                continue;
+            };
+            let ClassParams::Ship(p) = &class.params else {
+                continue;
+            };
+            if p.is_warship() {
+                continue;
+            }
+            let k = keel::keel_of(&vfs, &table, &class.model);
+            if !k.has_keel() {
+                continue;
+            }
+            keeled += 1;
+            let (b, t) = (p.hull.beam, p.hull.draught);
+            let side = DVec3::new(0.5 * b, -4.0f64.min(t), 0.0);
+            let keel_bottom = k
+                .boxes
+                .iter()
+                .map(|x| x.centre.y - x.half.y)
+                .fold(f64::MAX, f64::min);
+            let under = DVec3::new(0.0, keel_bottom - 1.5, 0.0);
+            let s_contact = k.strain(side, TORPEDO).map_or(0.0, |(_, r)| r);
+            let s_magnetic = k.strain(under, UNDER_KEEL).map_or(0.0, |(_, r)| r);
+            contact += usize::from(s_contact >= 1.0);
+            magnetic += usize::from(s_magnetic >= 1.0);
+            // Medium merchants: 4000-12 000 t (*our band*).
+            if (4.0e6..=12.0e6).contains(&p.mass) {
+                medium += 1;
+                medium_contact += usize::from(s_contact >= 1.0);
+            }
+        }
+        let share = |n: usize, of: usize| n as f64 / of.max(1) as f64;
+        println!(
+            "{label}: {keeled} merchant classes with keel boxes; one torpedo breaks {contact} ({:.0} %) on contact amidships, {magnetic} ({:.0} %) under the keel; medium (4000-12 000 t): {medium_contact} of {medium} on contact",
+            100.0 * share(contact, keeled),
+            100.0 * share(magnetic, keeled),
+        );
+        assert!(keeled > 0, "{label}");
+        assert!(share(magnetic, keeled) >= 0.9, "{label}: under-keel breaks");
+        if label == "stock" {
+            assert!(share(contact, keeled) >= 0.6, "{label}: contact breaks");
+        } else {
+            assert!(share(contact, keeled) <= 0.35, "{label}: contact breaks");
+            assert!(
+                share(medium_contact, medium) <= 0.2,
+                "{label}: medium merchants"
+            );
+        }
+    }
+}
+
+/// What became of a C2 after one hit (seconds after the hit).
+#[derive(Debug, Default)]
+struct HitOutcome {
+    lost: Option<f64>,
+    mode: Option<LossMode>,
+    /// Sinkage (m) and list (degrees) at 1, 5, 10, 20, 30, 45 and 60 min.
+    timeline: Vec<(f64, f64, f64)>,
+    max_list: f64,
+    cargo_exploded: bool,
+}
+
+/// A stopped C2 of the data set (`KLS`, the observed merchant) with the data's keel and
+/// burn zones, hit once amidships on her starboard side: a contact torpedo 4 m down, or
+/// (`magnetic`) one detonating 1.5 m under her keel. `cargo` is the mission's `CargoInt`
+/// (0 freight, 1 ammunition). Runs `seconds`.
+fn hit_c2(vfs: &Vfs, magnetic: bool, cargo: i64, seed: u64, seconds: f64) -> HitOutcome {
+    let catalog = UnitCatalog::build(vfs);
+    let class = catalog.load(vfs, "KLS").expect("C2 class");
+    let mut state = SimState::new(seed);
+    let cid = state.add_class(class);
+    let ship = state.spawn(
+        "C2",
+        UnitKind::Ship,
+        Side::Allies,
+        cid,
+        false,
+        Body {
+            heading: std::f64::consts::FRAC_PI_2,
+            ..Body::default()
+        },
+    );
+    state.units[ship.index()].cargo = Some(cargo);
+    keel::equip(vfs, &mut state);
+    opensh_sim::fire::equip(vfs, &mut state);
+    let body = state.bodies[ship.index()];
+    let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let hull = state.damage.hull(ship).expect("hull");
+    let (position, strength) = if magnetic {
+        (body.position - DVec3::Y * (hull.draft + 1.5), UNDER_KEEL)
+    } else {
+        (
+            body.position + right * hull.beam / 2.0 - DVec3::Y * 4.0,
+            TORPEDO,
+        )
+    };
+    let mut events = vec![
+        SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::TorpedoHit {
+                torpedo: ship,
+                target: ship,
+                position,
+            },
+        },
+        SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::Explosion { position, strength },
+        },
+    ];
+    let mut o = HitOutcome::default();
+    let marks = [60.0, 300.0, 600.0, 1200.0, 1800.0, 2700.0, 3600.0];
+    let start = state.tick.seconds();
+    for _ in 0..(seconds * 20.0) as u64 {
+        let n = events.len();
+        step(&mut state, &[], &mut events);
+        let now = state.tick.seconds() - start;
+        for e in &events[n..] {
+            match e.kind {
+                SimEventKind::Sunk { unit } if unit == ship => {
+                    o.lost.get_or_insert(now);
+                }
+                SimEventKind::CargoExploded { unit, .. } if unit == ship => {
+                    o.cargo_exploded = true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(p) = state.damage.posture(ship)
+            && o.lost.is_none()
+        {
+            o.max_list = o.max_list.max(p.list.to_degrees().abs());
+            if marks.get(o.timeline.len()).is_some_and(|&m| now >= m) {
+                o.timeline
+                    .push((now / 60.0, p.sinkage, p.list.to_degrees()));
+            }
+        }
+        if o.lost.is_some_and(|t| now > t + 5.0) {
+            break;
+        }
+    }
+    o.mode = state.damage.loss_mode(ship);
+    o
+}
+
+/// The C2 through the whole damage path, per data set: contact amidships with freight and
+/// with ammunition aboard, and under the keel (a few seeds each, 120 s).
+#[test]
+#[ignore]
+fn real_breakup_c2_contact_cargo_magnetic() {
+    for (label, vfs) in data_sets() {
+        let runs = 6;
+        let mut row = Vec::new();
+        for (name, magnetic, cargo) in [
+            ("contact, freight", false, 0),
+            ("contact, ammunition", false, 1),
+            ("under the keel", true, 0),
+        ] {
+            let (mut broken, mut cooked) = (0, 0);
+            for seed in 0..runs {
+                let o = hit_c2(&vfs, magnetic, cargo, 40 + seed, 120.0);
+                broken += usize::from(o.mode == Some(LossMode::Break));
+                cooked += usize::from(o.cargo_exploded);
+            }
+            println!(
+                "{label} C2 {name}: broken {broken} of {runs}, cargo exploded {cooked} of {runs}"
+            );
+            row.push((broken, cooked));
+        }
+        // Under the keel she always breaks; stock breaks on contact as observed.
+        assert_eq!(row[2].0, runs as usize, "{label}: under the keel");
+        if label == "stock" {
+            assert_eq!(row[0].0, runs as usize, "{label}: contact");
+        } else {
+            // The packs: contact with freight rarely (the critical roll only); with
+            // ammunition the hold cooks off; OAE's then breaks the keel, GWX's does not.
+            assert!(row[0].0 <= 1, "{label}: contact with freight");
+            assert!(row[1].1 > 0, "{label}: ammunition cooks off");
+            if label == "oae" {
+                assert!(row[1].0 >= runs as usize - 1, "{label}: ammunition breaks");
+            }
+        }
+    }
+}
+
+/// A pack C2 hit once amidships on contact (freight): she lists and settles over many
+/// minutes (owner input, 2026-12-12, from play: lists, settles, goes down slowly, often
+/// over many minutes, sometimes needing a second torpedo). The timeline is printed.
+#[test]
+#[ignore]
+fn real_breakup_pack_c2_settles_slowly() {
+    for (label, vfs) in data_sets().into_iter().filter(|(l, _)| *l != "stock") {
+        let o = hit_c2(&vfs, false, 0, 7, 3600.0);
+        let marks: Vec<String> = o
+            .timeline
+            .iter()
+            .map(|(m, s, l)| format!("{m:.0} min: sinkage {s:.2} m, list {l:+.1}°"))
+            .collect();
+        println!(
+            "{label} C2, one contact hit amidships: {}; largest list {:.1}°; lost {:?} ({:?})",
+            marks.join("; "),
+            o.max_list,
+            o.lost.map(|t| format!("{:.1} min", t / 60.0)),
+            o.mode,
+        );
+        assert_ne!(o.mode, Some(LossMode::Break), "{label}: broke");
+        assert!(o.lost.is_none_or(|t| t >= 600.0), "{label}: lost too soon");
+        assert!(o.max_list >= 2.0, "{label}: no list");
+        let sink = |k: usize| o.timeline.get(k).map_or(f64::MAX, |x| x.1);
+        assert!(sink(1) > sink(0), "{label}: not settling");
+    }
 }

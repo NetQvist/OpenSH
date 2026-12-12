@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use opensh::campaign::career::{PatrolBoard, SharedBoard, read_save};
+use opensh::campaign::career::{PatrolBoard, SharedBoard, read_save, save_profile};
 use opensh::menu::{FrontEnd, Launch, START_CAREER, parse_script, realism_model, run_script};
 use opensh::session::{Session, open_vfs};
 use opensh_campaign::career::PatrolPhase;
@@ -136,7 +136,7 @@ fn real_career_patrol_cycle() {
     // Stock and OAE reward the patrol's objectives with renown; GWX's `Basic.cfg` gives them
     // none, and no ship is sunk here, so only "not negative" holds for every set.
     assert!(end.record.renown >= 0.0);
-    let career = read_save(&save).unwrap();
+    let career = read_save(&save, &save_profile(&vfs)).unwrap();
     assert_eq!(career.patrols.len(), 1);
     let next = career.orders.clone().expect("next orders");
     assert_eq!(next.number, 2);

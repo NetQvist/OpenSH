@@ -45,7 +45,9 @@ voice folder lacks some phrases the others have (96 German phrases have no Engli
 10 English-only `Ono_*` files exist). `Library/<Language>/Phrases_Voice_<n>.dat` is the lip-sync
 timing table for voice n (9 files per language, 277 KB English / 364 KB German each; 994 /
 1 091 phrase names per file, matching the `.ogg` names to within a few dozen names; viseme
-timing tuples follow each name). The head model's `Speech` controller points at
+timing tuples follow each name; read as (time, mouth shape) pairs from time 0, shape 8 the
+closed mouth, layout in `notes/formats/controllers.md`, "Lip-sync reading"; names are
+`<voice>\<speech file stem>`). The head model's `Speech` controller points at
 `Data/Sound/Speech/` as base folder; the language folder is substituted from the config (our inference).
 
 ### File naming: `<Role>_<Mode>_<Phrase>.ogg`
@@ -135,6 +137,16 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
   (`We_re_under_attack_sir` beside `We're_under_attack_sir`); the message files name the
   apostrophe spellings, which OAE has too, so no line is lacking its table entry. OAE's menu
   strings 4613-4615 ("follow the escort", "docking") have matching `WaO` lines.
+- **Escort and docking lines** (checked 2026-12-12 in stock, OAE and GWX): all three
+  packs, stock included, carry four watch-officer phrases in every voice set and mood:
+  "The escort is ready, sir" (menu string 4612), "We must follow the escort, sir" (4613),
+  "We'll follow the escort, sir" (4614) and "We're docking, sir" (4615); stock's and OAE's
+  menu strings hold the same four texts. The data names no trigger (no message file,
+  command file or script cites them), so when they play is unknown. By their wording they
+  belong to a harbour departure or arrival under an escort (escort ready, follow it, docking).
+  The owner (2026-12-12, from play) does not remember hearing them in stock, and stock does
+  not stage escorts in or out of port, so they are probably unused there (mod territory).
+  OpenSH implements no trigger for them until the data defines one.
 - `Main.cfg` `VoicesLanguage=0` / `TextsLanguage=0` (OAE, GWX; stock has no `Main.cfg`) is
   index 0 of `Localization.cfg` = English (OAE ships only English menu text, which fits).
   OAE has no `Speech_En`, so English voices there are silent (Likely).

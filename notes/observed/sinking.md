@@ -118,7 +118,14 @@ clock shows only minutes). Interpretations are marked "(our note)".
 
 ## Open points (our note)
 - What the third burning piece at 40–45 s is: the models have two hull halves only
-  (`notes/formats/dat.md`, "Hidden hull halves"); possibly the midships superstructure.
+  (`notes/formats/dat.md`, "Hidden hull halves"), and a broken ship splits into bow and
+  stern halves only (owner input, the owner, 2026-12-12, from play). Re-read against the
+  shots: at 60.2, 70.9 and 77.3 s a tall fire stands at the waterline next to the hull
+  parts, mirrored in the water, and at 79.5 s fire burns at the sea surface under a black
+  column after the hull parts have gone; at 44.7 s smoke and flashes are spread along the
+  middle of the hull. The likeliest reading is wreckage thrown out by the blast trailing
+  fire and smoke, then oil burning on the water by the wreck (a guess; the shots do not
+  show a piece in flight).
 - Whether the break depends on the keel zone alone (`notes/content/rules-damage-zones.md`)
   or also on its armour level; how a merchant sinks after a hit that does not break it.
 - The reload time at other realism settings (`RealisticReload`, on in Hard and Realistic).
@@ -129,6 +136,21 @@ clock shows only minutes). Interpretations are marked "(our note)".
   halves part, lie over to opposite sides, one overturns, the other stands steep and goes
   first; both gone about 60 s after the loss, so OpenSH runs a few seconds ahead of the
   observation at 70 s. Side-by-side shots (observation, before, after) kept locally only.
+- Break and fire (2026-12-12, second pass): the break bursts again at the hit (strength 2.5)
+  and three more blasts follow along the middle of the hull within 3.2 s, big blasts throw
+  burning wreckage trailing smoke, fires in holds and bunkers burn out through the deck,
+  flames reach about three times a fire's size (20 m for a hold fire) and a sinking
+  part's fire burns on at the waterline; the keel break tears the fuel bunkers open and spills
+  burning oil at the break, which burns on the sea (fires at the surface with black
+  columns) after the sections have gone. Side-by-side shots (observation, before, after)
+  kept locally only.
+- Mod packs (owner input, the owner, 2026-12-12, from play; not observed here): one
+  contact hit amidships rarely breaks a medium merchant; she lists and settles over many
+  minutes. OpenSH: the OAE and GWX C2 do not break on one contact hit, list 5–7° and are
+  lost by flooding after 17 (OAE) and 24 min (GWX); a magnetic detonation under the keel
+  breaks 98 % of the packs' merchant classes with keel boxes, a contact hit 25 % (OAE) and
+  3 % (GWX); with ammunition aboard the OAE C2 breaks when the hit hold cooks off
+  (`simulation.md`, "Damage", keel).
 - Reload: with `RealisticReload` off (the Normal preset, 29 %: the switch is on only in Hard
   and Realistic) OpenSH takes 120/792 of `load_time` × 600 s per tube (120 s for stock) and
   reloads one tube per room at a time, matching the observed 2 and 4 min; with it on, the

@@ -5,6 +5,7 @@
 
 mod anim;
 mod coast;
+mod crew;
 mod environment;
 mod gunfire;
 mod hull;
@@ -300,6 +301,17 @@ pub struct Args {
     /// Interior view: depth shown on the gauges, metres.
     #[arg(long, default_value_t = 4.0)]
     depth: f32,
+    /// Crew figures at their stations (`documentation/animation.md`, "Crew figures"): in a
+    /// room (`--interior`) every station; on a boat (`--unit`) the bridge watch and the gun
+    /// crews. The men come from the type's first roster.
+    #[arg(long)]
+    crew: bool,
+    /// With `--crew`: seconds the crew runs (from the start of the cue).
+    #[arg(long, default_value_t = 0.0)]
+    crew_time: f64,
+    /// With `--crew`: what the crew reacts to: calm, alarm, shake, order, speak or fire.
+    #[arg(long)]
+    crew_cue: Option<String>,
 }
 
 impl Args {
@@ -494,7 +506,11 @@ fn renderer_options(args: &Args) -> RendererOptions {
 
 fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let t0 = Instant::now();
-    let (loaded, _) = build_scene(args)?;
+    let (loaded, mut library) = build_scene(args)?;
+    let mut unit_crew = match (args.crew, &args.unit, library.as_mut()) {
+        (true, Some(unit), Some(lib)) => Some(lib.loader.unit_crew(unit)?),
+        _ => None,
+    };
     let built = t0.elapsed();
     let mut renderer = Renderer::new(renderer_options(args))?;
     renderer.set_exposure_settings(args.exposure_settings());
@@ -552,11 +568,21 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
         };
         renderer.set_overlay(Some(&ui.draw(args.width, args.height)));
     }
-    let instances = if sea.active() {
-        sea.instances()
+    let mut instances = if sea.active() {
+        sea.instances().to_vec()
     } else {
-        &scene.instances
+        scene.instances.clone()
     };
+    if let Some(c) = unit_crew.as_mut() {
+        let uploaded = renderer.upload_scene(&c.scene)?;
+        let cue = crew::Cue::parse(args.crew_cue.as_deref())?;
+        let run = match library.as_ref() {
+            Some(lib) => crew::CueRun::new(lib.loader.vfs(), cue, c.crew()),
+            None => crew::CueRun { cue, speaker: None },
+        };
+        instances.extend(c.pose(&mut renderer, &uploaded, args.crew_time, &run));
+    }
+    let instances = &instances[..];
     let frame = FrameDesc {
         lighting: args.sun_at(clock_sky.map(|c| c.0)).lighting(),
         instances,

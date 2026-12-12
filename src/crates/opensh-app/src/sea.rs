@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3};
 use opensh_ocean::{FieldGrids, OceanParams, SeaState, WaveField};
-use opensh_render::{OceanCascade, OceanFrame, Renderer, WaterLook};
+use opensh_render::{OceanCascade, OceanFrame, Renderer, UnderwaterLook, WaterLook};
 use opensh_vfs::Vfs;
 use opensh_world::{EnvColors, SeaConstants, SeaRegion};
 
@@ -109,7 +109,9 @@ impl WaterTables {
     ///   grazing angles and `EnvData.FresnelCoef` as the exponent (our reading of the
     ///   names; the band's own `FresnelCoef`, about half, gave far too bright a sea at
     ///   mid distance against the observations). Without the sea constants, the
-    ///   renderer's default.
+    ///   renderer's default;
+    /// - under water: `UnderwaterFogColor` as the far water's colour relative to the haze,
+    ///   with the extinction of `EnvData.Underwater.Fog` ([`UnderwaterLook::from_fog`]).
     pub fn look(&self, weather: usize, sun_elevation_deg: f32, wind_speed: f32) -> WaterLook {
         let set = self.colors.sample(weather, sun_elevation_deg);
         let mut look = WaterLook {
@@ -118,6 +120,15 @@ impl WaterTables {
             haze: set.fog,
             ..WaterLook::default()
         };
+        // Under water: the fog colour of the set, the extinction from the sky scene's
+        // `Underwater.Fog` density (its third value read as 1/m; Low), else the default.
+        let extinction = self
+            .sea
+            .as_ref()
+            .map(|s| s.underwater.fog[2])
+            .filter(|c| c.is_finite() && *c > 0.0)
+            .unwrap_or(UNDERWATER_EXTINCTION);
+        look.underwater = UnderwaterLook::from_fog(set.underwater_fog, set.fog, extinction);
         if let Some(sea) = &self.sea {
             look.reflect_min = sea.refl_bias;
             look.reflect_max = sea.refl_intensity;
@@ -129,6 +140,10 @@ impl WaterTables {
         look.sanitized()
     }
 }
+
+/// Under-water extinction (1/m) when the sky scene gives none: the stock `Underwater.Fog`
+/// density (`notes/formats/env.md`).
+pub const UNDERWATER_EXTINCTION: f32 = 0.0121;
 
 /// The colour tables' weather type for the renderer's weather: 0 clear (none, or few
 /// clouds), 1 broken cloud, 2 overcast or storm (our mapping; the tables' own selection is
@@ -390,6 +405,8 @@ mod tests {
             refl_bias: 0.0,
             fog: [0.0; 3],
             wave_bands: vec![band(0.0, 0.9), band(8.0, 0.7)],
+            underwater: Default::default(),
+            underwater_fog_z: Vec::new(),
         };
         let t = WaterTables::new(colors.clone(), Some(sea));
         let look = t.look(2, 45.0, 10.0);
@@ -398,6 +415,13 @@ mod tests {
         assert_eq!(look.reflect_max, 0.7);
         assert_eq!(look.fresnel_power, 10.0);
         assert_eq!(look.reflect_min, 0.0);
+        // Under water: the fallback extinction in every channel, a black fog colour gives
+        // no in-scattering.
+        assert_eq!(
+            look.underwater.extinction,
+            Vec3::splat(UNDERWATER_EXTINCTION)
+        );
+        assert_eq!(look.underwater.albedo, Vec3::ZERO);
         // Without the sea constants: the renderer's default reflectance.
         let plain = WaterTables::new(colors, None).look(0, 90.0, 3.0);
         assert_eq!(plain.fresnel_power, WaterLook::default().fresnel_power);

@@ -16,6 +16,7 @@
 //! | [`step`] | the tick: fixed system order | core |
 //! | [`data`] | unit classes from the original data (`.sim`, `.cfg`) | physics |
 //! | [`physics`] | ship and submarine motion, engines, rudder, diving | physics |
+//! | [`supplies`] | fuel, compressed air, the air the crew breathes | physics |
 //! | [`sea`] | the scenario's sea state and wave field (hull motion, sensors) | physics |
 //! | [`seabed`] | the sea floor: source, keel contact, bottoming, grounding | core |
 //! | [`mission`] | scenarios from `.mis` files | mission |
@@ -59,6 +60,7 @@ pub mod sensors;
 pub mod snapshot;
 pub mod state;
 pub mod step;
+pub mod supplies;
 pub mod tdc;
 pub mod time;
 pub mod tuning;

@@ -136,7 +136,9 @@ fn real_audio_slice_render() {
     assert!(a.samples == b.samples, "same seed, different mix");
 }
 
-/// The escort scenario: every depth charge is a loud peak at its detonation time.
+/// The escort scenario: every depth charge is a loud peak at its detonation time. The
+/// boat crash dives at once and runs at standard: an escort that sights a boat left on the
+/// surface rams it (`documentation/simulation.md`, "Ramming") instead of laying charges.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_audio_escort_depth_charges() {
@@ -145,7 +147,7 @@ fn real_audio_escort_depth_charges() {
         return;
     };
     let start = std::time::Instant::now();
-    let (mix, events) = render(&root, "escort", "", 430, 1);
+    let (mix, events) = render(&root, "escort", "t=0:telegraph standard; t=0:crash", 430, 1);
     println!("escort: 430 s of sound rendered in {:.2?}", start.elapsed());
     let charges: Vec<f64> = events
         .iter()

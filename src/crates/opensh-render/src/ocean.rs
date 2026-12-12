@@ -207,6 +207,125 @@ pub struct WaterLook {
     pub reflect_max: f32,
     /// Exponent of `(1 − cos θ)` between the two (Schlick: 5).
     pub fresnel_power: f32,
+    /// The water volume seen from below the surface (`frame.wgsl`, "Water").
+    pub underwater: UnderwaterLook,
+}
+
+/// Optics of the water volume, per channel R, G, B (`documentation/rendering.md`, "Under
+/// water"): what a view ray through water keeps (`exp(−extinction·d)`), the share of the
+/// extinction that scatters light into the ray (`albedo`), and how daylight fades with
+/// depth (`light_falloff`). The default is clear open-ocean water (history-grade
+/// constants); the game sets it from the data's under-water fog colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnderwaterLook {
+    /// Beam attenuation `c = a + b` (1/m).
+    pub extinction: glam::Vec3,
+    /// Single-scattering albedo `b / c` (0..1).
+    pub albedo: glam::Vec3,
+    /// Diffuse attenuation of the daylight with depth `K_d` (1/m).
+    pub light_falloff: glam::Vec3,
+}
+
+/// Scale from the data's under-water fog colour (relative to the haze) to the water's
+/// single-scattering albedo in [`UnderwaterLook::from_fog`] (fitted by rendering against the
+/// owner's side-by-side screenshot of the original stock game, 2026-12-12: the far water
+/// there is the fog colour at about 0.3 of its brightness).
+pub const UNDERWATER_FOG_GAIN: f32 = 0.3;
+/// Exponent from the fog colour's display values to the albedo's hue in
+/// [`UnderwaterLook::from_fog`] (fitted like [`UNDERWATER_FOG_GAIN`]).
+pub const UNDERWATER_HUE_GAMMA: f32 = 1.0;
+/// Daylight falloff with depth of the clearest channel in [`UnderwaterLook::from_fog`]
+/// (1/m; fitted like [`UNDERWATER_FOG_GAIN`]: the floor 20 m down is dark grey-blue there).
+pub const UNDERWATER_KD_BASE: f32 = 0.1;
+/// Extra falloff per unit of `ln(max / channel)` of the fog colour (1/m; same fit).
+pub const UNDERWATER_KD_HUE: f32 = 0.02;
+
+impl Default for UnderwaterLook {
+    /// Clear oceanic water: absorption of pure water (history: Pope & Fry 1997) plus a
+    /// little chlorophyll (guess), Petzold's clear-ocean scattering (history), Jerlov type
+    /// I–IA diffuse attenuation (history).
+    fn default() -> Self {
+        let a = glam::Vec3::new(0.29, 0.048, 0.018);
+        let b = glam::Vec3::new(0.025, 0.032, 0.036);
+        let c = a + b;
+        Self {
+            extinction: c,
+            albedo: b / c,
+            light_falloff: glam::Vec3::new(0.30, 0.052, 0.026),
+        }
+    }
+}
+
+impl UnderwaterLook {
+    /// Clamped to sensible values (extinction and falloff 0.001 … 5 /m, albedo 0 … 0.99);
+    /// non-finite values fall back to the default's.
+    pub fn sanitized(self) -> Self {
+        let d = Self::default();
+        let v = |x: glam::Vec3, f: glam::Vec3, lo: f32, hi: f32| {
+            if x.is_finite() {
+                x.clamp(glam::Vec3::splat(lo), glam::Vec3::splat(hi))
+            } else {
+                f
+            }
+        };
+        Self {
+            extinction: v(self.extinction, d.extinction, 1e-3, 5.0),
+            albedo: v(self.albedo, d.albedo, 0.0, 0.99),
+            light_falloff: v(self.light_falloff, d.light_falloff, 1e-3, 5.0),
+        }
+    }
+
+    /// Water whose far colour has the hue of `fog` (the data's under-water fog colour,
+    /// sRGB `0..1`) and, relative to the surface haze `haze` (sRGB), its brightness;
+    /// `extinction` (1/m) is the same in every channel, so objects keep their own hue as
+    /// they fade, like the original's distance fog. The albedo is the fog colour in linear
+    /// light over the haze's luminance times [`UNDERWATER_FOG_GAIN`]. Daylight fades with
+    /// depth towards the fog's hue: `K_d = KD_BASE + KD_HUE · ln(max / channel)` of the
+    /// fog colour in linear light ([`UNDERWATER_KD_BASE`], [`UNDERWATER_KD_HUE`]).
+    pub fn from_fog(fog: glam::Vec3, haze: glam::Vec3, extinction: f32) -> Self {
+        let lin = |c: glam::Vec3| {
+            glam::Vec3::new(
+                srgb_to_linear(c.x),
+                srgb_to_linear(c.y),
+                srgb_to_linear(c.z),
+            )
+        };
+        let haze = luminance(lin(haze)).max(0.02);
+        // Brightness from the fog colour's luminance in linear light, hue from its display
+        // values raised to UNDERWATER_HUE_GAMMA: the original shows the fog colour's display
+        // hue at about a third of its brightness, and the linear values' hue came out far
+        // too saturated after tone mapping.
+        let top_srgb = fog.max_element();
+        let tint = if top_srgb > 1e-4 {
+            (fog / top_srgb).powf(UNDERWATER_HUE_GAMMA)
+        } else {
+            glam::Vec3::ONE
+        };
+        let fog = lin(fog);
+        let albedo = (tint / luminance(tint).max(1e-4) * luminance(fog) / haze
+            * UNDERWATER_FOG_GAIN)
+            .min(glam::Vec3::splat(0.95));
+        // ln(max / channel), at most 3 (a channel at 5 % of the brightest); a black fog
+        // colour is neutral.
+        let top = fog.max_element();
+        let hue = if top > 1e-4 {
+            (glam::Vec3::splat(top) / fog.max(glam::Vec3::splat(top * 0.05))).ln()
+        } else {
+            glam::Vec3::ZERO
+        };
+        Self {
+            extinction: glam::Vec3::splat(extinction),
+            albedo,
+            light_falloff: glam::Vec3::splat(UNDERWATER_KD_BASE) + UNDERWATER_KD_HUE * hue,
+        }
+        .sanitized()
+    }
+
+    /// Distance (metres) at which a dark object fades to 1 % of its contrast in the
+    /// clearest channel (`ln 100 / min(c)`).
+    pub fn visibility(&self) -> f32 {
+        100f32.ln() / self.extinction.min_element().max(1e-6)
+    }
 }
 
 impl Default for WaterLook {
@@ -224,6 +343,7 @@ impl Default for WaterLook {
             reflect_min: 0.02,
             reflect_max: 0.9,
             fresnel_power: 10.0,
+            underwater: UnderwaterLook::default(),
         }
     }
 }
@@ -251,6 +371,7 @@ impl WaterLook {
             reflect_min: num(self.reflect_min, d.reflect_min, 0.0, reflect_max),
             reflect_max,
             fresnel_power: num(self.fresnel_power, d.fresnel_power, 1.0, 16.0),
+            underwater: self.underwater.sanitized(),
         }
     }
 
@@ -709,6 +830,17 @@ mod tests {
         assert_eq!(bad.light, WaterLook::default().light);
         assert_eq!((bad.reflect_min, bad.reflect_max), (0.5, 0.5));
         assert_eq!(bad.fresnel_power, 16.0);
+        let murky = UnderwaterLook {
+            extinction: glam::Vec3::new(f32::NAN, 0.0, 0.0),
+            albedo: glam::Vec3::splat(2.0),
+            ..UnderwaterLook::default()
+        }
+        .sanitized();
+        assert_eq!(murky.extinction, UnderwaterLook::default().extinction);
+        assert_eq!(murky.albedo, glam::Vec3::splat(0.99));
+        // Clear ocean: a dark hull fades within about 60-90 m (the blue channel).
+        let v = UnderwaterLook::default().visibility();
+        assert!((60.0..100.0).contains(&v), "{v}");
         // The haze itself is about its own luminance (1); darker water much less.
         let look = WaterLook {
             light: glam::Vec3::splat(0.5),

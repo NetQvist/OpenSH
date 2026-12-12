@@ -29,6 +29,17 @@ Text=<field>|<field>|...
 | Label vocabulary (English, most frequent) | ships: `Displacement`, `Length`, `Beam`, `Draft`, `Mast`, `Speed`/`Max speed`, `Main Battery`, `Secondary Battery`, `Anti-Aircraft Battery`, `Torpedoes`, `ASW`, `Tonnage`; aircraft: `Type`, `Max speed`, `Combat Range`/`Range`, `Wingspan`, `Service Ceiling`, `Power`, `Crew`, `Guns`, `Ordnance`, `Ordnance in game`, `Special`; submarines: `Diving depth`, `Dive time`, `Bow tubes`, `Stern tubes`, `Officers`, `Petty officers`, `Sailors`, `Defence Guns`. German/French files use localized labels (e.g. French labels start `Type :` with a space before the colon). |
 | Echoes of the unit cfg | The numeric values mirror `[Unit]` data (`Length`, `Width`/Beam, `Draft`, `Mast`, `Displacement`, `MaxSpeed`) but are independent text; no evidence in the data that one is derived from the other (not tested: values compared by eye only). |
 
+Read by OpenSH (`opensh-sim::data`, 2026-12-12): the submarines' `Dive time: <n> sec` field
+of `<Base>_en.log` (the first number after the label), used for the main-tank flood time
+(`documentation/simulation.md`, "Per-boat handling"). Values per boat type
+(`notes/content/boat-handling.md`): IIA 35, IID 25, VIIB 30, VIIC 27, IXB 35, IXC 37,
+IXD2 42, XXI 25 s, the same in all three sets for the boats they share; mod-only boats
+9-42 s. Being game data, the field is used even though its meaning (to which depth, from
+which speed) is not stated; it orders the boats as the dives observed by an agent playing
+the original stock game (2026-12-12) do, but does not equal them (a VIIC crash-diving from
+10 kt is at periscope depth after about 20 s, museum 27 s; a IXC from flank after about
+40 s, museum 37 s).
+
 Distribution of `Text` in the data: stock 140 museum logs all have a non-empty `Text` (plus 10
 academy logs). OAE has **207 placeholder logs** with only the `[MUSEUM]` header and no `Text` key
 (9-14 bytes) and 45 logs with text, 252 museum logs, plus 5 academy logs = 257 (45 rechecked

@@ -162,6 +162,7 @@ pub struct UiState {
     images: HashMap<ItemId, String>,
     crops: HashMap<ItemId, [f32; 4]>,
     highlight: HashMap<ItemId, (usize, [u8; 4])>,
+    tints: HashMap<ItemId, [u8; 4]>,
     ticker: f32,
     dragging: Option<ItemId>,
 }
@@ -393,6 +394,20 @@ impl UiState {
     /// The paragraph highlight of a text item.
     pub fn text_highlight(&self, id: ItemId) -> Option<(usize, [u8; 4])> {
         self.highlight.get(&id).copied()
+    }
+
+    /// Draws a bitmap item tinted `tint` (sRGB, straight alpha) instead of its `Color`
+    /// (the weapons page's red extra-reserve plates); `None` restores the layout's.
+    pub fn set_tint(&mut self, id: ItemId, tint: Option<[u8; 4]>) {
+        match tint {
+            Some(t) => self.tints.insert(id, t),
+            None => self.tints.remove(&id),
+        };
+    }
+
+    /// The run-time tint of a bitmap item, if any.
+    pub fn tint(&self, id: ItemId) -> Option<[u8; 4]> {
+        self.tints.get(&id).copied()
     }
 
     /// Advances animations (the main-menu ticker) by `dt` seconds.

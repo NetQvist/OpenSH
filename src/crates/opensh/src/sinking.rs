@@ -274,14 +274,20 @@ impl SinkTracker {
                 .loss
                 .map(ship_loss)
                 .or_else(|| (!u.alive).then_some(ShipLoss::Founder));
-            // The fiercest first: the renderer draws the first few.
+            // The fiercest first: the renderer draws the first few. A fire in a space under
+            // the deck (a hold, a bunker; the zone's centre) burns out through the deck.
+            let hull = hull_box(u, &shape);
             let mut fires: Vec<FireSpot> = u
                 .fires
                 .iter()
-                .map(|f| FireSpot {
-                    position: f.position.as_vec3(),
-                    size: f.size as f32,
-                    intensity: f.intensity as f32,
+                .map(|f| {
+                    let mut position = f.position.as_vec3();
+                    position.y = position.y.max(hull.freeboard);
+                    FireSpot {
+                        position,
+                        size: f.size as f32,
+                        intensity: f.intensity as f32,
+                    }
                 })
                 .collect();
             fires.sort_by(|a, b| (b.intensity * b.size).total_cmp(&(a.intensity * a.size)));
@@ -295,7 +301,7 @@ impl SinkTracker {
             out.ships.push(ShipEntry {
                 id: u.id,
                 pose: pose_transform(pose, input.origin),
-                hull: hull_box(u, &shape),
+                hull,
                 velocity: velocity.as_vec3(),
                 loss,
                 since_loss: lost.map_or(0.0, |t| (input.time - t).max(0.0) as f32),

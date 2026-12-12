@@ -6,20 +6,23 @@
 //! in base, writes the report into the career, refits, saves and posts the end on the
 //! [`PatrolBoard`] that the window and tests read.
 //!
-//! Saves live in the user's settings folder ([`careers_dir`]), never in a data root.
+//! Saves live in the user's settings folder ([`careers_dir`]), never in a data root. They
+//! record the data profile and layers they were made with ([`save_profile`]); a save of
+//! other data is refused (`documentation/saves.md`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use opensh_app::profile::{self, ProfileId};
 use opensh_campaign::career::{
     Career, CareerData, CareerEnd, Kill, KillKind, KillSide, PatrolEvent, PatrolPhase,
     PatrolRecord, PatrolTracker,
 };
 use opensh_campaign::grid::GridSquare;
 use opensh_campaign::radio::{RadioSchedule, load_messages};
-use opensh_campaign::save;
+use opensh_campaign::save::{self, SaveProfile};
 use opensh_campaign::time::CampaignTime;
 use opensh_core::coords::WorldPos;
 use opensh_formats::ini::{Comments, Ini};
@@ -54,22 +57,54 @@ pub fn new_save_path(dir: &Path, career: &Career) -> PathBuf {
     p
 }
 
-/// Writes a career save (creating the folder).
-pub fn write_save(path: &Path, career: &Career) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+/// The profile the game runs, set once the data is opened ([`set_running_profile`]).
+static RUNNING_PROFILE: std::sync::RwLock<Option<ProfileId>> = std::sync::RwLock::new(None);
+
+/// Records the profile the game runs (`crate::profile::GameProfile`; `--profile`,
+/// `OPENSH_PROFILE` or detected), for the saves' [`save_profile`].
+pub fn set_running_profile(id: ProfileId) {
+    if let Ok(mut p) = RUNNING_PROFILE.write() {
+        *p = Some(id);
     }
-    std::fs::write(path, save::to_text(career))
-        .with_context(|| format!("writing {}", path.display()))?;
+}
+
+/// The data a save is made with and must match on load: the running profile (else
+/// `OPENSH_PROFILE`, else detected from `vfs`) and the folder names of the layers above
+/// the base root (names only, never paths).
+pub fn save_profile(vfs: &Vfs) -> SaveProfile {
+    let id = RUNNING_PROFILE
+        .read()
+        .ok()
+        .and_then(|p| *p)
+        .unwrap_or_else(|| {
+            let env = std::env::var(profile::PROFILE_VAR).ok();
+            profile::choose(vfs, env.as_deref()).id
+        });
+    SaveProfile {
+        id: id.as_str().to_string(),
+        layers: vfs
+            .roots()
+            .iter()
+            .skip(1)
+            .map(|r| {
+                r.file_name()
+                    .map_or_else(|| "layer".into(), |n| n.to_string_lossy().into_owned())
+            })
+            .collect(),
+    }
+}
+
+/// Writes a career save atomically (creating the folder).
+pub fn write_save(path: &Path, career: &Career, profile: &SaveProfile) -> Result<()> {
+    save::write(path, career, profile).with_context(|| format!("saving {}", path.display()))?;
     tracing::info!("career saved to {}", path.display());
     Ok(())
 }
 
-/// Reads a career save.
-pub fn read_save(path: &Path) -> Result<Career> {
-    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    save::from_text(&String::from_utf8_lossy(&bytes))
-        .with_context(|| format!("loading {}", path.display()))
+/// Reads a career save made with the `running` data (an older format is upgraded; a save
+/// of other data, a newer, damaged or cut-off one is refused).
+pub fn read_save(path: &Path, running: &SaveProfile) -> Result<Career> {
+    save::read(path, running).with_context(|| format!("loading {}", path.display()))
 }
 
 /// How a patrol ended.
@@ -119,6 +154,8 @@ pub struct CareerRun {
     /// The patrol tracker.
     pub tracker: PatrolTracker,
     save: Option<PathBuf>,
+    /// The data the save is made with.
+    profile: SaveProfile,
     board: SharedBoard,
     next_check: f64,
     counted: BTreeSet<UnitId>,
@@ -129,12 +166,13 @@ pub struct CareerRun {
 
 impl CareerRun {
     /// The run of `career`'s next patrol (`None` when the career has no orders), with the
-    /// headquarters messages in `lang`.
+    /// headquarters messages in `lang`; it saves to `save` with `profile`.
     pub fn new(
         vfs: &Vfs,
         data: Arc<CareerData>,
         career: Career,
         save: Option<PathBuf>,
+        profile: SaveProfile,
         lang: &str,
     ) -> Option<CareerRun> {
         let orders = career.orders.clone()?;
@@ -152,6 +190,7 @@ impl CareerRun {
             career,
             tracker,
             save,
+            profile,
             board,
             next_check: 0.0,
             counted: BTreeSet::new(),
@@ -318,7 +357,7 @@ impl CareerRun {
             .finish_patrol(&mut self.career, &self.tracker, t, hull, lost);
         tracing::info!("career: patrol report\n{}", record.report());
         if let Some(p) = &self.save
-            && let Err(e) = write_save(p, &self.career)
+            && let Err(e) = write_save(p, &self.career, &self.profile)
         {
             tracing::error!("{e:#}");
         }

@@ -73,7 +73,13 @@ effect 150 at the box (OpenSH's scale), a stock merchant's keel breaks when hit 
 boxes (11 of 13 stock classes with keel boxes amidships) and an OAE or GWX C2's does not
 (strain 0.38, 0.22). That one torpedo amidships broke a stock C2 in two was observed by an
 agent playing the original stock game (2026-12-12, `notes/observed/sinking.md`); the packs'
-behaviour is not observed.
+behaviour is not observed, but matches the owner's input (the owner, 2026-12-12, from play:
+in the packs one torpedo amidships rarely breaks a medium merchant; a magnetic shot under
+the keel or exploding cargo does). OpenSH reads a keel zone's `HitPoints` as a pool that hits
+use up (Likely), so a cargo explosion inside the hull adds to a torpedo's strain: a pack C2
+carrying ammunition breaks when the hit hold cooks off (OAE; GWX's keel is too strong).
+No under-keel multiplier is in the data (`Zones.cfg` and the torpedo `.sim` carry none; the
+`.sim`'s `under_explosion` is an effect link).
 
 ### Submarine compartment zones (`Father` targets, ids 24, 25, 29-32, 36, 37, 42-44)
 
@@ -99,6 +105,16 @@ rest 25), `FloodingTime` 80–140 s, `Critic Flotation` 0.01–0.03 and `Armor L
 tower 330 hit points. OpenSH reads hit points, flotability and flooding time of these
 sections per set (`opensh-sim::damage::equipment::compartment_zones`).
 
+The boat's hull as a whole: the `ColisionableObject` on the root node of the class `.zon`
+(read 2026-12-12; Type VIIC): stock `ArmorLevel` 25, `Hit_Points` 250, `CrashDepth` 346;
+OAE 10, 500, 350; GWX 10, 500, 371. `[Global Params] Armor Level Factor` is 4 in all three
+sets. The owner (2026-12-12): a hit counts against the hull only if its damage reaches the
+armour level × the factor (stock VIIC 100 points, the packs' 40), so light rounds do
+nothing to it. OpenSH applies this to shells (`HullArmour`, `documentation/simulation.md`
+Guns). Merchant-gun effects for comparison: stock 4.7-inch AP 12–28 and HE 15–30 (never
+100); OAE 5-inch AP 35–400 and HE 80–250, 3-inch AP 10–250, 20 mm AP 5–40; GWX 5-inch AP
+20–80 and HE 17–45, 3-inch AP 8–50, 20 mm AP 0.3–7.
+
 Equipment zones (62 with `Father`) are the repairable systems; typical values hit points 40-300,
 armor 10-25: periscopes 40 hp armor 25 (children of the tower), antennas 60 hp armor 10, hydrophone 200
 hp armor 15, radios 150 hp, radar 200 hp, pumps 300 hp, fuel tanks 200 hp armor -1, diesel and electric
@@ -115,7 +131,7 @@ the deck gun, snorkel (VII/IX) and external storage; `Flak` (44) the flak guns.
 
 The equipment-zone ids are linked to the equipment-slot indexes of the upgrade tables in
 `Basic.cfg` (`<zone id>=<slot index>` lines, `rules-boats.md`), so damaging a zone damages the
-matching repairable system and the repair time comes from `TimeRecovery` there (Confirmed link, mechanism Likely).
+matching repairable system; `TimeRecovery` there was read as its repair-time class (Confirmed link, mechanism Likely). OpenSH does not use it for the time: the owner (2026-12-12) gives one pace for every repair (`documentation/simulation.md`, "Damage control").
 
 ## Cross-links
 - `.zon` files: `Boxes[]/Type` = the zone id of this list (`zon.md`, 4104/4104 stock boxes); zone ids

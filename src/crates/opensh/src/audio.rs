@@ -397,11 +397,11 @@ impl GameAudio {
             dive: None,
             surface_change: None,
             creak_sounds,
-            // The test depth is set per update from the boat's crush depth (see
+            // The reference depth is set per update from the boat's crush depth (see
             // `update_boat_state`); 1 here makes the stress the keel depth's share of it.
             creaks: HullCreaks::new(
                 CreakConfig {
-                    test_depth: 1.0,
+                    reference_depth: 1.0,
                     ..CreakConfig::default()
                 },
                 seed ^ 0x0C2E_A4C5,
@@ -655,6 +655,11 @@ impl GameAudio {
     /// English voices), the other language is not used instead.
     pub fn set_voice_language(&mut self, german: bool) {
         self.speech = speech_index(self.audio.bank(), german);
+    }
+
+    /// The crew's speech player (who speaks what now: [`SpeechPlayer::utterances`]).
+    pub fn speech_player(&self) -> &SpeechPlayer {
+        &self.speaker
     }
 
     /// The voice set of each officer.
@@ -1085,9 +1090,10 @@ impl GameAudio {
                 self.play_cue(&cue);
             }
         }
-        // Hull creaks: inside the hull, submerged, at 1× only; the stress is the keel
-        // depth's share of the current crush depth (the scheduler's test depth is 1), plus
-        // diving speed and hull damage.
+        // Hull creaks: inside the hull, submerged, at 1× only (the owner, 2026-12-12: heard
+        // only from inside); the stress is the keel depth's share of the class's
+        // `MaxDepth`, shrunk with the hull as the crush depth shrinks (crush depth /
+        // `CRUSH_ONSET`; the scheduler's reference depth is 1).
         let dt = self
             .creak_last
             .map_or(0.0, |(t, _)| (frame.time - t).max(0.0));
@@ -1096,16 +1102,9 @@ impl GameAudio {
             _ => 0.0,
         };
         self.creak_last = Some((frame.time, p.keel_depth));
-        let Some(crush) = p.crush_depth.filter(|c| *c > 1.0) else {
+        let Some(state) = creak_state(p, boat.integrity, depth_rate, inside, self.compression)
+        else {
             return;
-        };
-        if p.surfaced || !inside || self.compression > 1 {
-            return;
-        }
-        let state = HullState {
-            depth: (p.keel_depth / crush) as f32,
-            depth_rate: depth_rate as f32,
-            damage: (1.0 - boat.integrity).clamp(0.0, 1.0) as f32,
         };
         if let Some(c) = self.creaks.update(dt as f32, &state) {
             tracing::debug!(t = frame.time, level = c.level, "creak");
@@ -1260,9 +1259,65 @@ fn unit_loop(l: &Loop, kind: UnitKind, speed: f64, standby: f32, submerged: bool
     }
 }
 
+/// What the creak scheduler hears of the player's boat, or `None` when no creak can sound:
+/// surfaced, not listening from inside the hull, time compressed, or no crush depth. The
+/// depth is the keel depth's share of the class's `MaxDepth` shrunk with the hull (crush
+/// depth / `CRUSH_ONSET`), for a scheduler whose reference depth is 1.
+fn creak_state(
+    p: &opensh_sim::snapshot::PlayerView,
+    integrity: f64,
+    depth_rate: f64,
+    inside: bool,
+    compression: u32,
+) -> Option<HullState> {
+    let crush = p.crush_depth.filter(|c| *c > 1.0)?;
+    if p.surfaced || !inside || compression > 1 {
+        return None;
+    }
+    Some(HullState {
+        depth: (p.keel_depth * opensh_sim::damage::CRUSH_ONSET / crush) as f32,
+        depth_rate: depth_rate as f32,
+        damage: (1.0 - integrity).clamp(0.0, 1.0) as f32,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creaks_only_inside_and_by_depth() {
+        // A healthy stock Type VIIC: MaxDepth 300 m, crush onset 240 m.
+        let mut p = opensh_sim::snapshot::PlayerView {
+            surfaced: false,
+            keel_depth: 120.0,
+            crush_depth: Some(240.0),
+            ..Default::default()
+        };
+        let creaks = HullCreaks::new(
+            CreakConfig {
+                reference_depth: 1.0,
+                ..CreakConfig::default()
+            },
+            1,
+        );
+        let level = |s: Option<HullState>| s.map(|s| creaks.level(creaks.stress(&s)));
+        // Inside: level 2 between 100 and 150 m.
+        assert_eq!(level(creak_state(&p, 1.0, 0.0, true, 1)), Some(2));
+        // Outside the hull (deck, external camera) or time compressed: nothing.
+        assert_eq!(creak_state(&p, 1.0, 0.0, false, 1), None);
+        assert_eq!(creak_state(&p, 1.0, 0.0, true, 2), None);
+        // At 210 m: the worst level.
+        p.keel_depth = 210.0;
+        assert_eq!(level(creak_state(&p, 1.0, 0.0, true, 1)), Some(4));
+        // Half the hull gone (crush depth 125 m): 120 m now creaks at the worst level too.
+        p.keel_depth = 120.0;
+        p.crush_depth = Some(125.0);
+        assert_eq!(level(creak_state(&p, 0.5, 0.0, true, 1)), Some(4));
+        // Surfaced: nothing.
+        p.surfaced = true;
+        assert_eq!(creak_state(&p, 1.0, 0.0, true, 1), None);
+    }
 
     fn lp(name: &str) -> Loop {
         Loop {

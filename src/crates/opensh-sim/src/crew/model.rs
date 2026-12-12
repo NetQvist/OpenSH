@@ -11,10 +11,10 @@ use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId};
 use crate::time::DT;
 
-/// Seconds per unit of the `[FATIGUE_COEF]` rates: the rates are per hour. *(guess: no unit
-/// in the data; per hour a stock seaman on watch, 0.01 + 0.04, reaches his `FatigueMax` 0.5
-/// in 10 h and recovers in the quarters, −0.1, in 5 h.)*
-pub const FATIGUE_RATE_SECONDS: f64 = 3600.0;
+/// Seconds per unit of the `[FATIGUE_COEF]` rates: the rates are per 10 minutes. *(the owner,
+/// 2026-12-12; consistent with the data: a hard station at 0.05 wears a man out, `FatigueMax`
+/// 0.5, in 100 min, a quiet one at 0.01 in 8.3 h.)*
+pub const FATIGUE_RATE_SECONDS: f64 = 600.0;
 
 /// Hit points a wounded man regains per hour in the quarters. *(guess)*
 pub const WOUND_RECOVERY_HP_PER_HOUR: f64 = 1.0;
@@ -31,8 +31,10 @@ pub struct Env {
     pub surfaced: bool,
     /// Engines ordered to turn (telegraph not at stop).
     pub engines_running: bool,
-    /// Rough sea (see [`ROUGH_SEA_STATE`]).
+    /// Rough sea (see [`ROUGH_SEA_STATE`]): the `BadWeather` fatigue.
     pub rough: bool,
+    /// Too rough to man the guns (`guns::guns_too_rough`: the boat's storm limit).
+    pub guns_rough: bool,
     /// A bow / stern tube is being reloaded.
     pub reloading: [bool; 2],
 }
@@ -57,6 +59,7 @@ impl Env {
                 .sea
                 .douglas_sea_state()
                 .is_some_and(|s| s >= ROUGH_SEA_STATE),
+            guns_rough: crate::guns::guns_too_rough(state, unit),
             reloading,
         }
     }
@@ -186,7 +189,7 @@ impl Crew {
         if to.is_outside() && !env.surfaced {
             return Err(CrewRefusal::Submerged);
         }
-        if to.is_gun() && env.rough {
+        if to.is_gun() && env.guns_rough {
             return Err(CrewRefusal::RoughWater);
         }
         if to == Compartment::Bridge
@@ -221,6 +224,15 @@ impl Crew {
                     && (!c.is_outside() || env.surfaced)
                 {
                     return Ok(());
+                }
+                // The order "man the deck gun / flak" in a sea above the boat's limit: the
+                // gunner's own refusal (strings 712 / 713), not the crew page's (404).
+                if c.is_gun() && env.guns_rough && env.surfaced && self.layout.has(c) {
+                    return Err(if c == Compartment::DeckGun {
+                        CrewRefusal::DeckGunRoughSea
+                    } else {
+                        CrewRefusal::FlakRoughSea
+                    });
                 }
                 self.check_destination(c, env)?;
                 if self.fill(c, Compartment::is_quarters) == 0
@@ -401,12 +413,13 @@ impl Crew {
         self.recompute();
     }
 
-    /// Fatigue per man from `[FATIGUE_COEF]`: the regular rate of his compartment, plus the
-    /// specific rate while it works (in the quarters: the recovery), plus the bad-weather
-    /// rate in rough sea when surfaced; `k` = 0 surfaced, 1 submerged. Wounded men in the
+    /// Fatigue per man from `[FATIGUE_COEF]` (rates per [`FATIGUE_RATE_SECONDS`]): the
+    /// regular rate of his compartment, plus the specific rate while it works, plus the
+    /// bad-weather rate in rough sea when surfaced; in the quarters he recovers one rank
+    /// `FatigueStep` per unit (the quarters' specific rate if the rank has no step); `k` = 0 surfaced, 1 submerged. Wounded men in the
     /// quarters regain hit points.
     fn fatigue(&mut self, env: &Env) {
-        let hours = DT / FATIGUE_RATE_SECONDS;
+        let units = DT / FATIGUE_RATE_SECONDS;
         let k = usize::from(!env.surfaced);
         let working = |c: Compartment| match c {
             Compartment::Bridge
@@ -437,7 +450,12 @@ impl Crew {
                 rate += rates.bad_weather;
             }
             let rank = rules.rank(m.grade);
-            m.fatigue = (m.fatigue + rate * hours)
+            if c.is_quarters() && rank.fatigue_step > 0.0 {
+                // Resting recovers one `FatigueStep` per unit (the owner, 2026-12-12: seaman
+                // ~30 min, petty officer ~50 min, officer ~2 h).
+                rate = -rank.fatigue_step;
+            }
+            m.fatigue = (m.fatigue + rate * units)
                 .clamp(rank.fatigue_min, rank.fatigue_max.max(rank.fatigue_min));
             if m.health == Health::Wounded && c.is_quarters() {
                 m.hit_points += WOUND_RECOVERY_HP_PER_HOUR * DT / 3600.0;

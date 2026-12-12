@@ -20,6 +20,7 @@ pub mod load;
 pub mod pattern;
 pub mod reliability;
 pub mod run;
+pub mod stores;
 pub mod wake;
 
 use std::collections::HashMap;
@@ -33,10 +34,14 @@ use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Body, ClassId, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND};
 
-pub use load::{SubmarineFit, load_submarine_fit, load_torpedo_classes};
+pub use load::{StoreSlots, SubmarineFit, load_submarine_fit, load_torpedo_classes};
 pub use pattern::{Program, Steering};
 pub use reliability::{Faults, Pistol, Propulsion, Reliability};
 pub use run::{Hull, TorpedoRun};
+pub use stores::{
+    DECK_WORK_ENEMY_RANGE, Store, StorePlace, TransferView, WeaponsCommand, move_torpedo,
+    set_auto_loading,
+};
 
 pub use crate::physics::KNOT;
 
@@ -197,18 +202,25 @@ pub struct TubeView {
     pub type_index: Option<i32>,
 }
 
-/// The torpedoes stowed outside the tubes, by `[TORPEDO_TYPEn]` index (the weapons
-/// screen, key I).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The torpedoes stowed outside the tubes, place by place, by `[TORPEDO_TYPEn]` index
+/// (`None`: an empty place; the weapons screen, key I).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StoresView {
-    /// Bow room reserve (`ForeResIntern`, then `ForeResExtra`).
-    pub fore_reserve: Vec<i32>,
+    /// Bow room store: the reserve places (`ForeResIntern`), then the extra places
+    /// (`ForeResExtra`, the last [`StoresView::fore_extra`]).
+    pub fore_reserve: Vec<Option<i32>>,
     /// Stern room reserve (`AftResIntern`).
-    pub aft_reserve: Vec<i32>,
+    pub aft_reserve: Vec<Option<i32>>,
     /// External containers, bow group (`ForeResExtern`).
-    pub fore_external: Vec<i32>,
+    pub fore_external: Vec<Option<i32>>,
     /// External containers, stern group (`AftResExtern`).
-    pub aft_external: Vec<i32>,
+    pub aft_external: Vec<Option<i32>>,
+    /// How many of the bow room's last places are its extra reserves (the red plates).
+    pub fore_extra: usize,
+    /// The "Auto Loading" switch.
+    pub auto_loading: bool,
+    /// A torpedo moving between a deck container group and its room.
+    pub transfer: Option<TransferView>,
 }
 
 impl TubeView {
@@ -251,7 +263,7 @@ pub struct WeaponsConfig {
     /// (the game sets it from the mission, like `finish_scenario`'s date).
     pub date: Option<u32>,
     /// Extra factor on reload times (tests, mods; 1 = the times of `RealisticReload`
-    /// on or off, see [`QUICK_RELOAD_FACTOR`]).
+    /// on or off, see [`REALISTIC_RELOAD_FACTOR`]).
     pub reload_factor: f64,
 }
 
@@ -274,6 +286,9 @@ struct Tube {
     /// Torpedo being loaded (index into kinds) and the work left in seconds at the normal
     /// rate (it runs down at crew efficiency × tube health per second).
     reloading: Option<(usize, f64)>,
+    /// The work under way takes the torpedo out of the tube into the room's reserve
+    /// (a drag on the weapons page), not into the tube.
+    unloading: bool,
     /// Order in which the reloads were started (the room works on the oldest first).
     reload_order: u64,
 }
@@ -284,16 +299,31 @@ struct Launcher {
     tubes: Vec<Tube>,
     /// Torpedo classes this boat carries.
     kinds: Vec<UnitClass>,
-    /// Internal reserves of the bow and stern rooms (indices into kinds).
-    fore_reserve: Vec<usize>,
-    aft_reserve: Vec<usize>,
-    /// External containers (indices into kinds); shown, not yet transferred.
-    fore_external: Vec<usize>,
-    aft_external: Vec<usize>,
+    /// Internal stores of the bow and stern rooms, place by place (indices into kinds;
+    /// the bow room's extra places last).
+    fore_reserve: Vec<Option<usize>>,
+    aft_reserve: Vec<Option<usize>>,
+    /// External (deck) containers, place by place; moved by [`start_transfer`] and
+    /// [`move_torpedo`].
+    fore_external: Vec<Option<usize>>,
+    aft_external: Vec<Option<usize>>,
     fore_reload_seconds: f64,
     aft_reload_seconds: f64,
+    /// Seconds to move one torpedo from a deck container into its room (the data's
+    /// `xfer_time` x [`load::RELOAD_SECONDS_PER_UNIT`], the same scale as the reloads).
+    transfer_seconds: f64,
+    /// Torpedo being moved between a deck container group and its room's reserve.
+    transfer: Option<stores::Transfer>,
     /// Next value of [`Tube::reload_order`].
     next_order: u64,
+    /// Places of the stores (at least as many as loaded at the start).
+    slots: StoreSlots,
+    /// The weapons page's "Auto Loading" switch: a fired tube is reloaded from its room's
+    /// reserve by itself (on at the start: the original reloads by itself at the default
+    /// settings, observed).
+    auto_loading: bool,
+    /// In port: every move on the weapons page is allowed and immediate.
+    in_port: bool,
 }
 
 /// Weapons table: one row per unit.
@@ -383,12 +413,19 @@ impl WeaponsState {
         let Some(Some(l)) = self.launchers.get(id.index()) else {
             return StoresView::default();
         };
-        let types = |v: &[usize]| v.iter().filter_map(|&k| type_index(&l.kinds[k])).collect();
+        let types = |v: &[Option<usize>]| {
+            v.iter()
+                .map(|k| k.and_then(|k| type_index(&l.kinds[k])))
+                .collect()
+        };
         StoresView {
             fore_reserve: types(&l.fore_reserve),
             aft_reserve: types(&l.aft_reserve),
             fore_external: types(&l.fore_external),
             aft_external: types(&l.aft_external),
+            fore_extra: l.slots.fore_extra,
+            auto_loading: l.auto_loading,
+            transfer: l.transfer.as_ref().map(stores::Transfer::view),
         }
     }
 
@@ -409,7 +446,10 @@ impl WeaponsState {
     /// Torpedoes left in the internal reserves of a unit (bow room, stern room).
     pub fn reserves(&self, id: UnitId) -> (usize, usize) {
         match self.launchers.get(id.index()) {
-            Some(Some(l)) => (l.fore_reserve.len(), l.aft_reserve.len()),
+            Some(Some(l)) => (
+                l.fore_reserve.iter().flatten().count(),
+                l.aft_reserve.iter().flatten().count(),
+            ),
             _ => (0, 0),
         }
     }
@@ -434,7 +474,7 @@ impl WeaponsState {
 impl Launcher {
     fn new(fit: &SubmarineFit, reload_factor: f64) -> Self {
         // Whole ticks, as before the reload ran at a rate.
-        // The data's (realistic) times; `RealisticReload` off scales them in `start_reload`.
+        // The fresh-crew times with `RealisticReload` off; on scales them in `tube_seconds`.
         let seconds = |s: f64| (s * reload_factor * TICKS_PER_SECOND as f64).round() * DT;
         let tubes = fit
             .tubes
@@ -444,55 +484,95 @@ impl Launcher {
                 stern: i >= fit.fore_tubes as usize,
                 loaded: *loaded,
                 reloading: None,
+                unloading: false,
                 reload_order: 0,
             })
             .collect();
+        let s = fit.slots;
+        let fore_room = fit.fore_reserve.len().max(s.fore_intern + s.fore_extra);
+        let slots = StoreSlots {
+            // Extra places count from the end of the bow room's store.
+            fore_intern: fore_room - s.fore_extra.min(fore_room),
+            fore_extra: s.fore_extra.min(fore_room),
+            aft_intern: s.aft_intern.max(fit.aft_reserve.len()),
+            fore_external: s.fore_external.max(fit.fore_external.len()),
+            aft_external: s.aft_external.max(fit.aft_external.len()),
+        };
         Self {
             tubes,
             kinds: fit.kinds.clone(),
-            fore_reserve: fit.fore_reserve.clone(),
-            aft_reserve: fit.aft_reserve.clone(),
-            fore_external: fit.fore_external.clone(),
-            aft_external: fit.aft_external.clone(),
+            fore_reserve: stores::places(&fit.fore_reserve, slots.fore_intern + slots.fore_extra),
+            aft_reserve: stores::places(&fit.aft_reserve, slots.aft_intern),
+            fore_external: stores::places(&fit.fore_external, slots.fore_external),
+            aft_external: stores::places(&fit.aft_external, slots.aft_external),
             fore_reload_seconds: seconds(fit.fore_reload_seconds),
             aft_reload_seconds: seconds(fit.aft_reload_seconds),
+            transfer_seconds: seconds(fit.transfer_seconds),
+            transfer: None,
             next_order: 0,
+            slots,
+            auto_loading: true,
+            in_port: false,
         }
     }
 
-    /// Starts reloading an empty tube from its room's reserve, preferring `kind`.
-    fn start_reload(&mut self, tube: usize, kind: usize, realistic: bool) {
+    /// Starts reloading an empty tube from its room's store: the torpedo in the last
+    /// filled place, whatever its type (so the bow room's extra places empty first;
+    /// observed by an agent playing the original stock game, 2026-12-12).
+    fn start_reload(&mut self, tube: usize, realistic: bool) {
         let t = &self.tubes[tube];
         if t.loaded.is_some() || t.reloading.is_some() {
             return;
         }
-        let (reserve, seconds) = if t.stern {
-            (&mut self.aft_reserve, self.aft_reload_seconds)
-        } else {
-            (&mut self.fore_reserve, self.fore_reload_seconds)
-        };
-        let pick = reserve
-            .iter()
-            .position(|&k| k == kind)
-            .or(if reserve.is_empty() { None } else { Some(0) });
-        if let Some(p) = pick {
-            let k = reserve.remove(p);
-            let seconds = if realistic {
-                seconds
-            } else {
-                (seconds * QUICK_RELOAD_FACTOR * TICKS_PER_SECOND as f64).round() * DT
-            };
-            self.tubes[tube].reloading = Some((k, seconds.max(DT)));
-            self.tubes[tube].reload_order = self.next_order;
-            self.next_order += 1;
+        if let Some(k) = self.take_last(t.stern) {
+            self.begin_work(tube, k, false, realistic);
         }
+    }
+
+    /// Seconds of tube work in a room (the data's reload time, scaled with
+    /// `RealisticReload` on, see [`REALISTIC_RELOAD_FACTOR`]).
+    fn tube_seconds(&self, stern: bool, realistic: bool) -> f64 {
+        let seconds = if stern {
+            self.aft_reload_seconds
+        } else {
+            self.fore_reload_seconds
+        };
+        let seconds = if realistic {
+            (seconds * REALISTIC_RELOAD_FACTOR * TICKS_PER_SECOND as f64).round() * DT
+        } else {
+            seconds
+        };
+        seconds.max(DT)
+    }
+
+    /// Seconds to move one torpedo between a deck container and its room: the data's
+    /// `xfer_time` x 60 s, x [`REALISTIC_RELOAD_FACTOR`] with `RealisticReload` on.
+    fn transfer_time(&self, realistic: bool) -> f64 {
+        let f = if realistic {
+            REALISTIC_RELOAD_FACTOR
+        } else {
+            1.0
+        };
+        ((self.transfer_seconds * f * TICKS_PER_SECOND as f64).round() * DT).max(DT)
+    }
+
+    /// Queues work on a tube: loading torpedo `kind` into it, or (`unloading`) taking it
+    /// out into the room's reserve; one reload time either way, in the room's queue.
+    fn begin_work(&mut self, tube: usize, kind: usize, unloading: bool, realistic: bool) {
+        let seconds = self.tube_seconds(self.tubes[tube].stern, realistic);
+        let t = &mut self.tubes[tube];
+        t.reloading = Some((kind, seconds));
+        t.unloading = unloading;
+        t.reload_order = self.next_order;
+        self.next_order += 1;
     }
 
     /// Runs the reloads down by one tick at the rooms' `rates` (bow, stern); returns the
     /// tubes that finished.
     fn tick_reloads(&mut self, rates: [f64; 2]) -> Vec<u8> {
         let mut done = Vec::new();
-        // One tube at a time per room: the oldest reload works, the others wait.
+        // One tube at a time per room (the bow and stern rooms work at the same time, owner,
+        // 2026-12-12): the oldest reload works, the others wait.
         let oldest = |stern: bool, tubes: &[Tube]| {
             tubes
                 .iter()
@@ -502,6 +582,7 @@ impl Launcher {
                 .map(|(i, _)| i)
         };
         let active = [oldest(false, &self.tubes), oldest(true, &self.tubes)];
+        let mut unloaded = Vec::new();
         for (i, t) in self.tubes.iter_mut().enumerate() {
             if active[usize::from(t.stern)] != Some(i) {
                 continue;
@@ -511,22 +592,110 @@ impl Launcher {
                 // Tolerance for the sum of 0.05 s steps.
                 if left <= RELOAD_EPSILON {
                     t.reloading = None;
-                    t.loaded = Some(k);
-                    done.push(i as u8);
+                    if std::mem::take(&mut t.unloading) {
+                        unloaded.push((t.stern, k));
+                    } else {
+                        t.loaded = Some(k);
+                        done.push(i as u8);
+                    }
                 } else {
                     t.reloading = Some((k, left));
                 }
             }
         }
+        // A torpedo taken out of a tube goes to the first free place of its room's store
+        // (observed by an agent playing the original stock game, 2026-12-12; the place was
+        // kept free when the work started).
+        for (stern, k) in unloaded {
+            stores::put_first_free(self.room(stern), k);
+        }
         done
     }
 }
 
-/// GUESS (fitted): reload time with `RealisticReload` off as a fraction of the data's
-/// `load_time` x [`load::RELOAD_SECONDS_PER_UNIT`] time: 120 s / 792 s, so the stock medium
-/// boat (1.32) reloads a tube in 120 s at Normal crew efficiency, as observed in the original
-/// at the default realism (`notes/observed/sinking.md`). Other boats scale with their data.
-pub const QUICK_RELOAD_FACTOR: f64 = 120.0 / 792.0;
+/// Factor of the reload and transfer times with `RealisticReload` on: the data's times are
+/// the fresh-crew times with it off (`load_time` x 60 s: the stock medium boat's 1.32 is 79 s;
+/// a Normal crew, 2/3 as fast, takes the observed 120 s); with it on they take 6 times as
+/// long (8 min fresh, 12 Normal, 24 Minimal; the transfer 6.6 -> 40 min). Fitted to the
+/// owner's figures from play, 2026-12-12, and the observation (`notes/observed/sinking.md`).
+pub const REALISTIC_RELOAD_FACTOR: f64 = 6.0;
+
+/// GUESS: the highest significant wave height (m) at which torpedoes are moved from the deck
+/// containers (the owner, from play: possible in calm water only).
+pub const TRANSFER_MAX_WAVE_HEIGHT: f64 = 1.0;
+
+/// Why a deck transfer cannot start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferRefusal {
+    /// The unit has no torpedo system.
+    NoLauncher,
+    /// The boat is not surfaced.
+    NotSurfaced,
+    /// The sea is too rough ([`TRANSFER_MAX_WAVE_HEIGHT`]).
+    RoughSea,
+    /// No torpedo in that deck group.
+    NoExternal,
+    /// A transfer is already under way, or the tube is at work.
+    Busy,
+    /// An enemy is near ([`DECK_WORK_ENEMY_RANGE`]): nobody works on deck.
+    EnemyNear,
+    /// No torpedo at the place dragged from.
+    Empty,
+    /// The tube dragged to is loaded or at work.
+    Occupied,
+    /// No free place in the store dragged to.
+    NoRoom,
+    /// Bow and stern rooms (and their deck groups) do not exchange torpedoes at sea.
+    OtherRoom,
+    /// Not a move the crew makes (a tube straight to a deck container and back, or deck
+    /// containers among themselves).
+    NotAllowed,
+}
+
+/// Whether deck work (a transfer) may run now: the boat surfaced, a reasonable sea, no
+/// enemy near ([`stores::deck_work_allowed`]).
+fn transfer_allowed(state: &SimState, unit: UnitId) -> Result<(), TransferRefusal> {
+    stores::deck_work_allowed(state, unit)
+}
+
+/// Starts moving the first torpedo of the bow (`stern` false) or stern deck group into its
+/// room's reserve. Takes the transfer time (the data's `xfer_time` on the reload scale, see
+/// [`load::RELOAD_SECONDS_PER_UNIT`]), needs a free place in the room, runs only while deck work
+/// is allowed ([`stores::deck_work_allowed`]: surfaced, a reasonable sea, no enemy near; it
+/// pauses otherwise) and at the normal rate *(guess: no crew effect yet)*. The weapons page
+/// moves a chosen torpedo with [`move_torpedo`].
+pub fn start_transfer(
+    state: &mut SimState,
+    unit: UnitId,
+    stern: bool,
+) -> Result<(), TransferRefusal> {
+    transfer_allowed(state, unit)?;
+    let realistic = state.realism.realistic_reload;
+    let Some(Some(l)) = state.weapons.launchers.get_mut(unit.index()) else {
+        return Err(TransferRefusal::NoLauncher);
+    };
+    if l.transfer.is_some() {
+        return Err(TransferRefusal::Busy);
+    }
+    if l.deck(stern).iter().all(Option::is_none) {
+        return Err(TransferRefusal::NoExternal);
+    }
+    if l.free_places(stern) == 0 {
+        return Err(TransferRefusal::NoRoom);
+    }
+    let kind = l
+        .deck(stern)
+        .iter_mut()
+        .find_map(Option::take)
+        .ok_or(TransferRefusal::NoExternal)?;
+    l.transfer = Some(stores::Transfer {
+        stern,
+        kind,
+        left: l.transfer_time(realistic),
+        outward: false,
+    });
+    Ok(())
+}
 
 /// Reload work (s) treated as finished (rounding of the per-tick steps).
 const RELOAD_EPSILON: f64 = 1e-9;
@@ -545,9 +714,9 @@ pub fn reload_rates(state: &SimState, unit: UnitId) -> [f64; 2] {
         }
     }
     [
-        crew::efficiency(state, unit, System::BowReload)
+        crew::reload_speed(state, unit, System::BowReload)
             * state.damage.system_health(unit, BoatSystem::BowTubes),
-        crew::efficiency(state, unit, System::SternReload)
+        crew::reload_speed(state, unit, System::SternReload)
             * state.damage.system_health(unit, BoatSystem::SternTubes),
     ]
 }
@@ -650,8 +819,13 @@ pub fn program(
 
 /// Applies a fire order: if the tube is loaded and the boat is shallow enough, spawns a
 /// torpedo unit and emits [`SimEventKind::TorpedoFired`]. Pattern torpedoes use the
-/// shooter's TDC pattern dials. Other orders are ignored.
+/// shooter's TDC pattern dials. Weapons-page orders (`Command::Weapons`) go to
+/// [`stores::apply_command`]. Other orders are ignored.
 pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent>) {
+    if let Command::Weapons(command) = order.command {
+        stores::apply_command(state, order.unit, command, events);
+        return;
+    }
     let Command::Fire {
         tube,
         course,
@@ -742,7 +916,9 @@ pub fn fire(
     let (speed, range) = params.setting(speed_setting)?;
     let stern = t.stern;
     launcher.tubes[tube as usize].loaded = None;
-    launcher.start_reload(tube as usize, kind, realistic_reload);
+    if launcher.auto_loading {
+        launcher.start_reload(tube as usize, realistic_reload);
+    }
 
     let launch_heading = if stern {
         body.heading + std::f64::consts::PI
@@ -806,11 +982,10 @@ pub fn fire(
     Some(id)
 }
 
-/// The failures of a torpedo just spawned as `torpedo`: none with the realism switch
-/// `DudTorpedoes` off or without a mission date; else rolled (from the seed, the tick and
+/// The failures of a torpedo just spawned as `torpedo`: none without a mission date; with
+/// the realism switch `DudTorpedoes` off a quarter of the rates; else rolled (from the seed, the tick and
 /// the torpedo, ADR 0016) against [`reliability::reliability`] for the date and the
-/// torpedo's drive, the premature chance scaled by the sea and the latitude
-/// ([`reliability::premature_factor`]).
+/// torpedo's drive, the premature chance by the sea ([`reliability::premature_chance`]).
 pub fn launch_faults(
     state: &SimState,
     torpedo: UnitId,
@@ -818,18 +993,11 @@ pub fn launch_faults(
     pistol: Pistol,
     planned: f64,
 ) -> Faults {
-    let Some(date) = state
-        .weapons
-        .config
-        .date
-        .filter(|_| state.realism.dud_torpedoes)
-    else {
+    let Some(date) = state.weapons.config.date else {
         return Faults::NONE;
     };
     let r = dated_reliability(state, date, params.propulsion);
-    let latitude = state.mission_origin.map(|o| o.to_geo().lat);
-    let premature = r.magnetic_premature
-        * reliability::premature_factor(state.sea.significant_height(), latitude);
+    let premature = reliability::premature_chance(&r, state.sea.significant_height());
     let u: [f64; 6] = std::array::from_fn(|k| {
         roll(
             state.seed ^ (k as u64 + 1).wrapping_mul(0xA24B_AED4_963E_E407),
@@ -853,7 +1021,11 @@ fn dated_reliability(
         r.impact_dud = p.impact_dud;
         r.magnetic_failure = p.magnetic_failure;
     }
-    r
+    if state.realism.dud_torpedoes {
+        r
+    } else {
+        r.scaled(reliability::OPTION_OFF_SCALE)
+    }
 }
 
 /// Extra running depth (m) of a torpedo set to `depth` that fails in the waves
@@ -902,9 +1074,18 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             [0.0; 2]
         };
         state.weapons.reload_rates[i] = rates;
+        let running = transfer_allowed(state, unit).is_ok() && state.units[i].alive;
         let Some(l) = state.weapons.launchers[i].as_mut() else {
             continue;
         };
+        if running && let Some(tr) = l.transfer.as_mut() {
+            tr.left -= DT;
+            if tr.left <= RELOAD_EPSILON
+                && let Some(tr) = l.transfer.take()
+            {
+                l.finish_transfer(tr);
+            }
+        }
         for tube in l.tick_reloads(rates) {
             events.push(SimEvent {
                 tick,
@@ -1008,10 +1189,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 state.units[i].alive = false;
                 state.bodies[i].speed = 0.0;
                 let dated = match state.weapons.config.date {
-                    Some(date) if state.realism.dud_torpedoes => {
+                    Some(date) => {
                         let r = dated_reliability(state, date, params.propulsion);
                         let angle = body.heading - state.bodies[target.index()].heading;
-                        reliability::impact_dud_chance(r.impact_dud, angle)
+                        reliability::impact_dud_chance(r.impact_square, r.impact_dud, angle)
                     }
                     _ => 0.0,
                 };

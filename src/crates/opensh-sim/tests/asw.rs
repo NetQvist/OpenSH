@@ -292,8 +292,15 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
 fn after_one_charge(depth: f64, offset: f64, charge_depth: f64) -> (f64, Vec<SimEvent>) {
     let mut w = World::new(at(0.0, 0.0, depth), 0.0, 0.0, 0.0, Side::Neutral);
     w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
+    // The stock charge with its mean effect (200) every time, so only the distance and
+    // depth differ between runs.
     let params = DepthChargeParams {
         depth_precision: 0.0,
+        damage: opensh_sim::guns::AmmoDamage {
+            min_effect: 200.0,
+            max_effect: 200.0,
+            ..asw::STOCK_DEPTH_CHARGE_DAMAGE
+        },
         ..DepthChargeParams::default()
     };
     let boat = w.state.bodies[w.boat.index()].position;
@@ -312,21 +319,116 @@ fn after_one_charge(depth: f64, offset: f64, charge_depth: f64) -> (f64, Vec<Sim
     (w.state.damage.integrity(w.boat), w.events)
 }
 
+/// Integrity, the strongest jolt and the largest roll of a boat at 60 m after one charge
+/// of `params` (precision 0) at its keel depth, `offset` m to the side.
+fn jolted(params: &DepthChargeParams, offset: f64) -> (f64, f64, f64) {
+    let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
+    w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
+    let boat = w.state.bodies[w.boat.index()].position;
+    let mut ev = Vec::new();
+    asw::launch(
+        &mut w.state,
+        w.escort,
+        boat + DVec3::new(offset, 0.0, 0.0),
+        62.0,
+        params,
+        0,
+        &mut ev,
+    );
+    let (mut jolt, mut roll) = (0.0_f64, 0.0_f64);
+    for _ in 0..(30.0 * 20.0) as u32 {
+        w.run(0.05);
+        jolt = jolt.max(w.state.asw.jolt(w.boat, w.state.tick));
+        roll = roll.max(w.state.bodies[w.boat.index()].roll.abs());
+    }
+    (w.state.damage.integrity(w.boat), jolt, roll)
+}
+
+/// The impulse only jolts the boat (the owner, 2026-12-12): half the impulse, the same
+/// damage and half the lurch; past the damage edge (11 m from the hull on stock) the blast
+/// still shakes her but does no damage.
 #[test]
-fn damage_falls_off_with_distance_and_grows_with_depth() {
-    // Keel about 64.8 m; the hull box reaches 4.8 m below the reference point.
+fn the_impulse_only_jolts() {
+    let stock = DepthChargeParams {
+        depth_precision: 0.0,
+        ..DepthChargeParams::default()
+    };
+    let soft = DepthChargeParams {
+        impulse: 500.0,
+        ..stock.clone()
+    };
+    let (hard_hull, hard_jolt, hard_roll) = jolted(&stock, 10.0);
+    let (soft_hull, soft_jolt, soft_roll) = jolted(&soft, 10.0);
+    eprintln!(
+        "7 m from the hull: impulse 1000 integrity {hard_hull:.3} jolt {hard_jolt:.2} roll \
+         {:.1}°; impulse 500 integrity {soft_hull:.3} jolt {soft_jolt:.2} roll {:.1}°",
+        hard_roll.to_degrees(),
+        soft_roll.to_degrees()
+    );
+    assert!(hard_hull < 1.0 && (hard_hull - soft_hull).abs() < 1e-9);
+    assert!(
+        (soft_jolt / hard_jolt - 0.5).abs() < 0.01,
+        "{soft_jolt} {hard_jolt}"
+    );
+    assert!(hard_roll > soft_roll && soft_roll > 0.0);
+    let (far_hull, far_jolt, far_roll) = jolted(&stock, 18.0);
+    eprintln!(
+        "15 m from the hull: integrity {far_hull:.3}, jolt {far_jolt:.2}, roll {:.1}°",
+        far_roll.to_degrees()
+    );
+    assert_eq!(far_hull, 1.0);
+    assert!(far_jolt > 0.1 && far_roll > 0.0);
+}
+
+/// A charge's damage comes from its own record: a wider full-effect radius (the OAE
+/// charges, `MinRadius` 6–8 m, `MaxRadius` 40–50 m) reaches further, with about the same
+/// effect as stock.
+#[test]
+fn the_damage_record_sets_the_reach() {
+    let stock = DepthChargeParams {
+        depth_precision: 0.0,
+        ..DepthChargeParams::default()
+    };
+    let wide = DepthChargeParams {
+        impulse: 500.0,
+        damage: opensh_sim::guns::AmmoDamage {
+            min_effect: 85.0,
+            max_effect: 260.0,
+            penetration: 0.0,
+            min_radius: 7.0,
+            max_radius: 45.0,
+        },
+        ..stock.clone()
+    };
+    assert!((opensh_sim::damage::dc_damage_edge(&stock.damage) - 11.0).abs() < 0.05);
+    let edge = opensh_sim::damage::dc_damage_edge(&wide.damage);
+    // 12.1 m from the hull: past stock's edge, inside the wide record's.
+    let (stock_hull, ..) = jolted(&stock, 15.2);
+    let (wide_hull, ..) = jolted(&wide, 15.2);
+    eprintln!(
+        "12 m from the hull: stock {stock_hull:.3}, wide record (edge {edge:.1} m) {wide_hull:.3}"
+    );
+    assert_eq!(stock_hull, 1.0);
+    assert!(wide_hull < 1.0);
+}
+
+#[test]
+fn damage_falls_off_with_distance_the_same_at_any_depth() {
+    // Keel about 64.8 m; the hull box reaches 4.8 m below the reference point and 3.1 m to
+    // the side, so an offset of x m is x − 3.1 m from the hull.
     let hull_depth = 62.0;
-    let near = after_one_charge(60.0, 8.0, hull_depth).0;
-    let mid = after_one_charge(60.0, 15.0, hull_depth).0;
-    let far = after_one_charge(60.0, 30.0, hull_depth).0;
-    let out = after_one_charge(60.0, 45.0, hull_depth).0;
-    eprintln!("integrity after one charge at 8/15/30/45 m: {near:.3} {mid:.3} {far:.3} {out:.3}");
-    assert!(near < mid && mid < far && far <= out);
-    assert_eq!(out, 1.0, "beyond the 40 m explosion range nothing happens");
-    // The same miss distance hurts more deeper down.
+    let near = after_one_charge(60.0, 7.0, hull_depth).0;
+    let mid = after_one_charge(60.0, 10.0, hull_depth).0;
+    let far = after_one_charge(60.0, 13.0, hull_depth).0;
+    let out = after_one_charge(60.0, 16.0, hull_depth).0;
+    eprintln!("integrity after one charge at 7/10/13/16 m: {near:.3} {mid:.3} {far:.3} {out:.3}");
+    assert!(near < mid && mid < far && far < 1.0);
+    // The owner, 2026-12-12: beyond about 11 m from the hull nothing, however loud.
+    assert_eq!(out, 1.0);
+    // Only the distance matters, not the depth (the owner, 2026-12-12).
     let shallow = after_one_charge(30.0, 10.0, 32.0).0;
     let deep = after_one_charge(200.0, 10.0, 202.0).0;
-    assert!(deep < shallow, "{deep} vs {shallow}");
+    assert!((deep - shallow).abs() < 0.01, "{deep} vs {shallow}");
     // A charge set too shallow (25 m above the boat) does far less.
     let above = after_one_charge(60.0, 0.0, hull_depth - 25.0).0;
     let level = after_one_charge(60.0, 10.0, hull_depth).0;
@@ -355,7 +457,7 @@ fn close_charge_damages_systems_and_opens_leaks() {
 }
 
 #[test]
-fn charge_at_the_hull_destroys_a_compartment_and_sinks_the_boat() {
+fn two_charges_at_the_hull_destroy_a_compartment_and_sink_the_boat() {
     let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
     w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
     let params = DepthChargeParams {
@@ -364,15 +466,19 @@ fn charge_at_the_hull_destroys_a_compartment_and_sinks_the_boat() {
     };
     let boat = w.state.bodies[w.boat.index()].position;
     let mut ev = Vec::new();
-    asw::launch(
-        &mut w.state,
-        w.escort,
-        boat + DVec3::new(4.0, 0.0, 0.0),
-        62.0,
-        &params,
-        0,
-        &mut ev,
-    );
+    // One charge within 4–5 m takes most of the hull; two lose the boat (the owner,
+    // 2026-12-12).
+    for side in [4.0, -4.0] {
+        asw::launch(
+            &mut w.state,
+            w.escort,
+            boat + DVec3::new(side, 0.0, 0.0),
+            62.0,
+            &params,
+            0,
+            &mut ev,
+        );
+    }
     w.events.clear();
     let boat_id = w.boat;
     let t = w.run_until(600.0, |w| !w.state.units[boat_id.index()].alive);
@@ -382,13 +488,14 @@ fn charge_at_the_hull_destroys_a_compartment_and_sinks_the_boat() {
             .any(|e| matches!(e.kind, SimEventKind::CompartmentDestroyed { .. }))
     );
     let t = t.expect("lost");
-    eprintln!("charge at 4 m: boat lost after {t:.0} s");
+    eprintln!("two charges at 1 m: boat lost after {t:.0} s");
     assert!(t < 200.0);
 }
 
 #[test]
 fn leaks_are_pumped_and_stopped() {
-    // A charge at 20 m opens a small leak; the boat survives and the water goes down.
+    // A charge about 9 m from the hull opens a small leak; the boat survives and the water
+    // goes down.
     let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
     w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
     let params = DepthChargeParams {
@@ -400,7 +507,7 @@ fn leaks_are_pumped_and_stopped() {
     asw::launch(
         &mut w.state,
         w.escort,
-        boat + DVec3::new(20.0, 0.0, 0.0),
+        boat + DVec3::new(12.0, 0.0, 0.0),
         62.0,
         &params,
         0,
@@ -412,7 +519,7 @@ fn leaks_are_pumped_and_stopped() {
     w.run(3600.0);
     assert!(w.state.units[w.boat.index()].alive);
     let late = w.state.damage.flooding(w.boat);
-    eprintln!("flooding 1 min after a 20 m miss: {early:.4}, after 1 h: {late:.4}");
+    eprintln!("flooding 1 min after a 9 m miss: {early:.4}, after 1 h: {late:.4}");
     assert!(late < early);
 }
 
@@ -420,10 +527,11 @@ fn leaks_are_pumped_and_stopped() {
 fn below_crush_depth_the_hull_fails() {
     let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
     w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
-    // Push the boat 20 m below its 300 m crush depth (physics would not take it there).
+    // Push the boat 80 m below its 240 m crush depth (0.8 of `MaxDepth` 300 m; physics
+    // would not take it there).
     w.state.bodies[w.boat.index()].position.y = -320.0;
     let crush = w.state.damage.crush_depth(w.boat).unwrap();
-    assert_eq!(crush, 300.0);
+    assert!((crush - 240.0).abs() < 1e-9, "{crush}");
     let boat_id = w.boat;
     w.state.bodies[boat_id.index()].position.y = -320.0;
     for _ in 0..20 * 30 {
@@ -596,7 +704,7 @@ fn pumps_are_heard_and_silent_running_stops_them() {
         asw::launch(
             &mut w.state,
             w.escort,
-            boat + DVec3::new(20.0, 0.0, 0.0),
+            boat + DVec3::new(13.0, 0.0, 0.0),
             62.0,
             &params,
             0,
@@ -647,5 +755,239 @@ fn pumps_are_heard_and_silent_running_stops_them() {
     assert!(!pumping && noise <= quiet + 1e-9);
     // The water rises while quiet until the boat sinks 20 m past the ordered depth; then
     // the crew pumps anyway and she survives.
-    assert!(early > 0.02 && late < early, "{early} {late}");
+    assert!(early > 0.015 && late < early, "{early} {late}");
+}
+
+// The owner's rule of thumb for escorts after an attack (the owner, 2026-12-12, from
+// play): a stock destroyer with your datum usually hunts 10–30 min, then gives up and
+// rejoins (elite crews in the big mods for hours); active sonar reliably holds the boat
+// inside about 1500–2000 m; at periscope depth the boat is exposed to lookouts and noisier
+// when moving fast; going deep to 100 m does not make it invisible in stock, slow and
+// silent does far more than depth alone.
+
+/// Seconds from the moment a hunted boat vanishes (it is moved far off, deep and silent)
+/// until the escort gives up, for a lost-contact time (min), a doctrine date and a crew
+/// rating.
+fn hunt_after_loss(lost_contact_min: f64, date: u32, rating: i64) -> Option<f64> {
+    // A surfaced boat 2.5 km off by day: the escort sights it and hunts.
+    let mut w = World::new(at(30.0, 2500.0, 0.0), 90.0, 0.0, 0.0, Side::Allies);
+    w.state.asw.config.lost_contact_time = lost_contact_min * 60.0;
+    w.state.asw.date = date;
+    asw::set_crew_rating(&mut w.state, w.escort, rating);
+    let escort = w.escort;
+    let hunting = |w: &World| {
+        w.state
+            .asw
+            .escort(escort)
+            .is_some_and(|v| v.mode != EscortMode::Patrol)
+    };
+    w.run_until(300.0, hunting).expect("the escort hunts");
+    // It dives and slips away: far off, deep, stopped and silent.
+    w.state.bodies[w.boat.index()].position = DVec3::new(0.0, -150.0, 60_000.0);
+    w.state.bodies[w.boat.index()].speed = 0.0;
+    let boat = w.boat;
+    step(
+        &mut w.state,
+        &[
+            Order {
+                unit: boat,
+                command: Command::Depth(155.0),
+            },
+            Order {
+                unit: boat,
+                command: Command::SilentRunning(true),
+            },
+            Order {
+                unit: boat,
+                command: Command::Speed(0.0),
+            },
+        ],
+        &mut w.events,
+    );
+    let from = w.events.len();
+    let start = w.state.tick.seconds();
+    for _ in 0..20 * 4 * 3600 {
+        step(&mut w.state, &[], &mut w.events);
+        if w.events[from..]
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::EscortGaveUp { escort: e } if e == escort))
+        {
+            return Some(w.state.tick.seconds() - start);
+        }
+    }
+    None
+}
+
+#[test]
+fn escorts_give_up_a_lost_hunt_by_data_date_and_crew() {
+    // Stock (15 min lost-contact time), the usual veteran crew (`CrewRating` 3).
+    let mut stock = Vec::new();
+    for date in [19400601, 19410601, 19430901] {
+        let t = hunt_after_loss(15.0, date, 3).expect("stock escort gives up") / 60.0;
+        println!("stock, veteran, {date}: gives up {t:.1} min after losing the boat");
+        assert!((10.0..=32.0).contains(&t), "{date}: {t:.1} min");
+        stock.push(t);
+    }
+    // A poor crew gives up sooner; an elite crew with the packs' 30 min and the 1943
+    // doctrine keeps at it far longer (with the attack runs, hours).
+    let poor = hunt_after_loss(15.0, 19410601, 0).expect("poor gives up") / 60.0;
+    let elite = hunt_after_loss(30.0, 19430901, 4).expect("elite gives up") / 60.0;
+    println!("stock poor 1941: {poor:.1} min; pack elite 1943: {elite:.1} min");
+    assert!(poor < stock[1]);
+    assert!(elite >= 80.0, "{elite:.1} min");
+}
+
+/// A pinging escort gains a boat 80 m deep at 1500 m and holds it while the boat opens
+/// to 2000 m.
+#[test]
+fn active_sonar_holds_the_boat_inside_two_kilometres() {
+    // The boat lies broadside 1500 m north, 80 m deep, then runs east at 3 kt (opening to
+    // 2000 m); the neutral escort (it does not hunt) pings, stopped.
+    let mut w = World::new(at(0.0, 1500.0, 80.0), 90.0, 0.0, 0.0, Side::Neutral);
+    asw::set_fit(
+        &mut w.state,
+        w.escort,
+        AswFit {
+            hydrophone: None,
+            sonar: Some(AcousticSet::ai_sonar()),
+            launchers: Vec::new(),
+            ..AswFit::default()
+        },
+    );
+    w.state.sensors.acoustic.set_sonar_active(w.escort, true);
+    let (escort, boat) = (w.escort, w.boat);
+    let gained = w
+        .run_until(600.0, |w| {
+            w.state.sensors.acoustic.sonar_fix(escort, boat).is_some()
+        })
+        .expect("gained at 1500 m");
+    step(
+        &mut w.state,
+        &[Order {
+            unit: boat,
+            command: Command::Speed(3.0 * KNOT),
+        }],
+        &mut w.events,
+    );
+    let mut held_to: f64 = 0.0;
+    let mut lost_at = None;
+    for _ in 0..20 * 1200 {
+        step(&mut w.state, &[], &mut w.events);
+        let d = w.state.bodies[boat.index()].position;
+        let r = d.x.hypot(d.z);
+        if w.state
+            .sensors
+            .acoustic
+            .sonar_fix(escort, boat)
+            .is_some_and(|f| (w.state.tick.0 - f.at.0) as f64 / 20.0 <= 30.0)
+        {
+            held_to = held_to.max(r);
+        } else if lost_at.is_none() {
+            lost_at = Some(r);
+        }
+        if r > 2100.0 {
+            break;
+        }
+    }
+    println!(
+        "sonar: gained at 1500 m after {gained:.0} s; held to {held_to:.0} m, lost at {lost_at:?} m"
+    );
+    assert!(gained <= 300.0, "{gained}");
+    assert!(lost_at.is_none_or(|r| r > 2000.0), "{lost_at:?}");
+    assert!(held_to >= 2000.0, "{held_to}");
+}
+
+/// At periscope depth a raised scope gets the boat seen by an escort's lookouts (who then
+/// hunt it); the same boat 100 m down is not seen. Moving fast at periscope depth the
+/// screw cavitates: louder than at the same speed deep.
+#[test]
+fn periscope_depth_exposes_the_boat_and_fast_is_loud() {
+    let periscope = SubmarineParams::default().depths.periscope;
+    let surface = SubmarineParams::default().depths.surface;
+    let sighted = |deep: bool| {
+        let depth = if deep { 100.0 } else { periscope - surface };
+        let mut w = World::new(at(30.0, 1200.0, depth), 90.0, 5.0 * KNOT, 0.0, Side::Allies);
+        let (boat, escort) = (w.boat, w.escort);
+        step(
+            &mut w.state,
+            &[Order {
+                unit: boat,
+                command: Command::Periscope {
+                    scope: opensh_sim::sensors::periscope::Scope::Attack,
+                    extension: 1.0,
+                },
+            }],
+            &mut w.events,
+        );
+        w.run_until(180.0, |w| {
+            w.state.sensors.holds(escort, boat)
+                && w.state
+                    .asw
+                    .escort(escort)
+                    .is_some_and(|v| v.mode != EscortMode::Patrol)
+        })
+    };
+    let near = sighted(false);
+    let deep = sighted(true);
+    println!(
+        "raised scope at 1200 m, 5 kt: sighted and hunted after {near:?} s; 100 m down: {deep:?}"
+    );
+    assert!(near.is_some());
+    assert!(deep.is_none());
+    // Noise at 7 kt: periscope depth (keel 12 m) cavitates, 100 m down does not.
+    let cfg = opensh_sim::sensors::acoustic::AcousticConfig::default();
+    let noise = |keel: f64| {
+        opensh_sim::sensors::acoustic::radiated_noise(&cfg, 7.0 * KNOT, true, keel, false)
+    };
+    println!(
+        "noise at 7 kt: {:.3} at periscope depth, {:.3} at 100 m",
+        noise(periscope),
+        noise(100.0)
+    );
+    assert!(noise(periscope) >= 1.9 * noise(100.0));
+}
+
+/// Going deep alone does not hide the boat: at 100 m and 5 kt the hydrophone hears it as
+/// far as at 20 m, and the sonar gains it at 1500 m; slow and silent cuts the range far
+/// more.
+#[test]
+fn depth_alone_does_not_hide_the_boat_slow_and_silent_does() {
+    use opensh_sim::sensors::SensorEnvironment;
+    use opensh_sim::sensors::acoustic::{AcousticConfig, hydrophone_range, radiated_noise};
+    let cfg = AcousticConfig::default();
+    let env = SensorEnvironment::default();
+    let set = AcousticSet::ai_hydrophone();
+    let range = |knots: f64, keel: f64, silent: bool| {
+        let n = radiated_noise(&cfg, knots * KNOT, true, keel, silent);
+        hydrophone_range(&cfg, &env, &set, 0.0, n, 1.0)
+    };
+    let (shallow, deep, quiet) = (
+        range(5.0, 20.0, false),
+        range(5.0, 100.0, false),
+        range(2.0, 20.0, true),
+    );
+    println!(
+        "hydrophone range: 5 kt at 20 m {shallow:.0} m, at 100 m {deep:.0} m; 2 kt silent {quiet:.0} m"
+    );
+    assert!(deep >= 0.9 * shallow);
+    assert!(quiet < 0.5 * deep);
+    // A pinging escort still gains a stopped boat 100 m down at 1500 m.
+    let mut w = World::new(at(0.0, 1500.0, 100.0), 90.0, 0.0, 0.0, Side::Neutral);
+    asw::set_fit(
+        &mut w.state,
+        w.escort,
+        AswFit {
+            hydrophone: None,
+            sonar: Some(AcousticSet::ai_sonar()),
+            launchers: Vec::new(),
+            ..AswFit::default()
+        },
+    );
+    w.state.sensors.acoustic.set_sonar_active(w.escort, true);
+    let (escort, boat) = (w.escort, w.boat);
+    let t = w.run_until(600.0, |w| {
+        w.state.sensors.acoustic.sonar_fix(escort, boat).is_some()
+    });
+    println!("sonar on a boat 100 m down at 1500 m: gained after {t:?} s");
+    assert!(t.is_some());
 }

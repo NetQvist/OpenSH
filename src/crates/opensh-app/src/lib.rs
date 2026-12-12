@@ -26,6 +26,7 @@ pub mod data;
 pub mod foam;
 pub mod harbour;
 pub mod help;
+pub mod hsie;
 pub mod image_io;
 pub mod logging;
 pub mod options;

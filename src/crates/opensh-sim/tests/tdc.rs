@@ -39,7 +39,8 @@ fn fit() -> SubmarineFit {
         aft_external: vec![],
         fore_reload_seconds: 600.0,
         aft_reload_seconds: 600.0,
-        transfer_seconds: 3960.0,
+        transfer_seconds: 396.0,
+        slots: Default::default(),
     }
 }
 

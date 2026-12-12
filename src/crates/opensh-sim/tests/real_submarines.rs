@@ -147,9 +147,11 @@ fn real_submarine_dive_angles() {
             );
             assert!(down >= -vertical::CRASH_PITCH_CAP.to_degrees() - 1e-6);
             assert!(up <= vertical::RISE_PITCH_CAP.to_degrees() + 1e-6);
-            // Observed (2026-12-12): a stock VIIC from 10 kt about 20 s; history 25-45 s by type.
+            // Observed (2026-12-12): a stock VIIC from 10 kt about 20 s, a IXC from flank
+            // about 40 s; the museum's shorter dive times give the IID and XXI 5 s of flooding
+            // ("Per-boat handling"): the XXI from 17 kt is under in about 10 s.
             assert!(
-                (12.0..50.0).contains(&periscope),
+                (8.0..60.0).contains(&periscope),
                 "{label} {name} {periscope}"
             );
             // The planes take the 60 m order 6.5 s after the crew's answer (observed,

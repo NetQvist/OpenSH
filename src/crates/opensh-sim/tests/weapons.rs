@@ -40,7 +40,8 @@ fn fit() -> SubmarineFit {
         aft_external: vec![],
         fore_reload_seconds: 600.0,
         aft_reload_seconds: 600.0,
-        transfer_seconds: 3960.0,
+        transfer_seconds: 396.0,
+        slots: Default::default(),
     }
 }
 
@@ -337,7 +338,7 @@ fn unarmed_contact_is_a_dud_and_duds_follow_the_config() {
 #[test]
 fn stern_tube_fires_astern_and_tube_reloads() {
     let (mut state, boat, _) = scenario(None);
-    state.realism.realistic_reload = true;
+    state.realism.realistic_reload = false;
     let mut events = Vec::new();
     step(&mut state, &[fire(boat, 4, PI, 4.0, 0)], &mut events);
     let t = torpedo_of(&events);
@@ -785,13 +786,19 @@ fn under_keel_explosion_is_three_warheads() {
 
 /// Fires `n` torpedoes, one per fresh scenario (seed `seed0 + i`), with the dated failures
 /// of `date` on; counts (hits, duds, prematures, misses).
-fn failure_counts(date: u32, pistol: opensh_sim::tdc::Pistol, depth: f64, n: u64) -> [u32; 4] {
+fn failure_counts(
+    date: u32,
+    pistol: opensh_sim::tdc::Pistol,
+    depth: f64,
+    n: u64,
+    option: bool,
+) -> [u32; 4] {
     let mut counts = [0; 4];
     for i in 0..n {
         let (mut state, boat, _) =
             scenario(Some((DVec3::new(0.0, 0.0, -800.0), PI / 2.0, MERCHANT)));
         state.seed = 1000 + i;
-        state.realism.dud_torpedoes = true;
+        state.realism.dud_torpedoes = option;
         state.weapons.config.date = Some(date);
         let events = pistol_shot(&mut state, boat, pistol, depth);
         let k = if has(&events, |k| {
@@ -813,26 +820,18 @@ fn failure_counts(date: u32, pistol: opensh_sim::tdc::Pistol, depth: f64, n: u64
 #[test]
 fn dated_failures_follow_the_period_and_the_switch() {
     use opensh_sim::tdc::Pistol;
-    // 1939, impact pistol: about 30 % duds (at right angles), no prematures.
-    let c = failure_counts(19391015, Pistol::Impact, 4.0, 200);
-    assert!((40..=80).contains(&c[1]) && c[2] == 0, "{c:?}");
-    // 1939, magnetic pistol set under the keel: prematures (sea calm, mid latitude) and
-    // failures to sense.
-    let c = failure_counts(19391015, Pistol::Magnetic, 8.5, 200);
-    assert!((40..=85).contains(&c[2]), "{c:?}");
-    // 1943: few failures.
-    let c = failure_counts(19430301, Pistol::Impact, 4.0, 200);
-    assert!(c[1] <= 16, "{c:?}");
-    // The switch off: none.
-    let (mut state, boat, _) = scenario(Some((DVec3::new(0.0, 0.0, -800.0), PI / 2.0, MERCHANT)));
-    state.realism.dud_torpedoes = false;
-    state.weapons.config.date = Some(19391015);
-    state.weapons.config.dud_chance = 0.0;
-    let events = pistol_shot(&mut state, boat, Pistol::Impact, 4.0);
-    assert!(has(&events, |k| matches!(
-        k,
-        SimEventKind::TorpedoHit { .. }
-    )));
+    // Stock model (owner, 2026-12-12): a hit at right angles fails about 1/100 before and
+    // after mid-1943; the dated bands are checked in `weapons::reliability`.
+    let c = failure_counts(19391015, Pistol::Impact, 4.0, 200, true);
+    assert!(c[1] <= 10 && c[2] == 0 && c[0] >= 185, "{c:?}");
+    // Magnetic pistol under the keel in a calm sea: prematures are rare (2 %).
+    let c = failure_counts(19391015, Pistol::Magnetic, 8.5, 200, true);
+    assert!(c[2] <= 14, "{c:?}");
+    let c = failure_counts(19440301, Pistol::Impact, 4.0, 200, true);
+    assert!(c[1] <= 10, "{c:?}");
+    // The switch off: a quarter of the rates, so a right-angle hit is almost sure.
+    let c = failure_counts(19391015, Pistol::Impact, 4.0, 200, false);
+    assert!(c[1] <= 4 && c[0] >= 194, "{c:?}");
 }
 
 #[test]
@@ -943,27 +942,502 @@ fn reload_times_of_two_tubes(realistic: bool, fit: SubmarineFit) -> (f64, f64) {
     (ready[0].unwrap(), ready[1].unwrap())
 }
 
-/// A stock-like medium boat: `load_time` 1.32 x 600 s.
+/// A stock-like medium boat: `load_time` 1.32 x 60 s.
 fn medium_fit() -> SubmarineFit {
     SubmarineFit {
-        fore_reload_seconds: 792.0,
-        aft_reload_seconds: 792.0,
+        fore_reload_seconds: 79.2,
+        aft_reload_seconds: 79.2,
+        transfer_seconds: 396.0,
         ..fit()
     }
 }
 
 #[test]
-fn quick_reload_is_two_minutes_per_tube_one_after_the_other() {
-    // Observed in the original at the default realism (RealisticReload off): tubes fired
-    // together were ready after about 2 and 4 minutes.
+fn quick_reload_is_the_fresh_crew_time_one_after_the_other() {
+    // Without a crew model the room works at the fresh rate: 1.32 x 60 s = 79.2 s per tube,
+    // one after the other (a Normal crew, 2/3 as fast, gives the observed 120 s).
     let (a, b) = reload_times_of_two_tubes(false, medium_fit());
-    assert!((a - 120.0).abs() < 1.0, "{a}");
-    assert!((b - 240.0).abs() < 1.0, "{b}");
+    assert!((a - 79.2).abs() < 1.0, "{a}");
+    assert!((b - 158.4).abs() < 1.0, "{b}");
 }
 
 #[test]
-fn realistic_reload_uses_the_long_data_time_serially() {
+fn realistic_reload_takes_six_times_as_long_serially() {
+    // Fresh crew: about 8 minutes per tube.
     let (a, b) = reload_times_of_two_tubes(true, medium_fit());
-    assert!((a - 792.0).abs() < 1.0, "{a}");
-    assert!((b - 1584.0).abs() < 1.0, "{b}");
+    assert!((a - 475.2).abs() < 1.0, "{a}");
+    assert!((b - 950.4).abs() < 1.0, "{b}");
+}
+
+/// A medium boat with one torpedo in a bow deck container (`xfer_time` 6.6 x 600 s) and a
+/// free place in the bow room.
+fn deck_fit() -> SubmarineFit {
+    SubmarineFit {
+        fore_external: vec![0],
+        slots: opensh_sim::weapons::StoreSlots {
+            fore_intern: 7,
+            aft_intern: 1,
+            fore_external: 1,
+            ..Default::default()
+        },
+        ..medium_fit()
+    }
+}
+
+fn run_seconds(state: &mut SimState, seconds: u32) {
+    let mut events = Vec::new();
+    for _ in 0..seconds * 20 {
+        step(state, &[], &mut events);
+    }
+}
+
+#[test]
+fn deck_transfer_takes_the_data_time_on_the_reload_scale() {
+    // The data's 6.6 x 60 s = 6.6 minutes, 40 minutes with the realistic switch on (the
+    // owner, 2026-12-12, from play).
+    for (realistic, secs) in [(true, 2376), (false, 396)] {
+        let (mut state, boat, _) = scenario_with(deck_fit(), None);
+        state.realism.realistic_reload = realistic;
+        assert_eq!(state.weapons.reserves(boat), (6, 1));
+        opensh_sim::weapons::start_transfer(&mut state, boat, false).unwrap();
+        assert!(
+            state
+                .weapons
+                .stores(boat)
+                .fore_external
+                .iter()
+                .all(Option::is_none)
+        );
+        run_seconds(&mut state, secs - 10);
+        assert_eq!(state.weapons.reserves(boat).0, 6, "not yet");
+        run_seconds(&mut state, 20);
+        assert_eq!(state.weapons.reserves(boat).0, 7);
+    }
+}
+
+#[test]
+fn deck_transfer_needs_surface_and_calm_water() {
+    use opensh_sim::weapons::{TransferRefusal, start_transfer};
+    let (mut state, boat, _) = scenario_with(deck_fit(), None);
+    state.bodies[boat.index()].position.y = -30.0;
+    assert_eq!(
+        start_transfer(&mut state, boat, false),
+        Err(TransferRefusal::NotSurfaced)
+    );
+    state.bodies[boat.index()].position.y = 0.0;
+    start_transfer(&mut state, boat, false).unwrap();
+    assert_eq!(
+        start_transfer(&mut state, boat, false),
+        Err(TransferRefusal::Busy)
+    );
+    // Diving pauses the work (the boat is held at its depth for the test).
+    let hold = |state: &mut SimState, y: f64, seconds: u32| {
+        let mut events = Vec::new();
+        for _ in 0..seconds * 20 {
+            state.bodies[boat.index()].position.y = y;
+            step(state, &[], &mut events);
+        }
+    };
+    hold(&mut state, -30.0, 500);
+    assert_eq!(state.weapons.reserves(boat).0, 6);
+    hold(&mut state, 0.0, 410);
+    assert_eq!(state.weapons.reserves(boat).0, 7);
+    assert_eq!(
+        start_transfer(&mut state, boat, false),
+        Err(TransferRefusal::NoExternal)
+    );
+}
+
+// --- The weapons page: auto loading and moves (`weapons::stores`) ---
+
+fn g7e_class() -> UnitClass {
+    let mut c = torpedo_class();
+    c.name = "G7e_TII".into();
+    if let ClassParams::Torpedo(p) = &mut c.params {
+        p.type_index = 2;
+    }
+    c
+}
+
+/// A medium boat like the stock VIIC: 4 bow tubes + 1 stern, bow room 4 reserve places
+/// (G7a) + 2 extra places (G7e), stern room 1 place, one deck container each end (empty
+/// bow container, G7a in the stern one).
+fn page_fit() -> SubmarineFit {
+    SubmarineFit {
+        kinds: vec![torpedo_class(), g7e_class()],
+        fore_reserve: vec![0, 0, 0, 0, 1, 1],
+        aft_reserve: vec![0],
+        fore_external: vec![],
+        aft_external: vec![0],
+        slots: opensh_sim::weapons::StoreSlots {
+            fore_intern: 4,
+            fore_extra: 2,
+            aft_intern: 1,
+            fore_external: 1,
+            aft_external: 1,
+        },
+        fore_reload_seconds: 120.0,
+        aft_reload_seconds: 120.0,
+        ..medium_fit()
+    }
+}
+
+fn page_order(boat: UnitId, c: opensh_sim::weapons::WeaponsCommand) -> Order {
+    Order {
+        unit: boat,
+        command: Command::Weapons(c),
+    }
+}
+
+fn place(store: opensh_sim::weapons::Store, index: u8) -> opensh_sim::weapons::StorePlace {
+    opensh_sim::weapons::StorePlace::new(store, index)
+}
+
+fn tube_type(state: &SimState, boat: UnitId, tube: usize) -> Option<i32> {
+    state.weapons.tubes(boat)[tube].type_index
+}
+
+#[test]
+fn auto_loading_takes_the_last_filled_place_first() {
+    // Observed by an agent playing the original stock game (2026-12-12): the red extra
+    // places go into the tubes first, whatever type was fired.
+    let (mut state, boat, _) = scenario_with(page_fit(), None);
+    let stores = state.weapons.stores(boat);
+    assert!(stores.auto_loading);
+    assert_eq!(stores.fore_extra, 2);
+    assert_eq!(
+        stores.fore_reserve,
+        vec![Some(0), Some(0), Some(0), Some(0), Some(2), Some(2)]
+    );
+    let mut events = Vec::new();
+    step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
+    run_seconds(&mut state, 130);
+    assert_eq!(
+        tube_type(&state, boat, 0),
+        Some(2),
+        "a G7e from an extra place"
+    );
+    assert_eq!(state.weapons.stores(boat).fore_reserve[5], None);
+    step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
+    run_seconds(&mut state, 130);
+    assert_eq!(tube_type(&state, boat, 0), Some(2));
+    step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
+    run_seconds(&mut state, 130);
+    assert_eq!(
+        tube_type(&state, boat, 0),
+        Some(0),
+        "then the normal places"
+    );
+    assert_eq!(state.weapons.reserves(boat), (3, 1));
+}
+
+#[test]
+fn auto_loading_off_leaves_the_tube_empty_until_a_drag() {
+    use opensh_sim::weapons::{Store, WeaponsCommand};
+    let (mut state, boat, _) = scenario_with(page_fit(), None);
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[
+            page_order(boat, WeaponsCommand::AutoLoading(false)),
+            fire(boat, 0, 0.0, 4.0, 0),
+        ],
+        &mut events,
+    );
+    assert!(!state.weapons.stores(boat).auto_loading);
+    run_seconds(&mut state, 600);
+    assert_eq!(tube_type(&state, boat, 0), None);
+    assert_eq!(state.weapons.reserves(boat), (6, 1));
+    // Dragging a G7a from the first place loads it in one reload time (quick: 120 s).
+    step(
+        &mut state,
+        &[page_order(
+            boat,
+            WeaponsCommand::Move {
+                from: place(Store::ForeReserve, 0),
+                to: place(Store::Tube, 0),
+            },
+        )],
+        &mut events,
+    );
+    run_seconds(&mut state, 110);
+    assert_eq!(tube_type(&state, boat, 0), None, "still loading");
+    run_seconds(&mut state, 15);
+    assert_eq!(tube_type(&state, boat, 0), Some(0));
+    // Switching it on reloads an empty tube at once.
+    step(&mut state, &[fire(boat, 1, 0.0, 4.0, 0)], &mut events);
+    run_seconds(&mut state, 300);
+    assert_eq!(tube_type(&state, boat, 1), None);
+    step(
+        &mut state,
+        &[page_order(boat, WeaponsCommand::AutoLoading(true))],
+        &mut events,
+    );
+    run_seconds(&mut state, 125);
+    assert_eq!(tube_type(&state, boat, 1), Some(2));
+}
+
+#[test]
+fn moves_within_a_room_work_submerged() {
+    use opensh_sim::weapons::{Store, TransferRefusal, move_torpedo, stores::set_in_port};
+    let (mut state, boat, _) = scenario_with(page_fit(), None);
+    state.bodies[boat.index()].position.y = -40.0;
+    let fore = |state: &SimState| state.weapons.stores(boat).fore_reserve;
+    // Store places swap at once, normal and red alike.
+    move_torpedo(
+        &mut state,
+        boat,
+        place(Store::ForeReserve, 0),
+        place(Store::ForeReserve, 5),
+    )
+    .unwrap();
+    assert_eq!(
+        fore(&state),
+        vec![Some(2), Some(0), Some(0), Some(0), Some(2), Some(0)]
+    );
+    // A drop on a loaded tube springs back; unloading into a full store finds no room.
+    assert_eq!(
+        move_torpedo(
+            &mut state,
+            boat,
+            place(Store::ForeReserve, 1),
+            place(Store::Tube, 0)
+        ),
+        Err(TransferRefusal::Occupied)
+    );
+    assert_eq!(
+        move_torpedo(
+            &mut state,
+            boat,
+            place(Store::Tube, 0),
+            place(Store::ForeReserve, 0)
+        ),
+        Err(TransferRefusal::NoRoom)
+    );
+    // Bow and stern never exchange at sea.
+    assert_eq!(
+        move_torpedo(
+            &mut state,
+            boat,
+            place(Store::ForeReserve, 1),
+            place(Store::AftReserve, 0)
+        ),
+        Err(TransferRefusal::OtherRoom)
+    );
+    assert_eq!(
+        move_torpedo(
+            &mut state,
+            boat,
+            place(Store::Tube, 0),
+            place(Store::Tube, 4)
+        ),
+        Err(TransferRefusal::OtherRoom)
+    );
+    // In port anything goes, at once: free place 1 by putting its torpedo on deck.
+    set_in_port(&mut state, boat, true);
+    move_torpedo(
+        &mut state,
+        boat,
+        place(Store::ForeReserve, 1),
+        place(Store::ForeExternal, 0),
+    )
+    .unwrap();
+    set_in_port(&mut state, boat, false);
+    assert_eq!(fore(&state)[1], None);
+    // Unloading tube 0: one reload time (quick: 120 s), into the first free place; the
+    // place is promised, the tube busy meanwhile.
+    move_torpedo(
+        &mut state,
+        boat,
+        place(Store::Tube, 0),
+        place(Store::ForeReserve, 4),
+    )
+    .unwrap();
+    assert_eq!(tube_type(&state, boat, 0), None);
+    assert_eq!(
+        move_torpedo(
+            &mut state,
+            boat,
+            place(Store::Tube, 1),
+            place(Store::ForeReserve, 1)
+        ),
+        Err(TransferRefusal::NoRoom)
+    );
+    assert_eq!(
+        move_torpedo(
+            &mut state,
+            boat,
+            place(Store::Tube, 0),
+            place(Store::ForeReserve, 1)
+        ),
+        Err(TransferRefusal::Busy)
+    );
+    assert_eq!(
+        move_torpedo(
+            &mut state,
+            boat,
+            place(Store::ForeReserve, 0),
+            place(Store::Tube, 0)
+        ),
+        Err(TransferRefusal::Occupied)
+    );
+    run_seconds(&mut state, 110);
+    assert_eq!(fore(&state)[1], None, "still unloading");
+    run_seconds(&mut state, 15);
+    assert_eq!(fore(&state)[1], Some(0));
+    // A red G7e into the empty tube, submerged: one reload time.
+    move_torpedo(
+        &mut state,
+        boat,
+        place(Store::ForeReserve, 4),
+        place(Store::Tube, 0),
+    )
+    .unwrap();
+    run_seconds(&mut state, 125);
+    assert_eq!(tube_type(&state, boat, 0), Some(2));
+    // Tube to tube within the room: the torpedo moves in one reload time.
+    move_torpedo(
+        &mut state,
+        boat,
+        place(Store::Tube, 0),
+        place(Store::ForeReserve, 4),
+    )
+    .unwrap();
+    run_seconds(&mut state, 125);
+    let mut events = Vec::new();
+    state.bodies[boat.index()].position.y = 0.0;
+    step(
+        &mut state,
+        &[
+            page_order(
+                boat,
+                opensh_sim::weapons::WeaponsCommand::AutoLoading(false),
+            ),
+            fire(boat, 1, 0.0, 4.0, 0),
+        ],
+        &mut events,
+    );
+    move_torpedo(
+        &mut state,
+        boat,
+        place(Store::Tube, 2),
+        place(Store::Tube, 1),
+    )
+    .unwrap();
+    assert_eq!(tube_type(&state, boat, 2), None);
+    run_seconds(&mut state, 125);
+    assert_eq!(tube_type(&state, boat, 1), Some(0));
+}
+
+#[test]
+fn a_refused_move_is_reported() {
+    use opensh_sim::weapons::{Store, TransferRefusal, WeaponsCommand};
+    let (mut state, boat, _) = scenario_with(page_fit(), None);
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[page_order(
+            boat,
+            WeaponsCommand::Move {
+                from: place(Store::ForeReserve, 0),
+                to: place(Store::AftReserve, 0),
+            },
+        )],
+        &mut events,
+    );
+    assert!(events.iter().any(|e| matches!(
+        e.kind,
+        SimEventKind::TorpedoMoveRefused {
+            reason: TransferRefusal::OtherRoom,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn deck_containers_need_surface_calm_sea_and_no_enemy() {
+    use opensh_sim::weapons::{Store, TransferRefusal, move_torpedo};
+    // An enemy ship 3 km off.
+    let hull = HullDims {
+        length: 100.0,
+        beam: 14.0,
+        draught: 6.0,
+    };
+    let (mut state, boat, ship) =
+        scenario_with(page_fit(), Some((DVec3::new(0.0, 0.0, -3000.0), 0.0, hull)));
+    let ship = ship.unwrap();
+    let mut events = Vec::new();
+    // Make a free place in the stern room: fire the stern tube with auto loading on.
+    step(&mut state, &[fire(boat, 4, PI, 4.0, 0)], &mut events);
+    run_seconds(&mut state, 130);
+    assert_eq!(state.weapons.reserves(boat).1, 0);
+    let up = |s: &mut SimState| {
+        move_torpedo(
+            s,
+            boat,
+            place(Store::AftExternal, 0),
+            place(Store::AftReserve, 0),
+        )
+    };
+    // Submerged: refused.
+    state.bodies[boat.index()].position.y = -30.0;
+    assert_eq!(up(&mut state), Err(TransferRefusal::NotSurfaced));
+    state.bodies[boat.index()].position.y = 0.0;
+    // The enemy in sight: refused.
+    assert!(state.sensors.holds(boat, ship), "the ship is seen");
+    assert_eq!(up(&mut state), Err(TransferRefusal::EnemyNear));
+    state.units[ship.index()].alive = false;
+    // A heavy sea: refused (no storm data here: significant height above 1 m).
+    state.set_sea_state(opensh_ocean::SeaState::wind(15.0, glam::DVec2::X));
+    assert_eq!(up(&mut state), Err(TransferRefusal::RoughSea));
+    // With the boat's storm limit (7 m/s, the stock value) a 6 m/s wind is fine, 8 is not.
+    state.guns.set_storm_limit(
+        boat,
+        Some(opensh_sim::guns::StormLimit::parse("7,0.1").unwrap()),
+    );
+    state.set_sea_state(opensh_ocean::SeaState::wind(8.0, glam::DVec2::X));
+    assert_eq!(up(&mut state), Err(TransferRefusal::RoughSea));
+    state.set_sea_state(opensh_ocean::SeaState::wind(6.0, glam::DVec2::X));
+    // Containers never go straight into a tube.
+    assert_eq!(
+        move_torpedo(
+            &mut state,
+            boat,
+            place(Store::AftExternal, 0),
+            place(Store::Tube, 4)
+        ),
+        Err(TransferRefusal::NotAllowed)
+    );
+    up(&mut state).unwrap();
+    assert_eq!(up(&mut state), Err(TransferRefusal::Busy), "one at a time");
+    let view = state.weapons.stores(boat).transfer.unwrap();
+    assert!(view.stern && !view.outward);
+    run_seconds(&mut state, 386);
+    assert_eq!(state.weapons.reserves(boat).1, 0, "not yet");
+    run_seconds(&mut state, 20);
+    assert_eq!(state.weapons.reserves(boat).1, 1, "6.6 minutes");
+}
+
+#[test]
+fn deck_containers_refill_red_places() {
+    use opensh_sim::weapons::{Store, move_torpedo};
+    let fit = SubmarineFit {
+        fore_external: vec![0],
+        ..page_fit()
+    };
+    let (mut state, boat, _) = scenario_with(fit, None);
+    let mut events = Vec::new();
+    // Auto loading empties the last (red) place.
+    step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
+    run_seconds(&mut state, 130);
+    assert_eq!(state.weapons.stores(boat).fore_reserve[5], None);
+    move_torpedo(
+        &mut state,
+        boat,
+        place(Store::ForeExternal, 0),
+        place(Store::ForeReserve, 5),
+    )
+    .unwrap();
+    run_seconds(&mut state, 410);
+    assert_eq!(state.weapons.stores(boat).fore_reserve[5], Some(0));
 }

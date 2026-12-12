@@ -121,6 +121,7 @@ fn model() -> HudModel {
             team_order: None,
             team_available: true,
             team_power: 1.0,
+            estimate_hours: false,
         }),
         ..HudModel::default()
     }

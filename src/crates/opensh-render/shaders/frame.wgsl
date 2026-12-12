@@ -44,6 +44,9 @@ struct Frame {
     // Interior frames (src/interior.rs): [0] rgb glow tint, w 1 = interior; [1] rgb fog
     // colour, w fog max; [2] x fog near, y fog far (m).
     interior: array<vec4<f32>, 3>,
+    // The water volume's optics (src/ocean.rs `UnderwaterLook`), per metre, rgb: [0]
+    // extinction c, [1] scattering b, [2] daylight falloff K_d.
+    water_optics: array<vec4<f32>, 3>,
 };
 
 // Weather block of the frame (src/weather.rs `WeatherUniforms`, field by field).
@@ -133,23 +136,20 @@ fn sun_shadow(world_pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> f32 {
 // The water volume under the sea surface (documentation/rendering.md, "Under water"):
 // light falls off with depth (Beer–Lambert with the diffuse attenuation K_d) and a view ray
 // through water keeps exp(−c·d) of what it sees (beam attenuation c = a + b) and gains the
-// light scattered into it (b) from the downwelling light at each depth. Clear open-ocean
-// (Atlantic, oceanic) water; per channel R, G, B (about 620, 530, 490 nm: the display
-// primaries' blue lies towards violet, where sea water is no clearer).
-// Absorption a: pure water (history: Pope & Fry 1997, about 0.27, 0.045, 0.015 /m at
-// these wavelengths) plus a little chlorophyll (guess).
-const WATER_ABSORPTION: vec3<f32> = vec3<f32>(0.29, 0.048, 0.018);
-// Scattering b of clear oceanic water (history: Petzold's clear-ocean b ≈ 0.04 /m at
-// 530 nm; spectral slope a guess).
-const WATER_SCATTERING: vec3<f32> = vec3<f32>(0.025, 0.032, 0.036);
-// Diffuse attenuation of downwelling light K_d (history: Jerlov oceanic type I–IA, about
-// 0.3, 0.05, 0.025 /m at these wavelengths; red kept below c).
-const WATER_KD: vec3<f32> = vec3<f32>(0.30, 0.052, 0.026);
+// light scattered into it (b) from the downwelling light at each depth. Per channel R, G, B;
+// the values come from `frame.water_optics` (src/ocean.rs `UnderwaterLook`: clear ocean by
+// default, the data's under-water fog colour in the game).
+fn water_scattering() -> vec3<f32> {
+    return frame.water_optics[1].xyz;
+}
+fn water_kd() -> vec3<f32> {
+    return frame.water_optics[2].xyz;
+}
 // Refractive index of sea water.
 const WATER_IOR: f32 = 1.34;
 
 fn water_extinction() -> vec3<f32> {
-    return WATER_ABSORPTION + WATER_SCATTERING;
+    return frame.water_optics[0].xyz;
 }
 
 // True when the view ray `dir` (unit, from the camera) starts under water: its point on
@@ -171,7 +171,7 @@ fn water_depth(y: f32) -> f32 {
 
 // Light left of the daylight at `depth` metres (per channel).
 fn water_light(depth: f32) -> vec3<f32> {
-    return exp(-WATER_KD * depth);
+    return exp(-water_kd() * depth);
 }
 
 // Direction sunlight travels in the water (refracted at a flat surface).
@@ -197,11 +197,18 @@ fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
     // Strongly forward scattering: brighter looking up towards the refracted sun.
     let towards = max(dot(dir, -water_sun_dir()), 0.0);
     let phase_sun = 0.6 + 6.0 * pow(towards, 12.0) + 1.2 * towards * towards;
-    let source = WATER_SCATTERING / (4.0 * 3.14159265) * (e_sun * phase_sun + e_sky);
-    // Depth along the ray: depth − s·dir.y; integrand exp(−K_d·depth(s) − c·s).
-    let k = max(c - WATER_KD * dir.y, vec3<f32>(1e-4));
+    // The light's colour is left to the water's albedo (the data's fog colour carries the
+    // hue): the downwelling light counts by its luminance.
+    let e = e_sun * phase_sun + e_sky;
+    let e_lum = dot(e, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let source = water_scattering() / (4.0 * 3.14159265) * e_lum;
+    // Depth along the ray: depth − s·dir.y; integrand exp(−K_d·depth(s) − c·s). The
+    // water's own glow fades with depth by the falloff's luminance, so its hue stays the
+    // albedo's (the data's fog colour); lit surfaces take the falloff's tint (water_light).
+    let kd = vec3<f32>(dot(water_kd(), vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let k = max(c - kd * dir.y, vec3<f32>(1e-4));
     let along = (vec3<f32>(1.0) - exp(-k * dist)) / k;
-    return source * exp(-WATER_KD * depth) * along;
+    return source * exp(-kd * depth) * along;
 }
 
 // `color` seen through `dist` metres of water along `dir` from the camera.

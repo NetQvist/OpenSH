@@ -3,39 +3,12 @@
 //! from `notes/formats/off.md`, `rl.md`, `raw.md`.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 
 use opensh_formats::off::Font;
 use opensh_formats::raw::Raster;
 use opensh_formats::rl::decode_rl;
 use opensh_formats::tga;
-use opensh_vfs::Vfs;
-
-/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
-/// Relative roots are taken relative to the workspace (`src/`), like `cargo run`.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            let vfs = Vfs::new([root]).expect("data root readable");
-            out.push((label, vfs));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
+use opensh_testkit::data_sets;
 
 #[test]
 #[ignore]

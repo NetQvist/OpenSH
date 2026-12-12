@@ -42,19 +42,19 @@ data; patch behaviour has no data and lives in the profile.
 ## Air: oxygen model
 | Behaviour | Data | OpenSH | Conf. |
 |---|---|---|---|
-| Oxygen instead of the stock CO2 build-up: 21 % falling submerged; at 17 % the engineer asks for breathing apparatus; renewable air lasts about 5–7 h, then a finite bottled supply (about 30–100 h by boat type, never refilled at sea); surfacing restores 21 % | – | no: OpenSH has no air model at all yet (follow-up) | S |
-| Consumption rises with crew, repairs, flooding work and reloading; falls under silent running | – | no | S |
-| Renewable-air factor 3.5 (was 3.0), bottled factor 1 | – | no | S |
+| Oxygen instead of the stock CO2 build-up: 21 % falling submerged; at 17 % the engineer asks for breathing apparatus; renewable air lasts about 5–7 h, then a finite bottled supply (about 30–100 h by boat type, never refilled at sea); surfacing restores 21 % | `Dials.cfg` keeps the type-39 "CO2 level" dial (D) | **profile** `[AIR] OxygenModel=true` (`supplies::AirModel::Oxygen`; 6 h and 50 h at factor 1, `rules-supplies.md`); the CO2 dial shows the bottles used | S, D |
+| Consumption rises with crew, repairs, flooding work and reloading; falls under silent running | – | done (`supplies::atmosphere::breathing`; the amounts are guesses) | S |
+| Renewable-air factor 3.5 (was 3.0), bottled factor 1 | – | **profile** `[AIR] RenewableFactor=3.5`, `BottledFactor=1`: 17 % after 21 h, bottles 50 h for the VIIC with 50 men | S |
 
 ## Repair and damage
 | Behaviour | Data | OpenSH | Conf. |
 |---|---|---|---|
-| Equipment repairs take 60 times longer (stock 1–3 min even after a direct shell hit; a one-minute repair becomes an hour); flooding and compartment work unchanged; estimates in 1 h steps | – | **profile** `[REPAIR] EquipmentFactor=60` on OpenSH's stock baseline of one minute per `TimeRecovery` class (`simulation.md` Damage control); the 1 h steps: no | S |
+| Equipment repairs take 60 times longer (stock 1–3 min even after a direct shell hit; a one-minute repair becomes an hour); flooding and compartment work unchanged; estimates in 1 h steps | – | done: the pack's `hsie.ini` `Val1` = 60 (data) as `Tuning::equipment_repair_factor` on equipment repairs only, over OpenSH's stock pace (the owner, 2026-12-12: 15 s at 10 %, 45 s at 30 %, 1¾ min at 70 %, 2½ min at 95 %, so 15 min / 45 min / 1¾ h / 2½ h here, twice that with realistic repair); the 1 h steps: `[REPAIR] EstimateStep=3600` rounds the page's estimates up to whole hours (`simulation.md` Damage control) | S |
 | Silent running stops repairs, reloading and the bilge pumps | – | done (repairs and pumps; reloads: no) | S |
 | Silent running below about 100 m: with the pumps off water seeps in, the boat grows heavier and, when too slow for the planes, sinks very slowly below the ordered depth; rising from great depth takes long (add-on, `oae/stiebler-4c-patch`: the ordered depth on the gauge creeps down with her; described by its author as preliminary, with gauge faults after blowing tanks) | – | **profile** `[REPAIR] SilentSeepageDepth=100`, `SilentSeepageRate=0.0002` (rate a guess); partial: the ordered depth stays, so OpenSH's crew pumps anyway once she is 20 m below it | S |
-| Ships ramming the player's boat do 8× pressure-hull damage | – | no (follow-up: collision damage scale) | S |
+| Ships ramming the player's boat do 8× pressure-hull damage (the patch's default; the pack's `hsie.ini` (data) sets `Val17` = 16) | `hsie.ini` `Val17` = 16 | done: `Tuning::boat_collision_factor` from `hsie.ini` (profile stand-in `[REPAIR] BoatCollisionFactor=16` when the file is missing), on the boat's hull damage in any collision with a ship (`collision.rs`; test `the_collision_factor_scales_the_boats_damage_only`) | D |
 | Batteries drain fully and the boat stops (stock kept a residue) | – | done (OpenSH's battery runs down to empty and the boat stops; the stock residue the documents mention is not modelled) | S |
-| Diesel overload at the top telegraph step: chance of diesel damage by a half-life table (1 h at 1.0 with healthy diesels; shorter with damaged ones) | – | no (follow-up) | S |
+| Diesel overload at the top telegraph step: chance of diesel damage by a half-life table (1 h at 1.0 with healthy diesels; shorter with damaged ones) | the pack's `hsie.ini` (data) `Val9`..`Val16`: chance per second 2e-4 × factor × telegraph^exponent, factor 1 / 4 / 8 and exponent 200 / 20 / 10 for 0 / 1 / 2 damaged diesels, below 1e-6 never | done: `Tuning::diesel_overload` from the data (`damage::overload`; telegraph read as the engine throttle's share of flank; a failed diesel drops to half health, guess; tests `tests/battery.rs`) | S, D |
 | Crash dive interrupted keeps control | – | done (no such fault) | S |
 | Depth A = 80 m, 2A = 160 m critical; default crash dive to 75 m | unit cfgs (`Depths`) | data | S |
 | Abandon ship / surrender: a radio-operator button marks the boat (irreversible), the next status report (surfaced) starts a 10-minute scuttle timer; the player sinks her; afterwards a random part of the crew dies, rescue by another U-boat (chance by hull integrity when the report went out) allows a new career from the loss date, rescue by the Allies ends it; sunk by the enemy after the report: no rescue; radio messages need two hours between them | menu strings 566, 2905, 4809–4810 (present in stock and GWX too, D); the layout keeps a "Report contacts" button (D) | no (follow-up) | S, D |
@@ -70,26 +70,27 @@ data; patch behaviour has no data and lives in the profile.
 | Minimum water under the keel for a crash dive (periscope depth + 8 m) | tuning file | no | S, D |
 | The player's hydrophone is useless while the diesels run (snorkel) | – | **profile** `[SENSORS] HydrophoneDeafOnSnorkel=true` | S |
 | Officers' range reports rounded (50/100 m to 1 km, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km, 1000 m to 12 km, 2000 m beyond) | – | no (follow-up) | S |
-| Periscope blurred above 4.5 kt and lowered above 7 kt | – | no (follow-up) | S |
+| Periscope view blurred above 5.0 kn and periscopes lowered above 7.5 kn (GWX: 4.5 and 7.0 kn) | the pack's `hsie.ini` at the data root (data): `Val18` blur speed, `Val19` auto-lower speed | tuning `periscope_blur_speed` (a view flag, `PeriscopeView::blurred`; the game says so in the optic, a real image blur is a follow-up) and `periscope_max_speed` (auto-lower in the periscope state); **data** (`opensh_app::hsie`, read in `load_tuning`); profile stand-ins `[SENSORS] PeriscopeBlurSpeed=5`, `PeriscopeMaxSpeed=7.5` only when the file is missing (`simulation.md` Periscopes) | S, D |
+| Visibility at night × 0.5 (GWX the same) | the pack's `hsie.ini` (data): `Val2` | tuning `night_visibility`: every visual range × (1 − 0.5 × (1 − daylight)), applied to all observers (whether the setting is the player's or the AI's is not stated); **data** (`hsie.ini`), profile stand-in `[SENSORS] NightVisibility=0.5` when the file is missing | S, D |
 | Radar switched off in high waves comes back on; radar off after loading | – | no | S |
 | Bow-on and stern-on aspect lower detection; storms lower sonar and hydrophone | `Sensors.cfg` | done (aspect and wave terms in the sensor model) | S |
 
 ## Torpedoes
 | Behaviour | Data | OpenSH | Conf. |
 |---|---|---|---|
-| Failure rates by period (impact / magnetic): to June 1940 25 % / 15 %, to June 1942 10 % / 10 %, then 3 % / 2 % | – | **profile** `[TORPEDOES] FailurePeriods` | S |
+| Failure rates by period (impact / magnetic): to June 1940 20 % / 35 %, to June 1942 10 % / 20 %, then 5 % / 10 % (the pack's patch settings file, supplied by the owner 2026-12-12; the patch's own defaults are 25/15, 10/10, 3/2; rates assume a torpedo set at depth ≥ 0.4 × wind speed) | – | **profile** `[TORPEDOES] FailurePeriods` | S |
 | A torpedo set shallower than wind / 4 (m, wind in m/s) fails 98 %; the chance falls linearly to the base rate at 0.4 × wind; a failed torpedo runs at 25 m | – | **profile** `[TORPEDOES] WaveDepthFailure=true` | S |
 | Internal reloads stop in a storm unless the boat is below 16 m | – | **profile** `[TORPEDOES] StormReloadWind=15`, `StormReloadDepth=16` | S |
-| External reloads: not in a storm, slow speed, no diving, a 4–13 min interruption | – | no (no external reload model yet) | S |
+| External reloads: not in a storm, slow speed, no diving, a 4–13 min interruption | – | partly (surfaced, wind within `StormConditions`, no enemy near; no speed limit or interruption) | S |
 | Pistol change applies to the whole salvo | – | done (one TDC pistol setting) | S |
 | Steam torpedo speed settings, FaT/LuT four pattern values | torpedo data | done | S |
 
 ## Weather
 | Behaviour | Data | OpenSH | Conf. |
 |---|---|---|---|
-| Random weather at campaign start; no week-long storms or calms; wind at most 15 m/s | campaign files | partial (OpenSH takes the mission weather) | S |
-| Snorkel limits by wind: 0–5 m/s a third of speed, 6–10 slow, 11+ impossible | – | no (follow-up) | S |
-| Deck gun only up to 7 m/s of wind and not in rain | – | no (OpenSH: guns unmanned from sea state 4) | S |
+| Random weather at campaign start; no week-long storms or calms; wind at most 15 m/s | campaign files; the pack's `hsie.ini` (data) `Val22`/`Val23`: fog at most 1 weather interval, a storm at most 3 (the patch's defaults 3 / 5) | partial (OpenSH takes the mission weather; the limits are read into `Tuning::bad_weather` but unused: no weather intervals yet) | S, D |
+| Snorkel limits by wind: 0–5 m/s a third of speed, 6–10 slow, 11+ impossible | the pack's `hsie.ini` (data) `Val20`/`Val21`: above 10 m/s at most slow, above 13 m/s impossible (the patch's defaults 7 / 10) | done from the data: `Tuning::snorkel_wind` (above the first, at most Ahead Slow while snorkelling; above the second no snorkel); the documents' "a third of speed" below 6 m/s is not in the file and not modelled | S, D |
+| Deck gun only up to 7 m/s of wind and not in rain | boat `.cfg` `StormConditions` (OAE 7-13 m/s by boat) | partly (wind from the boat's `StormConditions`; rain not simulated) | S |
 
 ## Campaign economy and renown
 | Behaviour | Data | OpenSH | Conf. |

@@ -20,9 +20,14 @@ pub struct Doctrine {
     /// its sonar off (creeping attack). *Historical*: the creeping attack ([SON]) of
     /// Walker's support group, 1943-44 ([FJW]); OpenSH from June 1943.
     pub creeping: bool,
-    /// Factor on the data's lost-contact time for how long a lost contact is searched.
-    /// *Guess* after the history: hunts of hours and hold-down from 1943 ([BOA], the
-    /// six-hour U-264 hunt, [U264I]): 1 to 1940, 2 in 1941-42, 4 from 1943.
+    /// Factor on the data's lost-contact time for how long a lost contact is searched:
+    /// 1 to 1940, 1.2 in 1941-42, 1.3 from 1943. *Guess* within the owner's rule of
+    /// thumb (the owner, 2026-12-12, from play: in stock a destroyer with your datum
+    /// usually hunts 10–30 min, then gives up and rejoins; elite crews in the big mods can
+    /// keep at it for hours) and the history (longer hunts from 1943, [BOA]); the data's
+    /// lost-contact time (stock 15 min, OAE and GWX 30) and the crew
+    /// ([`Skill::persistence`]) do the rest. Was 1 / 2 / 4 (a stock veteran crew searched
+    /// 51 min in 1943).
     pub persistence: f64,
     /// A convoy escort hunting farther than this from its station gives up once the
     /// contact is not fresh (m). *Guess*: 6 km to 1940, 12 km 1941-42, 25 km from 1943
@@ -51,8 +56,8 @@ impl Doctrine {
             creeping: date >= 19430601,
             persistence: match year {
                 ..=1940 => 1.0,
-                1941 | 1942 => 2.0,
-                _ => 4.0,
+                1941 | 1942 => 1.2,
+                _ => 1.3,
             },
             leash: match year {
                 ..=1940 => 6_000.0,
@@ -109,9 +114,14 @@ impl Skill {
         30.0 * (1.0 - self.0)
     }
 
-    /// Factor on the search time. *Guess*: 0.5 + 0.5 × skill.
+    /// Factor on the search time: 0.25 + 1.75 × skill² (poor 0.32, competent 0.69,
+    /// veteran 1.11, elite 2). *Guess* fitted to the owner's rule of thumb (2026-12-12,
+    /// from play): stock escorts (mostly veteran, `CrewRating` 3) give up 10–30 min after
+    /// losing the boat, elite crews keep at it far longer (with the packs' 30 min
+    /// lost-contact time and the 1943 doctrine an elite crew searches 78 min, about 1.5 h
+    /// with the attack on the last datum).
     pub fn persistence(self) -> f64 {
-        0.5 + 0.5 * self.0
+        0.25 + 1.75 * self.0 * self.0
     }
 }
 

@@ -198,7 +198,8 @@ fn parses_header_groups_units_and_objectives() {
     assert_eq!(f.groups[0].units[1].cargo_ext, None);
     assert_eq!(lead.cargo_int, None);
     assert_eq!(f.ignored.get("RndGroup"), Some(&2));
-    assert_eq!(f.ignored.get("Trigger"), Some(&1));
+    assert_eq!(f.ignored.get("Trigger"), None, "triggers are parsed");
+    assert_eq!(f.triggers.len(), 1);
 }
 
 #[test]
@@ -210,8 +211,8 @@ fn builds_scenario_with_player_origin_and_skips() {
     assert_eq!(r.unsupported, 0);
     assert_eq!(r.missing_classes.get("Unknown"), Some(&1));
     assert_eq!(r.out_of_service, 1);
-    assert_eq!(r.delayed, 1);
-    assert_eq!(r.skipped(), 3);
+    assert_eq!(r.delayed, 1, "spawned dormant");
+    assert_eq!(r.skipped(), 2);
     assert_eq!(s.start_utc, (1941, 6, 1, 12, 30, 0));
     // Origin = the player's start: -20 E (= 20 W), 49.991667 N.
     assert!((s.origin_lat_lon.1 - (-2_401_000.0 / 120_000.0)).abs() < 1e-9);
@@ -363,4 +364,65 @@ fn mission_loadout_chooses_the_aircraft_stores() {
     s.state.units[plane.index()].loadout = Some("Nothing like it".into());
     opensh_sim::air::equip(&vfs, &mut s.state, 19410601);
     assert_eq!(s.state.air.view(plane).unwrap().stores, 6);
+}
+
+#[test]
+fn a_night_mission_is_dark_without_setting_the_light() {
+    // The sample starts at 12:30 UTC near 50 N 20 W under overcast (`Clouds=2`); the same
+    // mission at 01:30 UTC is night. The sensors' daylight follows the mission clock from
+    // the first tick, with nothing set by hand.
+    let light = |text: &str| {
+        let f = mis::parse(text.as_bytes()).unwrap();
+        let mut s = build_scenario(&f, 1, hand_class, |_| None);
+        assert!(s.state.sensors.sky.is_some());
+        opensh_sim::step(&mut s.state, &[], &mut Vec::new());
+        s.state.sensors.environment.daylight
+    };
+    assert_eq!(light(SAMPLE), 1.0, "an overcast noon is day");
+    let night = light(&SAMPLE.replace("Hour=12", "Hour=1"));
+    assert!(night < 0.1, "overcast night {night}");
+    let clear = light(
+        &SAMPLE
+            .replace("Hour=12", "Hour=1")
+            .replace("Clouds=2", "Clouds=0"),
+    );
+    assert!(clear > night && clear < 0.3, "clear night {clear}");
+}
+
+#[test]
+fn heavy_fog_limits_sighting_to_the_fog_range() {
+    // `Fog=3` (Heavy): the mission's visibility is the shared mapping's 500 m, and the
+    // player's watch sights a ship only inside it (by day, under the sample's overcast).
+    let text = SAMPLE.replace("Fog=1", "Fog=3");
+    let f = mis::parse(text.as_bytes()).unwrap();
+    let base = build_scenario(&f, 1, hand_class, |_| None).state;
+    let v = base.sensors.environment.visibility;
+    let want = opensh_core::visibility::mission_visibility_m(3, 0, 7.0, Some(0), Some(6));
+    assert_eq!(v, want);
+    assert!((v - 500.0).abs() < 5.0, "{v}");
+    let player = base.player().unwrap();
+    let ship = base
+        .ids()
+        .find(|&u| base.units[u.index()].kind == UnitKind::Ship)
+        .unwrap();
+    let sighted = |range: f64| {
+        let mut s = base.clone();
+        for u in s.ids().collect::<Vec<_>>() {
+            if u != player && u != ship {
+                s.bodies[u.index()].position = glam::DVec3::new(0.0, 0.0, 90_000.0);
+            }
+        }
+        s.bodies[ship.index()].position = glam::DVec3::new(0.0, 0.0, -range);
+        s.bodies[ship.index()].speed = 0.0;
+        for _ in 0..20 * 60 {
+            opensh_sim::step(&mut s, &[], &mut Vec::new());
+        }
+        s.sensors.holds(player, ship)
+    };
+    assert!(sighted(400.0), "inside the fog");
+    assert!(!sighted(700.0), "beyond the fog");
+    // The sample's light fog: 5 km.
+    let f = mis::parse(SAMPLE.as_bytes()).unwrap();
+    let light = build_scenario(&f, 1, hand_class, |_| None).state;
+    assert!((light.sensors.environment.visibility - 5_000.0).abs() < 50.0);
 }

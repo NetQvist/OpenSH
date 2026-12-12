@@ -1,7 +1,8 @@
 //! One simulation tick in the fixed system order of ADR 0016:
-//! orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → aircraft → weapons → guns → ASW (depth
-//! charges, aircraft stores in the water) → convoys' reactions → damage → AI alarm → fire → sensors → TDC → crew, then attention
-//! (reads the tick's events, changes no state).
+//! daylight → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → aircraft → weapons → guns → ASW (depth
+//! charges, aircraft stores in the water) → convoys' reactions → damage → AI alarm → fire → sensors → TDC → supplies (fuel,
+//! air) → crew → mission
+//! script (objectives, triggers, events), then attention (reads the tick's events, changes no state).
 
 use crate::command::{Command, Order};
 use crate::event::SimEvent;
@@ -12,6 +13,8 @@ use crate::{ai, air, asw, attention, crew, damage, guns, physics, sensors, tdc, 
 /// the systems in order); events of the tick are appended to `events`.
 pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) {
     let first = events.len();
+    // The light of the hour first: the escorts' night tactics read it as well as the sensors.
+    sensors::daylight::update(state);
     let mut all: Vec<Order> = orders.to_vec();
     ai::update(state, &mut all, events);
     crate::convoy::orders(state, &mut all, events);
@@ -28,6 +31,7 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
         weapons::apply_order(state, *order, events);
         tdc::apply_order(state, *order, events);
         sensors::acoustic::apply_order(state, *order, events);
+        sensors::periscope::apply_order(state, *order);
         guns::apply_order(state, *order, events);
         if let Command::Crew(command) = order.command {
             // A refusal is recorded on the crew (`Crew::last_refusal()`), not an error.
@@ -47,7 +51,9 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
     crate::fire::update(state, events);
     sensors::update(state, events);
     tdc::update(state);
+    crate::supplies::update(state, first, events);
     crew::update(state, first, events);
+    crate::mission::script::update(state, events);
     attention::update(state, first, events);
     state.tick = state.tick.next();
 }

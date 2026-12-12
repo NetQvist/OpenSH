@@ -120,17 +120,19 @@ pub fn career_patrol(
     })
 }
 
-/// The career of a launch: the saved one it continues, else a new one at the launch's
-/// flotilla entry (saved at once in the careers folder, so CONTINUE resumes at the start
-/// of this patrol). The realism switches of the launch apply.
+/// The career of a launch: the saved one it continues (made with the `profile` data, else
+/// refused), else a new one at the launch's flotilla entry (saved at once in the careers
+/// folder, so CONTINUE resumes at the start of this patrol). The realism switches of the
+/// launch apply.
 pub fn career_of(
     data: &CareerData,
     launch: &CareerLaunch,
     seed: u64,
+    profile: &opensh_campaign::save::SaveProfile,
 ) -> Result<(Career, Option<PathBuf>)> {
     let realism = launch.realism.to_vec();
     if let Some(path) = &launch.career {
-        let mut c = crate::campaign::career::read_save(path)?;
+        let mut c = crate::campaign::career::read_save(path, profile)?;
         c.realism = realism;
         return Ok((c, Some(path.clone())));
     }
@@ -162,7 +164,7 @@ pub fn career_of(
     }
     let path = careers_dir().map(|d| crate::campaign::career::new_save_path(&d, &c));
     if let Some(p) = &path {
-        crate::campaign::career::write_save(p, &c)?;
+        crate::campaign::career::write_save(p, &c, profile)?;
     }
     Ok((c, path))
 }
@@ -187,7 +189,8 @@ pub fn patrol_of(career: &Career, data: &CareerData) -> Result<crate::campaign::
 /// orders from the base with the realism switches, and the career run on the patrol.
 pub fn load_career(vfs: &Vfs, launch: &CareerLaunch, seed: u64) -> Result<Loaded> {
     let data = Arc::new(CareerData::load(vfs));
-    let (career, path) = career_of(&data, launch, seed)?;
+    let profile = crate::campaign::career::save_profile(vfs);
+    let (career, path) = career_of(&data, launch, seed, &profile)?;
     let start = patrol_of(&career, &data)?;
     tracing::info!(
         "career: flotilla {} entry {}, {} ({}) from {} at {:.3}N {:.3}E heading {:.0}, {}",
@@ -210,7 +213,7 @@ pub fn load_career(vfs: &Vfs, launch: &CareerLaunch, seed: u64) -> Result<Loaded
     } else {
         &launch.language
     };
-    match crate::campaign::career::CareerRun::new(vfs, data, career, path, lang) {
+    match crate::campaign::career::CareerRun::new(vfs, data, career, path, profile, lang) {
         Some(run) => patrol.attach_career(run),
         None => bail!("the career has no orders"),
     }

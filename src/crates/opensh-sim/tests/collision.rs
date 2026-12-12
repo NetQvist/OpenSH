@@ -144,7 +144,13 @@ fn body(x: f64, z: f64, heading: f64, speed: f64, depth: f64) -> Body {
 /// A cargo ship rams a surfaced boat beam-on at `kt`; returns the boat's integrity lost and
 /// the closing speed of the first contact.
 fn ram(kt: f64) -> (f64, f64, World, UnitId, UnitId) {
+    ram_with(kt, 1.0)
+}
+
+/// [`ram`] with the data set's collision factor on the boat's hull damage.
+fn ram_with(kt: f64, factor: f64) -> (f64, f64, World, UnitId, UnitId) {
     let mut w = World::new();
+    w.state.tuning.boat_collision_factor = factor;
     let sub = w.add(
         ClassParams::Submarine(boat()),
         UnitKind::Submarine,
@@ -269,4 +275,15 @@ fn a_deep_boat_passes_under_a_keel_and_a_shallow_one_is_hit() {
     );
     assert_eq!(deep, 0);
     assert!(scope > 0 && scope_integrity < 1.0);
+}
+
+/// The packs' `hsie.ini` (data) multiplies a boat's collision damage from a ship (OAE 16,
+/// GWX 8; stock 1): the same ram costs the boat more, the ship the same.
+#[test]
+fn the_collision_factor_scales_the_boats_damage_only() {
+    let (stock, _, ws, _, ship_s) = ram_with(2.0, 1.0);
+    let (packs, _, wp, _, ship_p) = ram_with(2.0, 8.0);
+    println!("2 kt ram: boat loses {stock:.3} at factor 1, {packs:.3} at factor 8");
+    assert!(stock > 0.0 && packs > 4.0 * stock, "{stock} {packs}");
+    assert!((ws.integrity(ship_s) - wp.integrity(ship_p)).abs() < 1e-9);
 }

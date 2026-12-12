@@ -178,6 +178,67 @@ patches and the HUD crew screen.
   and `OFF_Head*` diffuse textures changed size by a few bytes (re-saved). `Head04` POS head is
   re-made (smaller `.dat` in OAE).
 
+### Crew figures: parts, sockets and stations (2026-12-12, from the data)
+- The body (`Body01.dat`) is one mesh in a T-pose under a root node, three materials
+  (uniform, rank patch, neck) without a diffuse texture (the skin comes from the set's
+  `_D` files by `BodyTgaIdx`); its second texture channel is the `_B` bump map. Child sockets:
+  `01_DMY_Head` → `01_DMY_Helmet`, `DMY_Binocular01`, `DMY_HBinocular01`, `DMY_Uzo`.
+  Binoculars are separate models in `data/Library` (one held, one hanging).
+- Stock has 3 officer heads for `HeadIdx` 0..3 (OpenSH wraps the index), 3 officer and
+  2 sailor body skins (sailor folder: only two `_D` files, numbered 03 and 04).
+- Body materials (2026-12-12, by rendering): `Uniforma` takes the uniform skin with the main
+  UVs; the neck `Gat` falls on the skin's hands with either UV channel, so OpenSH gives it the
+  head's skin (Likely); the rank patches `Rank_Deco` map into a destination strip: their
+  faces' UVs fall into the `DCrop` slots of `Ranks.ini` (shoulder boards at u 0.53–0.67, the
+  sleeve at 0.72–0.81, decorations at 0–0.47; 2026-12-12). The held binoculars are `data/Library/Binocular01.dat` in all sets; the hanging
+  pair (`HBinocular01.dat`) is in stock and GWX, not in OAE.
+- Rosters: `Type` 2 = officer, 1 = petty officer, 0 = sailor; `NrComp` is the compartment
+  (0 bridge, 1 radio room, 2 command room, 9 deck gun, 10 flak; the simulation's ids).
+  `Grad` 0–2 sailors, 3–5 petty officers, 6–8 officers (the insignia cell = `Grad` − 3 ×
+  `Type`); `NrQual` / `Qualification0..` the qualification cells; `MedalsInx` all −1 (no
+  decorations). `HelmetIdx` always 0; `HasHelmet`: stock mostly No for sailors, OAE all Yes,
+  GWX mixed.
+
+### Ranks.ini (body folder; 2026-12-12)
+`[RANKS]` `RanksNo=11`, `TgaFile=Rank_Deco_ND.tga` (256 × 128 atlas). Per `[RANK n]`: `DDim` /
+`DCrop` (size and offset in the destination, fractions), `SDim` / `SCrop0..` (source cell size
+and offsets in the atlas, fractions; y from the image's top), optional `Rot` (quarter turns
+counter-clockwise, the comment says). Ranks 0–6 decorations (one cell each, the knight's cross
+three), 7 officer and 8 petty officer shoulder boards (`Rot=3`, three cells), 9 seaman sleeve
+(three cells), 10 qualifications (nine cells, the comments name the posts) in the seaman's
+slot. The destination's size is not stored: a 16 : 1 strip makes the 32 × 32 px cells fill
+their 1/16 slots and the turned 16 × 64 px boards their 1/8 × 1/2 slot (Likely).
+- Stations are nodes `DMY_Soclu_<code>` with a `StateMachineCtl` naming a state graph; the
+  graphs are `StateMachineClass` objects in small `data/Library` files (`CH`, `CH2`, `HELMA`,
+  `HELMF`, `NAV`, `POSW`, `POSWR`, `PUMP`, `RA`, `SN`, `SN2`, `UZO`, `UZOR`, `WO`). The graph
+  layout is in [controllers.md](../formats/controllers.md) ("Non-tree bodies"). Each graph
+  starts in a calm idle state (`Stalker_Idle…`) looping its idle clips (polled `true`
+  branch, with rare `random` fidgets); events move it: `Order AnyManeuver` and the named
+  orders (turn to the speaker, answer, a confirmation clip), `UboatState Prey` / `Hunter`
+  (alarmed idle states with angry faces), `ReadyForShake` (braced idle, `OnHitGreaterThan`
+  stumbles), the rudder orders' sign (the planesmen's and helmsman's wheel clips
+  `…_turn_l/_r`), `IsTalking` waits. The lookouts' graph sweeps the binoculars
+  (`StartRotate`).
+
+| Socket code | Where | Station (OpenSH) | Idle clip(s) |
+|-------------|-------|------------------|--------------|
+| `CH` | command room | chief engineer (officer) | `CH_s1_id_c1`, `c2` (`c3` named but absent); type 2: `CH_h4_id1_c1` |
+| `HA`, `HF` | command room | aft / fore planes | `HA_idle1_s`, `HF_idle1_s` |
+| `N` | command room | navigator (officer) | `NA_idle1` |
+| `PM` | command room | pump | `PM_idle` |
+| `WP` | command room | weapons officer | `WO_idle1` |
+| `RA`, `SN` | radio room (in the command room of type 2 and the mods' rooms) | radio, sonar (headset) | `RA_idle1`, `SN_idle1` / `SN2_idle1` |
+| `POS_NE/NW/SE/SW` | conning tower (`Turm*_hd.dat`, the type 21 boat file) | lookouts (binoculars) | `PosW_idle2` |
+| `POSR_*`, `UZOR` | same places | a second set (graph `POSWatchR`, clip not in stock) | — |
+| `UZO` | conning tower | watch officer at the UZO | `UO_cs_bin180` |
+| `Soclu01..03_88mm…`, `…20mmTwin…`, 37 mm / quad `Soclu01/02` | gun models (`GUNS_SUB.dat`), under the training node | gun crews | `ExtAnimCtl` clips `POS_88_vert/oriz/fire`, `POS_20mmTwin_UFlak_H`, `POS_AA_vert/oriz` driven by elevation / bearing |
+
+- Cameras: the rooms' `.cam` `HideObj` lists hide a station's figure from that station's own
+  camera (type 2 command room: chief from camera 21, navigator 12, radio 23, sonar 22,
+  weapons 13).
+- Stock counts over all boat rooms, conning towers and guns: 3 graph clips are named but
+  absent (`real_crew_sockets_have_clips`).
+
 ## 3. Animations (`data/Animations`)
 
 ### Layout
@@ -222,7 +283,10 @@ motion is stored as per-node tracks, and 5-39 clips per file also have a morph t
   (`UpLimit`, `DownLimit`, `RightLeftLimit`, `TargetToTarget`: eye aiming).
 - The per-voice phrase timing tables are `Library/English/Phrases_Voice_<1..9>.dat` and
   `Library/German/Phrases_Voice_<1..9>.dat` (see [sound-and-voice.md](sound-and-voice.md)).
-  The `OFF_Face01.anm` morph clips are the mouth/eye shapes that the timing tables select.
+  The `OFF_Face01.anm` morph clips are the mouth/eye shapes that the timing tables select
+  (layout in [anm.md](../formats/anm.md), "Face clips": four expressions with open and closed
+  eyes, four speech sets of mouth shapes 1–7 and the closed mouth 8). The POS heads use the
+  same clips.
 
 ### Stock vs OAE vs GWX
 - The 18 stock clips-sets are byte-identical in the mods (sampled `CH`, `HA`, `UO`, `WP`, `SN`,
@@ -237,10 +301,10 @@ motion is stored as per-node tracks, and 5-39 clips per file also have a morph t
   `FuMO_30`, `UZO`, `ANIM_ROD_ANT`.
 
 ## Open questions
-- Which boat folders the station animation sets bind to (by `.sim`/config?), and how clips are
-  selected for each order; the second figure variants `SN2`, `UOR`.
+- When the `POSR_*` / `UZOR` second set is used; the graphs' `Camera`, `IsContactTarget`,
+  `TimerElapsed` conditions in play.
 - Exact meaning of `K`/`P`/`S`-like pose codes (`h4`, `p4`, `pz4`, `s1`, `s2` ...) in clip names.
 - Whether the `HA`/`HF`/`PM` stations are helm and planes crew (their sockets are in the CR).
 - How the mod CR models choose between the radio/sonar sockets they now contain (no RR file for types 7/9).
-- Which crew `Type` value selects the OFF versus POS head set (only the correlation `HeadIdx` 0..4
-  with the 5 POS heads is noted).
+- Which crew `Type` value selects the OFF versus POS head set: OpenSH uses officers (`Type` 2)
+  → OFF, others → POS (Likely: officer `HeadIdx` reach 3 while there are 3 OFF heads).

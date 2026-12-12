@@ -38,3 +38,4 @@ branding or third-party overlays visible.
 | `slice-measurements.md` | Black-box test sheet for the vertical slice: acceleration, turning, diving, torpedo, detection and sinking measurements. |
 | `video1-message-log.md` | Third-party video 1: message log transcript and wording patterns (partial). Video 1 is an old stock-game recording (about 15 years old, patch level unknown): it ranks below our own and the agent's observations. |
 | `video1-timings.md` | Third-party video 1: timings and detection ranges (very limited). Video 1 is an old stock-game recording (about 15 years old, patch level unknown): it ranks below our own and the agent's observations. |
+| `repair.md` | Repair times seen in a stock run (realism 29 %, realistic repair on) and how they compare with the repair model. |

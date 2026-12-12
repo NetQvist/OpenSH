@@ -34,6 +34,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--campaign`, `--date <YYYY-MM-DD[THH:MM]>`, `--at <lat>N\|S,<lon>E\|W`, `--boat <class>`, `--radius-km <km>` | campaign patrol (see "Campaign patrol"): start time (default 1941-06-01T12:00), position (default 47.5N,5W), boat class (default `SSTypeVIIC`), traffic radius (default 200 km) |
 | `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
 | `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
+| `--spotting <kind>[:hover\|:ticked]` | headless: show the contact dialog (warship, merchant, submarine, aircraft) in the screenshot, with the pointer on its first line or its tick box ticked |
 | `--seed N` | simulation seed (default 1; also seeds the waves) |
 | `--wind <m/s>` | override the mission's wind speed (sea state; a testing aid) |
 | `--compression N` | starting time compression (window) |
@@ -146,14 +147,16 @@ profile), as a small INI file written by the game, never in a data root or the o
 install. Location, first match: `--config <file>`, `OPENSH_CONFIG` (a file path),
 `%APPDATA%\OpenSH\settings.ini` (Windows), `$XDG_CONFIG_HOME/opensh/settings.ini`,
 `$HOME/.config/opensh/settings.ini`. Sections `[Languages]` (`Text`, `Voice`, `Keyboard`:
-`en`/`de`/`fr`), `[Video]` (`EventCamera`, `FullScreen`, `VSync`, `HighTextures` 0/1,
+`en`/`de`/`fr`; without a `Voice` entry the data profile's `[LANGUAGES] DefaultVoice`: German on
+OAE (German speech only) and GWX, English on stock), `[Video]` (`EventCamera`, `FullScreen`, `VSync`, `HighTextures` 0/1,
 `ParticleDensity` 0..100), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
 `Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Profile]`
 (`Rank`, `Name`, `Names`: the profiles list, `|`-separated; default one profile "Player",
 observed by an agent playing the original stock game, 2026-12-12, `notes/observed/career.md`;
 an empty `Name` keeps it), `[Spotting]` (the contact dialog's default answers set
 with "Set as default action": `Warship`, `Merchant`, `Submarine`, `Aircraft`, `GroundUnit` =
-`Engage`/`Maintain`/`Dive`; a missing key asks; written only when one is set). Missing or malformed values keep the defaults: the menus' values in the owner's screenshots of the original (2026-12-11, `notes/observed/front-end-menus.md`),
+`Engage`/`Maintain`/`Dive`; a missing key asks; written only when one is set; the
+in-game options' "Reset default action" clears them all). Missing or malformed values keep the defaults: the menus' values in the owner's screenshots of the original (2026-12-11, `notes/observed/front-end-menus.md`),
 the data's Normal realism, and a window rather than full screen (ours). Window mode reads
 it at start and writes it on every `SettingsChanged`; headless runs read it only with
 `--config` (and never write it).
@@ -273,14 +276,23 @@ already is).
     fore and aft along the hull (1.5; the ship's last heading), plus a fire burst 3 m above
     (strength 1.0) *(fitted to the C2 hit observed by an agent playing the original stock
     game, 2026-12-12: a white column and a fire column over about a third of the hull)*; a
-    ship lost within 10 s of its hit (a keel break) bursts again at the hit (strength 1.0);
+    ship lost within 10 s of its hit (a keel break) bursts again at the hit (strength 2.5)
+    and three times more along the hull (14 m aft at 0.8 s, 11 m forward at 1.7 s, 4 m aft
+    at 3.2 s; strengths 0.8, 0.6, 0.5; `BREAK_SECONDARIES`) *(our fit to the observation's
+    shots 2–10 s after the impact: flash and smoke filled the binocular view, burning
+    wreckage thrown out)*;
     `DepthChargeLaunched` → a small splash; `DepthChargeDetonated` → a water column when the
     burst is shallower than 40 m, fading to a boil at 200 m, strength 0.5 (a 290 lb amatol
     charge against the 280 kg torpedo warhead, `notes/history/convoy-escort-practice.md`);
   - bombs: `StoreHit` → an explosion burst (strength 0.25, *guess*);
   - smoke: funnel smoke for ships under way (density from speed, full at 7.7 m/s; from the
     model's funnel outlets, else 0.7 of the height at the centre). Ship fires are the
-    sinking pass's (below).
+    sinking pass's (below);
+  - burning oil on the sea (`UnitView::burning_oil`, `simulation.md` "Fires"): fire
+    emitters (`SmokeKind::Fire`) at the sea surface, one per 15 m of the patch's radius, at
+    most three (the centre and seeded points at 0.55 of the radius), each `0.6 × radius / n`
+    wide (3–8 m; *our fit* to the observed fire on the water: one tall column), density the patch's intensity; drawn while the patch burns, after the
+    ship has gone (`oil_fires`).
   Window: wind from the sea state; headless: the same, built at the final tick (the log
   line "effects: N wakes, N bursts, N smoke sources").
 - **Sinking ships** (`sinking.rs`, renderer `set_ships`, `rendering.md` "Sinking ships"):
@@ -291,7 +303,9 @@ already is).
   model's bottom; freeboard 6 % of the length, 1–12 m, *guess*), velocity from heading and
   speed, `loss` from `UnitView::loss`, the times since loss and first damage, `break_z`
   where the model's hull halves meet, the fires from the simulation (`UnitView::fires`:
-  zone position in model space, size, intensity; oil fires make `oil` 1, else 0.3), a seed
+  zone position in model space, raised to the deck (the hull box's freeboard) when the zone
+  lies under it, a hold or bunker burning out through the deck; size, intensity; oil fires
+  make `oil` 1, else 0.3), a seed
   from the unit id. A wreck deeper than 100 m with no fire left is dropped. The model loader
   (`world.rs`) appends the ship's hidden fore/aft hull meshes (`opensh_app::sinking::
   load_halves`) to the importer and tags every node: whole hull, a half, or a part by its
@@ -368,7 +382,9 @@ already is).
   the elapsed time at the mission origin's latitude/longitude, turned into
   `Lighting::daylight`; recomputed every 10 simulated seconds, with the night sky
   (`NightSky`: the moon's direction, the stars turned by the local sidereal time). Auto-exposure as the renderer
-  sets it (headless frames snap, window frames adapt).
+  sets it (headless frames snap, window frames adapt). The simulation computes its own
+  sensor daylight from the same `sky_state` (`simulation.md`, "Daylight"): the game passes
+  no light to it, the mission loader sets the clock.
 - **Weather** (`sky.rs`, `MissionSky`; renderer: `rendering.md`, "Weather and night"): the
   mission's `Fog`, `Clouds`, `Precip` and wind through `Weather::from_mission`, with the
   sea region at the mission origin (`SeaRegions`) as the sea type and the mission month
@@ -422,9 +438,10 @@ already is).
     wheel; `,`/`.` cycle the focus through all units;
   - bridge: eye 5 m above the boat's reference point (at sea level when surfaced), looking
     along the bow plus the view offset (drag to look around), `Tab` or `B` binoculars;
-  - attack (F3) and observation (`O`) periscope: the head 1 m above the water at the
-    class's periscope depth (height above the reference point = periscope depth − surfaced
-    keel depth + 1 m; under water when deeper), the own boat hidden; UZO (`U`): the bridge
+  - attack (F3) and observation (`O`) periscope: at the head of that periscope, which rises
+    and falls with its mast (`PeriscopeView::head_above_reference`,
+    `session::periscope_camera_height`, every frame): fully raised 1 m above the water at the
+    class's periscope depth, under water when lowered or deeper; the own boat hidden; UZO (`U`): the bridge
     eye (below), own boat drawn. Optics, fields and zoom levels: "Periscope and TDC".
   - deck gun (F10) and flak (F11): first person at the gun's camera dummy (below);
     `Tab` or the wheel step the zoom. Horizon level, the eye rides with the boat's pose
@@ -458,8 +475,9 @@ depth orders and the depth gauge use keel depth (`simulation.md`, physics). The 
 them from the snapshot's `PlayerView`: `keel_depth` for the gauge, the dump and the order
 echoes, `depths.periscope` for the periscope-depth order (11 m when the class gives none,
 `session::periscope_depth`) and the periscope eye height = `depths.periscope −
-depths.surface + 1 m` above the reference point (`session::periscope_eye_height`, set
-once at start).
+depths.surface + 1 m` above the reference point (`session::periscope_eye_height`, the fully
+raised head; the optic camera follows the raised periscope's head each frame,
+`session::periscope_camera_height`).
 
 ## Sea floor
 
@@ -468,7 +486,7 @@ once at start).
 (`opensh_world::tiles::height_at` through `opensh_app::harbour::TerrainGround`, own 16-cell
 cache behind a mutex): depth = − terrain height at world `origin + p` (the mission frame's
 origin, `SimState::mission_origin`). So the floor the boat touches is the floor the player
-sees; at a coast the tiles' waterline rule gives at least about 5 m of water where the 200 m
+sees; at a coast the tiles' waterline rule gives at least about 20 m of water 100 m out where the 200 m
 mask says sea; the deep ocean (relief byte 0) is 1,000 m. `seabed::install(state, land)`
 is called in `Game::new` before the simulation thread starts and in headless runs before
 the session starts (nothing without land data: `--no-land` keeps the deep ocean). Cells decode on the
@@ -487,14 +505,16 @@ text only) when asked (a navigator officer order with "keel" in its name) and on
 less than 20 m of water is under a submerged boat's keel (*our threshold*; again after more
 than 30 m).
 
-Real data (`tests/real_seabed.rs`): floor depths stock / OAE / GWX at Dogger Bank 29 / 18 /
-29 m, central North Sea 85 / 59 / 85 m, western Channel 90 / 54 / 90 m, the open Atlantic
-and the Biscay abyssal plain 1005 m (byte 0 plus the shelf ramp), the Paris basin −38 m
-(land); about 0.1-0.5 ms for a query in a new cell, 0.1 µs after. Single missions with the
-floor installed, first minute: stock 20 missions, 322 ships and boats, 4 start below the
-floor (exempt), 0 contacts; OAE 7 / 134 / 0 / 0; GWX 153 / 2758 / 80 exempt / 2 contacts
-(both damaging). Player boats start with 983-987 m median water under the keel (stock
-minimum −8 m: one starts exempt).
+Real data (`tests/real_seabed.rs`, with the sea fill, 2026-12-12): floor depths stock / OAE /
+GWX at Dogger Bank 44 / 33 / 44 m, central North Sea 100 / 74 / 100 m, western Channel
+105 / 69 / 105 m, the open Atlantic and the Biscay abyssal plain 1020 m (byte 0, the fill and
+the shelf ramp), the Paris basin −38 m (land); about 0.1-0.5 ms for a query in a new cell,
+0.1 µs after. Single missions with the floor installed, first minute: stock 20 missions,
+322 ships and boats, 0 start below the floor, 0 contacts; OAE 7 / 134 / 0 / 0; GWX 153 /
+2758 / 2 exempt / 0 contacts. Player boats start with about 1000 m median water under the
+keel (minimum stock 7 m, OAE 85 m, GWX −2 m). The academy navigation course (stock) starts
+over 20 m of water, 14.2 m under the keel (`real_seabed_academy_navigation_start`; the
+original shows 10–20 m, `world.md` Heights).
 
 ## Controls
 
@@ -539,6 +559,7 @@ kept where the function exists. F1 shows the list in the window.
 | Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
 | Backspace or Pause | pause | yes (Backspace) |
 | `\` or Numpad `*` | sound off / on (message in the log) | new (both keys are unbound in the stock command table, `notes/content/rules-commands.md`) |
+| PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope one step (a quarter of its travel, *guess*); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation.md` Periscopes) | yes (the original's Insert/Delete for the observation periscope: Insert is the torpedo speed here, Delete a crew-screen key) |
 | Shift+PgUp / Shift+PgDn | master volume ±10 % (unmutes) | new (PgUp/PgDn raise/lower the periscope there; Shift is unbound) |
 | F1 | controls list | yes |
 | Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
@@ -590,6 +611,7 @@ and `fire` goes straight to the tube, bypassing the TDC, as headless. Example:
 | `course <deg>` / `turn <deg>` | steer to a course / change the ordered course |
 | `rudder <deg>` | hold the rudder (positive = starboard) |
 | `depth <m>`, `deeper`, `shallower`, `surface`, `periscope`, `crash` | depth orders |
+| `periscope up` / `periscope down` [`obs`] | raise / lower the attack (with `obs` the observation) periscope all the way; a headless run looking through a periscope (`--view periscope`, `--station attack-periscope`/`obs-periscope`) starts with it raised |
 | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire; tubes count from 0; the default bearing is the start view's |
 | `tdc lock` / `tdc unlock` | lock on the contact nearest the view bearing / unlock |
 | `tdc range <m>`, `tdc aob <deg>[s\|p]`, `tdc speed <kn>`, `tdc mast <m>` | notepad entries (AOB: `s`/no sign starboard, `p`/negative port) |
@@ -603,6 +625,8 @@ and `fire` goes straight to the tube, bypassing the TDC, as headless. Example:
 | `silent [on\|off]` | silent running (no argument: on) |
 | `ping` | active sonar ping along the start view's bearing |
 | `crew man\|rest <compartment>` | man a compartment / send its men to quarters; names `bridge radio command diesel electric bow-torpedo bow-quarters stern-quarters stern-torpedo deck-gun flak damage-control` |
+| `torpedo auto on\|off` | the weapons page's "Auto Loading" switch (`WeaponsCommand::AutoLoading`) |
+| `torpedo move <from> <to>` | drag a torpedo (`WeaponsCommand::Move`); places `tube:<n>` (from 0, bow first), `fore:<n>`, `aft:<n>` (room stores; the bow room's extra places last), `fore-deck:<n>`, `aft-deck:<n>` |
 | `gun deck\|flak <order>` | guns (`Command::Guns`): `man`, `rest` (crew below), `fire` (fire at will), `hold`, `target` (the TDC's lock, else the contact within 15° of the view bearing), `clear`, `ammo ap\|he\|aa\|ss` |
 
 ## HUD
@@ -612,22 +636,44 @@ The default is the original's HUD and station pages (`game_hud.rs` on `opensh_ui
 text HUD described further below.
 
 ### Contact dialog (`spotting.rs`)
-The first time the boat's lookouts gain sight of a hostile unit (`ContactGained` with the
-player as observer; neutral units and torpedoes excepted), the game opens the HUD's contact
-dialog ("<KIND> SPOTTED!", `opensh_ui::hud::spotting`) and drops time compression to ×1, or —
-if a default answer is set for that kind — gives it without asking. While the dialog is open
-no key works and pointer input reaches only its three lines and the tick box (observed:
-modal, up for 12 minutes, the game running on behind it; this does not pause the game). A
-second contact meanwhile waits for the first answer. Answers: "Engage target!" goes to the
-UZO surfaced or the attack periscope submerged, "Maintain current orders!" closes it, "Dive
-to periscope depth!" orders periscope depth; with "Set as default action" ticked the answer
-is stored in the settings file (`[Spotting]`) and given from then on. Observed by an agent
-playing the original stock game (2026-12-12; `notes/observed/sinking.md`). Not done: the
-options page's "Reset default action" button (string 3034; edit or delete `[Spotting]`
-meanwhile); the OAE add-on's rule that repeat warship dialogs no longer drop compression
-(`notes/content/oae-behaviour.md`); whether the original's dialog also opens for sound
-contacts or only for sightings is not known. Tests: `spotting.rs` (asked once per hostile
-unit, defaults, the queue), `config.rs` (`[Spotting]` round trip).
+The rules are the owner's (2026-12-12; they rank above guesses). When the boat's lookouts
+gain sight of a hostile unit (`ContactGained` with the player as observer; neutral units
+and torpedoes excepted) the game asks whether to fight it on the surface: the HUD's
+contact dialog ("WARSHIP / MERCHANT / SUBMARINE / AIRCRAFT SPOTTED!",
+`opensh_ui::hud::spotting`) opens and time compression drops to ×1. It opens only when a
+gun could fight that contact (`GunGate`): for a ship or a submarine a deck gun fitted and
+not wrecked, for an aircraft at least one flak gun fitted and working (the damage page's
+`DeckGun` / `FlakGun1..3` items: damaged works, not working or destroyed does not; the
+first *n* flak items in name order count as the *n* fitted guns, ours); not when that
+gun's crew is already at it; not when the sea is too rough to man the guns (the boat's
+storm limit, `opensh_sim::guns::guns_too_rough`, captured as `CombatView::guns_too_rough`).
+Otherwise there is no box, only the usual "Ship spotted, sir!" report. Ground units never
+get it (the "GROUND UNIT SPOTTED!" string exists but is unused). One box at a time: a
+contact seen while a box is open is not asked about (it may be on a later sighting); a
+contact that slips out of sight (`ContactLost`) or sinks before the answer closes its box
+quietly, nothing happens. Each unit is asked about once. While the dialog is open no key
+works and pointer input reaches only its three lines and the tick box (observed by an
+agent playing the original stock game, 2026-12-12: modal, up for 12 minutes, the game
+running on behind it; it does not pause the game).
+
+Answers: "Engage target!" sends the gun crew up to fight that contact (`GunCommand::Man`,
+`Target` = the contact, `Mode` fire at will; deck gun for ships and submarines, flak for
+aircraft); "Maintain current orders!" closes it and changes nothing; "Dive to periscope
+depth!" orders periscope depth at once. "Set as default action" is kept per kind
+(warship, merchant, submarine, aircraft): ticked, the answer is saved in the settings
+file (`[Spotting]`) and carried out automatically from then on without a box (ticking it
+with Maintain turns the pop-up off for that kind); unticked, answering clears the kind's
+saved answer (it asks again). "Reset default action" in the in-game options dialog (the
+main menu's OPTIONS while a mission runs, `GameOptions`; the layout's
+`Page Ingame Options`) wipes the saved answers of every kind at once and reaches the
+running game (`Spotting::set_defaults`). Not done: the OAE add-on's rule that repeat
+warship dialogs no longer drop compression (`notes/content/oae-behaviour.md`); whether
+the original's dialog also opens for sound contacts or only for sightings, and whether it
+opens while submerged, is not known (OpenSH asks whenever the rules above allow it).
+Headless stills: `--spotting <kind>[:hover|:ticked]`. Tests: `spotting.rs` (gate, one box
+at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns),
+`config.rs` (`[Spotting]` round trip), `opensh-ui` `screens::frontend::tests` (reset, the full-settings button, greying) and
+`real_ui_hud_spotting_dialog` (the drawn dialog on all three sets).
 
 ### Event camera (`event_cam.rs`)
 A picture-in-picture window at the bottom left following the player's torpedo, and one
@@ -687,7 +733,13 @@ original stock game (2026-12-12; `notes/observed/torpedo-camera.md`, `sinking.md
   −6°), the chronometer (running from the player's last launch), the recognition manual
   open, the last 40 log lines (`CE: ...` split into role and text; the game's own notices
   an empty role) and the mission orders (the single mission's briefing). Fuel, compressed air
-  and CO₂ have no simulation values yet (needles hidden).
+  and the CO₂ / bottled-oxygen dial show the simulation's supplies (`simulation.md`,
+  "Supplies"; `PlayerView::supplies`).
+- **Wide screens.** The HUD pieces follow `opensh_ui::placement` (`ui.md`, "Placement"):
+  pieces reaching a canvas edge stick to it, the rest move with the centred canvas, so the
+  GWX strip (log, four dials, time box) stays one block at any aspect and its chart tabs
+  stay at the right edge (fitted to the owner's side-by-side screenshot with GWX,
+  2026-12-12; stills at 1280x720 and 2576x1040 in `tools/local/game/gwx-hud/`).
 - **Drawing.** The HUD's draw list goes to the renderer's interface layer (GPU, over the
   tonemapped frame) every frame. Under it: nothing on the 3D stations; on the optics black
   around the page's opening and a circular mask in it (periscopes), the 3D view showing
@@ -723,7 +775,10 @@ original stock game (2026-12-12; `notes/observed/torpedo-camera.md`, `sinking.md
   bridge, F5 navigation map, F6 attack map, F7 crew, F8 mission orders, F9 radio room, F10
   deck gun, F11 flak gun, F12 free camera, U UZO, O observation periscope, B binoculars, M
   radio messages, K captain's log; X raises/lowers the snorkel, Page Up/Down raise/lower
-  the periscope (Shift: volume), Esc closes a 2D page before opening the menu. The command
+  the station's periscope a step (Ctrl: all the way; Shift: volume), the HUD lever raises
+  a lowered one fully and lowers a raised one; the periscope stations show the original's
+  cover over the view unless their periscope is raised, working and clear of the water
+  (`game_hud::optic_open`), Esc closes a 2D page before opening the menu. The command
   room and radio room show the boat's interior (see "Interiors"; a boat without the room
   keeps the external camera and the log says so once); the deck and flak gun look from
   the gun (see "Cameras"). The UZO page gets the engine-drawn reticle, the scrolling
@@ -822,7 +877,7 @@ boat (`IncomingTorpedo`), WO "Smoke on the horizon, sir!" when a ship at long ra
 class is sighted with at least two others of its side within 4 km and the visibility is at
 least 10 km (`SmokeOnHorizon`, said before the sighting); neither has a data string, and
 stock has no voice file for them (silent text-only lines there). The docking and "follow
-the escort" lines (WO; texts 4613-4615 of OAE's menu strings) await the harbour flow
+the escort" lines (WO; texts 4612-4615 of the menu strings; no trigger is defined in data) await the harbour flow
 (follow-up). The escorts' and convoys' own decisions (an escort called in or giving up, a convoy's
 emergency turn, scatter, stragglers) are nobody aboard's knowledge: debug log only; CE "Hull damaged, sir!" for the player's boat. Order echoes come from
 the crew's acknowledgements (`SimEventKind::OrderAcknowledged`, after the crew's delay): CE
@@ -886,8 +941,8 @@ mask (opaque outside, a dark band inside the rim) is composited under the overla
 (1°/5°/10° ticks as space allows, labels every 10°), the reticle (horizontal ruler with the
 graduations, labels in degrees; ticks on the centre post for heights), the readout "BRG
 true, REL relative, zoom" under it, brackets on the locked contact, and the stadimeter line
-while measuring. Dark with a note when the periscope head is under water or the UZO is
-used submerged. With a lock the optic follows the target (from the interpolated poses);
+while measuring. Dark with a note when the periscope is lowered, out of action or its head
+under water, or the UZO is used submerged. With a lock the optic follows the target (from the interpolated poses);
 turning it is then ignored until unlocked.
 
 **Lock.** `L` (or LOCK) locks the TDC (`TdcCommand::Lock`) on the live ship or submarine
@@ -962,7 +1017,7 @@ stadimeter, clock twice, send, fire) hit a synthetic crossing merchant;
 attack on the slice scenario's merchant (stock: identified KLS, stadimeter 2832 m at 60 s,
 clock 8.0 kn AOB 52 P, fired at 122 s, impact at 272 s).
 
-**Open:** periscope raise/lower (PgUp/PgDn) and the depth meter; the chronometer and
+**Open:** the depth meter (the head height is in `PeriscopeView::head_height`); the chronometer and
 launched-torpedo panel; the AOB tool; display names and nationalities
 in the manual; the manual-targeting realism switch in the game's options; reading the optic
 values from the camera library at run time.
@@ -997,7 +1052,7 @@ and the latitude/longitude grid is straight. North is up.
 **Navigation map (F5).** Reference: the map observed by an agent playing the original stock
 game (2026-12-12; `notes/observed/navigation-map.md`, stock, 1024 × 768); "observed" in this
 paragraph, under "Navigator" and under "Tools" means that play; side-by-side comparison shots in `tools/local/game/map2/`
-(`real_map_observed_bight`).
+(`real_map_observed_bight`), second pass in `tools/local/game/navmap3/` (side by side with the observation; the chart rectangle is the page's 1024 x 656 layout).
 - **Opening**: centred on the boat in the middle of the page's chart rectangle (not the
   screen's), the first time at `InitialZoom`; while the player has not moved the view, a
   change of the chart rectangle centres it again. `NAVIGATION MAP` (string 2153) shows at
@@ -1008,6 +1063,7 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   shows the same ground at any window size; start at `InitialZoom` (500). Zoom in/out
   buttons, the wheel (one level per notch, at the cursor) and Tab/Shift+Tab (wrapping)
   step through the levels; with no tool in hand a left drag pans.
+- **Second pass (2026-12-12)**: no coast ink; grid lines pixel-snapped; grid squares AA..AC, AP..AS, CL, CM not drawn, BG/BH outline only (`map_grid::NOT_DRAWN`, `OUTLINE_ONLY`), PB/PC added; two-digit numbers only in the boat's and the patrol area's large square; equator and meridian from the plane's zero lines; ports are the land layer's naval bases by name (Locations only as fallback), shown below `CityZoom`; a contact gets a fading tail astern instead of a vector; no hull for the own boat on this map; with a tool in hand a drag never pans (ruler: the far end follows the cursor after the release, a marker lands where the button comes up); ruler labels right-aligned, with a small labelled dot every scale-bar length along the line (observed at four zooms: 125, 25, 5 and 500 km, about 250 px apart; none on a line shorter than one step, none right at the end; `map::ruler_dots`).
 - **Chart**: the paper `Gui/StrTactMap.tga` stretched over the chart rectangle (it carries
   the printed header and the compass rose of the observed chart), times a tint per
   channel by the relief byte under the pixel (`Map2`, else `Map1`; 46 = sea level): sea
@@ -1218,6 +1274,36 @@ the orders page (`BoardReader` → `OrdersModel`), and the signals on the radio 
 the message log. When the patrol ends it goes back to the menus with the report.
 `board.goal` (the grid square) is marked on the navigation map (`BoardReader::goal`).
 
+## Debriefing
+
+Single missions and academy courses carry a mission script (`documentation/simulation.md`,
+"Mission script"): objectives complete or fail, messages arrive (`SimEventKind::MissionMessage`),
+held-back groups enter, and the mission is accomplished, failed or ended by the boat's loss
+(`MissionStatusChanged`). `opensh_sim::mission::debrief::Debriefing::of(state, end)` collects
+the end data: status and end reason (boat lost, or `EndReason::Quit` passed by the game when
+the player leaves), the objectives shown to the player with Incomplete / Complete / Failed,
+the player's kills (name, class, tons, time), tons sunk and units lost per side, the crew at
+the start and the end, and the renown of the completed objectives; `to_text()` gives a plain
+report.
+
+The page is the data's own: the menu layout's `Page final` (group 0x20), filled by
+`opensh_ui::screens::debrief::Debrief` from a `DebriefModel` the game fills from the
+`Debriefing` (`documentation/ui.md`): the summary lines of string
+582 ("Mission ended", Allied / Axis / Neutral tonnage sunk, units lost, starting and ending
+crew) with the numbers in the right-hand column (string 583 and the crew counts as the
+observed page writes them, "23 healthy, 0 wounded, 0 dead"), "Primary Objectives" and
+"Secondary Objectives" (577, 578) over scroll texts listing each objective with its state
+(579..581), "Mission completed" (33) in the outcome line when accomplished *(placement ours)*,
+the mission title on the line under "MISSION RESULTS" *(ours)*, "Continue mission" (575;
+hidden once the mission has ended) and the second button relabelled "Exit To Menu" (175), as
+in the observed single-mission summary (`notes/observed/front-end-menus.md`). Continue sends
+`ResumeGame`; Exit goes to the main menu with no mission running.
+
+Not wired yet: the window does not open the page (on leaving a mission through the menu, or
+when the boat is lost) and does not show mission messages in the message log; the sim thread
+would publish `Debriefing::of` with the snapshot, or the menu would build it on Escape. Until
+then the data is reachable through the state (headless runs, tests).
+
 ## Tests
 
 - `tests/real_weapon_models.rs` (`#[ignore]`, stock/OAE/GWX, each skipped when its root
@@ -1358,14 +1444,28 @@ pistol and depth faults).
 weapons screen over the station (`opensh_ui::hud::weapons`, `HudModel.weapons` filled by
 `game_hud::weapons_model`): the boat's side view (`Submarine`, cell by boat type), the bow
 and stern tubes with their lamps (grey empty, red loading, green ready), the bow and stern
-room reserves and the external containers, each torpedo drawn as its type's picture
-(`tmstor00.tga`, cell = `[TORPEDO_TYPEn]` index; the bow-facing slots mirror it), the
-"Auto Loading" tick (always on: the simulation reloads empty tubes by itself), and a click
-on a torpedo opens its card (menu string 622 + type: name, propulsion, speeds, ranges,
-guidance, note; a second click closes it). Observed by an agent playing the original stock
-game (2026-12-12). Open: dragging torpedoes between slots, the auto-loading switch, the
-deck gun ammunition markers, telling the bow room's extra reserves (drawn red in the
-original) from its normal ones (the fit merges them).
+room stores and the external containers place by place (`StoresView`), each torpedo drawn as
+its type's picture (`tmstor00.tga`, cell = `[TORPEDO_TYPEn]` index; the bow-facing slots
+mirror it), the "Auto Loading" tick (string 29; a click sends `PageCommand::ToggleAutoLoading`,
+the game orders `WeaponsCommand::AutoLoading`; on at the start), and a click on a torpedo opens
+its card (menu string 622 + type: name, propulsion, speeds, ranges, guidance, note; a second
+click closes it). Observed by an agent playing the original stock game (2026-12-12).
+**Dragging**: a press on a torpedo and a move of 4 px or more drags it (its picture follows the
+pointer, `Hud::weapon_drag`); dropping it on another place's picture or plate (an empty place keeps its picture, drawn
+clear, as the target: the OAE layout has no plates) sends
+`PageCommand::MoveTorpedo { from, to }` (group and store place), the game orders
+`WeaponsCommand::Move` (`game_hud::move_command`) and the simulation decides (rules:
+`simulation.md`, "Stores and moves"); the picture springs back and the next snapshot shows the
+result; a refusal logs "Transfer not possible!" (string 721), a drop on a loaded tube springs
+back silently. **Extra reserves**: the bow room's `ForeResExtra` places are drawn on red plates
+in the row beside the layout's "Extra Reserves" label (string 621: slots `Torpedo6_6`,
+`Torpedo6_12`), the normal places in the other slots in order. *Deliberate deviation*: the
+original draws the extra torpedoes among the normal reserves, so they can look like normal
+ones (observed by an agent playing the original stock game, 2026-12-12); OpenSH follows the
+layout's group. The plate colour is ours; the OAE layout has no plates, so there the extra places show only by their row. Script: `torpedo auto on|off`, `torpedo move <from>
+<to>`. Tests: `opensh-ui/tests/real_ui_weapons.rs` (drags on the real layouts, a screenshot of
+a drag in progress in `tools/local/ui-hud/<set>-weapons-drag.jpg`). Open: the deck gun
+ammunition markers; a port state for the in-port rules.
 
 ## Open points
 
@@ -1378,8 +1478,15 @@ original) from its normal ones (the fit merges them).
   for the mission year); vertical sync, particle density, event camera and texture
   quality are stored but not applied; no resolution choice (the window size); the voice
   and keyboard languages are stored only; texts already on screen change language when
-  their page is entered again; the in-game menu is the main menu (the layout's
-  `Page Ingame Options` is a game/multiplayer options dialog, not wired); no start-up
+  their page is entered again; the in-game menu is the main menu, whose OPTIONS opens the
+  layout's `Page Ingame Options` dialog while a mission runs, as the original does (the
+  owner, 2026-12-12; "Reset default action" wired, the multiplayer group hidden). OpenSH
+  adds one button the layout lacks there, "Options" (string 1928, a copy of the reset
+  button placed to its right, item id 0x3D010002), opening the full settings; opened
+  mid-mission they grey out (disabled, still shown) what cannot change before a restart
+  or a renderer reset: the text language (the HUD's texts load at the mission's start),
+  Synchronized and Texture Quality High; voice and keyboard language, sound, event
+  camera, full screen and particle density stay live; no start-up
   logo screen (`Intro.tga`) and no intro video; museum, multiplayer and saved missions are
   stubs; career: the office's U-boat and barracks pages, the logs' transfer, awards, personal
   files, aces and career history pages, medals and captain's log are stubs; the
@@ -1391,8 +1498,8 @@ original) from its normal ones (the fit merges them).
   far as single missions have them; loading pictures of the mod packs are drawn by the stock
   frame position.
 - Interiors: no crew figures, no clickable instruments, no free cameras inside, no
-  flicker on damage; the planes' angles read 0 and fuel, air and CO2 full/none (the
-  simulation has none of them yet); the telegraph step order (stop 5, ahead 6-10, astern
+  flicker on damage; the planes' angles read 0 (fuel, air and the CO2 dial show the simulation's
+  supplies, the air dial on the type-7 room's 0–200 scale); the telegraph step order (stop 5, ahead 6-10, astern
   2-4) and the shaft rpm (470 at flank) are guesses; the conning tower is only the fall
   back of Shift+F2.
 - Campaign: no air traffic or land units; streaming leaves are judged by the campaign's

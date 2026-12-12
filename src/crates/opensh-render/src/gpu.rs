@@ -87,7 +87,7 @@ impl InstanceRaw {
     }
 }
 
-/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 1792 bytes).
+/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 1888 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -134,6 +134,18 @@ pub(crate) struct FrameUniforms {
     /// Interior frames (`interior`): (glow tint rgb, 1 = interior), (fog rgb, fog max),
     /// (fog near, fog far, 0, 0).
     pub interior: [[f32; 4]; 3],
+    /// The water volume's optics (`frame.wgsl`, "Water"; [`crate::UnderwaterLook`]):
+    /// extinction `c`, scattering `b`, daylight falloff `K_d`, per metre (rgb).
+    pub water_optics: [[f32; 4]; 3],
+}
+
+fn water_optics(look: &crate::UnderwaterLook) -> [[f32; 4]; 3] {
+    let l = look.sanitized();
+    [
+        l.extinction.extend(0.0).to_array(),
+        (l.extinction * l.albedo).extend(0.0).to_array(),
+        l.light_falloff.extend(0.0).to_array(),
+    ]
 }
 
 impl FrameUniforms {
@@ -197,7 +209,13 @@ impl FrameUniforms {
             wet_params: [0.0; 4],
             wet: [[0.0; 4]; 5 * MAX_WET_BOXES],
             interior: [[1.0, 1.0, 1.0, 0.0], [0.0; 4], [0.0; 4]],
+            water_optics: water_optics(&crate::UnderwaterLook::default()),
         }
+    }
+
+    /// Writes the water volume's optics.
+    pub fn set_water_optics(&mut self, look: &crate::UnderwaterLook) {
+        self.water_optics = water_optics(look);
     }
 
     /// Switches the frame to an interior: glow tint and room fog (`interior`).
@@ -391,7 +409,7 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 1840);
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 1888);
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE

@@ -24,6 +24,7 @@ use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
 use crate::air::RadarSet;
+use crate::guns::data::{AmmoDamage, ammo_damage};
 use crate::sensors::acoustic::{AcousticKind, AcousticSet};
 use crate::state::{ClassParams, UnitClass};
 
@@ -54,9 +55,24 @@ pub struct DepthChargeParams {
     pub depth_precision: f64,
     /// Radius of effect (m; `explosion_range`).
     pub explosion_range: f64,
-    /// Charge (`explosion_impulse`; the torpedo warhead is 2000 on the same scale).
+    /// Push of the blast (`explosion_impulse`; the torpedo warhead is 2000 on the same
+    /// scale): only the jolt it gives a boat nearby, never damage (the owner, 2026-12-12).
     pub impulse: f64,
+    /// Damage record (`AmmoDamageInfo` of the library's damage-zone file: effect
+    /// `MinEF`..`MaxEF`, full-effect radius `MinRadius`, outer radius `MaxRadius`); the
+    /// damage a charge does comes from this alone.
+    pub damage: AmmoDamage,
 }
+
+/// The stock ship depth charge's damage record (*data*: effect 170–230, `MinRadius` 4.5 m,
+/// `MaxRadius` 40 m).
+pub const STOCK_DEPTH_CHARGE_DAMAGE: AmmoDamage = AmmoDamage {
+    min_effect: 170.0,
+    max_effect: 230.0,
+    penetration: 0.0,
+    min_radius: 4.5,
+    max_radius: 40.0,
+};
 
 impl Default for DepthChargeParams {
     /// The stock ship depth charge (`Depth_charge` node).
@@ -68,6 +84,7 @@ impl Default for DepthChargeParams {
             depth_precision: 5.0,
             explosion_range: 40.0,
             impulse: 1000.0,
+            damage: STOCK_DEPTH_CHARGE_DAMAGE,
         }
     }
 }
@@ -147,6 +164,7 @@ impl Launcher {
                 depth_precision: 0.0,
                 explosion_range: 30.0,
                 impulse: 1000.0,
+                damage: STOCK_DEPTH_CHARGE_DAMAGE,
             },
             spread: 61.0,
         }
@@ -282,7 +300,38 @@ impl AswLibrary {
                     depth_precision: f("depth_precision").unwrap_or(d.depth_precision),
                     explosion_range: f("explosion_range").unwrap_or(d.explosion_range),
                     impulse: f("explosion_impulse").unwrap_or(d.impulse),
+                    damage: d.damage,
                 });
+            }
+        }
+        // Their damage records (`AmmoDamageInfo`, kept in the library's damage-zone files
+        // under the same node ids); a charge without one keeps the stock record.
+        if !lib.charges.is_empty() {
+            for e in files.iter().filter(|e| e.extension() == "zon") {
+                let Ok(bytes) = vfs.read(&e.path) else {
+                    continue;
+                };
+                if !bytes.windows(14).any(|w| w == b"AmmoDamageInfo") {
+                    continue;
+                }
+                let Ok(zon) = Scene::parse(&bytes) else {
+                    continue;
+                };
+                for c in zon
+                    .controllers
+                    .iter()
+                    .filter(|c| c.class == "AmmoDamageInfo")
+                {
+                    let Some(charge) = lib.charges.get_mut(&c.target.0) else {
+                        continue;
+                    };
+                    if let Some(t) = tree(c) {
+                        let d = ammo_damage(&t, "");
+                        if d.max_effect > 0.0 {
+                            charge.damage = d;
+                        }
+                    }
+                }
             }
         }
         for (sim, dat) in &loaded {

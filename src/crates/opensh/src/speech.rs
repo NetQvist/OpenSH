@@ -281,6 +281,8 @@ pub enum Report {
     AircraftShotDown,
     /// "Clear the deck! ... diving in N seconds!" (no data string).
     DeckClearing(u32),
+    /// "Transfer not possible!" (string 721): a refused move on the weapons page.
+    TransferNotPossible,
     /// A ship is sinking (the sound man hears it break up).
     ShipSinking,
     /// "Enemy Unit Destroyed" (friendly, neutral): the navigator's log line when a ship is
@@ -561,6 +563,7 @@ impl Report {
             | Self::TubeReady(_)
             | Self::Ramming
             | Self::SpottedUs
+            | Self::TransferNotPossible
             | Self::UnderAttack => WeaponsOfficer,
             Self::Spotted { .. }
             | Self::AircraftAttacking
@@ -799,6 +802,9 @@ impl Report {
             Self::DeckClearing(s) => {
                 format!("Clear the deck! Gun crews below, diving in {s} seconds!")
             }
+            Self::TransferNotPossible => m
+                .text(id::TRANSFER_NOT_POSSIBLE, "Transfer not possible!")
+                .into(),
             // fallback: the data has no "ship sinking" string (the voice line exists).
             Self::ShipSinking => "Ship sinking, sir!".into(),
             Self::UnitDestroyed(a) => {
@@ -995,6 +1001,7 @@ impl Report {
             ],
             Self::AircraftShotDown
             | Self::DeckClearing(_)
+            | Self::TransferNotPossible
             | Self::SonarEcho { .. }
             | Self::FloodingIn(_)
             | Self::CompartmentDestroyed(_)
@@ -1148,6 +1155,7 @@ impl Report {
             Self::AircraftAttacking,
             Self::AircraftShotDown,
             Self::DeckClearing(25),
+            Self::TransferNotPossible,
             Self::ShipSinking,
             Self::UnitDestroyed(Allegiance::Enemy),
             Self::UnitDestroyed(Allegiance::Friendly),

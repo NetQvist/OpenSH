@@ -12,6 +12,7 @@
 
 pub mod academy;
 pub mod career;
+pub mod debrief;
 pub mod frontend;
 
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -706,6 +707,16 @@ fn centre_dialog(ui: &Ui, list: &mut DrawList, viewport: Viewport) {
         match cmd {
             DrawCmd::Image { dst, clip, .. } => {
                 shift(dst);
+                if let Some(c) = clip {
+                    shift(c);
+                }
+            }
+            DrawCmd::Rotated {
+                dst, pivot, clip, ..
+            } => {
+                shift(dst);
+                pivot[0] += dx;
+                pivot[1] += dy;
                 if let Some(c) = clip {
                     shift(c);
                 }

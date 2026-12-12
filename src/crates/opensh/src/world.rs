@@ -19,6 +19,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
@@ -40,6 +41,7 @@ use crate::sea::SeaGrids;
 use crate::sinking::{ShipsBuffers, SinkModel};
 use crate::view::ViewFrame;
 
+pub mod crew;
 pub mod guns;
 pub mod weapons;
 
@@ -365,6 +367,8 @@ struct LoadedModel {
     /// Per scene instance (empty: every instance is drawn as is).
     roles: Vec<Role>,
     sink: SinkModel,
+    /// Crew sockets of the model ([`crew`]).
+    crew: Arc<crew::CrewSockets>,
 }
 
 /// A loaded model before upload.
@@ -375,6 +379,7 @@ struct BuiltModel {
     guns: Vec<guns::GunRig>,
     roles: Vec<Role>,
     sink: SinkModel,
+    crew: Arc<crew::CrewSockets>,
 }
 
 /// Screw load at a steady speed (0..1, the renderer's wash scale).
@@ -595,6 +600,7 @@ fn load_model(
         guns: gun_rigs,
         roles,
         sink,
+        crew: Arc::new(crew::CrewSockets::of(&model)),
     })
 }
 
@@ -623,6 +629,7 @@ fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltModel {
         propellers: props,
         guns: Vec::new(),
         roles: Vec::new(),
+        crew: Arc::default(),
     }
 }
 
@@ -635,6 +642,7 @@ fn upload(renderer: &mut Renderer, m: BuiltModel) -> Result<LoadedModel> {
         guns: m.guns,
         roles: m.roles,
         sink: m.sink,
+        crew: m.crew,
     })
 }
 
@@ -959,6 +967,14 @@ impl World {
     /// Number of distinct models loaded successfully.
     pub fn model_count(&self) -> usize {
         self.models.values().filter(|m| m.is_some()).count()
+    }
+
+    /// The crew sockets of a unit's model (`None` while its model is not loaded).
+    pub fn crew_sockets(&self, unit: &UnitView) -> Option<Arc<crew::CrewSockets>> {
+        match self.models.get(&unit.model) {
+            Some(Some(m)) => Some(m.crew.clone()),
+            _ => None,
+        }
     }
 
     /// The hull shape of a unit: its model's, or the placeholder's.

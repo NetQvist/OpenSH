@@ -244,7 +244,19 @@ fn resolve(
     let charge = energy / ENERGY_PER_CHARGE;
     // A bow takes a share; a side takes it all.
     let share = |bow: f64| if bow > 0.7 { BOW_SHARE } else { 1.0 };
-    let hits = [(a.id, charge * share(bow_a)), (b.id, charge * share(bow_b))];
+    // A boat in a collision with a ship takes the data set's factor on its hull damage
+    // (`Tuning::boat_collision_factor`; the pack's `hsie.ini` (data)).
+    let factor = |me: &Shape, other: &Shape| {
+        if me.submarine && !other.submarine {
+            state.tuning.boat_collision_factor.max(0.0)
+        } else {
+            1.0
+        }
+    };
+    let hits = [
+        (a.id, charge * share(bow_a) * factor(a, b)),
+        (b.id, charge * share(bow_b) * factor(b, a)),
+    ];
     for (k, (id, c)) in hits.into_iter().enumerate() {
         damage::collision_hit(state, id, point, c, k as u64, events);
     }

@@ -5,9 +5,14 @@
 //! frame's origin (the player's start), converts every position with
 //! [`mission_frame_position`], spawns the ships and submarines whose classes load
 //! (`data::load_unit_class`, cached per class name; a missing class skips its units with a
-//! warning) and gives every non-player unit an AI [`Route`].
+//! warning) and gives every non-player unit an AI [`Route`]. Units with a start delay
+//! are spawned dormant (out of play) and the mission's objectives, triggers and events
+//! become the [`script::MissionScript`] in [`SimState::mission`]; [`debrief`] builds the
+//! debriefing from it.
 
+pub mod debrief;
 pub mod mis;
+pub mod script;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -19,7 +24,9 @@ use crate::ai::{Jump, PathEnd, Route, Waypoint};
 use crate::data::{self, DataError, UnitCatalog};
 use crate::physics::{KNOT, Propulsion, ShipParams, SubmarineParams};
 use crate::sea;
+use crate::sensors::daylight::SkyClock;
 use crate::state::{Body, ClassId, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
+use crate::time::{TICKS_PER_SECOND, Tick};
 use crate::weapons::{self, SubmarineFit};
 
 pub use mis::{MisFile, MisUnit};
@@ -68,14 +75,19 @@ pub struct LoadReport {
     pub unsupported: usize,
     /// Units skipped because the mission date lies outside their entry/exit dates.
     pub out_of_service: usize,
-    /// Units skipped because they start delayed (spawned by events; not supported yet).
+    /// Units spawned dormant: they enter after their start delay or when an event spawns
+    /// them (`script`); not counted as skipped.
     pub delayed: usize,
     /// Units dropped by the parser (no class or position).
     pub malformed: usize,
     /// Sections not used, by kind (random groups, triggers, events, ...).
     pub ignored_sections: BTreeMap<String, usize>,
-    /// Objectives parsed (not evaluated yet).
+    /// Objectives parsed.
     pub objectives: usize,
+    /// Triggers parsed.
+    pub triggers: usize,
+    /// Events parsed.
+    pub events: usize,
 }
 
 impl LoadReport {
@@ -84,7 +96,6 @@ impl LoadReport {
         self.missing_classes.values().sum::<usize>()
             + self.unsupported
             + self.out_of_service
-            + self.delayed
             + self.malformed
     }
 }
@@ -105,6 +116,36 @@ pub enum MissionError {
 /// difference; `y` = height).
 pub fn mission_frame_position(origin: WorldPos, long: f64, lat: f64, height: f64) -> DVec3 {
     origin.delta_to(WorldPos::from_mission(long, lat, height))
+}
+
+/// The daylight clock of a mission starting at `start_utc` with its frame's origin at
+/// `origin` under `weather` (`sensors::daylight`); `None` (logged) for an invalid date.
+pub fn sky_clock(
+    start_utc: (i32, u32, u32, u32, u32, u32),
+    origin: WorldPos,
+    weather: &Weather,
+) -> Option<SkyClock> {
+    let clock = SkyClock::from_mission(start_utc, origin, weather.clouds, weather.precip);
+    if clock.is_none() {
+        tracing::warn!(
+            ?start_utc,
+            "invalid mission start: the sensors keep full daylight"
+        );
+    }
+    clock
+}
+
+/// The visibility at sea level (m) under a mission's `weather` in sea type `sea_type`
+/// (snow in the Arctic outside summer) and `month`: `opensh_core::visibility`, the mapping
+/// the renderer draws with. The visual sensors cap every observer's range by it.
+pub fn weather_visibility(weather: &Weather, sea_type: Option<i64>, month: Option<u32>) -> f64 {
+    opensh_core::visibility::mission_visibility_m(
+        weather.fog,
+        weather.precip,
+        weather.wind_speed,
+        sea_type,
+        month,
+    )
 }
 
 /// Loads a single mission by virtual path.
@@ -137,6 +178,14 @@ pub fn load_mission_with(
         .find(|u| u.commander && kind_of_type(u.type_code) == Some(UnitKind::Submarine))
         .map_or(mis::DEFAULT_CREW_RATING, |u| u.crew_rating);
     let date = u32::try_from(file.header.date_code()).unwrap_or(0);
+    if let Some(script) = scenario.state.mission.as_mut() {
+        script.class_tonnage = scenario
+            .state
+            .classes
+            .iter()
+            .map(|c| class_displacement(vfs, catalog, &c.name))
+            .collect();
+    }
     let (guns, air) = catalog.combat_libraries(vfs);
     scenario.state.guns.library = Some(guns);
     scenario.state.air.library = Some(air);
@@ -151,6 +200,17 @@ pub fn load_mission_with(
         "mission loaded"
     );
     Ok(scenario)
+}
+
+/// The cfg `Displacement` (tons) of a unit class, as the career counts it; `None` if the
+/// class file or the key is missing.
+pub fn class_displacement(vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> Option<f64> {
+    let entry = catalog.find(class)?;
+    let bytes = vfs.read(&entry.cfg).ok()?;
+    let ini = opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
+    ini.get("Unit", "Displacement")
+        .and_then(|v| v.trim().replace(',', ".").parse::<f64>().ok())
+        .filter(|t| t.is_finite() && *t > 0.0)
 }
 
 /// The loading steps after spawning, shared by every scenario: the realism switches of
@@ -252,6 +312,8 @@ pub fn build_scenario(
         malformed: file.dropped_units.len(),
         ignored_sections: file.ignored.clone(),
         objectives: file.objectives.len(),
+        triggers: file.triggers.len(),
+        events: file.events.len(),
         ..LoadReport::default()
     };
 
@@ -272,15 +334,22 @@ pub fn build_scenario(
         date: h.date_code(),
         classes: HashMap::new(),
         player_taken: false,
+        hold_delayed: true,
+        dormant: Vec::new(),
+        named: Vec::new(),
     };
 
+    let mut names = script::NameTable::default();
     let groups = file
         .groups
         .iter()
-        .map(|g| (g.units.as_slice(), Some(g.command_index())));
-    let singles = file.units.iter().map(|u| (std::slice::from_ref(u), None));
-    for (units, command) in groups.chain(singles) {
-        spawner.spawn(
+        .map(|g| (g.units.as_slice(), Some(g.command_index()), Some(&g.name)));
+    let singles = file
+        .units
+        .iter()
+        .map(|u| (std::slice::from_ref(u), None, None));
+    for (units, command, group) in groups.chain(singles) {
+        let ids = spawner.spawn(
             &mut state,
             units,
             command,
@@ -288,6 +357,19 @@ pub fn build_scenario(
             &mut load_class,
             &mut load_fit,
         );
+        if let Some(g) = group.filter(|g| !g.is_empty()) {
+            names.groups.entry(g.clone()).or_default().extend(ids);
+        }
+    }
+    for (name, id) in std::mem::take(&mut spawner.named) {
+        names.units.entry(name).or_default().push(id);
+    }
+    let dormant = std::mem::take(&mut spawner.dormant);
+    for d in &dormant {
+        for id in &d.units {
+            state.units[id.index()].alive = false;
+            state.units[id.index()].removed = true;
+        }
     }
 
     state.air.bases = air_bases(origin, file.all_units());
@@ -301,9 +383,22 @@ pub fn build_scenario(
     };
     // The sea from the mission's wind; stock wave keys until `load_mission` reads the data.
     state.sea = sea::Sea::from_weather(&weather, seed, sea::WaveConfig::default());
+    let script = script::MissionScript::new(file, origin, &names, dormant);
+    if !script.report.unknown_kinds.is_empty() || !script.report.unresolved.is_empty() {
+        tracing::warn!(
+            unknown = ?script.report.unknown_kinds,
+            unresolved = ?script.report.unresolved,
+            "mission script: parts not understood"
+        );
+    }
+    state.mission = Some(Box::new(script));
+    let start_utc = (h.year, h.month, h.day, h.hour, h.minute, 0);
+    state.sensors.sky = sky_clock(start_utc, origin, &weather);
+    state.sensors.environment.visibility =
+        weather_visibility(&weather, Some(h.sea_type), Some(h.month));
     Scenario {
         state,
-        start_utc: (h.year, h.month, h.day, h.hour, h.minute, 0),
+        start_utc,
         origin_lat_lon: (geo.lat, geo.lon),
         title: h.title.clone(),
         weather,
@@ -319,6 +414,12 @@ struct Spawner {
     date: i64,
     classes: HashMap<String, Option<ClassId>>,
     player_taken: bool,
+    /// Units with a start delay are spawned and held back (missions); otherwise skipped.
+    hold_delayed: bool,
+    /// Units held back: a group whole (its delay is its command unit's) or one unit.
+    dormant: Vec<script::Dormant>,
+    /// Unit names and the ids they spawned as.
+    named: Vec<(String, UnitId)>,
 }
 
 impl Spawner {
@@ -335,7 +436,11 @@ impl Spawner {
     ) -> Vec<UnitId> {
         let origin = self.origin;
         let leader = command.and_then(|i| units.get(i));
+        // A group waits with its command unit: in the data only the command unit of a
+        // group carries `DelayMin` (27/27 delayed groups, `notes/formats/mis.md`).
+        let group_delay = leader.map(|l| l.delay_min);
         let mut spawned = Vec::new();
+        let mut held: Vec<(UnitId, i64)> = Vec::new();
         // The command unit and the members that keep station on it (`convoy::form`).
         let mut formation: (Option<UnitId>, Vec<UnitId>) = (None, Vec::new());
         for unit in units {
@@ -349,7 +454,13 @@ impl Spawner {
                 report.out_of_service += 1;
                 continue;
             }
-            if unit.delay_min > 0 {
+            // The player's boat never waits.
+            let delay = if unit.commander {
+                0
+            } else {
+                group_delay.unwrap_or(unit.delay_min).max(0)
+            };
+            if delay > 0 && !self.hold_delayed {
                 report.delayed += 1;
                 continue;
             }
@@ -404,8 +515,16 @@ impl Spawner {
             state.units[id.index()].loadout = unit.loadout.clone();
             state.units[id.index()].cargo = unit.cargo_int;
             crate::asw::set_crew_rating(state, id, unit.crew_rating);
-            report.spawned += 1;
+            if delay > 0 {
+                report.delayed += 1;
+                held.push((id, delay));
+            } else {
+                report.spawned += 1;
+            }
             spawned.push(id);
+            if !unit.name.is_empty() {
+                self.named.push((unit.name.clone(), id));
+            }
             if player {
                 continue;
             }
@@ -437,9 +556,42 @@ impl Spawner {
             }
             state.ai.set_route(id, route);
         }
-        if let (Some(l), ids) = formation {
-            let date = u32::try_from(self.date).unwrap_or(0);
-            crate::convoy::form(state, &ids, l, date);
+        // A held-back group forms its convoy when it enters (a formation of units out of
+        // play would count them lost at once).
+        let date = u32::try_from(self.date).unwrap_or(0);
+        let convoy = match formation {
+            (Some(l), ids) if held.is_empty() => {
+                crate::convoy::form(state, &ids, l, date);
+                None
+            }
+            (Some(l), ids) => Some((ids, l, date)),
+            _ => None,
+        };
+        let at = |minutes: i64| {
+            Tick(
+                u64::try_from(minutes)
+                    .unwrap_or(0)
+                    .saturating_mul(60 * u64::from(TICKS_PER_SECOND)),
+            )
+        };
+        if leader.is_some() {
+            if let Some(&(_, delay)) = held.first() {
+                self.dormant.push(script::Dormant {
+                    units: held.iter().map(|(id, _)| *id).collect(),
+                    at: at(delay),
+                    woken: false,
+                    convoy,
+                });
+            }
+        } else {
+            for (id, delay) in held {
+                self.dormant.push(script::Dormant {
+                    units: vec![id],
+                    at: at(delay),
+                    woken: false,
+                    convoy: None,
+                });
+            }
         }
         spawned
     }
@@ -469,6 +621,9 @@ pub fn spawn_group(
             .map(|(i, c)| (c.name.clone(), Some(ClassId(i as u32))))
             .collect(),
         player_taken: true,
+        hold_delayed: false,
+        dormant: Vec::new(),
+        named: Vec::new(),
     };
     let year = i32::try_from(date / 10_000).unwrap_or(0);
     let mut report = LoadReport::default();
@@ -714,6 +869,9 @@ pub(crate) fn slice_units(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError
         .set_route(merchant, Route::new(vec![Waypoint::new(far, speed)], speed));
     report.spawned = 2;
     state.sea = sea::Sea::from_weather(&SLICE_WEATHER, seed, sea::WaveConfig::load(vfs));
+    state.sensors.sky = sky_clock(SLICE_START_UTC, origin, &SLICE_WEATHER);
+    state.sensors.environment.visibility =
+        weather_visibility(&SLICE_WEATHER, None, Some(SLICE_START_UTC.1));
 
     Ok(Scenario {
         state,

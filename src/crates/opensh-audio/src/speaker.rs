@@ -293,6 +293,36 @@ impl Default for SpeechSettings {
     }
 }
 
+/// One voice line of an utterance: (file, start offset in seconds, length in seconds,
+/// recording).
+pub type SpokenPart = (String, f64, f64, Arc<PcmBuffer>);
+
+/// An utterance being said, for animating the speaker ([`SpeechPlayer::utterances`]).
+#[derive(Debug, Clone)]
+pub struct Utterance {
+    /// The speaker.
+    pub speaker: u32,
+    /// Player clock time it started.
+    pub start: f64,
+    /// Its voice lines: (file, start offset in seconds, length in seconds, recording).
+    pub parts: Vec<SpokenPart>,
+}
+
+impl Utterance {
+    /// Total length (seconds).
+    pub fn duration(&self) -> f64 {
+        self.parts.last().map_or(0.0, |p| p.1 + p.2)
+    }
+
+    /// The voice line playing `t` seconds into the utterance and the time into it.
+    pub fn part_at(&self, t: f64) -> Option<(&SpokenPart, f64)> {
+        self.parts
+            .iter()
+            .find(|p| t >= p.1 && t < p.1 + p.2)
+            .map(|p| (p, t - p.1))
+    }
+}
+
 /// Filtered recordings kept for the intercom.
 const FILTER_CACHE: usize = 64;
 
@@ -304,6 +334,8 @@ pub struct SpeechPlayer {
     clock: f64,
     /// Token → its voices and channel.
     voices: HashMap<u64, (Vec<VoiceId>, Channel)>,
+    /// Token → what it says (for the speakers' mouths).
+    said: HashMap<u64, Utterance>,
     filtered: HashMap<String, Arc<PcmBuffer>>,
 }
 
@@ -362,9 +394,11 @@ impl SpeechPlayer {
         let now = self.clock;
         let live: Vec<u64> = self.queue.active().iter().map(|a| a.token).collect();
         self.voices.retain(|t, _| live.contains(t));
+        self.said.retain(|t, _| live.contains(t));
         for action in self.queue.poll(now) {
             match action {
                 Action::Interrupt { token } => {
+                    self.said.remove(&token);
                     if let Some((ids, _)) = self.voices.remove(&token) {
                         for id in ids {
                             audio.stop(id, self.settings.interrupt_fade);
@@ -372,22 +406,44 @@ impl SpeechPlayer {
                     }
                 }
                 Action::Start { token, request } => {
-                    let (ids, seconds) = self.start(audio, &request);
+                    let (ids, seconds, parts) = self.start(audio, &request);
                     if ids.is_empty() {
                         self.queue.finish(token);
                     } else {
                         self.queue.set_duration(token, seconds, now);
                         self.voices.insert(token, (ids, request.channel));
+                        self.said.insert(
+                            token,
+                            Utterance {
+                                speaker: request.speaker,
+                                start: now,
+                                parts,
+                            },
+                        );
                     }
                 }
             }
         }
     }
 
-    /// Plays the files of a request back to back; the voices and the total length.
-    fn start(&mut self, audio: &mut Audio, request: &SpeechRequest) -> (Vec<VoiceId>, f64) {
+    /// The utterances being said now (each until its last voice line has played).
+    pub fn utterances(&self) -> impl Iterator<Item = &Utterance> + '_ {
+        let now = self.clock;
+        self.said
+            .values()
+            .filter(move |u| now >= u.start && now < u.start + u.duration())
+    }
+
+    /// Plays the files of a request back to back; the voices, the total length and the
+    /// voice lines (file, offset, length, recording).
+    fn start(
+        &mut self,
+        audio: &mut Audio,
+        request: &SpeechRequest,
+    ) -> (Vec<VoiceId>, f64, Vec<SpokenPart>) {
         let gain = self.gain(request.channel);
         let mut ids = Vec::new();
+        let mut parts = Vec::new();
         let mut offset = 0.0f64;
         for f in &request.files {
             let buffer = match audio.bank().file_buffer(f) {
@@ -402,6 +458,7 @@ impl SpeechPlayer {
                 Channel::Intercom => self.filtered(f, &buffer),
             };
             let seconds = buffer.duration();
+            parts.push((f.clone(), offset, seconds, buffer.clone()));
             let params = PlayParams {
                 volume: gain,
                 delay: Some(offset as f32),
@@ -414,7 +471,7 @@ impl SpeechPlayer {
             }
             offset += seconds;
         }
-        (ids, offset)
+        (ids, offset, parts)
     }
 
     fn filtered(&mut self, path: &str, buffer: &PcmBuffer) -> Arc<PcmBuffer> {
@@ -438,6 +495,7 @@ impl SpeechPlayer {
             }
         }
         self.voices.clear();
+        self.said.clear();
         self.queue.clear();
     }
 

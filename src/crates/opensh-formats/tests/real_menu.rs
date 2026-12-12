@@ -3,37 +3,13 @@
 //! real_menu`. Expected counts come from `notes/formats/menu-ini.md`.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
 
 use opensh_formats::menu::{ItemId, ItemKind, MenuLayout, StringTable};
 use opensh_formats::tga;
+use opensh_testkit::data_sets;
 use opensh_vfs::Vfs;
 
 const LAYOUT: &str = "data/Menu/menu_1024_768.ini";
-
-/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 fn layout(vfs: &Vfs) -> MenuLayout {
     MenuLayout::parse(&vfs.read(LAYOUT).expect("layout file"))

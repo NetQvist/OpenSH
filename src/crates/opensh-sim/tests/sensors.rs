@@ -3,9 +3,11 @@
 use glam::DVec3;
 use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
 use opensh_sim::sensors::SensorEnvironment;
+use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
-    Body, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId, UnitKind, step,
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId,
+    UnitKind, step,
 };
 
 /// A surfaced or submerged boat at the origin and a stopped small merchant `range` metres
@@ -140,12 +142,30 @@ fn contact_lost_after_decay_and_reacquired_quickly() {
 
 #[test]
 fn periscope_rule() {
-    // At periscope depth (reference point 6 m down: keel 11.8 m) the boat sees the ship.
+    // At periscope depth (reference point 6 m down: keel 11.8 m) with the periscope down the
+    // boat is blind.
     let (mut state, boat, merchant) = scenario(3000.0, 6.0);
     let mut events = Vec::new();
     run(&mut state, 120.0, &mut events);
+    assert!(
+        first(&events, true, boat, merchant).is_none(),
+        "periscope down"
+    );
+    // Raised, the boat sees the ship...
+    step(
+        &mut state,
+        &[Order {
+            unit: boat,
+            command: Command::Periscope {
+                scope: Scope::Attack,
+                extension: 1.0,
+            },
+        }],
+        &mut events,
+    );
+    run(&mut state, 120.0, &mut events);
     assert!(state.sensors.holds(boat, merchant), "periscope sees");
-    // ...but the ship does not see the submerged boat.
+    // ...but the ship does not see the still periscope 3 km off.
     assert!(!state.sensors.holds(merchant, boat));
     // Deep, the boat sees nothing.
     let (mut state, boat, merchant) = scenario(3000.0, 30.0);
@@ -196,5 +216,13 @@ fn real_sensors_visual_config() {
             assert_eq!(c, VisualConfig::default());
         }
         assert!(c.detection_time > 0.0 && c.contact_decay > 0.0);
+        // The sensor libraries: the boats' `Periscope` range, the AI's lowest target.
+        let (range, min_height) = match label {
+            "gwx" => (5000.0, 0.1),
+            "oae" => (6000.0, 0.1),
+            _ => (6000.0, 0.0),
+        };
+        assert_eq!(c.periscope_range, range, "{label}");
+        assert!((c.ai_min_height - min_height).abs() < 1e-6, "{label}");
     }
 }

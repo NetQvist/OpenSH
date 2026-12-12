@@ -366,6 +366,10 @@ fn real_map_observed_bight() {
     let Some((_vfs, mut session, mut map)) = setup() else {
         return;
     };
+    if map.settings().nav.resolution.0 != 1024.0 {
+        eprintln!("the observation's 1024-wide layout is the stock one; skipped");
+        return;
+    }
     run(&mut session, &mut map, 1, vec![]);
     let frame = MapFrame::new(session.info.origin_lat_lon);
     let screen = DVec2::new(1024.0, 768.0);
@@ -437,9 +441,30 @@ fn real_map_observed_bight() {
             );
         }
     }
-    let dir = "map2";
+    // The chart's layout rectangle at 1024 x 768 (the stock `Resolution` 1024 x 656 from the
+    // top left: the boat at its centre (512, 328) as observed; the page frame hides the
+    // edges), the page's own tool drawer standing in for the strip.
+    map.set_page(Some(&opensh_ui::hud::MapView {
+        chart: opensh_ui::tree::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1024.0,
+            h: 656.0,
+        },
+        tools: vec![("Zoom in".to_string(), None)],
+    }));
+    let dir = "navmap3";
     std::fs::create_dir_all(out_dir().join(dir)).unwrap();
+    let shot = |map: &mut MapState, snap: &Snapshot, name: &str| {
+        let start = Instant::now();
+        let (image, complete) = map.draw(snap, &session.info, 1024, 768, None).unwrap();
+        assert!(complete);
+        let path = out_dir().join(dir).join(format!("ours_{name}.jpg"));
+        save_image(&path, &image).unwrap();
+        println!("{name}: drawn in {:.2?}", start.elapsed());
+    };
     for (zoom, name) in [
+        (40000.0, "z0"),
         (10000.0, "z1"),
         (2000.0, "z2"),
         (500.0, "z3"),
@@ -448,69 +473,93 @@ fn real_map_observed_bight() {
         (5.0, "z6"),
     ] {
         place(&mut map, zoom);
-        shoot_snap(
-            &session,
-            &mut map,
-            &snap,
-            &format!("{dir}/ours_{name}.jpg"),
-            (1024, 768),
-        );
+        shot(&mut map, &snap, name);
     }
-    // The tools at the 5000 M scale, as in the shots.
-    place(&mut map, 20.0);
     let at = |dx: f64, dy: f64| DVec2::new(512.0 + dx, 328.0 + dy);
-    // Ruler: a drag; the drawing stays, the tool stays in hand.
+    let abs = |x: f64, y: f64| DVec2::new(x, y);
+    // Ruler (50 km scale): a drag from the boat; after the release the far end keeps
+    // following the cursor (observed) and the drawing is not finished.
+    place(&mut map, 200.0);
     map.tool_named("Ruler").unwrap();
-    map.mouse_down(Left, at(-300.0, -150.0));
-    map.mouse_move(at(-200.0, -100.0));
-    map.mouse_up(Left, at(-100.0, -50.0));
+    map.mouse_down(Left, at(0.0, 0.0));
+    map.mouse_move(abs(600.0, 270.0));
+    map.mouse_up(Left, abs(700.0, 218.0));
+    assert!(map.drawings.is_empty(), "the ruler is still being drawn");
+    assert_eq!(map.tools.pending.len(), 1);
+    map.mouse_move(abs(710.0, 222.0));
+    shot(&mut map, &snap, "t1");
+    // A click ends it; the line stays.
+    map.mouse_down(Left, abs(710.0, 222.0));
+    map.mouse_up(Left, abs(710.0, 222.0));
     assert!(matches!(map.drawings.last(), Some(Drawing::Ruler(..))));
-    assert_eq!(map.tools.tool, Tool::Ruler);
-    // Dividers: a drag from the centre.
+    // Dividers (13 km scale): a drag from the centre.
+    place(&mut map, 50.0);
+    map.clear_map();
     map.tool_named("Compass").unwrap();
-    map.mouse_down(Left, at(-250.0, 100.0));
-    map.mouse_move(at(-200.0, 120.0));
-    map.mouse_up(Left, at(-150.0, 150.0));
+    map.mouse_down(Left, abs(300.0, 449.0));
+    map.mouse_move(abs(340.0, 425.0));
+    map.mouse_up(Left, abs(381.0, 401.0));
     assert!(matches!(map.drawings.last(), Some(Drawing::Circle(..))));
-    // Protractor: three clicks.
+    shot(&mut map, &snap, "t2");
+    // Protractor (5000 M): three clicks.
+    place(&mut map, 20.0);
+    map.clear_map();
     map.tool_named("Protractor").unwrap();
-    for (dx, dy) in [(-64.0, -129.0), (-212.0, -129.0), (-112.0, -228.0)] {
-        map.mouse_down(Left, at(dx, dy));
-        map.mouse_up(Left, at(dx, dy));
+    for (x, y) in [(450.0, 198.0), (300.0, 199.0), (402.0, 100.0)] {
+        map.mouse_down(Left, abs(x, y));
+        map.mouse_up(Left, abs(x, y));
     }
     assert!(matches!(map.drawings.last(), Some(Drawing::Protractor(..))));
-    // Marker.
-    map.tool_named("Marker").unwrap();
-    map.mouse_down(Left, at(288.0, 170.0));
-    map.mouse_up(Left, at(288.0, 170.0));
-    assert!(matches!(map.drawings.last(), Some(Drawing::Mark(..))));
-    // The right click puts the tool down.
-    map.mouse_down(Right, at(0.0, 0.0));
-    assert_eq!(map.tools.tool, Tool::Pan);
-    shoot_snap(
-        &session,
-        &mut map,
-        &snap,
-        &format!("{dir}/ours_tools.jpg"),
-        (1024, 768),
-    );
-    // A course of three waypoints north-east of the boat, the last one still being laid.
-    map.clear_map();
+    shot(&mut map, &snap, "t3");
+    // Markers: a click, and a drag that leaves the mark where it ends (no panning); the
+    // eraser takes a mark with a click on it, not with a drag over it.
     place(&mut map, 500.0);
-    map.tool_named("Plot course").unwrap();
-    for (dx, dy) in [(150.0, -120.0), (300.0, -60.0), (380.0, 60.0)] {
-        map.mouse_down(Left, at(dx, dy));
-        map.mouse_up(Left, at(dx, dy));
+    map.clear_map();
+    map.tool_named("Marker").unwrap();
+    let centre_before = map.nav.centre;
+    for (x, y) in [(150.0, 83.0), (150.0, 140.0)] {
+        map.mouse_down(Left, abs(x, y));
+        map.mouse_up(Left, abs(x, y));
     }
-    map.mouse_move(at(390.0, 70.0));
-    shoot_snap(
-        &session,
-        &mut map,
-        &snap,
-        &format!("{dir}/ours_w1.jpg"),
-        (1024, 768),
+    map.mouse_down(Left, abs(150.0, 180.0));
+    map.mouse_move(abs(150.0, 200.0));
+    map.mouse_up(Left, abs(150.0, 208.0));
+    assert_eq!(map.drawings.len(), 3);
+    assert_eq!(map.nav.centre, centre_before, "a tool in hand never pans");
+    assert!(
+        matches!(map.drawings[2], Drawing::Mark(f) if (map.nav.to_screen(f.pos, screen) - abs(150.0, 208.0)).length() < 2.0),
+        "the dragged mark stands where the drag ended"
     );
-    let out = map.mouse_down(Right, at(390.0, 70.0));
+    shot(&mut map, &snap, "t4");
+    map.tool_named("Eraser").unwrap();
+    map.mouse_down(Left, abs(150.0, 100.0));
+    map.mouse_move(abs(150.0, 140.0));
+    map.mouse_up(Left, abs(150.0, 170.0));
+    assert_eq!(
+        map.drawings.len(),
+        3,
+        "a drag across a mark removes nothing"
+    );
+    map.mouse_down(Left, abs(150.0, 140.0));
+    map.mouse_up(Left, abs(150.0, 140.0));
+    assert_eq!(map.drawings.len(), 2, "a click on a mark removes it");
+    map.tool_named("Clear map").unwrap();
+    assert!(map.drawings.is_empty());
+    // Plotting a course (250 M scale), the last waypoint still being laid.
+    map.clear_map();
+    place(&mut map, 1.0);
+    map.tool_named("Plot course").unwrap();
+    for (x, y) in [
+        (512.0, 322.0),
+        (612.0, 244.0),
+        (762.0, 244.0),
+        (860.0, 342.0),
+    ] {
+        map.mouse_down(Left, abs(x, y));
+        map.mouse_up(Left, abs(x, y));
+    }
+    shot(&mut map, &snap, "w1");
+    let out = map.mouse_down(Right, abs(860.0, 342.0));
     assert!(
         out.reports.iter().any(|r| r.contains("Following")),
         "{out:?}"
@@ -527,14 +576,8 @@ fn real_map_observed_bight() {
     map.mouse_move(s + DVec2::new(40.0, 25.0));
     map.mouse_up(Left, s + DVec2::new(40.0, 25.0));
     assert_eq!(map.course.waypoints[1], wp);
-    place(&mut map, 500.0);
-    shoot_snap(
-        &session,
-        &mut map,
-        &snap,
-        &format!("{dir}/ours_w2.jpg"),
-        (1024, 768),
-    );
+    place(&mut map, 1.0);
+    shot(&mut map, &snap, "w2");
 }
 
 fn size() -> DVec2 {

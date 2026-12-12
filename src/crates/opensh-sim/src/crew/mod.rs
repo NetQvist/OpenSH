@@ -298,6 +298,22 @@ impl EfficiencyLevel {
     }
 }
 
+impl EfficiencyLevel {
+    /// Speed of the torpedo room's reloads and transfers relative to a High crew (the work
+    /// times are the fresh-crew times): None 0, Minimal 1/3, Normal 2/3, High 1. *(Fitted:
+    /// the owner, 2026-12-12, from play: fresh crew 8 min, a tired room 12, a badly
+    /// undermanned one 24 with realistic reload on; and the observation of 120 s at the
+    /// default crew with it off, a fresh crew taking 80 s.)*
+    pub fn reload_speed(self) -> f64 {
+        match self {
+            EfficiencyLevel::None => 0.0,
+            EfficiencyLevel::Minimal => 1.0 / 3.0,
+            EfficiencyLevel::Normal => 2.0 / 3.0,
+            EfficiencyLevel::High => 1.0,
+        }
+    }
+}
+
 /// A boat system whose performance depends on a compartment's crew.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum System {
@@ -398,8 +414,13 @@ pub enum CrewRefusal {
     AlreadyInQuarters,
     /// "Cannot assign crew to tower deck or guns compartments when submerged."
     Submerged,
-    /// "Cannot man the guns while in rough waters!"
+    /// "Cannot man the guns while in rough waters!" (moving men to the guns on the crew
+    /// page).
     RoughWater,
+    /// "Cannot man the deck gun! Sea is too rough, sir!" (the order to man the deck gun).
+    DeckGunRoughSea,
+    /// "Cannot man the flak gun! Sea is too rough, sir!" (the order to man the flak).
+    FlakRoughSea,
     /// "Not possible to have crew in Tower Deck and in Guns compartment!"
     WatchAndGuns,
     /// "Cannot bury crew while submerged!"
@@ -450,6 +471,8 @@ pub struct Crew {
     torpedoes: Vec<UnitId>,
     hit: Vec<UnitId>,
     last_refusal: Option<CrewRefusal>,
+    /// Effect sum of each compartment's starting crew, fresh and healthy ([`Crew::strength`]).
+    full: [f64; COMPARTMENTS],
 }
 
 impl Crew {
@@ -472,6 +495,7 @@ impl Crew {
             torpedoes: Vec::new(),
             hit: Vec::new(),
             last_refusal: None,
+            full: [0.0; COMPARTMENTS],
         };
         for entry in roster {
             if entry.compartment < 0 {
@@ -497,7 +521,35 @@ impl Crew {
         crew.guns_manned =
             crew.status(Compartment::DeckGun).men + crew.status(Compartment::Flak).men > 0;
         crew.recompute();
+        for m in &crew.members {
+            if let Some(c) = m.compartment {
+                let fresh = CrewMember {
+                    fatigue: crew.rules.rank(m.grade).fatigue_min,
+                    health: Health::Healthy,
+                    ..m.clone()
+                };
+                crew.full[c.id()] += crew.effect(&fresh, c);
+            }
+        }
         crew
+    }
+
+    /// Strength of a compartment's crew against its full fresh crew, for work that scales
+    /// in proportion (repairs, `damage::repair`): the men's effect now (fatigue, morale,
+    /// wounds, deaths and moves count) over the effect of the men placed there at the start,
+    /// fresh and healthy; a compartment manned by nobody at the start is measured against
+    /// its slots filled with unit-effect men. 0 = unmanned. Can exceed 1 with extra men.
+    pub fn strength(&self, c: Compartment) -> f64 {
+        let reference = if self.full[c.id()] > 0.0 {
+            self.full[c.id()]
+        } else {
+            f64::from(self.layout.capacity(c))
+        };
+        if reference > 0.0 {
+            (self.status(c).effect / reference).max(0.0)
+        } else {
+            0.0
+        }
     }
 
     /// Cached state of a compartment.
@@ -679,6 +731,23 @@ pub fn efficiency(state: &SimState, unit: UnitId, system: System) -> f64 {
         return 1.0;
     }
     crew.factor(c)
+}
+
+/// Speed of a torpedo-room system (reload) of the unit's crew: see
+/// [`EfficiencyLevel::reload_speed`]; 1.0 for a unit without a crew.
+pub fn reload_speed(state: &SimState, unit: UnitId, system: System) -> f64 {
+    let Some(crew) = state.crew.get(unit) else {
+        return 1.0;
+    };
+    let surfaced = state
+        .bodies
+        .get(unit.index())
+        .is_none_or(SubmarineParams::surfaced);
+    let c = system.compartment(surfaced);
+    if !crew.layout.has(c) {
+        return 1.0;
+    }
+    crew.status(c).level.reload_speed()
 }
 
 /// Applies a crew order to a unit's crew, between ticks (the refusal is also kept for the

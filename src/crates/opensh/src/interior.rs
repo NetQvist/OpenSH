@@ -16,6 +16,7 @@
 
 use anyhow::{Context, Result, bail};
 use opensh_assets::AssetCache;
+use opensh_assets::crew::{self, CrewKit, CrewSet};
 use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room};
 use opensh_render::{
     Camera, DrawInstance, InteriorCamera, InteriorInput, InteriorView, Lighting, Renderer,
@@ -51,6 +52,9 @@ const ZOOM_PER_NOTCH: f32 = 1.1;
 /// Highest shaft revolutions (per minute) at flank speed. *Historical* (the Type VII's
 /// diesels ran at about 470 rpm).
 const MAX_RPM: f32 = 470.0;
+/// Full HP air on the command room's compressed-air dial (kg/cm²; the type-7 room's dial
+/// `RealVal` 0–200, `notes/formats/interior.md`).
+const INTERIOR_AIR_SCALE: f32 = 200.0;
 
 /// The place a `--station` name shows (`command-room`, `command-aft`, `radio-room`).
 pub fn place_of_station(name: &str) -> Option<Place> {
@@ -104,6 +108,8 @@ struct Loaded {
 #[derive(Default)]
 pub struct Interiors {
     cache: AssetCache,
+    /// Crew parts, figures and baked clips (kept between rooms).
+    kit: CrewKit,
     loaded: Option<Loaded>,
     place: Option<Place>,
 }
@@ -168,8 +174,10 @@ impl Interiors {
                 let start = std::time::Instant::now();
                 let data = Interior::load(vfs, &mut self.cache, boat, room)
                     .with_context(|| format!("loading the type {boat} {room:?} room"))?;
-                let (view, scene) = InteriorView::new(data);
+                let crew = self.crew(vfs, boat, &data);
+                let (mut view, scene) = InteriorView::with_crew(data, crew);
                 let uploaded = renderer.upload_scene(&scene)?;
+                view.bind_crew(&uploaded);
                 let instances = uploaded.instances.clone();
                 tracing::info!(
                     "interior: type {boat} {room:?} loaded in {:.2?}",
@@ -203,6 +211,26 @@ impl Interiors {
         bail!("type {boat}: no eye point for {place:?}")
     }
 
+    /// The crew figures of a room: every station manned, the men from the type's first
+    /// roster (`documentation/animation.md`, "Crew figures"; the simulation's crew has no
+    /// looks, so the roster's are used).
+    fn crew(&mut self, vfs: &Vfs, boat: &str, room: &Interior) -> CrewSet {
+        let roster = crew::roster_label(boat)
+            .map(|l| crew::read_roster(vfs, &crew::roster_path(l, 1)))
+            .unwrap_or_default();
+        let set = self
+            .kit
+            .crew_for(vfs, &mut self.cache, &room.model, &roster, |s| {
+                s.station.interior()
+            });
+        tracing::info!(
+            "interior crew: {} figures, crew assets {:.1} MB",
+            set.figures.len(),
+            self.kit.bytes() as f64 / 1e6
+        );
+        set
+    }
+
     /// Leaves the interior (the room stays loaded for a quick return).
     pub fn leave(&mut self, renderer: &mut Renderer) {
         if self.place.take().is_some() {
@@ -233,8 +261,16 @@ impl Interiors {
         }
     }
 
-    /// Prepares the frame: gauges, hull attitude, night; sets the renderer's interior mode.
-    /// `None` when no interior is shown.
+    /// What the room's crew reacts to from the next frame on
+    /// (`crate::world::crew::Crews::frame_cues`).
+    pub fn set_crew_cues(&mut self, cues: opensh_assets::crew::CrewCues) {
+        if let Some(l) = self.loaded.as_mut() {
+            l.view.set_crew_cues(cues);
+        }
+    }
+
+    /// Prepares the frame: gauges, hull attitude, night; sets the renderer's interior mode
+    /// and writes the crew's bodies and faces. `None` when no interior is shown.
     pub fn frame(
         &mut self,
         renderer: &mut Renderer,
@@ -257,6 +293,7 @@ impl Interiors {
             &mut l.instances,
         );
         renderer.set_interior(Some(&p.frame()));
+        l.view.flush_crew(renderer);
         Some((
             InteriorFrame {
                 camera: p.camera,
@@ -331,9 +368,9 @@ pub fn gauges(p: &PlayerView, boat: Option<&UnitView>, clock_hours: f64) -> Inte
         course_deg: boat.map_or(0.0, |b| b.heading.to_degrees().rem_euclid(360.0) as f32),
         telegraph: [step, step],
         battery: p.battery.clamp(0.0, 1.0) as f32,
-        compressed_air: 200.0,
-        co2: 0.0,
-        fuel: 1.0,
+        compressed_air: p.supplies.map_or(1.0, |s| s.compressed_air) as f32 * INTERIOR_AIR_SCALE,
+        co2: p.supplies.map_or(0.0, |s| s.air_gauge) as f32,
+        fuel: p.supplies.map_or(1.0, |s| s.fuel) as f32,
         under_keel_m: p.depth_under_keel.map_or(500.0, |d| d.max(0.0) as f32),
         clock_hours: clock_hours.rem_euclid(24.0) as f32,
         tube_switches: switches,

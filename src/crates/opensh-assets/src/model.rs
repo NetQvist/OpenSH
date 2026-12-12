@@ -19,6 +19,7 @@ use opensh_vfs::Vfs;
 
 use crate::AssetError;
 use crate::anim::{self, Clip, ClipBinding, Driver};
+use crate::crew::CrewSocket;
 use crate::frame;
 use crate::lru::ByteLru;
 use crate::textures::{TextureAsset, TextureLibrary};
@@ -201,6 +202,9 @@ pub struct Model {
     pub funnels: Vec<Funnel>,
     /// Gun mounts that train and elevate (units with gun equipment; empty otherwise).
     pub turrets: Vec<Turret>,
+    /// Crew sockets (`DMY_Soclu…` nodes with their station graph or driver clip;
+    /// [`crate::crew`]).
+    pub crew_sockets: Vec<CrewSocket>,
 }
 
 impl Model {
@@ -665,6 +669,9 @@ impl<'a> ModelBuilder<'a> {
                 });
             }
         }
+        if let Some(socket) = CrewSocket::from_scene(index, &name, &mut scene.controllers_of(id)) {
+            self.model.crew_sockets.push(socket);
+        }
         // The visible flag hides the node's own mesh only, not its subtree: ships keep their
         // superstructure under hidden fore/aft hull halves (`dat.md`, "Assembling a unit").
         let visible = node.visible;
@@ -1101,7 +1108,7 @@ pub fn build_mesh(
 /// Per-position normals: angle-weighted average of the outward unit face normals of all
 /// faces using the position index (`dat.md`, "Smoothing"). Engine frame: the outward normal
 /// of a face is `(v1 − v0) × (v2 − v0)`.
-fn angle_weighted_normals(positions: &[Vec3], mesh: &Mesh) -> Vec<Vec3> {
+pub(crate) fn angle_weighted_normals(positions: &[Vec3], mesh: &Mesh) -> Vec<Vec3> {
     let mut acc = vec![Vec3::ZERO; positions.len()];
     for f in &mesh.faces {
         let idx = f.positions.map(|i| i as usize);

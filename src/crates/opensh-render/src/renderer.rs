@@ -856,6 +856,26 @@ impl Renderer {
         Ok(self.add_mesh_raw(&mesh.label, &interleave(mesh), &mesh.indices, mesh.bounds()))
     }
 
+    /// Rewrites the vertices of an uploaded mesh (animated meshes: crew bodies and faces).
+    /// The mesh must have as many vertices as when it was uploaded; its indices stay.
+    /// `false` for a stale handle, a different vertex count or invalid data.
+    pub fn write_mesh(&mut self, h: MeshHandle, mesh: &MeshData) -> bool {
+        if mesh.validate().is_err() {
+            return false;
+        }
+        let Some(gpu) = self.meshes.get_mut(h) else {
+            return false;
+        };
+        let vertices = interleave(mesh);
+        let bytes: &[u8] = bytemuck::cast_slice(&vertices);
+        if bytes.len() as u64 != gpu.vertices.size() {
+            return false;
+        }
+        self.ctx.queue.write_buffer(&gpu.vertices, 0, bytes);
+        gpu.bounds = mesh.bounds();
+        true
+    }
+
     fn add_mesh_raw(
         &mut self,
         label: &str,
@@ -867,7 +887,8 @@ impl Renderer {
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),
             contents: bytemuck::cast_slice(vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            // COPY_DST: animated meshes are rewritten in place (`write_mesh`).
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),
@@ -1568,6 +1589,7 @@ impl Renderer {
             frame_uniforms.water[1] = 1.0;
             frame_uniforms.water[2] = level;
         }
+        frame_uniforms.set_water_optics(&self.ocean.look().underwater);
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
         self.shadow.write_cascades(queue, &cascades);
         let auto_exposure = self.exposure.is_auto() && view.is_none_or(|v| v.metered);

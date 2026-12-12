@@ -9,13 +9,13 @@ use opensh_sim::crew::{
     BoatLayout, Compartment, Crew, CrewCommand, CrewMember, CrewRefusal, CrewRules, CrewType,
     EfficiencyRow, FatigueRates, RankParams,
 };
-use opensh_sim::damage::repair::{self, REPAIR_UNIT};
+use opensh_sim::damage::repair;
 use opensh_sim::damage::{BoatSystem, FloodLevel, SystemStatus};
 use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
-    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId,
-    UnitKind, step,
+    Body, Command, EngineOrder, Order, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass,
+    UnitId, UnitKind, step,
 };
 
 /// A Type VIIC-like boat.
@@ -185,8 +185,15 @@ impl World {
     /// A depth charge `range` m to the side of the boat, set to its depth.
     fn near_miss(&mut self, range: f64) {
         let boat = self.state.bodies[self.boat.index()].position;
+        // The stock charge at its mean effect (200 of 170–230), so runs differ only by
+        // distance.
         let params = DepthChargeParams {
             depth_precision: 0.0,
+            damage: opensh_sim::guns::AmmoDamage {
+                min_effect: 200.0,
+                max_effect: 200.0,
+                ..asw::STOCK_DEPTH_CHARGE_DAMAGE
+            },
             ..DepthChargeParams::default()
         };
         let mut ev = Vec::new();
@@ -226,7 +233,8 @@ fn seal_after_near_miss(team: bool) -> (Option<f64>, World) {
             None
         );
     }
-    w.near_miss(22.0);
+    // About 9 m from the hull: inside the depth charge's reach, short of serious damage.
+    w.near_miss(12.0);
     let start = w.state.tick.seconds();
     // The charge sinks and explodes.
     let mut hit = false;
@@ -276,6 +284,61 @@ fn a_near_miss_opens_leaks_that_the_team_seals_first() {
     let (local, _) = seal_after_near_miss(false);
     eprintln!("without the team: {local:?} s");
     assert!(local.is_none_or(|l| l > team * 1.3), "{local:?} vs {team}");
+}
+
+/// `n` depth charges `distance` m from the side of the hull of a boat at 60 m, one a
+/// second; (alive ten minutes later, integrity after the last, leak events).
+fn charges_at(distance: f64, n: usize) -> (bool, f64, usize) {
+    let mut w = World::new(60.0);
+    w.run(5.0);
+    let beam = 6.2;
+    // All launched before the first goes off (they sink for 20 s), so each meets the boat
+    // at the depth it was set to.
+    for _ in 0..n {
+        w.near_miss(distance + beam / 2.0);
+        w.run(1.0);
+    }
+    w.run(30.0);
+    // The captain gets way on and surfaces: a badly damaged hull no longer holds the depth
+    // it was hit at (`DamageState::crush_depth`).
+    w.order(Command::Telegraph(EngineOrder::Standard));
+    w.order(Command::Depth(0.0));
+    let structure = w
+        .state
+        .damage
+        .compartment_views(w.boat)
+        .iter()
+        .map(|c| 1.0 - c.damage)
+        .fold(1.0, f64::min);
+    let integrity = w.state.damage.integrity(w.boat);
+    w.run(600.0);
+    let leaks = w.count(|k| matches!(k, SimEventKind::Leak { .. }));
+    eprintln!(
+        "{n} at {distance} m: integrity {integrity:.2} after the last, weakest compartment \
+         {structure:.2}, {leaks} leaks; alive 10 min later {}",
+        w.state.units[w.boat.index()].alive
+    );
+    (w.state.units[w.boat.index()].alive, integrity, leaks)
+}
+
+/// Depth charges against a boat (the owner, 2026-12-12): one within about 4–5 m takes
+/// about 170–230 of a hull's 250 points and two lose the boat; three at 8 m finish it;
+/// a dozen at 20 m leave it untouched.
+#[test]
+fn depth_charges_by_distance() {
+    let (one_close_alive, one_close, _) = charges_at(4.5, 1);
+    assert!(
+        one_close_alive && (0.05..=0.35).contains(&one_close),
+        "{one_close}"
+    );
+    let (two_close_alive, ..) = charges_at(4.5, 2);
+    assert!(!two_close_alive, "two charges at 4.5 m lose the boat");
+    let (two_at_8_alive, two_at_8, _) = charges_at(8.0, 2);
+    assert!(two_at_8_alive && two_at_8 > 0.0, "{two_at_8}");
+    let (three_at_8_alive, ..) = charges_at(8.0, 3);
+    assert!(!three_at_8_alive, "three charges at 8 m finish the boat");
+    let (alive, far, leaks) = charges_at(20.0, 12);
+    assert!(alive && far >= 0.999 && leaks == 0, "{far} {leaks}");
 }
 
 #[test]
@@ -344,89 +407,201 @@ fn a_breach_is_held_shallow_but_not_below_a_depth() {
     assert!(deep > shallow);
 }
 
-/// Seconds the team takes to bring the diesels from `health` back to functional.
-fn diesel_repair(health: f64, realistic: bool) -> f64 {
+/// Slot of the main pump (command room, three men in [`crew`]).
+const PUMP: u16 = 7;
+
+/// A repair set-up: a surfaced boat, realistic repair on or off, an equipment factor;
+/// the damage-control team in the quarters unless `team` (then sent to the command
+/// room); `dead` of the command room's three men killed.
+fn repair_world(realistic: bool, factor: f64, team: bool, dead: usize) -> World {
     let mut w = World::new(0.0);
     w.state.realism.realistic_repair_time = realistic;
+    w.state.set_tuning(opensh_sim::tuning::Tuning {
+        equipment_repair_factor: factor,
+        ..Default::default()
+    });
+    if team {
+        assert_eq!(
+            w.crew_order(CrewCommand::Repair(Some(Compartment::CommandRoom))),
+            None
+        );
+    } else {
+        assert_eq!(
+            w.crew_order(CrewCommand::ToQuarters(Compartment::DamageControl)),
+            None
+        );
+    }
+    let crew = w.state.crew.get_mut(w.boat).unwrap();
+    for m in crew
+        .members_in(Compartment::CommandRoom)
+        .into_iter()
+        .take(dead)
+    {
+        crew.kill(m);
+    }
+    w
+}
+
+/// The main pump from `1 − damage` health: (the page's estimate one tick after the hit,
+/// the seconds until "repaired" when `run`, else `None`).
+fn pump_repair(w: &mut World, damage: f64, run: bool) -> (Option<f64>, Option<f64>) {
     w.state
         .damage
-        .set_system_health(w.boat, BoatSystem::Diesels, health);
-    // The team takes its place in the first tick; the page then shows the time.
-    w.run(1.0);
-    let predicted = w
+        .set_equipment_health(w.boat, PUMP, 1.0 - damage);
+    w.run(0.05);
+    let estimate = w
         .view()
         .equipment
         .iter()
-        .find(|e| e.system == Some(BoatSystem::Diesels))
+        .find(|e| e.slot == PUMP)
         .and_then(|e| e.repair_time);
-    for s in 2..=40_000 {
-        w.run(1.0);
-        let repaired = w.count(|k| matches!(k, SimEventKind::EquipmentRepaired { .. }));
-        if repaired == 2 {
-            eprintln!(
-                "diesels from {health}: repaired after {s} s (predicted {predicted:?}), realistic \
-                 {realistic}"
-            );
-            return f64::from(s);
+    if !run {
+        return (estimate, None);
+    }
+    let start = w.state.tick.seconds();
+    let limit = estimate.map_or(600.0, |e| e * 1.5 + 10.0);
+    while w.state.tick.seconds() - start < limit {
+        w.run(0.5);
+        if w.count(|k| matches!(k, SimEventKind::EquipmentRepaired { slot: PUMP, .. })) > 0 {
+            return (estimate, Some(w.state.tick.seconds() - start + 0.05));
         }
     }
-    panic!("diesels not repaired");
+    (estimate, None)
 }
 
+fn close(a: f64, b: f64, tolerance: f64) -> bool {
+    (a - b).abs() <= tolerance * b
+}
+
+/// The owner's table (2026-12-12): equipment repaired by a full fresh compartment crew,
+/// stock, realistic repair off: ~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %, ~2½ min at
+/// 95 %; realistic repair on: twice that. The page's estimate and the run agree.
 #[test]
-fn repair_times_follow_the_damage_and_the_recovery_class() {
-    // Two diesels (recovery class 3) at half health: the team works one after the other,
-    // 0.5 × 3 × 20 s each at Normal (one minute for both); three times that realistic (one
-    // minute per class for a whole repair, the documented stock time).
-    let normal = diesel_repair(0.5, false);
-    let expect = 2.0 * 0.5 * 3.0 * REPAIR_UNIT;
-    assert!(
-        (normal - expect).abs() < 0.05 * expect,
-        "{normal} vs {expect}"
-    );
-    let realistic = diesel_repair(0.5, true);
-    assert!(
-        (realistic / normal - 3.0).abs() < 0.1,
-        "{realistic} vs {normal}"
-    );
-    // Light damage goes faster, in proportion.
-    let light = diesel_repair(0.8, false);
-    assert!(light < normal * 0.5, "{light}");
+fn equipment_repairs_follow_the_owners_table() {
+    for (damage, off) in [(0.1, 15.0), (0.3, 45.0), (0.7, 105.0), (0.95, 150.0)] {
+        for (realistic, factor) in [(false, 1.0), (true, 2.0)] {
+            let mut w = repair_world(realistic, 1.0, false, 0);
+            let (estimate, took) = pump_repair(&mut w, damage, true);
+            let (estimate, took) = (estimate.unwrap(), took.unwrap());
+            eprintln!(
+                "pump at {:.0} % damage, realistic {realistic}: estimate {estimate:.1} s, \
+                 repaired after {took:.1} s",
+                damage * 100.0
+            );
+            assert!(close(estimate, off * factor, 0.01), "{estimate}");
+            assert!(close(took, off * factor, 0.03), "{took}");
+        }
+    }
 }
 
-/// The page's predicted time for the team to repair a periscope and a diesel from zero
-/// health (seconds), realistic repair on, with an equipment factor.
-fn whole_repairs(equipment_factor: f64) -> (f64, f64) {
-    // Slots of the stock Type VII table: 0 the attack periscope (class 1), 9 a diesel (3).
-    let predict = |slot: u16| {
-        let mut w = World::new(0.0);
-        w.state.realism.realistic_repair_time = true;
+/// The packs' `hsie.ini` factor (60) stretches equipment repairs only: the pump at 30 %
+/// takes 45 min (1½ h realistic), the command room's structure at 30 % still 45 s.
+#[test]
+fn the_pack_factor_stretches_equipment_repairs_only() {
+    let mut w = repair_world(false, 60.0, false, 0);
+    let (estimate, _) = pump_repair(&mut w, 0.3, false);
+    assert!(close(estimate.unwrap(), 45.0 * 60.0, 0.01), "{estimate:?}");
+    let mut w = repair_world(true, 60.0, false, 0);
+    let (estimate, _) = pump_repair(&mut w, 0.3, false);
+    assert!(close(estimate.unwrap(), 90.0 * 60.0, 0.01), "{estimate:?}");
+    // Structure: the command room (hull index 4) at 30 %, the factor 60 in force.
+    let mut w = repair_world(false, 60.0, false, 0);
+    w.state.damage.set_compartment_damage(w.boat, 4, 0.3);
+    let start = w.state.tick.seconds();
+    let mut took = None;
+    for _ in 0..200 {
+        w.run(0.5);
+        if w.count(|k| matches!(k, SimEventKind::CompartmentRepaired { compartment: 4, .. })) > 0 {
+            took = Some(w.state.tick.seconds() - start);
+            break;
+        }
+    }
+    let took = took.expect("structure repaired");
+    eprintln!("command room structure from 30 % with the pack factor: {took:.1} s");
+    assert!(close(took, 45.0, 0.03), "{took}");
+}
+
+/// The compartment's crew sets the pace in proportion: two of three men ×1.5, one ×3,
+/// none: no repair; the team sent there speeds it up on top.
+#[test]
+fn crew_strength_and_the_team_set_the_pace() {
+    let base = pump_repair(&mut repair_world(false, 1.0, false, 0), 0.3, false)
+        .0
+        .unwrap();
+    let two = pump_repair(&mut repair_world(false, 1.0, false, 1), 0.3, false)
+        .0
+        .unwrap();
+    let one = pump_repair(&mut repair_world(false, 1.0, false, 2), 0.3, false)
+        .0
+        .unwrap();
+    eprintln!("pump at 30 %: full crew {base:.1} s, two of three {two:.1} s, one {one:.1} s");
+    assert!(close(two, base * 1.5, 0.01) && close(one, base * 3.0, 0.01));
+    // Unmanned: no estimate and no progress.
+    let mut w = repair_world(false, 1.0, false, 3);
+    let (estimate, _) = pump_repair(&mut w, 0.3, false);
+    assert_eq!(estimate, None);
+    w.run(120.0);
+    assert!((w.state.damage.equipment_health(w.boat, PUMP) - 0.7).abs() < 1e-9);
+    // The team on top: faster than the crew alone, and it repairs in an unmanned room.
+    let team = pump_repair(&mut repair_world(false, 1.0, true, 0), 0.3, false)
+        .0
+        .unwrap();
+    let team_alone = pump_repair(&mut repair_world(false, 1.0, true, 3), 0.3, false)
+        .0
+        .unwrap();
+    eprintln!("with the team: {team:.1} s; the team alone: {team_alone:.1} s");
+    assert!(team < base * 0.75 && team_alone.is_finite());
+    let (_, took) = pump_repair(&mut repair_world(false, 1.0, true, 0), 0.3, true);
+    assert!(close(took.unwrap(), team, 0.05), "{took:?} vs {team}");
+}
+
+/// Destroyed parts are not repaired at sea (they wait for port), in any set.
+#[test]
+fn destroyed_parts_wait_for_port() {
+    for factor in [1.0, 60.0] {
+        let mut w = repair_world(false, factor, true, 0);
+        // Slot 24, the deck gun, is `Destructible`: zero health destroys it.
+        w.state.damage.set_equipment_health(w.boat, 24, 0.0);
+        w.run(600.0);
+        let v = w.view();
+        let gun = v.equipment.iter().find(|e| e.slot == 24).unwrap();
+        assert_eq!(gun.status, SystemStatus::Destroyed);
+        assert_eq!((gun.health, gun.repair_time), (0.0, None));
+    }
+}
+
+/// The page's estimate: the packs round it up to whole hours (even a short job reads one
+/// hour); stock shows it as it is.
+#[test]
+fn pack_estimates_are_whole_hours() {
+    assert_eq!(repair::shown_estimate(40.0, Some(3600.0)), 3600.0);
+    assert_eq!(repair::shown_estimate(3600.0, Some(3600.0)), 3600.0);
+    assert_eq!(repair::shown_estimate(3601.0, Some(3600.0)), 7200.0);
+    assert_eq!(repair::shown_estimate(40.0, None), 40.0);
+    // On the page: the command room's clock (structure at 60 %, the 30 % mark at 45 s).
+    for (step, shown) in [(None, 45.0), (Some(3600.0), 3600.0)] {
+        let mut w = repair_world(false, 60.0, false, 0);
         w.state.set_tuning(opensh_sim::tuning::Tuning {
-            equipment_repair_factor: equipment_factor,
+            equipment_repair_factor: 60.0,
+            repair_estimate_step: step,
             ..Default::default()
         });
-        w.state.damage.set_equipment_health(w.boat, slot, 0.0);
-        w.run(1.0);
+        w.state.damage.set_compartment_damage(w.boat, 4, 0.6);
+        w.run(0.05);
         let v = w.view();
-        let e = v.equipment.iter().find(|e| e.slot == slot).unwrap();
-        (e.repair_time.unwrap(), v.team_power)
-    };
-    let (scope, p1) = predict(0);
-    let (diesel, p2) = predict(9);
-    // At a Normal team's rate.
-    (scope * p1, diesel * p2)
-}
-
-#[test]
-fn whole_repairs_take_the_documented_times() {
-    // Stock: one minute per recovery class with realistic repair (the documents' 1–3 min);
-    // the packs' factor 60: one and three hours.
-    let (scope, diesel) = whole_repairs(1.0);
-    eprintln!("stock: periscope {scope:.0} s, diesel {diesel:.0} s");
-    assert!((scope - 60.0).abs() < 2.0 && (diesel - 180.0).abs() < 4.0);
-    let (scope, diesel) = whole_repairs(60.0);
-    eprintln!("packs: periscope {scope:.0} s, diesel {diesel:.0} s");
-    assert!((scope - 3600.0).abs() < 100.0 && (diesel - 10_800.0).abs() < 300.0);
+        let room = v
+            .locations
+            .iter()
+            .find(|l| l.location == Compartment::CommandRoom)
+            .unwrap();
+        eprintln!(
+            "{step:?}: clock {:?}, shown {:?}",
+            room.repair_time, room.estimate
+        );
+        assert!(close(room.repair_time.unwrap(), 45.0, 0.01));
+        assert!(close(room.estimate.unwrap(), shown, 0.01));
+        assert_eq!(v.estimate_step, step);
+    }
 }
 
 #[test]

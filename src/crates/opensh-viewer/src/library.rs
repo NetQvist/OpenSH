@@ -136,6 +136,17 @@ impl ModelIndex {
 }
 
 impl ModelLoader {
+    /// The data.
+    pub fn vfs(&self) -> &Vfs {
+        &self.vfs
+    }
+
+    /// The crew figures of a unit's outdoor sockets (bridge watch, gun crews) as their own
+    /// scene, at the model's rest pose (`--crew`).
+    pub fn unit_crew(&mut self, path: &str) -> Result<crate::crew::UnitCrew> {
+        crate::crew::UnitCrew::load(&self.vfs, &mut self.cache, path, &self.options)
+    }
+
     /// Loads a model or unit (equipment from its `.eqp` mounted) as a scene.
     pub fn load(&mut self, path: &str) -> Result<LoadedModel> {
         if self.sink {

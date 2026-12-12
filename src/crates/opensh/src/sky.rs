@@ -110,6 +110,17 @@ pub fn mission_weather(
     })
 }
 
+/// The visibility at sea level (m) the renderer draws for the mission's weather `w`
+/// (`Weather::effective_visibility_m`: fog, precipitation, spray): the game hands the same
+/// number to the simulation's visual sensors and to the watch officer's reports.
+pub fn sensor_visibility(
+    w: &opensh_sim::mission::Weather,
+    info: &MissionInfo,
+    sea_type: Option<i64>,
+) -> f64 {
+    f64::from(mission_weather(w, info, sea_type).effective_visibility_m())
+}
+
 /// The sea region id (0 Atlantic, 80 Mediterranean, 150 Arctic) at the mission origin;
 /// `None` (logged) without the data's sea region map.
 pub fn sea_type(vfs: &Vfs, info: &MissionInfo) -> Option<i64> {
@@ -216,6 +227,75 @@ mod tests {
         let snow = mission_weather(&w, &info(1), Some(150));
         assert_eq!(snow.precipitation, PrecipitationKind::Snow);
         assert!((rain.wind.length() - 12.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_sim_light_uses_the_drawn_sun() {
+        // The simulation's daylight clock and the renderer's sun clock for one mission see
+        // the same sun (the sim's elevation is geometric, the sky's refracted: under 0.6°
+        // apart), so the picture and the sensors agree on day, dusk and night.
+        let info = MissionInfo {
+            start: UtcDateTime::new(1941, 6, 1, 18, 0, 0.0).unwrap(),
+            origin_lat_lon: (50.0, -20.0),
+        };
+        let origin = WorldPos::from_geo(GeoPos::new(-20.0, 50.0, 0.0));
+        let clock = opensh_sim::sensors::daylight::SkyClock::from_mission(
+            (1941, 6, 1, 18, 0, 0),
+            origin,
+            0,
+            0,
+        )
+        .unwrap();
+        let mut sun = SunClock::new(info);
+        let mut last = f64::INFINITY;
+        for hour in 0..=6u64 {
+            let s = hour * 3600;
+            sun.lighting(s as f64);
+            let drawn = sun.sun_elevation_deg();
+            let light = opensh_sim::sensors::daylight::light_at(clock.time_at(s), 50.0, -20.0, 0.0);
+            assert!(
+                (drawn - light.sun_elevation_deg).abs() < 0.6,
+                "{hour} h: drawn {drawn:.2}°, sim {:.2}°",
+                light.sun_elevation_deg
+            );
+            // Dusk (sunset about 21:15 UTC there): the light falls through the evening.
+            assert!(light.daylight <= last, "{hour} h: {}", light.daylight);
+            last = light.daylight;
+        }
+        assert!(last < 0.3, "night by midnight UTC: {last}");
+    }
+
+    #[test]
+    fn the_sensors_see_as_far_as_the_drawn_fog() {
+        // The number the game gives the simulation is the renderer's own, and the mission
+        // loader's mapping gives the same (within the renderer's f32).
+        for (fog, precip, wind, sea, month) in [
+            (3, 0, 7.0, Some(0), 6),
+            (0, 2, 15.0, Some(0), 6),
+            (1, 1, 5.0, Some(150), 1),
+            (0, 0, 22.0, None, 8),
+        ] {
+            let w = opensh_sim::mission::Weather {
+                fog,
+                clouds: 1,
+                precip,
+                wind_heading_deg: 90.0,
+                wind_speed: wind,
+            };
+            let mut i = info(month);
+            i.origin_lat_lon = (50.0, -20.0);
+            let drawn = sensor_visibility(&w, &i, sea);
+            let sim = opensh_sim::mission::weather_visibility(&w, sea, Some(u32::from(month)));
+            assert!(
+                (drawn - sim).abs() / sim < 1e-4,
+                "{fog} {precip} {wind}: drawn {drawn}, sim {sim}"
+            );
+        }
+        let heavy = opensh_sim::mission::Weather {
+            fog: 3,
+            ..Default::default()
+        };
+        assert!((sensor_visibility(&heavy, &info(6), None) - 500.0).abs() < 5.0);
     }
 
     #[test]

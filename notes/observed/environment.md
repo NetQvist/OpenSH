@@ -182,6 +182,12 @@ used is not known; sampled values are compared with the stock Atl table (our not
   distance. Not visible in the 12 m shots at 19:35 (looking horizontally, deep colour only).
 - Visibility: a boat of 70 m length is dim at 30-40 m and its ends fade by about 50 m
   (20-33-13, 20-32-56); the hull colour at 20 m is about (68,80,76) -> (50,66,75).
+- The owner's side-by-side screenshot of the original stock game (2026-12-12; the academy
+  navigation course at its start, 16:50 in June, a sound of relief 46; external camera under
+  water beside the surfaced boat): the whole hull and the floor about 10–20 m under the keel
+  in view, dark and grey-blue; far water about 15,24,29 (the hue of `UnderwaterFogColor`
+  50,84,103 at about 0.3 of its brightness, darker than the 5 m shots above), the hull
+  11,19,23, the floor 19,32,38 far to 32,40,43 near, no visible texture colour (grey silt).
 - Colour at 19:35 (12 m): (55,73,85) horizontally, darker (27,41,53) looking at deeper water
   (20-33-19), (57,75,87) / (60,78,90) looking up. Brighter than the table's low-sun
   `UnderwaterFogColor` (40,52,57 at 2 deg), so the underwater colour at 19:35 sits between the

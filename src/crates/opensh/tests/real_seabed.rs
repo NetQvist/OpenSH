@@ -172,3 +172,80 @@ fn real_seabed_single_missions() {
         assert!(contacts * 20 <= units, "{label}: {contacts} contacts");
     }
 }
+
+/// The naval academy's navigation course (stock): the boat starts surfaced in a narrow
+/// sound. The owner's side-by-side screenshot of the original stock game (2026-12-12) shows
+/// the sea floor about 10-20 m below the keel there. Prints the relief bytes and the mask
+/// around the start, the floor depth and the simulation's water under the keel.
+#[test]
+#[ignore]
+fn real_seabed_academy_navigation_start() {
+    let Some(r) = root("OPENSH_DATA") else {
+        eprintln!("skipped: set OPENSH_DATA");
+        return;
+    };
+    let vfs = open_vfs(&[r]).expect("data root");
+    let data = LandData::open(&vfs).expect("terrain database");
+    let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+    let path = vfs
+        .files_in("data/NavalAcademy")
+        .into_iter()
+        .map(|e| e.path.clone())
+        .find(|p| p.ends_with("Navigation.mis"))
+        .expect("the navigation course");
+    let scenario =
+        opensh_sim::mission::load_mission_with(&vfs, &catalog, &path, 1).expect("mission");
+    let mut state = scenario.state;
+    let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+    let player = state.player().expect("a player boat");
+    let body = state.bodies[player.index()];
+    let start = origin.offset(body.position);
+    let geo = start.to_geo();
+    println!(
+        "{path}: start {:.4}N {:.4}E, reference point y {:.1} m",
+        geo.lat, geo.lon, body.position.y
+    );
+    let cell = data.db.load_cell_at(geo).expect("cell");
+    println!(
+        "relief {:.2} -> {:.1} m (cell height_at), mask {:?}",
+        cell.relief_at(geo),
+        cell.height_at(geo),
+        cell.mask_at(geo)
+    );
+    // Relief bytes (rounded) where the mask is sea, '##' on land, 25 x 25 samples of
+    // 1/120 degree around the start: the sound is all 46 (no bathymetry), the channel to
+    // the south falls to the 30s.
+    for dy in -12..=12 {
+        let row: String = (-12..=12)
+            .map(|dx| {
+                let p = GeoPos::new(
+                    geo.lon + f64::from(dx) / 120.0,
+                    geo.lat - f64::from(dy) / 120.0,
+                    0.0,
+                );
+                let c = data.db.load_cell_at(p).expect("cell");
+                if c.mask_at(p) == opensh_world::terrain::MaskClass::Sea {
+                    format!("{:3.0}", c.relief_at(p))
+                } else {
+                    " ##".to_string()
+                }
+            })
+            .collect();
+        println!("  {row}");
+    }
+    let floor = WorldSeabed::new(data.db.clone(), origin);
+    let d = floor
+        .depth_at(body.position.x, body.position.z)
+        .expect("a depth");
+    println!("floor depth at the start (as the tiles shape it): {d:.1} m");
+    opensh::seabed::install(&mut state, Some(&data));
+    let mut events = Vec::new();
+    step(&mut state, &[], &mut events);
+    let keel = opensh_sim::seabed::depth_under_keel(&state, player);
+    println!("simulation: water under the keel {keel:.1?} m");
+    // The original: the floor 10-20 m under the surfaced boat's keel (about 6 m down), so
+    // 16-26 m; the course orders periscope depth here (keel about 11 m). Widened for the
+    // 1 km relief and the Low fill depth.
+    assert!((13.0..=30.0).contains(&d), "floor {d} m");
+    assert!(keel.is_some_and(|k| (5.0..=25.0).contains(&k)), "{keel:?}");
+}

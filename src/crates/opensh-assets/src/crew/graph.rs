@@ -1,0 +1,748 @@
+//! Crew state graphs (`StateMachineClass` bodies, `notes/formats/anm.md`, "State graphs";
+//! `notes/content/interior-and-crew.md`) decoded into states, branches and actions, and a
+//! small interpreter ([`GraphRunner`]) that plays a station's clips from what happens on the
+//! boat ([`CrewCues`]).
+//!
+//! Body layout (from the bytes; all 22 / 72 / 53 bodies of stock / OAE / GWX): after a
+//! short header the graph name (`A;B<name>\0`), then a flat run of three record kinds, each
+//! a 4-byte tag, little-endian `i32` fields and NUL-terminated strings up to the next tag:
+//!
+//! | Tag | Fields | Strings | Meaning |
+//! |-----|--------|---------|---------|
+//! | `74 6E F4 6C` | state id | state name | a state (`Stalker_Idle`, …) |
+//! | `FB 44 63 59` | from, to, kind | condition and its arguments | a branch of state `from` to state `to`; kind 2 = event, 1000 = polled (Likely) |
+//! | `7B 76 03 7E` | state, branch | command and its arguments | an action of the state's n-th branch, in order |
+
+/// Tag of a state record.
+const STATE_TAG: [u8; 4] = [0x74, 0x6E, 0xF4, 0x6C];
+/// Tag of a branch record.
+const BRANCH_TAG: [u8; 4] = [0xFB, 0x44, 0x63, 0x59];
+/// Tag of an action record.
+const ACTION_TAG: [u8; 4] = [0x7B, 0x76, 0x03, 0x7E];
+/// Branch kind of an event condition (checked at once, may interrupt the clip playing).
+pub const KIND_EVENT: i32 = 2;
+/// Branch kind of a polled condition (checked when the clips queued so far have played).
+pub const KIND_POLL: i32 = 1000;
+/// Most branches a figure follows in one update without a clip to play (*our choice*:
+/// stops graphs that wait in a loop of empty states).
+const MAX_STEPS: usize = 16;
+
+/// One action of a branch: a command and its arguments (`PlayAnim <clip>`, …).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphAction {
+    /// The command (`PlayAnim`, `PlayAnimIntr`, `FacialChangeSet`, `LipsChangeSet`,
+    /// `StartRotate`, `PlayMsg`, …).
+    pub command: String,
+    /// Its arguments.
+    pub args: Vec<String>,
+}
+
+impl GraphAction {
+    /// The first argument (empty when there is none).
+    pub fn arg(&self) -> &str {
+        self.args.first().map_or("", String::as_str)
+    }
+}
+
+/// A branch of a state: when its condition holds, its actions run and the graph goes to
+/// state `to`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphBranch {
+    /// Target state id.
+    pub to: i32,
+    /// [`KIND_EVENT`] or [`KIND_POLL`] (other values in a few mod bodies).
+    pub kind: i32,
+    /// The condition (`true`, `random`, `Order`, `UboatState`, `OnHitGreaterThan`, …) and
+    /// its arguments.
+    pub condition: Vec<String>,
+    /// The actions, in order.
+    pub actions: Vec<GraphAction>,
+}
+
+impl GraphBranch {
+    /// The condition's name.
+    pub fn condition_name(&self) -> &str {
+        self.condition.first().map_or("", String::as_str)
+    }
+
+    /// The condition's first argument.
+    pub fn condition_arg(&self) -> &str {
+        self.condition.get(1).map_or("", String::as_str)
+    }
+
+    /// The clips the branch plays, in order, with whether each interrupts.
+    pub fn clips(&self) -> impl Iterator<Item = (&str, bool)> + '_ {
+        self.actions
+            .iter()
+            .filter_map(|a| match a.command.as_str() {
+                "PlayAnim" => Some((a.arg(), false)),
+                "PlayAnimIntr" => Some((a.arg(), true)),
+                _ => None,
+            })
+    }
+}
+
+/// A state with its branches in file order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphState {
+    /// State id (the branches' `to`).
+    pub id: i32,
+    /// Name (`Stalker_Idle`, `Prey_Idle`, …).
+    pub name: String,
+    /// Branches, tried in order.
+    pub branches: Vec<GraphBranch>,
+}
+
+/// A decoded state graph.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StateGraph {
+    /// The graph's name (`helm_aft`, …).
+    pub name: String,
+    /// States in file order (the first is the start state).
+    pub states: Vec<GraphState>,
+}
+
+impl StateGraph {
+    /// Decodes a `StateMachineClass` body; `None` when it has no state.
+    pub fn decode(body: &[u8]) -> Option<StateGraph> {
+        let name = find(body, b"A;B", 0)
+            .map(|i| zstring(&body[i + 3..]).0)
+            .unwrap_or_default();
+        let mut tags: Vec<(usize, u8)> = Vec::new();
+        let mut i = 0;
+        while i + 4 <= body.len() {
+            let w = &body[i..i + 4];
+            let kind = if w == STATE_TAG {
+                Some(0)
+            } else if w == BRANCH_TAG {
+                Some(1)
+            } else if w == ACTION_TAG {
+                Some(2)
+            } else {
+                None
+            };
+            if let Some(k) = kind {
+                tags.push((i, k));
+                i += 4;
+            } else {
+                i += 1;
+            }
+        }
+        let mut graph = StateGraph {
+            name: name.trim().to_string(),
+            states: Vec::new(),
+        };
+        for (n, &(at, kind)) in tags.iter().enumerate() {
+            let end = tags.get(n + 1).map_or(body.len(), |t| t.0);
+            let seg = &body[at + 4..end];
+            let ints = |k: usize| -> Option<Vec<i32>> {
+                (0..k)
+                    .map(|j| {
+                        seg.get(j * 4..j * 4 + 4)
+                            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    })
+                    .collect()
+            };
+            match kind {
+                0 => {
+                    let Some(v) = ints(1) else { continue };
+                    let name = strings(&seg[4..]).into_iter().next().unwrap_or_default();
+                    graph.states.push(GraphState {
+                        id: v[0],
+                        name,
+                        branches: Vec::new(),
+                    });
+                }
+                1 => {
+                    let (Some(v), Some(state)) = (ints(3), graph.states.last_mut()) else {
+                        continue;
+                    };
+                    state.branches.push(GraphBranch {
+                        to: v[1],
+                        kind: v[2],
+                        condition: strings(&seg[12..]),
+                        actions: Vec::new(),
+                    });
+                }
+                _ => {
+                    let Some(branch) = graph.states.last_mut().and_then(|s| s.branches.last_mut())
+                    else {
+                        continue;
+                    };
+                    if ints(2).is_none() {
+                        continue;
+                    }
+                    let mut s = strings(&seg[8..]);
+                    if s.is_empty() {
+                        continue;
+                    }
+                    let command = s.remove(0);
+                    branch.actions.push(GraphAction { command, args: s });
+                }
+            }
+        }
+        (!graph.states.is_empty()).then_some(graph)
+    }
+
+    /// Index of the state with id `id`.
+    pub fn state_index(&self, id: i32) -> Option<usize> {
+        self.states.iter().position(|s| s.id == id)
+    }
+
+    /// Every clip the graph plays (in first-use order, without repeats).
+    pub fn clips(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for s in &self.states {
+            for b in &s.branches {
+                for (c, _) in b.clips() {
+                    if !c.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(c)) {
+                        out.push(c.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The clips of the branches [`GraphRunner`] can take, reached from the start state
+    /// (the harbour states and branches on conditions it does not model are left out, so
+    /// their clips are not baked).
+    pub fn reachable_clips(&self) -> Vec<String> {
+        let mut seen = vec![false; self.states.len()];
+        let mut todo = vec![0usize];
+        let mut out: Vec<String> = Vec::new();
+        while let Some(i) = todo.pop() {
+            if i >= self.states.len() || std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            for b in &self.states[i].branches {
+                if !GraphRunner::models(b) {
+                    continue;
+                }
+                for (c, _) in b.clips() {
+                    if !c.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(c)) {
+                        out.push(c.to_string());
+                    }
+                }
+                if let Some(t) = self.state_index(b.to) {
+                    todo.push(t);
+                }
+            }
+        }
+        out
+    }
+
+    /// The idle loop: the clips of the default (`true`) branch of the first state named
+    /// `…Idle` (or the first state with clips), for figures that do not run the graph.
+    pub fn idle_clips(&self) -> Vec<String> {
+        let first_idle = self
+            .states
+            .iter()
+            .find(|s| s.name.ends_with("_Idle") || s.name.ends_with("Idle"));
+        let states = first_idle.into_iter().chain(self.states.iter());
+        for s in states {
+            for b in &s.branches {
+                if b.condition_name() == "true" {
+                    let clips: Vec<String> = b.clips().map(|(c, _)| c.to_string()).collect();
+                    if !clips.is_empty() {
+                        return clips;
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+}
+
+/// The NUL-terminated string at the start of `b` and its length with the NUL.
+fn zstring(b: &[u8]) -> (String, usize) {
+    let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    (
+        String::from_utf8_lossy(&b[..n]).into_owned(),
+        (n + 1).min(b.len()),
+    )
+}
+
+/// The printable NUL-terminated strings of a record's tail (non-printable runs are skipped:
+/// a few mod bodies carry binary arguments).
+fn strings(b: &[u8]) -> Vec<String> {
+    b.split(|&c| c == 0)
+        .filter(|s| !s.is_empty() && s.iter().all(|&c| (0x20..0x7F).contains(&c)))
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect()
+}
+
+fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    hay.get(from..)?
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|i| i + from)
+}
+
+/// What the boat is going through, as the graphs' `UboatState` names it (*our mapping* from
+/// the simulation, `documentation/animation.md`, "Crew reactions").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum BoatState {
+    /// Normal duty (`Stalker`).
+    #[default]
+    Stalker,
+    /// Attacking (`Hunter`).
+    Hunter,
+    /// Hunted, under attack: battle stations (`Prey`).
+    Prey,
+    /// Depth charges coming (`ReadyForShake`).
+    ReadyForShake,
+    /// Being hit (`TakingDamage`).
+    TakingDamage,
+    /// In port (`InHarbor`).
+    InHarbor,
+}
+
+impl BoatState {
+    /// The name in the graphs.
+    pub fn name(self) -> &'static str {
+        match self {
+            BoatState::Stalker => "Stalker",
+            BoatState::Hunter => "Hunter",
+            BoatState::Prey => "Prey",
+            BoatState::ReadyForShake => "ReadyForShake",
+            BoatState::TakingDamage => "TakingDamage",
+            BoatState::InHarbor => "InHarbor",
+        }
+    }
+}
+
+/// An order as the graphs name it (`Crash_dive`, `Ahead_full`, …), with its group
+/// (`AnyManeuver`, …) and the sign of its value (`OrderPositiveVal`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrewOrder {
+    /// The order's name.
+    pub name: String,
+    /// The `Any…` group it belongs to.
+    pub group: &'static str,
+    /// Its value (rudder angle: positive to port, as the graphs read it), if any.
+    pub value: Option<f64>,
+}
+
+/// A crew member's voice line playing now (for `IsTalking` and the lip-sync).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Speaking {
+    /// The station whose man speaks.
+    pub station: super::Station,
+    /// The voice-line file stem (`WeO_K_Yes_Sir`).
+    pub phrase: String,
+    /// Seconds into the line.
+    pub time: f64,
+    /// Length of the line (seconds).
+    pub duration: f64,
+    /// The line started since the previous update (`HasExtMsg`).
+    pub started: bool,
+    /// The mouth now (from the data's lip-sync keys, else the sound's loudness;
+    /// [`super::lips`]).
+    pub mouth: super::lips::MouthPose,
+}
+
+/// What happens on the boat, for the crew's graphs (one update's worth; filled by the game
+/// from the simulation, `opensh/src/world/crew.rs`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CrewCues {
+    /// The boat's situation.
+    pub state: BoatState,
+    /// Orders acknowledged since the previous update.
+    pub orders: Vec<CrewOrder>,
+    /// Strongest shock since the previous update (`OnHitGreaterThan`; *our scale*: 0..100,
+    /// 100 = a hit on the boat).
+    pub shock: Option<f32>,
+    /// The boat collided since the previous update.
+    pub collision: bool,
+    /// Voice lines playing.
+    pub speaking: Vec<Speaking>,
+}
+
+impl CrewCues {
+    /// The voice line of `station`, if its man speaks.
+    pub fn speaking(&self, station: super::Station) -> Option<&Speaking> {
+        self.speaking.iter().find(|s| s.station == station)
+    }
+}
+
+/// What a figure's graph wants after an update.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GraphOutput {
+    /// Clips to play now, interrupting the current one (a cross-fade).
+    pub interrupt: bool,
+    /// Clips queued (after an interrupt: replacing the queue).
+    pub clips: Vec<String>,
+}
+
+/// Look-at and sweep commands of the bridge watch (`StartRotate`, `StopRotate`,
+/// `RotateToRest`, `RotateToTarget`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Sweep {
+    /// Not turning (the figure holds its heading).
+    #[default]
+    Hold,
+    /// Sweeping at the given rate (the first `StartRotate` argument; degrees per second,
+    /// *Likely*).
+    Sweep(f32),
+    /// Turning back to the socket's heading.
+    Rest,
+}
+
+/// Plays one figure's state graph: picks branches from the [`CrewCues`], queues their clips,
+/// keeps the face sets and the bridge sweep.
+#[derive(Debug, Clone)]
+pub struct GraphRunner {
+    /// Current state (index into the graph's states).
+    pub state: usize,
+    /// The last `UboatState` the figure reacted to (a `UboatState X` branch fires once when
+    /// the boat's state becomes X).
+    pub seen: BoatState,
+    /// `FacialChangeSet`: the expression (`ExpressionNormal`, …).
+    pub expression: String,
+    /// `LipsChangeSet`: the mouth shapes (`SpeechNormal`, …).
+    pub lips: String,
+    /// The bridge sweep.
+    pub sweep: Sweep,
+    /// Random state (xorshift; seeded per figure so runs are reproducible).
+    rng: u64,
+}
+
+impl GraphRunner {
+    /// A runner at the graph's start state, `seed` for its random choices.
+    pub fn new(seed: u64) -> Self {
+        GraphRunner {
+            state: 0,
+            seen: BoatState::Stalker,
+            expression: "ExpressionNormal".into(),
+            lips: "SpeechNormal".into(),
+            sweep: Sweep::Hold,
+            rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+        }
+    }
+
+    /// A random number in 0..1.
+    fn random(&mut self) -> f64 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng = x;
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// Whether the runner can ever take branch `b` (its condition is one it models).
+    pub fn models(b: &GraphBranch) -> bool {
+        match b.condition_name() {
+            "UboatState" => !b
+                .condition_arg()
+                .to_ascii_lowercase()
+                .starts_with("inharbor"),
+            c => matches!(
+                c,
+                "true"
+                    | "random"
+                    | "Order"
+                    | "OrderPositiveVal"
+                    | "OrderNegativeVal"
+                    | "OnCollision"
+                    | "OnHitGreaterThan"
+                    | "HitPointsLostGreaterThan"
+                    | "IsTalking"
+                    | "IsNotTalking"
+                    | "HasExtMsg"
+            ),
+        }
+    }
+
+    /// Does `branch`'s condition hold?
+    fn holds(&mut self, b: &GraphBranch, cues: &CrewCues, station: super::Station) -> bool {
+        let arg = b.condition_arg();
+        let order = |pred: &dyn Fn(&CrewOrder) -> bool| cues.orders.iter().any(pred);
+        match b.condition_name() {
+            "true" => true,
+            "random" => {
+                let p = arg.parse::<f64>().unwrap_or(0.0);
+                self.random() < p
+            }
+            "Order" => order(&|o: &CrewOrder| {
+                o.name.eq_ignore_ascii_case(arg) || o.group.eq_ignore_ascii_case(arg)
+            }),
+            "OrderPositiveVal" | "OrderNegativeVal" => {
+                let positive = b.condition_name() == "OrderPositiveVal";
+                order(&|o: &CrewOrder| {
+                    o.name.eq_ignore_ascii_case(arg)
+                        && o.value.is_some_and(|v| (v > 0.0) == positive && v != 0.0)
+                })
+            }
+            "UboatState" => {
+                let fires = cues.state.name().eq_ignore_ascii_case(arg)
+                    || (arg.eq_ignore_ascii_case("InHarborNeutral")
+                        && cues.state == BoatState::InHarbor);
+                if fires && cues.state != self.seen {
+                    self.seen = cues.state;
+                    true
+                } else {
+                    false
+                }
+            }
+            "OnCollision" => cues.collision,
+            "OnHitGreaterThan" | "HitPointsLostGreaterThan" => {
+                let n = arg.parse::<f32>().unwrap_or(0.0);
+                cues.shock.is_some_and(|s| s > n)
+            }
+            "IsTalking" => cues.speaking(station).is_some(),
+            "IsNotTalking" => cues.speaking(station).is_none(),
+            "HasExtMsg" => cues.speaking(station).is_some_and(|s| s.started),
+            // Not modelled: the camera at the officer, contacts the watch is told to look
+            // at, timers, flooding and damage of single systems.
+            _ => false,
+        }
+    }
+
+    /// Runs the branch's actions (face sets, sweep); returns its clips.
+    fn act(&mut self, b: &GraphBranch, out: &mut GraphOutput) {
+        let mut first = true;
+        for a in &b.actions {
+            match a.command.as_str() {
+                "FacialChangeSet" => self.expression = a.arg().to_string(),
+                "LipsChangeSet" => self.lips = a.arg().to_string(),
+                "StartRotate" => {
+                    let rate = a
+                        .arg()
+                        .split(',')
+                        .next()
+                        .and_then(|v| v.trim().parse::<f32>().ok())
+                        .unwrap_or(0.0);
+                    self.sweep = Sweep::Sweep(rate);
+                }
+                "StopRotate" | "RotateToTarget" => self.sweep = Sweep::Hold,
+                "RotateToRest" => self.sweep = Sweep::Rest,
+                "PlayAnim" | "PlayAnimIntr" => {
+                    if a.command == "PlayAnimIntr" && first {
+                        out.interrupt = true;
+                        out.clips.clear();
+                    }
+                    first = false;
+                    if !a.arg().is_empty() {
+                        out.clips.push(a.arg().to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// One update: checks the current state's event branches (an event may interrupt the
+    /// clip playing), and when `idle` (the queued clips have played) its polled branches,
+    /// following branches without clips until one queues clips or [`MAX_STEPS`].
+    pub fn update(
+        &mut self,
+        graph: &StateGraph,
+        cues: &CrewCues,
+        station: super::Station,
+        idle: bool,
+    ) -> GraphOutput {
+        let mut out = GraphOutput::default();
+        let mut idle = idle;
+        for _ in 0..MAX_STEPS {
+            let Some(state) = graph.states.get(self.state) else {
+                self.state = 0;
+                return out;
+            };
+            let mut taken = None;
+            for b in &state.branches {
+                let event = b.kind != KIND_POLL;
+                if !event && !idle {
+                    continue;
+                }
+                if self.holds(b, cues, station) {
+                    taken = Some(b);
+                    break;
+                }
+            }
+            let Some(b) = taken else { return out };
+            let before = out.clips.len();
+            let was_interrupt = out.interrupt;
+            self.act(b, &mut out);
+            let from = self.state;
+            self.state = graph.state_index(b.to).unwrap_or(0);
+            if out.clips.len() > before || (out.interrupt && !was_interrupt) {
+                return out;
+            }
+            // No clip: a waiting state that loops on itself waits for the next update.
+            if self.state == from {
+                return out;
+            }
+            idle = true;
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crew::Station;
+
+    fn rec(tag: [u8; 4], ints: &[i32], strs: &[&str]) -> Vec<u8> {
+        let mut v = tag.to_vec();
+        for i in ints {
+            v.extend_from_slice(&i.to_le_bytes());
+        }
+        for s in strs {
+            v.extend_from_slice(s.as_bytes());
+            v.push(0);
+        }
+        v
+    }
+
+    /// A small graph: idle loop, an order with an interrupting clip, a state change, a
+    /// hit reaction and a talking wait.
+    fn body() -> Vec<u8> {
+        let mut b = b"\x00\x00\x00\x0fA;Bhelm_x\x00\x01\x02".to_vec();
+        b.extend(rec(STATE_TAG, &[0], &["Start"]));
+        b.extend(rec(BRANCH_TAG, &[0, 1, 1000], &["true"]));
+        b.extend(rec(STATE_TAG, &[1], &["Stalker_Idle"]));
+        b.extend(rec(BRANCH_TAG, &[1, 2, 2], &["Order", "Crash_dive"]));
+        b.extend(rec(ACTION_TAG, &[1, 0], &["PlayAnimIntr", "X_s1p4"]));
+        b.extend(rec(ACTION_TAG, &[1, 0], &["PlayAnim", "X_turn_l"]));
+        b.extend(rec(BRANCH_TAG, &[1, 3, 2], &["UboatState", "Prey"]));
+        b.extend(rec(
+            ACTION_TAG,
+            &[1, 1],
+            &["FacialChangeSet", "ExpressionAngry"],
+        ));
+        b.extend(rec(ACTION_TAG, &[1, 1], &["PlayAnimIntr", "X_s1p4"]));
+        b.extend(rec(BRANCH_TAG, &[1, 4, 2], &["HasExtMsg"]));
+        b.extend(rec(ACTION_TAG, &[1, 2], &["PlayAnimIntr", "X_turn_d"]));
+        b.extend(rec(BRANCH_TAG, &[1, 1, 1000], &["true"]));
+        b.extend(rec(ACTION_TAG, &[1, 3], &["PlayAnim", "X_idle1"]));
+        b.extend(rec(STATE_TAG, &[2], &["Stalker_Idle_Finish"]));
+        b.extend(rec(BRANCH_TAG, &[2, 1, 1000], &["true"]));
+        b.extend(rec(STATE_TAG, &[3], &["Prey_Idle"]));
+        b.extend(rec(BRANCH_TAG, &[3, 3, 2], &["OnHitGreaterThan", "15"]));
+        b.extend(rec(ACTION_TAG, &[3, 0], &["PlayAnimIntr", "X_shake"]));
+        b.extend(rec(BRANCH_TAG, &[3, 1, 2], &["UboatState", "Stalker"]));
+        b.extend(rec(ACTION_TAG, &[3, 1], &["PlayAnimIntr", "X_p4s1"]));
+        b.extend(rec(BRANCH_TAG, &[3, 3, 1000], &["true"]));
+        b.extend(rec(ACTION_TAG, &[3, 2], &["PlayAnim", "X_idle_p"]));
+        b.extend(rec(STATE_TAG, &[4], &["Stalker_Idle_Warning_Finish"]));
+        b.extend(rec(BRANCH_TAG, &[4, 4, 1000], &["IsTalking"]));
+        b.extend(rec(BRANCH_TAG, &[4, 1, 1000], &["true"]));
+        b.extend(rec(ACTION_TAG, &[4, 1], &["PlayAnim", "X_turn_r"]));
+        b
+    }
+
+    #[test]
+    fn decodes_states_branches_actions() {
+        let g = StateGraph::decode(&body()).expect("graph");
+        assert_eq!(g.name, "helm_x");
+        assert_eq!(g.states.len(), 5);
+        assert_eq!(g.states[1].name, "Stalker_Idle");
+        let b = &g.states[1].branches[0];
+        assert_eq!((b.to, b.kind), (2, KIND_EVENT));
+        assert_eq!(b.condition, ["Order", "Crash_dive"]);
+        assert_eq!(
+            b.clips().collect::<Vec<_>>(),
+            [("X_s1p4", true), ("X_turn_l", false)]
+        );
+        assert_eq!(g.idle_clips(), ["X_idle1"]);
+        assert_eq!(g.clips().len(), 8);
+        assert!(StateGraph::decode(b"nothing here").is_none());
+    }
+
+    #[test]
+    fn runner_follows_events_and_idle_loops() {
+        let g = StateGraph::decode(&body()).unwrap();
+        let st = Station::HelmAft;
+        let mut r = GraphRunner::new(1);
+        let calm = CrewCues::default();
+        // Start → idle loop (polled when idle).
+        let o = r.update(&g, &calm, st, true);
+        assert_eq!(o.clips, ["X_idle1"]);
+        assert!(!o.interrupt);
+        // While the idle clip plays nothing new.
+        assert_eq!(r.update(&g, &calm, st, false), GraphOutput::default());
+        // An order interrupts and queues the turn; the finish state returns to the loop.
+        let order = CrewCues {
+            orders: vec![CrewOrder {
+                name: "Crash_dive".into(),
+                group: "AnyManeuver",
+                value: None,
+            }],
+            ..CrewCues::default()
+        };
+        let o = r.update(&g, &order, st, false);
+        assert!(o.interrupt);
+        assert_eq!(o.clips, ["X_s1p4", "X_turn_l"]);
+        assert_eq!(g.states[r.state].name, "Stalker_Idle_Finish");
+        assert_eq!(r.update(&g, &calm, st, true).clips, ["X_idle1"]);
+        // The boat comes under attack: once, with the angry face.
+        let prey = CrewCues {
+            state: BoatState::Prey,
+            ..CrewCues::default()
+        };
+        let o = r.update(&g, &prey, st, false);
+        assert_eq!(
+            (o.interrupt, o.clips.as_slice()),
+            (true, &["X_s1p4".to_string()][..])
+        );
+        assert_eq!(r.expression, "ExpressionAngry");
+        assert_eq!(r.update(&g, &prey, st, true).clips, ["X_idle_p"]);
+        // A close charge shakes him; a weak one does not.
+        let weak = CrewCues {
+            state: BoatState::Prey,
+            shock: Some(10.0),
+            ..CrewCues::default()
+        };
+        assert!(r.update(&g, &weak, st, false).clips.is_empty());
+        let hit = CrewCues {
+            shock: Some(40.0),
+            ..weak.clone()
+        };
+        assert_eq!(r.update(&g, &hit, st, false).clips, ["X_shake"]);
+        // Back to normal duty.
+        let o = r.update(&g, &calm, st, false);
+        assert_eq!(o.clips, ["X_p4s1"]);
+        assert_eq!(g.states[r.state].name, "Stalker_Idle");
+    }
+
+    #[test]
+    fn talking_holds_a_waiting_state() {
+        let g = StateGraph::decode(&body()).unwrap();
+        let st = Station::Weapons;
+        let mut r = GraphRunner::new(7);
+        r.update(&g, &CrewCues::default(), st, true);
+        let speaking = |started| CrewCues {
+            speaking: vec![Speaking {
+                station: st,
+                phrase: "WeO_K_Yes_Sir".into(),
+                time: 0.0,
+                duration: 1.0,
+                started,
+                mouth: crate::crew::lips::MouthPose::REST,
+            }],
+            ..CrewCues::default()
+        };
+        // The line starts: he turns to the captain, then waits while he talks.
+        assert_eq!(r.update(&g, &speaking(true), st, false).clips, ["X_turn_d"]);
+        assert!(r.update(&g, &speaking(false), st, true).clips.is_empty());
+        assert_eq!(g.states[r.state].name, "Stalker_Idle_Warning_Finish");
+        // Done talking: he turns back.
+        assert_eq!(
+            r.update(&g, &CrewCues::default(), st, true).clips,
+            ["X_turn_r"]
+        );
+    }
+
+    #[test]
+    fn random_branches_are_reproducible() {
+        let mut a = GraphRunner::new(3);
+        let mut b = GraphRunner::new(3);
+        let xs: Vec<f64> = (0..8).map(|_| a.random()).collect();
+        let ys: Vec<f64> = (0..8).map(|_| b.random()).collect();
+        assert_eq!(xs, ys);
+        assert!(xs.iter().all(|x| (0.0..1.0).contains(x)));
+    }
+}

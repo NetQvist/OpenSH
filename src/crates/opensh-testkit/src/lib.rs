@@ -1,0 +1,195 @@
+//! Shared support for OpenSH's integration tests (`instructions/testing.md`, ADR 0004): the
+//! data roots of the real-data tests and a process-wide cache, so that the tests of one
+//! binary index each data set once instead of once per test.
+//!
+//! Only a dev-dependency: library code never depends on this crate. It depends on
+//! `opensh-vfs` alone, so every crate's tests may use it; caches of higher-layer values
+//! (a unit catalogue, a campaign) go through [`shared`] with the type of the caller.
+//!
+//! The data sets are named by `OPENSH_DATA` (stock), `OPENSH_DATA_OAE` and
+//! `OPENSH_DATA_GWX`; relative roots are resolved against the workspace (`src/`), like
+//! `cargo run`. Unset variables leave their set out, so `tools/test.py --sets` can run a
+//! group over one set.
+//!
+//! Caching is per process: `cargo test` runs a binary's tests in one process and shares
+//! the cache; `cargo nextest` runs each test in its own process and gains nothing (and loses
+//! nothing) from it.
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use opensh_vfs::Vfs;
+
+/// The data sets as (label, environment variable), in the order the tests use them.
+pub const SETS: [(&str, &str); 3] = [
+    ("stock", "OPENSH_DATA"),
+    ("oae", "OPENSH_DATA_OAE"),
+    ("gwx", "OPENSH_DATA_GWX"),
+];
+
+/// The workspace directory (`src/`).
+pub fn workspace_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The repository root (test outputs go under its `tools/local/` or `src/target/`, never
+/// relative to the working directory).
+pub fn repo_root() -> PathBuf {
+    workspace_dir().join("..")
+}
+
+/// The data root named by `var`, resolved against the workspace when relative; `None` when
+/// the variable is unset or empty.
+pub fn data_root(var: &str) -> Option<PathBuf> {
+    let root = PathBuf::from(std::env::var_os(var)?);
+    if root.as_os_str().is_empty() {
+        return None;
+    }
+    Some(if root.is_relative() {
+        workspace_dir().join(root)
+    } else {
+        root
+    })
+}
+
+/// The stock data root (`OPENSH_DATA`), or `None` with a message: for tests of the stock
+/// data only.
+pub fn stock_root() -> Option<PathBuf> {
+    let root = data_root("OPENSH_DATA");
+    if root.is_none() {
+        eprintln!("skipped: set OPENSH_DATA");
+    }
+    root
+}
+
+/// One configured data set: its label (`stock`, `oae`, `gwx`) and its indexed files.
+type DataSet = (&'static str, Arc<Vfs>);
+
+/// The configured data sets as (label, VFS) in the order stock, OAE, GWX, each indexed
+/// once per process. Empty (with a message) when none is set.
+///
+/// The VFS is shared (`Arc<Vfs>`); `&vfs` coerces to `&Vfs` where a function takes one.
+///
+/// # Panics
+/// When a configured root is not a readable directory (a misconfigured run should fail
+/// loudly, not skip).
+pub fn data_sets() -> Vec<DataSet> {
+    static SETS_CACHE: OnceLock<Vec<DataSet>> = OnceLock::new();
+    let sets = SETS_CACHE.get_or_init(|| {
+        SETS.iter()
+            .filter_map(|&(label, var)| {
+                let root = data_root(var)?;
+                let vfs = Vfs::new([root]).unwrap_or_else(|e| panic!("{var}: {e}"));
+                Some((label, Arc::new(vfs)))
+            })
+            .collect()
+    });
+    if sets.is_empty() {
+        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
+    }
+    sets.clone()
+}
+
+/// The first configured data set (stock when set), for tests that need one set only.
+pub fn first_set() -> Option<DataSet> {
+    data_sets().into_iter().next()
+}
+
+/// A value computed once per process and key, then shared: for expensive loads several
+/// tests of one binary need (a unit catalogue per data set, a parsed campaign). The key
+/// should name the value and the data set, e.g. `("catalog", label)` formatted as
+/// `"catalog/stock"`.
+///
+/// Concurrent first calls with one key build the value once; other keys build in parallel.
+///
+/// # Panics
+/// When the same key was used before with a different type.
+pub fn shared<T, F>(key: &str, build: F) -> Arc<T>
+where
+    T: Any + Send + Sync,
+    F: FnOnce() -> T,
+{
+    type Slot = Arc<OnceLock<Arc<dyn Any + Send + Sync>>>;
+    static CACHE: OnceLock<Mutex<HashMap<String, Slot>>> = OnceLock::new();
+    let slot: Slot = {
+        let mut map = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.entry(key.to_owned()).or_default().clone()
+    };
+    let value = slot.get_or_init(|| Arc::new(build())).clone();
+    value
+        .downcast::<T>()
+        .unwrap_or_else(|_| panic!("testkit::shared: key {key:?} used with another type"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn shared_builds_once_per_key() {
+        static BUILDS: AtomicUsize = AtomicUsize::new(0);
+        let make = || {
+            BUILDS.fetch_add(1, Ordering::SeqCst);
+            vec![1u32, 2, 3]
+        };
+        let a = shared("test/a", make);
+        let b = shared("test/a", make);
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(BUILDS.load(Ordering::SeqCst), 1);
+        let c = shared("test/c", || 7u8);
+        assert_eq!(*c, 7);
+    }
+
+    #[test]
+    fn shared_builds_once_across_threads() {
+        static BUILDS: AtomicUsize = AtomicUsize::new(0);
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    *shared("test/threads", || {
+                        BUILDS.fetch_add(1, Ordering::SeqCst);
+                        42u64
+                    })
+                })
+            })
+            .collect();
+        for h in handles {
+            assert_eq!(h.join().unwrap(), 42);
+        }
+        assert_eq!(BUILDS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "another type")]
+    fn shared_rejects_a_second_type() {
+        let _ = shared("test/typed", || 1u32);
+        let _ = shared("test/typed", || 1u64);
+    }
+
+    /// What one VFS index costs per data set (the work [`data_sets`] does once per process).
+    #[test]
+    #[ignore]
+    fn stress_testkit_index_data_sets() {
+        for (label, var) in SETS {
+            let Some(root) = data_root(var) else { continue };
+            let start = std::time::Instant::now();
+            let vfs = Vfs::new([root]).expect("data root readable");
+            let files = vfs.files_with_extension("dat").len();
+            println!(
+                "{label}: indexed in {:.3} s ({files} .dat files)",
+                start.elapsed().as_secs_f64()
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_dir_holds_the_manifest() {
+        assert!(workspace_dir().join("Cargo.toml").is_file());
+    }
+}

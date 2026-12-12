@@ -1,0 +1,172 @@
+//! Visibility at sea level from the mission's weather: fog level, precipitation and wind
+//! spray (`documentation/simulation.md`, "Sensors", "Visibility"; renderer:
+//! `documentation/rendering.md`, "Weather and night"). One mapping for the picture
+//! (`opensh_render::Weather`) and for detection (`opensh_sim` visual sensors), so what is
+//! seen is what is detected.
+//!
+//! Each effect is an extinction coefficient (1/m) over the clear air's own; they add, and the
+//! visibility is Koschmieder's distance at which a dark object keeps 2 % of its contrast.
+
+/// Visibility in metres for the mission's `Fog` levels 0..3, which the menu text names
+/// None, Light, Medium, Heavy (data: menu strings 4100–4103, order Likely the level).
+/// The distances are *guesses*: 20 km for "none" is the simulation's default visibility;
+/// the others span mist (a few km) to thick fog (under 1 km; history: in May 1943 fog on the
+/// Grand Banks closed in to 1 nmi and then 100 yd, `notes/history/weather-and-sea.md`).
+pub const FOG_LEVEL_VISIBILITY_M: [f64; 4] = [20_000.0, 5_000.0, 1_500.0, 500.0];
+/// Precipitation intensity for `Precip` levels 0..2, named None, Medium, Heavy (data:
+/// strings 4120–4122; the random-mission screen says "rain" and "heavy rain").
+pub const PRECIP_LEVEL_INTENSITY: [f64; 3] = [0.0, 0.5, 1.0];
+/// ln(1/0.02): Koschmieder's constant for a 2 % contrast threshold (physics).
+pub const KOSCHMIEDER: f64 = 3.912;
+/// The clear-sky atmosphere's own extinction at sea level (green; the renderer's sky
+/// Rayleigh + Mie), already in the sky model, so fog adds only what is beyond it.
+pub const CLEAR_AIR_EXTINCTION: f64 = 1.8e-5;
+/// Visibility in rain at intensity 0 → 1 (m). *Guess*: light rain several km, heavy rain
+/// about 1.5 km.
+pub const RAIN_VISIBILITY_M: (f64, f64) = (12_000.0, 1_500.0);
+/// Visibility in snow at intensity 0 → 1 (m). *Guess*: snow hides more than rain.
+pub const SNOW_VISIBILITY_M: (f64, f64) = (4_000.0, 500.0);
+/// Wind (m/s) where spray haze starts and where it is full. *Guess* (whitecaps and blown
+/// spray from about a strong breeze up to storm force, `notes/history/weather-and-sea.md`).
+pub const SPRAY_WIND: (f64, f64) = (11.0, 25.0);
+/// Visibility in full spray (m). *Guess.*
+pub const SPRAY_VISIBILITY_M: f64 = 2500.0;
+/// Sea type of the Arctic colour table (`notes/formats/env.md`): snow there.
+pub const ARCTIC_SEA_TYPE: i64 = 150;
+
+/// What falls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Precipitation {
+    /// Nothing.
+    #[default]
+    None,
+    /// Rain.
+    Rain,
+    /// Snow.
+    Snow,
+}
+
+impl Precipitation {
+    /// What falls for a `Precip` level in sea type `sea_type` in `month` (1..12): snow
+    /// instead of rain in the Arctic sea type from October to May (*guess*: the data has no
+    /// temperature).
+    pub fn of_mission(precip: i64, sea_type: Option<i64>, month: Option<u32>) -> Self {
+        if precip <= 0 {
+            return Self::None;
+        }
+        let cold_month = month.is_some_and(|mo| !(6..=9).contains(&mo));
+        if sea_type == Some(ARCTIC_SEA_TYPE) && cold_month {
+            Self::Snow
+        } else {
+            Self::Rain
+        }
+    }
+}
+
+/// The fog visibility (m) of a mission `Fog` level (out of range clamped).
+pub fn fog_level_visibility(fog: i64) -> f64 {
+    FOG_LEVEL_VISIBILITY_M[fog.clamp(0, FOG_LEVEL_VISIBILITY_M.len() as i64 - 1) as usize]
+}
+
+/// The precipitation intensity 0..1 of a mission `Precip` level (out of range clamped).
+pub fn precip_level_intensity(precip: i64) -> f64 {
+    PRECIP_LEVEL_INTENSITY[precip.clamp(0, PRECIP_LEVEL_INTENSITY.len() as i64 - 1) as usize]
+}
+
+/// Extinction coefficients at sea level (1/m) of the fog or haze (meteorological visibility
+/// `fog_visibility_m`), the precipitation and the wind's spray, each over the clear air's.
+pub fn extinctions(
+    fog_visibility_m: f64,
+    precipitation: Precipitation,
+    intensity: f64,
+    wind_speed: f64,
+) -> (f64, f64, f64) {
+    let fog = (KOSCHMIEDER / fog_visibility_m.max(10.0) - CLEAR_AIR_EXTINCTION).max(0.0);
+    let i = if intensity.is_finite() {
+        intensity.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let lerp = |(a, b): (f64, f64)| a + (b - a) * i;
+    let precip = match precipitation {
+        _ if i <= 0.0 => 0.0,
+        Precipitation::None => 0.0,
+        Precipitation::Rain => KOSCHMIEDER / lerp(RAIN_VISIBILITY_M),
+        Precipitation::Snow => KOSCHMIEDER / lerp(SNOW_VISIBILITY_M),
+    };
+    let wind = if wind_speed.is_finite() {
+        wind_speed.abs()
+    } else {
+        0.0
+    };
+    let t = ((wind - SPRAY_WIND.0) / (SPRAY_WIND.1 - SPRAY_WIND.0)).clamp(0.0, 1.0);
+    let spray = t * t * (3.0 - 2.0 * t);
+    (
+        fog,
+        precip,
+        spray * spray * KOSCHMIEDER / SPRAY_VISIBILITY_M,
+    )
+}
+
+/// The visibility at sea level from everything together (m).
+pub fn effective_visibility_m(
+    fog_visibility_m: f64,
+    precipitation: Precipitation,
+    intensity: f64,
+    wind_speed: f64,
+) -> f64 {
+    let (f, p, s) = extinctions(fog_visibility_m, precipitation, intensity, wind_speed);
+    KOSCHMIEDER / (f + p + s + CLEAR_AIR_EXTINCTION)
+}
+
+/// The visibility (m) of a mission's weather keys: `Fog` and `Precip` levels, wind speed
+/// (m/s), sea type and month (for snow; see [`Precipitation::of_mission`]).
+pub fn mission_visibility_m(
+    fog: i64,
+    precip: i64,
+    wind_speed: f64,
+    sea_type: Option<i64>,
+    month: Option<u32>,
+) -> f64 {
+    effective_visibility_m(
+        fog_level_visibility(fog),
+        Precipitation::of_mission(precip, sea_type, month),
+        precip_level_intensity(precip),
+        wind_speed,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fog_levels_map_to_their_visibility() {
+        // Clear air alone: the 20 km of fog level 0.
+        let clear = mission_visibility_m(0, 0, 5.0, None, None);
+        assert!((clear - 20_000.0).abs() < 1.0, "{clear}");
+        for (level, want) in FOG_LEVEL_VISIBILITY_M.iter().enumerate() {
+            let v = mission_visibility_m(level as i64, 0, 5.0, None, None);
+            assert!((v - want).abs() / want < 0.01, "{level}: {v}");
+        }
+        // Heavy fog 500 m; out-of-range levels clamp.
+        assert_eq!(fog_level_visibility(9), 500.0);
+        assert_eq!(fog_level_visibility(-1), 20_000.0);
+    }
+
+    #[test]
+    fn rain_snow_and_spray_add_up() {
+        let rain = mission_visibility_m(0, 2, 5.0, None, Some(1));
+        assert!((rain - 1_395.0).abs() < 10.0, "{rain}");
+        let snow = mission_visibility_m(0, 2, 5.0, Some(ARCTIC_SEA_TYPE), Some(1));
+        assert!(snow < 500.0, "{snow}");
+        let summer = mission_visibility_m(0, 2, 5.0, Some(ARCTIC_SEA_TYPE), Some(7));
+        assert_eq!(summer, rain);
+        let gale = mission_visibility_m(0, 0, 25.0, None, None);
+        assert!((gale - 2_220.0).abs() < 30.0, "{gale}");
+        // Fog and a storm together: below either alone.
+        let both = mission_visibility_m(1, 2, 15.0, None, None);
+        assert!(both < rain && both < 5_000.0);
+        assert!(effective_visibility_m(f64::NAN, Precipitation::Rain, f64::NAN, f64::NAN) > 0.0);
+    }
+}

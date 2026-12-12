@@ -1,0 +1,14 @@
+[package]
+name = "opensh-testkit"
+description = "Test support (dev-dependency only): data-set roots and a per-process cache for real-data tests."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+opensh-vfs.workspace = true
+
+[lints]
+workspace = true

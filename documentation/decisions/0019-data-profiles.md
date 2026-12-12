@@ -80,9 +80,11 @@ documentation, ADR 0020). A key a profile lacks keeps OpenSH's default, which is
 | `[SENSORS] HydrophoneDeafOnSnorkel` | the player's hydrophone is deaf while the diesels run on the snorkel | false | true | false |
 | `[REPAIR] EquipmentFactor` | equipment repair times × this | 1 | 60 | 60 |
 | `[REPAIR] RealisticFactor` | repair times × this with `RealisticRepairTime` | 3 | 3 | 3 |
-| `[TORPEDOES] FailurePeriods` | own impact / magnetic failure rates, `from:impact:magnetic` | (history) | 25/15 %, from 1940-07 10/10 %, from 1942-07 3/2 % | (history; KC values commented) |
+| `[TORPEDOES] FailurePeriods` | own impact / magnetic failure rates, `from:impact:magnetic` | (history) | 20/35 %, from 1940-07 10/20 %, from 1942-07 5/10 % | (history; KC values commented) |
 | `[TORPEDOES] WaveDepthFailure` | shallow settings fail in a seaway, failed runs at 25 m | false | true | false |
 | `[TORPEDOES] StormReloadWind`, `StormReloadDepth` | reloads stop from this wind (m/s) unless below this depth (m) | – | 15, 16 | 15, 16 |
+| `[AIR] OxygenModel`, `RenewableFactor`, `BottledFactor` | the air aboard: stock CO2 build-up, or the packs' oxygen with bottles and its duration factors (`simulation.md`, "Supplies") | false (CO2, 40 h) | true, 3.5, 1 | true, 2, 2.5 |
+| `[LANGUAGES] DefaultVoice` | speech language when the settings file names none | en | de (German speech only) | de |
 
 The executable resolves them in `opensh::profile` (`CompressionLimits::load`, `load_tuning`)
 and hands plain values down (`opensh_sim::SimState::set_tuning`).

@@ -80,6 +80,60 @@ trailing blank or a variant suffix after the bracket (`<Body>`, `<Body> `, `<Bod
 Matching the text inside the brackets (case-insensitive) finds every stock `.dat` binding in its
 own file.
 
+### Vertex morph data: crew body (Likely, 2026-12-12)
+
+Read on the crew body (`data/Crew/Body/Body01`, 932 positions) and the station clips that
+drive it (one morph track per clip on the node `Body01`; the other tracks of a clip move the
+head, headgear and binocular sockets):
+
+- `V` = 3 × the mesh's position count (2796): three u16 per vertex, in the order of the mesh's
+  positions.
+- Frame header: f32 `scale`, f32 `offset`.
+- Vertex i of a frame = (x, y, z) read as **i16** × `scale` + `offset`: absolute positions in
+  the morphed node's own frame (the same frame as the mesh), not deltas. The offset (about
+  0.0007–0.0015 on the body, sub-millimetre) is Likely from the face clips, where frame 0
+  equals the stored face to 2.3e-7 only with it (2026-12-12).
+- Evidence: decoded frames of five clips (two interior stations, the lookout, the UZO officer,
+  a gun crew clip) span 0.9–2.2 m like a standing or bent man; the mean relative change of
+  edge lengths against the rest mesh is 0.05–0.10, against about 16 when the vertex order is
+  shuffled. Key frame indices step through the frames at the key times.
+- Head morph tracks (faces): the masked layout below.
+- The crew clips' transform tracks (head, headgear and binocular sockets) store the clip's
+  **first pose** as their rest values, not the body's stored socket transforms (the body
+  file's sockets are its T-pose): e.g. a planesman's head socket rests 0.4 m lower in the
+  clip than in the body file, where the morphed neck is. So the pivot rule of "Pivots" does
+  not hold between a crew clip and the body; OpenSH applies the clips without a rest
+  correction (Confirmed by the head meeting the morphed neck in every interior station).
+
+### Vertex morph data: masked frames (Confirmed 11/11 in every set, 2026-12-12)
+
+The 11 morph tracks per set that do not fit the size rule (8 face clips and 3 gun-crew clips)
+store only the coordinates that move:
+
+- Body: u32 `F` (frames), u32 `V` (stored values per frame), then `F` × (f32 `scale`,
+  f32 `offset`, `V` × i16), then a bit mask of ⌈3N / 8⌉ bytes (N = the mesh's position count;
+  bits LSB first, one per coordinate x, y, z of each position in mesh order) with exactly `V`
+  bits set. Face clips: N = 438, mask 165 bytes, 1314 coordinates; gun-crew clips: N = 932,
+  mask 350 bytes.
+- A set bit takes the frame's next value (i16 × `scale` + `offset`); a clear bit keeps the
+  stored mesh's coordinate.
+- Evidence: the mask's set-bit count equals `V` in all 11 tracks of all three sets and the body
+  length is exact; the decoded faces stay within millimetres to centimetres of the stored head,
+  moving only at the eyes (expressions) and the mouth (speech sets).
+
+### Face clips (`OFF_Face01.anm`, 2026-12-12)
+
+Eight clips on the head node (`<prefix>_Head01<OFF_Face01>`; the eyes are separate nodes):
+
+| Clips | Frames | Reading |
+|-------|--------|---------|
+| `ExpressionNormal`, `…Angry`, `…Scared`, `…Happy` | 2 | frame 0 = the expression with open eyes, frame 1 = the same with closed eyes (moves only vertices at eye height; a blink pose, Likely) |
+| `SpeechNormal`, `…Happy`, `…Angry`, `…Scared` | 8 | 9 keys 0.04 s apart; key s shows frame s − 1 (key 0 = frame 0); frames 0 and 7 are the rest mouth: mouth shape s of the lip-sync tables is key s (shape 8 = closed; Likely) |
+
+The head file's `FacialExpression` controller names the expression clips and the blink timing
+(`LowTime`, `HighTime` between blinks, `SpeedDown`, `StayDown`, `SpeedUp`; stock 0.5, 6, 0.08,
+0.04, 0.08 s) and `LipsSync` the speech sets (`MorphSetNames`). Same in OAE and GWX.
+
 ## Controller classes in `.anm`
 
 The only named class in `.anm` is `AnimationObject` (stock 403 bodies, OAE 537, GWX 455; type-10 target 0); the track controllers have an empty class name and subtypes 1, 2, 4, 5 (stock 999/999/999/403). None of these bodies is a property tree (0 of 3803 stock `.anm` bodies), so the grammar and schemas in [controllers.md](controllers.md) do not apply; `AnimationObject` also occurs in `.dat` (stock 24). The other non-tree bodies, `LipsSyncMng` (lip-sync keys, layout in controllers.md) and `StateMachineClass`, occur only in `.dat`/`.sim`.
@@ -133,9 +187,9 @@ samples are finite; at time 0 every bound unit clip reproduces the rest pose exc
 
 ## Open questions
 - Flag bits in the kind word; whether `qr` (the parent pivot angles) precede or follow `T(q)`.
-- Packed u16 morph data and the 8-byte frame header (quantised deltas with scale?).
-- The 11 morph tracks that do not fit the size rule.
+- What picks the face's speech set (mood) and expression in the original beyond the state
+  graphs' `FacialChangeSet` / `LipsChangeSet` actions.
 - What the kind-0 scalar tracks on light nodes animate (intensity, range?).
-- How `.anm` files are bound to models (node names match; the selecting config is elsewhere):
-  crew clips need the character models, which no unit mounts.
+- How `.anm` files are bound to models beyond node names (OpenSH binds the crew clips named
+  by the station graphs to the assembled figure by node name).
 - Whether the clip time of an `ExtAnimCtl` clip is exactly linear in its value (Likely).

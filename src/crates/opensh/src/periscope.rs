@@ -336,14 +336,40 @@ fn target_kind(snap: &Snapshot, c: &ContactView) -> bool {
 pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<&'static str> {
     let p = snap.player.as_ref()?;
     let boat = snap.units.get(p.id.index())?;
+    let scope = match view.mode {
+        ViewMode::ObsPeriscope => 1,
+        _ => 0,
+    };
+    let mast = p.periscopes[scope];
+    let has_scopes = p.depths.periscope > 0.0;
     match view.mode {
         ViewMode::Uzo if !p.surfaced => Some("UZO: the boat is submerged"),
+        ViewMode::Periscope | ViewMode::ObsPeriscope if has_scopes && !mast.working => {
+            Some("periscope out of action")
+        }
+        ViewMode::Periscope | ViewMode::ObsPeriscope if has_scopes && mast.extension <= 0.0 => {
+            Some("periscope lowered (Page Up raises it)")
+        }
         ViewMode::Periscope | ViewMode::ObsPeriscope
             if boat.position.y + view.periscope_height < 0.0 =>
         {
             Some("periscope head under water")
         }
         _ => None,
+    }
+}
+
+/// The periscope in use shakes: the boat is faster than the data set's blur speed (OAE
+/// profile, `Tuning::periscope_blur_speed`). The overlay says so; a real blur of the scene
+/// is a follow-up.
+pub fn view_blurred(view: &View, snap: &Snapshot) -> bool {
+    let Some(p) = snap.player.as_ref() else {
+        return false;
+    };
+    match view.mode {
+        ViewMode::Periscope => p.periscopes[0].blurred,
+        ViewMode::ObsPeriscope => p.periscopes[1].blurred,
+        _ => false,
     }
 }
 
@@ -364,6 +390,8 @@ pub struct OpticMarks<'a> {
     pub mast: Option<f64>,
     /// Why the optic is dark, if it is.
     pub blind: Option<&'static str>,
+    /// The view shakes and blurs (`view_blurred`).
+    pub blurred: bool,
 }
 
 /// Draws the reticle, bearing scale, readout, lock marker and stadimeter line.
@@ -376,6 +404,10 @@ pub fn draw_optic(c: &mut OverlayCanvas, g: &OpticGeometry, optic: &Optic, m: &O
         return;
     }
     draw_reticle(c, g, optic, m.magnification, t, text_scale);
+    if m.blurred {
+        let y = g.cy + 0.6 * g.radius;
+        centred_text(c, g.cx, y, "view blurred: too fast", SCALE_TEXT, text_scale);
+    }
     if !optic.binocular || optic.reticle != Reticle::Cross {
         draw_bearing_scale(c, g, m.relative, t, text_scale);
     }

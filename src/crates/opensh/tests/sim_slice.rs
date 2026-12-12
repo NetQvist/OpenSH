@@ -74,6 +74,31 @@ fn sim_slice_synthetic_60s_runs() {
 }
 
 #[test]
+fn sim_slice_night_start_is_dark_in_the_headless_loop() {
+    // A scenario starting at 01:00 UTC near 50 N 20 W with the loader's daylight clock:
+    // the headless session's sensors are at night with nothing set by hand. The window's
+    // simulation thread steps the same state with the same `step`, so it sees the same light.
+    let mut scenario = synthetic();
+    scenario.start_utc = (1941, 6, 1, 1, 0, 0);
+    let origin =
+        opensh_core::coords::WorldPos::from_geo(opensh_core::coords::GeoPos::new(-20.0, 50.0, 0.0));
+    scenario.state.sensors.sky =
+        opensh_sim::mission::sky_clock(scenario.start_utc, origin, &scenario.weather);
+    let mut session = Session::new(scenario).unwrap();
+    session.run(&[], 20, |_| 0.0);
+    let night = session.state.sensors.environment.daylight;
+    assert!(night < 0.3, "{night}");
+    let mut day = Session::new(synthetic()).unwrap();
+    day.state.sensors.sky = opensh_sim::mission::sky_clock(
+        (1941, 6, 1, 12, 0, 0),
+        origin,
+        &opensh_sim::mission::Weather::default(),
+    );
+    day.run(&[], 20, |_| 0.0);
+    assert_eq!(day.state.sensors.environment.daylight, 1.0);
+}
+
+#[test]
 fn sim_slice_runs_are_deterministic() {
     let script = script::parse(SCRIPT).unwrap();
     let run = || {
@@ -142,4 +167,34 @@ fn real_game_headless_binary() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(stdout.starts_with("tick 1200 "), "{stdout}");
+}
+
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_game_academy_navigation_starts_without_fog() {
+    // The navigation course has `Fog=0`, no rain and 5 m/s wind: the simulation, the
+    // renderer and the HUD's visibility report (via the watch officer's log) all see the
+    // clear air's 20 km, and the report reads "no fog" (it once read "Heavy fog": the
+    // mods' `Fog_*` report items were taken for stealth-meter levels).
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(&[root]).unwrap();
+    let path = vfs
+        .files_in("data/NavalAcademy")
+        .into_iter()
+        .map(|e| e.path.clone())
+        .find(|p| p.ends_with("Navigation.mis"))
+        .expect("the navigation course");
+    let scenario = load_scenario(&vfs, Some(&path), "slice", 1).unwrap();
+    assert_eq!(scenario.weather.fog, 0);
+    let sim = scenario.state.sensors.environment.visibility;
+    let info = opensh::session::MissionInfo::of(&scenario).unwrap();
+    let weather = opensh::sea::scenario_weather(scenario.weather, true, None);
+    let drawn = opensh::sky::sensor_visibility(&weather, &info, opensh::sky::sea_type(&vfs, &info));
+    println!("navigation course: sim {sim:.0} m, drawn {drawn:.0} m");
+    assert!((sim - 20_000.0).abs() < 50.0, "{sim}");
+    assert!((drawn - sim).abs() < 1.0, "drawn {drawn}, sim {sim}");
+    assert_eq!(opensh_ui::hud::fog_level(Some(drawn as f32)), 0, "no fog");
 }

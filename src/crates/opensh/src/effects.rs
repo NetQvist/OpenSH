@@ -84,8 +84,21 @@ pub const IMPACT_FIRE: f32 = 1.0;
 /// and smoke at the hit (observed 2026-12-12: the C2 broke in two about 2 s after the
 /// impact, fire and smoke on the break, then flash and smoke filled the view).
 pub const BREAK_BURST_WINDOW: f64 = 10.0;
-/// Strength of that break burst.
-pub const BREAK_FIRE: f32 = 1.0;
+/// Strength of that break burst (*our fit* to the observation's shots 2–10 s after the
+/// impact: flash and smoke filled the binocular view at 560 m, `tools/local/game/sinking/`
+/// comparisons kept locally).
+pub const BREAK_FIRE: f32 = 2.5;
+/// Secondary blasts along the hull after the break burst: (metres from the hit along the
+/// hull, seconds after the break, strength). *Our fit* to the same shots: the smoke spread
+/// along the middle third of the hull within a few seconds, with burning wreckage thrown
+/// out (the "third burning piece" of the observation, `notes/observed/sinking.md`).
+pub const BREAK_SECONDARIES: [(f64, f64, f32); 3] =
+    [(-14.0, 0.8, 0.8), (11.0, 1.7, 0.6), (-4.0, 3.2, 0.5)];
+/// Burning oil on the sea (`UnitView::burning_oil`) shows as fires at the sea surface,
+/// one per this many metres of the patch's radius (at most [`OIL_FIRES`]; *our choice*).
+pub const OIL_FIRE_SPACING: f64 = 15.0;
+/// Most fires drawn for one patch of burning oil.
+pub const OIL_FIRES: usize = 3;
 /// A bomb's explosion relative to a torpedo warhead (*guess*: a 250 lb bomb's charge
 /// against the 280 kg warhead).
 pub const BOMB_STRENGTH: f32 = 0.25;
@@ -411,6 +424,11 @@ impl EffectsTracker {
                         && (0.0..=BREAK_BURST_WINDOW).contains(&(t - hit))
                     {
                         self.burst(PointEffectKind::Explosion, at, false, t, BREAK_FIRE);
+                        let along = self.headings.get(&unit).map_or(DVec3::X, |&h| forward(h));
+                        for (d, delay, strength) in BREAK_SECONDARIES {
+                            let p = at + along * d;
+                            self.burst(PointEffectKind::Explosion, p, false, t + delay, strength);
+                        }
                     }
                 }
                 SimEventKind::DepthChargeDetonated { position, .. } => {
@@ -609,6 +627,14 @@ impl EffectsTracker {
                 });
             }
         }
+        // Burning oil on the sea: fires at the surface over the patch.
+        for u in input.units {
+            for (k, o) in u.burning_oil.iter().enumerate() {
+                out.smoke.extend(oil_fires(o, u.id.0, k as u32, |p| {
+                    rel(DVec3::new(p.x, surface(input.sea, p), p.z))
+                }));
+            }
+        }
         for b in &self.bursts {
             let age = input.time - b.start;
             if age < 0.0 || b.over(input.time) {
@@ -633,6 +659,42 @@ impl EffectsTracker {
     pub fn burst_count(&self) -> usize {
         self.bursts.len()
     }
+}
+
+/// The fires of a patch of burning oil (`to_render` places a mission-frame point on the
+/// sea surface in the render frame): one at the centre, the others spread over the inner
+/// part of the patch at seeded angles, each a [`SmokeKind::Fire`] (flames and a black
+/// column) about half as wide as its share of the patch (*our fit* to the observed fire
+/// on the water by the broken C2: one tall column, not a wall of flame).
+pub fn oil_fires(
+    oil: &opensh_sim::fire::BurningOil,
+    unit: u32,
+    k: u32,
+    to_render: impl Fn(DVec3) -> Vec3,
+) -> Vec<SmokeEmitter> {
+    let n = ((oil.radius / OIL_FIRE_SPACING).ceil() as usize).clamp(1, OIL_FIRES);
+    let seed = unit.wrapping_mul(0x2C1B_3C6D) ^ k.wrapping_mul(0x297A_2D39) ^ 0x6f69_6c66;
+    let size = (0.6 * oil.radius / n as f64).clamp(3.0, 8.0) as f32;
+    (0..n)
+        .map(|j| {
+            let p = if j == 0 {
+                oil.position
+            } else {
+                let a = std::f64::consts::TAU
+                    * (j as f64 / (n - 1) as f64 + f64::from(seed % 997) / 997.0);
+                let r = 0.55 * oil.radius;
+                oil.position + DVec3::new(a.cos() * r, 0.0, a.sin() * r)
+            };
+            SmokeEmitter {
+                position: to_render(p),
+                velocity: Vec3::ZERO,
+                size,
+                density: oil.intensity.clamp(0.0, 1.0) as f32,
+                kind: SmokeKind::Fire,
+                seed: seed.wrapping_add(j as u32 * 7919),
+            }
+        })
+        .collect()
 }
 
 /// What a depth charge exploding at `depth` metres shows on the surface: a column when
@@ -848,16 +910,20 @@ mod tests {
         t.on_events(&[hit(0, 0), hit(0, 1)]);
         assert_eq!(t.burst_count(), 4);
         t.on_events(&[sunk(40, 0)]);
-        assert_eq!(t.burst_count(), 5);
+        let after_break = 5 + BREAK_SECONDARIES.len();
+        assert_eq!(t.burst_count(), after_break);
         t.on_events(&[sunk(20 * 600, 1)]);
-        assert_eq!(t.burst_count(), 5);
+        assert_eq!(t.burst_count(), after_break);
+        // At 3 s: both impact fires, the break burst and the secondaries begun by 1 s
+        // after the break (2 s).
         let b = build(&t, &[], 3.0);
         let fire = b
             .points
             .iter()
             .filter(|p| p.kind == PointEffectKind::Explosion)
             .count();
-        assert_eq!(fire, 3);
+        let begun = BREAK_SECONDARIES.iter().filter(|s| s.1 <= 1.0).count();
+        assert_eq!(fire, 3 + begun);
     }
 
     #[test]
@@ -897,6 +963,30 @@ mod tests {
         assert_eq!(depth_charge_burst(500.0), None);
         let shallow = depth_charge_burst(10.0).unwrap();
         assert_eq!(shallow.0, PointEffectKind::WaterColumn);
+    }
+
+    #[test]
+    fn burning_oil_shows_fires_on_the_sea() {
+        let mut state = opensh_sim::SimState::new(1);
+        state
+            .fire
+            .add_burning_oil(UnitId(0), DVec3::new(100.0, 0.0, 50.0), 50.0, Tick(0));
+        let mut u = unit(0, UnitKind::Ship, 0.0, -200.0);
+        u.alive = false;
+        u.burning_oil = state.fire.oil_of(UnitId(0));
+        let b = build(&EffectsTracker::default(), std::slice::from_ref(&u), 0.0);
+        assert_eq!(b.smoke.len(), 1, "a fresh 5 m patch: one fire");
+        assert_eq!(b.smoke[0].kind, SmokeKind::Fire);
+        assert_eq!(b.smoke[0].position, Vec3::new(100.0, 0.0, 50.0));
+        let mut wide = u.burning_oil[0];
+        wide.radius = 50.0;
+        let fires = oil_fires(&wide, 0, 0, |p| p.as_vec3());
+        assert_eq!(fires.len(), OIL_FIRES);
+        assert!(
+            fires
+                .iter()
+                .all(|f| f.position.distance(Vec3::new(100.0, 0.0, 50.0)) <= 50.0)
+        );
     }
 
     #[test]

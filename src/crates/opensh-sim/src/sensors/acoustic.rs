@@ -51,14 +51,39 @@ pub fn unit_noise(state: &SimState, id: UnitId, keel_depth: f64) -> f64 {
     } else {
         0.0
     };
-    radiated_noise(
-        &state.sensors.acoustic.config,
+    let cfg = &state.sensors.acoustic.config;
+    let mut noise = radiated_noise(
+        cfg,
         body.speed,
         submerged,
         keel_depth,
         state.sensors.acoustic.silent_running(id),
-    ) + pumps
+    );
+    if matches!(&state.class_of(id).params, ClassParams::Ship(p) if p.is_warship()) {
+        noise *= warship_quiet(cfg, body.speed);
+    }
+    noise + pumps
 }
+
+/// A warship's noise factor at `speed` ([`WARSHIP_QUIET_EXPONENT`]).
+pub fn warship_quiet(cfg: &AcousticConfig, speed: f64) -> f64 {
+    let v = speed.abs() / cfg.hydrophone.speed_reference.max(0.1);
+    v.min(1.0).powf(WARSHIP_QUIET_EXPONENT)
+}
+
+/// Extra exponent on a warship's radiated noise below the hydrophone reference speed:
+/// noise × min(1, speed / reference)^this. Warships' fast-turning turbines are quiet when
+/// slow, merchants' engines run near their top speed and are loud. *Guess*, fitted to the
+/// owner's account (2026-12-12; ranks above guesses, below data and observation): a
+/// destroyer at 17 kn or more is heard at the set's full range, creeping at 5 kn on a
+/// search only about 3 km off; a merchant at 7–9 kn about 8–12 km off.
+pub const WARSHIP_QUIET_EXPONENT: f64 = 1.45;
+/// Exponent of the listener's own-speed loss: range × (1 − `Hydrophone speed factor` ×
+/// (own speed / reference)^this). *Guess*, fitted to the owner's account (2026-12-12): no
+/// sudden deafness; at 8 kn about a fifth of the reach lost, at 15 kn about half (stock).
+pub const OWN_SPEED_EXPONENT: f64 = 1.5;
+/// Sea state up to which the sea adds no noise. *Guess.*
+pub const CALM_SEA_STATE: f64 = 2.0;
 
 /// Clamp of the sonar aspect term. *Guess.*
 const ASPECT_TERM: (f64, f64) = (0.3, 1.3);
@@ -679,7 +704,10 @@ pub fn cavitation_speed(keel_depth: f64) -> f64 {
 }
 
 /// Effective hydrophone range (m) of `set` against a target of radiated noise `noise`,
-/// for a listener moving at `own_speed` m/s with the set at `health` (0..1).
+/// for a listener moving at `own_speed` m/s with the set at `health` (0..1): set range ×
+/// range factor × (noise / sea noise)^(noise factors) × own-speed term. Sea noise = 1 +
+/// waves factors × (sea state − [`CALM_SEA_STATE`])² (rough seas drown the target,
+/// *guess of form*); own-speed term: [`OWN_SPEED_EXPONENT`].
 pub fn hydrophone_range(
     cfg: &AcousticConfig,
     env: &SensorEnvironment,
@@ -690,12 +718,13 @@ pub fn hydrophone_range(
 ) -> f64 {
     let f = &cfg.hydrophone;
     let kn = (f.noise * f.family_noise).max(0.0);
-    let loud = noise.clamp(0.0, 1.0).powf(kn);
-    let own =
-        (1.0 - f.family_speed * (own_speed.abs() / f.speed_reference.max(0.1)).min(2.0)).max(0.0);
     let kw = (f.waves * f.family_waves).clamp(0.0, 1.0);
-    let waves = 1.0 - kw * (env.sea_state / 9.0).clamp(0.0, 1.0);
-    set.max_range * f.range_factor * loud * own * waves * health.clamp(0.0, 1.0)
+    let rough = (env.sea_state.clamp(0.0, 9.0) - CALM_SEA_STATE).max(0.0);
+    let sea_noise = 1.0 + kw * rough * rough;
+    let loud = (noise / sea_noise).clamp(0.0, 1.0).powf(kn);
+    let v = (own_speed.abs() / f.speed_reference.max(0.1)).min(2.0);
+    let own = (1.0 - f.family_speed * v.powf(OWN_SPEED_EXPONENT)).max(0.0);
+    set.max_range * f.range_factor * loud * own * health.clamp(0.0, 1.0)
 }
 
 /// Effective sonar range (m) of `set` against a target presenting `area` m² of hull, for

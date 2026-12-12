@@ -1,39 +1,146 @@
 //! When the contact dialog opens and what its answers do (`documentation/game.md`,
 //! "Contact dialog"; the dialog itself is `opensh_ui::hud::spotting`).
 //!
-//! The first time the player's boat gains sight of a hostile unit, the game asks what to
-//! do — or, if the player ticked "Set as default action" for that kind before, does it
-//! without asking. Opening the dialog drops time compression to ×1 (the dialog then
-//! stays up while the game runs on behind it; observed by an agent playing the original
-//! stock game, 2026-12-12). Engage goes to the attack station (the UZO surfaced, the
-//! attack periscope submerged), maintain does nothing, dive orders periscope depth.
+//! The rules are the owner's (2026-12-12): the box asks whether to fight a new contact on
+//! the surface. It opens for a ship or a submarine only when the boat has a deck gun that
+//! is not wrecked, for an aircraft only when at least one flak gun is fitted and working;
+//! not when that gun's crew is already at it, not when the sea is too rough to man the
+//! guns (the boat's storm limit, `opensh_sim::guns::manning`), never for ground units.
+//! One box at a time; a contact that slips out of sight before the answer closes its box
+//! quietly. "Engage target!" sends the gun crew up to fight that contact, "Maintain
+//! current orders!" changes nothing, "Dive to periscope depth!" orders periscope depth.
+//! "Set as default action" is kept per kind: ticked, the answer is given from then on
+//! without asking; unticked, answering clears the kind's saved answer. Opening the box
+//! drops time compression to ×1 (observed by an agent playing the original stock game,
+//! 2026-12-12; the game runs on behind it).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 
+use opensh_sim::damage::{EquipmentView, SystemStatus};
+use opensh_sim::guns::{FireMode, GunCommand, GunStation};
 use opensh_sim::snapshot::{Snapshot, UnitView};
 use opensh_sim::state::ShipCategory;
 use opensh_sim::{Side, SimEvent, SimEventKind, UnitId, UnitKind};
-use opensh_ui::hud::{SpottedKind, SpottingChoice, Station};
+use opensh_ui::hud::{SpottedKind, SpottingAnswer, SpottingChoice};
 use opensh_ui::settings::SpottingDefaults;
+
+use crate::combat::CombatView;
 
 /// What to do about a new contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reaction {
-    /// Open the dialog.
-    Ask(SpottedKind),
-    /// The default answer for its kind.
-    Act(SpottingChoice),
+    /// Open the dialog for `unit`.
+    Ask {
+        /// The contact.
+        unit: UnitId,
+        /// Its kind (the title).
+        kind: SpottedKind,
+    },
+    /// Give the kind's saved answer about `unit` without asking.
+    Act {
+        /// The contact.
+        unit: UnitId,
+        /// Its kind.
+        kind: SpottedKind,
+        /// The answer.
+        choice: SpottingChoice,
+    },
+    /// The open dialog's contact is out of sight (or gone): close it, do nothing.
+    Close,
 }
 
-/// Contacts asked about and the answers to give without asking.
-#[derive(Debug, Default)]
-pub struct Spotting {
-    asked: HashSet<UnitId>,
-    /// Dialogs waiting while one is open.
-    queue: VecDeque<SpottedKind>,
-    defaults: SpottingDefaults,
-    /// The defaults changed (the shell saves them).
-    changed: bool,
+/// Which gun stations could fight a new contact now ([`GunGate::of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GunGate {
+    /// A deck gun fitted and not wrecked, its crew below, the sea not too rough.
+    pub deck: bool,
+    /// A flak gun fitted and working, its crew below, the sea not too rough.
+    pub flak: bool,
+}
+
+/// The gun station that fights a kind (`None`: ground units, never asked about).
+pub fn station_for(kind: SpottedKind) -> Option<GunStation> {
+    match kind {
+        SpottedKind::Warship | SpottedKind::Merchant | SpottedKind::Submarine => {
+            Some(GunStation::Deck)
+        }
+        SpottedKind::Aircraft => Some(GunStation::Flak),
+        SpottedKind::GroundUnit => None,
+    }
+}
+
+impl GunGate {
+    /// From the player's gun stations, the damage page's equipment and the storm limit.
+    pub fn of(snap: &Snapshot, combat: &CombatView) -> Self {
+        let equipment = snap
+            .player
+            .as_ref()
+            .and_then(|p| p.damage.as_ref())
+            .map_or(&[][..], |d| &d.equipment[..]);
+        let open = |station: GunStation, prefix: &str| {
+            combat
+                .stations
+                .iter()
+                .find(|v| v.station == station)
+                .is_some_and(|v| {
+                    !v.manned && !combat.guns_too_rough && working(equipment, prefix, v.guns.len())
+                })
+        };
+        GunGate {
+            deck: open(GunStation::Deck, "deckgun"),
+            flak: open(GunStation::Flak, "flakgun"),
+        }
+    }
+
+    /// Whether the box may open for `kind`.
+    pub fn allows(self, kind: SpottedKind) -> bool {
+        match station_for(kind) {
+            Some(GunStation::Deck) => self.deck,
+            Some(GunStation::Flak) => self.flak,
+            None => false,
+        }
+    }
+}
+
+/// Whether one of a station's `mounts` guns works, by the damage page's items named
+/// `prefix…` (`DeckGun`, `FlakGun1..3`; the first `mounts` of them in name order are read
+/// as the fitted ones, *ours*). No such item (a boat without the damage model): working.
+/// Damaged guns work; not working and destroyed ones do not.
+fn working(equipment: &[EquipmentView], prefix: &str, mounts: usize) -> bool {
+    let mut items: Vec<&EquipmentView> = equipment
+        .iter()
+        .filter(|e| e.name.to_ascii_lowercase().starts_with(prefix))
+        .collect();
+    if items.is_empty() {
+        return true;
+    }
+    items.sort_by(|a, b| a.name.cmp(&b.name));
+    items
+        .iter()
+        .take(mounts.max(1))
+        .any(|e| matches!(e.status, SystemStatus::Functional | SystemStatus::Damaged))
+}
+
+/// The gun orders of "Engage target!": man the kind's station, lay it on `unit`, fire at
+/// will (empty for ground units).
+pub fn engage_commands(kind: SpottedKind, unit: UnitId) -> Vec<GunCommand> {
+    let Some(station) = station_for(kind) else {
+        return Vec::new();
+    };
+    vec![
+        GunCommand::Man {
+            station,
+            manned: true,
+        },
+        GunCommand::Target {
+            station,
+            target: Some(unit),
+        },
+        GunCommand::Mode {
+            station,
+            mode: FireMode::FireAtWill,
+        },
+    ]
 }
 
 /// The dialog's kind for a unit (`None`: torpedoes).
@@ -50,13 +157,26 @@ pub fn kind_of(u: &UnitView) -> Option<SpottedKind> {
     }
 }
 
-/// The station "Engage target!" goes to.
-pub fn engage_station(surfaced: bool) -> Station {
-    if surfaced {
-        Station::Uzo
-    } else {
-        Station::AttackPeriscope
+/// Parses a contact kind (`warship`, `merchant`, `submarine`, `aircraft`).
+pub fn parse_kind(s: &str) -> Option<SpottedKind> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "warship" => Some(SpottedKind::Warship),
+        "merchant" => Some(SpottedKind::Merchant),
+        "submarine" => Some(SpottedKind::Submarine),
+        "aircraft" => Some(SpottedKind::Aircraft),
+        _ => None,
     }
+}
+
+/// Contacts asked about, the open dialog and the answers to give without asking.
+#[derive(Debug, Default)]
+pub struct Spotting {
+    asked: HashSet<UnitId>,
+    /// The contact the open dialog is about.
+    open: Option<(UnitId, SpottedKind)>,
+    defaults: SpottingDefaults,
+    /// The defaults changed (the shell saves them).
+    changed: bool,
 }
 
 impl Spotting {
@@ -69,15 +189,21 @@ impl Spotting {
     }
 
     /// The reactions to `events` of one publish: one per hostile unit the player's boat
-    /// sees for the first time.
-    pub fn on_events(&mut self, events: &[SimEvent], snap: &Snapshot) -> Vec<Reaction> {
+    /// newly sees that its guns could fight ([`GunGate`]), and [`Reaction::Close`] when
+    /// the open dialog's contact is lost.
+    pub fn on_events(
+        &mut self,
+        events: &[SimEvent],
+        snap: &Snapshot,
+        gate: GunGate,
+    ) -> Vec<Reaction> {
         let Some(player) = snap.player.as_ref().map(|p| p.id) else {
             return Vec::new();
         };
         let Some(side) = snap.units.get(player.index()).map(|u| u.side) else {
             return Vec::new();
         };
-        self.react(player, side, events, |id| {
+        self.react(player, side, events, gate, |id| {
             snap.units
                 .get(id.index())
                 .filter(|u| u.alive)
@@ -92,51 +218,80 @@ impl Spotting {
         player: UnitId,
         side: Side,
         events: &[SimEvent],
+        gate: GunGate,
         unit: impl Fn(UnitId) -> Option<(Side, SpottedKind)>,
     ) -> Vec<Reaction> {
         let mut out = Vec::new();
         for e in events {
-            let SimEventKind::ContactGained { observer, target } = e.kind else {
-                continue;
-            };
-            if observer != player || self.asked.contains(&target) {
-                continue;
+            match e.kind {
+                SimEventKind::ContactLost { observer, target }
+                    if observer == player && self.open.is_some_and(|(u, _)| u == target) =>
+                {
+                    self.open = None;
+                    out.push(Reaction::Close);
+                }
+                SimEventKind::ContactGained { observer, target }
+                    if observer == player && !self.asked.contains(&target) =>
+                {
+                    let Some((s, kind)) = unit(target) else {
+                        continue;
+                    };
+                    if !opensh_sim::sensors::acoustic::hostile(side, s) || !gate.allows(kind) {
+                        continue;
+                    }
+                    match self.defaults.get(kind) {
+                        Some(choice) => out.push(Reaction::Act {
+                            unit: target,
+                            kind,
+                            choice,
+                        }),
+                        // One box at a time: a contact seen meanwhile is not asked about.
+                        None if self.open.is_some() => continue,
+                        None => {
+                            self.open = Some((target, kind));
+                            out.push(Reaction::Ask { unit: target, kind });
+                        }
+                    }
+                    self.asked.insert(target);
+                }
+                _ => {}
             }
-            let Some((s, kind)) = unit(target) else {
-                continue;
-            };
-            if !opensh_sim::sensors::acoustic::hostile(side, s) {
-                continue;
-            }
-            self.asked.insert(target);
-            out.push(match self.defaults.get(kind) {
-                Some(c) => Reaction::Act(c),
-                None => Reaction::Ask(kind),
-            });
+        }
+        // Sunk or gone before the answer: closed as if lost.
+        if let Some((u, _)) = self.open
+            && unit(u).is_none()
+        {
+            self.open = None;
+            out.push(Reaction::Close);
         }
         out
     }
 
-    /// Keeps a dialog to show once the open one is answered.
-    pub fn defer(&mut self, kind: SpottedKind) {
-        if !self.queue.contains(&kind) {
-            self.queue.push_back(kind);
+    /// The contact the open dialog is about.
+    pub fn open(&self) -> Option<(UnitId, SpottedKind)> {
+        self.open
+    }
+
+    /// The dialog could not open (the layout lacks it): forget it.
+    pub fn dismiss(&mut self) {
+        self.open = None;
+    }
+
+    /// The player answered: records or clears the kind's default ("Set as default
+    /// action" ticked or not) and returns the contact the answer is about.
+    pub fn answer(&mut self, a: &SpottingAnswer) -> Option<UnitId> {
+        let (unit, _) = self.open.take()?;
+        let new = a.set_default.then_some(a.choice);
+        if self.defaults.get(a.kind) != new {
+            self.defaults.set(a.kind, new);
+            self.changed = true;
         }
+        Some(unit)
     }
 
-    /// The next waiting dialog (its default may have been set meanwhile).
-    pub fn next_waiting(&mut self) -> Option<Reaction> {
-        let kind = self.queue.pop_front()?;
-        Some(match self.defaults.get(kind) {
-            Some(c) => Reaction::Act(c),
-            None => Reaction::Ask(kind),
-        })
-    }
-
-    /// Records "Set as default action".
-    pub fn set_default(&mut self, kind: SpottedKind, choice: SpottingChoice) {
-        self.defaults.set(kind, Some(choice));
-        self.changed = true;
+    /// Replaces the defaults (the options' "Reset default action"); not reported back.
+    pub fn set_defaults(&mut self, defaults: SpottingDefaults) {
+        self.defaults = defaults;
     }
 
     /// The defaults, if they changed since the last call.
@@ -151,77 +306,254 @@ mod tests {
     use opensh_sim::Tick;
 
     /// Unit 0 the player (Axis); 1 an Allied merchant, 2 an Allied warship, 3 a neutral
-    /// merchant, 4 an Allied aircraft.
+    /// merchant, 4 an Allied aircraft, 5 an Allied ground unit, 6 another Allied merchant.
     fn unit(id: UnitId) -> Option<(Side, SpottedKind)> {
         Some(match id.0 {
-            1 => (Side::Allies, SpottedKind::Merchant),
+            1 | 6 => (Side::Allies, SpottedKind::Merchant),
             2 => (Side::Allies, SpottedKind::Warship),
             3 => (Side::Neutral, SpottedKind::Merchant),
             4 => (Side::Allies, SpottedKind::Aircraft),
+            5 => (Side::Allies, SpottedKind::GroundUnit),
             _ => return None,
         })
     }
 
-    fn react(s: &mut Spotting, events: &[SimEvent]) -> Vec<Reaction> {
-        s.react(UnitId(0), Side::Axis, events, unit)
+    const BOTH: GunGate = GunGate {
+        deck: true,
+        flak: true,
+    };
+
+    fn react(s: &mut Spotting, gate: GunGate, events: &[SimEvent]) -> Vec<Reaction> {
+        s.react(UnitId(0), Side::Axis, events, gate, unit)
+    }
+
+    fn ev(kind: SimEventKind) -> SimEvent {
+        SimEvent {
+            tick: Tick(1),
+            kind,
+        }
     }
 
     fn gained(observer: u32, target: u32) -> SimEvent {
-        SimEvent {
-            tick: Tick(1),
-            kind: SimEventKind::ContactGained {
-                observer: UnitId(observer),
-                target: UnitId(target),
-            },
+        ev(SimEventKind::ContactGained {
+            observer: UnitId(observer),
+            target: UnitId(target),
+        })
+    }
+
+    fn lost(observer: u32, target: u32) -> SimEvent {
+        ev(SimEventKind::ContactLost {
+            observer: UnitId(observer),
+            target: UnitId(target),
+        })
+    }
+
+    fn ask(unit: u32, kind: SpottedKind) -> Reaction {
+        Reaction::Ask {
+            unit: UnitId(unit),
+            kind,
+        }
+    }
+
+    fn answer(kind: SpottedKind, choice: SpottingChoice, set_default: bool) -> SpottingAnswer {
+        SpottingAnswer {
+            kind,
+            choice,
+            set_default,
         }
     }
 
     #[test]
-    fn asks_once_per_hostile_unit_seen_by_the_player() {
+    fn one_box_at_a_time_for_hostiles_seen_by_the_player() {
         let mut s = Spotting::default();
         let r = react(
             &mut s,
+            BOTH,
             &[
-                gained(0, 1),
                 gained(2, 0),
                 gained(0, 3),
+                gained(0, 5),
                 gained(0, 1),
                 gained(0, 4),
             ],
         );
         assert_eq!(
             r,
-            vec![
-                Reaction::Ask(SpottedKind::Merchant),
-                Reaction::Ask(SpottedKind::Aircraft)
-            ]
+            vec![ask(1, SpottedKind::Merchant)],
+            "one box; no neutral or ground"
         );
-        assert!(react(&mut s, &[gained(0, 1)]).is_empty(), "asked once");
-        assert!(s.take_changed().is_none());
-        s.set_default(SpottedKind::Warship, SpottingChoice::Dive);
+        assert_eq!(s.open(), Some((UnitId(1), SpottedKind::Merchant)));
+        let a = answer(SpottedKind::Merchant, SpottingChoice::Maintain, false);
+        assert_eq!(s.answer(&a), Some(UnitId(1)));
+        assert!(s.take_changed().is_none(), "nothing saved");
+        assert!(
+            react(&mut s, BOTH, &[gained(0, 1)]).is_empty(),
+            "asked once"
+        );
+        // The aircraft seen while the box was open asks when seen again.
         assert_eq!(
-            react(&mut s, &[gained(0, 2)]),
-            vec![Reaction::Act(SpottingChoice::Dive)]
+            react(&mut s, BOTH, &[gained(0, 4)]),
+            vec![ask(4, SpottedKind::Aircraft)]
         );
-        let d = s.take_changed().expect("changed");
-        assert_eq!(d.get(SpottedKind::Warship), Some(SpottingChoice::Dive));
-        assert!(s.take_changed().is_none());
     }
 
     #[test]
-    fn deferred_dialogs_follow_new_defaults() {
+    fn no_box_without_a_gun_that_could_fight() {
         let mut s = Spotting::default();
-        s.defer(SpottedKind::Merchant);
-        s.defer(SpottedKind::Merchant);
-        s.defer(SpottedKind::Warship);
-        s.set_default(SpottedKind::Warship, SpottingChoice::Maintain);
-        assert_eq!(s.next_waiting(), Some(Reaction::Ask(SpottedKind::Merchant)));
+        let deck = GunGate {
+            deck: true,
+            flak: false,
+        };
+        assert!(react(&mut s, deck, &[gained(0, 4)]).is_empty(), "no flak");
+        let flak = GunGate {
+            deck: false,
+            flak: true,
+        };
+        assert!(react(&mut s, flak, &[gained(0, 1), gained(0, 2)]).is_empty());
+        // Not marked asked: once the gun can fight, the next sighting asks.
         assert_eq!(
-            s.next_waiting(),
-            Some(Reaction::Act(SpottingChoice::Maintain))
+            react(&mut s, BOTH, &[gained(0, 2)]),
+            vec![ask(2, SpottedKind::Warship)]
         );
-        assert_eq!(s.next_waiting(), None);
-        assert_eq!(engage_station(true), Station::Uzo);
-        assert_eq!(engage_station(false), Station::AttackPeriscope);
+        assert!(!BOTH.allows(SpottedKind::GroundUnit));
+    }
+
+    #[test]
+    fn lost_contact_closes_the_box_quietly() {
+        let mut s = Spotting::default();
+        react(&mut s, BOTH, &[gained(0, 1)]);
+        assert!(react(&mut s, BOTH, &[lost(0, 2), lost(2, 1)]).is_empty());
+        assert_eq!(react(&mut s, BOTH, &[lost(0, 1)]), vec![Reaction::Close]);
+        assert_eq!(s.open(), None);
+        assert_eq!(
+            s.answer(&answer(SpottedKind::Merchant, SpottingChoice::Dive, true)),
+            None
+        );
+        assert!(s.take_changed().is_none());
+        // A contact gone from the snapshot (sunk) closes too.
+        react(&mut s, BOTH, &[gained(0, 6)]);
+        let r = s.react(UnitId(0), Side::Axis, &[], BOTH, |id| {
+            (id.0 != 6).then(|| unit(id)).flatten()
+        });
+        assert_eq!(r, vec![Reaction::Close]);
+    }
+
+    #[test]
+    fn defaults_per_kind_set_cleared_and_reset() {
+        let mut s = Spotting::default();
+        react(&mut s, BOTH, &[gained(0, 2)]);
+        let a = answer(SpottedKind::Warship, SpottingChoice::Dive, true);
+        assert_eq!(s.answer(&a), Some(UnitId(2)));
+        let d = s.take_changed().expect("saved");
+        assert_eq!(d.get(SpottedKind::Warship), Some(SpottingChoice::Dive));
+        assert_eq!(d.get(SpottedKind::Merchant), None, "per kind");
+        // The kind's default is given without a box (also while a box is open).
+        assert_eq!(
+            react(&mut s, BOTH, &[gained(0, 1), gained(0, 7)]),
+            vec![ask(1, SpottedKind::Merchant)]
+        );
+        let mut s2 = Spotting::new(d);
+        assert_eq!(
+            react(&mut s2, BOTH, &[gained(0, 1), gained(0, 2)]),
+            vec![
+                ask(1, SpottedKind::Merchant),
+                Reaction::Act {
+                    unit: UnitId(2),
+                    kind: SpottedKind::Warship,
+                    choice: SpottingChoice::Dive
+                }
+            ]
+        );
+        // Answering unticked clears the kind's saved answer (here: none was saved).
+        s2.answer(&answer(
+            SpottedKind::Merchant,
+            SpottingChoice::Engage,
+            false,
+        ));
+        assert!(s2.take_changed().is_none());
+        // Ticked with Maintain: the pop-up is off for that kind.
+        let mut s3 = Spotting::new(d);
+        react(&mut s3, BOTH, &[gained(0, 1)]);
+        s3.answer(&answer(
+            SpottedKind::Merchant,
+            SpottingChoice::Maintain,
+            true,
+        ));
+        let d3 = s3.take_changed().expect("saved");
+        assert_eq!(
+            d3.get(SpottedKind::Merchant),
+            Some(SpottingChoice::Maintain)
+        );
+        // Unticked on a kind with a saved answer clears it.
+        let mut s4 = Spotting::new(d3);
+        s4.set_defaults(d3);
+        s4.open = Some((UnitId(6), SpottedKind::Merchant));
+        s4.answer(&answer(SpottedKind::Merchant, SpottingChoice::Dive, false));
+        let d4 = s4.take_changed().expect("cleared");
+        assert_eq!(d4.get(SpottedKind::Merchant), None);
+        assert_eq!(d4.get(SpottedKind::Warship), Some(SpottingChoice::Dive));
+        // Reset: every kind asks again.
+        s4.set_defaults(SpottingDefaults::default());
+        assert!(s4.take_changed().is_none());
+        assert_eq!(
+            react(&mut s4, BOTH, &[gained(0, 2)]),
+            vec![ask(2, SpottedKind::Warship)]
+        );
+    }
+
+    #[test]
+    fn engage_mans_the_kinds_gun_on_the_contact() {
+        let c = engage_commands(SpottedKind::Aircraft, UnitId(4));
+        assert_eq!(
+            c[0],
+            GunCommand::Man {
+                station: GunStation::Flak,
+                manned: true
+            }
+        );
+        assert_eq!(
+            c[1],
+            GunCommand::Target {
+                station: GunStation::Flak,
+                target: Some(UnitId(4))
+            }
+        );
+        assert!(matches!(
+            engage_commands(SpottedKind::Merchant, UnitId(1))[2],
+            GunCommand::Mode {
+                station: GunStation::Deck,
+                mode: FireMode::FireAtWill
+            }
+        ));
+        assert!(engage_commands(SpottedKind::GroundUnit, UnitId(5)).is_empty());
+    }
+
+    fn item(name: &str, status: SystemStatus) -> EquipmentView {
+        EquipmentView {
+            slot: 0,
+            name: name.into(),
+            name_string: 0,
+            location: opensh_sim::crew::Compartment::DeckGun,
+            health: 1.0,
+            status,
+            system: None,
+            repair_time: None,
+        }
+    }
+
+    #[test]
+    fn wrecked_guns_do_not_count() {
+        use SystemStatus::*;
+        assert!(working(&[], "deckgun", 1), "no damage model");
+        assert!(working(&[item("DeckGun", Damaged)], "deckgun", 1));
+        assert!(!working(&[item("DeckGun", Destroyed)], "deckgun", 1));
+        assert!(!working(&[item("DeckGun", NotWorking)], "deckgun", 1));
+        let flak = [
+            item("FlakGun1", Destroyed),
+            item("FlakGun2", Functional),
+            item("FlakGun3", Functional),
+        ];
+        assert!(!working(&flak, "flakgun", 1), "the one fitted is wrecked");
+        assert!(working(&flak, "flakgun", 2), "one of two still works");
     }
 }

@@ -38,6 +38,32 @@ explosion range m, impulse; the torpedo's impulse is 2000).
 | GWX | a German charge | 3.5 | 25 | 5 | 40 | 1000 |
 | GWX | hedgehog bomb | 7.3 | 2500 | 0 | 30 | 750 |
 
+The charges' damage records (`AmmoDamageInfo` in the library's damage-zone files, under the
+charge's node id; read by OpenSH's `AswLibrary::load` and `AirLibrary::load`, 2026-12-12),
+with OpenSH's hull-damage edge `MinRadius + 0.183 × (MaxRadius − MinRadius)`
+(`documentation/simulation.md` Damage, Shock):
+
+| Set | Charge | Effect | `MinRadius` | `MaxRadius` | Edge | Range | Impulse |
+|-----|--------|--------|------------:|------------:|-----:|------:|--------:|
+| stock | ship depth charge | 170–230 | 4.5 | 40 | 11.0 | 40 | 1000 |
+| stock | hedgehog bomb | 50–100 | 2 | 4 | 2.4 | 30 | 1000 |
+| stock | air depth charge | 100–200 | 1 | 25 | 5.4 | 30 | 1000 |
+| OAE | German charge | 170–230 | 4.5 | 40 | 11.0 | 40 | 1000 |
+| OAE | four Allied charges | 85–260 | 6 | 40 | 12.2 | 45–60 | 500 |
+| OAE | two heavy Allied charges | 95–320 | 8 | 50 | 15.7 | 60 | 500 |
+| OAE | hedgehog bomb | 25–130 | 2 | 4 | 2.4 | 30 | 750 |
+| OAE | air depth charges (4) | 85–260 / 95–320 | 6 / 8 | 40 / 50 | 12.2 / 15.7 | 60 | 200 |
+| GWX | German charge | 170–230 | 4.5 | 40 | 11.0 | 40 | 1000 |
+| GWX | depth charge | 170–230 | 4.5 | 40 | 11.0 | 34 | 750 |
+| GWX | hedgehog bomb | 50–100 | 2 | 4 | 2.4 | 30 | 750 |
+| GWX | air depth charge | 100–200 | 1 | 30 | 6.3 | 30 | 1000 |
+| GWX | Japanese air charges (4 depths) | 170–220 | 15 | 25 | 16.8 | 55 | 1500 |
+
+The stock effect matches the owner's figure (2026-12-12: 170–230 points off a hull of about
+250 within about 4–5 m). OpenSH takes the damage from the record alone; the impulse only
+jolts the boat (the owner, 2026-12-12). So the OAE charges hit about as hard as stock on
+average, with a wider deadly core, and shove half as hard.
+
 The hedgehog's 2500 m detonation depth reads as "contact only".
 The launcher is a gun-library entry (`wpn_Hedgehog`, stock and GWX alike): `ammo_storage`
 names the bomb and gives `launches` 10; `max_range` 172 m, `diameter` 61 m (the ring the
@@ -82,5 +108,6 @@ sonar factors: `rules-sensors.md`.
 ## Open questions
 
 - What the named sets' `Sensitivity` and the boat's `RPMDetLevel` scale.
-- Whether `explosion_range` is the lethal or the outer radius; how `impulse` maps to damage.
+- How the original shapes the fall between `MinRadius` and `MaxRadius` (OpenSH: linear to
+  0.183 of the way, fitted to the owner's stock figures).
 - How the original uses the throw `ranges` (one per thrower position, or a choice).

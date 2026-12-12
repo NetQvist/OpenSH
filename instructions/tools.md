@@ -34,5 +34,10 @@
 - Batch surveys over the data are real-data tests (`#[ignore]`, `real_*`), not shell loops:
   the hook cannot resolve `$(...)` in a redirect target and assumes the worst. Literal
   redirect targets are fine.
+- Working with the guard, not around it: write file lists out instead of `$(...)` (e.g.
+  `rustfmt` over touched files); use Grep instead of loops over `${...}` file names; edit
+  doc text naming a data variable or `assets/` with the Edit tool or a scratchpad script
+  that takes the file as an argument; for checks over the data, first make a read-only
+  listing into the scratchpad, then let a script read only that listing.
 - When fixing file encodings, convert only files that are not valid UTF-8, and grep for
   mojibake (`â€`, `Ã`) afterwards.

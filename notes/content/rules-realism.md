@@ -18,17 +18,17 @@ targets"; five 0/1 flags in that order). Booleans are lower-case `true`/`false`.
 | # | Key (UI label in `career-menus.md`) | Weight % stock | Easy | Normal | Hard | Realistic | Likely effect |
 |--:|--------------------------------------|---------------:|:----:|:------:|:----:|:---------:|---------------|
 | 1 | `LimitedBatteries` (Limited batteries) | 5 | - | x | x | x | battery charge depletes |
-| 2 | `LimitedCompressedAir` | 1 | - | - | x | x | compressed air for blowing tanks is finite |
-| 3 | `LimitedO2` | 6 | - | x | x | x | crew oxygen limits submerged time |
-| 4 | `LimitedFuel` | 6 | - | - | x | x | fuel is finite |
+| 2 | `LimitedCompressedAir` | 1 | - | - | x | x | compressed air for blowing tanks is finite (OpenSH: blowing, torpedo launches and diesel starts use HP air; `rules-supplies.md`) |
+| 3 | `LimitedO2` | 6 | - | x | x | x | crew oxygen limits submerged time (OpenSH: the air fouls submerged, stock CO2 or the packs' oxygen model) |
+| 4 | `LimitedFuel` | 6 | - | - | x | x | fuel is finite (OpenSH: the diesels burn by the boat's range table) |
 | 5 | `RealisticVulnerability` | 5 | - | - | x | x | damage model at full severity |
-| 6 | `RealisticRepairTime` | 8 | - | x | x | x | repair times at historical length |
+| 6 | `RealisticRepairTime` | 8 | - | x | x | x | repair times at historical length; the owner (2026-12-12): it halves the repair speed (OpenSH: `Tuning::realistic_repair_factor` 2) |
 | 7 | `RealisticShipSinkingTime` | 2 | - | - | - | x | ships take realistic time to sink |
 | 8 | `ManualTargetingSystem` | 15 | - | - | x | x | the player enters every target-data value (manual: "each step manual" on the highest difficulty) |
 | 9 | `NoMapUpdate` (No map contact update) | 12 | - | - | - | x | map shows no automatic contact updates |
 | 10 | `RealisticSensors` | 6 | - | x | x | x | detection with weather/noise effects (`rules-sensors.md`) |
 | 11 | `DudTorpedoes` | 4 | - | x | x | x | torpedoes can fail |
-| 12 | `RealisticReload` | 6 | - | - | x | x | historical tube reload times (manual `torpedo-attacks.md`); off at 29 %, where an observed reload took about 2 min per tube, one tube at a time (`notes/observed/sinking.md`) |
+| 12 | `RealisticReload` | 6 | - | - | x | x | historical tube reload times (manual `torpedo-attacks.md`); off at 29 %, where an observed reload took about 2 min per tube, one tube at a time (`notes/observed/sinking.md`); on: 6 times as long (fresh crew about 8 min per tube, a tired room about 12, badly undermanned about 24; owner, 2026-12-12, from play); each room loads one tube at a time, bow and stern rooms in parallel (owner, same date) |
 | 13 | `NoEventCamera` | 3 | - | - | x | x | event camera disabled |
 | 14 | `NoExternalView` | 8 | - | - | - | x | no free/external camera |
 | 15 | `NoStabilizeView` | 5 | - | - | - | x | no view stabilisation |

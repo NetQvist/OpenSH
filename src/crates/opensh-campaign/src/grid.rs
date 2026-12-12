@@ -109,7 +109,9 @@ pub const BANDS: &[Band] = &[
     band('P', 'A', 'A', 18.66, 10.56, -100.73, 8.1),
     // Caribbean, mid-Atlantic, Cape Verde.
     band('E', 'A', 'K', 18.66, 10.56, -92.63, 8.1),
-    // Panama to the Gulf of Guinea.
+    // Panama to the Gulf of Guinea, with the two Pacific squares PB and PC west of it
+    // (seen on the in-game world map, labels only; the row is the Pacific side of EL).
+    band('P', 'B', 'C', 10.56, 2.45, -100.73, 8.1),
     band('E', 'L', 'W', 10.56, 2.45, -84.54, 8.1),
     // Equator, off Brazil to the Gulf of Guinea.
     band('F', 'A', 'H', 2.45, -5.65, -52.15, 8.1),

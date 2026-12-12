@@ -186,6 +186,12 @@ impl EventLog {
         self.visibility = Some(metres);
     }
 
+    /// The visibility the watch officer sees by (m), if set: the mission's sea-level
+    /// visibility (`opensh::sky::sensor_visibility`), also the HUD's visibility report.
+    pub fn visibility(&self) -> Option<f64> {
+        self.visibility
+    }
+
     /// The message text in use.
     pub fn messages(&self) -> &Messages {
         &self.messages
@@ -347,6 +353,13 @@ impl EventLog {
             }
             SimEventKind::DeckClearing { unit, seconds } if player(*unit) => {
                 one(Report::DeckClearing(seconds.max(0.0).round() as u32))
+            }
+            // A drop on a loaded tube just springs back (observed by an agent playing the
+            // original stock game, 2026-12-12); other refusals: "Transfer not possible!".
+            SimEventKind::TorpedoMoveRefused { unit, reason }
+                if player(*unit) && *reason != opensh_sim::weapons::TransferRefusal::Occupied =>
+            {
+                one(Report::TransferNotPossible)
             }
             SimEventKind::AircraftDestroyed { by, .. } if by.is_some_and(player) => {
                 one(Report::AircraftShotDown)

@@ -12,6 +12,8 @@ rust-version = "1.95"
 # Internal crates
 opensh-vfs = { path = "crates/opensh-vfs" }
 opensh-formats = { path = "crates/opensh-formats" }
+opensh-save = { path = "crates/opensh-save" }
+opensh-testkit = { path = "crates/opensh-testkit" }
 opensh-assets = { path = "crates/opensh-assets" }
 opensh-render = { path = "crates/opensh-render" }
 opensh-core = { path = "crates/opensh-core" }
@@ -50,6 +52,12 @@ opt-level = 1
 
 [profile.release]
 lto = "thin"
+
+# Real-data and stress tests: release speed without LTO, which relinks every test binary
+# about 5x faster (tools/test.py; instructions/testing.md).
+[profile.realtest]
+inherits = "release"
+lto = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

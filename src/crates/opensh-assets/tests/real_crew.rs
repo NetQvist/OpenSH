@@ -1,0 +1,614 @@
+//! Real-data tests for crew figures (`instructions/testing.md`, group `real_crew`;
+//! `notes/content/interior-and-crew.md`, "Crew stations"; `documentation/animation.md`,
+//! "Crew figures"): every roster's men assemble, every crew socket of the rooms and the
+//! playable boats maps to a station whose clips exist, the body morphs decode into
+//! plausible bodies, the state graphs decode and drive the figures, the face morphs and
+//! lip-sync tables load.
+//! Run: `cargo test -p opensh-assets --release --test real_crew -- --ignored --nocapture`
+//! with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set (relative to `src/`).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use opensh_assets::crew::{
+    self, BoatState, CrewCues, CrewKit, CrewOrder, FaceState, Gear, MouthPose, Station, face, lips,
+};
+use opensh_assets::interior::{self, Interior};
+use opensh_assets::{AssetCache, Model, Pose, UnitOptions, load_unit};
+use opensh_formats::ini::{Comments, Ini};
+use opensh_vfs::Vfs;
+
+/// The data sets whose variable is set (relative roots resolve against `src/`).
+fn data_sets() -> Vec<(&'static str, Vfs)> {
+    let mut out = Vec::new();
+    for (name, var) in [
+        ("stock", "OPENSH_DATA"),
+        ("OAE", "OPENSH_DATA_OAE"),
+        ("GWX", "OPENSH_DATA_GWX"),
+    ] {
+        let Some(root) = std::env::var_os(var) else {
+            eprintln!("{name}: skipped, set {var}");
+            continue;
+        };
+        let mut root = PathBuf::from(root);
+        if root.is_relative() {
+            root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(root);
+        }
+        out.push((name, Vfs::new([root]).expect("data root readable")));
+    }
+    out
+}
+
+/// The playable boats' unit models: submarine folders whose `.cfg` says
+/// `HumanPlayable=YES`.
+fn playable_boats(vfs: &Vfs) -> Vec<String> {
+    vfs.files_in("data/Submarine")
+        .into_iter()
+        .filter(|e| {
+            let parts: Vec<&str> = e.path.split('/').collect();
+            e.extension() == "dat"
+                && parts.len() == 4
+                && parts[3].to_lowercase() == format!("{}.dat", parts[2].to_lowercase())
+        })
+        .map(|e| e.path.clone())
+        .filter(|p| {
+            let cfg = format!("{}.cfg", p.rsplit_once('.').map_or(p.as_str(), |(s, _)| s));
+            vfs.read(&cfg).is_ok_and(|b| {
+                Ini::parse(&b, Comments::Inline).sections.iter().any(|s| {
+                    s.get("HumanPlayable")
+                        .is_some_and(|v| v.trim().eq_ignore_ascii_case("YES"))
+                })
+            })
+        })
+        .collect()
+}
+
+/// Every roster's men assemble into figures with a body, a head and the gear asked for;
+/// the skins resolve.
+#[test]
+#[ignore]
+fn real_crew_rosters_assemble() {
+    for (set, vfs) in data_sets() {
+        let mut cache = AssetCache::new();
+        let mut kit = CrewKit::new();
+        let parts = kit.parts(&vfs).clone();
+        println!(
+            "{set}: bodies {}, heads {}/{}, helmets {:?}, headset {}",
+            parts.bodies.len(),
+            parts.heads[0].len(),
+            parts.heads[1].len(),
+            parts
+                .helmets
+                .iter()
+                .map(Option::is_some)
+                .collect::<Vec<_>>(),
+            parts.headset.is_some()
+        );
+        let mut men = 0;
+        let mut looks = std::collections::BTreeSet::new();
+        for label in ["II", "VII", "IX", "XXI"] {
+            for tier in 1..=3 {
+                let roster = crew::read_roster(&vfs, &crew::roster_path(label, tier));
+                assert!(!roster.is_empty(), "{set}: {label} {tier} has no crew");
+                men += roster.len();
+                looks.extend(roster.iter().map(|m| m.look));
+            }
+        }
+        for look in &looks {
+            let f = kit
+                .figure(&vfs, &mut cache, *look, Gear::default())
+                .unwrap_or_else(|e| panic!("{set}: {look:?}: {e}"));
+            let m = &f.model;
+            assert!(f.body.is_some(), "{set}: {look:?} has no body");
+            assert!(
+                m.parts.len() >= 2 + usize::from(look.helmet),
+                "{set}: {look:?}: {} parts",
+                m.parts.len()
+            );
+            for p in &m.parts {
+                for s in &p.mesh.submeshes {
+                    let mat = &m.materials[s.material];
+                    assert!(
+                        mat.base_texture.is_some(),
+                        "{set}: {look:?}: {} material {} untextured",
+                        p.name,
+                        mat.name
+                    );
+                    assert!(mat.light_map.is_none());
+                }
+            }
+            assert!(
+                parts.skin(&vfs, look).is_some(),
+                "{set}: no skin for {look:?}"
+            );
+        }
+        // Gear: headset and binoculars mount.
+        let look = *looks.iter().next().unwrap();
+        let bare = kit.figure(&vfs, &mut cache, look, Gear::default()).unwrap();
+        let binoculars = kit
+            .figure(
+                &vfs,
+                &mut cache,
+                look,
+                Gear {
+                    headset: false,
+                    binoculars: true,
+                    hanging_binoculars: true,
+                },
+            )
+            .unwrap();
+        assert!(
+            // OAE has the held binoculars only, no hanging pair.
+            binoculars.model.parts.len() > bare.model.parts.len(),
+            "{set}: binoculars do not mount"
+        );
+        // The headset replaces the cap (part counts differ between the sets).
+        let headset = kit
+            .figure(
+                &vfs,
+                &mut cache,
+                look,
+                Gear {
+                    headset: true,
+                    ..Gear::default()
+                },
+            )
+            .unwrap();
+        let names = |m: &opensh_assets::FigureModel| {
+            m.model
+                .parts
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(
+            names(&headset),
+            names(&bare),
+            "{set}: headset does not mount"
+        );
+        println!(
+            "{set}: {men} men in 12 rosters, {} distinct looks assemble; kit {:.1} MB meshes",
+            looks.len(),
+            kit.bytes() as f64 / 1e6
+        );
+    }
+}
+
+/// Every submesh of every part names a material of the model (the importer indexes it).
+fn assert_materials(set: &str, what: &str, m: &Model) {
+    for p in &m.parts {
+        for s in &p.mesh.submeshes {
+            assert!(
+                s.material < m.materials.len(),
+                "{set} {what}: part {} submesh material {} of {}",
+                p.name,
+                s.material,
+                m.materials.len()
+            );
+        }
+    }
+}
+
+/// Socket table of a model: name, station, graph or clip, idle clips; checks that each
+/// socket's clips exist and drive the figure.
+fn check_sockets(
+    set: &str,
+    what: &str,
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    kit: &mut CrewKit,
+    model: &Model,
+    counts: &mut BTreeMap<String, usize>,
+) {
+    assert_materials(set, what, model);
+    let pose = Pose::new(model);
+    for (i, s) in model.crew_sockets.iter().enumerate() {
+        *counts.entry(format!("{:?}", s.station)).or_default() += 1;
+        let names: Vec<String> = match (&s.clip, &s.graph) {
+            (Some((c, _)), _) => vec![c.clone()],
+            (None, Some(g)) => {
+                let graph = kit
+                    .graph(vfs, cache, g)
+                    .unwrap_or_else(|| panic!("{set} {what}: graph {g} missing"));
+                assert!(
+                    graph.states.len() >= 2 && !graph.idle_clips().is_empty(),
+                    "{set} {what}: graph {g} has {} states",
+                    graph.states.len()
+                );
+                *counts.entry("graph states".into()).or_default() += graph.states.len();
+                graph.reachable_clips()
+            }
+            _ => vec![],
+        };
+        let at = pose.world()[s.node].w_axis.truncate();
+        println!(
+            "  {what}: {} {:?}{} graph {:?} clip {:?} clips {:?} at {:.2?}",
+            s.name,
+            s.station,
+            if s.alternate { " (alt)" } else { "" },
+            s.graph,
+            s.clip.as_ref().map(|c| &c.0),
+            names,
+            at
+        );
+        // The second bridge set is not manned (`crew::assign`); stock lacks its clips.
+        if s.alternate {
+            continue;
+        }
+        assert!(!names.is_empty(), "{set} {what}: {} has no clip", s.name);
+        let look = crew::CrewLook::default_for(s.station.officer(), i as u32);
+        let f = kit
+            .place(vfs, cache, s, i, look)
+            .unwrap_or_else(|e| panic!("{set} {what}: {}: {e}", s.name));
+        assert_materials(set, &format!("{what} {}", s.name), &f.figure.model);
+        // A graph may name a clip the data lacks (stock `CH_s1_id_c3`); the others play.
+        assert!(
+            !f.clips.is_empty(),
+            "{set} {what}: {}: clips {names:?} missing",
+            s.name
+        );
+        if f.clips.len() < names.len() {
+            *counts.entry("missing clips".into()).or_default() += names.len() - f.clips.len();
+        }
+        for (c, b) in &f.clips {
+            *counts.entry("figure clips".into()).or_default() += 1;
+            assert!(
+                b.bound_count() >= 2,
+                "{set} {what}: {} clip {} binds {} nodes",
+                s.name,
+                c.clip.name,
+                b.bound_count()
+            );
+            assert!(
+                !c.bodies.is_empty(),
+                "{set}: clip {} has no body morph",
+                c.clip.name
+            );
+        }
+    }
+}
+
+/// Every crew socket of the rooms and of the playable boats (1941 equipment) maps to a
+/// station whose idle or driver clips exist, bind to the figure and carry a body morph.
+#[test]
+#[ignore]
+fn real_crew_sockets_have_clips() {
+    for (set, vfs) in data_sets() {
+        let mut cache = AssetCache::new();
+        let mut kit = CrewKit::new();
+        let mut counts = BTreeMap::new();
+        for boat in interior::boat_types(&vfs) {
+            for room in interior::rooms_of(&vfs, &boat) {
+                let r = Interior::load(&vfs, &mut cache, &boat, room).expect("room loads");
+                let what = format!("type {boat} {room:?}");
+                check_sockets(
+                    set,
+                    &what,
+                    &vfs,
+                    &mut cache,
+                    &mut kit,
+                    &r.model,
+                    &mut counts,
+                );
+                // The camera files' hide lists name crew sockets.
+                for (node, cams) in &r.hidden {
+                    let s = r.model.crew_sockets.iter().find(|s| s.node == *node);
+                    println!(
+                        "  {what}: hides {} in cameras {cams:?}",
+                        s.map_or(r.model.nodes[*node].name.as_str(), |s| s.name.as_str())
+                    );
+                }
+            }
+        }
+        let options = UnitOptions {
+            date: Some(19410601),
+            ..UnitOptions::default()
+        };
+        for path in playable_boats(&vfs) {
+            let m = load_unit(&vfs, &mut cache, &path, &options).expect("boat loads");
+            check_sockets(set, &path, &vfs, &mut cache, &mut kit, &m, &mut counts);
+        }
+        println!(
+            "{set}: sockets by station {counts:?}; baked clips and meshes {:.1} MB",
+            kit.bytes() as f64 / 1e6
+        );
+        for st in [
+            Station::Chief,
+            Station::Lookout,
+            Station::WatchOfficer,
+            Station::DeckGun,
+        ] {
+            assert!(counts.contains_key(&format!("{st:?}")), "{set}: no {st:?}");
+        }
+    }
+}
+
+/// The decoded body morphs keep the body's shape: edge lengths of the mesh change by about
+/// a tenth on average between rest and a pose (a wrong vertex order changes them many
+/// times over), and the posed body is about a man's height.
+#[test]
+#[ignore]
+fn real_crew_body_morphs_decode() {
+    for (set, vfs) in data_sets() {
+        let mut cache = AssetCache::new();
+        let mut kit = CrewKit::new();
+        let mut checked = 0;
+        for name in [
+            "HA_idle1_s",
+            "NA_idle1",
+            "PosW_idle1",
+            "UO_cs_bin180",
+            "POS_88_vert",
+        ] {
+            let Some(c) = kit.clip(&vfs, &mut cache, name) else {
+                panic!("{set}: no clip {name}");
+            };
+            let rest = c.rest.as_ref().expect("clip has a body");
+            for i in 0..c.bodies.len() {
+                let body = c.body(i).expect("pose fits the body");
+                assert_eq!(body.positions.len(), rest.mesh.positions.len());
+                assert!(body.positions.iter().all(|p| p.is_finite()));
+                let (lo, hi) = body.bounds;
+                let size = hi - lo;
+                assert!(
+                    size.max_element() > 0.9 && size.max_element() < 2.2,
+                    "{set} {name} frame {i}: size {size:?}"
+                );
+            }
+            // Edges against the T-posed rest mesh of the body file.
+            let scene = cache
+                .scene(&vfs, &kit.parts(&vfs).bodies[0].clone())
+                .expect("body");
+            let mesh = scene.meshes.first().expect("body mesh");
+            let posed = c.body(c.bodies.len() / 2).expect("pose");
+            let rest = opensh_assets::model::build_mesh(mesh, &[0, 1, 2], 3, None);
+            let mut err = 0.0;
+            let mut n = 0;
+            for t in rest.indices.chunks(3) {
+                for k in 0..3 {
+                    let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                    let r = rest.positions[a].distance(rest.positions[b]);
+                    if r > 1e-4 {
+                        err += ((posed.positions[a].distance(posed.positions[b]) - r) / r).abs();
+                        n += 1;
+                    }
+                }
+            }
+            let mean = err / n as f32;
+            println!(
+                "{set}: {name}: {} baked frames over {:.2} s, mean edge change {mean:.3}, size {:.2?}",
+                c.bodies.len(),
+                c.duration(),
+                posed.bounds.1 - posed.bounds.0
+            );
+            assert!(mean < 0.25, "{set} {name}: edges change by {mean}");
+            checked += 1;
+        }
+        assert_eq!(checked, 5);
+    }
+}
+
+/// The heads follow the morphed bodies: in every interior station of every command room,
+/// over the idle loop, the head sits on the body's highest vertices (within 0.25 m; with the
+/// T-pose socket instead of the clip's, a planesman's head floats 0.45 m above his neck).
+#[test]
+#[ignore]
+fn real_crew_heads_follow_bodies() {
+    for (set, vfs) in data_sets() {
+        let mut cache = AssetCache::new();
+        let mut kit = CrewKit::new();
+        let mut checked = 0;
+        for boat in interior::boat_types(&vfs) {
+            let Ok(room) = Interior::load(&vfs, &mut cache, &boat, interior::Room::Command) else {
+                continue;
+            };
+            let mut crew =
+                kit.crew_for(&vfs, &mut cache, &room.model, &[], |s| s.station.interior());
+            for t in [0.0, 0.9, 1.9] {
+                crew.update(t, &CrewCues::default(), |_| None);
+                for f in &crew.figures {
+                    let (Some(body), Some(mesh)) = (f.figure.body, f.body_mesh()) else {
+                        continue;
+                    };
+                    let parts: Vec<_> = f.part_transforms().collect();
+                    // Up is −Z in socket space (the figure's root turns it upright).
+                    let top = mesh
+                        .positions
+                        .iter()
+                        .map(|p| parts[body].transform_point3(*p))
+                        .min_by(|a, b| a.z.total_cmp(&b.z))
+                        .unwrap();
+                    let head = parts[f.figure.head.unwrap_or(body + 1)].w_axis.truncate();
+                    let gap = head.distance(top);
+                    assert!(
+                        gap < 0.25,
+                        "{set}: type {boat} {:?} at {t} s: head {gap:.2} m from the neck",
+                        f.station
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 0, "{set}: no figure checked");
+        println!("{set}: {checked} figure poses have their heads on their necks");
+    }
+}
+
+/// The command-room crews react: an alarm (the boat hunted), a depth-charge shake and an
+/// order each start clips other than the calm idle loop, with a cross-fade; the clips have
+/// bodies all the way.
+#[test]
+#[ignore]
+fn real_crew_graphs_react() {
+    for (set, vfs) in data_sets() {
+        let mut cache = AssetCache::new();
+        let mut kit = CrewKit::new();
+        let mut reacted = BTreeMap::<&str, usize>::new();
+        let mut figures = 0;
+        for boat in interior::boat_types(&vfs) {
+            let Ok(room) = Interior::load(&vfs, &mut cache, &boat, interior::Room::Command) else {
+                continue;
+            };
+            let mut crew =
+                kit.crew_for(&vfs, &mut cache, &room.model, &[], |s| s.station.interior());
+            figures += crew.figures.len();
+            let calm = CrewCues::default();
+            let mut t = 0.0;
+            let mut step = |crew: &mut crew::CrewSet, cues: &CrewCues, secs: f64| {
+                let end = t + secs;
+                while t < end {
+                    t += 1.0 / 30.0;
+                    crew.update(t, cues, |_| None);
+                }
+            };
+            step(&mut crew, &calm, 5.0);
+            let idle: Vec<Option<String>> = crew
+                .figures
+                .iter()
+                .map(|f| f.playing().map(str::to_string))
+                .collect();
+            let cases = [
+                (
+                    "alarm",
+                    CrewCues {
+                        state: BoatState::Prey,
+                        ..CrewCues::default()
+                    },
+                ),
+                (
+                    "shake",
+                    CrewCues {
+                        state: BoatState::ReadyForShake,
+                        shock: Some(60.0),
+                        ..CrewCues::default()
+                    },
+                ),
+                (
+                    "order",
+                    CrewCues {
+                        orders: vec![CrewOrder {
+                            name: "Set_rudder".into(),
+                            group: "AnyManeuver",
+                            value: Some(15.0),
+                        }],
+                        ..CrewCues::default()
+                    },
+                ),
+            ];
+            for (name, cues) in &cases {
+                let mut changed = false;
+                for k in 0..90 {
+                    // Events are one update long; states hold.
+                    let c = if k == 0 || cues.orders.is_empty() {
+                        cues.clone()
+                    } else {
+                        CrewCues {
+                            orders: vec![],
+                            shock: None,
+                            ..cues.clone()
+                        }
+                    };
+                    step(&mut crew, &c, 1.0 / 30.0);
+                    for (f, before) in crew.figures.iter().zip(&idle) {
+                        if f.playing().map(str::to_string) != *before {
+                            changed = true;
+                        }
+                        if f.figure.body.is_some() && !f.clips.is_empty() {
+                            assert!(
+                                f.body_mesh().is_some(),
+                                "{set}: {:?} has no body",
+                                f.station
+                            );
+                        }
+                    }
+                }
+                if changed {
+                    *reacted.entry(name).or_default() += 1;
+                }
+                step(&mut crew, &calm, 10.0);
+            }
+        }
+        println!(
+            "{set}: {figures} command-room figures; boat types reacting {reacted:?}; kit {:.1} MB in {} clips",
+            kit.bytes() as f64 / 1e6,
+            kit.clip_count()
+        );
+        for name in ["alarm", "shake"] {
+            assert!(reacted.contains_key(name), "{set}: nobody reacts to {name}");
+        }
+    }
+}
+
+/// Every head's face decodes: four expressions and four speech sets whose frames move the
+/// face a little (millimetres to centimetres), blinking closes the eyes, a mouth shape
+/// opens the mouth; the lip-sync tables of every voice load with plausible keys.
+#[test]
+#[ignore]
+fn real_crew_faces_and_lips() {
+    for (set, vfs) in data_sets() {
+        let mut cache = AssetCache::new();
+        let mut kit = CrewKit::new();
+        let parts = kit.parts(&vfs).clone();
+        let mut faces = face::FaceKit::default();
+        let mut heads = 0;
+        for head in parts.heads.iter().flatten() {
+            let Some(rig) = faces.rig(&vfs, &mut cache, head) else {
+                panic!("{set}: {head}: no face rig");
+            };
+            assert_eq!(rig.counts(), (4, 4), "{set}: {head}");
+            let rest = rig.rest().to_vec();
+            let moved = |state: &FaceState| {
+                rig.positions(state)
+                    .iter()
+                    .zip(&rest)
+                    .map(|(a, b)| {
+                        let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+                    })
+                    .fold(0.0f32, f32::max)
+            };
+            let calm = FaceState {
+                expression: "expressionnormal".into(),
+                lips: "speechnormal".into(),
+                closed: 0.0,
+                mouth: MouthPose::REST,
+            };
+            assert!(moved(&calm) < 1e-4, "{set}: {head}: rest moves");
+            let blink = moved(&FaceState {
+                closed: 1.0,
+                ..calm.clone()
+            });
+            let open = moved(&FaceState {
+                mouth: MouthPose::from_level(1.0),
+                ..calm.clone()
+            });
+            assert!(
+                (0.0003..0.05).contains(&blink) && (0.002..0.08).contains(&open),
+                "{set}: {head}: blink {blink} m, mouth {open} m"
+            );
+            heads += 1;
+        }
+        let mut tables = 0;
+        let mut phrases = 0;
+        for speech in ["Speech_En", "Speech"] {
+            let Some(folder) = lips::lips_folder(&vfs, speech) else {
+                continue;
+            };
+            for voice in 1..=6 {
+                let t = lips::LipTable::load(&vfs, &lips::table_path(&folder, voice));
+                if t.is_empty() {
+                    continue;
+                }
+                tables += 1;
+                phrases += t.len();
+            }
+        }
+        assert!(tables >= 6, "{set}: {tables} lip-sync tables");
+        println!(
+            "{set}: {heads} faces decode ({:.1} MB); {tables} lip-sync tables with {phrases} phrases",
+            faces.bytes() as f64 / 1e6
+        );
+    }
+}

@@ -355,6 +355,51 @@ impl FireState {
     }
 }
 
+/// A ship's keel broke at model-space `at` (`damage::keel`): the burn zones within
+/// [`damage::keel::BREAK_FIRE_REACH`] of the break go up at once at
+/// [`damage::keel::BREAK_FIRE_INTENSITY`] (observed 2026-12-12: smoke and fire on the
+/// break of a C2 within 2 s). Zones holding fuel (bunkers, oil cargo) burn as oil fires,
+/// the rest big; a ship with any fuel zone spills burning oil on the sea at the break
+/// (*guess*, fitted to the same observation: a fire on the water beside the sinking
+/// sections that outlasted them, under a column of black smoke).
+pub(crate) fn break_fires(state: &mut SimState, id: UnitId, at: DVec3) {
+    let i = id.index();
+    let Some(body) = state.bodies.get(i).copied() else {
+        return;
+    };
+    let kind = match &state.class_of(id).params {
+        ClassParams::Ship(p) => Some(CargoKind::of(p.unit_type, p.hull.length)),
+        _ => None,
+    };
+    let cargo = state.units[i].cargo;
+    let zones: Vec<(usize, Holds, bool)> = state
+        .fire
+        .zones(id)
+        .iter()
+        .enumerate()
+        .map(|(k, z)| {
+            let near = z.distance(at) <= damage::keel::BREAK_FIRE_REACH;
+            (k, holds(z, cargo, kind), near)
+        })
+        .collect();
+    let mut fuel = false;
+    for (k, what, near) in zones {
+        let oil = matches!(what, Holds::Oil | Holds::Bunker);
+        fuel |= oil;
+        if near {
+            let fire = if oil { FireKind::Oil } else { FireKind::Big };
+            state
+                .fire
+                .ignite_at(id, k, fire, damage::keel::BREAK_FIRE_INTENSITY);
+        }
+    }
+    // The broken hull tears her fuel spaces open: oil pours out at the break and the
+    // fires there light it.
+    if fuel {
+        spill(state, id, world_position(&body, at));
+    }
+}
+
 fn new_fire(kind: FireKind, fuel: f64) -> Fire {
     Fire {
         kind,

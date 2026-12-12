@@ -87,8 +87,23 @@ tree is ambiguous once the schema is known, and nothing was left over. Optional-
   final `i32 shape`. Shape is -1 or 1..8 (a mouth-shape index; 8 is the last/rest value in the samples, Likely), time is
   non-decreasing. Verified 29155/29155 stock (and all mod bodies).
 - **`AnimationObject`** and the keyframe tracks: [anm.md](anm.md).
-- **`StateMachineClass`**: large bodies (record subtype 0xFFFFFFFF, target 0) holding named states and transitions as strings
-  and ids; layout Unknown. Referenced by name via `StateMachineCtl.GraphName` and `StateMachineWrapper.GraphName`.
+- **`StateMachineClass`** (record subtype 0xFFFFFFFF, target 0; Confirmed 2026-12-12: 0 inconsistencies over the
+  stock 1856, OAE 2791, GWX 2305 branches). Referenced by name via `StateMachineCtl.GraphName` and
+  `StateMachineWrapper.GraphName`. After the common bytes: the graph name `A;B<name>\0`, then tagged records in file order:
+  - STATE `74 6E F4 6C`, i32 id, `name\0` (`Start`, `Stalker_Idle`, `Prey_Idle`, `ReadyForShake_Idle`, `…_WaitOrder`, …).
+  - BRANCH `FB 44 63 59`, i32 from, i32 to, i32 kind, then the condition as strings (name and arguments). Kind 2 =
+    event (checked every update), 1000 = polled (checked when the state's clips have played); a few mod bodies 0.
+    Branches of a state are tried in file order.
+  - ACTION `7B 76 03 7E`, i32 state, i32 branch index, then the command and its arguments as strings; the actions of a
+    branch run in order when it is taken.
+  Conditions seen: `true`, `random p`, `Order X` (also groups `AnyManeuver`, `AnyWeapons`, `AnyWatch`, `AnyNavigation`,
+  `AnySonar`, `AnyRadio`), `OrderPositiveVal`/`OrderNegativeVal Set_rudder`, `UboatState` (`Stalker`, `Prey`, `Hunter`,
+  `ReadyForShake`, `TakingDamage`, `InHarbor…`, …), `OnCollision`, `OnHitGreaterThan n`, `HitPointsLostGreaterThan`,
+  `IsTalking`, `IsNotTalking`, `HasExtMsg`, `Camera`, `IsContactTarget`, `IsWatchActive`, `TimerElapsed`, `HasFlood…`,
+  `HullIntegrity`. Actions seen: `PlayAnim`, `PlayAnimIntr` (interrupts the clip playing), `FacialChangeSet`,
+  `LipsChangeSet`, `StartRotate "rate,0"`, `StopRotate`, `RotateToRest`, `RotateToTarget`, `PlayMsg`, `PlayExtMsg`,
+  `PlayNumber`, `PlayPhrase`, `EndOrder`, `EyeballSetTarget`, `StartTimer`, `SetVisible`, `StopAnim`, `Start/StopEffect`.
+  The meaning of conditions and actions is read from their names and where they occur (Likely).
 - **Scalar tracks** (Confirmed sizes, OpenSH reader 2026-12-11): the 17 type-10 headers with an empty class name and subtype 0
   (stock 5, OAE 7, GWX 5; `Library` material/light files) target light nodes. Body after the 16 common bytes: `u16` kind word
   `0x0200` (kind 0, flag byte 0x02), `u16` key count `c`, then `c × (f32 time, f32 value)`; n = 20 + 8c in all 17. Times step by
@@ -99,7 +114,11 @@ tree is ambiguous once the schema is known, and nothing was left over. Optional-
 - **Empty-name trees** (OAE only): 7 controllers in two `Library` flag files have an empty type-10 class name and subtype
   0xFFFFFFFF; their bodies are `WaterReflection` property trees (class from the body header; all strict).
 - **Lip-sync reading**: the bytes after the name equally read as `(f32 time, i32 shape)` pairs starting at time 0 (the `u32 0`
-  being the first time); both readings fit all bodies. The OpenSH reader follows the layout above (Open question).
+  being the first time); both readings fit all bodies. OpenSH uses the pair reading (Likely, 2026-12-12: it gives runs of
+  equal shapes and closes on shape 8, e.g. `sil` = (0, 8), (0.2, 8)), re-pairing the reader's fields: times = [the `u32` as
+  f32] + the key times, shapes = the key shapes + [the final shape]. Phrase names are `<voice>\<stem>` (`<stem>` = the speech
+  file's stem); the tables are `data/Library/<language>/Phrases_Voice_<n>.dat`, the language folder from
+  `Cfg/Localization.cfg` (`[LipsSync]` entry with the number of the `[Speech]` folder).
 
 ## OpenSH reader check (2026-12-11)
 

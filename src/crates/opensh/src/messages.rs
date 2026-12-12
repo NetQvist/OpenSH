@@ -165,6 +165,8 @@ pub mod id {
     pub const DECK_ROUGH: u32 = 712;
     /// "Cannot man the flak gun! Sea is too rough, sir!"
     pub const FLAK_ROUGH: u32 = 713;
+    /// "Transfer not possible!" (a refused move on the weapons page).
+    pub const TRANSFER_NOT_POSSIBLE: u32 = 721;
 }
 
 /// Loaded message text and range classes.
@@ -387,6 +389,14 @@ impl Messages {
             CrewRefusal::RoughWater => (
                 id::ROUGH_WATER,
                 "Cannot man the guns while in rough waters!",
+            ),
+            CrewRefusal::DeckGunRoughSea => (
+                id::DECK_ROUGH,
+                "Cannot man the deck gun! Sea is too rough, sir!",
+            ),
+            CrewRefusal::FlakRoughSea => (
+                id::FLAK_ROUGH,
+                "Cannot man the flak gun! Sea is too rough, sir!",
             ),
             CrewRefusal::WatchAndGuns => (
                 id::WATCH_AND_GUNS,

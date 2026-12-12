@@ -13,11 +13,14 @@
 //! | `depth <m>` | keel depth |
 //! | `deeper` / `shallower` | depth ±10 m |
 //! | `surface` / `periscope` / `crash` | surface, periscope depth, crash dive |
+//! | `periscope up` / `periscope down` [`obs`] | raise / lower the attack (or observation) periscope all the way |
 //! | `silent [on\|off]` | silent running (toggle without an argument) |
 //! | `ping` | one active sonar ping along the view bearing |
 //! | `crew man\|rest <compartment>` | man a compartment / send its crew to the quarters (`bridge`, `radio`, `command`, `diesel`, `electric`, `bow-torpedo`, `bow-quarters`, `stern-quarters`, `stern-torpedo`, `deck-gun`, `flak`, `damage-control`) |
 //! | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire (tube numbers from 0; defaults as in the window), bypassing the TDC |
 //! | `tdc <order>` | attack station: `lock`, `unlock`, `range <m>`, `aob <deg>[s\|p]`, `speed <kn>`, `mast <m>`, `stadimeter [deg]`, `clock`, `send`, `reset`, `fire`, `tube <n>`, `salvo <n,n,…>`, `single`, `spread <deg>`, `depth <m>`, `book`, `page <n>`, `identify` |
+//! | `torpedo auto on\|off` | the weapons page's "Auto Loading" switch |
+//! | `torpedo move <from> <to>` | drag a torpedo; places `tube:<n>` (tubes from 0, bow first), `fore:<n>`, `aft:<n>` (room stores, from 0; the bow room's extra places last), `fore-deck:<n>`, `aft-deck:<n>` (deck containers) |
 //! | `gun deck\|flak <order>` | guns: `man`, `rest` (crew below), `fire` (fire at will), `hold`, `target` (the locked contact, else the one nearest the view bearing), `clear`, `ammo ap\|he\|aa\|ss` |
 //!
 //! Example: `t=0:telegraph full; t=0:course 90; t=30:periscope; t=60:fire 0 bearing=45`.
@@ -25,6 +28,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_sim::crew::{Compartment, CrewCommand};
 use opensh_sim::guns::FireMode;
+use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::{EngineOrder, Tick};
 
 use crate::controls::{Action, DEPTH_STEP, FireSpec};
@@ -113,7 +117,22 @@ fn parse_order(s: &str) -> Result<Action> {
         "deeper" => Action::DepthStep(DEPTH_STEP),
         "shallower" => Action::DepthStep(-DEPTH_STEP),
         "surface" => Action::Surface,
-        "periscope" => Action::PeriscopeDepth,
+        "periscope" => match words.next() {
+            None => Action::PeriscopeDepth,
+            Some(dir) => {
+                let step = match dir.to_ascii_lowercase().as_str() {
+                    "up" => 1.0,
+                    "down" => -1.0,
+                    w => bail!("periscope: expected up or down, got `{w}`"),
+                };
+                let scope = match words.next() {
+                    None | Some("attack") => Scope::Attack,
+                    Some("obs" | "observation") => Scope::Observation,
+                    Some(w) => bail!("periscope: expected attack or obs, got `{w}`"),
+                };
+                Action::Periscope { scope, step }
+            }
+        },
         "crash" => Action::CrashDive,
         "silent" => Action::SilentRunning(match words.next() {
             None => None,
@@ -153,12 +172,55 @@ fn parse_order(s: &str) -> Result<Action> {
         }
         "tdc" => Action::Attack(parse_attack(&mut words)?),
         "gun" => Action::Gun(parse_gun(&mut words)?),
+        "torpedo" => Action::Weapons(parse_torpedo(&mut words)?),
         other => bail!("unknown order `{other}`"),
     };
     if let Some(extra) = words.next() {
         bail!("unexpected `{extra}`");
     }
     Ok(action)
+}
+
+/// `torpedo auto on|off`, `torpedo move <from> <to>`.
+fn parse_torpedo<'a>(
+    words: &mut impl Iterator<Item = &'a str>,
+) -> Result<opensh_sim::weapons::WeaponsCommand> {
+    use opensh_sim::weapons::WeaponsCommand;
+    match words.next().map(str::to_ascii_lowercase).as_deref() {
+        Some("auto") => Ok(WeaponsCommand::AutoLoading(
+            match words.next().map(str::to_ascii_lowercase).as_deref() {
+                Some("on") => true,
+                Some("off") => false,
+                other => bail!("expected `on` or `off`, got {other:?}"),
+            },
+        )),
+        Some("move") => Ok(WeaponsCommand::Move {
+            from: parse_place(words.next())?,
+            to: parse_place(words.next())?,
+        }),
+        other => bail!("unknown torpedo order {other:?}"),
+    }
+}
+
+/// A weapons-page place: `tube:<n>`, `fore:<n>`, `aft:<n>`, `fore-deck:<n>`, `aft-deck:<n>`.
+fn parse_place(word: Option<&str>) -> Result<opensh_sim::weapons::StorePlace> {
+    use opensh_sim::weapons::{Store, StorePlace};
+    let w = word.ok_or_else(|| anyhow!("missing torpedo place"))?;
+    let (store, index) = w
+        .split_once(':')
+        .ok_or_else(|| anyhow!("expected `<store>:<n>`, got `{w}`"))?;
+    let store = match store.to_ascii_lowercase().as_str() {
+        "tube" => Store::Tube,
+        "fore" => Store::ForeReserve,
+        "aft" => Store::AftReserve,
+        "fore-deck" => Store::ForeExternal,
+        "aft-deck" => Store::AftExternal,
+        other => bail!("unknown torpedo store `{other}`"),
+    };
+    let index: u8 = index
+        .parse()
+        .with_context(|| format!("bad place `{index}`"))?;
+    Ok(StorePlace::new(store, index))
 }
 
 /// Crew compartment names for `crew man|rest <name>`.
@@ -283,6 +345,48 @@ fn parse_attack<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<AttackA
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_periscope_orders() {
+        let s = parse("periscope; periscope up; periscope down obs").unwrap();
+        assert_eq!(s[0].action, Action::PeriscopeDepth);
+        assert_eq!(
+            s[1].action,
+            Action::Periscope {
+                scope: Scope::Attack,
+                step: 1.0
+            }
+        );
+        assert_eq!(
+            s[2].action,
+            Action::Periscope {
+                scope: Scope::Observation,
+                step: -1.0
+            }
+        );
+        assert!(parse("periscope sideways").is_err());
+        assert!(parse("periscope up mast").is_err());
+    }
+
+    #[test]
+    fn parses_torpedo_orders() {
+        use opensh_sim::weapons::{Store, StorePlace, WeaponsCommand};
+        let s = parse("torpedo auto off; t=5:torpedo move fore:5 tube:0").unwrap();
+        assert_eq!(
+            s[0].action,
+            Action::Weapons(WeaponsCommand::AutoLoading(false))
+        );
+        assert_eq!(
+            s[1].action,
+            Action::Weapons(WeaponsCommand::Move {
+                from: StorePlace::new(Store::ForeReserve, 5),
+                to: StorePlace::new(Store::Tube, 0),
+            })
+        );
+        assert!(parse("torpedo move fore:1").is_err());
+        assert!(parse("torpedo move hold:1 tube:0").is_err());
+        assert!(parse("torpedo auto maybe").is_err());
+    }
 
     #[test]
     fn parses_attack_orders() {

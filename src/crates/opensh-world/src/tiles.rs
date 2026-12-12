@@ -14,7 +14,8 @@
 //! where the coast is (as in the coastline extraction): the bilinear land coverage `c` of the
 //! mask gives a signed distance proxy `d = (c − 0.5) · 200 m` (±100 m at most); land rises
 //! from 0 m at `d = 0` to the relief height over 100 m (plus a 2 % beach slope), sea falls
-//! to the relief depth the same way (plus a 5 % shelf slope). The 0 m contour of the mesh is
+//! to the sea floor the same way (plus a 5 % shelf slope; the floor is the relief's depth
+//! plus the fill for water without bathymetry, `relief::sea_floor_f`). The 0 m contour of the mesh is
 //! therefore the mask's coastline (OpenSH choice for the shape across the coast; the data
 //! says only where the coast is).
 
@@ -344,17 +345,20 @@ pub fn height_at<S: CellSource>(source: &mut S, x: f64, z: f64) -> f32 {
 }
 
 /// Height in metres from relief and land coverage (the waterline rule of the module docs).
+/// On the sea side the floor is [`relief::sea_floor_f`] (the relief's depth plus the fill
+/// for water without bathymetry), faded in over the coastal ramp.
 pub fn shape_height(relief: f32, coverage: f32) -> f32 {
-    let h = f64::from(relief::metres_f(relief));
     let d = (f64::from(coverage) - 0.5) * MASK_PIXEL;
     let ramp = |d: f64| {
         let t = (d / COAST_RAMP).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
     let out = if d >= 0.0 {
+        let h = f64::from(relief::metres_f(relief));
         h.max(0.0) * ramp(d) + BEACH_SLOPE * d
     } else {
-        h.min(0.0) * ramp(-d) + SHELF_SLOPE * d
+        let h = f64::from(relief::sea_floor_f(relief));
+        h * ramp(-d) + SHELF_SLOPE * d
     };
     out as f32
 }
@@ -636,7 +640,13 @@ mod tests {
         assert!(shape_height(30.0, 0.45) < 0.0);
         // Land with a sea-floor relief keeps a low beach; sea over land relief stays wet.
         assert!((0.0..3.0).contains(&shape_height(20.0, 1.0)));
-        assert!((-6.0..0.0).contains(&shape_height(120.0, 0.0)));
+        // Sea over land relief or the sea-level byte is the fill depth plus the shelf.
+        let fill = -(relief::SEA_FILL + 5.0);
+        assert!((shape_height(120.0, 0.0) - fill).abs() < 1e-3);
+        assert!((shape_height(46.0, 0.0) - fill).abs() < 1e-3);
+        // Graded sea bytes lie below the fill; the 100 m ramp starts at the waterline.
+        assert!(shape_height(40.0, 0.0) < fill);
+        assert!(shape_height(46.0, 0.45) > fill && shape_height(46.0, 0.45) < 0.0);
 
         let mut source = cells();
         let s = settings();

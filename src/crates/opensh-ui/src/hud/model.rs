@@ -288,14 +288,18 @@ pub struct WeaponsModel {
     pub fore_tubes: Vec<WeaponsTube>,
     /// Stern tubes in order.
     pub aft_tubes: Vec<WeaponsTube>,
-    /// Bow room reserve (types).
-    pub fore_reserve: Vec<u8>,
-    /// Stern room reserve.
-    pub aft_reserve: Vec<u8>,
+    /// Bow room store, place by place (types; `None` = empty place): the reserve places,
+    /// then the extra places (the last [`WeaponsModel::fore_extra`]).
+    pub fore_reserve: Vec<Option<u8>>,
+    /// Stern room store.
+    pub aft_reserve: Vec<Option<u8>>,
     /// External containers, bow group.
-    pub fore_external: Vec<u8>,
+    pub fore_external: Vec<Option<u8>>,
     /// External containers, stern group.
-    pub aft_external: Vec<u8>,
+    pub aft_external: Vec<Option<u8>>,
+    /// The bow room's extra places (`ForeResExtra`, the red "Extra Reserves" plates), the
+    /// last of `fore_reserve`.
+    pub fore_extra: usize,
     /// The torpedo type whose card is open.
     pub card: Option<u8>,
 }
@@ -457,14 +461,19 @@ pub struct HudModel {
     pub battery: Option<f32>,
     /// Fuel 0..1.
     pub fuel: Option<f32>,
-    /// Compressed air (kg/cm², 0..200).
+    /// Compressed air, share of the capacity 0..1 (the dial shows it on its own kg/cm²
+    /// scale).
     pub compressed_air: Option<f32>,
-    /// CO₂ in the air 0..1.
+    /// The type-39 air dial 0..1: stock the CO₂ level, the packs the bottled oxygen used
+    /// (`opensh_sim::supplies::Atmosphere::gauge`).
     pub co2: Option<f32>,
     /// Rigged for silent running.
     pub silent_running: bool,
     /// Radiated noise / detectability 0..1 (stealth meter; 1 = loudest).
     pub noise: f32,
+    /// Visibility in metres for the mods' visibility report (`Fog_*` levels in the stealth
+    /// meter's place); `None` shows "no fog".
+    pub visibility: Option<f32>,
     /// Held contacts (for the game's own markers; not shown by the layout).
     pub contacts: usize,
     /// Torpedo tubes, bow tubes first.
@@ -547,6 +556,7 @@ impl Default for HudModel {
             co2: None,
             silent_running: false,
             noise: 0.0,
+            visibility: None,
             contacts: 0,
             tubes: Vec::new(),
             selected_tube: 0,
@@ -737,6 +747,16 @@ pub enum PageCommand {
     /// Weapons screen: show the card of a torpedo type (`[TORPEDO_TYPEn]` index), or
     /// close it.
     TorpedoCard(Option<u8>),
+    /// Weapons screen: the "Auto Loading" tick was clicked (switch it over).
+    ToggleAutoLoading,
+    /// Weapons screen: a torpedo dragged from one place and dropped on another
+    /// (group, place in the group).
+    MoveTorpedo {
+        /// Place dragged from.
+        from: (super::weapons::WeaponGroup, u8),
+        /// Place dropped on.
+        to: (super::weapons::WeaponGroup, u8),
+    },
 }
 
 /// The damage page (the crew screen's cutaway overlays, `data/Menu/cfg/game/damage_<n>.cfg`).
@@ -758,6 +778,9 @@ pub struct DamageModel {
     pub team_available: bool,
     /// The team's working rate (its efficiency, 0..).
     pub team_power: f32,
+    /// The repair estimates are whole hours, shown as `hh:mm` (the packs; stock shows
+    /// the estimate as it is, `mm:ss`).
+    pub estimate_hours: bool,
 }
 
 /// One location of the damage page.
@@ -769,8 +792,9 @@ pub struct DamageCompartmentModel {
     pub level: u8,
     /// Water in it, 0..1 of its volume.
     pub flooding: f32,
-    /// Seconds until the damage is down to what the local crew handles (the "clock damage
-    /// till 30 %" position; `None`: no damage or nobody working).
+    /// Seconds until the damage is down to 30 % (the "clock damage till 30 %" position;
+    /// `None`: no damage or nobody working), as the page shows it (the packs: rounded up to
+    /// whole hours, `DamageModel::estimate_hours`).
     pub repair_time: Option<f32>,
     /// Seconds until it is full of water (the "clock floodingmax" position).
     pub flood_time: Option<f32>,

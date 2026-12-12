@@ -15,10 +15,15 @@
 //!   screen edge or corner. Descendants move with their top-level piece. The user's UI
 //!   scale multiplies `s` for HUD pages only.
 //!
-//! Anchor rule (ours, derived from position; per-screen overrides may replace it): per
-//! axis, a piece at least 60 % of the canvas size is centred; otherwise its centre in the
-//! left/top third anchors it to the left/top edge, in the right/bottom third to the
-//! right/bottom edge, else to the centre.
+//! Anchor rule (derived from position; per-screen overrides may replace it): per axis, a
+//! piece at least 60 % of the canvas size is centred; otherwise a piece that reaches a
+//! canvas edge (within 1 % of the canvas size, or beyond it) is anchored to that edge, and
+//! every other piece moves with the centred canvas. A group nested in a piece that reaches
+//! an edge its piece does not reach gets that edge on that axis (the other axis follows its
+//! piece). Fitted to the owner's side-by-side screenshot with GWX (2026-12-12) at about
+//! 2576 px wide: the bottom strip (log, dials, time box) and the station title sit at the
+//! centred canvas's offset, the stations column at the left edge, and the chart tabs
+//! nested in the log group and the chronometer at the right edge.
 
 use std::collections::HashMap;
 
@@ -75,25 +80,47 @@ impl Anchor {
         y: Align::Center,
     };
 
-    /// The anchor our rule derives for a piece at `rect` on `canvas`.
+    /// The anchor our rule derives for a piece at `rect` on `canvas` (module docs).
     pub fn derive(rect: &Rect, canvas: Canvas) -> Anchor {
         fn axis(start: f32, size: f32, total: f32) -> Align {
             if size >= 0.6 * total {
                 return Align::Center;
             }
-            let c = start + size * 0.5;
-            if c < total / 3.0 {
-                Align::Start
-            } else if c > total * 2.0 / 3.0 {
-                Align::End
-            } else {
-                Align::Center
-            }
+            edge(start, size, total).unwrap_or(Align::Center)
         }
         Anchor {
             x: axis(rect.x, rect.w, canvas.width),
             y: axis(rect.y, rect.h, canvas.height),
         }
+    }
+}
+
+/// The canvas edge a span `start..start + size` reaches on an axis of `total` (within 1 %
+/// of `total`, or beyond it); `None` for neither or both.
+fn edge(start: f32, size: f32, total: f32) -> Option<Align> {
+    let margin = 0.01 * total;
+    let starts = start <= margin;
+    let ends = start + size >= total - margin;
+    match (starts, ends) {
+        (true, false) => Some(Align::Start),
+        (false, true) => Some(Align::End),
+        _ => None,
+    }
+}
+
+/// The anchor of a group nested in a piece anchored `parent`: per axis, the edge the group
+/// reaches when the piece is not already attached to it and the group is small, else the
+/// piece's.
+fn nested_anchor(rect: &Rect, canvas: Canvas, parent: Anchor) -> Anchor {
+    let axis = |start: f32, size: f32, total: f32, inherited: Align| {
+        if size >= 0.6 * total {
+            return inherited;
+        }
+        edge(start, size, total).unwrap_or(inherited)
+    };
+    Anchor {
+        x: axis(rect.x, rect.w, canvas.width, parent.x),
+        y: axis(rect.y, rect.h, canvas.height, parent.y),
     }
 }
 
@@ -240,6 +267,21 @@ impl PagePlacement {
                 });
                 if let Some(a) = anchor {
                     anchors.insert(child, a);
+                    // Nested groups reaching an edge of their own (GWX chart tabs).
+                    let mut stack: Vec<(NodeIndex, Anchor)> =
+                        tree.nodes[child].children.iter().map(|&c| (c, a)).collect();
+                    while let Some((n, parent)) = stack.pop() {
+                        let mut own = parent;
+                        if tree.layout.items[n].kind == ItemKind::Group
+                            && let Some(r) = tree.nodes[n].rect
+                        {
+                            own = nested_anchor(&r, canvas, parent);
+                            if own != parent {
+                                anchors.insert(n, own);
+                            }
+                        }
+                        stack.extend(tree.nodes[n].children.iter().map(|&c| (c, own)));
+                    }
                 }
             }
         }
@@ -277,12 +319,16 @@ impl PagePlacement {
         }
     }
 
-    /// The anchor that moves `node` (its top-level piece's), centre for screen pages.
+    /// The anchor that moves `node` (its nearest anchored group's, else its top-level
+    /// piece's), centre for screen pages.
     pub fn anchor_of(&self, tree: &UiTree, node: NodeIndex) -> Anchor {
         let mut cur = node;
         while let Some(p) = tree.nodes[cur].parent {
+            if let Some(a) = self.anchors.get(&cur) {
+                return *a;
+            }
             if p == self.page {
-                return self.anchors.get(&cur).copied().unwrap_or(Anchor::CENTER);
+                return Anchor::CENTER;
             }
             cur = p;
         }
@@ -365,6 +411,36 @@ mod tests {
         assert!((r.w - 100.0 * s).abs() < 1e-3);
         let strip = t.node(ItemId(0x0A00_0003)).unwrap();
         assert_eq!(p.anchor_of(&t, strip).x, Align::Center);
+    }
+
+    /// A strip off both edges moves with the centred canvas; a group nested in it that
+    /// reaches the right edge sticks to that edge, its items with it.
+    #[test]
+    fn inner_pieces_centre_and_nested_edge_groups_stick() {
+        const STRIP: &str = "[Main groups and pages]\r\n1=0A;Page layout\r\n\
+            [G0A I1]\r\nType=1027\r\nItemID=0xA000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+            [G0A I2]\r\nType=1026\r\nItemID=0xA000001\r\nParentID=0xA000000\r\nPos=300,130,500,130\r\n\
+            [G0A I3]\r\nType=1026\r\nItemID=0xA000002\r\nParentID=0xA000001\r\nPos=700,40,30,40\r\n\
+            [G0A I4]\r\nType=1030\r\nItemID=0xA000003\r\nParentID=0xA000002\r\nPos=0,0,20,20\r\nMat 0=a.tga\r\n\
+            [G0A I5]\r\nType=1030\r\nItemID=0xA000004\r\nParentID=0xA000001\r\nPos=10,0,100,100\r\nMat 0=a.tga\r\n\
+            [G0A I6]\r\nType=1026\r\nItemID=0xA000005\r\nParentID=0xA000000\r\nPos=700,500,320,100\r\n";
+        let t = UiTree::new(MenuLayout::parse(STRIP.as_bytes()), CanvasPolicy::Auto);
+        let page = t.page_node(0x0A).unwrap();
+        let p = PagePlacement::new(&t, page, Viewport::new(2560, 768), &HashMap::new());
+        let at = |id: u32| t.node(ItemId(id)).unwrap();
+        // The strip (300..800, bottom; children are parent-relative): centred, at the bottom.
+        let a = p.anchor_of(&t, at(0x0A00_0004));
+        assert_eq!((a.x, a.y), (Align::Center, Align::End));
+        let r = p.to_screen(&t.nodes[at(0x0A00_0004)].rect.unwrap(), a);
+        assert!((r.x - (768.0 + 310.0)).abs() < 1e-3, "{r:?}");
+        // Its nested group (canvas 1000..1030) reaches the right edge: right, still at the bottom.
+        let a = p.anchor_of(&t, at(0x0A00_0003));
+        assert_eq!((a.x, a.y), (Align::End, Align::End));
+        let r = p.to_screen(&t.nodes[at(0x0A00_0003)].rect.unwrap(), a);
+        assert!((r.x - (2560.0 - 24.0)).abs() < 1e-3, "{r:?}");
+        // A piece 4 px short of the right edge counts as touching it.
+        let a = p.anchor_of(&t, at(0x0A00_0005));
+        assert_eq!(a.x, Align::End);
     }
 
     #[test]

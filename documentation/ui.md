@@ -37,6 +37,14 @@ pointer events to `UiState::pointer_moved/pressed/released` with `DrawList::plac
   `Display=0` draws 1:1 from (u, v) for the item's size (the crop size is a placeholder);
   other modes stretch the crop over the item. Crops running off the texture are cut, not
   stretched.
+- Textures: a 32-bit TGA whose header declares no alpha bits still uses its fourth byte
+  as alpha (`assets::decode_tga`; GWX `BarBkgrTransp.tga` and OAE `BkgrDepthRudder.tga`, all
+  texels alpha 0, are the transparent backings of the dial bar; read as opaque they drew
+  black boxes behind the GWX dials and log).
+- Check boxes whose `CheckBoxWidth` is the item's width are pictures over the whole item
+  (GWX `Dials switch` 910x198: the four dial faces incl. the rudder's `Hauptruder` and the
+  compass ring; `Icons switch` 942x130: the log's icon plate; slot 2, the normal unchecked
+  state, is the lit `_1` picture). Squeezed into a square box they showed as thin ellipses.
 - Colours are plain `0xRRGGBBAA` numbers (`0xFF` = opaque black). Bitmaps are multiplied
   by `Color`; text by `Color` × the state colour (`StatesColors`, or `CmdStatesColors`
   for interactive items). Buttons pick the material slot of their state (fallback slot 1,
@@ -67,9 +75,16 @@ force one canvas.
 - **HUD pages** (`HUD_PAGES`, OpenSH data: the in-game HUD `layout` and the camera,
   console and interior/exterior overlays) are split into their top-level pieces (direct
   children of the page). Each piece gets an anchor per axis: at least 60 % of the canvas
-  size → centre; else its centre in the first third → left/top edge, last third →
-  right/bottom edge, otherwise centre. A piece keeps its scaled distance to its edge;
-  descendants move with it. `overrides` (item id → `Anchor`) replace the derived anchor.
+  size → centre; else a piece reaching a canvas edge (within 1 % of the canvas size, or
+  beyond it) → that edge; every other piece moves with the centred canvas. A group nested
+  in a piece that reaches an edge its piece does not (GWX's chart tabs `Charts` inside the
+  log group) gets that edge on that axis. A piece keeps its scaled distance to its edge;
+  descendants move with their nearest anchored group. `overrides` (item id → `Anchor`)
+  replace the derived anchor. Fitted to the owner's side-by-side screenshot with GWX
+  (2026-12-12, about 2576 px wide): the whole bottom strip (log, four dials, time box) and
+  the station title sit at the centred 1920 canvas's offset, the stations column at the
+  left edge, the chart tabs and the chronometer at the right edge (until then the thirds
+  rule sent the GWX dials to the right edge and left the chart sheets open over them).
   The user UI scale (`Viewport::ui_scale`) multiplies `s` on HUD pages only.
 - A preview starts with modal pop-ups hidden (`UiState::hide_modal_groups`: groups that
   cover 90 % of the canvas, i.e. dialogs with their click-capture layer).
@@ -137,12 +152,17 @@ they return `UiEvent`s (`Clicked`, `Toggled`, `Selected{item,row}`, `Scrolled`,
 `DialTurned{item,degrees}`, `SliderChanged{item,fraction}`, `TextEdited`,
 `TextSubmitted`). `state::modal_groups` lists a page's pop-up groups (hidden by
 `hide_modal_groups`). Needles: `dials::load(vfs)` gives each dial's needle item and
-`DialDef::angle(value)`; rotation is drawn by CPU-rotated cached sprites
-(`TextureStore::rotated`, 0.25° steps) so both backends show it. The rotated sprites are
-capped at 16 MB (`ROTATED_BYTES`): beyond it the least recently used sprite's slot gets the
-new image and a new generation (`TextureStore::generation`), which `GpuUi::upload` sees and
-uploads again. A GPU-only interface (the game's HUD) frees the pixels of uploaded file
-textures (`release_pixels`); a rotation reads its base again (`restore_pixels`).
+`DialDef::angle(value)`. A turned item becomes one `DrawCmd::Rotated` (the crop mapped
+onto the item's rectangle, cut like the unturned image, turned clockwise about
+`draw::rotation_pivot`, the rectangle's centre: the layout has no other pivot, the art is
+centred on its hub); both backends turn it while drawing, from the item's own texture: the
+GPU per pixel (`opensh_render::UiCommand::Rotated`, `rendering.md`, "2D interface"), the
+CPU raster with the same math, so they agree at every angle (`gpu_ui_matches_cpu_raster`).
+No rotated copies exist and the angle is continuous (no steps). A GPU-only interface (the
+game's HUD) uploads only the textures a frame draws (`GpuUi::upload_ids` with
+`gpu::textures_of`), each once with its mips, and then frees the CPU pixels of the uploaded
+file images (`release_pixels(|id| gpu.is_uploaded(id))`); `GpuUi::bytes` is what its GPU
+copies hold.
 
 ## Screens and the front end (`screens`)
 A small retained state machine. A `Screen` names its pages (back to front), fills its
@@ -197,6 +217,19 @@ save path yet). `career::load_starts(vfs)` lists every flotilla's dated entries 
 `CareerStart` (year, month, boat class `SSType<version>` from `Basic.cfg`, base, departure
 point in mission metres, heading, the pool's first row and its first grid, renown). The
 saves are read by `SavedCareer::parse` from the folder `set_careers_dir` names.
+
+`screens::debrief::Debrief` (`Page final`, the end-of-mission page; `game.md`,
+"Debriefing"): filled from a `DebriefModel` (title, accomplished, ended, the shown
+objectives with primary flag and state, the six summary numbers, crew at start and end; the
+game builds it from `opensh_sim::mission::debrief::Debriefing`, this crate does not depend on
+the simulation): the mission title
+(item 0x20000008), the summary labels (string 582, item 0x20000001) and values (string 583
+and the crew counts, item 0x20000002), the primary and secondary objectives as
+`name - state` lines (strings 577..581, scroll texts 0x27D50001/2), "Mission completed"
+(33, item 0x20000020) when accomplished; Continue mission (575; hidden once the mission
+ended) → `ResumeGame` and `Pop`; the button written "Return to base" (576) relabelled "Exit
+To Menu" (175) → `game_running = false`, `Nav::Root(MainMenu)`; Escape does Continue while
+the mission runs, else Exit.
 
 `Action`s: `StartMission(MissionLaunch{mission, boat, realism})`,
 `StartCareer(CareerLaunch)`, `ResumeGame`, `SettingsChanged(Settings)`, `Quit`,
@@ -270,7 +303,9 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   answer), `rudder` (degrees, + = starboard), `ordered_rudder` (`None` while steering a
   course), `depth`,
   `ordered_depth`, `periscope_depth`, `crush_depth` (readout red at 90 %), `battery`,
-  `fuel`, `co2` (0..1), `compressed_air` (bar), `silent_running`, `noise` (0..1, stealth
+  `fuel` (0..1), `co2` (the type-39 dial, 0..1: stock the CO₂ level, the packs the bottled
+  oxygen used), `compressed_air` (share 0..1, drawn on the dial's own kg/cm² `RealVal` scale),
+  `silent_running`, `noise` (0..1, stealth
   meter), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
   `torpedoes_running`, `tdc` (`TdcModel`: bearing, range, AOB, target speed, gyro,
   torpedo depth/speed, magnetic, salvo/spread, auto-update, lock, target name, run time),
@@ -305,9 +340,15 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   when empty. The notepad's row labels are transparent `Display=0` buttons with their own
   `StatesColors`; `draw` gives such labels the state colour alone.
 - `HudModel.weapons` (`WeaponsModel`: boat type, auto loading, bow and stern tubes as
-  `WeaponsTube` {torpedo type, lamp}, bow/stern reserves and external containers as torpedo
-  types, the open card): shows `Page torpedo` (`hud::weapons`) over the station; slot
-  pictures are cell = type of `tmstor00.tga`, the card is menu string 622 + type.
+  `WeaponsTube` {torpedo type, lamp}, bow/stern stores and external containers place by
+  place as `Option<type>`, `fore_extra` (the bow room's last places, drawn on red plates in
+  the "Extra Reserves" row; `WeaponGroup::place` maps screen slots to store places), the
+  open card): shows `Page torpedo` (`hud::weapons`) over the station; slot pictures are
+  cell = type of `tmstor00.tga`, the card is menu string 622 + type. Torpedoes are dragged
+  (`PageCommand::MoveTorpedo`; the picture follows the pointer through `UiState::set_offset`)
+  and the tick sends `PageCommand::ToggleAutoLoading` (`game.md`, "Weapons screen").
+- `UiState::set_tint(id, Some(rgba))`: draws a bitmap item in that colour instead of its
+  `Color` (the red extra-reserve plates).
 - `recognition::load_book(&vfs, lang)`: the manual's pages, one per sea unit with a
   silhouette (`data/Sea/<unit>/<unit>.cfg` `[Unit]` ClassName, UnitType, Length, Width,
   Displacement, MaxSpeed, Draft, Mast; `<unit>_sil.tga`; display names from
@@ -350,7 +391,10 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   `variant`), the silhouette `BitmapArray` by boat type, and the team's target text
   (location string 636 + id and its repair time, or string 504 without a team).
   `damage_clocks` gives the screen rectangles of `[CLK_DAMk]` / `[CLK_FLk]` with `mm:ss`
-  texts (the layout has no text items for them; the game draws them).
+  texts (the layout has no text items for them; the game draws them). Repair estimates in
+  the packs (`DamageModel::estimate_hours`, from `Tuning::repair_estimate_step`) read whole
+  hours rounded up as `hh:mm` ("01:00" even for a short job; `hud::damage::estimate_text`);
+  flooding clocks keep `mm:ss`.
 - `handle` returns whether the HUD consumed the input (then the camera must not see it).
   Hover shows the `Highlight` frame and tooltips; the selected officer gets the
   `Selection` frame; officer → category → order rows open as in the original.
@@ -436,9 +480,12 @@ bound; hover states of the big overlays follow the small icons only. The damage 
 team panel's texts (`Min Max Crt`, `TOTAL CREW`)
 show their layout defaults, the lower info panel and six-slot grid draw empty; per-type
 leader seats are the layout's template. The radio page's lower list has no known use
-(left empty). OAE renames the stealth meter levels (`Fog_*`), so the noise level binds by
-file order there; the original's fourth astern step has no simulation order; tube lamp
-slot meanings are Likely. GWX: its gauges are not in the chief engineer's menu (a separate
+(left empty). OAE and GWX replace the stealth meter by a visibility report (`Fog_*` levels; GWX
+moves it into `Group messages`): one line by `HudModel.visibility` (none: no fog; bounds
+halfway between GWX's ranges, ours), never by noise; the original's fourth astern step has no simulation order; tube lamp
+slot meanings are Likely. Instrument pairs alternate only when their groups share a place (GWX shows the rudder dial
+beside the compass; its strip defaults to the fine 25 m depth gauge while the owner's
+screenshot showed the 200 m one: which the original picks is Unknown). GWX: its gauges are not in the chief engineer's menu (a separate
 HUD button, not bound); its big compass overlays inside the strip group are hidden.
 
 ### Contact dialog (`hud::spotting`)
@@ -452,8 +499,24 @@ fixes their order. `Hud::show_spotting(ui, kind)` opens it (the tick box clear),
 `SpottingAnswer { kind, choice, set_default }`, `close_spotting` closes it unanswered. While
 it is open `Hud::handle` swallows every input (keys included) and only its lines and tick
 box react. Its look (stock: Engage at the top, then Maintain, Dive, the tick box) matches the
-observation by an agent playing the original stock game (2026-12-12). The game side is
-`documentation/game.md`, "Contact dialog". Tests: `hud::spotting::tests` (synthetic layout).
+observation by an agent playing the original stock game (2026-12-12). Drawn as the data
+defines it (same in the three sets): `Msg bkgr` fills the 450×300 box with the 50 % black
+swatch `bkgr.tga` (crop `0,0,4,4`: a repeat, `notes/formats/menu-ini.md`); the title is a
+scroll text with a transparent `Color` and white state colours (centred, wrapped); the
+answer lines are buttons with `Color` alpha 0x32 over the same swatch (a faint darker bar)
+and text in their state colours (grey `0xAAAAAA`, white under the pointer); the tick box
+`nc/ch_squarecheck`. No frame and no dimming: the full-screen `Bkgr capture` has `Color`
+alpha 0 in all three sets (it only catches clicks). Position: stock centred on its 1024×768
+canvas, OAE at x 455 and GWX at x 538 of 1920 (over the periscope lens). The game side is
+`documentation/game.md`, "Contact dialog". Its "Reset default action" lives in the in-game
+options dialog (`screens::frontend::GameOptions`, the layout's `Page Ingame Options`, what
+OPTIONS opens mid-mission); OpenSH adds an "Options" button there with
+`UiTree::push_item` (an item the layout lacks, under an existing parent, read like the
+file's; node indices stay valid) that opens the full settings with the mid-mission
+exceptions greyed (`UiState::set_enabled`; `documentation/game.md`, open points of the
+front end). Tests: `screens::frontend::tests`. Dialog tests: `hud::spotting::tests` (synthetic layout),
+`real_ui_hud_spotting_dialog` (all three sets: panel over the box, opaque title and lines,
+hover white, a click answers).
 
 ## Next steps for the game
 - Show the front end before the 3D game (`ScreenStack` + `GpuUi`) and start missions from
@@ -463,4 +526,3 @@ observation by an agent playing the original stock game (2026-12-12). The game s
   redrawing without the crew pages (or call `draw_except(&["Page barracks"])` once instead
   of drawing twice); call `tick(dt)`; handle `take_page_commands`; fill `recognition` from
   `recognition::load_book`; use `map_view` instead of the game's own map toolbar.
-- Renderer-side rotation for `UiCommand::Image` would replace the CPU-rotated sprites.

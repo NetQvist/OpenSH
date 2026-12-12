@@ -25,13 +25,13 @@ pub const TORPEDO_DAT: &str = "data/Library/Torpedo.dat";
 /// Virtual path of the boat rules (`[SUBMARINE_AMMOn]`).
 pub const BASIC_CFG: &str = "data/Cfg/Basic.cfg";
 
-/// GUESS: seconds per unit of `wpn_SubTorpedoSys` `load_time` / `xfer_time` (unit
-/// Unknown) with `RealisticReload` on. With 600 s a medium boat's tube reload (1.32) takes
-/// about 13 min and the fast reload of the large late boat (0.35) about 3.5 min. With the
-/// switch off the time is [`super::QUICK_RELOAD_FACTOR`] of it (fitted to the original).
-/// History must not decide the unit of a data field (ADR 0012), and no reliable historical
-/// reload time was found anyway (`notes/history/torpedoes.md`).
-pub const RELOAD_SECONDS_PER_UNIT: f64 = 600.0;
+/// Seconds per unit of `wpn_SubTorpedoSys` `load_time` / `xfer_time` with a fresh (High)
+/// crew and `RealisticReload` off: the stock medium boat's tube reload (1.32) is 79 s, the
+/// large late boat's (0.35) 21 s, the deck transfer (6.6) 6.6 min. With the switch on the
+/// times are [`super::REALISTIC_RELOAD_FACTOR`] times as long (8 min, 2 min of 3.5, 40 min).
+/// Fitted to the owner's figures from play (2026-12-12) and the observed 120 s of the
+/// default (Normal) crew; the unit of the data field itself is still Unknown (ADR 0012).
+pub const RELOAD_SECONDS_PER_UNIT: f64 = 60.0;
 
 /// The torpedo system of a submarine class with its default load for one year.
 #[derive(Debug, Clone)]
@@ -62,6 +62,25 @@ pub struct SubmarineFit {
     pub aft_reload_seconds: f64,
     /// Seconds to move one torpedo from an external container (`External.Fore.xfer_time`).
     pub transfer_seconds: f64,
+    /// Places of the stores (`Basic.cfg` counts); zero = as many as loaded.
+    pub slots: StoreSlots,
+}
+
+/// Places of a boat's torpedo stores: the `[SUBMARINE_AMMOn]` counts `ForeResIntern`,
+/// `ForeResExtra` (the bow room's extra reserves under the floor plates, part of the bow
+/// room's store), `AftResIntern`, `ForeResExtern`, `AftResExtern` *(data)*.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StoreSlots {
+    /// Bow room reserve places (`ForeResIntern`).
+    pub fore_intern: usize,
+    /// Bow room extra places (`ForeResExtra`), after the reserve places.
+    pub fore_extra: usize,
+    /// Stern room reserve places (`AftResIntern`).
+    pub aft_intern: usize,
+    /// Deck containers, bow group (`ForeResExtern`).
+    pub fore_external: usize,
+    /// Deck containers, stern group (`AftResExtern`).
+    pub aft_external: usize,
 }
 
 /// All torpedo classes of the data, sorted by type index.
@@ -203,6 +222,7 @@ pub fn load_submarine_fit(vfs: &Vfs, name: &str, year: i32) -> Result<SubmarineF
         fore_reload_seconds: sys.fore_load * RELOAD_SECONDS_PER_UNIT,
         aft_reload_seconds: sys.aft_load * RELOAD_SECONDS_PER_UNIT,
         transfer_seconds: sys.transfer * RELOAD_SECONDS_PER_UNIT,
+        slots: StoreSlots::default(),
     };
     let basic = vfs
         .read(BASIC_CFG)
@@ -249,6 +269,13 @@ pub fn load_submarine_fit(vfs: &Vfs, name: &str, year: i32) -> Result<SubmarineF
     fit.aft_reserve = flat(slots("AftResIntern", count("AftResIntern"), &mut fit));
     fit.fore_external = flat(slots("ForeResExtern", count("ForeResExtern"), &mut fit));
     fit.aft_external = flat(slots("AftResExtern", count("AftResExtern"), &mut fit));
+    fit.slots = StoreSlots {
+        fore_intern: count("ForeResIntern"),
+        fore_extra: count("ForeResExtra"),
+        aft_intern: count("AftResIntern"),
+        fore_external: count("ForeResExtern"),
+        aft_external: count("AftResExtern"),
+    };
     if fit.tubes.len() != sys.tubes as usize {
         tracing::warn!(
             %class_name,

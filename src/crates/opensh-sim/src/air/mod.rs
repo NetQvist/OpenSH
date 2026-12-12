@@ -499,7 +499,7 @@ fn echo_area(state: &SimState, id: UnitId) -> Option<f64> {
         Some(l * BOAT_HEIGHT)
     } else if snorkel {
         Some(SNORKEL_ECHO)
-    } else if keel <= periscope {
+    } else if keel <= periscope && crate::sensors::periscope::head_exposed(state, id) {
         Some(PERISCOPE_ECHO)
     } else {
         None

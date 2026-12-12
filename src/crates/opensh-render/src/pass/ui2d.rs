@@ -154,7 +154,8 @@ impl Ui2dPass {
             immediate_size: 0,
         });
         let attributes = wgpu::vertex_attr_array![
-            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Uint32
+            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Uint32
         ];
         let premultiplied = wgpu::BlendState {
             color: wgpu::BlendComponent {

@@ -21,7 +21,15 @@
 //! about 330 m: 0 means "deep ocean". Byte 0 maps to [`DEEP_OCEAN`] (OpenSH choice). The mods
 //! re-made the shelf bathymetry with other values (`bfd.md`).
 //!
-//! Everything that needs a height goes through [`metres`] / [`metres_f`].
+//! Under the sea mask the relief byte is not the floor by itself: whole bays, sounds and
+//! fjords hold exactly 46 (no bathymetry), next to channels whose bytes fall to the 30s
+//! (`bfd.md`, "Sea floor"). The floor there is [`sea_floor_f`]: [`SEA_FILL`] below the
+//! byte's depth (confidence **Likely** that 46 under the sea is a fill, **Low** for its
+//! depth, fitted to the owner's side-by-side screenshot of the original stock game,
+//! 2026-12-12).
+//!
+//! Everything that needs a height goes through [`metres`] / [`metres_f`] (land, and the
+//! raw byte scale), or [`sea_floor_f`] (the floor where the mask is sea).
 
 use std::sync::LazyLock;
 
@@ -56,6 +64,12 @@ const LAND_KNOTS: [(f64, f64); 18] = [
     (255.0, 7060.0), // extrapolated with the 206..232 slope
 ];
 const LAND_H0: f64 = 50.0;
+/// Depth of the sea floor under the sea mask where the relief byte is 46 or above (no
+/// bathymetry), and the offset of every sea byte's depth there (metres; Low: fitted to one
+/// observation of the original, a floor 10–20 m under a surfaced boat's keel in a sound of
+/// byte 46, with the tiles' 5 m coastal shelf on top; the stock navigation course orders
+/// periscope depth over such water, so the original's floor there is deeper than that).
+pub const SEA_FILL: f32 = 15.0;
 /// Sea floor fit: `depth = SEA_A · (exp((46 − v) / SEA_K) − 1)`.
 const SEA_A: f64 = 90.0;
 const SEA_K: f64 = 30.0;
@@ -115,6 +129,13 @@ pub fn metres_f(relief: f32) -> f32 {
     TABLE[i] + (TABLE[i + 1] - TABLE[i]) * t
 }
 
+/// Height in metres of the sea floor under the sea mask for a fractional relief value:
+/// [`SEA_FILL`] below the byte's own sea depth, bytes at or above sea level (46) counting
+/// as 46 (the fill). Always at most `−SEA_FILL`; continuous and increasing in `relief`.
+pub fn sea_floor_f(relief: f32) -> f32 {
+    metres_f(relief.min(f32::from(SEA_LEVEL))) - SEA_FILL
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +159,22 @@ mod tests {
         assert!((1.0..3.0).contains(&metres(47)));
         assert!((15.0..40.0).contains(&-metres(39)));
         assert!((200.0..300.0).contains(&-metres(7)));
+    }
+
+    #[test]
+    fn sea_floor_under_the_mask_has_the_fill() {
+        // 46 (and land bytes bled into the sea) is the fill, not a floor at sea level.
+        assert_eq!(sea_floor_f(46.0), -SEA_FILL);
+        assert_eq!(sea_floor_f(60.0), -SEA_FILL);
+        // Sea bytes keep their graded depth below the fill.
+        assert!((sea_floor_f(39.0) - (metres(39) - SEA_FILL)).abs() < 1e-4);
+        assert_eq!(sea_floor_f(0.0), DEEP_OCEAN - SEA_FILL);
+        let mut last = sea_floor_f(0.0);
+        for i in 1..=500 {
+            let v = sea_floor_f(i as f32 * 0.1);
+            assert!(v >= last, "{i}");
+            last = v;
+        }
     }
 
     #[test]

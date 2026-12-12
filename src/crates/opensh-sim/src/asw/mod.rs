@@ -18,13 +18,16 @@ pub mod radar;
 use glam::DVec3;
 use opensh_vfs::Vfs;
 
-pub use data::{AswFit, AswLibrary, DepthChargeParams, Launcher, LauncherKind};
+pub use data::{
+    AswFit, AswLibrary, DepthChargeParams, Launcher, LauncherKind, STOCK_DEPTH_CHARGE_DAMAGE,
+};
 pub use doctrine::{Doctrine, Skill};
 pub use escort::{EscortMode, EscortView, HEDGEHOG_BOMBS};
 
 use crate::command::{Command, EngineOrder, Order};
 use crate::damage::unit_random;
 use crate::event::{SimEvent, SimEventKind};
+use crate::guns::data::AmmoDamage;
 use crate::mission::{MissionError, Scenario};
 use crate::physics::{KNOT, ShipParams, params::order_index};
 use crate::state::{Body, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
@@ -169,6 +172,63 @@ pub struct AswState {
     /// Scenario date `YYYYMMDD` for the doctrine (set by [`equip`]; 0 = unknown).
     pub date: u32,
     flares: Vec<Flare>,
+    /// The charges that went off this tick (read by `damage`).
+    detonations: Vec<Detonation>,
+    /// Jolt kicks still to come (the smaller kicks after a charge's lurch).
+    kicks: Vec<Kick>,
+    /// The last kick each boat felt: unit, when, strength (0..1; for the view).
+    felt: Vec<(UnitId, Tick, f64)>,
+}
+
+/// A charge that went off this tick: where, its rolled damage effect and its record, its
+/// impulse and its range. The damage model takes its damage from `effect` and `damage`
+/// alone; the impulse only jolts the boats nearby ([`JOLT_ROLL`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Detonation {
+    /// Where (mission frame).
+    pub position: DVec3,
+    /// Damage effect of this charge (uniform within the record's `MinEF`..`MaxEF`).
+    pub effect: f64,
+    /// Its damage record (`AmmoDamageInfo`).
+    pub damage: AmmoDamage,
+    /// `explosion_impulse` (the push).
+    pub impulse: f64,
+    /// `explosion_range` (m).
+    pub range: f64,
+}
+
+/// One kick of a charge's jolt on a boat: roll (rad), pitch (rad) and heave (m/s).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Kick {
+    at: Tick,
+    unit: UnitId,
+    roll: f64,
+    pitch: f64,
+    heave: f64,
+    strength: f64,
+}
+
+/// Roll a charge's lurch gives a boat at full jolt (rad; about 4°). *Guess.*
+pub const JOLT_ROLL: f64 = 0.07;
+/// Pitch of the lurch at full jolt (rad; about 2°). *Guess.*
+pub const JOLT_PITCH: f64 = 0.035;
+/// Vertical speed of the lurch at full jolt (m/s). *Guess.*
+pub const JOLT_HEAVE: f64 = 0.6;
+/// The kicks after the lurch: delay (s) and share of the lurch. The owner, 2026-12-12: the
+/// boat lurches when a charge goes off nearby, then a couple of smaller kicks a moment
+/// later. Delays and shares *guesses*.
+pub const JOLT_AFTER: [(f64, f64); 2] = [(0.6, 0.4), (1.5, 0.2)];
+/// Seconds over which a kick fades in [`AswState::jolt`]. *Guess.*
+pub const JOLT_FADE: f64 = 1.0;
+
+/// Strength (0..1+) of a charge's jolt on a boat `distance` m from its hull: impulse /
+/// 1000 (stock 1, OAE 0.5, GWX 0.75–1; *data*) × (1 − distance / range)², nothing beyond
+/// the charge's `explosion_range` (*data*). The shape is a *guess*.
+pub fn jolt_strength(impulse: f64, distance: f64, range: f64) -> f64 {
+    if range <= 0.0 || distance >= range {
+        return 0.0;
+    }
+    impulse.max(0.0) / 1000.0 * (1.0 - distance.max(0.0) / range).powi(2)
 }
 
 impl AswState {
@@ -181,6 +241,25 @@ impl AswState {
     /// The charges in the water.
     pub fn charges(&self) -> &[DepthCharge] {
         &self.charges
+    }
+
+    /// The charges that went off this tick.
+    pub fn detonations(&self) -> &[Detonation] {
+        &self.detonations
+    }
+
+    /// How hard `unit` is being shaken at `tick` by depth-charge jolts (0 = still; 1 = a
+    /// stock charge's lurch at the hull), fading over [`JOLT_FADE`] s after each kick: for
+    /// the camera and the interior.
+    pub fn jolt(&self, unit: UnitId, tick: Tick) -> f64 {
+        self.felt
+            .iter()
+            .filter(|(u, at, _)| *u == unit && *at <= tick)
+            .map(|(_, at, s)| {
+                let age = (tick.0 - at.0) as f64 * DT;
+                s * (1.0 - age / JOLT_FADE).max(0.0)
+            })
+            .fold(0.0, f64::max)
     }
 
     /// The charges as the snapshot shows them.
@@ -261,11 +340,12 @@ pub fn set_crew_rating(state: &mut SimState, id: UnitId, rating: i64) {
 }
 
 /// Loads every unit's fit for `date` (`YYYYMMDD`) from its `.sns`/`.eqp` and the
-/// libraries, and the data set's acoustic and ASW constants. Call once after building a
+/// libraries, and the data set's visual, acoustic and ASW constants. Call once after building a
 /// scenario.
 pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     let lib = AswLibrary::load(vfs);
     state.sensors.acoustic.config = crate::sensors::acoustic::AcousticConfig::load(vfs);
+    state.sensors.visual = crate::sensors::VisualConfig::load(vfs);
     state.asw.config = AswConfig::load(vfs);
     state.asw.date = date;
     for id in state.ids() {
@@ -349,26 +429,40 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             (state.bodies[t.index()], l, b)
         })
         .collect();
+    apply_kicks(state);
     let mut exploded = Vec::new();
     for c in &mut state.asw.charges {
         c.position.y -= c.params.fall_speed * DT;
         if c.contact {
             if boats.iter().any(|(b, l, w)| on_hull(c.position, b, *l, *w)) {
-                exploded.push((c.position, c.params.impulse, c.params.explosion_range));
+                exploded.push((c.position, c.escort, c.params.clone()));
                 c.detonation_depth = 0.0;
             } else if -c.position.y >= c.detonation_depth.min(CONTACT_MAX_DEPTH) {
                 c.detonation_depth = 0.0;
             }
         } else if -c.position.y >= c.detonation_depth {
             c.position.y = -c.detonation_depth;
-            exploded.push((c.position, c.params.impulse, c.params.explosion_range));
+            exploded.push((c.position, c.escort, c.params.clone()));
         }
     }
     state
         .asw
         .charges
         .retain(|c| -c.position.y < c.detonation_depth);
-    for (position, strength, range) in exploded {
+    state.asw.detonations.clear();
+    for (k, (position, escort, params)) in exploded.into_iter().enumerate() {
+        let (strength, range) = (params.impulse, params.explosion_range);
+        let d = params.damage;
+        let effect = d.min_effect
+            + (d.max_effect - d.min_effect) * roll(state, tick, escort, 0xDC00 + k as u64);
+        state.asw.detonations.push(Detonation {
+            position,
+            effect,
+            damage: d,
+            impulse: strength,
+            range,
+        });
+        jolt_boats(state, position, strength, range);
         state.sensors.acoustic.add_disturbance(position, tick);
         events.push(SimEvent {
             tick,
@@ -382,6 +476,77 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 range,
             },
         });
+    }
+}
+
+/// Jolts every live boat within `range` of a charge going off at `position`: a lurch now
+/// (roll and pitch away from the blast, heave away from it) and the smaller kicks of
+/// [`JOLT_AFTER`] later. Physics lets the kicks die away (roll, pitch and vertical speed
+/// lag back to their wanted values). No damage: that is `damage`'s, from the record.
+fn jolt_boats(state: &mut SimState, position: DVec3, impulse: f64, range: f64) {
+    let tick = state.tick;
+    let boats: Vec<UnitId> = state
+        .ids()
+        .filter(|&t| {
+            let u = &state.units[t.index()];
+            u.alive && u.kind == UnitKind::Submarine
+        })
+        .collect();
+    for unit in boats {
+        let Some(distance) = crate::damage::distance_to_hull(state, unit, position) else {
+            continue;
+        };
+        let s = jolt_strength(impulse, distance, range);
+        if s <= 0.0 {
+            continue;
+        }
+        let b = state.bodies[unit.index()];
+        let away = b.position - position;
+        let right = DVec3::new(b.heading.cos(), 0.0, b.heading.sin());
+        let sign = |v: f64| if v >= 0.0 { 1.0 } else { -1.0 };
+        // A blast to port heels her to starboard; one astern lifts the stern (bow down);
+        // one below lifts her.
+        let roll = JOLT_ROLL * s * sign(away.dot(right));
+        let pitch = -JOLT_PITCH * s * sign(away.dot(b.forward()));
+        let heave = JOLT_HEAVE * s * sign(away.y);
+        state.asw.kicks.push(Kick {
+            at: tick,
+            unit,
+            roll,
+            pitch,
+            heave,
+            strength: s,
+        });
+        for (delay, share) in JOLT_AFTER {
+            state.asw.kicks.push(Kick {
+                at: Tick(tick.0 + (delay / DT).round() as u64),
+                unit,
+                roll: roll * share,
+                pitch: pitch * share,
+                heave: heave * share,
+                strength: s * share,
+            });
+        }
+    }
+    apply_kicks(state);
+}
+
+/// Applies the kicks that are due.
+fn apply_kicks(state: &mut SimState) {
+    let tick = state.tick;
+    let (due, later): (Vec<Kick>, Vec<Kick>) =
+        state.asw.kicks.drain(..).partition(|k| k.at <= tick);
+    state.asw.kicks = later;
+    for k in due {
+        if !state.units[k.unit.index()].alive {
+            continue;
+        }
+        let b = &mut state.bodies[k.unit.index()];
+        b.roll += k.roll;
+        b.pitch += k.pitch;
+        b.vertical_speed += k.heave;
+        state.asw.felt.retain(|(u, ..)| *u != k.unit);
+        state.asw.felt.push((k.unit, tick, k.strength));
     }
 }
 

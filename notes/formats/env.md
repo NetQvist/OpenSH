@@ -175,8 +175,29 @@ Stock Atlantic, weather 0, `WaterLightColor`/`WaterDarkColor`/`FogColor`: 90° a
 38,57,68 / 16,35,35 / 208,226,239 and 166,176,187; 2° 33,46,52 / 16,27,27 / 98,81,90;
 −15° 11,20,21 / 0,2,6 / 0,2,9.
 
+### Under water (`EnvData.Underwater`, `EnvSim.FogDistances`)
+Values as loaded (`real_world_environment_colours`, 2026-12-12): `Underwater.FresnelCoef`
+3 (GWX 3.6); `Underwater.Fog` = −4, 18, 0.012104 (GWX −4, 15, 0.012104);
+`Underwater.UpLight` 116,252,207 × 0.4 and `DownLight` 2,15,30 × 0.7 in all three sets;
+`FogDistances[]` `UnderwaterObjectsRelativeZMin/Max` −0.004 / 0.018 in all four entries
+(GWX 0.0017 in the first, 0.017 in the others).
+`UnderwaterFogColor` (stock Atlantic, weather 0 and 1): 50,84,103 from 90° to 15°, 40,52,57
+at ±2°, 21,33,43 at −9°, 12,21,24 at −15°; weather 2 greyer (60,70,80 at noon, 67,62,50 at
+dusk). OAE: 59,93,116 at 20°; GWX nearly black at noon (1,2,3).
+
+Our reading (Low): the three `Underwater.Fog` floats are a fog start, end and density. Read
+as model units of about 10 m (`notes/content/world.md`) the start/end give fog from behind
+the camera to about 180 m, and `UnderwaterObjectsRelativeZMax` 0.018 of a 10 km far
+distance is also 180 m; read as 1/m the density 0.0121 gives the same order (half the
+contrast gone at 57 m, 1 % left at 380 m). OpenSH uses the density as a grey extinction in
+1/m. The owner's side-by-side screenshot of the original stock game (2026-12-12, academy
+navigation course, 16:50 in June, camera under water beside the surfaced boat) shows the far
+water at 15,24,29: the hue of `UnderwaterFogColor` 50,84,103 at about 0.3 of its
+brightness, the whole hull and the floor 10–20 m below the keel clearly visible.
+
 ## Open questions
 - Selection logic: which of the 3 weather sets, the altitude bracket and the sky tile.
+- Meaning of `Underwater.Fog` (start, end, density?) and of `Underwater.Up/DownLight`.
 - Meaning of the f32 factors in `UnderwaterUp/DownColor` and of `SunLightMultiplication`
   (values > 1 at high sun in stock).
 - Whether the sea map (position) or the mission's `SeaType` selects the table; whether dates

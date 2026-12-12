@@ -140,34 +140,34 @@ pub const MAX_SHIP_HEEL: f64 = 20.0 * PI / 180.0;
 /// still to come (*naval architecture, guess*: about −0.2 φ for a few seconds).
 pub const INWARD_HEEL: f64 = 0.2;
 
-/// Peukert exponent of the battery. *Historical* (U-570 capacity at the 8 / 5 / 1.5 h
-/// rates; `physics-review-submarine.md` item 3).
-pub const PEUKERT: f64 = 1.25;
-/// Hotel load as a share of the motor rating. *Tuning* (matches the IXC 2 kt / 4 kt
-/// endurance ratio).
-pub const HOTEL_LOAD: f64 = 0.06;
-/// Recharge rate on the bulk charge (share per second): 0 → 80 % in 4.4 h. *Historical*.
-pub const CHARGE_RATE: f64 = 0.8 / (4.4 * 3600.0);
-/// Above this charge the rate falls with the charge still missing (the slow finish).
-pub const CHARGE_TAPER: f64 = 0.8;
-/// The finishing rate never falls below this share of [`CHARGE_RATE`], so the battery is
-/// full in about 7 h. *Tuning* to the history's 7 h ± 0.5.
-pub const CHARGE_FLOOR: f64 = 0.25;
+/// Exponent of the battery drain on the motors' output: the drain grows as
+/// `(u / u_ref)^3.1` (`u` = motor throttle × the electric flank speed). Fitted to the owner,
+/// 2026-12-12 (stock Type VIIC, rated 80 nm at 4 kn: one-third about 16 h / 68 nm,
+/// standard about 5½ h, flank about 2¾ h / 20 nm): power ∝ u³ and nearly no Peukert loss
+/// (was 3 × 1.25 with a hotel load, historical; the owner's input wins).
+pub const ENDURANCE_EXPONENT: f64 = 3.1;
+/// Recharge rate on the bulk charge (share per second): flat to half in 2 h. The owner,
+/// 2026-12-12 (from empty: half in about 2 h, 80 % in about 4 h, full in about 5½ h).
+pub const CHARGE_RATE: f64 = 0.5 / (2.0 * 3600.0);
+/// Above this charge the rate falls with the charge still missing (the tapering finish).
+pub const CHARGE_TAPER: f64 = 0.5;
+/// The finishing rate never falls below this share of [`CHARGE_RATE`]: fitted so the
+/// battery is full 5½ h after empty (80 % after 3.8 h; the owner, 2026-12-12).
+pub const CHARGE_FLOOR: f64 = 0.47;
 
-/// Battery drain (share per second) at speed `v`: `(P_e)^k / t_ref` with
-/// `P_e = h + (v/v_max)³` and `t_ref` such that the data's endurance (range at its speed)
-/// comes out exactly. 0 without endurance data.
+/// Battery drain (share per second) with the motors driving at the speed equivalent `v`
+/// (m/s; the motor throttle × the electric flank speed): `(v / u_ref)^`
+/// [`ENDURANCE_EXPONENT`] `/ t_ref`, the data's endurance (`Ranges.Submerged`: range at
+/// `u_ref`) coming out exactly. Nothing with the motors stopped; 0 without endurance data.
+/// `v` is capped at 1.5 × `v_max`.
 pub fn battery_drain(e: &super::params::Endurance, v_max: f64, v: f64) -> f64 {
     if e.range <= 0.0 || e.speed <= 0.0 {
         return 0.0;
     }
     let v_max = if v_max > 0.0 { v_max } else { e.speed };
-    let power = |s: f64| {
-        let r = (s.abs() / v_max).min(1.5);
-        HOTEL_LOAD + r * r * r
-    };
-    let t_ref = (e.range / e.speed) * power(e.speed).powf(PEUKERT);
-    power(v).powf(PEUKERT) / t_ref
+    let v = v.abs().min(1.5 * v_max);
+    let t_ref = e.range / e.speed;
+    (v / e.speed).powf(ENDURANCE_EXPONENT) / t_ref
 }
 
 /// Battery recharge rate (share per second) at charge `soc`: [`CHARGE_RATE`], tapering
@@ -331,6 +331,25 @@ impl SpeedDynamics {
         } else {
             next
         }
+    }
+}
+
+/// Strength of the screws' wash when they turn astern, as a share of the ahead wash at the
+/// same throttle. *Guess*; the owner (2026-12-12): astern the wash runs the other way and
+/// is weaker, the rudder feels mushy and at times reversed.
+pub const ASTERN_WASH: f64 = 0.5;
+
+/// Wash speed of the screws over the rudder and stern planes (m/s, signed): the speed they
+/// drive for, `throttle × max_speed` (the plant's current maximum: 0 on a flat battery),
+/// × [`ASTERN_WASH`] astern. It follows the revolutions, not the hull's speed: ringing up
+/// more revolutions gives the rudder and stern planes flow at once (the owner,
+/// 2026-12-12). In steady running ahead it equals the speed through the water.
+pub fn wash_speed(throttle: f64, max_speed: f64) -> f64 {
+    let driven = throttle * max_speed;
+    if driven < 0.0 {
+        driven * ASTERN_WASH
+    } else {
+        driven
     }
 }
 

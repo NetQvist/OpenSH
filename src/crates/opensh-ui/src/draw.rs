@@ -34,6 +34,26 @@ pub enum DrawCmd {
         /// Optional screen clip.
         clip: Option<Rect>,
     },
+    /// A textured quad turned `degrees` clockwise about `pivot` (screen pixels): `src`
+    /// mapped onto `dst` as [`DrawCmd::Image`], then turned (`Display=5` items: needles,
+    /// bearing rings, knobs). Both backends turn it while drawing (the GPU per pixel,
+    /// `opensh_render::UiCommand::Rotated`); no rotated copy of the texture is made.
+    Rotated {
+        /// Texture.
+        texture: TextureId,
+        /// Source rectangle in texels.
+        src: Rect,
+        /// Destination on screen before the turn.
+        dst: Rect,
+        /// Centre of the turn on screen.
+        pivot: [f32; 2],
+        /// Clockwise turn in degrees.
+        degrees: f32,
+        /// Multiplier.
+        tint: [u8; 4],
+        /// Optional screen clip (applies after the turn).
+        clip: Option<Rect>,
+    },
     /// Fill the screen outside `content` with a darkened continuation of the pixels drawn
     /// so far at its edges (ADR 0008 side areas). Emitted right after a page's backdrop,
     /// so later items (markers, pop-ups) do not leak into the side areas.
@@ -61,6 +81,11 @@ pub struct DrawList {
 
 fn mul(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
     std::array::from_fn(|i| ((u16::from(a[i]) * u16::from(b[i]) + 127) / 255) as u8)
+}
+
+/// The centre of a `Display=5` item's turn: the middle of its screen rectangle.
+pub fn rotation_pivot(rect: Rect) -> [f32; 2] {
+    [rect.x + rect.w * 0.5, rect.y + rect.h * 0.5]
 }
 
 /// Clips a source rectangle to the texture and shrinks the destination by the same
@@ -503,13 +528,20 @@ impl Ui {
             // notepad labels (`Ship`, `Range`, ... over the card's rows) are such buttons
             // and show their text (observed by an agent playing the original stock game,
             // 2026-12-12: SHIP:, RANGE:, ANGLE ON BOW:, SPEED: on the UZO card).
+            //
+            // More generally a button or scroll text with its own state colours keeps their
+            // opacity for its text: `Color`'s alpha fades the bitmap only. The contact
+            // dialog's answer lines (`Color` alpha 0x32 over a dark bar) and its title
+            // (a transparent scroll text) are such items, and so are the HUD's
+            // compression buttons `+`, `-`, `P` (observed legible on the time panel).
             Some(s)
-                if base[3] == 0
-                    && item.kind == ItemKind::Button
-                    && item.display == Some(0)
+                if base[3] < 255
+                    && matches!(item.kind, ItemKind::Button | ItemKind::ScrollText)
                     && item.states_colors.is_some() =>
             {
-                s[slot.min(3)].to_bytes()
+                let s = s[slot.min(3)].to_bytes();
+                let rgb = if base[3] == 0 { s } else { mul(base, s) };
+                [rgb[0], rgb[1], rgb[2], s[3]]
             }
             Some(s) => mul(base, s[slot.min(3)].to_bytes()),
             None => base,
@@ -577,6 +609,13 @@ impl Ui {
         let (tw, th) = (t.width() as f32, t.height() as f32);
         let (u, v, w, h) = crop.map_or((0.0, 0.0, 1.0, 1.0), |c| (c[0], c[1], c[2], c[3]));
         let crop_px = Rect::new(u * tw, v * th, w * tw, h * th);
+        // A crop of several whole images from the origin (`0,0,4,4`, `0,0,8,8`) repeats
+        // the image. Every such crop in the three data sets is on a one-colour swatch of
+        // 2×2 to 8×8 texels (`bkgr`, `bb00`, `bgr00`, GWX `bg-d`): the message boxes' dark
+        // panels and button bars. Repeating a swatch is stretching it over the rect
+        // (Likely; cut at the image edge instead, the contact dialog's panel showed as a
+        // small square in its corner).
+        let swatch = u == 0.0 && v == 0.0 && w > 1.0 && h > 1.0;
         let image = |texture, src: Rect, dst: Rect, out: &mut Vec<DrawCmd>| {
             if let Some((src, dst)) = clip_source(src, dst, tw, th) {
                 out.push(DrawCmd::Image {
@@ -589,6 +628,9 @@ impl Ui {
             }
         };
         match display {
+            Display::NoStretch | Display::Linear if swatch => {
+                image(tex, Rect::new(0.0, 0.0, tw, th), dst, out);
+            }
             Display::NoStretch => {
                 // Texels 1:1 with canvas pixels from the crop origin; the crop's size
                 // fields are then mostly 1.0 (`documentation/ui.md`).
@@ -617,22 +659,16 @@ impl Ui {
                 }
             }
             Display::Rotation if angle.rem_euclid(360.0) > 1e-3 => {
-                let size = [dst.w / scale, dst.h / scale];
-                let src = [crop_px.x, crop_px.y, crop_px.w, crop_px.h];
-                // A GPU-only interface may have freed the base's pixels.
-                if !self.textures.has_pixels(tex) {
-                    self.textures.restore_pixels(&self.vfs, tex);
-                }
-                if let Some(rot) = self.textures.rotated(tex, src, size, angle)
-                    && let Some(r) = self.textures.get(rot)
-                {
-                    let side = r.width() as f32;
-                    let d = side * scale;
-                    let c = (dst.x + dst.w * 0.5, dst.y + dst.h * 0.5);
-                    out.push(DrawCmd::Image {
-                        texture: rot,
-                        src: Rect::new(0.0, 0.0, side, side),
-                        dst: Rect::new(c.0 - d * 0.5, c.1 - d * 0.5, d, d),
+                // The crop stretched over the item, turned about the item's centre (the
+                // layout has no other pivot; the needles' art is centred on its hub).
+                // Cut like the unturned image, so 0 and 0.01 degrees look the same.
+                if let Some((src, cut)) = clip_source(crop_px, dst, tw, th) {
+                    out.push(DrawCmd::Rotated {
+                        texture: tex,
+                        src,
+                        dst: cut,
+                        pivot: rotation_pivot(dst),
+                        degrees: angle.rem_euclid(360.0),
                         tint,
                         clip: None,
                     });
@@ -748,7 +784,15 @@ impl Ui {
                     _ => Some(0),
                 };
                 if let Some(slot) = slot {
+                    let first = out.len();
                     self.draw_bitmap(node, slot, rect, scale, state.angle(id), out);
+                    if let Some(t) = state.tint(id) {
+                        for c in &mut out[first..] {
+                            if let DrawCmd::Image { tint, .. } | DrawCmd::Rotated { tint, .. } = c {
+                                *tint = t;
+                            }
+                        }
+                    }
                 }
                 let (Some(text), Some(f)) = (text, font) else {
                     return;

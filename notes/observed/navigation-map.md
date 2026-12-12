@@ -67,7 +67,7 @@ The layout and what we fill in: `notes/content/naval-grid.md`.
   changes nothing.
 - Drawings are red while being made; earlier ones turn black with grey writing.
 - Ruler: a drag (or two clicks). `0.0` at the start, the length in km at the end (`43.5`),
-  a tick and label every 50 km (`50.0`, `100.0`). Red 136/18/18.
+  a small labelled dot every scale-bar length along the line (see below). Red 136/18/18.
 - Compass: a drag from the centre. A red circle, a radius line with an arrowhead at the
   rim, the radius in km written left of the centre (`4.7`), a small cross at the centre.
 - Protractor: three clicks; the first is the corner, the second ends the first arm (an
@@ -98,6 +98,39 @@ The layout and what we fill in: `notes/content/naval-grid.md`.
 - A right click ends the plotting: "NA: Following plotted course!", then, the boat lying
   stopped, "CE: Ahead standard".
 - A drag starting on a waypoint with no tool pans the map; the waypoint stays.
+
+## Second pass (same play, more shots)
+- The chart's raster is the page's 1024 x 656 layout rectangle from the top left (the boat
+  at its centre, x 512, y 328); the page frame hides its edges, so the bar is 250 px at
+  1024 wide.
+- Ports are the campaign's naval bases under their own names (`Southend`, `Kristiansand`),
+  not the location list's spellings; none show at the 2500 KM scale, all from 500 KM down.
+- No coast line is drawn at any scale; the land edge is only the colour change, one pixel
+  steps close in. Grid lines are crisp one-pixel lines: about 25 % cell lines, 48 % block
+  lines, outlines strongest.
+- Grid squares at the world scale: AD..AG in the arctic row, no AA..AC, no Black Sea
+  squares; BG and BH are outlines with letters only (no net). Two-digit numbers show only
+  in AN at the 500 KM scale; the neighbours' nets (AO) show without numbers. The world
+  view also draws the equator as a thin dark red line, the prime meridian dark blue (about
+  47 % and 50 %).
+- The own boat has no hull outline even at 250 M: a ring. At the far zooms a thin grey
+  ellipse lies round the blue ring (not copied).
+- Contacts (merchant, enemy): a small hollow square in the side colour with a short line
+  trailing astern, no vector ahead; with "No map contact update" ticked nothing is drawn.
+- Ruler: pressing and releasing after a drag leaves the far end following the cursor
+  (the length changes as it moves); the next click ends it. `0.0` and the length are
+  written right-aligned above their points, small crosses at both ends.
+- Ruler, long lines at four zooms (observed by an agent playing the original stock game,
+  2026-12-12): small red dots, each labelled with its distance, sit one full scale-bar
+  length apart (125, 25, 5 and 500 km at the four scales), always about 250 px on screen;
+  at the closest zoom that is every five 1 km squares, at the others the dots do not line up
+  with the grid. A line shorter than one step shows only `0.0` and the total; no dot was
+  seen right at the end. (This corrects the earlier "every 50 km" reading: at the 25 km
+  scale the dots fall at 25, 50, 75 km.)
+- With any tool in hand a drag never pans. A marker dragged leaves its mark where the
+  button comes up; marks are numbered, the newest label red, older grey; the eraser removes
+  a mark by a click on it, not by dragging over it; Clear map removes the marks.
+- Waypoint labels: thin pencil face, black while plotting, grey once it ended.
 
 ## Not seen yet
 - Starting a new course at the boat (after removing the old one), moving or deleting a

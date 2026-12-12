@@ -63,6 +63,13 @@ bytes, linear between table entries). Evidence and the fits are in
   byte 0 is the deep ocean (`DEEP_OCEAN`, −1,000 m: deeper than any shelf and enough for
   the renderer, which hides it under the sea). Confidence **Low** (the mods re-made the
   shelf, `bfd.md`).
+- **Under the sea mask** the floor is `relief::sea_floor_f`: the byte's sea depth plus
+  `SEA_FILL` (15 m), bytes 46 and above counting as 46. Inner waters carry no bathymetry
+  (whole sounds and bays hold exactly 46, **Likely**, `bfd.md`, "Sea floor"); the fill depth
+  is fitted to the owner's side-by-side screenshot of the original stock game (2026-12-12:
+  the floor 10–20 m under the surfaced boat's keel at the start of the academy navigation
+  course; we give 20 m, 14 m under the keel), **Low**. `metres` keeps the raw byte scale (sea
+  level 0 m at 46) for maps and other users.
 
 **Sample positions**: relief index `i` lies at `(i − 3)/120` degrees from the west or
 north edge (`terrain::RELIEF_FIRST`, **Likely**: the unit heights fit offset 3 best,
@@ -92,7 +99,8 @@ cells on demand:
   mask. `coverage` is the bilinear land fraction of the mask (box-filtered on coarse
   levels), `d = (coverage − 0.5) · 200 m` the signed distance to the coast. Land is the
   positive relief faded in over the first 100 m inland plus a 2 % beach slope; sea is the
-  negative relief faded in over 100 m plus a 5 % shelf slope. So the 0 m line follows the
+  sea floor (`relief::sea_floor_f`, at least 15 m deep) faded in over 100 m plus a 5 %
+  shelf slope, so open water is at least 20 m deep. So the 0 m line follows the
   mask exactly and the ocean (0 m) meets the land there. Engine choice (the original's own
   rule is unknown).
 - `height_at(source, x, z)`: the same heights at a point (placement of objects).
@@ -211,7 +219,7 @@ degree, 233 MB) give the whole-world relief, with `relief_at` and `height_at`. U
 
 ## Open
 - Relief metres above 2,000 m and the sea floor (black-box: observed terrain heights and
-  depths). The remaining height residual at cliffs (1 km relief).
+  depths; the fill depth of water without bathymetry from one observation). The remaining height residual at cliffs (1 km relief).
 - How the original combines mask and relief at the coast (our rule: "Terrain tiles").
 - Whether the mods' 255 mask value means anything beyond "land".
 - The gameplay metric (ADR 0014, Open).

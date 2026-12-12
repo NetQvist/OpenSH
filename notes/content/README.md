@@ -31,9 +31,11 @@ provenance and checks.
 | `asw-library.md` | Anti-submarine library: acoustic sets, depth charges, launchers, escort fits. |
 | `weapon-models.md` | Torpedo, depth-charge, hedgehog and aircraft-store models in the weapon libraries; how the game draws them. |
 | `rules-realism.md` | Difficulty presets and realism percentage. |
+| `rules-supplies.md` | Fuel, compressed air and breathing air: data, pack models, gauges. |
 | `rules-career.md` | Renown, ranks, medals, time, academy. |
 | `rules-crew.md` | Crew ranks, morale/fatigue, compartments, crew rosters. |
 | `rules-boats.md` | Boat types, prices, torpedoes, towers, guns, equipment upgrades. |
+| `boat-handling.md` | Handling data per submarine type (rudder, planes, wash, tanks, museum dive time) and what OpenSH derives from it. |
 | `rules-flotillas.md` | Flotillas, bases, start boats, patrol grids, torpedo supply. |
 | `naval-grid.md` | Where the naval grid squares lie (measured from the printed and in-game maps), numbering, pool squares at sea. |
 | `rules-damage-zones.md` | Damage zone table. |

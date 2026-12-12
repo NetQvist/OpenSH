@@ -10,11 +10,13 @@ use anyhow::{Context, Result};
 use glam::Quat;
 use opensh_render::mipmap::MipLevel;
 use opensh_render::{Camera, Renderer, RgbaImage, UiCommand, UiFrame, UiRect, UiTextureHandle};
+use opensh_sim::sensors::periscope::Scope;
+use opensh_sim::snapshot::PlayerView;
 use opensh_sim::tdc::Pistol;
 use opensh_sim::{EngineOrder, Snapshot, TdcCommand, UnitKind};
 use opensh_ui::Ui;
 use opensh_ui::draw::DrawList;
-use opensh_ui::gpu::GpuUi;
+use opensh_ui::gpu::{GpuUi, textures_of};
 use opensh_ui::hud::{
     AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageCommand, DamageCompartmentModel,
     DamageModel, DamageSystemModel, Hud, HudCommand, HudModel, LogLine, MapView, Officer,
@@ -64,8 +66,6 @@ pub struct HudContext<'a> {
     pub attack: &'a AttackUi,
     /// Message log.
     pub log: &'a EventLog,
-    /// The periscope is up.
-    pub periscope_raised: bool,
     /// Night lighting.
     pub night: bool,
     /// Chronometer stopwatch (seconds).
@@ -248,7 +248,7 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
         compression: c.compression,
         compression_limited: !c.paused && c.effective < f64::from(c.compression) * 0.9,
         paused: c.paused,
-        periscope_raised: c.periscope_raised,
+        periscope_raised: optic_open(c.station, c.snapshot.player.as_ref()),
         zoom: c.view.magnification(),
         night: c.night,
         chronometer: c.chronometer,
@@ -332,8 +332,16 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     m.periscope_depth = crate::session::periscope_depth(p) as f32;
     m.crush_depth = p.crush_depth.map(|d| d as f32);
     m.battery = (p.max_speed_submerged > 0.0).then_some(p.battery as f32);
+    if let Some(s) = &p.supplies {
+        m.fuel = Some(s.fuel as f32);
+        m.compressed_air = Some(s.compressed_air as f32);
+        m.co2 = Some(s.air_gauge as f32);
+    }
     m.silent_running = p.silent_running;
     m.noise = p.noise as f32;
+    // The mods' visibility report (`Fog_*` levels): the mission's sea-level visibility, the
+    // number the sensors and the renderer use (`opensh_core::visibility`, via the log).
+    m.visibility = c.log.visibility().map(|v| v as f32);
     m.contacts = snap.contacts.len().max(p.sound_contacts.len());
     m.tubes = p
         .tubes
@@ -403,8 +411,8 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
 }
 
 /// The weapons screen (`HudModel.weapons`): tubes with their lamps (the HUD's tube
-/// lamps) and torpedo types, the reserves and external containers, the open card. Auto
-/// loading is always on (the simulation reloads empty tubes by itself).
+/// lamps) and torpedo types, the stores place by place (the bow room's extra places
+/// last), the open card, the "Auto Loading" switch.
 pub fn weapons_model(
     p: &opensh_sim::snapshot::PlayerView,
     lamps: &[TubeModel],
@@ -423,10 +431,11 @@ pub fn weapons_model(
             })
             .collect()
     };
-    let list = |v: &[i32]| v.iter().filter_map(|&t| ty(t)).collect();
+    let list = |v: &[Option<i32>]| v.iter().map(|t| t.and_then(ty)).collect();
     WeaponsModel {
         boat_type,
-        auto_loading: true,
+        auto_loading: p.stores.auto_loading,
+        fore_extra: p.stores.fore_extra,
         fore_tubes: tubes(false),
         aft_tubes: tubes(true),
         fore_reserve: list(&p.stores.fore_reserve),
@@ -435,6 +444,43 @@ pub fn weapons_model(
         aft_external: list(&p.stores.aft_external),
         card,
     }
+}
+
+/// The simulation's place of a weapons-page place (group, place in the group); tubes are
+/// numbered bow first (`n_fore` bow tubes).
+pub fn store_place(
+    group: opensh_ui::hud::weapons::WeaponGroup,
+    place: u8,
+    n_fore: usize,
+) -> opensh_sim::weapons::StorePlace {
+    use opensh_sim::weapons::{Store, StorePlace};
+    use opensh_ui::hud::weapons::WeaponGroup as G;
+    match group {
+        G::ForeTubes => StorePlace::new(Store::Tube, place),
+        G::AftTubes => StorePlace::new(
+            Store::Tube,
+            u8::try_from(n_fore)
+                .unwrap_or(u8::MAX)
+                .saturating_add(place),
+        ),
+        G::ForeReserve => StorePlace::new(Store::ForeReserve, place),
+        G::AftReserve => StorePlace::new(Store::AftReserve, place),
+        G::ForeExternal => StorePlace::new(Store::ForeExternal, place),
+        G::AftExternal => StorePlace::new(Store::AftExternal, place),
+    }
+}
+
+/// The page's order for a dropped torpedo.
+pub fn move_command(
+    p: &opensh_sim::snapshot::PlayerView,
+    from: (opensh_ui::hud::weapons::WeaponGroup, u8),
+    to: (opensh_ui::hud::weapons::WeaponGroup, u8),
+) -> opensh_sim::Command {
+    let n_fore = p.tubes.iter().filter(|t| !t.stern).count();
+    opensh_sim::Command::Weapons(opensh_sim::weapons::WeaponsCommand::Move {
+        from: store_place(from.0, from.1, n_fore),
+        to: store_place(to.0, to.1, n_fore),
+    })
 }
 
 /// The optics' target card (`HudModel.card`): the crew's estimate of the ship under the
@@ -517,7 +563,7 @@ pub fn damage_model(
                 id: l.location.id() as u8,
                 level: if l.destroyed { 3 } else { l.level.tint() },
                 flooding: l.flooding.clamp(0.0, 1.0) as f32,
-                repair_time: l.repair_time.map(|t| t as f32),
+                repair_time: l.estimate.map(|t| t as f32),
                 flood_time: l.flood_time.map(|t| t as f32),
                 destroyed: l.destroyed,
             })
@@ -537,6 +583,7 @@ pub fn damage_model(
         team_order: d.team_order.map(|c| c.id() as u8),
         team_available: team,
         team_power: d.team_power as f32,
+        estimate_hours: d.estimate_step.is_some_and(|s| (s - 3600.0).abs() < 0.5),
     }
 }
 
@@ -772,6 +819,28 @@ pub fn station_key(code: winit::keyboard::KeyCode) -> Option<Station> {
         K::KeyK => Station::CaptainsLog,
         _ => return None,
     })
+}
+
+/// The periscope a station looks through (the observation periscope at its station, else
+/// the attack periscope: Page Up / Page Down and the HUD lever move it).
+pub fn station_scope(station: Station) -> Scope {
+    match station {
+        Station::ObsPeriscope => Scope::Observation,
+        _ => Scope::Attack,
+    }
+}
+
+/// Whether the station's optic shows the world: at a periscope station only while that
+/// periscope is raised with its head above the water and working
+/// (`PeriscopeView::sees`); the other optics always (the UZO's own blind reason is drawn
+/// by `periscope::blind_reason`).
+pub fn optic_open(station: Station, player: Option<&PlayerView>) -> bool {
+    match (station, player) {
+        (Station::AttackPeriscope | Station::ObsPeriscope, Some(p)) => {
+            p.periscopes[station_scope(station).index()].sees
+        }
+        _ => true,
+    }
 }
 
 /// The camera of a 3D station (`None` for the 2D screens). F12 is the free camera
@@ -1165,9 +1234,19 @@ impl GameHud {
         width: u32,
         height: u32,
     ) -> Result<()> {
-        self.gpu.upload(renderer, &self.ui.textures);
-        // The HUD is drawn on the GPU only: the uploaded images need no CPU copy.
-        self.ui.textures.release_pixels(self.gpu.uploaded());
+        // Only what this frame draws goes to the GPU (turning items too: the GPU turns
+        // them); the HUD is drawn on the GPU only, so the uploaded images need no CPU copy.
+        let mut used: Vec<_> = textures_of(&list.cmds).collect();
+        if let Some(cam) = &self.event_cam {
+            if let Some((layout, ..)) = &cam.window {
+                used.extend(textures_of(&layout.list.cmds));
+            }
+            used.extend(textures_of(&cam.icons));
+        }
+        if self.gpu.upload_ids(renderer, &self.ui.textures, used) > 0 {
+            let gpu = &self.gpu;
+            self.ui.textures.release_pixels(|id| gpu.is_uploaded(id));
+        }
         let mut out = std::mem::take(&mut self.commands);
         out.clear();
         let (w, h) = (width as f32, height as f32);

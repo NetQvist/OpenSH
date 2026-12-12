@@ -52,3 +52,9 @@ under the clean-room rules). Process:
 - When investigating a format, compare stock vs. both mod packs: mods often push formats
   beyond stock values and reveal optional fields.
 - Record findings in `notes/formats/<ext>.md` (one file per format, from `_template.md`).
+- Read the data only through `cargo run` / `cargo test` (the guard allows nothing else):
+  never start a built binary from `target/` with a data path. A one-off probe goes into a
+  temporary `#[ignore]` test, deleted when done.
+- Spell every data path out literally in the command (no shell variables, `$(...)` or
+  `${...}` around it): the guard reads the command text and treats what it cannot resolve
+  as touching protected paths.

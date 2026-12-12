@@ -26,7 +26,7 @@ pub struct RankParams {
     pub fatigue_min: f64,
     /// `FatigueMax`: highest fatigue.
     pub fatigue_max: f64,
-    /// `FatigueStep` (meaning unknown; unused).
+    /// `FatigueStep`: fatigue a man recovers per 10 min resting in the quarters (the owner, 2026-12-12).
     pub fatigue_step: f64,
     /// `CoefMorale`: weight of missing morale on the man's effect.
     pub coef_morale: f64,
@@ -85,12 +85,12 @@ pub struct EfficiencyRow {
 /// diesel room has the high working rate at 0, the electric room at 1).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FatigueRates {
-    /// `RegularFactor<c><k>`: fatigue per hour while in the compartment.
+    /// `RegularFactor<c><k>`: fatigue per 10 min while in the compartment.
     pub regular: [Option<f64>; 2],
-    /// `SpecificFactor<c><k>`: extra fatigue per hour while the compartment works (in the
+    /// `SpecificFactor<c><k>`: extra fatigue per 10 min while the compartment works (in the
     /// quarters: the recovery, negative).
     pub specific: [Option<f64>; 2],
-    /// `BadWeather<c>`: extra fatigue per hour in rough sea (surfaced).
+    /// `BadWeather<c>`: extra fatigue per 10 min in rough sea (surfaced).
     pub bad_weather: f64,
 }
 

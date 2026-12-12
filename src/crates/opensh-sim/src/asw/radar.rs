@@ -1,6 +1,6 @@
 //! Escort surface-search radar (owner: asw): ships with a dated `.sns` radar (`Type271`,
 //! `Type286`, `TypeSG`...; `AI_Sensors.dat` `MaxRange`, `MinSurface`) see a surfaced boat,
-//! or a periscope head, out to the range of `air::radar_range` (the aircraft's radar
+//! or a raised periscope head, out to the range of `air::radar_range` (the aircraft's radar
 //! equation and constants) within the radar horizon. Model in
 //! `documentation/simulation.md`, "Escorts and depth charges".
 
@@ -46,7 +46,9 @@ fn echo(state: &SimState, t: UnitId) -> Option<(f64, f64)> {
     let body = &state.bodies[t.index()];
     if crate::physics::SubmarineParams::surfaced(body) {
         Some((p.ship.hull.length * BOAT_HEIGHT, BOAT_HEIGHT))
-    } else if p.keel_depth(body) <= p.depths.periscope {
+    } else if p.keel_depth(body) <= p.depths.periscope
+        && crate::sensors::periscope::head_exposed(state, t)
+    {
         Some((PERISCOPE_ECHO, 1.0))
     } else {
         None

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use opensh_render::{ContextOptions, FrameDesc, Renderer, RendererOptions, RgbaImage};
+use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::{SimEvent, Snapshot};
 use opensh_ui::gpu::GpuUi;
 use opensh_ui::hud::{OrdersModel, Station};
@@ -73,6 +74,12 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
     let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
     scenario.state.set_sea_state(sea::sea_state(&weather));
+    // The sensors see as far as the picture shows (fog, rain, spray; the window does the same).
+    let visibility = {
+        let info = crate::session::MissionInfo::of(&scenario)?;
+        sky::sensor_visibility(&weather, &info, sky::sea_type(&vfs, &info))
+    };
+    scenario.state.sensors.environment.visibility = visibility;
     scenario.state.sea.prepare();
     // The world's sea floor under the units, as in the window (none with `--no-land`).
     let floor = if args.no_land {
@@ -95,6 +102,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     {
         let _tag = crate::memory::scope(crate::memory::Tag::HUD);
         session.log = EventLog::new(Messages::load(&vfs));
+        session.log.set_visibility(visibility);
         session.attack.book = RecognitionBook::load(&vfs);
     }
     let script = match &args.script {
@@ -103,6 +111,21 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     };
     let mut view = start_view(args)?;
     view.optic_radius = crate::periscope::optic_radius(args.width, args.height);
+    // A run that looks through a periscope starts with it raised (a screenshot shows the
+    // view; a script can still lower it: `periscope down`).
+    let start_mode = args
+        .station
+        .as_deref()
+        .and_then(crate::game_hud::parse_station)
+        .and_then(crate::game_hud::station_view)
+        .map_or(view.mode, |(mode, _)| mode);
+    if let (Some(boat), true) = (session.state.player(), start_mode.periscope()) {
+        let scope = match start_mode {
+            crate::view::ViewMode::ObsPeriscope => Scope::Observation,
+            _ => Scope::Attack,
+        };
+        session.state.sensors.periscopes.set(boat, scope, 1.0);
+    }
     if let Some(p) = Snapshot::capture(&session.state).player {
         view.periscope_height = crate::session::periscope_eye_height(&p);
     }
@@ -282,6 +305,9 @@ fn screenshot(
     } else {
         Some(HudShot::new(args, vfs, session, &snap, &mut view)?)
     };
+    if let Some(p) = &snap.player {
+        view.periscope_height = crate::session::periscope_camera_height(p, view.mode);
+    }
     if let Some(boat) = snap
         .player
         .as_ref()
@@ -400,6 +426,19 @@ fn screenshot(
             debris: &debris,
             guns: Some(&gun_aims),
         },
+        &mut instances,
+    );
+    // The player's bridge watch and gun crews (`world::crew`).
+    let mut crews = crate::world::crew::Crews::default();
+    crews.draw_player(
+        &mut renderer,
+        vfs,
+        &world,
+        &snap,
+        &poses,
+        &gun_aims,
+        &frame,
+        0.0,
         &mut instances,
     );
     let unit_instances = instances.len();
@@ -687,6 +726,36 @@ impl HudShot {
             list: Default::default(),
         };
         shot.draw(args, session, snap, view, false);
+        if let Some(spec) = args.spotting.as_deref() {
+            let (kind, extra) = spec.split_once(':').unwrap_or((spec, ""));
+            let kind = crate::spotting::parse_kind(kind)
+                .with_context(|| format!("unknown contact kind `{kind}`"))?;
+            shot.ghud.hud.show_spotting(&shot.ghud.ui, kind);
+            shot.draw(args, session, snap, view, false);
+            let line = match extra {
+                "hover" => Some("Engage"),
+                "ticked" => Some("Always"),
+                _ => None,
+            };
+            let rect = line.and_then(|n| {
+                let id = shot.ghud.hud.item_named(&shot.ghud.ui, n)?;
+                shot.ghud.hud.item_rect(&shot.ghud.ui, id)
+            });
+            if let Some(r) = rect {
+                use opensh_ui::screens::Input;
+                let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+                let hud = &mut shot.ghud.hud;
+                hud.handle(&shot.ghud.ui, &Input::PointerMoved { x, y });
+                if extra == "ticked" {
+                    hud.handle(&shot.ghud.ui, &Input::PointerDown { x, y });
+                    hud.handle(&shot.ghud.ui, &Input::PointerUp { x, y });
+                    // Pointer off the box again: the layout's highlighted-and-ticked
+                    // picture is the empty box (`Mat 7`).
+                    let (x, y) = (r.x + r.w * 2.0, r.y - r.h * 4.0);
+                    hud.handle(&shot.ghud.ui, &Input::PointerMoved { x, y });
+                }
+            }
+        }
         Ok(shot)
     }
 
@@ -705,7 +774,6 @@ impl HudShot {
             fire: &session.fire,
             attack: &session.attack,
             log: &session.log,
-            periscope_raised: true,
             night,
             chronometer: 0.0,
             orders: self.orders.as_ref(),

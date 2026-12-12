@@ -1,0 +1,348 @@
+//! Periscopes: raising and lowering, the boat's own view, and enemy detection of a raised
+//! periscope by its exposure (synthetic scenarios; `documentation/simulation.md`,
+//! "Periscopes").
+
+use glam::DVec3;
+use opensh_sim::physics::{HullDims, Propulsion, ShipParams, SubmarineParams};
+use opensh_sim::sensors::periscope::{RAISE_RATE, Scope};
+use opensh_sim::state::ClassParams;
+use opensh_sim::weapons::KNOT;
+use opensh_sim::{
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId,
+    UnitKind, step,
+};
+
+/// A Type VIIC-like boat (the figures of `tests/physics.rs`).
+fn viic() -> SubmarineParams {
+    let hp = 745.7;
+    SubmarineParams {
+        ship: ShipParams {
+            hull: HullDims {
+                length: 67.4,
+                beam: 5.3,
+                draught: 4.8,
+            },
+            mass: 761.0e3,
+            propulsion: Propulsion {
+                max_speed: 17.0 * KNOT,
+                power: 3200.0 * hp,
+                rpm: 480.0,
+            },
+            ..ShipParams::default()
+        },
+        electric: Propulsion {
+            max_speed: 7.6 * KNOT,
+            power: 750.0 * hp,
+            rpm: 290.0,
+        },
+        submerged_mass: 865.0e3,
+        ..SubmarineParams::default()
+    }
+}
+
+/// A boat at periscope depth at the origin heading east at `knots`, and a stopped ship of
+/// `unit_type` (2 an escort, 102 a cargo ship) `range` metres north of it, broadside on.
+fn scenario_with(range: f64, knots: f64, unit_type: i32) -> (SimState, UnitId, UnitId) {
+    let mut state = SimState::new(11);
+    let params = viic();
+    let scope_depth = params.depths.periscope;
+    let reference = scope_depth - params.depths.surface;
+    let sub = state.add_class(UnitClass {
+        name: "boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(params),
+    });
+    let ship = state.add_class(UnitClass {
+        name: "ship".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 62.5,
+                beam: 10.1,
+                draught: 3.5,
+            },
+            mast: Some(20.0),
+            unit_type,
+            ..ShipParams::default()
+        }),
+    });
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        sub,
+        true,
+        Body {
+            position: DVec3::new(0.0, -reference, 0.0),
+            heading: std::f64::consts::FRAC_PI_2,
+            speed: knots * KNOT,
+            ..Body::default()
+        },
+    );
+    let observer = state.spawn(
+        "ship",
+        UnitKind::Ship,
+        Side::Allies,
+        ship,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, -range),
+            heading: std::f64::consts::FRAC_PI_2,
+            ..Body::default()
+        },
+    );
+    state.physics.set_crew_orders(false);
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[
+            order(boat, Command::Depth(scope_depth)),
+            order(boat, Command::Speed(knots * KNOT)),
+        ],
+        &mut events,
+    );
+    (state, boat, observer)
+}
+
+/// [`scenario_with`] an escort.
+fn scenario(range: f64, knots: f64) -> (SimState, UnitId, UnitId) {
+    scenario_with(range, knots, 2)
+}
+
+fn order(unit: UnitId, command: Command) -> Order {
+    Order { unit, command }
+}
+
+fn scope(boat: UnitId, up: bool) -> Order {
+    order(
+        boat,
+        Command::Periscope {
+            scope: Scope::Attack,
+            extension: if up { 1.0 } else { 0.0 },
+        },
+    )
+}
+
+fn run(state: &mut SimState, seconds: f64, events: &mut Vec<SimEvent>) {
+    for _ in 0..(seconds * 20.0).round() as u64 {
+        step(state, &[], events);
+    }
+}
+
+fn gained(events: &[SimEvent], observer: UnitId, target: UnitId) -> Option<f64> {
+    events.iter().find_map(|e| match e.kind {
+        SimEventKind::ContactGained {
+            observer: o,
+            target: t,
+        } if o == observer && t == target => Some(e.tick.seconds()),
+        _ => None,
+    })
+}
+
+/// When the observer first sights a periscope raised at the start and left up for
+/// `seconds`, if at all.
+fn sighted(mut state: SimState, boat: UnitId, observer: UnitId, seconds: f64) -> Option<f64> {
+    let mut events = Vec::new();
+    step(&mut state, &[scope(boat, true)], &mut events);
+    run(&mut state, seconds, &mut events);
+    gained(&events, observer, boat)
+}
+
+// Checks against the owner's rule of thumb (2026-12-12, from play; not data): by day in a
+// calm sea an alert escort usually spots a scope left up a minute or more inside about
+// 1000-1500 m; short looks of 10-20 s at creeping speed usually not; above 3-4 kn sooner;
+// night or a heavy sea much shorter ranges; merchants much worse than escorts.
+
+#[test]
+fn escort_spots_a_scope_left_up_a_minute_at_1200_m() {
+    let (state, boat, escort) = scenario(1200.0, 2.0);
+    let t = sighted(state, boat, escort, 180.0).expect("the escort sights the periscope");
+    eprintln!("raised periscope at 1200 m, 2 kn: sighted after {t:.1} s");
+    assert!((20.0..=90.0).contains(&t), "sighted after {t} s");
+}
+
+#[test]
+fn short_looks_at_creeping_speed_are_not_seen() {
+    let (mut state, boat, escort) = scenario(1200.0, 2.0);
+    let mut events = Vec::new();
+    // A 15 s look (6 s of it raising) every 90 s, for 6 minutes.
+    for _ in 0..4 {
+        step(&mut state, &[scope(boat, true)], &mut events);
+        run(&mut state, 15.0, &mut events);
+        step(&mut state, &[scope(boat, false)], &mut events);
+        run(&mut state, 75.0, &mut events);
+    }
+    assert_eq!(gained(&events, escort, boat), None);
+    // The boat had its looks: the escort was sighted.
+    assert!(gained(&events, boat, escort).is_some());
+}
+
+#[test]
+fn a_feather_gets_the_scope_seen_sooner_and_farther() {
+    let creeping = {
+        let (s, b, e) = scenario(1200.0, 2.0);
+        sighted(s, b, e, 180.0).expect("creeping")
+    };
+    let fast = {
+        let (s, b, e) = scenario(1200.0, 5.0);
+        sighted(s, b, e, 180.0).expect("5 kn")
+    };
+    let far = {
+        let (s, b, e) = scenario(2000.0, 5.0);
+        sighted(s, b, e, 300.0)
+    };
+    let far_creeping = {
+        let (s, b, e) = scenario(2000.0, 2.0);
+        sighted(s, b, e, 300.0)
+    };
+    eprintln!(
+        "1200 m: 2 kn {creeping:.1} s, 5 kn {fast:.1} s; 2000 m: 5 kn {far:?}, 2 kn {far_creeping:?}"
+    );
+    assert!(fast < 0.8 * creeping, "{fast} {creeping}");
+    assert!(far.is_some() && far_creeping.is_none());
+}
+
+#[test]
+fn night_and_a_heavy_sea_shrink_the_range() {
+    let (mut state, boat, escort) = scenario(1200.0, 2.0);
+    state.sensors.environment.daylight = 0.1;
+    assert_eq!(sighted(state, boat, escort, 300.0), None, "night");
+    let (mut state, boat, escort) = scenario(1200.0, 2.0);
+    state.sensors.environment.sea_state = 6.0;
+    assert_eq!(sighted(state, boat, escort, 300.0), None, "heavy sea");
+    let (mut state, boat, escort) = scenario(400.0, 2.0);
+    state.sensors.environment.daylight = 0.1;
+    assert!(
+        sighted(state, boat, escort, 300.0).is_some(),
+        "night, close"
+    );
+}
+
+#[test]
+fn merchant_lookouts_are_worse_than_escorts() {
+    let (state, boat, merchant) = scenario_with(1200.0, 2.0, 102);
+    assert_eq!(
+        sighted(state, boat, merchant, 300.0),
+        None,
+        "merchant at 1200 m"
+    );
+    let (state, boat, merchant) = scenario_with(500.0, 2.0, 102);
+    assert!(
+        sighted(state, boat, merchant, 300.0).is_some(),
+        "merchant at 500 m"
+    );
+}
+
+#[test]
+fn lowered_or_distant_still_periscope_is_not_seen() {
+    let (mut state, boat, escort) = scenario(1200.0, 2.0);
+    let mut events = Vec::new();
+    run(&mut state, 300.0, &mut events);
+    assert_eq!(gained(&events, escort, boat), None, "lowered");
+    // A lowered periscope gives the boat no view either.
+    assert_eq!(gained(&events, boat, escort), None, "the boat is blind");
+    let p = Snapshot::capture(&state).player.expect("player");
+    assert!(!p.periscopes[0].sees && p.periscopes[0].extension == 0.0);
+    // Raised, stopped, 2 km off: no feather, the head alone is not seen.
+    let (state, boat, escort) = scenario(2000.0, 0.0);
+    assert_eq!(sighted(state, boat, escort, 300.0), None, "still at 2 km");
+    // Raised barely clear of the water (60 % of the travel: 0.6 m less of the head...)
+    let (mut state, boat, escort) = scenario(1200.0, 2.0);
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[order(
+            boat,
+            Command::Periscope {
+                scope: Scope::Attack,
+                extension: 0.8,
+            },
+        )],
+        &mut events,
+    );
+    run(&mut state, 300.0, &mut events);
+    let p = Snapshot::capture(&state).player.expect("player");
+    eprintln!("head barely clear: {:.2} m", p.periscopes[0].head_height);
+    assert!(p.periscopes[0].sees && p.periscopes[0].head_height < 0.5);
+    assert_eq!(gained(&events, escort, boat), None, "barely clear");
+}
+
+#[test]
+fn periscope_moves_at_the_raise_rate_and_diving_lowers_it() {
+    let (mut state, boat, _) = scenario(5000.0, 3.0);
+    let mut events = Vec::new();
+    step(&mut state, &[scope(boat, true)], &mut events);
+    run(&mut state, 0.5 / RAISE_RATE, &mut events);
+    let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
+    assert!((m.extension - 0.5).abs() < 0.02, "{m:?}");
+    run(&mut state, 0.6 / RAISE_RATE, &mut events);
+    let p = Snapshot::capture(&state).player.unwrap();
+    assert_eq!(p.periscopes[0].extension, 1.0);
+    assert!(p.periscopes[0].sees && p.periscopes[0].head_height > 0.5);
+    // Dive to 40 m: the periscope comes down on the way.
+    step(
+        &mut state,
+        &[order(boat, Command::Depth(40.0))],
+        &mut events,
+    );
+    run(&mut state, 120.0, &mut events);
+    let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
+    assert!(state.bodies[boat.index()].depth() > 20.0);
+    assert_eq!((m.ordered, m.extension), (0.0, 0.0));
+}
+
+#[test]
+fn damaged_periscope_stays_down_and_speed_limit_lowers_it() {
+    let (mut state, boat, _) = scenario(5000.0, 3.0);
+    state.damage.set_equipment_health(boat, 0, 0.0);
+    let mut events = Vec::new();
+    step(&mut state, &[scope(boat, true)], &mut events);
+    run(&mut state, 10.0, &mut events);
+    let p = Snapshot::capture(&state).player.unwrap();
+    assert!(!p.periscopes[0].working && p.periscopes[0].extension == 0.0);
+    // The observation periscope still works.
+    step(
+        &mut state,
+        &[order(
+            boat,
+            Command::Periscope {
+                scope: Scope::Observation,
+                extension: 1.0,
+            },
+        )],
+        &mut events,
+    );
+    run(&mut state, 10.0, &mut events);
+    assert!(Snapshot::capture(&state).player.unwrap().periscopes[1].sees);
+    // A data set's speed limit (OAE: 7 kn) lowers it above that speed.
+    state.tuning.periscope_max_speed = Some(2.0 * KNOT);
+    run(&mut state, 10.0, &mut events);
+    let m = state
+        .sensors
+        .periscopes
+        .mast(boat, Scope::Observation)
+        .unwrap();
+    assert_eq!(m.extension, 0.0);
+}
+
+/// OAE's patch settings (the OAE pack's patch settings file, supplied by the owner
+/// 2026-12-12): the view blurs above the blur speed; night visibility × 0.5.
+#[test]
+fn blur_speed_flags_the_view_and_night_visibility_shortens_sighting() {
+    let (mut state, boat, _) = scenario(5000.0, 3.0);
+    let mut events = Vec::new();
+    step(&mut state, &[scope(boat, true)], &mut events);
+    run(&mut state, 10.0, &mut events);
+    let blurred = |s: &SimState| Snapshot::capture(s).player.unwrap().periscopes[0].blurred;
+    assert!(!blurred(&state), "stock never blurs");
+    state.tuning.periscope_blur_speed = Some(2.0 * KNOT);
+    assert!(blurred(&state), "3 kn above a 2 kn blur speed");
+    state.tuning.periscope_blur_speed = Some(5.0 * KNOT);
+    assert!(!blurred(&state));
+    // At night (daylight 0.1) an escort 400 m off spots a raised scope; halving night
+    // visibility hides it.
+    let (mut state, boat, escort) = scenario(400.0, 2.0);
+    state.sensors.environment.daylight = 0.1;
+    state.tuning.night_visibility = 0.5;
+    assert_eq!(sighted(state, boat, escort, 300.0), None, "night, halved");
+}

@@ -64,6 +64,56 @@ vision matters more). The two mods change the matching `Sim.cfg` values too (see
 OAE additionally ships an extra global tuning file (night light, moon, thermal layers, depth
 charge disturbance); see `rules-misc.md`.
 
+## Periscope detection (what the data says)
+Searched 2026-12-12 in all three sets: every `.cfg`, `.sim`, `.sns`, `.eqp`, `.zon`, `.val`,
+text and menu file for periscope, mast, feather and visibility keys, and the visual sets of
+the sensor libraries (decoded `SensorData` / `obj_Sensor` controllers of
+`data/Library/Sensors.dat` and `AI_Sensors.dat`, read with OpenSH's own parser in a
+temporary test). Findings:
+
+- **No periscope-specific detection value exists**: no periscope size, exposure, feather,
+  wake-visibility, raise time or detection-probability key in any file of any set. The enemy
+  sees a periscope only through the generic visual terms above and in `Sim.cfg` `[Visual]`
+  (`rules-sim.md`): detection time, sensitivity, fog/light/waves, `Enemy surface factor`
+  (reference area: stock 400, OAE 100, GWX 350 m²), `Enemy speed factor` 15 kt, aspect, enemy
+  speed weight, sensor height. A smaller reference area makes small targets visible farther:
+  against the same small target OAE's range is twice stock's (square root of the area ratio,
+  our model), GWX's about the same as stock (Likely: OpenSH's reading of the keys).
+- **`AI_Sensors.dat` `AI_Visual`** (the set 476 unit `.sns` `O` nodes link; `sns.md`):
+  `MaxRange` stock 8000, OAE 9000, GWX 17000 m; **`MinHeight` stock 0, OAE and GWX 0.1** (m;
+  the acoustic sets use the same pair as target heights, so read as the lowest target height
+  the AI's eyes see: a periscope head under 0.1 m above the water is invisible in the mods;
+  Likely). OAE adds `AI_Visual_Air` (16000 m); GWX `AI_Visual_Air`, `_S`, `_L` (the name has a
+  trailing blank) and `_Med` (16000 m each, `MinHeight` 0). `MinSurface` and `Sensitivity` are
+  0 in every visual set.
+- **`Sensors.dat`** (the boats' own sensors): `Periscope` `MaxRange` 6000 / `PreciseRange`
+  5000 m in stock and OAE, 5000 / 4500 m in GWX; `SweepPeriod` 30 s, `Surface` 150, no sweep
+  arc. `Visual` (the bridge watch): stock 8000 / 6000 m, sweep 15 s; OAE 16000 / 15500 m,
+  sweep 5 s, `SweepArc` 15, `ProbInsideArc` 10; GWX 16000 / 15000 m, sweep 8 s, arc 15, 10.
+  These are the player boat's watch, not the enemy's; `SweepPeriod` reads as how often the
+  watch scans (Likely), `ProbInsideArc` as a detection chance inside the arc (Unknown units).
+- **Periscopes per boat**: both an attack and an observation periscope on every playable boat
+  (`Basic.cfg` slots `AttackPeriscope=0`, `ObservationPeriscope=1` in all four `[SUBMARINEn]`
+  sections; `.sns` `O02`/`O03` → `Periscope`; `Zones.cfg` zones `PeriscopeAttack`,
+  `PeriscopeObservation`, 40 hit points, not destructible).
+- **Commands** (`Commands_en.cfg`, all sets): `Rise_periscope` (PgUp), `Rise_whole_periscope`
+  (Ctrl+PgUp), `Lower_periscope` (PgDn), `Lower_whole_periscope` (Ctrl+PgDn), `Stop_periscope`
+  (no key), and the observation periscope's five (Insert, Ctrl+Insert, Delete, Ctrl+Delete):
+  the periscope moves in steps or all the way and can be stopped part way.
+- Manual (`notes/manual/attack-stations.md`, `enemy-threats.md`): small attack head hard to
+  see, large observation head; a raised periscope is the easier to see the higher it stands,
+  so keep it low (the Papenberg meter) and up no longer than needed; an alert watch easily
+  spots periscopes at close range.
+- OAE and GWX: the pack's `hsie.ini` at the data root (data, the executable patch's
+  settings): the periscope view blurs above `Val18` kn (OAE 5.0, GWX 4.5) and the periscopes
+  are lowered above `Val19` kn (OAE 7.5, GWX 7.0); night visibility × `Val2` (0.5 both). The
+  OAE documents give the patch defaults 4.5 and 7 kn (`oae-behaviour.md`).
+
+OpenSH's model and its guesses: `documentation/simulation.md`, "Periscopes"; calibrated by
+the owner's rule of thumb (2026-12-12, from play; not data).
+
 ## Open questions
 - Exact formula combining `Sim.cfg` base times/sensitivity with these multipliers.
 - Whether `range factor` multiplies a per-sensor max range stored in unit `.sns` files (`sns.md`).
+- What `SweepPeriod`, `SweepArc`, `ProbInsideArc` and `Surface` of the boats' sets do; whether
+  the AI's ships are capped at the `AI_Visual` `MaxRange` (OpenSH caps aircraft only).

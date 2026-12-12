@@ -47,6 +47,21 @@ pub fn periscope_eye_height(p: &PlayerView) -> f64 {
     periscope_depth(p) - p.depths.surface + PERISCOPE_HEAD_ABOVE_WATER
 }
 
+/// The optic camera's height above the boat's reference point for the view `mode`: the
+/// head of the periscope it looks through (`PeriscopeView::head_above_reference`, following
+/// the mast up and down), or [`periscope_eye_height`] for a player without periscopes.
+pub fn periscope_camera_height(p: &PlayerView, mode: crate::view::ViewMode) -> f64 {
+    use opensh_sim::sensors::periscope::Scope;
+    if p.depths.periscope <= 0.0 {
+        return periscope_eye_height(p);
+    }
+    let scope = match mode {
+        crate::view::ViewMode::ObsPeriscope => Scope::Observation,
+        _ => Scope::Attack,
+    };
+    p.periscopes[scope.index()].head_above_reference
+}
+
 impl MissionInfo {
     /// From a loaded scenario.
     pub fn of(scenario: &Scenario) -> Result<Self> {
@@ -94,6 +109,7 @@ pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GamePr
         args.profile.as_deref(),
         settings_file.as_deref(),
     );
+    crate::campaign::career::set_running_profile(profile.profile.id);
     crate::periscope::set_optics(crate::profile::read_optics(&vfs));
     crate::station_eye::set_cameras(crate::station_eye::read_cameras(&vfs));
     Ok((vfs, profile))

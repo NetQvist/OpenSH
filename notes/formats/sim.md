@@ -658,6 +658,30 @@ Embedded `unit_Ship` plus `Front_diveplane`, `Rear_diveplane`, `E_propulsion` (e
 | `Ballast` | struct |  |
 | `Ballast.ManBT_flood_speed` | f32 | 0..20000 |
 
+Control surfaces and tanks (Likely, all three sets, 2026-12-12; read by `opensh-sim::data`,
+used in `documentation/simulation.md`, "Per-boat handling"; per-boat values in
+`notes/content/boat-handling.md`):
+- `Rudders.prop_fact` and `Rear_diveplane.prop_fact` hold 0.05 on every submarine that has
+  rudder and plane data; `Front_diveplane.prop_fact` is 0 on every boat. Read as the share
+  of a surface's authority left without the propellers' wash (the owner, 2026-12-12: without
+  wash the rudder is about 20 times weaker, the stern planes likewise; 1/20 = 0.05). The
+  rudder and the stern planes sit behind the screws, the bow planes do not, which matches
+  0 on the bow planes; 0 is read as "no wash term" (full authority from the hull's speed).
+  Ships: stock 49 of 56 hold 0.05 (with `Rudders.drag` 0.03), 7 hold 0; OAE mostly 0.05,
+  7 bodies 0.02 or 0.9; one GWX body holds -10 (drag 0.135). OpenSH does not use the ship
+  values yet.
+- `Rudders.drag` (stock: 0.05 on most boats, 0.04 Type IID, 0.02 Type XXI) and
+  `Front_diveplane.drag` / `Rear_diveplane.drag` (0.025 Type II and VIIC, 0.023 VIIB, 0.02
+  Type IX, 0.01 Type XXI) read as a relative size of the surface (Likely from the name and
+  the ordering; the unit is unknown).
+- `Ballast.ManBT_flood_speed` (VIIC 10 000, VIIB/IID 9 000, IX 7 000, IIA 6 000, XXI
+  20 000; OAE VIIC 8 000): a flow per second into the main tanks, Likely kg/s or l/s (the
+  VIIC's reserve buoyancy of about 104 t gives 10.4 s against the observed 10 s); for the
+  other boats it does not match the dives observed by an agent playing the original stock
+  game (2026-12-12), see `boat-handling.md`.
+- Many mod AI-only boats carry a bare `unit_Ship` tree without planes, `E_propulsion` or
+  `Ballast`.
+
 #### `wpn_BoldsLauncher`
 
 `bolds_count` (10), `eject_speed` (5), `eject_effect` link.
@@ -867,4 +891,4 @@ More classes in mods (OAE 43, GWX 47: e.g. `GlobalWind`, `WaterReflection`, `Fas
 - Units/meaning of `obj_Hydro` quantities (`mass`, `gc_height`, `fr_ratio`, drag components).
 - `Dial.Type` values outside the interiors (the interior ones: [interior.md](interior.md)).
 - `StateMachineClass` body layout (see controllers.md).
-- Whether `max_force`/`prop_fact` are used by the simulation.
+- Whether `max_force` is used by the simulation; the meaning of `prop_fact` on ships (0.02, 0.9, -10 in some mod bodies).

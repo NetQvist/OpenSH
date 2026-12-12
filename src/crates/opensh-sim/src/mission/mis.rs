@@ -1,13 +1,14 @@
 //! The raw content of a `.mis` mission file (`notes/formats/mis.md`): header, scripted
-//! groups, stand-alone units with their waypoints, and objectives. Values stay in the
-//! file's units (knots, degrees, map metres); interpretation happens in the loader
-//! ([`super::build_scenario`]).
+//! groups, stand-alone units with their waypoints, map zones, objectives, triggers and
+//! events. Values stay in the file's units (knots, degrees, map metres, kilometres);
+//! interpretation happens in the loader ([`super::build_scenario`]) and the mission script
+//! ([`super::script`]).
 //!
 //! Built on the shared INI dialect (`opensh_formats::ini`, line comments only: `;` inside a
 //! briefing is text). Lenient like every OpenSH parser: it never panics, missing keys take
 //! the documented defaults, units without a usable position are dropped and counted, and
-//! section kinds the slice does not use (random groups, ordnance, zones, notes, triggers,
-//! events) are only counted.
+//! section kinds not used (random groups, ordnance, map notes) are only counted. Unknown
+//! trigger, objective and event kinds are kept as `Other` with their code.
 
 use std::collections::BTreeMap;
 
@@ -172,22 +173,161 @@ pub enum ObjectiveKind {
     },
     /// 2: sink tonnage.
     SinkTonnage {
-        /// Gross register tons.
+        /// Tons.
         tonnage: f64,
+        /// `TonnageType`: which ships count ([`TonnageType`]).
+        tonnage_type: TonnageType,
     },
     /// Any other `Obj` value.
     Other(i64),
 }
 
+/// `TonnageType` of tonnage objectives and triggers: 0 any ship, 1 merchants, 2 warships
+/// (*Likely*, from the tonnages the missions ask for: `notes/content/game-rules.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TonnageType {
+    /// 0 (and any other value): every ship and boat.
+    #[default]
+    Any,
+    /// 1: merchants.
+    Merchant,
+    /// 2: warships and submarines.
+    Warship,
+}
+
+impl TonnageType {
+    /// From the file's code.
+    pub fn from_code(code: i64) -> Self {
+        match code {
+            1 => TonnageType::Merchant,
+            2 => TonnageType::Warship,
+            _ => TonnageType::Any,
+        }
+    }
+}
+
 /// One `[Objective N]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MisObjective {
-    /// `ObjName`.
+    /// `ObjName`: the identifier triggers and events use, and the text the player reads
+    /// (the missions come in per-language copies).
     pub name: String,
     /// The goal.
     pub kind: ObjectiveKind,
-    /// `ObjType`: 0 primary, 1 secondary, 2 hidden, 3 unknown.
+    /// `ObjType`: 0 primary, 1 secondary, 2 hidden, 3 bonus (shown when completed;
+    /// *Likely*, `notes/formats/mis.md`).
     pub importance: i64,
+    /// `RenownAwarded` on completion.
+    pub renown: f64,
+}
+
+/// One `[MapZone N]`: a named circle on the map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MisZone {
+    /// `Name` (triggers and objectives refer to it).
+    pub name: String,
+    /// `Radius`, kilometres (*Likely*).
+    pub radius_km: f64,
+    /// `MinHeight` / `MaxHeight` (metres; negative = depth), when the file gives them.
+    pub heights: Option<(f64, f64)>,
+    /// Map metres east (`Long`).
+    pub long: f64,
+    /// Map metres north (`Lat`).
+    pub lat: f64,
+}
+
+/// What a trigger waits for (`[Trigger N] Type`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum TriggerKind {
+    /// 0: the player's boat is inside a map zone.
+    ReachZone {
+        /// `ZoneName`.
+        zone: String,
+    },
+    /// 1: minutes since the mission start (`Time`; *Likely*).
+    Time {
+        /// Minutes.
+        minutes: f64,
+    },
+    /// 2: an objective reached a state (`ObjState`: 0 = completed, *Likely*).
+    Objective {
+        /// `ObjName`.
+        objective: String,
+        /// `ObjState`.
+        state: i64,
+    },
+    /// 3: a named unit was destroyed.
+    UnitDestroyed {
+        /// `UnitName`.
+        unit: String,
+    },
+    /// 4: a number of units of a class were destroyed.
+    ClassDestroyed {
+        /// `ClassName`.
+        class: String,
+        /// `No`.
+        count: i64,
+    },
+    /// 5: the player sank a tonnage.
+    Tonnage {
+        /// `Tonnage`.
+        tonnage: f64,
+        /// `TonnageType`.
+        tonnage_type: TonnageType,
+    },
+    /// Any other `Type`.
+    Other(i64),
+}
+
+/// One `[Trigger N]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MisTrigger {
+    /// `TrigName` (events list triggers by name).
+    pub name: String,
+    /// The condition.
+    pub kind: TriggerKind,
+}
+
+/// What an event does (`[Event N] Type`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum EventAction {
+    /// 0: a message to the player (`|` = line break).
+    Message {
+        /// `Message`.
+        text: String,
+        /// `RepeatedUntilReceived`: held until the boat can receive it (*ours*).
+        repeated: bool,
+        /// `Critical`.
+        critical: bool,
+    },
+    /// 1: changes an objective; `Cmd` bits 1 show, 2 fail, 4 complete (1, 4 and 5 occur;
+    /// fail is the manual's third box, *Likely*).
+    Objective {
+        /// `Obj` (an `ObjName`).
+        objective: String,
+        /// `Cmd`.
+        command: i64,
+    },
+    /// 2: spawns or removes a unit or group; `Cmd` bits 1 spawn, 2 delete (only 1 occurs).
+    Instance {
+        /// `Inst`: a unit `Name` or a `GroupName`.
+        instance: String,
+        /// `Cmd`.
+        command: i64,
+    },
+    /// Any other `Type`.
+    Other(i64),
+}
+
+/// One `[Event N]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MisEvent {
+    /// `EventName`.
+    pub name: String,
+    /// `Trigger1..TriggerN` (`TriggersNo` of them): all must have fired (*Likely*).
+    pub triggers: Vec<String>,
+    /// The action.
+    pub action: EventAction,
 }
 
 /// A parsed mission file.
@@ -201,7 +341,13 @@ pub struct MisFile {
     pub units: Vec<MisUnit>,
     /// Objectives in index order.
     pub objectives: Vec<MisObjective>,
-    /// Sections not used, counted by kind (`RndGroup`, `Trigger`, ... and `malformed`).
+    /// Map zones in index order.
+    pub zones: Vec<MisZone>,
+    /// Triggers in index order.
+    pub triggers: Vec<MisTrigger>,
+    /// Events in index order.
+    pub events: Vec<MisEvent>,
+    /// Sections not used, counted by kind (`RndGroup`, `MapNote`, ... and `malformed`).
     pub ignored: BTreeMap<String, usize>,
     /// Units dropped because they lack a class or position (section names).
     pub dropped_units: Vec<String>,
@@ -249,6 +395,9 @@ pub fn parse(bytes: &[u8]) -> Result<MisFile, MisError> {
     let mut units: BTreeMap<Owner, MisUnit> = BTreeMap::new();
     let mut waypoints: BTreeMap<(Owner, u32), MisWaypoint> = BTreeMap::new();
     let mut objectives: BTreeMap<u32, MisObjective> = BTreeMap::new();
+    let mut zones: BTreeMap<u32, MisZone> = BTreeMap::new();
+    let mut triggers: BTreeMap<u32, MisTrigger> = BTreeMap::new();
+    let mut events: BTreeMap<u32, MisEvent> = BTreeMap::new();
     let mut ignore = |kind: &str| *file.ignored.entry(kind.to_string()).or_default() += 1;
 
     for section in &ini.sections {
@@ -281,6 +430,15 @@ pub fn parse(bytes: &[u8]) -> Result<MisFile, MisError> {
             [("Objective", n)] => {
                 objectives.insert(*n, parse_objective(section));
             }
+            [("MapZone", n)] => {
+                zones.insert(*n, parse_zone(section));
+            }
+            [("Trigger", n)] => {
+                triggers.insert(*n, parse_trigger(section));
+            }
+            [("Event", n)] => {
+                events.insert(*n, parse_event(section));
+            }
             [(kind, _), ..] => ignore(kind),
             [] => ignore("malformed"),
         }
@@ -307,6 +465,9 @@ pub fn parse(bytes: &[u8]) -> Result<MisFile, MisError> {
         .filter(|g| !g.units.is_empty())
         .collect();
     file.objectives = objectives.into_values().collect();
+    file.zones = zones.into_values().collect();
+    file.triggers = triggers.into_values().collect();
+    file.events = events.into_values().collect();
     Ok(file)
 }
 
@@ -408,6 +569,7 @@ fn parse_objective(s: &Section) -> MisObjective {
         },
         2 => ObjectiveKind::SinkTonnage {
             tonnage: float(s, "Tonnage", 0.0),
+            tonnage_type: TonnageType::from_code(int(s, "TonnageType", 0)),
         },
         other => ObjectiveKind::Other(other),
     };
@@ -415,5 +577,91 @@ fn parse_objective(s: &Section) -> MisObjective {
         name: text(s, "ObjName"),
         kind,
         importance: int(s, "ObjType", 0),
+        renown: float(s, "RenownAwarded", 0.0),
+    }
+}
+
+fn parse_zone(s: &Section) -> MisZone {
+    let heights = match (s.get_f64("MinHeight"), s.get_f64("MaxHeight")) {
+        (Some(lo), Some(hi)) if lo.is_finite() && hi.is_finite() => Some((lo.min(hi), lo.max(hi))),
+        _ => None,
+    };
+    MisZone {
+        name: text(s, "Name"),
+        radius_km: float(s, "Radius", 0.0),
+        heights,
+        long: float(s, "Long", f64::NAN),
+        lat: float(s, "Lat", f64::NAN),
+    }
+}
+
+fn parse_trigger(s: &Section) -> MisTrigger {
+    let kind = match int(s, "Type", -1) {
+        0 => TriggerKind::ReachZone {
+            zone: text(s, "ZoneName"),
+        },
+        1 => TriggerKind::Time {
+            minutes: float(s, "Time", 0.0),
+        },
+        2 => TriggerKind::Objective {
+            objective: text(s, "ObjName"),
+            state: int(s, "ObjState", 0),
+        },
+        3 => TriggerKind::UnitDestroyed {
+            unit: text(s, "UnitName"),
+        },
+        4 => TriggerKind::ClassDestroyed {
+            class: s
+                .get("ClassName")
+                .or_else(|| s.get("Class"))
+                .unwrap_or_default()
+                .to_string(),
+            count: int(s, "No", 1),
+        },
+        5 => TriggerKind::Tonnage {
+            tonnage: float(s, "Tonnage", 0.0),
+            tonnage_type: TonnageType::from_code(int(s, "TonnageType", 0)),
+        },
+        other => TriggerKind::Other(other),
+    };
+    MisTrigger {
+        name: text(s, "TrigName"),
+        kind,
+    }
+}
+
+fn parse_event(s: &Section) -> MisEvent {
+    // `TriggersNo` names how many `TriggerK` keys follow (equal in 268/268 events); read
+    // every `TriggerK` present so that a wrong count loses nothing.
+    let declared = usize::try_from(int(s, "TriggersNo", 0)).unwrap_or(0);
+    let mut triggers = Vec::new();
+    for k in 1..=declared.max(16) {
+        match s.get(&format!("Trigger{k}")) {
+            Some(t) if !t.trim().is_empty() => triggers.push(t.to_string()),
+            Some(_) => {}
+            None if k > declared => break,
+            None => {}
+        }
+    }
+    let action = match int(s, "Type", -1) {
+        0 => EventAction::Message {
+            text: text(s, "Message"),
+            repeated: s.get_bool("RepeatedUntilReceived").unwrap_or(false),
+            critical: s.get_bool("Critical").unwrap_or(false),
+        },
+        1 => EventAction::Objective {
+            objective: text(s, "Obj"),
+            command: int(s, "Cmd", 0),
+        },
+        2 => EventAction::Instance {
+            instance: text(s, "Inst"),
+            command: int(s, "Cmd", 0),
+        },
+        other => EventAction::Other(other),
+    };
+    MisEvent {
+        name: text(s, "EventName"),
+        triggers,
+        action,
     }
 }

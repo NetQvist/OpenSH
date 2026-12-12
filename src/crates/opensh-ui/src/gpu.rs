@@ -20,7 +20,7 @@ use opensh_render::{
     RenderError, Renderer, RgbaImage, UiCommand, UiFrame, UiRect, UiTextureHandle,
 };
 
-use crate::assets::TextureStore;
+use crate::assets::{TextureId, TextureStore};
 use crate::draw::{DrawCmd, DrawList};
 use crate::tree::Rect;
 
@@ -29,49 +29,77 @@ fn rect(r: Rect) -> UiRect {
 }
 
 /// The renderer-side copies of a [`TextureStore`] (index = `TextureId`). One per
-/// renderer; textures are uploaded once, when a draw list first needs them.
+/// renderer; textures are uploaded once (with their mips), when a draw list first needs
+/// them. Turning items are turned by the GPU from that one copy.
 #[derive(Debug, Default)]
 pub struct GpuUi {
-    handles: Vec<Option<UiTextureHandle>>,
-    /// The store's generation of each uploaded texture.
-    generations: Vec<u32>,
+    /// Per texture: its copy (`None` if the renderer rejected it); `None` if not uploaded
+    /// yet.
+    slots: Vec<Option<Option<UiTextureHandle>>>,
+    /// Bytes of the copies held (all mip levels).
+    bytes: usize,
     commands: Vec<UiCommand>,
 }
 
 impl GpuUi {
-    /// Uploads the textures loaded since the last call. A texture the renderer rejects
-    /// is logged and left out (its quads are skipped).
-    /// Slots the store gave a new image (rotated sprites) are uploaded again.
+    /// Uploads every texture of the store not uploaded yet. A texture the renderer
+    /// rejects is logged and left out (its quads are skipped).
     pub fn upload(&mut self, renderer: &mut Renderer, textures: &TextureStore) {
-        let up = |renderer: &mut Renderer, id| {
-            textures.get(id).and_then(|t| {
-                renderer
-                    .add_ui_texture(&t.levels)
-                    .inspect_err(|e| tracing::warn!(path = %t.path, %e, "ui: GPU upload failed"))
-                    .ok()
-            })
-        };
-        for i in 0..self.handles.len().min(textures.len()) {
-            let id = crate::assets::TextureId(i as u32);
-            let generation = textures.generation(id);
-            if self.generations[i] != generation {
-                if let Some(old) = self.handles[i].take() {
-                    renderer.remove_ui_texture(old);
-                }
-                self.handles[i] = up(renderer, id);
-                self.generations[i] = generation;
-            }
-        }
-        for i in self.handles.len()..textures.len() {
-            let id = crate::assets::TextureId(i as u32);
-            self.handles.push(up(renderer, id));
-            self.generations.push(textures.generation(id));
-        }
+        let _ = self.upload_ids(
+            renderer,
+            textures,
+            (0..textures.len()).map(|i| TextureId(i as u32)),
+        );
     }
 
-    /// Number of the store's textures uploaded (ids below it).
-    pub fn uploaded(&self) -> usize {
-        self.handles.len()
+    /// Like [`Self::upload`], only the textures in `ids` (those a draw list uses,
+    /// [`textures_of`]). Returns the number of textures uploaded.
+    pub fn upload_ids(
+        &mut self,
+        renderer: &mut Renderer,
+        textures: &TextureStore,
+        ids: impl IntoIterator<Item = TextureId>,
+    ) -> usize {
+        let mut count = 0;
+        if self.slots.len() < textures.len() {
+            self.slots.resize(textures.len(), None);
+        }
+        for id in ids {
+            let Some(slot) = self.slots.get_mut(id.0 as usize) else {
+                continue;
+            };
+            if slot.is_some() {
+                continue;
+            }
+            let handle = textures.get(id).and_then(|t| {
+                let handle = renderer
+                    .add_ui_texture(&t.levels)
+                    .inspect_err(|e| tracing::warn!(path = %t.path, %e, "ui: GPU upload failed"))
+                    .ok();
+                if handle.is_some() {
+                    self.bytes += t.size_bytes();
+                }
+                handle
+            });
+            *slot = Some(handle);
+            count += 1;
+        }
+        count
+    }
+
+    /// True if the texture is on the GPU (or was rejected there): its CPU pixels are no
+    /// longer needed for drawing.
+    pub fn is_uploaded(&self, id: TextureId) -> bool {
+        matches!(self.slots.get(id.0 as usize), Some(Some(_)))
+    }
+
+    /// Bytes of the GPU copies (all mip levels, RGBA8).
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    fn handle(&self, texture: TextureId) -> Option<UiTextureHandle> {
+        (*self.slots.get(texture.0 as usize)?)?
     }
 
     /// Converts a draw list into renderer commands (textures must have been uploaded).
@@ -91,9 +119,26 @@ impl GpuUi {
                     tint,
                     clip,
                 } => UiCommand::Image {
-                    texture: (*self.handles.get(texture.0 as usize)?)?,
+                    texture: self.handle(texture)?,
                     src: rect(src),
                     dst: rect(dst),
+                    tint,
+                    clip: clip.map(rect),
+                },
+                DrawCmd::Rotated {
+                    texture,
+                    src,
+                    dst,
+                    pivot,
+                    degrees,
+                    tint,
+                    clip,
+                } => UiCommand::Rotated {
+                    texture: self.handle(texture)?,
+                    src: rect(src),
+                    dst: rect(dst),
+                    pivot,
+                    degrees,
                     tint,
                     clip: clip.map(rect),
                 },
@@ -164,4 +209,12 @@ pub fn render_image(
 ) -> Result<RgbaImage, RenderError> {
     gpu.set_over(renderer, list, textures, width, height, Some(background))?;
     renderer.render_image(&opensh_render::ui2d::blank_frame(), width, height)
+}
+
+/// The textures the image commands (plain and turned) of `cmds` draw (with repeats).
+pub fn textures_of(cmds: &[DrawCmd]) -> impl Iterator<Item = TextureId> + '_ {
+    cmds.iter().filter_map(|c| match c {
+        DrawCmd::Image { texture, .. } | DrawCmd::Rotated { texture, .. } => Some(*texture),
+        _ => None,
+    })
 }

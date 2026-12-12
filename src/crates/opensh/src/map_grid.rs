@@ -39,10 +39,16 @@ pub const SQUARE_LABEL: Rgba = [10, 10, 10, 255];
 pub const NET: Rgba = [30, 40, 45, 255];
 /// Fine net strengths: thin, every fifth line.
 pub const NET_ALPHA: [f64; 2] = [0.23, 0.54];
-/// The prime meridian (measured: a blue at about 45 %).
-pub const MERIDIAN: Rgba = [0, 0, 170, 115];
-/// The equator (measured: a red at about 43 %).
-pub const EQUATOR: Rgba = [162, 0, 0, 110];
+/// The prime meridian (measured on the world view: a dark blue at about 50 %).
+pub const MERIDIAN: Rgba = [20, 24, 160, 128];
+/// The equator (measured on the world view: a dark red at about 47 %).
+pub const EQUATOR: Rgba = [160, 14, 16, 120];
+/// Large squares the grid table knows but the original's chart does not draw (observed at the
+/// world scale: only AD..AG in the arctic row, no Black Sea squares).
+pub const NOT_DRAWN: &[&str] = &["AA", "AB", "AC", "AP", "AQ", "AR", "AS", "CL", "CM"];
+/// Large squares drawn as outline and letters only, without the net of two-digit squares
+/// (observed: the land squares BG and BH next to AN).
+pub const OUTLINE_ONLY: &[&str] = &["BG", "BH"];
 /// Below this zoom (metres per layout pixel) the fine net replaces the squares (observed:
 /// squares with labels at 50, the net at 20).
 pub const NET_BELOW: f64 = 50.0;
@@ -100,6 +106,8 @@ pub struct GridLabel {
     pub at: DVec2,
     /// The square's size on the plane (metres, east × north); zero for the letters.
     pub size: DVec2,
+    /// The large square the label belongs to (`AN`).
+    pub square: String,
     /// What it names.
     pub kind: LabelKind,
 }
@@ -146,6 +154,10 @@ pub fn naval_grid(
         ) else {
             continue;
         };
+        if NOT_DRAWN.contains(&square.as_str()) {
+            continue;
+        }
+        let outline_only = OUTLINE_ONLY.contains(&square.as_str());
         let (n, s, w, e) = (cell.north, cell.south, cell.west, cell.east);
         for (a, b) in [
             ((w, n), (e, n)),
@@ -154,7 +166,13 @@ pub fn naval_grid(
             ((w, s), (w, n)),
         ] {
             let weight = edge_weight(&cell, (&square, &block), a, b);
+            if outline_only && weight != LineWeight::Square {
+                continue;
+            }
             lines.push((to(a.0, a.1), to(b.0, b.1), weight));
+        }
+        if outline_only {
+            continue;
         }
         let text = match detail {
             GridDetail::Separated => cell.name[square.len()..].to_string(),
@@ -164,12 +182,17 @@ pub fn naval_grid(
             text,
             at: frame.plane(centre),
             size: DVec2::new(e - w, n - s) * frame.metres_per_degree(),
+            square: square.clone(),
             kind: LabelKind::Cell,
         });
     }
     if detail == GridDetail::Separated {
         for (name, at) in GridSquare::squares_in(gsw, gne) {
+            if NOT_DRAWN.contains(&name.as_str()) {
+                continue;
+            }
             labels.push(GridLabel {
+                square: name.clone(),
                 text: name,
                 at: frame.plane(at),
                 size: DVec2::ZERO,
@@ -181,8 +204,9 @@ pub fn naval_grid(
 }
 
 /// Draws the naval grid of the view (or the fine net close in) and the prime meridian and
-/// equator. `zoom` is in metres per layout pixel, `layout_scale` screen pixels per layout
-/// pixel.
+/// equator. `layout_scale` is screen pixels per layout pixel. The two-digit squares carry
+/// their digits (or names) only in the large squares of `labelled` (observed: the square the
+/// boat lies in; the neighbours' nets show without numbers).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_naval_grid(
     c: &mut Canvas,
@@ -193,6 +217,7 @@ pub fn draw_naval_grid(
     font: Option<&ChartFont>,
     text_scale: f64,
     layout_scale: f64,
+    labelled: &[String],
 ) {
     let (sw, ne) = cam.bounds(size);
     let (gsw, gne) = (frame.geo(sw), frame.geo(ne));
@@ -206,13 +231,22 @@ pub fn draw_naval_grid(
             .map(|_| Canvas::new(c.width(), c.height(), [0, 0, 0, 0]))
             .collect();
         let width = layout_scale.max(1.0);
+        // The lines are axis-aligned; each sits on one row or column of pixels (observed:
+        // crisp one-pixel lines).
+        let snap = |p: DVec2, q: DVec2| {
+            let (mut p, mut q) = (p, q);
+            if (p.x - q.x).abs() < 1e-6 {
+                p.x = p.x.floor() + 0.5;
+                q.x = p.x;
+            } else if (p.y - q.y).abs() < 1e-6 {
+                p.y = p.y.floor() + 0.5;
+                q.y = p.y;
+            }
+            (p, q)
+        };
         for (a, b, weight) in lines {
-            layers[weight as usize].line(
-                cam.to_screen(a, size),
-                cam.to_screen(b, size),
-                width,
-                [255, 255, 255, 255],
-            );
+            let (sa, sb) = snap(cam.to_screen(a, size), cam.to_screen(b, size));
+            layers[weight as usize].line(sa, sb, width, [255, 255, 255, 255]);
         }
         let w = c.width() as usize;
         let images: Vec<&[u8]> = layers.iter().map(|l| l.image().pixels.as_slice()).collect();
@@ -225,25 +259,24 @@ pub fn draw_naval_grid(
             }
         }
     }
-    // Prime meridian and equator.
-    if gsw.lon <= 0.0 && gne.lon >= 0.0 {
-        let (a, b) = (
-            frame.plane(GeoPos::new(0.0, gsw.lat, 0.0)),
-            frame.plane(GeoPos::new(0.0, gne.lat, 0.0)),
-        );
+    // Prime meridian and equator: the chart is flat map space, so they are straight lines
+    // at the plane's x and y of longitude and latitude 0.
+    let zero = frame.plane(GeoPos::new(0.0, 0.0, 0.0));
+    if sw.x <= zero.x && zero.x <= ne.x {
         c.line(
-            cam.to_screen(a, size),
-            cam.to_screen(b, size),
+            cam.to_screen(DVec2::new(zero.x, sw.y), size),
+            cam.to_screen(DVec2::new(zero.x, ne.y), size),
             1.0,
             MERIDIAN,
         );
     }
-    if gsw.lat <= 0.0 && gne.lat >= 0.0 {
-        let (a, b) = (
-            frame.plane(GeoPos::new(gsw.lon, 0.0, 0.0)),
-            frame.plane(GeoPos::new(gne.lon, 0.0, 0.0)),
+    if sw.y <= zero.y && zero.y <= ne.y {
+        c.line(
+            cam.to_screen(DVec2::new(sw.x, zero.y), size),
+            cam.to_screen(DVec2::new(ne.x, zero.y), size),
+            1.0,
+            EQUATOR,
         );
-        c.line(cam.to_screen(a, size), cam.to_screen(b, size), 1.0, EQUATOR);
     }
     let th = chart_text_height(font, text_scale);
     for l in labels {
@@ -252,6 +285,9 @@ pub fn draw_naval_grid(
         let color = match l.kind {
             LabelKind::Square => SQUARE_LABEL,
             LabelKind::Cell => {
+                if !labelled.contains(&l.square) {
+                    continue;
+                }
                 let cell_px = l.size / cam.mpp;
                 if cell_px.x < w * 1.3 || cell_px.y < th * 1.5 {
                     continue;

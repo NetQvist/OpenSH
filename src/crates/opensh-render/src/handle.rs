@@ -111,6 +111,14 @@ impl<K, V> Slots<K, V> {
         }
     }
 
+    /// The value for changing, if the handle is still live.
+    pub fn get_mut(&mut self, h: Handle<K>) -> Option<&mut V> {
+        match self.entries.get_mut(h.index as usize) {
+            Some((generation, Some(v))) if *generation == h.generation => Some(v),
+            _ => None,
+        }
+    }
+
     /// Removes and returns the value; the handle (and copies of it) become stale.
     pub fn remove(&mut self, h: Handle<K>) -> Option<V> {
         let e = self.entries.get_mut(h.index as usize)?;

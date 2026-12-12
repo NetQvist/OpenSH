@@ -146,7 +146,9 @@ fn every_flotilla_has_bases_and_patrol_grids() {
                 let _ = e;
                 let mut t = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, 1));
                 t.update(o.start, o.departure_geo(), true, true);
-                let back = save::from_text(&save::to_text(&c)).expect("save loads");
+                let profile = save::SaveProfile::new(label);
+                let back =
+                    save::from_text(&save::to_text(&c, &profile), &profile).expect("save loads");
                 assert_eq!(back, c);
                 starts += 1;
             }

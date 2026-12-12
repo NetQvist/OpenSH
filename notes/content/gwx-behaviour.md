@@ -23,6 +23,7 @@ that edition (all on except the torpedo failure model); the GWX profile follows 
 | Presets: `[Hard]` gains realistic sinking time; `[Realistic]` without map-update and noise-meter switches | – | `GameplaySettings.cfg` | data | D |
 | Hull integrity hidden at full realism (L); a coloured ring grey 90–100 %, yellow 60–89 %, red below (KC) | L, KC | layout | partial (the ring artwork is data; its colour rule: no) | S |
 | AI lookouts without "night vision"; detection by speed, size, aspect, range, platform stability, crew rating and light | L | `Sensors.cfg`, unit sensors | done in form (the sensor model has these terms) | S |
+| Periscope view blurred above 4.5 kn, periscopes lowered above 7.0 kn, visibility at night × 0.5 | – | the pack's `hsie.ini` at the data root (data): `Val18`, `Val19`, `Val2` | tuning `periscope_blur_speed`, `periscope_max_speed`, `night_visibility`; **data** (`hsie.ini`, read in `load_tuning`), stand-ins in `gwx.ini` `[SENSORS]` when the file is missing (`simulation.md` Periscopes) | D |
 
 ## Time compression
 | Behaviour | Ed. | Data | OpenSH | Conf. |
@@ -46,14 +47,15 @@ of the original decides (`documentation/open-values.md`).
 ## Air, battery
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
-| Oxygen model: 21 % falling to 17 % in about 5–7 h submerged, then bottled oxygen (about 30–100 h, never refilled at sea); consumption by crew, repairs, flooding work, reloading, less silent; the CO2 gauge shows the bottled supply; the edition ships the duration factors at 2.0 and 2.5 | KC | – | no (follow-up: air model) | S |
+| Oxygen model: 21 % falling to 17 % in about 5–7 h submerged, then bottled oxygen (about 30–100 h, never refilled at sea); consumption by crew, repairs, flooding work, reloading, less silent; the CO2 gauge shows the bottled supply; the edition ships the duration factors at 2.0 and 2.5 | KC | `Dials.cfg` names the type-39 dial "O2 level" (`RealVal=1,0`) (D) | **profile** `[AIR] OxygenModel=true`, `RenewableFactor=2`, `BottledFactor=2.5` (`supplies`: 17 % after 12 h, bottles 125 h for the VIIC with 50 men; `rules-supplies.md`) | S, D |
 | Batteries drain fully and the boat stops | KC | – | done (OpenSH's battery runs down to empty; the stock residue is not modelled) | S |
 
 ## Repair and damage
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
-| Equipment repair times × 60; flooding and compartment work unchanged; estimates in 1 h steps | KC | – | **profile** `[REPAIR] EquipmentFactor=60` on OpenSH's stock baseline of one minute per `TimeRecovery` class (`simulation.md` Damage control): a periscope 1 h, a diesel 3 h | S |
-| Ships ramming the player's boat do 8× hull damage | KC | – | no (follow-up) | S |
+| Diesels damaged by running hard | – | the pack's `hsie.ini` (data) `Val9`..`Val16`: chance per second 2e-4 × factor × telegraph^exponent (1 / 4 / 8, 200 / 20 / 10 by damaged diesels), below 1e-6 never | done from the data: `Tuning::diesel_overload` (`damage::overload`; a failed diesel drops to half health, guess) | D |
+| Equipment repair times × 60; flooding and compartment work unchanged; estimates in 1 h steps | KC | – | done: the pack's `hsie.ini` `Val1` = 60 (data) as `Tuning::equipment_repair_factor` on equipment repairs only, over OpenSH's stock pace (the owner, 2026-12-12: 15 s at 10 %, 45 s at 30 %, 1¾ min at 70 %, 2½ min at 95 %, so 15 min / 45 min / 1¾ h / 2½ h here, twice that with realistic repair); the 1 h steps: `[REPAIR] EstimateStep=3600` rounds the page's estimates up to whole hours (`simulation.md` Damage control) | S |
+| Ships ramming the player's boat do 8× hull damage | KC | `hsie.ini` `Val17` = 8 | done: `Tuning::boat_collision_factor` from `hsie.ini` (profile stand-in `[REPAIR] BoatCollisionFactor=8` when the file is missing), on the boat's hull damage in any collision with a ship (`collision.rs`) | D |
 | Deck-gun hits do about half the damage; only hits at or below the waterline flood | L | zone and gun data | data in part | S |
 | Near depth charges move the boat up or down; heavy seas slow the boat | L | – | partial (wave drag) | S |
 | Player silent running at 2 kt; VIIC snorkel depth 12 m | L | unit cfgs | data | S |
@@ -80,7 +82,8 @@ of the original decides (`documentation/open-values.md`).
 ## Weather
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
-| Weather changes more often (L); storms and fog cannot persist beyond 5 and 3 periods, the weather timer starts at a random point (KC) | L, KC | – | no (OpenSH uses the mission weather; campaign weather: follow-up) | S |
+| Snorkelling limited by the wind | – | the pack's `hsie.ini` (data) `Val20`/`Val21` (see `notes/formats/hsie-ini.md`) | done from the data: `Tuning::snorkel_wind` (above the first wind at most Ahead Slow while snorkelling, above the second no snorkel) | D |
+| Weather changes more often (L); storms and fog cannot persist beyond 5 and 3 periods, the weather timer starts at a random point (KC) | L, KC | the pack's `hsie.ini` (data) `Val22`/`Val23`: fog 3, storm 5 intervals | no (OpenSH uses the mission weather; the limits are read into `Tuning::bad_weather`, unused until weather intervals exist) | S, D |
 
 ## Renown and campaign
 | Behaviour | Ed. | Data | OpenSH | Conf. |

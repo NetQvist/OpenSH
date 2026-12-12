@@ -13,7 +13,7 @@ use opensh_sim::{
 };
 
 /// Rules of our own: three ranks (effect 1, 2, 3), thresholds 0.5 n / 0.7 n / 1.3 n for
-/// n = 1..15 slots, fatigue 0.1/h regular and 0.2/h working everywhere, quarters −0.5/h.
+/// n = 1..15 slots, fatigue 0.1 regular and 0.2 working per 10 min everywhere, quarters −0.5 per 10 min.
 fn rules() -> CrewRules {
     let rank = |qual_effect: f64| RankParams {
         qual_effect,
@@ -220,11 +220,11 @@ fn efficiency_for_systems() {
 #[test]
 fn fatigue_rates_and_recovery() {
     let mut w = world();
-    let seconds = 360; // 0.1 h
+    let seconds = 60; // 0.1 unit of 10 min
     run(&mut w, seconds * 20);
     let crew = c(&w);
     let at = |cmp: Compartment| crew.members[usize::from(crew.members_in(cmp)[0])].fatigue;
-    // Command room works all the time: 0.1 + 0.2 per hour.
+    // Command room works all the time: 0.1 + 0.2 per 10 min.
     assert!((at(Compartment::CommandRoom) - 0.03).abs() < 1e-9);
     // Bow torpedo room idle (no reload): regular only.
     assert!((at(Compartment::BowTorpedo) - 0.01).abs() < 1e-9);
@@ -247,9 +247,48 @@ fn rest_in_quarters() {
     let mut w = world();
     let tired = c(&w).members_in(Compartment::BowQuarters)[0];
     w.state.crew.get_mut(w.boat).unwrap().members[usize::from(tired)].fatigue = 0.5;
-    run(&mut w, 360 * 20);
+    run(&mut w, 60 * 20);
     let f = c(&w).members[usize::from(tired)].fatigue;
     assert!((f - 0.45).abs() < 1e-9, "{f}");
+}
+
+/// Real timing from the stock rank table: hard station 0.05 per 10 min wears a man out
+/// (0.5) in 100 min; resting recovers one `FatigueStep` per 10 min.
+#[test]
+fn fatigue_timing_per_ten_minutes() {
+    let mut w = world();
+    let mut r = w.state.crew.get(w.boat).unwrap().rules.clone();
+    for rk in &mut r.ranks {
+        rk.fatigue_max = 0.5;
+    }
+    r.ranks[0].fatigue_step = 0.2;
+    r.ranks[1].fatigue_step = 0.05;
+    for cmp in [Compartment::CommandRoom, Compartment::BowTorpedo] {
+        r.fatigue[cmp.id()] = FatigueRates {
+            regular: [Some(0.01), Some(0.01)],
+            specific: [Some(0.04), Some(0.04)],
+            bad_weather: 0.0,
+        };
+    }
+    w.state.crew.get_mut(w.boat).unwrap().rules = r;
+    let t = c(&w).members_in(Compartment::CommandRoom)[0];
+    run(&mut w, 99 * 60 * 20);
+    assert!(c(&w).members[usize::from(t)].fatigue < 0.5);
+    run(&mut w, 2 * 60 * 20);
+    assert_eq!(c(&w).members[usize::from(t)].fatigue, 0.5);
+    // A seaman (step 0.2) rests from 0.5 to 0 in 3 units; the grade-1 man (0.05) in 10.
+    let q = c(&w).members_in(Compartment::BowQuarters);
+    let (a, b) = (q[0], q[1]);
+    for (i, g) in [(a, 0u8), (b, 1u8)] {
+        let m = &mut w.state.crew.get_mut(w.boat).unwrap().members[usize::from(i)];
+        m.grade = g;
+        m.fatigue = 0.5;
+    }
+    run(&mut w, 30 * 60 * 20 + 20);
+    assert_eq!(c(&w).members[usize::from(a)].fatigue, 0.0);
+    assert!(c(&w).members[usize::from(b)].fatigue > 0.0);
+    run(&mut w, 70 * 60 * 20);
+    assert_eq!(c(&w).members[usize::from(b)].fatigue, 0.0);
 }
 
 #[test]
@@ -320,7 +359,11 @@ fn rough_sea_keeps_the_guns_unmanned() {
         .set_sea_state(opensh_ocean::SeaState::wind(20.0, glam::DVec2::X));
     assert_eq!(
         crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::Flak)),
-        Err(CrewRefusal::RoughWater)
+        Err(CrewRefusal::FlakRoughSea)
+    );
+    assert_eq!(
+        crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::DeckGun)),
+        Err(CrewRefusal::DeckGunRoughSea)
     );
 }
 

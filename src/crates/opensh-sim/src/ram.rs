@@ -1,14 +1,19 @@
-//! Merchants ramming a surfaced boat (`documentation/simulation.md`, "Ramming").
+//! Ramming a surfaced boat (`documentation/simulation.md`, "Ramming").
 //!
-//! Historical practice: a merchant master who sighted a surfaced enemy submarine close by
-//! turned towards it at full speed to ram (a surfaced boat is slow to dive and its
-//! pressure hull is thin). Runs on the tick's orders after collision avoidance: an AI
-//! merchant (cfg `UnitType` 100–105) on a helmsman's route that holds a hostile surfaced
-//! submarine in sight within [`RAM_RANGE`] steers the intercept course at flank speed until
-//! the boat dives, is lost from sight or opens past [`RAM_GIVE_UP`]; then the route's
-//! course and speed come back. A boat inside the merchant's turning circle cannot be
-//! reached by turning (the merchant would circle it): the merchant then runs straight
-//! away from it to [`OPEN_OUT`] turning diameters and comes back in on a straight run.
+//! Escorts are the ones that come at a surfaced boat (the escort AI, `asw`, calls
+//! [`steer`]); an unarmed merchant rams only opportunistically. The owner's rule of thumb
+//! (the owner, 2026-12-12, from play): unarmed merchants almost always turn away, run and
+//! zig-zag (`ai`); a merchant rams rarely, mostly when the boat sits a few hundred metres
+//! off her bow. So an AI merchant (cfg `UnitType` 100–105, no surface gun) on a helmsman's
+//! route that holds a hostile surfaced submarine within [`OPPORTUNITY_RANGE`] and within
+//! [`BOW_ARC`] of her bow runs at it at flank speed until the boat dives, is lost from sight,
+//! opens past [`MERCHANT_GIVE_UP`] or falls out of [`GIVE_UP_ARC`]; then the route's course
+//! and speed come back. Armed merchants fight with their guns instead.
+//!
+//! A heavy hull that pursues a target overshoots it, and circles a target inside its
+//! turning circle: [`steer`] turns onto the tangent from the turning circle that ends with
+//! the target dead ahead ([`turn_in_course`]), and opens out to [`OPEN_OUT`] turning
+//! diameters from a target inside the circle before it comes back in on a straight run.
 //! The collision itself is `collision`'s.
 
 use glam::DVec2;
@@ -17,12 +22,17 @@ use crate::command::{Command, Order};
 use crate::physics::SubmarineParams;
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 
-/// A merchant turns to ram a surfaced boat it sees within this range (m). *Guess*
-/// (historical practice: "close"; a 10 kt merchant covers it in about 5 minutes).
-pub const RAM_RANGE: f64 = 1500.0;
-/// It gives up once the boat is this far away (m). *Guess.*
-pub const RAM_GIVE_UP: f64 = 3000.0;
-/// A merchant whose target lies inside its turning circle opens out to this many turning
+/// An unarmed merchant rams a surfaced boat within this range (m). The owner's rule of
+/// thumb (2026-12-12, from play): "a few hundred metres off her bow".
+pub const OPPORTUNITY_RANGE: f64 = 400.0;
+/// … within this angle of her bow (rad, 25°: on her course; at 400 m the boat is at most
+/// about 170 m off her track). *Guess* within the owner's rule of thumb.
+pub const BOW_ARC: f64 = 25.0 * std::f64::consts::PI / 180.0;
+/// A ramming merchant gives up once the boat is this far away (m). *Guess.*
+pub const MERCHANT_GIVE_UP: f64 = 800.0;
+/// … or this far off her bow (rad, 60°: she would have to come round). *Guess.*
+pub const GIVE_UP_ARC: f64 = 60.0 * std::f64::consts::PI / 180.0;
+/// A rammer whose target lies inside its turning circle opens out to this many turning
 /// diameters before it turns back in. *Guess* (seamanship: room for a 180° turn and a
 /// straight final run).
 pub const OPEN_OUT: f64 = 1.75;
@@ -34,7 +44,12 @@ pub const RUN_IN_ANGLE: f64 = 15.0 * std::f64::consts::PI / 180.0;
 /// Share of the yaw time (`Handling::yaw_time`) the hull runs on before its turn bites:
 /// the turning circle's centre lies this × speed × yaw time ahead. *Guess.*
 pub const ADVANCE_SHARE: f64 = 0.5;
-/// Rammers are re-evaluated every this many ticks (staggered by id), as `avoid`.
+/// On a merchant's short run the course leads the bearing by this times the bearing
+/// error (a heavy hull lags its rudder). *Tuning* (synthetic: a 140 m cargo ship at 8 kt hits a
+/// stopped boat 300–400 m off her bow up to about 40 m off her track; one farther off
+/// she cannot turn onto in time and passes close).
+pub const LEAD_GAIN: f64 = 1.0;
+/// Merchants are re-evaluated every this many ticks (staggered by id), as `avoid`.
 pub const INTERVAL: u64 = crate::avoid::INTERVAL;
 
 /// Ramming memory of every unit (`SimState::ram`).
@@ -56,6 +71,26 @@ impl RamState {
     pub fn opening(&self, id: UnitId) -> bool {
         self.opening.get(id.index()).copied().unwrap_or(false)
     }
+
+    /// Records what unit `id` rams (the escort AI's rams, `asw`).
+    pub(crate) fn set(&mut self, id: UnitId, target: Option<UnitId>, opening: bool) {
+        let i = id.index();
+        if self.targets.len() <= i {
+            self.targets.resize(i + 1, None);
+            self.opening.resize(i + 1, false);
+        }
+        self.targets[i] = target;
+        self.opening[i] = opening && target.is_some();
+    }
+}
+
+/// Whether a unit carries a surface gun (an armed merchant fights with it, `guns`).
+pub fn armed(state: &SimState, id: UnitId) -> bool {
+    state
+        .guns
+        .mounts(id)
+        .iter()
+        .any(|m| m.gun.role == crate::guns::GunRole::Surface)
 }
 
 /// Steady turning diameter at hard over of a hull (m): `2L/(K′·δ_max)`, or larger where
@@ -121,9 +156,9 @@ pub fn intercept_course(p: DVec2, v: DVec2, speed: f64) -> f64 {
     aim.x.atan2(-aim.y).rem_euclid(std::f64::consts::TAU)
 }
 
-/// Whether `target` is a boat `me` would ram from `range` (`limit`): hostile, surfaced,
-/// alive, held by `me`'s sensors.
-fn rammable(state: &SimState, me: UnitId, target: UnitId, limit: f64) -> bool {
+/// Whether `target` is a boat `me` would ram: hostile, surfaced, alive, held by `me`'s
+/// sensors, within `limit` metres and within `arc` of `me`'s bow.
+fn rammable(state: &SimState, me: UnitId, target: UnitId, limit: f64, arc: f64) -> bool {
     let info = &state.units[target.index()];
     if !info.alive || info.kind != UnitKind::Submarine {
         return false;
@@ -137,11 +172,105 @@ fn rammable(state: &SimState, me: UnitId, target: UnitId, limit: f64) -> bool {
     if !state.sensors.holds(me, target) {
         return false;
     }
-    let d = state.bodies[target.index()].position - state.bodies[me.index()].position;
-    d.x * d.x + d.z * d.z <= limit * limit
+    let own = &state.bodies[me.index()];
+    let d = state.bodies[target.index()].position - own.position;
+    if d.x * d.x + d.z * d.z > limit * limit {
+        return false;
+    }
+    let bearing = d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU);
+    crate::physics::model::angle_diff(bearing, own.heading).abs() <= arc
 }
 
-/// Applies ramming to this tick's orders (after `avoid`, before the orders are applied).
+/// How a ship rams ([`steer`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rammer {
+    /// Top speed (m/s).
+    pub max_speed: f64,
+    /// Turning diameter at hard over (m, [`turning_diameter`]).
+    pub diameter: f64,
+    /// Yaw lag (s, `Handling::yaw_time`).
+    pub yaw_lag: f64,
+    /// Opens out from a point inside its turning circle (escorts); else holds the bearing.
+    pub open_out: bool,
+}
+
+impl Rammer {
+    /// The rammer of a ship class at its present speed `speed`.
+    pub fn of(p: &crate::physics::ShipParams, speed: f64, open_out: bool) -> Self {
+        let h = crate::physics::Handling::for_ship(p);
+        Self {
+            max_speed: p.max_speed(),
+            diameter: turning_diameter(&h, p.hull.length, p.max_speed()),
+            yaw_lag: h.yaw_time(speed, p.hull.length),
+            open_out,
+        }
+    }
+}
+
+/// The course for ship `me` (`r`) to ram `target`, and whether it is opening out
+/// (`opening`: it was opening out last time). Aims at the intercept point (the boat's place when the ship
+/// gets there); turns onto the tangent that ends with it dead ahead (a point more than two
+/// diameters off within [`RUN_IN_ANGLE`] of the bow it runs straight at), and, if
+/// `open_out`, opens out from a point inside the turning circle to [`OPEN_OUT`] diameters
+/// (else it holds the bearing: a merchant's opportunistic run).
+pub fn steer(
+    state: &SimState,
+    me: UnitId,
+    target: UnitId,
+    r: &Rammer,
+    opening: bool,
+) -> (f64, bool) {
+    let Rammer {
+        max_speed,
+        diameter,
+        yaw_lag,
+        open_out,
+    } = *r;
+    let own = &state.bodies[me.index()];
+    let other = &state.bodies[target.index()];
+    let p = DVec2::new(
+        other.position.x - own.position.x,
+        other.position.z - own.position.z,
+    );
+    let f = other.forward();
+    let v = DVec2::new(f.x, f.z) * other.speed;
+    let aim = {
+        let c = intercept_course(p, v, max_speed.max(0.1));
+        DVec2::new(c.sin(), -c.cos()) * p.length()
+    };
+    let advance = own.speed * yaw_lag * ADVANCE_SHARE;
+    let bearing = aim.x.atan2(-aim.y).rem_euclid(std::f64::consts::TAU);
+    if !open_out {
+        // A short run at a point close off the bow: lead the turn by the bearing error
+        // (the hull lags its rudder, a plain pursuit passes astern of the point).
+        let error = crate::physics::model::angle_diff(bearing, own.heading);
+        let course = bearing + LEAD_GAIN * error;
+        return (course.rem_euclid(std::f64::consts::TAU), false);
+    }
+    let on_the_bow = crate::physics::model::angle_diff(bearing, own.heading).abs() <= RUN_IN_ANGLE
+        && p.length() > 2.0 * diameter;
+    let turn_in = if on_the_bow {
+        Some(bearing)
+    } else {
+        turn_in_course(aim, own.heading, diameter, advance)
+    };
+    let opening = if !open_out {
+        false
+    } else if opening {
+        p.length() < OPEN_OUT * diameter
+    } else {
+        turn_in.is_none()
+    };
+    let course = match turn_in {
+        Some(c) if !opening => c,
+        _ if !open_out => bearing,
+        _ => (bearing + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU),
+    };
+    (course, opening)
+}
+
+/// Applies merchants' opportunistic ramming to this tick's orders (after `avoid`, before
+/// the orders are applied).
 pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
     let n = state.units.len();
     if state.ram.targets.len() < n {
@@ -158,34 +287,26 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         // A merchant with a deck gun fights with it instead (observed by an agent playing
         // the original stock game (2026-12-12): an armed merchant 900 m from a stopped,
         // surfaced boat shelled it for ten minutes and never turned to ram).
-        let armed = state
-            .guns
-            .mounts(me)
-            .iter()
-            .any(|m| m.gun.role == crate::guns::GunRole::Surface);
-        let (max_speed, diameter, yaw_lag) = match &state.class_of(me).params {
-            ClassParams::Ship(p) if p.is_merchant() && !armed => {
-                let h = crate::physics::Handling::for_ship(p);
-                (
-                    p.max_speed(),
-                    turning_diameter(&h, p.hull.length, p.max_speed()),
-                    h.yaw_time(state.bodies[i].speed, p.hull.length),
-                )
+        let rammer = match &state.class_of(me).params {
+            ClassParams::Ship(p) if p.is_merchant() && !armed(state, me) => {
+                Rammer::of(p, state.bodies[i].speed, false)
             }
             _ => continue,
         };
+        let max_speed = rammer.max_speed;
         if !info.alive || info.player || state.ai.helmsman(me).is_none() {
             state.ram.targets[i] = None;
             state.ram.opening[i] = false;
             continue;
         }
         if (tick + i as u64).is_multiple_of(INTERVAL) {
-            let held = state.ram.targets[i].filter(|&t| rammable(state, me, t, RAM_GIVE_UP));
+            let held = state.ram.targets[i]
+                .filter(|&t| rammable(state, me, t, MERCHANT_GIVE_UP, GIVE_UP_ARC));
             let next = held.or_else(|| {
                 let from = state.bodies[i].position;
                 state
                     .ids()
-                    .filter(|&t| rammable(state, me, t, RAM_RANGE))
+                    .filter(|&t| rammable(state, me, t, OPPORTUNITY_RANGE, BOW_ARC))
                     .min_by(|a, b| {
                         let da = state.bodies[a.index()].position.distance_squared(from);
                         let db = state.bodies[b.index()].position.distance_squared(from);
@@ -216,41 +337,8 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             state.ram.opening[i] = false;
             continue;
         };
-        let own = &state.bodies[i];
-        let other = &state.bodies[target.index()];
-        let p = DVec2::new(
-            other.position.x - own.position.x,
-            other.position.z - own.position.z,
-        );
-        let f = other.forward();
-        let v = DVec2::new(f.x, f.z) * other.speed;
-        // Aim at the intercept point (the boat's place when the merchant gets there).
-        let aim = {
-            let c = intercept_course(p, v, max_speed.max(0.1));
-            DVec2::new(c.sin(), -c.cos()) * p.length()
-        };
-        // Turn onto the tangent that ends with the boat dead ahead (a pure pursuit of a
-        // heavy hull overshoots and passes it); a boat inside the turning circle cannot be
-        // turned onto: open out until there is room, then run in.
-        let advance = own.speed * yaw_lag * ADVANCE_SHARE;
-        let bearing = aim.x.atan2(-aim.y).rem_euclid(std::f64::consts::TAU);
-        let on_the_bow =
-            crate::physics::model::angle_diff(bearing, own.heading).abs() <= RUN_IN_ANGLE;
-        let turn_in = if on_the_bow {
-            Some(bearing)
-        } else {
-            turn_in_course(aim, own.heading, diameter, advance)
-        };
-        let opening = if state.ram.opening[i] {
-            p.length() < OPEN_OUT * diameter
-        } else {
-            turn_in.is_none()
-        };
+        let (course, opening) = steer(state, me, target, &rammer, state.ram.opening[i]);
         state.ram.opening[i] = opening;
-        let course = match turn_in {
-            Some(c) if !opening => c,
-            _ => (bearing + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU),
-        };
         orders.retain(|o| {
             o.unit != me || !matches!(o.command, Command::Course(_) | Command::Speed(_))
         });

@@ -5,7 +5,7 @@
 | **Status** | Confirmed for syntax, section types and key sets (parsed in 302/302 files); Likely for most field meanings; a few fields Unknown (see Open questions). |
 | **Provenance** | Bytes of every `.mis` in `assets/{stock,oae,gwx}` (45 / 19 / 238 files); cross-checked against the unit-class files under `data/Roster/` and against the shipped mission-editor manual notes (`notes/manual/mission-editor-*.md`). No community documentation used. |
 | **Files** | Stock 45, OAE 19, GWX 238 (302 total). Under `data/SingleMissions/<Language>/<Mission>/`, `data/MultiMissions/<Language>/<Mission>/`, `data/NavalAcademy/<Course>/<Language>/<Mission>/`, `data/Campaigns/Campaign/` (3 layer files), `data/Menu/Patterns/` (3), `data/Museum/` (1). |
-| **OpenSH parser** | `opensh-sim::mission::mis` (single missions: header, groups, units, waypoints, objectives; other sections counted). Every stock/OAE/GWX single mission loads (`opensh-sim/tests/real_missions.rs`). Waypoint `Loop` is read as a 0-based waypoint index: every stock `Loop` value is 0 (42/42 ship waypoints with a loop; GWX 81/98). Campaign layers: `opensh-campaign::layers` (reuses that parser for groups and units, reads the extra keys, random groups and ordnance itself; all 3 layers of all 3 sets load, `opensh-campaign/tests/real_campaign.rs`). |
+| **OpenSH parser** | `opensh-sim::mission::mis` (single missions: header, groups, units, waypoints, map zones, objectives, triggers, events; other sections counted); the script that evaluates objectives, triggers and events is `opensh-sim::mission::script` (`documentation/simulation.md`, "Mission script"). Every single, academy and multiplayer mission of all three sets loads with its script, every kind understood but one `ObjState=-1` (`real_missions_script_kinds`; survey below, "Mission script survey"). Every stock/OAE/GWX single mission loads (`opensh-sim/tests/real_missions.rs`). Waypoint `Loop` is read as a 0-based waypoint index: every stock `Loop` value is 0 (42/42 ship waypoints with a loop; GWX 81/98). Campaign layers: `opensh-campaign::layers` (reuses that parser for groups and units, reads the extra keys, random groups and ordnance itself; all 3 layers of all 3 sets load, `opensh-campaign/tests/real_campaign.rs`). |
 
 ## Syntax (file level)
 
@@ -118,7 +118,7 @@ in 1842/1842), `Category` (0/1/2 = 1395/238/209 over the 1842 groups; `RndGroup`
 | `Heading` | float 0..360 | degrees |
 | `Speed` | float 0..370 | likely knots (merchants 8..10, destroyers ~15..20, aircraft 300+) |
 | `CrewRating` | 0..4 | crew quality (3 in 80 % of units); Likely |
-| `DelayMin` | int minutes | start delay; 0 except 44 units with 142 560 (= 99 days, i.e. "effectively never until triggered"; likely used with spawn events) |
+| `DelayMin` | int minutes | start delay; 0 except 44 units with 142 560 (= 99 days, i.e. "effectively never until triggered"; used with spawn events). In a group only the command unit carries it (27/27 delayed groups: stock 8, OAE 1, GWX 18), so the whole group waits with it (Likely); 17 stand-alone units carry it (stock 6, GWX 11). |
 | `ReportPosMin` | int, -1..14800 | Likely: interval in minutes at which the unit's position is reported; -1 = never |
 | `ReportPosProbability` | 0..100 | percent |
 | `RandStartRadius` | float 0..15 | random placement radius at start |
@@ -196,9 +196,23 @@ Keys: `ObjName` (text, the identifier other sections use), `Obj` (kind), `ObjTyp
 
 `ObjType`: 0 (256) primary, 1 (87) secondary, 2 (2) hidden, 3 (30) unknown, per the manual's
 three importance types in the order listed. Evidence for 2: the only `Show` event (Cmd=1 on an
-objective) targets a type-2 objective. 3 is Unknown; 25 of 31 events with `Cmd=5` target type-3
-objectives (see Event). The manual's `TonnageType` (Merchant ... Any) option order is not shown,
-so the mapping of 0/1/2 is unknown.
+objective) targets a type-2 objective. 3: 25 of 31 events with `Cmd=5` (show and complete)
+target type-3 objectives; in the stock convoy mission both type-3 objectives (a troop
+transport, two tankers) are completed only by such events, three alternative events for the
+tankers (two of one tanker class, two of the other, one of each). Reading: an optional bonus
+objective that appears when achieved (Likely; OpenSH shows it when completed). The manual's
+`TonnageType` (Merchant ... Any) option order is not shown; statistically 0 any, 1 merchant,
+2 warship (Likely, `notes/content/game-rules.md`).
+
+`RenownAwarded` (0..7000) is the objective's reward (manual: "Renown Awarded"); OpenSH sums it
+over the completed objectives in the debriefing.
+
+The objective's goal is self-contained (class and count, zone, tonnage), and events can also
+complete an objective: the stock battleship mission completes its "sink a battleship of class A"
+objective when a ship of class B is destroyed (an event), and the flak course's "shoot down 5
+planes" objective names a class count (20) the mission cannot reach, completed by four events
+whose triggers add up to five planes of two classes (5+0, 4+1, 3+2, 2+3). So OpenSH completes an
+objective either way (Likely).
 
 ### [Trigger N]
 
@@ -215,7 +229,14 @@ Keys: `TrigName` (identifier, referenced by events), `Type` (0..5), then:
 
 Type codes follow the manual's list order (Reach Zone, Time, Unit destroyed, Class destroyed,
 Objective, Tonnage) only partly: the key sets prove the mapping 0 zone, 2 objective, 3 unit, 4
-class, 5 tonnage; 1 is Time by elimination. The unit of `Time` (minutes?) is Unknown.
+class, 5 tonnage; 1 is Time by elimination. `Time` reads as minutes since the start (Likely,
+weak: values -5..150, mostly 1..12; the stock air-cover mission launches its air groups at 5;
+`notes/content/game-rules.md`).
+
+`ObjState`: 0 in 66 of 67 triggers. Every event waiting on such a trigger congratulates the
+player or moves the course on (academy courses: "this was the minimum to pass" after the 8000 t
+objective, the next leg's instructions after a zone objective), so 0 = completed (Likely). The
+one -1 is a GWX multiplayer trigger (meaning Unknown; never fires in OpenSH).
 
 ### [Event N]
 
@@ -231,7 +252,17 @@ count equals `TriggersNo` in 268/268 events), then:
 `Cmd` is likely a bit mask matching the manual's check boxes (Show, Fail, Complete): 1 = Show,
 4 = Complete (Cmd=4 events use triggers such as "objective done"), 5 = Show+Complete, 2 would
 be Fail (never seen). For type 2, 1 = Spawn (manual: Spawn, Delete; Delete = 2 presumably).
-How several triggers combine is not visible in the data.
+
+Several triggers: **all** must have fired (Likely, strong). The flak course's four "5 planes"
+events list class triggers whose counts add up to five (5 of A; 4 of A and 1 of B; 3 and 2;
+2 and 3), and the convoy mission's third tanker event pairs "one tanker of class A" with "one
+of class B" beside the events for two of either: as alternatives these only make sense as
+AND. The navigation course chains messages on "zone reached" plus every earlier objective
+completed. Whether an event can run twice is not visible (OpenSH: once).
+
+`Inst` targets (single missions, all sets): 7 stand-alone units, all held back by `DelayMin`;
+23 groups, 19 of them with a held-back command unit and 4 (GWX) with none (the spawn then has
+nothing to do).
 
 ### [EditorParams]
 
@@ -405,13 +436,40 @@ set are the same in all three sets (302/302 files parse with the same rules); th
 `Loadout` (stock 30 units, OAE 1111, GWX 1594), `SecondsUntilReport` (stock 19, OAE 2387, GWX
 3058) and `Loadout` on `RndUnit` (OAE and GWX only) are far more common in the mod sets.
 
+## Mission script survey
+
+Kinds over every single, academy and multiplayer mission (stock 38 files, OAE 12, GWX 231;
+`real_missions_script_kinds`, 2026-12-12). Counts per set S / O / G.
+
+| Kind | S | O | G |
+|------|---|---|---|
+| Trigger 0 reach zone | 12 | 5 | 22 |
+| Trigger 1 time | 2 | 0 | 24 |
+| Trigger 2 objective, state 0 / -1 | 18 / 0 | 10 / 0 | 38 / 1 |
+| Trigger 3 unit destroyed | 20 | 0 | 30 |
+| Trigger 4 class destroyed | 28 | 6 | 39 |
+| Trigger 5 tonnage | 6 | 0 | 29 |
+| Event 0 message | 50 | 14 | 104 |
+| Event 1 objective, Cmd 1 / 4 / 5 | 0 / 12 / 10 | 0 / 0 / 5 | 2 / 11 / 30 |
+| Event 2 instance, Cmd 1 | 8 | 0 | 22 |
+| Objective 0 destroy class, `ObjType` 0 / 1 / 3 | 22 / 12 / 4 | 5 / 1 / 2 | 98 / 41 / 9 |
+| Objective 1 reach zone, `ObjType` 0 / 1 | 12 / 0 | 8 / 0 | 25 / 2 |
+| Objective 2 tonnage, `ObjType` 0 / 1 / 2 / 3 | 8 / 6 / 0 / 0 | 3 / 2 / 0 / 0 | 75 / 23 / 2 / 15 |
+
+Held back (`DelayMin`) units and groups: 14 / 1 / 29. Nine GWX single missions have no
+objective at all. No trigger, event or objective kind outside these occurs.
+
 ## Open questions
 
 - `SeaType` (0/80/150), `CargoExt`/`CargoInt` index tables, `EvolveFromEntryDate` semantics,
   `CrewRating` scale names, unit-type codes (`Type`) -> semantic names, `Category` 0/1/2
   (and -1) in groups.
-- `ObjType` 3; `TonnageType` 0..2 names; `Trigger.Time` unit and absolute vs relative; `Event.Cmd`
-  bit assignments (Fail=2? Delete=2?); how multiple triggers combine.
+- `ObjType` 3 (read as a bonus objective shown when achieved); `TonnageType` 0..2 names;
+  `Trigger.Time` unit and absolute vs relative; `Event.Cmd` Fail=2 and Delete=2 (never in the
+  data); `ObjState` -1 and the value for "failed"; whether events run more than once.
+- 20 GWX references to objectives that do not exist (15 events, 5 triggers): mostly the
+  French and German copies naming the English objective text (e.g. a convoy mission's tanker
+  events); OpenSH lists them and the event never runs.
 - Units of `Radius` (waypoint, zone, `RandStartRadius`), `Spacing`, `Density`, `DelayMin*`.
 - Why 10 GWX multiplayer missions carry `MissionDataType=1`.
 - Which of `Group` or `RndGroup` formations (`ColumnsNo`, `Spacing`, `Escort`) are laid out

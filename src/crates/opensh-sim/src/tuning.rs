@@ -135,6 +135,80 @@ impl SilentSeepage {
     }
 }
 
+/// What the wind allows on the snorkel ([`SnorkelWind::limit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnorkelLimit {
+    /// No limit.
+    Free,
+    /// At most Ahead Slow while snorkelling.
+    Slow,
+    /// The snorkel cannot be used.
+    Closed,
+}
+
+/// Snorkelling limited by the wind (the pack's `hsie.ini` (data), `Val20`/`Val21`: OAE
+/// above 10 m/s at most "slow", above 13 m/s impossible; GWX 10 and 15; the patch's own
+/// defaults 7 and 10). Stock has none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnorkelWind {
+    /// Wind (m/s) above which the boat snorkels at most at Ahead Slow.
+    pub slow: f64,
+    /// Wind (m/s) above which the snorkel cannot be used.
+    pub max: f64,
+}
+
+impl SnorkelWind {
+    /// The limit in `wind` (m/s).
+    pub fn limit(&self, wind: f64) -> SnorkelLimit {
+        if wind > self.max {
+            SnorkelLimit::Closed
+        } else if wind > self.slow {
+            SnorkelLimit::Slow
+        } else {
+            SnorkelLimit::Free
+        }
+    }
+}
+
+/// Diesel damage from running hard (the pack's `hsie.ini` (data), `Val9`..`Val16`, the
+/// same in OAE and GWX): each second the diesels run, one of them is damaged with the chance
+/// `base × factor[n] × s^exponent[n]`, `n` the diesels already damaged (0, 1, 2 or more)
+/// and `s` the engine telegraph's fraction of flank (0..1, our reading of the patch's
+/// "machine telegraph value"); chances below `floor` never damage. Stock has none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DieselOverload {
+    /// Base chance per second (packs 2e-4).
+    pub base: f64,
+    /// Factor by diesels already damaged (packs 1, 4, 8).
+    pub factor: [f64; 3],
+    /// Exponent on the telegraph fraction by diesels already damaged (packs 200, 20, 10).
+    pub exponent: [f64; 3],
+    /// Chances below this never damage (packs 1e-6).
+    pub floor: f64,
+}
+
+impl DieselOverload {
+    /// Chance per second of a diesel failing at telegraph fraction `speed` (0..1) with
+    /// `damaged` diesels already damaged; 0 below the floor.
+    pub fn chance(&self, speed: f64, damaged: usize) -> f64 {
+        let n = damaged.min(2);
+        let p = self.base * self.factor[n] * speed.clamp(0.0, 1.0).powf(self.exponent[n]);
+        if p < self.floor { 0.0 } else { p.min(1.0) }
+    }
+}
+
+/// Bad weather limited in length (the pack's `hsie.ini` (data), `Val22`/`Val23`: fog at most
+/// OAE 1 / GWX 3 weather intervals, a storm at most OAE 3 / GWX 5; the patch's own defaults
+/// 3 and 5). Recorded only: OpenSH keeps the mission's weather fixed (no weather intervals
+/// yet, `documentation/game.md`), so nothing reads it. Stock has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BadWeatherLimit {
+    /// Longest fog, in weather intervals.
+    pub fog_intervals: u32,
+    /// Longest storm, in weather intervals.
+    pub storm_intervals: u32,
+}
+
 /// Everything a data set may tune (module docs). `Default` is stock.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tuning {
@@ -142,10 +216,15 @@ pub struct Tuning {
     pub attention: AttentionCaps,
     /// How long a depth-charge explosion disturbs hydrophone and sonar (s).
     pub disturbance_time: f64,
-    /// Equipment repair times × this (flooding and leak work unchanged).
+    /// Equipment repair times × this (compartment structure, flooding and leak work
+    /// unchanged; the packs' `hsie.ini` `Val1`).
     pub equipment_repair_factor: f64,
-    /// Repair times × this with the realism switch `RealisticRepairTime`.
+    /// Repair times × this with the realism switch `RealisticRepairTime` (2: the owner,
+    /// 2026-12-12).
     pub realistic_repair_factor: f64,
+    /// The damage page's repair estimates are rounded up to whole steps of this many
+    /// seconds (`None`: shown as they are, stock; the packs: one hour).
+    pub repair_estimate_step: Option<f64>,
     /// Torpedo failures.
     pub torpedo: TorpedoTuning,
     /// The player's hydrophone hears nothing while the diesels run on the snorkel.
@@ -154,6 +233,26 @@ pub struct Tuning {
     pub storm_reload: Option<StormReload>,
     /// Water seeps in while rigged for silent running deep (`None`: never, stock).
     pub silent_seepage: Option<SilentSeepage>,
+    /// The periscopes are lowered (and stay down) above this speed through the water (m/s;
+    /// `None`: never, stock).
+    pub periscope_max_speed: Option<f64>,
+    /// Above this speed through the water the periscope view blurs (vibration; m/s;
+    /// `None`: never, stock). A view flag only (`PeriscopeView::blurred`).
+    pub periscope_blur_speed: Option<f64>,
+    /// Visual detection range in full darkness × this, eased to 1 by daylight (1 = stock).
+    pub night_visibility: f64,
+    /// Snorkelling limited by the wind (`None`: never, stock).
+    pub snorkel_wind: Option<SnorkelWind>,
+    /// Diesels damaged by running hard (`None`: never, stock).
+    pub diesel_overload: Option<DieselOverload>,
+    /// Fog and storms limited in length (`None`: never, stock; not used yet).
+    pub bad_weather: Option<BadWeatherLimit>,
+    /// A boat's hull damage in a collision with a ship × this (1 = stock; the pack's
+    /// `hsie.ini` (data), `Val17`: OAE 16, GWX 8).
+    pub boat_collision_factor: f64,
+    /// The air the crew breathes (`supplies::AirModel`: stock CO2; the packs' oxygen with
+    /// bottles).
+    pub air: crate::supplies::AirModel,
 }
 
 impl Default for Tuning {
@@ -163,10 +262,19 @@ impl Default for Tuning {
             disturbance_time: acoustic::DISTURBANCE_TIME,
             equipment_repair_factor: 1.0,
             realistic_repair_factor: repair::REALISTIC_REPAIR,
+            repair_estimate_step: None,
             torpedo: TorpedoTuning::default(),
             hydrophone_deaf_on_snorkel: false,
             storm_reload: None,
             silent_seepage: None,
+            periscope_max_speed: None,
+            periscope_blur_speed: None,
+            night_visibility: 1.0,
+            snorkel_wind: None,
+            diesel_overload: None,
+            bad_weather: None,
+            boat_collision_factor: 1.0,
+            air: crate::supplies::AirModel::default(),
         }
     }
 }
@@ -188,9 +296,51 @@ mod tests {
         assert_eq!(t.attention.enemy_detected, attention::ENEMY_DETECTED);
         assert_eq!(t.disturbance_time, acoustic::DISTURBANCE_TIME);
         assert_eq!(t.equipment_repair_factor, 1.0);
+        assert_eq!(t.realistic_repair_factor, 2.0);
+        assert!(t.repair_estimate_step.is_none());
         assert!(t.torpedo.failure_periods.is_empty() && !t.torpedo.wave_depth_failure);
         assert_eq!(t.torpedo.wave_failure_chance(1.0, 15.0, 0.1), 0.0);
         assert!(t.storm_reload.is_none() && t.silent_seepage.is_none());
+        assert!(t.periscope_max_speed.is_none() && t.periscope_blur_speed.is_none());
+        assert_eq!(t.night_visibility, 1.0);
+        assert_eq!(t.boat_collision_factor, 1.0);
+    }
+
+    #[test]
+    fn snorkel_wind_limits() {
+        let w = SnorkelWind {
+            slow: 10.0,
+            max: 13.0,
+        };
+        assert_eq!(w.limit(0.0), SnorkelLimit::Free);
+        assert_eq!(w.limit(10.0), SnorkelLimit::Free);
+        assert_eq!(w.limit(10.5), SnorkelLimit::Slow);
+        assert_eq!(w.limit(13.0), SnorkelLimit::Slow);
+        assert_eq!(w.limit(13.5), SnorkelLimit::Closed);
+    }
+
+    #[test]
+    fn diesel_overload_chances() {
+        let d = DieselOverload {
+            base: 2e-4,
+            factor: [1.0, 4.0, 8.0],
+            exponent: [200.0, 20.0, 10.0],
+            floor: 1e-6,
+        };
+        // Healthy diesels: only flank risks damage (Full, 0.94, is below the floor).
+        assert!((d.chance(1.0, 0) - 2e-4).abs() < 1e-12);
+        assert_eq!(d.chance(0.94, 0), 0.0);
+        // One damaged: Full and Standard risk it, One-third not.
+        assert!(d.chance(0.94, 1) > 1e-4);
+        assert!(d.chance(0.80, 1) > 1e-6 && d.chance(0.80, 1) < 2e-5);
+        assert_eq!(d.chance(0.57, 1), 0.0);
+        // Two (or more) damaged: Standard often, One-third rarely.
+        assert!(d.chance(0.80, 2) > 1e-4);
+        assert_eq!(d.chance(0.80, 3), d.chance(0.80, 2));
+        assert_eq!(d.chance(0.0, 2), 0.0);
+        assert!(Tuning::default().snorkel_wind.is_none());
+        assert!(Tuning::default().diesel_overload.is_none());
+        assert!(Tuning::default().bad_weather.is_none());
     }
 
     #[test]

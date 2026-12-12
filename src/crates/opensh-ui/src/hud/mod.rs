@@ -314,11 +314,31 @@ struct Items {
     pairs: [(Option<ItemId>, Option<ItemId>); 3],
     silent: Option<ItemId>,
     stealth: Vec<ItemId>,
+    /// The mods' visibility report in the stealth meter's place (`Fog_*` levels): no fog,
+    /// light, medium, medium with high winds, heavy.
+    fog: [Option<ItemId>; 5],
     /// The bottom strip's groups (hidden on screens without it).
     strip: Vec<ItemId>,
     /// Items that show tooltips.
     tooltip_boxes: Vec<ItemId>,
 }
+
+/// A torpedo being dragged on the weapons page.
+#[derive(Debug, Clone, Copy)]
+struct WeaponDrag {
+    group: weapons::WeaponGroup,
+    slot: u8,
+    /// The torpedo's picture (it follows the pointer).
+    pict: ItemId,
+    /// Pointer at the press (screen pixels) and the page's canvas → screen scale.
+    start: (f32, f32),
+    scale: f32,
+    /// Moved far enough to be a drag rather than a click.
+    moved: bool,
+}
+
+/// Pointer travel (screen pixels) that turns a press on a torpedo into a drag.
+const WEAPON_DRAG_START: f32 = 4.0;
 
 /// An ongoing drag on a dial.
 #[derive(Debug, Clone, Copy)]
@@ -363,6 +383,8 @@ pub struct Hud {
     manual_view: Option<pages::Manual>,
     /// The weapons screen (`Page torpedo`).
     weapons_view: weapons::WeaponsPage,
+    /// A torpedo being dragged on it.
+    weapon_drag: Option<WeaponDrag>,
     /// Captain's log: first line shown (`None` = the last page) and (total, visible) lines.
     captains_first: Option<usize>,
     captains_lines: (usize, usize),
@@ -450,6 +472,7 @@ impl Hud {
             popup: None,
             alternative: [false; 3],
             drag: None,
+            weapon_drag: None,
             pressed: None,
             log_first: None,
             log_lines: (0, 0),
@@ -740,6 +763,14 @@ impl Hud {
         show(st, it.x_red, red);
         // Silent running sign and stealth meter (levels listed loudest first).
         show(st, it.silent, model.silent_running);
+        if it.fog.iter().any(Option::is_some) {
+            let shown = fog_level(model.visibility);
+            for (i, f) in it.fog.iter().enumerate() {
+                if let Some(f) = *f {
+                    st.set_visible(f, i == shown);
+                }
+            }
+        }
         let n = it.stealth.len();
         if n > 0 {
             let level = ((1.0 - model.noise.clamp(0.0, 1.0)) * (n - 1) as f32).round() as usize;
@@ -916,13 +947,17 @@ impl Hud {
                     self.drag_moved();
                     return true;
                 }
+                if self.weapon_drag_moved(x, y) {
+                    return true;
+                }
                 hovered.is_some()
             }
             Input::PointerDown { x, y } => {
                 let hit = self.hit(ui, x, y);
                 self.pressed = hit;
                 self.state.pressed = hit;
-                if hit.is_some() {
+                if let Some(h) = hit {
+                    self.weapon_drag_start(ui, h, x, y);
                     return true;
                 }
                 if let Some(dial) = self.dial_at(ui, x, y) {
@@ -949,6 +984,9 @@ impl Hud {
             Input::PointerUp { x, y } => {
                 let pressed = self.pressed.take();
                 self.state.pressed = None;
+                if self.weapon_drag_end(ui, x, y) {
+                    return true;
+                }
                 if let Some(drag) = self.drag.take() {
                     let d = &self.dials[drag.dial];
                     if !d.def.drag || drag.sent != Some(drag.value) {
@@ -1089,6 +1127,97 @@ impl Hud {
             .filter(|p| p.rect.contains(x, y))
             .map(|p| ui.tree.layout.items[p.node].id)
             .find(|id| self.hot.contains_key(id))
+    }
+
+    /// A press on a torpedo of the weapons page may start a drag.
+    fn weapon_drag_start(&mut self, ui: &Ui, hit: ItemId, x: f32, y: f32) {
+        self.weapon_drag = None;
+        let Some(&Hot::Weapon(group, slot)) = self.hot.get(&hit) else {
+            return;
+        };
+        let Some(w) = self.model.weapons.as_ref() else {
+            return;
+        };
+        if group.torpedo(w, usize::from(slot)).is_none() {
+            return;
+        }
+        let Some(pict) = self.weapons_view.pict(group, usize::from(slot)) else {
+            return;
+        };
+        let scale = self
+            .placed
+            .iter()
+            .find(|p| ui.tree.layout.items[p.node].id == hit)
+            .map_or(1.0, |p| p.scale)
+            .max(1e-3);
+        self.weapon_drag = Some(WeaponDrag {
+            group,
+            slot,
+            pict,
+            start: (x, y),
+            scale,
+            moved: false,
+        });
+    }
+
+    /// Moves the dragged torpedo's picture with the pointer; true while a drag runs.
+    fn weapon_drag_moved(&mut self, x: f32, y: f32) -> bool {
+        let Some(mut d) = self.weapon_drag else {
+            return false;
+        };
+        let (dx, dy) = (x - d.start.0, y - d.start.1);
+        d.moved |= dx.hypot(dy) >= WEAPON_DRAG_START;
+        if d.moved {
+            self.state
+                .set_offset(d.pict, Some((dx / d.scale, dy / d.scale)));
+        }
+        self.weapon_drag = Some(d);
+        d.moved
+    }
+
+    /// Drops a dragged torpedo: a drop on another place sends
+    /// [`PageCommand::MoveTorpedo`] (by store places); the picture springs back either way
+    /// (the simulation moves the torpedo). False when no drag ran (a click).
+    fn weapon_drag_end(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        let Some(d) = self.weapon_drag.take() else {
+            return false;
+        };
+        self.state.set_offset(d.pict, None);
+        if !d.moved {
+            return false;
+        }
+        let target = self
+            .placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .map(|p| ui.tree.layout.items[p.node].id)
+            .filter(|&id| id != d.pict)
+            .find_map(|id| match self.hot.get(&id) {
+                Some(&Hot::Weapon(g, s)) => Some((g, s)),
+                _ => None,
+            });
+        if let (Some((g, s)), Some(w)) = (target, self.model.weapons.as_ref()) {
+            let from = d.group.place(w, usize::from(d.slot));
+            let to = g.place(w, usize::from(s));
+            if let (Some(from), Some(to)) = (from, to)
+                && (d.group, from) != (g, to)
+            {
+                self.page_commands.push(PageCommand::MoveTorpedo {
+                    from: (d.group, from as u8),
+                    to: (g, to as u8),
+                });
+            }
+        }
+        true
+    }
+
+    /// The torpedo being dragged on the weapons page: (group, screen slot) and where the
+    /// pointer went down (screen pixels), for tests and headless renders.
+    pub fn weapon_drag(&self) -> Option<(weapons::WeaponGroup, u8, (f32, f32))> {
+        self.weapon_drag
+            .filter(|d| d.moved)
+            .map(|d| (d.group, d.slot, d.start))
     }
 
     /// The draggable dial (one with a command) whose dial face is at a point.
@@ -1493,7 +1622,13 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
         DialKind::Tube => (Some(m.selected_tube as f32 + 1.0), None),
         DialKind::Spread => (tdc.map(|t| t.spread), None),
         DialKind::Fuel => (m.fuel, None),
-        DialKind::Air => (m.compressed_air, None),
+        // A share of the capacity on the dial's own scale (`RealVal`, kg/cm²: stock and
+        // OAE 0–200, GWX 0–205).
+        DialKind::Air => (
+            m.compressed_air
+                .map(|s| s * d.def.values.0.max(d.def.values.1)),
+            None,
+        ),
         DialKind::Battery => (m.battery, None),
         DialKind::Co2 => (m.co2, None),
         DialKind::StraightRun => (
@@ -1725,6 +1860,16 @@ fn bind_layout(
                 group_of(DialKind::Depth, Some(true)),
             ),
         ];
+        // Only groups that share a place alternate: GWX puts the rudder dial beside the
+        // compass (its own place in the strip, both shown in the owner's side-by-side
+        // screenshot with GWX, 2026-12-12).
+        for pair in &mut it.pairs {
+            if let (Some(a), Some(b)) = *pair
+                && !same_place(tree, a, b)
+            {
+                *pair = (None, None);
+            }
+        }
         for (_, id, name) in find::children(tree, fb) {
             if !name.starts_with("toggle") {
                 continue;
@@ -1741,12 +1886,30 @@ fn bind_layout(
             hot.insert(id, Hot::Toggle(i));
         }
     }
-    // Silent running sign, stealth meter.
-    if let Some(bar) = find::node(tree, page, "Group msg top bar") {
+    // Silent running sign, stealth meter (GWX moves both into `Group messages` and renames
+    // the bar group).
+    let bar = find::node(tree, page, "Group msg top bar").unwrap_or(page);
+    {
         it.silent = ["Sillent running", "Silent running"]
             .iter()
             .find_map(|n| find::id(tree, bar, n));
-        if let Some(s) = find::node(tree, bar, "Stealthmeter") {
+        let meter = find::node(tree, bar, "Stealthmeter");
+        // The mods' visibility report: levels named `Fog_*` (OAE adds `;` to the names).
+        let fog_name = |n: &str| n.split(';').next().unwrap_or(n).trim().to_string();
+        if let Some(s) = meter {
+            for (_, id, name) in find::children(tree, s) {
+                let slot = match fog_name(&name).as_str() {
+                    "fog_none" => 0,
+                    "fog_light" => 1,
+                    "fog_medium" => 2,
+                    "fog_medium_high_winds" => 3,
+                    "fog_heavy" => 4,
+                    _ => continue,
+                };
+                it.fog[slot] = Some(id);
+            }
+        }
+        if let Some(s) = meter.filter(|_| it.fog.iter().all(Option::is_none)) {
             // Levels named by the minutes to detection (`3 min - highest` ..
             // `1000 min - lowest`): loudest first. Without numbers (OAE renames them):
             // file order.
@@ -1778,6 +1941,32 @@ fn bind_layout(
     .chain(feedback.map(|n| tree.layout.items[n].id))
     .collect();
     it
+}
+
+/// True if the groups `a` and `b` overlap by more than half of the smaller one's width
+/// (an instrument pair drawn in one place).
+fn same_place(tree: &crate::tree::UiTree, a: ItemId, b: ItemId) -> bool {
+    let rect = |id| tree.node(id).and_then(|n| tree.nodes[n].rect);
+    let (Some(ra), Some(rb)) = (rect(a), rect(b)) else {
+        return true;
+    };
+    let overlap = ra.right().min(rb.right()) - ra.x.max(rb.x);
+    overlap > 0.5 * ra.w.min(rb.w)
+}
+
+/// The visibility report's level for a visibility (metres; unknown: no fog). Bounds
+/// between the ranges GWX's strings 5014–5017 name (no fog; haze 10–14 km; medium fog
+/// 5–7 km; heavy fog 1.5–2.5 km), split halfway (ours). The high-winds variant (same text
+/// in both mods) is not chosen. Levels: 0 no fog, 1 haze, 2 medium, 3 medium with high
+/// winds, 4 heavy.
+pub fn fog_level(visibility: Option<f32>) -> usize {
+    match visibility {
+        None => 0,
+        Some(v) if v >= 14_000.0 => 0,
+        Some(v) if v >= 8_500.0 => 1,
+        Some(v) if v >= 3_750.0 => 2,
+        Some(_) => 4,
+    }
 }
 
 fn is_under(tree: &crate::tree::UiTree, mut n: NodeIndex, ancestor: NodeIndex) -> bool {
@@ -1840,6 +2029,15 @@ mod tests {
         };
         assert_eq!(log_line(&l("WO")), "09:05  WO:  Ship spotted");
         assert_eq!(log_line(&l("")), "09:05  Ship spotted");
+    }
+
+    #[test]
+    fn fog_levels_follow_visibility() {
+        assert_eq!(fog_level(None), 0);
+        assert_eq!(fog_level(Some(20_000.0)), 0);
+        assert_eq!(fog_level(Some(12_000.0)), 1);
+        assert_eq!(fog_level(Some(6_000.0)), 2);
+        assert_eq!(fog_level(Some(2_000.0)), 4);
     }
 
     #[test]

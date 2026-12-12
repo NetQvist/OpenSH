@@ -9,10 +9,10 @@
 //! Quad edges are anti-aliased by pixel coverage. Side areas of centred full-screen pages
 //! are filled by [`extend_edges`] (`DrawCmd::ExtendEdges`).
 
-use opensh_render::RgbaImage;
 use opensh_render::mipmap::MipLevel;
+use opensh_render::{RgbaImage, UiRect};
 
-use crate::assets::TextureStore;
+use crate::assets::{Texture, TextureStore};
 use crate::draw::{DrawCmd, DrawList};
 use crate::tree::Rect;
 
@@ -242,49 +242,117 @@ pub fn draw_into(img: &mut LinearImage, list: &DrawList, textures: &TextureStore
                 if dst.w <= 0.0 || dst.h <= 0.0 || src.w == 0.0 || src.h == 0.0 {
                     continue;
                 }
-                let t = lut.tint(*tint);
-                let (sx, sy) = (src.w / dst.w, src.h / dst.h);
-                let footprint = sx.abs().max(sy.abs());
-                // The sampling window (mirrored sources have negative sizes).
-                let window = Rect::new(
-                    src.x.min(src.x + src.w),
-                    src.y.min(src.y + src.h),
-                    src.w.abs(),
-                    src.h.abs(),
-                );
+                let quad = Quad::new(tex, &lut, *src, *dst, *tint);
                 let draw = |img: &mut LinearImage, x: u32, y: u32, cov: f32, px: f32, py: f32| {
-                    let u = src.x + (px - dst.x) * sx;
-                    let v = src.y + (py - dst.y) * sy;
-                    let s = if footprint <= 1.0 {
-                        sampler(&tex.levels[0], &lut, &window, 1.0).bicubic(u, v)
-                    } else {
-                        let lod = footprint.log2();
-                        let l0 = (lod.floor() as usize).min(tex.levels.len() - 1);
-                        let l1 = (l0 + 1).min(tex.levels.len() - 1);
-                        let f = (lod - l0 as f32).clamp(0.0, 1.0);
-                        let sample = |l: usize| {
-                            let div = (1u32 << l) as f32;
-                            sampler(&tex.levels[l], &lut, &window, div).bilinear(u / div, v / div)
-                        };
-                        let a = sample(l0);
-                        if f > 0.0 && l1 != l0 {
-                            let b = sample(l1);
-                            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * f)
-                        } else {
-                            a
-                        }
-                    };
-                    let px = [
-                        s[0] * t[0] * t[3],
-                        s[1] * t[1] * t[3],
-                        s[2] * t[2] * t[3],
-                        s[3] * t[3],
-                    ];
-                    img.blend(x, y, px, cov);
+                    img.blend(x, y, quad.sample(px, py), cov);
                 };
                 for_pixels(img, dst, clip.as_ref(), draw);
             }
+            DrawCmd::Rotated {
+                texture,
+                src,
+                dst,
+                pivot,
+                degrees,
+                tint,
+                clip,
+            } => {
+                let Some(tex) = textures.get(*texture) else {
+                    continue;
+                };
+                if dst.w <= 0.0 || dst.h <= 0.0 || src.w == 0.0 || src.h == 0.0 {
+                    continue;
+                }
+                let quad = Quad::new(tex, &lut, *src, *dst, *tint);
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let b = opensh_render::ui2d::rotated_bounds(
+                    UiRect::new(dst.x, dst.y, dst.w, dst.h),
+                    *pivot,
+                    *degrees,
+                );
+                let bounds = Rect::new(b.x, b.y, b.w, b.h);
+                // As the GPU pass: the pixel centre turned back into the quad's frame,
+                // sampled there; the coverage of a pixel-sized box there by the quad.
+                let draw = |img: &mut LinearImage, x: u32, y: u32, cov: f32, px: f32, py: f32| {
+                    let [qx, qy] = opensh_render::ui2d::rotate_point([px, py], *pivot, -sin, cos);
+                    let cx = ((qx + 0.5).min(dst.right()) - (qx - 0.5).max(dst.x)).clamp(0.0, 1.0);
+                    let cy = ((qy + 0.5).min(dst.bottom()) - (qy - 0.5).max(dst.y)).clamp(0.0, 1.0);
+                    let cov = cov * cx * cy;
+                    if cov > 0.0 {
+                        img.blend(x, y, quad.sample(qx, qy), cov);
+                    }
+                };
+                for_pixels(img, &bounds, clip.as_ref(), draw);
+            }
         }
+    }
+}
+
+/// One textured quad's sampling: `src` mapped onto `dst`, tinted.
+struct Quad<'a> {
+    tex: &'a Texture,
+    lut: &'a Lut,
+    src: Rect,
+    dst: Rect,
+    /// Texels per pixel.
+    scale: (f32, f32),
+    footprint: f32,
+    /// The sampling window (mirrored sources have negative sizes).
+    window: Rect,
+    tint: Px,
+}
+
+impl<'a> Quad<'a> {
+    fn new(tex: &'a Texture, lut: &'a Lut, src: Rect, dst: Rect, tint: [u8; 4]) -> Quad<'a> {
+        let scale = (src.w / dst.w, src.h / dst.h);
+        Quad {
+            tex,
+            lut,
+            src,
+            dst,
+            scale,
+            footprint: scale.0.abs().max(scale.1.abs()),
+            window: Rect::new(
+                src.x.min(src.x + src.w),
+                src.y.min(src.y + src.h),
+                src.w.abs(),
+                src.h.abs(),
+            ),
+            tint: lut.tint(tint),
+        }
+    }
+
+    /// The tinted, premultiplied sample at the point (`px`, `py`) of `dst`.
+    fn sample(&self, px: f32, py: f32) -> Px {
+        let (tex, lut, window) = (self.tex, self.lut, &self.window);
+        let u = self.src.x + (px - self.dst.x) * self.scale.0;
+        let v = self.src.y + (py - self.dst.y) * self.scale.1;
+        let s = if self.footprint <= 1.0 {
+            sampler(&tex.levels[0], lut, window, 1.0).bicubic(u, v)
+        } else {
+            let lod = self.footprint.log2();
+            let l0 = (lod.floor() as usize).min(tex.levels.len() - 1);
+            let l1 = (l0 + 1).min(tex.levels.len() - 1);
+            let f = (lod - l0 as f32).clamp(0.0, 1.0);
+            let sample = |l: usize| {
+                let div = (1u32 << l) as f32;
+                sampler(&tex.levels[l], lut, window, div).bilinear(u / div, v / div)
+            };
+            let a = sample(l0);
+            if f > 0.0 && l1 != l0 {
+                let b = sample(l1);
+                std::array::from_fn(|i| a[i] + (b[i] - a[i]) * f)
+            } else {
+                a
+            }
+        };
+        let t = self.tint;
+        [
+            s[0] * t[0] * t[3],
+            s[1] * t[1] * t[3],
+            s[2] * t[2] * t[3],
+            s[3] * t[3],
+        ]
     }
 }
 

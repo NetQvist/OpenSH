@@ -65,6 +65,69 @@ pub struct BoatEquipment {
     pub compartments: [CompartmentZone; 8],
 }
 
+/// A boat hull's armour and strength (*data*): the `ArmorLevel` and `Hit_Points` of the
+/// `ColisionableObject` on the root node of the class's `.zon` (Type VIIC: stock 25 and
+/// 250, OAE and GWX 10 and 500) and `[Global Params] Armor Level Factor` of `Zones.cfg`
+/// (4 in all three sets).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullArmour {
+    /// `ArmorLevel`.
+    pub level: f64,
+    /// `Armor Level Factor`.
+    pub factor: f64,
+    /// `Hit_Points` (the hull on the data's damage scale).
+    pub hit_points: f64,
+}
+
+impl HullArmour {
+    /// The least damage effect a hit must have to count against the hull: armour level ×
+    /// factor (the owner, 2026-12-12; stock VIIC 25 × 4 = 100, the packs' 10 × 4 = 40).
+    pub fn threshold(&self) -> f64 {
+        (self.level * self.factor).max(0.0)
+    }
+
+    /// Reads the class model's `ColisionableObject` (`model` = the class's `.dat` path; the
+    /// `.zon` beside it) and the factor from `Zones.cfg`; `None` if the `.zon` has none.
+    pub fn load(vfs: &Vfs, model: &str) -> Option<Self> {
+        use opensh_formats::controllers::{self, Value};
+        use opensh_formats::scene::Scene;
+        let stem = model.rsplit_once('.').map_or(model, |(s, _)| s);
+        let zon = Scene::parse(&vfs.read(&format!("{stem}.zon")).ok()?).ok()?;
+        let dat = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok());
+        let root = stem.rsplit('/').next().unwrap_or(stem);
+        let objects: Vec<_> = zon
+            .controllers
+            .iter()
+            .filter(|c| c.class == "ColisionableObject")
+            .collect();
+        let object = objects
+            .iter()
+            .find(|c| {
+                dat.as_ref()
+                    .and_then(|d| d.name(c.target))
+                    .is_some_and(|n| n.eq_ignore_ascii_case(root))
+            })
+            .or(objects.first())?;
+        let body = controllers::decode(object).ok()?;
+        let tree = body.tree()?;
+        let get = |k: &str| tree.get(k).and_then(Value::as_f32).map(f64::from);
+        let factor = vfs
+            .read(ZONES_CFG)
+            .ok()
+            .and_then(|b| {
+                Ini::parse(&b, Comments::Inline)
+                    .section("Global Params")?
+                    .get_f64("Armor Level Factor")
+            })
+            .unwrap_or(4.0);
+        Some(Self {
+            level: get("ArmorLevel")?,
+            factor,
+            hit_points: get("Hit_Points").filter(|h| *h > 0.0)?,
+        })
+    }
+}
+
 /// The boat compartments ([`BOAT_COMPARTMENTS`] by name) with the `HitPoints`,
 /// `Flotability` and `FloodingTime` of their `Zones.cfg` sections (*data*; stock 200 hit
 /// points each, OAE and GWX 400–450); a value the file lacks (or gives as zero or less;

@@ -79,6 +79,21 @@ for all. Reloads: VII internal 7 / external 2 (data: fore 4 + aft 1 internal = 5
 **agrees**; type II reloads 2 (data) vs manual 3 (IIA) / 2 (IID): IIA differs by one (the data's
 2 = IID). So `ForeResExtra` counts torpedoes beyond the internal rack (Likely).
 
+`ForeResExtra` = the bow room's **extra reserves**: torpedoes stowed under the forward room's
+floor plates, shown on red plates on the weapons page ("Extra Reserves", string 621; label
+`extra reserves` of `Page torpedo`, beside the outer row of the bow reserve columns). Observed
+by an agent playing the original stock game (2026-12-12): they are the last places of the bow
+room's store (VIIC: 4 normal + 2 extra = 6), loaded with the same time and crew; a tube
+reloaded by itself takes the last filled place (so the extra ones first), whatever the type;
+a torpedo taken out of a tube goes to the first free place; the page treats red places like
+any other (swaps, loading, refilling from the deck containers); the yearly entries
+(`ForeResExtra<y><i>`) fill them too (a 1939-41 VIIC leaves with T I in both, the XXI has
+none). The original draws the extra torpedoes among the normal reserves on the page.
+Counts (`ForeResIntern` + `ForeResExtra`, aft, deck fore + aft), stock: II 2+0, 0, 0+0; VIIB
+and VIIC 4+2, 1, 1+1; IX 4+2, 2, 5-8 + 2-4; XXI 17+0, 0, 0+0 (table above). OAE and GWX
+(1941 fits, printed by `opensh-sim/tests/real_weapons_page.rs`): as stock except IXB deck 5+3,
+IXD2 4+4 extra and deck 6+4 (both mods); VIIC 4+2 in all three sets.
+
 Per year Y (`Year<y>=<year>`, `NbYears` rows, 1939..1945; later boats start later):
 - `ForeTube<y><i>`, `AftTube<y><i>`, `ForeResIntern<y><i>`: the torpedo type index (see below) that
   the **default load** puts in each tube/rack for that year (the manual: the basic load is free).
@@ -233,6 +248,6 @@ player's equipment counts, not a rule table. `[COLOR_0..2]`: RGB triplets 255/21
 - Prices: OAE cheapens torpedoes; ammo limits per slot 140 / 220 / 400 / 2000 in both mods.
 
 ## Open questions
-- Meaning of `SS` ammunition, of the per-boat `Renown=2..11` ordinal, `MedalSettings`, `ForeResExtra`.
+- Meaning of `SS` ammunition, of the per-boat `Renown=2..11` ordinal, `MedalSettings`.
 - Whether the price rises 1943 for IXC/40 and IXD2 are intentional.
 - How `Renown<y>` interacts with the year of the career when buying a boat before its `Month/Year`.

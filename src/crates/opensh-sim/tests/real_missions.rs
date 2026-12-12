@@ -364,3 +364,269 @@ fn real_missions_loadouts() {
         );
     }
 }
+
+/// Every playable mission file with a script: single missions, the academy courses and the
+/// multiplayer missions.
+fn scripted_missions(vfs: &Vfs) -> Vec<String> {
+    [
+        "data/SingleMissions",
+        "data/NavalAcademy",
+        "data/MultiMissions",
+    ]
+    .iter()
+    .flat_map(|root| vfs.files_in(root))
+    .filter(|e| e.extension() == "mis")
+    .map(|e| e.path.clone())
+    .collect()
+}
+
+/// Every mission of every set loads with its script; every trigger, objective and event
+/// kind is understood (the only unknown is listed: one multiplayer trigger with
+/// `ObjState=-1`); names that resolve to nothing are listed, not fatal. Prints the kinds
+/// with counts (`notes/formats/mis.md`, "Mission script").
+#[test]
+#[ignore]
+fn real_missions_script_kinds() {
+    use opensh_sim::mission::mis::{EventAction, ObjectiveKind, TriggerKind};
+    for (label, vfs) in data_sets() {
+        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let paths = scripted_missions(&vfs);
+        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unresolved: BTreeMap<String, usize> = BTreeMap::new();
+        let mut dormant = 0;
+        for path in &paths {
+            let f = mis::parse(&vfs.read(path).unwrap()).unwrap();
+            for t in &f.triggers {
+                let k = match &t.kind {
+                    TriggerKind::ReachZone { .. } => "trigger 0 reach zone".to_string(),
+                    TriggerKind::Time { .. } => "trigger 1 time".into(),
+                    TriggerKind::Objective { state, .. } => {
+                        format!("trigger 2 objective state {state}")
+                    }
+                    TriggerKind::UnitDestroyed { .. } => "trigger 3 unit destroyed".into(),
+                    TriggerKind::ClassDestroyed { .. } => "trigger 4 class destroyed".into(),
+                    TriggerKind::Tonnage { .. } => "trigger 5 tonnage".into(),
+                    TriggerKind::Other(c) => format!("trigger {c} unknown"),
+                };
+                *kinds.entry(k).or_default() += 1;
+            }
+            for e in &f.events {
+                let k = match &e.action {
+                    EventAction::Message { .. } => "event 0 message".to_string(),
+                    EventAction::Objective { command, .. } => {
+                        format!("event 1 objective cmd {command}")
+                    }
+                    EventAction::Instance { command, .. } => {
+                        format!("event 2 instance cmd {command}")
+                    }
+                    EventAction::Other(c) => format!("event {c} unknown"),
+                };
+                *kinds.entry(k).or_default() += 1;
+            }
+            for o in &f.objectives {
+                let k = match &o.kind {
+                    ObjectiveKind::DestroyClass { .. } => "objective 0 destroy class",
+                    ObjectiveKind::ReachZone { .. } => "objective 1 reach zone",
+                    ObjectiveKind::SinkTonnage { .. } => "objective 2 tonnage",
+                    ObjectiveKind::Other(_) => "objective unknown",
+                };
+                *kinds
+                    .entry(format!("{k}, type {}", o.importance))
+                    .or_default() += 1;
+            }
+            let s = mission::load_mission_with(&vfs, &catalog, path, 1)
+                .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
+            let script = s.state.mission.as_deref().expect("a mission has a script");
+            dormant += script.dormant.len();
+            for (k, v) in &script.report.unknown_kinds {
+                *unknown.entry(k.clone()).or_default() += v;
+            }
+            for u in &script.report.unresolved {
+                *unresolved.entry(u.clone()).or_default() += 1;
+            }
+        }
+        println!(
+            "{label}: {} missions with scripts; kinds {kinds:#?}",
+            paths.len()
+        );
+        println!("{label}: dormant units/groups {dormant}; unknown {unknown:?}");
+        println!("{label}: unresolved names {unresolved:#?}");
+        assert!(
+            unknown.keys().all(|k| k == "Trigger ObjState=-1"),
+            "{label}: unknown kinds {unknown:?}"
+        );
+    }
+}
+
+/// Explosion hits from the player's torpedo on `target` until it sinks or `limit` seconds
+/// pass; returns the mission events.
+fn torpedo_until_sunk(
+    state: &mut opensh_sim::SimState,
+    target: opensh_sim::UnitId,
+    limit: f64,
+) -> Vec<opensh_sim::SimEvent> {
+    use opensh_sim::{SimEvent, SimEventKind};
+    let player = state.player().unwrap();
+    let mut out = Vec::new();
+    let mut events: Vec<SimEvent> = Vec::new();
+    let end = state.tick.seconds() + limit;
+    while state.tick.seconds() < end && state.units[target.index()].alive {
+        events.clear();
+        if state.tick.0.is_multiple_of(20 * 20) {
+            let body = state.bodies[target.index()];
+            let position = body.position + glam::DVec3::new(0.0, -4.0, 0.0);
+            let tick = state.tick;
+            let torpedo = player;
+            for kind in [
+                SimEventKind::TorpedoFired {
+                    shooter: player,
+                    torpedo,
+                    tube: 0,
+                },
+                SimEventKind::TorpedoHit {
+                    torpedo,
+                    target,
+                    position,
+                },
+                SimEventKind::Explosion {
+                    position,
+                    strength: 2000.0,
+                },
+            ] {
+                events.push(SimEvent { tick, kind });
+            }
+        }
+        opensh_sim::step(state, &[], &mut events);
+        out.extend(events.drain(..).filter(|e| {
+            matches!(
+                e.kind,
+                SimEventKind::ObjectiveChanged { .. }
+                    | SimEventKind::MissionStatusChanged { .. }
+                    | SimEventKind::MissionMessage { .. }
+            )
+        }));
+    }
+    for _ in 0..20 {
+        opensh_sim::step(state, &[], &mut events);
+    }
+    out
+}
+
+/// Two stock-mission games played headless: the battleship mission won by sinking the
+/// objective's battleship with scripted torpedo hits, and lost by the boat being sunk.
+/// Prints the debriefings.
+#[test]
+#[ignore]
+fn real_missions_scripted_win_and_loss() {
+    use opensh_sim::mission::debrief::Debriefing;
+    use opensh_sim::mission::mis::ObjectiveKind;
+    use opensh_sim::mission::script::{EndReason, MissionStatus, ObjectiveStatus};
+    let path = "data/SingleMissions/English/Barham/Barham.mis";
+    let mut played = 0;
+    for (label, vfs) in data_sets() {
+        if !vfs.exists(path) {
+            println!("{label}: no {path}");
+            continue;
+        }
+        // Win.
+        let mut s = mission::load_mission(&vfs, path, 3).unwrap();
+        let script = s.state.mission.as_deref().unwrap();
+        let ObjectiveKind::DestroyClass { class, .. } = script.objectives[0].kind.clone() else {
+            panic!("{label}: the battleship objective")
+        };
+        let target = s
+            .state
+            .ids()
+            .find(|id| s.state.class_of(*id).name.eq_ignore_ascii_case(&class))
+            .expect("the objective's battleship is in the mission");
+        let ev = torpedo_until_sunk(&mut s.state, target, 3600.0);
+        let d = Debriefing::of(&s.state, Some(EndReason::Quit)).unwrap();
+        println!("{label} win:\n{}events {ev:?}", d.to_text());
+        assert_eq!(d.status, MissionStatus::Accomplished, "{label}");
+        assert_eq!(d.objectives[0].status, ObjectiveStatus::Complete);
+        assert!(
+            d.kills.iter().any(|k| k.unit == target),
+            "{label}: credited"
+        );
+        assert!(
+            d.player_tonnage() > 10_000.0,
+            "{label}: a battleship's tons"
+        );
+
+        // Loss.
+        let mut s = mission::load_mission(&vfs, path, 3).unwrap();
+        let player = s.state.player().unwrap();
+        let mut events = Vec::new();
+        let mut n: u32 = 0;
+        while s.state.units[player.index()].alive && n < 20 * 600 {
+            if n.is_multiple_of(200) {
+                let position = s.state.bodies[player.index()].position;
+                events.push(opensh_sim::SimEvent {
+                    tick: s.state.tick,
+                    kind: opensh_sim::SimEventKind::Explosion {
+                        position,
+                        strength: 4000.0,
+                    },
+                });
+            }
+            opensh_sim::step(&mut s.state, &[], &mut events);
+            n += 1;
+        }
+        opensh_sim::step(&mut s.state, &[], &mut events);
+        let d = Debriefing::of(&s.state, None).unwrap();
+        println!(
+            "{label} loss after {:.0} s:\n{}",
+            s.state.tick.seconds(),
+            d.to_text()
+        );
+        assert_eq!(d.status, MissionStatus::BoatLost, "{label}");
+        assert_eq!(d.end, Some(EndReason::BoatLost));
+        played += 1;
+    }
+    if played == 0 {
+        eprintln!("skipped: no data set with the mission");
+    }
+}
+
+/// The stock air-cover mission: its time trigger (5 minutes) spawns the held-back air
+/// groups; the units enter then and not before.
+#[test]
+#[ignore]
+fn real_missions_spawn_event_enters_air_groups() {
+    use opensh_sim::SimEventKind;
+    let path = "data/SingleMissions/English/Malta/Malta.mis";
+    for (label, vfs) in data_sets() {
+        if !vfs.exists(path) {
+            continue;
+        }
+        let mut s = mission::load_mission(&vfs, path, 1).unwrap();
+        let held: usize = s
+            .state
+            .mission
+            .as_deref()
+            .unwrap()
+            .dormant
+            .iter()
+            .map(|d| d.units.len())
+            .sum();
+        assert!(held > 0, "{label}: held-back units");
+        let mut events = Vec::new();
+        let mut entered = Vec::new();
+        for _ in 0..(20 * 60 * 6) {
+            events.clear();
+            opensh_sim::step(&mut s.state, &[], &mut events);
+            for e in &events {
+                if let SimEventKind::MissionUnitsEntered { units } = &e.kind {
+                    entered.push((e.tick.seconds(), units.len()));
+                }
+            }
+        }
+        println!("{label}: {held} units held back; entered {entered:?}");
+        assert!(!entered.is_empty(), "{label}");
+        assert!(
+            entered.iter().all(|(t, _)| (*t - 300.0).abs() < 0.1),
+            "{label}"
+        );
+    }
+}

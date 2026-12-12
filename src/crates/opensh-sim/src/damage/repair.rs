@@ -3,14 +3,18 @@
 //! `notes/content/damage-page.md`).
 //!
 //! Each tick, per location (the eight pressure-hull compartments, the bridge and the two
-//! gun positions): the crew present repairs minor damage on its own, the damage-control
-//! team works where the player sent it or, without an order, where it is needed most.
-//! Leaks are sealed first, then the compartment's structure, then its equipment (most
-//! damaged first). Destroyed equipment (`Destructible` zones at zero health), destroyed
-//! compartments and the hull's integrity are not repaired at sea; nothing is repaired
-//! while rigged for silent running, nor outside the pressure hull while submerged. The
-//! bilge pumps fight the water; their output falls with depth, while the sea comes in
-//! faster the deeper the boat is.
+//! gun positions): the compartment's own crew repairs at a pace proportional to its
+//! strength (`Crew::strength`; unmanned: nothing), the damage-control team adds to it where
+//! the player sent it or, without an order, where it is needed most. Leaks are sealed
+//! first, then the compartment's structure, then its equipment (most damaged first). Every
+//! repair follows one basic pace ([`base_time`], the owner, 2026-12-12), slowed by the
+//! realism switch "Realistic repair time"; the packs' `hsie.ini` factor stretches equipment
+//! repairs only. Destroyed equipment (`Destructible` zones at zero health), destroyed
+//! compartments and the hull's integrity are not repaired at sea (they wait for port);
+//! nothing is repaired while rigged for silent running, nor outside the pressure hull while
+//! submerged. Repairs run on game time (the tick), so time compression speeds them up in
+//! real time. The bilge pumps fight the water; their output falls with depth, while the sea
+//! comes in faster the deeper the boat is.
 
 use super::{
     BoatSystem, LEAK_REPAIR_TIME, LEAK_STOPPED, LOCAL_REPAIR, PUMP_RATE, Row, ZONE_HP_SCALE,
@@ -21,28 +25,62 @@ use crate::event::{SimEvent, SimEventKind};
 use crate::state::{SimState, UnitId};
 use crate::time::DT;
 
-/// Seconds a Normal team needs to repair an item from zero health to whole, per
-/// `TimeRecovery` class (1..3, *data*), without the realism switch "Realistic repair time";
-/// with it (the default of every preset but Easy) × [`REALISTIC_REPAIR`], one minute per
-/// class: a periscope (class 1) in 1 min, a diesel (class 3) in 3 min. Source: mod-pack
-/// documentation (clean-room rewrite, `oae/hsie-patch-v16b1`, `gwx/kc-manual`): stock
-/// equipment repairs take 1–3 minutes even after a direct shell hit, the packs' 60-fold
-/// times turning "a one-minute repair" into an hour; matching the classes 1–3 to those
-/// minutes is our reading (Likely). Observed by an agent playing the original stock game
-/// (2026-12-12): the diesels, the stern torpedo tubes and the tower, damaged by gunfire at
-/// the default realism, were reported repaired within one to two game minutes.
-pub const REPAIR_UNIT: f64 = 20.0;
+/// The basic repair pace (the owner, 2026-12-12): seconds a full fresh compartment crew
+/// needs per whole item of damage (damage share 1) up to [`HEAVY_DAMAGE`], stock data,
+/// "Realistic repair time" off. Every repair (equipment and compartment structure) runs
+/// at this pace; see [`base_time`].
+pub const BASE_PACE: f64 = 150.0;
+/// Damage share beyond which the work is slower: [`HEAVY_PACE`] seconds per whole item.
+pub const HEAVY_DAMAGE: f64 = 0.7;
+/// Seconds per whole item of the damage beyond [`HEAVY_DAMAGE`] (the owner's 2½ min at
+/// 95 %: 105 s + 0.25 × 180 s = 150 s).
+pub const HEAVY_PACE: f64 = 180.0;
 /// Repair times are this many times longer with the realism switch "Realistic repair
-/// time" (the data's description: repair times "increased to more realistic values").
-/// *Guess* (the switch-off time is not documented or observed); stock default of
-/// `tuning::Tuning::realistic_repair_factor`.
-pub const REALISTIC_REPAIR: f64 = 3.0;
-/// Repair class of a compartment's structure (as an item's `TimeRecovery`). *Guess.*
-pub const STRUCTURE_RECOVERY: f64 = 2.0;
-/// Damage share up to which the crew present repairs on its own; beyond it only the
-/// damage-control team makes progress (*data*: the damage page's per-compartment clock is
-/// "damage till 30 %", `notes/content/damage-page.md`; manual: the local crew fixes minor
-/// damage, heavier damage needs the team; the reading is Likely).
+/// time" (the owner, 2026-12-12: it halves the speed; off on Easy, on in the Normal, Hard
+/// and Realistic presets). Stock default of `tuning::Tuning::realistic_repair_factor`.
+pub const REALISTIC_REPAIR: f64 = 2.0;
+/// Extra pace of the damage-control team where it works, on top of the compartment's crew:
+/// a full fresh team adds this many full compartment crews (`Crew::strength` of the team
+/// × this). *Guess* (the owner, 2026-12-12: sending the team speeds a repair up on top of
+/// the crew; how much is not known; the stock team starts empty).
+pub const TEAM_BONUS: f64 = 1.0;
+
+/// Seconds a full fresh compartment crew needs to repair damage share `d` (0..1) to whole
+/// at the basic pace, without the modifiers: 150 s × d + 30 s × max(0, d − 0.7). Fitted to
+/// the owner's times (2026-12-12; stock, realistic repair off): ~15 s at 10 %, ~45 s at
+/// 30 %, ~1¾ min at 70 %, ~2½ min at 95 % (all four exact). Whole (d = 1): 159 s.
+pub fn base_time(d: f64) -> f64 {
+    let d = d.clamp(0.0, 1.0);
+    BASE_PACE * d + (HEAVY_PACE - BASE_PACE) * (d - HEAVY_DAMAGE).max(0.0)
+}
+
+/// Seconds per whole item of damage at damage share `d` (the slope of [`base_time`]).
+pub fn pace_at(d: f64) -> f64 {
+    if d > HEAVY_DAMAGE {
+        HEAVY_PACE
+    } else {
+        BASE_PACE
+    }
+}
+
+/// Speed of the work at a location: the compartment crew's strength plus the team's bonus
+/// when it works there (1 = a full fresh compartment crew; 0 = nobody works).
+pub fn work_speed(crew: f64, team: Option<f64>) -> f64 {
+    crew.max(0.0) + team.map_or(0.0, |t| TEAM_BONUS * t.max(0.0))
+}
+
+/// A repair estimate as the damage page shows it: rounded up to whole `step`s (the packs:
+/// one hour, so even a short job reads one hour), else as is.
+pub fn shown_estimate(seconds: f64, step: Option<f64>) -> f64 {
+    match step.filter(|s| *s > 0.0) {
+        Some(s) => ((seconds / s).ceil().max(1.0)) * s,
+        None => seconds,
+    }
+}
+
+/// Damage share the page's compartment clock counts down to (*data*: "clock damage till
+/// 30 %", `notes/content/damage-page.md`); also the "Light" level's top and the share
+/// beyond which the team goes to a place first.
 pub const LOCAL_LIMIT: f64 = 0.3;
 /// Health at or below which an item does not work (status "Not Working"). *Guess.*
 pub const NOT_WORKING: f64 = 0.3;
@@ -211,9 +249,13 @@ pub struct LocationView {
     pub destroyed: bool,
     /// Men can work in it now.
     pub accessible: bool,
-    /// Seconds until its leaks are sealed and its damage is under 30 % at the current
-    /// work rate (`None`: nothing to do there, or no progress: the team is elsewhere).
+    /// Seconds until its leaks are sealed and its shown damage (`damage`) is down to 30 %
+    /// at the current work rate (the page data's "clock damage till 30 %"; `None`: nothing
+    /// to do there, or no progress).
     pub repair_time: Option<f64>,
+    /// `repair_time` as the page shows it: rounded up to whole
+    /// `tuning::Tuning::repair_estimate_step`s (the packs: hours), else the same.
+    pub estimate: Option<f64>,
     /// Seconds until it is full of water at the current inflow (`None`: not flooding).
     pub flood_time: Option<f64>,
     /// The team works here.
@@ -272,6 +314,9 @@ pub struct BoatDamageView {
     pub inflow: f64,
     /// Flooding the crew cannot stop exceeds the pumps.
     pub uncontrolled: bool,
+    /// The page's repair estimates are rounded up to this many seconds (`None`: shown as
+    /// they are; the packs: 3600).
+    pub estimate_step: Option<f64>,
 }
 
 /// Repair conditions of a boat this tick.
@@ -279,11 +324,21 @@ struct Env {
     silent: bool,
     submerged: bool,
     keel: f64,
+    /// The team's efficiency (`crew::efficiency(Repair)`): where it can go, leak sealing.
     team: f64,
+    /// The compartments' efficiency factors (leak sealing).
     local: [f64; crate::crew::COMPARTMENTS],
+    /// The compartments' crew strength (`Crew::strength`; 1 without a crew model).
+    strength: [f64; crate::crew::COMPARTMENTS],
+    /// The team's strength (`Crew::strength` of the damage-control team; 0 without a crew
+    /// model).
+    team_strength: f64,
+    /// Repair times × this ("Realistic repair time").
     slow: f64,
     /// Equipment repair times × this (`tuning::Tuning::equipment_repair_factor`).
     equipment: f64,
+    /// The page's estimates rounded up to this (`tuning::Tuning::repair_estimate_step`).
+    estimate_step: Option<f64>,
 }
 
 impl Env {
@@ -297,10 +352,16 @@ impl Env {
         let submerged = row.depths.is_some_and(|d| keel > d.surface + 1.0);
         let crew = state.crew.get(id);
         let mut local = [1.0; crate::crew::COMPARTMENTS];
+        let mut strength = [1.0; crate::crew::COMPARTMENTS];
+        let mut team_strength = 0.0;
         if let Some(c) = crew {
             for k in Compartment::ALL {
                 local[k.id()] = c.factor(k);
+                if c.layout.has(k) {
+                    strength[k.id()] = c.strength(k);
+                }
             }
+            team_strength = c.strength(Compartment::DamageControl);
         }
         Self {
             silent,
@@ -308,12 +369,15 @@ impl Env {
             keel,
             team: crate::crew::efficiency(state, id, System::Repair).max(0.0),
             local,
+            strength,
+            team_strength,
             slow: if state.realism.realistic_repair_time {
-                state.tuning.realistic_repair_factor
+                state.tuning.realistic_repair_factor.max(f64::MIN_POSITIVE)
             } else {
                 1.0
             },
             equipment: state.tuning.equipment_repair_factor.max(f64::MIN_POSITIVE),
+            estimate_step: state.tuning.repair_estimate_step,
         }
     }
 
@@ -330,7 +394,7 @@ impl Env {
         }
     }
 
-    /// Work rates at a location: (local crew, team if it is there).
+    /// Leak-sealing rates at a location: (local crew, team if it is there).
     fn power(&self, row: &Row, at: Compartment, team_here: bool) -> (f64, f64) {
         if !self.accessible(row, at) {
             return (0.0, 0.0);
@@ -339,6 +403,31 @@ impl Env {
             LOCAL_REPAIR * self.local[at.id()],
             if team_here { self.team } else { 0.0 },
         )
+    }
+
+    /// Repair speed at a location ([`work_speed`]; 0 where nobody can work).
+    fn speed(&self, row: &Row, at: Compartment, team_here: bool) -> f64 {
+        if !self.accessible(row, at) {
+            return 0.0;
+        }
+        let team = (team_here && self.team > 0.0).then_some(self.team_strength);
+        work_speed(self.strength[at.id()], team)
+    }
+
+    /// Seconds per whole item of damage at share `d` for structure (`equipment` false) or
+    /// equipment, before the crew's speed.
+    fn pace(&self, d: f64, equipment: bool) -> f64 {
+        pace_at(d) * self.slow * if equipment { self.equipment } else { 1.0 }
+    }
+
+    /// Seconds to repair from share `from` to `to` at `speed` (`None`: no progress).
+    fn time(&self, from: f64, to: f64, equipment: bool, speed: f64) -> Option<f64> {
+        (speed > 0.0).then(|| {
+            (base_time(from) - base_time(to.min(from))).max(0.0)
+                * self.slow
+                * if equipment { self.equipment } else { 1.0 }
+                / speed
+        })
     }
 }
 
@@ -467,15 +556,16 @@ pub(super) fn upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent
     }
     let mut team_working = false;
     for &place in &places {
-        let (local, team) = env.power(row, place, at == Some(place));
-        if local <= 0.0 && team <= 0.0 {
-            continue;
-        }
+        let team_here = at == Some(place);
+        let (local, team) = env.power(row, place, team_here);
         let hull = equipment::hull_index(place);
         // Leaks first.
         if let Some(c) = hull
             && row.leak[c] > 0.0
         {
+            if local <= 0.0 && team <= 0.0 {
+                continue;
+            }
             let decay = (-DT * local.max(team) / LEAK_REPAIR_TIME).exp();
             row.leak[c] *= decay;
             team_working |= team > 0.0;
@@ -491,23 +581,20 @@ pub(super) fn upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent
             }
             continue;
         }
-        // Then the structure, then the equipment, most damaged first: the first target
-        // somebody can work on takes the tick.
-        let rate = |share: f64, class: f64| {
-            let p = if share <= LOCAL_LIMIT {
-                local.max(team)
-            } else {
-                team
-            };
-            p / (class * REPAIR_UNIT * env.slow)
-        };
+        // Then the structure, then the equipment, most damaged first, at the basic pace
+        // times the crew's speed (the team on top where it works).
+        let speed = env.speed(row, place, team_here);
+        if speed <= 0.0 {
+            continue;
+        }
+        let team_helps = team_here && env.team > 0.0 && env.team_strength > 0.0;
         if let Some(c) = hull.filter(|&c| !row.destroyed[c]) {
             let share = structure_share(row, c);
-            let r = rate(share, STRUCTURE_RECOVERY);
-            if share > 0.0 && r > 0.0 {
+            if share > 0.0 {
                 let cap = row.zone(c).hit_points * ZONE_HP_SCALE;
-                row.zone_damage[c] = (row.zone_damage[c] - r * DT * cap).max(0.0);
-                team_working |= team > 0.0;
+                let step = speed * DT / env.pace(share, false);
+                row.zone_damage[c] = (row.zone_damage[c] - step * cap).max(0.0);
+                team_working |= team_helps;
                 if row.zone_damage[c] <= 0.0 {
                     events.push(SimEvent {
                         tick,
@@ -520,28 +607,21 @@ pub(super) fn upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent
                 continue;
             }
         }
-        let mut items: Vec<usize> = (0..row.equipment.len())
+        let worst = (0..row.equipment.len())
             .filter(|&k| {
                 row.equipment[k].location == place
                     && !row.item_destroyed[k]
                     && row.item_damage[k] > 0.0
             })
-            .collect();
-        items.sort_by(|&a, &b| item_share(row, b).total_cmp(&item_share(row, a)));
-        for k in items {
+            // The most damaged; the first in data order among equals.
+            .min_by(|&a, &b| item_share(row, b).total_cmp(&item_share(row, a)));
+        if let Some(k) = worst {
             let share = item_share(row, k);
-            let r = rate(
-                share,
-                f64::from(row.equipment[k].recovery.max(1)) * env.equipment,
-            );
-            if r <= 0.0 {
-                continue;
-            }
             let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
-            row.item_damage[k] = (row.item_damage[k] - r * DT * cap).max(0.0);
-            team_working |= team > 0.0;
+            let step = speed * DT / env.pace(share, true);
+            row.item_damage[k] = (row.item_damage[k] - step * cap).max(0.0);
+            team_working |= team_helps;
             super::report_item(row, id, k, tick, events);
-            break;
         }
     }
     if let Some(crew) = state.crew.get_mut(id) {
@@ -621,7 +701,9 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
         .into_iter()
         .map(|place| {
             let hull_index = equipment::hull_index(place);
-            let (local, team) = env.power(row, place, at == Some(place));
+            let team_here = at == Some(place);
+            let (local, team) = env.power(row, place, team_here);
+            let speed = env.speed(row, place, team_here);
             let items: Vec<usize> = (0..row.equipment.len())
                 .filter(|&k| row.equipment[k].location == place)
                 .collect();
@@ -651,14 +733,12 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 } else {
                     Some(0.0)
                 };
-                let above =
-                    hull_index.map_or(0.0, |c| (structure_share(row, c) - LOCAL_LIMIT).max(0.0));
-                let structure = if above > 0.0 {
-                    (team > 0.0).then(|| above * STRUCTURE_RECOVERY * REPAIR_UNIT * env.slow / team)
-                } else {
-                    Some(0.0)
-                };
-                match (sealing, structure) {
+                let structure = hull_index.map_or(0.0, |c| structure_share(row, c));
+                let shares: Vec<(f64, bool)> = items
+                    .iter()
+                    .map(|&k| (item_share(row, k), row.item_destroyed[k]))
+                    .collect();
+                match (sealing, clock_work(&env, structure, &shares, speed)) {
                     (Some(a), Some(b)) if a + b > 0.0 => Some(a + b),
                     _ => None,
                 }
@@ -678,8 +758,9 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 destroyed,
                 accessible,
                 repair_time,
+                estimate: repair_time.map(|t| shown_estimate(t, env.estimate_step)),
                 flood_time,
-                team: at == Some(place),
+                team: team_here,
             }
         })
         .collect();
@@ -691,12 +772,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
             let share = item_share(row, k);
             let health = 1.0 - share;
             let destroyed = row.item_destroyed[k];
-            let (local, team) = env.power(row, e.location, at == Some(e.location));
-            let p = if share <= LOCAL_LIMIT {
-                local.max(team)
-            } else {
-                team
-            };
+            let speed = env.speed(row, e.location, at == Some(e.location));
             EquipmentView {
                 slot: e.slot,
                 name: e.name.clone(),
@@ -705,10 +781,11 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 health,
                 status: SystemStatus::of(health, destroyed),
                 system: e.system,
-                repair_time: (!destroyed && share > 0.0 && p > 0.0).then(|| {
-                    share * f64::from(e.recovery.max(1)) * REPAIR_UNIT * env.slow * env.equipment
-                        / p
-                }),
+                repair_time: if destroyed || share <= 0.0 {
+                    None
+                } else {
+                    env.time(share, 0.0, true, speed)
+                },
             }
         })
         .collect();
@@ -730,7 +807,40 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
         pump_capacity: pump_capacity(env.keel, state.damage.system_health(id, BoatSystem::Pumps)),
         inflow,
         uncontrolled: row.repair.uncontrolled,
+        estimate_step: env.estimate_step,
     })
+}
+
+/// Work seconds (after the leaks) until a location's shown damage, the larger of its
+/// structure share and the mean share of its equipment, is down to [`LOCAL_LIMIT`], the
+/// crew working as in [`upkeep`]: the structure to whole first, then the items, most
+/// damaged first (`None`: no progress, or destroyed items keep the mean above it).
+fn clock_work(env: &Env, structure: f64, items: &[(f64, bool)], speed: f64) -> Option<f64> {
+    let n = items.len() as f64;
+    let sum: f64 = items.iter().map(|i| i.0).sum();
+    let mean_ok = items.is_empty() || sum <= LOCAL_LIMIT * n;
+    if structure <= LOCAL_LIMIT && mean_ok {
+        return Some(0.0);
+    }
+    if mean_ok {
+        return env.time(structure, LOCAL_LIMIT, false, speed);
+    }
+    let mut t = env.time(structure, 0.0, false, speed)?;
+    let mut excess = sum - LOCAL_LIMIT * n;
+    let mut work: Vec<f64> = items
+        .iter()
+        .filter(|i| !i.1 && i.0 > 0.0)
+        .map(|i| i.0)
+        .collect();
+    work.sort_by(|a, b| b.total_cmp(a));
+    for d in work {
+        if d >= excess {
+            return Some(t + env.time(d, d - excess, true, speed)?);
+        }
+        t += env.time(d, 0.0, true, speed)?;
+        excess -= d;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -749,6 +859,43 @@ mod tests {
         assert_eq!(SystemStatus::of(1.0, false), SystemStatus::Functional);
         assert_eq!(SystemStatus::of(0.2, false), SystemStatus::NotWorking);
         assert_eq!(SystemStatus::of(0.0, true).string(), 559);
+    }
+
+    /// The owner's table (2026-12-12): ~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %,
+    /// ~2½ min at 95 % for a full fresh crew, stock, realistic repair off.
+    #[test]
+    fn the_basic_pace_hits_the_owners_table() {
+        for (d, t) in [(0.1, 15.0), (0.3, 45.0), (0.7, 105.0), (0.95, 150.0)] {
+            assert!((base_time(d) - t).abs() < 1e-9, "{d}: {}", base_time(d));
+        }
+        assert!((base_time(1.0) - 159.0).abs() < 1e-9);
+        assert_eq!(base_time(0.0), 0.0);
+        // Not linear: the last stretch of a wrecked item is slower.
+        assert!(pace_at(0.9) > pace_at(0.5));
+        // Realistic repair halves the speed: the packs' table, realistic off and on.
+        for (d, off) in [(0.1, 15.0), (0.3, 45.0), (0.7, 105.0), (0.95, 150.0)] {
+            let pack = base_time(d) * 60.0;
+            assert!((pack - off * 60.0).abs() < 1e-6);
+            assert!((pack * REALISTIC_REPAIR - off * 120.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn the_crew_and_the_team_set_the_speed() {
+        assert_eq!(work_speed(1.0, None), 1.0);
+        assert_eq!(work_speed(0.0, None), 0.0);
+        assert!((1.0 / work_speed(2.0 / 3.0, None) - 1.5).abs() < 1e-12);
+        assert!((1.0 / work_speed(1.0 / 3.0, None) - 3.0).abs() < 1e-12);
+        assert!(work_speed(1.0, Some(1.0)) > work_speed(1.0, None));
+        assert!(work_speed(0.0, Some(1.0)) > 0.0);
+    }
+
+    #[test]
+    fn pack_estimates_round_up_to_whole_hours() {
+        assert_eq!(shown_estimate(1.0, Some(3600.0)), 3600.0);
+        assert_eq!(shown_estimate(3600.0, Some(3600.0)), 3600.0);
+        assert_eq!(shown_estimate(9000.0, Some(3600.0)), 10_800.0);
+        assert_eq!(shown_estimate(75.0, None), 75.0);
     }
 
     #[test]

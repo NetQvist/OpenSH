@@ -66,7 +66,7 @@ fn cruising() -> HudModel {
         periscope_depth: 11.0,
         battery: Some(1.0),
         fuel: Some(0.8),
-        compressed_air: Some(190.0),
+        compressed_air: Some(0.95),
         co2: Some(0.05),
         noise: 0.2,
         tubes: tubes(4, 1, &[], &[]),
@@ -724,5 +724,242 @@ fn crop(
         width: w,
         height: h,
         pixels,
+    }
+}
+
+/// The contact dialog as the data draws it (all three sets): the dark panel over the whole
+/// `Message box`, the title in opaque white, the three answer lines and the tick box in
+/// their opaque state colours (grey, white under the pointer), and a click answering.
+#[test]
+#[ignore]
+fn real_ui_hud_spotting_dialog() {
+    use opensh_ui::draw::DrawCmd;
+    use opensh_ui::hud::{SpottedKind, SpottingAnswer, SpottingChoice};
+    use opensh_ui::tree::Rect;
+
+    let inside = |r: Rect, o: Rect| {
+        r.x >= o.x - 1.0
+            && r.y >= o.y - 1.0
+            && r.x + r.w <= o.x + o.w + 1.0
+            && r.y + r.h <= o.y + o.h + 1.0
+    };
+    // Tints of the small visible (glyph) images drawn inside `r` (the title's scroll-text
+    // frame is drawn fully transparent).
+    let glyphs = |list: &opensh_ui::draw::DrawList, r: Rect| -> Vec<[u8; 4]> {
+        list.cmds
+            .iter()
+            .filter_map(|c| match c {
+                DrawCmd::Image { dst, tint, .. }
+                    if tint[3] > 0
+                        && dst.w < r.w * 0.5
+                        && dst.h <= r.h + 1.0
+                        && inside(*dst, r) =>
+                {
+                    Some(*tint)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    for mut run in runs() {
+        let label = run.label;
+        let mut m = cruising();
+        m.station = Station::AttackPeriscope;
+        run.hud.update(&run.ui, &m);
+        run.hud.show_spotting(&run.ui, SpottedKind::Merchant);
+        let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+        let rect = |run: &Run, name: &str| {
+            let id = run.hud.item_named(&run.ui, name).expect(name);
+            run.hud.item_rect(&run.ui, id).expect("placed")
+        };
+        let bx = rect(&run, "Message box");
+        let panel = list.cmds.iter().any(|c| {
+            matches!(c, DrawCmd::Image { dst, tint, .. }
+                if (dst.w - bx.w).abs() < 1.0 && (dst.h - bx.h).abs() < 1.0
+                    && (dst.x - bx.x).abs() < 1.0 && tint[3] == 255)
+        });
+        assert!(panel, "[{label}] panel over the whole box {bx:?}");
+        let title = glyphs(&list, rect(&run, "Message"));
+        assert!(!title.is_empty(), "[{label}] title drawn");
+        assert!(
+            title.iter().all(|t| *t == [255; 4]),
+            "[{label}] title {title:?}"
+        );
+        for line in ["Engage", "Maintain orders", "Dive"] {
+            let t = glyphs(&list, rect(&run, line));
+            assert!(!t.is_empty(), "[{label}] {line} drawn");
+            assert!(
+                t.iter().all(|t| t[3] == 255 && t[0] >= 0xAA),
+                "[{label}] {line} {t:?}"
+            );
+        }
+        let check = glyphs(&list, rect(&run, "Always"));
+        assert!(
+            check.iter().any(|t| t[3] == 255),
+            "[{label}] tick box label"
+        );
+
+        // Under the pointer the line turns white; a click answers.
+        let e = rect(&run, "Engage");
+        let (x, y) = (e.x + e.w * 0.5, e.y + e.h * 0.5);
+        run.input(Input::PointerMoved { x, y });
+        let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+        let hot = glyphs(&list, e);
+        assert!(
+            hot.iter().all(|t| *t == [255; 4]),
+            "[{label}] hover {hot:?}"
+        );
+        run.input(Input::PointerDown { x, y });
+        run.input(Input::PointerUp { x, y });
+        assert_eq!(
+            run.hud.take_spotting_answers(),
+            vec![SpottingAnswer {
+                kind: SpottedKind::Merchant,
+                choice: SpottingChoice::Engage,
+                set_default: false,
+            }],
+            "[{label}] answer"
+        );
+        println!("[{label}] contact dialog ok, box {bx:?}");
+    }
+}
+
+/// The quick-control dials on the bridge and in the command room at 1280x720 and at a very
+/// wide 2576x1040 (the owner's side-by-side screenshot with GWX, 2026-12-12): every dial
+/// kind of the strip shows a lit face (GWX: the `Dials switch` picture under the needles),
+/// the strip has no opaque black panel (GWX's `BarBkgrTransp` backings are transparent),
+/// and the strip keeps its canvas proportions (GWX: the dials and the time box sit at the
+/// centred canvas's offset, the chart tabs at the right edge). Stills in
+/// `tools/local/game/gwx-hud/<set>-<station>-<w>x<h>.png`.
+#[test]
+#[ignore]
+fn real_ui_hud_strip_dials_wide() {
+    let bg = [40u8, 60, 72, 255];
+    for mut run in runs() {
+        let label = run.label;
+        for (w, h) in [(1280u32, 720u32), (2576, 1040)] {
+            for station in [Station::Bridge, Station::CommandRoom] {
+                let mut m = cruising();
+                m.station = station;
+                run.hud.update(&run.ui, &m);
+                let list = run.hud.draw(&mut run.ui, Viewport::new(w, h));
+                let img = raster::rasterize(&list, &run.ui.textures, w, h, bg);
+                let dir = data::repo_root().join("tools/local/game/gwx-hud");
+                std::fs::create_dir_all(&dir).expect("output folder");
+                let name = format!("{label}-{station:?}-{w}x{h}.png").to_ascii_lowercase();
+                opensh_app::image_io::save_image(&dir.join(name), &img).expect("still");
+                let px = |x: f32, y: f32| -> [u8; 4] {
+                    let (x, y) = (
+                        (x as u32).min(img.width - 1),
+                        (y as u32).min(img.height - 1),
+                    );
+                    let o = ((y * img.width + x) * 4) as usize;
+                    [
+                        img.pixels[o],
+                        img.pixels[o + 1],
+                        img.pixels[o + 2],
+                        img.pixels[o + 3],
+                    ]
+                };
+                let lum = |p: [u8; 4]| (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3;
+                let mut strip: Option<(f32, f32, f32, f32)> = None;
+                let mut kinds = Vec::new();
+                for kind in [
+                    DialKind::Throttle,
+                    DialKind::Rudder,
+                    DialKind::Compass,
+                    DialKind::Depth,
+                ] {
+                    for needle in run.hud.dial_needles(&run.ui, kind) {
+                        let r = run.hud.item_rect(&run.ui, needle).expect("drawn");
+                        if r.y < h as f32 * 0.5 || r.y + r.h * 0.5 > h as f32 {
+                            continue; // pop-up gauges or slid-away panels, not the strip
+                        }
+                        let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+                        let rad = r.w.max(r.h) * 0.4;
+                        let (mut lit, mut n) = (0, 0);
+                        for i in 0..24 {
+                            for k in 1..=4 {
+                                let a = i as f32 * std::f32::consts::TAU / 24.0;
+                                let d = rad * k as f32 / 4.0;
+                                n += 1;
+                                if lum(px(cx + a.sin() * d, cy - a.cos() * d)) > 70 {
+                                    lit += 1;
+                                }
+                            }
+                        }
+                        let share = lit as f32 / n as f32;
+                        println!(
+                            "[{label}] {w}x{h} {station:?} {kind:?} at {cx:.0},{cy:.0}: lit {share:.2}"
+                        );
+                        assert!(
+                            share > 0.4,
+                            "[{label}] {w}x{h} {station:?} {kind:?} face dark ({share:.2})"
+                        );
+                        kinds.push(kind);
+                        let s = strip.get_or_insert((cx, cx, cy, rad));
+                        s.0 = s.0.min(cx);
+                        s.1 = s.1.max(cx);
+                    }
+                }
+                let Some((x0, x1, y, _)) = strip else {
+                    panic!("[{label}] {w}x{h} {station:?}: no strip dials");
+                };
+                // Opaque black: the row through the dial centres, dial to dial.
+                let (mut black, mut n) = (0, 0);
+                let mut x = x0;
+                while x <= x1 {
+                    n += 1;
+                    if lum(px(x, y)) < 6 {
+                        black += 1;
+                    }
+                    x += 1.0;
+                }
+                let share = black as f32 / n.max(1) as f32;
+                println!("[{label}] {w}x{h} {station:?}: black between dials {share:.2}");
+                assert!(
+                    share < 0.15,
+                    "[{label}] {w}x{h} {station:?}: opaque black behind the dials ({share:.2})"
+                );
+                if label == "gwx" {
+                    // GWX shows all four (the rudder beside the compass, not instead).
+                    for k in [
+                        DialKind::Throttle,
+                        DialKind::Rudder,
+                        DialKind::Compass,
+                        DialKind::Depth,
+                    ] {
+                        assert!(kinds.contains(&k), "[gwx] {w}x{h} {station:?}: no {k:?}");
+                    }
+                    // The visibility report shows one line (no fog without a weather value).
+                    let none = run.hud.item_named(&run.ui, "Fog_None").expect("report");
+                    let heavy = run.hud.item_named(&run.ui, "Fog_Heavy").expect("report");
+                    assert!(
+                        run.hud.item_rect(&run.ui, none).is_some(),
+                        "[gwx] no fog shown"
+                    );
+                    assert!(
+                        run.hud.item_rect(&run.ui, heavy).is_none(),
+                        "[gwx] one line"
+                    );
+                }
+                if label == "gwx" && w == 2576 {
+                    // Centred canvas: telegraph to depth gauge keep their canvas spacing
+                    // (canvas 951 → 1583 at scale 1040/1080) and the strip is centred.
+                    let s = h as f32 / 1080.0;
+                    let off = (w as f32 - 1920.0 * s) * 0.5;
+                    assert!(
+                        x0 > off + 900.0 * s && x1 < off + 1800.0 * s,
+                        "[gwx] strip at {x0:.0}..{x1:.0}, canvas offset {off:.0}"
+                    );
+                    let tabs = run.hud.item_named(&run.ui, "Flaggen").expect("chart tab");
+                    let r = run.hud.item_rect(&run.ui, tabs).expect("tab drawn");
+                    assert!(
+                        (r.x - (w as f32 - 60.0 * s)).abs() < 2.0,
+                        "[gwx] chart tab at the right edge: {r:?}"
+                    );
+                }
+            }
+        }
     }
 }

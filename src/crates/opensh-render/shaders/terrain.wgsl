@@ -32,6 +32,8 @@ struct Terrain {
 @group(1) @binding(1) var layers: texture_2d_array<f32>;
 @group(1) @binding(2) var layer_samp: sampler;
 
+// Share of the ground colour replaced by its grey on the sea floor (OpenSH choice).
+const SEABED_GREY: f32 = 0.8;
 const AERIAL_STEPS: u32 = 8u;
 // Micro detail: our addition for close views, the detail layer at this many repeats per
 // ground repeat, faded out beyond MICRO_FADE metres.
@@ -155,6 +157,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     // Wet ground just above the waterline is darker; so is ground in the rain.
     albedo *= mix(0.6, 1.0, clamp(height, 0.0, 1.0)) * (1.0 - 0.4 * wx_wetness(n));
+    // The sea floor is grey silt rather than the land's ground colour: below 1 m the
+    // albedo fades to its luminance by SEABED_GREY over 5 m (the original's floor is grey
+    // under the water's tint; the owner's side-by-side screenshot, 2026-12-12).
+    let silt = SEABED_GREY * clamp((-height - 1.0) / 5.0, 0.0, 1.0);
+    albedo = mix(albedo, vec3<f32>(luminance(albedo)), silt);
     albedo = clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0));
 
     let v = -in.rel / dist;

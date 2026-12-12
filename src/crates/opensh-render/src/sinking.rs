@@ -41,8 +41,10 @@ pub const MAX_SHIP_LIGHTS: usize = 8;
 pub const MAX_WET_BOXES: usize = 8;
 /// Most sea-surface patches (waterline foam, boils, slicks) per frame.
 pub const MAX_PATCHES: usize = 24;
+/// A sinking hull's fire this far under the water (m) still burns at the waterline.
+pub const FIRE_AT_WATERLINE: f32 = 6.0;
 /// Most fire spots used per ship.
-pub const MAX_FIRES_PER_SHIP: usize = 4;
+pub const MAX_FIRES_PER_SHIP: usize = 6;
 
 /// How a ship is lost (the simulation's loss mode, `documentation/simulation.md`, "Damage").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -770,10 +772,16 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
         }
         // Fires: above the water they burn, light and soot; under it they go out.
         for (j, f) in ship.fires.iter().enumerate() {
-            let pos = v.part_pose(f.position.z).transform_point3(f.position);
+            let mut pos = v.part_pose(f.position.z).transform_point3(f.position);
             let height = pos.y - sea_level;
             if height < 0.3 {
-                continue;
+                // A sinking hull's fire just gone under burns on at the waterline beside
+                // it (*guess*, the observed C2's fire on the water by her overturned half,
+                // `notes/observed/sinking.md`); deeper it is out.
+                if !sinking || height < -FIRE_AT_WATERLINE {
+                    continue;
+                }
+                pos.y = sea_level + 0.3;
             }
             let size = f.size * f.intensity.clamp(0.0, 1.0).sqrt();
             d.smoke.push(SmokeEmitter {
@@ -1041,19 +1049,29 @@ mod tests {
         assert!(d.patches.iter().any(|p| p.kind == PatchKind::Oil));
         assert!(!d.patches.iter().any(|p| p.kind == PatchKind::Waterline));
         assert!(d.particles.is_empty());
-        // Sinking, deck under at the fire: it goes out; foam rings the waterline.
-        let low = Mat4::from_translation(Vec3::new(0.0, -4.0, 0.0));
-        let sinking = ShipVisual {
-            fires: &fires,
-            ..ship(Some(ShipLoss::Founder), 200.0, low)
+        // Sinking, the fire just under: it burns on at the waterline; far under it is
+        // out; foam rings the waterline.
+        let sinking_at = |y: f32| {
+            let s = ShipVisual {
+                fires: &fires,
+                ..ship(
+                    Some(ShipLoss::Founder),
+                    200.0,
+                    Mat4::from_translation(Vec3::Y * y),
+                )
+            };
+            let st = ShipsState::from_frame(&ShipsFrame {
+                time: 3.0,
+                wind: Vec3::ZERO,
+                ships: &[s],
+            });
+            derive(&st, 0.0, Vec3::ZERO)
         };
-        let st = ShipsState::from_frame(&ShipsFrame {
-            time: 3.0,
-            wind: Vec3::ZERO,
-            ships: &[sinking],
-        });
-        let d = derive(&st, 0.0, Vec3::ZERO);
-        assert!(d.smoke.is_empty() && d.lights.is_empty());
+        let deep_fire = sinking_at(-12.0);
+        assert!(deep_fire.smoke.is_empty() && deep_fire.lights.is_empty());
+        let d = sinking_at(-4.0);
+        assert_eq!(d.smoke.len(), 1);
+        assert!((d.smoke[0].position.y - 0.3).abs() < 1e-4);
         assert!(d.patches.iter().any(|p| p.kind == PatchKind::Waterline));
         assert!(
             d.particles

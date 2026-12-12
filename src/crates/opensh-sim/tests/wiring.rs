@@ -116,9 +116,10 @@ fn fit() -> SubmarineFit {
         aft_reserve: vec![0],
         fore_external: vec![],
         aft_external: vec![],
-        fore_reload_seconds: 600.0,
-        aft_reload_seconds: 600.0,
-        transfer_seconds: 3960.0,
+        fore_reload_seconds: 400.0,
+        aft_reload_seconds: 400.0,
+        transfer_seconds: 396.0,
+        slots: Default::default(),
     }
 }
 
@@ -255,6 +256,12 @@ fn engines_need_their_crew_and_machinery() {
     w.crew_order(CrewCommand::ToQuarters(Compartment::DieselEngines));
     let unmanned = surface_speed(&mut w);
     let mut w = World::new(true, 0.0, 30_000.0);
+    // The packs' slow equipment repairs keep the diesels damaged through the run (at the
+    // stock pace the engine room repairs them within it, `damage::repair`).
+    w.state.set_tuning(opensh_sim::tuning::Tuning {
+        equipment_repair_factor: 60.0,
+        ..Default::default()
+    });
     w.state
         .damage
         .set_system_health(w.boat, BoatSystem::Diesels, 0.5);
@@ -342,10 +349,10 @@ fn fire_tube(w: &mut World, tube: u8) {
 
 #[test]
 fn reload_runs_at_the_torpedo_rooms_rate_and_reports_the_tube() {
-    // Normal crew with realistic reload on: 600 s (`weapons::start_reload`; with it off
-    // the quick, observed time applies); the event comes once.
+    // Normal crew (2/3 of the fresh speed): 400 s of fresh work take 600 s; the event comes
+    // once.
     let mut w = World::new(true, 0.0, 30_000.0);
-    w.state.realism.realistic_reload = true;
+    w.state.realism.realistic_reload = false;
     fire_tube(&mut w, 0);
     w.run(599.0);
     assert!(w.view().tubes[0].loaded.is_none());
@@ -365,14 +372,14 @@ fn reload_runs_at_the_torpedo_rooms_rate_and_reports_the_tube() {
 
     // Empty bow room: the reload stops; the stern room still works.
     let mut w = World::new(true, 0.0, 30_000.0);
-    w.state.realism.realistic_reload = true;
+    w.state.realism.realistic_reload = false;
     w.crew_order(CrewCommand::ToQuarters(Compartment::BowTorpedo));
     fire_tube(&mut w, 0);
     fire_tube(&mut w, 4);
     w.run(300.0);
     let tubes = w.view().tubes;
     assert!(tubes[0].reload_stopped && tubes[0].loaded.is_none());
-    assert_eq!(tubes[0].reload_seconds, 600.0, "{:?}", tubes[0]);
+    assert_eq!(tubes[0].reload_seconds, 400.0, "{:?}", tubes[0]);
     assert!(!tubes[4].reload_stopped);
     assert!(
         (tubes[4].reload_seconds - 299.95).abs() < 0.01,
@@ -384,7 +391,7 @@ fn reload_runs_at_the_torpedo_rooms_rate_and_reports_the_tube() {
     // team repairs them meanwhile (`damage::repair`, within minutes at stock), so the reload
     // ends between the two, close to the undamaged time.
     let mut w = World::new(true, 0.0, 30_000.0);
-    w.state.realism.realistic_reload = true;
+    w.state.realism.realistic_reload = false;
     w.state
         .damage
         .set_system_health(w.boat, BoatSystem::BowTubes, 0.5);

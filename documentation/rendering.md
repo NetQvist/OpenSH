@@ -52,6 +52,7 @@ GPU side (`Renderer`):
 | `set_exposure_settings(ExposureSettings)` / `exposure_settings()` | Manual or auto exposure and its tuning ("Exposure"); default `ExposureSettings::AUTO`. |
 | `reset_exposure()` / `read_exposure()` | Forget the adapted exposure (next frame snaps, e.g. after a cut); blocking readback of the exposure state (tests, tools; not per frame). |
 | `add_mesh / add_texture / add_material` → handle | Retained uploads; generational handles (`MeshHandle`, `TextureHandle`, `MaterialHandle`) detect stale use. |
+| `write_mesh(handle, &MeshData)` → bool | Rewrites an uploaded mesh's vertices (same vertex count; animated crew bodies and faces). |
 | `remove_*`, `release_scene` | Free resources (slots are reused; textures stay alive while a material uses them). |
 | `upload_scene(&SceneDesc)` → `UploadedScene` | Validates and uploads a whole scene; keeps handles, instances, lighting, bounds. |
 | `SceneUpload::prepare(SceneDesc)` (worker, no GPU) → `step_scene_upload(&mut up, budget)` → `(Option<UploadedScene>, UploadStep)`; `cancel_scene_upload` | Budgeted upload: `prepare` does the CPU work (validation, mip chains, vertex interleave); each render-thread step creates whole resources (texture, mesh, material) until the time budget is spent (at least one), and returns the scene (instances) only when complete. `upload_scene` stays as the one-shot path. Measured on a harbour-sized synthetic scene (4000 instances, 300 meshes, 120 textures at 256/512, 200 materials; optimized dev profile): one-shot `upload_scene` 437 ms, of which about 93 % is CPU mip generation (452 ms in `prepare` on a worker); the GPU copies are 31 ms in total, done in 14 steps of at most 2.8 ms at a 2 ms budget. |
@@ -388,7 +389,10 @@ tiles from `opensh_world::TerrainStreamer` (`documentation/world.md`, "Terrain t
 ## Under water
 
 With a sea set, the space below it is a water volume (`frame.wgsl`, "Water"; uniforms
-`Frame.water`). The look follows clear open-ocean (Atlantic, oceanic) water.
+`Frame.water` and `Frame.water_optics`). Its optics are `WaterLook::underwater`
+(`UnderwaterLook`: extinction `c`, albedo `b/c`, daylight falloff `K_d`, per channel). The
+default is clear open-ocean (Atlantic, oceanic) water, the values below; the game sets them
+from the data ("From the data").
 
 - **Camera below the surface**: `OceanPass` keeps a CPU copy of the cascades' displacement
   (`ocean::HeightProbe`) and finds the wavy surface height above the camera (fixed-point
@@ -396,7 +400,27 @@ With a sea set, the space below it is a water volume (`frame.wgsl`, "Water"; uni
   pixel, `eye_underwater(dir)` compares the pixel's point on the near plane with that
   height, so the screen splits along the waterline while the camera passes through it and
   switches cleanly otherwise (no blend over time).
-- **Water** (per channel R, G, B ≈ 620, 530, 490 nm; the display blue lies towards violet,
+- **From the data** (`UnderwaterLook::from_fog`, called by `opensh_app::sea::WaterTables`):
+  - extinction `c` = `EnvData.Underwater.Fog`'s third value read as 1/m (0.0121 in all
+    sets, **Low**, `notes/formats/env.md`), the same in every channel: half the contrast is
+    gone at 57 m, 1 % is left at 380 m;
+  - albedo: the colour set's `UnderwaterFogColor` (by sun altitude and weather) as the far
+    water's colour: its luminance in linear light over the haze's, times
+    `UNDERWATER_FOG_GAIN` 0.3, in the hue of its display values (`UNDERWATER_HUE_GAMMA`
+    1.0); the in-scattered light counts the downwelling light by its luminance, so the far
+    water shows the data's hue;
+  - daylight falloff `K_d = 0.1 + 0.02 · ln(max/channel)` of the fog colour in linear light
+    (`UNDERWATER_KD_BASE`, `UNDERWATER_KD_HUE`; stock noon: 0.13, 0.11, 0.10 /m): lit
+    surfaces dim and take the fog's hue with depth; the water's own glow fades by the
+    falloff's luminance;
+  - the gain, hue exponent and falloff are fitted by rendering the academy navigation start
+    (`tools/local/game/seafloor/`) against the owner's side-by-side screenshot of the
+    original stock game (2026-12-12): far water 15,24,29, the floor 20 m down at about
+    32,40,43, the hull and the floor in view, dark and grey-blue (guesses, `open-values.md`).
+  - The sea floor (terrain below 1 m under sea level) fades to grey silt (`SEABED_GREY`
+    0.8 of the ground colour replaced by its luminance over 5 m, `terrain.wgsl`; OpenSH
+    choice: the land's sand and grass textures are all the data has).
+- **Clear-ocean default** (per channel R, G, B ≈ 620, 530, 490 nm; the display blue lies towards violet,
   where sea water is no clearer): absorption `a` = (0.29, 0.048, 0.018) /m (pure water,
   history: Pope & Fry 1997, plus a little chlorophyll, guess), scattering `b` = (0.025,
   0.032, 0.036) /m (history: Petzold's clear ocean ≈ 0.04 /m at 530 nm; spectral slope a
@@ -408,8 +432,9 @@ With a sea set, the space below it is a water volume (`frame.wgsl`, "Water"; uni
 - **Fog along the view ray**: `color·exp(−c·d) + L_in`, with `L_in` the single scattering of
   the downwelling light (sun and sky just below the surface, ≈ 3 % reflected) along the
   ray, integrated analytically because the light at depth `z − s·dir.y` is
-  `exp(−K_d·depth)`: `L_in = b/4π · E₀ · phase · exp(−K_d·z_cam) · (1 − e^{−k·d}) / k`,
-  `k = c − K_d·dir.y`. The phase is boosted towards the refracted sun (water scatters
+  `exp(−K̄·depth)`: `L_in = b/4π · lum(E₀ · phase) · exp(−K̄·z_cam) · (1 − e^{−k·d}) / k`,
+  `k = c − K̄·dir.y`, with `K̄` the luminance of `K_d` and the light counted by its
+  luminance, so the water's glow keeps the albedo's hue. The phase is boosted towards the refracted sun (water scatters
   strongly forwards). Applied to forward geometry, the ocean seen from below, and the sky
   pass (rays that hit nothing: `d` → ∞).
 - **The surface from below** (`ocean.wgsl`, `underside`): the wave normal (from the same
@@ -423,6 +448,11 @@ With a sea set, the space below it is a water volume (`frame.wgsl`, "Water"; uni
   fogged by the water between them and the eye (no weather fog there).
 - **Not yet**: sun shafts (god rays), caustics on hulls, wakes fogged under water, the
   waterline meniscus, the underside of whitecaps and wake foam.
+- **Academy start** (`tools/local/game/seafloor/academy_start_after.png`, game headless,
+  stock navigation course, `--ticks 2 --yaw 0 --pitch -8 --distance 70`): the whole hull and
+  the grey floor 20 m down in dark grey-blue water; far water 14,25,30 against the original's
+  15,24,29. Still brighter than the original: the hull's underside and the floor (auto
+  exposure +5.4 EV lifts the dark scene; the original's hull is near black).
 - **Screenshots** (`tools/local/render/under/`, viewer `--ocean` with negative `--pitch`):
   5, 20 and 70 m below a Type VIIC and the camera crossing the surface; the game's external
   camera at the same depths.
@@ -577,10 +607,15 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
 - Water column: ballistic spray (heights 0.3–1 × H, slower fall for drag), mist from the
   collapsing column drifting with the wind, a base-surge ring. Explosion: a 0.25 s additive
   flash (radiance 400), a fireball cooling from white-yellow to dark red (radiance ≈ 80 → 0)
-  and rising black smoke lit from below while young. Funnel: puffs every 0.35 s rising with
+  and rising black smoke lit from below while young; strength ≥ 0.5 also throws 5 × ∛strength
+  burning fragments on ballistic arcs (35–75°, 14–26 m/s × ∛strength), each a flame
+  trailing black puffs, burning 4–10 s where it falls (`particles::fragments`, *our fit* to
+  the observed C2 break). Funnel: puffs every 0.35 s rising with
   decaying buoyancy, relaxing from the ship's velocity to the wind
   (`x = x_e + w a + (v − w) τ (1 − e^(−a/τ))`, τ = 3 s), √age spread, 45 s life. Fire:
-  additive flame tongues (0.9 s) and a thick black column (60 s).
+  additive flame tongues living 0.9 + 0.08 × size s and rising at 5 + 0.9 × size m/s (a
+  big fire's about 3 × its size tall: 20 m for an 8 m hold fire, *our fit* to the observed
+  burning C2) and a thick black column (60 s).
 - Lighting: sprite alpha = coverage, sprite grey = density detail; a sphere normal across
   the billboard (wrapped Lambert) for volume; forward scattering (Henyey–Greenstein,
   g = 0.6) for thin spray and mist; per-group **self-shadow**: the coverage of up to 64
@@ -818,8 +853,27 @@ Viewer: `--interior <type> [--room cr|ct|rr] [--night] [--eye <index or name>]
 [--look-yaw deg] [--look-pitch deg] [--zoom f] [--roll deg] [--hull-pitch deg] [--depth m]
 --screenshot <file>` (headless only).
 
-Not yet: crew figures at the `DMY_Soclu_*` sockets (`HideObj` lists which to hide per
-camera), the halo glow sprites (`RayTracedHalo`), flicker on damage (`Interior::flicker_level`
+Crew: `InteriorView::with_crew(room, crew)` (a `CrewSet` from
+`CrewKit::crew_for(vfs, cache, &room.model, &roster, |s| s.station.interior())`) puts a
+figure at every station socket of the room; after the upload `view.bind_crew(&uploaded)`.
+`set_crew_cues(cues)` gives what the crew reacts to (`CrewCues`: the boat's state, orders,
+shocks, who speaks); `prepare` advances the crew's state graphs by `dt` and hides the figures
+whose socket the current eye's camera lists in the room's `HideObj` (the player's own place);
+`flush_crew(renderer)` after `prepare` writes the posed bodies and faces. Instancing:
+`opensh-render::import::CrewInstances` adds each figure's parts as instances and gives every
+figure its own body mesh and face mesh (`SceneImporter::add_mesh_unshared`, meshes only);
+each frame `update` writes the figure's transforms and points the body and head instances at
+those meshes (no new `DrawInstance` fields; hidden figures are scaled to nothing), `flush`
+rewrites them when the pose (baked frame, cross-fade weight) or the face changed
+(`Renderer::write_mesh`: same vertex count, `queue.write_buffer`, bounds updated; vertex
+buffers carry `COPY_DST`). Figures of the same look share the other meshes and textures (the
+`CrewKit` caches) (`documentation/animation.md`, "Crew figures"). Viewer:
+`--interior 7 --crew [--crew-time s] [--crew-cue alarm|shake|order|speak|fire]`.
+Outdoors the game draws the player boat's bridge watch and gun crews the same way
+(`opensh/src/world/crew.rs`, `Crews::draw_player` after the world's draw list in the window
+and the headless still); viewer `--unit <boat> --crew`.
+
+Not yet: the halo glow sprites (`RayTracedHalo`), flicker on damage (`Interior::flicker_level`
 gives the level; pass it as `light_level`), cracked glass (`TextureChanger`), clickable
 instruments, the free cameras' movement, the camera sway.
 
@@ -839,7 +893,7 @@ let ships = [ShipVisual {
     since_loss: 42.0,           // s since the loss began
     damaged_for: 300.0,         // s since the first damage (oil and fires grow with it)
     break_z: -1.9,              // model z where the halves meet
-    fires: &[FireSpot { position, size, intensity }],   // model space, ≤ 4 used
+    fires: &[FireSpot { position, size, intensity }],   // model space, ≤ 6 used
     oil: 0.3,                   // 0 none … 1 a tanker
     seed,
 }];
@@ -854,7 +908,7 @@ What it draws:
 | Boil | Once the hull is under: a disc of aerated water above it, strength `e^(−depth/15)`. |
 | Bubbles | Streams rising (0.6–1.1 m/s) from five points along the submerged side or deck edge, life = depth / 0.8 m/s (1–40 s); bubble sprite. |
 | Burst | Spray puffs on the footprint rim and low foam mist: 8 m puffs, opacity 0.29, life 20 s, growing to 1.8× (the particle library's sinking foam). |
-| Fire | Per fire above the water: a `SmokeKind::Fire` column (flames and long smoke drifting with the wind) and a point light (colour (1, 0.42, 0.12), intensity `3.5·size²·intensity·flicker`) that lights hulls (diffuse + GGX) and puts a glint on the sea; soot darkens the hull within 1.2 × size. Up to 8 lights, nearest the camera first. |
+| Fire | Per fire above the water (on a sinking hull also one just under it, down to 6 m, which burns on at the waterline beside the hull: `FIRE_AT_WATERLINE`, *guess* after the observed C2's fire on the water by her overturned half): a `SmokeKind::Fire` column (flames and long smoke drifting with the wind) and a point light (colour (1, 0.42, 0.12), intensity `3.5·size²·intensity·flicker`) that lights hulls (diffuse + GGX) and puts a glint on the sea; soot darkens the hull within 1.2 × size. Up to 8 lights, nearest the camera first. |
 | Oil | A slick radius `(0.5·beam + 2.5·√t)·oil^(1/3)` m (≤ 500 m), drifting at 1.5 % of the wind, 1.4× long; darkens the sea, removes its glint, reflection and foam. Oil ≥ 0.5 on a burning ship burns: flames over the slick, smoke and a light. |
 | Wet hull | Up to 8 world-space hull boxes in the frame uniform; inside one, surfaces below the deck line or below sea level + 1.2 m are wet (darker, glossier; the weather's wetness model). |
 | Debris | `ShipVisual::debris(kinds, count, wind, time)` → `DebrisPiece { kind, transform }`: a quarter at the hit, the rest released over 120 s of the loss, spreading at 0.2–0.6 m/s (decaying over 60 s), leeway 3 % of the wind, bobbing. The caller draws its debris models there (lifted onto the waves). |
@@ -869,8 +923,14 @@ turning about its own centre; by 30 s they lie over 30° to opposite sides (over
 half (the seeded `capsizing_half`) then rolls over to 175° between 15 and 27 s and shows its
 red underside, sinking over 40–60 s; the other trims 45° broken end down between 13 and 26 s
 and goes under between 18 and 34 s; by 58–60 s both are gone (the sim body, level for 60 s,
-then goes down, `simulation.md` "Damage", keel). The observation's three burning pieces are
-not modelled as a third section (the sim's fires on the halves stand in). Ship models carry hidden
+then goes down, `simulation.md` "Damage", keel). The observation's "three burning pieces"
+are not a third section: a broken ship splits into bow and stern halves only (owner input,
+the owner, 2026-12-12, from play). Re-read against the shots, the third is wreckage thrown
+out by the blast trailing fire and smoke and, later, fire on the water beside the sections
+(at 60–77 s a fire at the waterline with its reflection, still burning after the halves
+went, a black column over it at 80 s) *(our reading; a guess)*: OpenSH draws burning
+wreckage from big explosions ("Effects", explosion fragments) and the burning oil a keel
+break spills (`simulation.md` "Fires", `game.md` "Effects"). Ship models carry hidden
 fore and aft hull meshes under the whole hull (`notes/formats/dat.md`); broken, the caller
 hides the whole hull, shows the halves and moves each part with the half it hangs under.
 
@@ -1222,8 +1282,9 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   Rain, Snow) and intensity 0..1, surface wetness 0..1, wind vector (m/s, towards), time and
   origin. `Weather::preset(WeatherPreset)`: clear, partly, overcast, fog, rain, storm, snow.
   `Weather::effective_visibility_m()` is the sea-level visibility from fog, precipitation and
-  spray together: **the simulation's visual sensors should use it** so detection and picture
-  agree (`SensorEnvironment.visibility`).
+  spray together, computed by `opensh_core::visibility` (shared with the simulation); the
+  game hands it to the simulation's visual sensors (`SensorEnvironment.visibility`,
+  `opensh::sky::sensor_visibility`) so detection and picture agree.
 - `NightSky::new(moon_direction, latitude_deg, local_sidereal_time_deg)`: moon direction
   (engine frame) and the star field's rotation (`weather::celestial_rotation`: celestial
   north pole at the latitude's elevation over north, rotated by the LST). The moon's phase
@@ -1447,7 +1508,7 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
 - **Input** (`ui2d.rs`, renderer-neutral): `Renderer::add_ui_texture(&[MipLevel])` uploads
   an RGBA8 sRGB texture with the caller's mip chain (`mipmap::generate` rules) and returns a
   `UiTextureHandle`; `Renderer::set_ui(Some(&UiFrame { width, height, commands }))` takes
-  `UiCommand::{Image, Fill, ExtendEdges}` in screen pixels (sRGB straight-alpha colours);
+  `UiCommand::{Image, Rotated, Fill, ExtendEdges}` in screen pixels (sRGB straight-alpha colours);
   `None` stops compositing. `opensh_ui::gpu::GpuUi` converts a `DrawList` and uploads the
   `TextureStore` on demand. `ui2d::blank_frame()` is a black, empty 3D frame for 2D-only
   screens and headless UI renders.
@@ -1455,8 +1516,9 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
   sized by the `UiFrame`, top-left aligned. It is redrawn only by the first frame after
   `set_ui` and reused until the next call (`FrameStats::ui_draw_calls` is 0 for reused
   frames).
-- **Quads**: one instanced triangle-strip pipeline (80-byte instances: clipped area,
-  destination, signed source rectangle, linear tint or premultiplied fill colour, mode);
+- **Quads**: one instanced triangle-strip pipeline (96-byte instances: clipped area,
+  destination, signed source rectangle, linear tint or premultiplied fill colour, turn
+  (cos, sin, pivot), mode 0 image / 1 fill / 2 turned image);
   consecutive commands with the same texture are one draw, fills join any draw; one bind
   group per texture (no atlas: crops of sprite sheets are clamped in the shader, so sheets
   are used as they are). Blend `One, OneMinusSrcAlpha` on colour and alpha.
@@ -1467,6 +1529,13 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
   (16 fetches, clamped to the premultiplied range); larger: trilinear between the two
   levels around `log2(footprint)` (8 fetches). Edges get the pixel's exact area coverage of
   the clipped destination, so fractional positions are anti-aliased.
+- **Turned quads** (`UiCommand::Rotated`: HUD needles, bearing rings, knobs): drawn from
+  the item's own texture, no rotated copy. The strip covers the turned destination's
+  bounds (`ui2d::rotated_bounds`) cut by the screen and the clip; each pixel centre is
+  turned back about the pivot (`ui2d::rotate_point`) into the quad's own frame and sampled
+  there with the rules above (the footprint is the unturned `src`/`dst` scale). Edge
+  coverage is that of a pixel-sized box in the quad's frame (exact at 0° and 90°), times
+  the clip's area coverage. The CPU raster does the same per pixel.
 - **Side areas** (`ExtendEdges`, ADR 0008): ends the layer pass; a band pass averages the
   6-px edge bands of the content into a `max(w, h)`×4 `Rgba32Float` texture (one row per
   side), a blur pass box-blurs each row (radius `max(w, h) / 12`), a sides pass writes the

@@ -222,6 +222,18 @@ pub fn clock_text(seconds: f32) -> String {
     }
 }
 
+/// A repair estimate's text: `hh:mm` of whole hours, rounded up (at least one hour) when
+/// the data set shows estimates in hours (`DamageModel::estimate_hours`), else
+/// [`clock_text`].
+pub fn estimate_text(seconds: f32, hours: bool) -> String {
+    if hours {
+        let h = (seconds.max(0.0) / 3600.0).ceil().max(1.0) as u64;
+        format!("{h:02}:00")
+    } else {
+        clock_text(seconds)
+    }
+}
+
 /// The bound damage page.
 #[derive(Debug, Default)]
 pub(crate) struct DamagePage {
@@ -380,7 +392,7 @@ impl DamagePage {
                             .iter()
                             .find(|c| c.id == k)
                             .and_then(|c| c.repair_time)
-                            .map(|t| format!(" ({})", clock_text(t)))
+                            .map(|t| format!(" ({})", estimate_text(t, m.estimate_hours)))
                             .unwrap_or_default();
                         format!("{name}{time}")
                     }
@@ -438,7 +450,11 @@ impl DamagePage {
                 if let (Some(t), Some(r)) = (time, rects.get(&c.id)) {
                     out.push(DamageClock {
                         rect: to_screen(r),
-                        text: clock_text(t),
+                        text: if flooding {
+                            clock_text(t)
+                        } else {
+                            estimate_text(t, m.estimate_hours)
+                        },
                         flooding,
                     });
                 }
@@ -514,6 +530,12 @@ Crop 0=0,0,0.1,0.1\n\n[CLK_DAM0] ; radio room\nPos=600,600,20,12\n\n\
         assert_eq!(state_index(3, false, true), Some(10));
         assert_eq!(clock_text(75.4), "01:15");
         assert_eq!(clock_text(3725.0), "1:02:05");
+        // The packs' estimates: whole hours, rounded up; stock as it is.
+        assert_eq!(estimate_text(75.4, false), "01:15");
+        assert_eq!(estimate_text(75.4, true), "01:00");
+        assert_eq!(estimate_text(3600.0, true), "01:00");
+        assert_eq!(estimate_text(3601.0, true), "02:00");
+        assert_eq!(estimate_text(5.0 * 3600.0, true), "05:00");
         assert_eq!(tint_of(0.0), 0);
         assert_eq!(tint_of(0.5), 2);
     }

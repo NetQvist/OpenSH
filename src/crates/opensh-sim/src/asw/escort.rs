@@ -567,6 +567,9 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
                     state.sensors.acoustic.set_sonar_active(id, false);
                 }
                 state.ai.resume(id);
+                if state.ram.target(id).is_some() {
+                    state.ram.set(id, None, false);
+                }
                 continue;
             }
             EscortMode::Investigate => {
@@ -655,8 +658,12 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
             }
         };
         // A surfaced boat in sight and close: ram it (`notes/manual/enemy-threats.md`).
-        if let Some((c, s)) = ram_course(state, id, fix_age, max_speed) {
-            (course, speed) = (c, s);
+        match ram_course(state, id, fix_age, max_speed) {
+            Some((c, s, target, opening)) => {
+                (course, speed) = (c, s);
+                state.ram.set(id, Some(target), opening);
+            }
+            None => state.ram.set(id, None, false),
         }
         state.sensors.acoustic.set_sonar_active(id, sonar_on);
         let row = &mut state.asw.rows[i];
@@ -842,10 +849,16 @@ fn hedgehog_approach(
     }
 }
 
-/// The intercept course and flank speed to ram the escort's target if it is a surfaced
-/// submarine with a fresh fix within [`RAM_RANGE`] (aimed at the boat's position one
-/// closing time ahead).
-fn ram_course(state: &SimState, id: UnitId, fix_age: f64, max_speed: f64) -> Option<(f64, f64)> {
+/// The course and flank speed to ram the escort's target if it is a surfaced submarine
+/// with a fresh fix within [`RAM_RANGE`], with the target and whether the escort opens out
+/// from it: the turning-circle tangent onto the intercept point (`ram::steer`; a pure
+/// pursuit of a hull with the yaw lag overshoots, and circles a boat inside the circle).
+fn ram_course(
+    state: &SimState,
+    id: UnitId,
+    fix_age: f64,
+    max_speed: f64,
+) -> Option<(f64, f64, UnitId, bool)> {
     let target = state.asw.rows[id.index()].target?;
     let info = state.units.get(target.index())?;
     if !info.alive || info.kind != crate::state::UnitKind::Submarine || fix_age > FRESH {
@@ -855,14 +868,19 @@ fn ram_course(state: &SimState, id: UnitId, fix_age: f64, max_speed: f64) -> Opt
     if !crate::physics::SubmarineParams::surfaced(&boat) || max_speed <= 0.0 {
         return None;
     }
-    let me = state.bodies[id.index()].position;
-    let range = horizontal(boat.position - me);
-    if range > RAM_RANGE {
+    let me = state.bodies[id.index()];
+    if horizontal(boat.position - me.position) > RAM_RANGE {
         return None;
     }
-    let lead = range / max_speed;
-    let aim = flat(boat.position + boat.forward() * boat.speed * lead);
-    Some((bearing_of(aim - me), max_speed))
+    let crate::state::ClassParams::Ship(p) = &state.class_of(id).params else {
+        return None;
+    };
+    let rammer = crate::ram::Rammer {
+        max_speed,
+        ..crate::ram::Rammer::of(p, me.speed, true)
+    };
+    let (course, opening) = crate::ram::steer(state, id, target, &rammer, state.ram.opening(id));
+    Some((course, max_speed, target, opening))
 }
 
 /// (charges from the racks, throwers firing) for a pattern of `size`.

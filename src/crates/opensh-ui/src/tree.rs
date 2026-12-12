@@ -223,6 +223,32 @@ impl UiTree {
         }
     }
 
+    /// Adds an item OpenSH needs that the layout lacks, under an existing parent
+    /// (`item.parent`), behind its siblings; its `Pos` is read like the file's
+    /// (parent-relative, y up). Returns its node; `None` (nothing added) when the id is
+    /// taken or the parent is missing or unplaced. Existing node indices stay valid.
+    pub fn push_item(&mut self, item: opensh_formats::menu::Item) -> Option<NodeIndex> {
+        if self.by_id.contains_key(&item.id) {
+            return None;
+        }
+        let parent = self.node(item.parent?)?;
+        let pr = self.nodes[parent].rect?;
+        let rect = item
+            .pos
+            .map(|p| Rect::new(pr.x + p.x, pr.y - p.y, p.w, p.h));
+        let i = self.nodes.len();
+        self.nodes.push(Node {
+            parent: Some(parent),
+            children: Vec::new(),
+            root: self.nodes[parent].root,
+            rect,
+        });
+        self.nodes[parent].children.push(i);
+        self.by_id.insert(item.id, i);
+        self.layout.items.push(item);
+        Some(i)
+    }
+
     /// The node of an item id.
     pub fn node(&self, id: ItemId) -> Option<NodeIndex> {
         self.by_id.get(&id).copied()

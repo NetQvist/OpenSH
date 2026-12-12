@@ -624,41 +624,43 @@ fn battery_drains_submerged() {
         3600.0,
     );
     let charge = s.physics.battery(id);
-    // 80 nm at 4 kt = 20 h; at 7.6 kt the drain is (7.6/4)³ ≈ 6.9 times faster: ~2.9 h.
+    // 80 nm at 4 kt = 20 h; at 7.6 kt the drain is (7.6/4)^3.1 ≈ 7.3 times faster: ~2.7 h.
     println!("battery after 1 h submerged at flank: {charge:.2}");
     assert!((0.55..0.75).contains(&charge), "{charge}");
 }
 
-/// Peukert + hotel load (`physics-review-submarine.md` item 3): the data's 80 nm at 4 kt
-/// (20 h) exactly, 2-3 h at flank, 60-70 h at 2 kt; recharge about 7 h.
+/// The owner's endurance (2026-12-12): the data's 80 nm at 4 kt (20 h) exactly, about 2¾ h
+/// at flank, nothing with the motors stopped; recharge from empty: half in 2 h, 80 % in
+/// about 4 h, full in about 5½ h. (Simulated per telegraph step in `tests/battery.rs`.)
 #[test]
 fn battery_endurance_and_recharge() {
     let p = viic();
     let hours = |kt: f64| {
         1.0 / model::battery_drain(&p.range_submerged, p.electric.max_speed, kt * KNOT) / 3600.0
     };
-    for kt in [1.0, 2.0, 3.0, 4.0, 7.6] {
+    for kt in [0.0, 1.0, 2.0, 3.0, 4.0, 7.6] {
         println!("battery at {kt} kt: {:.1} h", hours(kt));
     }
     let mut soc: f64 = 0.0;
-    let (mut t, mut t80) = (0.0, None);
+    let (mut t, mut t50, mut t80): (f64, Option<f64>, Option<f64>) = (0.0, None, None);
     while soc < 1.0 {
         soc = (soc + 0.05 * model::battery_charge(soc)).min(1.0);
         t += 0.05;
+        if t50.is_none() && soc >= 0.5 {
+            t50 = Some(t / 3600.0);
+        }
         if t80.is_none() && soc >= 0.8 {
             t80 = Some(t / 3600.0);
         }
     }
-    println!(
-        "recharge: 80 % after {:.1} h, full after {:.1} h",
-        t80.unwrap(),
-        t / 3600.0
-    );
+    let (t50, t80, full) = (t50.unwrap(), t80.unwrap(), t / 3600.0);
+    println!("recharge: half after {t50:.2} h, 80 % after {t80:.2} h, full after {full:.2} h");
     assert!((hours(4.0) - 20.0).abs() < 0.01);
-    assert!((2.0..3.0).contains(&hours(7.6)));
-    assert!((60.0..70.0).contains(&hours(2.0)));
-    assert!((80.0..95.0).contains(&hours(1.0)));
-    assert!((6.5..7.5).contains(&(t / 3600.0)));
+    assert!((2.6..2.9).contains(&hours(7.6)), "{}", hours(7.6));
+    assert!(hours(0.0).is_infinite(), "stopped motors draw nothing");
+    assert!((t50 - 2.0).abs() < 0.05, "{t50}");
+    assert!((3.6..4.2).contains(&t80), "{t80}");
+    assert!((5.3..5.7).contains(&full), "{full}");
 }
 
 /// Crash stop (`physics-review-ships.md`, "Surge"): flank, then full astern. Turbines wait
@@ -1485,4 +1487,115 @@ fn ordered_speed_is_held_at_low_and_high_speeds() {
             }
         }
     }
+}
+
+/// Heading change (rad) after `seconds` with the rudder hard over, from `kt` knots
+/// (surfaced, or at 30 m keel) with the telegraph at `telegraph`.
+fn swing(kt: f64, telegraph: EngineOrder, submerged: bool, seconds: f64) -> (f64, f64) {
+    let depth = if submerged { 30.0 - 5.8 } else { 0.0 };
+    let (mut s, id) = sub_world(Body {
+        speed: kt * KNOT,
+        position: DVec3::new(0.0, -depth, 0.0),
+        ..Body::default()
+    });
+    let mut orders = vec![
+        order(id, Command::Telegraph(telegraph)),
+        order(id, Command::Rudder(model::MAX_RUDDER)),
+    ];
+    if submerged {
+        orders.push(order(id, Command::Depth(30.0)));
+    }
+    run(&mut s, &orders, seconds);
+    let b = s.bodies[id.index()];
+    (b.heading.min(2.0 * PI - b.heading), b.speed / KNOT)
+}
+
+/// The owner's helm (2026-12-12): the rudder sits in the screws' wash. Kicking the screws
+/// with the rudder over swings a boat at rest or barely moving at once; drifting on stopped
+/// screws she barely answers.
+#[test]
+fn kicking_the_screws_swings_her() {
+    for submerged in [false, true] {
+        let (kicked, v_kick) = swing(0.0, EngineOrder::Flank, submerged, 10.0);
+        let (drift, v_drift) = swing(1.0, EngineOrder::Stop, submerged, 10.0);
+        let (still, _) = swing(0.0, EngineOrder::Stop, submerged, 10.0);
+        println!(
+            "{}: 10 s hard over, kicked from rest {:.1}° ({v_kick:.1} kt), drifting at 1 kt on \
+             stopped screws {:.2}° ({v_drift:.1} kt), at rest {:.2}°",
+            if submerged { "30 m" } else { "surfaced" },
+            kicked.to_degrees(),
+            drift.to_degrees(),
+            still.to_degrees()
+        );
+        assert!(kicked > 10.0 * drift && kicked > 2.0_f64.to_radians());
+        assert!(drift < 0.5_f64.to_radians() && still == 0.0);
+    }
+}
+
+/// Astern the rudder is weaker: the same hard over at the same speed astern turns her less
+/// than ahead, and with the screws astern while she still runs ahead it turns her the other
+/// way or hardly at all.
+#[test]
+fn astern_rudder_is_weak() {
+    let rate = |kt: f64, telegraph| {
+        let (mut s, id) = sub_world(Body {
+            speed: kt * KNOT,
+            ..Body::default()
+        });
+        run(
+            &mut s,
+            &[
+                order(id, Command::Telegraph(telegraph)),
+                order(id, Command::Rudder(model::MAX_RUDDER)),
+            ],
+            8.0,
+        );
+        let b = s.bodies[id.index()];
+        (b.turn_rate, b.speed / KNOT)
+    };
+    let (ahead, _) = rate(6.8, EngineOrder::Slow);
+    let (astern, v_astern) = rate(-4.4, EngineOrder::SlowAstern);
+    let (backing, v_backing) = rate(6.8, EngineOrder::FullAstern);
+    println!(
+        "turn rate hard over: ahead slow {:.2}°/s, astern slow {:.2}°/s ({v_astern:.1} kt), \
+         backing from 6.8 kt {:.2}°/s ({v_backing:.1} kt)",
+        ahead.to_degrees(),
+        astern.to_degrees(),
+        backing.to_degrees()
+    );
+    // Astern: turning the other way (the flow comes from aft) and weaker per knot.
+    assert!(astern < 0.0 && astern.abs() / 4.4 < 0.5 * ahead / 6.8);
+    // Backing while running ahead: much weaker than ahead at that speed, or reversed.
+    assert!(backing < 0.3 * ahead);
+}
+
+/// The stern planes sit in the screws' wash, the bow planes do not: at 1 kt a boat with
+/// her screws turning pitches to a depth order almost at once; drifting on stopped screws
+/// she barely answers the planes.
+#[test]
+fn stern_planes_answer_the_screws() {
+    let pitch = |telegraph| {
+        let (mut s, id) = sub_world(Body {
+            speed: 1.0 * KNOT,
+            position: DVec3::new(0.0, -(30.0 - 5.8), 0.0),
+            ..Body::default()
+        });
+        run(
+            &mut s,
+            &[
+                order(id, Command::Telegraph(telegraph)),
+                order(id, Command::Depth(60.0)),
+            ],
+            5.0,
+        );
+        let b = s.bodies[id.index()];
+        (-b.pitch.to_degrees(), b.speed / KNOT)
+    };
+    let (turning, v_turning) = pitch(EngineOrder::Standard);
+    let (stopped, v_stopped) = pitch(EngineOrder::Stop);
+    println!(
+        "5 s after a dive order at 1 kt: screws at standard {turning:.1}° down \
+         ({v_turning:.1} kt), stopped {stopped:.2}° ({v_stopped:.1} kt)"
+    );
+    assert!(turning > 3.0 && stopped < 0.5, "{turning} {stopped}");
 }

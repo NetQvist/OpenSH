@@ -1,0 +1,321 @@
+//! The debriefing (`documentation/game.md`, "Debriefing"): the layout's end-of-mission page
+//! (`Page final`, group 0x20) filled from a [`DebriefModel`] (the game builds it from the
+//! simulation's `opensh_sim::mission::debrief::Debriefing`; this crate does not depend on
+//! the simulation).
+//!
+//! The page's items, as the data defines them: the title line "MISSION RESULTS" (string
+//! 544), the summary text and its value column (labels string 582: "Mission ended",
+//! Allied / Axis / Neutral tonnage sunk, Allied / Axis / Neutral units lost, starting and
+//! ending crew; values string 583 and the crew counts formatted like the observed page),
+//! "Mission Summary" (584), "Primary Objectives" (577) and "Secondary Objectives" (578)
+//! over two scroll texts listing each objective with Incomplete / Complete / Failed
+//! (579..581), and the buttons "Continue mission" (575) and a second one written
+//! "Return to base" (576) that the observed single-mission page labels "Exit To Menu"
+//! (string 175; `notes/observed/front-end-menus.md`, "Mission Summary").
+//!
+//! Continue (hidden when the boat is lost) resumes the game; Exit returns to the main menu
+//! with no mission running.
+
+use opensh_formats::menu::ItemKind;
+
+use super::frontend::{MainMenu, text_of};
+use super::{Action, Nav, Screen, ScreenCtx};
+use crate::format::{Arg, format};
+use crate::state::UiEvent;
+
+/// The page.
+pub const PAGE: &str = "Page final";
+
+/// Menu strings of the page.
+pub mod strings {
+    /// " Mission completed".
+    pub const COMPLETED: u32 = 33;
+    /// "Exit To Menu".
+    pub const EXIT_TO_MENU: u32 = 175;
+    /// "Continue mission".
+    pub const CONTINUE: u32 = 575;
+    /// "Return to base".
+    pub const RETURN_TO_BASE: u32 = 576;
+    /// "Primary Objectives".
+    pub const PRIMARY: u32 = 577;
+    /// "Secondary Objectives".
+    pub const SECONDARY: u32 = 578;
+    /// "Incomplete" (then Complete 580, Failed 581).
+    pub const INCOMPLETE: u32 = 579;
+    /// The summary labels, `|`-separated.
+    pub const SUMMARY: u32 = 582;
+    /// The summary values (`%d|...`, six numbers).
+    pub const VALUES: u32 = 583;
+}
+
+/// Stock item ids of the page (the texts the engine fills have no `Text=`).
+pub mod ids {
+    /// The line under the title (`Text=0`): the mission's title (*ours*).
+    pub const TITLE: u32 = 0x2000_0008;
+    /// The summary labels.
+    pub const SUMMARY: u32 = 0x2000_0001;
+    /// The summary values (right-aligned column).
+    pub const VALUES: u32 = 0x2000_0002;
+    /// The primary objectives (scroll text).
+    pub const PRIMARY: u32 = 0x27D5_0001;
+    /// The secondary objectives (scroll text).
+    pub const SECONDARY: u32 = 0x27D5_0002;
+    /// A right-aligned line above the summary: the outcome (*ours*).
+    pub const OUTCOME: u32 = 0x2000_0020;
+}
+
+/// An objective's state on the page (strings 579..581).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ObjectiveState {
+    /// Incomplete.
+    #[default]
+    Incomplete,
+    /// Complete.
+    Complete,
+    /// Failed.
+    Failed,
+}
+
+/// What the page shows.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DebriefModel {
+    /// Mission title.
+    pub title: String,
+    /// Every primary objective complete.
+    pub accomplished: bool,
+    /// The mission is over (boat lost or left): no Continue.
+    pub ended: bool,
+    /// Objectives shown to the player: text, primary, state.
+    pub objectives: Vec<(String, bool, ObjectiveState)>,
+    /// Allied, Axis, Neutral tons sunk; Allied, Axis, Neutral units lost.
+    pub numbers: [i64; 6],
+    /// Crew at the start and the end: (healthy, wounded, dead).
+    pub crew: [(u32, u32, u32); 2],
+}
+
+impl DebriefModel {
+    /// The objective lines: `name - state` (state names of strings 579..581), primary and
+    /// secondary.
+    pub fn objective_lines(&self, state_names: [&str; 3]) -> (String, String) {
+        let list = |primary: bool| {
+            self.objectives
+                .iter()
+                .filter(|o| o.1 == primary)
+                .map(|(name, _, st)| {
+                    let s = match st {
+                        ObjectiveState::Incomplete => state_names[0],
+                        ObjectiveState::Complete => state_names[1],
+                        ObjectiveState::Failed => state_names[2],
+                    };
+                    format!("{name} - {s}")
+                })
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        (list(true), list(false))
+    }
+
+    /// The value column: a blank line beside "Mission ended", the six numbers through
+    /// string 583 (`template`; joined with `|` when missing), the crew lines as the observed
+    /// page writes them ("23 healthy, 0 wounded, 0 dead").
+    pub fn value_lines(&self, template: &str) -> String {
+        let numbers = if template.is_empty() {
+            self.numbers.map(|n| n.to_string()).join("|")
+        } else {
+            let args: Vec<Arg<'_>> = self.numbers.iter().map(|&n| Arg::from(n)).collect();
+            format(template, &args)
+        };
+        let crew = |(h, w, d): (u32, u32, u32)| format!("{h} healthy, {w} wounded, {d} dead");
+        format!("|{numbers}|{}|{}", crew(self.crew[0]), crew(self.crew[1]))
+    }
+}
+
+/// The debriefing screen.
+#[derive(Debug)]
+pub struct Debrief {
+    model: DebriefModel,
+}
+
+impl Debrief {
+    /// The screen for `model`.
+    pub fn new(model: DebriefModel) -> Self {
+        Debrief { model }
+    }
+}
+
+impl Screen for Debrief {
+    fn name(&self) -> &'static str {
+        "debriefing"
+    }
+
+    fn pages(&self) -> Vec<&'static str> {
+        vec![PAGE]
+    }
+
+    fn enter(&mut self, cx: &mut ScreenCtx<'_>, again: bool) {
+        if again {
+            return;
+        }
+        let title = cx.item(ids::TITLE);
+        cx.set_text(title, self.model.title.clone());
+        let summary = cx.item(ids::SUMMARY);
+        let labels = cx.string(strings::SUMMARY);
+        cx.set_text(summary, labels);
+        let values = cx.item(ids::VALUES);
+        let template = cx.string(strings::VALUES);
+        cx.set_text(values, self.model.value_lines(&template));
+        let names = [
+            cx.string(strings::INCOMPLETE),
+            cx.string(strings::INCOMPLETE + 1),
+            cx.string(strings::INCOMPLETE + 2),
+        ];
+        let (primary, secondary) =
+            self.model
+                .objective_lines([names[0].as_str(), names[1].as_str(), names[2].as_str()]);
+        let p = cx.item(ids::PRIMARY);
+        cx.set_text(p, primary);
+        let s = cx.item(ids::SECONDARY);
+        cx.set_text(s, secondary);
+        let outcome = cx.item(ids::OUTCOME);
+        let text = if self.model.accomplished {
+            cx.string(strings::COMPLETED).trim().to_string()
+        } else {
+            String::new()
+        };
+        cx.set_text(outcome, text);
+        let exit = cx.item_by_text(strings::RETURN_TO_BASE, Some(ItemKind::Button));
+        let label = cx.string(strings::EXIT_TO_MENU).trim().to_string();
+        cx.set_text(exit, label);
+        let resume = cx.item_by_text(strings::CONTINUE, Some(ItemKind::Button));
+        cx.show(resume, !self.model.ended);
+    }
+
+    fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
+        let UiEvent::Clicked(id) = event else {
+            return Nav::Stay;
+        };
+        match text_of(cx, *id) {
+            Some(strings::CONTINUE) if !self.model.ended => {
+                cx.emit(Action::ResumeGame);
+                Nav::Pop
+            }
+            Some(strings::RETURN_TO_BASE) => self.exit(cx),
+            _ => Nav::Stay,
+        }
+    }
+
+    fn back(&mut self, cx: &mut ScreenCtx<'_>) -> Nav {
+        if !self.model.ended {
+            cx.emit(Action::ResumeGame);
+            Nav::Pop
+        } else {
+            self.exit(cx)
+        }
+    }
+}
+
+impl Debrief {
+    fn exit(&mut self, cx: &mut ScreenCtx<'_>) -> Nav {
+        cx.data.game_running = false;
+        Nav::Root(Box::new(MainMenu))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Ui;
+    use crate::assets::{FontStore, TextureStore};
+    use crate::placement::Viewport;
+    use crate::screens::{FrontEndData, ScreenStack};
+    use crate::tree::{CanvasPolicy, UiTree};
+    use opensh_formats::menu::{ItemId, MenuLayout, StringTable};
+    use opensh_vfs::Vfs;
+
+    /// The page's items as the stock layout places them (ids, kinds, strings; authored).
+    const L: &str = "[Main groups and pages]\r\nGroupsNo=2\r\n1=20;Page final\r\n2=63;Page main\r\n\r\n\
+        [G20 I1]\r\nType=1027\r\nItemID=0x20000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\nName=Page final\r\n\
+        [G20 I2]\r\nType=1029\r\nItemID=0x20000008\r\nParentID=0x20000000\r\nPos=50,635,800,20\r\nText=0\r\n\
+        [G20 I3]\r\nType=1032\r\nItemID=0x20000003\r\nParentID=0x20000000\r\nPos=440,125,550,40\r\nText=575\r\n\
+        [G20 I4]\r\nType=1032\r\nItemID=0x20000004\r\nParentID=0x20000000\r\nPos=440,77,550,40\r\nText=576\r\n\
+        [G20 I5]\r\nType=1029\r\nItemID=0x20000001\r\nParentID=0x20000000\r\nPos=50,340,520,300\r\n\
+        [G20 I6]\r\nType=1029\r\nItemID=0x20000002\r\nParentID=0x20000000\r\nPos=480,325,90,300\r\n\
+        [G20 I7]\r\nType=1040\r\nItemID=0x27D50001\r\nParentID=0x20000000\r\nPos=50,580,520,85\r\n\
+        [G20 I8]\r\nType=1040\r\nItemID=0x27D50002\r\nParentID=0x20000000\r\nPos=50,465,520,85\r\n\
+        [G20 I9]\r\nType=1029\r\nItemID=0x20000020\r\nParentID=0x20000000\r\nPos=275,235,295,32\r\n\
+        [G63 I1]\r\nType=1027\r\nItemID=0x63000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n";
+
+    const S: &[u8] = b"33= Mission completed\r\n175=Exit To Menu \r\n575=Continue mission\r\n\
+        576=Return to base\r\n579=Incomplete\r\n580=Complete\r\n581=Failed\r\n\
+        582=Mission ended|Allied tonnage sunk: |Axis tonnage sunk: \r\n583=%d|%d|%d|%d|%d|%d\r\n";
+
+    fn ui() -> Ui {
+        Ui {
+            vfs: Vfs::default(),
+            tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
+            strings: StringTable::parse(S),
+            textures: TextureStore::default(),
+            fonts: FontStore::default(),
+        }
+    }
+
+    fn model(ended: bool) -> DebriefModel {
+        DebriefModel {
+            title: "Test".into(),
+            accomplished: true,
+            ended,
+            objectives: vec![
+                ("Sink it".into(), true, ObjectiveState::Complete),
+                ("Spare time".into(), false, ObjectiveState::Incomplete),
+            ],
+            numbers: [5000, 0, 0, 1, 0, 0],
+            crew: [(23, 0, 0), (22, 1, 0)],
+        }
+    }
+
+    #[test]
+    fn fills_the_page_and_continues_or_exits() {
+        let mut ui = ui();
+        let data = FrontEndData {
+            game_running: true,
+            ..Default::default()
+        };
+        let mut s = ScreenStack::new(&mut ui, data, Box::new(Debrief::new(model(false))));
+        assert_eq!(s.current(), "debriefing");
+        let st = s.state().unwrap();
+        assert_eq!(st.text(ItemId(ids::TITLE)), Some("Test"));
+        assert_eq!(
+            st.text(ItemId(ids::VALUES)),
+            Some("|5000|0|0|1|0|0|23 healthy, 0 wounded, 0 dead|22 healthy, 1 wounded, 0 dead")
+        );
+        assert_eq!(st.text(ItemId(ids::PRIMARY)), Some("Sink it - Complete"));
+        assert_eq!(
+            st.text(ItemId(ids::SECONDARY)),
+            Some("Spare time - Incomplete")
+        );
+        assert_eq!(st.text(ItemId(ids::OUTCOME)), Some("Mission completed"));
+        assert_eq!(st.text(ItemId(0x2000_0004)), Some("Exit To Menu"));
+        assert!(st.is_visible(ItemId(0x2000_0003)));
+        let vp = Viewport::new(1024, 768);
+        s.draw(&mut ui, vp);
+        let out = s
+            .click_item(&mut ui, ItemId(0x2000_0004))
+            .expect("on screen");
+        assert!(!out.contains(&Action::ResumeGame));
+        assert_eq!(s.current(), "main menu");
+        assert!(!s.data.game_running);
+
+        // A lost boat: no Continue.
+        let mut s = ScreenStack::new(
+            &mut ui,
+            FrontEndData::default(),
+            Box::new(Debrief::new(model(true))),
+        );
+        assert!(!s.state().unwrap().is_visible(ItemId(0x2000_0003)));
+        s.draw(&mut ui, vp);
+        assert!(
+            s.click_item(&mut ui, ItemId(0x2000_0003))
+                .is_none_or(|a| !a.contains(&Action::ResumeGame))
+        );
+    }
+}

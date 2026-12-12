@@ -305,6 +305,72 @@ pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec
         p.rotation = TAU * r(6) + 0.03 * t;
         out.push(p);
     }
+    if e.strength >= FRAGMENT_STRENGTH {
+        fragments(e, density, wind, out);
+    }
+}
+
+/// Explosions at least this strong throw burning wreckage.
+pub(crate) const FRAGMENT_STRENGTH: f32 = 0.5;
+
+/// Burning wreckage thrown out by a big explosion: pieces on ballistic arcs (launched at
+/// 35–75° and 14–26 m/s × the strength's cube root), each a flame trailing black smoke,
+/// burning on for a few seconds where it falls (*our fit* to the observation of a C2
+/// breaking in two, `notes/observed/sinking.md`: a third burning piece beside the two
+/// halves 5–10 s after the break).
+fn fragments(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
+    let c = e.strength.cbrt();
+    let (seed, age) = (e.seed ^ 0x6672_6167, e.age);
+    let n = scaled((5.0 * c) as u32, density);
+    for j in 0..n {
+        let r = |k| rand3(seed, j, k);
+        let az = TAU * r(0);
+        let el = (35.0 + 40.0 * r(1)).to_radians();
+        let v = c * (14.0 + 12.0 * r(2));
+        let vel = Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos()) * v;
+        // It lands back at the height it started from, less the few metres to the sea.
+        let drop = 3.0;
+        let t_land = (vel.y + (vel.y * vel.y + 2.0 * G * drop).sqrt()) / G;
+        let at = |t: f32| {
+            let t = t.clamp(0.0, t_land);
+            e.position + vel * t - Vec3::Y * (0.5 * G * t * t)
+        };
+        let burn = 4.0 + 6.0 * r(3);
+        if age > t_land + burn {
+            continue;
+        }
+        let head = at(age);
+        let landed = age >= t_land;
+        let fade = if landed {
+            1.0 - smoothstep(0.0, burn, age - t_land)
+        } else {
+            1.0
+        };
+        // The flame.
+        let size = (1.6 + 1.2 * r(4)) * c * if landed { 1.4 } else { 1.0 };
+        let flick = 0.75 + 0.25 * (19.0 * age + TAU * r(5)).sin();
+        let mut p = Particle::new(head + Vec3::Y * (0.4 * size), size, SpriteLayer::Flame);
+        p.albedo = Vec3::ZERO;
+        p.emissive = fire_color(0.8) * 14.0 * flick * fade;
+        p.opacity = 0.8 * fade;
+        p.occlusion = 0.2;
+        out.push(p);
+        // The smoke trail: puffs left along the arc, then rising from the burning piece.
+        for k in 0..scaled(10, density) {
+            let left = age - 0.3 * k as f32;
+            if left < 0.0 {
+                break;
+            }
+            let since = age - left;
+            let pos = at(left) + Vec3::Y * (1.5 * since) + horizontal(wind) * (0.8 * since);
+            let mut q = Particle::new(pos, c * (1.5 + 1.2 * since), SpriteLayer::Puff);
+            q.albedo = Vec3::splat(0.06);
+            q.extinction = 1.0;
+            q.opacity = 0.7 * (1.0 - since / 3.2).max(0.0) * if left > t_land { fade } else { 1.0 };
+            q.rotation = TAU * r(6 + k);
+            out.push(q);
+        }
+    }
 }
 
 /// Puffs of a continuous source alive at `time`, oldest first: (slot k, age).
@@ -358,23 +424,27 @@ fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Pa
             }
         }
         SmokeKind::Fire => {
-            // Flames: short-lived licking tongues, mostly additive.
-            let (interval, life) = (0.06, 0.9);
+            // Flames: licking tongues, mostly additive; a big fire's reach higher and live
+            // longer (about 3 × its size tall: 20 m for an 8 m hold fire; *our fit* to the
+            // observed burning C2, `notes/observed/sinking.md`, where the flames on the
+            // break stood above the deck houses).
+            let (interval, life) = (0.06, 0.9 + 0.08 * s.size.min(20.0));
+            let rise = 5.0 + 0.9 * s.size.min(20.0);
             let count = scaled((life / interval) as u32, density);
             let flicker_seed = s.seed ^ 0x666c_616d;
             for (k, a) in emitted(time, interval / density, life, count) {
                 let r = |j| rand3(flicker_seed, k, j);
-                let off = Vec3::new(r(0) - 0.5, 0.0, r(1) - 0.5) * (0.6 * s.size);
+                let off = Vec3::new(r(0) - 0.5, 0.0, r(1) - 0.5) * (0.8 * s.size);
                 let pos = s.position
                     + off
-                    + Vec3::Y * (a * 5.0 + 0.3 * s.size)
+                    + Vec3::Y * (a * rise + 0.3 * s.size)
                     + horizontal(wind) * a * 0.3;
                 let f = a / life;
-                let size = s.size * 0.6 * (1.0 - 0.5 * f) * (0.7 + 0.6 * r(2));
+                let size = s.size * 0.75 * (1.0 - 0.5 * f) * (0.7 + 0.6 * r(2));
                 let mut p = Particle::new(pos, size, SpriteLayer::Flame);
                 p.albedo = Vec3::ZERO;
                 p.emissive = fire_color(1.0 - f) * 12.0 * (1.0 - f).powf(1.5) * (0.7 + 0.6 * r(3));
-                p.opacity = 0.5 * (1.0 - f) * d.min(1.0);
+                p.opacity = 0.65 * (1.0 - f) * d.min(1.0);
                 p.occlusion = 0.2;
                 p.rotation = 0.3 * (r(4) - 0.5);
                 out.push(p);
@@ -391,11 +461,11 @@ fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Pa
                     + drift(s.velocity, wind, a, 3.0)
                     + Vec3::Y * (rise + 0.5 * s.size)
                     + spread;
-                let size = s.size * (0.8 + 0.4 * r(3)) * (1.0 + 0.2 * a).powf(0.9);
+                let size = s.size * (1.0 + 0.5 * r(3)) * (1.0 + 0.2 * a).powf(0.9);
                 let mut p = Particle::new(pos, size, SpriteLayer::Puff);
                 p.albedo = Vec3::splat(0.05);
                 p.extinction = 1.0;
-                p.opacity = (d * 0.8 * smoothstep(0.0, 1.0, a) * (-a / 25.0).exp()).min(1.0);
+                p.opacity = (d * 0.9 * smoothstep(0.0, 1.0, a) * (-a / 25.0).exp()).min(1.0);
                 // Lit from below by the flames while young.
                 p.emissive = fire_color(0.4) * 3.0 * d * (-a / 1.5).exp();
                 p.rotation = TAU * r(4) + a * 0.04 * (r(5) - 0.5);

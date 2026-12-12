@@ -74,6 +74,17 @@ pub enum Command {
     Crew(crate::crew::CrewCommand),
     /// A gun order: man a station, target, fire at will or hold, ammunition (`guns`).
     Guns(crate::guns::GunCommand),
+    /// A weapons-page order: the "Auto Loading" switch, moving torpedoes
+    /// (`weapons::stores`).
+    Weapons(crate::weapons::WeaponsCommand),
+    /// Raise or lower a periscope to a share of its travel (0 lowered, 1 fully raised;
+    /// `sensors::periscope`). A damaged periscope stays down.
+    Periscope {
+        /// Which periscope.
+        scope: crate::sensors::periscope::Scope,
+        /// Share of the travel to go to, 0..=1.
+        extension: f64,
+    },
 }
 
 /// A command addressed to a unit.

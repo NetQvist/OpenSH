@@ -217,6 +217,14 @@ pub enum SimEventKind {
         /// Compartment index.
         compartment: u8,
     },
+    /// A weapons-page move was refused (the page says "Transfer not possible!", string
+    /// 721).
+    TorpedoMoveRefused {
+        /// The boat.
+        unit: UnitId,
+        /// Why.
+        reason: crate::weapons::TransferRefusal,
+    },
     /// A tube finished reloading and is ready to fire ("Tube N loaded").
     TubeReloaded {
         /// The boat.
@@ -453,5 +461,31 @@ pub enum SimEventKind {
         speed: f64,
         /// The contact did damage (a `Damaged` event of the same tick follows).
         damaged: bool,
+    },
+    /// A mission message reached the player (`mission::script`: a message event).
+    MissionMessage {
+        /// The text (`|` = line break).
+        text: String,
+        /// Marked critical in the mission.
+        critical: bool,
+    },
+    /// A mission objective changed: completed, failed or shown.
+    ObjectiveChanged {
+        /// Index into `MissionScript::objectives`.
+        objective: u16,
+        /// Its state now.
+        status: crate::mission::script::ObjectiveStatus,
+        /// Shown to the player.
+        shown: bool,
+    },
+    /// The mission's status changed (accomplished, failed, boat lost).
+    MissionStatusChanged {
+        /// The new status.
+        status: crate::mission::script::MissionStatus,
+    },
+    /// Units held back by the mission (start delay, spawn event) entered it.
+    MissionUnitsEntered {
+        /// The units, in id order.
+        units: Vec<UnitId>,
     },
 }

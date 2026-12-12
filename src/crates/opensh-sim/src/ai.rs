@@ -8,7 +8,12 @@
 //! Alarm ([`alarm`]): a ship that is attacked (shells fired at it, a hit, an explosion
 //! close by; not a torpedo launch alone) stays alerted, and so does an armed merchant
 //! that sees a surfaced hostile boat within its guns' reach; an alerted merchant runs at
-//! flank speed on its course and opens fire with any guns it has (`guns`). Observed by an
+//! flank speed and opens fire with any guns it has (`guns`). An alerted unarmed merchant
+//! (not in a convoy) also turns away: it steers straight away from the threat it knows
+//! (the boat in sight, the gun that fired at it, an explosion) to [`FLEE_RANGE`] and
+//! zig-zags ([`ZigZag::evasive`]); the owner's rule of thumb (the owner, 2026-12-12, from
+//! play): unarmed merchants almost always turn away, run and zig-zag rather than come at
+//! the boat (they ram only a boat close off the bow, `ram`). Observed by an
 //! agent playing the original stock game (2026-12-12): a stopped armed merchant went from
 //! 0 to 7 kn within 60 s and its deck gun opened fire; in later runs a stopped armed merchant 900 m from the surfaced boat reported "Enemy
 //! ship engaging us" at the mission start, before any shot, got under way at once (6–7 kn,
@@ -34,6 +39,17 @@ const COURSE_EPSILON: f64 = 0.1_f64 * std::f64::consts::PI / 180.0;
 const STOP_SPEED: f64 = 0.05;
 /// An explosion within this distance of a ship alerts it (m). *Guess* (as `attention`).
 pub const ALARM_EXPLOSION_RANGE: f64 = 2000.0;
+/// An alerted unarmed merchant runs straight away from the threat it knows (the boat in
+/// sight, the gun that fired at it, an explosion) until it is this far from it (m), then
+/// goes back to its route. *Guess* (the owner, 2026-12-12, from play: unarmed merchants
+/// almost always turn away, run and zig-zag).
+pub const FLEE_RANGE: f64 = 10_000.0;
+/// An explosion closer than this many hull lengths is the ship's own hit: it gives no
+/// direction to run from. *Guess.*
+const OWN_HIT_LENGTHS: f64 = 0.75;
+/// The zig-zag legs of a running merchant are offset by this much per unit index (s), so
+/// two ships do not turn together. *Guess.*
+const ZIG_PHASE: f64 = 37.0;
 
 /// Ahead telegraph positions an AI helmsman chooses from.
 const AHEAD: [EngineOrder; 5] = [
@@ -104,6 +120,26 @@ pub struct ZigZag {
 }
 
 impl ZigZag {
+    /// An alerted merchant's evasive zig-zag: 30 degrees to either side, 2 minutes per
+    /// leg. *Guess*: the data has no evasion parameters (no zig-zag, evasion or crew
+    /// values for merchants in the `.cfg` files of stock, OAE or GWX); the owner's rule of
+    /// thumb (2026-12-12, from play): unarmed merchants run and zig-zag.
+    pub fn evasive() -> Self {
+        let offset = 30.0_f64.to_radians();
+        Self {
+            legs: vec![
+                ZigLeg {
+                    offset,
+                    seconds: 120.0,
+                },
+                ZigLeg {
+                    offset: -offset,
+                    seconds: 120.0,
+                },
+            ],
+        }
+    }
+
     /// A simple symmetric pattern: 30 degrees to either side, 4 minutes per leg.
     pub fn standard() -> Self {
         let offset = 30.0_f64.to_radians();
@@ -216,6 +252,9 @@ pub struct AiState {
     rows: Vec<Option<Helmsman>>,
     /// When each unit was alerted ([`alarm`]); `None` = not yet.
     alerted: Vec<Option<Tick>>,
+    /// Where an alerted unit last knew its threat to be (the boat in sight, the gun that
+    /// fired, an explosion); an unarmed merchant runs from it.
+    threat: Vec<Option<DVec3>>,
 }
 
 impl AiState {
@@ -223,6 +262,12 @@ impl AiState {
     pub fn on_spawn(&mut self, _id: UnitId, _class: &UnitClass) {
         self.rows.push(None);
         self.alerted.push(None);
+        self.threat.push(None);
+    }
+
+    /// Where an alerted unit last knew its threat to be.
+    pub fn threat(&self, id: UnitId) -> Option<DVec3> {
+        self.threat.get(id.index()).copied().flatten()
     }
 
     /// Whether a unit has been attacked ([`alarm`]): merchants then run and use their
@@ -357,6 +402,35 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
     } else {
         Vec::new()
     };
+    // Alerted unarmed merchants run: from the nearest hostile boat they hold in sight,
+    // else from the last threat they knew (`alarm`).
+    let runners: Vec<bool> = (0..state.ai.rows.len())
+        .map(|i| runs_when_alerted(state, UnitId(i as u32)))
+        .collect();
+    for (i, &runs) in runners.iter().enumerate() {
+        if !runs {
+            continue;
+        }
+        let id = UnitId(i as u32);
+        let from = state.bodies[i].position;
+        let seen = state
+            .ids()
+            .filter(|&t| {
+                let u = &state.units[t.index()];
+                u.alive
+                    && u.kind == UnitKind::Submarine
+                    && hostile(state.units[i].side, u.side)
+                    && state.sensors.holds(id, t)
+            })
+            .map(|t| state.bodies[t.index()].position)
+            .min_by(|a, b| {
+                a.distance_squared(from)
+                    .total_cmp(&b.distance_squared(from))
+            });
+        if let Some(p) = seen {
+            state.ai.threat[i] = Some(p);
+        }
+    }
     let SimState {
         tick,
         seed,
@@ -394,8 +468,31 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
             }
             _ => None,
         };
-        steer(h, id, *tick, *seed, body, evade, flank, orders);
+        // An alerted unarmed merchant runs from its threat and zig-zags.
+        let run = runners.get(index).copied().unwrap_or(false).then(|| {
+            let flee = ai.threat.get(index).copied().flatten().and_then(|t| {
+                let d = body.position - t;
+                (d.x.hypot(d.z) < FLEE_RANGE).then(|| bearing_of(d))
+            });
+            let since = ai.alerted[index].map_or(0, |t| tick.0.saturating_sub(t.0));
+            let elapsed = since as f64 / f64::from(TICKS_PER_SECOND) + ZIG_PHASE * index as f64;
+            (flee, ZigZag::evasive().offset_at(elapsed))
+        });
+        steer(h, id, *tick, *seed, body, evade, flank, run, orders);
     }
+}
+
+/// Whether a unit is an alerted, unarmed AI merchant on a helmsman's route (it runs from
+/// the threat and zig-zags; convoy members follow the convoy, armed ones fight).
+fn runs_when_alerted(state: &SimState, id: UnitId) -> bool {
+    let i = id.index();
+    state.ai.alerted(id)
+        && state.ai.rows.get(i).is_some_and(Option::is_some)
+        && state.units.get(i).is_some_and(|u| u.alive && !u.player)
+        && matches!(&state.class_of(id).params, ClassParams::Ship(p) if p.is_merchant())
+        && !state.convoy.steers(id)
+        && !state.asw.controls(id)
+        && !crate::ram::armed(state, id)
 }
 
 /// Alerts ships from this tick's events `events[first..]` (after damage): a hostile round
@@ -405,14 +502,16 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
 /// only by attacks. A torpedo launch alone alerts nobody (observed by an agent playing the
 /// original stock game, 2026-12-12: a C2 steaming at 6-7 kn still made 7 kn 32 s after a
 /// torpedo was fired at it from 500 m and was hit amidships). The player's boat is never
-/// alerted (it has no helmsman).
+/// alerted (it has no helmsman). Each attack also records where its threat was
+/// ([`AiState::threat`]: the firing unit, the explosion unless it is the ship's own hit).
 pub fn alarm(state: &mut SimState, first: usize, events: &[SimEvent]) {
     let tick = state.tick;
     let ships: Vec<UnitId> = state
         .ids()
         .filter(|&id| {
             let u = &state.units[id.index()];
-            u.alive && !u.player && u.kind == UnitKind::Ship && !state.ai.alerted(id)
+            // Alerted ships too: a new attack tells them where the threat is now.
+            u.alive && !u.player && u.kind == UnitKind::Ship
         })
         .collect();
     if ships.is_empty() {
@@ -424,25 +523,44 @@ pub fn alarm(state: &mut SimState, first: usize, events: &[SimEvent]) {
     };
     let side = |id: UnitId| state.units[id.index()].side;
     let mut alert: Vec<UnitId> = Vec::new();
+    let mut threats: Vec<(UnitId, DVec3)> = Vec::new();
+    let length = |id: UnitId| match &state.class_of(id).params {
+        ClassParams::Ship(p) => p.hull.length,
+        _ => 0.0,
+    };
     for e in events.get(first..).unwrap_or(&[]) {
         match e.kind {
             SimEventKind::GunFired {
                 unit,
                 target: Some(t),
                 ..
-            } if ships.contains(&t) && hostile(side(t), side(unit)) => alert.push(t),
-            SimEventKind::ShellHit { target, .. } if ships.contains(&target) => alert.push(target),
+            } if ships.contains(&t) && hostile(side(t), side(unit)) => {
+                alert.push(t);
+                threats.push((t, state.bodies[unit.index()].position));
+            }
+            SimEventKind::ShellHit {
+                shooter, target, ..
+            } if ships.contains(&target) => {
+                alert.push(target);
+                if let Some(b) = state.bodies.get(shooter.index()) {
+                    threats.push((target, b.position));
+                }
+            }
             SimEventKind::Damaged { unit, .. } if ships.contains(&unit) => alert.push(unit),
-            SimEventKind::Explosion { position, .. } => alert.extend(
-                ships
-                    .iter()
-                    .copied()
-                    .filter(|&s| near(s, position, ALARM_EXPLOSION_RANGE)),
-            ),
+            SimEventKind::Explosion { position, .. } => {
+                for &s in &ships {
+                    if near(s, position, ALARM_EXPLOSION_RANGE) {
+                        alert.push(s);
+                        if !near(s, position, OWN_HIT_LENGTHS * length(s)) {
+                            threats.push((s, position));
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
-    for &s in &ships {
+    for &s in ships.iter().filter(|&&s| !state.ai.alerted(s)) {
         let armed_merchant =
             matches!(&state.class_of(s).params, ClassParams::Ship(p) if p.is_merchant());
         let Some(reach) = crate::guns::surface_reach(state, s).filter(|_| armed_merchant) else {
@@ -465,6 +583,11 @@ pub fn alarm(state: &mut SimState, first: usize, events: &[SimEvent]) {
     for id in alert {
         state.ai.alert(id, tick);
     }
+    for (id, p) in threats {
+        if let Some(t) = state.ai.threat.get_mut(id.index()) {
+            *t = Some(p);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -476,6 +599,7 @@ fn steer(
     body: &Body,
     evade: Option<f64>,
     flank: Option<f64>,
+    run: Option<(Option<f64>, f64)>,
     orders: &mut Vec<Order>,
 ) {
     let (position, heading) = (body.position, body.heading);
@@ -538,6 +662,11 @@ fn steer(
         (base + offset).rem_euclid(std::f64::consts::TAU)
     } else {
         *h.hold_course.get_or_insert(heading)
+    };
+    // A running merchant steers away from its threat (else its route) and zig-zags.
+    let course = match run {
+        Some((flee, zig)) => (flee.unwrap_or(course) + zig).rem_euclid(std::f64::consts::TAU),
+        None => course,
     };
     // Combing a torpedo track overrides the route until the wake has passed; the route's
     // course is ordered again afterwards (it differs from the last one ordered).

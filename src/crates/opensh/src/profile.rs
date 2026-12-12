@@ -8,10 +8,15 @@
 
 use std::path::Path;
 
+use opensh_app::hsie::{HSIE_INI, Hsie};
 use opensh_app::profile::{self, GlobalTuning, Profile, ProfileSettings, Resolved, Source};
 use opensh_formats::controllers::{self, ControllerBody, Value};
 use opensh_formats::scene::Scene;
-use opensh_sim::tuning::{FailurePeriod, SilentSeepage, StormReload, Tuning};
+use opensh_sim::supplies::AirModel;
+use opensh_sim::tuning::{
+    BadWeatherLimit, DieselOverload, FailurePeriod, SilentSeepage, SnorkelWind, StormReload, Tuning,
+};
+use opensh_sim::weapons::KNOT;
 use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};
 use opensh_vfs::Vfs;
 
@@ -142,9 +147,32 @@ const DATA_DISTURBANCE_TIME: &str =
 /// Its on/off switch in the same file.
 const DATA_DISTURBANCE_SWITCH: &str = "Switch impact DC Explosions on sensors on or off";
 
+/// The breathing-air model (`opensh_sim::supplies::AirModel`): the data has no answer
+/// (ADR 0019 step 3). `[AIR] OxygenModel=true` selects the packs' oxygen model with its
+/// duration factors `RenewableFactor` and `BottledFactor` (mod-pack documentation,
+/// clean-room rewrite, `oae/hsie-patch-v16b1`, `oae/oae-1.5-readme`, `gwx/kc-manual`;
+/// `notes/content/oae-behaviour.md`, `gwx-behaviour.md`); otherwise stock's CO2 model.
+pub fn air_model(settings: &ProfileSettings) -> AirModel {
+    let oxygen = settings
+        .get_bool("AIR", "OxygenModel")
+        .inspect(|r| log_value("OxygenModel", r))
+        .is_some_and(|r| r.value);
+    if !oxygen {
+        return AirModel::default();
+    }
+    let factor = |key: &str| {
+        settings
+            .get_f64("AIR", key)
+            .filter(|r| r.value > 0.0)
+            .inspect(|r| log_value(key, r))
+            .map_or(1.0, |r| r.value)
+    };
+    AirModel::oxygen(factor("RenewableFactor"), factor("BottledFactor"))
+}
+
 /// The simulation's tuning for a data set (`opensh_sim::tuning`, ADR 0019): each value from
 /// the data where the data holds it, else the profile's key (`profiles/<id>.ini`, sections
-/// `[TIME COMPRESSION]`, `[SENSORS]`, `[REPAIR]`, `[TORPEDOES]`), else the stock default;
+/// `[TIME COMPRESSION]`, `[SENSORS]`, `[REPAIR]`, `[TORPEDOES]`, `[AIR]`), else the stock default;
 /// each logged with its source. `limits` gives the attention caps the data names.
 pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLimits) -> Tuning {
     let mut t = Tuning::default();
@@ -157,6 +185,12 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         t.attention.order_completed = r.value;
     }
     let global = GlobalTuning::find(vfs);
+    // The pack's `hsie.ini` (data) comes before the profile's stand-ins.
+    let hsie = Hsie::find(vfs);
+    let from_hsie = |v: f64| Resolved {
+        value: v,
+        source: Source::Data(HSIE_INI.to_string()),
+    };
     // Depth-charge disturbance: the data's tuning file (off by its switch = no
     // disturbance), else the profile.
     let data_time = global.as_ref().and_then(|g| {
@@ -176,12 +210,55 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         log_value("HydrophoneDeafOnSnorkel", &r);
         t.hydrophone_deaf_on_snorkel = r.value;
     }
-    if let Some(r) = settings
-        .get_f64("REPAIR", "EquipmentFactor")
+    if let Some(r) = hsie
+        .as_ref()
+        .and_then(|h| h.periscope_lower_speed_kn)
+        .map(from_hsie)
+        .or_else(|| settings.get_f64("SENSORS", "PeriscopeMaxSpeed"))
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("PeriscopeMaxSpeed", &r);
+        t.periscope_max_speed = Some(r.value * KNOT);
+    }
+    if let Some(r) = hsie
+        .as_ref()
+        .and_then(|h| h.periscope_blur_speed_kn)
+        .map(from_hsie)
+        .or_else(|| settings.get_f64("SENSORS", "PeriscopeBlurSpeed"))
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("PeriscopeBlurSpeed", &r);
+        t.periscope_blur_speed = Some(r.value * KNOT);
+    }
+    if let Some(r) = hsie
+        .as_ref()
+        .and_then(|h| h.night_visibility)
+        .map(from_hsie)
+        .or_else(|| settings.get_f64("SENSORS", "NightVisibility"))
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("NightVisibility", &r);
+        t.night_visibility = r.value;
+    }
+    if let Some(r) = hsie
+        .as_ref()
+        .and_then(|h| h.repair_factor)
+        .map(from_hsie)
+        .or_else(|| settings.get_f64("REPAIR", "EquipmentFactor"))
         .filter(|r| r.value > 0.0)
     {
         log_value("EquipmentFactor", &r);
         t.equipment_repair_factor = r.value;
+    }
+    if let Some(r) = hsie
+        .as_ref()
+        .and_then(|h| h.collision_hull_factor)
+        .map(from_hsie)
+        .or_else(|| settings.get_f64("REPAIR", "BoatCollisionFactor"))
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("BoatCollisionFactor", &r);
+        t.boat_collision_factor = r.value;
     }
     if let Some(r) = settings
         .get_f64("REPAIR", "RealisticFactor")
@@ -189,6 +266,13 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     {
         log_value("RealisticFactor", &r);
         t.realistic_repair_factor = r.value;
+    }
+    if let Some(r) = settings
+        .get_f64("REPAIR", "EstimateStep")
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("EstimateStep", &r);
+        t.repair_estimate_step = Some(r.value);
     }
     let seep_depth = settings.get_f64("REPAIR", "SilentSeepageDepth");
     let seep_rate = settings.get_f64("REPAIR", "SilentSeepageRate");
@@ -203,7 +287,18 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
             rate: r.value,
         });
     }
-    if let Some(r) = settings.get_list("TORPEDOES", "FailurePeriods") {
+    if let Some(rows) = hsie.as_ref().and_then(Hsie::failure_periods) {
+        let periods: Vec<FailurePeriod> = rows
+            .iter()
+            .map(|&(from, impact_dud, magnetic_failure)| FailurePeriod {
+                from,
+                impact_dud,
+                magnetic_failure,
+            })
+            .collect();
+        log_value("FailurePeriods", &from_hsie(periods.len() as f64));
+        t.torpedo.failure_periods = periods;
+    } else if let Some(r) = settings.get_list("TORPEDOES", "FailurePeriods") {
         let periods = parse_failure_periods(&r.value);
         if periods.len() != r.value.len() {
             tracing::warn!(
@@ -225,7 +320,11 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         t.torpedo.wave_depth_failure = r.value;
     }
     let wind = settings.get_f64("TORPEDOES", "StormReloadWind");
-    let depth = settings.get_f64("TORPEDOES", "StormReloadDepth");
+    let depth = hsie
+        .as_ref()
+        .and_then(|h| h.storm_reload_depth)
+        .map(from_hsie)
+        .or_else(|| settings.get_f64("TORPEDOES", "StormReloadDepth"));
     if let (Some(w), Some(d)) = (wind, depth) {
         log_value("StormReloadWind", &w);
         t.storm_reload = Some(StormReload {
@@ -233,6 +332,33 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
             depth: d.value,
         });
     }
+    // Snorkel wind limits, diesel overload and bad-weather lengths: the pack's `hsie.ini`
+    // (data) only; stock has none of them.
+    if let Some(h) = hsie.as_ref() {
+        if let (Some(slow), Some(max)) = (h.snorkel_slow_wind, h.snorkel_max_wind) {
+            log_value("SnorkelSlowWind", &from_hsie(slow));
+            log_value("SnorkelMaxWind", &from_hsie(max));
+            t.snorkel_wind = Some(SnorkelWind { slow, max });
+        }
+        if let Some(d) = h.diesel_damage {
+            log_value("DieselDamageBase", &from_hsie(d.p0));
+            t.diesel_overload = Some(DieselOverload {
+                base: d.p0,
+                factor: d.factors,
+                exponent: d.exponents,
+                floor: d.threshold,
+            });
+        }
+        if let (Some(fog), Some(storm)) = (h.max_fog_intervals, h.max_storm_intervals) {
+            log_value("MaxFogIntervals", &from_hsie(fog));
+            log_value("MaxStormIntervals", &from_hsie(storm));
+            t.bad_weather = Some(BadWeatherLimit {
+                fog_intervals: fog.max(0.0).round() as u32,
+                storm_intervals: storm.max(0.0).round() as u32,
+            });
+        }
+    }
+    t.air = air_model(settings);
     tracing::info!("simulation tuning: {t:?}");
     t
 }
@@ -376,16 +502,25 @@ mod tests {
         let stock = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Stock), &limits);
         assert_eq!(stock, Tuning::default());
         let oae = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Oae), &limits);
-        assert_eq!(oae.equipment_repair_factor, 60.0);
+        // The repair factor, failure periods and storm reload depth come from the pack's
+        // `hsie.ini` (data; `real_profile_tuning`), not from the built-in profile.
         assert!(oae.hydrophone_deaf_on_snorkel && oae.torpedo.wave_depth_failure);
-        assert_eq!(oae.torpedo.failure_periods.len(), 3);
-        assert_eq!(oae.torpedo.period(19410101).unwrap().impact_dud, 0.10);
-        assert_eq!(oae.storm_reload.unwrap().depth, 16.0);
         assert_eq!(oae.silent_seepage.unwrap().depth, 100.0);
+        assert!((oae.periscope_max_speed.unwrap() - 7.5 * KNOT).abs() < 1e-12);
+        assert!((oae.periscope_blur_speed.unwrap() - 5.0 * KNOT).abs() < 1e-12);
+        assert_eq!(oae.night_visibility, 0.5);
+        assert_eq!(oae.boat_collision_factor, 16.0);
+        assert_eq!(oae.repair_estimate_step, Some(3600.0));
+        assert_eq!(oae.air, AirModel::oxygen(3.5, 1.0));
         let gwx = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Gwx), &limits);
-        assert_eq!(gwx.equipment_repair_factor, 60.0);
-        assert!(!gwx.torpedo.wave_depth_failure && gwx.torpedo.failure_periods.is_empty());
+        assert!(!gwx.torpedo.wave_depth_failure);
         assert!(gwx.silent_seepage.is_none());
+        assert!((gwx.periscope_max_speed.unwrap() - 7.0 * KNOT).abs() < 1e-12);
+        assert!((gwx.periscope_blur_speed.unwrap() - 4.5 * KNOT).abs() < 1e-12);
+        assert_eq!(gwx.night_visibility, 0.5);
+        assert_eq!(gwx.boat_collision_factor, 8.0);
+        assert_eq!(gwx.repair_estimate_step, Some(3600.0));
+        assert_eq!(gwx.air, AirModel::oxygen(2.0, 2.5));
         let unknown = load_tuning(
             &vfs,
             &ProfileSettings::built_in(ProfileId::Unknown),

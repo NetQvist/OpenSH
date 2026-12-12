@@ -171,13 +171,16 @@ pub struct CheckBoxLayout {
 /// Check box layout. `CheckBoxWidth` (canvas px) is the square box at the left; the label
 /// follows to its right (`TextPosFlags=2`, the common case; 1 puts the box at the right,
 /// our reading, Unknown); `TextOffsetY` moves the label down from the top when the text is
-/// top-aligned (Likely: 8 on 32-high items centres a 16-px face).
+/// top-aligned (Likely: 8 on 32-high items centres a 16-px face). A `CheckBoxWidth` as
+/// wide as the item makes the whole item the box (GWX's two switches over the HUD strip,
+/// `Dials switch` 910x198 and `Icons switch` 942x130, whose pictures are the strip's dial
+/// faces and icon plate: the owner's side-by-side screenshot with GWX, 2026-12-12).
 pub fn check_box(item: &Item, rect: Rect, scale: f32) -> CheckBoxLayout {
     let cbw = key_f32(item, "CheckBoxWidth").unwrap_or(0.0);
     let offset = key_f32(item, "TextOffsetY").unwrap_or(0.0) * scale;
     let top_aligned = item.text_flags.unwrap_or(0) & 0xC == 0;
     let dy = if top_aligned { offset } else { 0.0 };
-    if cbw <= 1.0 {
+    if cbw <= 1.0 || cbw * scale >= rect.w - 0.5 {
         return CheckBoxLayout {
             check: rect,
             label: Rect::new(rect.x, rect.y + dy, rect.w, rect.h - dy),
@@ -413,6 +416,10 @@ mod tests {
         assert_eq!(c.check, Rect::new(0.0, 0.0, 64.0, 64.0));
         assert_eq!(c.label.x, 72.0);
         assert_eq!(c.label.y, 16.0);
+        // A box as wide as the item (a picture switch) covers the whole item.
+        let wide = item("Type=1033\r\nCheckBoxWidth=910\r\n");
+        let r = Rect::new(10.0, 20.0, 455.0, 99.0);
+        assert_eq!(check_box(&wide, r, 0.5).check, r);
     }
 
     #[test]

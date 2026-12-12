@@ -17,6 +17,12 @@ How to learn the original's file formats clean-room (`clean-room.md`). Results g
 - Shared structures (e.g. a container used by several extensions) are documented once, in
   the note of the main extension; the others link to it and describe only their payload.
 - Unknown is fine: list it under "Open questions" rather than guessing.
+- A rule read off stock data needs its count in both mod sets before code relies on it
+  (e.g. "slot nodes have no mesh" held for stock but not for every GWX hull). Check
+  assembled results against the data that defines them (equipment against the `.eqp`), by
+  test, not by eye.
+- Read a state bitmap's cells (lamps, switches, indicators) before mapping states to them;
+  a "Likely" mapping of art needs a look at the art.
 
 ## Tooling
 - `assets/` is read-only. Read it with inline Python (`python - <<'EOF' … EOF` or

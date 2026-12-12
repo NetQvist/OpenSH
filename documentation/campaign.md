@@ -188,18 +188,26 @@ nothing: in OAE the bay's air cover comes from its layers' own air groups.
   NbDaysInBase`, `[SUBMARINE<n>]` and `[SUBMARINE_AMMO<n>]` (the torpedo load by year).
 - `career::PatrolTracker` runs the objectives: "Reach grid X", then "Patrol grid X for 24
   hours" (time inside the square), then the return to base. It also records the kills.
+  It stays separate from the single missions' script (`simulation.md`, "Mission script"):
+  its goals are grid squares and campaign time, not a mission file's zones and triggers, and
+  the campaign has no mission script.
+- Departure time: a patrol leaves at a seeded random hour:minute of the day, night
+  included (`departure_minute(seed, patrol number)`, deterministic with the career seed); no
+  fixed time and no other rule (the owner, 2026-12-12, from play; 03:00 departures in the
+  dark are common). The first patrol's date is the entry month's first day.
 - `CareerData::finish_patrol` runs at the end of a patrol. Renown is the kills (the
   unit's `RenownAwarded` × the side's factor), +500 for reaching the grid, +200 for
   patrolling it and +100 for completing the patrol. It sets the rank by `RankLevel`. The
-  next date is the return day plus `NbDaysInBase`, at 08:00. The boat follows the
+  next date is the return day plus `NbDaysInBase`, at a random hour and minute (below). The boat follows the
   flotilla's dated entry when that boat is newer; the torpedo load is the year's default
   load. The next orders are set. The career ends when the boat is lost, when renown falls to
   `EndCampaign`, or after 8 May 1945.
 
 ### Career save file (`save`, format 1)
 
-It is a text file in the shared INI dialect, named `<captain>-<yyyymmdd>.career` and kept
-in the careers folder next to the settings file. `[career]`: `Format`, `Captain`,
+The file format, the base version, the profile check and the end marker are in `saves.md`
+(files of older development builds, without the header, are refused). It is a text file in the shared INI dialect, named `<captain>-<yyyymmdd>.career` and kept
+in the careers folder next to the settings file. After the `[save]` header, `[career]`: `Captain`,
 `Flotilla`, `FlotillaString`, `Started`, `Date` (ISO `YYYY-MM-DDTHH:MM`), `Boat`
 (type,version), `BoatName`, `Renown`, `RenownEarned`, `RankLevel`, `Crew`
 (officers,petty,seamen), `Torpedoes` (`<type>x<n>`,...), `Supply`
@@ -209,8 +217,9 @@ in the careers folder next to the settings file. `[career]`: `Format`, `Captain`
 `Heading`, `Boat`, `BoatName`, `Class`, `StationHours`. `[patrol <n>]` holds each patrol
 done: `Start`, `End`, `Grid`, `Base`, `Boat`, `Objectives` (two 0/1 values), `Renown`,
 `Hull` (0..1), and `Kill<k>=time|class|name|merchant/warship|side|tonnage|renown`. A
-newer `Format` is refused. A save resumes at the start of the next patrol; there is no
-mid-patrol save.
+newer format, a damaged or cut-off file and a save of other data are refused. A save
+resumes at the start of the next patrol; mid-patrol saves exist only as save types so far
+(`saves.md`, "Patrol saves").
 
 ## What the sim and game must do to use it
 1. At campaign start: `Campaign::load` once per data set (stock 0.3-0.7 s, OAE/GWX about
