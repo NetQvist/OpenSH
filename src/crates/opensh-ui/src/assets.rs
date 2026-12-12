@@ -93,6 +93,16 @@ impl TextureStore {
     pub fn get(&self, id: TextureId) -> Option<&Texture> {
         self.textures.get(id.0 as usize)
     }
+
+    /// Number of textures loaded (ids are `0..len`).
+    pub fn len(&self) -> usize {
+        self.textures.len()
+    }
+
+    /// `true` when no texture is loaded.
+    pub fn is_empty(&self) -> bool {
+        self.textures.is_empty()
+    }
 }
 
 /// One glyph: atlas rectangle in pixels (clamped to the atlas).

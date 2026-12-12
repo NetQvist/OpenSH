@@ -30,6 +30,7 @@ use crate::pass::forward::ForwardPass;
 use crate::pass::ocean::OceanPass;
 use crate::pass::shadow::ShadowPass;
 use crate::pass::tonemap::{TonemapInputs, TonemapPass};
+use crate::pass::ui2d::Ui2dPass;
 use crate::pass::{DEPTH_FORMAT, HDR_FORMAT, PassContext};
 use crate::resources::{GpuMaterial, GpuMesh, GpuTexture, SkyLuts};
 use crate::scene::{
@@ -39,6 +40,7 @@ use crate::scene::{
 use crate::shadow::{ShadowSettings, fit_cascades};
 use crate::surface::WindowSurface;
 use crate::targets::FrameTargets;
+use crate::ui2d::{UiFrame, UiTextureHandle};
 
 /// Marker kind for mesh handles.
 #[derive(Debug)]
@@ -183,6 +185,8 @@ pub struct FrameStats {
     pub wakes: u32,
     /// Effect particles (billboards) drawn.
     pub effect_particles: u32,
+    /// Draw calls redrawing the 2D interface layer (0 when it was reused or is unset).
+    pub ui_draw_calls: u32,
     /// Instances drawn.
     pub instances: u32,
     /// Triangles submitted.
@@ -215,6 +219,8 @@ pub struct Renderer {
     bloom_pass: BloomPass,
     exposure_pass: ExposurePass,
     tonemap: TonemapPass,
+    /// The 2D interface layer ([`Self::set_ui`]).
+    ui: Ui2dPass,
     ocean: OceanPass,
     effects_pass: EffectsPass,
     /// The effects of the following frames ([`Self::set_effects`]).
@@ -289,6 +295,7 @@ impl Renderer {
             .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS);
         let exposure_pass = ExposurePass::new(device, compute);
         let tonemap = TonemapPass::new(device);
+        let ui = Ui2dPass::new(device, &ctx.queue);
         let ocean = OceanPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
 
@@ -322,6 +329,7 @@ impl Renderer {
             bloom_pass,
             exposure_pass,
             tonemap,
+            ui,
             ocean,
             effects_pass,
             effects: EffectsState::default(),
@@ -821,6 +829,7 @@ impl Renderer {
                 hdr,
                 bloom,
                 overlay: &self.overlay_view,
+                ui: self.ui.layer_view(),
                 bloom_fallback: &self.white_srgb,
                 sampler: &self.linear_clamp,
                 exposure_state: self.exposure_pass.state(),
@@ -881,6 +890,34 @@ impl Renderer {
             self.overlay.size(),
         );
         self.overlay_size = size;
+    }
+
+    /// Uploads a 2D interface texture with its mip chain (level 0 first, RGBA8 sRGB with
+    /// straight alpha, each level half the previous rounded down; e.g. `mipmap::generate`).
+    pub fn add_ui_texture(
+        &mut self,
+        levels: &[mipmap::MipLevel],
+    ) -> Result<UiTextureHandle, RenderError> {
+        self.ui
+            .add_texture(&self.ctx.device, &self.ctx.queue, levels)
+    }
+
+    /// Frees a 2D interface texture; `false` if the handle was stale.
+    pub fn remove_ui_texture(&mut self, handle: UiTextureHandle) -> bool {
+        self.ui.remove_texture(handle)
+    }
+
+    /// Sets (or with `None` clears) the 2D interface drawn over every following frame,
+    /// after tonemapping and under the debug overlay ([`crate::ui2d`]). The layer is drawn
+    /// once by the next frame and reused until set again; call this whenever the interface
+    /// changes. Images with removed textures are skipped.
+    pub fn set_ui(&mut self, frame: Option<&UiFrame<'_>>) -> Result<(), RenderError> {
+        let recreated = self.ui.set(&self.ctx.device, &self.ctx.queue, frame)?;
+        if recreated && let Some(t) = &self.targets {
+            let bg = self.tonemap_bind_group(&t.hdr, t.bloom.as_ref().map(|b| &b.views[0]));
+            self.targets.as_mut().expect("checked").tonemap_bind_group = bg;
+        }
+        Ok(())
     }
 
     /// Records the whole frame into `encoder`, ending in `output`: CPU preparation, then
@@ -1006,15 +1043,16 @@ impl Renderer {
                 &ExposureUniforms::new(&self.exposure, frame.delta_time),
             );
         }
-        self.tonemap.write_uniforms(
-            queue,
-            &TonemapUniforms::new(
-                lighting.exposure,
-                self.overlay_size,
-                (self.bloom.strength, bloom_levels),
-                auto_exposure,
-            ),
+        let mut tonemap_uniforms = TonemapUniforms::new(
+            lighting.exposure,
+            self.overlay_size,
+            (self.bloom.strength, bloom_levels),
+            auto_exposure,
         );
+        let ui_size = self.ui.layer_size();
+        tonemap_uniforms.bloom[2] = ui_size.0 as f32;
+        tonemap_uniforms.bloom[3] = ui_size.1 as f32;
+        self.tonemap.write_uniforms(queue, &tonemap_uniforms);
         let raw: Vec<InstanceRaw> = transforms.into_iter().map(InstanceRaw::new).collect();
         let needed = (raw.len() * std::mem::size_of::<InstanceRaw>()) as u64;
         if needed > self.instance_buffer.size() {
@@ -1058,6 +1096,7 @@ impl Renderer {
         self.exposure_pass
             .record(encoder, &cx, auto_exposure, &mut stats);
         self.bloom_pass.record(encoder, &cx, &mut stats);
+        self.ui.record(encoder, &mut stats);
         self.tonemap.record(encoder, &cx, output, output_format);
 
         stats.cpu_micros = start.elapsed().as_micros() as u64;

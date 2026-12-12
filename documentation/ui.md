@@ -16,11 +16,13 @@ ADR 0008. It has no game logic: screens set item state and read clicks.
 | Assets | `assets` | `TextureStore` (TGA → RGBA8 + sRGB-correct mip chain), `FontStore`/`BitmapFont`, `load_strings` |
 | Draw | `draw` | `Ui::draw(pages, viewport, state, overrides) -> DrawList` (quads, fills, placed rects) |
 | Raster | `raster` | CPU backend: `rasterize(list, textures, w, h, background) -> RgbaImage` |
+| GPU | `gpu` | GPU backend glue: `GpuUi::set(renderer, list, textures, w, h)` → `Renderer::set_ui`; `gpu::render_image` (headless) |
 | State | `state` | `UiState`: hover, pressed, selected, disabled, hidden, bitmap index; hit-testing and clicks |
 
 Typical use: `Ui::load(vfs, "en", CanvasPolicy::Auto)`, `ui.tree.find_page("main")`,
 `ui.draw(&[background, main], Viewport::new(w, h), &state, &overrides)`, then either
-`raster::rasterize` (headless, today) or a GPU pass (later) over `DrawList::cmds`; feed
+`raster::rasterize` (CPU reference, headless) or `GpuUi::set` (GPU, drawn over the
+frame by the renderer; see "GPU backend") over `DrawList::cmds`; feed
 pointer events to `UiState::pointer_moved/pressed/released` with `DrawList::placed`.
 
 ## Reading the layout (summary of the format note)
@@ -99,12 +101,35 @@ A 1920x1080 page renders in 0.2–1 s (release, first use loads and mips the tex
 - Not yet: runtime content (movies, live values, `%s`/`%d` placeholders, which pop-ups and
   tabs are visible, dial needle rotation, boat-type sheets on the crew/damage cutaway whose
   crops refer to another sheet layout), `Display` 1/3/4 specifics, list boxes and scroll
-  texts, text markup after `|`, a GPU backend.
+  texts, text markup after `|`.
+
+## GPU backend
+`opensh_ui::gpu::GpuUi` (one per renderer) uploads each `TextureStore` texture once with its
+mip chain (`Renderer::add_ui_texture`) and converts `DrawList::cmds` to
+`opensh_render::UiCommand`s for `Renderer::set_ui`; the renderer draws them into a
+screen-sized linear premultiplied layer and composites it after tonemapping
+(`documentation/rendering.md`, "2D interface"). Call `set` whenever the list changes; the
+layer is reused by frames in between. `set_over` adds an opaque background fill;
+`gpu::render_image` renders a list alone headless. The shader reproduces the CPU
+raster's rules (texel fetches premultiplied in linear light, crop clamp per mip level,
+Catmull-Rom up, trilinear down, area-coverage edges, the same side extension).
+
+Headless: `cargo run --release -p opensh-ui --example page -- --data ../assets/stock --page
+background --page main --gpu --bench 100 --out ../tools/local/ui-gpu/main.png`.
+
+Match with the CPU raster (`real_ui_gpu_matches_cpu`, main menu, attack periscope and TDC at
+1920x1080 and 1440x1080 on all three data sets, 2026-12-12): mean absolute difference
+0.000–0.062 of 255, largest single-channel difference 1–2, no pixel off by more than 2,
+PSNR 60–84 dB; images in `tools/local/ui-gpu/` (`<set>-<screen>-<size>-{cpu,gpu}.png`).
+The synthetic test (`gpu_ui_matches_cpu_raster`) gives mean 0.10, max 1.
+
+Cost (RTX 4090, Vulkan, 1920x1080, `--bench 300`, differences of whole frames with readback,
+so noisy on a shared GPU): redrawing the layer (convert, upload, draw) 0.3–1.6 ms for the
+main menu (9 draw calls incl. the side extension's 3 passes) and 0.6–1.0 ms for the HUD
+`layout` page (235 commands, 93 draw calls); reusing the layer costs about 0.1 ms
+(composite only). The CPU raster takes 130–230 ms for the same frames. First use uploads
+the textures (main menu: 5, under 1 s with the TGA decode and mips on the CPU).
 
 ## Next steps for the game
-- A GPU backend: one textured-quad pipeline (premultiplied alpha, linear blending into the
-  sRGB target, trilinear sampler with clamp; bicubic in the shader for magnification), one
-  texture per `TextureId` uploaded with its mips, draw `DrawList::cmds` in order after the
-  3D frame. Until then the CPU image can go through `Renderer::set_overlay`.
 - Screens set visibility/values (`UiState::set_visible`, `set_value`, `set_selected`) from
   game state and act on clicks returned by `pointer_released`.

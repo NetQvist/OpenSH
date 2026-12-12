@@ -205,7 +205,8 @@ pub(crate) struct MaterialUniforms {
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct TonemapUniforms {
     pub values: [f32; 4],
-    /// x: weight of the scene colour, y: weight of the bloom chain's sum (0 = no bloom).
+    /// x: weight of the scene colour, y: weight of the bloom chain's sum (0 = no bloom);
+    /// z, w: 2D interface layer size in pixels (0 = none; set by the renderer).
     pub bloom: [f32; 4],
 }
 

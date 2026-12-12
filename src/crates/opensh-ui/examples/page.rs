@@ -5,12 +5,16 @@
 //!     --page main --aspect 16:9 --out ../tools/local/ui/main.png
 //! ```
 //! `--page` may repeat (drawn bottom to top, e.g. `--page background --page main`);
-//! `--list` prints the pages with their canvas and mode.
+//! `--list` prints the pages with their canvas and mode. `--gpu` draws with the renderer
+//! instead of the CPU raster; `--bench N` then times N frames (layer redrawn each frame,
+//! layer reused, no layer).
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use opensh_ui::draw::DrawList;
+use opensh_ui::gpu::{self, GpuUi};
 use opensh_ui::placement::{PageMode, Viewport, has_backdrop};
 use opensh_ui::state::UiState;
 use opensh_ui::tree::CanvasPolicy;
@@ -57,6 +61,12 @@ struct Args {
     /// Print the item tree of the pages (id, kind, name, canvas rect, materials) and exit.
     #[arg(long)]
     dump: bool,
+    /// Draw on the GPU (`opensh_ui::gpu`) instead of the CPU raster.
+    #[arg(long)]
+    gpu: bool,
+    /// With `--gpu`: time this many frames per case and print ms per frame.
+    #[arg(long, default_value_t = 0)]
+    bench: u32,
 }
 
 fn main() -> Result<()> {
@@ -175,7 +185,11 @@ fn main() -> Result<()> {
     }
     let t = std::time::Instant::now();
     let list = ui.draw(&pages, viewport, &state, &Default::default());
-    let image = raster::rasterize(&list, &ui.textures, width, height, [r, g, b, 255]);
+    let image = if args.gpu {
+        render_gpu(&list, &ui, (width, height), [r, g, b], args.bench)?
+    } else {
+        raster::rasterize(&list, &ui.textures, width, height, [r, g, b, 255])
+    };
     eprintln!(
         "{} commands, {} placed items, {width}x{height}, {:?}",
         list.cmds.len(),
@@ -186,4 +200,94 @@ fn main() -> Result<()> {
     opensh_app::image_io::save_image(&out, &image)?;
     println!("{}", out.display());
     Ok(())
+}
+
+/// Draws `list` on the GPU; with `bench > 0` also times frames with the layer redrawn
+/// every frame, reused, and absent (each includes the frame's readback, so compare the
+/// differences).
+fn render_gpu(
+    list: &DrawList,
+    ui: &Ui,
+    (width, height): (u32, u32),
+    background: [u8; 3],
+    bench: u32,
+) -> Result<opensh_render::RgbaImage> {
+    let mut renderer = opensh_render::Renderer::new(opensh_render::RendererOptions::default())?;
+    renderer.set_bloom_settings(opensh_render::BloomSettings::OFF);
+    renderer.set_exposure_settings(opensh_render::ExposureSettings::MANUAL);
+    eprintln!("GPU: {:?}", renderer.adapter_summary());
+    let mut gpu = GpuUi::default();
+    let t = std::time::Instant::now();
+    let image = gpu::render_image(
+        &mut renderer,
+        &mut gpu,
+        list,
+        &ui.textures,
+        (width, height),
+        background,
+    )?;
+    eprintln!(
+        "first GPU frame (uploads {} textures): {:?}, {} UI draw calls",
+        ui.textures.len(),
+        t.elapsed(),
+        renderer.last_frame_stats().ui_draw_calls
+    );
+    if bench > 0 {
+        let frame = opensh_render::ui2d::blank_frame();
+        let time =
+            |renderer: &mut opensh_render::Renderer, gpu: &mut GpuUi, mode: u8| -> Result<f64> {
+                if mode == 1 {
+                    gpu.set_over(
+                        renderer,
+                        list,
+                        &ui.textures,
+                        width,
+                        height,
+                        Some(background),
+                    )?;
+                } else if mode == 2 {
+                    renderer.set_ui(None)?;
+                }
+                // Warm-up.
+                renderer.render_image(&frame, width, height)?;
+                let t = std::time::Instant::now();
+                for _ in 0..bench {
+                    if mode == 0 {
+                        gpu.set_over(
+                            renderer,
+                            list,
+                            &ui.textures,
+                            width,
+                            height,
+                            Some(background),
+                        )?;
+                    }
+                    renderer.render_image(&frame, width, height)?;
+                }
+                Ok(t.elapsed().as_secs_f64() * 1000.0 / f64::from(bench))
+            };
+        let redraw = time(&mut renderer, &mut gpu, 0)?;
+        let reuse = time(&mut renderer, &mut gpu, 1)?;
+        let none = time(&mut renderer, &mut gpu, 2)?;
+        let t = std::time::Instant::now();
+        for _ in 0..bench.min(10) {
+            std::hint::black_box(raster::rasterize(
+                list,
+                &ui.textures,
+                width,
+                height,
+                [background[0], background[1], background[2], 255],
+            ));
+        }
+        let cpu = t.elapsed().as_secs_f64() * 1000.0 / f64::from(bench.min(10));
+        eprintln!(
+            "{width}x{height}, {} commands, {bench} frames each: redraw {redraw:.3} ms, \
+             reuse {reuse:.3} ms, no UI {none:.3} ms per frame (with readback) -> \
+             UI redraw {:.3} ms, composite {:.3} ms; CPU raster {cpu:.1} ms",
+            list.cmds.len(),
+            redraw - none,
+            reuse - none
+        );
+    }
+    Ok(image)
 }

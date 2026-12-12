@@ -79,3 +79,15 @@ has the history. With no open entries, the section just says _None._
 - Fix: did the survey as an `#[ignore]` real-data test instead (now `real_units`).
 - Prevention / migrated to: for batch surveys over the data, write a real-data test rather
   than a shell loop; if it recurs, teach the hook to see that the redirect target is fixed.
+
+### 2026-12-12 — A test's relative output path created a folder in the workspace's crates/
+- What happened: a GPU test saving images to `OPENSH_UI_GPU_OUT=../tools/local/ui-gpu`
+  wrote under `src/crates/tools/local/` (cargo runs tests in the package folder); the
+  stray folder matched the workspace's `crates/*` member glob and broke every cargo
+  command until it was removed.
+- Cause: relative path resolved against the test's working directory (the crate folder),
+  not `src/` or the repository root.
+- Fix: moved the images to `tools/local/ui-gpu/`, removed the folder; the test now resolves
+  the variable against the repository root (`CARGO_MANIFEST_DIR/../../..`).
+- Prevention / migrated to: test outputs are built from `CARGO_MANIFEST_DIR`, never from the
+  working directory; migrate to `instructions/testing.md` if it recurs.

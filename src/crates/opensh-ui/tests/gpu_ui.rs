@@ -1,0 +1,140 @@
+//! GPU backend against the CPU reference on synthetic textures (`instructions/testing.md`,
+//! tier "gpu"; skips without an adapter). With `OPENSH_UI_GPU_OUT=tools/local/ui-gpu`
+//! (relative to the repository root) both images are saved.
+
+mod common;
+
+use opensh_ui::assets::{Texture, TextureStore};
+use opensh_ui::draw::{DrawCmd, DrawList};
+use opensh_ui::gpu::{GpuUi, render_image};
+use opensh_ui::raster;
+use opensh_ui::tree::Rect;
+
+/// A 64x64 sheet: four 32x32 cells of different colour, with a gradient, a checker and a
+/// soft transparent edge, so bleeding between cells and filtering errors show.
+fn sheet() -> Texture {
+    let mut px = Vec::with_capacity(64 * 64 * 4);
+    for y in 0..64u32 {
+        for x in 0..64u32 {
+            let cell = (x / 32) + 2 * (y / 32);
+            let (cx, cy) = (x % 32, y % 32);
+            let checker = ((cx / 4 + cy / 4) % 2) as u8 * 60;
+            let base: [u8; 3] = match cell {
+                0 => [220, 40 + (cx * 6) as u8, 30],
+                1 => [30, 200, 40 + (cy * 6) as u8],
+                2 => [20 + checker, 40 + checker, 230],
+                _ => [250, 250, 250 - checker],
+            };
+            let edge = cx.min(cy).min(31 - cx).min(31 - cy);
+            let a = if cell == 3 {
+                (edge * 40).min(255) as u8
+            } else {
+                255
+            };
+            px.extend_from_slice(&[base[0], base[1], base[2], a]);
+        }
+    }
+    Texture::from_rgba("sheet", 64, 64, px)
+}
+
+#[test]
+fn gpu_ui_matches_cpu_raster() {
+    let Some(mut renderer) = common::renderer() else {
+        return;
+    };
+    let mut store = TextureStore::default();
+    let tex = store.insert(sheet());
+    let (w, h) = (320u32, 200u32);
+    let img = |src: Rect, dst: Rect, tint: [u8; 4], clip: Option<Rect>| DrawCmd::Image {
+        texture: tex,
+        src,
+        dst,
+        tint,
+        clip,
+    };
+    let list = DrawList {
+        cmds: vec![
+            // Backdrop of the "page" in the middle, then its sides extended.
+            img(
+                Rect::new(32.0, 32.0, 32.0, 32.0),
+                Rect::new(60.3, 0.0, 200.0, 200.0),
+                [255; 4],
+                None,
+            ),
+            DrawCmd::ExtendEdges {
+                content: Rect::new(60.3, 0.0, 200.0, 200.0),
+            },
+            // Magnified cell at a fractional position (bicubic, crop clamp).
+            img(
+                Rect::new(0.0, 0.0, 32.0, 32.0),
+                Rect::new(70.5, 10.25, 90.0, 70.0),
+                [255; 4],
+                None,
+            ),
+            // Minified whole sheet (trilinear), tinted and half transparent.
+            img(
+                Rect::new(0.0, 0.0, 64.0, 64.0),
+                Rect::new(170.0, 12.0, 23.0, 17.0),
+                [200, 255, 120, 160],
+                None,
+            ),
+            // Mirrored cell, clipped.
+            img(
+                Rect::new(64.0, 0.0, -32.0, 32.0),
+                Rect::new(70.0, 100.0, 60.0, 60.0),
+                [255; 4],
+                Some(Rect::new(0.0, 110.0, 120.0, 40.0)),
+            ),
+            // Soft-edged cell 1:1 and scaled up (alpha edges, premultiplied).
+            img(
+                Rect::new(32.0, 32.0, 32.0, 32.0),
+                Rect::new(150.0, 100.0, 32.0, 32.0),
+                [255; 4],
+                None,
+            ),
+            img(
+                Rect::new(32.0, 32.0, 32.0, 32.0),
+                Rect::new(190.0, 90.0, 64.7, 100.0),
+                [255, 255, 255, 200],
+                None,
+            ),
+            // Anti-aliased fill.
+            DrawCmd::Fill {
+                dst: Rect::new(100.4, 170.6, 50.5, 9.3),
+                color: [255, 200, 0, 180],
+            },
+        ],
+        ..DrawList::default()
+    };
+    let background = [20, 30, 40];
+    let cpu = raster::rasterize(&list, &store, w, h, [20, 30, 40, 255]);
+    let mut gpu_ui = GpuUi::default();
+    let gpu = render_image(
+        &mut renderer,
+        &mut gpu_ui,
+        &list,
+        &store,
+        (w, h),
+        background,
+    )
+    .expect("gpu render");
+    let d = common::diff(&cpu, &gpu);
+    eprintln!("synthetic: {d:?}");
+    if let Some(dir) = std::env::var_os("OPENSH_UI_GPU_OUT") {
+        // Relative to the repository root (tests run in the crate folder).
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        opensh_app::image_io::save_image(&dir.join("synthetic-cpu.png"), &cpu).unwrap();
+        opensh_app::image_io::save_image(&dir.join("synthetic-gpu.png"), &gpu).unwrap();
+    }
+    assert!(d.mean < 0.25, "{d:?}");
+    assert!(d.max <= 4, "{d:?}");
+    assert!(d.off < 0.01 && d.psnr > 45.0, "{d:?}");
+    // Drawn once, then reused: a second frame redraws nothing.
+    renderer
+        .render_image(&opensh_render::ui2d::blank_frame(), w, h)
+        .unwrap();
+    assert_eq!(renderer.last_frame_stats().ui_draw_calls, 0);
+}

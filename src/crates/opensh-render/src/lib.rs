@@ -18,6 +18,7 @@
 //! | [`bounds`] | Axis-aligned bounding boxes |
 //! | [`primitives`] | Procedural quad, box and sphere meshes |
 //! | [`mipmap`] | CPU mip-chain generation (sRGB-correct) |
+//! | [`ui2d`] | 2D interface layer input ([`UiFrame`], [`UiCommand`]) drawn over the tonemapped frame |
 //! | [`demo`] | Procedural test scene |
 //! | [`handle`] | Generational resource handles |
 //! | `renderer` | [`Renderer`]: uploads, frame passes, offscreen readback, window surfaces |
@@ -58,6 +59,7 @@ pub mod primitives;
 pub mod scene;
 pub mod shadow;
 pub mod sky;
+pub mod ui2d;
 
 pub use bloom::BloomSettings;
 pub use bounds::Aabb;
@@ -81,3 +83,4 @@ pub use scene::{
 pub use shadow::ShadowSettings;
 pub use sky::SkyDesc;
 pub use surface::WindowSurface;
+pub use ui2d::{UiCommand, UiFrame, UiRect, UiTextureHandle};

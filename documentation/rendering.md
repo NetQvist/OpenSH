@@ -75,7 +75,7 @@ towards +X; positive pitch is above the target.
 ## Frame and passes
 
 Code layout: each pass is a module under `src/pass/` (`shadow`, `forward` with the sky,
-`ocean` (recorded inside the forward pass), `effects`, `exposure`, `bloom`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
+`ocean` (recorded inside the forward pass), `effects`, `exposure`, `bloom`, `ui2d`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
 `PassContext` (the frame targets, draw batches, mesh and material slots, instance buffer and
 frame bind group). The size-dependent transient targets live in `FrameTargets`
 (`targets.rs`). `Renderer::encode_frame` first prepares the frame on the CPU (resolve items,
@@ -88,6 +88,7 @@ build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resol
 fit_cascades (CPU)     Depth32F array      opaque, mask, ocean, sky, blend   particles  histogram,  down ×N,      bloom mix,     sRGB RGBA8 (offscreen
 effects (CPU)          (1 layer each)      Rgba16Float ×4 + Depth32F ×4      (reads     reduce      up ×N−1       exposure, ACES + readback) or swapchain
                                                                              depth)     (compute)   Rgba16Float
+set_ui (CPU) ─► ui2d layer (redrawn only after set_ui; Rgba16Float, premultiplied) ──────────► composited by the tonemap pass
 ```
 
 Group 0 of the forward, sky and ocean shaders is the frame (`shaders/frame.wgsl`, prepended
@@ -131,10 +132,13 @@ sun, ambient, cascade matrices and splits, sky ray matrix, sky inputs, water), t
    "Effects". Skipped when there are no particles.
 5. **Exposure** (`shaders/exposure.wgsl`, compute): see "Exposure". Skipped in manual mode.
 6. **Bloom** (`shaders/bloom.wgsl`): see "Bloom".
-7. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure (`Lighting::exposure`
+7. **2D interface** (`shaders/ui2d.wgsl`): redraws the interface layer when `set_ui` changed
+   it; see "2D interface". Skipped otherwise.
+8. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure (`Lighting::exposure`
    × the auto-exposure state in auto mode), ACES filmic fit
    (S. Hill: input/output matrices + RRT/ODT rational fit), written to an sRGB target. One pipeline per output format,
-   created on first use.
+   created on first use. After the tone curve it composites the 2D interface layer
+   (premultiplied "over", see "2D interface"), then the debug overlay.
 
 ## Ocean
 
@@ -657,6 +661,44 @@ and unit screenshots are byte-identical to before).
 - *Known*: at winds of 2 m/s and less the ocean shows large foam blotches over much of the
   surface (renderer whitecap threshold; 3 m/s and above look right).
 
+## 2D interface
+
+The game's menus, HUD and station screens (`documentation/ui.md`) are drawn by the GPU at
+screen resolution into their own layer and composited by the tonemap pass after the tone
+curve: the interface is neither lit nor exposed, and sits under the debug overlay.
+
+- **Input** (`ui2d.rs`, renderer-neutral): `Renderer::add_ui_texture(&[MipLevel])` uploads
+  an RGBA8 sRGB texture with the caller's mip chain (`mipmap::generate` rules) and returns a
+  `UiTextureHandle`; `Renderer::set_ui(Some(&UiFrame { width, height, commands }))` takes
+  `UiCommand::{Image, Fill, ExtendEdges}` in screen pixels (sRGB straight-alpha colours);
+  `None` stops compositing. `opensh_ui::gpu::GpuUi` converts a `DrawList` and uploads the
+  `TextureStore` on demand. `ui2d::blank_frame()` is a black, empty 3D frame for 2D-only
+  screens and headless UI renders.
+- **Layer** (`pass/ui2d.rs`, `shaders/ui2d.wgsl`): `Rgba16Float`, linear, premultiplied,
+  sized by the `UiFrame`, top-left aligned. It is redrawn only by the first frame after
+  `set_ui` and reused until the next call (`FrameStats::ui_draw_calls` is 0 for reused
+  frames).
+- **Quads**: one instanced triangle-strip pipeline (80-byte instances: clipped area,
+  destination, signed source rectangle, linear tint or premultiplied fill colour, mode);
+  consecutive commands with the same texture are one draw, fills join any draw; one bind
+  group per texture (no atlas: crops of sprite sheets are clamped in the shader, so sheets
+  are used as they are). Blend `One, OneMinusSrcAlpha` on colour and alpha.
+- **Sampling** mirrors the CPU reference `opensh_ui::raster` exactly: texels are read with
+  `textureLoad` (never hardware-filtered, which would filter straight alpha), premultiplied
+  in linear light and clamped to the source window at every mip level, so neighbouring
+  sprite cells never bleed. Footprint ≤ 1 texel per pixel: Catmull-Rom bicubic on level 0
+  (16 fetches, clamped to the premultiplied range); larger: trilinear between the two
+  levels around `log2(footprint)` (8 fetches). Edges get the pixel's exact area coverage of
+  the clipped destination, so fractional positions are anti-aliased.
+- **Side areas** (`ExtendEdges`, ADR 0008): ends the layer pass; a band pass averages the
+  6-px edge bands of the content into a `max(w, h)`×4 `Rgba32Float` texture (one row per
+  side), a blur pass box-blurs each row (radius `max(w, h) / 12`), a sides pass writes the
+  opaque, darkened (45 % → 10 %) continuation outside the content (full-screen triangle,
+  content discarded, no blending); then quads continue in a new pass. Same rule as
+  `raster::extend_edges`. Difference: the CPU raster averages over its opaque background,
+  the GPU layer over transparency (only visible if a backdrop's edge is translucent).
+- **Cost** (RTX 4090, Vulkan, 1920×1080): see `documentation/ui.md`, "GPU backend".
+
 **Overlay:** `opensh_render::overlay::OverlayCanvas` draws panels and 8×8 ASCII text
 (`font8x8`, ADR 0011) on the CPU; `Renderer::set_overlay` uploads it once and the tonemap
 pass composites it (straight alpha, top-left aligned) until replaced. Tools/debug only; the
@@ -699,6 +741,12 @@ triangles): upload ≈ 3–20 ms, second frame + readback ≈ 2–15 ms, CPU rec
   darkening is faster; reset snaps). The masked-quad and shadow tests run in manual
   exposure (and the masked quad with bloom off), as they compare exact pixels across
   renders. All skip cleanly without an adapter.
+- 2D interface: unit tests for the command packing (batching by texture, fills joining,
+  skipped dead/degenerate quads, clipping, side-extension parameters, struct sizes);
+  `opensh-ui` tests `gpu_ui_matches_cpu_raster` (synthetic sheet: magnified, minified,
+  mirrored, clipped, translucent and soft-edged quads, an anti-aliased fill and side
+  extension against the CPU raster; layer reuse) and `real_ui_gpu_matches_cpu` (real pages,
+  see `documentation/ui.md`).
 - Unit tests for the exposure math (bins, trimmed mean, centre weights, target EV,
   adaptation, sanitising settings).
 - `tests/stress_render.rs` (`#[ignore]`): `stress_render_exposure_cost`, manual vs auto

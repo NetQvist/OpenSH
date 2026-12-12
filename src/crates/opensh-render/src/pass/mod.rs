@@ -18,6 +18,7 @@ pub(crate) mod forward;
 pub(crate) mod ocean;
 pub(crate) mod shadow;
 pub(crate) mod tonemap;
+pub(crate) mod ui2d;
 
 use crate::batch::Batch;
 use crate::handle::Slots;

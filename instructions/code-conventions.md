@@ -36,6 +36,7 @@ add it here in the same change; remove rules that no longer hold.
 | sRGB-correct mip chains | `mipmap::generate` | `opensh-render` |
 | Test meshes | `primitives::{quad, cuboid, uv_sphere}` | `opensh-render` |
 | Debug/tool text and panels over a frame | `overlay::OverlayCanvas` + `Renderer::set_overlay` | `opensh-render` |
+| 2D interface on the GPU (textured quads, fills, side extension over the tonemapped frame) | `ui2d::{UiCommand, UiFrame}` + `Renderer::{add_ui_texture, set_ui}`; from a `DrawList` via `opensh_ui::gpu::GpuUi` | `opensh-render`, `opensh-ui` |
 | CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `map_draw::Canvas` (move to `opensh-ui` when it exists) | `opensh` |
 | Map plane ↔ latitude/longitude, map camera, scale bars, grid steps | `map_view::{MapFrame, MapCamera}` | `opensh` |
 | First-person camera | `camera::FlyCamera` (`from_orbit`/`to_orbit`) | `opensh-render` |

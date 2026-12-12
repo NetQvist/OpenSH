@@ -10,7 +10,8 @@ struct Params {
     // x: exposure; y, z: overlay width and height in pixels (0 = no overlay); w: 1 = auto
     // exposure (multiply by 2^exposure_state.x).
     values: vec4<f32>,
-    // x: weight of the scene colour, y: weight of the bloom chain (0 = no bloom).
+    // x: weight of the scene colour, y: weight of the bloom chain (0 = no bloom); z, w: 2D
+    // interface layer width and height in pixels (0 = no layer).
     bloom: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
@@ -22,6 +23,8 @@ struct Params {
 @group(0) @binding(4) var bloom_samp: sampler;
 // Auto-exposure state (exposure.wgsl): x = exposure in EV; read only when params.values.w = 1.
 @group(0) @binding(5) var<uniform> exposure_state: vec4<f32>;
+// 2D interface layer (ui2d.wgsl): linear, premultiplied, top-left aligned; not tonemapped.
+@group(0) @binding(6) var ui_layer: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -72,6 +75,10 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         exposure *= exp2(exposure_state.x);
     }
     var c = aces_fitted(max(hdr_color, vec3<f32>(0.0)) * exposure);
+    if pos.x < params.bloom.z && pos.y < params.bloom.w {
+        let u = textureLoad(ui_layer, vec2<i32>(pos.xy), 0);
+        c = c * (1.0 - u.a) + u.rgb;
+    }
     if pos.x < params.values.y && pos.y < params.values.z {
         let o = textureLoad(overlay, vec2<i32>(pos.xy), 0);
         c = mix(c, o.rgb, o.a);

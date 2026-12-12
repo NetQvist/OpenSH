@@ -1,5 +1,6 @@
-//! Tonemap pass: bloom mix, exposure (manual × auto), ACES, the 2D overlay and (for non-sRGB outputs) the
-//! sRGB encode, into the output texture.
+//! Tonemap pass: bloom mix, exposure (manual × auto), ACES, the 2D interface layer
+//! ([`super::ui2d`]), the 2D overlay and (for non-sRGB outputs) the sRGB encode, into the
+//! output texture.
 
 use std::collections::HashMap;
 
@@ -15,6 +16,8 @@ pub(crate) struct TonemapInputs<'a> {
     pub bloom: Option<&'a wgpu::TextureView>,
     /// The 2D overlay.
     pub overlay: &'a wgpu::TextureView,
+    /// The 2D interface layer (linear, premultiplied).
+    pub ui: &'a wgpu::TextureView,
     /// Stands in for the bloom when it is off (unread; any float texture fits).
     pub bloom_fallback: &'a wgpu::TextureView,
     /// Linear clamp sampler for the bloom lookup.
@@ -45,6 +48,7 @@ impl TonemapPass {
                 texture_entry(3, true),
                 sampler_entry(4),
                 uniform_entry(5, wgpu::ShaderStages::FRAGMENT),
+                texture_entry(6, false),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -114,6 +118,7 @@ impl TonemapPass {
             hdr,
             bloom,
             overlay,
+            ui,
             bloom_fallback,
             sampler,
             exposure_state,
@@ -145,6 +150,10 @@ impl TonemapPass {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: exposure_state.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(ui),
                 },
             ],
         })

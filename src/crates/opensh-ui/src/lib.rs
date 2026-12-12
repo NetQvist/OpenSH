@@ -9,6 +9,7 @@
 //! | [`assets`] | textures with mip chains, bitmap fonts, string tables |
 //! | [`draw`] | draw list (textured quads, fills) from pages and state; text layout |
 //! | [`raster`] | CPU backend: linear-light premultiplied blending, trilinear/bicubic sampling |
+//! | [`gpu`] | GPU backend glue: texture upload, draw list → `Renderer::set_ui` |
 //! | [`state`] | hover/pressed/selected/disabled/hidden/value state and hit-testing |
 //!
 //! Typical use:
@@ -25,6 +26,7 @@
 
 pub mod assets;
 pub mod draw;
+pub mod gpu;
 pub mod placement;
 pub mod raster;
 pub mod state;
