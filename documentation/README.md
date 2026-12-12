@@ -16,6 +16,8 @@ described in `notes/formats/`; docs here link there rather than repeating them.
 | `audio.md` | The sound engine: sound bank, mixer, 3D sound, event → sound mapping for the game. |
 | `game.md` | The `opensh` executable: the playable slice, threads, controls, HUD, headless scripts. |
 | `simulation.md` | Simulation core contract and systems (physics, weapons, damage, sensors, missions, AI); value sources. |
+| `physics-review-ships.md` | Review of surface-ship physics (surge, stopping, turning, roll, flooding, ramming) against history; ranked problems, proposed model and validation numbers. |
+| `physics-review-submarine.md` | Review of the submarine motion model against real hydrodynamics: ranked findings, proposed model, validation numbers. |
 | `ocean.md` | Ocean wave model (`opensh-ocean`): spectrum, cascades, simulation queries, render inputs. |
 | `animation.md` | Keyframe clips from the controller tracks, poses, binding to model nodes, viewer playback. |
 | `astronomy.md` | Sun and moon positions, moon phase, twilight (`opensh-core::astro`). |

@@ -69,3 +69,22 @@ has the history. With no open entries, the section just says _None._
 - Fix: renamed the helper `hash_triple`; `--all` now also scans untracked, not-ignored files.
 - Prevention / migrated to: `tools/README.md`; avoid identifiers that embed digits after
   short words.
+
+### 2026-12-12 — Guard hook blocked a loop writing inspect output to tools/local
+- What happened: a shell loop running `cargo run -p opensh-inspect` over the unit folders
+  (folder names from `ls` in a command substitution) and redirecting each dump into
+  `tools/local/analysis/` was blocked as "output redirected into a protected path".
+- Cause: the hook cannot resolve a command substitution in the redirect target, so it
+  assumes the worst; the target was not protected.
+- Fix: did the survey as an `#[ignore]` real-data test instead (now `real_units`).
+- Prevention / migrated to: for batch surveys over the data, write a real-data test rather
+  than a shell loop; if it recurs, teach the hook to see that the redirect target is fixed.
+
+### 2026-12-12 — Research agents read the data from scratchpad programs
+- What happened: the two physics-review agents each built a throwaway cargo program in the
+  scratchpad that used our loaders to dump per-class values from `assets/stock` (read-only).
+- Cause: no repo tool prints unit parameters, and the brief only said "data via `cargo run`
+  / `cargo test` from `src/`".
+- Fix: none needed (nothing was written to the data); the values are in the reviews.
+- Prevention / migrated to: add a `units` subcommand to `opensh-inspect` that prints a
+  class's physics values, and point research briefs at it.
