@@ -61,7 +61,8 @@ fn boat() -> HullWater {
     HullWater {
         position: Vec3::ZERO,
         heading: 0.0,
-        speed: 6.0,
+        // About 17 kn: the hull's own waves are a few tenths of a metre (lower at 12 kn).
+        speed: 8.5,
         length: 67.0,
         beam: 6.2,
         deck: 1.8,

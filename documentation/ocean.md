@@ -84,7 +84,11 @@ Reference values, all tested:
 - The surface point is `x₀ + (Dx, h, Dz)`.
 - Normal: `normalize(T_z × T_x)`, with `T_x = (1+Dxx, hx, Dxz)` and
   `T_z = (Dxz, hz, 1+Dzz)`.
-- Sum the cascades in the shader.
+- Sum the cascades in the shader. The renderer adds the hulls' own waves on top (one
+  height map round the hull nearest the camera, `documentation/rendering.md`, "Hulls in
+  the water"), read at the mip level of the mesh's spacing like the cascades so the same
+  water draws the same from any camera distance; the simulation's queries below do not
+  include them.
 - Foam can come from the Jacobian.
 - `CascadeGrids::sample` (bilinear) and `FieldGrids::sample_reference` read the grids on the
   CPU.

@@ -275,33 +275,32 @@ impl OceanPass {
             }
             return;
         };
-        let n = crate::hullwater::MAP_SIZE;
-        self.hull_map_scratch.clear();
-        self.hull_map_scratch.extend(
-            map.data
-                .iter()
-                .flatten()
-                .map(|&v| crate::sky::f32_to_f16(v)),
-        );
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.hull_map,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(&self.hull_map_scratch),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(n as u32 * 8),
-                rows_per_image: Some(n as u32),
-            },
-            wgpu::Extent3d {
-                width: n as u32,
-                height: n as u32,
-                depth_or_array_layers: 1,
-            },
-        );
+        // Every mip level (the ocean's vertices read the level of their spacing).
+        for level in 0..crate::hullwater::MAP_LEVELS {
+            let (texels, n) = map.level(level);
+            self.hull_map_scratch.clear();
+            self.hull_map_scratch
+                .extend(texels.iter().flatten().map(|&v| crate::sky::f32_to_f16(v)));
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.hull_map,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&self.hull_map_scratch),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(n as u32 * 8),
+                    rows_per_image: Some(n as u32),
+                },
+                wgpu::Extent3d {
+                    width: n as u32,
+                    height: n as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         // The corner of texel (0, 0) relative to the camera, the texel size, on.
         let corner =
             map.origin - glam::Vec2::splat(0.5 * map.texel) - glam::Vec2::new(camera.x, camera.z);
@@ -779,7 +778,8 @@ fn upload_foam(device: &wgpu::Device, queue: &wgpu::Queue, t: &TextureData) -> w
     texture.create_view(&Default::default())
 }
 
-/// The hull map's texture (`Rgba16Float`, filterable everywhere): height, foam, aerated.
+/// The hull map's texture (`Rgba16Float`, filterable everywhere, a full mip chain): height,
+/// foam, aerated.
 fn hull_map_texture(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView) {
     let n = crate::hullwater::MAP_SIZE as u32;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -789,7 +789,7 @@ fn hull_map_texture(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView)
             height: n,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
+        mip_level_count: crate::hullwater::MAP_LEVELS as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba16Float,

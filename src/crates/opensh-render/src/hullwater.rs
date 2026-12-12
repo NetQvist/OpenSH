@@ -5,7 +5,9 @@
 //!
 //! - under way: the bow wave's crest at the stem, the trough along the sides, the stern
 //!   wave, the diverging crests of the Kelvin wake from bow and stern shoulders, all
-//!   scaled by the speed head `U²/2g` and the hull's size;
+//!   scaled by one height ([`bow_wave_height`]): growing with the speed head `U²/g` but
+//!   held down by the draught Froude number and, past hull speed, by the length Froude
+//!   number (a fast, light craft rides over its waves instead of heaping them up);
 //! - surfacing: a bulge of water welling up over the hull before it breaks the surface,
 //!   then water streaming off deck and casing (foam over and round the hull, particles
 //!   pouring off the deck edges) and rings spreading from the hull and settling within
@@ -16,8 +18,11 @@
 //! Engine-neutral and stateless like [`crate::screws`]: the caller describes the hulls in
 //! plain values each frame ([`crate::Renderer::set_hull_water`]), including how long ago
 //! the deck last crossed the sea level, so a frame renders the same after any history.
-//! The numbers follow the physics of ship waves (the bow wave's height is a fraction of
-//! the stagnation head `U²/2g`; Lighthill, *Waves in Fluids*, 1978, ch. 3) and the
+//! The numbers follow the physics of ship waves (the bow wave's height from the speed
+//! head, the entrance angle and the draught Froude number: Noblesse, Hendrix, Faul and
+//! Slutsky, "Simple analytical expressions for the height of the highest bow wave",
+//! J. Ship Research 50, 2006; the wave pattern: Lighthill, *Waves in Fluids*, 1978, ch. 3)
+//! and the
 //! observations of the original (`notes/observed/wake.md`, `diving.md`: low bow waves,
 //! foam hugging the hull, a pale patch of white water over a hull going under); the
 //! amplitudes and times are our choices (*guess*) within those.
@@ -43,6 +48,59 @@ const G: f32 = 9.81;
 /// Seconds after the deck crossed the sea level beyond which nothing of the crossing
 /// remains (the transients below have decayed to under 1 %).
 pub const SETTLE_TIME: f32 = 40.0;
+/// Mip levels of the map (256² down to 1²): the ocean's vertices read the level of their
+/// own spacing, so a coarse mesh far from the camera draws the map low-passed instead of
+/// catching its crests at random (spikes that came and went with the camera distance).
+pub const MAP_LEVELS: usize = MAP_SIZE.trailing_zeros() as usize + 1;
+/// Share of the highest bow wave (the run-up on the stem face) the map holds beside the
+/// stem: the hull hides the run-up itself, the bow foam and spray are the wake's
+/// (`notes/observed/wake.md`: a low curl at the stem). *Guess*, fitted to those
+/// observations and the owner's side-by-sides.
+const BOW_SHARE: f32 = 0.33;
+/// Length Froude number above which the hull starts to rise over its waves (semi-planing)
+/// and the width of the fall-off beyond it.
+const PLANING_FROUDE: f32 = 0.5;
+const PLANING_WIDTH: f32 = 0.4;
+/// Narrowest feature of the steady wave system (m): about two of the finest map's
+/// evaluation steps (`STEP` texels of at least 0.625 m), so no crest is thinner than the
+/// map can hold.
+const MIN_FEATURE: f32 = 4.0;
+
+/// Draught (m) of a hull of beam `beam` (m), for the bow wave: about 0.45 beams
+/// (destroyers about 0.3, merchants and boats 0.45 … 0.75; *our estimate*), 0.8 … 9 m.
+fn draught_estimate(beam: f32) -> f32 {
+    (0.45 * beam).clamp(0.8, 9.0)
+}
+
+/// Height (m) of the water heaped beside the stem of a hull of waterline `length` and
+/// `beam` (m) at `speed` (m/s); the trough, stern wave and diverging crests are fixed
+/// shares of it.
+///
+/// The highest bow wave on the stem is `2.2 tan α · U²/g / (1 + F_D)` (Noblesse et al.
+/// 2006, from model tests over a wide range of speeds and hull forms), with `α` the
+/// waterline's half entrance angle and `F_D = U / √(g D)` the draught Froude number: it
+/// grows like `U²` at low speed and only like `U` at high speed. Past about hull speed
+/// (length Froude number `F_L = U / √(g L)` over 0.5) a light, fast hull rides up and its
+/// wave system stops growing; the map's height falls off as `1 / (1 + ((F_L − 0.5) /
+/// 0.4)²)`. Of that the map holds [`BOW_SHARE`]. Results: a boat of 67 m at 17 kn about
+/// 0.33 m, a destroyer at 30 kn about 1 m, a merchant at 10 kn about 0.3 m, a fast
+/// motor boat of 33 m at 35 kn about 0.5 m (it was ten times that when the height was a
+/// share of `U²/2g` alone).
+pub(crate) fn bow_wave_height(speed: f32, length: f32, beam: f32) -> f32 {
+    let u = speed.max(0.0);
+    if u <= 0.0 || length <= 0.0 || beam <= 0.0 {
+        return 0.0;
+    }
+    let draught = draught_estimate(beam);
+    let froude_draught = u / (G * draught).sqrt();
+    // The waterline's half entrance angle (the fine entry over the first 15 % of the
+    // length reaches the full half beam; its mean slope over twice that).
+    let tan_entry = (0.5 * beam / (0.3 * length)).clamp(0.08, 0.35);
+    let highest = 2.2 * tan_entry * u * u / G / (1.0 + froude_draught);
+    let froude_length = u / (G * length).sqrt();
+    let over = (froude_length - PLANING_FROUDE).max(0.0) / PLANING_WIDTH;
+    BOW_SHARE * highest / (1.0 + over * over)
+}
 
 /// One hull in the water ([`HullWaterFrame`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -121,15 +179,97 @@ impl HullWaterState {
 
 /// The height and foam map of a frame: `MAP_SIZE²` texels of (height m, foam 0 … 1,
 /// aerated water 0 … 1, 0), row-major from `origin` (render frame x, z of texel (0, 0)'s
-/// centre) along +x then +z, `texel` metres apart.
+/// centre) along +x then +z, `texel` metres apart; `mips` are the coarser levels 1 …
+/// `MAP_LEVELS − 1` (each texel the mean of four of the level below, as the GPU's mip
+/// chain).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HullMap {
     pub origin: Vec2,
     pub texel: f32,
     pub data: Vec<[f32; 4]>,
+    pub mips: Vec<Vec<[f32; 4]>>,
+}
+
+/// Mip level of the hull map an ocean vertex reads: the level whose texel matches the
+/// mesh's spacing there (`spacing` m, the radial spacing of the camera-centred grid, as
+/// the wave cascades'), so the mesh never samples the map finer than it can draw.
+/// `ocean.wgsl` (`hull_lod`) computes the same; this copy is the tests'.
+#[cfg(test)]
+pub(crate) fn mesh_lod(spacing: f32, texel: f32) -> f32 {
+    ((spacing / texel).log2() - MESH_LOD_BIAS).clamp(0.0, (MAP_LEVELS - 1) as f32)
+}
+
+/// Levels finer than the radial spacing's that the mesh reads (the grid's angular spacing
+/// is a third of its radial one; `ocean.wgsl`'s `HULL_MESH_LOD_BIAS`).
+#[cfg(test)]
+const MESH_LOD_BIAS: f32 = 1.0;
+
+/// The coarser levels of a `MAP_SIZE²` level-0 map (2×2 box filter).
+fn mip_chain(level0: &[[f32; 4]]) -> Vec<Vec<[f32; 4]>> {
+    let mut out: Vec<Vec<[f32; 4]>> = Vec::with_capacity(MAP_LEVELS - 1);
+    let mut n = MAP_SIZE;
+    while n > 1 {
+        let src: &[[f32; 4]] = out.last().map_or(level0, |v| v.as_slice());
+        let m = n / 2;
+        let mut level = vec![[0.0f32; 4]; m * m];
+        for j in 0..m {
+            for i in 0..m {
+                let at = |di: usize, dj: usize| src[(2 * j + dj) * n + 2 * i + di];
+                let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+                let cell = &mut level[j * m + i];
+                for k in 0..4 {
+                    cell[k] = 0.25 * (a[k] + b[k] + c[k] + d[k]);
+                }
+            }
+        }
+        out.push(level);
+        n = m;
+    }
+    out
 }
 
 impl HullMap {
+    /// Texels of `level` (0: [`Self::data`]) and its side.
+    pub fn level(&self, level: usize) -> (&[[f32; 4]], usize) {
+        match level {
+            0 => (&self.data, MAP_SIZE),
+            l => (&self.mips[l - 1], MAP_SIZE >> l),
+        }
+    }
+
+    /// Trilinear sample at render-frame (x, z) and fractional mip `lod`, as the GPU's
+    /// sampler (clamped to the edge; zero outside the map).
+    #[cfg(test)]
+    pub fn sample_lod(&self, x: f32, z: f32, lod: f32) -> [f32; 4] {
+        let corner = self.origin - Vec2::splat(0.5 * self.texel);
+        let extent = self.texel * MAP_SIZE as f32;
+        let (fx, fz) = ((x - corner.x) / extent, (z - corner.y) / extent);
+        if !(0.0..=1.0).contains(&fx) || !(0.0..=1.0).contains(&fz) {
+            return [0.0; 4];
+        }
+        let lod = lod.clamp(0.0, (MAP_LEVELS - 1) as f32);
+        let l0 = lod.floor() as usize;
+        let l1 = (l0 + 1).min(MAP_LEVELS - 1);
+        let bilinear = |l: usize| {
+            let (data, n) = self.level(l);
+            let u = (fx * n as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+            let v = (fz * n as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+            let (i, j) = (u.floor() as usize, v.floor() as usize);
+            let (i1, j1) = ((i + 1).min(n - 1), (j + 1).min(n - 1));
+            let (fu, fv) = (u - i as f32, v - j as f32);
+            let mut out = [0.0; 4];
+            for (c, o) in out.iter_mut().enumerate() {
+                let a = data[j * n + i][c] + (data[j * n + i1][c] - data[j * n + i][c]) * fu;
+                let b = data[j1 * n + i][c] + (data[j1 * n + i1][c] - data[j1 * n + i][c]) * fu;
+                *o = a + (b - a) * fv;
+            }
+            out
+        };
+        let (a, b) = (bilinear(l0), bilinear(l1));
+        let t = lod - l0 as f32;
+        std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t)
+    }
+
     /// Side of the map (m).
     #[cfg(test)]
     pub fn extent(&self) -> f32 {
@@ -208,7 +348,7 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
             0.0
         };
         let side_reach = if x < 0.9 * l { 4.0 * b } else { 5.0 * b };
-        let crest = 0.5 * b + 0.45 * (x - 0.05 * l).max(0.0) + 2.0;
+        let crest = 0.5 * b + 0.45 * (x - 0.05 * l).max(0.0) + 2.0 + 0.03 * l + MIN_FEATURE;
         ay > 0.5 * b + bow_reach.max(side_reach).max(crest)
     };
     let o = outline_distance(l, b, x, y);
@@ -229,47 +369,52 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
     // Under way: the steady wave system, full with the deck above the water, fading as
     // the hull goes under (its submerged wake is the shader's).
     let u = h.speed.max(0.0);
-    let head = u * u / (2.0 * G);
+    let amp = bow_wave_height(u, l, b);
     let steady = smoothstep(-2.0, 0.3, h.deck);
-    if head > 1e-4 && steady > 0.0 && !steady_out {
-        let size = (b / 6.0).sqrt().clamp(0.5, 1.4);
+    if amp > 1e-4 && steady > 0.0 && !steady_out {
         // Each term only where it is not negligible (most of the map lies outside all of
-        // them; this is most of the map's cost).
+        // them; this is most of the map's cost). Lengths along the hull no shorter than
+        // MIN_FEATURE: a short hull's crests stay as wide as the map can hold.
+        let along = (0.07 * l).max(MIN_FEATURE);
         // The bow wave: water heaped against the stem and the bow shoulders.
         let bow_scale = 0.6 * b + 0.03 * l;
         let bow = if x < 0.3 * l && outside < 4.0 * bow_scale {
-            let bow_x = gauss((x - 0.04 * l) / (0.07 * l));
-            0.5 * head * size * bow_x * (-outside / bow_scale).exp()
+            let bow_x = gauss((x - 0.04 * l) / along);
+            amp * bow_x * (-outside / bow_scale).exp()
         } else {
             0.0
         };
         // The trough along the sides amidships.
         let trough = if x > 0.15 * l && x < 0.9 * l && outside < 4.0 * b {
             let mid = smoothstep(0.15 * l, 0.3 * l, x) * (1.0 - smoothstep(0.75 * l, 0.9 * l, x));
-            -0.3 * head * size * mid * (-outside / (0.9 * b)).exp()
+            -0.6 * amp * mid * (-outside / (0.9 * b)).exp()
         } else {
             0.0
         };
-        // The stern wave rising behind the hull.
-        let stern = if (x - 1.03 * l).abs() < 0.25 * l && ay < 5.0 * b {
-            0.35 * head * size * gauss((x - 1.03 * l) / (0.07 * l)) * (-ay / (1.3 * b)).exp()
+        // The stern wave rising behind the hull, its crest a crest length behind the stern
+        // (rising from the transom, not stepping up beside it: a step is more than the
+        // ocean's mesh can draw).
+        let stern_x = l + along;
+        let stern = if (x - stern_x).abs() < 3.5 * along && ay < 5.0 * b {
+            // Rounded on the centre line (no cusp for the mesh to clip).
+            let across = (ay * ay + 0.25 * b * b).sqrt() - 0.5 * b;
+            0.5 * amp * gauss((x - stern_x) / along) * (-across / (1.3 * b)).exp()
         } else {
             0.0
         };
         // Diverging crests from the bow and stern shoulders, about 20° off the track, low
         // and decaying with distance (the slopes of the full pattern are the shader's).
         let mut diverging = 0.0;
-        for (start, side, amp) in [(0.05 * l, 0.5 * b, 0.22), (l, 0.35 * b, 0.16)] {
+        for (start, side, share) in [(0.05 * l, 0.5 * b, 0.44), (l, 0.35 * b, 0.32)] {
             let d = x - start;
             let crest = side + 0.36 * d;
-            let w = 0.6 + 0.03 * d;
+            let w = 0.5 * MIN_FEATURE + 0.01 * l + 0.03 * d;
             // Only near the crest (and the trough just inside it).
             if d > 0.0 && ay > crest - 4.5 * w && ay < crest + 2.5 * w {
                 let decay =
                     (l / (l + d)).sqrt() * (-d / (2.5 * l)).exp() * smoothstep(0.0, 0.1 * l, d);
-                diverging += amp
-                    * head
-                    * size
+                diverging += share
+                    * amp
                     * decay
                     * (gauss((ay - crest) / w) - 0.5 * gauss((ay - crest + 1.6 * w) / w));
             }
@@ -279,8 +424,8 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
         let ahead = smoothstep(-0.12 * l, -0.02 * l, x);
         height += steady * wave * ahead;
         // White water on the bow crest and the stern wave's top.
-        let white = (bow / (0.25 * head * size + 1e-4) - 0.6).clamp(0.0, 1.0) * ahead
-            + 0.4 * (stern / (0.3 * head * size + 1e-4) - 0.7).clamp(0.0, 1.0);
+        let white = (bow / (0.5 * amp + 1e-4) - 0.6).clamp(0.0, 1.0) * ahead
+            + 0.4 * (stern / (0.45 * amp + 1e-4) - 0.7).clamp(0.0, 1.0);
         foam = foam.max(steady * white.min(1.0) * smoothstep(1.0, 4.0, u));
     }
 
@@ -473,10 +618,12 @@ pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap>
             }
         }
     }
+    let mips = mip_chain(&data);
     Some(HullMap {
         origin,
         texel,
         data,
+        mips,
     })
 }
 
@@ -594,11 +741,11 @@ mod tests {
                     }
                 }
             }
-            assert!(best.0 > 0.3, "bow wave {best:?}");
+            assert!(best.0 > 0.1, "bow wave {best:?}");
             assert!(best.1.abs() < 0.12 * h.length, "crest at {} m", best.1);
             // A trough beside the hull amidships.
             let p = world(&h, 0.5 * h.length, 0.5 * h.beam + 1.0);
-            assert!(map.height(p.x, p.y) < -0.1, "{}", map.height(p.x, p.y));
+            assert!(map.height(p.x, p.y) < -0.05, "{}", map.height(p.x, p.y));
         }
     }
 
@@ -714,6 +861,218 @@ mod tests {
             ..boat()
         };
         assert!(HullWaterState::from_frame(&HullWaterFrame { hulls: &[bad] }).is_empty());
+    }
+
+    /// Hulls of the classes the owner compared: (length m, beam m).
+    const SMALL_FAST: (f32, f32) = (33.0, 5.1);
+    const DESTROYER: (f32, f32) = (114.0, 12.0);
+    const MERCHANT: (f32, f32) = (150.0, 21.0);
+    const BOAT: (f32, f32) = (67.0, 6.2);
+    const KNOT: f32 = 0.514_444;
+
+    fn class(dims: (f32, f32), knots: f32) -> HullWater {
+        HullWater {
+            position: Vec3::new(12.0, 0.0, -7.0),
+            heading: 0.6,
+            speed: knots * KNOT,
+            length: dims.0,
+            beam: dims.1,
+            deck: 2.0,
+            tower: 0.0,
+            tower_height: 0.0,
+            ..boat()
+        }
+    }
+
+    /// Highest and lowest water in a hull's map.
+    fn extremes(h: HullWater) -> (f32, f32) {
+        let m = map_of(&[h]);
+        m.data
+            .iter()
+            .fold((f32::MIN, f32::MAX), |a, c| (a.0.max(c[0]), a.1.min(c[0])))
+    }
+
+    #[test]
+    fn bow_wave_height_stays_within_its_froude_bounds() {
+        // Peak of the water heaped round the hull (m) by length Froude number F_L: low
+        // below 0.3 (merchants, boats cruising), up to about a metre near hull speed
+        // (destroyers at 30 kn) and a little past it, and lower again once planing (a fast light craft rides over its
+        // waves): the bounds of `documentation/rendering.md`, "Hulls in the water".
+        let bound = |f: f32| {
+            if f < 0.3 {
+                0.7
+            } else if f < 0.8 {
+                1.2
+            } else {
+                0.7
+            }
+        };
+        for (dims, top) in [
+            (SMALL_FAST, 42.0),
+            (DESTROYER, 36.0),
+            (MERCHANT, 16.0),
+            (BOAT, 18.0),
+        ] {
+            let mut k = 2.0;
+            while k <= top {
+                let h = class(dims, k);
+                let froude = h.speed / (G * h.length).sqrt();
+                let (high, low) = extremes(h);
+                assert!(
+                    high <= bound(froude) && -low <= bound(froude),
+                    "{dims:?} at {k} kn (F_L {froude:.2}): {high:.2} / {low:.2} m"
+                );
+                k += 2.0;
+            }
+        }
+        // Visible at speed: a few tenths of a metre for every class.
+        for (dims, k) in [
+            (SMALL_FAST, 35.0),
+            (DESTROYER, 30.0),
+            (MERCHANT, 10.0),
+            (BOAT, 17.0),
+        ] {
+            let (high, _) = extremes(class(dims, k));
+            assert!(high > 0.15, "{dims:?} at {k} kn: {high:.2} m");
+        }
+        // The fast small craft heaps up less than the destroyer, and no more at 42 kn
+        // than at 30 kn.
+        let small = |k| extremes(class(SMALL_FAST, k)).0;
+        assert!(small(35.0) < extremes(class(DESTROYER, 30.0)).0);
+        assert!(
+            small(42.0) <= small(30.0) * 1.05,
+            "{} {}",
+            small(42.0),
+            small(30.0)
+        );
+        // The law itself: zero at rest, rising with speed below hull speed.
+        assert_eq!(bow_wave_height(0.0, 67.0, 6.2), 0.0);
+        assert!(bow_wave_height(4.0, 67.0, 6.2) < bow_wave_height(8.0, 67.0, 6.2));
+    }
+
+    /// The height the ocean mesh draws at render-frame point `p` with the camera at
+    /// `camera` (x, z): the grid's triangle round `p`, each vertex reading the map at its
+    /// own mip level (`ocean.wgsl`, `vs_main`; no sea waves).
+    fn drawn(map: &HullMap, radii: &[f32], segments: usize, camera: Vec2, p: Vec2) -> f32 {
+        let rel = p - camera;
+        let r = rel.length();
+        let i = radii.partition_point(|&x| x <= r) - 1;
+        let step = TAU / segments as f32;
+        let angle = rel.y.atan2(rel.x).rem_euclid(TAU);
+        let j = ((angle / step).floor() as usize).min(segments - 1);
+        let a = (r - radii[i]) / (radii[i + 1] - radii[i]);
+        let b = angle / step - j as f32;
+        let vertex = |ri: usize, aj: usize| {
+            let (s, c) = (aj as f32 * step).sin_cos();
+            let v = Vec2::new(c, s) * radii[ri];
+            let spacing = (v.length() * 3.0 * TAU / segments as f32).max(1e-3);
+            let w = camera + v;
+            map.sample_lod(w.x, w.y, mesh_lod(spacing, map.texel))[0]
+        };
+        let (vp, vq) = (vertex(i, j), vertex(i, j + 1));
+        let (vr, vs) = (vertex(i + 1, j), vertex(i + 1, j + 1));
+        if a + b <= 1.0 {
+            vp + b * (vq - vp) + a * (vr - vp)
+        } else {
+            vs + (1.0 - a) * (vq - vs) + (1.0 - b) * (vr - vs)
+        }
+    }
+
+    #[test]
+    fn hull_water_height_is_the_same_from_any_camera_distance() {
+        let segments = 512;
+        let (vertices, _) = crate::ocean::polar_grid(segments as u32, 3000.0);
+        let radii: Vec<f32> = (0..(vertices.len() - 1) / segments)
+            .map(|i| vertices[1 + i * segments][0])
+            .collect();
+        for (dims, knots) in [
+            (SMALL_FAST, 35.0),
+            (DESTROYER, 30.0),
+            (MERCHANT, 10.0),
+            (BOAT, 17.0),
+        ] {
+            let h = class(dims, knots);
+            let (l, b) = (h.length, h.beam);
+            let centre = Vec2::new(h.position.x, h.position.z);
+            // The camera off the beam, 20, 80 and 300 m from the hull's centre, in a few
+            // directions and nudged by fractions of the mesh's spacing there.
+            let cameras = |d: f32| {
+                (0..6).map(move |k| {
+                    let a = 0.4 + 0.9 * k as f32;
+                    centre + Vec2::new(a.cos(), a.sin()) * (d + 0.37 * k as f32)
+                })
+            };
+            // The map does not depend on where the camera is.
+            let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] });
+            let maps: Vec<HullMap> = [20.0, 80.0, 300.0]
+                .iter()
+                .map(|&d| {
+                    let c = cameras(d).next().unwrap();
+                    build_map(&state, Vec3::new(c.x, 15.0, c.y)).unwrap()
+                })
+                .collect();
+            assert!(maps.iter().all(|m| *m == maps[0]), "{dims:?}");
+            let map = &maps[0];
+            let (high, low) = extremes(h);
+            let peak = high.max(-low);
+            // Fixed points: the bow crest beside the stem, the trough amidships, the stern
+            // wave, a diverging crest and open water well off the hull.
+            let points = [
+                (0.04 * l, 0.6 * b),
+                (0.5 * l, 0.5 * b + 1.5),
+                (l + (0.07 * l).max(MIN_FEATURE), 0.0),
+                (0.6 * l, 0.5 * b + 0.2 * l),
+                (0.5 * l, 0.7 * l),
+            ];
+            for &(x, y) in &points {
+                let p = world(&h, x, y);
+                let truth = map.height(p.x, p.y);
+                let at = |d: f32| -> Vec<f32> {
+                    cameras(d)
+                        .map(|c| drawn(map, &radii, segments, c, p))
+                        .collect()
+                };
+                for d in [20.0f32, 80.0, 300.0] {
+                    // About a pixel and a half on a 1080-line screen at 60° field of view
+                    // (1.5 mm per metre of distance): the mesh far away draws the water
+                    // low-passed, never so that it shows.
+                    let tolerance = 0.0015 * d + 0.02 * peak;
+                    for v in at(d) {
+                        // Never higher or deeper than the water itself (no spikes), and the
+                        // same water from wherever the camera is.
+                        assert!(
+                            v.abs() <= peak + 1e-3,
+                            "{dims:?} ({x:.0}, {y:.0}) from {d} m: {v:.3} beyond {peak:.3}"
+                        );
+                        assert!(
+                            (v - truth).abs() <= tolerance,
+                            "{dims:?} ({x:.0}, {y:.0}) from {d} m: {v:.3}, the water {truth:.3}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mip_chain_keeps_the_mean_and_matches_the_shader() {
+        let m = map_of(&[class(SMALL_FAST, 35.0)]);
+        assert_eq!(m.mips.len(), MAP_LEVELS - 1);
+        let mean = |data: &[[f32; 4]]| {
+            data.iter().map(|c| f64::from(c[0])).sum::<f64>() / data.len() as f64
+        };
+        let base = mean(&m.data);
+        for level in &m.mips {
+            assert!((mean(level) - base).abs() < 1e-6, "{} {base}", mean(level));
+        }
+        assert_eq!(m.mips.last().unwrap().len(), 1);
+        let shader = include_str!("../shaders/ocean.wgsl");
+        assert!(shader.contains(&format!("const HULL_MAP_LEVELS: f32 = {}.0;", MAP_LEVELS)));
+        assert!(shader.contains(&format!("const HULL_MAP_SIZE: f32 = {}.0;", MAP_SIZE)));
+        assert!(shader.contains(&format!(
+            "const HULL_MESH_LOD_BIAS: f32 = {:.1};",
+            MESH_LOD_BIAS
+        )));
     }
 
     #[test]

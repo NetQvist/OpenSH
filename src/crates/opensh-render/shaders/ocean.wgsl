@@ -76,13 +76,34 @@ struct Wakes {
 // Texels along a side of the hull map (hullwater::MAP_SIZE).
 const HULL_MAP_SIZE: f32 = 256.0;
 
-// The hull map at the camera-relative surface point `p` (x, z); zero outside.
-fn hull_map_at(p: vec2<f32>) -> vec4<f32> {
+// Mip levels of the hull map (hullwater::MAP_LEVELS).
+const HULL_MAP_LEVELS: f32 = 9.0;
+
+// The hull map at the camera-relative surface point `p` (x, z) and mip level `lod`; zero
+// outside.
+fn hull_map_at(p: vec2<f32>, lod: f32) -> vec4<f32> {
     let uv = (p - hull_map.xy) / (hull_map.z * HULL_MAP_SIZE);
     if hull_map.w < 0.5 || any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
         return vec4<f32>(0.0);
     }
-    return textureSampleLevel(hull_map_tex, ocean_samp, uv, 0.0);
+    return textureSampleLevel(hull_map_tex, ocean_samp, uv, lod);
+}
+
+// Radial spacing (m) of the camera-centred grid at reference point `grid` (3x the angular
+// one, ocean::polar_grid).
+fn grid_spacing(grid: vec2<f32>) -> f32 {
+    return max(length(grid) * 3.0 * TAU / ocean.surface.y, 1e-3);
+}
+
+// Levels finer than the radial spacing's that the mesh reads (hullwater::MESH_LOD_BIAS;
+// the grid's angular spacing is a third of the radial one).
+const HULL_MESH_LOD_BIAS: f32 = 1.0;
+
+// The hull map's mip level for a mesh of radial `spacing` (hullwater::mesh_lod): the map
+// low-passed to what the mesh can draw there, so its crests do not alias into spikes that
+// change with the camera distance.
+fn hull_lod(spacing: f32) -> f32 {
+    return clamp(log2(spacing / hull_map.z) - HULL_MESH_LOD_BIAS, 0.0, HULL_MAP_LEVELS - 1.0);
 }
 
 const TAU: f32 = 6.28318531;
@@ -140,7 +161,7 @@ fn vs_main(@location(0) grid: vec2<f32>) -> VsOut {
     let count = u32(ocean.params.x);
     let cells = ocean.params.y;
     // Radial spacing of the polar grid here (3x the angular one, ocean::polar_grid).
-    let spacing = max(length(grid) * 3.0 * TAU / ocean.surface.y, 1e-3);
+    let spacing = grid_spacing(grid);
     var d = vec3<f32>(0.0);
     for (var c = 0u; c < count; c++) {
         // One texel per vertex step: waves shorter than two steps are filtered out.
@@ -149,7 +170,7 @@ fn vs_main(@location(0) grid: vec2<f32>) -> VsOut {
     }
     let horizontal = grid + d.xz;
     // The water raised and lowered round the hulls.
-    d.y += hull_map_at(horizontal).x;
+    d.y += hull_map_at(horizontal, hull_lod(spacing)).x;
     let drop = dot(horizontal, horizontal) * ocean.surface.x;
     let rel = vec3<f32>(horizontal.x, ocean.params.w + d.y - drop - frame.camera_pos.y, horizontal.y);
     var out: VsOut;
@@ -391,7 +412,9 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // amidships at standard speed, more aft and at speed; on big hulls a smaller
             // share of the beam (notes/observed/wake.md). Narrow at the stem.
             let entry = 0.25 + 0.75 * smoothstep(0.0, 0.15 * hull_len, xp);
-            let margin = min(beam, 9.0) * (0.45 + 0.4 * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.3;
+            // (The extra 0.3 m grows in with the entry too: a short hull, a periscope's
+            // feather, starts as a V at its stem, not a square-fronted strip.)
+            let margin = min(beam, 9.0) * (0.45 + 0.4 * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.3 * entry;
             // From the centre line out (the hull hides the inside): no strip of open water
             // between the hull and its foam whatever the hull's exact waterline.
             let off = max(ay - hb, 0.0);
@@ -417,7 +440,8 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             bow = max(bow, 0.4 * exp(-xp / (0.2 * hull_len)) * exp(-o * o) * (0.4 + 0.8 * broken));
             // Fade in at the stem (nothing ahead of it) and out past the stern: no straight
             // patch edge.
-            bow *= smoothstep(-0.01 * hull_len, 0.02 * hull_len, xh)
+            // (at least 0.8 m of fade-in, so a short hull has no hard front edge)
+            bow *= smoothstep(-0.01 * hull_len, max(0.02 * hull_len, 0.8), xh)
                 * (1.0 - smoothstep(1.0 * hull_len, 1.3 * hull_len, xh));
             out.foam = max(out.foam, 1.15 * c.z * bow);
             out.aerated = max(out.aerated, 0.6 * c.z * bow);
@@ -668,13 +692,15 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         der.x += wake.slope.x;
         der.y += wake.slope.y;
     }
-    // Hulls in the water: the slopes of their waves (central differences over a texel),
-    // their white and aerated water.
+    // Hulls in the water: the slopes of their waves (central differences over a texel of
+    // the level the mesh draws here, so the shading follows the drawn surface), their
+    // white and aerated water (full detail).
     if hull_map.w > 0.5 {
-        let hm = hull_map_at(in.rel.xz);
-        let e = hull_map.z;
-        let hx = hull_map_at(in.rel.xz + vec2<f32>(e, 0.0)).x - hull_map_at(in.rel.xz - vec2<f32>(e, 0.0)).x;
-        let hz = hull_map_at(in.rel.xz + vec2<f32>(0.0, e)).x - hull_map_at(in.rel.xz - vec2<f32>(0.0, e)).x;
+        let hm = hull_map_at(in.rel.xz, 0.0);
+        let lod = hull_lod(grid_spacing(in.ref_xz));
+        let e = hull_map.z * exp2(floor(lod));
+        let hx = hull_map_at(in.rel.xz + vec2<f32>(e, 0.0), lod).x - hull_map_at(in.rel.xz - vec2<f32>(e, 0.0), lod).x;
+        let hz = hull_map_at(in.rel.xz + vec2<f32>(0.0, e), lod).x - hull_map_at(in.rel.xz - vec2<f32>(0.0, e), lod).x;
         der.x += hx / (2.0 * e);
         der.y += hz / (2.0 * e);
         // Broken by the foam pattern like the wakes' foam.
