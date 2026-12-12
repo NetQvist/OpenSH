@@ -481,6 +481,26 @@ move is not in the data; `simulation.md` ("Damage", keel) and `rendering.md` ("S
 ships") give OpenSH's rule, fitted to the break-up observed by an agent playing the original
 stock game (2026-12-12, `notes/observed/sinking.md`).
 
+#### The waterline (Likely, 2026-12-13)
+A unit's model origin is its reference point, at the waterline when the unit floats; the
+hull carries a wake node (a child of the file's root named `…ShipWake…`, the wake emitter)
+on that waterline. Measured on the assembled models of every `data/Sea` and
+`data/Submarine` unit with a `.cfg` (stock, OAE, GWX; 495 models): the wake node sits within
+0.1 m above the origin or below it (to −2 m) on all but six hulls, whose whole model stands
+raised with it: the type II A/B (wake 8.15 m, root node 7.32 m up) and D (8.12 m, root
+8.12 m) in all sets, the XXI (1.74 m stock, 2.40 m OAE/GWX; root the same or 0.5 m lower)
+and an OAE/GWX ocean-liner hull (7.16 m) used by three units. As stored the II's keel is
+4.3 m *above* the water; lowered by its wake node's height it reaches 3.8 m (the A, B and
+D alike), the XXI 5.7 m (stock) / 6.2 m (OAE, GWX) against its `.cfg` `Draft=6.3`, the
+liner 7.5 m against its `Draft` 7.5 (GWX) / 8.5 m (OAE). So OpenSH lowers a model by its
+hull's wake-node height when that is above the origin (`opensh-assets::unit::waterline_lift`;
+small ones: 0.08 m on the XIV, 0.1–0.26 m on three ships). Models whose wake sits below the
+origin are left as stored (the IX's at −0.5 m: lifting it would raise a hull that already
+sits right). Ships with a `Draft` whose model reaches more than 3 m or a factor 2 off it, as
+stored and not lowered: the Illustrious (11.7–12.7 m vs 8.3 m), the GWX NHSL (12.6 vs 7.5),
+the GWX boom-barrier parts (23–27 m vs 12) and the OAE/GWX HBW (no geometry). Test:
+`opensh-assets/tests/real_waterline.rs`.
+
 #### Paint-scheme textures (Likely, 2026-12-12)
 Materials named `cfg#TXR_<name>` without a texture of their own are slots filled from the
 unit folder: `<dat file stem>_T01.tga`, `_T02`, … (stock: 28 such materials in 14 files,

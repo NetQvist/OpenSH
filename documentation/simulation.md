@@ -686,8 +686,9 @@ head to sea, 0.91 abeam, 0.98 before the sea; the VIIC loses about a third head 
 - Sea state for the visual waves term = the WMO (Douglas) code of `H_s` (interpolated:
   5 m/s 2.1, 10 m/s 3.8, 15 m/s 5.5), replacing the game's `SensorEnvironment::sea_state`.
 - Periscope: blind while the water at midship covers the head (`periscope_dipped`); the head
-  stands 1 m above mean sea level at the ordered periscope depth and moves with the boat's
-  depth and heave. A VIIC at periscope depth heading into the sea is under water 0 % of the
+  stands at the model's head above the reference point (housed head + extension × travel,
+  "Periscopes" Head; the fallback guess only for a class without a model) and moves with
+  the boat's depth and heave. A VIIC at periscope depth heading into the sea is under water 0 % of the
   time at 5 and 10 m/s, 8 % at 15 m/s (test `periscope_dips_in_a_high_sea`).
 - Broaching: a boat below the surface is seen while its tower top (cfg-height above the
   calm reference point, plus heave) is above the local water (`tower_exposure`); the

@@ -438,7 +438,8 @@ from the data ("From the data").
   pixel, `eye_underwater(dir)` compares the pixel's point on the near plane with that
   height, so the screen splits along the waterline while the camera passes through it and
   switches cleanly otherwise (no blend over time). The periscope stations use this as is:
-  their camera sits at the periscope head (`game.md` Cameras), so a head under the water
+  their camera sits at the periscope's drawn head on the model (`game.md` Cameras), so a
+  head under the water
   (scope rising, a wave over it, the boat below periscope depth) shows the under-water look
   and a head at the surface the split waterline; the own boat is drawn in every optic.
 - **From the data** (`UnderwaterLook::from_fog`, called by `opensh_app::sea::WaterTables`):
@@ -1134,7 +1135,17 @@ towers also the rotating sleeve and the pennant line).
   show nothing.
 - **Head**: `World::mast_head` gives the drawn head (model space) at the present share: the
   housed head plus `share × max_height`, the same height above the reference point as the
-  simulation's `PeriscopeView::head_above_reference`.
+  simulation's `PeriscopeView::head_above_reference`. The periscope stations' camera stands
+  there (`View::periscope_eye`, turned with the hull's pose), so the scope looked through
+  never stands in its own view: on the VIIC the attack tube is 1.4 m forward of the
+  reference point and filled the view ahead while the camera stood above the reference
+  point. At the head the tube is below the eye and outside the narrow optic fields (the
+  VIIC in all three sets, fore and aft, attack and observation; no subtree is hidden).
+- **Waterline**: a model stands on its waterline (`opensh_assets::unit::waterline_lift`,
+  `notes/formats/dat.md` "The waterline"): the type II models came 8.1 m up (keel 4.3 m
+  above the water) and the XXI's 1.7–2.4 m; lowered to their hull's wake node, their keels
+  reach 3.8 m (II) and 5.7–6.2 m (XXI, `.cfg` `Draft` 6.3 m), and their periscope heads
+  4.2–4.8 m above the reference point like the VII/IX's.
 - Not moved: the snorkel (only the XXI's model carries one, `obj_Snorkel` with 5 m in 10 s;
   the VII/IX snorkels mount as `SNK` equipment, which OpenSH does not draw, and the
   simulation has no snorkel mast height) and the radar and aerial masts (`obj_Extensible`

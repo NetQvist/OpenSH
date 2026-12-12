@@ -8,7 +8,8 @@
 //!   match the data table per set (travel m / full time s, attack and observation): stock
 //!   every boat 5/10 both; OAE VIIC and IIA 5/10 both, IXB/IXC/IXD2 attack 5/10 and
 //!   observation 5.5/10; GWX VIIC attack 5/16.7 and observation 2.5/8.3, IIA 5/16.7 and
-//!   3/8.3, IXB/IXC/IXD2 5/16.7 both. The housed head is the model's.
+//!   3/8.3, IXB/IXC/IXD2 5/16.7 both. The housed head is the model's, 3.5–6.5 m above the
+//!   reference point on every boat (the type II's too, its model lowered to its waterline).
 
 use std::path::PathBuf;
 
@@ -154,7 +155,9 @@ fn real_periscope_masts_follow_the_tower_data() {
                     (s.travel - want.0).abs() < 1e-3 && (s.ext_time - want.1).abs() < 0.05,
                     "{var} {folder} {name}: {s:?}, want {want:?}"
                 );
-                assert!(s.housed_head.is_some_and(|h| h > 3.0 && h < 14.0), "{s:?}");
+                // At the top of the tower of a boat sitting at its waterline (the type II
+                // too, lowered to it: `waterline_lift`): stock, OAE, GWX 4.2..5.6 m.
+                assert!(s.housed_head.is_some_and(|h| h > 3.5 && h < 6.5), "{s:?}");
             }
         }
     }

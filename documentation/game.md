@@ -465,11 +465,15 @@ already is).
     wheel; `,`/`.` cycle the focus through all units;
   - bridge: eye 5 m above the boat's reference point (at sea level when surfaced), looking
     along the bow plus the view offset (drag to look around), `Tab` or `B` binoculars;
-  - attack (F3) and observation (`O`) periscope: at the head of that periscope, which rises
-    and falls with its mast (`PeriscopeView::head_above_reference`,
-    `session::periscope_camera_height`, every frame): fully raised 1 m above the water at the
-    class's periscope depth, under water when lowered or deeper (the camera then sits under
-    the sea level: the under-water look, "Under water" in `rendering.md`); the own boat is
+  - attack (F3) and observation (`O`) periscope: at the drawn head of that periscope on the
+    boat's model (`World::mast_head`, its x/z on the tower and its height, riding with the
+    hull's heading, pitch and roll; `View::periscope_eye`, every frame), which rises and
+    falls with its mast; the same height above the reference point as the simulation's
+    `PeriscopeView::head_above_reference` (`session::periscope_camera_height`, the camera
+    straight above the reference point for a model without that mast). Under water when
+    lowered or deeper (the camera then sits under the sea level: the under-water look,
+    "Under water" in `rendering.md`). The scope's own tube stays below the eye and out of
+    its view (VIIC stock, OAE, GWX, fore and aft, 2026-12-13); the own boat is
     drawn (its deck, bow, stern and wake when looking fore or aft, as in the original:
     owner's report, 2026-12-12); UZO (`U`): the bridge eye (below), own boat drawn (hidden
     only for a model without a UZO mount, whose eye would sit inside the tower). Optics, fields and zoom levels: "Periscope and TDC".
@@ -504,10 +508,8 @@ The simulation's body position is the boat's reference point, at sea level when 
 depth orders and the depth gauge use keel depth (`simulation.md`, physics). The game takes
 them from the snapshot's `PlayerView`: `keel_depth` for the gauge, the dump and the order
 echoes, `depths.periscope` for the periscope-depth order (11 m when the class gives none,
-`session::periscope_depth`) and the periscope eye height = `depths.periscope −
-depths.surface + 1 m` above the reference point (`session::periscope_eye_height`, the fully
-raised head; the optic camera follows the raised periscope's head each frame,
-`session::periscope_camera_height`).
+`session::periscope_depth`); the optic camera stands at the head of the periscope looked
+through, from the model and the simulation (`session::periscope_camera_height`, "Cameras").
 
 ## Sea floor
 
@@ -590,7 +592,8 @@ kept where the function exists. F1 shows the list in the window.
 | Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
 | Backspace or Pause | pause | yes (Backspace) |
 | `\` or Numpad `*` | sound off / on (message in the log) | new (both keys are unbound in the stock command table, `notes/content/rules-commands.md`) |
-| PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope one step (a quarter of its travel, *guess*); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation.md` Periscopes) | yes (the original's Insert/Delete for the observation periscope: Insert is the torpedo speed here, Delete a crew-screen key) |
+| PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope one step (a quarter of its travel, *guess*); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation.md` Periscopes) | yes (the original's Insert/Delete for the observation periscope: Insert is the torpedo speed here, Delete stops the periscope) |
+| Delete | stop the station's periscope where it is (`Action::PeriscopeStop`; on the crew screen: to quarters) | new (the data's `Stop_periscope` and `Stop_obs_periscope` have no key in the stock, OAE or GWX command files; the original's Delete lowers the observation periscope) |
 | Shift+PgUp / Shift+PgDn | master volume ±10 % (unmutes) | new (PgUp/PgDn raise/lower the periscope there; Shift is unbound) |
 | F1 | controls list | yes |
 | Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
@@ -642,7 +645,7 @@ and `fire` goes straight to the tube, bypassing the TDC, as headless. Example:
 | `course <deg>` / `turn <deg>` | steer to a course / change the ordered course |
 | `rudder <deg>` | hold the rudder (positive = starboard) |
 | `depth <m>`, `deeper`, `shallower`, `surface`, `periscope`, `crash` | depth orders |
-| `periscope up` / `periscope down` / `periscope stop` [`obs`] | raise / lower the attack (with `obs` the observation) periscope all the way, or stop it where it is (`Action::PeriscopeStop`); a headless run looking through a periscope (`--view periscope`, `--station attack-periscope`/`obs-periscope`) starts with it raised |
+| `periscope up` / `periscope down` / `periscope stop` [`obs`] | raise / lower the attack (with `obs` the observation) periscope all the way, or stop it where it is (`Action::PeriscopeStop`); a headless run looking through a periscope (`--view periscope`, `--station attack-periscope`/`obs-periscope`) starts with it raised and keeps it up as a player at the station would: on a data set with a periscope speed limit (GWX 7 kn, OAE 7.5 kn) the simulation lowers it while the boat is faster, and the run orders it up again once she is slow enough (`Session::station_scope`); a scripted order for that periscope ends this |
 | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire; tubes count from 0; the default bearing is the start view's |
 | `tdc lock` / `tdc unlock` | lock on the contact nearest the view bearing / unlock |
 | `tdc range <m>`, `tdc aob <deg>[s\|p]`, `tdc speed <kn>`, `tdc mast <m>` | notepad entries (AOB: `s`/no sign starboard, `p`/negative port) |

@@ -109,6 +109,44 @@ fn sim_slice_runs_are_deterministic() {
     assert_eq!(run(), run());
 }
 
+/// A headless run looking through the attack periscope keeps it up as the station would:
+/// raised at the start, lowered by the data set's periscope speed limit while the boat is
+/// faster, raised again once she is slow enough; a scripted periscope order takes over.
+#[test]
+fn sim_slice_station_periscope_follows_the_speed_limit() {
+    use opensh_sim::UnitId;
+    use opensh_sim::sensors::periscope::Scope;
+    let extension = |s: &Session| {
+        s.state
+            .sensors
+            .periscopes
+            .mast(UnitId(0), Scope::Attack)
+            .unwrap()
+            .extension
+    };
+    let mut scenario = synthetic();
+    scenario.state.tuning.periscope_max_speed = Some(2.0);
+    let mut session = Session::new(scenario).unwrap();
+    session.station_scope = Some(Scope::Attack);
+    assert!(session.raise_station_scope(&[], true).is_none());
+    assert_eq!(
+        extension(&session),
+        1.0,
+        "raised at the start (boat stopped)"
+    );
+    let fast = script::parse("t=0:telegraph full; t=60:telegraph stop").unwrap();
+    session.run(&fast, 60 * 20, |_| 0.0);
+    assert_eq!(extension(&session), 0.0, "lowered while too fast");
+    session.run(&fast, 240 * 20, |_| 0.0);
+    assert!(session.state.bodies[0].speed < 2.0);
+    assert_eq!(extension(&session), 1.0, "raised again when slow");
+    // The script lowers it: the station's wish ends.
+    let down = script::parse("t=300:periscope down").unwrap();
+    session.run(&down, 60 * 20, |_| 0.0);
+    assert_eq!(session.station_scope, None);
+    assert_eq!(extension(&session), 0.0);
+}
+
 fn data_root() -> Option<PathBuf> {
     let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
     Some(if root.is_relative() {

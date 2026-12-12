@@ -1,5 +1,7 @@
 //! Unit assembly: a unit's model plus the equipment its `.eqp` mounts
-//! (`notes/formats/eqp.md`; `dat.md`, "Assembling a unit").
+//! (`notes/formats/eqp.md`; `dat.md`, "Assembling a unit"). A model stored standing above
+//! its waterline (its hull's wake node above the origin: the type II, the XXI) is lowered
+//! onto it ([`waterline_lift`]; `dat.md`, "The waterline").
 //!
 //! Each `[Equipment N]` entry mounts `LinkName` on the mount point named
 //! `cfg#<NodeName>_…`. A `data/objects/<name>` link mounts all roots of that `.dat`; any other
@@ -223,8 +225,8 @@ pub fn load_unit(
 /// How far (m) a unit file's model stands above its waterline: the height of its hull's
 /// wake node (a `…ShipWake…` child of a root, the wake emitter at the waterline) when that
 /// is above the file's origin, else 0 (`dat.md`, "The waterline"). The type II hulls carry
-/// theirs 8.1 m up (their roots stand 7.3–8.1 m up), the XXI's 1.7 m (stock) / 2.4 m (OAE,
-/// GWX); every other boat's and ship's within 0.1 m above the origin or below it.
+/// theirs 8.1 m up, the XXI's 1.7 m (stock) / 2.4 m (OAE, GWX), an OAE/GWX liner hull's
+/// 7.2 m; every other boat's and ship's lies within 0.3 m above the origin or below it.
 pub fn waterline_lift(scene: &Scene) -> f32 {
     scene
         .roots()
