@@ -235,3 +235,194 @@ fn real_campaign_templates() {
         let _ = GeoPos::default();
     }
 }
+
+/// A day over the Bay of Biscay (46 N 8 W) on 1943-06-01: the air bases and squadrons,
+/// the patrols the air sessions launch at a boat there, the mods' own air groups nearby,
+/// and one launched aircraft flown in the sim to the boat and home.
+#[test]
+#[ignore]
+fn real_campaign_air_biscay_1943() {
+    use opensh_campaign::air::is_night;
+    use opensh_campaign::{AirCover, AirPatrols};
+    use opensh_core::coords::WorldPos;
+    use opensh_sim::mission::{self, mis};
+
+    let at = GeoPos::new(-8.0, 46.0, 0.0);
+    let target = WorldPos::from_geo(at);
+    let t0 = CampaignTime::parse("1943-06-01T00:00").unwrap();
+    for (label, vfs) in data_sets() {
+        let campaign = load(label, &vfs);
+        let started = Instant::now();
+        let cover = AirCover::load(&vfs, &campaign);
+        let date = t0.date_code();
+        let alive: Vec<_> = cover
+            .bases
+            .iter()
+            .filter(|b| b.window.contains(t0))
+            .collect();
+        let allied = alive.iter().filter(|b| cover.side_of(b, date) == 1).count();
+        let in_range: Vec<String> = alive
+            .iter()
+            .filter(|b| cover.side_of(b, date) == 1)
+            .filter_map(|b| {
+                let d = b.position.horizontal_distance(target);
+                let s = cover.strikers(b, date, d);
+                (!s.is_empty()).then(|| {
+                    format!(
+                        "{} ({}, rating {}) {:.0} km: {}",
+                        b.name,
+                        b.class,
+                        b.rating,
+                        d / 1000.0,
+                        s.iter()
+                            .map(|(t, n)| format!("{} {n}", t.class))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                })
+            })
+            .collect();
+        println!(
+            "{label}: {} air bases ({} alive on {t0}, {allied} Allied), {} aircraft types, sessions every {:.0} min, default {} %, night x{}; loaded in {:.2} s",
+            cover.bases.len(),
+            alive.len(),
+            cover.types.len(),
+            cover.settings.session_seconds / 60.0,
+            cover.settings.default_percent,
+            cover.settings.night,
+            started.elapsed().as_secs_f64()
+        );
+        for b in &in_range {
+            println!("  in range: {b}");
+        }
+        let mut patrols = AirPatrols::new(1);
+        patrols.update(&cover, t0, target, 2);
+        let mut launches = Vec::new();
+        for m in (15..=24 * 60).step_by(15) {
+            launches.extend(patrols.update(&cover, t0.plus_minutes(f64::from(m)), target, 2));
+        }
+        let night = launches.iter().filter(|l| is_night(l.at, at)).count();
+        let mut by: BTreeMap<String, usize> = BTreeMap::new();
+        for l in &launches {
+            *by.entry(format!("{} from {}", l.class, l.base.name))
+                .or_default() += 1;
+        }
+        println!(
+            "{label}: 24 h at 46N 8W: {} patrols launched ({night} at night): {by:?}",
+            launches.len()
+        );
+        let mods_air = (0..24)
+            .flat_map(|h| {
+                campaign.spawns_in(
+                    t0.plus_minutes(60.0 * f64::from(h)),
+                    &Area::around(at, 500_000.0),
+                    1,
+                )
+            })
+            .filter(|g| g.category == GroupCategory::Air)
+            .map(|g| g.key)
+            .collect::<std::collections::BTreeSet<opensh_campaign::GroupKey>>();
+        println!(
+            "{label}: the layers' own air groups within 500 km during the day: {}",
+            mods_air.len()
+        );
+        // Air over the bay comes from the bases' sessions, the layers' own air groups or both.
+        assert!(
+            !launches.is_empty() || !mods_air.is_empty(),
+            "{label}: aircraft over Biscay in 1943"
+        );
+        if launches.is_empty() {
+            continue;
+        }
+
+        // Fly the first launch in the sim against a surfaced boat at the target.
+        let first = &launches[0];
+        let (y, mo, d, h, mi) = first.at.ymd_hm();
+        let [long, lat, _] = target.to_mission();
+        let file = mis::MisFile {
+            header: mis::MisHeader {
+                year: y,
+                month: mo,
+                day: d,
+                hour: h,
+                minute: mi,
+                ..mis::MisHeader::default()
+            },
+            units: vec![mis::MisUnit {
+                section: "player".into(),
+                name: "Player".into(),
+                class: "SSTypeVIIC".into(),
+                type_code: 200,
+                side: 2,
+                commander: true,
+                long,
+                lat,
+                crew_rating: 3,
+                ..mis::MisUnit::default()
+            }],
+            ..mis::MisFile::default()
+        };
+        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let mut s = mission::build_scenario(
+            &file,
+            1,
+            |n| catalog.load(&vfs, n),
+            |n| mission::submarine_fit(&vfs, n, y),
+        );
+        let state = &mut s.state;
+        mission::finish_scenario(&vfs, state, first.at.date_code(), 3);
+        let (ids, report) = mission::spawn_group(
+            state,
+            &vfs,
+            &catalog,
+            &first.to_mis_group(),
+            first.at.date_code(),
+        );
+        assert_eq!(ids.len(), 1, "{report:?}");
+        assert_eq!(state.air.bases.len(), 1);
+        let plane = ids[0];
+        let player = state.player().unwrap();
+        let start = state.bodies[plane.index()].position;
+        let dist0 = (start - state.bodies[player.index()].position).length();
+        let mut events = Vec::new();
+        let (mut arrived, mut attacked, mut landed) = (None, None, None);
+        for k in 0..(12 * 3600 * 20u64) {
+            opensh_sim::step(state, &[], &mut events);
+            let t = k as f64 / 20.0;
+            let p = state.bodies[plane.index()].position;
+            let b = state.bodies[player.index()].position;
+            if arrived.is_none() && ((p - b).x.hypot((p - b).z)) < 15_000.0 {
+                arrived = Some(t);
+            }
+            for e in events.drain(..) {
+                match e.kind {
+                    opensh_sim::SimEventKind::AircraftAttacking { .. } if attacked.is_none() => {
+                        attacked = Some(t)
+                    }
+                    opensh_sim::SimEventKind::AircraftLanded { ditched, .. } => {
+                        landed = Some((t, ditched))
+                    }
+                    _ => {}
+                }
+            }
+            if landed.is_some() {
+                break;
+            }
+        }
+        println!(
+            "{label}: first patrol {} from {} ({:.0} km out) at {}: within 15 km of the boat after {:?} s, attacking after {:?} s, landed (time, ditched) {:?}; boat alive {}",
+            first.class,
+            first.base.name,
+            dist0 / 1000.0,
+            first.at,
+            arrived.map(|t| t.round()),
+            attacked.map(|t| t.round()),
+            landed.map(|(t, d)| (t.round(), d)),
+            state.units[player.index()].alive
+        );
+        assert!(
+            arrived.is_some(),
+            "{label}: the patrol reaches the boat's area"
+        );
+    }
+}

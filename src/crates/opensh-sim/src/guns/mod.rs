@@ -408,8 +408,9 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         .library
         .get_or_insert_with(|| Arc::new(GunLibrary::load(vfs)))
         .clone();
-    // One fit per class (units of a class share their files).
-    let mut fits: std::collections::HashMap<String, Vec<Arc<GunParams>>> =
+    // One fit per class and loadout (units of a class share their files).
+    type FitKey = (String, Option<String>);
+    let mut fits: std::collections::HashMap<FitKey, Vec<Arc<GunParams>>> =
         std::collections::HashMap::new();
     for &id in ids {
         if !matches!(
@@ -419,9 +420,10 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
             continue;
         }
         let model = &state.class_of(id).model;
+        let loadout = state.units[id.index()].loadout.clone();
         let guns = fits
-            .entry(model.clone())
-            .or_insert_with(|| lib.unit_guns(vfs, model, date))
+            .entry((model.clone(), loadout.clone()))
+            .or_insert_with(|| lib.unit_guns(vfs, model, date, loadout.as_deref()))
             .clone();
         state.guns.set_mounts(id, guns);
     }

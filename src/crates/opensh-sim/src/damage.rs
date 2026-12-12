@@ -770,6 +770,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         {
             apply_shock(state, hit, events);
         } else {
+            if state.units[hit.unit.index()].alive {
+                crate::fire::hit(state, hit.unit, hit.position, hit.charge);
+            }
             apply_hit(state, hit, k as u64);
         }
         if !damaged.contains(&hit.unit) {
@@ -947,6 +950,7 @@ pub(crate) fn shell_hit(
     let Some(hull) = state.damage.rows[i].hull else {
         return;
     };
+    crate::fire::hit(state, unit, position, charge);
     let tick = state.tick;
     let body = state.bodies[i];
     let (_, along, across) = hull_relation(&body, &hull.dims, position);
@@ -976,33 +980,7 @@ pub(crate) fn shell_hit(
             charge * SHELL_STRUCTURE
         };
         if hull.submarine {
-            row.zone_damage[c] += inner;
-            let zone = &BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)];
-            if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
-                row.destroyed[c] = true;
-                row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
-                events.push(SimEvent {
-                    tick,
-                    kind: SimEventKind::CompartmentDestroyed {
-                        unit,
-                        compartment: c as u8,
-                    },
-                });
-            }
-            for (k, (system, home, hp)) in BOAT_SYSTEMS.iter().enumerate() {
-                if *home != c || row.systems[k] >= hp * ZONE_HP_SCALE {
-                    continue;
-                }
-                row.systems[k] = (row.systems[k] + inner).min(hp * ZONE_HP_SCALE);
-                events.push(SimEvent {
-                    tick,
-                    kind: SimEventKind::SystemDamaged {
-                        unit,
-                        system: *system,
-                        health: 1.0 - row.systems[k] / (hp * ZONE_HP_SCALE),
-                    },
-                });
-            }
+            compartment_hit(row, unit, c, inner, tick, events);
         }
         if position.y < 0.0 && hole_area > 0.0 {
             let head = (-position.y).max(1.0);
@@ -1030,6 +1008,160 @@ pub(crate) fn shell_hit(
             integrity: state.damage.integrity(unit),
         },
     });
+}
+
+/// Damage `inner` (charge units) to boat compartment `c` and its systems; destroys the
+/// compartment past its hit points (it floods in its flooding time).
+fn compartment_hit(
+    row: &mut Row,
+    unit: UnitId,
+    c: usize,
+    inner: f64,
+    tick: Tick,
+    events: &mut Vec<SimEvent>,
+) {
+    if c >= row.zone_damage.len() {
+        return;
+    }
+    row.zone_damage[c] += inner;
+    let zone = &BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)];
+    if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
+        row.destroyed[c] = true;
+        row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::CompartmentDestroyed {
+                unit,
+                compartment: c as u8,
+            },
+        });
+    }
+    for (k, (system, home, hp)) in BOAT_SYSTEMS.iter().enumerate() {
+        if *home != c || row.systems[k] >= hp * ZONE_HP_SCALE {
+            continue;
+        }
+        row.systems[k] = (row.systems[k] + inner).min(hp * ZONE_HP_SCALE);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::SystemDamaged {
+                unit,
+                system: *system,
+                health: 1.0 - row.systems[k] / (hp * ZONE_HP_SCALE),
+            },
+        });
+    }
+}
+
+/// Damage from a fire (`fire`): `amount` charge units against the hull girder (at
+/// `along`, metres forward of midships, where it would break), and for a boat
+/// compartment `compartment` also against that compartment and its systems. A girder
+/// past its hit points breaks as under explosions. Live units only.
+pub(crate) fn fire_damage(
+    state: &mut SimState,
+    unit: UnitId,
+    amount: f64,
+    along: f64,
+    compartment: Option<usize>,
+    events: &mut Vec<SimEvent>,
+) {
+    let i = unit.index();
+    if !state.units.get(i).is_some_and(|u| u.alive) || amount <= 0.0 {
+        return;
+    }
+    let tick = state.tick;
+    let row = &mut state.damage.rows[i];
+    let Some(hull) = row.hull else { return };
+    if let Some(c) = compartment
+        && hull.submarine
+    {
+        compartment_hit(row, unit, c, amount, tick, events);
+    }
+    row.damage += amount;
+    if row.damage >= hull.hit_points && !row.broken {
+        row.broken = true;
+        row.damage = hull.hit_points;
+        if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
+            flood.break_hull(&m, along);
+        } else {
+            for k in 0..hull.compartments {
+                row.inflow[k] += row.capacity[k] / BROKEN_FILL_TIME;
+            }
+        }
+    }
+}
+
+/// A cargo explosion inside `source` (`fire`): an `Explosion` event and its hits on every
+/// other live hull (falloff of [`explosion_effect`]; contact within [`CONTACT_RADIUS`]),
+/// applied at once with a `Damaged` event per hull. The source takes the full charge
+/// against its girder with the critical roll (magazine) but no new hole: the blast vents
+/// through the decks, and the hit that set it off has already holed the hull.
+pub(crate) fn explode(
+    state: &mut SimState,
+    source: UnitId,
+    position: DVec3,
+    strength: f64,
+    salt: u64,
+    events: &mut Vec<SimEvent>,
+) {
+    if state.units.get(source.index()).is_some_and(|u| u.alive)
+        && let Some(hull) = state.damage.rows[source.index()].hull
+    {
+        let body = state.bodies[source.index()];
+        let (_, along, _) = hull_relation(&body, &hull.dims, position);
+        let roll = unit_random(state.seed, state.tick, source, 0xF4_0000 + salt);
+        let row = &mut state.damage.rows[source.index()];
+        row.damage += strength;
+        if (roll < CRITICAL_CHANCE || row.damage >= hull.hit_points) && !row.broken {
+            row.broken = true;
+            row.damage = row.damage.max(hull.hit_points);
+            if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
+                flood.break_hull(&m, along);
+            } else {
+                for k in 0..hull.compartments {
+                    row.inflow[k] += row.capacity[k] / BROKEN_FILL_TIME;
+                }
+            }
+        }
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::Damaged {
+                unit: source,
+                integrity: state.damage.integrity(source),
+            },
+        });
+    }
+    let tick = state.tick;
+    events.push(SimEvent {
+        tick,
+        kind: SimEventKind::Explosion { position, strength },
+    });
+    let hits: Vec<Hit> = state
+        .ids()
+        .filter(|id| *id != source && state.units[id.index()].alive)
+        .filter_map(|id| {
+            let hull = state.damage.rows[id.index()].hull?;
+            let (d, ..) = hull_relation(&state.bodies[id.index()], &hull.dims, position);
+            let charge = explosion_effect(strength, d);
+            (charge > 0.0).then_some(Hit {
+                unit: id,
+                position,
+                charge,
+                contact: d <= CONTACT_RADIUS,
+                shock: false,
+            })
+        })
+        .collect();
+    for (k, hit) in hits.iter().enumerate() {
+        crate::fire::hit(state, hit.unit, hit.position, hit.charge);
+        apply_hit(state, hit, 0xF1_0000 + salt * 64 + k as u64);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::Damaged {
+                unit: hit.unit,
+                integrity: state.damage.integrity(hit.unit),
+            },
+        });
+    }
 }
 
 fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
@@ -1097,6 +1229,7 @@ fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
     if !state.units.get(i).is_some_and(|u| u.alive) {
         return;
     }
+    crate::fire::hit(state, hit.unit, hit.position, hit.charge);
     let tick = state.tick;
     let body = state.bodies[i];
     let row = &mut state.damage.rows[i];

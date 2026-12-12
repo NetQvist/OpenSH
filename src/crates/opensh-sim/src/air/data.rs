@@ -107,6 +107,23 @@ impl AircraftParams {
             .or_else(|| self.loadouts.iter().max_by_key(|l| l.stores.len()))
     }
 
+    /// The loadout a mission names (`Loadout`, case-insensitive, surrounding blanks
+    /// ignored), if the class has it.
+    pub fn loadout_named(&self, name: &str) -> Option<&Loadout> {
+        let name = name.trim();
+        self.loadouts
+            .iter()
+            .find(|l| l.name.trim().eq_ignore_ascii_case(name))
+    }
+
+    /// The loadout an aircraft carries: the one the mission names if the class has it
+    /// (also an empty one such as `No Bombs`), else [`AircraftParams::asw_loadout`].
+    pub fn loadout_for(&self, wanted: Option<&str>) -> Option<&Loadout> {
+        wanted
+            .and_then(|w| self.loadout_named(w))
+            .or_else(|| self.asw_loadout())
+    }
+
     /// The radar link fitted on `date`, if any.
     pub fn radar_on(&self, date: u32) -> Option<&str> {
         self.radars

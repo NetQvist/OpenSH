@@ -121,6 +121,15 @@ pub struct MisUnit {
     pub delete_on_last_waypoint: bool,
     /// `CrewRating` 0..4 (crew quality; Likely), [`DEFAULT_CREW_RATING`] if absent.
     pub crew_rating: i64,
+    /// `Loadout`: the name of an equipment loadout of the unit's class (aircraft: a cfg
+    /// `[Loadout N] Name` such as `6xDepth Charge`; ships: an `.eqp` `Loadout` label such
+    /// as `Armed`); `None` if absent or empty.
+    pub loadout: Option<String>,
+    /// `CargoInt`: hold cargo kind (0 freight, 1 ammunition, 2 oil; Likely,
+    /// `notes/content/game-rules.md`); `None` if absent or negative.
+    pub cargo_int: Option<i64>,
+    /// `CargoExt`: index into `Sea/CargoDef.cfg` (deck cargo); `None` if absent or negative.
+    pub cargo_ext: Option<i64>,
     /// Waypoints in order.
     pub waypoints: Vec<MisWaypoint>,
 }
@@ -359,6 +368,13 @@ fn parse_unit(s: &Section) -> MisUnit {
         delay_min: int(s, "DelayMin", 0),
         delete_on_last_waypoint: s.get_bool("DeleteOnLastWaypoint").unwrap_or(false),
         crew_rating: int(s, "CrewRating", DEFAULT_CREW_RATING),
+        loadout: s
+            .get("Loadout")
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string),
+        cargo_int: Some(int(s, "CargoInt", -1)).filter(|c| *c >= 0),
+        cargo_ext: Some(int(s, "CargoExt", -1)).filter(|c| *c >= 0),
         waypoints: Vec::new(),
     }
 }

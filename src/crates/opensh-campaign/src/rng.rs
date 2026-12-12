@@ -28,6 +28,10 @@ pub(crate) enum Purpose {
     Start = 6,
     /// A `Loop` jump taken or not.
     Jump = 7,
+    /// Whether an air base launches in an air session.
+    AirSession = 8,
+    /// Which aircraft type a launch sends, and where it searches.
+    AirLaunch = 9,
 }
 
 /// A stream of draws keyed by a seed and identity words.

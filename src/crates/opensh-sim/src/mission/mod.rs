@@ -167,6 +167,7 @@ pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: 
     crate::guns::equip(vfs, state, date);
     crate::asw::equip(vfs, state, date);
     crate::air::equip(vfs, state, date);
+    crate::fire::equip(vfs, state);
     if let Err(e) = crate::crew::load_player_crew(vfs, state, crew_rating) {
         tracing::warn!(error = %e, "player crew not loaded; the boat sails without a crew");
     }
@@ -397,6 +398,8 @@ impl Spawner {
                 unit.name.clone()
             };
             let id = state.spawn(name, kind, side_of(unit.side), class_id, player, body);
+            state.units[id.index()].loadout = unit.loadout.clone();
+            state.units[id.index()].cargo = unit.cargo_int;
             report.spawned += 1;
             spawned.push(id);
             if player {
@@ -471,8 +474,18 @@ pub fn spawn_group(
     crate::guns::equip_units(vfs, state, date, &ids);
     crate::asw::equip_units(vfs, state, date, &ids);
     crate::air::equip_units(vfs, state, date, &ids);
-    let bases = air_bases(spawner.origin, group.units.iter());
-    state.air.bases.extend(bases);
+    crate::fire::equip_units(vfs, state, &ids);
+    // Bases come with their groups (campaign air patrols carry their base); each once.
+    for b in air_bases(spawner.origin, group.units.iter()) {
+        if !state
+            .air
+            .bases
+            .iter()
+            .any(|(s, p)| *s == b.0 && p.distance(b.1) < 1.0)
+        {
+            state.air.bases.push(b);
+        }
+    }
     tracing::debug!(group = %group.name, spawned = ids.len(), skipped = report.skipped(), "group spawned");
     (ids, report)
 }

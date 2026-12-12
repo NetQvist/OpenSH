@@ -188,7 +188,9 @@ pub enum SimEventKind {
         /// Current crush depth (m).
         crush: f64,
     },
-    /// An aircraft starts an attack on a boat ("Aircraft attacking!").
+    /// An aircraft attacking a boat ("Aircraft attacking!"): sent once per attack, when the
+    /// boat's crew holds the aircraft (or the first store falls), not when the aircraft
+    /// decides to attack.
     AircraftAttacking {
         /// The aircraft.
         aircraft: UnitId,
@@ -275,6 +277,33 @@ pub enum SimEventKind {
         unit: UnitId,
         /// Delay of the dive (s).
         seconds: f64,
+    },
+    /// A fire started on a unit (`fire`).
+    FireStarted {
+        /// The unit.
+        unit: UnitId,
+        /// Burn zone index on the unit (`FireSpot::zone`).
+        zone: u16,
+        /// Where (mission frame).
+        position: DVec3,
+        /// What burns.
+        kind: crate::fire::FireKind,
+    },
+    /// A fire went out (burnt out, put out or under water).
+    FireOut {
+        /// The unit.
+        unit: UnitId,
+        /// Burn zone index.
+        zone: u16,
+    },
+    /// An ammunition or fuel zone exploded (an `Explosion` of the same strength follows).
+    CargoExploded {
+        /// The unit.
+        unit: UnitId,
+        /// Where (mission frame).
+        position: DVec3,
+        /// Charge (the damage model's units).
+        strength: f64,
     },
     /// Something the player should see: the game lowers time compression to at most
     /// `max_compression` (ADR 0010; `crate::attention`).

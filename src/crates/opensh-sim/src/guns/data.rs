@@ -446,9 +446,17 @@ impl GunLibrary {
         }
     }
 
-    /// The guns a unit carries on `date` (`YYYYMMDD`): its `.eqp` links that name library
-    /// guns, then the `wpn_Cannon` controllers of its own `.sim` (aircraft), in file order.
-    pub fn unit_guns(&self, vfs: &Vfs, model: &str, date: u32) -> Vec<Arc<GunParams>> {
+    /// The guns a unit carries on `date` (`YYYYMMDD`) with the `.eqp` loadout label
+    /// `loadout` (the mission's `Loadout`; `None` = the base set): its `.eqp` links that
+    /// name library guns, then the `wpn_Cannon` controllers of its own `.sim` (aircraft),
+    /// in file order.
+    pub fn unit_guns(
+        &self,
+        vfs: &Vfs,
+        model: &str,
+        date: u32,
+        loadout: Option<&str>,
+    ) -> Vec<Arc<GunParams>> {
         let Some(stem) = model.strip_suffix(".dat") else {
             return Vec::new();
         };
@@ -456,6 +464,7 @@ impl GunLibrary {
         if let Ok(bytes) = vfs.read(&format!("{stem}.eqp")) {
             let options = opensh_assets::unit::UnitOptions {
                 date: Some(date),
+                loadout: loadout.map(str::to_string),
                 ..Default::default()
             };
             for e in opensh_assets::unit::select_equipment(&bytes, &options) {

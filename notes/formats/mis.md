@@ -124,7 +124,7 @@ in 1842/1842), `Category` (0/1/2 = 1395/238/209 over the 1842 groups; `RndGroup`
 | `RandStartRadius` | float 0..15 | random placement radius at start |
 | `NextWP` | 0 | only on the first unit of a group and on every `[Unit N]`; always 0 |
 | `SecondsUntilReport` | -60.0 or 3600.0 | optional, after `NextWP`; absent from stock group units |
-| `Loadout` | text | optional; free-text name of an equipment variant (40-57 distinct, e.g. bomb loads, searchlight, crew on deck, depth charges). Optional keys `DockedShip`, `SecondsUntilReport`, `Loadout` appear in that relative order. |
+| `Loadout` | text | optional; free-text name of an equipment variant (40-57 distinct, e.g. bomb loads, searchlight, crew on deck, depth charges). Optional keys `DockedShip`, `SecondsUntilReport`, `Loadout` appear in that relative order. Aircraft values equal a cfg `[Loadout N] Name` of the unit's class in stock 30/30, OAE 318/327, GWX 670/687 units (case-insensitive; `real_missions_loadouts`); ship, submarine and land values (`Armed`, `Crew on Deck`, `Big Searchlight` ...) are `.eqp` `Loadout` labels (Likely). OpenSH parser: `MisUnit::loadout`. |
 
 Unit-type codes seen (`Type`), grouped by the roster category folder where the class file lives
 (counts of units over all sets; the roster category is a verified link, the semantic names are

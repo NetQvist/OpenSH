@@ -211,6 +211,17 @@ impl Crew {
                 if c.is_quarters() {
                     return Err(CrewRefusal::AlreadyInQuarters);
                 }
+                // A gun station already fully manned (the crew config's men at the guns,
+                // the gun page's "man the gun"): done, not "Compartment full!" (kept for
+                // other rooms).
+                if c.is_gun()
+                    && self.layout.has(c)
+                    && self.free(c) == 0
+                    && self.living_in(c) > 0
+                    && (!c.is_outside() || env.surfaced)
+                {
+                    return Ok(());
+                }
                 self.check_destination(c, env)?;
                 if self.fill(c, Compartment::is_quarters) == 0
                     && self.status(c).level < EfficiencyLevel::Normal

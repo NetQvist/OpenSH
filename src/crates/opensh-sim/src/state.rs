@@ -8,7 +8,7 @@
 use glam::DVec3;
 
 use crate::time::Tick;
-use crate::{ai, air, asw, crew, damage, guns, physics, realism, sea, sensors, tdc, weapons};
+use crate::{ai, air, asw, crew, damage, fire, guns, physics, realism, sea, sensors, tdc, weapons};
 
 /// A unit's index in every table (spawn order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -131,6 +131,12 @@ pub struct UnitInfo {
     /// Taken out of the scenario (`mission::remove_units`): not alive, not in the
     /// snapshot, no sinking.
     pub removed: bool,
+    /// The mission's `Loadout` for the unit (aircraft stores, ships' `.eqp` loadout
+    /// label), if any; set by the mission loader before the fits (`air::equip`,
+    /// `guns::equip`).
+    pub loadout: Option<String>,
+    /// The mission's `CargoInt` (0 freight, 1 ammunition, 2 oil), if any (`fire`).
+    pub cargo: Option<i64>,
 }
 
 /// Kinematic state: what physics writes and everything else reads.
@@ -212,6 +218,8 @@ pub struct SimState {
     pub air: air::AirState,
     /// Guns on every unit and the shells in flight (`guns`).
     pub guns: guns::GunState,
+    /// Fires, cargo explosions and burning oil (`fire`).
+    pub fire: fire::FireState,
 }
 
 impl SimState {
@@ -286,6 +294,8 @@ impl SimState {
             alive: true,
             spawned: self.tick,
             removed: false,
+            loadout: None,
+            cargo: None,
         });
         self.bodies.push(body);
         let class = self.classes[class.0 as usize].clone();
@@ -299,6 +309,7 @@ impl SimState {
         self.crew.on_spawn(id, &class);
         self.air.on_spawn(id, &class, &body);
         self.guns.on_spawn(id, &class);
+        self.fire.on_spawn(id, &class);
         id
     }
 

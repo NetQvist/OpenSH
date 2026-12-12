@@ -5,7 +5,7 @@
 | **Status** | Container Confirmed; every property tree parses with the schemas below (stock 100%); property meanings Likely or Unknown as stated |
 | **Provenance** | Byte inspection of every `.zon` in `assets/{stock,oae,gwx}/data` (2026-12-11), cross-checked against the paired `.dat` files and the root-level zones config (`data/Zones.cfg`). |
 | **Files** | stock 108 / OAE 338 / GWX 355 |
-| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw) |
+| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw); `opensh-sim::fire::data::zones_of` places the `ZonesCtrl` boxes in model space through the paired `.dat` node chain and keeps the burnable ones (stock 49 of 56 ship classes, OAE 185 of 200, GWX 167 of 186; zone span / hull length median 0.89-0.93) |
 
 Container, record framing, ids and the type-10/type-6 controller records: see [dat.md](dat.md).
 

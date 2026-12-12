@@ -29,6 +29,7 @@
 //! | [`collision`] | unit-unit hull collisions: separation, impulse, damage | core |
 //! | [`realism`] | the realism switches and presets (`GameplaySettings.cfg`) | core |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
+//! | [`fire`] | fires, cargo explosions, burning oil on the sea | damage |
 //! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
 
 pub mod ai;
@@ -42,6 +43,7 @@ pub mod crew;
 pub mod damage;
 pub mod data;
 pub mod event;
+pub mod fire;
 pub mod guns;
 pub mod mission;
 pub mod physics;

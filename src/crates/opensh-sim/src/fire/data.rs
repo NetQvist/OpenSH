@@ -1,0 +1,503 @@
+//! What can burn on a unit, from the data (owner: fire).
+//!
+//! - `data/Zones.cfg` (`notes/content/rules-damage-zones.md`): per zone id (`[Zones List]`
+//!   index) its `HitPoints`, `Multiplier`, `CargoType` (`None`, `Ammo`, `Fuel`, `Custom`)
+//!   and the fire effects it starts (`Effect<n>=#Fire_small, 40`: a small fire from 40 %
+//!   damage; `#Fire_big`: a big one); `[Global Params]` `CargoExplosionRange`,
+//!   `AmmoForceMultiplyer`, `FuelForceMultiplyer`.
+//! - The unit's `.zon` (`notes/formats/zon.md`): the `…ZonesCtrl` boxes (`Boxes[].Min/Max`
+//!   in the target node's space, original units; `Type` = zone id), placed in model space
+//!   (engine frame, metres: +X starboard, +Y up, −Z bow) through the node chain of the
+//!   paired `.dat` (`opensh_assets::frame`).
+//!
+//! A box becomes a [`BurnZone`] when its zone has a fire effect or holds fuel,
+//! ammunition or custom cargo. Boxes of one zone type that touch are merged.
+//! Classes without such boxes get zones from their hull and cargo kind
+//! ([`fallback_zones`], *guesses*).
+
+use std::collections::HashMap;
+
+use glam::{DVec3, Mat4, Vec3};
+use opensh_formats::ini::{Comments, Ini};
+use opensh_formats::scene::Scene;
+use opensh_vfs::Vfs;
+
+use crate::damage::CargoKind;
+use crate::guns::data::tree;
+use crate::state::{ClassParams, UnitClass};
+
+/// The zones file.
+pub const ZONES_CFG: &str = "data/Zones.cfg";
+
+/// What a zone holds (`CargoType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ZoneCargo {
+    /// Nothing that burns or explodes by itself.
+    #[default]
+    None,
+    /// Ammunition: explodes when destroyed.
+    Ammo,
+    /// Fuel oil: ignites, explodes weakly when destroyed.
+    Fuel,
+    /// The unit's hold cargo, from the mission's `CargoInt`.
+    Custom,
+}
+
+/// Size class of a fire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FireSize {
+    /// `#Fire_small`.
+    #[default]
+    Small,
+    /// `#Fire_big`.
+    Big,
+}
+
+/// One zone of `Zones.cfg`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZoneDef {
+    /// Section name.
+    pub name: String,
+    /// `HitPoints` (effect units: one torpedo = 150).
+    pub hit_points: f64,
+    /// `Multiplier` on hits to the zone.
+    pub multiplier: f64,
+    /// `CargoType`.
+    pub cargo: ZoneCargo,
+    /// The first fire effect and the damage share (0..1) at which it starts.
+    pub fire: Option<(FireSize, f64)>,
+}
+
+impl ZoneDef {
+    /// Whether the zone can burn or explode.
+    pub fn burnable(&self) -> bool {
+        self.fire.is_some() || self.cargo != ZoneCargo::None
+    }
+}
+
+/// `Zones.cfg`: the zones by id and the cargo explosion constants.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZoneTable {
+    /// Zones by id.
+    pub zones: HashMap<u32, ZoneDef>,
+    /// `CargoExplosionRange` (m; stock 25, mods 15).
+    pub cargo_explosion_range: f64,
+    /// `AmmoForceMultiplyer` (stock 4, mods 1.5): an ammunition zone explodes with this
+    /// many times its hit points.
+    pub ammo_force: f64,
+    /// `FuelForceMultiplyer` (0.5 in all sets).
+    pub fuel_force: f64,
+}
+
+impl Default for ZoneTable {
+    /// The stock global constants and no zones.
+    fn default() -> Self {
+        Self {
+            zones: HashMap::new(),
+            cargo_explosion_range: 25.0,
+            ammo_force: 4.0,
+            fuel_force: 0.5,
+        }
+    }
+}
+
+impl ZoneTable {
+    /// Parses a `Zones.cfg` (never fails; unknown values keep defaults).
+    pub fn parse(bytes: &[u8]) -> Self {
+        let ini = Ini::parse(bytes, Comments::Inline);
+        let mut table = Self::default();
+        if let Some(g) = ini.section("Global Params") {
+            let num = |k: &str| g.get_f64(k).filter(|v| v.is_finite() && *v > 0.0);
+            if let Some(v) = num("CargoExplosionRange") {
+                table.cargo_explosion_range = v;
+            }
+            if let Some(v) = num("AmmoForceMultiplyer") {
+                table.ammo_force = v;
+            }
+            if let Some(v) = num("FuelForceMultiplyer") {
+                table.fuel_force = v;
+            }
+        }
+        let Some(list) = ini.section("Zones List") else {
+            return table;
+        };
+        for (key, name) in list.pairs() {
+            let Ok(id) = key.trim().parse::<u32>() else {
+                continue;
+            };
+            let Some(s) = ini.section(name.trim()) else {
+                continue;
+            };
+            let cargo = match s.get("CargoType").map(str::trim) {
+                Some(c) if c.eq_ignore_ascii_case("Ammo") => ZoneCargo::Ammo,
+                Some(c) if c.eq_ignore_ascii_case("Fuel") => ZoneCargo::Fuel,
+                Some(c) if c.eq_ignore_ascii_case("Custom") => ZoneCargo::Custom,
+                _ => ZoneCargo::None,
+            };
+            let fire = s
+                .entries
+                .iter()
+                .filter(|e| e.key.trim().to_ascii_lowercase().starts_with("effect"))
+                .find_map(|e| fire_effect(&e.value));
+            table.zones.insert(
+                id,
+                ZoneDef {
+                    name: s.name.clone(),
+                    hit_points: s.get_f64("HitPoints").filter(|v| *v > 0.0).unwrap_or(1.0),
+                    multiplier: s.get_f64("Multiplier").filter(|v| *v > 0.0).unwrap_or(1.0),
+                    cargo,
+                    fire,
+                },
+            );
+        }
+        table
+    }
+
+    /// Reads `data/Zones.cfg`; missing: no zones (every class takes the fallback zones).
+    pub fn load(vfs: &Vfs) -> Self {
+        match vfs.read(ZONES_CFG) {
+            Ok(bytes) => Self::parse(&bytes),
+            Err(e) => {
+                tracing::debug!(error = %e, "zones file not read; fire zones from the hull");
+                Self::default()
+            }
+        }
+    }
+}
+
+/// `#Fire_small, 40` → (small, 0.40). Tolerates a repeated `Effect1=` inside the value
+/// (an OAE line) and blanks.
+fn fire_effect(value: &str) -> Option<(FireSize, f64)> {
+    let v = value.rsplit('=').next()?.to_ascii_lowercase();
+    let size = if v.contains("#fire_big") {
+        FireSize::Big
+    } else if v.contains("#fire_small") {
+        FireSize::Small
+    } else {
+        return None;
+    };
+    let percent = v
+        .rsplit(',')
+        .next()
+        .and_then(|p| p.trim().parse::<f64>().ok())
+        .filter(|p| p.is_finite())
+        .unwrap_or(100.0);
+    Some((size, (percent / 100.0).clamp(0.0, 1.0)))
+}
+
+/// A part of a unit that can burn or explode (model space, engine frame, metres).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BurnZone {
+    /// Zone id (`Zones.cfg`), `None` for fallback zones.
+    pub zone: Option<u32>,
+    /// Box centre.
+    pub centre: DVec3,
+    /// Box half extents.
+    pub half: DVec3,
+    /// Hit points (effect units).
+    pub hit_points: f64,
+    /// Damage multiplier.
+    pub multiplier: f64,
+    /// What it holds.
+    pub cargo: ZoneCargo,
+    /// Fire effect and its start share.
+    pub fire: Option<(FireSize, f64)>,
+    /// Index of the boat compartment (`damage::BOAT_COMPARTMENTS`) for submarines.
+    pub compartment: Option<usize>,
+}
+
+impl BurnZone {
+    /// Distance from a model-space point to the box (0 inside).
+    pub fn distance(&self, p: DVec3) -> f64 {
+        let d = ((p - self.centre).abs() - self.half).max(DVec3::ZERO);
+        d.length()
+    }
+
+    /// Distance between two boxes (0 if they overlap).
+    pub fn gap(&self, other: &BurnZone) -> f64 {
+        let d = ((self.centre - other.centre).abs() - self.half - other.half).max(DVec3::ZERO);
+        d.length()
+    }
+}
+
+/// Boxes of one zone type closer than this are merged into one burn zone (m). *Guess*
+/// (the data splits a hold or deck into many small boxes).
+pub const MERGE_GAP: f64 = 2.0;
+
+/// The burn zones of a class from its `.zon` boxes; empty if it has none.
+pub fn zones_of(vfs: &Vfs, table: &ZoneTable, model: &str) -> Vec<BurnZone> {
+    let Some(stem) = model.strip_suffix(".dat") else {
+        return Vec::new();
+    };
+    let Ok(bytes) = vfs.read(&format!("{stem}.zon")) else {
+        return Vec::new();
+    };
+    let Ok(zon) = Scene::parse(&bytes) else {
+        return Vec::new();
+    };
+    let dat = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok());
+    let mut raw: Vec<BurnZone> = Vec::new();
+    for c in zon
+        .controllers
+        .iter()
+        .filter(|c| c.class.ends_with("ZonesCtrl"))
+    {
+        let Some(t) = tree(c) else { continue };
+        let Some(boxes) = t.get("Boxes").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let place = dat
+            .as_ref()
+            .and_then(|d| node_transform(d, c.target))
+            .or_else(|| node_transform(&zon, c.target));
+        let Some(place) = place else { continue };
+        for b in boxes {
+            let (Some(min), Some(max), Some(ty)) = (
+                b.get("Min").and_then(|v| v.as_vec3()),
+                b.get("Max").and_then(|v| v.as_vec3()),
+                b.get("Type").and_then(|v| v.as_i32()),
+            ) else {
+                continue;
+            };
+            let Ok(id) = u32::try_from(ty) else { continue };
+            let Some(def) = table.zones.get(&id).filter(|d| d.burnable()) else {
+                continue;
+            };
+            let (lo, hi) = placed_box(place, min, max);
+            raw.push(BurnZone {
+                zone: Some(id),
+                centre: (lo + hi) / 2.0,
+                half: (hi - lo) / 2.0,
+                hit_points: def.hit_points,
+                multiplier: def.multiplier,
+                cargo: def.cargo,
+                fire: def.fire,
+                compartment: None,
+            });
+        }
+    }
+    merge(raw)
+}
+
+/// Engine-frame model transform of a node: its local transforms up the parent chain.
+fn node_transform(scene: &Scene, id: opensh_formats::container::ObjectId) -> Option<Mat4> {
+    let mut node = scene.node(id)?;
+    let mut m = opensh_assets::frame::local_transform(node.translation, node.rotation);
+    for _ in 0..64 {
+        if node.parent.is_none() {
+            return Some(m);
+        }
+        let Some(parent) = scene.node(node.parent) else {
+            return Some(m);
+        };
+        m = opensh_assets::frame::local_transform(parent.translation, parent.rotation) * m;
+        node = parent;
+    }
+    Some(m)
+}
+
+/// A node-space box (original units, corners in any order) as a model-space AABB.
+fn placed_box(m: Mat4, a: [f32; 3], b: [f32; 3]) -> (DVec3, DVec3) {
+    let mut lo = DVec3::splat(f64::MAX);
+    let mut hi = DVec3::splat(f64::MIN);
+    for k in 0..8 {
+        let c = [
+            if k & 1 == 0 { a[0] } else { b[0] },
+            if k & 2 == 0 { a[1] } else { b[1] },
+            if k & 4 == 0 { a[2] } else { b[2] },
+        ];
+        let p: Vec3 = m.transform_point3(opensh_assets::frame::point(c));
+        let p = p.as_dvec3();
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    (lo, hi)
+}
+
+/// Merges boxes of one zone type that touch (within [`MERGE_GAP`]); order is kept by the
+/// first box of each group (deterministic).
+fn merge(mut zones: Vec<BurnZone>) -> Vec<BurnZone> {
+    let mut out: Vec<BurnZone> = Vec::new();
+    for z in zones.drain(..) {
+        match out
+            .iter_mut()
+            .find(|o| o.zone == z.zone && o.gap(&z) <= MERGE_GAP)
+        {
+            Some(o) => {
+                let lo = (o.centre - o.half).min(z.centre - z.half);
+                let hi = (o.centre + o.half).max(z.centre + z.half);
+                o.centre = (lo + hi) / 2.0;
+                o.half = (hi - lo) / 2.0;
+            }
+            None => out.push(z),
+        }
+    }
+    out
+}
+
+/// Fallback zones for a class without burnable `.zon` boxes, from its hull and cargo kind
+/// (*guesses* in the data's values: holds and tanks are `Custom` cargo zones of 100 hit
+/// points along the middle 70 % of the hull, deck cargo the stock `Load` zone (20 hit
+/// points, small fire from 40 %), a fuel bunker of 100 hit points (multiplier 5) at the
+/// machinery space, warships ammunition bunkers of 50 hit points fore and aft).
+/// Submarines get their eight compartments (see `fire`); aircraft and torpedoes nothing.
+pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
+    let (p, submarine) = match &class.params {
+        ClassParams::Ship(p) => (p, false),
+        ClassParams::Submarine(p) => (&p.ship, true),
+        _ => return Vec::new(),
+    };
+    let (l, b, t) = (
+        p.hull.length.max(5.0),
+        p.hull.beam.max(2.0),
+        p.hull.draught.max(1.0),
+    );
+    let zone = |along: f64, len: f64, y: f64, h: f64, cargo, fire, hp: f64, mult: f64| BurnZone {
+        zone: None,
+        centre: DVec3::new(0.0, y, -along),
+        half: DVec3::new(0.4 * b, h, len / 2.0),
+        hit_points: hp,
+        multiplier: mult,
+        cargo,
+        fire,
+        compartment: None,
+    };
+    if submarine {
+        let n = crate::damage::BOAT_COMPARTMENTS.len();
+        let seg = l / n as f64;
+        return crate::damage::BOAT_COMPARTMENTS
+            .iter()
+            .enumerate()
+            .map(|(i, c)| BurnZone {
+                compartment: Some(i),
+                ..zone(
+                    -l / 2.0 + (i as f64 + 0.5) * seg,
+                    seg,
+                    -0.3 * t,
+                    0.4 * t,
+                    ZoneCargo::None,
+                    Some((FireSize::Small, 1.0)),
+                    c.hit_points,
+                    1.0,
+                )
+            })
+            .collect();
+    }
+    let kind = CargoKind::of(p.unit_type, l);
+    let warship = p.is_warship();
+    let mut out = Vec::new();
+    let holds = ((0.7 * l / 20.0).round() as usize).clamp(1, 8);
+    let hold = 0.7 * l / holds as f64;
+    for i in 0..holds {
+        let along = -0.35 * l + (i as f64 + 0.5) * hold;
+        if !warship {
+            out.push(zone(
+                along,
+                hold,
+                -0.3 * t,
+                0.5 * t,
+                ZoneCargo::Custom,
+                None,
+                100.0,
+                1.0,
+            ));
+        }
+        if kind != CargoKind::Tanker && !warship {
+            out.push(zone(
+                along,
+                hold * 0.6,
+                1.5,
+                1.0,
+                ZoneCargo::None,
+                Some((FireSize::Small, 0.4)),
+                20.0,
+                1.0,
+            ));
+        }
+    }
+    let machinery = if kind == CargoKind::Tanker {
+        -0.4 * l
+    } else {
+        -0.1 * l
+    };
+    out.push(zone(
+        machinery,
+        0.1 * l,
+        -0.4 * t,
+        0.4 * t,
+        ZoneCargo::Fuel,
+        None,
+        100.0,
+        5.0,
+    ));
+    if warship {
+        for along in [0.3 * l, -0.3 * l] {
+            out.push(zone(
+                along,
+                0.06 * l,
+                -0.4 * t,
+                0.3 * t,
+                ZoneCargo::Ammo,
+                None,
+                50.0,
+                5.0,
+            ));
+        }
+        out.push(zone(
+            0.0,
+            0.2 * l,
+            2.0,
+            1.5,
+            ZoneCargo::None,
+            Some((FireSize::Small, 0.5)),
+            20.0,
+            1.0,
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CFG: &str = "[Zones List]\r\n0=Keel\r\n1=Load\r\n2=Bunker\r\n3=Hold\r\n4=Big\r\n\r\n\
+        [Keel]\r\nHitPoints=120\r\nMultiplier=5\r\nCargoType=None\r\n\r\n\
+        [Load]\r\nHitPoints=20\r\nCargoType=None\r\nEffect1=#Fire_small, 40\r\nEffect2=#Small_splinter_explosion, 100\r\n\r\n\
+        [Bunker]\r\nHitPoints=100\r\nMultiplier=5\r\nCargoType=Fuel\r\n\r\n\
+        [Hold]\r\nHitPoints=100\r\nCargoType=Custom\r\n\r\n\
+        [Big]\r\nHitPoints=50\r\nEffect1=Effect1=#Fire_big, 20\r\n\r\n\
+        [Global Params]\r\nCargoExplosionRange=15.0;  range\r\nAmmoForceMultiplyer=1.5\r\nFuelForceMultiplyer=0.5\r\n";
+
+    #[test]
+    fn parses_zones_and_globals() {
+        let t = ZoneTable::parse(CFG.as_bytes());
+        assert_eq!(t.cargo_explosion_range, 15.0);
+        assert_eq!(t.ammo_force, 1.5);
+        assert!(!t.zones[&0].burnable());
+        assert_eq!(t.zones[&1].fire, Some((FireSize::Small, 0.4)));
+        assert_eq!(t.zones[&2].cargo, ZoneCargo::Fuel);
+        assert_eq!(t.zones[&2].multiplier, 5.0);
+        assert_eq!(t.zones[&3].cargo, ZoneCargo::Custom);
+        assert_eq!(t.zones[&4].fire, Some((FireSize::Big, 0.2)));
+        assert!(ZoneTable::parse(b"garbage\x00\xff").zones.is_empty());
+    }
+
+    #[test]
+    fn merges_touching_boxes_of_one_type() {
+        let z = |zone, x: f64| BurnZone {
+            zone: Some(zone),
+            centre: DVec3::new(x, 0.0, 0.0),
+            half: DVec3::ONE,
+            hit_points: 10.0,
+            multiplier: 1.0,
+            cargo: ZoneCargo::None,
+            fire: None,
+            compartment: None,
+        };
+        let m = merge(vec![z(1, 0.0), z(1, 3.0), z(2, 3.0), z(1, 20.0)]);
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[0].centre.x, 1.5);
+        assert_eq!(m[0].half.x, 2.5);
+    }
+}

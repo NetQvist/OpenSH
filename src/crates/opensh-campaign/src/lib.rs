@@ -7,7 +7,10 @@
 //! land units), dead-reckoned along their routes and deterministic for a seed; the result
 //! converts to the sim's mission types ([`SpawnGroup::to_mis_group`]). [`Streamer`]
 //! reports groups entering and leaving a radius around the player as time passes.
+//! [`AirCover`] and [`AirPatrols`] send patrol aircraft from the air bases at the player
+//! (`AirStrike.cfg` sessions).
 
+pub mod air;
 mod area;
 mod campaign;
 pub mod layers;
@@ -18,6 +21,7 @@ mod spawn;
 mod stream;
 pub mod time;
 
+pub use air::{AirBase, AirCover, AirLaunch, AirPatrols, AirStrikeSettings};
 pub use area::Area;
 pub use campaign::{CAMPAIGN_DIR, Campaign, CampaignError, CampaignReport, RADIUS_UNIT_M};
 pub use layers::{GroupCategory, Layer, UnitKind};

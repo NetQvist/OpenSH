@@ -173,6 +173,9 @@ impl SpawnGroup {
                     delay_min: 0,
                     delete_on_last_waypoint: self.delete_on_last_waypoint,
                     crew_rating: u.crew_rating,
+                    loadout: u.loadout.clone(),
+                    cargo_int: (u.cargo_int >= 0).then_some(u.cargo_int),
+                    cargo_ext: (u.cargo_ext >= 0).then_some(u.cargo_ext),
                     waypoints,
                 }
             })

@@ -291,3 +291,76 @@ fn real_missions_spawn_and_remove_groups() {
         assert_eq!(a, b);
     }
 }
+
+/// The `Loadout` key of every single mission and campaign layer unit: how many units of
+/// each kind name one, how many aircraft loadouts the class has (case-insensitive name
+/// match) and the most common values.
+#[test]
+#[ignore]
+fn real_missions_loadouts() {
+    for (label, vfs) in data_sets() {
+        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let mut paths = single_missions(&vfs);
+        paths.extend(
+            vfs.files_in("data/Campaigns")
+                .into_iter()
+                .filter(|e| e.extension() == "mis")
+                .map(|e| e.path.clone()),
+        );
+        let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut values: BTreeMap<String, usize> = BTreeMap::new();
+        let (mut air_matched, mut air_unmatched) = (0, 0);
+        let mut unmatched: BTreeMap<String, usize> = BTreeMap::new();
+        let mut classes: BTreeMap<String, Option<opensh_sim::UnitClass>> = BTreeMap::new();
+        for path in &paths {
+            let Ok(bytes) = vfs.read(path) else { continue };
+            let Ok(file) = mis::parse(&bytes) else {
+                continue;
+            };
+            for u in file.all_units() {
+                let Some(l) = &u.loadout else { continue };
+                let kind = match u.type_code {
+                    0..=199 => "ship",
+                    200..=299 => "submarine",
+                    300..=399 => "aircraft",
+                    _ => "land/other",
+                };
+                *by_kind.entry(kind).or_default() += 1;
+                *values.entry(format!("{kind}: {l}")).or_default() += 1;
+                if kind != "aircraft" {
+                    continue;
+                }
+                let class = classes
+                    .entry(u.class.clone())
+                    .or_insert_with(|| catalog.load(&vfs, &u.class).ok());
+                let found = matches!(
+                    class.as_ref().map(|c| &c.params),
+                    Some(opensh_sim::state::ClassParams::Aircraft(p)) if p.loadout_named(l).is_some()
+                );
+                if found {
+                    air_matched += 1;
+                } else {
+                    air_unmatched += 1;
+                    *unmatched.entry(format!("{} / {l}", u.class)).or_default() += 1;
+                }
+            }
+        }
+        let mut top: Vec<(&String, &usize)> = values.iter().collect();
+        top.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        println!(
+            "{label}: {} files; units with a Loadout by kind {by_kind:?}; {} distinct values; aircraft loadouts found in the class {air_matched}, not found {air_unmatched}",
+            paths.len(),
+            values.len()
+        );
+        for (v, n) in top.iter().take(25) {
+            println!("  {n:5}  {v}");
+        }
+        for (v, n) in unmatched.iter().take(15) {
+            println!("  not in class: {n:4}  {v}");
+        }
+        assert!(
+            air_matched >= air_unmatched,
+            "{label}: most aircraft loadouts resolve"
+        );
+    }
+}

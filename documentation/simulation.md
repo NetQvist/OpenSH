@@ -739,6 +739,77 @@ disappearance for a small merchant, a large cargo ship, a tanker, a liner and an
 many hits each needs; trim/list direction and size while afloat; whether ships capsize, go by
 the bow or break in two; whether near misses damage; whether pumps or cargo matter.
 
+## Fires
+
+Module `fire` (`src/crates/opensh-sim/src/fire/`). Fires on ships and boats, cargo explosions
+and burning oil on the sea. Runs every tick after `damage`.
+
+**Data.** `data/Zones.cfg` (`notes/content/rules-damage-zones.md`): per zone `HitPoints`,
+`Multiplier`, `CargoType` (`None`/`Ammo`/`Fuel`/`Custom`) and the effects `#Fire_small, N` /
+`#Fire_big, N` (the effect plays from N % damage, the file's own comment); globals
+`CargoExplosionRange` (stock 25 m, mods 15), `AmmoForceMultiplyer` (stock 4, mods 1.5),
+`FuelForceMultiplyer` (0.5). The `.zon` `ZonesCtrl` boxes of each ship (`notes/formats/zon.md`;
+`Type` = zone id) are placed in model space through the paired `.dat` node chain; touching boxes
+of one zone (gap under 2 m) merge into one burn zone. A zone is burnable if it has a fire effect
+or a cargo type. Mission `CargoInt` (`notes/formats/mis.md`: 0 freight, 1 ammunition, 2 oil)
+says what the `Custom` zones hold.
+
+| | stock | OAE | GWX |
+|-|-:|-:|-:|
+| Zones / burnable (fire effect, fuel, ammo, custom) | 190 / 39 (8, 9, 18, 4) | 227 / 44 (11, 7, 16, 11) | 210 / 46 (10, 8, 20, 8) |
+| Ship classes with `.zon` burn zones | 49 of 56 (16.4 each) | 185 of 200 (13.2) | 167 of 186 (13.3) |
+| Zone span / hull length, median | 0.93 | 0.89 | 0.92 |
+| Tankers with fuel or cargo zones | 3 of 3 | 14 of 16 | 8 of 10 |
+
+**Fallback zones** (classes without burnable boxes; *guesses*): merchants get cargo holds
+(`Custom`), deck-cargo zones (hit points 20, small fire from 40 %, the stock `Load` zone) except
+tankers, and a fuel bunker (100, × 5); warships ammunition bunkers at ± 0.3 length (50, × 5) and
+a deck zone. Submarines: their 8 compartments (`damage::BOAT_COMPARTMENTS`).
+
+| Step | Rule |
+|------|------|
+| Hits | Every explosion, shell burst and depth-charge shock that the damage model applies to a hull (not collisions) damages the burn zones near it: effect = charge × 150 / 2000 (*data*: the torpedo effect 150 is the damage model's reference charge 2000) with the explosion falloff from the point to the zone box, × the zone's `Multiplier`. |
+| Ignition | A zone past its data start share (`#Fire_small, 40` → 40 % of its hit points) ignites (*data*). Fuel zones (bunkers, oil cargo, `Custom` with `CargoInt` 2 or tankers without one) past 30 % *(data-derived guess: the big fire's start)* ignite with 30 % per hit (one roll per ship and tick, *guess*); freight holds past 60 % with 30 % *(guess)*. Zones whose top is more than 0.5 m under water never ignite. |
+| Cargo explosions | Ammunition zones past their hit points (from hits or heat) and fuel zones past them from a hit (oil heated in a tank burns rather than bursts, *guess*; otherwise a burning T2 cooked off tank by tank and broke in 7 min, against the 4 h afloat of `real_damage_stock_sinking_times`) explode once: `CargoExploded`, an `Explosion` of hit points × `AmmoForceMultiplyer` (or `FuelForceMultiplyer`) in effect units (*data*) that hits other hulls in range normally and the ship itself in its girder (critical roll, no new hole, *guess*). Ammunition then always burns big; fuel by its chance. |
+| Boats | A hit on a compartment starts a small fire with a chance by compartment (stern torpedo room 5 %, motors 20 %, diesels 30 %, aft quarters 5 %, control room 10 %, radio room 10 %, forward quarters and bow room 5 %) × min(1, effect / 30) *(guess)*. |
+| Growth | Intensity 0..1 grows logistically: start 0.15 / 0.3 / 0.5 (small / big / oil), rate 1/180, 1/120, 1/45 per second *(guess)*. Fuel: small 20 min, big 40 min, bunker 1 h, freight hold 1.5 h, oil cargo 4 h at full intensity, then it dies down (60 s) *(guess)*. A zone that goes under water goes out. |
+| Spread | Once a second a fire heats every other zone within 25 m: 0.25 × intensity × min(1, (3 m / gap)²) effect units per second *(guess)*; heat ignites without a roll (a full fire lights a neighbouring small-fire zone in under a minute and cooks off an ammunition bunker in a few minutes), except fuel zones: heat lights a fuel zone past 30 % only if its one roll (10 % per zone, *guess*) says so, tuned so one torpedo amidships sets a loaded tanker's oil alight in about a third to a half of runs (the coordinator's reading of history; our history notes give no rate). The data's own fire-effect start shares stay as they are. |
+| Damage | Hull girder 0.1 charge units per second × intensity *(guess: an hour of one full fire costs about a fifth of a 6000 t freighter)*, the ship's fires together capped at the load of one full fire *(guess: burning tankers stayed afloat for hours; the T2 hit once floats for 4 h in `real_damage_stock_sinking_times`)*; in a boat 0.3 per second to the compartment and its systems, and each 10 s a 30 % chance × intensity of a 20-point burn to a man in it *(guess)*. |
+| Fighting | Boats: the damage-control team puts a fire out with a 90 s time constant × efficiency (the local crew alone slower, none while silent, as leaks; *guess*). Warships: 900 s. Merchants do not fight fires *(guess)*. `FireOut` when the intensity falls under 0.02. |
+| Boats in burning oil | A surfaced boat inside a burning patch takes 1 charge unit per second × intensity on its hull (a VIIC is lost in about 18 min; *guess*) and every 10 s a 50 % × intensity chance that a man on the bridge or at the deck gun is burnt (20 points; *guess*). Diving ends it. |
+| Night | A burning unit lights itself: in the visual range the darkness loss is cut by 0.9 × its glow (strongest fire, small fires half, or the burning oil it spilled; *guess*), so a ship fully ablaze is seen nearly as far as by day. |
+| Burning oil | An oil fire on a zone holed below the waterline, or on a flooding ship, spills burning oil: a patch at the waterline that spreads at 0.3 m/s to 0.4 × the ship's length, burns 1 h and dies down in 10 min (at most 64 patches; *guess*). A burning zone that goes under also spills. |
+
+Numbers (`tests/fire.rs`, synthetic): a torpedoed 10 000 t tanker caught fire in 7 of 20
+seeds and spilled burning oil in 7; a shell burst on deck cargo lit the freighter (peak 0.84
+after 10 min, burnt out within 6 h); a boat fire is out after 341 s with a normal team; an
+ammunition bunker cooked off breaks a destroyer; a surfaced boat in burning oil loses 10 % of
+its hull in 2 min; at night a burning tanker is seen from 11 km, unlit from 3 km. Real data
+(`tests/real_fire.rs`, stock-path convoy mission, the first tanker, one torpedo amidships 4 m
+deep, 30 min, 20 seeds): every run starts fires at once (the data's `#Fire_small`/`#Fire_big`
+zones next to the hit pass their start shares, kept as data); the oil goes up (burning oil on
+the sea) in stock `OTMS` 12 of 20, OAE `OTMS` 4 of 20 (40 % together); the GWX `NECT` has no
+fuel zones and never does. None sank within 30 min.
+History: many torpedoed tankers burned (petrol cargoes almost always), many with crude or
+fuel oil did not; no fire rate is in our notes, so all rates are guesses.
+
+**API for the game.** `Snapshot.units[i].fires: Vec<FireSpot>` (`zone`, `position` in model
+space: engine frame +X starboard, +Y up, −Z bow, the render model's frame; `size` = half size of
+the burning area in metres; `intensity` 0..1; `kind` Small/Big/Oil) and `burning_oil:
+Vec<BurningOil>` (`position` mission frame at sea level, `radius`, `intensity`, `since`).
+`fire::world_position(body, model)` / `model_position` convert. Events `FireStarted { unit,
+zone, position (mission frame), kind }`, `FireOut { unit, zone }`, `CargoExploded { unit,
+position, strength }` (an `Explosion` follows). State: `state.fire.spots(id)`, `burning(id)`,
+`zones(id)`, `glow(id)`, `oil()`, `oil_of(id)`, and for scripts `ignite(id, zone, kind)`,
+`add_burning_oil(source, position, max_radius, since)`.
+
+**Lifeboats and the crew leaving a sinking ship.** Stock has no data for them. OAE and GWX
+ship a lifeboat-and-debris model library referenced by some ship `.val` files: render
+particles, no behaviour. The sim models none; the renderer can place those models on a
+sinking ship.
+
+Gaps: fires use no oxygen; a burning ship does not light up other ships near it; deck cargo (`CargoExt`) does not change the zones.
+
 ## Sensors
 
 Module `sensors` (`src/crates/opensh-sim/src/sensors.rs`). Visual (lookouts, bridge,
@@ -840,8 +911,22 @@ ones. `mission::remove_units(state, &ids)` takes units out: not alive, `UnitInfo
 `real_missions_spawn_and_remove_groups` (all three sets: a mission's groups added again,
 run, removed, run; bit-identical twice).
 
+`Loadout`, `CargoInt` and `CargoExt` are parsed (`MisUnit::loadout`, `cargo_int`,
+`cargo_ext`); the loader copies `Loadout` and `CargoInt` to `UnitInfo::loadout` / `cargo`.
+`Loadout` selects aircraft stores ("Aircraft") and the `.eqp` loadout label of every unit's
+gun fit (`GunLibrary::unit_guns`; e.g. the mods' `Armed`, `Flak`, `40mm Quadruple`);
+`CargoInt` decides what a `Custom` cargo zone holds ("Fires"). Values in the data
+(`real_missions_loadouts`, single missions and campaign layers): stock 30 units, all
+aircraft, 5 values (`5x250Kg Bombs` 16, `6x250Kg Bombs` 6, ...), all 30 found in their class;
+OAE 1109 units (327 aircraft, 248 ships, 77 submarines, 457 land: `Big Searchlight` 352,
+`4x500Kg Bombs` 70, `Crew on Deck` 45, `Armed` 33, `Minen` 33, `8xDepth Charge` 18 ...),
+59 values, 318 of 327 aircraft loadouts in their class; GWX 1480 units (687 aircraft, 189
+ships, 106 submarines, 498 land), 57 values, 670 of 687 in their class. The misses name a
+loadout the class lacks (GWX `DBJU87Stuka` / `3x500Kg Bombs` 12, `TBAvenger` /
+`2x100Kg Bombs` 4; OAE `LBJU88` / `5x250Kg Bombs` 5 ...): they carry the fallback.
+
 Not applied yet: `RandStartRadius` and waypoint `Radius` (units unknown), `DeleteOnLastWaypoint`
-(units are never removed; they hold course), `CfgDate` versions, cargo, report
+(units are never removed; they hold course), `CfgDate` versions, deck cargo (`CargoExt`), report
 intervals, formations of random groups. Objectives are parsed but not evaluated.
 
 Real data (`tests/real_missions.rs`, release): every single mission loads. Stock 20 missions,
@@ -938,12 +1023,12 @@ hull: damage, collisions, sonar, hydrophones and torpedoes ignore them. `AirStat
 | Item | Rule |
 |------|------|
 | Class data | cfg `MaxSpeed`/`MinSpeed` (knots; unit Unknown), `MaxRadius` (km), `Length`, `Width` (span), `UnitType`; `.sim` `cmdr_AIAirplane` `min_height`, `level_bomber`; `.zon` largest `Hit_Points` *(data: Catalina 50)*; cfg `[Loadout N]` + `.eqp` pylons (`B01`..) = stores per loadout; `.sns` `R01` dated radars. Cruise speed = 0.7 × max *(historical: patrol aircraft cruised at 60–75 % of top speed)*; presented area = 0.3 × length × span *(guess)*. |
-| Missions | `.mis` `Type` 300..305 spawn aircraft at the unit's `Height` and `Speed`; waypoints keep their `Height`, `Speed` (knots, 0 = keep) and `Loop` jumps; `DeleteOnLastWaypoint` lands the aircraft at its last waypoint. `Type` 406 units are air bases (`mission::AIR_BASE_TYPE`; reading Likely). The mission `Loadout` key is not read yet (`MisUnit` has no field): every aircraft carries its class's first loadout with depth charges or bombs. |
+| Missions | `.mis` `Type` 300..305 spawn aircraft at the unit's `Height` and `Speed`; waypoints keep their `Height`, `Speed` (knots, 0 = keep) and `Loop` jumps; `DeleteOnLastWaypoint` lands the aircraft at its last waypoint. `Type` 406 units are air bases (`mission::AIR_BASE_TYPE`; reading Likely). The mission `Loadout` (`MisUnit::loadout` → `UnitInfo::loadout`) picks the class's loadout of that name (case-insensitive; an empty one such as `No Bombs` leaves it unarmed); absent or unknown: its first loadout with depth charges, else the one with the most stores (`AircraftParams::loadout_for`). |
 | Flight | `air::flight::fly`: turn at a bank angle (patrol 30°, attack 45° *(guess)*; rate g·tan φ / v), roll 20°/s, climb 5 m/s, descend 12 m/s, accelerate 1.5 m/s² *(guesses, typical of the era's twin-engined aircraft)*, speed between the class's min and max. |
 | Patrol | The route's waypoints, then an expanding-square search from the last point (legs 10, 10, 20, 20, 30 km ... *(guess)*, 16 legs, repeated). |
 | Fuel | Full = 2 × radius of action; at the start the distance from the base is counted as flown. Burn = distance × max(1, (v / cruise)²). Home when fuel ≤ 1.15 × distance to base + min(50 km, 5 % of the full range) or damage ≥ 50 % *(guesses)*. Base = nearest same-side air base; without one, a point half the radius of action back along the spawn heading *(guess)*. Within 1.5 km of the base it lands (`AircraftLanded { ditched: false }`, removed); empty tanks at sea: `ditched: true`. |
 | Detection | Eyes: the visual model with the aircraft's height as eye height, capped at the `AI_Visual` set's 8000 m *(data)*. Radar: the class's `.sns` set on the date (`AI_Sensors.dat` `MaxRange`, `MinSurface` *(data: ASV I 8 km / 1.5 m², III 12 km / 0.3, VII 16 km / 0.03)*). Echo = surfaced length × 2.5 m, snorkel 0.5 m², periscope 0.1 m² *(guesses)*; seen if echo ≥ `MinSurface`, out to max range × min(1, (echo / (16 × MinSurface))^¼) *(radar equation shape, guess)* and the radar horizon 4120 (√h + √h_target); detection builds over 5 s × (1 + r / r_max) *(guess)*. |
-| Attack | Once a second, while it has stores: a held, hostile, attackable boat within 20 km *(guess)* → `AircraftAttacking`; without stores it goes home (guns alone do not make an attack, *guess*). Attackable: surfaced or at periscope depth, or dived less than 30 s ago *(historical: aircraft attacked the swirl of a boat that had just dived)*. Approach at max speed to the lead point at the attack height (patrol height for level bombers, else max(`min_height`, 15 m)); within 3 km, lined up within 30°, a run: stick of min(4, left) stores *(historical: 4–6 per stick)* 18 m apart *(historical)*; release when the impact point (fall time √(2h/g), the aircraft's velocity) is half a stick short of the target plus an along error σ = 30 m + 0.2 × h, across σ = 20 m *(guesses)*; more than 60 m off across: break off and come round. Breakaway to 3 km, then again until the stores are gone, then home. |
+| Attack | Once a second, while it has stores: a held, hostile, attackable boat within 20 km *(guess)* → attack. `AircraftAttacking` (the player's "Aircraft attacking!") is sent once per attack, only when the boat holds the aircraft (`sensors`) or the first store falls, not when the aircraft decides to attack; without stores it goes home (guns alone do not make an attack, *guess*). Attackable: surfaced or at periscope depth, or dived less than 30 s ago *(historical: aircraft attacked the swirl of a boat that had just dived)*. Approach at max speed to the lead point at the attack height (patrol height for level bombers, else max(`min_height`, 15 m)); within 3 km, lined up within 30°, a run: stick of min(4, left) stores *(historical: 4–6 per stick)* 18 m apart *(historical)*; release when the impact point (fall time √(2h/g), the aircraft's velocity) is half a stick short of the target plus an along error σ = 30 m + 0.2 × h, across σ = 20 m *(guesses)*; more than 60 m off across: break off and come round. Breakaway to 3 km, then again until the stores are gone, then home. |
 | Stores | Fall under gravity from the release velocity. A contact-fused bomb that lands on a hull explodes there (`StoreHit`, `Explosion` at 0.5 m height); anything else becomes a depth charge of `asw` at its depth ± precision (`AirDepthCharge` *(data: depth 10 m, ± 5, fall 5 m/s, impulse 1000)*), so the damage model's shock path applies. `AirLibrary::load` reads `amun_Bomb`/embedded `amun_DepthCharge` from `data/Library` (`Bombs.sim`). |
 | Damage | Shells: `effect` (the `AmmoDamageInfo` scale) per hit against the class's hit points; health 0 → `AircraftDestroyed`, falls (`AircraftCrashed` at the sea). |
 | Guns | Aircraft guns (own `.sim` `wpn_Cannon`) fire at the boat under attack within 1200 m *(guess)* during the approach and run, with 10 × a steady mount's dispersion and no hits below the water line (see Guns). |
@@ -1118,7 +1203,7 @@ manual: `notes/manual/crew-and-damage.md`). Runs after the TDC in the tick
 | Fatigue | Per hour *(guess)*, `k` = 0 surfaced, 1 submerged *(Likely)*: `RegularFactor<c><k>`, + `SpecificFactor<c><k>` while the compartment works, + `BadWeather<c>` surfaced in rough sea; clamped to the rank's `FatigueMin..Max`. Working: bridge, radio, command always; diesel surfaced with the telegraph off stop; electric submerged with it off stop; torpedo rooms while a tube of the room reloads; guns while firing and the team while repairing (hooks `Crew::set_guns_firing`, `set_repairing`). Quarters: their `SpecificFactor` (negative) = rest. Stock: watch 0.05/h, rest −0.1/h. |
 | Rough sea | WMO sea state ≥ 4 *(guess)*: guns cannot be manned, bad-weather fatigue. |
 | Automatic moves | Dive (or start submerged): the diesel crew moves to the electric room while it has slots (manual); bridge and gun crews go to the quarters (menu: nobody outside submerged). Surface: the men moved come back to the diesels *(guess: the manual names the dive only)*; an empty bridge gets a watch from the quarters (manual). Guns manned: the watch goes to the quarters; guns empty again: that watch returns (manual). |
-| Orders | `crew::apply_command(state, unit, CrewCommand)`: `Man(c)` (men from the quarters until Normal or full), `ToQuarters(c)`, `MoveCompartment { from, to }` (as many as needed, or all), `MoveMember { member, to }`, `BuryDead` (surfaced). Refusals (`CrewRefusal`, kept in the view) follow the game's messages: compartment / quarters full, no crew, same compartment, already in quarters, outside while submerged, guns in rough sea, watch and guns together, bury submerged, not accessible. |
+| Orders | `crew::apply_command(state, unit, CrewCommand)`: `Man(c)` (men from the quarters until Normal or full; a gun station already full of men, as the crew config mans them at the start, is accepted rather than refused; other full rooms still give "compartment full"), `ToQuarters(c)`, `MoveCompartment { from, to }` (as many as needed, or all), `MoveMember { member, to }`, `BuryDead` (surfaced). Refusals (`CrewRefusal`, kept in the view) follow the game's messages: compartment / quarters full, no crew, same compartment, already in quarters, outside while submerged, guns in rough sea, watch and guns together, bury submerged, not accessible. |
 | Morale | Wounded / killed (`Crew::wound`, `kill`): every man aboard changes by his rank's `Wounded` / `Dead`; a hit by one of the boat's torpedoes `TorpedoHit`; a ship it hit sinking `SunkShips`; clamped to `MoraleMin..Max` *(data values, use Likely)*. `MoraleStep`, `FatigueStep` unused (meaning unknown). |
 | Health | `Crew::wound(member, hp)` lowers hit points (0 = dead); the dead keep their slot until buried. Wounded men in the quarters regain 1 hit point per hour *(guess)*. |
 | Snapshot | `PlayerView::crew`: per compartment the men, slots, level, factor, the bar (effect / `Interval3`, 0..1; *guess*: the observed bars are continuous) and mean fatigue; per man rank, qualifications, morale and fatigue as fractions of the rank's maximum, health. |

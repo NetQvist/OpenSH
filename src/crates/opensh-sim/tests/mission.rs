@@ -69,6 +69,8 @@ Name=Follower#1\r
 Class=Freighter\r
 Type=102\r
 Side=1\r
+CargoInt=2\r
+CargoExt=-1\r
 Long=-2400000.000000\r
 Lat=6001000.000000\r
 Heading=270.000000\r
@@ -91,6 +93,7 @@ Name=Plane#1\r
 Class=Bomber\r
 Type=301\r
 Side=1\r
+Loadout= 2xDepth Charge \r
 Long=-2400000.000000\r
 Lat=6000000.000000\r
 \r
@@ -189,6 +192,11 @@ fn parses_header_groups_units_and_objectives() {
             count: 2
         }
     );
+    assert_eq!(f.units[1].loadout.as_deref(), Some("2xDepth Charge"));
+    assert_eq!(lead.loadout, None);
+    assert_eq!(f.groups[0].units[1].cargo_int, Some(2));
+    assert_eq!(f.groups[0].units[1].cargo_ext, None);
+    assert_eq!(lead.cargo_int, None);
     assert_eq!(f.ignored.get("RndGroup"), Some(&2));
     assert_eq!(f.ignored.get("Trigger"), Some(&1));
 }
@@ -321,4 +329,38 @@ fn slice_scenario_without_data_uses_stand_ins() {
     let range = st.bodies[1].position.length();
     assert!((range - 3000.0).abs() < 1e-6);
     assert!(st.ai.helmsman(merchant).is_some());
+}
+
+#[test]
+fn mission_loadout_chooses_the_aircraft_stores() {
+    let f = mis::parse(SAMPLE.as_bytes()).unwrap();
+    let class = |name: &str| {
+        hand_class(name).map(|mut c| {
+            if let ClassParams::Aircraft(p) = &mut c.params {
+                p.loadouts.push(opensh_sim::air::Loadout {
+                    name: "2xDepth Charge".into(),
+                    stores: vec!["AirDepthCharge".into(); 2],
+                });
+            }
+            c
+        })
+    };
+    let mut s = build_scenario(&f, 1, class, |_| None);
+    let plane = s
+        .state
+        .ids()
+        .find(|id| s.state.units[id.index()].kind == UnitKind::Aircraft)
+        .unwrap();
+    assert_eq!(
+        s.state.units[plane.index()].loadout.as_deref(),
+        Some("2xDepth Charge")
+    );
+    // Without data the fit uses the stock stores; the mission's loadout picks two.
+    let vfs = opensh_vfs::Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
+    opensh_sim::air::equip(&vfs, &mut s.state, 19410601);
+    assert_eq!(s.state.air.view(plane).unwrap().stores, 2);
+    // An unknown loadout name falls back to the anti-submarine loadout (six charges).
+    s.state.units[plane.index()].loadout = Some("Nothing like it".into());
+    opensh_sim::air::equip(&vfs, &mut s.state, 19410601);
+    assert_eq!(s.state.air.view(plane).unwrap().stores, 6);
 }

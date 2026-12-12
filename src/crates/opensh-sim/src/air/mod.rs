@@ -187,6 +187,8 @@ struct Row {
     datum_at: Tick,
     /// Last tick the target was at or above periscope depth.
     shallow_at: Tick,
+    /// `AircraftAttacking` sent for the current attack (only once the boat could know).
+    announced: bool,
     run: Run,
     attacks: u32,
     params: Option<Arc<AircraftParams>>,
@@ -258,7 +260,7 @@ impl AirState {
             } else {
                 p.cruise_speed
             };
-            row.stores = stores_of(p, self.library.as_deref());
+            row.stores = stores_of(p, self.library.as_deref(), None);
             row.radar = radar_of(p, self.library.as_deref(), self.date);
             row.params = Some(Arc::new(p.clone()));
         }
@@ -348,8 +350,22 @@ impl AirState {
     }
 }
 
-fn stores_of(p: &AircraftParams, lib: Option<&AirLibrary>) -> Vec<StoreParams> {
-    p.asw_loadout().map_or_else(Vec::new, |l| {
+/// The stores of the loadout `wanted` (the mission's `Loadout`), else of the class's
+/// anti-submarine loadout.
+fn stores_of(
+    p: &AircraftParams,
+    lib: Option<&AirLibrary>,
+    wanted: Option<&str>,
+) -> Vec<StoreParams> {
+    if let Some(w) = wanted
+        && p.loadout_named(w).is_none()
+    {
+        tracing::debug!(
+            loadout = w,
+            "mission loadout not in the class; anti-submarine loadout used"
+        );
+    }
+    p.loadout_for(wanted).map_or_else(Vec::new, |l| {
         l.stores
             .iter()
             .map(|s| match lib {
@@ -374,7 +390,9 @@ fn radar_of(p: &AircraftParams, lib: Option<&AirLibrary>, date: u32) -> Option<R
         .or_else(|| data::stock_radar(link))
 }
 
-/// Loads the store and radar libraries and fits every aircraft for `date` (`YYYYMMDD`).
+/// Loads the store and radar libraries and fits every aircraft for `date` (`YYYYMMDD`):
+/// the stores of the mission's `Loadout` ([`crate::state::UnitInfo::loadout`]) when the
+/// class has that loadout, else of its anti-submarine loadout.
 pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     let ids: Vec<UnitId> = state.ids().collect();
     equip_units(vfs, state, date, &ids);
@@ -396,7 +414,11 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         let ClassParams::Aircraft(p) = &state.class_of(id).params else {
             continue;
         };
-        let stores = stores_of(p, lib.as_deref());
+        let stores = stores_of(
+            p,
+            lib.as_deref(),
+            state.units[id.index()].loadout.as_deref(),
+        );
         let radar = radar_of(p, lib.as_deref(), date);
         if let Some(r) = state.air.rows.get_mut(id.index()) {
             r.stores = stores;
@@ -679,17 +701,16 @@ fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
                 r.datum_velocity = tb.forward() * tb.speed;
                 r.datum_at = tick;
                 r.shallow_at = tick;
-                events.push(SimEvent {
-                    tick,
-                    kind: SimEventKind::AircraftAttacking {
-                        aircraft: id,
-                        target: t,
-                    },
-                });
+                r.announced = false;
+                announce(state, id, t, false, events);
             }
         }
         AirMode::Attack => {
             let t = row.target;
+            if let Some(t) = t {
+                announce(state, id, t, false, events);
+            }
+            let row = &state.air.rows[i];
             let lost = t.is_none_or(|t| {
                 !attackable(state, t, Some(row.shallow_at))
                     || (!holds(state, id, t) && (tick.0 - row.datum_at.0) as f64 * DT > LOST_TIME)
@@ -719,6 +740,30 @@ fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             r.target = None;
         }
     }
+}
+
+/// Sends `AircraftAttacking` for the current attack once the boat could know of it: its
+/// crew holds the aircraft by eye (or any sensor of `sensors`), or `observable` (stores
+/// falling). Before that the attack runs unannounced.
+fn announce(
+    state: &mut SimState,
+    id: UnitId,
+    target: UnitId,
+    observable: bool,
+    events: &mut Vec<SimEvent>,
+) {
+    let i = id.index();
+    if state.air.rows[i].announced || !(observable || state.sensors.holds(target, id)) {
+        return;
+    }
+    state.air.rows[i].announced = true;
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::AircraftAttacking {
+            aircraft: id,
+            target,
+        },
+    });
 }
 
 /// Where the aircraft flies this tick.
@@ -946,6 +991,12 @@ fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     };
     r.run.released += 1;
     r.run.next = STICK_SPACING / body.speed.max(1.0);
+    if let Some(t) = r.target {
+        // The stick falling makes the attack plain even to a boat that never saw the
+        // aircraft.
+        announce(state, id, t, true, events);
+    }
+    let r = &mut state.air.rows[i];
     let position = body.position + right * r.run.cross_error;
     let velocity = fwd * body.speed + DVec3::Y * body.vertical_speed;
     if r.run.released >= r.run.stick || r.stores.is_empty() {

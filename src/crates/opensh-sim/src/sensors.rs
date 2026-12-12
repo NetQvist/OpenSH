@@ -446,6 +446,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .ids()
         .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Lookouts))
         .collect();
+    // A burning unit lights itself: less of the darkness loss (`fire::FIRE_NIGHT_LIGHT`).
+    let glow: Vec<f64> = state.ids().map(|id| state.fire.glow(id)).collect();
     let sensors = &mut state.sensors;
     let cfg = sensors.visual;
     let mut env = sensors.environment;
@@ -508,6 +510,15 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 };
                 let d = tb.position - body.position;
                 let range = (d.x * d.x + d.z * d.z).sqrt();
+                let lit = glow.get(t).copied().unwrap_or(0.0);
+                let env = if lit > 0.0 {
+                    let mut e = env;
+                    e.daylight +=
+                        (1.0 - e.daylight.clamp(0.0, 1.0)) * crate::fire::FIRE_NIGHT_LIGHT * lit;
+                    e
+                } else {
+                    env
+                };
                 let mut max = visual_range(&cfg, &env, eye, area, top, tb.speed)
                     * masking
                     * lookouts.get(o).copied().unwrap_or(1.0);

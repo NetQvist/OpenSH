@@ -5,6 +5,7 @@
 | **Status** | Confirmed for the file grammar, the zone list, ids, key sets and the cross-links (Zones.cfg <-> `.zon` box types, `Basic.cfg` equipment slots, unit `[2DCompartments]` names); Likely for the meaning of each numeric key |
 | **Provenance** | `data/Zones.cfg` of `assets/{stock,oae,gwx}` parsed (stock 195 sections, 192 zone-list entries; every key counted, value ranges and distributions computed); the file's own header comment (documents the structure and the effect key); cross-checked against `notes/formats/zon.md` (box types), `Basic.cfg` slot tables (`rules-boats.md`) and `notes/manual/crew-and-damage.md`. |
 | **Files** | `data/Zones.cfg` (one per set). Sections: stock 195, OAE 232, GWX 215. |
+| **OpenSH parser** | `opensh-sim::fire::data::ZoneTable` (`[Zones List]`, `HitPoints`, `Multiplier`, `CargoType`, the `#Fire_small`/`#Fire_big` effects and their start shares, the global `CargoExplosionRange`, `AmmoForceMultiplyer`, `FuelForceMultiplyer`). Burnable zones (a fire effect or a cargo type): stock 39 of 190, OAE 44 of 227, GWX 46 of 210. Use: `documentation/simulation.md`, "Fires". |
 
 ## Grammar
 `[Zones List]`: `<index>=<zone name>` for index 0..191 (stock), the list order is the zone **id**

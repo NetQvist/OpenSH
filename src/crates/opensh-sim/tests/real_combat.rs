@@ -142,7 +142,7 @@ fn real_combat_aircraft_classes_and_libraries() {
         }
         // The Type VIIC fit at the date.
         let viic = catalog.load(&vfs, SLICE_PLAYER_CLASS).expect("VIIC");
-        let fit = guns.unit_guns(&vfs, &viic.model, DATE);
+        let fit = guns.unit_guns(&vfs, &viic.model, DATE, None);
         println!(
             "  {SLICE_PLAYER_CLASS} guns {DATE}: {:?}",
             fit.iter().map(|g| (&g.name, g.role)).collect::<Vec<_>>()
@@ -297,6 +297,7 @@ fn real_combat_patrol_aircraft_attacks_surfaced_boat() {
     for (flak, plane_guns) in [(false, false), (false, true), (true, true)] {
         let (mut attacked, mut sunk, mut damaged, mut downed, mut hit) = (0, 0, 0, 0, 0);
         let (mut strafe_hits, mut charges) = (0, 0);
+        let mut announce_lag = Vec::new();
         let mut first_attack = Vec::new();
         let runs = 20;
         for seed in 0..runs {
@@ -341,6 +342,29 @@ fn real_combat_patrol_aircraft_attacks_surfaced_boat() {
                 _ => None,
             }) {
                 first_attack.push(t.round());
+                // The boat is told only once it could know: it holds the aircraft, or the
+                // first store falls.
+                let seen = s.events.iter().find_map(|e| match e.kind {
+                    SimEventKind::ContactGained { observer, target }
+                        if observer == boat && target == plane =>
+                    {
+                        Some(e.tick.seconds())
+                    }
+                    _ => None,
+                });
+                let dropped = s.events.iter().find_map(|e| match e.kind {
+                    SimEventKind::StoreReleased { .. } => Some(e.tick.seconds()),
+                    _ => None,
+                });
+                let known = seen
+                    .into_iter()
+                    .chain(dropped)
+                    .fold(f64::INFINITY, f64::min);
+                assert!(
+                    t >= known - 1e-9,
+                    "attack announced at {t} s, boat knew at {known} s"
+                );
+                announce_lag.push((seen.map(f64::round), t.round()));
             }
             attacked += usize::from(t.is_some());
             strafe_hits +=
@@ -361,7 +385,7 @@ fn real_combat_patrol_aircraft_attacks_surfaced_boat() {
         }
         println!(
             "{label} {name} vs surfaced VIIC (flak {flak}, aircraft guns {plane_guns}), {runs} runs: {attacked} attacked \
-             (first attack at {first_attack:?} s), boat damaged {damaged}, sunk {sunk}; \
+             (first attack at {first_attack:?} s; boat's sighting vs announcement {announce_lag:?}), boat damaged {damaged}, sunk {sunk}; \
              aircraft hit {hit}, shot down {downed}; {charges} charges, {strafe_hits} gun hits on the boat"
         );
         assert!(attacked > runs as usize / 2);
@@ -433,6 +457,51 @@ fn real_combat_deck_gun_vs_lone_merchant() {
         println!(
             "{label} deck gun vs {SLICE_MERCHANT_CLASS} at {range:.0} m: sunk after {times:?} min, \
              rounds {rounds:?}, hits {hits:?} (ready ammunition {left:?})"
+        );
+    }
+}
+
+/// The slice boat: manning the deck gun from the gun page works (or the gun is already
+/// manned), and the gun only fires with men at it.
+#[test]
+#[ignore]
+fn real_combat_slice_man_the_deck_gun() {
+    use opensh_sim::crew::Compartment;
+    for (label, vfs) in data_sets() {
+        let Ok(mut s) = opensh_sim::mission::slice_scenario(&vfs, 1) else {
+            continue;
+        };
+        let state = &mut s.state;
+        let boat = state.player().unwrap();
+        let at_gun = |state: &opensh_sim::SimState| {
+            state
+                .crew
+                .get(boat)
+                .map_or(0, |c| c.members_in(Compartment::DeckGun).len())
+        };
+        let before = at_gun(state);
+        let mut events = Vec::new();
+        opensh_sim::step(
+            state,
+            &[Order {
+                unit: boat,
+                command: Command::Guns(GunCommand::Man {
+                    station: GunStation::Deck,
+                    manned: true,
+                }),
+            }],
+            &mut events,
+        );
+        let refusal = state.crew.get(boat).and_then(|c| c.last_refusal());
+        let after = at_gun(state);
+        let view = guns::station_views(state, boat);
+        println!(
+            "{label}: deck gun men before {before}, after Man {after}, refusal {refusal:?}, stations {view:?}"
+        );
+        assert!(after > 0, "{label}: the deck gun is manned");
+        assert!(
+            refusal.is_none(),
+            "{label}: manning is not refused: {refusal:?}"
         );
     }
 }
