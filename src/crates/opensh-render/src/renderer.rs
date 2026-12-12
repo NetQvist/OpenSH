@@ -2,7 +2,7 @@
 //! [`crate::pass`]) and the two output targets (offscreen image with readback, window
 //! surface) sharing one drawing path.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glam::Mat4;
 use wgpu::util::DeviceExt;
@@ -44,6 +44,7 @@ use crate::surface::WindowSurface;
 use crate::targets::FrameTargets;
 use crate::terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc};
 use crate::ui2d::{UiFrame, UiTextureHandle};
+use crate::upload::{SceneUpload, UploadStep};
 use crate::weather::{NightSky, Weather, WeatherSettings, WeatherState, cloud_map};
 
 /// Marker kind for mesh handles.
@@ -709,26 +710,45 @@ impl Renderer {
     /// Uploads a mesh.
     pub fn add_mesh(&mut self, mesh: &MeshData) -> Result<MeshHandle, RenderError> {
         mesh.validate()?;
+        Ok(self.add_mesh_raw(&mesh.label, &interleave(mesh), &mesh.indices, mesh.bounds()))
+    }
+
+    fn add_mesh_raw(
+        &mut self,
+        label: &str,
+        vertices: &[crate::gpu::Vertex],
+        indices: &[u32],
+        bounds: Aabb,
+    ) -> MeshHandle {
         let device = &self.ctx.device;
-        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(&mesh.label),
-            contents: bytemuck::cast_slice(&interleave(mesh)),
+        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::cast_slice(vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(&mesh.label),
-            contents: bytemuck::cast_slice(&mesh.indices),
+        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        Ok(self.meshes.insert(GpuMesh {
-            vertices,
-            indices,
-            index_count: mesh.indices.len() as u32,
-            bounds: Aabb::from_points(mesh.positions.iter().copied()),
-        }))
+        self.meshes.insert(GpuMesh {
+            vertices: vertex_buffer,
+            indices: index_buffer,
+            index_count: indices.len() as u32,
+            bounds,
+        })
     }
 
     fn upload_texture_view(ctx: &GpuContext, t: &TextureData) -> wgpu::TextureView {
+        let mips = mipmap::generate(t.width, t.height, &t.pixels, t.color_space);
+        Self::upload_texture_mips(ctx, t, &mips)
+    }
+
+    fn upload_texture_mips(
+        ctx: &GpuContext,
+        t: &TextureData,
+        mips: &[mipmap::MipLevel],
+    ) -> wgpu::TextureView {
         let format = match t.color_space {
             ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
             ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,
@@ -771,10 +791,7 @@ impl Renderer {
             );
         };
         write(0, t.width, t.height, &t.pixels);
-        for (i, m) in mipmap::generate(t.width, t.height, &t.pixels, t.color_space)
-            .iter()
-            .enumerate()
-        {
+        for (i, m) in mips.iter().enumerate() {
             write(i as u32 + 1, m.width, m.height, &m.pixels);
         }
         texture.create_view(&wgpu::TextureViewDescriptor::default())
@@ -914,6 +931,100 @@ impl Renderer {
             lighting: scene.lighting,
             bounds: scene.bounds(),
         })
+    }
+
+    /// Advances an incremental upload by whole resources (a texture, a mesh or a material
+    /// each) until `budget` has elapsed; always at least one resource, so it terminates.
+    /// Returns the scene once every resource exists (instances only exist then, so nothing
+    /// shows half-built), else `None` with the step's cost in the second field. Call once
+    /// per frame with a few milliseconds; prepare with [`SceneUpload::prepare`] on a worker.
+    ///
+    /// Resources already created are freed by [`Renderer::cancel_scene_upload`].
+    pub fn step_scene_upload(
+        &mut self,
+        upload: &mut SceneUpload,
+        budget: Duration,
+    ) -> Result<(Option<UploadedScene>, UploadStep), RenderError> {
+        let start = Instant::now();
+        let mut items = 0;
+        while !upload.is_complete() && (items == 0 || start.elapsed() < budget) {
+            self.upload_next_item(upload)?;
+            items += 1;
+        }
+        let scene = upload.is_complete().then(|| Self::finish_upload(upload));
+        Ok((
+            scene,
+            UploadStep {
+                items,
+                elapsed: start.elapsed(),
+            },
+        ))
+    }
+
+    fn upload_next_item(&mut self, up: &mut SceneUpload) -> Result<(), RenderError> {
+        let (nt, nm) = (up.desc.textures.len(), up.desc.meshes.len());
+        if up.textures.len() < nt {
+            let i = up.textures.len();
+            let t = &mut up.desc.textures[i];
+            let view = Self::upload_texture_mips(&self.ctx, t, &up.mips[i]);
+            // The CPU copies are no longer needed.
+            t.pixels = Vec::new();
+            up.mips[i] = Vec::new();
+            up.textures.push(self.textures.insert(GpuTexture { view }));
+        } else if up.meshes.len() < nm {
+            let i = up.meshes.len();
+            let (verts, bounds) = std::mem::replace(&mut up.vertices[i], (Vec::new(), Aabb::EMPTY));
+            let m = &up.desc.meshes[i];
+            let h = self.add_mesh_raw(&m.label, &verts, &m.indices, bounds);
+            up.meshes.push(h);
+        } else {
+            let m = &up.desc.materials[up.materials.len()];
+            let textures = &up.textures;
+            let mapped = m.clone().try_map_textures(|i| {
+                textures.get(i).copied().ok_or(SceneError::BadIndex {
+                    what: "texture",
+                    index: i,
+                    count: textures.len(),
+                })
+            })?;
+            let h = self.add_material(&mapped)?;
+            up.materials.push(h);
+        }
+        Ok(())
+    }
+
+    fn finish_upload(up: &mut SceneUpload) -> UploadedScene {
+        let instances = up
+            .desc
+            .instances
+            .iter()
+            .map(|i| DrawInstance {
+                mesh: up.meshes[i.mesh],
+                material: up.materials[i.material],
+                transform: i.transform,
+            })
+            .collect();
+        UploadedScene {
+            meshes: std::mem::take(&mut up.meshes),
+            textures: std::mem::take(&mut up.textures),
+            materials: std::mem::take(&mut up.materials),
+            instances,
+            lighting: up.desc.lighting,
+            bounds: up.bounds,
+        }
+    }
+
+    /// Frees what an unfinished (or abandoned) incremental upload created so far.
+    pub fn cancel_scene_upload(&mut self, upload: SceneUpload) {
+        for h in upload.materials {
+            self.remove_material(h);
+        }
+        for h in upload.meshes {
+            self.remove_mesh(h);
+        }
+        for h in upload.textures {
+            self.remove_texture(h);
+        }
     }
 
     /// Frees everything an [`UploadedScene`] owns.

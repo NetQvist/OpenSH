@@ -45,6 +45,7 @@ mod renderer;
 mod resources;
 mod surface;
 mod targets;
+mod upload;
 
 pub mod bloom;
 pub mod bounds;
@@ -89,6 +90,7 @@ pub use sky::SkyDesc;
 pub use surface::WindowSurface;
 pub use terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc, TerrainTypeLook};
 pub use ui2d::{UiCommand, UiFrame, UiRect, UiTextureHandle};
+pub use upload::{SceneUpload, UploadStep};
 pub use weather::{
     CloudKind, MissionWeather, NightSky, PrecipitationKind, Weather, WeatherPreset, WeatherSettings,
 };

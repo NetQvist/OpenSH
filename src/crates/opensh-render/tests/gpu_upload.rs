@@ -1,0 +1,125 @@
+//! Incremental scene upload (`instructions/testing.md`, tier "gpu"): a harbour-sized scene
+//! uploads in several short steps. Skips cleanly without a GPU adapter.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use glam::{Mat4, Vec3};
+use opensh_render::primitives::cuboid;
+use opensh_render::{
+    ColorSpace, MaterialDesc, RenderError, Renderer, RendererOptions, SceneDesc, SceneUpload,
+    TextureData, TextureRef,
+};
+
+/// The tests time GPU work, so they run one at a time.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn renderer() -> Option<Renderer> {
+    match Renderer::new(RendererOptions::default()) {
+        Ok(r) => Some(r),
+        Err(RenderError::NoAdapter(why)) => {
+            eprintln!("skipping GPU test: {why}");
+            None
+        }
+        Err(e) => panic!("renderer setup failed: {e}"),
+    }
+}
+
+/// About a harbour square: 4000 instances over 300 meshes, 120 textures, 200 materials.
+fn harbour_sized_scene() -> SceneDesc {
+    let mut s = SceneDesc::default();
+    let textures: Vec<usize> = (0..120)
+        .map(|i| {
+            let size = if i % 4 == 0 { 512 } else { 256 };
+            s.add_texture(TextureData {
+                label: format!("tex{i}"),
+                width: size,
+                height: size,
+                pixels: (0..size * size * 4).map(|b| (b * 7 + i) as u8).collect(),
+                color_space: ColorSpace::Srgb,
+            })
+        })
+        .collect();
+    let meshes: Vec<usize> = (0..300)
+        .map(|i| s.add_mesh(cuboid(Vec3::new(1.0 + (i % 5) as f32, 1.0, 2.0))))
+        .collect();
+    let materials: Vec<usize> = (0..200)
+        .map(|i| {
+            s.add_material(MaterialDesc {
+                label: format!("mat{i}"),
+                base_color_texture: Some(TextureRef::repeat(textures[i % textures.len()])),
+                ..Default::default()
+            })
+        })
+        .collect();
+    for i in 0..4000 {
+        s.add_instance(
+            meshes[i % meshes.len()],
+            materials[i % materials.len()],
+            Mat4::from_translation(Vec3::new(i as f32, 0.0, 0.0)),
+        );
+    }
+    s
+}
+
+#[test]
+fn gpu_upload_large_scene_in_short_steps() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = renderer() else { return };
+    let desc = harbour_sized_scene();
+
+    let t = Instant::now();
+    let whole = r.upload_scene(&desc).unwrap();
+    let one_shot = t.elapsed();
+    r.release_scene(whole);
+
+    let t = Instant::now();
+    let mut up = SceneUpload::prepare(desc.clone()).unwrap();
+    let prepare = t.elapsed();
+    let budget = Duration::from_micros(1500);
+    let mut steps = Vec::new();
+    let scene = loop {
+        assert!(!up.is_complete() || steps.is_empty());
+        let (scene, step) = r.step_scene_upload(&mut up, budget).unwrap();
+        steps.push(step.elapsed);
+        match scene {
+            Some(s) => break s,
+            None => assert!(up.progress() < 1.0),
+        }
+    };
+    let worst = steps.iter().max().copied().unwrap();
+    eprintln!(
+        "one-shot {one_shot:.1?}; prepare (worker) {prepare:.1?}; {} steps, worst {worst:.1?}, total {:.1?}",
+        steps.len(),
+        steps.iter().sum::<Duration>()
+    );
+    assert_eq!(scene.instances.len(), 4000);
+    assert!(steps.len() > 5, "several steps, got {}", steps.len());
+    assert!(
+        worst < Duration::from_millis(4),
+        "worst step {worst:?} over 4 ms"
+    );
+    r.release_scene(scene);
+}
+
+#[test]
+fn gpu_upload_cancel_frees_partial_resources_and_matches_one_shot() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = renderer() else { return };
+    let desc = harbour_sized_scene();
+    let mut up = SceneUpload::prepare(desc.clone()).unwrap();
+    let (none, step) = r.step_scene_upload(&mut up, Duration::ZERO).unwrap();
+    assert!(none.is_none());
+    assert_eq!(step.items, 1, "a zero budget still makes progress");
+    r.cancel_scene_upload(up);
+
+    let mut up = SceneUpload::prepare(desc.clone()).unwrap();
+    let scene = r
+        .step_scene_upload(&mut up, Duration::from_secs(60))
+        .unwrap()
+        .0
+        .expect("a huge budget finishes at once");
+    let whole = r.upload_scene(&desc).unwrap();
+    assert_eq!(scene.instances.len(), whole.instances.len());
+    assert_eq!(scene.bounds, whole.bounds);
+}
