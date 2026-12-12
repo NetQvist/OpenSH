@@ -19,6 +19,8 @@
 //! | [`sea`] | the scenario's sea state and wave field (hull motion, sensors) | physics |
 //! | [`mission`] | scenarios from `.mis` files | mission |
 //! | [`ai`] | AI helmsmen: waypoints, later evasion | mission |
+//! | [`air`] | aircraft: flight, patrols, radar, attack runs, stores | air |
+//! | [`guns`] | deck guns, flak, ships' and aircraft guns; shells | guns |
 //! | [`asw`] | escort AI, depth-charge patterns and charges | asw |
 //! | [`weapons`] | torpedo tubes, torpedo runs, hits | weapons |
 //! | [`tdc`] | torpedo data computer: target data, firing solution, salvos | weapons |
@@ -30,6 +32,7 @@
 //! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
 
 pub mod ai;
+pub mod air;
 pub mod asw;
 pub mod attention;
 pub mod avoid;
@@ -39,6 +42,7 @@ pub mod crew;
 pub mod damage;
 pub mod data;
 pub mod event;
+pub mod guns;
 pub mod mission;
 pub mod physics;
 pub mod ram;

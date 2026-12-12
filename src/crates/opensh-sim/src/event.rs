@@ -188,6 +188,94 @@ pub enum SimEventKind {
         /// Current crush depth (m).
         crush: f64,
     },
+    /// An aircraft starts an attack on a boat ("Aircraft attacking!").
+    AircraftAttacking {
+        /// The aircraft.
+        aircraft: UnitId,
+        /// The boat.
+        target: UnitId,
+    },
+    /// An aircraft released a bomb or depth charge (it falls; `air::FallingStore`).
+    StoreReleased {
+        /// The aircraft.
+        aircraft: UnitId,
+        /// Where (mission frame).
+        position: DVec3,
+    },
+    /// A falling bomb struck a hull and exploded (an `Explosion` at the same point follows).
+    StoreHit {
+        /// The aircraft that dropped it.
+        aircraft: UnitId,
+        /// The unit struck.
+        target: UnitId,
+        /// Where.
+        position: DVec3,
+    },
+    /// Flak or a gun hit an aircraft.
+    AircraftDamaged {
+        /// The aircraft.
+        unit: UnitId,
+        /// Health left 0..1.
+        health: f64,
+    },
+    /// An aircraft was shot down (it falls; `AircraftCrashed` when it reaches the sea).
+    AircraftDestroyed {
+        /// The aircraft.
+        unit: UnitId,
+        /// Who shot it down.
+        by: Option<UnitId>,
+    },
+    /// A shot-down aircraft hit the sea.
+    AircraftCrashed {
+        /// The aircraft.
+        unit: UnitId,
+        /// Where.
+        position: DVec3,
+    },
+    /// An aircraft left the scenario: landed at its base, or out of fuel (`ditched`).
+    AircraftLanded {
+        /// The aircraft.
+        unit: UnitId,
+        /// Out of fuel at sea.
+        ditched: bool,
+    },
+    /// A gun fired one round (muzzle flash, sound).
+    GunFired {
+        /// The firing unit.
+        unit: UnitId,
+        /// Mount index (`guns::GunState::mounts`).
+        mount: u8,
+        /// Muzzle (mission frame).
+        position: DVec3,
+        /// The unit aimed at.
+        target: Option<UnitId>,
+        /// Time of flight (s).
+        time: f64,
+    },
+    /// A round hit a unit (hull or aircraft).
+    ShellHit {
+        /// The firing unit.
+        shooter: UnitId,
+        /// The unit hit.
+        target: UnitId,
+        /// Where (mission frame).
+        position: DVec3,
+    },
+    /// A round missed: a splash on the water (`air` false) or a burst in the air.
+    ShellBurst {
+        /// Where.
+        position: DVec3,
+        /// Air burst (time fuse) rather than a splash.
+        air: bool,
+    },
+    /// A dive was ordered with gun crews on deck: the boat dives after `seconds`, when
+    /// they are below.
+    DeckClearing {
+        /// The boat.
+        unit: UnitId,
+        /// Delay of the dive (s).
+        seconds: f64,
+    },
     /// Something the player should see: the game lowers time compression to at most
     /// `max_compression` (ADR 0010; `crate::attention`).
     Attention {

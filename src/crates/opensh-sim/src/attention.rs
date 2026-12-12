@@ -142,6 +142,9 @@ pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
             {
                 Some(AttentionReason::EnemyContact { target })
             }
+            SimEventKind::AircraftAttacking { aircraft, target } if target == player => {
+                Some(AttentionReason::EnemyContact { target: aircraft })
+            }
             SimEventKind::Damaged { unit, .. } if unit == player => Some(AttentionReason::Damaged),
             SimEventKind::Collision { a, b, .. } if a == player || b == player => {
                 Some(AttentionReason::Collision {

@@ -1,0 +1,536 @@
+//! Guns and shells from the original data (owner: guns).
+//!
+//! - Gun mounts: `wpn_Cannon` controllers of the library `.sim` files (stock
+//!   `data/Library/GUNS_SUB.sim` for the boats' deck and flak guns, `guns.sim` for ships;
+//!   mods may keep them elsewhere, so every library `.sim` holding one is read), named after
+//!   their target node in the paired `.dat`, which the units' `.eqp` mounts link by name
+//!   (`notes/formats/eqp.md`); aircraft carry theirs in their own `.sim`.
+//!   `notes/formats/sim.md`, "`wpn_Cannon`": `type` (0 surface, 1 anti-aircraft; reading
+//!   Likely: every boat flak mount is 1, the deck guns 0), `shell_speed` (m/s),
+//!   `recoil_time` (s between rounds; 20 mm single 0.215 s = 280 rounds a minute, our
+//!   reading, Likely), `clip_size`, `reload_time` (s per clip; for one-round clips the
+//!   loading time per round), `Range.range`/`Range.angle` (maximum range and its elevation),
+//!   `obj_Turret.Traverse`/`Elevation` limits and speeds (degrees, degrees per second),
+//!   `ammo_storage` `AP`/`HE`/`AA`/`SS` (`shell` link, `amount`), `Fire.Muzzles[]`.
+//! - Shells: `amun_Shell` of `Shells.sim` (`Detonation.range`: the time fuse's range for
+//!   AA and star shells) and `AmmoDamageInfo` of the library `.zon` files
+//!   (`notes/formats/zon.md`: `MinEF`/`MaxEF` effect, `AP` penetration, `MinRadius`/
+//!   `MaxRadius`); the same record exists for the torpedo (120..180) and the aircraft stores.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use opensh_formats::controllers::{self, PropertyTree, Value};
+use opensh_formats::scene::Scene;
+use opensh_vfs::Vfs;
+
+use super::ballistics::RangeTable;
+
+/// What a gun is for (`wpn_Cannon` `type`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GunRole {
+    /// `type` 0: surface fire (deck guns, ships' main and secondary guns).
+    Surface,
+    /// `type` 1: anti-aircraft (flak, machine guns); may also fire at surface targets.
+    AntiAircraft,
+}
+
+/// Ammunition kinds of a mount's magazine (`ammo_storage` slots).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum AmmoKind {
+    /// Armour piercing (`AP`).
+    ArmourPiercing,
+    /// High explosive (`HE`).
+    HighExplosive,
+    /// Anti-aircraft, time fused (`AA`).
+    AntiAircraft,
+    /// Star shell (`SS`; illumination, no damage modelled).
+    Star,
+}
+
+impl AmmoKind {
+    /// All kinds in slot order.
+    pub const ALL: [AmmoKind; 4] = [
+        AmmoKind::ArmourPiercing,
+        AmmoKind::HighExplosive,
+        AmmoKind::AntiAircraft,
+        AmmoKind::Star,
+    ];
+
+    /// The `ammo_storage` slot name.
+    pub fn slot(self) -> &'static str {
+        match self {
+            AmmoKind::ArmourPiercing => "AP",
+            AmmoKind::HighExplosive => "HE",
+            AmmoKind::AntiAircraft => "AA",
+            AmmoKind::Star => "SS",
+        }
+    }
+}
+
+/// Damage record of a round or store (`AmmoDamageInfo`; data units).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AmmoDamage {
+    /// Smallest effect (`MinEF`).
+    pub min_effect: f64,
+    /// Largest effect (`MaxEF`).
+    pub max_effect: f64,
+    /// Penetration (`AP`; not used yet).
+    pub penetration: f64,
+    /// Radius of full effect (m; `MinRadius`, reading Likely).
+    pub min_radius: f64,
+    /// Radius of any effect (m; `MaxRadius`, reading Likely).
+    pub max_radius: f64,
+}
+
+impl AmmoDamage {
+    /// The stock 20 mm AP round's record (fallback when a shell has none).
+    pub const SMALL: AmmoDamage = AmmoDamage {
+        min_effect: 0.5,
+        max_effect: 2.0,
+        penetration: 9.0,
+        min_radius: 0.3,
+        max_radius: 0.5,
+    };
+
+    /// The mean effect.
+    pub fn mean_effect(&self) -> f64 {
+        0.5 * (self.min_effect + self.max_effect)
+    }
+}
+
+/// Effect of the torpedo warhead on the `AmmoDamageInfo` scale (stock `Torpedo.zon`: MinEF
+/// 120, MaxEF 180 for every torpedo; *data*). Converts effects to the damage model's
+/// charge scale, where the same torpedo is `damage::REFERENCE_CHARGE` (2000).
+pub const TORPEDO_EFFECT: f64 = 150.0;
+
+/// A shell type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShellParams {
+    /// Library node name (`88mm_HE_shell`).
+    pub name: String,
+    /// Damage record.
+    pub damage: AmmoDamage,
+    /// Fuse range of a time-fused round (m; `Detonation.range`; 50 000 = none in effect).
+    pub fuse_range: f64,
+}
+
+/// One magazine slot of a mount.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AmmoSlot {
+    /// Kind.
+    pub kind: AmmoKind,
+    /// The shell (`None` if the link does not resolve).
+    pub shell: Option<ShellParams>,
+    /// Rounds carried.
+    pub amount: u32,
+}
+
+/// One gun mount type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GunParams {
+    /// Library node name (`88mm_UDeck_Gun_High`).
+    pub name: String,
+    /// Surface or anti-aircraft.
+    pub role: GunRole,
+    /// Muzzle speed (m/s).
+    pub muzzle_speed: f64,
+    /// Time between two rounds while the clip lasts (s; `recoil_time`).
+    pub round_interval: f64,
+    /// Rounds per clip.
+    pub clip: u32,
+    /// Time to load a clip (s; for one-round clips: per round).
+    pub reload: f64,
+    /// Maximum range (m; `Range.range`).
+    pub max_range: f64,
+    /// Traverse limits relative to the bow (degrees, clockwise; `obj_Turret.Traverse`).
+    pub traverse: (f64, f64),
+    /// Training speed (degrees per second).
+    pub traverse_speed: f64,
+    /// Elevation limits (degrees).
+    pub elevation: (f64, f64),
+    /// Barrels (muzzles).
+    pub barrels: u32,
+    /// Magazine.
+    pub ammo: Vec<AmmoSlot>,
+    /// Range table from the muzzle speed and maximum range.
+    pub table: RangeTable,
+}
+
+impl GunParams {
+    /// Seconds per round with a full magazine cycle: one-round clips `max(reload,
+    /// round_interval)`, others the clip's rounds at `round_interval` plus the reload,
+    /// spread over the clip.
+    pub fn mean_round_time(&self) -> f64 {
+        if self.clip <= 1 {
+            self.reload.max(self.round_interval).max(0.05)
+        } else {
+            (self.round_interval * self.clip as f64 + self.reload) / self.clip as f64
+        }
+    }
+
+    /// A stand-in deck gun: the stock boat deck gun's data values (`88mm_UDeck_Gun_High`:
+    /// 750 m/s, 4 s per round, 14 175 m at 43°, 120 AP + 40 AA + 5 star rounds).
+    pub fn stand_in_deck_gun() -> Self {
+        Self::stand_in(
+            "88mm_UDeck_Gun_High",
+            GunRole::Surface,
+            (750.0, 0.5, 1, 4.0, 14_175.0, 43.0),
+            (-10.0, 30.0),
+            vec![
+                (
+                    AmmoKind::ArmourPiercing,
+                    "88mm_AP_shell",
+                    120,
+                    (8.0, 16.0, 22.0, 0.5, 2.0),
+                ),
+                (
+                    AmmoKind::AntiAircraft,
+                    "88mm_AA_shell",
+                    40,
+                    (15.0, 25.0, 15.0, 2.0, 12.0),
+                ),
+            ],
+        )
+    }
+
+    /// A stand-in 20 mm flak gun: the stock single mount (`20mmSingle_UFlak_High`: 835 m/s,
+    /// 0.215 s per round, 20-round clips, 5.5 s reload, 5000 m, 240 AP rounds).
+    pub fn stand_in_flak() -> Self {
+        Self::stand_in(
+            "20mmSingle_UFlak_High",
+            GunRole::AntiAircraft,
+            (835.0, 0.215, 20, 5.5, 5000.0, 45.0),
+            (-10.0, 75.0),
+            vec![(
+                AmmoKind::ArmourPiercing,
+                "20mm_AP_shell",
+                240,
+                (0.5, 2.0, 9.0, 0.3, 0.5),
+            )],
+        )
+    }
+
+    /// A stand-in ship's gun: the stock 4-inch values of the shell library (*data*: the
+    /// 4-inch HE record) with a 800 m/s, 6 s per round, 15 000 m mount *(guess)*.
+    pub fn stand_in_ship_gun() -> Self {
+        Self::stand_in(
+            "4InchSingle",
+            GunRole::Surface,
+            (800.0, 0.5, 1, 6.0, 15_000.0, 30.0),
+            (-10.0, 30.0),
+            vec![(
+                AmmoKind::HighExplosive,
+                "4Inch_HE_shell",
+                200,
+                (15.0, 28.0, 20.0, 1.0, 5.0),
+            )],
+        )
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn stand_in(
+        name: &str,
+        role: GunRole,
+        (v, interval, clip, reload, range, angle): (f64, f64, u32, f64, f64, f64),
+        elevation: (f64, f64),
+        ammo: Vec<(AmmoKind, &str, u32, (f64, f64, f64, f64, f64))>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            role,
+            muzzle_speed: v,
+            round_interval: interval,
+            clip,
+            reload,
+            max_range: range,
+            traverse: (0.0, 360.0),
+            traverse_speed: if role == GunRole::Surface { 10.0 } else { 90.0 },
+            elevation,
+            barrels: 1,
+            ammo: ammo
+                .into_iter()
+                .map(|(kind, shell, amount, (a, b, p, r0, r1))| AmmoSlot {
+                    kind,
+                    shell: Some(ShellParams {
+                        name: shell.into(),
+                        damage: AmmoDamage {
+                            min_effect: a,
+                            max_effect: b,
+                            penetration: p,
+                            min_radius: r0,
+                            max_radius: r1,
+                        },
+                        fuse_range: 50_000.0,
+                    }),
+                    amount,
+                })
+                .collect(),
+            table: RangeTable::new(v, range, angle, elevation.1.max(angle)),
+        }
+    }
+}
+
+/// The gun and shell libraries of a data set.
+#[derive(Debug, Clone, Default)]
+pub struct GunLibrary {
+    /// Gun mounts by lower-case node name.
+    pub guns: BTreeMap<String, Arc<GunParams>>,
+    /// Shells by node id.
+    pub shells: BTreeMap<u64, ShellParams>,
+    /// Damage records of every library node that has one (shells, bombs, torpedoes) by
+    /// node id.
+    pub damage: BTreeMap<u64, (String, AmmoDamage)>,
+}
+
+impl GunLibrary {
+    /// Reads every library file that holds guns, shells or damage records; a broken file is
+    /// logged and skipped.
+    pub fn load(vfs: &Vfs) -> Self {
+        let mut lib = Self::default();
+        let entries = vfs.files_in("data/Library");
+        let stem = |p: &str| {
+            p.rsplit_once('.')
+                .map_or(p, |(s, _)| s)
+                .to_ascii_lowercase()
+        };
+        let sims: std::collections::BTreeSet<String> = entries
+            .iter()
+            .filter(|e| e.extension() == "sim")
+            .map(|e| stem(&e.path))
+            .collect();
+        // Controllers live in `.sim`/`.zon` files, and in the `.dat` of a library without a
+        // `.sim` (a GWX deck-gun library).
+        let files: Vec<String> = entries
+            .iter()
+            .filter(|e| match e.extension().as_str() {
+                "sim" | "zon" => true,
+                "dat" => !sims.contains(&stem(&e.path)),
+                _ => false,
+            })
+            .map(|e| e.path.clone())
+            .collect();
+        let mut scenes: Vec<(String, Scene, Option<Scene>)> = Vec::new();
+        for path in &files {
+            let Ok(bytes) = vfs.read(path) else { continue };
+            let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+            if !(has(b"wpn_Cannon") || has(b"amun_Shell") || has(b"AmmoDamageInfo")) {
+                continue;
+            }
+            let scene = match Scene::parse(&bytes) {
+                Ok(s) => s,
+                Err(e) => {
+                    tracing::warn!("{path}: {e}");
+                    continue;
+                }
+            };
+            let dat = path
+                .rsplit_once('.')
+                .filter(|(_, ext)| !ext.eq_ignore_ascii_case("dat"))
+                .map(|(stem, _)| format!("{stem}.dat"))
+                .and_then(|d| vfs.read(&d).ok())
+                .and_then(|b| Scene::parse(&b).ok());
+            scenes.push((path.clone(), scene, dat));
+        }
+        // Damage records first (shells link to them by node id), then shells, then guns.
+        for (_, sim, dat) in &scenes {
+            for c in sim
+                .controllers
+                .iter()
+                .filter(|c| c.class == "AmmoDamageInfo")
+            {
+                let Some(t) = tree(c) else { continue };
+                let name = dat
+                    .as_ref()
+                    .unwrap_or(sim)
+                    .name(c.target)
+                    .unwrap_or("?")
+                    .to_string();
+                lib.damage
+                    .entry(c.target.0)
+                    .or_insert((name, ammo_damage(&t, "")));
+            }
+        }
+        for (_, sim, dat) in &scenes {
+            for c in sim.controllers.iter().filter(|c| c.class == "amun_Shell") {
+                let Some(t) = tree(c) else { continue };
+                let name = dat
+                    .as_ref()
+                    .unwrap_or(sim)
+                    .name(c.target)
+                    .unwrap_or("shell")
+                    .to_string();
+                let damage = lib
+                    .damage
+                    .get(&c.target.0)
+                    .map_or(AmmoDamage::SMALL, |d| d.1);
+                lib.shells.entry(c.target.0).or_insert(ShellParams {
+                    name,
+                    damage,
+                    fuse_range: f(&t, "Detonation.range").unwrap_or(50_000.0),
+                });
+            }
+        }
+        for (_, sim, dat) in &scenes {
+            for c in sim.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
+                let Some(t) = tree(c) else { continue };
+                let Some(name) = dat.as_ref().unwrap_or(sim).name(c.target) else {
+                    continue;
+                };
+                let gun = lib.gun_from_tree(&t, name);
+                lib.guns
+                    .entry(name.to_ascii_lowercase())
+                    .or_insert_with(|| Arc::new(gun));
+            }
+        }
+        lib
+    }
+
+    /// A gun mount from a `wpn_Cannon` tree (shell links resolved in this library).
+    pub fn gun_from_tree(&self, t: &PropertyTree, name: &str) -> GunParams {
+        let muzzle_speed = f(t, "shell_speed").filter(|v| *v > 0.0).unwrap_or(800.0);
+        let max_range = f(t, "Range.range").unwrap_or(0.0);
+        let angle = f(t, "Range.angle").filter(|a| *a > 0.0).unwrap_or(45.0);
+        let elevation = (
+            f(t, "obj_Turret.Elevation.min").unwrap_or(-10.0),
+            f(t, "obj_Turret.Elevation.max").unwrap_or(angle),
+        );
+        let role = match t.get("type").and_then(Value::as_i32) {
+            Some(1) => GunRole::AntiAircraft,
+            _ => GunRole::Surface,
+        };
+        let ammo = AmmoKind::ALL
+            .iter()
+            .filter_map(|&kind| {
+                let amount = t
+                    .get(&format!("ammo_storage.{}.amount", kind.slot()))
+                    .and_then(Value::as_i32)?
+                    .max(0) as u32;
+                let shell = t
+                    .get(&format!("ammo_storage.{}.shell", kind.slot()))
+                    .and_then(Value::as_id)
+                    .and_then(|id| self.shells.get(&id.0).cloned());
+                (amount > 0).then_some(AmmoSlot {
+                    kind,
+                    shell,
+                    amount,
+                })
+            })
+            .collect();
+        let barrels = t
+            .get("Fire.Muzzles")
+            .and_then(Value::as_array)
+            .map_or(1, |a| a.len().max(1) as u32);
+        GunParams {
+            name: name.to_string(),
+            role,
+            muzzle_speed,
+            round_interval: f(t, "recoil_time").filter(|v| *v > 0.0).unwrap_or(1.0),
+            clip: t
+                .get("clip_size")
+                .and_then(Value::as_i32)
+                .map_or(1, |c| c.max(1) as u32),
+            reload: f(t, "reload_time").unwrap_or(0.0).max(0.0),
+            max_range,
+            traverse: (
+                f(t, "obj_Turret.Traverse.min").unwrap_or(0.0),
+                f(t, "obj_Turret.Traverse.max").unwrap_or(360.0),
+            ),
+            traverse_speed: f(t, "obj_Turret.Traverse.speed")
+                .filter(|v| *v > 0.0)
+                .unwrap_or(10.0),
+            elevation,
+            barrels,
+            ammo,
+            table: RangeTable::new(muzzle_speed, max_range, angle, elevation.1.max(1.0)),
+        }
+    }
+
+    /// The guns a unit carries on `date` (`YYYYMMDD`): its `.eqp` links that name library
+    /// guns, then the `wpn_Cannon` controllers of its own `.sim` (aircraft), in file order.
+    pub fn unit_guns(&self, vfs: &Vfs, model: &str, date: u32) -> Vec<Arc<GunParams>> {
+        let Some(stem) = model.strip_suffix(".dat") else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Ok(bytes) = vfs.read(&format!("{stem}.eqp")) {
+            let options = opensh_assets::unit::UnitOptions {
+                date: Some(date),
+                ..Default::default()
+            };
+            for e in opensh_assets::unit::select_equipment(&bytes, &options) {
+                if let Some(g) = self.guns.get(&e.link.to_ascii_lowercase()) {
+                    out.push(g.clone());
+                }
+            }
+        }
+        if let Ok(bytes) = vfs.read(&format!("{stem}.sim"))
+            && let Ok(scene) = Scene::parse(&bytes)
+        {
+            let dat = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok());
+            for c in scene.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
+                let Some(t) = tree(c) else { continue };
+                let name = dat
+                    .as_ref()
+                    .and_then(|d| d.name(c.target))
+                    .unwrap_or("gun")
+                    .to_string();
+                out.push(Arc::new(self.gun_from_tree(&t, &name)));
+            }
+        }
+        out
+    }
+
+    /// The damage record of a library node by name (case-insensitive).
+    pub fn damage_by_name(&self, name: &str) -> Option<AmmoDamage> {
+        self.damage
+            .values()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, d)| *d)
+    }
+}
+
+/// An `AmmoDamageInfo` record at `prefix` (empty or `AmmoDamageInfo.`).
+pub(crate) fn ammo_damage(t: &PropertyTree, prefix: &str) -> AmmoDamage {
+    let g = |k: &str| f(t, &format!("{prefix}{k}")).unwrap_or(0.0);
+    AmmoDamage {
+        min_effect: g("MinEF"),
+        max_effect: g("MaxEF").max(g("MinEF")),
+        penetration: g("AP"),
+        min_radius: g("MinRadius"),
+        max_radius: g("MaxRadius").max(g("MinRadius")),
+    }
+}
+
+pub(crate) fn tree(c: &opensh_formats::scene::Controller) -> Option<PropertyTree> {
+    match controllers::decode(c) {
+        Ok(body) => body.tree().cloned(),
+        Err(e) => {
+            tracing::debug!("{}: {e}", c.class);
+            None
+        }
+    }
+}
+
+pub(crate) fn f(t: &PropertyTree, key: &str) -> Option<f64> {
+    let v = t.get(key)?;
+    v.as_f32()
+        .map(f64::from)
+        .or_else(|| v.as_i32().map(f64::from))
+        .filter(|x| x.is_finite())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stand_ins_have_rates_and_tables() {
+        let deck = GunParams::stand_in_deck_gun();
+        assert!((deck.mean_round_time() - 4.0).abs() < 1e-9);
+        assert!(deck.table.max_range() > 13_000.0);
+        let flak = GunParams::stand_in_flak();
+        // 20 rounds at 0.215 s plus 5.5 s reload: about 0.49 s a round.
+        assert!((flak.mean_round_time() - (0.215 * 20.0 + 5.5) / 20.0).abs() < 1e-9);
+    }
+}

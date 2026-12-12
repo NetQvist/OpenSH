@@ -449,7 +449,7 @@ fn class_hull(class: &UnitClass) -> Option<Hull> {
     match &class.params {
         ClassParams::Ship(p) => Some(Hull::from_dims(&p.hull)),
         ClassParams::Submarine(p) => Some(Hull::from_dims(&p.ship.hull)),
-        ClassParams::Torpedo(_) => None,
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => None,
     }
 }
 

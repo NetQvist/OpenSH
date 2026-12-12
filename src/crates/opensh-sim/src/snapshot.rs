@@ -239,7 +239,7 @@ impl Snapshot {
                     roll: body.roll + wave.roll,
                     speed: body.speed,
                     alive: info.alive,
-                    integrity: state.damage.integrity(id),
+                    integrity: state.damage.integrity(id) * state.air.health(id),
                     launcher: state.weapons.run(id).map(|r| r.shooter),
                     category: class.category(),
                     length,
@@ -256,7 +256,7 @@ impl Snapshot {
             let (depths, surfaced_max, submerged_max) = match &state.class_of(id).params {
                 ClassParams::Submarine(p) => (p.depths, p.ship.max_speed(), p.electric.max_speed),
                 ClassParams::Ship(p) => (NO_DEPTHS, p.max_speed(), 0.0),
-                ClassParams::Torpedo(_) => (NO_DEPTHS, 0.0, 0.0),
+                ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => (NO_DEPTHS, 0.0, 0.0),
             };
             PlayerView {
                 id,

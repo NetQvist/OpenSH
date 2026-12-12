@@ -155,6 +155,7 @@ fn hand_class(name: &str) -> Result<UnitClass, DataError> {
             ship,
             ..SubmarineParams::default()
         }),
+        "Bomber" => ClassParams::Aircraft(opensh_sim::air::AircraftParams::stand_in_patrol()),
         _ => return Err(DataError::NotFound(name.to_string())),
     };
     Ok(UnitClass {
@@ -197,12 +198,12 @@ fn builds_scenario_with_player_origin_and_skips() {
     let f = mis::parse(SAMPLE.as_bytes()).unwrap();
     let s = build_scenario(&f, 1, hand_class, |_| None);
     let r = &s.report;
-    assert_eq!(r.spawned, 3, "{r:?}");
-    assert_eq!(r.unsupported, 1);
+    assert_eq!(r.spawned, 4, "{r:?}");
+    assert_eq!(r.unsupported, 0);
     assert_eq!(r.missing_classes.get("Unknown"), Some(&1));
     assert_eq!(r.out_of_service, 1);
     assert_eq!(r.delayed, 1);
-    assert_eq!(r.skipped(), 4);
+    assert_eq!(r.skipped(), 3);
     assert_eq!(s.start_utc, (1941, 6, 1, 12, 30, 0));
     // Origin = the player's start: -20 E (= 20 W), 49.991667 N.
     assert!((s.origin_lat_lon.1 - (-2_401_000.0 / 120_000.0)).abs() < 1e-9);
@@ -214,6 +215,10 @@ fn builds_scenario_with_player_origin_and_skips() {
     assert_eq!(st.units[player.index()].side, Side::Axis);
     assert_eq!(st.bodies[player.index()].position, glam::DVec3::ZERO);
     assert!(st.ai.helmsman(player).is_none());
+    // Air types (300..305) spawn as aircraft.
+    let plane = st.units.iter().position(|u| u.name == "Plane#1").unwrap();
+    assert_eq!(st.units[plane].kind, UnitKind::Aircraft);
+    assert!(st.ai.helmsman(opensh_sim::UnitId(plane as u32)).is_none());
 
     // The lead: 1000 m east and 1000 m north of the player.
     let lead = st.units.iter().position(|u| u.name == "Lead#1").unwrap();

@@ -137,6 +137,9 @@ pub fn load_mission_with(
         .find(|u| u.commander && kind_of_type(u.type_code) == Some(UnitKind::Submarine))
         .map_or(mis::DEFAULT_CREW_RATING, |u| u.crew_rating);
     let date = u32::try_from(file.header.date_code()).unwrap_or(0);
+    let (guns, air) = catalog.combat_libraries(vfs);
+    scenario.state.guns.library = Some(guns);
+    scenario.state.air.library = Some(air);
     finish_scenario(vfs, &mut scenario.state, date, crew_rating);
     let r = &scenario.report;
     tracing::info!(
@@ -161,10 +164,31 @@ pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: 
         crate::realism::RealismSettings::default()
     });
     state.set_realism(settings.preset(crate::realism::Preset::Normal));
+    crate::guns::equip(vfs, state, date);
     crate::asw::equip(vfs, state, date);
+    crate::air::equip(vfs, state, date);
     if let Err(e) = crate::crew::load_player_crew(vfs, state, crew_rating) {
         tracing::warn!(error = %e, "player crew not loaded; the boat sails without a crew");
     }
+}
+
+/// Mission `Type` code of an air base (land unit; `notes/formats/mis.md`: land groups hold
+/// 403..408; 406 is the one whose units are airfields, reading *Likely* from the class
+/// names). Aircraft without an air base of their side fly home along their spawn heading
+/// (`air`).
+pub const AIR_BASE_TYPE: i64 = 406;
+
+/// Air bases among `units` (side, mission-frame position at sea level).
+fn air_bases<'a>(origin: WorldPos, units: impl Iterator<Item = &'a MisUnit>) -> Vec<(Side, DVec3)> {
+    units
+        .filter(|u| u.type_code == AIR_BASE_TYPE && u.long.is_finite() && u.lat.is_finite())
+        .map(|u| {
+            (
+                side_of(u.side),
+                mission_frame_position(origin, u.long, u.lat, 0.0),
+            )
+        })
+        .collect()
 }
 
 /// Kind of a unit from its mission `Type` code (`notes/formats/mis.md`): ships 0..199,
@@ -173,6 +197,7 @@ fn kind_of_type(type_code: i64) -> Option<UnitKind> {
     match type_code {
         0..=199 => Some(UnitKind::Ship),
         200..=299 => Some(UnitKind::Submarine),
+        300..=305 => Some(UnitKind::Aircraft),
         _ => None,
     }
 }
@@ -263,6 +288,8 @@ pub fn build_scenario(
         );
     }
 
+    state.air.bases = air_bases(origin, file.all_units());
+
     let weather = Weather {
         fog: h.fog,
         clouds: h.clouds,
@@ -342,6 +369,7 @@ impl Spawner {
             let kind = match &state.classes[class_id.0 as usize].params {
                 ClassParams::Ship(_) => UnitKind::Ship,
                 ClassParams::Submarine(_) => UnitKind::Submarine,
+                ClassParams::Aircraft(_) => UnitKind::Aircraft,
                 ClassParams::Torpedo(_) => {
                     report.unsupported += 1;
                     continue;
@@ -372,6 +400,12 @@ impl Spawner {
             report.spawned += 1;
             spawned.push(id);
             if player {
+                continue;
+            }
+            if kind == UnitKind::Aircraft {
+                state
+                    .air
+                    .set_route(id, air_route_from(unit, origin, unit.height));
                 continue;
             }
 
@@ -429,7 +463,16 @@ pub fn spawn_group(
         &mut |name| catalog.load(vfs, name),
         &mut |name| submarine_fit(vfs, name, year),
     );
+    if state.guns.library.is_none() || state.air.library.is_none() {
+        let (guns, air) = catalog.combat_libraries(vfs);
+        state.guns.library.get_or_insert(guns);
+        state.air.library.get_or_insert(air);
+    }
+    crate::guns::equip_units(vfs, state, date, &ids);
     crate::asw::equip_units(vfs, state, date, &ids);
+    crate::air::equip_units(vfs, state, date, &ids);
+    let bases = air_bases(spawner.origin, group.units.iter());
+    state.air.bases.extend(bases);
     tracing::debug!(group = %group.name, spawned = ids.len(), skipped = report.skipped(), "group spawned");
     (ids, report)
 }
@@ -483,6 +526,39 @@ fn route_from(
     let mut route = Route::new(points, initial_speed);
     route.end = PathEnd::Hold;
     route
+}
+
+/// An aircraft's route from its mission waypoints: positions at the waypoint `Height`
+/// (the unit's own height when a waypoint gives 0 or less), `Speed` in knots (0 keeps the
+/// speed), `Loop` jumps; `DeleteOnLastWaypoint` lands it there.
+fn air_route_from(unit: &MisUnit, origin: WorldPos, height: f64) -> crate::air::AirRoute {
+    let usable: Vec<&mis::MisWaypoint> = unit
+        .waypoints
+        .iter()
+        .filter(|w| w.long.is_finite() && w.lat.is_finite())
+        .collect();
+    let count = usable.len();
+    crate::air::AirRoute {
+        waypoints: usable
+            .iter()
+            .map(|w| {
+                let mut position = mission_frame_position(origin, w.long, w.lat, 0.0);
+                position.y = if w.height > 0.0 { w.height } else { height };
+                crate::air::AirWaypoint {
+                    position,
+                    speed: (w.speed_kn > 0.0).then_some(w.speed_kn * KNOT),
+                    jump: w.loop_to.and_then(|to| {
+                        let to = usize::try_from(to).ok()?;
+                        (to < count).then_some(Jump {
+                            to,
+                            probability: w.loop_probability.clamp(0, 100) as u8,
+                        })
+                    }),
+                }
+            })
+            .collect(),
+        remove_at_end: unit.delete_on_last_waypoint,
+    }
 }
 
 /// Class name of the slice's player boat (stock Type VIIC).

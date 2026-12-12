@@ -299,7 +299,10 @@ Torpedo ammunition. `type` enum (stock base class 0, 2, 3, 10), `depth` (4), `ma
 
 #### `cmdr_AIAirplane`
 
-Embedded `cmdr_AIShip` plus `min_height`, `level_bomber`.
+Embedded `cmdr_AIShip` plus `min_height`, `level_bomber`. OpenSH reads `min_height` as the
+lowest height of an attack in metres (Likely: the patrol aircraft have 100, which matches
+historical low-level attack heights of 15–100 m only roughly) and `level_bomber` true as
+"attacks from its patrol height" (Likely from the name; the stock level bombers set it).
 
 110 bodies.
 
@@ -668,6 +671,19 @@ Embedded `unit_Ship` plus `Front_diveplane`, `Rear_diveplane`, `E_propulsion` (e
 #### `wpn_Cannon`
 
 Gun mount: embedded `obj_Turret`, `type` (0/1), `shell_speed` (50..1835), `recoil_time`, `recoil_dist`, `clip_size`, `reload_time`, `anm_reload`, `Range` (`range`, `angle`), `ammo_storage` slots `AP`, `HE`, `AA`, `SS` each (`shell` link, `amount`), `Fire` (`effect` link, tolerances, `barrel`, `Muzzles[].position`). 2146 of 2280 non-zero shell links resolve into one shell-library `.dat` whose nodes carry `amun_Shell`.
+
+How OpenSH reads it (`opensh-sim` `guns::data`; `documentation/simulation.md`, "Guns"):
+`type` 0 = surface gun, 1 = anti-aircraft (Likely: every flak mount of the boat library is 1,
+every deck gun 0); `shell_speed` = muzzle velocity m/s (Likely: 750 for the 8.8 cm, 835 for
+the 2 cm, both historical values); `recoil_time` = seconds between rounds within a clip and
+`reload_time` = seconds to reload a clip (Likely: the 8.8 cm has `clip_size` 1 and
+`reload_time` 4, about 15 rounds a minute, its historical rate; the 2 cm single 20 rounds,
+0.215 s, a 280 rounds/min cyclic rate); `Range.range` at `Range.angle` degrees = the
+maximum range (Likely: 14 175 m at 43° for the 8.8 cm); `ammo_storage` `amount` = rounds
+carried per kind (stock 8.8 cm: AP 120, HE 0, AA 40, SS 5); `obj_Turret.Traverse` `min`,
+`max`, `speed` = the training arc and rate (degrees, degrees per second, Likely).
+Library gun mounts live in `data/Library` (`GUNS_SUB.sim` for the boat guns, `guns.sim` for
+ships'); aircraft carry their own `wpn_Cannon` bodies in their unit `.sim`.
 
 1225 bodies.
 

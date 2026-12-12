@@ -48,6 +48,10 @@ const PERISCOPE_MARGIN: f64 = 0.5;
 const SUBMARINE_SILHOUETTE: f64 = 2.5;
 /// Visible height of a ship's silhouette as a share of its mast height.
 const SHIP_SILHOUETTE: f64 = 0.4;
+/// An aircraft's visual range is capped at its visual set's range (m; *data*: the
+/// `AI_Visual` set of `AI_Sensors.dat`, `MaxRange` 8000, which every stock aircraft's
+/// `.sns` links).
+pub const AIRCRAFT_VISUAL_RANGE: f64 = 8000.0;
 /// Largest loss of range at the roughest sea (sea state 9), before the waves factor.
 const WAVES_MAX_LOSS: f64 = 0.5;
 /// Largest loss of range for a target hidden by crests (crest height ≥ its visible
@@ -323,6 +327,7 @@ fn eye_height(
                 None
             }
         }
+        UnitKind::Aircraft => Some(body.position.y.max(1.0)),
         UnitKind::Torpedo => None,
     }
 }
@@ -460,7 +465,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         let info = &state.units[o];
         let body = &state.bodies[o];
+        let aircraft_observer = info.kind == UnitKind::Aircraft;
         let eye = match state.damage.hull(observer) {
+            _ if aircraft_observer && info.alive => Some(body.position.y.max(1.0)),
             Some(dims) if info.alive => eye_height(
                 info.kind,
                 body,
@@ -474,21 +481,39 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             let target = UnitId(t as u32);
             let tb = &state.bodies[t];
             let in_sight = eye.filter(|_| t != o).and_then(|eye| {
-                let dims = state.damage.hull(target)?;
-                let wave = state.physics.waves(target);
-                let (area, top, visible) = silhouette(
-                    state.units[t].kind,
-                    tb,
-                    &dims,
-                    body.position,
-                    cfg.aspect,
-                    &wave,
-                )?;
+                let (area, top, masking) = if state.units[t].kind == UnitKind::Aircraft {
+                    // An aircraft: its presented area at its height, never hidden by
+                    // crests.
+                    let ClassParams::Aircraft(p) =
+                        &state.classes[state.units[t].class.0 as usize].params
+                    else {
+                        return None;
+                    };
+                    if !state.units[t].alive {
+                        return None;
+                    }
+                    (p.presented_area(), tb.position.y.max(1.0), 1.0)
+                } else {
+                    let dims = state.damage.hull(target)?;
+                    let wave = state.physics.waves(target);
+                    let (area, top, visible) = silhouette(
+                        state.units[t].kind,
+                        tb,
+                        &dims,
+                        body.position,
+                        cfg.aspect,
+                        &wave,
+                    )?;
+                    (area, top, wave_masking(&cfg, hs, visible))
+                };
                 let d = tb.position - body.position;
                 let range = (d.x * d.x + d.z * d.z).sqrt();
-                let max = visual_range(&cfg, &env, eye, area, top, tb.speed)
-                    * wave_masking(&cfg, hs, visible)
+                let mut max = visual_range(&cfg, &env, eye, area, top, tb.speed)
+                    * masking
                     * lookouts.get(o).copied().unwrap_or(1.0);
+                if aircraft_observer {
+                    max = max.min(AIRCRAFT_VISUAL_RANGE);
+                }
                 detection_time(&cfg, range, max)
             });
             match in_sight {

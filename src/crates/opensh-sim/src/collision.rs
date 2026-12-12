@@ -100,7 +100,7 @@ fn shape(state: &SimState, id: UnitId) -> Option<Shape> {
                 true,
             )
         }
-        ClassParams::Torpedo(_) => return None,
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return None,
     };
     if length <= 0.0 || beam <= 0.0 || mass <= 0.0 {
         return None;

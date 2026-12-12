@@ -92,7 +92,7 @@ fn hull(state: &SimState, id: UnitId) -> Option<Hull> {
             }
             (p.ship.hull.length, p.ship.hull.beam, true)
         }
-        ClassParams::Torpedo(_) => return None,
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return None,
     };
     let f = body.forward();
     Some(Hull {

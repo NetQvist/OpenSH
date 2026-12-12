@@ -1,11 +1,12 @@
 //! One simulation tick in the fixed system order of ADR 0016:
-//! orders → AI (helmsmen, then escorts) → physics → weapons → ASW (depth charges) → damage →
-//! sensors → TDC → crew, then attention (reads the tick's events, changes no state).
+//! orders → AI (helmsmen, then escorts) → physics → aircraft → weapons → guns → ASW (depth
+//! charges, aircraft stores in the water) → damage → sensors → TDC → crew, then attention
+//! (reads the tick's events, changes no state).
 
 use crate::command::{Command, Order};
 use crate::event::SimEvent;
 use crate::state::SimState;
-use crate::{ai, asw, attention, crew, damage, physics, sensors, tdc, weapons};
+use crate::{ai, air, asw, attention, crew, damage, guns, physics, sensors, tdc, weapons};
 
 /// Advances `state` by one tick. `orders` are applied first (in the given order, then by
 /// the systems in order); events of the tick are appended to `events`.
@@ -17,6 +18,7 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
     asw::expand_orders(state, &mut all);
     crate::avoid::update(state, &mut all);
     crate::ram::update(state, &mut all);
+    guns::defer_dives(state, &mut all, events);
     for order in &all {
         if !state.units.get(order.unit.index()).is_some_and(|u| u.alive) {
             continue;
@@ -25,6 +27,7 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
         weapons::apply_order(state, *order, events);
         tdc::apply_order(state, *order, events);
         sensors::acoustic::apply_order(state, *order, events);
+        guns::apply_order(state, *order, events);
         if let Command::Crew(command) = order.command {
             // A refusal is recorded on the crew (`Crew::last_refusal()`), not an error.
             let _ = crew::apply_command(state, order.unit, command);
@@ -32,7 +35,9 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
     }
     physics::update(state, events);
     crate::collision::update(state, events);
+    air::update(state, events);
     weapons::update(state, events);
+    guns::update(state, events);
     asw::update(state, events);
     damage::update(state, events);
     sensors::update(state, events);

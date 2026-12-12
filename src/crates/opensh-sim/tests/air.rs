@@ -1,0 +1,276 @@
+//! Aircraft: patrol, detection of a surfaced boat, attack runs with depth charges, flak,
+//! fuel and return (synthetic scenarios, no data).
+
+use std::sync::Arc;
+
+use glam::DVec3;
+use opensh_sim::air::{AirMode, AirRoute, AirWaypoint, AircraftParams};
+use opensh_sim::guns::{FireMode, GunCommand, GunParams, GunStation};
+use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
+use opensh_sim::state::ClassParams;
+use opensh_sim::{
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
+};
+
+fn boat_class() -> UnitClass {
+    UnitClass {
+        name: "boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(SubmarineParams {
+            ship: ShipParams {
+                hull: HullDims {
+                    length: 67.1,
+                    beam: 6.2,
+                    draught: 4.8,
+                },
+                mass: 761.0e3,
+                propulsion: Propulsion {
+                    max_speed: 17.0 * KNOT,
+                    ..Propulsion::default()
+                },
+                ..ShipParams::default()
+            },
+            electric: Propulsion {
+                max_speed: 7.6 * KNOT,
+                ..Propulsion::default()
+            },
+            submerged_mass: 865.0e3,
+            ..SubmarineParams::default()
+        }),
+    }
+}
+
+fn plane_class(radius: f64) -> UnitClass {
+    UnitClass {
+        name: "plane".into(),
+        model: String::new(),
+        params: ClassParams::Aircraft(AircraftParams {
+            radius,
+            ..AircraftParams::stand_in_patrol()
+        }),
+    }
+}
+
+struct World {
+    state: SimState,
+    boat: UnitId,
+    plane: UnitId,
+    events: Vec<SimEvent>,
+}
+
+impl World {
+    /// A surfaced boat (Axis, the player) at the origin heading east at 10 kn and a patrol
+    /// aircraft (Allies) `range` m north at `height` heading south.
+    fn new(seed: u64, range: f64, height: f64, radius: f64) -> Self {
+        let mut state = SimState::new(seed);
+        let b = state.add_class(boat_class());
+        let p = state.add_class(plane_class(radius));
+        let boat = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            Side::Axis,
+            b,
+            true,
+            Body {
+                heading: 90f64.to_radians(),
+                speed: 10.0 * KNOT,
+                ..Body::default()
+            },
+        );
+        let plane = state.spawn(
+            "plane",
+            UnitKind::Aircraft,
+            Side::Allies,
+            p,
+            false,
+            Body {
+                position: DVec3::new(0.0, height, -range),
+                heading: std::f64::consts::PI,
+                speed: 60.0,
+                ..Body::default()
+            },
+        );
+        let mut w = World {
+            state,
+            boat,
+            plane,
+            events: Vec::new(),
+        };
+        w.order(Command::Speed(10.0 * KNOT));
+        w
+    }
+
+    fn order(&mut self, command: Command) {
+        step(
+            &mut self.state,
+            &[Order {
+                unit: self.boat,
+                command,
+            }],
+            &mut self.events,
+        );
+    }
+
+    fn run_until(&mut self, seconds: f64, f: impl Fn(&World) -> bool) -> Option<f64> {
+        let start = self.state.tick.seconds();
+        for _ in 0..(seconds * 20.0).round() as u64 {
+            step(&mut self.state, &[], &mut self.events);
+            if f(self) {
+                return Some(self.state.tick.seconds() - start);
+            }
+        }
+        None
+    }
+
+    fn count(&self, f: impl Fn(&SimEventKind) -> bool) -> usize {
+        self.events.iter().filter(|e| f(&e.kind)).count()
+    }
+
+    fn give_flak(&mut self) {
+        self.state
+            .guns
+            .set_mounts(self.boat, vec![Arc::new(GunParams::stand_in_flak())]);
+        for command in [
+            GunCommand::Man {
+                station: GunStation::Flak,
+                manned: true,
+            },
+            GunCommand::Mode {
+                station: GunStation::Flak,
+                mode: FireMode::FireAtWill,
+            },
+        ] {
+            self.order(Command::Guns(command));
+        }
+    }
+}
+
+#[test]
+fn patrol_aircraft_attacks_a_surfaced_boat_with_depth_charges() {
+    let mut w = World::new(7, 7000.0, 300.0, 1_000_000.0);
+    let plane = w.plane;
+    let t_attack = w.run_until(300.0, |w| {
+        w.count(
+            |k| matches!(k, SimEventKind::AircraftAttacking { aircraft, .. } if *aircraft == plane),
+        ) > 0
+    });
+    let t_attack = t_attack.expect("the aircraft sees the boat and attacks");
+    let t_drop = w
+        .run_until(300.0, |w| {
+            w.count(|k| matches!(k, SimEventKind::StoreReleased { .. })) > 0
+        })
+        .expect("releases a stick");
+    let boat = w.boat;
+    w.run_until(60.0, |_| false);
+    let released = w.count(|k| matches!(k, SimEventKind::StoreReleased { .. }));
+    let launched = w.count(|k| matches!(k, SimEventKind::DepthChargeLaunched { .. }));
+    let detonated = w.count(|k| matches!(k, SimEventKind::DepthChargeDetonated { .. }));
+    let damaged = w.count(|k| matches!(k, SimEventKind::Damaged { unit, .. } if *unit == boat));
+    eprintln!(
+        "attack after {t_attack:.0} s, first release {t_drop:.0} s later; {released} released, \
+         {launched} in the water, {detonated} detonated, {damaged} damage events, boat \
+         integrity {:.2}",
+        w.state.damage.integrity(boat)
+    );
+    assert!((2..=4).contains(&released), "{released}");
+    assert_eq!(launched, released);
+    assert_eq!(detonated, released);
+}
+
+#[test]
+fn deep_boat_is_not_attacked() {
+    let mut w = World::new(7, 7000.0, 300.0, 1_000_000.0);
+    w.order(Command::Depth(80.0));
+    w.run_until(60.0, |_| false);
+    w.events.clear();
+    w.run_until(300.0, |_| false);
+    assert_eq!(
+        w.count(|k| matches!(k, SimEventKind::StoreReleased { .. })),
+        0
+    );
+}
+
+#[test]
+fn flak_damages_or_downs_an_attacking_aircraft() {
+    let mut downed = 0;
+    let mut damaged = 0;
+    let runs = 10;
+    for seed in 0..runs {
+        let mut w = World::new(seed, 6000.0, 300.0, 1_000_000.0);
+        w.give_flak();
+        let plane = w.plane;
+        w.run_until(400.0, |w| !w.state.units[plane.index()].alive);
+        let fired = w.count(|k| matches!(k, SimEventKind::GunFired { .. }));
+        assert!(fired > 0, "flak fires");
+        damaged += usize::from(
+            w.count(|k| matches!(k, SimEventKind::AircraftDamaged { unit, .. } if *unit == plane))
+                > 0,
+        );
+        downed += usize::from(
+            w.count(
+                |k| matches!(k, SimEventKind::AircraftDestroyed { unit, .. } if *unit == plane),
+            ) > 0,
+        );
+    }
+    eprintln!("flak: {damaged}/{runs} aircraft hit, {downed}/{runs} shot down");
+    assert!(damaged > 0);
+}
+
+#[test]
+fn aircraft_returns_and_lands_when_fuel_runs_low() {
+    // 60 km radius of action: little time on patrol, then home.
+    let mut w = World::new(3, 50_000.0, 300.0, 60_000.0);
+    w.state.air.set_route(
+        w.plane,
+        AirRoute {
+            waypoints: vec![AirWaypoint {
+                position: DVec3::new(30_000.0, 300.0, -50_000.0),
+                speed: None,
+                jump: None,
+            }],
+            remove_at_end: false,
+        },
+    );
+    w.state
+        .air
+        .set_base(w.plane, DVec3::new(0.0, 0.0, -80_000.0));
+    let plane = w.plane;
+    let t = w.run_until(3600.0, |w| {
+        w.count(|k| matches!(k, SimEventKind::AircraftLanded { unit, .. } if *unit == plane)) > 0
+    });
+    assert!(t.is_some(), "lands");
+    assert_eq!(
+        w.state.air.view(plane).map(|v| v.mode),
+        Some(AirMode::Landed)
+    );
+    assert!(w.state.units[plane.index()].removed);
+}
+
+#[test]
+fn diving_with_gun_crews_on_deck_waits_for_them() {
+    let mut w = World::new(5, 60_000.0, 300.0, 1_000_000.0);
+    w.give_flak();
+    w.order(Command::CrashDive);
+    let clearing = w.events.iter().find_map(|e| match e.kind {
+        SimEventKind::DeckClearing { seconds, .. } => Some(seconds),
+        _ => None,
+    });
+    assert_eq!(clearing, Some(opensh_sim::guns::FLAK_CLEAR));
+    let boat = w.boat;
+    // Still on the surface just before the crews are below, then diving.
+    w.run_until(opensh_sim::guns::FLAK_CLEAR - 1.0, |_| false);
+    assert!(w.state.bodies[boat.index()].depth() < 1.0);
+    w.run_until(60.0, |_| false);
+    assert!(w.state.bodies[boat.index()].depth() > 5.0);
+}
+
+#[test]
+fn deterministic() {
+    let run = || {
+        let mut w = World::new(11, 6000.0, 300.0, 1_000_000.0);
+        w.give_flak();
+        w.run_until(200.0, |_| false);
+        w.events
+    };
+    assert_eq!(run(), run());
+}

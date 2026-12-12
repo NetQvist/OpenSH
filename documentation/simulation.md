@@ -27,7 +27,7 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Headings | Compass radians: 0 = north, π/2 = east; positive turn rate and rudder = to starboard. |
 | State | `SimState`: unit registry, `bodies` (kinematics), one table per system, dense by `UnitId`. Units are never removed (`alive = false`). |
 | Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
-| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → physics → collisions → weapons → ASW (depth charges) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
+| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → ramming → dive deferral for gun crews on deck (`guns::defer_dives`) → orders applied → physics → collisions → aircraft (`air`) → weapons → guns → ASW (depth charges, aircraft stores in the water) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
 | Realism | `SimState::realism` (`realism::Realism`, the 17 switches of `GameplaySettings.cfg`; default and mission default = the data's `[Normal]` preset: limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes; stock 29 %, OAE 32 %, GWX 36 %). Set with `SimState::set_realism`: the TDC takes manual targeting, physics limited batteries (off: no drain); the rest (map contact updates, cameras, noise meter, officer assist) is for the game, shown as `PlayerView::realism`. `RealismSettings::load` gives the four presets and the percentage weights. |
 | Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`. `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`; per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
@@ -36,6 +36,9 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 
 ## Who moves what
 - `physics`: ships and submarines (engines, rudder, speed, turning, depth, diving, pitch/roll).
+- `air`: aircraft (flight, patrols, attack runs) and the stores they drop until they reach
+  the water.
+- `guns`: gun mounts and the shells in flight.
 - `weapons`: torpedoes (run, depth keeping, range, hit tests against hulls).
 - `damage`: reacts to hit events; hull integrity, flooding, sinking (it may drive the
   sinking motion of a wreck through `bodies`).
@@ -50,7 +53,7 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units.
 
 - **Names.** `.mis` `Class=` values are class ids: the unit cfg's `[Unit] ClassName`, not
   the folder name. `UnitCatalog::build(vfs)` scans `data/Sea/*/` (ships) and
-  `data/Submarine/*/` (submarines), one cfg per folder (`<Folder>.cfg` first). `find`
+  `data/Submarine/*/` (submarines) and `data/Air/*/` (aircraft, see "Aircraft"), one cfg per folder (`<Folder>.cfg` first). `find`
   matches the class id, then the folder name (both case-insensitive); `resolve` also
   follows a roster alias (`data/Roster/*/*/<name>.cfg` → its `[UnitClass] ClassName`).
   `load_unit_class(vfs, name)` takes a folder name directly, else builds a catalog per call;
@@ -85,9 +88,9 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units.
   their own IXD2 `.sim` (19.3 / 7.0 and 19.3 / 6.9): a copied `.sim`, so the IXD2 runs at
   19.3 / 6.9 kt. Every other boat of the three sets is within 0.3 kt. Some mod AI-only boats
   have no submerged speed in either file (0 kt submerged).
-- Real-data group `real_units` (`tests/real_units.rs`): every unit loads — stock 64
-  (56 ships, 8 submarines), OAE 222 (200 / 22), GWX 209 (186 / 23), 0 failures, all with a
-  model; 7 / 7 / 10 without power data (default time constant). Stock VIIC: 17.0 / 7.6 kt,
+- Real-data group `real_units` (`tests/real_units.rs`): every unit loads — stock 77
+  (56 ships, 8 submarines, 13 aircraft), OAE 254 (200 / 22 / 32), GWX 278 (186 / 23 / 69),
+  0 failures, all with a model; 7 / 7 / 10 without power data (default time constant). Stock VIIC: 17.0 / 7.6 kt,
   67.4 × 5.3 × 4.8 m, 761 / 865 t, 2386 / 559 kW, depths 5.8 / 12 / 10 / 70 / 300 m.
 
 ## Physics
@@ -812,7 +815,7 @@ Module `mission` (`src/crates/opensh-sim/src/mission/`; format: `notes/formats/m
 | Parse | `mission::mis::parse(bytes)` on the shared INI dialect (line comments only). Keeps `[Mission]` (date, time, weather, title), `[Group N]` + `[Group N.Unit M]`, `[Unit N]`, their waypoints and `[Objective N]`. Random groups, ordnance, map zones/notes, triggers and events are only counted (`LoadReport::ignored_sections`). Never panics; a unit without class or position is dropped and counted (`malformed`). |
 | Origin | The player's start (`Commander=1`), else the first unit, else 0 E / 0 N, at sea level. `Scenario::origin_lat_lon` is its latitude/longitude. |
 | Frame | `mission_frame_position(origin, Long, Lat, Height)` = `origin.delta_to(WorldPos::from_mission(..))` (`opensh-core::coords`, ADR 0014): map metres, wrapped across the date line, `y` = height. |
-| Units | Type 0..199 ship, 200..299 submarine; other types (aircraft, land, ordnance) are skipped (`unsupported`). Skipped as well: mission date outside `GameEntryDate`..`GameExitDate` (`out_of_service`), `DelayMin > 0` (`delayed`; spawn events not supported). Classes come from `data::UnitCatalog` (built once per load; `load_mission_with` shares one), cached per class name; a class that fails to load skips its units with one warning (`missing_classes`). The class decides ship or submarine. Submarine classes get their torpedo fit for the mission year (`weapons::load_submarine_fit`, registered before the first spawn; missing fit: warning, no tubes). |
+| Units | Type 0..199 ship, 200..299 submarine, 300..305 aircraft (routes in `air`, see Aircraft); other types (land, ordnance) are skipped (`unsupported`), type 406 units become air bases. Skipped as well: mission date outside `GameEntryDate`..`GameExitDate` (`out_of_service`), `DelayMin > 0` (`delayed`; spawn events not supported). Classes come from `data::UnitCatalog` (built once per load; `load_mission_with` shares one), cached per class name; a class that fails to load skips its units with one warning (`missing_classes`). The class decides ship or submarine. Submarine classes get their torpedo fit for the mission year (`weapons::load_submarine_fit`, registered before the first spawn; missing fit: warning, no tubes). |
 | Spawn | Position as above, heading from `Heading` (degrees), speed from `Speed` (knots), side 0 neutral / 1 Allies / 2 Axis. The first commander submarine is the player and gets no helmsman. |
 | AI | Every other unit gets a `Route`: its waypoints (map metres → frame), speeds per waypoint (knots → m/s; `Speed=0` keeps the current speed *(guess; 10 of 500 stock ship waypoints)*), `Loop` = 0-based waypoint index jumped to with `LoopProbability` % (stock: every `Loop` is 0, 42/42; GWX 81/98), hold course at the end. A group member without waypoints follows the command unit's path shifted by its start offset (keeps station). Submarines below the surface get a depth order (`-Height`). |
 | Time | `Year`..`Minute` taken as UTC (local vs UTC not known). |
@@ -842,9 +845,10 @@ Not applied yet: `RandStartRadius` and waypoint `Radius` (units unknown), `Delet
 intervals, formations of random groups. Objectives are parsed but not evaluated.
 
 Real data (`tests/real_missions.rs`, release): every single mission loads. Stock 20 missions,
-322 units spawned, 36 skipped (30 aircraft/land, 6 out of service), 8 s; OAE 7 / 134 / 6,
-3 s; GWX 153 / 2758 / 270 (221 unsupported type, 40 units of 14 classes not found, 9 out of
-service), 61 s. Most of the time is VFS listing in the class and fit loaders.
+344 units spawned (aircraft included), 14 skipped (6 out of service, 8 delayed); OAE 7 / 137
+/ 3; GWX 153 / 2959 / 69 (40 units of 14 classes not found, 9 out of service, 20 delayed),
+12.5 s. The gun and air libraries load once per `UnitCatalog`
+(`UnitCatalog::combat_libraries`) and gun fits once per class per mission.
 
 ### Slice scenario
 `slice_scenario(vfs, seed)`: origin 50 N 20 W, 1941-06-01 12:00 UTC; finished like a mission
@@ -921,6 +925,105 @@ stopped boat 900 m on its starboard bow turns and hits it after 252 s; a neutral
 and a boat 3 km off are left alone; when the boat dives, the merchant gives up and comes
 back to its course. Open: escorts already ram through `asw`; whether the original's
 merchants ram at all and from what range is to be observed.
+
+## Aircraft
+
+Module `air` (`src/crates/opensh-sim/src/air/`; data notes `notes/content/units.md` "Air",
+`notes/formats/sim.md` `cmdr_AIAirplane`; history `notes/manual/enemy-threats.md`).
+Aircraft are units (`UnitKind::Aircraft`, `ClassParams::Aircraft(AircraftParams)`,
+`ShipCategory::Other`) that `air` moves (not physics); `Body::position.y` is the height. No
+hull: damage, collisions, sonar, hydrophones and torpedoes ignore them. `AirState` (in
+`state.air`) holds one row per unit, the stores in the air and the scenario's air bases.
+
+| Item | Rule |
+|------|------|
+| Class data | cfg `MaxSpeed`/`MinSpeed` (knots; unit Unknown), `MaxRadius` (km), `Length`, `Width` (span), `UnitType`; `.sim` `cmdr_AIAirplane` `min_height`, `level_bomber`; `.zon` largest `Hit_Points` *(data: Catalina 50)*; cfg `[Loadout N]` + `.eqp` pylons (`B01`..) = stores per loadout; `.sns` `R01` dated radars. Cruise speed = 0.7 × max *(historical: patrol aircraft cruised at 60–75 % of top speed)*; presented area = 0.3 × length × span *(guess)*. |
+| Missions | `.mis` `Type` 300..305 spawn aircraft at the unit's `Height` and `Speed`; waypoints keep their `Height`, `Speed` (knots, 0 = keep) and `Loop` jumps; `DeleteOnLastWaypoint` lands the aircraft at its last waypoint. `Type` 406 units are air bases (`mission::AIR_BASE_TYPE`; reading Likely). The mission `Loadout` key is not read yet (`MisUnit` has no field): every aircraft carries its class's first loadout with depth charges or bombs. |
+| Flight | `air::flight::fly`: turn at a bank angle (patrol 30°, attack 45° *(guess)*; rate g·tan φ / v), roll 20°/s, climb 5 m/s, descend 12 m/s, accelerate 1.5 m/s² *(guesses, typical of the era's twin-engined aircraft)*, speed between the class's min and max. |
+| Patrol | The route's waypoints, then an expanding-square search from the last point (legs 10, 10, 20, 20, 30 km ... *(guess)*, 16 legs, repeated). |
+| Fuel | Full = 2 × radius of action; at the start the distance from the base is counted as flown. Burn = distance × max(1, (v / cruise)²). Home when fuel ≤ 1.15 × distance to base + min(50 km, 5 % of the full range) or damage ≥ 50 % *(guesses)*. Base = nearest same-side air base; without one, a point half the radius of action back along the spawn heading *(guess)*. Within 1.5 km of the base it lands (`AircraftLanded { ditched: false }`, removed); empty tanks at sea: `ditched: true`. |
+| Detection | Eyes: the visual model with the aircraft's height as eye height, capped at the `AI_Visual` set's 8000 m *(data)*. Radar: the class's `.sns` set on the date (`AI_Sensors.dat` `MaxRange`, `MinSurface` *(data: ASV I 8 km / 1.5 m², III 12 km / 0.3, VII 16 km / 0.03)*). Echo = surfaced length × 2.5 m, snorkel 0.5 m², periscope 0.1 m² *(guesses)*; seen if echo ≥ `MinSurface`, out to max range × min(1, (echo / (16 × MinSurface))^¼) *(radar equation shape, guess)* and the radar horizon 4120 (√h + √h_target); detection builds over 5 s × (1 + r / r_max) *(guess)*. |
+| Attack | Once a second, while it has stores: a held, hostile, attackable boat within 20 km *(guess)* → `AircraftAttacking`; without stores it goes home (guns alone do not make an attack, *guess*). Attackable: surfaced or at periscope depth, or dived less than 30 s ago *(historical: aircraft attacked the swirl of a boat that had just dived)*. Approach at max speed to the lead point at the attack height (patrol height for level bombers, else max(`min_height`, 15 m)); within 3 km, lined up within 30°, a run: stick of min(4, left) stores *(historical: 4–6 per stick)* 18 m apart *(historical)*; release when the impact point (fall time √(2h/g), the aircraft's velocity) is half a stick short of the target plus an along error σ = 30 m + 0.2 × h, across σ = 20 m *(guesses)*; more than 60 m off across: break off and come round. Breakaway to 3 km, then again until the stores are gone, then home. |
+| Stores | Fall under gravity from the release velocity. A contact-fused bomb that lands on a hull explodes there (`StoreHit`, `Explosion` at 0.5 m height); anything else becomes a depth charge of `asw` at its depth ± precision (`AirDepthCharge` *(data: depth 10 m, ± 5, fall 5 m/s, impulse 1000)*), so the damage model's shock path applies. `AirLibrary::load` reads `amun_Bomb`/embedded `amun_DepthCharge` from `data/Library` (`Bombs.sim`). |
+| Damage | Shells: `effect` (the `AmmoDamageInfo` scale) per hit against the class's hit points; health 0 → `AircraftDestroyed`, falls (`AircraftCrashed` at the sea). |
+| Guns | Aircraft guns (own `.sim` `wpn_Cannon`) fire at the boat under attack within 1200 m *(guess)* during the approach and run, with 10 × a steady mount's dispersion and no hits below the water line (see Guns). |
+
+Outputs: `air.view(id)` / `air.views()` → `AircraftView { mode, phase, target, stores, fuel,
+health, radar }`; `air.stores_in_air()` (`FallingStore`: position, velocity, params) for the
+renderer; `UnitView` of an aircraft carries `integrity` = its health. Events:
+`AircraftAttacking`, `StoreReleased`, `StoreHit`, `AircraftDamaged`, `AircraftDestroyed`,
+`AircraftCrashed`, `AircraftLanded`, plus `asw`'s `DepthChargeLaunched`/`Detonated`. An
+aircraft's attack on the player raises attention (`EnemyContact`).
+
+Setup: `mission::finish_scenario` and `spawn_group` call `guns::equip`, `asw::equip`,
+`air::equip` (stores and radars for the date). Tests may set `air.set_route`, `set_base`,
+`set_stores`, `set_radar`.
+
+Numbers. Synthetic (`tests/air.rs`, stand-in patrol aircraft, 300 m, 7 km from a boat
+steaming at 10 kn): attack after 10 s, first release 65 s later, 4 charges in a stick, all
+detonate. Real data (`tests/real_combat.rs`, group `real_combat`): stock 13 aircraft classes
+(all with bombs or depth charges, 5 with dated radars), OAE 32, GWX 69; stores stock 4 /
+OAE 12 / GWX 15; stock missions spawn 22 aircraft (Malta's 8 all airborne after a minute),
+OAE 3, GWX 201; no stock single mission has a type-406 air base. Stock Sunderland (8 depth
+charges, ASV) from 12 km against a surfaced, non-evading crew-less Type VIIC at 10 kn,
+1942-07, 20 seeds: attacked in 20/20 (contact at 76 s); boat sunk 11/20 by the charges
+alone, 10/20 with the aircraft's guns strafing; with the boat's two 2 cm fighting back the
+aircraft is hit in 20/20 and shot down in 4/20. Historical comparison (order of magnitude,
+`notes/manual/enemy-threats.md` and general history): a boat caught on the surface by a
+well-flown depth-charge attack was often sunk or badly damaged (roughly a third to a half
+of such attacks in 1943); boats that fought it out with flak shot down roughly one aircraft
+in five to ten attacks.
+
+To measure in the original: aircraft patrol pattern and heights, radar and visual detection
+ranges against a surfaced and a snorkelling boat, attack height and stick size, how long
+after a dive an aircraft still attacks, whether aircraft strafe, flak hit rates.
+
+## Guns
+
+Module `guns` (`src/crates/opensh-sim/src/guns/`; data notes `notes/formats/sim.md`
+`wpn_Cannon`, `notes/formats/zon.md` `AmmoDamageInfo`; manual
+`notes/manual/deck-and-flak-guns.md`). `GunState` (in `state.guns`) holds each unit's
+mounts and the shells in flight; `GunLibrary::load(vfs)` reads every library `wpn_Cannon`,
+`amun_Shell` and `AmmoDamageInfo` of `data/Library`; `guns::equip(vfs, state, date)` fits
+every unit from its `.eqp` links on the date plus its own `.sim` guns.
+
+| Item | Rule |
+|------|------|
+| Mount data | `type` 0 surface / 1 anti-aircraft; `shell_speed`; `recoil_time` = between rounds of a clip, `clip_size`, `reload_time` = between clips (a clip of 1: the reload is the round time) *(data: 8.8 cm 4 s, 2 cm 20 rounds at 0.215 s + 5.5 s)*; `Range` at `angle`; traverse arc and speed; `ammo_storage` AP / HE / AA / SS rounds *(data: 8.8 cm 120 / 0 / 40 / 5)*. Without data: stand-ins (`GunParams::stand_in_*`). |
+| Ballistics | Quadratic drag k fitted per gun so the range at the data's angle equals the data's range (`RangeTable`, 0.25° steps); time of flight and descent angle by range *(physics; 8.8 cm: 2 km in about 3 s)*. |
+| Stations | Boats: deck and flak (crew compartments of the same names). Usable only surfaced, below sea state 4 (`crew::model::ROUGH_SEA_STATE`; manual: guns only in moderate seas), manned (crew model: efficiency > 0; without a crew model the `Man` order's flag), no dive pending. Ships: always manned; aircraft: always. |
+| Orders | `Command::Guns(GunCommand)`: `Man { station, manned }` (with a crew = the crew order `Man`/`ToQuarters`), `Target { station, target }`, `Mode { station, Hold / FireAtWill }`, `Ammo { station, kind }`. The player's boat starts on Hold; AI units fire at will. |
+| Targets | Ordered target first (any ship, surfaced boat or, for flak, aircraft); fire at will: flak → nearest held hostile aircraft within 2.5 km *(guess)*; player deck gun → nearest held hostile ship within 5 km *(guess)*; AI surface guns → held surfaced hostile boats within 8 km *(guess)*; AI ships' AA guns also at a surfaced boat within 2 km *(guess)*. Inside the mount's training arc. Ammunition: the ordered kind, else HE → AP → AA against ships, AA → HE → AP against aircraft. |
+| Laying | On a new target: training time (arc / traverse speed) + 5 s *(guess)*, a range estimate error σ = 5 % of the range *(guess)* that halves with every round (spotting the fall of shot). Rate × crew efficiency (at least ¼). |
+| Surface fire | Errors: across σ = r (0.002 + 0.001 × sea state) + 0.1 × crossing travel in flight; along σ = r (0.005 + 0.003 × sea state) *(guesses)*; both ÷ crew factor. Height at the target = 0.5 m aim + along error × tan descent. Hit if within the presented half width (aspect-weighted length/beam) and between 1 m below the waterline and the top (ships 0.4 × hull height; boats casing 1.3 m, tower 4.7 m within ±4 m *(historical)*); else a splash where the round meets the water. The fate is drawn when fired and applied at the arrival tick (`Shell.impact`). |
+| Hits | Charge = effect (uniform MinEF..MaxEF) × reference charge / 150 *(the data's torpedo effect mean, so one torpedo = 150)*; hole diameter = `MinRadius` *(guess: 8.8 cm HE 0.79 m², AP 0.20 m², a torpedo's 20–40 m²)*. Ships: structure damage = 0.1 × charge (`damage::SHELL_STRUCTURE`, *guess, tuned so a small merchant takes 50–70 hits*) plus a breach at the hit point if at or below the waterline band; boats: 0.1 × charge to the hull, the compartment at the hit (and its systems) the full charge below the water line and 0.1 × above it (casing, tower), a leak only below the water line, and a chance of 0.15 × effect / 5 *(guess)* to wound a man on the bridge or at the guns. Aircraft rounds hit only above the water. |
+| Air fire | Hit probability = 1 − exp(−a²/2σ²), a = √(area/π) (+ half the round's `MaxRadius` for AA rounds), σ = d (0.05 + 0.001 × sea state) + 0.25 × crossing travel in flight *(guesses; a few per cent of rounds hit at 1 km, historical order of magnitude for hand-trained light flak)*, ÷ crew factor; hit → `air::hit` with the round's effect. Misses burst in the air near the aircraft. |
+| Diving | A dive order (`Depth` below the surface, `CrashDive`) with men at a station waits 15 s (deck gun), 8 s (flak), 20 s (both) *(guesses; historical crash dives took 25–40 s, longer with gun crews on deck)*: guns stop, the crews go below (`DeckClearing { unit, seconds }`), then the order is given. |
+
+Outputs: `guns.mounts(id)` (`Mount`: gun, station, rounds per slot, `target()`, `fired`),
+`guns::station_views(state, id)` → `StationView { station, guns, manned, ready, mode,
+target, ammo, rounds, firing }` for the gun page; `guns.shells` (`Shell`: origin, end,
+fired/impact ticks, outcome) for tracers and splashes; `guns.clearing(id, tick)`. Events:
+`GunFired { unit, mount, position, target, time }`, `ShellHit { shooter, target, position }`,
+`ShellBurst { position, air }`, `DeckClearing`. The crew's guns-firing flags
+(`Crew::set_guns_firing`) follow the player's stations.
+
+Numbers. Synthetic (`tests/guns.rs`): stand-in 8.8 cm against a stopped 78 m merchant
+(2300 t) broadside at 1.5 km: 52–71 rounds, nearly all hits, sunk after 3.5–5 min; a 4-inch
+on a stand-in escort against a stopped surfaced boat at 3 km: 14 hits in 62 rounds (23 %).
+Real data (`real_combat`): stock Type VIIC 8.8 cm (750 m/s, 2 km in 2.9 s, a round every
+4 s, AP 120 / AA 40 / star 5 rounds, no HE in the stock fit) against the stock C2 freighter
+(`KLS`, 140 m, 6200 t) stopped broadside: at 1.5 km all 160 rounds fired and hit, sunk after
+31–40 min (it settles after the last round); at 3 km 135–142 hits of 160, sunk after
+11–15 min (more hits low on the hull at the steeper fall). Historical: a 8.8 cm gun action
+against a lone merchant of 2000–6000 GRT took some 30–150 rounds and often an hour or
+more, and was sometimes finished with a torpedo. The 1942 Type VIIC fit loads in all three
+sets (8.8 cm plus two 2 cm). Stock missions: 278 of 344 units carry guns, OAE 107 / 137,
+GWX 2472 / 2959.
+
+To measure in the original: rate of fire of the deck gun and flak with a normal crew, hit
+rates by range and sea state, how many hits sink a merchant, damage of shell hits to the
+boat, the time gun crews need before a dive.
 
 ## Escorts and depth charges
 

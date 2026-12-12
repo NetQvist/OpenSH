@@ -156,7 +156,7 @@ impl PhysicsState {
         row.waves.response = match &class.params {
             ClassParams::Ship(p) => Some(HullResponse::for_ship(p, false)),
             ClassParams::Submarine(p) => Some(HullResponse::for_ship(&p.ship, true)),
-            ClassParams::Torpedo(_) => None,
+            ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => None,
         };
         self.rows.push(row);
     }
@@ -302,7 +302,8 @@ pub fn apply_order(state: &mut SimState, order: Order) {
         | Command::Tdc(_)
         | Command::SilentRunning(_)
         | Command::SonarPing { .. }
-        | Command::Crew(_) => {}
+        | Command::Crew(_)
+        | Command::Guns(_) => {}
     }
 }
 
@@ -313,7 +314,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let clock = waves::SeaClock::new(&state.sea, state.tick);
     for i in 0..state.units.len() {
         let info = &state.units[i];
-        if !info.alive || info.kind == UnitKind::Torpedo {
+        if !info.alive || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
             continue;
         }
         let class = &state.classes[info.class.0 as usize];
@@ -370,7 +371,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     }
                 }
             }
-            ClassParams::Torpedo(_) => {}
+            ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => {}
         }
     }
 }

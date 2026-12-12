@@ -489,7 +489,7 @@ fn real_sea_slice_classes() {
         let r = match &c.params {
             ClassParams::Ship(p) => HullResponse::for_ship(p, false),
             ClassParams::Submarine(p) => HullResponse::for_ship(&p.ship, true),
-            ClassParams::Torpedo(_) => unreachable!(),
+            ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => unreachable!(),
         };
         eprintln!("{}: periods {:.1?} s, GM {:.2} m", c.name, r.periods, r.gm);
     }

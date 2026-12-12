@@ -8,7 +8,7 @@
 use glam::DVec3;
 
 use crate::time::Tick;
-use crate::{ai, asw, crew, damage, physics, realism, sea, sensors, tdc, weapons};
+use crate::{ai, air, asw, crew, damage, guns, physics, realism, sea, sensors, tdc, weapons};
 
 /// A unit's index in every table (spawn order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -34,6 +34,8 @@ pub enum UnitKind {
     Ship,
     /// A running torpedo.
     Torpedo,
+    /// An aircraft (`air`); `Body::position.y` is its altitude above the sea.
+    Aircraft,
 }
 
 /// Which side a unit fights for.
@@ -67,6 +69,8 @@ pub enum ClassParams {
     Submarine(physics::SubmarineParams),
     /// Torpedo.
     Torpedo(weapons::TorpedoParams),
+    /// Aircraft (`air`).
+    Aircraft(air::AircraftParams),
 }
 
 /// What kind of vessel a class is, for the recognition manual, maps and messages (from the
@@ -95,12 +99,14 @@ impl UnitClass {
         }
     }
 
-    /// Hull length and beam in metres from the class data (0 for torpedoes).
+    /// Hull length and beam in metres from the class data (0 for torpedoes; an aircraft's
+    /// fuselage length and wing span).
     pub fn length_beam(&self) -> (f64, f64) {
         match &self.params {
             ClassParams::Ship(p) => (p.hull.length, p.hull.beam),
             ClassParams::Submarine(p) => (p.ship.hull.length, p.ship.hull.beam),
             ClassParams::Torpedo(_) => (0.0, 0.0),
+            ClassParams::Aircraft(p) => (p.length, p.span),
         }
     }
 }
@@ -202,6 +208,10 @@ pub struct SimState {
     pub ram: crate::ram::RamState,
     /// Hull pairs in contact (`collision`).
     pub collisions: crate::collision::Contacts,
+    /// Aircraft: flight, patrols, attacks, stores falling (`air`).
+    pub air: air::AirState,
+    /// Guns on every unit and the shells in flight (`guns`).
+    pub guns: guns::GunState,
 }
 
 impl SimState {
@@ -287,6 +297,8 @@ impl SimState {
         self.ai.on_spawn(id, &class);
         self.asw.on_spawn(id, &class);
         self.crew.on_spawn(id, &class);
+        self.air.on_spawn(id, &class, &body);
+        self.guns.on_spawn(id, &class);
         id
     }
 

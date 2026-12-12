@@ -296,12 +296,13 @@ pub struct HullProfile {
 }
 
 impl HullProfile {
-    /// The profile of a class; `None` for torpedoes (not damageable, not visible).
+    /// The profile of a class; `None` for torpedoes (not damageable, not visible) and aircraft
+    /// (their damage is `air`'s).
     pub fn for_class(class: &UnitClass) -> Option<HullProfile> {
         let (ship, submarine) = match &class.params {
             ClassParams::Ship(p) => (p, false),
             ClassParams::Submarine(p) => (&p.ship, true),
-            ClassParams::Torpedo(_) => return None,
+            ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return None,
         };
         let h = ship.hull;
         Some(HullProfile {
@@ -911,6 +912,119 @@ pub(crate) fn collision_hit(
     apply_hit(state, &hit, 0xC0_0000 + salt);
     events.push(SimEvent {
         tick: state.tick,
+        kind: SimEventKind::Damaged {
+            unit,
+            integrity: state.damage.integrity(unit),
+        },
+    });
+}
+
+/// Share of a shell's charge that counts against a surface ship's hull girder: a shell
+/// bursts in the side plating or the superstructure, not under the keel as a torpedo does.
+/// *Guess.*
+pub const SHELL_STRUCTURE: f64 = 0.1;
+
+/// A shell hit (`guns`): `charge` on the damage model's scale (the `AmmoDamageInfo`
+/// effect × `REFERENCE_CHARGE / guns::data::TORPEDO_EFFECT`), a hole of `hole_area` m² at
+/// `position` if it is within [`BREACH_MAX_HEIGHT`] of the sea, no critical roll and no
+/// girder rule. Ships take [`SHELL_STRUCTURE`] of the charge as structural damage; so do
+/// submarines, whose compartment at the hit takes the charge as zone and system damage
+/// (all of it below the water line, [`SHELL_STRUCTURE`] of it above); a boat's hole becomes a leak only below the water line (above it the round
+/// strikes the free-flooding casing or the tower; `DISCHARGE · A · √(2g·max(depth, 1 m))`,
+/// *Torricelli; the 1 m floor a guess*). Emits `Damaged`.
+pub(crate) fn shell_hit(
+    state: &mut SimState,
+    unit: UnitId,
+    position: DVec3,
+    charge: f64,
+    hole_area: f64,
+    events: &mut Vec<SimEvent>,
+) {
+    let i = unit.index();
+    if !state.units.get(i).is_some_and(|u| u.alive) || charge <= 0.0 {
+        return;
+    }
+    let Some(hull) = state.damage.rows[i].hull else {
+        return;
+    };
+    let tick = state.tick;
+    let body = state.bodies[i];
+    let (_, along, across) = hull_relation(&body, &hull.dims, position);
+    let row = &mut state.damage.rows[i];
+    if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
+        row.damage += charge * SHELL_STRUCTURE;
+        if position.y <= BREACH_MAX_HEIGHT && hole_area > 0.0 {
+            let half = (hole_area / std::f64::consts::PI).sqrt();
+            let height = position.y - body.position.y + m.draft;
+            flood.breach(&m, along, half, hole_area, height, across);
+        }
+        if row.damage >= hull.hit_points && !row.broken {
+            row.broken = true;
+            row.damage = hull.hit_points;
+            flood.break_hull(&m, along);
+        }
+    } else {
+        row.damage += charge * SHELL_STRUCTURE;
+        let seg = hull.dims.length / hull.compartments as f64;
+        let c = (((along + hull.dims.length / 2.0) / seg).floor() as isize)
+            .clamp(0, hull.compartments as isize - 1) as usize;
+        // Above the water line the round strikes the casing or the tower: light structure
+        // in front of the pressure hull.
+        let inner = if position.y < 0.0 {
+            charge
+        } else {
+            charge * SHELL_STRUCTURE
+        };
+        if hull.submarine {
+            row.zone_damage[c] += inner;
+            let zone = &BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)];
+            if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
+                row.destroyed[c] = true;
+                row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::CompartmentDestroyed {
+                        unit,
+                        compartment: c as u8,
+                    },
+                });
+            }
+            for (k, (system, home, hp)) in BOAT_SYSTEMS.iter().enumerate() {
+                if *home != c || row.systems[k] >= hp * ZONE_HP_SCALE {
+                    continue;
+                }
+                row.systems[k] = (row.systems[k] + inner).min(hp * ZONE_HP_SCALE);
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::SystemDamaged {
+                        unit,
+                        system: *system,
+                        health: 1.0 - row.systems[k] / (hp * ZONE_HP_SCALE),
+                    },
+                });
+            }
+        }
+        if position.y < 0.0 && hole_area > 0.0 {
+            let head = (-position.y).max(1.0);
+            row.leak[c] += ship::DISCHARGE * hole_area * (2.0 * 9.81 * head).sqrt();
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::Leak {
+                    unit,
+                    compartment: c as u8,
+                },
+            });
+        }
+        if row.damage >= hull.hit_points && !row.broken {
+            row.broken = true;
+            row.damage = hull.hit_points;
+            for k in 0..hull.compartments {
+                row.inflow[k] += row.capacity[k] / BROKEN_FILL_TIME;
+            }
+        }
+    }
+    events.push(SimEvent {
+        tick,
         kind: SimEventKind::Damaged {
             unit,
             integrity: state.damage.integrity(unit),

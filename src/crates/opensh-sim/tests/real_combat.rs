@@ -1,0 +1,438 @@
+//! Real-data tests for aircraft and guns (ADR 0004): every aircraft class loads, the gun
+//! library and unit gun fits load, missions spawn their aircraft, and two stock scenarios:
+//! a surfaced Type VIIC attacked by a patrol aircraft, and a deck-gun action against a lone
+//! merchant. Ignored by default; run from `src/` with
+//! `cargo test -p opensh-sim --release --test real_combat -- --ignored --nocapture`.
+
+use std::path::{Path, PathBuf};
+
+use glam::DVec3;
+use opensh_sim::air::{self, AirLibrary, AircraftParams};
+use opensh_sim::data::UnitCatalog;
+use opensh_sim::guns::{self, FireMode, GunCommand, GunLibrary, GunRole, GunStation};
+use opensh_sim::mission::{self, SLICE_MERCHANT_CLASS, SLICE_PLAYER_CLASS};
+use opensh_sim::physics::KNOT;
+use opensh_sim::state::ClassParams;
+use opensh_sim::{
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step,
+};
+use opensh_vfs::Vfs;
+
+/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
+fn data_sets() -> Vec<(&'static str, Vfs)> {
+    let mut out = Vec::new();
+    for (label, var) in [
+        ("stock", "OPENSH_DATA"),
+        ("oae", "OPENSH_DATA_OAE"),
+        ("gwx", "OPENSH_DATA_GWX"),
+    ] {
+        if let Some(root) = std::env::var_os(var) {
+            let mut root = PathBuf::from(root);
+            if root.is_relative() {
+                root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(root);
+            }
+            out.push((label, Vfs::new([root]).expect("data root readable")));
+        }
+    }
+    if out.is_empty() {
+        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
+    }
+    out
+}
+
+/// Date of the scenarios: mid-1942 (ASV Mark II era radars, Type VIIC with 8.8 cm and
+/// one 2 cm).
+const DATE: u32 = 19420701;
+
+fn aircraft(vfs: &Vfs, catalog: &UnitCatalog) -> Vec<(String, AircraftParams)> {
+    catalog
+        .entries()
+        .iter()
+        .filter(|e| e.kind == UnitKind::Aircraft)
+        .filter_map(|e| match catalog.load(vfs, &e.class_name).ok()?.params {
+            ClassParams::Aircraft(p) => Some((e.class_name.clone(), p)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+#[ignore]
+fn real_combat_aircraft_classes_and_libraries() {
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let planes = aircraft(&vfs, &catalog);
+        let guns = GunLibrary::load(&vfs);
+        let lib = AirLibrary::load(&vfs, &guns);
+        let asw = planes
+            .iter()
+            .filter(|(_, p)| p.asw_loadout().is_some())
+            .count();
+        let radar = planes.iter().filter(|(_, p)| !p.radars.is_empty()).count();
+        println!(
+            "{label}: {} aircraft classes ({asw} with bombs or depth charges, {radar} with \
+             radar); {} gun mounts, {} shells, {} damage records; {} stores, {} radars",
+            planes.len(),
+            guns.guns.len(),
+            guns.shells.len(),
+            guns.damage.len(),
+            lib.stores.len(),
+            lib.radars.len()
+        );
+        for (name, p) in &planes {
+            println!(
+                "  {name}: type {}, {:.0}/{:.0}/{:.0} kn, radius {:.0} km, {:.1} x {:.1} m, \
+                 {:.0} hp, min height {:.0} m, level bomber {}, ASW load {:?}, radars {:?}",
+                p.unit_type,
+                p.min_speed / KNOT,
+                p.cruise_speed / KNOT,
+                p.max_speed / KNOT,
+                p.radius / 1000.0,
+                p.length,
+                p.span,
+                p.hit_points,
+                p.min_height,
+                p.level_bomber,
+                p.asw_loadout().map(|l| (&l.name, l.stores.len())),
+                p.radars.iter().map(|r| &r.link).collect::<Vec<_>>()
+            );
+            assert!(p.max_speed > p.min_speed && p.radius > 0.0, "{name}");
+        }
+        for s in lib.stores.values() {
+            println!(
+                "  store {}: fall {:.1} m/s, depth {:.0} m, contact fuse {}, damage {:?}",
+                s.name, s.charge.fall_speed, s.charge.default_depth, s.contact_fuse, s.damage
+            );
+        }
+        for r in lib.radars.values() {
+            println!(
+                "  radar {}: {:.0} m, min surface {:.2} m², vs surfaced VIIC {:.0} m, \
+                 snorkel {:.0} m",
+                r.name,
+                r.max_range,
+                r.min_surface,
+                air::radar_range(r, 67.0 * 2.5),
+                air::radar_range(r, air::SNORKEL_ECHO)
+            );
+        }
+        assert!(!planes.is_empty());
+        let deck = guns
+            .guns
+            .values()
+            .find(|g| g.name.eq_ignore_ascii_case("88mm_UDeck_Gun_High"));
+        if let Some(g) = deck {
+            println!(
+                "  {}: {:.0} m/s, max range {:.0} m, 2 km in {:.1} s, a round every {:.1} s, ammo {:?}",
+                g.name,
+                g.muzzle_speed,
+                g.table.max_range(),
+                g.table.time_to(2000.0),
+                g.mean_round_time(),
+                g.ammo
+                    .iter()
+                    .map(|a| (
+                        a.kind,
+                        a.amount,
+                        a.shell.as_ref().map(|s| s.damage.mean_effect())
+                    ))
+                    .collect::<Vec<_>>()
+            );
+        }
+        // The Type VIIC fit at the date.
+        let viic = catalog.load(&vfs, SLICE_PLAYER_CLASS).expect("VIIC");
+        let fit = guns.unit_guns(&vfs, &viic.model, DATE);
+        println!(
+            "  {SLICE_PLAYER_CLASS} guns {DATE}: {:?}",
+            fit.iter().map(|g| (&g.name, g.role)).collect::<Vec<_>>()
+        );
+        assert!(fit.iter().any(|g| g.role == GunRole::Surface), "deck gun");
+        assert!(fit.iter().any(|g| g.role == GunRole::AntiAircraft), "flak");
+    }
+}
+
+#[test]
+#[ignore]
+fn real_combat_missions_spawn_aircraft() {
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let mut missions = 0;
+        let mut planes = 0;
+        let mut bases = 0;
+        let mut with_mounts = 0;
+        let mut units = 0;
+        for e in vfs.files_in("data/SingleMissions") {
+            if e.extension() != "mis" {
+                continue;
+            }
+            let Ok(sc) = mission::load_mission_with(&vfs, &catalog, &e.path, 1) else {
+                continue;
+            };
+            missions += 1;
+            let st = &sc.state;
+            let n = st
+                .units
+                .iter()
+                .filter(|u| u.kind == UnitKind::Aircraft)
+                .count();
+            planes += n;
+            bases += st.air.bases.len();
+            for id in st.ids() {
+                units += 1;
+                with_mounts += usize::from(!st.guns.mounts(id).is_empty());
+            }
+            // A minute of the mission runs with the aircraft in it.
+            if n > 0 {
+                let mut st = sc.state.clone();
+                let mut events = Vec::new();
+                for _ in 0..1200 {
+                    step(&mut st, &[], &mut events);
+                }
+                let flying = st
+                    .ids()
+                    .filter(|&id| {
+                        st.units[id.index()].kind == UnitKind::Aircraft
+                            && st.bodies[id.index()].position.y > 10.0
+                    })
+                    .count();
+                println!(
+                    "  {}: {n} aircraft, {flying} airborne after a minute",
+                    e.path.rsplit('/').next().unwrap_or("")
+                );
+            }
+        }
+        println!(
+            "{label}: {missions} missions, {planes} aircraft, {bases} air bases, \
+             {with_mounts}/{units} units with guns"
+        );
+    }
+}
+
+struct Scenario {
+    state: SimState,
+    boat: UnitId,
+    other: UnitId,
+    events: Vec<SimEvent>,
+}
+
+impl Scenario {
+    fn run_until(&mut self, seconds: f64, f: impl Fn(&Scenario) -> bool) -> Option<f64> {
+        let start = self.state.tick.seconds();
+        for _ in 0..(seconds * 20.0).round() as u64 {
+            step(&mut self.state, &[], &mut self.events);
+            if f(self) {
+                return Some(self.state.tick.seconds() - start);
+            }
+        }
+        None
+    }
+
+    fn order(&mut self, unit: UnitId, command: Command) {
+        step(
+            &mut self.state,
+            &[Order { unit, command }],
+            &mut self.events,
+        );
+    }
+
+    fn count(&self, f: impl Fn(&SimEventKind) -> bool) -> usize {
+        self.events.iter().filter(|e| f(&e.kind)).count()
+    }
+}
+
+/// A surfaced data Type VIIC (the player, crew-less, guns fitted for [`DATE`]) at the
+/// origin heading east at 10 kn, and a data unit of `class` (Allies) at `position`.
+fn scenario(vfs: &Vfs, catalog: &UnitCatalog, seed: u64, class: &str, body: Body) -> Scenario {
+    let mut state = SimState::new(seed);
+    let b = state.add_class(catalog.load(vfs, SLICE_PLAYER_CLASS).expect("VIIC"));
+    let c = catalog.load(vfs, class).expect("class");
+    let kind = match c.params {
+        ClassParams::Aircraft(_) => UnitKind::Aircraft,
+        _ => UnitKind::Ship,
+    };
+    let o = state.add_class(c);
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        b,
+        true,
+        Body {
+            heading: 90f64.to_radians(),
+            speed: 10.0 * KNOT,
+            ..Body::default()
+        },
+    );
+    let other = state.spawn("other", kind, Side::Allies, o, false, body);
+    guns::equip(vfs, &mut state, DATE);
+    air::equip(vfs, &mut state, DATE);
+    let mut s = Scenario {
+        state,
+        boat,
+        other,
+        events: Vec::new(),
+    };
+    s.order(boat, Command::Speed(10.0 * KNOT));
+    s
+}
+
+#[test]
+#[ignore]
+fn real_combat_patrol_aircraft_attacks_surfaced_boat() {
+    let Some((label, vfs)) = data_sets().into_iter().next() else {
+        return;
+    };
+    let catalog = UnitCatalog::build(&vfs);
+    // The data's patrol aircraft with depth charges and radar, longest range first.
+    let mut planes = aircraft(&vfs, &catalog);
+    planes.retain(|(_, p)| {
+        p.asw_loadout()
+            .is_some_and(|l| l.stores.iter().any(|s| s.to_lowercase().contains("depth")))
+    });
+    planes.sort_by(|a, b| b.1.radius.total_cmp(&a.1.radius));
+    let Some((name, _)) = planes.first().cloned() else {
+        panic!("{label}: no aircraft with depth charges");
+    };
+    for (flak, plane_guns) in [(false, false), (false, true), (true, true)] {
+        let (mut attacked, mut sunk, mut damaged, mut downed, mut hit) = (0, 0, 0, 0, 0);
+        let (mut strafe_hits, mut charges) = (0, 0);
+        let mut first_attack = Vec::new();
+        let runs = 20;
+        for seed in 0..runs {
+            let mut s = scenario(
+                &vfs,
+                &catalog,
+                seed,
+                &name,
+                Body {
+                    position: DVec3::new(0.0, 300.0, -12_000.0),
+                    heading: std::f64::consts::PI,
+                    speed: 60.0,
+                    ..Body::default()
+                },
+            );
+            let boat = s.boat;
+            if !plane_guns {
+                let plane = s.other;
+                s.state.guns.set_mounts(plane, Vec::new());
+            }
+            if flak {
+                for command in [
+                    GunCommand::Man {
+                        station: GunStation::Flak,
+                        manned: true,
+                    },
+                    GunCommand::Mode {
+                        station: GunStation::Flak,
+                        mode: FireMode::FireAtWill,
+                    },
+                ] {
+                    s.order(boat, Command::Guns(command));
+                }
+            }
+            let plane = s.other;
+            let t = s.run_until(1200.0, |s| {
+                s.count(|k| matches!(k, SimEventKind::StoreReleased { .. })) > 0
+            });
+            s.run_until(600.0, |_| false);
+            if let Some(t) = s.events.iter().find_map(|e| match e.kind {
+                SimEventKind::AircraftAttacking { .. } => Some(e.tick.seconds()),
+                _ => None,
+            }) {
+                first_attack.push(t.round());
+            }
+            attacked += usize::from(t.is_some());
+            strafe_hits +=
+                s.count(|k| matches!(k, SimEventKind::ShellHit { target, .. } if *target == boat));
+            charges += s.count(|k| matches!(k, SimEventKind::DepthChargeDetonated { .. }));
+            sunk += usize::from(!s.state.units[boat.index()].alive);
+            damaged += usize::from(s.state.damage.integrity(boat) < 0.99);
+            hit += usize::from(
+                s.count(
+                    |k| matches!(k, SimEventKind::AircraftDamaged { unit, .. } if *unit == plane),
+                ) > 0,
+            );
+            downed += usize::from(
+                s.count(
+                    |k| matches!(k, SimEventKind::AircraftDestroyed { unit, .. } if *unit == plane),
+                ) > 0,
+            );
+        }
+        println!(
+            "{label} {name} vs surfaced VIIC (flak {flak}, aircraft guns {plane_guns}), {runs} runs: {attacked} attacked \
+             (first attack at {first_attack:?} s), boat damaged {damaged}, sunk {sunk}; \
+             aircraft hit {hit}, shot down {downed}; {charges} charges, {strafe_hits} gun hits on the boat"
+        );
+        assert!(attacked > runs as usize / 2);
+    }
+}
+
+#[test]
+#[ignore]
+fn real_combat_deck_gun_vs_lone_merchant() {
+    let Some((label, vfs)) = data_sets().into_iter().next() else {
+        return;
+    };
+    let catalog = UnitCatalog::build(&vfs);
+    for range in [1500.0, 3000.0] {
+        let mut times = Vec::new();
+        let mut rounds = Vec::new();
+        let mut hits = Vec::new();
+        for seed in 0..5 {
+            let mut s = scenario(
+                &vfs,
+                &catalog,
+                seed,
+                SLICE_MERCHANT_CLASS,
+                Body {
+                    position: DVec3::new(0.0, 0.0, -range),
+                    heading: 90f64.to_radians(),
+                    ..Body::default()
+                },
+            );
+            let (boat, ship) = (s.boat, s.other);
+            s.order(boat, Command::Speed(0.0));
+            // The merchant's own guns (if any) are taken off: a lone unarmed merchant.
+            s.state.guns.set_mounts(ship, Vec::new());
+            for command in [
+                GunCommand::Man {
+                    station: GunStation::Deck,
+                    manned: true,
+                },
+                GunCommand::Target {
+                    station: GunStation::Deck,
+                    target: Some(ship),
+                },
+                GunCommand::Mode {
+                    station: GunStation::Deck,
+                    mode: FireMode::FireAtWill,
+                },
+            ] {
+                s.order(boat, Command::Guns(command));
+            }
+            let t = s.run_until(7200.0, |s| !s.state.units[ship.index()].alive);
+            times.push(t.map(|t| (t / 60.0).round()));
+            rounds.push(
+                s.count(|k| matches!(k, SimEventKind::GunFired { unit, .. } if *unit == boat)),
+            );
+            hits.push(
+                s.count(|k| matches!(k, SimEventKind::ShellHit { target, .. } if *target == ship)),
+            );
+        }
+        let left: Vec<u32> = guns::station_views(
+            &{
+                let s = scenario(&vfs, &catalog, 0, SLICE_MERCHANT_CLASS, Body::default());
+                s.state
+            },
+            UnitId(0),
+        )
+        .iter()
+        .flat_map(|v| v.rounds.iter().map(|(_, n)| *n))
+        .collect();
+        println!(
+            "{label} deck gun vs {SLICE_MERCHANT_CLASS} at {range:.0} m: sunk after {times:?} min, \
+             rounds {rounds:?}, hits {hits:?} (ready ammunition {left:?})"
+        );
+    }
+}

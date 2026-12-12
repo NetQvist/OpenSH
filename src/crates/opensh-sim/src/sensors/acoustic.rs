@@ -870,7 +870,10 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
     let health = state.damage.system_health(pinger, BoatSystem::Sonar)
         * crate::crew::efficiency(state, pinger, crate::crew::System::Hydrophone);
     for t in 0..state.units.len() {
-        if t == i || !state.units[t].alive || state.units[t].kind == UnitKind::Torpedo {
+        if t == i
+            || !state.units[t].alive
+            || matches!(state.units[t].kind, UnitKind::Torpedo | UnitKind::Aircraft)
+        {
             continue;
         }
         let tb = state.bodies[t];
@@ -972,7 +975,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let targets: Vec<Option<(Body, HullProfile, f64, f64)>> = (0..n)
         .map(|t| {
             let info = &state.units[t];
-            if !info.alive || info.kind == UnitKind::Torpedo {
+            if !info.alive || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
                 return None;
             }
             let id = UnitId(t as u32);
@@ -989,7 +992,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 table.resize(n, Track::default());
             }
         }
-        let alive = state.units[o].alive && state.units[o].kind != UnitKind::Torpedo;
+        let alive = state.units[o].alive
+            && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
         let Some((ob, _, okeel, _)) = targets[o] else {
             drop_all(
                 &mut acoustic.hydro[o],

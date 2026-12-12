@@ -27,6 +27,15 @@ Counts are type-6 bodies. Type column: `f32`, `i32`, `bool` (1 byte), `id (8)` (
 
 `MinEF`/`MaxEF` (0..1200), `AP` (0..100), `MinRadius`/`MaxRadius` (0..200). Attached to shell/ordnance nodes (stock .zon 67). `Explossive` embeds it.
 
+OpenSH reading (`guns::data::AmmoDamage`): `MinEF`..`MaxEF` = the effect of one hit, on one
+scale for every weapon (Likely: shells 0.5–28, bombs 40–200, depth charges 170–230, every
+torpedo 120–180); a shell's effect is converted to a charge with the torpedo mean (150) =
+the damage model's reference charge. `MinRadius` = radius of full effect, `MaxRadius` =
+radius of any effect (Likely: the 2 cm AP has 0.3 / –, the 8.8 cm AA 12 m maximum, a
+proximity burst); `AP` = penetration (not used yet). Stock bodies by name:
+`Bombs.zon` (`AirDepthCharge` 100–200, `Bomb500Kg` 100–200, `Bomb250Kg` 80–150,
+`Bomb100Kg` 40–100), `Shells.zon`, `Torpedo.zon`, `DepthCharges.zon`.
+
 290 bodies.
 
 | Property | Type | Values |

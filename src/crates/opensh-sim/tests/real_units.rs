@@ -41,6 +41,7 @@ fn real_units_all_classes_load() {
         let start = Instant::now();
         let catalog = UnitCatalog::build(&vfs);
         let (mut ships, mut subs, mut no_model, mut no_power) = (0, 0, 0, 0);
+        let mut aircraft = 0;
         let mut failures = Vec::new();
         for e in catalog.entries() {
             match catalog.load(&vfs, &e.class_name) {
@@ -57,6 +58,16 @@ fn real_units_all_classes_load() {
                             subs += 1;
                             assert!(p.depths.surface < p.depths.max, "{}", e.class_name);
                             &p.ship
+                        }
+                        ClassParams::Aircraft(p) => {
+                            aircraft += 1;
+                            assert_eq!(e.kind, UnitKind::Aircraft, "{}", e.class_name);
+                            assert!(
+                                p.max_speed > p.min_speed && p.radius > 0.0 && p.span > 0.0,
+                                "{}: {p:?}",
+                                e.class_name
+                            );
+                            continue;
                         }
                         ClassParams::Torpedo(_) => panic!("{}: torpedo", e.class_name),
                     };
@@ -77,7 +88,7 @@ fn real_units_all_classes_load() {
             }
         }
         println!(
-            "{label}: {} units, {ships} ships, {subs} submarines loaded in {:.2} s; \
+            "{label}: {} units, {ships} ships, {subs} submarines, {aircraft} aircraft loaded in {:.2} s; \
              {no_model} without model, {no_power} without power data; {} failures",
             catalog.entries().len(),
             start.elapsed().as_secs_f64(),

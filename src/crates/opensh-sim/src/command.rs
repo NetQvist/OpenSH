@@ -72,6 +72,8 @@ pub enum Command {
     /// A crew order on the crew page (man a compartment, send men to rest, move men);
     /// a refusal is kept in the crew's `last_refusal()` (`crew`).
     Crew(crate::crew::CrewCommand),
+    /// A gun order: man a station, target, fire at will or hold, ammunition (`guns`).
+    Guns(crate::guns::GunCommand),
 }
 
 /// A command addressed to a unit.

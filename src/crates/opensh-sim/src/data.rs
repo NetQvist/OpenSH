@@ -35,13 +35,14 @@ pub enum DataError {
     },
 }
 
-/// The unit category folders that hold ships and submarines.
-const CATEGORIES: [(&str, UnitKind); 2] = [
+/// The unit category folders that hold ships, submarines and aircraft.
+const CATEGORIES: [(&str, UnitKind); 3] = [
     ("data/Sea", UnitKind::Ship),
     ("data/Submarine", UnitKind::Submarine),
+    ("data/Air", UnitKind::Aircraft),
 ];
 
-/// One ship or submarine unit folder.
+/// One ship, submarine or aircraft unit folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitEntry {
     /// Class id (`[Unit] ClassName`), as `.mis` files use it.
@@ -50,7 +51,7 @@ pub struct UnitEntry {
     pub folder: String,
     /// Virtual path of the unit cfg.
     pub cfg: String,
-    /// Ship or submarine (from the category folder).
+    /// Ship, submarine or aircraft (from the category folder).
     pub kind: UnitKind,
 }
 
@@ -65,14 +66,23 @@ impl UnitEntry {
     }
 }
 
-/// Index of every ship and submarine unit of a data set, sorted by class id.
+/// The gun library and the air library (stores, radars) of a data set.
+pub type CombatLibraries = (
+    std::sync::Arc<crate::guns::GunLibrary>,
+    std::sync::Arc<crate::air::AirLibrary>,
+);
+
+/// Index of every ship, submarine and aircraft unit of a data set, sorted by class id.
 #[derive(Debug, Clone, Default)]
 pub struct UnitCatalog {
     entries: Vec<UnitEntry>,
+    /// Gun and air libraries of the data set, loaded on first use
+    /// ([`UnitCatalog::combat_libraries`]).
+    combat: std::sync::OnceLock<CombatLibraries>,
 }
 
 impl UnitCatalog {
-    /// Scans `data/Sea` and `data/Submarine` (one cfg per unit folder).
+    /// Scans `data/Sea`, `data/Submarine` and `data/Air` (one cfg per unit folder).
     pub fn build(vfs: &Vfs) -> Self {
         let mut entries = Vec::new();
         for (dir, kind) in CATEGORIES {
@@ -114,7 +124,22 @@ impl UnitCatalog {
                 .cmp(&b.class_name.to_lowercase())
                 .then(a.cfg.cmp(&b.cfg))
         });
-        Self { entries }
+        Self {
+            entries,
+            combat: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The data set's gun and air libraries, loaded once per catalogue (loaders of many
+    /// missions share them).
+    pub fn combat_libraries(&self, vfs: &Vfs) -> CombatLibraries {
+        self.combat
+            .get_or_init(|| {
+                let guns = std::sync::Arc::new(crate::guns::GunLibrary::load(vfs));
+                let air = std::sync::Arc::new(crate::air::AirLibrary::load(vfs, &guns));
+                (guns, air)
+            })
+            .clone()
     }
 
     /// All units, sorted by class id.
@@ -214,6 +239,18 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
         path: entry.cfg.clone(),
         message: "no [Unit] section".into(),
     })?;
+    if entry.kind == UnitKind::Aircraft {
+        let stem = entry
+            .cfg
+            .rsplit_once('.')
+            .map_or(entry.cfg.as_str(), |(s, _)| s);
+        let dat = entry.companion("dat");
+        return Ok(UnitClass {
+            name: entry.class_name.clone(),
+            model: vfs.entry(&dat).map_or(dat, |e| e.path.clone()),
+            params: ClassParams::Aircraft(crate::air::data::load(vfs, &ini, unit, stem)),
+        });
+    }
     let sim_path = entry.companion("sim");
     let tree = read_unit_tree(vfs, &sim_path);
     let model = {
