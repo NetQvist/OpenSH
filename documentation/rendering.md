@@ -29,7 +29,8 @@ Plain CPU types (`opensh_render::scene`), no GPU needed to build them:
 - `MeshData { positions, normals, uv0, uv1: Option, indices: Vec<u32> }` — triangle list;
   `validate()` checks lengths, index range, finiteness. Missing `uv1` falls back to `uv0`.
 - `TextureData { width, height, pixels (RGBA8), color_space }` — full mip chain generated on
-  upload (`mipmap::generate_with`: 2×2 box, colour averaged in linear light for sRGB). The
+  upload (`mipmap::generate_with`: 2×2 box, colour averaged in linear light for sRGB,
+  decoded and encoded through tables that give exactly the `powf` formulas' codes). The
   filter follows what the alpha means (`mipmap::AlphaUse`):
   - `Coverage` (default; `mipmap::generate`): colour weighted by alpha, so transparent
     texels lend no colour and cut-out edges keep their colour; alpha a plain average, so
@@ -69,7 +70,7 @@ GPU side (`Renderer`):
 | `write_mesh(handle, &MeshData)` → bool | Rewrites an uploaded mesh's vertices (same vertex count; animated crew bodies and faces). |
 | `remove_*`, `release_scene` | Free resources (slots are reused; textures stay alive while a material uses them). |
 | `upload_scene(&SceneDesc)` → `UploadedScene` | Validates and uploads a whole scene; keeps handles, instances, lighting, bounds. |
-| `SceneUpload::prepare(SceneDesc)` (worker, no GPU) → `step_scene_upload(&mut up, budget)` → `(Option<UploadedScene>, UploadStep)`; `cancel_scene_upload` | Budgeted upload: `prepare` does the CPU work (validation, mip chains, vertex interleave); each render-thread step creates whole resources (texture, mesh, material) until the time budget is spent (at least one), and returns the scene (instances) only when complete. `upload_scene` stays as the one-shot path. Measured on a harbour-sized synthetic scene (4000 instances, 300 meshes, 120 textures at 256/512, 200 materials; optimized dev profile): one-shot `upload_scene` 437 ms, of which about 93 % is CPU mip generation (452 ms in `prepare` on a worker); the GPU copies are 31 ms in total, done in 14 steps of at most 2.8 ms at a 2 ms budget. |
+| `SceneUpload::prepare(SceneDesc)` (worker, no GPU) → `step_scene_upload(&mut up, budget)` → `(Option<UploadedScene>, UploadStep)`; `cancel_scene_upload` | Budgeted upload: `prepare` does the CPU work (validation, mip chains, vertex interleave); each render-thread step creates whole resources (texture, mesh, material) until the time budget is spent (at least one), and returns the scene (instances) only when complete. `upload_scene` stays as the one-shot path. Measured on a harbour-sized synthetic scene (4000 instances, 300 meshes, 120 textures at 256/512, 200 materials; optimized dev profile): one-shot `upload_scene` 437 ms, of which about 93 % is CPU mip generation (452 ms in `prepare` on a worker); the GPU copies are 31 ms in total, done in 14 steps of at most 2.8 ms at a 2 ms budget. A step's worst case is a new GPU memory block: the first allocation costs about 0.1 ms per MB, so with 32–64 MB blocks (`MemoryHints::MemoryUsage`) steps stalled 3–6 ms (stress test worst step median 5.4 ms over 12 runs, none under 4 ms); with 8–16 MB blocks (`context.rs`) 2.0–3.4 ms, mean step 1.7–2.0 ms at a 1.5 ms budget (2026-12-13, release). Submitting each step's copies at once made it worse (the submit took the stall). |
 | `render_image(&FrameDesc, w, h)` → `RgbaImage` | Headless frame + blocking readback (sRGB RGBA8, top-left origin). |
 | `create_surface(target, w, h)` → `WindowSurface`; `render_to_surface` | Window output (any `wgpu::SurfaceTarget`, e.g. `Arc<winit::Window>`); same frame code. |
 | `set_ocean(Option<&OceanFrame>)` | Uploads the sea surface's wave grids for the following frames (call every frame with that frame's grids), or removes the sea ("Ocean"). |

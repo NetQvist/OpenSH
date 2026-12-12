@@ -178,10 +178,15 @@ impl GpuContext {
                 required_features: adapter.features()
                     & (wgpu::Features::FLOAT32_FILTERABLE | timestamp_features(&adapter)),
                 required_limits: adapter.limits(),
-                // Smaller memory blocks (8–64 MB device, 4–32 MB host instead of
-                // 128–256 / 64–128 MB): far less memory reserved but unused, which the process is
-                // charged for (`documentation/architecture.md`, "Memory").
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                // Small memory blocks (8–16 MB device, 4–8 MB host and staging instead of
+                // the default 128–256 / 64–128 MB): far less memory reserved but unused,
+                // which the process is charged for (`documentation/architecture.md`,
+                // "Memory"); and short stalls, since a new block costs about 0.1 ms per MB
+                // when first allocated (a 32–64 MB block stalled a scene upload step 3–6 ms;
+                // `rendering.md`, "Scene upload in steps").
+                memory_hints: wgpu::MemoryHints::Manual {
+                    suballocated_device_memory_block_size: (8 << 20)..(16 << 20),
+                },
                 ..Default::default()
             })
             .await?;

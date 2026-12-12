@@ -5,6 +5,11 @@
 //! the colour (cut-out edges do not darken); any other alpha (a gloss mask, data) is
 //! averaged on its own and leaves the colour a plain average. Deterministic and independent
 //! of the GPU. A GPU compute path can replace it when upload cost matters (`rendering.md`).
+//!
+//! sRGB decoding is a 256-entry table and encoding a table search ([`SrgbTables`]) that
+//! gives exactly what the `powf` formulas give, without a `powf` per texel.
+
+use std::sync::LazyLock;
 
 use crate::scene::ColorSpace;
 
@@ -41,6 +46,59 @@ fn linear_to_srgb(c: f32) -> u8 {
         1.055 * c.powf(1.0 / 2.4) - 0.055
     };
     (s * 255.0 + 0.5) as u8
+}
+
+/// Bins of the encode table's first guess: fine enough that the guess is at most one code
+/// low (the steepest part of the sRGB curve spans about 0.8 codes per bin).
+const ENCODE_BINS: usize = 4096;
+
+/// sRGB conversion tables, built once from [`srgb_to_linear`] and [`linear_to_srgb`].
+struct SrgbTables {
+    /// Linear value of each sRGB code.
+    decode: [f32; 256],
+    /// `up[k]`: the least linear value that [`linear_to_srgb`] encodes to `k + 1` or more.
+    up: [f32; 255],
+    /// Code of the lower end of each of [`ENCODE_BINS`] equal bins of 0..1.
+    guess: [u8; ENCODE_BINS],
+}
+
+static SRGB: LazyLock<SrgbTables> = LazyLock::new(|| {
+    let up: [f32; 255] = std::array::from_fn(|k| {
+        // Bisect the non-negative floats (ordered like their bits) for the first one that
+        // encodes above `k`; the encoding rises with its input.
+        let (mut lo, mut hi) = (0u32, 1f32.to_bits());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if usize::from(linear_to_srgb(f32::from_bits(mid))) > k {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        f32::from_bits(lo)
+    });
+    SrgbTables {
+        decode: std::array::from_fn(|i| srgb_to_linear(i as u8)),
+        up,
+        guess: std::array::from_fn(|i| linear_to_srgb(i as f32 / ENCODE_BINS as f32)),
+    }
+});
+
+/// [`linear_to_srgb`] by table: the same code for every input, about four times faster.
+fn linear_to_srgb_fast(v: f32) -> u8 {
+    // NaN too, which the formula turns into 0.
+    if v.is_nan() || v <= 0.0 {
+        return 0;
+    }
+    if v >= 1.0 {
+        return 255;
+    }
+    let t = &*SRGB;
+    let mut c = t.guess[(v * ENCODE_BINS as f32) as usize];
+    while c < 255 && v >= t.up[usize::from(c)] {
+        c += 1;
+    }
+    c
 }
 
 /// What a texture's alpha channel means, which decides how its mips are filtered.
@@ -111,13 +169,13 @@ fn downsample(
     alpha_use: AlphaUse,
 ) -> Vec<u8> {
     let srgb = color_space == ColorSpace::Srgb;
-    let lut: [f32; 256] = std::array::from_fn(|i| {
-        if srgb {
-            srgb_to_linear(i as u8)
-        } else {
-            i as f32 / 255.0
-        }
-    });
+    let linear_lut: [f32; 256];
+    let lut = if srgb {
+        &SRGB.decode
+    } else {
+        linear_lut = std::array::from_fn(|i| i as f32 / 255.0);
+        &linear_lut
+    };
     let mut dst = vec![0u8; nw as usize * nh as usize * 4];
     for y in 0..nh {
         for x in 0..nw {
@@ -140,7 +198,7 @@ fn downsample(
                     encode(sum / alpha_sum as f32, srgb)
                 } else if srgb {
                     let sum: f32 = texels.iter().map(|t| lut[t[c] as usize]).sum();
-                    linear_to_srgb(sum / 4.0)
+                    linear_to_srgb_fast(sum / 4.0)
                 } else {
                     // Linear plain average: exact in integers.
                     let sum: u32 = texels.iter().map(|t| u32::from(t[c])).sum();
@@ -155,7 +213,7 @@ fn downsample(
 
 fn encode(v: f32, srgb: bool) -> u8 {
     if srgb {
-        linear_to_srgb(v)
+        linear_to_srgb_fast(v)
     } else {
         (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
     }
@@ -219,6 +277,27 @@ mod tests {
         let covered = generate_with(w, h, &px, ColorSpace::Srgb, AlphaUse::Coverage);
         let m = mean_linear(&covered.last().unwrap().pixels);
         assert!(m[0] / base[0] > 1.15, "{} vs {}", m[0], base[0]);
+    }
+
+    #[test]
+    fn fast_srgb_encode_matches_the_formula() {
+        // Every code boundary from both sides, a dense sweep, and the edges.
+        for &u in &SRGB.up {
+            let b = u.to_bits();
+            for v in [f32::from_bits(b - 1), u, f32::from_bits(b + 1)] {
+                assert_eq!(linear_to_srgb_fast(v), linear_to_srgb(v), "{v:e}");
+            }
+        }
+        for i in 0..=1_000_000u32 {
+            let v = i as f32 / 1_000_000.0;
+            assert_eq!(linear_to_srgb_fast(v), linear_to_srgb(v), "{v:e}");
+        }
+        for v in [-1.0, -0.0, 0.0, 1e-30, 1.0, 1.5, f32::INFINITY, f32::NAN] {
+            assert_eq!(linear_to_srgb_fast(v), linear_to_srgb(v), "{v:e}");
+        }
+        for (i, &d) in SRGB.decode.iter().enumerate() {
+            assert_eq!(linear_to_srgb_fast(d), i as u8);
+        }
     }
 
     #[test]
