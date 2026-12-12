@@ -494,7 +494,7 @@ What it draws:
 
 | Part | How |
 |------|-----|
-| Waterline foam | The hull box cut by the sea plane at its pose gives a waterplane footprint (a superellipse: full amidships, pointed ends); the ocean shader draws a foam band along its edge and pale aerated water around it (sea patches in the wake uniform, 24 at most). Strength `0.6 + 0.4·e^(−t/120)` while sinking. |
+| Waterline foam | The hull box cut by the sea plane at its pose gives a waterplane footprint (a superellipse: full amidships, pointed ends); the ocean shader draws a foam band along its edge and pale aerated water around it (sea patches in the wake uniform, 24 at most). Strength `0.6 + 0.4·e^(−t/120)` while sinking. The tails end at 4 widths (foam) and 9 (aerated water): any foam, however faint, lets the pattern's brightest bits through, which once covered the whole sea in white cracks. |
 | Boil | Once the hull is under: a disc of aerated water above it, strength `e^(−depth/15)`. |
 | Bubbles | Streams rising (0.6–1.1 m/s) from five points along the submerged side or deck edge, life = depth / 0.8 m/s (1–40 s); bubble sprite. |
 | Burst | Spray puffs on the footprint rim and low foam mist: 8 m puffs, opacity 0.29, life 20 s, growing to 1.8× (the particle library's sinking foam). |
@@ -622,6 +622,11 @@ at 5.6 s). Screenshots in `tools/local/gunfire/` (`flash.png` the deck gun firin
 `tracers.png`, `plane.png` flak bursts around a tracer, `splash_col.png` two shell splashes,
 `crash.png` the fireball and splash of the crash). The viewer has no aircraft model: only the
 effects are drawn at the aircraft.
+
+**Data sprites** (`opensh_app::combat_sprites`): `load_sprites(&vfs, &mut cache)` finds the
+data textures of the shells' and guns' linked effects (splash for the spray, trace for the
+glow) as `Vec<DataSprite>`; `opensh_app::sinking::apply_sprites(&mut renderer, &sprites)`
+hands them over once. The viewer and the game both use them.
 
 **Not yet**: the flash and explosion textures, the data's smoke trace of heavy shells, a
 shock ring on the sea for bombs, bullet splashes as short streaks, shadows of the smoke,

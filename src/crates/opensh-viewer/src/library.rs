@@ -33,7 +33,7 @@ pub struct LoadedModel {
     /// Hull halves, debris and sprites for `--sink` (`None` otherwise).
     pub sink: Option<SinkParts>,
     /// Data sprites for `--gunfire` (empty otherwise).
-    pub gun_sprites: crate::gunfire::GunSprites,
+    pub gun_sprites: Vec<opensh_app::sinking::DataSprite>,
 }
 
 impl LoadedModel {
@@ -168,7 +168,7 @@ impl ModelLoader {
             hull.fire
         );
         let gun_sprites = if self.gunfire {
-            crate::gunfire::load_sprites(&self.vfs, &mut self.cache)
+            opensh_app::combat_sprites::load_sprites(&self.vfs, &mut self.cache)
         } else {
             Vec::new()
         };

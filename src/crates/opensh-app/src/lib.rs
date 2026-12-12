@@ -13,9 +13,11 @@
 //!   cap.
 //! - [`harbour`]: harbours and settlements assembled from the library pieces.
 //! - [`sinking`]: hull halves, debris models and particle sprites for sinking ships.
+//! - [`combat_sprites`]: the data textures for the gunfire spray and glow sprites.
 
 pub mod clouds;
 pub mod coast;
+pub mod combat_sprites;
 pub mod data;
 pub mod harbour;
 pub mod help;

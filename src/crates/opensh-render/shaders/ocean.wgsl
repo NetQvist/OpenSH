@@ -380,10 +380,14 @@ fn sample_patches(p: vec2<f32>, pattern: f32, patches: f32) -> PatchSample {
             let ragged = d + w * (0.8 * (patches - 0.5) + 0.4 * (pattern - 0.5));
             // A band of foam along the waterline (both sides of it: water washing over a
             // sinking deck), pale boiling water wider around it.
-            let ring = strength * exp(-abs(ragged) / w);
+            // The tails end at a fixed distance: a tail that is merely small still lets the
+            // foam pattern's brightest bits through (white cracks over the whole sea).
+            let away = abs(ragged) / w;
+            let ring = strength * exp(-away) * (1.0 - smoothstep(2.5, 4.0, away));
             out.foam = max(out.foam, 1.4 * ring);
             let inside = select(1.0, 0.35, ragged < 0.0);
-            out.aerated = max(out.aerated, strength * inside * exp(-abs(ragged) / (3.0 * w)));
+            let haze = strength * inside * exp(-away / 3.0) * (1.0 - smoothstep(6.0, 9.0, away));
+            out.aerated = max(out.aerated, haze);
         }
     }
     return out;

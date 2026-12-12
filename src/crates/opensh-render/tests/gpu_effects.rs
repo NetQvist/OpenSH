@@ -336,3 +336,49 @@ fn gpu_effects_sinking_ships_show_and_clear() {
     r.set_ships(None);
     assert_eq!(before, render(&mut r, noon()), "cleared");
 }
+
+/// Regression: the foam of a sinking ship stays near its hull. The tails of the waterline
+/// patch used to be small but never zero, and any foam lets the pattern's brightest bits
+/// through: white cracks over the whole sea. The sides of the frame, tens of metres from
+/// the hull, must equal the sea without the ship.
+#[test]
+fn gpu_effects_sinking_foam_stays_near_the_hull() {
+    use opensh_render::ShipsFrame;
+    let Some(mut r) = renderer() else { return };
+    let g = grids();
+    set_sea(&mut r, &g);
+    let big = |r: &mut Renderer| {
+        let up = r.upload_scene(&SceneDesc {
+            lighting: noon(),
+            ..Default::default()
+        });
+        let up = up.unwrap();
+        let img = r.render_image(&up.frame(camera()), 960, 540).unwrap();
+        r.release_scene(up);
+        img
+    };
+    let before = big(&mut r);
+    let mut hull = ship(30.0, &[]);
+    hull.oil = 0.0;
+    let ships = [hull];
+    r.set_ships(Some(&ShipsFrame {
+        time: 530.0,
+        wind: Vec3::ZERO,
+        ships: &ships,
+    }));
+    let after = big(&mut r);
+    assert_ne!(before, after, "the ship shows");
+    // Exposure adapts to the frame, so compare brightness with a margin: foam is white,
+    // tens of levels above the sea it covers.
+    let (w, h) = (before.width, before.height);
+    let mut bright = 0;
+    for y in h / 2..h {
+        for x in (0..w / 5).chain(w - w / 5..w) {
+            let (a, b) = (before.pixel(x, y), after.pixel(x, y));
+            if (0..3).any(|c| i32::from(b[c]) > i32::from(a[c]) + 24) {
+                bright += 1;
+            }
+        }
+    }
+    assert_eq!(bright, 0, "foam far from the hull");
+}
