@@ -23,6 +23,7 @@
 //! | [`weapons`] | torpedo tubes, torpedo runs, hits | weapons |
 //! | [`tdc`] | torpedo data computer: target data, firing solution, salvos | weapons |
 //! | [`crew`] | crew, compartments, efficiency, fatigue, crew orders | crew |
+//! | [`realism`] | the realism switches and presets (`GameplaySettings.cfg`) | core |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
 //! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
 
@@ -36,6 +37,7 @@ pub mod data;
 pub mod event;
 pub mod mission;
 pub mod physics;
+pub mod realism;
 pub mod sea;
 pub mod sensors;
 pub mod snapshot;
@@ -48,7 +50,10 @@ pub mod weapons;
 pub use attention::AttentionReason;
 pub use command::{Command, EngineOrder, Order, TdcCommand};
 pub use event::{SimEvent, SimEventKind};
+pub use realism::Realism;
 pub use snapshot::Snapshot;
-pub use state::{Body, ClassId, Side, SimState, UnitClass, UnitId, UnitInfo, UnitKind};
+pub use state::{
+    Body, ClassId, ShipCategory, Side, SimState, UnitClass, UnitId, UnitInfo, UnitKind,
+};
 pub use step::step;
 pub use time::{DT, TICKS_PER_SECOND, Tick};

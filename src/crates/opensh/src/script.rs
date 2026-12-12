@@ -12,12 +12,16 @@
 //! | `depth <m>` | keel depth |
 //! | `deeper` / `shallower` | depth ±10 m |
 //! | `surface` / `periscope` / `crash` | surface, periscope depth, crash dive |
+//! | `silent [on\|off]` | silent running (toggle without an argument) |
+//! | `ping` | one active sonar ping along the view bearing |
+//! | `crew man\|rest <compartment>` | man a compartment / send its crew to the quarters (`bridge`, `radio`, `command`, `diesel`, `electric`, `bow-torpedo`, `bow-quarters`, `stern-quarters`, `stern-torpedo`, `deck-gun`, `flak`, `damage-control`) |
 //! | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire (tube numbers from 0; defaults as in the window), bypassing the TDC |
 //! | `tdc <order>` | attack station: `lock`, `unlock`, `range <m>`, `aob <deg>[s\|p]`, `speed <kn>`, `mast <m>`, `stadimeter [deg]`, `clock`, `send`, `reset`, `fire`, `tube <n>`, `salvo <n,n,…>`, `single`, `spread <deg>`, `depth <m>`, `book`, `page <n>`, `identify` |
 //!
 //! Example: `t=0:telegraph full; t=0:course 90; t=30:periscope; t=60:fire 0 bearing=45`.
 
 use anyhow::{Context, Result, anyhow, bail};
+use opensh_sim::crew::{Compartment, CrewCommand};
 use opensh_sim::{EngineOrder, Tick};
 
 use crate::controls::{Action, DEPTH_STEP, FireSpec};
@@ -107,6 +111,27 @@ fn parse_order(s: &str) -> Result<Action> {
         "surface" => Action::Surface,
         "periscope" => Action::PeriscopeDepth,
         "crash" => Action::CrashDive,
+        "silent" => Action::SilentRunning(match words.next() {
+            None => None,
+            Some("on") => Some(true),
+            Some("off") => Some(false),
+            Some(w) => bail!("silent: expected on or off, got `{w}`"),
+        }),
+        "ping" => Action::SonarPing,
+        "crew" => {
+            let verb = words
+                .next()
+                .ok_or_else(|| anyhow!("crew: missing man or rest"))?;
+            let name = words
+                .next()
+                .ok_or_else(|| anyhow!("crew: missing compartment"))?;
+            let c = parse_compartment(name)?;
+            Action::Crew(match verb {
+                "man" => CrewCommand::Man(c),
+                "rest" => CrewCommand::ToQuarters(c),
+                other => bail!("crew: expected man or rest, got `{other}`"),
+            })
+        }
         "fire" => {
             let mut spec = FireSpec::default();
             for w in words.by_ref() {
@@ -129,6 +154,31 @@ fn parse_order(s: &str) -> Result<Action> {
         bail!("unexpected `{extra}`");
     }
     Ok(action)
+}
+
+/// Crew compartment names for `crew man|rest <name>`.
+pub const COMPARTMENT_NAMES: [(&str, Compartment); 12] = [
+    ("bridge", Compartment::Bridge),
+    ("radio", Compartment::RadioRoom),
+    ("command", Compartment::CommandRoom),
+    ("diesel", Compartment::DieselEngines),
+    ("electric", Compartment::ElectricEngines),
+    ("bow-torpedo", Compartment::BowTorpedo),
+    ("bow-quarters", Compartment::BowQuarters),
+    ("stern-quarters", Compartment::SternQuarters),
+    ("stern-torpedo", Compartment::SternTorpedo),
+    ("deck-gun", Compartment::DeckGun),
+    ("flak", Compartment::Flak),
+    ("damage-control", Compartment::DamageControl),
+];
+
+fn parse_compartment(name: &str) -> Result<Compartment> {
+    let name = name.to_ascii_lowercase();
+    COMPARTMENT_NAMES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, c)| *c)
+        .ok_or_else(|| anyhow!("unknown compartment `{name}`"))
 }
 
 /// Parses an AOB in degrees: `60s` / `60` starboard, `60p` / `-60` port.
@@ -216,6 +266,30 @@ mod tests {
             "tdc aob x",
             "tdc salvo 0,99",
             "tdc lock now",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parses_sensor_and_crew_orders() {
+        let s = parse("silent; silent off; ping; crew man bow-torpedo; crew rest diesel").unwrap();
+        assert_eq!(s[0].action, Action::SilentRunning(None));
+        assert_eq!(s[1].action, Action::SilentRunning(Some(false)));
+        assert_eq!(s[2].action, Action::SonarPing);
+        assert_eq!(
+            s[3].action,
+            Action::Crew(CrewCommand::Man(Compartment::BowTorpedo))
+        );
+        assert_eq!(
+            s[4].action,
+            Action::Crew(CrewCommand::ToQuarters(Compartment::DieselEngines))
+        );
+        for bad in [
+            "silent maybe",
+            "crew man",
+            "crew man galley",
+            "crew dance bridge",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

@@ -6,10 +6,13 @@
 
 use opensh_render::RgbaImage;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
+use opensh_sim::sensors::acoustic::ContactClass;
 use opensh_sim::{Snapshot, UnitKind};
 
 use crate::controls::{CONTROLS, FireControl, telegraph_name};
+use crate::crew_ui::{self, CrewButton, CrewScreen};
 use crate::events::EventLog;
+use crate::messages::id;
 use crate::periscope::{self, OpticGeometry, OpticMarks};
 use crate::recognition_ui;
 use crate::session::{MS_TO_KNOTS, MissionInfo, format_elapsed, format_utc};
@@ -193,6 +196,43 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
     } else {
         format!("Contacts: {}", contacts.join(" | "))
     });
+    if let Some(p) = snap.player.as_ref() {
+        let m = h.log.messages();
+        if !p.sound_contacts.is_empty() {
+            let sounds: Vec<String> = p
+                .sound_contacts
+                .iter()
+                .take(MAX_CONTACTS)
+                .map(|c| {
+                    let class = match c.class {
+                        ContactClass::Warship => m.text(id::WARSHIP, "Warship"),
+                        ContactClass::Merchant => m.text(id::MERCHANT, "Merchant"),
+                    };
+                    format!(
+                        "{class} {:03.0} {} {}",
+                        deg(c.bearing),
+                        m.range_class_word(c.range),
+                        if c.closing { "closing" } else { "opening" }
+                    )
+                })
+                .collect();
+            lines.push(format!("Sound: {}", sounds.join(" | ")));
+        }
+        let crush = p
+            .crush_depth
+            .map_or(String::new(), |c| format!("  crush {c:.0} m"));
+        lines.push(format!(
+            "Noise {} {:.0}%{}  Battery {:.0}%{crush}",
+            noise_meter(p.noise),
+            p.noise * 100.0,
+            if p.silent_running {
+                "  SILENT RUNNING"
+            } else {
+                ""
+            },
+            p.battery * 100.0
+        ));
+    }
     let zoom = match h.view.mode {
         ViewMode::External => String::new(),
         _ => format!(" {:.1}x", h.view.magnification()),
@@ -207,23 +247,43 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
 
 /// Draws the HUD (and the controls list if `help`) for a `width` × `height` frame.
 pub fn draw(h: &HudInput<'_>, help: bool, width: u32, height: u32) -> RgbaImage {
-    draw_with(h, None, help, width, height).0
+    draw_with(h, None, None, help, width, height).image
+}
+
+/// A drawn HUD with its clickable areas.
+#[derive(Debug, Clone)]
+pub struct HudDrawn {
+    /// The overlay image.
+    pub image: RgbaImage,
+    /// Attack-station panel buttons.
+    pub buttons: Vec<Button>,
+    /// Crew screen buttons.
+    pub crew_buttons: Vec<CrewButton>,
+}
+
+/// The noise meter as text: ten cells filled by `PlayerView::noise` (0..1).
+pub fn noise_meter(noise: f64) -> String {
+    let filled = (noise.clamp(0.0, 1.0) * 10.0).round() as usize;
+    format!("[{}{}]", "#".repeat(filled), ".".repeat(10 - filled))
 }
 
 /// Like [`draw`], with the attack stations' notepad, TDC panel and recognition manual in
-/// the optic views; returns the panel's buttons too.
+/// the optic views and the crew screen (F7) when open; returns the buttons too.
 pub fn draw_with(
     h: &HudInput<'_>,
     attack: Option<&AttackUi>,
+    crew: Option<&CrewScreen>,
     help: bool,
     width: u32,
     height: u32,
-) -> (RgbaImage, Vec<Button>) {
+) -> HudDrawn {
     let mut c = OverlayCanvas::new(width, height);
     let mut buttons = Vec::new();
+    let mut crew_buttons = Vec::new();
     let mut scale = if height >= 700 && width >= 1100 { 2 } else { 1 };
     // In the optics the text uses the largest scale whose panel fits beside the optic.
-    let free = width as i32 / 2 - (periscope::OPTIC_RADIUS * f64::from(height)) as i32;
+    let free =
+        width as i32 / 2 - (periscope::optic_radius(width, height) * f64::from(height)) as i32;
     if h.view.optic().is_some() {
         scale = (1..=scale)
             .rev()
@@ -234,7 +294,13 @@ pub fn draw_with(
     let line = g + 3 * scale as i32;
     let pad = 6 * scale as i32;
 
-    let lines = status_lines(h);
+    // The crew screen (F7) takes the space above the log instead of the status panel.
+    let crew_open = crew.filter(|s| s.open).zip(h.snapshot);
+    let lines = if crew_open.is_some() {
+        Vec::new()
+    } else {
+        status_lines(h)
+    };
     let w = lines
         .iter()
         .map(|l| OverlayCanvas::text_width(l, scale))
@@ -247,6 +313,7 @@ pub fn draw_with(
         c.text(pad, pad + i as i32 * line, l, color, scale);
     }
 
+    let mut log_top = height as i32;
     let log: Vec<_> = h.log.recent(LOG_LINES).collect();
     if !log.is_empty() {
         let texts: Vec<String> = log
@@ -264,6 +331,7 @@ pub fn draw_with(
             + 2 * pad as u32;
         let h_px = texts.len() as i32 * line + 2 * pad;
         let y = height as i32 - h_px;
+        log_top = y;
         c.fill_rect(0, y, w, h_px as u32, PANEL);
         let newest = texts.len() - 1;
         for (i, t) in texts.iter().enumerate() {
@@ -310,14 +378,35 @@ pub fn draw_with(
             ));
         }
     }
+    if let Some((screen, snap)) = crew_open
+        && let Some(p) = snap.player.as_ref()
+    {
+        let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
+        crew_buttons = crew_ui::draw(
+            &mut c,
+            p,
+            integrity,
+            screen,
+            h.log.messages(),
+            scale,
+            0,
+            log_top,
+        );
+    }
     if help {
         draw_help(&mut c, 2, height as i32);
     }
     let mut image = c.image().clone();
-    if let Some((g, blind)) = optic {
+    if let Some((g, blind)) = optic
+        && crew_open.is_none()
+    {
         periscope::apply_mask(&mut image, &g, blind);
     }
-    (image, buttons)
+    HudDrawn {
+        image,
+        buttons,
+        crew_buttons,
+    }
 }
 
 fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {

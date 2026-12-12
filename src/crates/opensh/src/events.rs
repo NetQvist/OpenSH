@@ -12,7 +12,7 @@ use opensh_sim::{
     EngineOrder, SimEvent, SimEventKind, Snapshot, TICKS_PER_SECOND, Tick, UnitId, UnitKind,
 };
 
-use crate::messages::{Messages, id};
+use crate::messages::{FloodLevel, Messages, id};
 use crate::session::periscope_depth;
 
 /// Lines kept.
@@ -27,6 +27,9 @@ const ORDER_EPSILON: f64 = 0.5;
 const CE: &str = "CE";
 const WO: &str = "WO";
 const WE: &str = "WE";
+const SO: &str = "SO";
+/// Share of the crush depth at which the chief engineer warns (our guess).
+const CRITICAL_DEPTH_SHARE: f64 = 0.9;
 
 /// The player's orders as last seen.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +47,16 @@ pub struct EventLog {
     seen: Option<Seen>,
     /// Ordered depth being approached (keel depth, metres).
     pending_depth: Option<f64>,
+    /// Per tube: reloading when last seen.
+    reloading: Vec<bool>,
+    /// Silent running when last seen.
+    silent: Option<bool>,
+    /// Worst compartment flooding reported.
+    flooding: FloodLevel,
+    /// The critical-depth warning was given (reset when shallower again).
+    deep_warned: bool,
+    /// The crew order refusal last seen.
+    refusal: Option<opensh_sim::crew::CrewRefusal>,
 }
 
 fn is_player(snapshot: &Snapshot, id: UnitId) -> bool {
@@ -63,6 +76,13 @@ fn bearing_text(radians: f64) -> String {
     format!("{:03}", degrees(radians).round() as u32 % 360)
 }
 
+/// The name of a boat damage zone by index (`damage::BOAT_COMPARTMENTS`).
+fn zone_name(m: &Messages, index: u8) -> String {
+    opensh_sim::damage::BOAT_COMPARTMENTS
+        .get(usize::from(index))
+        .map_or_else(|| format!("compartment {index}"), |z| m.zone(z.name))
+}
+
 fn say(role: &str, text: &str) -> String {
     format!("{role}: {text}")
 }
@@ -74,6 +94,11 @@ impl EventLog {
             messages,
             ..Self::default()
         }
+    }
+
+    /// The message text in use.
+    pub fn messages(&self) -> &Messages {
+        &self.messages
     }
 
     /// Adds a line (the text should already carry its `ROLE: ` prefix, if any).
@@ -132,6 +157,65 @@ impl EventLog {
             SimEventKind::Sunk { .. } => say(WO, "Target sunk, sir!"),
             SimEventKind::ContactGained { observer, target } if is_player(snapshot, *observer) => {
                 self.sighting(snapshot, *target)?
+            }
+            SimEventKind::SoundContact { observer, contact } if is_player(snapshot, *observer) => {
+                say(SO, &m.sound_contact(contact))
+            }
+            SimEventKind::Pinged { target, .. } if is_player(snapshot, *target) => {
+                say(SO, m.text(id::PINGING, "Enemy is pinging us, sir!"))
+            }
+            SimEventKind::DepthChargesInWater { .. } if snapshot.player.is_some() => say(
+                SO,
+                m.text(id::DEPTH_CHARGES, "Depth charges in the water, sir!"),
+            ),
+            // fallback: the data has no sonar echo report.
+            SimEventKind::SonarEcho {
+                observer,
+                bearing,
+                range,
+                ..
+            } if is_player(snapshot, *observer) => say(
+                SO,
+                &format!(
+                    "Sonar echo! Bearing {}, range {:.0} meters!",
+                    bearing_text(*bearing),
+                    range
+                ),
+            ),
+            SimEventKind::Leak { unit, compartment } if is_player(snapshot, *unit) => say(
+                CE,
+                &m.line(
+                    id::FLOODING_IN,
+                    "Flooding in %s, sir!",
+                    &[&zone_name(m, *compartment)],
+                ),
+            ),
+            SimEventKind::CompartmentDestroyed { unit, compartment }
+                if is_player(snapshot, *unit) =>
+            {
+                say(
+                    CE,
+                    &m.line(
+                        id::NAMED_DESTROYED,
+                        "%s destroyed, sir!",
+                        &[&zone_name(m, *compartment)],
+                    ),
+                )
+            }
+            SimEventKind::SystemDamaged {
+                unit,
+                system,
+                health,
+            } if is_player(snapshot, *unit) => {
+                let (template, fallback) = if *health <= 0.0 {
+                    (id::NAMED_DESTROYED, "%s destroyed, sir!")
+                } else {
+                    (id::NAMED_DAMAGED, "%s damaged, sir!")
+                };
+                say(CE, &m.line(template, fallback, &[m.system(*system)]))
+            }
+            SimEventKind::CrushDepth { unit, .. } if is_player(snapshot, *unit) => {
+                say(CE, m.text(id::TAKING_DAMAGE, "We're taking damage, sir!"))
             }
             _ => return None,
         })
@@ -216,8 +300,11 @@ impl EventLog {
                 d.abs() > ORDER_EPSILON
             })
         {
-            // fallback: the data has no "new course" string.
-            let text = format!("New course {} degrees!", bearing_text(c));
+            let text = self.messages.line(
+                id::NEW_COURSE,
+                "New course %03.0f degrees!",
+                &[&bearing_text(c)],
+            );
             self.report(tick, say(CE, &text));
         }
         if depth_changed {
@@ -237,6 +324,86 @@ impl EventLog {
                 &[&format!("{keel:.0}")],
             );
             self.report(tick, say(CE, &text));
+        }
+        self.observe_status(snapshot);
+    }
+
+    /// Reports from the boat's state rather than from events: tubes reloaded, silent
+    /// running rigged or secured, the worst flooding, nearing crush depth, a refused crew
+    /// order.
+    fn observe_status(&mut self, snapshot: &Snapshot) {
+        let Some(p) = snapshot.player.as_ref() else {
+            return;
+        };
+        let tick = snapshot.tick;
+        let m = &self.messages;
+        let mut lines = Vec::new();
+        let reloading: Vec<bool> = p.tubes.iter().map(|t| t.reload_seconds > 0.0).collect();
+        for (t, now) in p.tubes.iter().zip(&reloading) {
+            let before = self.reloading.get(usize::from(t.index)).copied();
+            if before == Some(true) && !now && t.loaded.is_some() {
+                let n = (u32::from(t.index) + 1).to_string();
+                lines.push(say(
+                    WE,
+                    &m.line(id::TUBE_READY, "Tube %d ready, sir!", &[&n]),
+                ));
+            }
+        }
+        self.reloading = reloading;
+        if let Some(before) = self.silent.replace(p.silent_running)
+            && before != p.silent_running
+        {
+            let text = if p.silent_running {
+                m.text(id::RIG_SILENT, "Rig for silent running")
+            } else {
+                m.text(id::SECURE_SILENT, "Secure from silent running")
+            };
+            lines.push(say(CE, text));
+        }
+        let worst = p
+            .compartments
+            .iter()
+            .map(|c| FloodLevel::of(c.flooding, c.leaking))
+            .max()
+            .unwrap_or(FloodLevel::None);
+        if worst > self.flooding && worst >= FloodLevel::Light {
+            let slot = match worst {
+                FloodLevel::Critical => 2,
+                FloodLevel::Serious => 1,
+                _ => 0,
+            };
+            let fallback = [
+                "We have flooding, sir!",
+                "We have heavy flooding, sir!",
+                "We have critical flooding, sir!",
+            ][slot];
+            lines.push(say(CE, m.text(id::FLOODING + slot as u32, fallback)));
+        }
+        self.flooding = worst;
+        if let Some(crush) = p.crush_depth.filter(|c| *c > 0.0) {
+            let deep = p.keel_depth >= crush * CRITICAL_DEPTH_SHARE;
+            if deep && !self.deep_warned {
+                lines.push(say(
+                    CE,
+                    m.text(id::CRITICAL_DEPTH, "We are closing to critical depth, sir!"),
+                ));
+            }
+            // Hysteresis: warn again only after coming 10 % shallower.
+            if deep {
+                self.deep_warned = true;
+            } else if p.keel_depth < crush * (CRITICAL_DEPTH_SHARE - 0.1) {
+                self.deep_warned = false;
+            }
+        }
+        let refusal = p.crew.as_ref().and_then(|c| c.refusal);
+        if refusal != self.refusal
+            && let Some(r) = refusal
+        {
+            lines.push(m.refusal(r).to_string());
+        }
+        self.refusal = refusal;
+        for l in lines {
+            self.report(tick, l);
         }
     }
 
@@ -263,8 +430,11 @@ impl EventLog {
                 .text(id::PERISCOPE_DEPTH, "Periscope depth")
                 .into()
         } else {
-            // fallback: the data has no "new depth" string.
-            format!("New depth {ordered:.0} meters!")
+            self.messages.line(
+                id::NEW_DEPTH,
+                "New depth %.0f meters!",
+                &[&format!("{ordered:.0}")],
+            )
         }
     }
 
@@ -306,6 +476,7 @@ mod tests {
             speed: 0.0,
             alive: true,
             integrity: 1.0,
+            ..UnitView::default()
         }];
         units.push(UnitView {
             id: UnitId(1),

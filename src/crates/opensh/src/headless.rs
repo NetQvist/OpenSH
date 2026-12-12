@@ -8,6 +8,8 @@ use opensh_render::{ContextOptions, FrameDesc, Renderer, RendererOptions, RgbaIm
 use opensh_sim::Snapshot;
 
 use crate::cli::{Args, start_view};
+use crate::crew_ui::CrewScreen;
+use crate::effects::EffectsInput;
 use crate::events::EventLog;
 use crate::hud::{self, HudInput};
 use crate::interp::UnitPose;
@@ -18,7 +20,7 @@ use crate::sea::{self, SeaUpload};
 use crate::session::{Session, load_scenario, open_vfs};
 use crate::sky::SunClock;
 use crate::view::View;
-use crate::world::World;
+use crate::world::{DrawOptions, PropellerPhases, World};
 
 /// Renderer options from the flags.
 pub fn renderer_options(args: &Args) -> RendererOptions {
@@ -46,7 +48,7 @@ pub fn view_bearing(view: &View, snap: &Snapshot) -> f64 {
 /// Runs headless for `ticks` ticks.
 pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let vfs = open_vfs(&args.data)?;
-    let scenario = load_scenario(&vfs, args.mission.as_deref(), args.seed)?;
+    let scenario = load_scenario(&vfs, args.mission.as_deref(), &args.scenario, args.seed)?;
     let mut scenario = scenario;
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
     let weather = sea::scenario_weather(scenario.weather, args.mission.is_some(), args.wind);
@@ -60,6 +62,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         None => Vec::new(),
     };
     let mut view = start_view(args)?;
+    view.optic_radius = crate::periscope::optic_radius(args.width, args.height);
     if let Some(p) = Snapshot::capture(&session.state).player {
         view.periscope_height = crate::session::periscope_eye_height(&p);
     }
@@ -114,10 +117,51 @@ fn screenshot(
     let snap = Snapshot::capture(&session.state);
     let mut world = World::new(&mut renderer, session.info.date_yyyymmdd())?;
     world.prepare(&mut renderer, vfs, &snap.units);
+    let mut view = *view;
+    if let Some(boat) = snap
+        .player
+        .as_ref()
+        .and_then(|p| snap.units.get(p.id.index()))
+    {
+        view.set_eyes(&world.shape(boat));
+    }
+    let view = &view;
     let poses = snapshot_poses(&snap);
     let frame = view.frame(&poses, snap.player.as_ref().map(|p| p.id));
+    let mut propellers = PropellerPhases::default();
+    propellers.advance(&snap.units, snap.tick.seconds());
+    let charges: Vec<_> = snap.depth_charges.iter().map(|c| c.position).collect();
     let mut instances = Vec::new();
-    world.draw_list(&snap.units, &poses, &frame, Some(sea), &mut instances);
+    world.draw_list(
+        &snap.units,
+        &poses,
+        &frame,
+        Some(sea),
+        &DrawOptions {
+            markers: args.markers,
+            propellers: &propellers,
+            depth_charges: &charges,
+        },
+        &mut instances,
+    );
+    let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
+    let effects = session.effects.build(&EffectsInput {
+        time: snap.tick.seconds(),
+        units: &snap.units,
+        poses: &poses,
+        origin: frame.origin,
+        sea: Some(sea),
+        wind: sea.sea.wind.direction * sea.sea.wind.speed,
+        periscope: snap.player.as_ref().map(|p| (p.id, view.periscope_height)),
+        shape: &shape,
+    });
+    tracing::info!(
+        "effects: {} wakes, {} bursts, {} smoke sources",
+        effects.wakes.len(),
+        effects.points.len(),
+        effects.smoke.len()
+    );
+    effects.with_frame(|f| renderer.set_effects(Some(f)));
     let upload = SeaUpload::default().apply(&mut renderer, sea, frame.origin)?;
     tracing::info!("set_ocean {upload:.2?}");
     let mut sun = SunClock::new(session.info);
@@ -133,15 +177,20 @@ fn screenshot(
         view_bearing: frame.bearing,
         log: &session.log,
     };
+    let crew = CrewScreen {
+        open: args.crew,
+        selected: None,
+    };
     renderer.set_overlay(Some(
         &hud::draw_with(
             &hud,
             Some(&session.attack),
+            Some(&crew),
             args.show_controls,
             args.width,
             args.height,
         )
-        .0,
+        .image,
     ));
     let desc = FrameDesc {
         camera: frame.camera,

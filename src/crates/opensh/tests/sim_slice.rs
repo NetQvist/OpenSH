@@ -104,7 +104,7 @@ fn real_game_slice_60s() {
     };
     let vfs = open_vfs(&[root]).unwrap();
     let start = std::time::Instant::now();
-    let mut session = Session::new(load_scenario(&vfs, None, 1).unwrap()).unwrap();
+    let mut session = Session::new(load_scenario(&vfs, None, "slice", 1).unwrap()).unwrap();
     let loaded = start.elapsed();
     session.run(&script::parse(SCRIPT).unwrap(), 60 * 20, |s| {
         // Fire along the boat's heading.

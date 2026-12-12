@@ -488,6 +488,10 @@ impl Crew {
             crew.members.push(m);
             crew.recount();
         }
+        // Gun crews placed by the roster are the start state, not an order to man the guns:
+        // the watch stays on the bridge (stock rosters man bridge and guns together).
+        crew.guns_manned =
+            crew.status(Compartment::DeckGun).men + crew.status(Compartment::Flak).men > 0;
         crew.recompute();
         crew
     }

@@ -139,6 +139,20 @@ pub enum SimEventKind {
         /// Compartment index (`damage::BOAT_COMPARTMENTS`, stern first).
         compartment: u8,
     },
+    /// The crew stopped a compartment's leak (no more water coming in there).
+    LeakStopped {
+        /// The boat.
+        unit: UnitId,
+        /// Compartment index.
+        compartment: u8,
+    },
+    /// A tube finished reloading and is ready to fire ("Tube N loaded").
+    TubeReloaded {
+        /// The boat.
+        unit: UnitId,
+        /// Tube index.
+        tube: u8,
+    },
     /// A compartment of a boat was destroyed and floods.
     CompartmentDestroyed {
         /// The boat.

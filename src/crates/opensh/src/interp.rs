@@ -144,6 +144,7 @@ mod tests {
                 speed: 0.0,
                 alive: true,
                 integrity: 1.0,
+                ..UnitView::default()
             }],
             player: None,
             contacts: Vec::new(),

@@ -12,6 +12,7 @@ use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, Un
 use opensh_vfs::Vfs;
 
 use crate::controls::{Action, FireControl, Instruments, PERISCOPE_DEPTH, to_command};
+use crate::effects::EffectsTracker;
 use crate::events::EventLog;
 use crate::script::ScriptEntry;
 use crate::tdc_panel::{AttackContext, AttackUi, TargetPick};
@@ -86,15 +87,25 @@ pub fn open_vfs(roots: &[PathBuf]) -> Result<Vfs> {
     Vfs::new(roots).context("opening data roots")
 }
 
-/// Loads a mission by virtual path, or the built-in slice scenario.
-pub fn load_scenario(vfs: &Vfs, mission: Option<&str>, seed: u64) -> Result<Scenario> {
-    let scenario = match mission {
-        Some(path) => mission::load_mission(vfs, path, seed),
-        None => mission::slice_scenario(vfs, seed),
+/// Built-in scenarios (`--scenario`).
+pub const SCENARIOS: [&str; 2] = ["slice", "escort"];
+
+/// Loads a mission by virtual path, or a built-in scenario by name ([`SCENARIOS`]).
+pub fn load_scenario(
+    vfs: &Vfs,
+    mission: Option<&str>,
+    builtin: &str,
+    seed: u64,
+) -> Result<Scenario> {
+    let scenario = match (mission, builtin) {
+        (Some(path), _) => mission::load_mission(vfs, path, seed),
+        (None, "slice") => mission::slice_scenario(vfs, seed),
+        (None, "escort") => opensh_sim::asw::slice_escort_scenario(vfs, seed),
+        (None, other) => bail!("unknown scenario `{other}` (slice or escort)"),
     };
     let scenario = scenario.with_context(|| match mission {
         Some(p) => format!("loading mission {p}"),
-        None => "building the slice scenario".to_string(),
+        None => format!("building the {builtin} scenario"),
     })?;
     tracing::info!(
         "scenario `{}`: {} units, {:?}",
@@ -127,6 +138,8 @@ pub struct Session {
     /// Attack stations: notepad and recognition manual for `tdc …` orders (the manual is
     /// empty until set, e.g. from `RecognitionBook::load`).
     pub attack: AttackUi,
+    /// Trails and bursts for the effects of a screenshot.
+    pub effects: EffectsTracker,
 }
 
 impl Session {
@@ -141,6 +154,7 @@ impl Session {
             events: Vec::new(),
             weather: scenario.weather,
             attack: AttackUi::default(),
+            effects: EffectsTracker::default(),
         })
     }
 
@@ -187,6 +201,8 @@ impl Session {
                 let snap = Snapshot::capture(&self.state);
                 self.log.observe(&snap);
                 self.log.extend(&tick_events, Some(&snap));
+                self.effects.on_events(&tick_events);
+                self.effects.observe(&snap);
                 self.events.append(&mut tick_events);
             }
         }

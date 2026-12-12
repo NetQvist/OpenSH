@@ -4,7 +4,8 @@ use glam::DVec3;
 
 use crate::command::EngineOrder;
 use crate::physics::{Depths, SubmarineParams};
-use crate::state::{ClassParams, Side, SimState, UnitId, UnitKind};
+use crate::realism::Realism;
+use crate::state::{ClassParams, ShipCategory, Side, SimState, UnitId, UnitKind};
 use crate::time::Tick;
 use crate::{asw, crew, damage, sensors, tdc, weapons};
 
@@ -52,6 +53,40 @@ pub struct UnitView {
     pub alive: bool,
     /// Hull integrity 0..1.
     pub integrity: f64,
+    /// For a torpedo: the boat that fired it.
+    pub launcher: Option<UnitId>,
+    /// Merchant, warship, submarine or other (class data).
+    pub category: ShipCategory,
+    /// Hull length in metres (class data; 0 for torpedoes).
+    pub length: f64,
+    /// Hull beam in metres (class data; 0 for torpedoes).
+    pub beam: f64,
+}
+
+impl Default for UnitView {
+    /// Unit 0, a neutral ship at the origin, alive and undamaged (for tests and
+    /// placeholders).
+    fn default() -> Self {
+        Self {
+            id: UnitId(0),
+            kind: UnitKind::Ship,
+            side: Side::Neutral,
+            name: String::new(),
+            class: String::new(),
+            model: String::new(),
+            position: DVec3::ZERO,
+            heading: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            speed: 0.0,
+            alive: true,
+            integrity: 1.0,
+            launcher: None,
+            category: ShipCategory::Other,
+            length: 0.0,
+            beam: 0.0,
+        }
+    }
 }
 
 /// What the player's instruments show, with the class figures the UI needs (so the game
@@ -105,6 +140,13 @@ pub struct PlayerView {
     pub systems: Vec<(damage::BoatSystem, f64)>,
     /// Current crush depth, keel metres (`None` for a ship).
     pub crush_depth: Option<f64>,
+    /// Torpedoes of a TDC salvo still to be launched (fire is refused while > 0).
+    pub salvo_pending: usize,
+    /// Torpedoes left in the bow and stern room reserves.
+    pub reserves: (usize, usize),
+    /// The realism switches in effect (map contact updates, manual targeting, view
+    /// options, noise meter...).
+    pub realism: Realism,
 }
 
 impl Default for PlayerView {
@@ -133,6 +175,9 @@ impl Default for PlayerView {
             compartments: Vec::new(),
             systems: Vec::new(),
             crush_depth: None,
+            salvo_pending: 0,
+            reserves: (0, 0),
+            realism: Realism::default(),
         }
     }
 }
@@ -158,6 +203,7 @@ impl Snapshot {
                 let class = state.class_of(id);
                 // The calm-water pose plus the wave motion (`physics::waves`).
                 let wave = state.physics.waves(id).pose;
+                let (length, beam) = class.length_beam();
                 UnitView {
                     id,
                     kind: info.kind,
@@ -172,6 +218,10 @@ impl Snapshot {
                     speed: body.speed,
                     alive: info.alive,
                     integrity: state.damage.integrity(id),
+                    launcher: state.weapons.run(id).map(|r| r.shooter),
+                    category: class.category(),
+                    length,
+                    beam,
                 }
             })
             .collect();
@@ -190,7 +240,7 @@ impl Snapshot {
                 ordered_course: helm.ordered_course,
                 ordered_depth: helm.ordered_depth,
                 rudder: helm.rudder,
-                tubes: state.weapons.tubes(id),
+                tubes: player_tubes(state, id),
                 tdc: tdc::view(state, id),
                 keel_depth: body.depth() + depths.surface,
                 surfaced: SubmarineParams::surfaced(body),
@@ -206,6 +256,9 @@ impl Snapshot {
                 compartments: state.damage.compartment_views(id),
                 systems: state.damage.systems(id),
                 crush_depth: state.damage.crush_depth(id),
+                salvo_pending: state.tdc.salvo_pending(id),
+                reserves: state.weapons.reserves(id),
+                realism: state.effective_realism(),
             }
         });
         let contacts = match state.player() {
@@ -220,6 +273,16 @@ impl Snapshot {
             depth_charges: state.asw.views(),
         }
     }
+}
+
+/// The tubes with each tube's own TDC solution and torpedo speed.
+fn player_tubes(state: &SimState, id: UnitId) -> Vec<weapons::TubeView> {
+    let mut tubes = state.weapons.tubes(id);
+    for (tube, (speed, solution)) in tubes.iter_mut().zip(tdc::tube_solutions(state, id)) {
+        tube.torpedo_speed = speed;
+        tube.solution = solution;
+    }
+    tubes
 }
 
 /// The noise-meter value of a unit: √(radiated noise), 0..1.

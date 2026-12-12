@@ -22,6 +22,8 @@ use crate::cli::{Args, start_view};
 use crate::controls::{
     Action, DEPTH_STEP, FireControl, FireSpec, HARD_RUDDER_DEG, Instruments, to_command,
 };
+use crate::crew_ui::{CrewAction, CrewButton, CrewScreen};
+use crate::effects::{EffectsInput, EffectsTracker};
 use crate::events::EventLog;
 use crate::headless::renderer_options;
 use crate::hud::{self, HudInput};
@@ -36,7 +38,7 @@ use crate::sim_thread::{SimControl, SimThread, level_at_least, step_compression}
 use crate::sky::SunClock;
 use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, Button, TargetPick, hit};
 use crate::view::{View, ViewMode, cycle};
-use crate::world::World;
+use crate::world::{DrawOptions, PropellerPhases, World};
 
 /// HUD refresh interval when nothing else changes it.
 const HUD_INTERVAL: Duration = Duration::from_millis(100);
@@ -79,6 +81,16 @@ struct App {
     attack: AttackUi,
     /// Panel buttons as last drawn.
     buttons: Vec<Button>,
+    /// Crew and damage screen (F7) and its buttons as last drawn.
+    crew: CrewScreen,
+    crew_buttons: Vec<CrewButton>,
+    /// Wakes, bursts and smoke.
+    effects: EffectsTracker,
+    /// Propeller angles and the simulation time they were advanced to.
+    propellers: PropellerPhases,
+    propeller_time: Option<f64>,
+    /// Debug marker poles over submerged boats and torpedoes (Shift+F12).
+    markers: bool,
     hud_drawn: Option<Instant>,
     hud_dirty: bool,
     last_frame: Option<Instant>,
@@ -340,6 +352,12 @@ impl App {
             self.dragging = true;
             return;
         };
+        if self.crew.open {
+            if let Some(action) = crate::crew_ui::hit(&self.crew_buttons, at.x, at.y) {
+                self.crew_action(action);
+            }
+            return;
+        }
         if self.attack.stadimeter.is_some() {
             let alpha = self.attack.stadimeter;
             self.attack_action(AttackAction::Stadimeter(alpha));
@@ -363,6 +381,61 @@ impl App {
         let g = OpticGeometry::new(size.width, size.height, optic, self.view.magnification());
         self.attack.stadimeter = Some(g.elevation_at(y).max(0.0));
         self.hud_dirty = true;
+    }
+
+    /// Sends a crew screen action's order.
+    fn crew_action(&mut self, action: CrewAction) {
+        if let Some(command) = self.crew.apply(action)
+            && let Some(id) = self.player_id()
+        {
+            self.sim
+                .send(SimControl::Order(Order { unit: id, command }));
+        }
+        self.hud_dirty = true;
+    }
+
+    /// Keys of the crew screen (F7 toggles it; while open it takes Up/Down, Enter, Delete
+    /// and Esc); true if used.
+    fn crew_key(&mut self, code: KeyCode) -> bool {
+        if code == KeyCode::F7 {
+            self.crew.open = !self.crew.open;
+            if self.crew.open {
+                self.map.close();
+                self.limit_compression_off_map();
+            }
+            return true;
+        }
+        if !self.crew.open {
+            return false;
+        }
+        let crew = self
+            .latest()
+            .and_then(|s| s.player.as_ref().and_then(|p| p.crew.clone()));
+        match (code, crew) {
+            (KeyCode::Escape, _) => self.crew.open = false,
+            (KeyCode::ArrowUp, Some(c)) => self.crew.step(&c, -1),
+            (KeyCode::ArrowDown, Some(c)) => self.crew.step(&c, 1),
+            (KeyCode::Enter | KeyCode::NumpadEnter, _) => {
+                if let Some(c) = self.crew.selected {
+                    self.crew_action(CrewAction::Man(c));
+                }
+            }
+            (KeyCode::Delete | KeyCode::KeyR, _) => {
+                if let Some(c) = self.crew.selected {
+                    self.crew_action(CrewAction::ToQuarters(c));
+                }
+            }
+            // Views and maps close the screen; everything else stays with the boat.
+            (
+                KeyCode::F2 | KeyCode::F3 | KeyCode::F4 | KeyCode::F5 | KeyCode::F6 | KeyCode::F12,
+                _,
+            ) => {
+                self.crew.open = false;
+                return false;
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Simulation time of what is shown at `now`: between the two held snapshots by the
@@ -449,6 +522,13 @@ impl App {
             return;
         }
         self.hud_dirty = true;
+        if code == KeyCode::F12 && self.shift {
+            self.markers = !self.markers;
+            return;
+        }
+        if self.crew_key(code) {
+            return;
+        }
         if let Some(out) = self.map.key(code, self.ctrl, self.shift) {
             self.apply_map(out);
             self.limit_compression_off_map();
@@ -473,6 +553,8 @@ impl App {
         }
         match code {
             KeyCode::F1 => self.help = !self.help,
+            KeyCode::KeyZ => self.order(Action::SilentRunning(None)),
+            KeyCode::KeyH if self.shift => self.order(Action::SonarPing),
             KeyCode::Escape => {
                 if self.help {
                     self.help = false;
@@ -548,6 +630,13 @@ impl App {
         }
         if let Some(snap) = self.latest() {
             world.prepare(&mut self.renderer, &self.vfs, &snap.units);
+            if let Some(boat) = snap
+                .player
+                .as_ref()
+                .and_then(|p| snap.units.get(p.id.index()))
+            {
+                self.view.set_eyes(&world.shape(boat));
+            }
             // The first frame shows the sea, not an empty horizon.
             self.sea.update(self.sea_state, snap.tick.seconds());
             self.sea.wait_first(Duration::from_secs(5));
@@ -567,6 +656,8 @@ impl App {
         let now = Instant::now();
         for p in self.sim.drain() {
             self.log.observe(&p.snapshot);
+            self.effects.on_events(&p.events);
+            self.effects.observe(&p.snapshot);
             if !p.events.is_empty() {
                 self.log.extend(&p.events, Some(&p.snapshot));
                 self.hud_dirty = true;
@@ -600,20 +691,52 @@ impl App {
         self.apply_map(out);
         self.follow_lock(&snap, &poses);
         let player = snap.player.as_ref().map(|p| p.id);
+        if let Some(run) = self.running.as_ref() {
+            let size = run.window.inner_size();
+            self.view.optic_radius = crate::periscope::optic_radius(size.width, size.height);
+        }
         let frame = self.view.frame(&poses, player);
+        let time = self.shown_time(now);
         let Some(run) = self.running.as_mut() else {
             return;
         };
         // Models of units that appeared since (e.g. a new class) load on first sight.
         run.world
             .prepare(&mut self.renderer, &self.vfs, &snap.units);
+        if let Some(t0) = self.propeller_time {
+            self.propellers.advance(&snap.units, time - t0);
+        }
+        self.propeller_time = Some(time);
+        let charges: Vec<_> = snap.depth_charges.iter().map(|c| c.position).collect();
         run.world.draw_list(
             &snap.units,
             &poses,
             &frame,
             self.sea.latest(),
+            &DrawOptions {
+                markers: self.markers,
+                propellers: &self.propellers,
+                depth_charges: &charges,
+            },
             &mut self.instances,
         );
+        let world = &run.world;
+        let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
+        let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
+        let effects = self.effects.build(&EffectsInput {
+            time,
+            units: &snap.units,
+            poses: &poses,
+            origin: frame.origin,
+            sea: self.sea.latest(),
+            wind,
+            periscope: snap
+                .player
+                .as_ref()
+                .map(|p| (p.id, self.view.periscope_height)),
+            shape: &shape,
+        });
+        effects.with_frame(|f| self.renderer.set_effects(Some(f)));
         if let Some(g) = self.sea.latest() {
             match self.sea_upload.apply(&mut self.renderer, g, frame.origin) {
                 Ok(d) if !d.is_zero() => {
@@ -663,10 +786,17 @@ impl App {
                 }
             } else {
                 self.attack.book.prepare(&self.vfs);
-                let (image, buttons) =
-                    hud::draw_with(&hud, Some(&self.attack), self.help, size.width, size.height);
-                self.buttons = buttons;
-                image
+                let drawn = hud::draw_with(
+                    &hud,
+                    Some(&self.attack),
+                    Some(&self.crew),
+                    self.help,
+                    size.width,
+                    size.height,
+                );
+                self.buttons = drawn.buttons;
+                self.crew_buttons = drawn.crew_buttons;
+                drawn.image
             };
             self.renderer.set_overlay(Some(&image));
             self.hud_drawn = Some(now);
@@ -743,6 +873,20 @@ impl ApplicationHandler for App {
                 self.hud_dirty = true;
             }
             WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.crew.open => {
+                // Right click on a compartment: its crew to the quarters (manual p. 23).
+                if let Some(at) = self.last_cursor
+                    && let Some(
+                        CrewAction::Select(c) | CrewAction::Man(c) | CrewAction::ToQuarters(c),
+                    ) = crate::crew_ui::hit(&self.crew_buttons, at.x, at.y)
+                {
+                    self.crew_action(CrewAction::ToQuarters(c));
+                }
+            }
+            WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
                 ..
@@ -794,7 +938,7 @@ impl ApplicationHandler for App {
 /// is closed.
 pub fn run(args: &Args) -> Result<()> {
     let vfs = open_vfs(&args.data)?;
-    let mut scenario = load_scenario(&vfs, args.mission.as_deref(), args.seed)?;
+    let mut scenario = load_scenario(&vfs, args.mission.as_deref(), &args.scenario, args.seed)?;
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
     let weather = sea::scenario_weather(scenario.weather, args.mission.is_some(), args.wind);
     let sea_state = sea::sea_state(&weather);
@@ -838,6 +982,15 @@ pub fn run(args: &Args) -> Result<()> {
         map,
         attack: AttackUi::new(book),
         buttons: Vec::new(),
+        crew: CrewScreen {
+            open: args.crew,
+            selected: None,
+        },
+        crew_buttons: Vec::new(),
+        effects: EffectsTracker::default(),
+        propellers: PropellerPhases::default(),
+        propeller_time: None,
+        markers: args.markers,
         hud_drawn: None,
         hud_dirty: true,
         last_frame: None,

@@ -16,6 +16,7 @@ use glam::DVec2;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::snapshot::PlayerView;
 use opensh_sim::tdc::{MAX_SPREAD, Pistol, Solution, TdcView, solve};
+use opensh_sim::weapons::GuidanceKind;
 use opensh_sim::weapons::run::wrap_angle;
 use opensh_sim::{Command, Snapshot, TdcCommand, Tick, UnitId};
 
@@ -685,9 +686,10 @@ pub fn solution_flag(s: &Solution) -> (&'static str, bool) {
     }
 }
 
-/// Per-tube solution rows: (tube, text, valid). Tubes that fire the same way with the same
-/// torpedo as the TDC's reference tube share its solution (a salvo adds its fan offset);
-/// others must be selected to be solved.
+/// Per-tube solution rows: (tube, text, valid). Each tube shows its own solution from the
+/// snapshot (`TubeView::solution`: its own mouth, facing and torpedo); without one, tubes
+/// that fire the same way with the same torpedo as the TDC's reference tube share its
+/// solution. A salvo adds its fan offset.
 pub fn tube_rows(player: &PlayerView, t: &TdcView, fire: &FireControl) -> Vec<(u8, String, bool)> {
     let salvo_tubes: Vec<u8> = if t.tdc.salvo {
         t.tdc.firing_tubes(player.tubes.len())
@@ -720,6 +722,13 @@ pub fn tube_rows(player: &PlayerView, t: &TdcView, fire: &FireControl) -> Vec<(u
                 roman(tube.index),
                 if tube.stern { "S" } else { "B" }
             );
+            if tube.reload_stopped {
+                return (
+                    tube.index,
+                    format!("{head} reload stopped ({:.0} s)", tube.reload_seconds),
+                    false,
+                );
+            }
             if tube.reload_seconds > 0.0 {
                 return (
                     tube.index,
@@ -731,7 +740,7 @@ pub fn tube_rows(player: &PlayerView, t: &TdcView, fire: &FireControl) -> Vec<(u
                 return (tube.index, format!("{head} empty"), false);
             }
             let same = reference.is_some_and(|r| r.stern == tube.stern && r.loaded == tube.loaded);
-            let solution = t.solution.filter(|_| same);
+            let solution = tube.solution.or(t.solution.filter(|_| same));
             match solution {
                 Some(s) => {
                     let offset = salvo_offset(t, &salvo_tubes, tube.index);
@@ -746,7 +755,9 @@ pub fn tube_rows(player: &PlayerView, t: &TdcView, fire: &FireControl) -> Vec<(u
                         ok,
                     )
                 }
-                None if same => (tube.index, format!("{head} {name:<7} no solution"), false),
+                None if same || tube.torpedo_speed.is_some() => {
+                    (tube.index, format!("{head} {name:<7} no solution"), false)
+                }
                 None => (
                     tube.index,
                     format!("{head} {name:<7} select to solve"),
@@ -916,46 +927,51 @@ pub fn draw_panel(
     ]);
     wr.next();
 
-    // Pattern dials (used by FaT/LuT tubes; the simulation ignores them for others).
+    // Pattern dials: only while a FaT or LuT torpedo is loaded (the LuT row for LuT only).
+    let guidance = |g: GuidanceKind| player.tubes.iter().any(|t| t.guidance == Some(g));
+    let (fat, lut) = (guidance(GuidanceKind::Fat), guidance(GuidanceKind::Lut));
     let p = t.tdc.pattern;
-    let run = p
-        .straight_run
-        .map_or("auto".to_string(), |r| format!("{r:.0} m"));
-    let leg = p.leg.map_or("auto".to_string(), |l| format!("{l:.0} m"));
-    wr.text(
-        &format!(
-            "FaT/LuT run {run} leg {leg} {}",
-            if p.starboard { "S" } else { "P" }
-        ),
-        DIM,
-    );
-    wr.next();
-    wr.buttons_left(&[
-        ("R-", AttackAction::StepStraightRun(-100.0)),
-        ("R+", AttackAction::StepStraightRun(100.0)),
-        ("RA", AttackAction::StraightRunAuto),
-        ("L-", AttackAction::StepLeg(-100.0)),
-        ("L+", AttackAction::StepLeg(100.0)),
-        ("LA", AttackAction::LegAuto),
-        ("P/S", AttackAction::TogglePatternSide),
-    ]);
-    wr.next();
-    wr.text(
-        &format!(
-            "LuT gyro2 {:+.0}  angle {:.0}",
-            p.second_gyro.to_degrees(),
-            p.angle.to_degrees()
-        ),
-        DIM,
-    );
-    wr.buttons_right(&[
-        ("G-", AttackAction::StepSecondGyro(-5f64.to_radians())),
-        ("G+", AttackAction::StepSecondGyro(5f64.to_radians())),
-        ("A-", AttackAction::StepPatternAngle(-5f64.to_radians())),
-        ("A+", AttackAction::StepPatternAngle(5f64.to_radians())),
-    ]);
-    wr.next();
-
+    if fat || lut {
+        let run = p
+            .straight_run
+            .map_or("auto".to_string(), |r| format!("{r:.0} m"));
+        let leg = p.leg.map_or("auto".to_string(), |l| format!("{l:.0} m"));
+        wr.text(
+            &format!(
+                "FaT/LuT run {run} leg {leg} {}",
+                if p.starboard { "S" } else { "P" }
+            ),
+            DIM,
+        );
+        wr.next();
+        wr.buttons_left(&[
+            ("R-", AttackAction::StepStraightRun(-100.0)),
+            ("R+", AttackAction::StepStraightRun(100.0)),
+            ("RA", AttackAction::StraightRunAuto),
+            ("L-", AttackAction::StepLeg(-100.0)),
+            ("L+", AttackAction::StepLeg(100.0)),
+            ("LA", AttackAction::LegAuto),
+            ("P/S", AttackAction::TogglePatternSide),
+        ]);
+        wr.next();
+    }
+    if lut {
+        wr.text(
+            &format!(
+                "LuT gyro2 {:+.0}  angle {:.0}",
+                p.second_gyro.to_degrees(),
+                p.angle.to_degrees()
+            ),
+            DIM,
+        );
+        wr.buttons_right(&[
+            ("G-", AttackAction::StepSecondGyro(-5f64.to_radians())),
+            ("G+", AttackAction::StepSecondGyro(5f64.to_radians())),
+            ("A-", AttackAction::StepPatternAngle(-5f64.to_radians())),
+            ("A+", AttackAction::StepPatternAngle(5f64.to_radians())),
+        ]);
+        wr.next();
+    }
     // Tubes: click selects (single) or adds/removes (salvo).
     wr.text("TUBE     TORPEDO  GYRO  TIME", DIM);
     wr.next();
@@ -994,6 +1010,13 @@ pub fn draw_panel(
     };
     wr.text(&summary.0, summary.1);
     wr.next();
+    if player.salvo_pending > 0 {
+        wr.text(
+            &format!("SALVO IN PROGRESS ({} to go)", player.salvo_pending),
+            WARN,
+        );
+        wr.next();
+    }
     let locked = t.tdc.lock.is_some();
     wr.buttons_left(&[
         (
@@ -1022,6 +1045,7 @@ mod tests {
                         stern: i == 4,
                         loaded: Some("G7a".into()),
                         reload_seconds: 0.0,
+                        ..TubeView::default()
                     })
                     .collect(),
                 ..PlayerView::default()

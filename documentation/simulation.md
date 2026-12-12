@@ -29,6 +29,8 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
 | Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → physics → weapons → ASW (depth charges) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
+| Realism | `SimState::realism` (`realism::Realism`, the 17 switches of `GameplaySettings.cfg`; default and mission default = the data's `[Normal]` preset: limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes; stock 29 %, OAE 32 %, GWX 36 %). Set with `SimState::set_realism`: the TDC takes manual targeting, physics limited batteries (off: no drain); the rest (map contact updates, cameras, noise meter, officer assist) is for the game, shown as `PlayerView::realism`. `RealismSettings::load` gives the four presets and the percentage weights. |
+| Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`. `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`; per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
 | Randomness | Only from `SimState::seed`, mixed with tick and unit id (no global RNG, no call-order dependence). |
 | Units | SI inside the simulation (m, s, kg, rad, m/s). Knots, feet, degrees only at the data and UI edges. |
 
@@ -383,7 +385,9 @@ before spawning; `on_spawn` copies it. Tube indices: bow tubes first, then stern
 After a shot the tube reloads from its room's internal reserve (same type preferred) in
 `load_time` *(data)* × 600 s *(guess: unit Unknown; history may not decide a data field's
 unit, and no reliable historical reload time was found)*: stock 1.32 → 792 s, the type XXI 0.35 →
-210 s, OAE 1.271 → 763 s. External containers are listed but not used yet.
+210 s, OAE 1.271 → 763 s, at Normal crew efficiency with intact tubes (the time runs at
+the torpedo room's rate, see "Crew"; a tier-3 stock crew is High: 634 s). External
+containers are listed but not used yet.
 
 **Fire.** `Command::Fire` succeeds if the tube is loaded and the boat's keel depth ≤
 `TorpLaunchMaxDepth` (VIIC 20 m). The torpedo is spawned (kind `Torpedo`, its class added
@@ -467,7 +471,9 @@ Module `tdc` (`src/crates/opensh-sim/src/tdc/`: `mod.rs` table, orders and tick;
 sensors each tick. Behaviour from the manual (`notes/manual/torpedo-attacks.md`,
 `attack-stations.md`); geometry is our own. Orders: `Command::Tdc(TdcCommand)`; the
 player view carries `PlayerView::tdc` (`TdcView`: dials, AOB, solution for the selected
-tube, torpedo speed).
+tube, torpedo speed) and each tube's own solution (`TubeView::solution`,
+`tdc::tube_solutions`). `TdcCommand::TargetCourse` sets the target's true course directly
+(the AOB follows).
 
 **Target data.** Bearing (true), range, AOB and speed. The TDC stores the target's true
 course, `course = bearing + 180° − AOB` (AOB signed, positive = the boat is on the
@@ -546,12 +552,14 @@ the ships hit, two hits about nine in ten; about 70 % of the ships sunk went dow
 | Breach | Explosions below 1 m above the sea open 1.6 × ∛charge metres of hull (20 m for a torpedo) around the nearest hull point; inflow 6 m³/s per 2000 charge *(guess)*, shared by the compartments the opening overlaps. Constant inflow until a compartment is full (no pumps yet). |
 | Afloat | Surface ships settle (flooded volume / waterplane 0.8 × L × B), trim (moment / (V × L² / 12T)) and list (15 % of the flooding off-centre to the breached side, ≤ 12°); damage writes `y`, `pitch`, `roll` of flooding ships after physics each tick. Submarines are not posed while alive (physics owns them). `speed_factor()` (1 − 0.7 × flooding) is offered to physics. |
 | Loss | Flooded volume ≥ R → `Sunk`, `alive = false`. |
+| Heavy boat | A dived submarine's depth rate loses 0.5 m/s × (flooded / R) × main-tank flood state *(guess)*: it settles below an ordered depth (40 % of R: 1.9 m deeper at slow) and surfaces later (blowing the tanks carries the water while R lasts: 99 s vs 87 s from 40 m). |
+| Scripting | `set_system_health`, `add_leak`, `add_water`, `reserve_buoyancy` for scenario scripts and tests. |
 | Sinking motion | Founder: over 60 s + 0.02 s/t (60..600 s) the wreck settles to deck awash (freeboard ≈ 0.45 × draught + 1 m), trims 8..20° by the end that flooded (a seeded coin if level) and lists 5..20° to the breached side. Plunge: accelerates down at 0.15 m/s² to 3 m/s, trim steepens to 1.8×. Rest at 150 m (or 50 m below a deeper start) until the sea floor is known. Way decays with 30 s time constant. |
 | Events | `Damaged { integrity }` once per hit unit and tick; integrity = min(1 − damage/hit points, 1 − flooded/R). `Sunk` once. |
 | Randomness | Critical roll, coin flips and trim/list magnitudes from `SimState::seed` hashed with tick, unit id and a per-use salt (`damage::mix`, SplitMix64). |
 | Boat compartments | Submarines get the 8 compartments of `Zones.cfg` (stern torpedo room, electric motors, diesels, aft quarters, control room, radio room, forward quarters, bow torpedo room; `damage::BOAT_COMPARTMENTS`), equal length, capacity weighted by each zone's `Flotability` *(data)*. Hit points 12 × (tonnes)^(2/3) (VIIC ≈ 1100) *(guess; `notes/history/asw.md`: the hull failed only within 3–6 m of a charge)*. |
 | Shock (depth charges) | An `Explosion` with a `DepthChargeDetonated` at the same point hits a submarine as shock: charge × (1 + 0.5 × keel / max depth) *(guess: deeper hulls are more stressed)* with the normal falloff (full within 5 m of the hull box, × (5 / d)², nothing beyond the charge's explosion range). Damage adds to the hull; the nearest compartment takes the charge, its neighbours half. |
-| Leaks | A compartment taking ≥ 50 starts a leak of 0.2 m³/s per 1000 × √(keel / 50 m) *(guess)*, `Leak` event; the crew stops leaks with a 600 s time constant *(guess)*. Pumps (× pump health) remove 0.05 m³/s from the fullest intact compartment *(guess)*. |
+| Leaks | A compartment taking ≥ 50 starts a leak of 0.2 m³/s per 1000 × √(keel / 50 m) *(guess)*, `Leak` event; the crew stops leaks with a 600 s time constant at Normal damage-control efficiency (see "Crew": local crew half as fast, none while silent) *(guess)*, `LeakStopped` when the inflow is below 10⁻⁵ m³/s. Pumps (× pump health) remove 0.05 m³/s from the fullest intact compartment *(guess)*. |
 | Compartments | Compartment damage ≥ 2.5 × its `Zones.cfg` hit points (200 → 500) destroys it: it floods in its `FloodingTime` (120 s) *(data)*, `CompartmentDestroyed` *(manual: a destroyed pressure-hull compartment loses the boat)*; the flooding exceeds the reserve buoyancy and the boat is lost. |
 | Systems | 12 boat systems (`damage::BoatSystem`: hydrophone, sonar, diesels, electric motors, batteries, pumps, bow and stern planes, rudder, propellers, bow and stern tubes) live in a compartment with their `Zones.cfg` hit points × 2.5 *(data × guess)*; their compartment's share damages them, `SystemDamaged { health }`. `system_health(id, system)` 0..1; hydrophone and sonar health scale their ranges. |
 | Crush depth | `crush_depth` = the class's max depth × (1 − 0.3 × hull damage share) *(guess)*. Below it the hull takes hit points × (excess / 30 m) per minute, `CrushDepth` every 10 s *(guess)*. |
@@ -615,7 +623,8 @@ fog; periscope vs bridge; how long a contact stays on the map after it is out of
 detection of a surfaced boat by escorts. Open: whether the data's detection is
 probabilistic per check (`already tracking modifier` reads as a probability multiplier);
 the real visual range per sensor (`.sns` links `AI_Visual`/`Periscope`); moonlight and
-the eye-height factor's form; crew efficiency (mods). Combined weights are clamped to
+the eye-height factor's form; the mods' crew-efficiency sensor weights (our crew factor
+scales the visual range: `Lookouts`, see "Crew"). Combined weights are clamped to
 0..1, so the mods' light factors (5.0) make full darkness (daylight 0) blind: the game must
 pass a small night daylight (moon, stars) until night light is modelled. Real-data check:
 `real_sensors_visual_config` (stock equals the defaults; OAE/GWX values as in the notes).
@@ -663,8 +672,16 @@ Module `mission` (`src/crates/opensh-sim/src/mission/`; format: `notes/formats/m
 | AI | Every other unit gets a `Route`: its waypoints (map metres → frame), speeds per waypoint (knots → m/s; `Speed=0` keeps the current speed *(guess; 10 of 500 stock ship waypoints)*), `Loop` = 0-based waypoint index jumped to with `LoopProbability` % (stock: every `Loop` is 0, 42/42; GWX 81/98), hold course at the end. A group member without waypoints follows the command unit's path shifted by its start offset (keeps station). Submarines below the surface get a depth order (`-Height`). |
 | Time | `Year`..`Minute` taken as UTC (local vs UTC not known). |
 
+**Finish** (`mission::finish_scenario(vfs, state, date, crew_rating)`, every scenario: missions,
+the slice, the escort slice): the realism switches of the data's `[Normal]` preset
+(`realism::RealismSettings`), `asw::equip` for the mission date (sensor sets, depth charges,
+acoustic and ASW constants), and the player's crew from the commander unit's `CrewRating`
+(`crew::load_player_crew`; absent key: 3, the value of 80 % of the units; the slice uses 3).
+A roster that fails to load leaves the boat without a crew (warning). Real data: every single
+mission of all three sets gives its player a crew (stock 20/20, OAE 7/7, GWX 153/153).
+
 Not applied yet: `RandStartRadius` and waypoint `Radius` (units unknown), `DeleteOnLastWaypoint`
-(units are never removed; they hold course), `CfgDate` versions, cargo, crew rating, report
+(units are never removed; they hold course), `CfgDate` versions, cargo, report
 intervals, formations of random groups. Objectives are parsed but not evaluated.
 
 Real data (`tests/real_missions.rs`, release): every single mission loads. Stock 20 missions,
@@ -673,7 +690,8 @@ Real data (`tests/real_missions.rs`, release): every single mission loads. Stock
 service), 61 s. Most of the time is VFS listing in the class and fit loaders.
 
 ### Slice scenario
-`slice_scenario(vfs, seed)`: origin 50 N 20 W, 1941-06-01 12:00 UTC. Player `SSTypeVIIC`
+`slice_scenario(vfs, seed)`: origin 50 N 20 W, 1941-06-01 12:00 UTC; finished like a mission
+(Normal realism, 1941 fits, a tier-3 crew). Player `SSTypeVIIC`
 (Type VIIC, Axis) at the origin, stopped, surfaced, heading 000; with its 1941 fit (4 bow +
 1 stern tube, all loaded; `real_missions_slice_player_tubes`). Merchant `KLS` (C2 cargo,
 140 m, Allies) 3 km off on bearing 045, heading 270 at 8 kt towards a waypoint 60 km west,
@@ -760,7 +778,7 @@ manual: `notes/manual/crew-and-damage.md`). Runs after the TDC in the tick
 | Loading | `load_crew(vfs, class, tier)`: rules from `Basic.cfg` (`[CREW_n]`, `[COMPARTMENT]`, `[FATIGUE_COEF]`), layout from the `[SUBMARINEn]` whose version name ends the class name (else the roman type after `Type`, else Type VII), roster `data/Cfg/crew_config_<II\|VII\|IX\|XXI>_<tier>.cfg` *(data)*. Tier from the mission's `CrewRating`: 0-1 → 1, 2 → 2, 3-4 → 3 *(guess)*. |
 | Placement | Named roster slots in slot order; each man in his `NrComp` compartment while it has a free slot; `NrComp = -1` = not aboard (`ashore`); men of a compartment the boat lacks (type II and XXI rosters fill the stern torpedo room) or of a full one go to the quarters, bow first. |
 | Compartments | Ids 0 bridge, 1 radio/sonar, 2 command room, 3 diesel, 4 electric, 5 bow torpedo, 6 bow quarters, 7 stern quarters, 8 stern torpedo, 9 deck gun, 10 flak, 11 damage-control team *(data: one numbering for rosters, `[SUBMARINEn]` and `[FATIGUE_COEF]`)*. A boat has the `Comp<k>` ids of its section plus both quarters and the team. |
-| Slots | **Type VII from the data**: the crew markers on the crew page of the menu layout (`notes/content/rules-crew.md`, "Crew places on the crew page"): bridge 4, radio 2 (sonar, radio), command 3 (CE, NO, WP), diesel 10, electric 10, bow torpedo 14, bow quarters 16, stern quarters 16, deck gun 3, flak 6. Stern torpedo 6 and team 9 (1 + 8, observed) *(guess)*. `[II, IX, XXI]`: bridge 6, radio 2, command 6, diesel 8/10/12, electric 8/12/12, bow torpedo 7/15/15, bow quarters 10/14/15, stern quarters 5/7/7, stern torpedo 6, deck gun 3, flak 4, team 9 *(guess; every value is at least the largest roster crew of the compartment)*. |
+| Slots | Observed on the crew screen per type (`notes/observed/crew-screen.md`; leader seat + places): `[II, VII, IX, XXI]` bridge 5, radio 2, command 6 (CE, NO, WP + 3), diesel and electric 7/9/9/11, bow torpedo 11/15/15/13, bow quarters 15/17/17/17, stern quarters 7/9/13/17, stern torpedo –/7/9/–, deck gun –/3/3/–, flak –/1/2/– (VIIB 1939, IXC 1943: follows the fit). Team 9 (1 + 8) *(guess)*. |
 | Effect of a man | `QualEffect` of his rank if he holds the compartment's qualification, else 1 *(guess: key name; manual: specialists raise efficiency)*; × `1 − CoefFatigue·fatigue` × `1 − CoefMorale·(MoraleMax − morale)` *(guess: key names)*; wounded × 0.5 *(guess)*, dead 0. Qualification per compartment: bridge watch, radio radioman, command helmsman, engines machinist, torpedo rooms torpedoman, quarters medic, guns gunner / flak gunner, team repair *(data: roster petty officers carry the matching one)*. |
 | Efficiency | Sum of the men's effect against the `[COMPARTMENT]` row whose `NumberOfCrew` equals the compartment's slots (next larger, else largest): below `Interval1` None, to `Interval2` Minimal, to `Interval3` Normal, else High *(data; key = slot count: Likely)*. `EfficiencyLevel::factor`: None 0, Minimal 0.5, Normal 1, High 1.25 *(guess)*. |
 | Fatigue | Per hour *(guess)*, `k` = 0 surfaced, 1 submerged *(Likely)*: `RegularFactor<c><k>`, + `SpecificFactor<c><k>` while the compartment works, + `BadWeather<c>` surfaced in rough sea; clamped to the rank's `FatigueMin..Max`. Working: bridge, radio, command always; diesel surfaced with the telegraph off stop; electric submerged with it off stop; torpedo rooms while a tube of the room reloads; guns while firing and the team while repairing (hooks `Crew::set_guns_firing`, `set_repairing`). Quarters: their `SpecificFactor` (negative) = rest. Stock: watch 0.05/h, rest −0.1/h. |
@@ -771,19 +789,27 @@ manual: `notes/manual/crew-and-damage.md`). Runs after the TDC in the tick
 | Health | `Crew::wound(member, hp)` lowers hit points (0 = dead); the dead keep their slot until buried. Wounded men in the quarters regain 1 hit point per hour *(guess)*. |
 | Snapshot | `PlayerView::crew`: per compartment the men, slots, level, factor, the bar (effect / `Interval3`, 0..1; *guess*: the observed bars are continuous) and mean fatigue; per man rank, qualifications, morale and fatigue as fractions of the rank's maximum, health. |
 
-**Where efficiency applies** (`crew::efficiency(state, unit, System)`, multiply the rate; not
-yet wired, owners of the systems): engine power / speed (`System::Propulsion`: diesel surfaced,
-electric submerged), dive and depth-keeping rate (`Diving`), rudder (`Steering`), tube reload
-time (`BowReload` / `SternReload`: divide the time), visual detection (`Lookouts`: bridge
-surfaced, command room submerged), hydrophone and radio (`Hydrophone`, `Radio`), gun rate and
-accuracy (`DeckGun`, `Flak`), repair speed (`Repair`). A factor of 0 means the system does not
-work (no crew).
+**Where efficiency applies** (`crew::efficiency(state, unit, System)`, 1.0 for units without
+a crew; a factor of 0 means the system does not work). Together with the boat systems' health
+(`damage::system_health`, 1.0 for ships), all *guess* in form:
 
-**Integration still open.** Crew orders are not a `Command` variant: the physics order
-match is exhaustive and owned elsewhere, so `Command::Crew(CrewCommand)` needs a no-op arm
-there plus a `crew::apply_order` call in `step`; until then the game calls
-`crew::apply_command` between ticks (not in a recorded order stream). The mission loader does
-not call `crew::load_player_crew` yet.
+| System | Effect |
+|--------|--------|
+| `Propulsion` (diesel room surfaced, electric room submerged) | Plant's maximum speed × min(efficiency, 1) × engine health (diesels surfaced, electric motors submerged) × propeller health (a High crew does not exceed the rating). |
+| `Diving` (command room) | Ballast flood/blow rate and the helmsman's depth rate × efficiency; the dive planes' share of the depth rate × mean bow/stern plane health (wrecked planes: ballast only). |
+| `Steering` (command room) | Rudder rate × efficiency × rudder health (0: the rudder stays where it is). |
+| `BowReload` / `SternReload` | Reload work (the data's seconds) runs down at efficiency × bow/stern tube health per second; 0 stops the reload (`TubeView::reload_stopped`). `TubeReloaded` when done. |
+| `Lookouts` (bridge surfaced, command room submerged) | Effective visual range × efficiency. |
+| `Hydrophone` (radio room) | Hydrophone and sonar ranges × efficiency × set health (clamped to 1). |
+| `Repair` (damage-control team) | Leak stopping rate = max(team efficiency, `LOCAL_REPAIR` 0.5: the crew present repairs on its own, manual) / 600 s; 0 while rigged for silent running (manual). `LeakStopped` when a leak ends. While leaks run the team counts as working (fatigue). |
+
+Start crews (`real_missions_slice_wired`, slice Type VIIC, tier 3): stock every system High
+(1.25) except the empty damage-control team; OAE torpedo rooms below Minimal (the roster keeps
+the torpedo men in the quarters: no reloads until the player mans them), propulsion and
+hydrophone Normal; GWX stern room and engines Normal, the rest High.
+
+Crew orders go through the order stream (`Command::Crew`). Missions and the slice load the
+player's crew (`mission::finish_scenario`).
 
 Tests: `tests/crew.rs` (synthetic rules and roster: placement, the four states, system
 factors, fatigue and rest rates, dive/surface and gun moves, rough sea, orders and refusals,
@@ -791,3 +817,13 @@ wounds and burial, snapshot, determinism over 4000 ticks); real data `tests/real
 (`real_crew`): all 12 rosters of each set load (stock, OAE, GWX; about 50 ms per set), the
 `[COMPARTMENT]` keys are 13 distinct slot counts with rising thresholds, and every stock start
 crew runs the diesels and the command room.
+
+Wiring tests: `tests/wiring.rs` (synthetic crew, all compartments Normal): full ahead 120 s
+8.05 m/s with or without the crew model, 0 with the diesel room empty, 3.65 with the diesels
+at 50 %; a 60 s dive from 10 m reaches 34.1 m, 10.0 m with the control room empty, 24.0 m
+with wrecked planes; the rudder after 2 s 9.0°, 0° unmanned, 4.5° at half rudder health;
+reload 600 s (Normal), stopped with the room empty, 1200 s with half-health tubes; a merchant at
+4 km seen after 18 s, never with the bridge empty; no hydrophone contact with the radio room
+empty; a 0.1 m³/s leak stopped after 5526 s by the team, 11 052 s by the local crew, never
+while silent; heavy boat; snapshot additions; realism; determinism over 900 s; real data
+`real_missions_slice_wired`.

@@ -20,6 +20,9 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 |------|---------|
 | `--data <dir>` (repeatable) | data roots, later overlay earlier; default `OPENSH_DATA` |
 | `--mission <vpath>` | a `.mis` file (default: the built-in slice scenario) |
+| `--scenario slice\|escort\|bail` | built-in scenario when no mission is given (default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario`) |
+| `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
+| `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
 | `--seed N` | simulation seed (default 1; also seeds the waves) |
 | `--wind <m/s>` | override the mission's wind speed (sea state; a testing aid) |
 | `--compression N` | starting time compression (window) |
@@ -79,13 +82,39 @@ already is).
   unit is one set of instances at its pose. Torpedoes are a 7 m grey box (placeholder); a
   unit whose model fails to load is drawn as a magenta box. Sunk units keep being drawn at
   the pose the simulation gives them (they go under).
-- **Surface markers** (`world.rs`): the sea is opaque, so a running torpedo gets an orange
-  pole (0.6 m × 5 m) and a live submarine deeper than 4 m (reference point; the hull is
-  under water from periscope depth on) a yellow pole (1.5 m × 10 m), each standing on the
-  waves above the unit, a third under the surface. That is what the player sees of a
-  torpedo's run and of a dived boat from above (the torpedo marker stands in for the wake).
-  Dragging the external camera below the surface shows the units themselves, against the
-  underside of the sea drawn as flat dark water (no underwater rendering yet).
+- **Debug markers** (`world.rs`, off by default; Shift+F12 or `--markers`): an orange pole
+  (0.6 m × 5 m) over a running torpedo and a yellow pole (1.5 m × 10 m) over a live
+  submarine deeper than 4 m, standing on the waves. They are a testing aid only: what the
+  player sees of a torpedo is its bubble track, of a dived boat its periscope feather
+  (Effects). Dragging the external camera below the surface shows the units themselves,
+  against the underside of the sea drawn as flat dark water (no underwater rendering yet).
+  Depth charges sinking are drawn as small dark drums (`Snapshot.depth_charges`).
+- **Propellers** (`world.rs`, `PropellerPhases`): the drawn nodes whose name contains
+  `propeller` (not the `aud_` sound anchors) turn about the centre of their own geometry
+  (`Model::subtree_bounds`) around the shaft (model Z): angle += rpm/60 · 2π · seconds of
+  simulation time shown, rpm = speed through the water in knots × 28 for submarines, × 8
+  for ships (*guesses*; the data gives no shaft rpm), sign from ahead/astern, and a node
+  ending `_l` (port screw of a twin-screw boat) turns the other way. The phase is per unit
+  and integrated over the shown time, so it stops when paused and speeds up with time
+  compression.
+- **Effects** (`effects.rs`, renderer `effects` API, `rendering.md`): built every frame from
+  the interpolated poses and the sim events (`EffectsTracker`, owned by the session):
+  - wakes: a hull wake (bow wave, stern wake, Kelvin arms; scaled by speed and the unit's
+    length and beam from the snapshot, else the model's bounds) for ships and for the
+    player's boat while its reference point is shallower than 4 m; a submerged wake down to
+    25 m (fading with depth), none deeper; a periscope feather (a narrow hull wake 2 m long)
+    while the player's periscope head is above the surface; torpedo bubble tracks (steam
+    torpedoes, class `G7a…`: visible; electric: 0.05, nearly invisible), all with trails
+    sampled every 3 s of simulation time and kept 600 s;
+  - hits: `TorpedoHit` → water column on the surface plus an explosion 3 m above;
+    `DepthChargeLaunched` → a small splash; `DepthChargeDetonated` → a water column when the
+    burst is shallower than 40 m, fading to a boil at 200 m, strength 0.5 (a 290 lb amatol
+    charge against the 280 kg torpedo warhead, `notes/history/convoy-escort-practice.md`);
+  - smoke: funnel smoke for ships under way (density from speed, full at 7.7 m/s; from the
+    model's funnel outlets, else 0.7 of the height at the centre), fire on ships below 50 %
+    integrity or sunk until the deck goes under.
+  Window: wind from the sea state; headless: the same, built at the final tick (the log
+  line "effects: N wakes, N bursts, N smoke sources").
 - **Frame**: the mission frame has the engine axes, so a pose becomes `translate(position −
   origin) · Ry(−heading) · Rx(pitch) · Rz(−roll)` (bow = −Z, ADR 0011). The subtraction is
   done in `f64` against the camera's origin (orbit target or eye) before converting to
@@ -135,9 +164,12 @@ already is).
   - attack (F3) and observation (`O`) periscope: the head 1 m above the water at the
     class's periscope depth (height above the reference point = periscope depth − surfaced
     keel depth + 1 m; under water when deeper), the own boat hidden; UZO (`U`): the bridge
-    eye, own boat hidden (the fixed eye would sit inside the tower model). Optics, fields
-    and zoom levels: "Periscope and TDC".
-  Eye heights are our estimates.
+    eye (below), own boat drawn. Optics, fields and zoom levels: "Periscope and TDC".
+  - eyes from the boat's model (`HullShape::of`, `View::set_eyes`): the bridge eye 1.6 m
+    above the watch mount point (`DMY_…Watch…`); the UZO eye 0.1 m above the top of the
+    model's UZO geometry (nodes named `…uzo…`) and 0.3 m aft of it, else 1 m above the
+    `DMY_UZO` mount. Both rotate with the boat's pose, so the own bow is in view. Without
+    a model the fixed heights above apply. Offsets are our estimates.
 
 ## Depths
 
@@ -179,6 +211,10 @@ kept where the function exists. F1 shows the list in the window.
 | F5 / F6 | navigation map / attack map (again: close); map keys and Ctrl+key tools in "Maps" | yes (F6 is the TDC station there, whose chart is the attack map) |
 | Tab, wheel | zoom | Tab yes |
 | `,` / `.` | previous / next unit (external camera) | yes |
+| `Z` | silent running on / off | yes |
+| Shift+`H` | active sonar ping along the view bearing (sent even if the boat has no sonar; the snapshot does not say) | new |
+| F7 | crew and damage screen (below; again or Esc: close) | yes (crew management) |
+| Shift+F12 | debug marker poles on / off | new |
 | Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
 | Backspace or Pause | pause | yes (Backspace) |
 | F1 | controls list | yes |
@@ -214,6 +250,9 @@ time, same-time entries in their written order.
 | `tdc clock` | speed clock: first a sighting, the second gives speed and AOB |
 | `tdc send`, `tdc reset`, `tdc fire` | notepad → TDC, reset, fire along the solution |
 | `tdc tube <n>`, `tdc salvo <n,n,…>`, `tdc single`, `tdc spread <deg>`, `tdc depth <m>` | tube, salvo tubes (salvo on), single shot, spread, running depth |
+| `silent [on\|off]` | silent running (no argument: on) |
+| `ping` | active sonar ping along the start view's bearing |
+| `crew man\|rest <compartment>` | man a compartment / send its men to quarters; names `bridge radio command diesel electric bow-torpedo bow-quarters stern-quarters stern-torpedo deck-gun flak damage-control` |
 
 ## HUD
 
@@ -221,27 +260,51 @@ Plain overlay text (ADR 0008's styled UI comes later): mission UTC time and elap
 compression (or PAUSED, or the achieved rate when lower), speed in knots, heading, ordered
 course, rudder, depth and ordered depth, telegraph, tubes (`>` marks the selected one;
 ready / reload seconds / empty) with the torpedo settings, up to four contacts (bearing and
-range), the view and its bearing, and the event log. In the optic views the tube and TDC
+range), sound contacts (`Sound: Warship 113 Long closing`, up to three), the noise meter
+from `PlayerView.noise` (`Noise [##........] 20%`, SILENT RUNNING when rigged), battery and
+crush depth, the view and its bearing, and the event log. In the optic views the tube and TDC
 lines move to the TDC panel and the text uses the panel's scale ("Periscope and TDC").
+
+### Crew and damage screen (F7)
+
+`crew_ui.rs`, drawn on the overlay between the top of the screen and the event log at the
+largest text scale that fits: title (id 2168) and hull integrity (589); one row per crew
+compartment in hull order (stern torpedo room to bow torpedo room, then watch tower, deck
+gun, flak, damage control) with men/slots, efficiency level and bar, fatigue bar, and for
+the hull zones the damage and the flooding state (none, leaking, light, serious,
+critical; thirds of the zone's flooding, leaking below 2 %); then the systems list with
+health (DESTROYED in red) and the men aboard/ashore. Keys: Up/Down select, Enter man the
+selected compartment (`CrewCommand::Man`), Delete or `R` send its men to quarters
+(`CrewCommand::ToQuarters`), Esc or F7 close; F2–F6/F12 close it and switch view. Mouse: the
+Man/Rest buttons, a row selects it, right click sends to quarters. Refusals come back as CE
+log lines. Moving single men and burying the dead (`MoveMember`, `BuryDead`) are not on the
+screen yet.
 
 ### Event log
 
 Lines read `HH:MM ROLE: text` (game clock; the last four are shown, the newest orange, older
 white; `src/crates/opensh/src/{events,messages}.rs`). Roles: CE chief engineer, WO watch
-officer, WE weapons officer. Reports: WO sightings of ships and submarines
+officer, WE weapons officer, SO sonar man. Sensor and damage reports (string ids of
+`Menu/en_menu.txt`): SO sound contact with type, speed word, closing/moving away, bearing and
+range class (815, 821/822, 4240+, 841/842), "Enemy is pinging us" (598), "Depth charges in
+the water" (603), sonar echo (fallback text); CE flooding in a compartment (635 with the
+compartment names 636+), compartment destroyed (634), system damaged/destroyed (633/634 with
+the system names), "We're taking damage" at crush depth (604), the worst flooding level
+rising (592–594), a warning at 90 % of crush depth (514), rig/secure for silent running
+(1003/1004), crew refusals (the refusal strings); WE tube ready (659). Reports: WO sightings of ships and submarines
 ("Ship spotted, sir! Bearing 045! Medium range!"; the range class comes from the contact
 range limits in `Contacts.cfg` `[ContactRange]`, defaults 1000/3000/20000 m); WE tube fired,
 torpedo impact, dud, missed; CE "Hull damaged, sir!" for the player's boat. Order echoes are
 detected from snapshots (the player's ordered telegraph, course and depth changing), so they
-work for scripts and window input alike: CE "Ahead full", "New course 045 degrees!",
+work for scripts and window input alike: CE "Ahead full", "New course 045 degrees!" (4428),
 "Surface the boat", "Periscope depth", "Crash dive" (depth and flank ordered together),
-"New depth 25 meters!", and "Current depth 11 meters" when an ordered depth is reached.
+"New depth 25 meters!" (4427), and "Current depth 11 meters" when an ordered depth is reached.
 Identical lines are not repeated within 10 s.
 
 Wording comes from the original's English string table (`Menu/en_menu.txt`) read through the
 VFS at load (`Messages::load`): sighting templates, range words, telegraph names, depth and
 surface phrases, torpedo messages, hull damaged. Hard-coded English fallbacks (the data has
-no string): "New course NNN degrees!", "New depth NN meters!", "Target sunk, sir!"; the
+no string): "Target sunk, sir!", the sonar echo report; the
 whole set is also the fallback when the table is missing. Window mode builds its log the same
 way and calls `EventLog::observe` for every published snapshot.
 
@@ -263,7 +326,9 @@ art-styled panels of ADR 0008 come later.
 | UZO (surfaced only) | `U` | 7× | 57.265° | 0.2° / 1° | two eyepieces |
 | bridge binoculars | `B`, F4 + Tab | 7× | 91.8° | cross | two eyepieces |
 
-Geometry (ADR 0008): the optic circle is centred, radius 0.36 × the screen height; the field
+Geometry (ADR 0008): the optic circle is centred, radius 0.36 × the screen height
+(`periscope::optic_radius`; smaller, down to 0.26, when the screen is too narrow for the TDC
+panel at its smallest scale beside it, e.g. 1024 × 768); the field
 across its diameter is the field angle / magnification (Likely: the original's periscope
 viewport is square at 4:3 and the angle spans it); the camera's vertical field of view is
 derived from it (`periscope::fov_y`), so reticle marks, the lock pick and the stadimeter
@@ -304,15 +369,17 @@ with −/+ (100 m, 5°, 0.5 kn; Shift ×10, ×3, ×4) and P/S; buttons:
 - **X**: clears range, AOB, speed and the clock (keeps the identification) and resets the
   TDC (target speed 0 = point and shoot).
 
-**TDC panel** (right edge, anchored; text scale chosen so it fits beside the optic; at 4:3
-it overlaps the optic's edge): lock, bearing, range (hm), AOB, target speed; torpedo speed
+**TDC panel** (right edge, anchored; text scale chosen so it fits beside the optic; on
+narrow screens the optic shrinks instead of being covered): lock, bearing, range (hm), AOB, target speed; torpedo speed
 at the speed setting, depth, pistol (buttons Spd, Dp−/Dp+, Pistol); single/salvo (S/S) and
 spread (−/+ 1°, 0–20°); the FaT/LuT pattern dials (straight run with auto, leg with auto,
-first turn P/S; LuT second gyro angle ±180° and pattern angle 0–180°; shown always, used
-only by pattern torpedoes); one row per tube: lamp state (ready, reload seconds, empty),
-bow/stern, torpedo, gyro angle, run time and VALID / GYRO LIMIT / OUT OF RANGE. The
-simulation solves the selected tube (salvo: the first salvo tube); tubes firing the same
-way with the same torpedo share that solution (a salvo adds its fan offset, as the
+first turn P/S; LuT second gyro angle ±180° and pattern angle 0–180°; shown only while a
+tube holds a FaT or LuT torpedo, `TubeView.guidance`, the LuT row only for LuT); "SALVO IN
+PROGRESS (n to go)" while `PlayerView.salvo_pending` > 0; one row per tube: lamp state
+(ready, reload seconds, reload stopped, empty), bow/stern, torpedo, gyro angle, run time and
+VALID / GYRO LIMIT / OUT OF RANGE. Each tube shows its own solution from the snapshot
+(`TubeView.solution`: its mouth, facing and torpedo); without one, tubes firing the same
+way with the same torpedo share the TDC's solution (a salvo adds its fan offset, as the
 simulation fires it), others read "select to solve". Clicking a row selects the tube
 (salvo: adds or removes it). Then the gyro-angle line, UNLOCK/LOCK and FIRE (Enter).
 
@@ -333,9 +400,7 @@ attack on the slice scenario's merchant (stock: identified KLS, stadimeter 2832 
 clock 8.0 kn AOB 52 P, fired at 122 s, impact at 272 s).
 
 **Open:** periscope raise/lower (PgUp/PgDn) and the depth meter; the chronometer and
-launched-torpedo panel; the AOB tool; per-tube solutions for tubes facing another way or
-with another torpedo, the "salvo in progress" indicator and showing the pattern dials only
-for FaT/LuT tubes (need simulation data in the snapshot); display names and nationalities
+launched-torpedo panel; the AOB tool; display names and nationalities
 in the manual; the manual-targeting realism switch in the game's options; reading the optic
 values from the camera library at run time.
 
@@ -403,8 +468,8 @@ course, sir!", or "No course plotted, sir!"). Wording: string table ids 4712, 47
 (as observed); range rings at a 1-2-5 step (labelled) and a bearing fan every 30°; the own
 hull with the heading line to the edge; contacts as above with a label (type, bearing,
 range, speed if vectors are allowed); the player's torpedo tracks (green, the running
-torpedo labelled with its run time, finished tracks faded; a torpedo first seen within
-300 m of the boat counts as the player's, as the snapshot has no launcher); the TDC: a
+torpedo labelled with its run time, finished tracks faded; the player's are those whose
+`UnitView.launcher` is the boat, else one first seen within 300 m of it); the TDC: a
 dashed bearing line to its target (bearing and range as entered), the target as a green
 ring with a dashed line to the predicted hit, and the **solution** as a red line from the
 boat to the hit point with a cross and `gyro +NN  run M:SS` (GYRO LIMIT / OUT OF RANGE).
@@ -442,7 +507,9 @@ thread for chart cells; the original's zoom limits; a navigator for headless scr
 ## Tests
 
 - Unit tests next to the code: script parsing, order conversion, pacing and the thread,
-  interpolation, cameras, pose transforms, HUD text.
+  interpolation, cameras, pose transforms, HUD text, propeller phases, effects (wakes by
+  kind and depth, trails, bursts from events, fires), messages (`printf` forms, flooding
+  levels), the crew screen (rows, selection, buttons).
 - `tests/sim_slice.rs`: `sim_slice_*` run a synthetic two-unit scenario for 60 simulated
   seconds through the scripted loop and check determinism (no data needed);
   `real_game_slice_60s` and `real_game_headless_binary` (`#[ignore]`, `OPENSH_DATA`) run
@@ -457,10 +524,13 @@ thread for chart cells; the original's zoom limits; a navigator for headless scr
 
 - Models load synchronously on the main thread (at start, and when a new model first
   appears); move to a loader thread when missions have many classes.
-- Bridge eye height from the boat's model (mount points) rather than a constant.
 - Sea: `set_ocean` re-uploads the grids every frame (≈ 1.9 ms on the render thread) even
   when only the origin moved; an origin-only update or GPU mips would remove most of it.
-  No wakes, no hull masking, no roll from the waves, no underwater view; the weather does
+  No hull masking, no roll from the waves, no underwater view; the weather does
   not change during a mission.
-- Bridge eye at a fixed 5 m sits inside the conning tower of the stock medium boat looking
-  forward (the sea shows to the sides).
+- Propeller rpm per knot is a guess (28 boats, 8 ships); shaft rpm from the engine data
+  when the simulation exposes it. Smoke does not follow the engine state, only speed.
+- Sonar ping is sent without knowing whether the boat has active sonar (no field in
+  `PlayerView`); the simulation decides.
+- `world::HullShape` (model bounds, funnels, eye mounts) overlaps the viewer's `hull.rs`;
+  candidate for a shared helper in `opensh-app`.

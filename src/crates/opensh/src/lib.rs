@@ -22,7 +22,9 @@
 //! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |
 //! | [`tdc_panel`] | Attack-station notepad, actions → TDC commands, the TDC panel with per-tube solutions |
 //! | [`recognition_ui`] | Recognition manual: ship pages with silhouettes from the data |
-//! | [`world`] | Unit models, torpedo placeholder, draw lists |
+//! | [`world`] | Unit models, hull shapes, propellers, placeholders, draw lists |
+//! | [`effects`] | Wakes, torpedo tracks, bursts, smoke and fire from the simulation |
+//! | [`crew_ui`] | Crew and damage screen (F7) |
 //! | [`sea`] | Sea state from the weather, wave grids (worker thread), cosmetic wave motion |
 //! | [`sky`] | Sun and sky from the mission date, time and place |
 //! | [`map`] | Navigation map (F5) and attack map (F6); [`map_course`] the navigator, [`map_tools`] the plotting tools, [`map_view`] map geometry, [`map_terrain`] the chart, [`map_draw`] the 2D raster |
@@ -31,6 +33,8 @@
 
 pub mod cli;
 pub mod controls;
+pub mod crew_ui;
+pub mod effects;
 pub mod events;
 pub mod headless;
 pub mod hud;

@@ -16,6 +16,14 @@ pub struct Args {
     /// Mission to play (virtual path of a `.mis` file). Default: the built-in slice scenario.
     #[arg(long)]
     pub mission: Option<String>,
+    /// Built-in scenario when no mission is given: `slice` (the boat and a merchant) or
+    /// `escort` (the slice plus an escort that hunts the boat with sonar and depth charges).
+    #[arg(long, default_value = "slice", conflicts_with = "mission")]
+    pub scenario: String,
+    /// Draw the debug marker poles over submerged boats and running torpedoes (window:
+    /// Shift+F12 toggles them).
+    #[arg(long)]
+    pub markers: bool,
     /// Seed for all simulation randomness.
     #[arg(long, default_value_t = 1)]
     pub seed: u64,
@@ -78,6 +86,9 @@ pub struct Args {
     /// Window mode: close after this many presented frames (smoke tests).
     #[arg(long)]
     pub exit_after_frames: Option<u32>,
+    /// Show the crew and damage screen (F7) at start (window) or in the screenshot.
+    #[arg(long)]
+    pub crew: bool,
     /// Show the F1 controls list at start (window) or in the screenshot.
     #[arg(long)]
     pub show_controls: bool,

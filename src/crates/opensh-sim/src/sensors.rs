@@ -435,6 +435,12 @@ pub fn detection_time(cfg: &VisualConfig, range: f64, max_range: f64) -> Option<
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let n = state.units.len();
+    // The watch's efficiency (bridge surfaced, command room submerged; 1.0 without a crew)
+    // scales the visual range.
+    let lookouts: Vec<f64> = state
+        .ids()
+        .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Lookouts))
+        .collect();
     let sensors = &mut state.sensors;
     let cfg = sensors.visual;
     let mut env = sensors.environment;
@@ -481,7 +487,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 let d = tb.position - body.position;
                 let range = (d.x * d.x + d.z * d.z).sqrt();
                 let max = visual_range(&cfg, &env, eye, area, top, tb.speed)
-                    * wave_masking(&cfg, hs, visible);
+                    * wave_masking(&cfg, hs, visible)
+                    * lookouts.get(o).copied().unwrap_or(1.0);
                 detection_time(&cfg, range, max)
             });
             match in_sight {

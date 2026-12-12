@@ -62,6 +62,13 @@ pub enum Action {
     CrashDive,
     /// Fire a torpedo.
     Fire(FireSpec),
+    /// Toggle silent running (`Some`: rig or secure explicitly).
+    SilentRunning(Option<bool>),
+    /// One active sonar ping along the view bearing (boats with a sonar; the simulation
+    /// ignores it otherwise).
+    SonarPing,
+    /// A crew order (F7 screen).
+    Crew(opensh_sim::crew::CrewCommand),
     /// An attack-station action (notepad, lock, TDC, recognition manual); applied by
     /// [`crate::tdc_panel::AttackUi::apply`], not by [`to_command`].
     Attack(crate::tdc_panel::AttackAction),
@@ -188,6 +195,13 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
                 speed_setting: spec.speed.unwrap_or(fire.speed),
             }
         }
+        Action::SilentRunning(set) => {
+            Command::SilentRunning(set.unwrap_or(!at.player.silent_running))
+        }
+        Action::SonarPing => Command::SonarPing {
+            bearing: at.view_bearing,
+        },
+        Action::Crew(c) => Command::Crew(c),
         Action::Attack(_) => return None,
     })
 }
@@ -246,6 +260,16 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("D / Shift+D", "10 m deeper / shallower"),
     ("A", "maintain current depth"),
     ("C", "crash dive"),
+    ("", "Sensors and crew"),
+    ("Z", "rig for / secure from silent running"),
+    (
+        "Shift+H",
+        "sonar ping along the view bearing (boats with a sonar)",
+    ),
+    (
+        "F7",
+        "crew and damage (Up/Down or click: select, Enter: man, Del: rest)",
+    ),
     ("", "Torpedoes"),
     (
         "Enter",
@@ -314,6 +338,11 @@ pub const CONTROLS: &[(&str, &str)] = &[
         "time compression up / down (also = and -; above x32 on the F5 map only)",
     ),
     ("Backspace or Pause", "pause / resume"),
+    ("", "Debug"),
+    (
+        "Shift+F12",
+        "marker poles over submerged boats and torpedoes",
+    ),
     ("", "General"),
     ("F1", "show / hide this list"),
     ("Esc", "close this list, quit"),

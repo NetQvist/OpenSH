@@ -20,6 +20,11 @@ use crate::periscope::{self, Optic};
 /// Bridge eye height above the boat's reference point (at sea level when surfaced) in
 /// metres (our estimate for a medium boat's conning tower).
 pub const BRIDGE_EYE_HEIGHT: f64 = 5.0;
+/// Eye above the model's UZO point (`world::HullShape::uzo`, already at the eyepieces)
+/// in metres.
+pub const UZO_EYE_ABOVE: f64 = 0.0;
+/// Eye above the bridge watch mount point in metres (*our estimate*: a standing man).
+pub const WATCH_EYE_ABOVE: f64 = 1.6;
 /// Default periscope head height above the boat's reference point in metres (see
 /// `session::periscope_eye_height`).
 pub const PERISCOPE_HEIGHT: f64 = 7.0;
@@ -105,6 +110,13 @@ pub struct View {
     pub focus: Option<UnitId>,
     /// Periscope head height above the boat's reference point (metres).
     pub periscope_height: f64,
+    /// Optic radius as a fraction of the screen height (`periscope::optic_radius` for the
+    /// current screen; sets the optics' camera field of view).
+    pub optic_radius: f64,
+    /// UZO eye in the boat's model space (from the model's UZO mount), if known.
+    pub uzo_eye: Option<DVec3>,
+    /// Bridge eye in the boat's model space (from the watch mount), if known.
+    pub bridge_eye: Option<DVec3>,
 }
 
 impl Default for View {
@@ -119,6 +131,9 @@ impl Default for View {
             zoomed: false,
             focus: None,
             periscope_height: PERISCOPE_HEIGHT,
+            optic_radius: periscope::OPTIC_RADIUS,
+            uzo_eye: None,
+            bridge_eye: None,
         }
     }
 }
@@ -161,18 +176,38 @@ impl View {
         self.optic().map_or(1.0, |o| o.magnification(self.zoomed))
     }
 
+    /// Takes the bridge and UZO eye points from the player's boat model.
+    pub fn set_eyes(&mut self, shape: &crate::world::HullShape) {
+        self.uzo_eye = shape.uzo.map(|p| p.as_dvec3() + DVec3::Y * UZO_EYE_ABOVE);
+        self.bridge_eye = shape
+            .watch
+            .map(|p| p.as_dvec3() + DVec3::Y * WATCH_EYE_ABOVE);
+    }
+
     /// The viewpoint for the given poses.
     pub fn frame(&self, poses: &[UnitPose], player: Option<UnitId>) -> ViewFrame {
         let own = player.and_then(|p| pose_of(poses, p));
         match (self.mode, own) {
             (mode, Some(boat)) if mode.first_person() => {
-                let height = if mode.periscope() {
-                    self.periscope_height
-                } else {
-                    BRIDGE_EYE_HEIGHT
+                // Eye in the boat's model space: the periscope head above the reference
+                // point, else the model's UZO / watch position, else a fixed height.
+                let model_eye = match mode {
+                    ViewMode::Uzo => self.uzo_eye.or(self.bridge_eye),
+                    ViewMode::Bridge => self.bridge_eye,
+                    _ => None,
                 };
+                let local = if mode.periscope() {
+                    DVec3::Y * self.periscope_height
+                } else {
+                    model_eye.unwrap_or(DVec3::Y * BRIDGE_EYE_HEIGHT)
+                };
+                let eye = crate::world::pose_rotation(boat.heading, boat.pitch, boat.roll)
+                    .as_dquat()
+                    * local;
+                // Mounts ride with the hull; a fixed height stays level.
+                let eye = if model_eye.is_some() { eye } else { local };
                 let fov_y = self.optic().map_or(DEFAULT_FOV_Y, |o| {
-                    periscope::fov_y(o, o.magnification(self.zoomed))
+                    periscope::fov_y(o, o.magnification(self.zoomed), self.optic_radius)
                 });
                 let bearing = (boat.heading + self.look).rem_euclid(TAU);
                 let rotation = Quat::from_rotation_y(-bearing as f32)
@@ -185,10 +220,11 @@ impl View {
                         near: 0.2,
                         far: FAR,
                     },
-                    origin: boat.position + DVec3::Y * height,
+                    origin: boat.position + eye,
                     bearing,
-                    // The UZO's eye would sit inside the tower model (fixed bridge eye height).
-                    hidden: (mode.periscope() || mode == ViewMode::Uzo).then_some(boat.id),
+                    // Without the model's mount the UZO's eye would sit inside the tower.
+                    hidden: (mode.periscope() || (mode == ViewMode::Uzo && model_eye.is_none()))
+                        .then_some(boat.id),
                     mode: self.mode,
                 }
             }

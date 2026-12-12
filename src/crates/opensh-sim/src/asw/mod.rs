@@ -295,8 +295,6 @@ pub fn launch(
 
 /// Class name of the slice escort (stock Flower-class corvette).
 pub const SLICE_ESCORT_CLASS: &str = "COFlower";
-/// Mission date of the slice as `YYYYMMDD`.
-const SLICE_DATE: u32 = 19410601;
 
 /// A stand-in Flower-class corvette when the data cannot be loaded (unit catalogue
 /// values, `notes/content/units.md`: 60.6 × 9.7 m, 950 t, 16 kt, `UnitType` 1).
@@ -316,11 +314,11 @@ pub fn stand_in_escort_class() -> UnitClass {
     }
 }
 
-/// The slice scenario (`mission::slice_scenario`, unchanged) plus a corvette escorting the
-/// merchant: 1500 m ahead of it on the same course and speed, fitted for 1941-06-01
+/// The slice scenario (`mission::slice_scenario`: its units, realism, fits and crew) plus
+/// a corvette escorting the merchant: 1500 m ahead of it on the same course and speed, fitted for 1941-06-01
 /// (stock: Type 123 hydrophone and Type 128 sonar, two racks, two K-guns).
 pub fn slice_escort_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError> {
-    let mut scenario = crate::mission::slice_scenario(vfs, seed)?;
+    let mut scenario = crate::mission::slice_units(vfs, seed)?;
     let state = &mut scenario.state;
     let class = crate::data::load_unit_class(vfs, SLICE_ESCORT_CLASS).unwrap_or_else(|e| {
         tracing::warn!(error = %e, "slice escort class not loaded; using a stand-in");
@@ -349,7 +347,12 @@ pub fn slice_escort_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionEr
         escort,
         crate::ai::Route::new(vec![crate::ai::Waypoint::new(far, mb.speed)], mb.speed),
     );
-    equip(vfs, state, SLICE_DATE);
+    crate::mission::finish_scenario(
+        vfs,
+        state,
+        crate::mission::SLICE_DATE,
+        crate::mission::SLICE_CREW_RATING,
+    );
     scenario.report.spawned += 1;
     Ok(scenario)
 }

@@ -69,6 +69,9 @@ pub enum TdcCommand {
     AngleOnBow(f64),
     /// Target speed (0 = point and shoot along the bearing).
     TargetSpeed(f64),
+    /// Target true course (compass); the AOB follows from it and the bearing (the attack
+    /// map's course tool).
+    TargetCourse(f64),
     /// Dead-reckon the target data each tick (`Toggle_TDC_autoupdate`).
     AutoUpdate(bool),
     /// Take the bearing from the optic (manual: the input switch); off = the bearing is set
@@ -303,6 +306,25 @@ pub fn view(state: &SimState, unit: UnitId) -> Option<TdcView> {
     })
 }
 
+/// Each tube's own solution with the TDC's settings: per tube the torpedo speed at the
+/// speed setting and the solution from that tube's mouth and facing (no salvo fan offset);
+/// `None` for an empty tube. Empty for a unit without a TDC.
+pub fn tube_solutions(state: &SimState, unit: UnitId) -> Vec<(Option<f64>, Option<Solution>)> {
+    let Some(tdc) = state.tdc.get(unit).copied() else {
+        return Vec::new();
+    };
+    let body = &state.bodies[unit.index()];
+    (0..state.weapons.tubes(unit).len())
+        .map(|t| {
+            let launch = launch(state, unit, t as u8, tdc.speed_setting);
+            (
+                launch.map(|l| l.speed),
+                launch.and_then(|l| tdc.solve(body, &l)),
+            )
+        })
+        .collect()
+}
+
 /// Applies a TDC order; [`TdcCommand::Fire`] launches the firing tube(s) through
 /// [`weapons::fire`] (salvo: [`SALVO_INTERVAL`] apart, fanned over the spread angle in tube
 /// order from port to starboard; pattern torpedoes get the TDC's pattern dials).
@@ -329,6 +351,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         TdcCommand::Range(r) if finite(r) => tdc.range = r.max(0.0),
         TdcCommand::AngleOnBow(a) if finite(a) => tdc.set_aob(a),
         TdcCommand::TargetSpeed(s) if finite(s) => tdc.target_speed = s.max(0.0),
+        TdcCommand::TargetCourse(c) if finite(c) => tdc.target_course = c.rem_euclid(TAU),
         TdcCommand::AutoUpdate(on) => tdc.auto_update = on,
         TdcCommand::OpticInput(on) => tdc.optic_input = on,
         TdcCommand::Lock(target) => {

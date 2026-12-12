@@ -8,7 +8,7 @@
 use glam::DVec3;
 
 use crate::time::Tick;
-use crate::{ai, asw, crew, damage, physics, sea, sensors, tdc, weapons};
+use crate::{ai, asw, crew, damage, physics, realism, sea, sensors, tdc, weapons};
 
 /// A unit's index in every table (spawn order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -67,6 +67,42 @@ pub enum ClassParams {
     Submarine(physics::SubmarineParams),
     /// Torpedo.
     Torpedo(weapons::TorpedoParams),
+}
+
+/// What kind of vessel a class is, for the recognition manual, maps and messages (from the
+/// class data: `ClassParams` and the cfg `UnitType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ShipCategory {
+    /// Merchant and civilian types (`UnitType` 100–105).
+    Merchant,
+    /// Warships (`UnitType` 0–13).
+    Warship,
+    /// Submarines.
+    Submarine,
+    /// Anything else (other or missing `UnitType`, torpedoes).
+    #[default]
+    Other,
+}
+
+impl UnitClass {
+    /// The class's category.
+    pub fn category(&self) -> ShipCategory {
+        match &self.params {
+            ClassParams::Submarine(_) => ShipCategory::Submarine,
+            ClassParams::Ship(p) if p.is_merchant() => ShipCategory::Merchant,
+            ClassParams::Ship(p) if p.is_warship() => ShipCategory::Warship,
+            _ => ShipCategory::Other,
+        }
+    }
+
+    /// Hull length and beam in metres from the class data (0 for torpedoes).
+    pub fn length_beam(&self) -> (f64, f64) {
+        match &self.params {
+            ClassParams::Ship(p) => (p.hull.length, p.hull.beam),
+            ClassParams::Submarine(p) => (p.ship.hull.length, p.ship.hull.beam),
+            ClassParams::Torpedo(_) => (0.0, 0.0),
+        }
+    }
 }
 
 /// Registry entry of one unit.
@@ -151,6 +187,9 @@ pub struct SimState {
     pub sea: sea::Sea,
     /// Crews (the player's boat; `crew`).
     pub crew: crew::CrewState,
+    /// The realism switches; set them with [`SimState::set_realism`] so the systems
+    /// follow (default: the data's `[Normal]` preset).
+    pub realism: realism::Realism,
 }
 
 impl SimState {
@@ -167,6 +206,21 @@ impl SimState {
     /// `(sea_state, seed)` (`documentation/simulation.md`, "Sea").
     pub fn set_sea_state(&mut self, sea_state: opensh_ocean::SeaState) {
         self.sea = sea::Sea::new(sea_state, self.seed, self.sea.config());
+    }
+
+    /// Sets the realism switches and applies those the simulation uses: manual targeting
+    /// (`tdc::TdcConfig`); limited batteries is read by physics from [`SimState::realism`].
+    pub fn set_realism(&mut self, realism: realism::Realism) {
+        self.realism = realism;
+        self.tdc.config.manual_targeting = realism.manual_targeting;
+    }
+
+    /// The realism switches in effect (`manual_targeting` as the TDC applies it).
+    pub fn effective_realism(&self) -> realism::Realism {
+        realism::Realism {
+            manual_targeting: self.tdc.config.manual_targeting,
+            ..self.realism
+        }
     }
 
     /// Registers a class and returns its id.

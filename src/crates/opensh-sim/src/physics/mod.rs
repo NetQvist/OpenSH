@@ -11,6 +11,7 @@
 //! sea, an offset on the calm-water pose). Plain `f64` arithmetic in unit order:
 //! deterministic.
 
+pub mod handling;
 pub mod model;
 pub mod params;
 pub mod waves;
@@ -22,10 +23,13 @@ pub use params::{
 
 use crate::attention::AttentionReason;
 use crate::command::{Command, EngineOrder, Order};
+use crate::crew::{self, System};
+use crate::damage::BoatSystem;
 use crate::event::SimEvent;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::DT;
 
+pub use handling::{Handling, Machinery};
 use model::SpeedDynamics;
 pub use waves::{HullResponse, WavePose, WaveView};
 
@@ -79,6 +83,10 @@ struct Row {
     depth_pending: bool,
     /// Wave motion.
     waves: waves::WaveRow,
+    /// Direction the engines last turned (+1 ahead, −1 astern, 0 not yet).
+    engine_dir: f64,
+    /// Time spent at stop waiting for the engines to reverse (s).
+    reversing: f64,
 }
 
 impl Default for Row {
@@ -95,6 +103,8 @@ impl Default for Row {
             depth_ordered: false,
             depth_pending: false,
             waves: waves::WaveRow::default(),
+            engine_dir: 0.0,
+            reversing: 0.0,
         }
     }
 }
@@ -234,6 +244,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             speed_factor: state.damage.speed_factor(id).clamp(0.0, 1.0),
             sinking: state.damage.is_sinking(id),
             flooding: state.damage.flooding(id) > 0.0,
+            ..Hurt::of(state, id)
         };
         let body = &mut state.bodies[i];
         let row = &mut state.physics.rows[i];
@@ -343,17 +354,23 @@ fn depth_reached(p: &SubmarineParams, row: &Row, body: &Body) -> bool {
     }
 }
 
-/// Initialises the helm from the spawn body unless orders came first: engines at the
-/// spawn speed (telegraph shows the nearest step), ordered depth = spawn depth.
+/// Initialises the helm from the spawn body: engines at the spawn speed (the telegraph
+/// shows the nearest step unless ordered), ordered depth = spawn depth.
 fn init_row(row: &mut Row, body: &Body, telegraph: &Telegraph, max_speed: f64, keel: f64) {
     if row.ready {
         return;
     }
     row.ready = true;
-    if !row.telegraph_ordered && max_speed > 0.0 {
+    if max_speed > 0.0 {
+        // A unit spawned under way has its engines running, even if an order came first.
         let fraction = body.speed / max_speed;
         row.throttle = fraction.clamp(-1.0, 1.0);
-        row.helm.telegraph = nearest_step(telegraph, fraction);
+        if row.throttle != 0.0 {
+            row.engine_dir = row.throttle.signum();
+        }
+        if !row.telegraph_ordered {
+            row.helm.telegraph = nearest_step(telegraph, fraction);
+        }
     }
     if !row.depth_ordered {
         row.helm.ordered_depth = keel;
@@ -375,7 +392,7 @@ const ALL_ORDERS: [EngineOrder; 9] = [
     EngineOrder::Flank,
 ];
 
-/// What the damage system reports for a unit this tick.
+/// What the damage system and the crew allow a unit this tick.
 #[derive(Debug, Clone, Copy)]
 struct Hurt {
     /// Share of the engines' speed still available (`DamageState::speed_factor`).
@@ -384,21 +401,69 @@ struct Hurt {
     sinking: bool,
     /// Flooding: damage owns height, pitch and roll of surface ships.
     flooding: bool,
+    /// Share of the plant's maximum speed the crew and the machinery deliver, 0..1.
+    plant: f64,
+    /// Crew factor on the depth rate (diving), 0..1.25.
+    diving: f64,
+    /// Health of the dive planes, 0..1 (scales their share of the depth rate).
+    planes: f64,
+    /// Crew × rudder health factor on the rudder rate.
+    steering: f64,
+    /// Flooded share of the reserve buoyancy (submarines), 0..1.
+    heavy: f64,
+    /// The battery drains (`Realism::limited_batteries`).
+    battery_drain: bool,
+}
+
+impl Hurt {
+    /// Crew efficiency (`crew::efficiency`, 1.0 without a crew) and boat system health
+    /// (`DamageState::system_health`, 1.0 for ships) for unit `id`.
+    fn of(state: &SimState, id: UnitId) -> Self {
+        let health = |s| state.damage.system_health(id, s);
+        let eff = |s| crew::efficiency(state, id, s);
+        let surfaced = SubmarineParams::surfaced(&state.bodies[id.index()]);
+        let engines = if surfaced {
+            health(BoatSystem::Diesels)
+        } else {
+            health(BoatSystem::ElectricMotors)
+        };
+        let submarine = state.units[id.index()].kind == UnitKind::Submarine;
+        Self {
+            speed_factor: 1.0,
+            sinking: false,
+            flooding: false,
+            // GUESS: a crew above Normal does not push the plant past its rating.
+            plant: eff(System::Propulsion).min(1.0) * engines * health(BoatSystem::Propellers),
+            diving: eff(System::Diving),
+            planes: 0.5 * (health(BoatSystem::BowPlanes) + health(BoatSystem::SternPlanes)),
+            steering: eff(System::Steering) * health(BoatSystem::Rudder),
+            heavy: if submarine {
+                state.damage.flooding(id)
+            } else {
+                0.0
+            },
+            battery_drain: state.realism.limited_batteries,
+        }
+    }
 }
 
 fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
     init_row(row, body, &p.telegraph, p.max_speed(), 0.0);
+    let handling = Handling::for_ship(p);
     let mut dynamics = SpeedDynamics::new(&p.propulsion, p.mass);
-    dynamics.max_speed *= hurt.speed_factor;
+    dynamics.astern = handling.machinery.astern_factor();
+    dynamics.turn_drag = handling.turn_drag;
+    dynamics.max_speed *= hurt.speed_factor * hurt.plant;
     step_engine(
         &p.telegraph,
         &dynamics,
+        handling.machinery,
         p.max_speed(),
         p.hull.length,
         row,
         body,
     );
-    step_steering(p, row, body);
+    step_steering(&handling, p.hull.length, false, row, body, hurt.steering);
     // Surface ships have no heave here: height belongs to damage (flooding, sinking).
     advance(body, false);
     if !(hurt.sinking || hurt.flooding) {
@@ -421,22 +486,37 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
     let mut dynamics = if surfaced {
         SpeedDynamics::new(&ship.propulsion, ship.mass)
     } else {
-        SpeedDynamics::new(&p.electric, p.submerged_mass.max(ship.mass))
+        SpeedDynamics::new(
+            &p.electric,
+            p.submerged_mass.max(ship.mass) * model::FREE_FLOODING_MASS,
+        )
     };
     if !surfaced && row.battery <= 0.0 {
         dynamics.max_speed = 0.0;
     }
-    dynamics.max_speed *= hurt.speed_factor;
+    dynamics.max_speed *= hurt.speed_factor * hurt.plant;
     step_engine(
         &ship.telegraph,
         &dynamics,
+        Machinery::Submarine,
         max_speed,
         ship.hull.length,
         row,
         body,
     );
-    step_battery(p, row, body, surfaced);
-    step_steering(ship, row, body);
+    step_battery(p, row, body, surfaced, hurt.battery_drain);
+    let handling = Handling {
+        max_rudder: ship.max_rudder,
+        ..Handling::SUBMARINE
+    };
+    step_steering(
+        &handling,
+        ship.hull.length,
+        !surfaced,
+        row,
+        body,
+        hurt.steering,
+    );
     if hurt.sinking {
         // Damage drives a sinking boat's depth and attitude.
         advance(body, false);
@@ -451,18 +531,22 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
             t => t,
         };
     let error = target - body.depth();
-    // Ballast: flooded to go down, blown to come up.
+    // Ballast: flooded to go down, blown to come up (at the diving crew's pace).
     row.flood = if target > 0.0 {
         let time = if row.crash {
             model::FLOOD_TIME_CRASH
         } else {
             model::FLOOD_TIME
         };
-        (row.flood + DT / time).min(1.0)
+        (row.flood + hurt.diving * DT / time).min(1.0)
     } else {
-        (row.flood - DT / model::BLOW_TIME).max(0.0)
+        (row.flood - hurt.diving * DT / model::BLOW_TIME).max(0.0)
     };
-    let wanted = model::depth_rate(error, body.speed, row.crash, row.flood);
+    // The helmsman's rate (planes at their health, crew factor), less the weight of the
+    // water in the hull while the main tanks are flooded (blown tanks carry it).
+    let wanted = hurt.diving
+        * model::depth_rate_planes(error, body.speed, row.crash, row.flood, hurt.planes)
+        - model::HEAVY_SINK_RATE * hurt.heavy * row.flood;
     body.vertical_speed = model::lag(body.vertical_speed, wanted, model::VERTICAL_TAU, DT);
     advance(body, true);
     if body.position.y > 0.0 {
@@ -489,6 +573,7 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
 fn step_engine(
     telegraph: &Telegraph,
     dynamics: &SpeedDynamics,
+    machinery: Machinery,
     plant_max: f64,
     length: f64,
     row: &mut Row,
@@ -504,8 +589,32 @@ fn step_engine(
         _ if row.telegraph_ordered => telegraph.fraction(row.helm.telegraph),
         _ => row.throttle,
     };
-    row.throttle = model::approach(row.throttle, wanted, model::THROTTLE_RATE * DT);
+    row.throttle = engine_step(row, wanted, machinery);
     body.speed = dynamics.step_turning(body.speed, row.throttle, body.turn_rate, length, DT);
+}
+
+/// The throttle after one tick towards `wanted` at the machinery's rate; reversing passes
+/// through stop and waits there the machinery's reversing time.
+fn engine_step(row: &mut Row, wanted: f64, machinery: Machinery) -> f64 {
+    let rate = machinery.throttle_rate() * DT;
+    let t = row.throttle;
+    if t != 0.0 && wanted != 0.0 && wanted.signum() != t.signum() {
+        // Come down to stop first.
+        return model::approach(t, 0.0, rate);
+    }
+    if t == 0.0 && wanted != 0.0 && row.engine_dir != 0.0 && wanted.signum() != row.engine_dir {
+        row.reversing += DT;
+        if row.reversing + 1e-9 < machinery.reverse_time() {
+            return 0.0;
+        }
+        row.engine_dir = wanted.signum();
+    }
+    row.reversing = 0.0;
+    let next = model::approach(t, wanted, rate);
+    if next != 0.0 {
+        row.engine_dir = next.signum();
+    }
+    next
 }
 
 /// The engine fraction for an exact speed `v`: `v / plant_max`, clamped to the telegraph's
@@ -533,28 +642,45 @@ fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder {
 
 /// Battery: drains submerged with the cube of the speed (endurance from `Ranges.Submerged`),
 /// recharges on the surface.
-fn step_battery(p: &SubmarineParams, row: &mut Row, body: &Body, surfaced: bool) {
+fn step_battery(p: &SubmarineParams, row: &mut Row, body: &Body, surfaced: bool, drain: bool) {
     let e = p.range_submerged;
     if surfaced {
         row.battery = (row.battery + DT / model::RECHARGE_TIME).min(1.0);
-    } else if e.range > 0.0 && e.speed > 0.0 {
+    } else if drain && e.range > 0.0 && e.speed > 0.0 {
         let seconds_at_ref = e.range / e.speed;
         let ratio = body.speed.abs() / e.speed;
         row.battery = (row.battery - ratio * ratio * ratio * DT / seconds_at_ref).max(0.0);
     }
 }
 
-/// Rudder (helmsman or held angle, rate-limited) and turn rate.
-fn step_steering(p: &ShipParams, row: &mut Row, body: &mut Body) {
-    let length = p.hull.length;
+/// Rudder (helmsman or held angle, rate-limited at `rate_factor` × the handling's rate:
+/// steering crew × rudder health) and turn rate (submerged: the submerged gain law).
+fn step_steering(
+    h: &Handling,
+    length: f64,
+    submerged: bool,
+    row: &mut Row,
+    body: &mut Body,
+    rate_factor: f64,
+) {
     if let Some(course) = row.helm.ordered_course {
         let error = model::angle_diff(course, body.heading);
-        row.rudder_order =
-            model::helm_rudder(error, body.turn_rate, body.speed, length, p.max_rudder);
+        row.rudder_order = h.helm_rudder(error, body.turn_rate, body.speed, length, submerged);
     }
-    let order = row.rudder_order.clamp(-p.max_rudder, p.max_rudder);
-    row.helm.rudder = model::approach(row.helm.rudder, order, model::RUDDER_RATE * DT);
-    body.turn_rate = model::yaw_step(body.turn_rate, row.helm.rudder, body.speed, length, DT);
+    let order = row.rudder_order.clamp(-h.max_rudder, h.max_rudder);
+    row.helm.rudder = model::approach(
+        row.helm.rudder,
+        order,
+        h.rudder_rate * rate_factor.max(0.0) * DT,
+    );
+    body.turn_rate = h.yaw_step(
+        body.turn_rate,
+        row.helm.rudder,
+        body.speed,
+        length,
+        submerged,
+        DT,
+    );
 }
 
 /// Moves the reference point along the heading and turns (and up/down if `vertical`).

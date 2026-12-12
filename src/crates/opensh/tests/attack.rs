@@ -209,7 +209,7 @@ fn real_attack_slice_manual_hits_the_merchant() {
         return;
     };
     let vfs = open_vfs(&[root]).unwrap();
-    let mut scenario = load_scenario(&vfs, None, 1).unwrap();
+    let mut scenario = load_scenario(&vfs, None, "slice", 1).unwrap();
     scenario.state.tdc.config.manual_targeting = true;
     let mut session = Session::new(scenario).unwrap();
     session.attack.book = RecognitionBook::load(&vfs);

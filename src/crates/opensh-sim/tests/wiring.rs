@@ -1,0 +1,600 @@
+//! Systems wired together: crew efficiency and boat damage on propulsion, diving, steering,
+//! reloads, lookouts, hydrophone and repairs; flooding weight; the snapshot additions for the
+//! screens (per-tube solutions, guidance, salvo, realism, unit categories, torpedo
+//! launcher) and the new events. Synthetic rules, rosters and classes (no original data).
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use glam::DVec3;
+use opensh_sim::crew::data::RosterEntry;
+use opensh_sim::crew::{
+    BoatLayout, Compartment, Crew, CrewCommand, CrewMember, CrewRules, CrewType, EfficiencyRow,
+    FatigueRates, RankParams,
+};
+use opensh_sim::damage::BoatSystem;
+use opensh_sim::physics::{HullDims, KNOT, ShipParams, SubmarineParams};
+use opensh_sim::state::ClassParams;
+use opensh_sim::weapons::{Guidance, GuidanceKind, SubmarineFit, TorpedoParams};
+use opensh_sim::{
+    Body, Command, EngineOrder, Order, Realism, ShipCategory, Side, SimEvent, SimEventKind,
+    SimState, Snapshot, TdcCommand, UnitClass, UnitId, UnitKind, step,
+};
+
+/// One rank (effect 1, no fatigue or morale effects) and thresholds 0.5 n / 0.7 n / 1.3 n:
+/// a compartment with all its n slots filled is Normal (factor 1).
+fn rules() -> CrewRules {
+    let rank = RankParams {
+        qual_effect: 1.0,
+        fatigue_max: 1.0,
+        coef_fatigue: 0.0,
+        coef_morale: 0.0,
+        morale_min: 0.5,
+        morale_max: 0.5,
+        ..RankParams::default()
+    };
+    CrewRules {
+        ranks: vec![rank],
+        efficiency: (1..=40)
+            .map(|n| EfficiencyRow {
+                crew: n,
+                intervals: [0.5 * n as f64, 0.7 * n as f64, 1.3 * n as f64],
+            })
+            .collect(),
+        fatigue: [FatigueRates {
+            regular: [Some(0.0), Some(0.0)],
+            specific: [Some(0.0), Some(0.0)],
+            bad_weather: 0.0,
+        }; 12],
+    }
+}
+
+/// Slots: bridge 4, radio 2, command 3, diesel 4, electric 4, bow torpedo 4, quarters 30
+/// and 10, stern torpedo 2, deck gun 3, flak 4, damage-control team 4.
+const SLOTS: [u32; 12] = [4, 2, 3, 4, 4, 4, 30, 10, 2, 3, 4, 4];
+
+/// Every working compartment full (Normal), guns empty, 10 men off watch.
+fn crew() -> Crew {
+    let r = rules();
+    let mut roster = Vec::new();
+    for c in Compartment::ALL {
+        let n = match c {
+            Compartment::DeckGun | Compartment::Flak | Compartment::SternQuarters => 0,
+            Compartment::BowQuarters => 10,
+            _ => SLOTS[c.id()],
+        };
+        for _ in 0..n {
+            roster.push(RosterEntry {
+                member: CrewMember::new("m", CrewType::Sailor, 0, &r.rank(0)),
+                compartment: c.id() as i64,
+            });
+        }
+    }
+    let layout = BoatLayout {
+        type_index: 1,
+        label: "VII".into(),
+        capacity: SLOTS,
+    };
+    Crew::new(r, layout, roster)
+}
+
+fn torpedo(name: &str, guidance: Guidance) -> UnitClass {
+    UnitClass {
+        name: name.into(),
+        model: String::new(),
+        params: ClassParams::Torpedo(TorpedoParams {
+            speeds: vec![(30.0 * KNOT, 12_500.0), (44.0 * KNOT, 5000.0)],
+            guidance,
+            ..TorpedoParams::default()
+        }),
+    }
+}
+
+/// Four bow tubes (straight, straight, FaT, acoustic) and one stern tube; 600 s reloads.
+fn fit() -> SubmarineFit {
+    SubmarineFit {
+        unit: "boat".into(),
+        class_name: "TestBoat".into(),
+        fore_tubes: 4,
+        aft_tubes: 1,
+        kinds: vec![
+            torpedo("G7a", Guidance::Straight),
+            torpedo(
+                "FaT",
+                Guidance::Pattern {
+                    legs: vec![800.0, 1600.0],
+                },
+            ),
+            torpedo(
+                "Acoustic",
+                Guidance::Acoustic {
+                    straight_run: 400.0,
+                },
+            ),
+        ],
+        tubes: vec![Some(0), Some(0), Some(1), Some(2), Some(0)],
+        fore_reserve: vec![0; 4],
+        aft_reserve: vec![0],
+        fore_external: vec![],
+        aft_external: vec![],
+        fore_reload_seconds: 600.0,
+        aft_reload_seconds: 600.0,
+        transfer_seconds: 3960.0,
+    }
+}
+
+fn boat_class() -> UnitClass {
+    let mut sub = SubmarineParams::default();
+    sub.ship.hull = HullDims {
+        length: 67.0,
+        beam: 6.2,
+        draught: 4.7,
+    };
+    sub.ship.mass = 770.0e3;
+    sub.submerged_mass = 870.0e3;
+    sub.ship.propulsion.max_speed = 17.0 * KNOT;
+    sub.electric.max_speed = 7.6 * KNOT;
+    sub.depths.max = 220.0;
+    sub.depths.crash = 70.0;
+    // Historical Type VIIC: 80 nm at 4 kt submerged.
+    sub.range_submerged.range = 80.0 * 1852.0;
+    sub.range_submerged.speed = 4.0 * KNOT;
+    UnitClass {
+        name: "TestBoat".into(),
+        model: "boat.dat".into(),
+        params: ClassParams::Submarine(sub),
+    }
+}
+
+fn merchant_class() -> UnitClass {
+    UnitClass {
+        name: "merchant".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 78.3,
+                beam: 10.6,
+                draught: 6.8,
+            },
+            mass: 2.325e6,
+            unit_type: 102,
+            ..ShipParams::default()
+        }),
+    }
+}
+
+struct World {
+    state: SimState,
+    boat: UnitId,
+    ship: UnitId,
+    events: Vec<SimEvent>,
+}
+
+impl World {
+    /// The player's boat at the origin heading north at `depth` (keel = depth + surface
+    /// keel), with or without the crew; a stopped merchant `range` m north, broadside.
+    fn new(with_crew: bool, depth: f64, range: f64) -> Self {
+        let mut state = SimState::new(11);
+        let b = state.add_class(boat_class());
+        state.weapons.register_fit("TestBoat", fit());
+        let m = state.add_class(merchant_class());
+        let boat = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            Side::Axis,
+            b,
+            true,
+            Body {
+                position: DVec3::new(0.0, -depth, 0.0),
+                ..Body::default()
+            },
+        );
+        let ship = state.spawn(
+            "merchant",
+            UnitKind::Ship,
+            Side::Allies,
+            m,
+            false,
+            Body {
+                position: DVec3::new(0.0, 0.0, -range),
+                heading: FRAC_PI_2,
+                ..Body::default()
+            },
+        );
+        if with_crew {
+            state.crew.assign(boat, crew());
+        }
+        Self {
+            state,
+            boat,
+            ship,
+            events: Vec::new(),
+        }
+    }
+
+    fn order(&mut self, command: Command) {
+        let o = Order {
+            unit: self.boat,
+            command,
+        };
+        step(&mut self.state, &[o], &mut self.events);
+    }
+
+    fn crew_order(&mut self, command: CrewCommand) {
+        self.order(Command::Crew(command));
+        let refusal = self.state.crew.get(self.boat).unwrap().last_refusal();
+        assert!(refusal.is_none(), "{command:?} refused: {refusal:?}");
+    }
+
+    fn run(&mut self, seconds: f64) {
+        for _ in 0..(seconds * 20.0).round() as u64 {
+            step(&mut self.state, &[], &mut self.events);
+        }
+    }
+
+    fn body(&self) -> Body {
+        self.state.bodies[self.boat.index()]
+    }
+
+    fn view(&self) -> opensh_sim::snapshot::PlayerView {
+        Snapshot::capture(&self.state).player.unwrap()
+    }
+}
+
+/// Speed after 120 s at full ahead on the surface.
+fn surface_speed(w: &mut World) -> f64 {
+    w.order(Command::Telegraph(EngineOrder::Full));
+    w.run(120.0);
+    w.body().speed
+}
+
+#[test]
+fn engines_need_their_crew_and_machinery() {
+    let normal = surface_speed(&mut World::new(true, 0.0, 30_000.0));
+    let no_crew = surface_speed(&mut World::new(false, 0.0, 30_000.0));
+    let mut w = World::new(true, 0.0, 30_000.0);
+    w.crew_order(CrewCommand::ToQuarters(Compartment::DieselEngines));
+    let unmanned = surface_speed(&mut w);
+    let mut w = World::new(true, 0.0, 30_000.0);
+    w.state
+        .damage
+        .set_system_health(w.boat, BoatSystem::Diesels, 0.5);
+    let half = surface_speed(&mut w);
+    eprintln!(
+        "full ahead 120 s: Normal crew {normal:.2} m/s, no crew model {no_crew:.2}, diesel room \
+         empty {unmanned:.2}, diesels at 50 % {half:.2}"
+    );
+    assert_eq!(normal, no_crew, "Normal efficiency = the unmodified boat");
+    assert!(unmanned < 0.01, "{unmanned}");
+    assert!(half < 0.8 * normal && half > 0.2 * normal, "{half}");
+}
+
+/// Keel depth after `seconds` of a dive to 60 m from periscope depth at ahead standard.
+fn dive(w: &mut World, seconds: f64) -> f64 {
+    w.order(Command::Telegraph(EngineOrder::Standard));
+    w.order(Command::Depth(60.0));
+    w.run(seconds);
+    w.body().depth()
+}
+
+#[test]
+fn diving_rate_follows_the_control_room_and_the_planes() {
+    let normal = dive(&mut World::new(true, 10.0, 30_000.0), 60.0);
+    let mut w = World::new(true, 10.0, 30_000.0);
+    w.crew_order(CrewCommand::ToQuarters(Compartment::CommandRoom));
+    let unmanned = dive(&mut w, 60.0);
+    let mut w = World::new(true, 10.0, 30_000.0);
+    w.state
+        .damage
+        .set_system_health(w.boat, BoatSystem::BowPlanes, 0.0);
+    w.state
+        .damage
+        .set_system_health(w.boat, BoatSystem::SternPlanes, 0.0);
+    let no_planes = dive(&mut w, 60.0);
+    eprintln!(
+        "dive from 10 m for 60 s: Normal {normal:.1} m, control room empty {unmanned:.1} m, \
+         planes wrecked {no_planes:.1} m"
+    );
+    assert!(normal > 25.0, "{normal}");
+    assert!((unmanned - 10.0).abs() < 0.5, "{unmanned}");
+    assert!(no_planes > 10.5 && no_planes < normal - 1.0, "{no_planes}");
+}
+
+/// Rudder angle 2 s after a hard-starboard order.
+fn rudder_after_2s(w: &mut World) -> f64 {
+    w.order(Command::Rudder(0.5));
+    w.run(2.0);
+    w.view().rudder
+}
+
+#[test]
+fn rudder_rate_follows_the_helmsman_and_the_rudder_health() {
+    let normal = rudder_after_2s(&mut World::new(true, 0.0, 30_000.0));
+    let mut w = World::new(true, 0.0, 30_000.0);
+    w.crew_order(CrewCommand::ToQuarters(Compartment::CommandRoom));
+    let unmanned = rudder_after_2s(&mut w);
+    let mut w = World::new(true, 0.0, 30_000.0);
+    w.state
+        .damage
+        .set_system_health(w.boat, BoatSystem::Rudder, 0.5);
+    let half = rudder_after_2s(&mut w);
+    eprintln!(
+        "rudder after 2 s: Normal {:.1}°, unmanned {:.1}°, rudder at 50 % {:.1}°",
+        normal.to_degrees(),
+        unmanned.to_degrees(),
+        half.to_degrees()
+    );
+    assert!(normal > 0.1);
+    assert_eq!(unmanned, 0.0);
+    assert!((half - normal / 2.0).abs() < 0.01, "{half} vs {normal}");
+}
+
+fn fire_tube(w: &mut World, tube: u8) {
+    w.order(Command::Fire {
+        tube,
+        course: 0.0,
+        depth: 4.0,
+        speed_setting: 0,
+    });
+}
+
+#[test]
+fn reload_runs_at_the_torpedo_rooms_rate_and_reports_the_tube() {
+    // Normal crew: 600 s; the event comes once.
+    let mut w = World::new(true, 0.0, 30_000.0);
+    fire_tube(&mut w, 0);
+    w.run(599.0);
+    assert!(w.view().tubes[0].loaded.is_none());
+    w.run(2.0);
+    assert!(w.view().tubes[0].loaded.is_some());
+    let done: Vec<_> = w
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::TubeReloaded { unit, tube } => Some((unit, tube, e.tick.seconds())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!((done[0].0, done[0].1), (w.boat, 0));
+    eprintln!("bow tube reloaded after {:.2} s", done[0].2);
+
+    // Empty bow room: the reload stops; the stern room still works.
+    let mut w = World::new(true, 0.0, 30_000.0);
+    w.crew_order(CrewCommand::ToQuarters(Compartment::BowTorpedo));
+    fire_tube(&mut w, 0);
+    fire_tube(&mut w, 4);
+    w.run(300.0);
+    let tubes = w.view().tubes;
+    assert!(tubes[0].reload_stopped && tubes[0].loaded.is_none());
+    assert_eq!(tubes[0].reload_seconds, 600.0, "{:?}", tubes[0]);
+    assert!(!tubes[4].reload_stopped);
+    assert!(
+        (tubes[4].reload_seconds - 299.95).abs() < 0.01,
+        "{:?}",
+        tubes[4]
+    );
+
+    // Bow tubes at half health: twice the time.
+    let mut w = World::new(true, 0.0, 30_000.0);
+    w.state
+        .damage
+        .set_system_health(w.boat, BoatSystem::BowTubes, 0.5);
+    fire_tube(&mut w, 0);
+    w.run(1000.0);
+    let t = w.view().tubes[0].clone();
+    assert!(
+        t.loaded.is_none() && (t.reload_seconds - 199.95).abs() < 0.01,
+        "{t:?}"
+    );
+    w.run(400.0);
+    assert!(w.view().tubes[0].loaded.is_some());
+}
+
+fn detected_after(w: &mut World, seconds: f64) -> Option<f64> {
+    w.run(seconds);
+    let (boat, ship) = (w.boat, w.ship);
+    w.events.iter().find_map(|e| match e.kind {
+        SimEventKind::ContactGained { observer, target } if observer == boat && target == ship => {
+            Some(e.tick.seconds())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn lookouts_need_a_watch() {
+    let seen = detected_after(&mut World::new(true, 0.0, 4000.0), 60.0);
+    let mut w = World::new(true, 0.0, 4000.0);
+    w.crew_order(CrewCommand::ToQuarters(Compartment::Bridge));
+    let unmanned = detected_after(&mut w, 300.0);
+    eprintln!("merchant at 4 km: watch on the bridge {seen:?} s, bridge empty {unmanned:?}");
+    assert!(seen.is_some());
+    assert!(unmanned.is_none());
+}
+
+#[test]
+fn hydrophone_needs_its_operator() {
+    let heard = |radio: bool| {
+        let mut w = World::new(true, 30.0, 2500.0);
+        if !radio {
+            w.crew_order(CrewCommand::ToQuarters(Compartment::RadioRoom));
+        }
+        let ship = w.ship;
+        // Abeam (the boat's hydrophone is deaf within 10° of the bow), steaming south.
+        w.state.bodies[ship.index()] = Body {
+            position: DVec3::new(2500.0, 0.0, 0.0),
+            heading: PI,
+            speed: 6.0 * KNOT,
+            ..Body::default()
+        };
+        let hold = Order {
+            unit: ship,
+            command: Command::Speed(6.0 * KNOT),
+        };
+        step(&mut w.state, &[hold], &mut w.events);
+        w.run(120.0);
+        w.view().sound_contacts.iter().any(|c| c.target == ship)
+    };
+    assert!(heard(true));
+    assert!(!heard(false));
+}
+
+fn leak_stopped_after(w: &mut World) -> Option<f64> {
+    w.state.damage.add_leak(w.boat, 4, 0.1);
+    w.run(4.0 * 3600.0);
+    w.events.iter().find_map(|e| match e.kind {
+        SimEventKind::LeakStopped { unit, compartment } if unit == w.boat => {
+            assert_eq!(compartment, 4);
+            Some(e.tick.seconds())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent() {
+    let team = leak_stopped_after(&mut World::new(true, 30.0, 30_000.0)).unwrap();
+    let mut w = World::new(true, 30.0, 30_000.0);
+    w.crew_order(CrewCommand::ToQuarters(Compartment::DamageControl));
+    let local = leak_stopped_after(&mut w).unwrap();
+    let mut w = World::new(true, 30.0, 30_000.0);
+    w.order(Command::SilentRunning(true));
+    let silent = leak_stopped_after(&mut w);
+    eprintln!(
+        "leak of 0.1 m³/s stopped: team {team:.0} s, local crew {local:.0} s, silent {silent:?}"
+    );
+    // ln(0.1 / 1e-5) × 600 s ≈ 5526 s with the team; twice that by the local crew.
+    assert!((team - 5526.0).abs() < 5.0, "{team}");
+    assert!((local / team - 2.0).abs() < 0.01, "{local}");
+    assert!(silent.is_none());
+}
+
+#[test]
+fn flooding_makes_the_boat_heavy() {
+    // Hold 40 m with 40 % of the reserve buoyancy flooded: the boat settles deeper.
+    let hold = |water: f64| {
+        let mut w = World::new(false, 40.0 - 4.7, 30_000.0);
+        let reserve = w.state.damage.reserve_buoyancy(w.boat);
+        w.state.damage.add_water(w.boat, 4, water * reserve);
+        w.order(Command::Telegraph(EngineOrder::Slow));
+        w.order(Command::Depth(40.0));
+        w.run(300.0);
+        (w.view().keel_depth, w)
+    };
+    let (dry, _) = hold(0.0);
+    let (heavy, _) = hold(0.4);
+    eprintln!("depth hold at 40 m: dry {dry:.1} m, 40 % of the reserve flooded {heavy:.1} m");
+    assert!((dry - 40.0).abs() < 1.0, "{dry}");
+    assert!(heavy > dry + 1.0, "{heavy}");
+    // Blowing the tanks still brings the heavy boat up, but later than a dry one.
+    let surface = |water: f64| {
+        let (_, mut w) = hold(water);
+        w.order(Command::Depth(0.0));
+        for t in 0..20 * 600 {
+            step(&mut w.state, &[], &mut w.events);
+            if w.body().position.y >= 0.0 {
+                assert!(w.state.units[w.boat.index()].alive);
+                return Some(t as f64 / 20.0);
+            }
+        }
+        None
+    };
+    let (dry_up, surfaced) = (surface(0.0), surface(0.4));
+    eprintln!("surfacing from 40 m: dry {dry_up:?} s, heavy {surfaced:?} s");
+    assert!(surfaced.unwrap() > dry_up.unwrap());
+}
+
+#[test]
+fn snapshot_shows_tubes_salvo_realism_and_units() {
+    let mut w = World::new(true, 0.0, 3000.0);
+    w.order(Command::Tdc(TdcCommand::Bearing(0.0)));
+    w.order(Command::Tdc(TdcCommand::Range(3000.0)));
+    w.order(Command::Tdc(TdcCommand::TargetSpeed(4.0)));
+    w.order(Command::Tdc(TdcCommand::TargetCourse(FRAC_PI_2)));
+    let p = w.view();
+    let tdc = p.tdc.unwrap();
+    assert!((tdc.tdc.target_course - FRAC_PI_2).abs() < 1e-12);
+    // Target ahead steaming east: the boat is on its starboard... AOB = 0 + 180 − 90 = 90°.
+    assert!((tdc.aob - FRAC_PI_2).abs() < 1e-9, "{}", tdc.aob);
+    let t = &p.tubes;
+    assert_eq!(t.len(), 5);
+    assert_eq!(t[0].guidance, Some(GuidanceKind::Straight));
+    assert_eq!(t[2].guidance, Some(GuidanceKind::Fat));
+    assert_eq!(t[2].pattern_legs, vec![800.0, 1600.0]);
+    assert_eq!(t[3].guidance, Some(GuidanceKind::Acoustic));
+    assert!(t[3].pattern_legs.is_empty());
+    assert!((t[0].torpedo_speed.unwrap() - 30.0 * KNOT).abs() < 1e-9);
+    // Every bow tube has a valid solution; the stern tube faces away: a large gyro angle.
+    let bow = t[0].solution.unwrap();
+    assert!(t[0].solution_valid() && bow.gyro.abs() < 0.5, "{bow:?}");
+    assert_eq!(t[1].solution, t[0].solution);
+    let stern = t[4].solution.unwrap();
+    assert!(stern.gyro.abs() > 2.0, "{stern:?}");
+    assert!(!t[4].solution_valid(), "beyond the gyro limit");
+    assert_eq!(p.salvo_pending, 0);
+    assert_eq!(p.reserves, (4, 1));
+    assert_eq!(p.realism, Realism::default());
+
+    // A salvo of three: two still pending after the first launch.
+    w.order(Command::Tdc(TdcCommand::SalvoTubes(0b0011)));
+    w.order(Command::Tdc(TdcCommand::Salvo(true)));
+    w.order(Command::Tdc(TdcCommand::Fire));
+    assert_eq!(w.view().salvo_pending, 1);
+    w.run(3.0);
+    assert_eq!(w.view().salvo_pending, 0);
+
+    let snap = Snapshot::capture(&w.state);
+    let boat = &snap.units[w.boat.index()];
+    assert_eq!(boat.category, ShipCategory::Submarine);
+    assert_eq!((boat.length, boat.beam), (67.0, 6.2));
+    let ship = &snap.units[w.ship.index()];
+    assert_eq!(ship.category, ShipCategory::Merchant);
+    assert_eq!((ship.length, ship.beam), (78.3, 10.6));
+    let torpedoes: Vec<_> = snap
+        .units
+        .iter()
+        .filter(|u| u.kind == UnitKind::Torpedo)
+        .collect();
+    assert_eq!(torpedoes.len(), 2);
+    assert!(torpedoes.iter().all(|u| u.launcher == Some(w.boat)));
+    assert_eq!(torpedoes[0].category, ShipCategory::Other);
+    assert!(ship.launcher.is_none());
+}
+
+#[test]
+fn realism_switches_reach_the_systems() {
+    let mut w = World::new(false, 30.0, 30_000.0);
+    let r = Realism {
+        manual_targeting: true,
+        limited_batteries: false,
+        ..Realism::default()
+    };
+    w.state.set_realism(r);
+    assert!(w.state.tdc.config.manual_targeting);
+    assert_eq!(w.view().realism, r);
+    w.order(Command::Telegraph(EngineOrder::Full));
+    w.run(600.0);
+    assert_eq!(w.view().battery, 1.0, "no drain with unlimited batteries");
+    let mut d = World::new(false, 30.0, 30_000.0);
+    d.order(Command::Telegraph(EngineOrder::Full));
+    d.run(600.0);
+    assert!(d.view().battery < 1.0);
+}
+
+#[test]
+fn wired_systems_are_deterministic() {
+    let run = || {
+        let mut w = World::new(true, 10.0, 3000.0);
+        w.state.damage.add_leak(w.boat, 2, 0.05);
+        w.state
+            .damage
+            .set_system_health(w.boat, BoatSystem::Rudder, 0.7);
+        w.order(Command::Telegraph(EngineOrder::Standard));
+        w.order(Command::Course(PI / 3.0));
+        w.order(Command::Depth(50.0));
+        fire_tube(&mut w, 1);
+        w.run(900.0);
+        (Snapshot::capture(&w.state), w.events)
+    };
+    assert_eq!(run(), run());
+}

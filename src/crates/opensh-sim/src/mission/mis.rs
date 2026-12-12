@@ -80,6 +80,10 @@ pub struct MisWaypoint {
     pub height: f64,
 }
 
+/// `CrewRating` of a unit that has none: 3, the value of 80 % of the units
+/// (`notes/formats/mis.md`; *data statistics*).
+pub const DEFAULT_CREW_RATING: i64 = 3;
+
 /// One unit (`[Unit N]` or `[Group N.Unit M]`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MisUnit {
@@ -115,6 +119,8 @@ pub struct MisUnit {
     pub delay_min: i64,
     /// `DeleteOnLastWaypoint`.
     pub delete_on_last_waypoint: bool,
+    /// `CrewRating` 0..4 (crew quality; Likely), [`DEFAULT_CREW_RATING`] if absent.
+    pub crew_rating: i64,
     /// Waypoints in order.
     pub waypoints: Vec<MisWaypoint>,
 }
@@ -352,6 +358,7 @@ fn parse_unit(s: &Section) -> MisUnit {
         speed_kn: float(s, "Speed", 0.0),
         delay_min: int(s, "DelayMin", 0),
         delete_on_last_waypoint: s.get_bool("DeleteOnLastWaypoint").unwrap_or(false),
+        crew_rating: int(s, "CrewRating", DEFAULT_CREW_RATING),
         waypoints: Vec::new(),
     }
 }

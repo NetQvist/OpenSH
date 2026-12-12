@@ -29,6 +29,23 @@ use crate::view::{View, ViewMode};
 /// Optic circle radius as a fraction of the screen height (ADR 0008: optics sized by the
 /// screen height; the observed attack periscope's circle is about 0.37 of the height).
 pub const OPTIC_RADIUS: f64 = 0.36;
+/// Smallest optic radius (fraction of the height) when the TDC panel needs the room.
+pub const MIN_OPTIC_RADIUS: f64 = 0.26;
+/// Gap between the optic's edge and the TDC panel in pixels.
+const PANEL_GAP: f64 = 6.0;
+
+/// The optic radius (fraction of the screen height) on a `width` × `height` screen:
+/// [`OPTIC_RADIUS`], or smaller (down to [`MIN_OPTIC_RADIUS`]) on narrow screens (4:3 at
+/// small heights) so the TDC panel anchored to the right edge at its smallest scale does
+/// not cover the optic (ADR 0008: panels anchored and scaled uniformly; the optic gives way).
+/// The field across the circle stays the optic's, so the camera's field of view follows
+/// ([`fov_y`]).
+pub fn optic_radius(width: u32, height: u32) -> f64 {
+    let h = f64::from(height.max(1));
+    let room = f64::from(width) / 2.0 - f64::from(crate::tdc_panel::panel_width(1)) - PANEL_GAP;
+    (room / h).clamp(MIN_OPTIC_RADIUS, OPTIC_RADIUS)
+}
+
 /// Binocular-shaped masks: offset of each eyepiece circle from the centre, in radii.
 const BINOCULAR_OFFSET: f64 = 0.45;
 /// Width of the darkened band inside the optic edge, in radii.
@@ -140,11 +157,11 @@ pub fn optic_of(mode: ViewMode, zoomed: bool) -> Option<&'static Optic> {
     }
 }
 
-/// The camera's vertical field of view (radians) that makes the optic circle span the
-/// optic's field.
-pub fn fov_y(optic: &Optic, magnification: f32) -> f32 {
+/// The camera's vertical field of view (radians) that makes an optic circle of `radius`
+/// (fraction of the screen height, [`optic_radius`]) span the optic's field.
+pub fn fov_y(optic: &Optic, magnification: f32, radius: f64) -> f32 {
     let half = optic.field(magnification) / 2.0;
-    (2.0 * (half.tan() * 0.5 / OPTIC_RADIUS).atan()) as f32
+    (2.0 * (half.tan() * 0.5 / radius).atan()) as f32
 }
 
 /// The optic on a `width` × `height` screen: centre, radius and the projection of angles.
@@ -168,7 +185,7 @@ impl OpticGeometry {
     /// The geometry of `optic` at `magnification` on a screen.
     pub fn new(width: u32, height: u32, optic: &Optic, magnification: f32) -> Self {
         let h = f64::from(height);
-        let radius = OPTIC_RADIUS * h;
+        let radius = optic_radius(width, height) * h;
         let half_field = optic.field(magnification) / 2.0;
         Self {
             cx: f64::from(width) / 2.0,
@@ -592,7 +609,7 @@ mod tests {
         assert_eq!(UZO.magnification(true), 7.0);
         let g = OpticGeometry::new(1920, 1080, &o, m);
         // The camera's focal length (from its vertical fov) equals the optic's.
-        let fov = f64::from(fov_y(&o, m));
+        let fov = f64::from(fov_y(&o, m, optic_radius(1920, 1080)));
         let focal = 540.0 / (fov / 2.0).tan();
         assert!(
             (focal - g.focal).abs() < 1e-3 * focal,
@@ -605,6 +622,13 @@ mod tests {
         // Same angles at 4:3 and 21:9 for the same height.
         let narrow = OpticGeometry::new(1440, 1080, &o, m);
         assert_eq!(narrow.focal, g.focal);
+        // A small 4:3 screen: the circle shrinks to clear the panel, the field stays.
+        let small = OpticGeometry::new(1024, 768, &o, m);
+        let panel = f64::from(crate::tdc_panel::panel_width(1));
+        assert!(small.cx + small.radius <= 1024.0 - panel, "{small:?}");
+        assert!((small.x_at(small.half_field) - (small.cx + small.radius)).abs() < 1e-6);
+        let fov = f64::from(fov_y(&o, m, optic_radius(1024, 768)));
+        assert!((384.0 / (fov / 2.0).tan() - small.focal).abs() < 1e-3 * small.focal);
     }
 
     #[test]

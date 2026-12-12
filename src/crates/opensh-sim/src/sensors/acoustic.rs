@@ -842,7 +842,8 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
     }
     let cfg = state.sensors.acoustic.config.clone();
     let env = state.sensors.environment;
-    let health = state.damage.system_health(pinger, BoatSystem::Sonar);
+    let health = state.damage.system_health(pinger, BoatSystem::Sonar)
+        * crate::crew::efficiency(state, pinger, crate::crew::System::Hydrophone);
     for t in 0..state.units.len() {
         if t == i || !state.units[t].alive || state.units[t].kind == UnitKind::Torpedo {
             continue;
@@ -923,6 +924,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .ids()
         .map(|id| contact_class(state.class_of(id)))
         .collect();
+    // The radio room's efficiency (1.0 without a crew) scales both sets' ranges.
+    let operators: Vec<f64> = state
+        .ids()
+        .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Hydrophone))
+        .collect();
     let acoustic = &mut state.sensors.acoustic;
     acoustic
         .disturbances
@@ -981,7 +987,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let hset = acoustic.hydrophones[o]
             .clone()
             .filter(|s| listening(s, okeel));
-        let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone);
+        let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone) * operators[o];
         for t in 0..n {
             let det = hset
                 .as_ref()
@@ -1056,7 +1062,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let sset = acoustic.sonars[o]
             .clone()
             .filter(|s| acoustic.sonar_active[o] && listening(s, okeel));
-        let shealth = state.damage.system_health(observer, BoatSystem::Sonar);
+        let shealth = state.damage.system_health(observer, BoatSystem::Sonar) * operators[o];
         for (t, target) in targets.iter().enumerate() {
             let det = sset
                 .as_ref()

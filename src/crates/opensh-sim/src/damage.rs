@@ -93,8 +93,15 @@ pub const LEAK_THRESHOLD: f64 = 50.0;
 /// Leak inflow per 1000 charge units at 50 m keel depth (m³/s); it grows with
 /// √(depth / 50 m) (pressure). *Guess.*
 pub const LEAK_RATE: f64 = 0.2;
-/// Time constant in which the crew stops a leak (s). *Guess.*
+/// Time constant in which the crew stops a leak (s), at Normal damage-control efficiency
+/// (divided by the repair rate: the team's `crew::efficiency(.., Repair)`, at least
+/// [`LOCAL_REPAIR`]; 0 while rigged for silent running). *Guess.*
 pub const LEAK_REPAIR_TIME: f64 = 600.0;
+/// Repair rate of the local crew without a damage-control team, relative to a team at
+/// Normal efficiency (manual: crew present repair minor damage on their own). *Guess.*
+pub const LOCAL_REPAIR: f64 = 0.5;
+/// Leak inflow (m³/s) below which the leak counts as stopped (`LeakStopped`).
+pub const LEAK_STOPPED: f64 = 1e-5;
 /// Bilge pumping rate of an undamaged boat (m³/s). *Guess.*
 pub const PUMP_RATE: f64 = 0.05;
 /// Shock grows by this share at the boat's maximum depth (deeper hulls are more stressed).
@@ -523,6 +530,52 @@ impl DamageState {
             })
     }
 
+    /// Sets a boat system's health 0..1 (scenario scripts and tests; no event). Ignored for
+    /// units without the system.
+    pub fn set_system_health(&mut self, id: UnitId, system: BoatSystem, health: f64) {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return;
+        };
+        for ((s, _, hp), d) in BOAT_SYSTEMS.iter().zip(row.systems.iter_mut()) {
+            if *s == system {
+                *d = (1.0 - health.clamp(0.0, 1.0)) * hp * ZONE_HP_SCALE;
+            }
+        }
+    }
+
+    /// Opens a leak of `rate` m³/s in a compartment (scenario scripts and tests; no event).
+    pub fn add_leak(&mut self, id: UnitId, compartment: usize, rate: f64) {
+        if let Some(l) = self
+            .rows
+            .get_mut(id.index())
+            .and_then(|r| r.leak.get_mut(compartment))
+        {
+            *l += rate.max(0.0);
+        }
+    }
+
+    /// Puts `volume` m³ of water into a compartment, up to its capacity (scenario scripts
+    /// and tests).
+    pub fn add_water(&mut self, id: UnitId, compartment: usize, volume: f64) {
+        if let Some(row) = self.rows.get_mut(id.index())
+            && let (Some(f), Some(c)) = (
+                row.flooded.get_mut(compartment),
+                row.capacity.get(compartment),
+            )
+        {
+            *f = (*f + volume.max(0.0)).min(*c);
+        }
+    }
+
+    /// Reserve buoyancy of a unit in m³ (flooding beyond it loses the unit; 0 without a
+    /// hull).
+    pub fn reserve_buoyancy(&self, id: UnitId) -> f64 {
+        self.rows
+            .get(id.index())
+            .and_then(|r| r.hull)
+            .map_or(0.0, |h| h.reserve)
+    }
+
     /// Every boat system with its health 0..1 (empty for ships).
     pub fn systems(&self, id: UnitId) -> Vec<(BoatSystem, f64)> {
         let Some(row) = self.rows.get(id.index()) else {
@@ -882,6 +935,13 @@ fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
 fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let pumps = state.damage.system_health(id, BoatSystem::Pumps);
+    // The local crew stops leaks on its own; a manned damage-control team works at its
+    // efficiency (1.0 without a crew). Silent running stops repairs (manual).
+    let repair = if state.sensors.acoustic.silent_running(id) {
+        0.0
+    } else {
+        crate::crew::efficiency(state, id, crate::crew::System::Repair).max(LOCAL_REPAIR)
+    };
     let crush = state.damage.crush_depth(id);
     let body = state.bodies[i];
     let tick = state.tick;
@@ -889,13 +949,24 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let Some(hull) = row.hull.filter(|h| h.submarine) else {
         return;
     };
-    let decay = (-DT / LEAK_REPAIR_TIME).exp();
-    for l in row.leak.iter_mut() {
+    let decay = (-DT * repair.max(0.0) / LEAK_REPAIR_TIME).exp();
+    for (c, l) in row.leak.iter_mut().enumerate() {
+        if *l <= 0.0 {
+            continue;
+        }
         *l *= decay;
-        if *l < 1e-5 {
+        if *l < LEAK_STOPPED {
             *l = 0.0;
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::LeakStopped {
+                    unit: id,
+                    compartment: c as u8,
+                },
+            });
         }
     }
+    let leaking = row.leak.iter().any(|&l| l > 0.0);
     // Pumps empty the fullest compartment first (not a destroyed one, nor a broken hull).
     if !row.broken {
         let mut left = PUMP_RATE * pumps * DT;
@@ -935,6 +1006,9 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
                 row.inflow[c] += row.capacity[c] / BROKEN_FILL_TIME;
             }
         }
+    }
+    if let Some(crew) = state.crew.get_mut(id) {
+        crew.set_repairing(leaking);
     }
 }
 

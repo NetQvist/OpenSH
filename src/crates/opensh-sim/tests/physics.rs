@@ -140,7 +140,16 @@ fn telegraph_steps_give_their_fraction() {
         let (mut s, id) = world(ClassParams::Ship(cargo()), UnitKind::Ship, Body::default());
         run(&mut s, &[order(id, Command::Telegraph(t))], 3600.0);
         let v = s.bodies[id.index()].speed / (16.5 * KNOT);
-        assert!((v - f).abs() < 0.02 * f.abs(), "{t:?}: {v}");
+        if f > 0.0 {
+            assert!((v - f).abs() < 0.02 * f.abs(), "{t:?}: {v}");
+        } else {
+            // Astern thrust is 0.8 of ahead at the same rpm (steam merchant): slower.
+            println!("{t:?}: {v:.3} of flank (rpm fraction {f})");
+            assert!(
+                v < 0.0 && v.abs() < f.abs() && v.abs() > 0.8 * f.abs(),
+                "{t:?}: {v}"
+            );
+        }
     }
 }
 
@@ -257,11 +266,13 @@ fn stopping_from_flank() {
         step(&mut s, &[], &mut events);
         t += 0.05;
         assert!(s.bodies[id.index()].speed >= 0.0);
-        assert!(t < 900.0, "still {} m/s", s.bodies[id.index()].speed);
+        assert!(t < 1800.0, "still {} m/s", s.bodies[id.index()].speed);
     }
     println!("VIIC flank to 0.5 kt with engines stopped: {t:.0} s");
-    run(&mut s, &[], 900.0);
-    assert_eq!(s.bodies[id.index()].speed, 0.0);
+    // The low-speed drag ∝ κ (physics-review-ships.md): about 16 min, not 5.
+    assert!(t > 600.0, "{t}");
+    run(&mut s, &[], 3600.0);
+    assert!(s.bodies[id.index()].speed < 0.01);
 }
 
 #[test]

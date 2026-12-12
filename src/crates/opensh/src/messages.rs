@@ -5,6 +5,9 @@
 
 use std::collections::HashMap;
 
+use opensh_sim::crew::{Compartment, CrewRefusal};
+use opensh_sim::damage::BoatSystem;
+use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView, SpeedClass};
 use opensh_vfs::Vfs;
 
 /// Range class limits when `Contacts.cfg` is missing (metres: short, medium, long).
@@ -42,6 +45,96 @@ pub mod id {
     pub const PERISCOPE_DEPTH: u32 = 1032;
     /// "Crash dive"
     pub const CRASH_DIVE: u32 = 1035;
+    /// "New depth %.0f meters!"
+    pub const NEW_DEPTH: u32 = 4427;
+    /// "New course %03.0f degrees!"
+    pub const NEW_COURSE: u32 = 4428;
+    /// "Rig for silent running"
+    pub const RIG_SILENT: u32 = 1003;
+    /// "Secure from silent running"
+    pub const SECURE_SILENT: u32 = 1004;
+    /// "Sound contact, sir! %s %s %s Bearing %03d! %s range!" (class, speed, aspect,
+    /// bearing, range word).
+    pub const SOUND_CONTACT: u32 = 815;
+    /// "Warship"
+    pub const WARSHIP: u32 = 821;
+    /// "Merchant"
+    pub const MERCHANT: u32 = 822;
+    /// "Closing!"
+    pub const CLOSING: u32 = 841;
+    /// "Moving away!"
+    pub const MOVING_AWAY: u32 = 842;
+    /// Speed words: Stationary, Moving Slow, Medium Speed, Moving Fast, Moving Very Fast
+    /// (+0 … +4).
+    pub const SPEED_WORDS: u32 = 4240;
+    /// "Enemy is pinging us, sir!"
+    pub const PINGING: u32 = 598;
+    /// "Depth charges in the water, sir!"
+    pub const DEPTH_CHARGES: u32 = 603;
+    /// "We're taking damage, sir!"
+    pub const TAKING_DAMAGE: u32 = 604;
+    /// "We have flooding, sir!", "… heavy flooding …", "… critical flooding …" (+0 … +2).
+    pub const FLOODING: u32 = 592;
+    /// "%s damaged, sir!"
+    pub const NAMED_DAMAGED: u32 = 633;
+    /// "%s destroyed, sir!"
+    pub const NAMED_DESTROYED: u32 = 634;
+    /// "Flooding in %s, sir!"
+    pub const FLOODING_IN: u32 = 635;
+    /// Compartment names in crew compartment id order: Watch Tower, Radio Room, Command
+    /// Room, Diesel Engines, Electric Engines, Bow Torpedo, Bow Quarters, Stern Quarters,
+    /// Stern Torpedo, Forward Deck, Flak Gun (+0 … +10).
+    pub const COMPARTMENT_NAMES: u32 = 636;
+    /// "Damage Control"
+    pub const DAMAGE_CONTROL: u32 = 423;
+    /// "Tube %d ready, sir!"
+    pub const TUBE_READY: u32 = 659;
+    /// "We are closing to critical depth, sir!"
+    pub const CRITICAL_DEPTH: u32 = 514;
+    /// Flooding states: No Flooding, Leaking, Light, Serious, Critical Flooding (+0 … +4).
+    pub const FLOODING_STATES: u32 = 570;
+    /// "Damaged"
+    pub const DAMAGED: u32 = 557;
+    /// "CREW/DAMAGE MANAGEMENT"
+    pub const CREW_TITLE: u32 = 2168;
+    /// "HULL INTEGRITY %s %"
+    pub const HULL_INTEGRITY: u32 = 589;
+    /// "Destroyed"
+    pub const DESTROYED: u32 = 559;
+    /// "Hydrophone"
+    pub const HYDROPHONE: u32 = 455;
+    /// "Active Sonar"
+    pub const ACTIVE_SONAR: u32 = 480;
+    /// "Main Pump"
+    pub const MAIN_PUMP: u32 = 458;
+    /// "Bow Dive Planes"
+    pub const BOW_PLANES: u32 = 466;
+    /// "Stern Dive Planes"
+    pub const STERN_PLANES: u32 = 470;
+    /// "Bow tubes", "Stern tubes" (+0, +1).
+    pub const BOW_TUBES: u32 = 495;
+    /// "Batteries"
+    pub const BATTERIES: u32 = 1251;
+    /// Crew refusals: "Compartment full!"
+    pub const COMPARTMENT_FULL: u32 = 107;
+    /// "Location not accessible!"
+    pub const NOT_ACCESSIBLE: u32 = 399;
+    /// "Quarters full!"
+    pub const QUARTERS_FULL: u32 = 401;
+    /// "No crew available!"
+    pub const NO_CREW: u32 = 402;
+    /// "Cannot move in the same compartment!"
+    pub const SAME_COMPARTMENT: u32 = 403;
+    /// "Cannot man the guns while in rough waters!"
+    pub const ROUGH_WATER: u32 = 404;
+    /// "Cannot bury crew while submerged!"
+    pub const BURY_SUBMERGED: u32 = 405;
+    /// "Already in quarters!"
+    pub const ALREADY_IN_QUARTERS: u32 = 413;
+    /// "Not possible to have crew in Tower Deck and in Guns compartment!"
+    pub const WATCH_AND_GUNS: u32 = 507;
+    /// "Cannot assign crew to tower deck or guns compartments when submerged."
+    pub const OUTSIDE_SUBMERGED: u32 = 715;
 }
 
 /// Loaded message text and range classes.
@@ -141,6 +234,191 @@ impl Messages {
         };
         self.text(id::RANGE_WORDS + slot, fallback)
     }
+
+    /// The range word of a sound contact's range class.
+    pub fn range_class_word(&self, r: RangeClass) -> &str {
+        match r {
+            RangeClass::Short => self.text(id::RANGE_WORDS, "Short"),
+            RangeClass::Medium => self.text(id::RANGE_WORDS + 1, "Medium"),
+            RangeClass::Long => self.text(id::RANGE_WORDS + 2, "Long"),
+        }
+    }
+
+    /// The sound man's report: "Sound contact, sir! Warship Moving Fast Closing! Bearing
+    /// 014! Long range!" (`notes/observed/video1-message-log.md`).
+    pub fn sound_contact(&self, c: &SoundContactView) -> String {
+        let class = match c.class {
+            ContactClass::Warship => self.text(id::WARSHIP, "Warship"),
+            ContactClass::Merchant => self.text(id::MERCHANT, "Merchant"),
+        };
+        let (slot, fallback) = match c.speed {
+            SpeedClass::Stationary => (0, "Stationary"),
+            SpeedClass::Slow => (1, "Moving Slow"),
+            SpeedClass::Medium => (2, "Medium Speed"),
+            SpeedClass::Fast => (3, "Moving Fast"),
+            SpeedClass::VeryFast => (4, "Moving Very Fast"),
+        };
+        let speed = self.text(id::SPEED_WORDS + slot, fallback);
+        let aspect = if c.closing {
+            self.text(id::CLOSING, "Closing!")
+        } else {
+            self.text(id::MOVING_AWAY, "Moving away!")
+        };
+        let bearing = format!(
+            "{:03}",
+            c.bearing.to_degrees().rem_euclid(360.0).round() as u32 % 360
+        );
+        self.line(
+            id::SOUND_CONTACT,
+            "Sound contact, sir! %s %s %s Bearing %03d! %s range!",
+            &[
+                class,
+                speed,
+                aspect,
+                &bearing,
+                self.range_class_word(c.range),
+            ],
+        )
+    }
+
+    /// A crew compartment's name ("Command Room").
+    pub fn compartment(&self, c: Compartment) -> &str {
+        let fallback = match c {
+            Compartment::Bridge => "Watch Tower",
+            Compartment::RadioRoom => "Radio Room",
+            Compartment::CommandRoom => "Command Room",
+            Compartment::DieselEngines => "Diesel Engines",
+            Compartment::ElectricEngines => "Electric Engines",
+            Compartment::BowTorpedo => "Bow Torpedo",
+            Compartment::BowQuarters => "Bow Quarters",
+            Compartment::SternQuarters => "Stern Quarters",
+            Compartment::SternTorpedo => "Stern Torpedo",
+            Compartment::DeckGun => "Forward Deck",
+            Compartment::Flak => "Flak Gun",
+            Compartment::DamageControl => return self.text(id::DAMAGE_CONTROL, "Damage Control"),
+        };
+        self.text(id::COMPARTMENT_NAMES + c.id() as u32, fallback)
+    }
+
+    /// The name of a damage zone of the boat (`damage::BOAT_COMPARTMENTS` names), as the
+    /// crew compartment it lies in.
+    pub fn zone(&self, zone: &str) -> String {
+        match zone_compartment(zone) {
+            Some(c) => self.compartment(c).to_string(),
+            None => zone.to_string(),
+        }
+    }
+
+    /// A boat system's name ("Main Pump"); "Rudder" and "Propellers" have no string of
+    /// their own (the data names the port and starboard parts).
+    pub fn system(&self, s: BoatSystem) -> &str {
+        match s {
+            BoatSystem::Hydrophone => self.text(id::HYDROPHONE, "Hydrophone"),
+            BoatSystem::Sonar => self.text(id::ACTIVE_SONAR, "Active Sonar"),
+            BoatSystem::Diesels => self.compartment(Compartment::DieselEngines),
+            BoatSystem::ElectricMotors => self.compartment(Compartment::ElectricEngines),
+            BoatSystem::Batteries => self.text(id::BATTERIES, "Batteries"),
+            BoatSystem::Pumps => self.text(id::MAIN_PUMP, "Main Pump"),
+            BoatSystem::BowPlanes => self.text(id::BOW_PLANES, "Bow Dive Planes"),
+            BoatSystem::SternPlanes => self.text(id::STERN_PLANES, "Stern Dive Planes"),
+            // fallback: no plain "Rudder" / "Propellers" string.
+            BoatSystem::Rudder => "Rudder",
+            BoatSystem::Propellers => "Propellers",
+            BoatSystem::BowTubes => self.text(id::BOW_TUBES, "Bow tubes"),
+            BoatSystem::SternTubes => self.text(id::BOW_TUBES + 1, "Stern tubes"),
+        }
+    }
+
+    /// The message of a refused crew order.
+    pub fn refusal(&self, r: CrewRefusal) -> &str {
+        let (id, fallback) = match r {
+            CrewRefusal::CompartmentFull => (id::COMPARTMENT_FULL, "Compartment full!"),
+            CrewRefusal::QuartersFull => (id::QUARTERS_FULL, "Quarters full!"),
+            CrewRefusal::NoCrewAvailable => (id::NO_CREW, "No crew available!"),
+            CrewRefusal::SameCompartment => {
+                (id::SAME_COMPARTMENT, "Cannot move in the same compartment!")
+            }
+            CrewRefusal::AlreadyInQuarters => (id::ALREADY_IN_QUARTERS, "Already in quarters!"),
+            CrewRefusal::Submerged => (
+                id::OUTSIDE_SUBMERGED,
+                "Cannot assign crew to tower deck or guns compartments when submerged.",
+            ),
+            CrewRefusal::RoughWater => (
+                id::ROUGH_WATER,
+                "Cannot man the guns while in rough waters!",
+            ),
+            CrewRefusal::WatchAndGuns => (
+                id::WATCH_AND_GUNS,
+                "Not possible to have crew in Tower Deck and in Guns compartment!",
+            ),
+            CrewRefusal::BuryWhileSubmerged => {
+                (id::BURY_SUBMERGED, "Cannot bury crew while submerged!")
+            }
+            CrewRefusal::NotAccessible => (id::NOT_ACCESSIBLE, "Location not accessible!"),
+        };
+        self.text(id, fallback)
+    }
+
+    /// The flooding state word of a compartment ("Light Flooding").
+    pub fn flooding_state(&self, level: FloodLevel) -> &str {
+        let fallback = match level {
+            FloodLevel::None => "No Flooding",
+            FloodLevel::Leaking => "Leaking",
+            FloodLevel::Light => "Light Flooding",
+            FloodLevel::Serious => "Serious Flooding",
+            FloodLevel::Critical => "Critical Flooding",
+        };
+        self.text(id::FLOODING_STATES + level as u32, fallback)
+    }
+}
+
+/// Flooding states of a compartment, as the data's status words name them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FloodLevel {
+    /// Dry and tight.
+    #[default]
+    None,
+    /// Water coming in, little in the compartment yet.
+    Leaking,
+    /// Up to a third of the floodable volume.
+    Light,
+    /// Up to two thirds.
+    Serious,
+    /// More.
+    Critical,
+}
+
+impl FloodLevel {
+    /// The state of a compartment from its water share and leak flag. *(Thresholds are
+    /// ours: thirds of the floodable volume; "Leaking" below 2 %.)*
+    pub fn of(flooding: f64, leaking: bool) -> Self {
+        if flooding > 2.0 / 3.0 {
+            Self::Critical
+        } else if flooding > 1.0 / 3.0 {
+            Self::Serious
+        } else if flooding > 0.02 {
+            Self::Light
+        } else if leaking || flooding > 0.0 {
+            Self::Leaking
+        } else {
+            Self::None
+        }
+    }
+}
+
+/// The crew compartment a damage zone of the boat lies in (`damage::BOAT_COMPARTMENTS`).
+pub fn zone_compartment(zone: &str) -> Option<Compartment> {
+    Some(match zone {
+        "TorpedoRoomStern" => Compartment::SternTorpedo,
+        "ElectricEngineRoom" => Compartment::ElectricEngines,
+        "DieselEngineRoom" => Compartment::DieselEngines,
+        "Quarters2" => Compartment::SternQuarters,
+        "CommandRoom" => Compartment::CommandRoom,
+        "CommunicationsRoom" => Compartment::RadioRoom,
+        "Quarters1" => Compartment::BowQuarters,
+        "TorpedoRoomFront" => Compartment::BowTorpedo,
+        _ => return None,
+    })
 }
 
 /// Replaces `%d`, `%03d`, `%s`, `%.0f`-style specifiers with `args` in order.
@@ -153,13 +431,23 @@ pub fn fill(template: &str, args: &[&str]) -> String {
             out.push(c);
             continue;
         }
+        // A `%` not starting a specifier (`50 %`, end of text) is literal.
+        if !chars
+            .peek()
+            .is_some_and(|n| n.is_ascii_alphanumeric() || matches!(n, '.' | '-' | '%'))
+        {
+            out.push('%');
+            continue;
+        }
         let mut spec = String::new();
         while let Some(&n) = chars.peek() {
             chars.next();
             if n.is_ascii_alphabetic() {
                 let arg = next.next().copied().unwrap_or("");
+                // Zero padding: `%03d`, `%03.0f` (width before the precision).
                 let width = spec
                     .strip_prefix('0')
+                    .and_then(|w| w.split('.').next())
                     .and_then(|w| w.parse::<usize>().ok())
                     .unwrap_or(0);
                 for _ in arg.len()..width {
@@ -195,6 +483,12 @@ mod tests {
             fill("Current depth %.0f meters", &["10"]),
             "Current depth 10 meters"
         );
+        assert_eq!(
+            fill("New course %03.0f degrees!", &["5"]),
+            "New course 005 degrees!"
+        );
+        assert_eq!(fill("Battery %d%%, sir!", &["50"]), "Battery 50%, sir!");
+        assert_eq!(fill("HULL INTEGRITY %s %", &["80"]), "HULL INTEGRITY 80 %");
     }
 
     #[test]

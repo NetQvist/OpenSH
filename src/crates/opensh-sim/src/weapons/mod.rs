@@ -73,6 +73,41 @@ pub enum Guidance {
     },
 }
 
+/// The guidance family of a torpedo class without its parameters (for the instruments).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GuidanceKind {
+    /// Straight runner.
+    #[default]
+    Straight,
+    /// FaT ladder pattern.
+    Fat,
+    /// LuT programmable pattern.
+    Lut,
+    /// Acoustic homing.
+    Acoustic,
+}
+
+impl Guidance {
+    /// The family.
+    pub fn kind(&self) -> GuidanceKind {
+        match self {
+            Guidance::Straight => GuidanceKind::Straight,
+            Guidance::Pattern { .. } => GuidanceKind::Fat,
+            Guidance::Programmed { .. } => GuidanceKind::Lut,
+            Guidance::Acoustic { .. } => GuidanceKind::Acoustic,
+        }
+    }
+
+    /// The leg lengths the pattern dial offers (metres): the FaT data legs; empty for other
+    /// families (a LuT leg is set freely, default [`DEFAULT_LEG`]).
+    pub fn leg_options(&self) -> Vec<f64> {
+        match self {
+            Guidance::Pattern { legs } => legs.clone(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// Torpedo class parameters (from `amun_Torpedo` and its wrappers). SI units.
 ///
 /// The guidance family picks the run programme ([`program`], [`pattern`]).
@@ -123,7 +158,7 @@ impl TorpedoParams {
 }
 
 /// One tube as the player's instruments show it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct TubeView {
     /// Tube index.
     pub index: u8,
@@ -131,8 +166,29 @@ pub struct TubeView {
     pub stern: bool,
     /// Torpedo class name loaded, if any.
     pub loaded: Option<String>,
-    /// Seconds until reloaded (0 = ready or empty).
+    /// Seconds until reloaded at the current reload rate (0 = ready or empty; while the
+    /// reload is stopped: the work left at the normal rate).
     pub reload_seconds: f64,
+    /// A reload is under way but stopped: nobody in the torpedo room or the tubes are
+    /// wrecked (`reload_seconds` does not run down).
+    pub reload_stopped: bool,
+    /// Guidance family of the loaded torpedo (`None` when empty).
+    pub guidance: Option<GuidanceKind>,
+    /// Pattern leg lengths the loaded torpedo offers (metres; FaT data legs, empty
+    /// otherwise).
+    pub pattern_legs: Vec<f64>,
+    /// Speed of the loaded torpedo at the TDC's speed setting (m/s).
+    pub torpedo_speed: Option<f64>,
+    /// This tube's own firing solution from the TDC (its own mouth and facing; without a
+    /// salvo's fan offset); filled by the snapshot, `None` when empty or without a solution.
+    pub solution: Option<crate::tdc::Solution>,
+}
+
+impl TubeView {
+    /// The tube's solution is usable: within the gyro limit and the torpedo's range.
+    pub fn solution_valid(&self) -> bool {
+        self.solution.is_some_and(|s| s.gyro_ok && s.range_ok)
+    }
 }
 
 /// A loaded tube as the TDC needs it ([`WeaponsState::loaded`]).
@@ -173,8 +229,9 @@ struct Tube {
     stern: bool,
     /// Index into [`Launcher::kinds`].
     loaded: Option<usize>,
-    /// Torpedo being loaded (index into kinds) and ticks left.
-    reloading: Option<(usize, u32)>,
+    /// Torpedo being loaded (index into kinds) and the work left in seconds at the normal
+    /// rate (it runs down at crew efficiency × tube health per second).
+    reloading: Option<(usize, f64)>,
 }
 
 /// The torpedo system of one boat.
@@ -186,8 +243,8 @@ struct Launcher {
     /// Internal reserves of the bow and stern rooms (indices into kinds).
     fore_reserve: Vec<usize>,
     aft_reserve: Vec<usize>,
-    fore_reload_ticks: u32,
-    aft_reload_ticks: u32,
+    fore_reload_seconds: f64,
+    aft_reload_seconds: f64,
 }
 
 /// Weapons table: one row per unit.
@@ -196,6 +253,9 @@ pub struct WeaponsState {
     /// Difficulty-dependent rules.
     pub config: WeaponsConfig,
     launchers: Vec<Option<Launcher>>,
+    /// Reload rate of the bow and stern room this tick (crew × tube health; 1 = the data's
+    /// time), set by [`update`].
+    reload_rates: Vec<[f64; 2]>,
     runs: Vec<Option<TorpedoRun>>,
     hulls: Vec<Option<Hull>>,
     fits: HashMap<String, SubmarineFit>,
@@ -221,6 +281,7 @@ impl WeaponsState {
             tracing::debug!(class = %class.name, "submarine without a registered torpedo fit");
         }
         self.launchers.push(launcher);
+        self.reload_rates.push([1.0; 2]);
         self.runs.push(None);
         self.hulls.push(hull);
     }
@@ -230,16 +291,33 @@ impl WeaponsState {
         let Some(Some(l)) = self.launchers.get(id.index()) else {
             return Vec::new();
         };
+        let rates = self
+            .reload_rates
+            .get(id.index())
+            .copied()
+            .unwrap_or([1.0; 2]);
         l.tubes
             .iter()
             .enumerate()
-            .map(|(i, t)| TubeView {
-                index: i as u8,
-                stern: t.stern,
-                loaded: t.loaded.map(|k| l.kinds[k].name.clone()),
-                reload_seconds: t
-                    .reloading
-                    .map_or(0.0, |(_, n)| n as f64 / TICKS_PER_SECOND as f64),
+            .map(|(i, t)| {
+                let rate = rates[usize::from(t.stern)];
+                let guidance = t.loaded.and_then(|k| match &l.kinds[k].params {
+                    ClassParams::Torpedo(p) => Some(&p.guidance),
+                    _ => None,
+                });
+                TubeView {
+                    index: i as u8,
+                    stern: t.stern,
+                    loaded: t.loaded.map(|k| l.kinds[k].name.clone()),
+                    reload_seconds: t
+                        .reloading
+                        .map_or(0.0, |(_, w)| if rate > 0.0 { w / rate } else { w }),
+                    reload_stopped: t.reloading.is_some() && rate <= 0.0,
+                    guidance: guidance.map(Guidance::kind),
+                    pattern_legs: guidance.map(Guidance::leg_options).unwrap_or_default(),
+                    torpedo_speed: None,
+                    solution: None,
+                }
             })
             .collect()
     }
@@ -285,7 +363,8 @@ impl WeaponsState {
 
 impl Launcher {
     fn new(fit: &SubmarineFit, reload_factor: f64) -> Self {
-        let ticks = |s: f64| (s * reload_factor * TICKS_PER_SECOND as f64).round() as u32;
+        // Whole ticks, as before the reload ran at a rate.
+        let seconds = |s: f64| (s * reload_factor * TICKS_PER_SECOND as f64).round() * DT;
         let tubes = fit
             .tubes
             .iter()
@@ -301,8 +380,8 @@ impl Launcher {
             kinds: fit.kinds.clone(),
             fore_reserve: fit.fore_reserve.clone(),
             aft_reserve: fit.aft_reserve.clone(),
-            fore_reload_ticks: ticks(fit.fore_reload_seconds),
-            aft_reload_ticks: ticks(fit.aft_reload_seconds),
+            fore_reload_seconds: seconds(fit.fore_reload_seconds),
+            aft_reload_seconds: seconds(fit.aft_reload_seconds),
         }
     }
 
@@ -312,10 +391,10 @@ impl Launcher {
         if t.loaded.is_some() || t.reloading.is_some() {
             return;
         }
-        let (reserve, ticks) = if t.stern {
-            (&mut self.aft_reserve, self.aft_reload_ticks)
+        let (reserve, seconds) = if t.stern {
+            (&mut self.aft_reserve, self.aft_reload_seconds)
         } else {
-            (&mut self.fore_reserve, self.fore_reload_ticks)
+            (&mut self.fore_reserve, self.fore_reload_seconds)
         };
         let pick = reserve
             .iter()
@@ -323,22 +402,46 @@ impl Launcher {
             .or(if reserve.is_empty() { None } else { Some(0) });
         if let Some(p) = pick {
             let k = reserve.remove(p);
-            self.tubes[tube].reloading = Some((k, ticks.max(1)));
+            self.tubes[tube].reloading = Some((k, seconds.max(DT)));
         }
     }
 
-    fn tick_reloads(&mut self) {
-        for t in &mut self.tubes {
-            if let Some((k, n)) = t.reloading {
-                if n <= 1 {
+    /// Runs the reloads down by one tick at the rooms' `rates` (bow, stern); returns the
+    /// tubes that finished.
+    fn tick_reloads(&mut self, rates: [f64; 2]) -> Vec<u8> {
+        let mut done = Vec::new();
+        for (i, t) in self.tubes.iter_mut().enumerate() {
+            if let Some((k, work)) = t.reloading {
+                let left = work - DT * rates[usize::from(t.stern)].max(0.0);
+                // Tolerance for the sum of 0.05 s steps.
+                if left <= RELOAD_EPSILON {
                     t.reloading = None;
                     t.loaded = Some(k);
+                    done.push(i as u8);
                 } else {
-                    t.reloading = Some((k, n - 1));
+                    t.reloading = Some((k, left));
                 }
             }
         }
+        done
     }
+}
+
+/// Reload work (s) treated as finished (rounding of the per-tick steps).
+const RELOAD_EPSILON: f64 = 1e-9;
+
+/// Reload rate of a unit's bow and stern room: crew efficiency of the room
+/// (`crew::System::BowReload` / `SternReload`, 1.0 without a crew; 0 = no reload) × the
+/// tubes' health (`damage::BoatSystem::BowTubes` / `SternTubes`).
+pub fn reload_rates(state: &SimState, unit: UnitId) -> [f64; 2] {
+    use crate::crew::{self, System};
+    use crate::damage::BoatSystem;
+    [
+        crew::efficiency(state, unit, System::BowReload)
+            * state.damage.system_health(unit, BoatSystem::BowTubes),
+        crew::efficiency(state, unit, System::SternReload)
+            * state.damage.system_health(unit, BoatSystem::SternTubes),
+    ]
 }
 
 /// Hull box of a class from its physics hull dimensions.
@@ -601,8 +704,27 @@ fn torpedo_class_id(state: &mut SimState, class: &UnitClass) -> ClassId {
 /// by one tick; resolves hits and run-outs.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     crate::tdc::fire_due(state, events);
-    for l in state.weapons.launchers.iter_mut().flatten() {
-        l.tick_reloads();
+    let tick = state.tick;
+    for i in 0..state.weapons.launchers.len() {
+        if state.weapons.launchers[i].is_none() {
+            continue;
+        }
+        let unit = UnitId(i as u32);
+        let rates = if state.units[i].alive {
+            reload_rates(state, unit)
+        } else {
+            [0.0; 2]
+        };
+        state.weapons.reload_rates[i] = rates;
+        let Some(l) = state.weapons.launchers[i].as_mut() else {
+            continue;
+        };
+        for tube in l.tick_reloads(rates) {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::TubeReloaded { unit, tube },
+            });
+        }
     }
     for i in 0..state.units.len() {
         let id = UnitId(i as u32);

@@ -132,6 +132,12 @@ pub fn load_mission_with(
         |name| submarine_fit(vfs, name, year),
     );
     scenario.state.sea.set_config(sea::WaveConfig::load(vfs));
+    let crew_rating = file
+        .all_units()
+        .find(|u| u.commander && kind_of_type(u.type_code) == Some(UnitKind::Submarine))
+        .map_or(mis::DEFAULT_CREW_RATING, |u| u.crew_rating);
+    let date = u32::try_from(file.header.date_code()).unwrap_or(0);
+    finish_scenario(vfs, &mut scenario.state, date, crew_rating);
     let r = &scenario.report;
     tracing::info!(
         path,
@@ -142,6 +148,23 @@ pub fn load_mission_with(
         "mission loaded"
     );
     Ok(scenario)
+}
+
+/// The loading steps after spawning, shared by every scenario: the realism switches of
+/// the data's `[Normal]` preset (`realism::RealismSettings`; stock values if the file is
+/// missing), sensor and depth-charge fits for `date` (`YYYYMMDD`, `asw::equip`) and the
+/// player's crew for `crew_rating` (`crew::load_player_crew`; a boat whose roster does
+/// not load sails without a crew, with a warning).
+pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: i64) {
+    let settings = crate::realism::RealismSettings::load(vfs).unwrap_or_else(|e| {
+        tracing::debug!(error = %e, "realism settings not loaded; stock presets");
+        crate::realism::RealismSettings::default()
+    });
+    state.set_realism(settings.preset(crate::realism::Preset::Normal));
+    crate::asw::equip(vfs, state, date);
+    if let Err(e) = crate::crew::load_player_crew(vfs, state, crew_rating) {
+        tracing::warn!(error = %e, "player crew not loaded; the boat sails without a crew");
+    }
 }
 
 /// Kind of a unit from its mission `Type` code (`notes/formats/mis.md`): ships 0..199,
@@ -373,6 +396,11 @@ pub const SLICE_PLAYER_CLASS: &str = "SSTypeVIIC";
 pub const SLICE_MERCHANT_CLASS: &str = "KLS";
 /// Start of the slice scenario, UTC.
 pub const SLICE_START_UTC: (i32, u32, u32, u32, u32, u32) = (1941, 6, 1, 12, 0, 0);
+/// Mission date of the slice as `YYYYMMDD`.
+pub const SLICE_DATE: u32 = 19410601;
+/// Crew rating of the slice's player boat: [`mis::DEFAULT_CREW_RATING`] (tier 3, the stock
+/// Type VII crew most missions give).
+pub const SLICE_CREW_RATING: i64 = mis::DEFAULT_CREW_RATING;
 /// Merchant speed in the slice, knots.
 pub const SLICE_MERCHANT_SPEED_KN: f64 = 8.0;
 /// Weather of the built-in slice scenario: the mission editor's default wind, 5 m/s
@@ -431,6 +459,13 @@ fn slice_fallback_class(vfs: &Vfs, name: &str) -> UnitClass {
 /// 8 knots towards a waypoint 60 km on, so it crosses about 2.1 km ahead of the boat's bow
 /// after roughly 8.6 minutes; it holds that course afterwards.
 pub fn slice_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError> {
+    let mut scenario = slice_units(vfs, seed)?;
+    finish_scenario(vfs, &mut scenario.state, SLICE_DATE, SLICE_CREW_RATING);
+    Ok(scenario)
+}
+
+/// The slice's units without [`finish_scenario`] (for scenarios that add units first).
+pub(crate) fn slice_units(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError> {
     let origin = WorldPos::from_geo(GeoPos::new(-20.0, 50.0, 0.0));
     let geo = origin.to_geo();
     let mut state = SimState::new(seed);

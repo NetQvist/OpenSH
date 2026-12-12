@@ -406,11 +406,14 @@ impl MapState {
                     }
                 }
                 None if u.alive => {
-                    // Only the player's own torpedoes: launched next to the boat (the
-                    // snapshot has no launcher; Likely enough while only the player fires).
-                    let ours = self
-                        .own
-                        .is_some_and(|o| (o.pos - pos).length() <= OWN_TORPEDO_RADIUS);
+                    // Only the player's own torpedoes: by the snapshot's launcher, else
+                    // (older snapshots) launched next to the boat.
+                    let ours = match (u.launcher, snap.player.as_ref()) {
+                        (Some(l), Some(p)) => l == p.id,
+                        _ => self
+                            .own
+                            .is_some_and(|o| (o.pos - pos).length() <= OWN_TORPEDO_RADIUS),
+                    };
                     if ours {
                         if self.torpedoes.len() >= TORPEDO_TRACK.2
                             && let Some(i) = self.torpedoes.iter().position(|t| !t.alive)
@@ -1585,6 +1588,7 @@ mod tests {
             speed: 4.0,
             alive: true,
             integrity: 1.0,
+            ..UnitView::default()
         }
     }
 

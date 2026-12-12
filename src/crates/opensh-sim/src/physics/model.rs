@@ -21,11 +21,19 @@ pub const TANH_90: f64 = 1.472_219_489_583_220_2;
 pub const PROPULSIVE_EFFICIENCY: f64 = 0.6;
 /// Added mass in surge as a fraction of the displacement (typical 5–10 %). *Tuning.*
 pub const ADDED_MASS: f64 = 0.1;
+/// Mass a submerged boat moves, as a share of its submerged displacement: the water in the
+/// free-flooding casing and tanks moves with it. *Historical*: Type VIIC total about 1070 t
+/// against 865 t submerged (`physics-review-submarine.md` item 6).
+pub const FREE_FLOODING_MASS: f64 = 1.24;
 /// Time to 90 % speed from rest for units without power data (s). *Tuning.*
 pub const DEFAULT_T90: f64 = 90.0;
-/// Time constant of the linear (low-speed) drag term (s): makes a stopped ship lose its
-/// last knots in minutes instead of hours. *Tuning.*
+/// Time constant of the former linear drag term (s). No longer used by the model (the
+/// low-speed term is [`LOW_SPEED_DRAG`]); kept for callers.
 pub const LINEAR_DRAG_TIME: f64 = 150.0;
+/// Low-speed drag term `κ·u_f·u` (u_f in m/s): proportional to the quadratic coefficient,
+/// so it never outweighs the power-derived drag at service speed (5 % on a Liberty ship)
+/// but still ends a coast in finite time. *Guess* (`physics-review-ships.md`, "Surge").
+pub const LOW_SPEED_DRAG: f64 = 0.3;
 /// Rate at which the engines follow a telegraph change (fraction of flank per second).
 /// *Tuning.*
 pub const THROTTLE_RATE: f64 = 0.2;
@@ -154,10 +162,14 @@ pub fn wave_speed_factor(hs: f64, length: f64, heading: f64, waves: glam::DVec2)
 pub struct SpeedDynamics {
     /// Quadratic coefficient κ (1/m).
     pub kappa: f64,
-    /// Linear coefficient λ (1/s).
+    /// Linear coefficient λ (1/s): `κ·`[`LOW_SPEED_DRAG`].
     pub lambda: f64,
     /// Maximum speed (m/s).
     pub max_speed: f64,
+    /// Astern thrust as a share of the ahead thrust at the same throttle (machinery).
+    pub astern: f64,
+    /// Turn drag coefficient c ([`TURN_SPEED_LOSS`] by default; per type).
+    pub turn_drag: f64,
 }
 
 impl SpeedDynamics {
@@ -174,9 +186,33 @@ impl SpeedDynamics {
         };
         Self {
             kappa,
-            lambda: 1.0 / LINEAR_DRAG_TIME,
+            lambda: kappa * LOW_SPEED_DRAG,
             max_speed: v,
+            astern: 1.0,
+            turn_drag: TURN_SPEED_LOSS,
         }
+    }
+
+    /// The speed whose drag is `drag` (the inverse of [`drag`](Self::drag)).
+    pub fn speed_for(&self, drag: f64) -> f64 {
+        if self.kappa <= 0.0 {
+            return if self.lambda > 0.0 {
+                drag / self.lambda
+            } else {
+                0.0
+            };
+        }
+        let f = drag.abs();
+        let s = (-self.lambda + (self.lambda * self.lambda + 4.0 * self.kappa * f).sqrt())
+            / (2.0 * self.kappa);
+        s * drag.signum()
+    }
+
+    /// Thrust per unit mass at throttle `throttle`: the drag at `throttle·max_speed`,
+    /// × [`astern`](Self::astern) astern.
+    pub fn thrust(&self, throttle: f64) -> f64 {
+        let t = self.drag(throttle * self.max_speed);
+        if throttle < 0.0 { t * self.astern } else { t }
     }
 
     /// Drag deceleration per unit mass at speed `v` (signed like `v`).
@@ -194,11 +230,16 @@ impl SpeedDynamics {
     /// Like [`step`](Self::step) while turning at `rate` (rad/s) with hull length `length`:
     /// adds the turn drag `κ·c·(r·L)²` against the motion ([`TURN_SPEED_LOSS`]).
     pub fn step_turning(&self, v: f64, throttle: f64, rate: f64, length: f64, dt: f64) -> f64 {
-        let target = throttle * self.max_speed;
+        let thrust = self.thrust(throttle);
+        let target = if throttle < 0.0 && self.astern != 1.0 {
+            self.speed_for(thrust)
+        } else {
+            throttle * self.max_speed
+        };
         let sweep = rate * length;
-        let turn = self.kappa * TURN_SPEED_LOSS * sweep * sweep * v.signum();
+        let turn = self.kappa * self.turn_drag * sweep * sweep * v.signum();
         let turn = if v == 0.0 { 0.0 } else { turn };
-        let next = v + (self.drag(target) - self.drag(v) - turn) * dt;
+        let next = v + (thrust - self.drag(v) - turn) * dt;
         // Never step across the target (exact for small dt; guards stiff units).
         let next = if (v - target) * (next - target) < 0.0 {
             target
@@ -315,8 +356,7 @@ pub fn turn_speed_ratio(length_over_radius: f64) -> f64 {
 
 /// Largest vertical speed (m/s) at speed `u`: ballast plus dive planes, × crash factor.
 pub fn max_vertical_speed(speed: f64, crash: bool) -> f64 {
-    let v = BALLAST_RATE + speed.abs() * PLANE_ANGLE.sin();
-    if crash { v * CRASH_FACTOR } else { v }
+    max_vertical_speed_planes(speed, crash, 1.0)
 }
 
 /// The depth helmsman: ordered vertical speed (positive = up) for a reference-point depth
@@ -324,7 +364,24 @@ pub fn max_vertical_speed(speed: f64, crash: bool) -> f64 {
 /// fraction of the main ballast tanks `flood` (a surfaced boat must flood before it can
 /// go under).
 pub fn depth_rate(error: f64, speed: f64, crash: bool, flood: f64) -> f64 {
-    let down = max_vertical_speed(speed, crash) * flood;
-    let up = max_vertical_speed(speed, false);
+    depth_rate_planes(error, speed, crash, flood, 1.0)
+}
+
+/// [`max_vertical_speed`] with the dive planes' share at `planes` (their health, 0..1).
+pub fn max_vertical_speed_planes(speed: f64, crash: bool, planes: f64) -> f64 {
+    let v = BALLAST_RATE + speed.abs() * PLANE_ANGLE.sin() * planes.clamp(0.0, 1.0);
+    if crash { v * CRASH_FACTOR } else { v }
+}
+
+/// [`depth_rate`] with damaged dive planes (`planes` = health 0..1: only the ballast is
+/// left at 0).
+pub fn depth_rate_planes(error: f64, speed: f64, crash: bool, flood: f64, planes: f64) -> f64 {
+    let down = max_vertical_speed_planes(speed, crash, planes) * flood;
+    let up = max_vertical_speed_planes(speed, false, planes);
     -(error / DEPTH_TAU).clamp(-up, down)
 }
+
+/// GUESS: downward speed (m/s) of a dived boat (main tanks flooded) whose flooding has used
+/// up its whole reserve buoyancy; scales with the flooded share. Blowing the tanks carries
+/// the water until the reserve is gone (then `damage` sinks the boat).
+pub const HEAVY_SINK_RATE: f64 = 0.5;

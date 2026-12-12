@@ -51,7 +51,7 @@ fn real_missions_single_all_load() {
         let start = Instant::now();
         let paths = single_missions(&vfs);
         let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
-        let (mut spawned, mut skipped, mut with_player) = (0, 0, 0);
+        let (mut spawned, mut skipped, mut with_player, mut with_crew) = (0, 0, 0, 0);
         let mut missing: BTreeMap<String, usize> = BTreeMap::new();
         let mut ignored: BTreeMap<String, usize> = BTreeMap::new();
         let (mut unsupported, mut out_of_service, mut delayed, mut malformed) = (0, 0, 0, 0);
@@ -71,8 +71,9 @@ fn real_missions_single_all_load() {
             for (k, v) in &r.ignored_sections {
                 *ignored.entry(k.clone()).or_default() += v;
             }
-            if s.state.player().is_some() {
+            if let Some(p) = s.state.player() {
                 with_player += 1;
+                with_crew += usize::from(s.state.crew.get(p).is_some());
             }
             assert!(
                 s.state.bodies.iter().all(|b| b.position.is_finite()),
@@ -80,7 +81,7 @@ fn real_missions_single_all_load() {
             );
         }
         println!(
-            "{label}: {} single missions in {:.2?}; {with_player} with a player boat; units spawned {spawned}, skipped {skipped} (missing class {}, unsupported type {unsupported}, out of service {out_of_service}, delayed {delayed}, malformed {malformed}); {} distinct classes missing; ignored sections {ignored:?}",
+            "{label}: {} single missions in {:.2?}; {with_player} with a player boat ({with_crew} with a crew); units spawned {spawned}, skipped {skipped} (missing class {}, unsupported type {unsupported}, out of service {out_of_service}, delayed {delayed}, malformed {malformed}); {} distinct classes missing; ignored sections {ignored:?}",
             paths.len(),
             start.elapsed(),
             missing.values().sum::<usize>(),
@@ -153,5 +154,93 @@ fn real_missions_slice_player_tubes() {
         assert_eq!(tubes.len(), 5, "{label}");
         assert_eq!(tubes.iter().filter(|t| t.stern).count(), 1, "{label}");
         assert!(tubes.iter().all(|t| t.loaded.is_some()), "{label}");
+    }
+}
+
+/// The loading steps after spawning (`mission::finish_scenario`): the slice player gets a
+/// crew, the data's Normal realism preset and its sensor fit; prints the crew efficiency per
+/// system and the preset's realism percentage.
+#[test]
+#[ignore]
+fn real_missions_slice_wired() {
+    use opensh_sim::crew::{self, System};
+    use opensh_sim::realism::{Preset, RealismSettings};
+    for (label, vfs) in data_sets() {
+        let s = mission::slice_scenario(&vfs, 1).unwrap();
+        let state = &s.state;
+        let player = state.player().unwrap();
+        assert!(
+            state.crew.get(player).is_some(),
+            "{label}: slice player crew"
+        );
+        assert!(
+            state.sensors.acoustic.hydrophone(player).is_some(),
+            "{label}: hydrophone fitted"
+        );
+        let settings = RealismSettings::load(&vfs).unwrap();
+        assert_eq!(state.realism, settings.preset(Preset::Normal), "{label}");
+        let systems = [
+            System::Propulsion,
+            System::Diving,
+            System::Steering,
+            System::BowReload,
+            System::SternReload,
+            System::Lookouts,
+            System::Hydrophone,
+            System::Repair,
+        ];
+        let eff: Vec<_> = systems
+            .iter()
+            .map(|&sys| (sys, crew::efficiency(state, player, sys)))
+            .collect();
+        println!(
+            "{label}: slice crew efficiency {eff:?}; Normal realism {} % (Hard {} %, Realistic {} %)",
+            settings
+                .preset(Preset::Normal)
+                .percentage(&settings.weights),
+            settings.preset(Preset::Hard).percentage(&settings.weights),
+            settings
+                .preset(Preset::Realistic)
+                .percentage(&settings.weights),
+        );
+        let c = state.crew.get(player).unwrap();
+        for comp in opensh_sim::crew::Compartment::ALL {
+            println!(
+                "{label}:   {comp:?} slots {} men {} {:?}",
+                c.layout.capacity(comp),
+                c.members_in(comp).len(),
+                c.status(comp)
+            );
+        }
+        // The boat can move and steer at the start. Torpedo rooms and the damage-control
+        // team may start below Minimal (OAE rosters keep the torpedo men in the quarters):
+        // the player mans them.
+        for (sys, e) in &eff {
+            if matches!(sys, System::Propulsion | System::Diving | System::Steering) {
+                assert!(*e > 0.0, "{label}: {sys:?} unmanned at the start");
+            }
+        }
+        let snap = opensh_sim::Snapshot::capture(state);
+        let p = snap.player.unwrap();
+        assert!(p.tubes.iter().all(|t| t.guidance.is_some()), "{label}");
+        assert_eq!(p.realism, state.realism);
+        let mut run = s.state.clone();
+        let mut ev = Vec::new();
+        for _ in 0..60 * 20 {
+            opensh_sim::step(&mut run, &[], &mut ev);
+        }
+        // The start watch stays on the bridge (the roster also mans the guns) and sights
+        // the merchant 3 km off.
+        assert!(
+            crew::efficiency(&run, player, System::Lookouts) > 0.0,
+            "{label}"
+        );
+        assert_eq!(run.sensors.contacts_of(player).len(), 1, "{label}");
+        let escort = opensh_sim::asw::slice_escort_scenario(&vfs, 1).unwrap();
+        let ep = escort.state.player().unwrap();
+        assert!(
+            escort.state.crew.get(ep).is_some(),
+            "{label}: escort slice crew"
+        );
     }
 }
