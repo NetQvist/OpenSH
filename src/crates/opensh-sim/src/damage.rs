@@ -1,13 +1,15 @@
 //! Hull integrity, flooding and sinking (owner: damage). Model, numbers and what is a guess:
 //! `documentation/simulation.md`, section "Damage".
 //!
-//! Slice model: one hull per unit, split lengthwise into equal watertight compartments.
-//! Explosions (this tick's `TorpedoHit`/`Explosion` events) do structural damage against the
-//! hull's hit points and breach the compartments they reach below the waterline; breached
-//! compartments flood at a constant rate up to their capacity; when the flooded volume
-//! exceeds the hull's reserve buoyancy the unit is lost (`Sunk`) and this module drives the
-//! wreck's motion (founder, then plunge) through `bodies`. Damage zones from `Zones.cfg` and
-//! the `.zon` boxes replace the uniform compartments later (see the doc).
+//! Surface ships ([`ship`]): one hull per unit, split lengthwise into watertight compartments
+//! whose length, permeability and freeboard follow the cargo kind. Explosions (this tick's
+//! `TorpedoHit`/`Explosion` events) do structural damage against the hull's hit points and
+//! open holes in the compartments they reach below the waterline; the sea comes in with
+//! Torricelli's law, spreads over leaking bulkheads and deck openings, the pumps fight it,
+//! and the posture (sinkage, trim, list against the effective GM) follows the water. The ship
+//! is lost by founder, plunge, capsize or break, whichever the physics reaches first, and
+//! this module then drives the wreck's motion through `bodies`. Damage zones from
+//! `Zones.cfg` and the `.zon` boxes replace the uniform compartments later (see the doc).
 //!
 //! Submarines have the boat compartments of `Zones.cfg` instead (hit points, buoyancy share,
 //! flooding time) with their repairable systems. Depth-charge explosions (an `Explosion`
@@ -17,11 +19,15 @@
 //! hit points (it floods in its flooding time: the boat is lost). Below the crush depth,
 //! which falls as the hull is damaged, the pressure breaks the hull.
 
+pub mod ship;
+
 use glam::DVec3;
 
 use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId};
 use crate::time::{DT, Tick};
+
+pub use ship::{CargoKind, LossMode, ShipModel};
 
 /// Charge of the stock torpedo warhead (`amun_Torpedo.Detonating.impulse`, `.sim`); the
 /// reference for all damage constants below.
@@ -39,38 +45,32 @@ pub const MIN_EFFECT: f64 = 20.0;
 /// up to about 6100 t, two up to about 17 000 t (a loaded 6000–8000 GRT freighter), three
 /// up to about 32 000 t.
 const HIT_POINTS_PER_SURFACE: f64 = 6.0;
+/// Armoured hulls (cruisers, carriers, battleships: `UnitType` 6–11) have this many times
+/// the hit points. *Guess* (history: battleships took three to five torpedoes and capsized
+/// rather than broke, `physics-review-ships.md`).
+const ARMOUR_FACTOR: f64 = 2.0;
 /// The same for submarines (guess, calibrated to history: a Type VIIC has about 1000, so
 /// one depth charge within about 5 m breaks it, as only charges exploding within about
 /// 3–6 m did (`notes/history/asw.md`); one torpedo breaks it).
 const HIT_POINTS_PER_SURFACE_SUBMARINE: f64 = 12.0;
-/// Inflow through the breach of one reference charge (m³/s), summed over its compartments.
+/// Inflow through the breach of one reference charge into a submarine (m³/s), summed over
+/// its compartments (*guess*; ships use [`ship::REFERENCE_HOLE`] and Torricelli's law).
 const REFERENCE_INFLOW: f64 = 6.0;
 /// Length of hull a contact explosion opens, per cube root of the charge (m).
 const BREACH_LENGTH_PER_CBRT: f64 = 1.6;
 /// Breaches only from explosions below this height above the sea (m).
 const BREACH_MAX_HEIGHT: f64 = 1.0;
-/// Typical spacing of watertight bulkheads (m).
-const COMPARTMENT_LENGTH: f64 = 15.0;
-/// Share of a compartment's volume that water can fill (cargo, machinery, structure).
+/// Share of a boat compartment's volume that water can fill.
 const PERMEABILITY: f64 = 0.85;
-/// Reserve buoyancy as a share of displacement: surface ships and surfaced submarines.
-const RESERVE_SHIP: f64 = 0.35;
+/// Reserve buoyancy of a surfaced submarine as a share of its displacement.
 const RESERVE_SUBMARINE: f64 = 0.12;
 /// Chance that a contact hit sets off a magazine, boiler or cargo and breaks the hull
 /// (`Zones.cfg` `Critical Chance` of keels, engine rooms, fuel and ammunition bunkers).
 pub const CRITICAL_CHANCE: f64 = 0.05;
-/// A broken hull fills each compartment in this time (s; guess: a broken ship loses its
-/// buoyancy in about a minute, then founders; history: about 70 % of the merchant ships
-/// sunk went down within 15 minutes, `notes/history/sinking.md`).
+/// A broken boat hull fills each compartment in this time (s; guess).
 const BROKEN_FILL_TIME: f64 = 180.0;
 /// Sea water density (t/m³).
 const SEA_WATER: f64 = 1.025;
-/// Waterplane area coefficient (waterplane area / (length × beam)).
-const WATERPLANE: f64 = 0.8;
-/// Largest list of a flooding ship that is still afloat (radians).
-const MAX_LIST_AFLOAT: f64 = 12.0 * std::f64::consts::PI / 180.0;
-/// Share of flooding acting off the centre line (breaches are on one side first).
-const ASYMMETRY: f64 = 0.15;
 /// Founder phase: base and per-tonne duration (s), clamped to [60, 600] s.
 const FOUNDER_BASE: f64 = 60.0;
 const FOUNDER_PER_TONNE: f64 = 0.02;
@@ -240,6 +240,21 @@ pub const BOAT_SYSTEMS: [(BoatSystem, usize, f64); 12] = [
     (BoatSystem::SternTubes, 0, 200.0),
 ];
 
+/// A surface ship's flooding posture ([`DamageState::posture`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Posture {
+    /// Sinkage below the intact waterline (m).
+    pub sinkage: f64,
+    /// Trim (rad, bow up positive).
+    pub trim: f64,
+    /// List (rad, starboard down positive).
+    pub list: f64,
+    /// Effective metacentric height, less the free surfaces (m).
+    pub gm: f64,
+    /// The hull girder broke.
+    pub broken: bool,
+}
+
 /// One compartment as the damage screen shows it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CompartmentView {
@@ -318,6 +333,8 @@ impl HullProfile {
 struct Hull {
     dims: HullProfile,
     submarine: bool,
+    /// The flooding model of a surface ship.
+    ship: Option<ShipModel>,
     /// Displaced volume (m³).
     volume: f64,
     /// Floodable volume that sinks the unit (m³).
@@ -331,37 +348,28 @@ struct Hull {
 }
 
 impl Hull {
-    fn new(dims: HullProfile, submarine: bool) -> Self {
+    /// A boat hull (`ship` `None`) or a surface hull with its flooding model.
+    fn new(dims: HullProfile, ship: Option<ShipModel>) -> Self {
+        let submarine = ship.is_none();
         let volume = dims.displacement.max(1.0) / SEA_WATER;
-        let reserve_share = if submarine {
-            RESERVE_SUBMARINE
-        } else {
-            RESERVE_SHIP
-        };
-        let compartments = if submarine {
-            BOAT_COMPARTMENTS.len()
-        } else {
-            (dims.length / COMPARTMENT_LENGTH).round().clamp(3.0, 16.0) as usize
+        let (reserve, compartments) = match &ship {
+            Some(m) => (m.reserve(), m.compartments),
+            None => (volume * RESERVE_SUBMARINE, BOAT_COMPARTMENTS.len()),
         };
         Self {
             dims,
             submarine,
+            ship,
             volume,
-            reserve: volume * reserve_share,
+            reserve,
             compartments,
-            capacity: volume * (1.0 + reserve_share) * PERMEABILITY / compartments as f64,
-            hit_points: if submarine {
-                HIT_POINTS_PER_SURFACE_SUBMARINE
-            } else {
-                HIT_POINTS_PER_SURFACE
+            capacity: volume * (1.0 + RESERVE_SUBMARINE) * PERMEABILITY / compartments as f64,
+            hit_points: match &ship {
+                None => HIT_POINTS_PER_SURFACE_SUBMARINE,
+                Some(m) if m.armoured => HIT_POINTS_PER_SURFACE * ARMOUR_FACTOR,
+                Some(_) => HIT_POINTS_PER_SURFACE,
             } * dims.displacement.max(1.0).powf(2.0 / 3.0),
         }
-    }
-
-    /// Centre of compartment `i` along the hull, from midships, positive forward (m).
-    fn compartment_centre(&self, i: usize) -> f64 {
-        let len = self.dims.length / self.compartments as f64;
-        -self.dims.length / 2.0 + (i as f64 + 0.5) * len
     }
 }
 
@@ -411,16 +419,19 @@ struct Row {
     depths: Option<crate::physics::Depths>,
     /// Last crush-depth warning.
     crush_warned: Option<Tick>,
-    /// Signed breach weight, positive = starboard.
-    side: f64,
     broken: bool,
     sinking: Option<Sinking>,
+    /// Holes, bulkheads and posture (surface ships).
+    flood: Option<ship::Flood>,
+    /// How the unit was lost (surface ships).
+    loss: Option<LossMode>,
 }
 
 impl Row {
     fn new(hull: Option<Hull>, depths: Option<crate::physics::Depths>) -> Self {
         let n = hull.map_or(0, |h| h.compartments);
         let capacity = match hull {
+            Some(Hull { ship: Some(m), .. }) => (0..n).map(|i| m.capacity(i)).collect(),
             Some(h) if h.submarine => {
                 let total: f64 = BOAT_COMPARTMENTS.iter().map(|c| c.flotability).sum();
                 BOAT_COMPARTMENTS
@@ -446,12 +457,23 @@ impl Row {
                 Vec::new()
             },
             depths,
+            flood: hull.and_then(|h| h.ship).map(|m| ship::Flood::new(&m)),
             ..Self::default()
         }
     }
 
+    /// Flooded volume, weighted by each compartment's water density factor (oil tanks
+    /// gain only the difference between sea water and oil), m³.
     fn flooded_total(&self) -> f64 {
-        self.flooded.iter().sum()
+        match self.hull.and_then(|h| h.ship) {
+            Some(m) => self
+                .flooded
+                .iter()
+                .enumerate()
+                .map(|(i, w)| w * m.compartment(i).1)
+                .sum(),
+            None => self.flooded.iter().sum(),
+        }
     }
 
     fn integrity(&self) -> f64 {
@@ -471,14 +493,22 @@ pub struct DamageState {
 impl DamageState {
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
-        let (submarine, depths) = match &class.params {
-            ClassParams::Submarine(p) => (true, Some(p.depths)),
-            _ => (false, None),
+        let hull = HullProfile::for_class(class).map(|dims| {
+            let model = match &class.params {
+                ClassParams::Ship(p) => Some(ShipModel::new(
+                    &dims,
+                    p.unit_type,
+                    Some(crate::physics::HullResponse::for_ship(p, false).gm),
+                )),
+                _ => None,
+            };
+            Hull::new(dims, model)
+        });
+        let depths = match &class.params {
+            ClassParams::Submarine(p) => Some(p.depths),
+            _ => None,
         };
-        self.rows.push(Row::new(
-            HullProfile::for_class(class).map(|d| Hull::new(d, submarine)),
-            depths,
-        ));
+        self.rows.push(Row::new(hull, depths));
     }
 
     /// Hull integrity 0..1: the lower of structural strength left and reserve buoyancy left.
@@ -495,8 +525,35 @@ impl DamageState {
     /// after spawning). Resets its damage.
     pub fn set_hull(&mut self, id: UnitId, dims: HullProfile) {
         let row = &mut self.rows[id.index()];
-        let submarine = row.hull.is_some_and(|h| h.submarine);
-        *row = Row::new(Some(Hull::new(dims, submarine)), row.depths);
+        let model = match row.hull {
+            Some(Hull { ship: None, .. }) => None,
+            Some(Hull { ship: Some(m), .. }) => Some(ShipModel::new(&dims, m.unit_type, None)),
+            None => Some(ShipModel::new(&dims, -1, None)),
+        };
+        *row = Row::new(Some(Hull::new(dims, model)), row.depths);
+    }
+
+    /// How a lost surface ship went down (`None` while afloat and for submarines).
+    pub fn loss_mode(&self, id: UnitId) -> Option<LossMode> {
+        self.rows.get(id.index())?.loss
+    }
+
+    /// A surface ship's flooding model (`None` for submarines and torpedoes).
+    pub fn ship_model(&self, id: UnitId) -> Option<ShipModel> {
+        self.rows.get(id.index())?.hull?.ship
+    }
+
+    /// A flooding surface ship's posture: sinkage (m), trim and list (rad, as `Body`
+    /// pitch and roll) and effective metacentric height (m). `None` for submarines.
+    pub fn posture(&self, id: UnitId) -> Option<Posture> {
+        let f = self.rows.get(id.index())?.flood.as_ref()?;
+        Some(Posture {
+            sinkage: f.sinkage,
+            trim: f.trim,
+            list: f.list,
+            gm: f.gm,
+            broken: f.broken,
+        })
     }
 
     /// Flooded share of the reserve buoyancy, 0..1 (1 = lost).
@@ -864,8 +921,28 @@ fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
     let row = &mut state.damage.rows[i];
     row.damage += hit.charge;
     let (_, along, across) = hull_relation(&body, &hull.dims, hit.position);
+    let half = BREACH_LENGTH_PER_CBRT * hit.charge.cbrt() / 2.0;
+    let critical = hit.contact && roll < CRITICAL_CHANCE;
+    if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
+        if hit.position.y <= BREACH_MAX_HEIGHT {
+            let area = ship::REFERENCE_HOLE * (hit.charge / REFERENCE_CHARGE).powf(2.0 / 3.0);
+            let height = hit.position.y - body.position.y + m.draft;
+            flood.breach(&m, along, half, area, height, across);
+        }
+        // The girder breaks under too much damage, a critical hit (magazine, boiler, keel),
+        // or a contact hit amidships on a short hull past half its hit points.
+        let girder = hit.contact
+            && m.length < ship::GIRDER_LENGTH
+            && along.abs() <= ship::GIRDER_ZONE * m.length
+            && row.damage > 0.5 * hull.hit_points;
+        if critical || girder || row.damage >= hull.hit_points {
+            row.broken = true;
+            row.damage = row.damage.max(hull.hit_points);
+            flood.break_hull(&m, along);
+        }
+        return;
+    }
     if hit.position.y <= BREACH_MAX_HEIGHT {
-        let half = BREACH_LENGTH_PER_CBRT * hit.charge.cbrt() / 2.0;
         let inflow = REFERENCE_INFLOW * hit.charge / REFERENCE_CHARGE;
         let seg = hull.dims.length / hull.compartments as f64;
         for c in 0..hull.compartments {
@@ -873,9 +950,7 @@ fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
             let overlap = ((along + half).min(lo + seg) - (along - half).max(lo)).max(0.0);
             row.inflow[c] += inflow * overlap / (2.0 * half);
         }
-        row.side += across.signum() * hit.charge;
     }
-    let critical = hit.contact && roll < CRITICAL_CHANCE;
     if (critical || row.damage >= hull.hit_points) && !row.broken {
         row.broken = true;
         row.damage = row.damage.max(hull.hit_points);
@@ -1043,76 +1118,120 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     }
 }
 
-/// Integrates flooding of a live unit, settles a flooding surface ship, and declares the
-/// unit lost when its reserve buoyancy is gone.
+/// Integrates flooding of a live unit, poses a flooding surface ship, and declares the
+/// unit lost when the physics says so (ships: [`ship::Flood::loss`]; submarines: flooded
+/// volume beyond the reserve buoyancy).
 fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
-    for c in 0..hull.compartments {
-        row.flooded[c] = (row.flooded[c] + (row.inflow[c] + row.leak[c]) * DT).min(row.capacity[c]);
-    }
-    let total = row.flooded_total();
-    if total <= 0.0 {
-        return;
-    }
-    let d = hull.dims;
-    let moment: f64 = (0..hull.compartments)
-        .map(|c| row.flooded[c] * hull.compartment_centre(c))
-        .sum();
-    let gml = d.length * d.length / (12.0 * d.draft.max(0.5));
-    let gmt = 0.08 * d.beam;
-    let pitch = -(moment / (hull.volume * gml)).atan();
-    let side = if row.side == 0.0 {
-        0.0
-    } else {
-        row.side.signum()
+    let mode = match (hull.ship, row.flood.as_mut()) {
+        (Some(m), Some(flood)) => {
+            if flood.holes.is_empty() && row.flooded.iter().all(|w| *w <= 0.0) {
+                return;
+            }
+            flood.step(&m, &mut row.flooded);
+            let body = &mut state.bodies[i];
+            body.position.y = -flood.sinkage;
+            body.pitch = flood.trim;
+            body.roll = flood.list;
+            match flood.loss(&m) {
+                Some(mode) => mode,
+                None => return,
+            }
+        }
+        _ => {
+            for c in 0..hull.compartments {
+                row.flooded[c] =
+                    (row.flooded[c] + (row.inflow[c] + row.leak[c]) * DT).min(row.capacity[c]);
+            }
+            if row.flooded_total() < hull.reserve {
+                return;
+            }
+            LossMode::Founder
+        }
     };
-    let roll = (ASYMMETRY * total * d.beam / 2.0 * side / (hull.volume * gmt))
-        .atan()
-        .clamp(-MAX_LIST_AFLOAT, MAX_LIST_AFLOAT);
-    let lost = total >= hull.reserve;
-    let body = &mut state.bodies[i];
-    if !hull.submarine {
-        body.position.y = -total / (d.length * d.beam * WATERPLANE);
-        body.pitch = pitch;
-        body.roll = roll;
-    }
-    if lost {
-        let r1 = unit_random(state.seed, state.tick, id, 0x51_0001);
-        let r2 = unit_random(state.seed, state.tick, id, 0x51_0002);
-        let trim_sign = if pitch.abs() > 1e-4 {
-            pitch.signum()
-        } else if r1 < 0.5 {
-            -1.0
+    row.loss = Some(mode);
+    let body = state.bodies[i];
+    row.sinking = Some(Sinking::start(
+        state.seed, state.tick, id, &hull.dims, &body, mode,
+    ));
+    state.units[i].alive = false;
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::Sunk { unit: id },
+    });
+}
+
+impl Sinking {
+    /// The wreck's motion from its pose at the loss (`body`) and the loss mode: founder
+    /// settles over 60 s + 0.02 s/t to deck awash, trimmed 8–20° by the heavier end and
+    /// listed 5–20°; a plunge goes by its end in a third of that time, steepening to
+    /// 35–60°; a capsize rolls her over to 150–175° in 30–70 s; a broken hull goes in
+    /// 30–60 s, its heavier end first, 25–45°. *Guesses*; signs follow the pose, else a
+    /// seeded coin.
+    fn start(
+        seed: u64,
+        tick: Tick,
+        id: UnitId,
+        d: &HullProfile,
+        body: &Body,
+        mode: LossMode,
+    ) -> Self {
+        let r1 = unit_random(seed, tick, id, 0x51_0001);
+        let r2 = unit_random(seed, tick, id, 0x51_0002);
+        let r3 = unit_random(seed, tick, id, 0x51_0003);
+        let coin = |r: f64| if r < 0.5 { -1.0 } else { 1.0 };
+        let trim_sign = if body.pitch.abs() > 1e-4 {
+            body.pitch.signum()
         } else {
-            1.0
+            coin(r1)
         };
-        let list_sign = if side != 0.0 {
-            side
-        } else if r2 < 0.5 {
-            -1.0
+        let list_sign = if body.roll.abs() > 1e-4 {
+            body.roll.signum()
         } else {
-            1.0
+            coin(r2)
+        };
+        let founder = (FOUNDER_BASE + FOUNDER_PER_TONNE * d.displacement).clamp(60.0, 600.0);
+        let (seconds, trim, list) = match mode {
+            LossMode::Founder => (
+                founder,
+                trim_sign * (8.0 + 12.0 * r1).to_radians(),
+                list_sign * (5.0 + 15.0 * r2).to_radians(),
+            ),
+            LossMode::PlungeBow | LossMode::PlungeStern => (
+                founder / 3.0,
+                (if mode == LossMode::PlungeBow {
+                    -1.0
+                } else {
+                    1.0
+                }) * (35.0 + 25.0 * r1).to_radians(),
+                list_sign * (3.0 + 12.0 * r2).to_radians(),
+            ),
+            LossMode::Capsize => (
+                30.0 + 40.0 * r3,
+                trim_sign * (3.0 + 7.0 * r1).to_radians(),
+                list_sign * (150.0 + 25.0 * r2).to_radians(),
+            ),
+            LossMode::Break => (
+                30.0 + 30.0 * r3,
+                trim_sign * (25.0 + 20.0 * r1).to_radians(),
+                list_sign * (5.0 + 15.0 * r2).to_radians(),
+            ),
         };
         let y0 = body.position.y;
-        row.sinking = Some(Sinking {
+        Sinking {
             phase: Phase::Founder,
-            since: state.tick,
+            since: tick,
             y0,
             pitch0: body.pitch,
             roll0: body.roll,
-            trim: trim_sign * (8.0 + 12.0 * r1).to_radians(),
-            list: list_sign * (5.0 + 15.0 * r2).to_radians(),
-            founder_seconds: (FOUNDER_BASE + FOUNDER_PER_TONNE * d.displacement).clamp(60.0, 600.0),
+            trim,
+            list,
+            founder_seconds: seconds,
             awash_y: -(d.freeboard() + 1.0),
             rest_y: -(WRECK_REST_DEPTH.max(-y0 + 50.0)),
-        });
-        state.units[i].alive = false;
-        events.push(SimEvent {
-            tick: state.tick,
-            kind: SimEventKind::Sunk { unit: id },
-        });
+        }
     }
 }
 
@@ -1152,7 +1271,11 @@ fn sink_motion(state: &mut SimState, id: UnitId) {
             body.vertical_speed =
                 (body.vertical_speed - PLUNGE_ACCELERATION * DT).max(-PLUNGE_SPEED);
             body.position.y += body.vertical_speed * DT;
-            let steep = (s.trim * 1.8).clamp(-40f64.to_radians(), 40f64.to_radians());
+            let steep = if s.trim.abs() > 30f64.to_radians() {
+                s.trim
+            } else {
+                (s.trim * 1.8).clamp(-40f64.to_radians(), 40f64.to_radians())
+            };
             body.pitch += (steep - body.pitch) * (DT / 20.0);
             body.roll += (s.list - body.roll) * (DT / 20.0);
             if body.position.y <= s.rest_y {
@@ -1183,19 +1306,24 @@ mod tests {
 
     #[test]
     fn small_merchant_hull() {
-        let h = Hull::new(
-            HullProfile {
-                length: 78.3,
-                beam: 10.6,
-                draft: 6.8,
-                height: 20.1,
-                displacement: 2325.0,
-            },
-            false,
+        let dims = HullProfile {
+            length: 78.3,
+            beam: 10.6,
+            draft: 6.8,
+            height: 20.1,
+            displacement: 2325.0,
+        };
+        let m = ShipModel::new(&dims, 102, None);
+        let h = Hull::new(dims, Some(m));
+        assert_eq!(m.kind, CargoKind::Ore);
+        assert_eq!(h.compartments, 4);
+        // Two flooded holds exceed the reserve buoyancy; one does not.
+        let hold = m.capacity(1);
+        assert!(
+            hold < h.reserve && 2.0 * hold > h.reserve,
+            "{hold} {}",
+            h.reserve
         );
-        assert_eq!(h.compartments, 5);
-        // Two flooded compartments exceed the reserve buoyancy; one does not.
-        assert!(h.capacity < h.reserve && 2.0 * h.capacity > h.reserve);
     }
 
     #[test]

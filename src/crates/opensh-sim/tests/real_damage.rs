@@ -1,0 +1,204 @@
+//! Real-data group `real_damage`: flooding and loss of the data's ship classes (the
+//! review's sinking-time table, `documentation/physics-review-ships.md`, and the one-hit
+//! aggregate of `notes/history/sinking.md`). `#[ignore]`; roots from `OPENSH_DATA`,
+//! `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` (relative roots resolved against `src/`).
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use glam::DVec3;
+use opensh_sim::damage::LossMode;
+use opensh_sim::data::UnitCatalog;
+use opensh_sim::state::ClassParams;
+use opensh_sim::{Body, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitKind, step};
+use opensh_vfs::Vfs;
+
+fn data_sets() -> Vec<(&'static str, Vfs)> {
+    let mut out = Vec::new();
+    for (label, var) in [
+        ("stock", "OPENSH_DATA"),
+        ("oae", "OPENSH_DATA_OAE"),
+        ("gwx", "OPENSH_DATA_GWX"),
+    ] {
+        if let Some(root) = std::env::var_os(var) {
+            let mut root = PathBuf::from(root);
+            if root.is_relative() {
+                root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(root);
+            }
+            out.push((label, Vfs::new([root]).expect("data root readable")));
+        }
+    }
+    if out.is_empty() {
+        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
+    }
+    out
+}
+
+/// Loss time (s after the first hit), mode, and when the mast went under.
+#[derive(Debug, Clone, Copy)]
+struct Outcome {
+    lost: Option<f64>,
+    mode: Option<LossMode>,
+    under: Option<f64>,
+}
+
+/// Torpedo hits (stock charge 2000, 4 m down, starboard side) at `hits` metres from
+/// midships; runs `seconds`.
+fn attack(class: UnitClass, hits: &[f64], seconds: f64) -> Outcome {
+    let mut state = SimState::new(5);
+    let id = state.add_class(class);
+    let ship = state.spawn(
+        "target",
+        UnitKind::Ship,
+        Side::Allies,
+        id,
+        false,
+        Body {
+            heading: std::f64::consts::FRAC_PI_2,
+            ..Body::default()
+        },
+    );
+    let body = state.bodies[ship.index()];
+    let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let beam = state.damage.hull(ship).map_or(10.0, |h| h.beam);
+    let mut events = Vec::new();
+    for &along in hits {
+        let position = body.position
+            + body.forward() * along
+            + right * beam / 2.0
+            + DVec3::new(0.0, -4.0, 0.0);
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::TorpedoHit {
+                torpedo: ship,
+                target: ship,
+                position,
+            },
+        });
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::Explosion {
+                position,
+                strength: 2000.0,
+            },
+        });
+    }
+    let height = state.damage.hull(ship).map_or(0.0, |h| h.height);
+    let mut under = None;
+    for _ in 0..(seconds * 20.0) as u64 {
+        step(&mut state, &[], &mut events);
+        if under.is_none() && state.bodies[ship.index()].position.y + height < 0.0 {
+            under = Some(state.tick.seconds());
+        }
+    }
+    Outcome {
+        lost: events.iter().find_map(|e| match e.kind {
+            SimEventKind::Sunk { unit } if unit == ship => Some(e.tick.seconds()),
+            _ => None,
+        }),
+        mode: state.damage.loss_mode(ship),
+        under,
+    }
+}
+
+fn minutes(t: Option<f64>) -> String {
+    t.map_or("-".into(), |t| format!("{:.1} min", t / 60.0))
+}
+
+/// The review's sinking-time table on the stock classes.
+#[test]
+#[ignore]
+fn real_damage_stock_sinking_times() {
+    let Some((_, vfs)) = data_sets().into_iter().find(|(l, _)| *l == "stock") else {
+        return;
+    };
+    let catalog = UnitCatalog::build(&vfs);
+    let load = |name: &str| catalog.load(&vfs, name).expect(name);
+    let start = Instant::now();
+    let cases: [(&str, &[f64], f64); 11] = [
+        ("KSS", &[0.0], 900.0),
+        ("KLS", &[10.0], 3600.0),
+        ("LL", &[0.0], 3600.0),
+        ("OTMST2", &[0.0], 4.0 * 3600.0),
+        ("PPL", &[0.0], 16.0 * 3600.0),
+        ("PPL", &[60.0, 75.0], 4.0 * 3600.0),
+        ("COFlower", &[0.0], 900.0),
+        ("DDFletcher", &[0.0], 900.0),
+        ("BBKingGeorgeV", &[-40.0, 0.0, 40.0], 3600.0),
+        ("BBKingGeorgeV", &[-60.0, -20.0, 20.0, 60.0], 3600.0),
+        // The slice merchant, two hits close together.
+        ("KLS", &[10.0, 15.0], 900.0),
+    ];
+    let mut results = Vec::new();
+    for (name, hits, seconds) in cases {
+        let o = attack(load(name), hits, seconds);
+        println!(
+            "{name:14} {} hit(s): lost {:>9}, {:?}, under water {:>9}",
+            hits.len(),
+            minutes(o.lost),
+            o.mode,
+            minutes(o.under)
+        );
+        results.push(o);
+    }
+    println!("real_damage stock: {:.1} s", start.elapsed().as_secs_f64());
+    // Dense cargo under within 3 min; general cargo survives at least 10 min; the tanker
+    // floats for hours; the liner lasts hours on one hit and goes by the bow on two; small
+    // escorts break and are gone within 5 min; the battleship capsizes in minutes.
+    assert!(results[0].under.is_some_and(|t| t <= 180.0));
+    assert!(results[1].lost.is_none_or(|t| t > 600.0));
+    assert!(results[2].lost.is_none_or(|t| t > 600.0));
+    assert!(results[3].lost.is_none());
+    assert!(results[4].lost.is_none_or(|t| t > 3600.0));
+    assert_eq!(results[5].mode, Some(LossMode::PlungeBow));
+    for o in &results[6..8] {
+        assert_eq!(o.mode, Some(LossMode::Break));
+        assert!(o.under.is_some_and(|t| t <= 300.0));
+    }
+    assert!(results[10].under.is_some_and(|t| t <= 900.0));
+    // (A hit may roll the data's critical chance, 0.05, and break her instead.)
+    for o in &results[8..10] {
+        assert!(matches!(o.mode, Some(LossMode::Capsize | LossMode::Break)));
+        assert!(o.under.is_some_and(|t| t <= 900.0));
+    }
+}
+
+/// One torpedo amidships on every ship class of each data set: how many are lost within
+/// 15 minutes, and how (history: about half the ships hit once sank, most within 15 min).
+#[test]
+#[ignore]
+fn real_damage_one_hit_survey() {
+    for (label, vfs) in data_sets() {
+        let start = Instant::now();
+        let catalog = UnitCatalog::build(&vfs);
+        let (mut ships, mut lost) = (0, 0);
+        let mut modes = std::collections::BTreeMap::new();
+        for e in catalog.entries() {
+            let Ok(class) = catalog.load(&vfs, &e.class_name) else {
+                continue;
+            };
+            let ClassParams::Ship(p) = &class.params else {
+                continue;
+            };
+            // Props (icebergs) and boats under 30 m are not targets.
+            if p.unit_type == 105 || p.hull.length < 30.0 {
+                continue;
+            }
+            ships += 1;
+            let o = attack(class, &[0.0], 900.0);
+            if let Some(mode) = o.mode {
+                lost += 1;
+                *modes.entry(format!("{mode:?}")).or_insert(0) += 1;
+            }
+        }
+        println!(
+            "real_damage {label}: {ships} ship classes, {lost} lost within 15 min of one hit \
+             amidships ({:.0} %), {modes:?}; {:.1} s",
+            100.0 * lost as f64 / ships.max(1) as f64,
+            start.elapsed().as_secs_f64()
+        );
+        assert!(ships > 0 && lost > 0 && lost < ships);
+    }
+}

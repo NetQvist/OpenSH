@@ -13,6 +13,19 @@ fn small_merchant() -> UnitClass {
 }
 
 fn ship_class(name: &str, length: f64, beam: f64, draught: f64, tonnes: f64) -> UnitClass {
+    typed_class(name, length, beam, draught, tonnes, -1, 0.0)
+}
+
+/// A ship class with a cfg `UnitType` and `gc_height` (KG).
+fn typed_class(
+    name: &str,
+    length: f64,
+    beam: f64,
+    draught: f64,
+    tonnes: f64,
+    unit_type: i32,
+    kg: f64,
+) -> UnitClass {
     UnitClass {
         name: name.into(),
         model: String::new(),
@@ -23,9 +36,66 @@ fn ship_class(name: &str, length: f64, beam: f64, draught: f64, tonnes: f64) -> 
                 draught,
             },
             mass: tonnes * 1000.0,
+            gc_height: kg,
+            unit_type,
             ..ShipParams::default()
         }),
     }
+}
+
+/// What happened to a ship after hits: loss time and mode, time the mast went under (s
+/// after the first hit).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Outcome {
+    lost: Option<f64>,
+    mode: Option<opensh_sim::damage::LossMode>,
+    under: Option<f64>,
+}
+
+/// Hits `class` with torpedoes at `hits` (metres from midships, forward +; all to
+/// starboard) and runs `seconds`, printing the posture every `every` seconds.
+fn timeline(seed: u64, class: UnitClass, hits: &[f64], seconds: f64, every: f64) -> Outcome {
+    let name = class.name.clone();
+    let (mut state, target) = scenario(seed, class);
+    let mut events = Vec::new();
+    for &along in hits {
+        events.extend(torpedo_hit(&state, target, along, 2000.0));
+    }
+    let start = state.tick.seconds();
+    let mut under = None;
+    let ticks = (seconds * 20.0).round() as u64;
+    for k in 0..ticks {
+        step(&mut state, &[], &mut events);
+        let t = state.tick.seconds() - start;
+        let b = state.bodies[target.index()];
+        if under.is_none() && b.position.y + state.damage.hull(target).unwrap().height < 0.0 {
+            under = Some(t);
+        }
+        if every > 0.0 && k % (every * 20.0) as u64 == 0 {
+            let p = state.damage.posture(target).unwrap();
+            eprintln!(
+                "{name} t {t:6.0} s  flood {:.2}  sink {:5.2} m  trim {:5.1}  list {:5.1}  GM {:5.2}  {:?}",
+                state.damage.flooding(target),
+                p.sinkage,
+                p.trim.to_degrees(),
+                p.list.to_degrees(),
+                p.gm,
+                state
+                    .damage
+                    .compartments(target)
+                    .iter()
+                    .map(|f| (f * 100.0).round())
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+    let out = Outcome {
+        lost: sunk_at(&events, target).map(|s| s - start),
+        mode: state.damage.loss_mode(target),
+        under,
+    };
+    eprintln!("{name}: {out:?}");
+    out
 }
 
 fn scenario(seed: u64, class: UnitClass) -> (SimState, UnitId) {
@@ -110,10 +180,15 @@ fn torpedo_sinks_small_merchant_in_minutes() {
         e.kind,
         SimEventKind::Damaged { unit, integrity } if unit == target && integrity < 1.0
     )));
-    // One torpedo breaks a hull this small (hit points 6 × 2325^(2/3) ≈ 1050 < 2000): it
-    // loses its buoyancy in well under a minute and a half, then founders.
+    // One torpedo breaks a hull this small (hit points 6 × 2325^(2/3) ≈ 1050 < 2000): the
+    // open hull floods within a minute and the wreck is under water within 3 minutes
+    // (history: small and dense-cargo ships went in 1–3 min).
     let sunk = sunk_at(&events, target).expect("merchant sinks");
-    assert!((20.0..=90.0).contains(&sunk), "lost after {sunk} s");
+    assert!(sunk <= 60.0, "lost after {sunk} s");
+    assert_eq!(
+        state.damage.loss_mode(target),
+        Some(opensh_sim::damage::LossMode::Break)
+    );
     assert!(!state.units[target.index()].alive);
     let body = state.bodies[target.index()];
     let height = state.damage.hull(target).unwrap().height;
@@ -228,4 +303,100 @@ fn damage_is_deterministic() {
         (Snapshot::capture(&state), events)
     };
     assert_eq!(play(9), play(9));
+}
+
+/// Stock-like hulls (dimensions, mass, `gc_height` and `UnitType` as the stock data gives
+/// them; `documentation/physics-review-ships.md`) against the review's sinking-time table.
+fn stock_like(name: &str) -> UnitClass {
+    match name {
+        "C2" => typed_class(name, 140.5, 19.5, 7.8, 14_225.0, 102, 6.5),
+        "Liberty" => typed_class(name, 147.0, 18.1, 5.8, 11_000.0, 102, 5.3),
+        "small ore ship" => typed_class(name, 78.3, 10.6, 6.8, 2325.0, 102, 4.4),
+        "T2 tanker" => typed_class(name, 152.7, 18.8, 9.5, 21_880.0, 101, 8.0),
+        "liner" => typed_class(name, 199.0, 28.3, 12.6, 24_000.0, 103, 12.0),
+        "corvette" => typed_class(name, 60.6, 9.7, 3.5, 950.0, 1, 3.5),
+        "destroyer" => typed_class(name, 115.0, 14.0, 4.9, 2325.0, 4, 3.0),
+        "battleship" => typed_class(name, 244.0, 36.0, 8.5, 35_900.0, 11, 7.5),
+        _ => unreachable!(),
+    }
+}
+
+fn every() -> f64 {
+    std::env::var("EVERY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0)
+}
+
+#[test]
+fn sinking_times_by_type_follow_history() {
+    use opensh_sim::damage::LossMode::*;
+    let e = every();
+    // Dense cargo: under water within 1–3 min.
+    let ore = timeline(5, stock_like("small ore ship"), &[0.0], 600.0, e);
+    assert!(
+        ore.under.is_some_and(|t| (40.0..=180.0).contains(&t)),
+        "{ore:?}"
+    );
+    // Laden general cargo, one hit: survives or sinks within about 10–30 min.
+    let c2 = timeline(5, stock_like("C2"), &[10.0], 3600.0, e);
+    assert!(c2.lost.is_none_or(|t| t > 600.0), "{c2:?}");
+    let liberty = timeline(5, stock_like("Liberty"), &[0.0], 3600.0, e);
+    assert!(liberty.lost.is_none_or(|t| t > 600.0), "{liberty:?}");
+    // Tanker: floats for hours on one hit.
+    let t2 = timeline(5, stock_like("T2 tanker"), &[0.0], 4.0 * 3600.0, e);
+    assert!(t2.lost.is_none(), "{t2:?}");
+    // Liner: one hit hours; two forward hits sink her by the bow (history about 1 h).
+    let liner = timeline(5, stock_like("liner"), &[0.0], 16.0 * 3600.0, e);
+    assert!(liner.lost.is_some_and(|t| t > 3600.0), "{liner:?}");
+    let liner2 = timeline(5, stock_like("liner"), &[60.0, 75.0], 4.0 * 3600.0, e);
+    assert!(
+        liner2.mode == Some(PlungeBow)
+            && liner2.lost.is_some_and(|t| (600.0..=7200.0).contains(&t)),
+        "{liner2:?}"
+    );
+    // Small escorts hit amidships break and sink within 1–5 min.
+    for name in ["corvette", "destroyer"] {
+        let o = timeline(5, stock_like(name), &[0.0], 900.0, e);
+        assert!(
+            o.mode == Some(Break) && o.under.is_some_and(|t| t <= 300.0),
+            "{name}: {o:?}"
+        );
+    }
+    // A battleship capsizes after three or four hits on one side, in minutes.
+    let bb3 = timeline(5, stock_like("battleship"), &[-40.0, 0.0, 40.0], 3600.0, e);
+    let bb4 = timeline(
+        5,
+        stock_like("battleship"),
+        &[-60.0, -20.0, 20.0, 60.0],
+        3600.0,
+        e,
+    );
+    for o in [bb3, bb4] {
+        assert!(
+            o.mode == Some(Capsize) && o.under.is_some_and(|t| (120.0..=900.0).contains(&t)),
+            "{o:?}"
+        );
+    }
+}
+
+#[test]
+fn flooding_ship_lists_to_the_hit_side_and_trims_by_the_holed_end() {
+    let (mut state, target) = scenario(5, stock_like("C2"));
+    let hit = torpedo_hit(&state, target, 40.0, 2000.0);
+    let _ = run(&mut state, 120.0, hit);
+    let p = state.damage.posture(target).unwrap();
+    let b = state.bodies[target.index()];
+    let snap = Snapshot::capture(&state);
+    let view = &snap.units[target.index()];
+    // The list follows the holed side, the bow goes down, and the body and the snapshot
+    // carry the posture.
+    assert!(p.list.abs() > 1f64.to_radians(), "{p:?}");
+    assert!(p.trim < 0.0, "bow down: {p:?}");
+    assert_eq!(
+        (b.pitch, b.roll, -b.position.y),
+        (p.trim, p.list, p.sinkage)
+    );
+    assert_eq!((view.pitch, view.roll), (p.trim, p.list));
+    assert!(view.loss.is_none() && view.alive);
 }

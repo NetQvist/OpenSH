@@ -71,8 +71,28 @@ pub struct HullResponse {
     pub beam: f64,
     /// Natural periods (s): heave, pitch, roll.
     pub periods: [f64; 3],
-    /// Metacentric height (m).
+    /// Metacentric height (m): from the data's centre of gravity, clamped to the type's
+    /// band ([`gm_band`]).
     pub gm: f64,
+    /// Height of the centre of gravity above the keel (m), consistent with `gm`.
+    pub kg: f64,
+}
+
+/// The band of a ship type's metacentric height as shares of the beam (*history /
+/// naval architecture*, `physics-review-ships.md` "Heel, roll and loading": laden
+/// merchants 0.03–0.07 B, escorts and destroyers 0.06–0.10 B, cruisers, carriers and
+/// battleships 0.05–0.09 B), and the share of the cfg beam that is the waterline beam
+/// (battleships' bulges: 0.9, *guess*). `None` for submarines and props (no clamp).
+pub fn gm_band(unit_type: i32, submarine: bool) -> Option<(f64, f64, f64)> {
+    if submarine {
+        return None;
+    }
+    match unit_type {
+        0..=5 | 12 => Some((0.06, 0.10, 1.0)),
+        6 | 7 => Some((0.05, 0.09, 1.0)),
+        8..=11 => Some((0.05, 0.09, 0.9)),
+        _ => Some((0.03, 0.07, 1.0)),
+    }
 }
 
 impl HullResponse {
@@ -85,8 +105,9 @@ impl HullResponse {
     /// ship-theory approximations). `submarine` picks the fallback centre of gravity when
     /// the data has none (half the draught; ships: the draught).
     pub fn for_ship(p: &ShipParams, submarine: bool) -> Self {
+        let band = gm_band(p.unit_type, submarine);
         let l = p.hull.length.max(5.0);
-        let b = p.hull.beam.max(1.0);
+        let b = p.hull.beam.max(1.0) * band.map_or(1.0, |(.., w)| w);
         let t = p.hull.draught.max(0.3);
         let box_mass = RHO * l * b * t;
         let m = if p.mass > 0.0 {
@@ -111,13 +132,17 @@ impl HullResponse {
         } else {
             t
         };
-        let gm = (kb + bm - kg).max(MIN_GM_RATIO * b);
+        let gm = match band {
+            Some((lo, hi, _)) => (kb + bm - kg).clamp(lo * b, hi * b),
+            None => (kb + bm - kg).max(MIN_GM_RATIO * b),
+        };
         let roll = TAU * ROLL_GYRADIUS * b / (G * gm).sqrt();
         Self {
             length: l,
             beam: b,
             periods: [heave, pitch, roll].map(|p| p.max(MIN_PERIOD)),
             gm,
+            kg: kb + bm - gm,
         }
     }
 }

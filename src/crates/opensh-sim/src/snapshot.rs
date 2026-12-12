@@ -65,6 +65,10 @@ pub struct UnitView {
     /// out): not alive, not sunk; the game should neither draw nor list it. The entry
     /// stays so `units[id.index()]` keeps working.
     pub removed: bool,
+    /// How a lost surface ship goes down (founder, plunge by bow or stern, capsize, break);
+    /// `None` while afloat and for submarines. `pitch` and `roll` already show the
+    /// flooding ship's trim and list and the wreck's motion.
+    pub loss: Option<damage::LossMode>,
 }
 
 impl Default for UnitView {
@@ -90,6 +94,7 @@ impl Default for UnitView {
             length: 0.0,
             beam: 0.0,
             removed: false,
+            loss: None,
         }
     }
 }
@@ -228,6 +233,7 @@ impl Snapshot {
                     length,
                     beam,
                     removed: info.removed,
+                    loss: state.damage.loss_mode(id),
                 }
             })
             .collect();

@@ -597,30 +597,82 @@ attack map's solution line and pattern preview; the input switch's manual mode U
 
 ## Damage
 
-Module `damage` (`src/crates/opensh-sim/src/damage.rs`). Slice model: one hull per unit,
-split lengthwise into equal watertight compartments. Data used: hull length, beam, draught,
-mass and cfg `Mast` from `physics::ShipParams`; the stock torpedo charge (`.sim`
-`amun_Torpedo.Detonating.impulse` = 2000) as the reference for every damage constant;
-`Zones.cfg` `Critical Chance` (0.05). Everything else is a **guess**, marked *(guess)*, to
-be measured black-box (`instructions/original-install.md`); the structural constants are
-calibrated to historical aggregates (`notes/history/sinking.md`: one hit sank about half of
-the ships hit, two hits about nine in ten; about 70 % of the ships sunk went down within
-15 minutes). History for heights: `notes/history/uboat-performance.md`.
+Module `damage` (`src/crates/opensh-sim/src/damage.rs`; surface-ship flooding in
+`damage/ship.rs`). Data used: hull length, beam, draught, mass, cfg `Mast` and `UnitType`
+and the metacentric height of `physics::HullResponse` (from `gc_height`, clamped to the
+type's band, see "Sea"); the stock torpedo charge (`.sim` `amun_Torpedo.Detonating.impulse`
+= 2000) as the reference for every damage constant; `Zones.cfg` `Critical Chance` (0.05).
+Everything else is history or a **guess** (marked), to be measured black-box
+(`instructions/original-install.md`). The model follows `physics-review-ships.md`,
+"Flooding and loss"; the structural constants are calibrated to historical aggregates
+(`notes/history/sinking.md`: one hit sank about half of the ships hit, two hits about nine in
+ten; about 70 % of the ships sunk went down within 15 minutes).
+
+**Surface ships** (`damage::ship`). A hull is split lengthwise into compartments (stern
+first) whose length, permeability, freeboard and pumps follow a cargo kind chosen from the
+cfg `UnitType` and length (`CargoKind::of`; the data has no cargo):
+
+| Kind | Types | Cargo μ | Water weight | Freeboard / T | Compartment | Free-surface breadth | Off-centre lever | Pumps m³/s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Ore (dense cargo) | cargo (102) under 100 m | 0.70 | 1 | 0.20 | 20 m | 1.0 B | 0.15 | 0.15 |
+| General cargo | cargo ≥ 100 m, coastal, other | 0.60 | 1 | 0.40 | 15 m | 0.8 B | 0.15 | 0.2 |
+| Tanker | tanker (101), replenishment (100) | 0.95 | 0.15 (sea water replaces oil) | 0.30 | 12 m | 0.33 B | 0.33 | 0.3 |
+| Liner | troop transport (103), auxiliary cruiser (13) | 0.95 | 1 | 0.60 | 12 m | 0.6 B | 0.15 | 0.5 |
+| Warship | 0–12 | 0.85 | 1 | 0.90 | 10 m | 0.5 B | 0.4 | 0.3 + 0.05 per 1000 t |
+
+Permeabilities (*historical: regulations*, review): cargo 0.60, machinery 0.85, empty spaces
+and accommodation 0.95; the machinery space is amidships (tankers: aft), the peaks are empty.
+The rest of the table is *guess* within history's ranges (ore ships went in 1–3 min, tankers
+floated for hours, liners had close subdivision and a high bulkhead deck, warships side
+spaces). The deck has the standard sheer, L/60 + 0.5 m at the bow and half that aft
+*(naval architecture; guess that the data's hulls follow it)*. n = round(L / compartment
+length), 3..30. Block coefficient `C_b = V/(LBT)` (0.35..0.9), waterplane `(1 + 2C_b)/3·LB`,
+`KB`, `BM`, `BML` as in "Sea"; `KG = KB + BM − GM`.
 
 | Step | Rule |
 |------|------|
-| Hull | Displaced volume V = mass / 1.025 t/m³. Reserve buoyancy R = 0.35 V for ships, 0.12 V for submarines *(guess)*. Compartments n = round(length / 15 m), 3..16 *(guess)*; each holds (V + R) × 0.85 / n (permeability 0.85). Structural hit points = 6 × (tonnes)^(2/3) for ships (one torpedo breaks up to about 6100 t, two up to 17 000 t, three up to 32 000 t), 12 × (tonnes)^(2/3) for submarines (see Boat compartments) *(guess, calibrated to history)*. Height: cfg `Mast` *(data)*, else 0.15 × length + 8 m (8..45 m) *(guess; stock merchants fit within ±3 m)*; submarines 4.7 m *(historical: VIIC tower top above the waterline)*. |
-| Hits | This tick's `TorpedoHit` takes the charge of the `Explosion` at its point (weapons emits both; fallback: the torpedo class impulse) and that explosion spares the hit unit. Every other live ship/submarine gets each `Explosion` with falloff: full within 5 m of the hull box, then × (5 / d)², ignored below 20 (e.g. 2000 reaches 50 m; 100 at 100 m does nothing). |
-| Structure | Effective charge adds to the damage; damage ≥ hit points, or a contact hit rolling below 0.05 (magazine, boiler, cargo), breaks the hull: every compartment floods in 180 s *(guess: buoyancy gone in under a minute)*. |
-| Breach | Explosions below 1 m above the sea open 1.6 × ∛charge metres of hull (20 m for a torpedo) around the nearest hull point; inflow 6 m³/s per 2000 charge *(guess)*, shared by the compartments the opening overlaps. Constant inflow until a compartment is full (no pumps yet). |
-| Afloat | Surface ships settle (flooded volume / waterplane 0.8 × L × B), trim (moment / (V × L² / 12T)) and list (15 % of the flooding off-centre to the breached side, ≤ 12°); damage writes `y`, `pitch`, `roll` of flooding ships after physics each tick. Submarines are not posed while alive (physics owns them). `speed_factor()` (1 − 0.7 × flooding) is offered to physics. |
-| Loss | Flooded volume ≥ R → `Sunk`, `alive = false`. |
+| Hits | This tick's `TorpedoHit` takes the charge of the `Explosion` at its point (weapons emits both; fallback: the torpedo class impulse) and that explosion spares the hit unit. Every other live ship/submarine gets each `Explosion` with falloff: full within 5 m of the hull box, then × (5 / d)², ignored below 20 (e.g. 2000 reaches 50 m; 100 at 100 m does nothing). Collisions are contact hits without the critical roll (`collision`). |
+| Structure | Effective charge adds to the damage against the hit points: 6 × (tonnes)^(2/3), armoured hulls (cruisers, carriers, battleships, types 6–11) × 2 *(guess, calibrated to history: one torpedo breaks up to about 6100 t, two up to 17 000 t; battleships took 3–5 hits and capsized)*. |
+| Break | The hull girder breaks at damage ≥ hit points, on a contact hit rolling below 0.05 *(data: magazine, boiler, keel)*, or on a contact hit within 0.15 L of midships of a ship under 120 m past half its hit points *(guess; history: small escorts broke in two)*. A broken hull opens every bulkhead to 0.3 of its area and a hole of 0.3 × B × T at the break, at the keel *(guess)*. |
+| Holes | An explosion below 1 m above the sea opens 1.6 × ∛charge metres of hull (20 m for a torpedo) with an area of 25 m² × (charge / 2000)^(2/3) *(guess within history's 20–40 m² for a torpedo on a merchant)*, shared by the compartments it overlaps, at the hit's height above the keel and on its side. Armoured hulls: 0.2 of it gets past the side protection *(guess; history: capsizes 4–15 min after 3–4 hits)*. Bulkheads within 10 m of the hole's ends leak 0.001 of their area, others 0.0005 *(guess)*. |
+| Inflow | Torricelli: `Q = C_d·A·√(2g·Δh)`, C_d 0.6 *(historical)*; Δh = outside level at the hole (draught + sinkage − trim × x + list × side × B/2) − the higher of the hole and the inside water (water height = volume / (μ·C_b·l·B)). Out-flow when the ship rises. Each tick's volume is capped at what levels the water (stable at 20 Hz). A full compartment (water at the deck) passes water on only through its deck openings. |
+| Progress | Bulkheads leak once the head across them exceeds 2 m *(guess)*; a deck under water at the centre line lets the sea in through openings of 0.005 of its area *(guess)*; water above a full compartment's deck goes on to the neighbour with room. |
+| Pumps | The kind's pump capacity empties the fullest compartment without a hole (not on a broken hull) *(guess; review 0.1–0.3 m³/s merchants, 0.3–0.6 escorts)*. |
+| Posture | Added weight W (tanker cargo tanks 0.15 of it): sinkage `W/(ρ·A_wp)`, trim `atan(−M_L/(Δ·BML))`, effective `GM = KB′ + BM′ − KG′ − Σ i_fs/V′` (the water's weight at half its height lowers G; the added layer raises B; BM falls with the volume; free surface `μ·l·b³/12` of each partly filled compartment, its breadth growing with the fill up to 20 % *(guess)*), list from the off-centre water of holed compartments (lever × B/4 to the hole's side) by the wall-sided formula `sin φ·(GM + ½·BM·tan² φ) = M_T/Δ` (a negative GM lolls). The pose follows the equilibrium with 10 s (sinkage, trim) and 8 s (list) lags *(guess)*; damage writes `Body` `y`, `pitch`, `roll` after physics; physics and the wave offset leave a flooding ship's pose alone. |
+| Loss | First of: **capsize** (list beyond the deck-edge angle `atan(2(f − s)/B)` + 10°, or GM < 0 with list > 20°), **plunge** (midships still dry but the deck under at more than 40 % of the compartments: by the bow or the stern), **founder** (sinkage ≥ freeboard: reserve buoyancy gone). A broken hull's loss is reported as **break**. `Sunk`, `alive = false`, `DamageState::loss_mode` and `UnitView::loss` give the mode. |
+| Afloat queries | `integrity` = min(1 − damage / hit points, 1 − W / reserve), reserve = waterplane × freeboard; `flooding` = W / reserve; `compartments` = fill per compartment; `posture` (sinkage, trim, list, effective GM, broken); `ship_model` (kind and hull figures); `speed_factor()` = 1 − 0.7 × flooding for physics. |
+| Sinking motion | Founder: over 60 s + 0.02 s/t (60..600 s) the wreck settles to deck awash (freeboard ≈ 0.45 × draught + 1 m), trims 8..20° by the heavier end and lists 5..20° to its side. Plunge: in a third of that, trim 35..60° by its end. Capsize: in 30..70 s, rolls over to 150..175°. Break: in 30..60 s, 25..45° by the heavier end. Then down at 0.15 m/s² to 3 m/s (trims below 30° steepen to 1.8×); rest at 150 m (or 50 m below a deeper start) until the sea floor is known. Way decays with a 30 s time constant. Signs follow the pose, else a seeded coin *(guesses)*. |
+| Events | `Damaged { integrity }` once per hit unit and tick; `Sunk` once. |
+| Randomness | Critical roll, coins and magnitudes from `SimState::seed` hashed with tick, unit id and a per-use salt (`damage::mix`, SplitMix64). |
+
+Validation (tests `tests/damage.rs` with stock-like hulls and `tests/real_damage.rs` with the
+stock classes; one stock torpedo 4 m down on the starboard side; against the review's table):
+
+| Class (stock) | Hits | Model: lost / under water | Mode | History |
+|---|---|---|---|---|
+| `KSS` small merchant (dense cargo) | 1 | 0.2 / 1.2 min | break | 1–3 min |
+| `KLS` C2 | 1 | 25 / 31 min | founder | survives or 10–30 min |
+| `KLS` C2 (the slice merchant) | 2 close | 0.4 / 1.2 min | break | nearly all ships hit twice sank |
+| `LL` Liberty | 1 | 35 / 40 min | founder | survives or 10–30 min |
+| `OTMST2` T2 tanker | 1 | afloat after 4 h | – | floats for hours |
+| `PPL` liner | 1 | 3.2 h | founder | 1–15 h |
+| `PPL` liner | 2 forward | 20 / 24 min | plunge by the bow | about 1 h |
+| `COFlower`, `DDFletcher` | 1 amidships | 0.5–1.0 / 0.7–1.3 min | break | 1–5 min |
+| `BBKingGeorgeV` | 3 / 4 on one side | 7.1 / 2.6 min (8.5 / 3.1 under) | capsize / break (critical roll) | capsize in 4–15 min |
+
+One torpedo amidships on every ship class (`real_damage_one_hit_survey`, 15 min): stock 57 %
+of 44 classes lost, OAE 56 % of 188, GWX 60 % of 163, nearly all by break (history: about half
+the ships hit once sank). Two hits apart on a C2-like hull break it (loss in 22 s, under
+water in about 80 s).
+
+**Submarines** (unchanged model):
+
+| Step | Rule |
+|------|------|
+| Hull | Displaced volume V = mass / 1.025 t/m³. Reserve buoyancy R = 0.12 V *(guess)*. Hit points 12 × (tonnes)^(2/3) (VIIC ≈ 1100) *(guess; `notes/history/asw.md`: the hull failed only within 3–6 m of a charge)*. Height 4.7 m *(historical: VIIC tower top above the waterline)*. Breach inflow 6 m³/s per 2000 charge *(guess)* into the compartments the opening overlaps; loss when the flooded volume reaches R. Not posed while alive (physics owns them). |
 | Heavy boat | A dived submarine's depth rate loses 0.5 m/s × (flooded / R) × main-tank flood state *(guess)*: it settles below an ordered depth (40 % of R: 1.9 m deeper at slow) and surfaces later (blowing the tanks carries the water while R lasts: 99 s vs 87 s from 40 m). |
 | Scripting | `set_system_health`, `add_leak`, `add_water`, `reserve_buoyancy` for scenario scripts and tests. |
-| Sinking motion | Founder: over 60 s + 0.02 s/t (60..600 s) the wreck settles to deck awash (freeboard ≈ 0.45 × draught + 1 m), trims 8..20° by the end that flooded (a seeded coin if level) and lists 5..20° to the breached side. Plunge: accelerates down at 0.15 m/s² to 3 m/s, trim steepens to 1.8×. Rest at 150 m (or 50 m below a deeper start) until the sea floor is known. Way decays with 30 s time constant. |
-| Events | `Damaged { integrity }` once per hit unit and tick; integrity = min(1 − damage/hit points, 1 − flooded/R). `Sunk` once. |
-| Randomness | Critical roll, coin flips and trim/list magnitudes from `SimState::seed` hashed with tick, unit id and a per-use salt (`damage::mix`, SplitMix64). |
-| Boat compartments | Submarines get the 8 compartments of `Zones.cfg` (stern torpedo room, electric motors, diesels, aft quarters, control room, radio room, forward quarters, bow torpedo room; `damage::BOAT_COMPARTMENTS`), equal length, capacity weighted by each zone's `Flotability` *(data)*. Hit points 12 × (tonnes)^(2/3) (VIIC ≈ 1100) *(guess; `notes/history/asw.md`: the hull failed only within 3–6 m of a charge)*. |
+| Boat compartments | Submarines get the 8 compartments of `Zones.cfg` (stern torpedo room, electric motors, diesels, aft quarters, control room, radio room, forward quarters, bow torpedo room; `damage::BOAT_COMPARTMENTS`), equal length, capacity weighted by each zone's `Flotability` *(data)*. |
 | Shock (depth charges) | An `Explosion` with a `DepthChargeDetonated` at the same point hits a submarine as shock: charge × (1 + 0.5 × keel / max depth) *(guess: deeper hulls are more stressed)* with the normal falloff (full within 5 m of the hull box, × (5 / d)², nothing beyond the charge's explosion range). Damage adds to the hull; the nearest compartment takes the charge, its neighbours half. |
 | Leaks | A compartment taking ≥ 50 starts a leak of 0.2 m³/s per 1000 × √(keel / 50 m) *(guess)*, `Leak` event; the crew stops leaks with a 600 s time constant at Normal damage-control efficiency (see "Crew": local crew half as fast, none while silent) *(guess)*, `LeakStopped` when the inflow is below 10⁻⁵ m³/s. Pumps (× pump health) remove 0.05 m³/s from the fullest intact compartment *(guess)*. |
 | Compartments | Compartment damage ≥ 2.5 × its `Zones.cfg` hit points (200 → 500) destroys it: it floods in its `FloodingTime` (120 s) *(data)*, `CompartmentDestroyed` *(manual: a destroyed pressure-hull compartment loses the boat)*; the flooding exceeds the reserve buoyancy and the boat is lost. |
@@ -632,15 +684,6 @@ a charge 8 m off the centreline (4.9 m from the hull) breaks the hull; 15 m leav
 integrity, 30 m 96 %, 45 m (beyond the 40 m range) nothing. A charge 4 m off destroys a
 compartment and the boat is lost after 35 s.
 
-Numbers (tests `tests/damage.rs`): a stock-sized small merchant (78 m, 2325 t) hit by one
-torpedo breaks, loses its buoyancy after 39 s and is under water (mast below the surface)
-160 s after the hit. A 150 m, 7900 t cargo ship survives one torpedo (floods two
-compartments, settles) and sinks from two hits apart. A 140 m, 14 900 t C2-like freighter
-survives one hit; two hits in the same spot break it: buoyancy gone after 46 s, under water
-after 422 s. The slice merchant (KLS, two G7a hits 1 s apart): hull 43 % → 0 %, `Sunk` 48 s
-after the second hit, wreck at rest well before 15 min. Founder times: 106 s (2325 t),
-218 s (7900 t), 540 s (24 000 t).
-
 **Damage zones later:** `Hull` and the compartment vector are the seam. The `.zon` boxes
 (`Boxes[].Type` = `Zones.cfg` zone id, `notes/formats/zon.md`) become the compartments: each
 with its own position range, `HitPoints`, `Armor Level` (penetration), `Flotability` (its
@@ -651,8 +694,9 @@ of the length overlap. The boat's compartments add crew, systems and repair
 (`integrity`, `flooding`, `compartments`) stay.
 
 To measure in the original: time from one torpedo hit to the sinking message and to
-disappearance for a small merchant, a large cargo ship and a tanker; how many hits each needs;
-trim/list direction; whether near misses damage.
+disappearance for a small merchant, a large cargo ship, a tanker, a liner and an escort; how
+many hits each needs; trim/list direction and size while afloat; whether ships capsize, go by
+the bow or break in two; whether near misses damage; whether pumps or cargo matter.
 
 ## Sensors
 
