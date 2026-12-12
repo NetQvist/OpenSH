@@ -642,7 +642,7 @@ and `fire` goes straight to the tube, bypassing the TDC, as headless. Example:
 | `course <deg>` / `turn <deg>` | steer to a course / change the ordered course |
 | `rudder <deg>` | hold the rudder (positive = starboard) |
 | `depth <m>`, `deeper`, `shallower`, `surface`, `periscope`, `crash` | depth orders |
-| `periscope up` / `periscope down` [`obs`] | raise / lower the attack (with `obs` the observation) periscope all the way; a headless run looking through a periscope (`--view periscope`, `--station attack-periscope`/`obs-periscope`) starts with it raised |
+| `periscope up` / `periscope down` / `periscope stop` [`obs`] | raise / lower the attack (with `obs` the observation) periscope all the way, or stop it where it is (`Action::PeriscopeStop`); a headless run looking through a periscope (`--view periscope`, `--station attack-periscope`/`obs-periscope`) starts with it raised |
 | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire; tubes count from 0; the default bearing is the start view's |
 | `tdc lock` / `tdc unlock` | lock on the contact nearest the view bearing / unlock |
 | `tdc range <m>`, `tdc aob <deg>[s\|p]`, `tdc speed <kn>`, `tdc mast <m>` | notepad entries (AOB: `s`/no sign starboard, `p`/negative port) |
@@ -818,7 +818,9 @@ original stock game (2026-12-12; `notes/observed/torpedo-camera.md`, `sinking.md
   keeps the external camera and the log says so once); the deck and flak gun look from
   the gun (see "Cameras"). The UZO page gets the engine-drawn reticle, the scrolling
   bearing strip and the lock triangle fitted to the observation by an agent playing the
-  original stock game (2026-12-12, `notes/observed/stations.md`) (`UzoPage`). The station shown is the last one picked while the camera is
+  original stock game (2026-12-12, `notes/observed/stations.md`) (`UzoPage`); the
+  periscope and binocular pages' bearing strips scroll with the look too (relative
+  bearing, `documentation/ui.md`). The station shown is the last one picked while the camera is
   still the one it set.
 - **Free camera** (F12, `view.rs` `ViewMode::Free`, the original's defaults in
   `notes/content/rules-commands.md`): starts at the external camera's eye looking the same
@@ -979,8 +981,9 @@ true, REL relative, zoom" under it, brackets on the locked contact, and the stad
 while measuring. Dark with a note when the periscope is lowered or out of action, or the
 UZO is used submerged; a raised head under water shows the water (the under-water look)
 with the note "periscope head under water" (`periscope::awash_note`; the sensor side,
-`PeriscopeView::sees`, is blind then too). A head 2 m under lowers the scope
-(`AUTO_LOWER_SUBMERGENCE`), so deeper the view goes black. With a lock the optic follows the target (from the interpolated poses);
+`PeriscopeView::sees`, is blind then too). A dive takes the scope down once its head is
+2 m under (`AUTO_LOWER_SUBMERGENCE`, while sinking), and the view goes black; held at a
+depth, the scope can be raised again and shows the water. With a lock the optic follows the target (from the interpolated poses);
 turning it is then ignored until unlocked.
 
 **Lock.** `L` (or LOCK) locks the TDC (`TdcCommand::Lock`) on the live ship or submarine

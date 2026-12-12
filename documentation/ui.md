@@ -412,7 +412,12 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   `draw_except`): on the stock UZO page (`Background` = `uzo.tga`) the reticle (put under
   the frame's picture so the frame cuts it), the `Compass` strip scrolled to
   `HudModel.optic_look` (relative bearing) in black fading to its ends, and the lock
-  triangle; on the gun pages (`HudModel.gun`, `GunPanel`) the shells' states (0 dark, 1
+  triangle; on every other optic page (attack, observation and night periscope,
+  binoculars, the mods' UZO) the page's `Compass` strip scrolled the same way in the
+  layout's own colour (`scroll_bearing_strip`; the strips of all three sets span 0–360°
+  from the texture's left edge and wrap; the stock attack periscope was observed with
+  "… 340 350 0 10 20 30" across its strip, `notes/observed/stations.md`). Before (2026-12-12) these strips were static art
+  showing the texture's first window, 0–60°, at every bearing; on the gun pages (`HudModel.gun`, `GunPanel`) the shells' states (0 dark, 1
   aboard, 2 chosen), the loading bar and the counts in the `ShellsNr` font, and the deck
   gun's red aim mark at 1×; the deck gun's `Range` box gets our range scale (0–5000 m,
   ticks every 500 m) with `GunPanel.range` (the distance to the gun's target) as an

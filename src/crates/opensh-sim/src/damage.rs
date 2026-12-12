@@ -1954,9 +1954,10 @@ fn keel_load(
     Some(true)
 }
 
-/// Keel depth of a boat's row (reference depth + surface keel depth).
+/// Keel depth of a boat's row (the gauge, [`crate::physics::Depths::keel_depth`]).
 fn keel_of(row: &Row, body: &Body) -> f64 {
-    body.depth() + row.depths.map_or(0.0, |d| d.surface)
+    row.depths
+        .map_or(body.depth(), |d| d.keel_depth(body.depth()))
 }
 
 /// A depth-charge shock on a submarine (`hit.charge` = [`boat_depth_charge_damage`], hull hit
@@ -2144,7 +2145,7 @@ fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     row.loss = Some(mode);
     let body = state.bodies[i];
     // The reference point's height with the keel on the sea floor, where one is known.
-    let keel = row.depths.map_or(hull.dims.draft, |d| d.surface);
+    let keel = row.depths.map_or(hull.dims.draft, |d| d.datum());
     let on_floor = state
         .seabed
         .depth_at(body.position.x, body.position.z)

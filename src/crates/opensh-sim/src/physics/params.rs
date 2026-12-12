@@ -187,9 +187,18 @@ impl ShipParams {
 
 /// Depths of a submarine, keel depths in metres as the depth gauge shows them
 /// (cfg `[Properties]`).
+///
+/// The gauge's datum: the reference point (the model origin, at the waterline when
+/// surfaced) lies [`Depths::surface`] above the gauge's zero, so a surfaced boat reads
+/// `SurfaceDepth` (observed by an agent playing the original stock game, 2026-12-12: 6 m
+/// for the VIIC's 5.8). [`Depths::keel_depth`] and [`Depths::reference_depth`] are the
+/// only conversions between gauge and reference depth; physics, the gauge, the orders and
+/// the sensors go through them (`documentation/simulation.md`, "Depth datum").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Depths {
-    /// Keel depth when surfaced (`SurfaceDepth`; stock VIIC 5.8).
+    /// Keel depth when surfaced (`SurfaceDepth`; stock VIIC 5.8): the gauge's reading with
+    /// the reference point at sea level, and the shallowest ordered depth (an order at or
+    /// above it surfaces the boat).
     pub surface: f64,
     /// Periscope depth (`PeriscopeDepth`; stock VIIC 12).
     pub periscope: f64,
@@ -213,6 +222,29 @@ impl Default for Depths {
             max: 300.0,
             torpedo_launch: 20.0,
         }
+    }
+}
+
+impl Depths {
+    /// The gauge's zero below the reference point (m): the keel depth the gauge reads
+    /// surfaced ([`Depths::surface`]).
+    pub fn datum(&self) -> f64 {
+        self.surface
+    }
+
+    /// Keel depth (the gauge) of reference-point depth `reference`.
+    pub fn keel_depth(&self, reference: f64) -> f64 {
+        reference + self.datum()
+    }
+
+    /// Reference-point depth of keel (gauge) depth `keel`.
+    pub fn reference_depth(&self, keel: f64) -> f64 {
+        keel - self.datum()
+    }
+
+    /// True if an ordered keel depth `ordered` means "surface".
+    pub fn surfaces(&self, ordered: f64) -> bool {
+        ordered <= self.surface
     }
 }
 
@@ -259,4 +291,7 @@ pub struct SubmarineParams {
     /// unless these differ by more than half a knot (`documentation/simulation.md`, "Unit
     /// data": the stock IXD2).
     pub cfg_speeds: Option<(f64, f64)>,
+    /// The attack and observation periscopes' travel, time and housed head, from the boat's
+    /// conning tower (`sensors::periscope::load_masts`); `None`: the fallbacks.
+    pub masts: Box<[Option<crate::sensors::periscope::MastSpec>; 2]>,
 }

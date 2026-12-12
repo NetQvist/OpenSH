@@ -75,7 +75,11 @@ impl Run {
     fn new(class: &UnitClass, p: &SubmarineParams, keel: f64, kt: f64) -> Self {
         let mut s = SimState::new(7);
         let c = s.add_class(class.clone());
-        let depth = (keel - p.depths.surface).max(0.0);
+        let depth = if p.depths.surfaces(keel) {
+            0.0
+        } else {
+            p.depths.reference_depth(keel).max(0.0)
+        };
         let id = s.spawn(
             "u",
             UnitKind::Submarine,

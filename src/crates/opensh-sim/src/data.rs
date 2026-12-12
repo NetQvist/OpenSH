@@ -260,7 +260,9 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
     let params = match entry.kind {
         UnitKind::Submarine => {
             let museum = museum_dive_time(vfs, entry);
-            ClassParams::Submarine(submarine_params(&ini, unit, tree.as_ref(), museum))
+            let mut params = submarine_params(&ini, unit, tree.as_ref(), museum);
+            params.masts = Box::new(crate::sensors::periscope::load_masts(vfs, &model));
+            ClassParams::Submarine(params)
         }
         _ => ClassParams::Ship(ship_params(
             unit,
@@ -528,6 +530,7 @@ fn submarine_params(
         museum_dive_time,
         ship,
         handling: Box::default(),
+        masts: Box::default(),
     };
     params.handling = Box::new(SubmarineHandling::derive(&params));
     params

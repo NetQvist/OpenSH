@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_core::astro::{JulianDay, UtcDateTime};
 use opensh_sim::mission::{self, Scenario, Weather};
+use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, UnitKind, step};
 use opensh_vfs::Vfs;
@@ -28,9 +29,6 @@ pub struct MissionInfo {
     pub origin_lat_lon: (f64, f64),
 }
 
-/// Height of the periscope head above the water at periscope depth (our estimate, metres).
-const PERISCOPE_HEAD_ABOVE_WATER: f64 = 1.0;
-
 /// The player's periscope depth (keel depth, metres): the class's, or [`PERISCOPE_DEPTH`]
 /// when it gives none (not a submarine).
 pub fn periscope_depth(p: &PlayerView) -> f64 {
@@ -41,25 +39,20 @@ pub fn periscope_depth(p: &PlayerView) -> f64 {
     }
 }
 
-/// Height of the periscope head above the boat's reference point (which is at sea level when
-/// surfaced): about 1 m above the water at periscope depth.
-pub fn periscope_eye_height(p: &PlayerView) -> f64 {
-    periscope_depth(p) - p.depths.surface + PERISCOPE_HEAD_ABOVE_WATER
+/// The periscope a view `mode` looks through (the attack periscope for any other mode).
+pub fn periscope_scope(mode: crate::view::ViewMode) -> Scope {
+    match mode {
+        crate::view::ViewMode::ObsPeriscope => Scope::Observation,
+        _ => Scope::Attack,
+    }
 }
 
 /// The optic camera's height above the boat's reference point for the view `mode`: the
-/// head of the periscope it looks through (`PeriscopeView::head_above_reference`, following
-/// the mast up and down), or [`periscope_eye_height`] for a player without periscopes.
+/// head of the periscope it looks through at its present share
+/// (`PeriscopeView::head_above_reference`: the model's head, or the simulation's fallback
+/// for a class without tower data).
 pub fn periscope_camera_height(p: &PlayerView, mode: crate::view::ViewMode) -> f64 {
-    use opensh_sim::sensors::periscope::Scope;
-    if p.depths.periscope <= 0.0 {
-        return periscope_eye_height(p);
-    }
-    let scope = match mode {
-        crate::view::ViewMode::ObsPeriscope => Scope::Observation,
-        _ => Scope::Attack,
-    };
-    p.periscopes[scope.index()].head_above_reference
+    p.periscopes[periscope_scope(mode).index()].head_above_reference
 }
 
 impl MissionInfo {
@@ -265,6 +258,12 @@ pub struct Session {
     pub ships: SinkTracker,
     /// Campaign traffic streaming (a patrol), run after every tick.
     pub patrol: Option<crate::campaign::PatrolStreamer>,
+    /// The periscope a headless run's start station looks through, kept up
+    /// ([`Session::raise_station_scope`]): raised at the start when the boat may have it up,
+    /// raised again whenever the simulation lowered it (on a data set with a periscope speed
+    /// limit, while the boat was faster) and it may stand again, until a scripted periscope
+    /// order for it.
+    pub station_scope: Option<Scope>,
 }
 
 impl Session {
@@ -283,6 +282,50 @@ impl Session {
             combat: CombatTracker::default(),
             ships: SinkTracker::default(),
             patrol: None,
+            station_scope: None,
+        })
+    }
+
+    /// Keeps the start station's periscope ([`Session::station_scope`]) up as a player at
+    /// that station would: whenever the boat may have it up (alive, not over the data set's
+    /// periscope speed limit, `Tuning::periscope_max_speed`, the simulation's rule that
+    /// lowers it) and it is not ordered up, it is raised: at once with `at_once` (the run's
+    /// start), else by an order (the mast rises over its time). `orders` are this tick's: a
+    /// periscope order for that scope ends the wish (the script takes over).
+    pub fn raise_station_scope(&mut self, orders: &[Order], at_once: bool) -> Option<Order> {
+        let (Some(scope), Some(boat)) = (self.station_scope, self.state.player()) else {
+            return None;
+        };
+        if orders.iter().any(|o| {
+            o.unit == boat
+                && matches!(o.command, opensh_sim::Command::Periscope { scope: s, .. } if s == scope)
+        }) {
+            self.station_scope = None;
+            return None;
+        }
+        let body = &self.state.bodies[boat.index()];
+        let slow = self
+            .state
+            .tuning
+            .periscope_max_speed
+            .is_none_or(|v| body.speed.abs() <= v);
+        let periscopes = &mut self.state.sensors.periscopes;
+        let down = periscopes
+            .mast(boat, scope)
+            .is_some_and(|m| m.ordered < 1.0);
+        if !(slow && down && self.state.units[boat.index()].alive) {
+            return None;
+        }
+        if at_once {
+            periscopes.set(boat, scope, 1.0);
+            return None;
+        }
+        Some(Order {
+            unit: boat,
+            command: opensh_sim::Command::Periscope {
+                scope,
+                extension: 1.0,
+            },
         })
     }
 
@@ -320,13 +363,15 @@ impl Session {
                 due.push(script[next]);
                 next += 1;
             }
-            let orders = if due.is_empty() {
+            let mut orders = if due.is_empty() {
                 Vec::new()
             } else {
                 self.orders(&due, &view_bearing)
             };
             due.clear();
             tick_events.clear();
+            let raise = self.raise_station_scope(&orders, false);
+            orders.extend(raise);
             step(&mut self.state, &orders, &mut tick_events);
             if let Some(p) = self.patrol.as_mut() {
                 p.after_tick(&mut self.state);

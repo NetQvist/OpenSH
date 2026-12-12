@@ -2,23 +2,22 @@
 //! (`documentation/rendering.md`, "Periscope masts"; data: `notes/formats/dat.md`,
 //! "Periscope masts").
 //!
-//! Every boat's conning tower carries its two periscopes as nodes named `…periscop F…`
-//! (forward: the observation periscope, mount point `cfg#O03`) and `…periscop B…` (aft:
-//! the attack periscope, `cfg#O02`), each a long tube whose rest pose is housed, its head
-//! level with the top of the standard. The data gives no travel (no animation keys or
-//! limits on these nodes), so a mast rises along its node's up axis by the simulation's
-//! [`TRAVEL`] times the raised share (`UnitView::periscopes`, the same share the periscope
-//! view and the sensors use): 0 = the model's rest pose, 1 = fully raised. Everything
-//! hanging under the node (the tube, its head, the OAE/GWX rotating sleeve and pennant
-//! line) moves with it. [`World::draw_list`] moves the scene instances (the per-node draw
-//! path of the propellers and gun mounts).
+//! The masts and their figures come from the model ([`opensh_assets::masts`]: the conning
+//! tower's `obj_Extensible` controllers, `type` 0 attack and 1 observation, with the travel
+//! `max_height`). A mast rises along its node's up axis by its travel times the raised share
+//! (`UnitView::periscopes`, the share the periscope view and the sensors use; the
+//! simulation moves it over the data's `ext_time`): 0 = housed (the model's rest pose), 1 =
+//! fully raised. Everything under the node (the tube, its head, the OAE/GWX rotating sleeve
+//! and pennant line) moves with it. [`World::draw_list`] moves the scene instances (the
+//! per-node draw path of the propellers and gun mounts).
 
 use std::ops::Range;
 
 use glam::{Mat4, Vec3};
 use opensh_assets::Model;
+use opensh_assets::masts::{MastGeometry, periscope_masts};
 use opensh_render::DrawInstance;
-use opensh_sim::sensors::periscope::{Scope, TRAVEL};
+use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::snapshot::UnitView;
 
 use super::World;
@@ -28,138 +27,68 @@ use super::World;
 pub struct MastRig {
     /// Which periscope.
     pub scope: Scope,
-    /// Model nodes of the mast (pre-order: the node and its subtree).
-    nodes: Range<usize>,
+    /// The mast's geometry and figures.
+    pub geometry: MastGeometry,
     /// Scene instances that move with it.
     instances: Vec<usize>,
-    /// Direction it rises (model space, unit): the node's up axis.
-    pub axis: Vec3,
-    /// The head at rest (housed; model space): the top of the mast's geometry.
-    pub head: Vec3,
-}
-
-/// Lower-case node name with spaces as `_`.
-fn key(name: &str) -> String {
-    name.trim().to_ascii_lowercase().replace(' ', "_")
-}
-
-/// Whether a node is a periscope mast: `…periscop…` in its name, not a helper (dummy,
-/// shadow, reflection, wake or spray anchor).
-fn is_mast_node(name: &str) -> bool {
-    let n = key(name);
-    n.contains("periscop")
-        && ![
-            "dummy", "dmy", "shd_", "reflect", "shipwake", "spray", "cfg#",
-        ]
-        .iter()
-        .any(|h| n.contains(h))
-}
-
-/// Which periscope a mast node is: its `cfg#O02` (attack) / `cfg#O03` (observation) mount
-/// point below it, else the name's `B` (aft: attack) / `F` (forward: observation).
-fn scope_of(model: &Model, node: usize, nodes: &Range<usize>) -> Option<Scope> {
-    for i in nodes.clone() {
-        let n = key(&model.nodes[i].name);
-        if n.starts_with("cfg#o02") {
-            return Some(Scope::Attack);
-        }
-        if n.starts_with("cfg#o03") {
-            return Some(Scope::Observation);
-        }
-    }
-    let n = key(&model.nodes[node].name);
-    let tail = n.split("periscop").nth(1)?;
-    let tail = tail.trim_start_matches(['e', '_']);
-    match tail.chars().next()? {
-        'b' => Some(Scope::Attack),
-        'f' => Some(Scope::Observation),
-        _ => None,
-    }
-}
-
-/// The nodes `node` and below: pre-order puts a subtree in one run of indices.
-fn subtree(model: &Model, node: usize) -> Range<usize> {
-    let end = (node + 1..model.nodes.len())
-        .find(|&i| !model.is_descendant(i, node))
-        .unwrap_or(model.nodes.len());
-    node..end
 }
 
 impl MastRig {
-    /// The periscope masts of a model (at most one per scope; a mast without drawn parts
-    /// is skipped); `parts` are the scene instances of each model part
-    /// (`SceneImporter::add_model`).
+    /// The periscope masts of a model; `parts` are the scene instances of each model part
+    /// (`SceneImporter::add_model`). A mast without drawn parts is skipped.
     pub fn of(model: &Model, parts: &[Range<usize>]) -> Vec<MastRig> {
-        let world = opensh_app::sinking::node_transforms(model);
-        let mut out: Vec<MastRig> = Vec::new();
-        for (node, n) in model.nodes.iter().enumerate() {
-            if !is_mast_node(&n.name) || out.iter().any(|r| r.nodes.contains(&node)) {
-                continue;
-            }
-            let nodes = subtree(model, node);
-            let Some(scope) = scope_of(model, node, &nodes) else {
-                continue;
-            };
-            if out.iter().any(|r| r.scope == scope) {
-                continue;
-            }
-            let mut instances = Vec::new();
-            for (p, range) in model.parts.iter().zip(parts) {
-                if nodes.contains(&p.node) {
-                    instances.extend(range.clone());
-                }
-            }
-            let Some((_, max)) = model.subtree_bounds(node) else {
-                continue;
-            };
-            if instances.is_empty() {
-                continue;
-            }
-            let axis = world
-                .get(node)
-                .map(|w| w.transform_vector3(Vec3::Y).normalize_or_zero())
-                .filter(|a| *a != Vec3::ZERO)
-                .unwrap_or(Vec3::Y);
-            let base = world.get(node).map_or(Vec3::ZERO, |w| w.w_axis.truncate());
-            out.push(MastRig {
-                scope,
-                nodes,
-                instances,
-                axis,
-                head: Vec3::new(base.x, max.y, base.z),
-            });
-        }
-        out.sort_by_key(|r| r.scope.index());
-        out
+        periscope_masts(model)
+            .into_iter()
+            .filter_map(|g| {
+                let scope = *Scope::ALL.get(g.scope)?;
+                let instances: Vec<usize> = model
+                    .parts
+                    .iter()
+                    .zip(parts)
+                    .filter(|(p, _)| g.nodes.contains(&p.node))
+                    .flat_map(|(_, r)| r.clone())
+                    .collect();
+                (!instances.is_empty()).then_some(MastRig {
+                    scope,
+                    geometry: g,
+                    instances,
+                })
+            })
+            .collect()
     }
 
-    /// The model-space move of the mast raised `extension` (0 = housed, the rest pose;
-    /// 1 = fully raised, [`TRAVEL`] up its axis).
-    pub fn transform(&self, extension: f64) -> Mat4 {
-        Mat4::from_translation(self.axis * self.lift(extension))
+    /// The housed head (model space).
+    pub fn head(&self) -> Vec3 {
+        self.geometry.head
     }
 
-    /// How far the mast stands raised (m) at `extension`.
+    /// How far the mast stands raised above housed (m) at `extension`.
     pub fn lift(&self, extension: f64) -> f32 {
-        (extension.clamp(0.0, 1.0) * TRAVEL) as f32
+        extension.clamp(0.0, 1.0) as f32 * self.geometry.travel
+    }
+
+    /// The model-space move of the mast from its rest pose at `extension` (0 = housed:
+    /// the rest pose, or `drop` down for a mast modelled raised).
+    pub fn transform(&self, extension: f64) -> Mat4 {
+        Mat4::from_translation(self.geometry.axis * (self.lift(extension) - self.geometry.drop))
     }
 
     /// The head (model space) at `extension`.
     pub fn head_at(&self, extension: f64) -> Vec3 {
-        self.head + self.axis * self.lift(extension)
+        self.geometry.head + self.geometry.axis * self.lift(extension)
     }
 
     /// Whether model node `node` rises with this mast.
     pub fn carries(&self, node: usize) -> bool {
-        self.nodes.contains(&node)
+        self.geometry.nodes.contains(&node)
     }
 }
 
 /// The scene instances of a unit's masts that move, each with its model-space lift, at the
-/// unit's periscope shares (housed masts are left out: they keep the rest pose).
+/// unit's periscope shares (masts housed in their rest pose are left out).
 fn lifts(rigs: &[MastRig], extensions: [f64; 2]) -> impl Iterator<Item = (usize, Mat4)> + '_ {
     rigs.iter()
-        .filter(move |r| extensions[r.scope.index()] > 0.0)
+        .filter(move |r| extensions[r.scope.index()] > 0.0 || r.geometry.drop > 0.0)
         .flat_map(move |r| {
             let lift = r.transform(extensions[r.scope.index()]);
             r.instances.iter().map(move |&i| (i, lift))
@@ -205,11 +134,11 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opensh_assets::{MeshAsset, ModelNode, Part};
+    use opensh_assets::{Extensible, MeshAsset, ModelNode, Part};
     use std::sync::Arc;
 
-    /// A tower with an aft (attack) and a forward (observation) periscope tube, each with
-    /// its mount point and a shadow helper, and a rail that does not move.
+    /// A tower with an aft attack tube (5 m in 16.7 s) and a forward observation tube
+    /// (2.5 m in 8.3 s), heads at 5.26 m, and a standard 5.3 m high that does not move.
     fn tower() -> Model {
         let tube = |z: f32| {
             Arc::new(MeshAsset {
@@ -218,9 +147,9 @@ mod tests {
                 ..MeshAsset::default()
             })
         };
-        let rail = Arc::new(MeshAsset {
-            positions: vec![Vec3::new(-1.0, 4.0, -2.0), Vec3::new(1.0, 5.0, 0.0)],
-            bounds: (Vec3::new(-1.0, 4.0, -2.0), Vec3::new(1.0, 5.0, 0.0)),
+        let standard = Arc::new(MeshAsset {
+            positions: vec![Vec3::new(-1.0, 4.0, -2.0), Vec3::new(1.0, 5.3, 0.0)],
+            bounds: (Vec3::new(-1.0, 4.0, -2.0), Vec3::new(1.0, 5.3, 0.0)),
             ..MeshAsset::default()
         });
         let node = |name: &str, parent| ModelNode {
@@ -234,72 +163,56 @@ mod tests {
             transform: Mat4::IDENTITY,
             mesh,
         };
+        let ext = |node, kind, max_height, ext_time| Extensible {
+            node,
+            kind,
+            max_height,
+            ext_time,
+            snorkel: false,
+        };
         Model {
             nodes: vec![
-                node("Turm7c_3_int_coning7c_High", None),
-                node("Turm7c_3_periscop B_High", Some(0)),
-                node("Dummy_Turm7c_3_periscop_B_High", Some(1)),
-                node("cfg#O02_Turm7c_3_High", Some(1)),
-                node("Turm7c_3_periscop F_High", Some(0)),
-                node("cfg#O03_Turm7c_3_High", Some(4)),
-                node("Turm7c_3_rail", Some(0)),
+                node("tower", None),
+                node("periscop B", Some(0)),
+                node("periscop F", Some(0)),
+                node("standard", Some(0)),
             ],
             parts: vec![
-                part("Turm7c_3_periscop B_High", 1, tube(-1.4)),
-                part("Turm7c_3_periscop F_High", 4, tube(-3.8)),
-                part("Turm7c_3_rail", 6, rail),
+                part("periscop B", 1, tube(-1.4)),
+                part("periscop F", 2, tube(-3.8)),
+                part("standard", 3, standard),
             ],
+            extensibles: vec![ext(1, 0, 5.0, 16.7), ext(2, 1, 2.5, 8.3)],
             ..Model::default()
         }
     }
 
     #[test]
-    fn masts_are_found_with_their_scope() {
-        let model = tower();
-        let rigs = MastRig::of(&model, &[0..1, 1..2, 2..3]);
+    fn the_head_follows_the_raised_share_by_each_masts_travel() {
+        let rigs = MastRig::of(&tower(), &[0..1, 1..2, 2..3]);
         assert_eq!(rigs.len(), 2);
-        assert_eq!(rigs[0].scope, Scope::Attack);
-        assert_eq!(rigs[0].instances, vec![0]);
-        assert_eq!(rigs[1].scope, Scope::Observation);
-        assert_eq!(rigs[1].instances, vec![1]);
-        assert!((rigs[0].head.y - 5.26).abs() < 1e-5);
-        assert!(rigs[0].carries(2) && !rigs[0].carries(4));
-        // Names alone decide without the mount points.
-        assert!(is_mast_node("NSS_Uboat21_PERISCOP_F"));
-        assert!(!is_mast_node("Turm7c_3_periscop B_ShipWake"));
-        assert!(!is_mast_node("SHD_Turm7c_1_periscop F_High"));
-        let bare = Model {
-            nodes: vec![ModelNode {
-                name: "NSS_Uboat21_PERISCOP_B".into(),
-                parent: None,
-                local: Mat4::IDENTITY,
-            }],
-            ..Model::default()
-        };
-        assert_eq!(scope_of(&bare, 0, &(0..1)), Some(Scope::Attack));
-    }
-
-    #[test]
-    fn the_head_follows_the_raised_share() {
-        let model = tower();
-        let rigs = MastRig::of(&model, &[0..1, 1..2, 2..3]);
-        let attack = &rigs[0];
+        let (attack, obs) = (&rigs[0], &rigs[1]);
+        assert_eq!(
+            (attack.scope, obs.scope),
+            (Scope::Attack, Scope::Observation)
+        );
         // Housed: the model's rest pose.
         assert_eq!(attack.transform(0.0), Mat4::IDENTITY);
-        assert_eq!(attack.head_at(0.0), attack.head);
+        assert_eq!(attack.head_at(0.0), attack.head());
         for e in [0.25, 0.5, 1.0] {
-            let h = attack.head_at(e).y - attack.head.y;
-            assert!((f64::from(h) - e * TRAVEL).abs() < 1e-5, "{e}: {h}");
+            let a = attack.head_at(e).y - attack.head().y;
+            let o = obs.head_at(e).y - obs.head().y;
+            assert!((a - e as f32 * 5.0).abs() < 1e-5, "{e}: {a}");
+            assert!((o - e as f32 * 2.5).abs() < 1e-5, "{e}: {o}");
         }
-        // Beyond the travel it stays fully raised.
         assert_eq!(attack.head_at(2.0), attack.head_at(1.0));
+        assert!(attack.carries(1) && !attack.carries(2));
 
         // Drawn: only the raised mast's instances move.
         let moved: Vec<(usize, Mat4)> = lifts(&rigs, [0.5, 0.0]).collect();
         assert_eq!(moved.len(), 1);
         assert_eq!(moved[0].0, 0);
-        let lift = moved[0].1.w_axis;
-        assert!((f64::from(lift.y) - 0.5 * TRAVEL).abs() < 1e-5 && lift.x == 0.0);
+        assert!((moved[0].1.w_axis.y - 2.5).abs() < 1e-5);
         assert!(lifts(&rigs, [0.0, 0.0]).next().is_none());
     }
 }

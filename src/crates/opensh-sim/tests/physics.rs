@@ -1031,7 +1031,7 @@ fn normal_dive_angles() {
     let samples = trace(&mut s, id, 300.0, |b| viic().keel_depth(b) >= 79.0);
     let afloat = samples
         .iter()
-        .filter(|x| x.1 - 5.8 < vertical::AWASH_DEPTH)
+        .filter(|x| viic().depths.reference_depth(x.1) < vertical::AWASH_DEPTH)
         .map(|x| x.3)
         .fold(0.0, f64::min);
     let deepest = samples.iter().map(|x| x.3).fold(0.0, f64::min);
@@ -1313,7 +1313,7 @@ fn observed_rudder_timing() {
 fn observed_surfacing_from_periscope_depth() {
     let p = viic();
     let (mut s, id) = sub_world(Body {
-        position: DVec3::new(0.0, -(12.0 - p.depths.surface), 0.0),
+        position: DVec3::new(0.0, -p.depths.reference_depth(12.0), 0.0),
         speed: 4.0 * KNOT,
         ..Body::default()
     });
@@ -1419,7 +1419,7 @@ fn observed_crash_dive_and_periscope_depth() {
 fn observed_dive_deep_and_surface() {
     let p = viic();
     let (mut s, id) = sub_world(Body {
-        position: DVec3::new(0.0, -(13.0 - p.depths.surface), 0.0),
+        position: DVec3::new(0.0, -p.depths.reference_depth(13.0), 0.0),
         speed: 7.6 * KNOT,
         ..Body::default()
     });

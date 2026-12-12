@@ -11,6 +11,7 @@ pub mod crew;
 pub mod frame;
 pub mod interior;
 pub mod lru;
+pub mod masts;
 pub mod model;
 pub mod textures;
 pub mod unit;
@@ -21,8 +22,8 @@ pub use interior::{
     Dial, DialMotion, DialRole, Eye, HullAttitude, Interior, InteriorPose, InteriorState, Room,
 };
 pub use model::{
-    AlphaMode, AssetCache, Funnel, MaterialAsset, MeshAsset, Model, ModelBuilder, ModelNode,
-    MountPoint, Part, Submesh, Turret,
+    AlphaMode, AssetCache, Extensible, Funnel, MaterialAsset, MeshAsset, Model, ModelBuilder,
+    ModelNode, MountPoint, Part, Submesh, Turret,
 };
 pub use textures::{TextureAsset, TextureLibrary};
 pub use unit::{UnitOptions, load_unit};

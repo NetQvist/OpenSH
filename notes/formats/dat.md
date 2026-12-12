@@ -526,6 +526,28 @@ that node (`real_units_playable_guns_by_date`). The 2 cm guns on the type VIIC's
 platform rest facing aft (their slot is turned half round), matching the flak view
 observed by an agent playing the original stock game (2026-12-12, `notes/observed/stations.md`).
 
+#### Periscope masts (Confirmed travel and time, Likely geometry, 2026-12-12)
+Each boat tower (`Objects/Turm…` models, the XXI's own hull model) has two periscope tube
+nodes, `…_periscop F_High` / `…_periscop B_High` (XXI `…_PERISCOP_F` / `_B`), children of
+the tower's inner node, with the mount point `cfg#O03_…` under `F` and `cfg#O02_…` under `B`
+(the `.sns` periscope sensors), a camera dummy `Dummy_…periscop_F/B…` at the head, a
+`…_ShipWake` (stock) or `…_Spray` (OAE/GWX) anchor and shadow/reflection helpers. Read as
+`B` (aft) = attack, `F` (forward) = observation (the equipment order: slot 0 attack, `O02`
+first; Likely). The node axes are upright (up = model +y on every boat). The tower's
+own `.sim` (same stem as the tower `.dat`; the conning tower file) puts an `obj_Extensible`
+controller on each tube: `type` 0 on `B` (attack), 1 on `F` (observation), `max_height` the
+travel (m) and `ext_time` the time for it (s) (per set and boat: [sim.md](sim.md),
+`obj_Extensible`); radar and aerial masts carry `type` 3 with height 0. No animation track
+targets the tubes. At rest the tube is housed: its top lies at the top of the tower's
+standard (stock VIIC 5.26 m with the inner tower mesh's top 5.26 m; IXC 4.77 / 4.81; II
+12.93 / 12.84, the whole II model spanning y 4.3..13.0 m; XXI 7.30 / 7.63), the tube reaching 7.5–8.8 m down into the tower and hull.
+OAE and GWX towers hide the tube node's own mesh (byte 25 = 0) and draw the tube as
+`rotation dial` → `model` below it, and hang a pennant line (`…_tros` / `<pen_tros>` with
+`cfg#F03…F14` flag points) under the attack tube. Counted over the playable German boats at
+two dates (`real_masts`, 120 masts): every boat has both, except the OAE/GWX VIIF (`B`
+only, modelled raised: its head 4.6 m above the rest of the tower) and the GWX VIIC/41 tower
+(`F` only); the XIV and XXIII models have none.
+
 #### Funnels
 `obj_Funnel` controllers in the unit's `.sim` target the funnel node of the `.dat`; their
 `smoke` link names a particle effect root (`#funnel_smoke` in stock) in a `Library/` file;

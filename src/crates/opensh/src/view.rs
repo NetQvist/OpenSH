@@ -28,8 +28,8 @@ pub const BRIDGE_EYE_HEIGHT: f64 = 5.0;
 pub const UZO_EYE_ABOVE: f64 = 0.0;
 /// Eye above the bridge watch mount point in metres (*our estimate*: a standing man).
 pub const WATCH_EYE_ABOVE: f64 = 1.6;
-/// Default periscope head height above the boat's reference point in metres (see
-/// `session::periscope_eye_height`).
+/// Default periscope head height above the boat's reference point in metres, until the
+/// simulation's head is known (`session::periscope_camera_height`).
 pub const PERISCOPE_HEIGHT: f64 = 7.0;
 /// Far plane in metres (beyond the visible horizon of any eye height used here).
 pub const FAR: f32 = 60_000.0;
@@ -139,6 +139,10 @@ pub struct View {
     pub focus: Option<UnitId>,
     /// Periscope head height above the boat's reference point (metres).
     pub periscope_height: f64,
+    /// The head of the periscope looked through in the boat's model space (its drawn head,
+    /// `World::mast_head`), if the model has that mast; else the camera stands
+    /// [`View::periscope_height`] straight above the reference point.
+    pub periscope_eye: Option<DVec3>,
     /// Optic radius as a fraction of the screen height (`periscope::optic_radius` for the
     /// current screen; sets the optics' camera field of view).
     pub optic_radius: f64,
@@ -191,6 +195,7 @@ impl Default for View {
             zoomed: false,
             focus: None,
             periscope_height: PERISCOPE_HEIGHT,
+            periscope_eye: None,
             optic_radius: periscope::OPTIC_RADIUS,
             uzo_eye: None,
             bridge_eye: None,
@@ -384,8 +389,9 @@ impl View {
         }
         match (self.mode, own) {
             (mode, Some(boat)) if mode.first_person() => {
-                // Eye in the boat's model space: the periscope head above the reference
-                // point, else the model's UZO / watch position, else a fixed height.
+                // Eye in the boat's model space: the drawn head of the periscope looked
+                // through, the model's UZO / watch position, a gun's sight; else a fixed
+                // height above the reference point.
                 let deck = if self.deck_sight() {
                     self.stations.deck_sight.or(self.stations.deck_gun)
                 } else {
@@ -397,6 +403,8 @@ impl View {
                     _ => None,
                 };
                 let model_eye = match mode {
+                    // At the scope's head, which rides with the hull.
+                    _ if mode.periscope() => self.periscope_eye,
                     ViewMode::Uzo => self.uzo_eye.or(self.bridge_eye),
                     ViewMode::Bridge => self.bridge_eye,
                     // Without the gun in the model: from the bridge.
@@ -407,11 +415,11 @@ impl View {
                 };
                 // A gun looks along its rest direction plus the turn.
                 let rest = gun_eye.map_or(0.0, |e| e.yaw);
-                let local = if mode.periscope() {
+                let local = model_eye.unwrap_or(if mode.periscope() {
                     DVec3::Y * self.periscope_height
                 } else {
-                    model_eye.unwrap_or(DVec3::Y * BRIDGE_EYE_HEIGHT)
-                };
+                    DVec3::Y * BRIDGE_EYE_HEIGHT
+                });
                 let eye = crate::world::pose_rotation(boat.heading, boat.pitch, boat.roll)
                     .as_dquat()
                     * local;
@@ -618,6 +626,31 @@ mod tests {
             ..View::default()
         };
         assert_eq!(uzo.frame(&poses, Some(UnitId(0))).hidden, Some(UnitId(0)));
+    }
+
+    #[test]
+    fn periscope_eye_at_the_scopes_drawn_head_riding_with_the_hull() {
+        // The attack scope's head 1.4 m forward of the reference point, 10.5 m up; the
+        // boat heading east: the eye stands 1.4 m east of it.
+        let view = View {
+            mode: ViewMode::Periscope,
+            periscope_height: 3.0,
+            periscope_eye: Some(DVec3::new(0.0, 10.5, -1.4)),
+            ..View::default()
+        };
+        let b = boat(std::f64::consts::FRAC_PI_2);
+        let f = view.frame(&[b], Some(UnitId(0)));
+        let d = f.origin - b.position;
+        assert!((d - DVec3::new(1.4, 10.5, 0.0)).length() < 1e-5, "{d}");
+        // Its own boat stays drawn (the deck, bow and wake are seen).
+        assert_eq!(f.hidden, None);
+        // Without the model's mast: straight above the reference point.
+        let level = View {
+            periscope_eye: None,
+            ..view
+        };
+        let d = level.frame(&[b], Some(UnitId(0))).origin - b.position;
+        assert!((d - DVec3::new(0.0, 3.0, 0.0)).length() < 1e-9, "{d}");
     }
 
     #[test]

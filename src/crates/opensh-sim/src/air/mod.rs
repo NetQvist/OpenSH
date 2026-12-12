@@ -468,7 +468,7 @@ fn boat_depth(state: &SimState, id: UnitId) -> Option<(f64, f64, bool)> {
     };
     let body = &state.bodies[id.index()];
     Some((
-        body.depth() + p.depths.surface,
+        p.keel_depth(body),
         p.depths.periscope + 0.5,
         state.physics.snorkelling(id),
     ))

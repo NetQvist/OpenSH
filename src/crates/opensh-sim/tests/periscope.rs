@@ -4,7 +4,7 @@
 
 use glam::DVec3;
 use opensh_sim::physics::{HullDims, Propulsion, ShipParams, SubmarineParams};
-use opensh_sim::sensors::periscope::{RAISE_RATE, Scope};
+use opensh_sim::sensors::periscope::{FALLBACK_EXT_TIME, MastSpec, Scope};
 use opensh_sim::state::ClassParams;
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{
@@ -46,7 +46,7 @@ fn scenario_with(range: f64, knots: f64, unit_type: i32) -> (SimState, UnitId, U
     let mut state = SimState::new(11);
     let params = viic();
     let scope_depth = params.depths.periscope;
-    let reference = scope_depth - params.depths.surface;
+    let reference = params.depths.reference_depth(scope_depth);
     let sub = state.add_class(UnitClass {
         name: "boat".into(),
         model: String::new(),
@@ -165,12 +165,12 @@ fn escort_spots_a_scope_left_up_a_minute_at_1200_m() {
 fn short_looks_at_creeping_speed_are_not_seen() {
     let (mut state, boat, escort) = scenario(1200.0, 2.0);
     let mut events = Vec::new();
-    // A 15 s look (6 s of it raising) every 90 s, for 6 minutes.
+    // A 20 s look (10 s of it raising) every 90 s, for 6 minutes.
     for _ in 0..4 {
         step(&mut state, &[scope(boat, true)], &mut events);
-        run(&mut state, 15.0, &mut events);
+        run(&mut state, 20.0, &mut events);
         step(&mut state, &[scope(boat, false)], &mut events);
-        run(&mut state, 75.0, &mut events);
+        run(&mut state, 70.0, &mut events);
     }
     assert_eq!(gained(&events, escort, boat), None);
     // The boat had its looks: the escort was sighted.
@@ -246,7 +246,7 @@ fn lowered_or_distant_still_periscope_is_not_seen() {
     // Raised, stopped, 2 km off: no feather, the head alone is not seen.
     let (state, boat, escort) = scenario(2000.0, 0.0);
     assert_eq!(sighted(state, boat, escort, 300.0), None, "still at 2 km");
-    // Raised barely clear of the water (60 % of the travel: 0.6 m less of the head...)
+    // Raised barely clear of the water (85 % of the 5 m fallback travel: the head 0.25 m up)
     let (mut state, boat, escort) = scenario(1200.0, 2.0);
     let mut events = Vec::new();
     step(
@@ -255,7 +255,7 @@ fn lowered_or_distant_still_periscope_is_not_seen() {
             boat,
             Command::Periscope {
                 scope: Scope::Attack,
-                extension: 0.8,
+                extension: 0.85,
             },
         )],
         &mut events,
@@ -268,14 +268,14 @@ fn lowered_or_distant_still_periscope_is_not_seen() {
 }
 
 #[test]
-fn periscope_moves_at_the_raise_rate_and_diving_lowers_it() {
+fn periscope_moves_at_the_fallback_rate_and_diving_lowers_it() {
     let (mut state, boat, _) = scenario(5000.0, 3.0);
     let mut events = Vec::new();
     step(&mut state, &[scope(boat, true)], &mut events);
-    run(&mut state, 0.5 / RAISE_RATE, &mut events);
+    run(&mut state, 0.5 * FALLBACK_EXT_TIME, &mut events);
     let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
     assert!((m.extension - 0.5).abs() < 0.02, "{m:?}");
-    run(&mut state, 0.6 / RAISE_RATE, &mut events);
+    run(&mut state, 0.6 * FALLBACK_EXT_TIME, &mut events);
     let p = Snapshot::capture(&state).player.unwrap();
     assert_eq!(p.periscopes[0].extension, 1.0);
     assert!(p.periscopes[0].sees && p.periscopes[0].head_height > 0.5);
@@ -289,6 +289,30 @@ fn periscope_moves_at_the_raise_rate_and_diving_lowers_it() {
     let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
     assert!(state.bodies[boat.index()].depth() > 20.0);
     assert_eq!((m.ordered, m.extension), (0.0, 0.0));
+}
+
+#[test]
+fn periscope_raised_below_periscope_depth_shows_the_water() {
+    // Held 4 m below periscope depth, the periscope still goes up (owner's report: it
+    // did nothing there); its head is under the water, so the boat sees nothing.
+    let (mut state, boat, _) = scenario(5000.0, 2.0);
+    let deeper = viic().depths.periscope + 4.0;
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[order(boat, Command::Depth(deeper))],
+        &mut events,
+    );
+    run(&mut state, 240.0, &mut events);
+    assert!(state.bodies[boat.index()].vertical_speed.abs() < 0.1);
+    step(&mut state, &[scope(boat, true)], &mut events);
+    run(&mut state, 1.1 * FALLBACK_EXT_TIME, &mut events);
+    let p = Snapshot::capture(&state).player.unwrap();
+    let m = p.periscopes[0];
+    assert_eq!(m.extension, 1.0, "{m:?}");
+    assert!(m.head_height < -2.0 && !m.sees, "{m:?}");
+    let depth = state.bodies[boat.index()].depth();
+    assert!((m.head_above_reference - (m.head_height + depth)).abs() < 1e-9);
 }
 
 #[test]
@@ -345,4 +369,81 @@ fn blur_speed_flags_the_view_and_night_visibility_shortens_sighting() {
     state.sensors.environment.daylight = 0.1;
     state.tuning.night_visibility = 0.5;
     assert_eq!(sighted(state, boat, escort, 300.0), None, "night, halved");
+}
+
+#[test]
+fn data_masts_set_travel_time_and_head_and_a_mast_can_stop_midway() {
+    // The GWX VIIC's figures: attack 5 m in 16.7 s, observation 2.5 m in 8.3 s, both
+    // housed heads 5.26 m above the reference point.
+    let mut state = SimState::new(3);
+    let mut params = viic();
+    params.masts = Box::new([
+        Some(MastSpec {
+            travel: 5.0,
+            ext_time: 16.7,
+            housed_head: Some(5.26),
+        }),
+        Some(MastSpec {
+            travel: 2.5,
+            ext_time: 8.3,
+            housed_head: Some(5.26),
+        }),
+    ]);
+    let reference = params.depths.reference_depth(params.depths.periscope);
+    let class = state.add_class(UnitClass {
+        name: "boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(params),
+    });
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        class,
+        true,
+        Body {
+            position: DVec3::new(0.0, -reference, 0.0),
+            ..Body::default()
+        },
+    );
+    state.physics.set_crew_orders(false);
+    let mut events = Vec::new();
+    let raise = |s: Scope, e: f64| {
+        order(
+            boat,
+            Command::Periscope {
+                scope: s,
+                extension: e,
+            },
+        )
+    };
+    step(
+        &mut state,
+        &[raise(Scope::Attack, 1.0), raise(Scope::Observation, 1.0)],
+        &mut events,
+    );
+    run(&mut state, 8.35, &mut events);
+    let p = Snapshot::capture(&state).player.unwrap();
+    let (a, o) = (p.periscopes[0], p.periscopes[1]);
+    assert_eq!(o.extension, 1.0, "{o:?}");
+    assert!((a.extension - 0.5).abs() < 0.02, "{a:?}");
+    assert!(
+        (o.head_above_reference - (5.26 + 2.5)).abs() < 1e-9,
+        "{o:?}"
+    );
+    assert!((a.head_above_reference - (5.26 + 5.0 * a.extension)).abs() < 1e-9);
+    // Stopped half way: it stays there.
+    step(
+        &mut state,
+        &[raise(Scope::Attack, a.extension)],
+        &mut events,
+    );
+    run(&mut state, 10.0, &mut events);
+    let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
+    assert!((m.extension - a.extension).abs() < 0.01, "{m:?}");
+    // Down again over the same time.
+    step(&mut state, &[raise(Scope::Attack, 0.0)], &mut events);
+    run(&mut state, 0.5 * 16.7 + 0.1, &mut events);
+    let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
+    assert_eq!(m.extension, 0.0, "{m:?}");
 }

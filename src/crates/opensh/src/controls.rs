@@ -91,6 +91,9 @@ pub enum Action {
         /// Share of the travel (positive = up).
         step: f64,
     },
+    /// Stop a periscope where it is (`Commands_en.cfg` `Stop_periscope`): the order
+    /// becomes its present height.
+    PeriscopeStop(Scope),
     /// A TDC dial or switch set directly (the attack map's TDC page).
     Tdc(TdcCommand),
     /// The TDC's target bearing relative to the bow in degrees (the TDC page's bearing
@@ -252,6 +255,10 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
             scope,
             extension: (at.player.periscopes[scope.index()].ordered + step).clamp(0.0, 1.0),
         },
+        Action::PeriscopeStop(scope) => Command::Periscope {
+            scope,
+            extension: at.player.periscopes[scope.index()].extension,
+        },
         Action::Tdc(c) => Command::Tdc(c),
         Action::Weapons(c) => Command::Weapons(c),
         Action::TdcRelativeBearing(deg) => Command::Tdc(TdcCommand::Bearing(wrap_bearing(
@@ -333,6 +340,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
         "PgUp / PgDn",
         "raise / lower the periscope one step (Ctrl: all the way; the observation periscope at its station)",
     ),
+    ("Del", "stop the periscope where it is"),
     (
         "Shift+H",
         "sonar ping along the view bearing (boats with a sonar)",

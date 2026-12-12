@@ -83,7 +83,7 @@ fn run(s: &mut SimState, orders: &[Order], seconds: f64) {
 /// diameter (m) over one full turn, after half a turn to settle.
 fn turning_circle(class: &UnitClass, p: &SubmarineParams, submerged: bool) -> f64 {
     let depth = if submerged {
-        30.0 - p.depths.surface
+        p.depths.reference_depth(30.0)
     } else {
         0.0
     };

@@ -5,16 +5,22 @@
 //! Every boat of the data has both periscopes (`Basic.cfg` equipment slots 0
 //! `AttackPeriscope` and 1 `ObservationPeriscope`, `.sns` nodes `O02`/`O03` linking the
 //! `Periscope` set; `notes/content/submarines.md`). A periscope moves between lowered (0)
-//! and fully raised (1) at [`RAISE_RATE`]; the original raises one step or the whole way
-//! (`Commands_en.cfg` `Rise_periscope`, `Rise_whole_periscope`, ...), so an order gives the
-//! share of the travel to go to. The head stands [`PERISCOPE_EYE_HEIGHT`] above the water
-//! when fully raised at the ordered periscope depth and [`TRAVEL`] lower when lowered.
+//! and fully raised (1) over its tower's `ext_time` and rises its `max_height` (the
+//! `obj_Extensible` controllers of the conning tower's `.sim`, [`MastSpec`], [`load_masts`];
+//! `notes/formats/dat.md`, "Periscope masts"); the original raises one step or the whole way
+//! and can stop it (`Commands_en.cfg` `Rise_periscope`, `Rise_whole_periscope`,
+//! `Stop_periscope`), so an order gives the share of the travel to go to. The head stands
+//! at the model's housed head plus the raised travel above the boat's reference point, the
+//! same head the renderer draws; for a class without tower data, [`PERISCOPE_EYE_HEIGHT`]
+//! above the water when fully raised at the ordered periscope depth.
 //!
 //! The boat sees through a periscope whose head is above the water ([`eye`]). The enemy
 //! sees the raised heads and, while the boat moves, their feather of spray and wake
 //! ([`exposure`]); the visual sensor accumulates detection over the exposure time
 //! (`sensors::update`). A boat that dives with a periscope raised lowers it once the head is
-//! [`AUTO_LOWER_SUBMERGENCE`] under; a damaged periscope cannot be raised.
+//! [`AUTO_LOWER_SUBMERGENCE`] under and she is still going down ([`AUTO_LOWER_SINK_RATE`]);
+//! held at a depth, a periscope can be raised with its head under the water (it shows the
+//! water); a damaged periscope cannot be raised.
 
 use crate::command::{Command, Order};
 use crate::physics::WaveView;
@@ -23,13 +29,80 @@ use crate::time::DT;
 
 use super::{PERISCOPE_EYE_HEIGHT, PERISCOPE_MARGIN, SURFACED_MAX_DEPTH};
 
-/// Share of the travel a periscope moves per second: full travel in 6 s. *Guess*, consistent
-/// with observation (`notes/observed/stations.md`: the attack periscope's view was black on
-/// opening the station and showed the scene 5 s later).
-pub const RAISE_RATE: f64 = 1.0 / 6.0;
-/// How far the head drops from fully raised to lowered (m): below the tower top at
-/// periscope depth. *Guess.*
-pub const TRAVEL: f64 = 4.0;
+/// Travel (m) of a periscope whose class has no tower data: the stock data's value for
+/// every boat (`max_height`).
+pub const FALLBACK_TRAVEL: f64 = 5.0;
+/// Time (s) for the full travel of a periscope whose class has no tower data: the stock
+/// data's value for every boat (`ext_time`).
+pub const FALLBACK_EXT_TIME: f64 = 10.0;
+
+/// One periscope's figures from the data (`obj_Extensible` of its tower; [`load_masts`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MastSpec {
+    /// Full travel (m, `max_height`).
+    pub travel: f64,
+    /// Time for the full travel, up or down (s, `ext_time`).
+    pub ext_time: f64,
+    /// Height of the housed head above the boat's reference point (m): the top of the
+    /// model's tube at rest. `None`: unknown (no model), the head then stands
+    /// [`PERISCOPE_EYE_HEIGHT`] above the water fully raised at periscope depth.
+    pub housed_head: Option<f64>,
+}
+
+impl MastSpec {
+    /// For a class without tower data.
+    pub const FALLBACK: MastSpec = MastSpec {
+        travel: FALLBACK_TRAVEL,
+        ext_time: FALLBACK_EXT_TIME,
+        housed_head: None,
+    };
+
+    /// Height of the head above the reference point (m) raised `extension`, at a
+    /// reference-point depth limit `limit` (the fallback's anchor).
+    pub fn head_above_reference(&self, limit: f64, extension: f64) -> f64 {
+        let e = extension.clamp(0.0, 1.0);
+        match self.housed_head {
+            Some(h) => h + e * self.travel,
+            None => PERISCOPE_EYE_HEIGHT + (limit - PERISCOPE_MARGIN) - (1.0 - e) * self.travel,
+        }
+    }
+
+    /// Share of the travel moved per second.
+    pub fn rate(&self) -> f64 {
+        if self.ext_time > 0.0 {
+            1.0 / self.ext_time
+        } else {
+            f64::INFINITY
+        }
+    }
+}
+
+/// The attack and observation periscopes of the boat whose model is `model`, from its
+/// assembled model (the last conning tower of its `.eqp`, geometry only): travel and time
+/// from the tower's `obj_Extensible` controllers, the housed head from the tube's geometry.
+/// `None` for a scope the model lacks.
+pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
+    let mut cache = opensh_assets::AssetCache::new();
+    let options = opensh_assets::UnitOptions {
+        geometry_only: true,
+        ..opensh_assets::UnitOptions::default()
+    };
+    let Ok(m) = opensh_assets::load_unit(vfs, &mut cache, model, &options) else {
+        tracing::debug!("{model}: no model; periscope fallbacks");
+        return [None; 2];
+    };
+    let mut out = [None; 2];
+    for g in opensh_assets::masts::periscope_masts(&m) {
+        if let Some(slot) = out.get_mut(g.scope) {
+            *slot = Some(MastSpec {
+                travel: f64::from(g.travel),
+                ext_time: f64::from(g.ext_time),
+                housed_head: Some(f64::from(g.head.y)),
+            });
+        }
+    }
+    out
+}
 /// Seen area of the attack periscope per metre of head out of the water (m²/m): the visual
 /// model's equivalent silhouette of the head, its standard and the swirl round it, not its
 /// geometric size. *Guess*, set by the owner's rule of thumb (2026-12-12, from play; not
@@ -48,6 +121,11 @@ pub const FEATHER_SEA_LIMIT: f64 = 6.0;
 /// A raised periscope whose head is this far under the water (m) is lowered: the boat is
 /// diving. *Guess.*
 pub const AUTO_LOWER_SUBMERGENCE: f64 = 2.0;
+/// The boat counts as diving for the auto-lower when she sinks faster than this (m/s): a
+/// boat holding a depth (small trim oscillations) keeps a periscope the player raised
+/// there (owner's report, 2026-12-12: raising the periscope below periscope depth did
+/// nothing). *Guess.*
+pub const AUTO_LOWER_SINK_RATE: f64 = 0.15;
 /// A periscope counts as raised from this share of its travel (HUD lever, reports).
 pub const RAISED: f64 = 0.5;
 
@@ -115,6 +193,8 @@ pub struct PeriscopeView {
 #[derive(Debug, Clone, Default)]
 pub struct PeriscopeState {
     rows: Vec<Option<[Mast; 2]>>,
+    /// Each unit's masts' figures.
+    specs: Vec<[MastSpec; 2]>,
     /// Ordered periscope depth less the surface depth, plus the margin (the reference-point
     /// depth limit; `SensorState::periscope_limit`).
     limits: Vec<f64>,
@@ -126,6 +206,10 @@ impl PeriscopeState {
         self.rows.push(match class.params {
             ClassParams::Submarine(_) => Some([Mast::default(); 2]),
             _ => None,
+        });
+        self.specs.push(match &class.params {
+            ClassParams::Submarine(p) => (*p.masts).map(|m| m.unwrap_or(MastSpec::FALLBACK)),
+            _ => [MastSpec::FALLBACK; 2],
         });
         self.limits.push(limit);
     }
@@ -157,18 +241,29 @@ impl PeriscopeState {
             .any(|&s| self.mast(id, s).is_some_and(|m| m.extension >= RAISED))
     }
 
+    /// A unit's figures for mast `scope` ([`MastSpec::FALLBACK`] for an unknown unit).
+    pub fn spec(&self, id: UnitId, scope: Scope) -> MastSpec {
+        self.specs
+            .get(id.index())
+            .map_or(MastSpec::FALLBACK, |s| s[scope.index()])
+    }
+
     fn limit(&self, id: UnitId) -> f64 {
         self.limits.get(id.index()).copied().unwrap_or(0.0)
     }
 }
 
-/// Head height above the local water (m; negative = under) of a periscope raised
+/// Head height above the local water (m; negative = under) of periscope `spec` raised
 /// `extension` on a boat at `body` whose reference-point limit is `limit`, with the wave
 /// motion `wave` (calm water when not sampled).
-pub fn head_clearance(body: &Body, limit: f64, extension: f64, wave: &WaveView) -> f64 {
-    let scope_depth = limit - PERISCOPE_MARGIN;
-    let calm = PERISCOPE_EYE_HEIGHT - (1.0 - extension.clamp(0.0, 1.0)) * TRAVEL
-        + (scope_depth - body.depth());
+pub fn head_clearance(
+    body: &Body,
+    limit: f64,
+    spec: &MastSpec,
+    extension: f64,
+    wave: &WaveView,
+) -> f64 {
+    let calm = spec.head_above_reference(limit, extension) - body.depth();
     if wave.active {
         calm + wave.pose.heave - wave.surface
     } else {
@@ -195,9 +290,9 @@ pub fn eye(state: &SimState, id: UnitId) -> Option<f64> {
             if m.extension <= 0.0 || !working(state, id, s) {
                 return None;
             }
-            let limit = p.limit(id);
-            (head_clearance(body, limit, m.extension, &wave) > 0.0)
-                .then(|| head_clearance(body, limit, m.extension, &calm).max(0.1))
+            let (limit, spec) = (p.limit(id), p.spec(id, s));
+            (head_clearance(body, limit, &spec, m.extension, &wave) > 0.0)
+                .then(|| head_clearance(body, limit, &spec, m.extension, &calm).max(0.1))
         })
         .reduce(f64::max)
 }
@@ -217,7 +312,7 @@ pub fn exposure(state: &SimState, id: UnitId, sea_state: f64) -> Option<(f64, f6
         if m.extension <= 0.0 {
             continue;
         }
-        let h = head_clearance(body, p.limit(id), m.extension, &wave);
+        let h = head_clearance(body, p.limit(id), &p.spec(id, s), m.extension, &wave);
         if h > 0.0 {
             area += s.head_area() * h;
             top = Some(top.map_or(h, |t: f64| t.max(h)));
@@ -256,7 +351,8 @@ pub fn apply_order(state: &mut SimState, order: Order) {
 
 /// Per tick, before detection: AI boats raise the attack periscope at periscope depth and
 /// lower it deeper; masts move towards their order; a periscope is lowered when its head is
-/// [`AUTO_LOWER_SUBMERGENCE`] under, above the data set's periscope speed limit
+/// [`AUTO_LOWER_SUBMERGENCE`] under while the boat is going down ([`AUTO_LOWER_SINK_RATE`]),
+/// above the data set's periscope speed limit
 /// (`Tuning::periscope_max_speed`), when it stops working or the boat is dead.
 pub fn update(state: &mut SimState) {
     let max_speed = state.tuning.periscope_max_speed;
@@ -269,19 +365,23 @@ pub fn update(state: &mut SimState) {
         let info = &state.units[i];
         let body = state.bodies[i];
         let limit = state.sensors.periscopes.limit(id);
+        let specs = Scope::ALL.map(|s| state.sensors.periscopes.spec(id, s));
         if info.kind == UnitKind::Submarine && !info.player {
-            let shallow =
-                body.depth() > SURFACED_MAX_DEPTH && head_clearance(&body, limit, 1.0, &calm) > 0.0;
+            let shallow = body.depth() > SURFACED_MAX_DEPTH
+                && head_clearance(&body, limit, &specs[0], 1.0, &calm) > 0.0;
             row[0].ordered = if shallow { 1.0 } else { 0.0 };
         }
         for s in Scope::ALL {
             let m = &mut row[s.index()];
-            let full_under = head_clearance(&body, limit, 1.0, &calm) < -AUTO_LOWER_SUBMERGENCE;
+            let spec = &specs[s.index()];
+            let full_under = head_clearance(&body, limit, spec, 1.0, &calm)
+                < -AUTO_LOWER_SUBMERGENCE
+                && body.vertical_speed < -AUTO_LOWER_SINK_RATE;
             let too_fast = max_speed.is_some_and(|v| body.speed.abs() > v);
             if !info.alive || full_under || too_fast || !working(state, id, s) {
                 m.ordered = 0.0;
             }
-            let step = RAISE_RATE * DT;
+            let step = spec.rate() * DT;
             m.extension += (m.ordered - m.extension).clamp(-step, step);
         }
         state.sensors.periscopes.rows[i] = Some(row);
@@ -302,7 +402,7 @@ pub fn views(state: &SimState, id: UnitId) -> [PeriscopeView; 2] {
     Scope::ALL.map(|s| {
         let m = p.mast(id, s).unwrap_or_default();
         let working = working(state, id, s);
-        let head_height = head_clearance(body, limit, m.extension, &calm);
+        let head_height = head_clearance(body, limit, &p.spec(id, s), m.extension, &calm);
         PeriscopeView {
             extension: m.extension,
             ordered: m.ordered,

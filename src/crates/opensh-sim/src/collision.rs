@@ -95,7 +95,7 @@ fn shape(state: &SimState, id: UnitId) -> Option<Shape> {
                 p.ship.hull.length,
                 p.ship.hull.beam,
                 mass,
-                -p.depths.surface,
+                -p.depths.datum(),
                 TOWER_HEIGHT,
                 true,
             )

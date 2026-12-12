@@ -143,7 +143,7 @@ pub struct PlayerView {
     pub stores: weapons::StoresView,
     /// The TDC's dials and firing solution (submarines).
     pub tdc: Option<tdc::TdcView>,
-    /// Keel depth in metres (the depth gauge): reference-point depth + `depths.surface`.
+    /// Keel depth in metres (the depth gauge): `depths.keel_depth` of the reference-point depth.
     pub keel_depth: f64,
     /// Water under the keel (metres; the least along the hull), `None` where the sea floor
     /// is unknown (`seabed`; the depth-under-keel gauge and the sonar operator).
@@ -323,7 +323,7 @@ impl Snapshot {
                 tubes: player_tubes(state, id),
                 stores: state.weapons.stores(id),
                 tdc: tdc::view(state, id),
-                keel_depth: body.depth() + depths.surface,
+                keel_depth: depths.keel_depth(body.depth()),
                 depth_under_keel: crate::seabed::depth_under_keel(state, id),
                 seabed_depth: state.seabed.floor_under(id),
                 on_bottom: state.seabed.in_contact(id)

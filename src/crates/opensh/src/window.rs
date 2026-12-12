@@ -14,6 +14,7 @@ use anyhow::{Context, Result};
 use opensh_app::coast::UploadCap;
 use opensh_ocean::SeaState;
 use opensh_render::{DrawInstance, FrameDesc, Renderer, WindowSurface};
+use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::{EngineOrder, Order, Snapshot, TdcCommand, UnitKind};
 use opensh_ui::gpu::GpuUi;
 use opensh_ui::hud::{HudCommand, OrdersModel, Station};
@@ -299,6 +300,24 @@ fn gun_refusal(g: crate::guns_ui::GunAction, stations: &[opensh_sim::guns::Stati
     }
 }
 
+/// The periscope keys' order for the station's periscope `scope`: PgUp / PgDn raise / lower
+/// it a step (Ctrl: all the way; the data's `Rise_periscope`, `Rise_whole_periscope`, …),
+/// Delete stops it where it is (the data's `Stop_periscope`, which no set binds to a key:
+/// OpenSH's choice, free outside the crew screen).
+fn periscope_key(code: KeyCode, ctrl: bool, scope: Scope) -> Option<Action> {
+    let step = if ctrl {
+        1.0
+    } else {
+        crate::controls::PERISCOPE_STEP
+    };
+    Some(match code {
+        KeyCode::PageUp => Action::Periscope { scope, step },
+        KeyCode::PageDown => Action::Periscope { scope, step: -step },
+        KeyCode::Delete => Action::PeriscopeStop(scope),
+        _ => return None,
+    })
+}
+
 /// The order a key gives, if any.
 fn key_action(code: KeyCode, shift: bool) -> Option<Action> {
     let course_step = if shift { 1.0 } else { 10.0 };
@@ -365,7 +384,7 @@ impl Game {
         scenario.state.weapons.config.date = Some(info.date_yyyymmdd());
         let mut view = start_view(args)?;
         if let Some(p) = Snapshot::capture(&scenario.state).player {
-            view.periscope_height = crate::session::periscope_eye_height(&p);
+            view.periscope_height = crate::session::periscope_camera_height(&p, view.mode);
         }
         let compression = level_at_least(args.compression);
         let script = match &args.script {
@@ -1014,12 +1033,15 @@ impl Game {
         let scope = crate::game_hud::station_scope(self.station());
         let step = match up {
             Some(up) => {
-                let s = if self.ctrl {
-                    1.0
+                let code = if up {
+                    KeyCode::PageUp
                 } else {
-                    crate::controls::PERISCOPE_STEP
+                    KeyCode::PageDown
                 };
-                if up { s } else { -s }
+                if let Some(action) = periscope_key(code, self.ctrl, scope) {
+                    self.order(action);
+                }
+                return;
             }
             None => {
                 let ordered = self
@@ -1038,6 +1060,14 @@ impl Game {
             }
         };
         self.order(Action::Periscope { scope, step });
+    }
+
+    /// Stops the station's periscope where it is (Delete).
+    fn stop_periscope(&mut self) {
+        let scope = crate::game_hud::station_scope(self.station());
+        if let Some(action) = periscope_key(KeyCode::Delete, self.ctrl, scope) {
+            self.order(action);
+        }
     }
 
     /// The original HUD's instruments for `snap`.
@@ -1677,6 +1707,7 @@ impl Game {
             KeyCode::KeyX => self.order(Action::Snorkel(None)),
             KeyCode::PageUp => self.move_periscope(Some(true)),
             KeyCode::PageDown => self.move_periscope(Some(false)),
+            KeyCode::Delete => self.stop_periscope(),
             _ => self.hud_dirty = false,
         }
         GameSignal::None
@@ -1904,6 +1935,13 @@ impl Game {
         self.apply_interior(renderer, vfs, &snap);
         if let Some(p) = &snap.player {
             self.view.periscope_height = crate::session::periscope_camera_height(p, self.view.mode);
+            // The optic looks from its scope's drawn head (`World::mast_head`).
+            let scope = crate::session::periscope_scope(self.view.mode);
+            self.view.periscope_eye = snap
+                .units
+                .get(p.id.index())
+                .and_then(|u| self.world.mast_head(u, scope))
+                .map(|h| h.as_dvec3());
         }
         // The display clock: smooth simulation time for poses, sea and effects.
         self.interp.advance(now);
@@ -3297,6 +3335,36 @@ pub fn run(args: &Args) -> Result<()> {
 fn german_voice(s: &Settings) -> bool {
     let v = s.languages.voice.trim().to_ascii_lowercase();
     matches!(v.as_str(), "de" | "ge" | "german" | "deutsch")
+}
+
+#[cfg(test)]
+mod periscope_key_tests {
+    use super::*;
+
+    #[test]
+    fn delete_stops_the_stations_periscope_and_no_other_key_does() {
+        for scope in Scope::ALL {
+            assert_eq!(
+                periscope_key(KeyCode::Delete, false, scope),
+                Some(Action::PeriscopeStop(scope))
+            );
+            assert_eq!(
+                periscope_key(KeyCode::PageUp, true, scope),
+                Some(Action::Periscope { scope, step: 1.0 })
+            );
+            assert_eq!(
+                periscope_key(KeyCode::PageDown, false, scope),
+                Some(Action::Periscope {
+                    scope,
+                    step: -crate::controls::PERISCOPE_STEP
+                })
+            );
+        }
+        // Delete gives no other order outside the crew screen.
+        assert_eq!(key_action(KeyCode::Delete, false), None);
+        assert_eq!(key_action(KeyCode::Delete, true), None);
+        assert!(crate::controls::CONTROLS.iter().any(|(k, _)| *k == "Del"));
+    }
 }
 
 #[cfg(test)]

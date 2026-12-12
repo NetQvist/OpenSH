@@ -311,7 +311,7 @@ impl CareerRun {
         let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
         let pos = origin.offset(body.position).wrapped().to_geo();
         let periscope = match &state.class_of(player).params {
-            ClassParams::Submarine(p) => p.depths.periscope - p.depths.surface,
+            ClassParams::Submarine(p) => p.depths.reference_depth(p.depths.periscope),
             _ => 0.0,
         };
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(body);

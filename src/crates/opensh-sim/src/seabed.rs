@@ -221,7 +221,7 @@ fn hull(state: &SimState, id: UnitId) -> Option<Hull> {
         },
         ClassParams::Submarine(p) => Hull {
             length: p.ship.hull.length,
-            keel: p.depths.surface,
+            keel: p.depths.datum(),
             tonnes: if crate::physics::SubmarineParams::surfaced(body) {
                 p.ship.mass
             } else {

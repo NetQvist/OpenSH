@@ -111,11 +111,39 @@ fn water_environment(dir_y: f32, dir: vec3<f32>) -> vec3<f32> {
     return mix(glow, frame.sky_color.rgb, window);
 }
 
-// Diffuse light under water by the normal's up component: the window's sky from above
-// (it carries the whole sky's light), the water's glow from below.
+// The share of the light of a uniformly bright Snell's window (a cone of half-angle α
+// round the zenith, cos α = SNELL_COS) that falls on a surface whose normal has up
+// component `n_y`, as a fraction of a whole hemisphere of that brightness: sin²α facing
+// up, (α − sin α cos α) / π facing sideways (about a fifth of the upward value), nothing
+// facing more than 90° + α from the zenith. The cap is partly below the surface's horizon
+// in between (the horizon-clipped sphere-light form, Snyder 1996).
+fn window_share(n_y: f32) -> f32 {
+    let sin2a = 1.0 - SNELL_COS * SNELL_COS;
+    let sin_a = sqrt(sin2a);
+    let cos_b = clamp(n_y, -1.0, 1.0);
+    if cos_b >= sin_a {
+        return cos_b * sin2a;
+    }
+    if cos_b <= -sin_a {
+        return 0.0;
+    }
+    let sin_b = sqrt(max(1.0 - cos_b * cos_b, 1e-6));
+    let x = SNELL_COS / sin_a;
+    let y = clamp(-x * cos_b / sin_b, -1.0, 1.0);
+    let s = sqrt(max(1.0 - y * y, 0.0));
+    return max((cos_b * acos(y) - x * sin_b * s) * sin2a / PI + atan(sin_b * s / x) / PI, 0.0);
+}
+
+// Diffuse light under water by the normal's up component: the window's sky (it carries
+// the whole sky's light, so a surface facing up gets the sky's light) and the water's glow
+// from every other direction (below, and the total internal reflection of the glow above
+// the window's edge). A side facing sideways gets a fifth of the window's light, one
+// facing down none of it (before 2026-12-12 a linear blend gave a side half the sky's
+// light and lit light-painted hull sides pale under water).
 fn water_hemisphere(n_y: f32) -> vec3<f32> {
     let glow = water_inscatter(vec3<f32>(0.0, -1.0, 0.0), 1e4, 0.0);
-    return mix(glow, frame.sky_color.rgb, clamp(n_y * 0.5 + 0.5, 0.0, 1.0));
+    let share = window_share(n_y);
+    return glow * (1.0 - share) + frame.sky_color.rgb * (share / (1.0 - SNELL_COS * SNELL_COS));
 }
 
 // Damaged ships (src/sinking.rs, documentation/rendering.md "Sinking ships"): inside a

@@ -285,7 +285,7 @@ fn player_view_carries_class_figures() {
     let snap = Snapshot::capture(&w.state);
     let p = snap.player.expect("player");
     let body = w.state.bodies[boat.index()];
-    assert!((p.keel_depth - (body.depth() + 5.8)).abs() < 1e-12);
+    assert!((p.keel_depth - p.depths.keel_depth(body.depth())).abs() < 1e-12);
     assert!((p.keel_depth - 40.0).abs() < 0.5, "{}", p.keel_depth);
     assert!(!p.surfaced);
     assert_eq!(p.depths, SubmarineParams::default().depths);

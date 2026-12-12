@@ -321,7 +321,24 @@ changes, < 0.5°).
 **Depth (submarines; `physics/vertical.rs`, `documentation/physics-review-submarine.md`
 items 1, 2, 7, 8).** Keel depth (the depth gauge) = reference-point depth + `depths.surface`;
 the reference point is at sea level when surfaced. Ordered depth is clamped to [`surface`,
-`max`] *(data)*. Forces are masses (+ = up):
+`max`] *(data)*; an order at or above `surface` surfaces the boat. Forces are masses (+ = up):
+
+*Depth datum* (`physics::Depths::{datum, keel_depth, reference_depth, surfaces}`, the one
+conversion; physics, the gauge (`PlayerView::keel_depth`), orders, the periscope limit, the
+seabed, collisions, damage and the radio rule use it). The reference point is the model
+origin, the waterline of the surfaced boat (`notes/formats/dat.md`: y = 0); the gauge's zero
+lies `SurfaceDepth` below it (*observed by an agent playing the original stock game,
+2026-12-12*: surfaced 6 m (5 at flank, 4–7 in a seaway) for the VIIC's 5.8; the crash-dive
+and surfacing series fit it, a keel datum at the draught (4.8 m) reads 1 m low throughout
+and fails them by up to 3.8 m). The stock manual's "keel, about 4 m surfaced" and the
+packs' `SurfaceDepth` 8–10 m (which under this datum lift their boats 2–4 m at periscope
+depth) argue for a draught datum; the observations rank first. *Open:* the raised attack
+head (housed head from the tower model + the data's 5 m travel) stands well clear of calm
+water at the data's periscope depth: stock VIIC 4.1 m (IXC 3.6, XXI 3.6, IIA 4.3; OAE
+4.9–7.2, GWX 4.4–7.0; `real_periscope_head_at_periscope_depth`, `tests/real_submarines.rs`,
+which only asserts ≥ 0.3 m), where the owner sees "only a little" (about 0.5–1.5 m); no
+gauge datum that reads 4–6 m surfaced brings it below 2.8 m (VIIC: head 14.8 m above the
+keel), so the gap lies in the head or its travel, not in the depth.
 - *Buoyancy*: reserve `R = m_sub − m_surf` *(data; VIIC 104 t)*, else 13.5 % of the surfaced
   mass *(historical)*. Net force `R·(1 − flood) − R·above(d) − trim` with `above(d) =
   (1.3 m − d)/1.3 m`, ≥ 0 (1.3 m to the deck, *historical*; above the trim the hull out of
@@ -1551,15 +1568,18 @@ every boat has an attack and an observation periscope (`Basic.cfg` equipment slo
 (`Rise_periscope`, `Rise_whole_periscope`, ...: PgUp/PgDn and Insert/Delete, Ctrl = whole);
 the manual: the attack head is small and hard to see, the observation head large, and a
 raised periscope is the easier to see the higher it stands, so it is kept low and up no
-longer than needed. No data file gives a periscope's size, a raise time or a detection
-probability: the numbers below are guesses (`open-values.md`).
+longer than needed. The conning tower's `.sim` gives each periscope's travel and raise time
+(`obj_Extensible` `max_height`, `ext_time`; `notes/formats/sim.md`): stock every boat 5 m in
+10 s; OAE 5 m in 10 s (IX observation 5.5 m); GWX VIIC attack 5 m in 16.7 s and observation
+2.5 m in 8.3 s, IIA 5 / 16.7 and 3 / 8.3, IX 5 / 16.7 both. No data file gives a periscope's
+seen size or a detection probability: those numbers below are guesses (`open-values.md`).
 
 | Step | Rule |
 |------|------|
-| State | Per boat and scope a `Mast { extension 0..1, ordered }`; boats spawn with both lowered. `Command::Periscope { scope, extension }` orders a share of the travel (a damaged scope, equipment health 0, stays down). Masts move at `RAISE_RATE` = full travel in 6 s *(guess; observed: the view came up within 5 s of opening the station)*. AI boats raise the attack periscope at periscope depth and lower it deeper. |
-| Head | Height above the local water = 1 m − (1 − extension) × `TRAVEL` 4 m + (ordered periscope depth − depth) + heave − wave surface *(guesses)*: 1 m fully raised at periscope depth, under water lowered. |
-| Lowering | A raised periscope is lowered when its fully raised head would be more than 2 m under (the boat dives), when it stops working, the boat dies, or above `Tuning::periscope_max_speed` (OAE 7.5 kn, GWX 7.0 kn; stock none). Above `Tuning::periscope_blur_speed` (OAE 5.0 kn, GWX 4.5 kn; stock none) `PeriscopeView::blurred` is set: the game says the view is blurred (an image blur is a follow-up). Values: the pack's `hsie.ini` (data; `Val19`, `Val18`), read in `opensh::profile::load_tuning`; profile stand-ins `[SENSORS] PeriscopeMaxSpeed` / `PeriscopeBlurSpeed` only when the file is missing. |
-| Own view | Through the higher raised working periscope with its head above the water (eye = head height, ≥ 0.1 m); blind while a wave covers it. `PlayerView::periscopes` (`PeriscopeView { extension, ordered, head_height, head_above_reference, sees, working, blurred }`). |
+| State | Per boat and scope a `Mast { extension 0..1, ordered }`; boats spawn with both lowered. `Command::Periscope { scope, extension }` orders a share of the travel (a damaged scope, equipment health 0, stays down). Masts move over their `ext_time` (`MastSpec`, loaded per class by `periscope::load_masts` from the boat's assembled model, the last tower of its `.eqp`, into `SubmarineParams::masts`; a class without tower data, e.g. the synthetic test boats, uses the stock 5 m / 10 s). An order may stop a mast part way (`Command::Periscope` with the present share: the game's `periscope stop`, `Action::PeriscopeStop`). AI boats raise the attack periscope at periscope depth and lower it deeper. |
+| Head | Height above the reference point = the model's housed head (the tube's top at rest, `MastSpec::housed_head`) + extension × `max_height`, the same head the renderer draws (`World::mast_head`); above the local water = that − depth + heave − wave surface. A class without a model: 1 m above the water fully raised at the ordered periscope depth (`PERISCOPE_EYE_HEIGHT`, *guess*) less (1 − extension) × travel. With the data a stock VIIC at 12 m on the gauge (reference 6.2 m deep) holds its raised head 5.26 + 5 − 6.2 ≈ 4.1 m above the water, more than the owner's "only a little shows" at periscope depth: the gauge-to-reference offset (`SurfaceDepth`) or the head height is open (`open-values.md`). |
+| Lowering | A raised periscope is lowered when its fully raised head would be more than 2 m under while the boat sinks faster than 0.15 m/s (`AUTO_LOWER_SINK_RATE`, *guess*: the boat dives; held at a depth the player can raise it with the head under water, which shows the water, owner's report 2026-12-12), when it stops working, the boat dies, or above `Tuning::periscope_max_speed` (OAE 7.5 kn, GWX 7.0 kn; stock none). Above `Tuning::periscope_blur_speed` (OAE 5.0 kn, GWX 4.5 kn; stock none) `PeriscopeView::blurred` is set: the game says the view is blurred (an image blur is a follow-up). Values: the pack's `hsie.ini` (data; `Val19`, `Val18`), read in `opensh::profile::load_tuning`; profile stand-ins `[SENSORS] PeriscopeMaxSpeed` / `PeriscopeBlurSpeed` only when the file is missing. |
+| Own view | Through the higher raised working periscope with its head above the water (eye = head height, ≥ 0.1 m); blind while a wave covers it. `PlayerView::periscopes` (`PeriscopeView { extension, ordered, head_height, head_above_reference, sees, working, blurred }`). The station's picture agrees: its camera sits at `head_above_reference` (under the sea level when the head is under: the under-water look); black only while lowered or out of action (`game.md` Periscope and TDC). |
 | Exposure | What the enemy's eyes see: each raised head above the water, an equivalent area of 6 m² (attack) or 12 m² (observation) per metre of head out of the water (head, standard and swirl, not their geometric size), plus the feather of a moving boat, 2.5 m² × speed² (m/s), × (1 − sea state / 6) (lost among the white caps) *(guesses, set by the owner's rule of thumb below)*; top and visible height = the head. Merchants' lookouts see a periscope at half a warship's range (`MERCHANT_PERISCOPE_LOOKOUT` *(guess, same rule)*). It runs through the visual model above (area against `Enemy surface factor`, the speed weight, light, fog, waves and crest masking, horizon), so the data sets' factors apply: OAE's `Enemy surface factor` 100 m² (stock 400, GWX 350) doubles a periscope's range against stock. Detection accumulates over the exposure time (the detection time grows with range; progress fades while the scope is down). Radar: a periscope echo only while a head is above the water. |
 
 Calibration: the owner's rule of thumb (2026-12-12, from play; a rule of thumb, not data):
@@ -1571,8 +1591,10 @@ than escorts'. Numbers (`tests/periscope.rs`; stock factors, a stopped escort wi
 mast, day, sea state 2, attack periscope fully raised): at 1200 m sighted after 43 s at
 2 kn and 29 s at 5 kn; at 2000 m after 45 s at 5 kn, never at 2 kn; 15 s looks every 90 s at
 2 kn: never; at night (daylight 0.1) or in sea state 6 not at 1200 m (at night seen at
-400 m); a cargo ship not at 1200 m, at 500 m yes; head raised to 0.2 m: not at 1200 m; a
-stopped periscope not at 2000 m. OAE's `Enemy surface factor` makes a periscope about
+400 m); a cargo ship not at 1200 m, at 500 m yes; head raised to 0.25 m: not at 1200 m; a
+stopped periscope not at 2000 m. These use the synthetic boat (head 1 m out fully raised, 10 s
+raise; 1200 m: 46.5 s at 2 kn, 32.8 s at 5 kn; 2000 m at 5 kn: 48.8 s; 20 s looks every 90 s
+at 2 kn: never); a data boat's head stands higher (row "Head"). OAE's `Enemy surface factor` makes a periscope about
 twice as visible as stock.
 
 ### Acoustic sensors

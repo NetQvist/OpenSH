@@ -373,6 +373,28 @@ Extensible mast part: `type` (0,1,3,5), `max_height` (0..5.5), `ext_time` (8.3, 
 
 208 bodies.
 
+Meaning (Confirmed by the targets and the owner's figures, 2026-12-12): the controller sits in
+a conning tower's `.sim` (`Objects/Turm…`; the XXI in its own `.sim`) on the tower's mast
+nodes. `type` 0 = the attack periscope (the aft `…periscop B…` tube, mount point `cfg#O02`),
+1 = the observation periscope (the forward `F` tube, `cfg#O03`), 3 = radar and aerial masts
+(`max_height` 0: they do not rise), 5 = a snorkel-like mast (the OAE/GWX VIIC's
+`…Halyard_1`, 4.97 m; the snorkel's own controller is `obj_Snorkel`). `max_height` = the
+travel from housed to fully raised (m), `ext_time` = the time for the full travel (s). The
+model's rest pose is housed. Bodies per set (files with any `obj_Extensible`/`obj_Snorkel`:
+stock 14, OAE 27, GWX 26):
+
+| Set | `type` 0 (h m / t s: count) | `type` 1 | `type` 3 | `type` 5 |
+|---|---|---|---|---|
+| stock | 5/10: 13 | 5/10: 13 | 0/10: 16 | - |
+| OAE | 5/10: 25 | 5/10: 18; 5.5/10: 7 | 0/10: 34 | 4.97/10: 1 |
+| GWX | 5/10: 13; 5/16.7: 11 | 5/10: 13; 5/16.7: 3; 2.5/8.3: 5; 3/8.3: 3 | 0/10: 32 | 4.97/10: 1 |
+
+Per boat (the class's last tower; `opensh/tests/real_masts.rs`): stock every boat 5 m / 10 s
+both; OAE VIIC and IIA 5/10 both, IXB/IXC/IXD2 attack 5/10 and observation 5.5/10 (OAE IID
+observation 5.5); GWX VIIC attack 5/16.7 and observation 2.5/8.3, IIA attack 5/16.7 and
+observation 3/8.3, IXB/IXC/IXD2 5/16.7 both (the GWX IIB, VIIC/41, VIIF, IXB/40-variant and
+XXI towers 5/10).
+
 | Property | Type | Values |
 |---|---|---|
 | `type` | i32 | 0..5 |
@@ -446,7 +468,11 @@ No properties; swinging node marker.
 
 Embedded `obj_Extensible` (type 5).
 
-26 bodies.
+26 bodies. Per set: stock 4 (`max_height` 5, `ext_time` 10: 1, the XXI's
+`…_SCHNORCHEL`; 0/10: 3), OAE 13 (5/10: 1, the XXI; 0/10: 12), GWX 9 (5/10: 1, the XXI;
+0/10: 8). The 0-height ones are in sensor and snorkel equipment files (`Library/Sensors.sim`
+and the packs' snorkel equipment), mounted on the VII/IX through the `SNK` point
+(Likely: the snorkel there does not rise).
 
 | Property | Type | Values |
 |---|---|---|

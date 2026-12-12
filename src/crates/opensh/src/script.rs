@@ -13,7 +13,7 @@
 //! | `depth <m>` | keel depth |
 //! | `deeper` / `shallower` | depth ±10 m |
 //! | `surface` / `periscope` / `crash` | surface, periscope depth, crash dive |
-//! | `periscope up` / `periscope down` [`obs`] | raise / lower the attack (or observation) periscope all the way |
+//! | `periscope up` / `periscope down` / `periscope stop` [`obs`] | raise / lower the attack (or observation) periscope all the way, or stop it where it is |
 //! | `silent [on\|off]` | silent running (toggle without an argument) |
 //! | `ping` | one active sonar ping along the view bearing |
 //! | `crew man\|rest <compartment>` | man a compartment / send its crew to the quarters (`bridge`, `radio`, `command`, `diesel`, `electric`, `bow-torpedo`, `bow-quarters`, `stern-quarters`, `stern-torpedo`, `deck-gun`, `flak`, `damage-control`) |
@@ -121,16 +121,20 @@ fn parse_order(s: &str) -> Result<Action> {
             None => Action::PeriscopeDepth,
             Some(dir) => {
                 let step = match dir.to_ascii_lowercase().as_str() {
-                    "up" => 1.0,
-                    "down" => -1.0,
-                    w => bail!("periscope: expected up or down, got `{w}`"),
+                    "up" => Some(1.0),
+                    "down" => Some(-1.0),
+                    "stop" => None,
+                    w => bail!("periscope: expected up, down or stop, got `{w}`"),
                 };
                 let scope = match words.next() {
                     None | Some("attack") => Scope::Attack,
                     Some("obs" | "observation") => Scope::Observation,
                     Some(w) => bail!("periscope: expected attack or obs, got `{w}`"),
                 };
-                Action::Periscope { scope, step }
+                match step {
+                    Some(step) => Action::Periscope { scope, step },
+                    None => Action::PeriscopeStop(scope),
+                }
             }
         },
         "crash" => Action::CrashDive,
@@ -348,7 +352,8 @@ mod tests {
 
     #[test]
     fn parses_periscope_orders() {
-        let s = parse("periscope; periscope up; periscope down obs").unwrap();
+        let s = parse("periscope; periscope up; periscope down obs; periscope stop").unwrap();
+        assert_eq!(s[3].action, Action::PeriscopeStop(Scope::Attack));
         assert_eq!(s[0].action, Action::PeriscopeDepth);
         assert_eq!(
             s[1].action,

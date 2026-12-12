@@ -936,7 +936,7 @@ fn can_listen(state: &SimState, player: Option<UnitId>) -> bool {
     };
     let body = &state.bodies[p.index()];
     let periscope = match &state.class_of(p).params {
-        ClassParams::Submarine(sp) => sp.depths.periscope - sp.depths.surface,
+        ClassParams::Submarine(sp) => sp.depths.reference_depth(sp.depths.periscope),
         _ => 0.0,
     };
     SubmarineParams::surfaced(body) || body.depth() <= periscope.max(0.0) + 1.0

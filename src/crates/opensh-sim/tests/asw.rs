@@ -902,10 +902,13 @@ fn active_sonar_holds_the_boat_inside_two_kilometres() {
 /// screw cavitates: louder than at the same speed deep.
 #[test]
 fn periscope_depth_exposes_the_boat_and_fast_is_loud() {
-    let periscope = SubmarineParams::default().depths.periscope;
-    let surface = SubmarineParams::default().depths.surface;
+    let depths = SubmarineParams::default().depths;
     let sighted = |deep: bool| {
-        let depth = if deep { 100.0 } else { periscope - surface };
+        let depth = if deep {
+            100.0
+        } else {
+            depths.reference_depth(depths.periscope)
+        };
         let mut w = World::new(at(30.0, 1200.0, depth), 90.0, 5.0 * KNOT, 0.0, Side::Allies);
         let (boat, escort) = (w.boat, w.escort);
         step(
@@ -941,10 +944,10 @@ fn periscope_depth_exposes_the_boat_and_fast_is_loud() {
     };
     println!(
         "noise at 7 kt: {:.3} at periscope depth, {:.3} at 100 m",
-        noise(periscope),
+        noise(depths.periscope),
         noise(100.0)
     );
-    assert!(noise(periscope) >= 1.9 * noise(100.0));
+    assert!(noise(depths.periscope) >= 1.9 * noise(100.0));
 }
 
 /// Going deep alone does not hide the boat: at 100 m and 5 kt the hydrophone hears it as

@@ -62,6 +62,10 @@ pub struct UnitClass {
 
 /// Kind-specific class parameters; each owned by its system module.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one per class, never per unit or per tick; the submarine's large parts are boxed"
+)]
 pub enum ClassParams {
     /// Surface ship.
     Ship(physics::ShipParams),

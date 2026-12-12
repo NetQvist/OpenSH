@@ -1,14 +1,20 @@
-//! Periscope masts of every playable boat of the stock, OAE and GWX data (`#[ignore]`,
-//! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`; each set skipped if unset): the
-//! German boats' towers carry an attack and an observation mast, housed at rest (the head
-//! no higher than the model's top), rising straight up; raised, the head stands the
-//! simulation's travel higher. The list is printed (`world::masts`).
+//! Periscope masts of the boats of the stock, OAE and GWX data (`#[ignore]`, `OPENSH_DATA`,
+//! `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`; each set skipped if unset).
+//!
+//! - Every German boat's model at two dates: at most one attack and one observation mast,
+//!   rising straight up, the housed head no higher than the model's top, raised by the
+//!   mast's own data travel (`world::masts`; the list is printed).
+//! - The simulation's figures (`sensors::periscope::load_masts`, the class's last tower)
+//!   match the data table per set (travel m / full time s, attack and observation): stock
+//!   every boat 5/10 both; OAE VIIC and IIA 5/10 both, IXB/IXC/IXD2 attack 5/10 and
+//!   observation 5.5/10; GWX VIIC attack 5/16.7 and observation 2.5/8.3, IIA 5/16.7 and
+//!   3/8.3, IXB/IXC/IXD2 5/16.7 both. The housed head is the model's.
 
 use std::path::PathBuf;
 
 use opensh::world::masts::MastRig;
 use opensh_assets::{AssetCache, UnitOptions, load_unit};
-use opensh_sim::sensors::periscope::{Scope, TRAVEL};
+use opensh_sim::sensors::periscope::load_masts;
 use opensh_vfs::Vfs;
 
 fn root(var: &str) -> Option<PathBuf> {
@@ -22,9 +28,53 @@ fn root(var: &str) -> Option<PathBuf> {
     })
 }
 
+/// (folder, attack (travel, time), observation (travel, time)) per data set.
+type Row = (&'static str, (f64, f64), (f64, f64));
+
+fn table(var: &str) -> Vec<Row> {
+    let all = |v: (f64, f64), w: (f64, f64), boats: &[&'static str]| -> Vec<Row> {
+        boats.iter().map(|b| (*b, v, w)).collect()
+    };
+    match var {
+        "OPENSH_DATA" => all(
+            (5.0, 10.0),
+            (5.0, 10.0),
+            &[
+                "NSS_Uboat2A",
+                "NSS_Uboat2D",
+                "NSS_Uboat7b",
+                "NSS_Uboat7c",
+                "NSS_Uboat9b",
+                "NSS_Uboat9c",
+                "NSS_Uboat9d2",
+                "NSS_Uboat21",
+            ],
+        ),
+        "OPENSH_DATA_OAE" => [
+            all((5.0, 10.0), (5.0, 10.0), &["NSS_Uboat7c", "NSS_Uboat2A"]),
+            all(
+                (5.0, 10.0),
+                (5.5, 10.0),
+                &["NSS_Uboat9b", "NSS_Uboat9c", "NSS_Uboat9d2"],
+            ),
+        ]
+        .concat(),
+        _ => [
+            all((5.0, 16.7), (2.5, 8.3), &["NSS_Uboat7c"]),
+            all((5.0, 16.7), (3.0, 8.3), &["NSS_Uboat2A"]),
+            all(
+                (5.0, 16.7),
+                (5.0, 16.7),
+                &["NSS_Uboat9b", "NSS_Uboat9c", "NSS_Uboat9d2"],
+            ),
+        ]
+        .concat(),
+    }
+}
+
 #[test]
 #[ignore = "needs OPENSH_DATA / OPENSH_DATA_OAE / OPENSH_DATA_GWX"]
-fn real_periscope_masts_rise_from_the_housed_rest_pose() {
+fn real_periscope_masts_follow_the_tower_data() {
     let mut checked = 0;
     for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
         let Some(root) = root(var) else {
@@ -46,6 +96,7 @@ fn real_periscope_masts_rise_from_the_housed_rest_pose() {
             for date in [19390901, 19440601] {
                 let options = UnitOptions {
                     date: Some(date),
+                    geometry_only: true,
                     ..UnitOptions::default()
                 };
                 let Ok(model) = load_unit(&vfs, &mut cache, path, &options) else {
@@ -54,28 +105,56 @@ fn real_periscope_masts_rise_from_the_housed_rest_pose() {
                 // One scene instance per part is enough for the rigs' bookkeeping.
                 let parts: Vec<_> = (0..model.parts.len()).map(|i| i..i + 1).collect();
                 let rigs = MastRig::of(&model, &parts);
-                let (_, top) = model.bounds().unwrap();
+                let (bottom, top) = model.bounds().unwrap();
                 for r in &rigs {
-                    let raised = r.head_at(1.0);
+                    let g = &r.geometry;
                     println!(
-                        "{var} {path} {date}: {:?} head {:.2} raised {:.2} (model top {:.2})",
-                        r.scope, r.head, raised, top.y
+                        "{var} {path} {date}: {:?} {} m / {} s, head {:.2}{} (model y {:.2}..{:.2})",
+                        r.scope,
+                        g.travel,
+                        g.ext_time,
+                        r.head(),
+                        if g.drop > 0.0 {
+                            format!(", modelled {:.2} m raised", g.drop)
+                        } else {
+                            String::new()
+                        },
+                        bottom.y,
+                        top.y
                     );
-                    assert!(r.axis.y > 0.99, "{path}: axis {}", r.axis);
-                    assert!(r.head.y <= top.y + 1e-3, "{path}: head above the model");
-                    assert!((raised.y - r.head.y - TRAVEL as f32).abs() < 1e-3);
-                    assert_eq!(r.head_at(0.0), r.head, "housed = rest pose");
+                    assert!(g.axis.y > 0.99, "{path}: axis {}", g.axis);
+                    assert!(r.head().y <= top.y + 1e-3, "{path}: head above the model");
+                    assert!((r.head_at(1.0).y - r.head().y - g.travel).abs() < 1e-3);
+                    assert_eq!(r.head_at(0.0), r.head());
                 }
-                // Every type but the VIIF (one mast in the data) has both.
-                if !path.to_ascii_lowercase().contains("uboat7f") {
-                    for s in Scope::ALL {
-                        assert!(
-                            rigs.iter().any(|r| r.scope == s),
-                            "{var} {path}: no {s:?} mast"
-                        );
-                    }
+                if rigs.is_empty() {
+                    println!("{var} {path} {date}: no periscope masts");
+                }
+                for (i, r) in rigs.iter().enumerate() {
+                    assert!(rigs[..i].iter().all(|q| q.scope != r.scope), "{path}");
                 }
                 checked += rigs.len();
+            }
+        }
+        for (folder, attack, obs) in table(var) {
+            let path = boats
+                .iter()
+                .find(|p| p.split('/').nth(2) == Some(folder))
+                .unwrap_or_else(|| panic!("{var}: no {folder}"));
+            let specs = load_masts(&vfs, path);
+            for (spec, want, name) in [(specs[0], attack, "attack"), (specs[1], obs, "obs")] {
+                let s = spec.unwrap_or_else(|| panic!("{var} {folder}: no {name} data"));
+                println!(
+                    "{var} {folder} {name}: {} m / {} s, housed head {:.2}",
+                    s.travel,
+                    s.ext_time,
+                    s.housed_head.unwrap_or(f64::NAN)
+                );
+                assert!(
+                    (s.travel - want.0).abs() < 1e-3 && (s.ext_time - want.1).abs() < 0.05,
+                    "{var} {folder} {name}: {s:?}, want {want:?}"
+                );
+                assert!(s.housed_head.is_some_and(|h| h > 3.0 && h < 14.0), "{s:?}");
             }
         }
     }

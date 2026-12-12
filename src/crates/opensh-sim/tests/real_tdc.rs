@@ -137,7 +137,10 @@ fn manual_attack(base: &SimState, seed: u64, errors: Errors) -> Attack {
     // careful captain approaches submerged and keeps the periscope up only briefly: it is
     // raised for each stadimeter fix and lowered between them.
     let (periscope, scope_body) = match &state.class_of(boat).params {
-        ClassParams::Submarine(p) => (p.depths.periscope, p.depths.periscope - p.depths.surface),
+        ClassParams::Submarine(p) => (
+            p.depths.periscope,
+            p.depths.reference_depth(p.depths.periscope),
+        ),
         _ => (11.0, 1.8),
     };
     state.bodies[boat.index()].position.y = -scope_body;

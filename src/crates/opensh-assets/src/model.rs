@@ -185,6 +185,24 @@ pub struct Turret {
     pub elevation_speed: f32,
 }
 
+/// A part that extends and retracts along its up axis: the `obj_Extensible` controller on
+/// a tower's periscope, aerial or radar mast node, or the one an `obj_Snorkel` embeds
+/// (`notes/formats/sim.md`, `obj_Extensible`; `dat.md`, "Periscope masts").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Extensible {
+    /// The node that moves, its subtree with it (index into [`Model::nodes`]).
+    pub node: usize,
+    /// The controller's `type` (0 attack periscope, 1 observation periscope, 3 aerial or
+    /// radar mast, 5 snorkel: our reading, `sim.md`).
+    pub kind: i32,
+    /// Full travel (m, `max_height`); 0: does not extend.
+    pub max_height: f32,
+    /// Time for the full travel (s, `ext_time`).
+    pub ext_time: f32,
+    /// From an `obj_Snorkel` controller.
+    pub snorkel: bool,
+}
+
 /// An engine-ready model.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
@@ -205,6 +223,8 @@ pub struct Model {
     /// Crew sockets (`DMY_Soclu…` nodes with their station graph or driver clip;
     /// [`crate::crew`]).
     pub crew_sockets: Vec<CrewSocket>,
+    /// Parts that extend: periscopes, masts, snorkel (`obj_Extensible`).
+    pub extensibles: Vec<Extensible>,
 }
 
 impl Model {
@@ -415,6 +435,8 @@ pub struct ModelBuilder<'a> {
     sources: HashMap<(String, ObjectId), usize>,
     /// Paint scheme for `cfg#TXR_…` materials (1-based).
     texture_variant: u32,
+    /// Resolve no textures ([`crate::UnitOptions::geometry_only`]).
+    geometry_only: bool,
     /// The first file added (the unit's own model) and its textured materials by stored
     /// diffuse grey and name: texture-less library materials take the host's texture
     /// (`dat.md`, "Material slots of mounted equipment").
@@ -445,6 +467,7 @@ impl<'a> ModelBuilder<'a> {
             pending: Vec::new(),
             sources: HashMap::new(),
             texture_variant: 1,
+            geometry_only: false,
             host: None,
             host_slots: Vec::new(),
             unmapped: HashMap::new(),
@@ -454,6 +477,11 @@ impl<'a> ModelBuilder<'a> {
     /// Paint scheme `n` (1-based) for `cfg#TXR_…` materials (default 1).
     pub fn set_texture_variant(&mut self, n: u32) {
         self.texture_variant = n.max(1);
+    }
+
+    /// Builds geometry only: no textures are resolved.
+    pub fn set_geometry_only(&mut self, on: bool) {
+        self.geometry_only = on;
     }
 
     /// The VFS used.
@@ -588,6 +616,13 @@ impl<'a> ModelBuilder<'a> {
     /// Adds a funnel (`unit` module).
     pub(crate) fn push_funnel(&mut self, funnel: Funnel) {
         self.model.funnels.push(funnel);
+    }
+
+    /// Adds an extensible part (`unit` module); a node already listed keeps its first.
+    pub(crate) fn push_extensible(&mut self, e: Extensible) {
+        if !self.model.extensibles.iter().any(|x| x.node == e.node) {
+            self.model.extensibles.push(e);
+        }
     }
 
     /// Adds a gun mount (`unit` module).
@@ -803,6 +838,7 @@ impl<'a> ModelBuilder<'a> {
             return i;
         }
         let base_texture = match &m.texture {
+            _ if self.geometry_only => None,
             Some(t) => self
                 .cache
                 .textures
@@ -812,6 +848,7 @@ impl<'a> ModelBuilder<'a> {
         };
         let light_map = scene
             .texture_maps_of(id)
+            .filter(|_| !self.geometry_only)
             .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
             .and_then(|t| {
                 self.cache.textures.resolve(
@@ -830,7 +867,7 @@ impl<'a> ModelBuilder<'a> {
             || is_slot_code(name, m.diffuse);
         let base_color = if base_texture.is_some() {
             Vec4::ONE
-        } else if wanted {
+        } else if wanted && !self.geometry_only {
             tracing::warn!(
                 "material {name:?} of {path}: texture {:?} not found; drawn mid-grey",
                 m.texture.as_ref().map_or(name, |t| t.name.as_str())

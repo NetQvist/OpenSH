@@ -319,8 +319,9 @@ pub(crate) fn pack_patches(u: &mut WakeUniforms, patches: &[Patch], camera: Vec3
     u.params[2] = n as f32;
 }
 
-/// Height of a hull-wash heap's quad per metre of rise of the water (the foam sprite fills
-/// about the lower 60 % of the quad).
+/// Height of a hull-wash heap's sheet above the sea per metre of rise of the water (the
+/// foam sprite fills about the lower 60 % of the sheet; the sheet's length along its lean
+/// is this over the lean's sine).
 const HEAP_SIZE: f32 = 1.5;
 /// Depth of a heap's lower edge under the sea surface (m): the soft-particle fade blends
 /// it into the water instead of a hard line.

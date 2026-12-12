@@ -437,7 +437,10 @@ from the data ("From the data").
   search for the reference point displaced onto the camera's `(x, z)`, 4 iterations). Per
   pixel, `eye_underwater(dir)` compares the pixel's point on the near plane with that
   height, so the screen splits along the waterline while the camera passes through it and
-  switches cleanly otherwise (no blend over time).
+  switches cleanly otherwise (no blend over time). The periscope stations use this as is:
+  their camera sits at the periscope head (`game.md` Cameras), so a head under the water
+  (scope rising, a wave over it, the boat below periscope depth) shows the under-water look
+  and a head at the surface the split waterline; the own boat is drawn in every optic.
 - **From the data** (`UnderwaterLook::from_fog`, called by `opensh_app::sea::WaterTables`):
   - extinction `c` = `EnvData.Underwater.Fog`'s third value read as 1/m (0.0121 in all
     sets, **Low**, `notes/formats/env.md`), the same in every channel: half the contrast is
@@ -470,8 +473,18 @@ from the data ("From the data").
 - **Surfaces under water** (`forward.wgsl`, `underwater_weight`, `water_environment`,
   `water_hemisphere`): below the mean sea level (blended in over the first 0.6 m) a
   surface's surroundings are the water, not the above-water sky and sea. Ambient light by
-  the normal runs from the water's glow below (`water_inscatter` looking down) to the sky
-  above (Snell's window carries the whole sky's light); the reflection is the sky inside
+  the normal (`water_hemisphere`): Snell's window carries the whole sky's light, so a
+  surface facing up gets the sky's ambient; the window's share of other orientations is
+  the irradiance of a uniform cone (half-angle 48.2°) on a tilted surface
+  (`window_share`, the horizon-clipped sphere-light form, Snyder 1996, history): about a
+  fifth of the upward value facing sideways, none facing more than 138° from the zenith;
+  the rest of the sphere is the water's glow (`water_inscatter` looking down). Before
+  (2026-12-12) a linear blend by the normal gave a vertical side half the sky's light,
+  and the GWX boats' hulls (one light-grey paint texture, sRGB mean about 130, over the
+  whole hull and saddle tanks) came out pale blue-white from below, brighter than
+  the water around them, while the stock boats' dark-green bottoms hid it; the side now
+  takes the water's dim blue and only the deck facing the window stays light
+  (`tools/local/game/gwxhull/`). The reflection is the sky inside
   the window (`cos θ > 0.666`, IOR 1.34, edge smoothed ±0.06) and the water's glow outside
   it (total internal reflection of the water below). Paint meets water, not air: its
   normal-incidence reflectance drops from 4 % to 0.3 % (`(1.5 − 1.34)² / (1.5 + 1.34)²`,
@@ -634,33 +647,45 @@ has none:
   nearest surface hulls within 1.5 km faster than 1 m/s): white water heaped against both
   sides, rising with speed to `H = 1.2 U²/2g` (the flow's stagnation height plus spray;
   0.4 m at 5 kn, 2.0 m at 11 kn, 3.6 m at 15 kn, at most half the beam), highest at
-  the stem, lower amidships, up again at the stern quarter. Per side a lane of heaps of
-  white water (quads stretched along the hull with the procedural foam sprite, dense along
-  the lower edge with a ragged crest; quad 1.5× the water's rise plus 0.3 m reaching under
-  the sea, at least 1.2× as long as the tallest heap, opacity 0.8, inner edge on the
-  waterline; heights 0.35–1 × the local rise and a whole spacing of jitter in place, so
-  side-on they merge into a ragged bank; they settle into the trail's flat foam 0.95–1.3 L
-  behind the stem) and one lane of low flat puffs over the inner half of
-  the foam band (denser and more opaque near the hull, a quarter of their size above the
-  sea so the soft-particle fade does not eat them; the band itself is the sea's foam: two
-  wide lanes of grey sheets floating over it once read as paper strips beside the hull),
+  the stem, lower amidships, up again at the stern quarter. Every heap and puff is a sheet
+  **fixed in the world** (`Particle::sheet`), spanned by its length along the hull and a
+  direction leaning outboard from its base on the waterline, so nothing about it moves or
+  turns when only the camera does. Per side a lane of heaps of white water (the procedural
+  foam sprite, dense along the base with a ragged crest; leaning 80° from the horizontal,
+  as tall as 1.5× the water's rise plus the 0.3 m its base reaches under the sea, at least
+  1.2× as long as the tallest heap, opacity 0.8, base on the waterline; heights 0.35–1 ×
+  the local rise and a whole spacing of jitter in place, so side-on they merge into a
+  ragged bank; they settle into the trail's flat foam 0.95–1.3 L behind the stem) and one
+  lane of low puffs lying on the inner half of the foam band (leaning about 17°, base just
+  under the sea, denser and more opaque near the hull; the band itself is the sea's foam:
+  two wide lanes of grey sheets floating over it once read as paper strips beside the hull),
   spaced `max(0.2 beam, 1.2 m)`, every puff's front edge behind the stem
   (`wash_hugs_the_hull_and_stays_behind_the_stem`), moving aft with the water for `1.6 L/U` (fading out
   `1.0 … 1.6 L` behind the stem, so the white water runs on into the trail) and sitting
   on the sea surface at their position (`ocean.surface_height`), plus a little spray at the
   stem. So a low casing goes awash from about standard speed and a high freeboard does not
   (observed by an agent playing the original stock game (2026-12-12), `wake.md`: the boat's deck dry at 5 kn, awash at 11 kn, in white water at 15 kn).
-  Stateless (emission slots), about 360 particles for the boat at 15 kn near the camera.
+  Stateless (emission slots), about 360 particles for the boat at 15 kn near the camera;
+  the same particles for any camera within full detail (`wash_sheets_are_fixed_in_the_world`).
   *Level of detail* (`wake::wash_detail`): full count within 180 m of the hull, then
-  `180 m / distance` of it (at least 20 %), each puff stretched along the hull over the
-  wider gap so the cover stays (`wash_thins_out_with_distance`). Seen along the hull
-  (from ahead or astern) heaps and puffs fade (edge-on fade 0.7 / 0.5), the sea's foam
-  band carries the wash there. Seen broadside from the waterline it is a bank, not a row
-  of upright streaks (`gpu_wash_seen_broadside_is_no_picket_fence`: per screen column the
-  rows the wash brightens above the waterline band, no column far taller than its
-  neighbours). Once every stretched quad came out shorter than it was wide (its
-  on-screen axis pointed backwards), and side-on the wash was a picket fence of thin grey
-  stakes 2–5 m tall along the hull and behind the stern.
+  `180 m / distance` of it (at least 20 %): emission does not change, a hash per puff
+  thins them out (fading over the cut) and the kept ones grow longer along the hull, both
+  continuously with distance (`wash_thins_out_with_distance`). A sheet fades as the view
+  turns edge-on to it (edge-on fade 0.6 heaps / 0.8 puffs): heaps seen from nearly
+  overhead on their own side, puffs from near the water; the sea's foam band carries the
+  wash there. Seen broadside from the waterline it is a bank, not a row of upright streaks
+  (`gpu_wash_seen_broadside_is_no_picket_fence`: per screen column the rows the wash
+  brightens above the waterline band, no column far taller than its neighbours). Seen
+  from a camera orbiting the hull it stays on the waterline
+  (`gpu_wash_stays_on_the_waterline_as_the_camera_orbits`: yaws ±40°, pitches 3–80°, a
+  dark box for the hull; white just outboard of the waterline, little on the sea 1.2–2 m
+  beyond it, nothing over the deck from above, nothing 14 m out). History: once every
+  stretched quad came out shorter than it was wide (its on-screen axis pointed
+  backwards), and side-on the wash was a picket fence of thin grey stakes 2–5 m tall;
+  then the heaps were quads facing the camera about an axis through a centre lifted above
+  the water, so they swung with the view: from above they lay out on the sea beside the
+  hull (13–23 of the orbit test's 24 sea points, now 0–6) and their dense edge flipped
+  sides.
 - *Real data* (`opensh-viewer` `tests/real_wake.rs`, `real_wake_strips`, `#[ignore]`):
   wake strips in stock 97 (70 `.val`, strip times 5–120 s, median 30 s), OAE 304 (2–400 s,
   median 60 s), GWX 270 (2–120 s, median 60 s); every strip names foam frames; `foam01`
@@ -698,13 +723,17 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   fragment reads the forward pass's depth (sample 0 with MSAA; stored only when particles
   are drawn), rebuilds the scene distance and fades over 0.35 × size; also fades near the
   camera. Premultiplied alpha with an occlusion share (1 = "over", 0 = additive).
-- **Stretched billboards** (tracers, falling stores, propeller wedges, hull wash): the quad
+- **World-fixed sheets** (hull wash): a quad spanned by `streak` (half-length, `v`) and
+  `sheet` (half-height, `u` from the base at `−sheet`), not turned towards the camera at
+  all; it fades as the view turns edge-on to it (`edge_fade`, `|n·view|` from 0.4 down to
+  0.08).
+- **Stretched billboards** (tracers, falling stores, propeller wedges): the quad
   runs along the particle's half-length axis and faces the camera around it, `size` wide;
   on screen it is at least as long as it is wide (`max(|axis| sin θ, size/2)` each way, θ
   between the axis and the line of sight; end-on a round dot). The sprite's `u` runs up
   across the quad, `v` along it. An optional edge-on fade (`Particle::edge_fade`, the
-  instance's `streak.w`) lowers the opacity as θ falls below about 35° (flat sheets of
-  white water, not tracers).
+  instance's `streak.w`) lowers the opacity as θ falls below about 35° (not used by
+  tracers).
 - Sprites: six procedural 128² layers (puff, spray, flame, bubbles, glow, foam) with mips,
   made at start-up; the first five can be replaced by data textures
   (`set_effect_sprite`, e.g. the data's shell splash for spray), the foam heap never is:
@@ -1077,6 +1106,39 @@ model loads.
   moving node with it (the gun cameras are children of the gun's body), so the eye rides
   the gun as it trains and elevates; the view direction stays the station's rest bearing
   plus the look, level, as observed by an agent playing the original stock game (2026-12-12) (`notes/observed/stations.md`, surfaced bridge, deck gun and flak).
+
+## Periscope masts
+
+The boats' attack and observation periscopes rise and lower on the model with the
+simulation's periscopes (game side, `opensh/src/world/masts.rs`; data: `notes/formats/dat.md`,
+"Periscope masts", and `sim.md`, `obj_Extensible`). The masts come from the conning tower's
+`obj_Extensible` controllers (`opensh_assets::masts::periscope_masts`: `type` 0 attack, 1
+observation, the travel `max_height` and the time `ext_time`), shared with the simulation so
+the drawn head, the periscope view and the sensors' exposure use the same figures.
+`MastRig::of` takes each mast's node subtree with its scene instances (the tube; on OAE/GWX
+towers also the rotating sleeve and the pennant line).
+
+- **Source**: `UnitView::periscopes` (every unit; the raised share 0..1 of each mast,
+  `sensors::periscope::Mast::extension`), the same share the periscope view and the sensors
+  use, moved by the simulation over the mast's `ext_time` (stock 10 s; GWX attack 16.7 s,
+  observation 8.3 s on the VIIC/II). A periscope can stop part way (`periscope stop`). AI
+  boats' masts move too.
+- **Pose**: the model's rest pose is the housed mast (in all three data sets the head sits at
+  the top of the tower's standard, at most 0.6 m above the rest of the tower; `real_masts`,
+  120 masts at two dates); `World::draw_list` lifts the instances by `share × max_height`
+  along the mast node's up axis (the per-node path of the propellers and guns). The one mast
+  modelled raised, the OAE/GWX VIIF's (4.6 m above its tower), is housed by lowering it to
+  the tower's top (`MastGeometry::drop`; a head over 1.5 m above the rest of its tower counts
+  as raised, *our threshold*). A ship broken in two keeps them at rest. Boats whose models
+  have no periscope controllers (XIV, XXIII) and the GWX VIIC/41 tower's missing attack mast
+  show nothing.
+- **Head**: `World::mast_head` gives the drawn head (model space) at the present share: the
+  housed head plus `share × max_height`, the same height above the reference point as the
+  simulation's `PeriscopeView::head_above_reference`.
+- Not moved: the snorkel (only the XXI's model carries one, `obj_Snorkel` with 5 m in 10 s;
+  the VII/IX snorkels mount as `SNK` equipment, which OpenSH does not draw, and the
+  simulation has no snorkel mast height) and the radar and aerial masts (`obj_Extensible`
+  `type` 3 with `max_height` 0: they do not rise).
 
 ## Gunfire and air combat
 

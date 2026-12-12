@@ -349,7 +349,9 @@ impl SensorState {
         self.positions.push(DVec3::ZERO);
         // Deepest reference-point depth with a raised periscope above water (submarines).
         let limit = match &class.params {
-            ClassParams::Submarine(p) => p.depths.periscope - p.depths.surface + PERISCOPE_MARGIN,
+            ClassParams::Submarine(p) => {
+                p.depths.reference_depth(p.depths.periscope) + PERISCOPE_MARGIN
+            }
             _ => 0.0,
         };
         self.periscopes.on_spawn(class, limit);

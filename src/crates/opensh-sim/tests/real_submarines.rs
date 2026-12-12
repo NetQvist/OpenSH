@@ -230,7 +230,7 @@ fn real_submarine_telegraph_speeds() {
                     if submerged {
                         orders.push(Order {
                             unit: id,
-                            command: Command::Depth(depth + p.depths.surface),
+                            command: Command::Depth(p.depths.keel_depth(depth)),
                         });
                     }
                     step(&mut s, &orders, &mut events);
@@ -260,4 +260,56 @@ fn real_submarine_telegraph_speeds() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The raised attack periscope at the data's periscope depth on the gauge, calm sea: the
+/// head above the water (m) for every boat with masts, per set, under the gauge datum
+/// (`Depths::reference_depth`: the reference point `SurfaceDepth` above the gauge's zero),
+/// and, for comparison, what a keel datum at the surfaced draught would give
+/// (`documentation/simulation.md`, "Depth datum"). Asserts only that the head clears the
+/// water (≥ 0.3 m): the owner's "only a little shows" (about 0.5–1.5 m) is not met by
+/// the drawn head and the data's full travel under either datum (stock VIIC 4.1 m / 3.1 m).
+#[test]
+#[ignore]
+fn real_periscope_head_at_periscope_depth() {
+    use opensh_sim::sensors::periscope::MastSpec;
+    let mut checked = 0;
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        for entry in catalog.entries() {
+            if entry.kind != UnitKind::Submarine {
+                continue;
+            }
+            let Ok(class) = catalog.load(&vfs, &entry.class_name) else {
+                continue;
+            };
+            let ClassParams::Submarine(p) = &class.params else {
+                continue;
+            };
+            let Some(attack) = p.masts[0] else {
+                println!("{label} {}: no attack mast", entry.class_name);
+                continue;
+            };
+            let d = &p.depths;
+            let raised = attack.head_above_reference(0.0, 1.0);
+            let above = raised - d.reference_depth(d.periscope);
+            let keel_datum = raised - (d.periscope - p.ship.hull.draught);
+            let obs = p.masts[1].map_or(f64::NAN, |m: MastSpec| {
+                m.head_above_reference(0.0, 1.0) - d.reference_depth(d.periscope)
+            });
+            println!(
+                "{label} {}: surface {:.1} periscope {:.1} draught {:.2}, attack head {:.2} \
+                 above the reference raised; above water at periscope depth {above:.2} m \
+                 (observation {obs:.2}; keel datum {keel_datum:.2})",
+                entry.class_name, d.surface, d.periscope, p.ship.hull.draught, raised
+            );
+            assert!(
+                above >= 0.3,
+                "{label} {}: head {above:.2} m",
+                entry.class_name
+            );
+            checked += 1;
+        }
+    }
+    println!("{checked} boats checked");
 }

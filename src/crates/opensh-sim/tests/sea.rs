@@ -335,9 +335,9 @@ fn periscope_dips_in_a_high_sea() {
     let dipped = |wind: f64| {
         let mut state = sea_state(wind, 180.0, 9);
         let p = viic();
-        let limit = p.depths.periscope - p.depths.surface + 0.5;
+        let limit = p.depths.reference_depth(p.depths.periscope) + 0.5;
         let mut body = at(0.0, 0.0);
-        body.position.y = -(p.depths.periscope - p.depths.surface);
+        body.position.y = -p.depths.reference_depth(p.depths.periscope);
         let id = spawn(
             &mut state,
             ClassParams::Submarine(p),

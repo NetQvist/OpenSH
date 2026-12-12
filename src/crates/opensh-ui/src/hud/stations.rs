@@ -988,45 +988,8 @@ impl UzoPage {
         let at = bg_at.unwrap_or(out.len());
         out.splice(at..at, reticle);
         // The bearing strip: the aim's bearing at its centre, black, fading to the ends.
-        if let (Some(look), Some(c)) = (model.optic_look, self.compass.and_then(place)) {
-            let found = out.iter().position(|cmd| {
-                matches!(cmd, DrawCmd::Image { dst, .. } if (dst.x - c.rect.x).abs() < 1.0
-                    && (dst.y - c.rect.y).abs() < 1.0)
-            });
-            if let Some(i) = found
-                && let DrawCmd::Image {
-                    texture, src, dst, ..
-                } = out[i]
-                && let Some(tex) = ui.textures.get(texture)
-            {
-                let full = tex.levels[0].width as f32;
-                let (sw, n) = (src.w.abs().max(1.0), 13);
-                let start = look.rem_euclid(360.0) / 360.0 * full - sw / 2.0;
-                let mut strip = Vec::new();
-                for j in 0..n {
-                    let (a, b) = (j as f32 / n as f32, (j + 1) as f32 / n as f32);
-                    let d = ((a + b) - 1.0).abs();
-                    let alpha = (1.0 - d * d).clamp(0.0, 1.0);
-                    let mut s0 = (start + a * sw).rem_euclid(full);
-                    let mut left = (b - a) * sw;
-                    let mut x = dst.x + a * dst.w;
-                    while left > 0.01 {
-                        let piece = left.min(full - s0);
-                        let w = piece / sw * dst.w;
-                        strip.push(DrawCmd::Image {
-                            texture,
-                            src: Rect::new(s0, src.y, piece, src.h),
-                            dst: Rect::new(x, dst.y, w, dst.h),
-                            tint: [0, 0, 0, (alpha * 255.0) as u8],
-                            clip: None,
-                        });
-                        x += w;
-                        left -= piece;
-                        s0 = 0.0;
-                    }
-                }
-                out.splice(i..=i, strip);
-            }
+        if let (Some(look), Some(id)) = (model.optic_look, self.compass) {
+            scroll_bearing_strip(ui, placed, id, look, StripInk::FadedBlack, out);
         }
         // Lock mark: a small green triangle, tip at the crosshair.
         if model.tdc.as_ref().is_some_and(|t| t.locked) {
@@ -1047,12 +1010,126 @@ impl UzoPage {
     }
 }
 
+/// How a scrolled bearing strip is inked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StripInk {
+    /// The layout's own tint (`Color`), unchanged along the strip.
+    Layout,
+    /// Black, fading out towards both ends (the stock UZO, observed).
+    FadedBlack,
+}
+
+/// Number of pieces the faded strip is cut into (each with its own alpha).
+const STRIP_FADE_PIECES: usize = 13;
+
+/// Replaces the layout's draw of bearing strip item `id` (a `Compass` static bitmap whose
+/// texture spans 0–360° from its left edge, wrapping; all three sets) by the strip scrolled
+/// so that `look` (degrees) sits at the item's centre.
+fn scroll_bearing_strip(
+    ui: &Ui,
+    placed: &[crate::state::Placed],
+    id: ItemId,
+    look: f32,
+    ink: StripInk,
+    out: &mut Vec<DrawCmd>,
+) {
+    let Some(c) = placed
+        .iter()
+        .rev()
+        .find(|p| ui.tree.layout.items[p.node].id == id)
+    else {
+        return;
+    };
+    let found = out.iter().position(|cmd| {
+        matches!(cmd, DrawCmd::Image { dst, .. } if (dst.x - c.rect.x).abs() < 1.0
+            && (dst.y - c.rect.y).abs() < 1.0)
+    });
+    let Some(i) = found else {
+        return;
+    };
+    let DrawCmd::Image {
+        texture,
+        src,
+        dst,
+        tint,
+        clip,
+    } = out[i]
+    else {
+        return;
+    };
+    let Some(tex) = ui.textures.get(texture) else {
+        return;
+    };
+    let full = tex.levels[0].width as f32;
+    let parts = match ink {
+        StripInk::Layout => 1,
+        StripInk::FadedBlack => STRIP_FADE_PIECES,
+    };
+    let strip = bearing_strip_pieces(full, src, dst, look, parts)
+        .into_iter()
+        .map(|(src, dst, (a, b))| DrawCmd::Image {
+            texture,
+            src,
+            dst,
+            tint: match ink {
+                StripInk::Layout => tint,
+                StripInk::FadedBlack => {
+                    let d = ((a + b) - 1.0).abs();
+                    [0, 0, 0, ((1.0 - d * d).clamp(0.0, 1.0) * 255.0) as u8]
+                }
+            },
+            clip,
+        })
+        .collect::<Vec<_>>();
+    out.splice(i..=i, strip);
+}
+
+/// The pieces (source texels, screen rectangle, the fractions `a..b` of the strip they
+/// belong to) that draw a wrapping 360° strip of `full` texels into `dst` with `look`
+/// (degrees) at the centre; `src` is the layout's window (its width is the span shown, its
+/// rows are kept). The strip is cut into `parts` equal parts (for an ink that varies
+/// along it), each split again where the texture wraps.
+fn bearing_strip_pieces(
+    full: f32,
+    src: Rect,
+    dst: Rect,
+    look: f32,
+    parts: usize,
+) -> Vec<(Rect, Rect, (f32, f32))> {
+    let full = full.max(1.0);
+    let sw = src.w.abs().max(1.0);
+    let n = parts.max(1);
+    let start = look.rem_euclid(360.0) / 360.0 * full - sw / 2.0;
+    let mut pieces = Vec::new();
+    for j in 0..n {
+        let (a, b) = (j as f32 / n as f32, (j + 1) as f32 / n as f32);
+        let mut s0 = (start + a * sw).rem_euclid(full);
+        let mut left = (b - a) * sw;
+        let mut x = dst.x + a * dst.w;
+        while left > 0.01 {
+            let piece = left.min(full - s0);
+            let w = piece / sw * dst.w;
+            pieces.push((
+                Rect::new(s0, src.y, piece, src.h),
+                Rect::new(x, dst.y, w, dst.h),
+                (a, b),
+            ));
+            x += w;
+            left -= piece;
+            s0 = 0.0;
+        }
+    }
+    pieces
+}
+
 /// One station's pages and bound items.
 #[derive(Debug, Default)]
 pub(crate) struct StationView {
     pub pages: Vec<NodeIndex>,
     optic: Option<Optic>,
     uzo: Option<UzoPage>,
+    /// The optic page's bearing strip (`Compass`) when the UZO's own look does not draw it.
+    bearing_strip: Option<ItemId>,
     guns: Vec<GunPage>,
     tdc: Option<Tdc>,
     attack_map: Option<AttackMap>,
@@ -1096,6 +1173,12 @@ impl StationView {
                     v.optic = Some(Optic::bind(&ui.vfs, tree, p, hot));
                     if name == "page uzo" {
                         v.uzo = UzoPage::bind(tree, p);
+                    }
+                    // Every set's optic pages carry a `Compass` strip (stock, OAE, GWX);
+                    // the stock UZO draws its own (black, faded), the others scroll it
+                    // in the layout's colour.
+                    if v.uzo.is_none() {
+                        v.bearing_strip = find::id(tree, p, "Compass");
                     }
                 }
                 "page tdc" => v.tdc = Some(Tdc::bind(tree, p, hot)),
@@ -1222,7 +1305,7 @@ impl StationView {
     }
 
     /// What the engine draws over the layout: the UZO's reticle, bearing strip and lock
-    /// mark; the gun pages' loading bar, counts and the deck gun's aim mark (`screen`: the
+    /// mark; the other optic pages' bearing strips scrolled to the look; the gun pages' loading bar, counts and the deck gun's aim mark (`screen`: the
     /// screen's size).
     pub fn engine_overlay(
         &self,
@@ -1234,6 +1317,9 @@ impl StationView {
     ) {
         if let Some(u) = &self.uzo {
             u.overlay(ui, placed, model, out);
+        }
+        if let (Some(id), Some(look)) = (self.bearing_strip, model.optic_look) {
+            scroll_bearing_strip(ui, placed, id, look, StripInk::Layout, out);
         }
         let Some(gun) = model.gun.as_ref() else {
             return;
@@ -1403,5 +1489,47 @@ mod tests {
         assert_eq!(interpolate(&p, 7.0), Some(130.5));
         assert!(interpolate(&p, 2.0).unwrap() < 33.0, "extrapolated");
         assert!(calibration("Gradation").is_empty());
+    }
+
+    /// The bearing strip follows the look: the centre of the shown window is the look's
+    /// texel on a 0–360° strip, and the window wraps past 360° into 0°.
+    #[test]
+    fn bearing_strip_scrolls_to_the_look() {
+        // A 1024-texel strip shown 180 texels wide (stock attack periscope) at 2× scale.
+        let src = Rect::new(0.0, 0.0, 180.0, 16.0);
+        let dst = Rect::new(546.0, 136.0, 360.0, 32.0);
+        let centre_deg = |pieces: &[(Rect, Rect, (f32, f32))]| {
+            // The texel under the screen centre, as degrees.
+            let cx = dst.x + dst.w / 2.0;
+            let (s, d, _) = pieces
+                .iter()
+                .find(|(_, d, _)| d.x <= cx && cx <= d.x + d.w)
+                .expect("a piece under the centre");
+            (s.x + (cx - d.x) / d.w * s.w) / 1024.0 * 360.0
+        };
+        for look in [0.0_f32, 45.0, 170.0, 300.0] {
+            let p = bearing_strip_pieces(1024.0, src, dst, look, 1);
+            let got = centre_deg(&p);
+            let err = (got - look + 540.0).rem_euclid(360.0) - 180.0;
+            assert!(err.abs() < 0.1, "look {look}: centre at {got}");
+            let width: f32 = p.iter().map(|(_, d, _)| d.w).sum();
+            assert!((width - dst.w).abs() < 0.01, "covers the item");
+            assert!(p.iter().all(|(s, _, _)| s.x >= 0.0 && s.x + s.w <= 1024.01));
+        }
+        // At 0° the window straddles the wrap: two pieces, the right end of the texture
+        // then its left end.
+        let p = bearing_strip_pieces(1024.0, src, dst, 0.0, 1);
+        assert_eq!(p.len(), 2);
+        assert!((p[0].0.x - (1024.0 - 90.0)).abs() < 0.01);
+        assert!(p[1].0.x.abs() < 0.01);
+        // At 170° one piece, not the texture's start (the bug: a static 0–60° window).
+        let p = bearing_strip_pieces(1024.0, src, dst, 170.0, 1);
+        assert_eq!(p.len(), 1);
+        assert!(p[0].0.x > 300.0);
+        // The faded ink cuts it into parts, each knowing its share of the strip.
+        let p = bearing_strip_pieces(1024.0, src, dst, 170.0, STRIP_FADE_PIECES);
+        assert_eq!(p.len(), STRIP_FADE_PIECES);
+        assert_eq!(p[0].2.0, 0.0);
+        assert_eq!(p[STRIP_FADE_PIECES - 1].2.1, 1.0);
     }
 }

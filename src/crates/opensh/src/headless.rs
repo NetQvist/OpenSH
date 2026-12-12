@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use opensh_render::{ContextOptions, FrameDesc, Renderer, RendererOptions, RgbaImage};
-use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::{SimEvent, Snapshot};
 use opensh_ui::gpu::GpuUi;
 use opensh_ui::hud::{OrdersModel, Station};
@@ -112,22 +111,21 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let mut view = start_view(args)?;
     view.optic_radius = crate::periscope::optic_radius(args.width, args.height);
     // A run that looks through a periscope starts with it raised (a screenshot shows the
-    // view; a script can still lower it: `periscope down`).
+    // view; a script can still lower it: `periscope down`) and raises it again whenever the
+    // data set's periscope speed limit lowered it and the boat is slow enough again
+    // (`Session::station_scope`).
     let start_mode = args
         .station
         .as_deref()
         .and_then(crate::game_hud::parse_station)
         .and_then(crate::game_hud::station_view)
         .map_or(view.mode, |(mode, _)| mode);
-    if let (Some(boat), true) = (session.state.player(), start_mode.periscope()) {
-        let scope = match start_mode {
-            crate::view::ViewMode::ObsPeriscope => Scope::Observation,
-            _ => Scope::Attack,
-        };
-        session.state.sensors.periscopes.set(boat, scope, 1.0);
+    if start_mode.periscope() {
+        session.station_scope = Some(crate::session::periscope_scope(start_mode));
+        session.raise_station_scope(&[], true);
     }
     if let Some(p) = Snapshot::capture(&session.state).player {
-        view.periscope_height = crate::session::periscope_eye_height(&p);
+        view.periscope_height = crate::session::periscope_camera_height(&p, start_mode);
     }
     let output = crate::cli::audio_output(args, true)?;
     let mut sound = crate::memory::with_tag(crate::memory::Tag::SOUND, || {
@@ -346,6 +344,13 @@ fn screenshot(
     };
     if let Some(p) = &snap.player {
         view.periscope_height = crate::session::periscope_camera_height(p, view.mode);
+        // The optic looks from its scope's drawn head (`World::mast_head`).
+        let scope = crate::session::periscope_scope(view.mode);
+        view.periscope_eye = snap
+            .units
+            .get(p.id.index())
+            .and_then(|u| world.mast_head(u, scope))
+            .map(|h| h.as_dvec3());
     }
     if let Some(boat) = snap
         .player

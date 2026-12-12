@@ -16,6 +16,11 @@
 //! (in the library file's same-stem `.sim`, or in the `.dat` itself when it has none) and
 //! from the unit's own `.sim`: its `obj_Turret` names the training and elevating nodes and
 //! gives their limits (`dat.md`, "Gun mounts").
+//!
+//! Extensible parts ([`Extensible`]: periscopes, aerial and radar masts, the snorkel) come
+//! from the `obj_Extensible` and `obj_Snorkel` controllers in the same-stem `.sim` of the
+//! unit and of every mounted file (a conning tower's `.sim` holds its masts'; `dat.md`,
+//! "Periscope masts").
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,7 +33,7 @@ use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
 use crate::AssetError;
-use crate::model::{AssetCache, Funnel, Model, ModelBuilder, Turret};
+use crate::model::{AssetCache, Extensible, Funnel, Model, ModelBuilder, Turret};
 
 /// The controller class of a gun mount (`notes/formats/sim.md`, `wpn_Cannon`).
 const CANNON_CLASS: &str = "wpn_Cannon";
@@ -50,6 +55,9 @@ pub struct UnitOptions {
     /// (`dat.md`, "Paint-scheme textures"); `None` = 1. A scheme the unit lacks falls back
     /// to 1.
     pub texture_variant: Option<u32>,
+    /// Geometry only: no textures are resolved or decoded (the simulation reading mast
+    /// heights; materials keep their colours).
+    pub geometry_only: bool,
 }
 
 /// One usable `[Equipment N]` entry.
@@ -169,10 +177,13 @@ pub fn load_unit(
 ) -> Result<Model, AssetError> {
     let mut b = ModelBuilder::new(vfs, cache);
     b.set_texture_variant(options.texture_variant.unwrap_or(1));
-    b.add_file(dat_path, Mat4::IDENTITY)?;
+    b.set_geometry_only(options.geometry_only);
+    let lift = waterline_lift(&*b.scene(dat_path)?);
+    b.add_file(dat_path, Mat4::from_translation(Vec3::NEG_Y * lift))?;
     let stem = dat_path.rsplit_once('.').map_or(dat_path, |(s, _)| s);
     add_funnels(&mut b, dat_path, &format!("{stem}.sim"));
     add_own_turrets(&mut b, dat_path, &format!("{stem}.sim"));
+    add_extensibles(&mut b, dat_path);
     let eqp_path = format!("{stem}.eqp");
     if !vfs.exists(&eqp_path) {
         return Ok(b.finish());
@@ -207,6 +218,28 @@ pub fn load_unit(
         tracing::debug!("{eqp_path}: no mount point for {} ({})", e.node, e.link);
     }
     Ok(b.finish())
+}
+
+/// How far (m) a unit file's model stands above its waterline: the height of its hull's
+/// wake node (a `…ShipWake…` child of a root, the wake emitter at the waterline) when that
+/// is above the file's origin, else 0 (`dat.md`, "The waterline"). The type II hulls carry
+/// theirs 8.1 m up (their roots stand 7.3–8.1 m up), the XXI's 1.7 m (stock) / 2.4 m (OAE,
+/// GWX); every other boat's and ship's within 0.1 m above the origin or below it.
+pub fn waterline_lift(scene: &Scene) -> f32 {
+    scene
+        .roots()
+        .find_map(|root| {
+            let at = crate::frame::local_transform(root.translation, root.rotation);
+            scene
+                .children(root.id)
+                .find(|c| {
+                    scene
+                        .name(c.id)
+                        .is_some_and(|n| n.to_ascii_lowercase().contains("shipwake"))
+                })
+                .map(|c| at.transform_point3(crate::frame::point(c.translation)).y)
+        })
+        .map_or(0.0, |y| y.max(0.0))
 }
 
 /// The library index, built on first use.
@@ -287,7 +320,9 @@ fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), 
         } else {
             format!("{link}.dat")
         };
-        return b.mount_file(&path, mount).map_err(|e| e.to_string());
+        b.mount_file(&path, mount).map_err(|e| e.to_string())?;
+        add_extensibles(b, &path);
+        return Ok(());
     }
     let index = library(b);
     match index.find(link).cloned() {
@@ -295,6 +330,7 @@ fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), 
             b.mount_node(&path, node, mount)
                 .map_err(|e| e.to_string())?;
             add_library_turret(b, &path, node);
+            add_extensibles(b, &path);
             Ok(())
         }
         None => Err(format!("link {link} not found in data/Library")),
@@ -328,6 +364,52 @@ fn add_library_turret(b: &mut ModelBuilder<'_>, path: &str, node: ObjectId) {
     let end = b.model().nodes.len();
     if let Some(t) = turret_of(b.model(), c, &name, root, root..end) {
         b.push_turret(t);
+    }
+}
+
+/// Adds the extensible parts of the `obj_Extensible` / `obj_Snorkel` controllers in the
+/// same-stem `.sim` of `path` (else in `path` itself) whose targets are nodes of the model.
+fn add_extensibles(b: &mut ModelBuilder<'_>, path: &str) {
+    let stem = path.rsplit_once('.').map_or(path, |(s, _)| s);
+    let sim = format!("{stem}.sim");
+    let holder = if b.vfs().exists(&sim) {
+        sim
+    } else {
+        path.to_string()
+    };
+    let Ok(scene) = b.scene(&holder) else {
+        return;
+    };
+    for c in &scene.controllers {
+        let snorkel = c.class.eq_ignore_ascii_case("obj_Snorkel");
+        if !snorkel && !c.class.eq_ignore_ascii_case("obj_Extensible") {
+            continue;
+        }
+        let Some(node) = b.node_from(path, c.target) else {
+            continue;
+        };
+        let Ok(body) = controllers::decode(c) else {
+            tracing::debug!("{holder}: undecodable {}", c.class);
+            continue;
+        };
+        let Some(t) = body.tree() else { continue };
+        let prefix = if snorkel { "obj_Extensible." } else { "" };
+        let get = |k: &str| t.get(&format!("{prefix}{k}"));
+        let (Some(kind), Some(max_height), Some(ext_time)) = (
+            get("type").and_then(Value::as_i32),
+            get("max_height").and_then(Value::as_f32),
+            get("ext_time").and_then(Value::as_f32),
+        ) else {
+            tracing::debug!("{holder}: {} without its values", c.class);
+            continue;
+        };
+        b.push_extensible(Extensible {
+            node,
+            kind,
+            max_height,
+            ext_time,
+            snorkel,
+        });
     }
 }
 

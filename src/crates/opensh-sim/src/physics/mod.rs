@@ -335,10 +335,9 @@ impl PhysicsState {
 
 impl SubmarineParams {
     /// Keel depth (what the depth gauge shows) of a boat whose reference point is at
-    /// `body`: the reference point is at sea level when surfaced, where the keel is at
-    /// [`Depths::surface`].
+    /// `body` ([`Depths::keel_depth`]).
     pub fn keel_depth(&self, body: &Body) -> f64 {
-        body.depth() + self.depths.surface
+        self.depths.keel_depth(body.depth())
     }
 
     /// True if the boat at `body` is on the surface (diesel propulsion).
@@ -516,7 +515,11 @@ fn execute_order(state: &mut SimState, order: Order) {
     let moves = |depth: f64| {
         sub.as_ref().is_some_and(|p| {
             let to = depth.clamp(p.depths.surface, p.depths.max);
-            (to - p.keel_depth(&body)).abs() > model::DEPTH_REACHED
+            if p.depths.surfaces(to) {
+                !SubmarineParams::surfaced(&body)
+            } else {
+                (to - p.keel_depth(&body)).abs() > model::DEPTH_REACHED
+            }
         })
     };
     let row = &mut state.physics.rows[order.unit.index()];
@@ -623,11 +626,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     row.depth_pending = false;
                     if player {
                         let depth = row.helm.ordered_depth.clamp(p.depths.surface, p.depths.max);
-                        let depth = if depth <= p.depths.surface {
-                            0.0
-                        } else {
-                            depth
-                        };
+                        let depth = if p.depths.surfaces(depth) { 0.0 } else { depth };
                         events.push(
                             AttentionReason::DepthReached { depth }
                                 .event_with(state.tick, &state.tuning.attention),
@@ -693,7 +692,7 @@ impl WaveSea {
 /// True when the boat is at its ordered depth (surfaced for an order to the surface).
 fn depth_reached(p: &SubmarineParams, row: &Row, body: &Body) -> bool {
     let to = row.helm.ordered_depth.clamp(p.depths.surface, p.depths.max);
-    if to <= p.depths.surface {
+    if p.depths.surfaces(to) {
         SubmarineParams::surfaced(body)
     } else {
         (p.keel_depth(body) - to).abs() < model::DEPTH_REACHED
@@ -1035,7 +1034,7 @@ fn step_snorkel(
     let view = row.waves.view();
     let head = body.position.y
         + view.pose.heave
-        + (p.depths.snorkel - p.depths.surface)
+        + p.depths.reference_depth(p.depths.snorkel)
         + vertical::SNORKEL_HEAD;
     let water = if view.active { view.surface } else { 0.0 };
     if water > head {
@@ -1077,8 +1076,13 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     } else {
         row.helm.ordered_depth
     };
-    let target = ordered.clamp(p.depths.surface, p.depths.max) - p.depths.surface;
-    let surfacing = target <= 0.0;
+    let to = ordered.clamp(p.depths.surface, p.depths.max);
+    let surfacing = p.depths.surfaces(to);
+    let target = if surfacing {
+        0.0
+    } else {
+        p.depths.reference_depth(to).max(0.0)
+    };
     let diving = hurt.diving.max(0.0);
     // Surfacing: the helmsman comes up on the planes and blows near the surface (or at
     // once when the planes cannot lift her: too slow, or sinking).
