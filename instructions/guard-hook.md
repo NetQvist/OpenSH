@@ -17,33 +17,25 @@ changing the hook itself: `tools.md`.
   can be improved. Never rephrase a *write* to get past it.
 
 ## Reading the data
-- Read the data only through `cargo run` / `cargo test`, run from `src/` (the hook must see
-  the command): never start a built binary from `target/` with a data path, never run a copied
-  binary or a scratch script on it. Several screenshots = several `cargo run` calls. A one-off
-  probe goes into a temporary `#[ignore]` test, deleted when done. Example: unit parameters
-  from the data with `cargo run --release -p opensh-sim --example units -- ../assets/stock [filter]`.
-  *(Open conflict, owner to decide: `format-analysis.md`, "Tooling", still allows inline
-  Python and `xxd`/`od`/`head` for reading `assets/`.)*
-- Spell every data path out literally in the command (no shell variables, `$(...)` or
-  `${...}` around it).
-- Batch surveys over the data are real-data tests (`#[ignore]`, `real_*`, `testing.md`), not
-  shell loops: the hook cannot resolve `$(...)` in a redirect target and assumes the worst.
-  Literal redirect targets are fine.
-- For checks over the data, first make a read-only listing into the scratchpad, then let a
-  script read only that listing.
-- PDFs: `pdftotext <protected pdf> <out>` is allowed when `<out>` is outside the protected
-  roots or `-` (stdout). Always name the output: without it, pdftotext writes the `.txt` next
-  to the PDF, so the hook blocks it. Loops are fine when the variables are literal in the
-  command (`S=...; for f in a b; do pdftotext "$D/$f.pdf" "$S/$f.txt"; done`); a value the hook
-  cannot resolve (`$(...)`, `read f`) makes the output path unknown, so it is refused.
+- The data is there to be read: any read-only way is fine (owner's decision, 2026-12-12).
+  Read/Grep/Glob, inline Python (`python - <<'EOF' … EOF`, `python -c`), `xxd`/`od`/`head`,
+  `cargo run` / `cargo test` and our own `--dump` tools are all allowed. What is forbidden is
+  changing it: never write, move, delete or create anything there (`assets.md`).
+- The hook has to see that a command only reads. It cannot look inside a saved script or a
+  built binary, so a saved script or a binary started directly from `target/` (or a copy)
+  that takes a protected path is blocked. Use inline code, `cargo run`/`cargo test` from
+  `src/`, or a saved script that reads a read-only listing (below) instead.
+- Repeated surveys or probes worth keeping belong in our Rust tools or real-data tests; a
+  one-off probe can be a temporary `#[ignore]` test, deleted when done. Example: unit
+  parameters with `cargo run --release -p opensh-sim --example units -- ../assets/stock [filter]`.
 
 ## Commands and edits near protected names
 - Write file lists out instead of `$(...)` (e.g. `rustfmt` over touched files); use Grep
   instead of loops over `${...}` file names.
 - Edit doc text that names a data variable or `assets/` with the Edit tool, or with a
   scratchpad script that takes the file as an argument: an inline script whose text names a
-  protected path is blocked as "writes files" even when it only reads. For reading, use
-  Grep/Read or our own `--dump` tools, not inline Python.
+  protected path in a write position is blocked as "writes files" even when it only reads.
+  For reading such files, Grep/Read is simplest.
 - If a commit message mentions a protected folder name (e.g. the word for the data folder),
   the hook may read it as a path and block a heredoc commit: write the message to a file in
   `tools/local/` and use `git commit -F <file>`, then delete the file.

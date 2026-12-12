@@ -28,8 +28,7 @@ How to learn the original's file formats clean-room (`clean-room.md`). Results g
 ## Tooling
 - `assets/` is read-only (`assets.md`). Read it with inline Python (`python - <<'EOF' … EOF` or
   `python -c`) or `xxd`/`od`/`head`; the guard hook blocks saved scripts that take protected
-  paths, and anything that writes there. *(Open conflict, owner to decide: `guard-hook.md`,
-  "Reading the data", allows reading the data only through `cargo run` / `cargo test`.)*
+  paths, and anything that writes there (`guard-hook.md`, "Reading the data").
 - Write outputs to `tools/local/analysis/<topic>/` (durable, gitignored; the session
   scratchpad can disappear mid-task), never into the repo.
 - Python packages for analysis (e.g. PyMuPDF for rendering/JPG) live in the gitignored venv
