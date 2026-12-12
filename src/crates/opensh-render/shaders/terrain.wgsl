@@ -153,18 +153,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let micro = layer(d, uv * MICRO_REPEATS, g * MICRO_REPEATS) * terrain.rules.w;
         albedo *= mix(vec3<f32>(1.0), micro, 0.5 * micro_w);
     }
-    // Wet ground just above the waterline is darker.
-    albedo *= mix(0.6, 1.0, clamp(height, 0.0, 1.0));
+    // Wet ground just above the waterline is darker; so is ground in the rain.
+    albedo *= mix(0.6, 1.0, clamp(height, 0.0, 1.0)) * (1.0 - 0.4 * wx_wetness(n));
     albedo = clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0));
 
     let v = -in.rel / dist;
     let l = frame.sun_dir.xyz;
     let n_dot_l = max(dot(n, l), 0.0);
     var shadow = 1.0;
+    let world_pos = frame.camera_pos.xyz + in.rel;
     if n_dot_l > 0.0 {
-        shadow = sun_shadow(frame.camera_pos.xyz + in.rel, n, n_dot_l);
+        shadow = sun_shadow(world_pos, n, n_dot_l) * wx_cloud_shadow(world_pos, l);
     }
-    let direct = albedo / PI * frame.sun_color.rgb * n_dot_l * shadow;
+    // Sun (shadowed by the cloud deck too) and moon.
+    let direct = albedo / PI * (frame.sun_color.rgb * n_dot_l * shadow + wx_moon_irradiance(world_pos, n));
     let ambient = albedo * hemisphere(n.y);
     var color = direct + ambient;
 
@@ -184,5 +186,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let s = integrate_scattering(r0, dir.y, l.y, dot(dir, l), dist, AERIAL_STEPS);
         color = color * s.through + s.light * frame.sun_illuminance.rgb;
     }
-    return vec4<f32>(color, 1.0);
+    // Weather fog (weather.wgsl).
+    return vec4<f32>(wx_fog_ray(color, -v, dist), 1.0);
 }

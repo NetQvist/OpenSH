@@ -31,6 +31,44 @@ struct Frame {
     // Water (see "Water" below): x: local y of the wavy surface above the camera, y: 1 = a
     // sea is drawn, z: mean sea level, w: camera near-plane distance.
     water: vec4<f32>,
+    // Weather and the night sky (weather.wgsl; src/weather.rs `WeatherUniforms`).
+    weather: Weather,
+};
+
+// Weather block of the frame (src/weather.rs `WeatherUniforms`, field by field).
+struct Weather {
+    // Extinction at sea level (1/m) and scale height (m): x, y fog/haze; z, w precipitation.
+    fog: vec4<f32>,
+    // x, y: spray extinction and height; z: 1 = weather on.
+    fog2: vec4<f32>,
+    // rgb: isotropic in-scattered radiance of the fog; w: sun share for forward scattering.
+    fog_light: vec4<f32>,
+    // Cover, base (m), optical depth, overcast blend.
+    clouds: vec4<f32>,
+    // xy: map offset (tiles), z: 1 / tile size, w: 1 = clouds drawn.
+    cloud_map: vec4<f32>,
+    // xy: macro offset, z: mean sun transmittance of the deck.
+    cloud_map2: vec4<f32>,
+    // rgb: irradiance on the deck's top.
+    cloud_light: vec4<f32>,
+    // rgb: direct sun at the deck.
+    cloud_sun: vec4<f32>,
+    // xyz: towards the moon; w: cos of its disc radius (0 = no moon).
+    moon_dir: vec4<f32>,
+    // rgb: moonlight at the ground; w: radiance of the full disc.
+    moon_light: vec4<f32>,
+    // rgb: mean moonlit sky radiance; w: moon illuminance above the air.
+    moon_sky: vec4<f32>,
+    // Celestial -> world rotation columns; stars_x.w: star brightness (0 = off).
+    stars_x: vec4<f32>,
+    stars_y: vec4<f32>,
+    stars_z: vec4<f32>,
+    // rgb: moonless night sky radiance.
+    night_sky: vec4<f32>,
+    // Kind (0 none, 1 rain, 2 snow), intensity, wetness, clock (s).
+    precip: vec4<f32>,
+    // xyz: wind velocity (m/s); w: rain ripple strength.
+    wind: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
@@ -142,7 +180,8 @@ fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
     // Downwelling light just below the surface: the sun's and the sky's, less what the
     // surface reflects (a few per cent).
     let sun_up = max(frame.sun_dir.y, 0.0);
-    let e_sun = frame.sun_color.rgb * sun_up * 0.97;
+    // (Under a cloud deck: its mean transmittance.)
+    let e_sun = frame.sun_color.rgb * sun_up * 0.97 * frame.weather.cloud_map2.z;
     let e_sky = 3.14159265 * frame.sky_color.rgb * 0.93;
     // Strongly forward scattering: brighter looking up towards the refracted sun.
     let towards = max(dot(dir, -water_sun_dir()), 0.0);

@@ -1,11 +1,14 @@
 //! The frame's render passes (`documentation/rendering.md`, "Frame and passes"). Each pass
 //! owns its bind-group layouts and pipelines and records itself from a [`PassContext`].
 
-/// `frame.wgsl` followed by shader files in order (WGSL has no includes).
+/// `frame.wgsl` and `weather.wgsl` followed by shader files in order (WGSL has no
+/// includes).
 macro_rules! with_frame {
     ($($file:literal),+) => {
         concat!(
             include_str!("../../shaders/frame.wgsl"),
+            "\n",
+            include_str!("../../shaders/weather.wgsl"),
             $("\n", include_str!(concat!("../../shaders/", $file))),+
         )
     };
@@ -16,6 +19,7 @@ pub(crate) mod effects;
 pub(crate) mod exposure;
 pub(crate) mod forward;
 pub(crate) mod ocean;
+pub(crate) mod precip;
 pub(crate) mod shadow;
 pub(crate) mod terrain;
 pub(crate) mod tonemap;

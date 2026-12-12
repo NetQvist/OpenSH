@@ -28,6 +28,7 @@ use crate::pass::effects::EffectsPass;
 use crate::pass::exposure::ExposurePass;
 use crate::pass::forward::ForwardPass;
 use crate::pass::ocean::OceanPass;
+use crate::pass::precip::PrecipPass;
 use crate::pass::shadow::ShadowPass;
 use crate::pass::terrain::TerrainPass;
 use crate::pass::tonemap::{TonemapInputs, TonemapPass};
@@ -43,6 +44,7 @@ use crate::surface::WindowSurface;
 use crate::targets::FrameTargets;
 use crate::terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc};
 use crate::ui2d::{UiFrame, UiTextureHandle};
+use crate::weather::{NightSky, Weather, WeatherSettings, WeatherState, cloud_map};
 
 /// Marker kind for mesh handles.
 #[derive(Debug)]
@@ -191,6 +193,8 @@ pub struct FrameStats {
     pub wakes: u32,
     /// Effect particles (billboards) drawn.
     pub effect_particles: u32,
+    /// Rain drops or snow flakes drawn.
+    pub precipitation_particles: u32,
     /// Draw calls redrawing the 2D interface layer (0 when it was reused or is unset).
     pub ui_draw_calls: u32,
     /// Instances drawn.
@@ -230,6 +234,12 @@ pub struct Renderer {
     ocean: OceanPass,
     terrain: TerrainPass,
     effects_pass: EffectsPass,
+    precip: PrecipPass,
+    /// Weather, night sky and their settings ([`Self::set_weather`]).
+    weather: WeatherState,
+    /// The cloud map (`weather::cloud_map`) and its repeat sampler, in the frame group.
+    cloud_map: wgpu::TextureView,
+    cloud_sampler: wgpu::Sampler,
     /// The effects of the following frames ([`Self::set_effects`]).
     effects: EffectsState,
     effects_settings: EffectsSettings,
@@ -306,6 +316,9 @@ impl Renderer {
         let ocean = OceanPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
+        let precip = PrecipPass::new(device, forward.frame_layout(), samples);
+        let cloud_view = Self::upload_texture_view(&ctx, &cloud_map(None, None));
+        let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame uniforms"),
@@ -320,6 +333,7 @@ impl Renderer {
             &frame_buffer,
             &shadow,
             &sky_luts,
+            (&cloud_view, &cloud_sampler),
         );
         let instance_buffer = Self::create_instance_buffer(device, 256);
         let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat);
@@ -341,6 +355,10 @@ impl Renderer {
             ocean,
             terrain,
             effects_pass,
+            precip,
+            weather: WeatherState::default(),
+            cloud_map: cloud_view,
+            cloud_sampler,
             effects: EffectsState::default(),
             effects_settings: EffectsSettings::default(),
             meshes: Slots::default(),
@@ -396,14 +414,19 @@ impl Renderer {
     /// count changes.
     pub fn set_shadow_settings(&mut self, settings: ShadowSettings) {
         if self.shadow.set_settings(&self.ctx.device, settings) {
-            self.frame_bind_group = Self::frame_bind_group(
-                &self.ctx.device,
-                self.forward.frame_layout(),
-                &self.frame_buffer,
-                &self.shadow,
-                &self.sky_luts,
-            );
+            self.rebuild_frame_bind_group();
         }
+    }
+
+    fn rebuild_frame_bind_group(&mut self) {
+        self.frame_bind_group = Self::frame_bind_group(
+            &self.ctx.device,
+            self.forward.frame_layout(),
+            &self.frame_buffer,
+            &self.shadow,
+            &self.sky_luts,
+            (&self.cloud_map, &self.cloud_sampler),
+        );
     }
 
     fn frame_bind_group(
@@ -412,6 +435,7 @@ impl Renderer {
         frame_buffer: &wgpu::Buffer,
         shadow: &ShadowPass,
         sky: &SkyLuts,
+        (clouds, cloud_sampler): (&wgpu::TextureView, &wgpu::Sampler),
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frame"),
@@ -440,6 +464,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: wgpu::BindingResource::Sampler(&sky.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(clouds),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(cloud_sampler),
                 },
             ],
         })
@@ -595,6 +627,54 @@ impl Renderer {
         self.ocean
             .set_foam_texture(&self.ctx.device, &self.ctx.queue, texture)
             .map_err(RenderError::from)
+    }
+
+    /// Sets (or with `None` clears) the weather of every following frame
+    /// (`documentation/rendering.md`, "Weather and night"): fog and haze, the cloud deck and
+    /// its shadows, rain or snow, wet surfaces. Call it each frame (it is a copy; the
+    /// clock in [`Weather::time_s`] animates the rain and drifts the clouds). The frame's
+    /// [`crate::Lighting`] stays the clear-sky one: the renderer derives the light under
+    /// the clouds from it.
+    pub fn set_weather(&mut self, weather: Option<&Weather>) {
+        self.weather.weather = weather.copied();
+    }
+
+    /// The weather in use.
+    pub fn weather(&self) -> Option<Weather> {
+        self.weather.weather
+    }
+
+    /// Sets (or with `None` clears) the moon and the stars: moonlight, the moon's disc with
+    /// its phase (from the moon's and the frame's sun direction), the night sky's glow and
+    /// the star field.
+    pub fn set_night_sky(&mut self, night: Option<&NightSky>) {
+        self.weather.night = night.copied();
+    }
+
+    /// Weather quality in use.
+    pub fn weather_settings(&self) -> WeatherSettings {
+        self.weather.settings
+    }
+
+    /// Changes the weather quality (clamped).
+    pub fn set_weather_settings(&mut self, settings: WeatherSettings) {
+        self.weather.set_settings(settings);
+    }
+
+    /// Replaces the procedural cloud map with one built from the data's cloud textures
+    /// (`weather::cloud_map`: the broken-cloud texture's alpha is the density, the
+    /// overcast one's brightness the detail); `None` for either keeps that part procedural.
+    pub fn set_cloud_textures(
+        &mut self,
+        broken: Option<&TextureData>,
+        overcast: Option<&TextureData>,
+    ) -> Result<(), RenderError> {
+        for t in [broken, overcast].into_iter().flatten() {
+            t.validate()?;
+        }
+        self.cloud_map = Self::upload_texture_view(&self.ctx, &cloud_map(broken, overcast));
+        self.rebuild_frame_bind_group();
+        Ok(())
     }
 
     /// Bloom chain levels for an output size under the current settings (0 = off).
@@ -1021,7 +1101,9 @@ impl Renderer {
         let camera = frame.camera;
         let (transforms, batches) = build_batches(&items, camera.position);
         let aspect = width as f32 / height as f32;
-        let lighting = &frame.lighting;
+        // The light under the weather and by the moon; the block for weather.wgsl.
+        let (weather_lighting, weather_uniforms) = self.weather.prepare(&frame.lighting);
+        let lighting = &weather_lighting;
         let shadow_settings = self.shadow.settings();
         let cascades = if lighting.sun_color.max_element() > 0.0 {
             fit_cascades(
@@ -1077,6 +1159,11 @@ impl Renderer {
             &cascades,
             shadow_settings.resolution,
         );
+        frame_uniforms.weather = weather_uniforms;
+        let mut precip_uniforms = EffectsUniforms::new(&camera, width, height);
+        precip_uniforms.viewport[3] = 0.5 * height as f32 / (0.5 * camera.fov_y).tan();
+        self.precip
+            .prepare(queue, self.weather.particle_count(), &precip_uniforms);
         // The sea covers the ground: the sky shows the horizon at the sea's edge samples.
         frame_uniforms.sun_disc[2] = if ocean { 1.0 } else { 0.0 };
         // The water volume under the sea, and where its surface is at the camera.
@@ -1147,10 +1234,11 @@ impl Renderer {
             sky,
             terrain.then_some(&self.terrain),
             ocean.then_some(&self.ocean),
-            self.effects_pass.count() > 0,
+            self.effects_pass.count() > 0 || self.precip.count() > 0,
             &mut stats,
         );
         self.effects_pass.record(device, encoder, &cx, &mut stats);
+        self.precip.record(device, encoder, &cx, &mut stats);
         self.exposure_pass
             .record(encoder, &cx, auto_exposure, &mut stats);
         self.bloom_pass.record(encoder, &cx, &mut stats);

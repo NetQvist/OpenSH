@@ -123,6 +123,19 @@ RR `RadarView`), `UMark`, `Peak` (512x512), `Nori00/01` (1024x1024, the sky clou
 like the `Nori` node in `scene.dat`), `Senin` (2x2). OAE 67 files (adds numbered explosion masks
 `Expl_mask02..08`/`_a`, `Expl_SUB*`, `Damage_SUB`, `EXPwood`, `WaterDroplets2`); GWX 43.
 
+### Weather textures in `data/Misc` (stock; bytes via `opensh-inspect tga`, 2026-12-12)
+| File | Size, format | Content (pixels) | Reading | Confidence |
+|------|--------------|------------------|---------|------------|
+| `Nori00` | 1024², 32-bit | blue-white RGB, alpha 1..199 (mean ≈ 49): soft cloud shapes with clear gaps, tiles | the partial-cloud layer, density in alpha | Likely |
+| `Nori01` | 1024², 32-bit, alpha opaque | grey (RGB mean ≈ 110, 122, 135), streaky full cover | the overcast/storm layer | Likely |
+| `Senin` | 2×2, alpha 0 | fully transparent | a "no clouds" stand-in (clear sky) | Likely (name and content only) |
+| `CloudsTransition` | 64², alpha ramp 0..245 left to right | horizontal gradient | a blend mask between cloud layers (weather change) | Likely |
+| `WaterDroplets` | 32², 24-bit | a normal map (B ≈ 130 constant, R/G vary) | water drops on the lens or screen | Likely |
+
+`Nori00` differs in OAE and GWX (same size). No snow, lightning or moon texture exists in
+`Misc`. OpenSH uses `Nori00` and `Nori01` as the cloud deck's map
+(`documentation/rendering.md`, "Weather and night"); the other three are unused.
+
 ## Ordnance (`data/Ordnance`)
 Two minimal environmental ordnance units, `AntiSubNet` and `Minefield` (each a tiny `.cfg`
 with a `[Unit]` class name, unit type 500 (`Minefield`) or 501 (`AntiSubNet`), speed 0, plus a 56-byte `.eqp`), and

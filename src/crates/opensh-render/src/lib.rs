@@ -13,6 +13,7 @@
 //! | [`ocean`] | Sea surface input ([`OceanFrame`]) and quality settings |
 //! | [`terrain`] | Terrain height tiles ([`TerrainTileDesc`]), ground textures ([`TerrainLook`]), draw list ([`TerrainFrame`]) |
 //! | [`effects`] | Wakes, explosions, water columns, smoke and fire ([`EffectsFrame`]) |
+//! | [`weather`] | Fog, clouds, rain and snow ([`Weather`]), moon and stars ([`NightSky`]), mission weather mapping |
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
 //! | [`shadow`] | Sun shadow settings and the cascade fit |
 //! | [`camera`] | Reverse-Z perspective camera, orbit helper, bounding-box framing |
@@ -62,6 +63,7 @@ pub mod shadow;
 pub mod sky;
 pub mod terrain;
 pub mod ui2d;
+pub mod weather;
 
 pub use bloom::BloomSettings;
 pub use bounds::Aabb;
@@ -87,3 +89,6 @@ pub use sky::SkyDesc;
 pub use surface::WindowSurface;
 pub use terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc, TerrainTypeLook};
 pub use ui2d::{UiCommand, UiFrame, UiRect, UiTextureHandle};
+pub use weather::{
+    CloudKind, MissionWeather, NightSky, PrecipitationKind, Weather, WeatherPreset, WeatherSettings,
+};

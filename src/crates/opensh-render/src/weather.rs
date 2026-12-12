@@ -1,0 +1,1179 @@
+//! Weather and the night sky (`documentation/rendering.md`, "Weather and night"): the
+//! renderer's inputs ([`Weather`], [`NightSky`], [`WeatherSettings`]), the mapping from the
+//! mission's weather levels ([`Weather::from_mission`]), and the CPU side of the shading:
+//! the lighting under clouds and by the moon, and the uniform block that `weather.wgsl`
+//! reads.
+//!
+//! Engine-neutral like the rest of the renderer: directions in the engine frame (ADR 0011,
+//! +Y up, north −Z, east +X), metres, seconds. Sun and moon positions come from the caller
+//! (the game uses `opensh-core::astro`); [`celestial_rotation`] turns latitude and local
+//! sidereal time into the star field's orientation.
+//!
+//! Values come, in this order of precedence, from the data, the user's observations of the
+//! original, history and physics, and guesses; each constant says which.
+
+use std::f32::consts::PI;
+use std::str::FromStr;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{DVec2, Mat3, Vec3};
+
+use crate::scene::{Background, ColorSpace, Lighting, TextureData};
+use crate::sky::{self, MIN_ALTITUDE, SkyDesc};
+
+/// What falls from the clouds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PrecipitationKind {
+    /// Nothing.
+    #[default]
+    None,
+    /// Rain: streaks, ripples on the sea, wet surfaces.
+    Rain,
+    /// Snow: slow drifting flakes.
+    Snow,
+}
+
+/// The cloud deck's kind, which picks the texture, the base height and how thick it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CloudKind {
+    /// Broken fair-weather cloud (the data's partial-cloud texture).
+    #[default]
+    Broken,
+    /// A grey stratus deck (the data's overcast texture).
+    Overcast,
+    /// A dark, thick rain deck (nimbostratus).
+    Storm,
+}
+
+impl CloudKind {
+    /// Optical depth of the densest part of the deck. *Guess* within the usual ranges of
+    /// meteorology (fair cumulus about 5–15, stratus 10–30, nimbostratus 50 and more).
+    pub fn optical_depth(self) -> f32 {
+        match self {
+            Self::Broken => 10.0,
+            Self::Overcast => 24.0,
+            Self::Storm => 60.0,
+        }
+    }
+
+    /// Typical cloud base above sea level in metres. *Guess.*
+    pub fn base_m(self) -> f32 {
+        match self {
+            Self::Broken => 1500.0,
+            Self::Overcast => 700.0,
+            Self::Storm => 450.0,
+        }
+    }
+
+    /// One tile of the cloud texture in metres. *Guess* (cells of about a kilometre).
+    fn tile_m(self) -> f32 {
+        match self {
+            Self::Broken => 7000.0,
+            Self::Overcast | Self::Storm => 12_000.0,
+        }
+    }
+}
+
+/// The weather the renderer draws. Gameplay visibility is the simulation's: hand it
+/// [`Weather::effective_visibility_m`] so what is seen matches what is detected
+/// (`instructions/rendering.md`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Weather {
+    /// Share of the sky covered by cloud, 0 (clear) … 1 (overcast).
+    pub cloud_cover: f32,
+    /// Deck kind.
+    pub cloud_kind: CloudKind,
+    /// Cloud base above sea level (m).
+    pub cloud_base_m: f32,
+    /// Meteorological visibility at sea level from fog and haze alone (m): where a dark
+    /// object keeps 2 % of its contrast (Koschmieder). Precipitation and spray reduce it
+    /// further ([`Self::effective_visibility_m`]).
+    pub visibility_m: f32,
+    /// Depth of the fog or haze layer (m, exponential scale height): low for sea fog, about
+    /// a kilometre for haze.
+    pub fog_height_m: f32,
+    /// What falls.
+    pub precipitation: PrecipitationKind,
+    /// Precipitation strength 0 … 1 (1 = heavy).
+    pub precipitation_intensity: f32,
+    /// Wet surfaces 0 … 1 (darker, glossier); follows the rain, may lag behind it.
+    pub wetness: f32,
+    /// Wind: the velocity the air moves with near the sea (m/s, engine frame, y ignored).
+    /// Drifts the clouds and slants rain and snow; strong wind lifts spray haze.
+    pub wind: Vec3,
+    /// Animation clock in seconds (falling rain and snow, drifting clouds): the simulation
+    /// time, any origin. Held as `f64` so long sessions stay smooth.
+    pub time_s: f64,
+    /// World position (x, z, metres) of the render frame's origin, so the clouds stay put
+    /// in the world when the origin is moved (ADR 0014). Zero for a fixed frame.
+    pub origin: DVec2,
+}
+
+impl Default for Weather {
+    /// Clear, 20 km visibility, a light breeze.
+    fn default() -> Self {
+        Self::preset(WeatherPreset::Clear)
+    }
+}
+
+/// Named weather for tools and tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeatherPreset {
+    /// No cloud, clear air.
+    Clear,
+    /// Broken cloud.
+    Partly,
+    /// Overcast, no rain.
+    Overcast,
+    /// Thick fog (500 m).
+    Fog,
+    /// Overcast with moderate rain.
+    Rain,
+    /// A gale with heavy rain under a dark deck.
+    Storm,
+    /// Overcast with moderate snow.
+    Snow,
+}
+
+impl FromStr for WeatherPreset {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s.to_ascii_lowercase().as_str() {
+            "clear" => Self::Clear,
+            "partly" | "partial" | "broken" => Self::Partly,
+            "overcast" => Self::Overcast,
+            "fog" => Self::Fog,
+            "rain" => Self::Rain,
+            "storm" => Self::Storm,
+            "snow" => Self::Snow,
+            _ => {
+                return Err(format!(
+                    "unknown weather {s:?}: clear, partly, overcast, fog, rain, storm or snow"
+                ));
+            }
+        })
+    }
+}
+
+/// The mission file's starting weather (`[Mission]` keys `Fog`, `Clouds`, `Precip`,
+/// `WindHeading`, `WindSpeed`, `SeaType`; `notes/formats/mis.md`) as plain numbers, so the
+/// renderer does not depend on the simulation crate.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MissionWeather {
+    /// `Fog` 0..3.
+    pub fog: i64,
+    /// `Clouds` 0..2.
+    pub clouds: i64,
+    /// `Precip` 0..2.
+    pub precip: i64,
+    /// `WindHeading`, compass degrees, taken as the direction the wind blows towards (as
+    /// the game's sea does; from or towards is not known).
+    pub wind_heading_deg: f64,
+    /// `WindSpeed`, m/s.
+    pub wind_speed: f64,
+    /// `SeaType` (0 Atlantic, 80 Mediterranean, 150 Arctic colour table), if known.
+    pub sea_type: Option<i64>,
+    /// Month 1..12 of the mission date, if known (for snow).
+    pub month: Option<u32>,
+}
+
+/// Visibility in metres for the mission's `Fog` levels 0..3, which the menu text names
+/// None, Light, Medium, Heavy (data: menu strings 4100–4103, order Likely the level).
+/// The distances are *guesses*: 20 km for "none" is the simulation's default visibility;
+/// the others span mist (a few km) to thick fog (under 1 km, history: in May 1943 fog on the
+/// Grand Banks closed in to 1 nmi and then 100 yd, `notes/history/weather-and-sea.md`).
+pub const FOG_LEVEL_VISIBILITY_M: [f32; 4] = [20_000.0, 5_000.0, 1_500.0, 500.0];
+/// Scale height of the haze (fog level 0) and of sea fog (levels 1..3), metres. *Guess.*
+pub const HAZE_HEIGHT_M: f32 = 400.0;
+/// See [`HAZE_HEIGHT_M`].
+pub const SEA_FOG_HEIGHT_M: f32 = 200.0;
+/// Cloud cover for the mission's `Clouds` levels 0..2, named Clear, Partial, Overcast in
+/// the menu text (data: strings 4110–4112); the fractions are the natural reading.
+pub const CLOUD_LEVEL_COVER: [f32; 3] = [0.0, 0.5, 1.0];
+/// Precipitation intensity for `Precip` levels 0..2, named None, Medium, Heavy (data:
+/// strings 4120–4122; the random-mission screen says "rain" and "heavy rain").
+pub const PRECIP_LEVEL_INTENSITY: [f32; 3] = [0.0, 0.5, 1.0];
+/// Sea type of the Arctic colour table (`notes/formats/env.md`).
+const ARCTIC_SEA_TYPE: i64 = 150;
+
+impl Weather {
+    /// A named weather (wind along the engine's −Z, "north").
+    pub fn preset(p: WeatherPreset) -> Self {
+        let base = Self {
+            cloud_cover: 0.0,
+            cloud_kind: CloudKind::Broken,
+            cloud_base_m: CloudKind::Broken.base_m(),
+            visibility_m: FOG_LEVEL_VISIBILITY_M[0],
+            fog_height_m: HAZE_HEIGHT_M,
+            precipitation: PrecipitationKind::None,
+            precipitation_intensity: 0.0,
+            wetness: 0.0,
+            wind: Vec3::new(0.0, 0.0, -5.0),
+            time_s: 0.0,
+            origin: DVec2::ZERO,
+        };
+        let deck = |kind: CloudKind, cover: f32, w: Self| Self {
+            cloud_cover: cover,
+            cloud_kind: kind,
+            cloud_base_m: kind.base_m(),
+            ..w
+        };
+        match p {
+            WeatherPreset::Clear => base,
+            WeatherPreset::Partly => deck(CloudKind::Broken, 0.5, base),
+            WeatherPreset::Overcast => deck(CloudKind::Overcast, 1.0, base),
+            WeatherPreset::Fog => Self {
+                visibility_m: FOG_LEVEL_VISIBILITY_M[3],
+                fog_height_m: SEA_FOG_HEIGHT_M,
+                wind: Vec3::new(0.0, 0.0, -2.0),
+                ..deck(CloudKind::Overcast, 0.6, base)
+            },
+            WeatherPreset::Rain => Self {
+                precipitation: PrecipitationKind::Rain,
+                precipitation_intensity: 0.5,
+                wetness: 0.8,
+                wind: Vec3::new(0.0, 0.0, -8.0),
+                ..deck(CloudKind::Overcast, 1.0, base)
+            },
+            WeatherPreset::Storm => Self {
+                visibility_m: FOG_LEVEL_VISIBILITY_M[1],
+                fog_height_m: SEA_FOG_HEIGHT_M,
+                precipitation: PrecipitationKind::Rain,
+                precipitation_intensity: 1.0,
+                wetness: 1.0,
+                wind: Vec3::new(0.0, 0.0, -15.0),
+                ..deck(CloudKind::Storm, 1.0, base)
+            },
+            WeatherPreset::Snow => Self {
+                precipitation: PrecipitationKind::Snow,
+                precipitation_intensity: 0.5,
+                wind: Vec3::new(0.0, 0.0, -6.0),
+                ..deck(CloudKind::Overcast, 1.0, base)
+            },
+        }
+    }
+
+    /// The weather a mission starts with (`notes/formats/mis.md`; mapping and confidence in
+    /// `documentation/rendering.md`, "Weather and night"). Out-of-range levels are clamped.
+    /// Precipitation always comes from a deck: with `Precip` > 0 the cover is at least 0.85,
+    /// overcast for medium and a storm deck for heavy. Snow instead of rain in the Arctic
+    /// sea type from October to May (*guess*: the data has no temperature).
+    pub fn from_mission(m: &MissionWeather) -> Self {
+        let level = |v: i64, n: usize| v.clamp(0, n as i64 - 1) as usize;
+        let fog = level(m.fog, FOG_LEVEL_VISIBILITY_M.len());
+        let clouds = level(m.clouds, CLOUD_LEVEL_COVER.len());
+        let precip = level(m.precip, PRECIP_LEVEL_INTENSITY.len());
+        let mut cover = CLOUD_LEVEL_COVER[clouds];
+        let mut kind = if clouds >= 2 {
+            CloudKind::Overcast
+        } else {
+            CloudKind::Broken
+        };
+        let intensity = PRECIP_LEVEL_INTENSITY[precip];
+        let mut precipitation = PrecipitationKind::None;
+        if precip > 0 {
+            cover = cover.max(0.85);
+            kind = if precip >= 2 {
+                CloudKind::Storm
+            } else {
+                CloudKind::Overcast
+            };
+            let cold_month = m.month.is_some_and(|mo| !(6..=9).contains(&mo));
+            precipitation = if m.sea_type == Some(ARCTIC_SEA_TYPE) && cold_month {
+                PrecipitationKind::Snow
+            } else {
+                PrecipitationKind::Rain
+            };
+        }
+        let speed = if m.wind_speed.is_finite() {
+            m.wind_speed.max(0.0) as f32
+        } else {
+            0.0
+        };
+        let heading = if m.wind_heading_deg.is_finite() {
+            m.wind_heading_deg.to_radians() as f32
+        } else {
+            0.0
+        };
+        Self {
+            cloud_cover: cover,
+            cloud_kind: kind,
+            cloud_base_m: kind.base_m(),
+            visibility_m: FOG_LEVEL_VISIBILITY_M[fog],
+            fog_height_m: if fog == 0 {
+                HAZE_HEIGHT_M
+            } else {
+                SEA_FOG_HEIGHT_M
+            },
+            precipitation,
+            precipitation_intensity: intensity,
+            wetness: if precipitation == PrecipitationKind::Rain {
+                0.5 + 0.5 * intensity
+            } else {
+                0.0
+            },
+            wind: Vec3::new(heading.sin(), 0.0, -heading.cos()) * speed,
+            time_s: 0.0,
+            origin: DVec2::ZERO,
+        }
+    }
+
+    /// Extinction coefficients at sea level (1/m) of the fog/haze, the precipitation and
+    /// the wind's spray, each over the clear air's own.
+    fn extinctions(&self) -> (f32, f32, f32) {
+        let fog = (KOSCHMIEDER / self.visibility_m.max(10.0) - CLEAR_AIR_EXTINCTION).max(0.0);
+        let i = self.precipitation_intensity.clamp(0.0, 1.0);
+        let precip = match self.precipitation {
+            _ if i <= 0.0 => 0.0,
+            PrecipitationKind::None => 0.0,
+            PrecipitationKind::Rain => KOSCHMIEDER / lerp(RAIN_VISIBILITY_M, i),
+            PrecipitationKind::Snow => KOSCHMIEDER / lerp(SNOW_VISIBILITY_M, i),
+        };
+        let wind = self.wind.x.hypot(self.wind.z);
+        let spray = smoothstep(SPRAY_WIND.0, SPRAY_WIND.1, wind);
+        (
+            fog,
+            precip,
+            spray * spray * KOSCHMIEDER / SPRAY_VISIBILITY_M,
+        )
+    }
+
+    /// The visibility at sea level from everything together (m): what the simulation's
+    /// visual sensors should use, so the picture and detection agree.
+    pub fn effective_visibility_m(&self) -> f32 {
+        let (f, p, s) = self.extinctions();
+        KOSCHMIEDER / (f + p + s + CLEAR_AIR_EXTINCTION)
+    }
+
+    /// Mean transmittance of the deck for direct light (0 under a full thick deck).
+    pub fn mean_cloud_transmittance(&self) -> f32 {
+        let cover = self.cloud_cover.clamp(0.0, 1.0);
+        1.0 - cover * (1.0 - (-self.cloud_kind.optical_depth()).exp())
+    }
+}
+
+/// ln(1/0.02): Koschmieder's constant for a 2 % contrast threshold (physics).
+const KOSCHMIEDER: f32 = 3.912;
+/// The clear-sky atmosphere's own extinction at sea level (green; `sky.rs` Rayleigh +
+/// Mie), already in the sky model, so fog adds only what is beyond it.
+const CLEAR_AIR_EXTINCTION: f32 = 1.8e-5;
+/// Visibility in rain at intensity 0 → 1 (m). *Guess*: light rain several km, heavy rain
+/// about 1.5 km (the storm screenshots show the horizon dissolving, `storm.md`).
+const RAIN_VISIBILITY_M: (f32, f32) = (12_000.0, 1_500.0);
+/// Visibility in snow at intensity 0 → 1 (m). *Guess*: snow hides more than rain.
+const SNOW_VISIBILITY_M: (f32, f32) = (4_000.0, 500.0);
+/// Wind (m/s) where spray haze starts and where it is full. *Guess* (whitecaps and blown
+/// spray from about a strong breeze up to storm force, `notes/history/weather-and-sea.md`).
+const SPRAY_WIND: (f32, f32) = (11.0, 25.0);
+/// Visibility in full spray (m), in a layer of [`SPRAY_HEIGHT_M`]. *Guess.*
+const SPRAY_VISIBILITY_M: f32 = 2500.0;
+const SPRAY_HEIGHT_M: f32 = 25.0;
+
+fn lerp((a, b): (f32, f32), t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The night sky: the moon and the stars' orientation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NightSky {
+    /// Unit direction towards the moon (engine frame), e.g. from `astro::sky_state`'s
+    /// `moon.direction()`; below the horizon is fine (no moon then). The phase follows
+    /// from this and the sun direction.
+    pub moon_direction: Vec3,
+    /// Rotation from the celestial equatorial frame (x: right ascension 0 h on the equator,
+    /// y: 6 h, z: north celestial pole) to the engine frame: [`celestial_rotation`].
+    pub celestial_to_world: Mat3,
+    /// Apparent radius of the moon's disc (rad). Art direction like the sun's: the real
+    /// moon is 0.0045 rad (0.26°); [`DEFAULT_MOON_RADIUS_DEG`] draws it twice as large.
+    pub moon_angular_radius: f32,
+}
+
+/// Default apparent moon radius in degrees (twice the real moon, like the sun's disc).
+pub const DEFAULT_MOON_RADIUS_DEG: f32 = 0.5;
+
+impl NightSky {
+    /// The night sky at `latitude_deg` with local sidereal time `lst_deg` (Greenwich
+    /// sidereal time + east longitude) and the moon along `moon_direction`.
+    pub fn new(moon_direction: Vec3, latitude_deg: f64, lst_deg: f64) -> Self {
+        Self {
+            moon_direction: moon_direction.try_normalize().unwrap_or(Vec3::NEG_Y),
+            celestial_to_world: celestial_rotation(latitude_deg, lst_deg),
+            moon_angular_radius: DEFAULT_MOON_RADIUS_DEG.to_radians(),
+        }
+    }
+}
+
+/// Rotation from equatorial coordinates (x: RA 0 h, y: RA 6 h, z: north celestial pole)
+/// to the engine frame (east +X, up +Y, north −Z) for an observer at `latitude_deg` when the
+/// local sidereal time is `lst_deg`: hour angle = LST − RA; elevation and azimuth by the
+/// standard spherical astronomy transform (Meeus, ch. 13).
+pub fn celestial_rotation(latitude_deg: f64, lst_deg: f64) -> Mat3 {
+    let (sp, cp) = latitude_deg.to_radians().sin_cos();
+    let (sl, cl) = lst_deg.to_radians().sin_cos();
+    // For e = (x, y, z): cos δ cos H = x cos L + y sin L; cos δ sin H = x sin L − y cos L.
+    // east = −cos δ sin H; north = cos φ sin δ − sin φ cos δ cos H;
+    // up = sin φ sin δ + cos φ cos δ cos H. Engine: (east, up, −north).
+    let image = |x: f64, y: f64, z: f64| {
+        let cos_h = x * cl + y * sl;
+        let sin_h = x * sl - y * cl;
+        let east = -sin_h;
+        let north = cp * z - sp * cos_h;
+        let up = sp * z + cp * cos_h;
+        Vec3::new(east as f32, up as f32, -north as f32)
+    };
+    Mat3::from_cols(
+        image(1.0, 0.0, 0.0),
+        image(0.0, 1.0, 0.0),
+        image(0.0, 0.0, 1.0),
+    )
+}
+
+/// Moon brightness relative to full at phase angle `alpha_deg` (0 = full, 180 = new):
+/// the standard magnitude–phase law m(α) = m₀ + 0.026|α| + 4·10⁻⁹ α⁴ (Allen, *Astrophysical
+/// Quantities*; physics).
+pub fn moon_phase_brightness(alpha_deg: f32) -> f32 {
+    let a = alpha_deg.abs().min(180.0);
+    10f32.powf(-0.4 * (0.026 * a + 4e-9 * a.powi(4)))
+}
+
+/// Phase angle of the moon in degrees from the two directions (sun at infinity): the
+/// angle at the moon between the sun and the observer.
+pub fn moon_phase_angle_deg(sun: Vec3, moon: Vec3) -> f32 {
+    sun.dot(-moon).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// The full moon's illuminance relative to the sun's (physics: about 0.25 lux against
+/// 1.2·10⁵ lux). Used for the moon's disc, so it is as faint as the real one by day.
+const MOON_SUN_RATIO: f32 = 2.1e-6;
+/// The full moon's illuminance for lighting, relative to the top-of-atmosphere sun:
+/// *art direction* (about 450× the real ratio), standing in for the dark-adapted eye so a
+/// moonlit night reads within the exposure limits (`ExposureSettings::max_ev`) instead of
+/// black. Tuned on the screenshots in `documentation/rendering.md`.
+const MOON_LIGHT_RATIO: f32 = 1.0e-3;
+/// Colour of moonlight (slightly warmer than the sun's spectrum; physics: the lunar
+/// albedo rises towards red).
+const MOON_TINT: Vec3 = Vec3::new(1.0, 0.96, 0.90);
+/// Radiance of the moonless night sky (airglow and starlight), per unit of the sun's
+/// top-of-atmosphere illuminance. *Art direction*: with the exposure limit, the
+/// observed night sky of the original (about sRGB 4,5,7, `notes/observed/environment.md`).
+const NIGHT_SKY_RATIO: Vec3 = Vec3::new(1.4e-5, 1.75e-5, 2.5e-5);
+/// Star brightness: radiance × solid angle of a magnitude-0 star per unit of the sun's
+/// top-of-atmosphere illuminance. *Art direction* (about 4000× the real ratio), so the
+/// brightest stars show as near-white points at the night exposure, as observed.
+const STAR_RATIO: f32 = 4.0e-7;
+
+/// Quality and on/off switches for the weather's costs (`Renderer::set_weather_settings`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WeatherSettings {
+    /// Draw the cloud deck (sky, reflections) and its shadows.
+    pub clouds: bool,
+    /// Particle count multiplier for rain and snow (0 = no particles; 1 = default).
+    pub precipitation_density: f32,
+    /// Rain rings on the sea.
+    pub rain_ripples: bool,
+    /// Draw the stars.
+    pub stars: bool,
+}
+
+impl Default for WeatherSettings {
+    fn default() -> Self {
+        Self {
+            clouds: true,
+            precipitation_density: 1.0,
+            rain_ripples: true,
+            stars: true,
+        }
+    }
+}
+
+impl WeatherSettings {
+    /// The cheap path: no clouds, particles, ripples or stars (fog and light stay).
+    pub const LOW: Self = Self {
+        clouds: false,
+        precipitation_density: 0.0,
+        rain_ripples: false,
+        stars: false,
+    };
+
+    fn sanitized(self) -> Self {
+        Self {
+            precipitation_density: if self.precipitation_density.is_finite() {
+                self.precipitation_density.clamp(0.0, 4.0)
+            } else {
+                1.0
+            },
+            ..self
+        }
+    }
+}
+
+/// Most rain streaks (heavy rain, density 1) and snow flakes drawn around the camera.
+pub(crate) const MAX_RAIN_DROPS: f32 = 24_000.0;
+pub(crate) const MAX_SNOW_FLAKES: f32 = 16_000.0;
+/// Precipitation clock wrap (s): long enough that the repeat is never seen.
+const TIME_WRAP_S: f64 = 3600.0;
+/// Clouds drift faster than the wind at the sea (wind grows with height). *Guess.*
+const CLOUD_DRIFT_FACTOR: f64 = 1.5;
+/// The macro noise of the cloud map repeats every this many tiles.
+const MACRO_TILES: f64 = 4.0;
+
+/// `Weather` block of the frame uniforms (`frame.wgsl`), 17 × vec4.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub(crate) struct WeatherUniforms {
+    /// Extinction at sea level and scale height of the fog (x, y) and precipitation (z, w).
+    pub fog: [f32; 4],
+    /// x, y: spray extinction and height; z: 1 = weather on (fog applied); w unused.
+    pub fog2: [f32; 4],
+    /// rgb: isotropic in-scattered radiance of the fog; w: share of the sun forward-
+    /// scattered (single scattering albedo × mean cloud transmittance).
+    pub fog_light: [f32; 4],
+    /// Cover, base (m), optical depth, overcast blend (0 broken texture, 1 overcast).
+    pub clouds: [f32; 4],
+    /// xy: texture offset (tiles), z: 1 / tile size (1/m), w: 1 = clouds drawn.
+    pub cloud_map: [f32; 4],
+    /// xy: macro noise offset (macro tiles); z: mean sun transmittance; w unused.
+    pub cloud_map2: [f32; 4],
+    /// rgb: irradiance on the top of the deck (sun, sky, moon).
+    pub cloud_light: [f32; 4],
+    /// rgb: direct sun illuminance at the deck.
+    pub cloud_sun: [f32; 4],
+    /// xyz: unit direction to the moon; w: cos of its disc radius (0 = no moon).
+    pub moon_dir: [f32; 4],
+    /// rgb: moonlight at the ground (before clouds); w: radiance of the full disc.
+    pub moon_light: [f32; 4],
+    /// rgb: mean radiance of the moonlit sky; w: moon illuminance above the air (for the
+    /// sky pass's moonlit atmosphere).
+    pub moon_sky: [f32; 4],
+    /// Celestial → world rotation columns; `stars_x.w`: star brightness (0 = off).
+    pub stars_x: [f32; 4],
+    pub stars_y: [f32; 4],
+    pub stars_z: [f32; 4],
+    /// rgb: radiance of the moonless night sky.
+    pub night_sky: [f32; 4],
+    /// Kind (0 none, 1 rain, 2 snow), intensity, wetness, clock (s, wrapped).
+    pub precip: [f32; 4],
+    /// xyz: wind velocity (m/s); w: rain ripple strength on the sea.
+    pub wind: [f32; 4],
+}
+
+impl WeatherUniforms {
+    /// Every weather term off (the frame looks as without weather).
+    pub fn off() -> Self {
+        let mut u = Self::zeroed();
+        u.cloud_map2[2] = 1.0;
+        u
+    }
+}
+
+/// Cache of the moonlit sky (a sky-dome integral) by quantised moon elevation.
+#[derive(Debug, Clone, Copy, Default)]
+struct MoonSkyCache {
+    key: Option<i32>,
+    /// Sky irradiance per unit moon illuminance above the air.
+    irradiance: Vec3,
+}
+
+/// The renderer's weather state ([`crate::Renderer::set_weather`] and friends).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WeatherState {
+    pub weather: Option<Weather>,
+    pub night: Option<NightSky>,
+    pub settings: WeatherSettings,
+    moon_cache: MoonSkyCache,
+}
+
+impl WeatherState {
+    pub fn set_settings(&mut self, s: WeatherSettings) {
+        self.settings = s.sanitized();
+    }
+
+    /// Precipitation particles to draw this frame.
+    pub fn particle_count(&self) -> u32 {
+        let Some(w) = &self.weather else { return 0 };
+        let max = match w.precipitation {
+            PrecipitationKind::None => return 0,
+            PrecipitationKind::Rain => MAX_RAIN_DROPS,
+            PrecipitationKind::Snow => MAX_SNOW_FLAKES,
+        };
+        let i = w.precipitation_intensity.clamp(0.0, 1.0);
+        (max * i * self.settings.precipitation_density).round() as u32
+    }
+
+    /// The lighting under this weather and night sky, and the uniform block.
+    pub fn prepare(&mut self, lighting: &Lighting) -> (Lighting, WeatherUniforms) {
+        let night = self.night;
+        let moon_sky_per_unit = night.map_or(Vec3::ZERO, |n| self.moon_sky(n.moon_direction));
+        let (l, mut u) = prepare(
+            lighting,
+            self.weather.as_ref(),
+            night.as_ref(),
+            moon_sky_per_unit,
+        );
+        let s = self.settings;
+        if !s.clouds {
+            u.cloud_map[3] = 0.0;
+        }
+        if !s.stars {
+            u.stars_x[3] = 0.0;
+        }
+        if !s.rain_ripples {
+            u.wind[3] = 0.0;
+        }
+        (l, u)
+    }
+
+    fn moon_sky(&mut self, moon: Vec3) -> Vec3 {
+        let elevation = moon.y.clamp(-1.0, 1.0).asin().to_degrees();
+        let key = (elevation * 4.0).round() as i32;
+        if self.moon_cache.key != Some(key) {
+            let dir = sky::sun_direction(0.0, key as f32 / 4.0);
+            let unit = SkyDesc {
+                sun_illuminance: Vec3::ONE,
+                ..SkyDesc::default()
+            };
+            self.moon_cache = MoonSkyCache {
+                key: Some(key),
+                irradiance: sky::sky_irradiance(MIN_ALTITUDE, dir, &unit),
+            };
+        }
+        self.moon_cache.irradiance
+    }
+}
+
+/// Relative luminance (Rec. 709).
+fn luma(c: Vec3) -> f32 {
+    c.dot(Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
+/// The lighting under `weather` and by the `night` sky, from the clear-sky `lighting`
+/// (e.g. `Lighting::daylight`), plus the uniform block. Without either input it returns
+/// `lighting` unchanged and a block that switches every weather term off.
+///
+/// What changes: the ambient gains the moonlit sky and the night glow, and under cloud
+/// becomes the grey light through the deck; the ground light follows. The direct sun
+/// colour stays the clear-sky one: the shaders dim it per pixel by the cloud shadow.
+pub fn weather_lighting(
+    lighting: &Lighting,
+    weather: Option<&Weather>,
+    night: Option<&NightSky>,
+) -> Lighting {
+    let mut state = WeatherState {
+        weather: weather.copied(),
+        night: night.copied(),
+        ..WeatherState::default()
+    };
+    state.prepare(lighting).0
+}
+
+/// Tint of the light under a full deck, linear (observation: the storm overcast's sRGB
+/// 80, 85, 97 in linear ratios, normalised to luminance 1).
+const OVERCAST_TINT: Vec3 = Vec3::new(0.88, 1.0, 1.32);
+
+fn prepare(
+    lighting: &Lighting,
+    weather: Option<&Weather>,
+    night: Option<&NightSky>,
+    moon_sky_per_unit: Vec3,
+) -> (Lighting, WeatherUniforms) {
+    let mut u = WeatherUniforms::off();
+    let mut l = *lighting;
+    if weather.is_none() && night.is_none() {
+        return (l, u);
+    }
+    let sky_desc = match lighting.background {
+        Background::Sky(s) => s,
+        Background::Color(_) => SkyDesc::default(),
+    };
+    let sun = lighting.direction_to_sun.try_normalize().unwrap_or(Vec3::Y);
+    let sun_top = luma(sky_desc.sun_illuminance).max(0.0);
+
+    // Night: moon, its sky, the glow of the moonless sky, stars.
+    let mut moon_ground = Vec3::ZERO;
+    let mut moon_top = Vec3::ZERO;
+    let mut moon_dir = Vec3::NEG_Y;
+    let mut moon_sky = Vec3::ZERO;
+    let night_sky = if night.is_some() {
+        NIGHT_SKY_RATIO * sun_top
+    } else {
+        Vec3::ZERO
+    };
+    if let Some(n) = night {
+        moon_dir = n.moon_direction.try_normalize().unwrap_or(Vec3::NEG_Y);
+        let phase = moon_phase_brightness(moon_phase_angle_deg(sun, moon_dir));
+        moon_top = MOON_TINT * (sun_top * MOON_LIGHT_RATIO * phase);
+        let unit = SkyDesc {
+            sun_illuminance: Vec3::ONE,
+            ..sky_desc
+        };
+        moon_ground = moon_top * sky::sun_at(MIN_ALTITUDE, moon_dir, &unit);
+        moon_sky = moon_sky_per_unit * moon_top / PI;
+        let radius = n.moon_angular_radius.clamp(1e-4, 0.1);
+        let solid_angle = std::f32::consts::TAU * (1.0 - radius.cos());
+        u.moon_dir = moon_dir.extend(radius.cos()).to_array();
+        u.moon_light = moon_ground
+            .extend(sun_top * MOON_SUN_RATIO / solid_angle)
+            .to_array();
+        u.moon_sky = moon_sky.extend(luma(moon_top)).to_array();
+        let m = n.celestial_to_world;
+        u.stars_x = m.x_axis.extend(sun_top * STAR_RATIO).to_array();
+        u.stars_y = m.y_axis.extend(0.0).to_array();
+        u.stars_z = m.z_axis.extend(0.0).to_array();
+        u.night_sky = night_sky.extend(0.0).to_array();
+    }
+    let moon_up = moon_dir.y.max(0.0);
+    let clear_sky = lighting.sky_color + moon_sky + night_sky;
+    let albedo = sky_desc.ground_albedo;
+
+    // Clouds: the light through the deck becomes the ambient under it.
+    let (cover, tau, mean_t) = weather.map_or((0.0, 0.0, 1.0), |w| {
+        (
+            w.cloud_cover.clamp(0.0, 1.0),
+            w.cloud_kind.optical_depth(),
+            w.mean_cloud_transmittance(),
+        )
+    });
+    let mut sky_color = clear_sky;
+    if let Some(w) = weather
+        && cover > 0.0
+    {
+        let base = w.cloud_base_m.clamp(50.0, 12_000.0);
+        let sun_at_deck = sky::sun_at(base, sun, &sky_desc);
+        let top = sun_at_deck * sun.y.max(0.0)
+            + PI * (lighting.sky_color + moon_sky + night_sky)
+            + moon_top * moon_up;
+        // Two-stream diffuse transmittance of a slab with asymmetry g = 0.85 (physics).
+        let diffuse = 1.0 / (1.0 + 0.75 * tau * (1.0 - 0.85));
+        let under = top * diffuse / PI;
+        // Cloud light is grey with a little blue left: the storm observation samples the
+        // overcast at about RGB 80, 85, 97 (notes/observed/storm.md; tint = observation).
+        let grey = Vec3::splat(luma(under)) * OVERCAST_TINT;
+        let under = under.lerp(grey, 0.75);
+        sky_color = clear_sky.lerp(under, cover);
+        let drift = w.wind * CLOUD_DRIFT_FACTOR as f32;
+        let tile = f64::from(w.cloud_kind.tile_m());
+        let t = w.time_s;
+        let wrap = |v: f64, period: f64| v.rem_euclid(period) as f32;
+        let ox = w.origin.x + f64::from(drift.x) * -t;
+        let oz = w.origin.y + f64::from(drift.z) * -t;
+        // The map is sampled at (position − drift·t) / tile.
+        u.clouds = [
+            cover,
+            base,
+            tau,
+            if w.cloud_kind == CloudKind::Broken {
+                0.0
+            } else {
+                1.0
+            },
+        ];
+        u.cloud_map = [
+            wrap(ox / tile, 1.0),
+            wrap(oz / tile, 1.0),
+            1.0 / tile as f32,
+            1.0,
+        ];
+        u.cloud_map2 = [
+            wrap(ox / (tile * MACRO_TILES), 1.0),
+            wrap(oz / (tile * MACRO_TILES), 1.0),
+            mean_t,
+            0.0,
+        ];
+        // Multiple scattering in the deck greys its underside like the light under it.
+        let top_grey = Vec3::splat(luma(top)) * OVERCAST_TINT;
+        u.cloud_light = top.lerp(top_grey, 0.75).extend(0.0).to_array();
+        u.cloud_sun = sun_at_deck.extend(0.0).to_array();
+    }
+    let ground_light = lighting.sun_color * sun.y.max(0.0) * mean_t
+        + moon_ground * moon_up * mean_t
+        + PI * sky_color;
+    let ground_color = match lighting.background {
+        Background::Sky(_) => albedo * ground_light / PI,
+        Background::Color(_) => {
+            let before = luma(lighting.sun_color * sun.y.max(0.0) + PI * lighting.sky_color);
+            lighting.ground_color * (luma(ground_light) / before.max(1e-9))
+        }
+    };
+    l.sky_color = sky_color;
+    l.ground_color = ground_color;
+
+    if let Some(w) = weather {
+        let (fog, precip, spray) = w.extinctions();
+        let precip_height = w.cloud_base_m.clamp(100.0, 3000.0);
+        u.fog = [
+            fog,
+            w.fog_height_m.clamp(10.0, 10_000.0),
+            precip,
+            precip_height,
+        ];
+        u.fog2 = [spray, SPRAY_HEIGHT_M, 1.0, 0.0];
+        // Fog lit by the sky and ground and, multiply scattered, by the sun and moon.
+        const ALBEDO: f32 = 0.95;
+        let diffuse_sun = (lighting.sun_color * sun.y.max(0.0) + moon_ground * moon_up) * mean_t;
+        let iso = ALBEDO * (0.7 * sky_color + 0.3 * ground_color + diffuse_sun / (2.0 * PI));
+        u.fog_light = iso.extend(ALBEDO * 0.5 * mean_t).to_array();
+        let i = w.precipitation_intensity.clamp(0.0, 1.0);
+        let kind = match w.precipitation {
+            PrecipitationKind::None => 0.0,
+            PrecipitationKind::Rain => 1.0,
+            PrecipitationKind::Snow => 2.0,
+        };
+        u.precip = [
+            kind,
+            if kind > 0.0 { i } else { 0.0 },
+            w.wetness.clamp(0.0, 1.0),
+            w.time_s.rem_euclid(TIME_WRAP_S) as f32,
+        ];
+        let wind = Vec3::new(w.wind.x, 0.0, w.wind.z);
+        let ripples = if w.precipitation == PrecipitationKind::Rain {
+            i
+        } else {
+            0.0
+        };
+        u.wind = wind.extend(ripples).to_array();
+    }
+    (l, u)
+}
+
+/// Size of the procedural cloud map (texels per edge).
+const PROCEDURAL_SIZE: u32 = 256;
+
+/// The cloud map the shaders read (`weather.wgsl`): RGBA8, linear, tiling.
+/// R: broken-cloud density, equalised so that thresholding at 1 − cover covers that share
+/// of the sky; G: overcast brightness detail (0 … 1); B: low-frequency variation (sampled
+/// at a quarter of the scale, equalised).
+///
+/// `broken` is the data's partial-cloud texture (density in its alpha, Likely) and
+/// `overcast` the overcast one (detail in its brightness); either may be `None` for the
+/// procedural stand-in. Sizes may differ; the result has the larger one.
+pub fn cloud_map(broken: Option<&TextureData>, overcast: Option<&TextureData>) -> TextureData {
+    let size = [broken, overcast]
+        .iter()
+        .flatten()
+        .map(|t| t.width.max(t.height))
+        .max()
+        .unwrap_or(PROCEDURAL_SIZE)
+        .clamp(16, 2048)
+        .next_power_of_two();
+    let n = (size * size) as usize;
+    let sample = |t: &TextureData, x: u32, y: u32, channel: usize| -> u8 {
+        let tx = (x as u64 * t.width as u64 / size as u64) as usize;
+        let ty = (y as u64 * t.height as u64 / size as u64) as usize;
+        t.pixels
+            .get((ty * t.width as usize + tx) * 4 + channel)
+            .copied()
+            .unwrap_or(0)
+    };
+    let usable = |t: &&TextureData| {
+        t.width > 0 && t.height > 0 && t.pixels.len() >= (t.width * t.height * 4) as usize
+    };
+    let mut r: Vec<f32> = match broken.filter(usable) {
+        Some(t) => (0..n)
+            .map(|i| f32::from(sample(t, i as u32 % size, i as u32 / size, 3)))
+            .collect(),
+        None => fbm(size, 0x51ed, 3, 0.55),
+    };
+    let mut g: Vec<f32> = match overcast.filter(usable) {
+        Some(t) => (0..n)
+            .map(|i| {
+                let (x, y) = (i as u32 % size, i as u32 / size);
+                let rgb = [0, 1, 2].map(|c| f32::from(sample(t, x, y, c)));
+                0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+            })
+            .collect(),
+        None => fbm(size, 0x0c3a, 2, 0.6),
+    };
+    let mut b = fbm(size, 0x7b17, 1, 0.5);
+    equalize(&mut r);
+    normalize_percentiles(&mut g);
+    equalize(&mut b);
+    let mut pixels = Vec::with_capacity(n * 4);
+    for i in 0..n {
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        pixels.extend_from_slice(&[q(r[i]), q(g[i]), q(b[i]), 255]);
+    }
+    TextureData {
+        label: "cloud map".into(),
+        width: size,
+        height: size,
+        pixels,
+        color_space: ColorSpace::Linear,
+    }
+}
+
+/// Replaces values by their rank (0 … 1): a uniform distribution, so a threshold at `1 − c`
+/// keeps the share `c`.
+fn equalize(v: &mut [f32]) {
+    let mut order: Vec<u32> = (0..v.len() as u32).collect();
+    order.sort_by(|&a, &b| v[a as usize].total_cmp(&v[b as usize]));
+    let n = (v.len().max(2) - 1) as f32;
+    let mut ranked = vec![0.0; v.len()];
+    let mut i = 0;
+    while i < order.len() {
+        // Ties share their mean rank.
+        let mut j = i;
+        while j + 1 < order.len() && v[order[j + 1] as usize] == v[order[i] as usize] {
+            j += 1;
+        }
+        let rank = (i + j) as f32 * 0.5 / n;
+        for &k in &order[i..=j] {
+            ranked[k as usize] = rank;
+        }
+        i = j + 1;
+    }
+    v.copy_from_slice(&ranked);
+}
+
+/// Stretches the 2nd … 98th percentile range to 0 … 1.
+fn normalize_percentiles(v: &mut [f32]) {
+    let mut sorted = v.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let at = |p: f32| sorted[((sorted.len() - 1) as f32 * p) as usize];
+    let (lo, hi) = (at(0.02), at(0.98));
+    let span = (hi - lo).max(1e-6);
+    for x in v.iter_mut() {
+        *x = ((*x - lo) / span).clamp(0.0, 1.0);
+    }
+}
+
+/// Integer hash (PCG-style) to 0 … 1.
+fn hash_pair(x: u32, y: u32, seed: u32) -> f32 {
+    let mut h = x
+        .wrapping_mul(0x8da6_b343)
+        .wrapping_add(y.wrapping_mul(0xd816_3841))
+        .wrapping_add(seed.wrapping_mul(0xcb1a_b31f));
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb_352d);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846c_a68b);
+    h ^= h >> 16;
+    (h >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// Tiling fractal value noise on a `size`² grid: octaves from `base` cells per edge up,
+/// each with `gain` of the previous amplitude.
+fn fbm(size: u32, seed: u32, base: u32, gain: f32) -> Vec<f32> {
+    let mut out = vec![0.0f32; (size * size) as usize];
+    let mut cells = base.max(1);
+    let mut amp = 1.0;
+    while cells <= size / 2 {
+        for y in 0..size {
+            let fy = y as f32 * cells as f32 / size as f32;
+            let (y0, ty) = (fy.floor() as u32, fy.fract());
+            for x in 0..size {
+                let fx = x as f32 * cells as f32 / size as f32;
+                let (x0, tx) = (fx.floor() as u32, fx.fract());
+                let h = |i: u32, j: u32| hash_pair(i % cells, j % cells, seed ^ cells);
+                let s = |t: f32| t * t * (3.0 - 2.0 * t);
+                let (sx, sy) = (s(tx), s(ty));
+                let top = h(x0, y0) + (h(x0 + 1, y0) - h(x0, y0)) * sx;
+                let bottom = h(x0, y0 + 1) + (h(x0 + 1, y0 + 1) - h(x0, y0 + 1)) * sx;
+                out[(y * size + x) as usize] += amp * (top + (bottom - top) * sy);
+            }
+        }
+        cells *= 2;
+        amp *= gain;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sky::sun_direction;
+
+    #[test]
+    fn mission_levels_map_to_weather() {
+        let clear = Weather::from_mission(&MissionWeather::default());
+        assert_eq!(clear.cloud_cover, 0.0);
+        assert_eq!(clear.precipitation, PrecipitationKind::None);
+        assert_eq!(clear.visibility_m, 20_000.0);
+
+        let storm = Weather::from_mission(&MissionWeather {
+            fog: 1,
+            clouds: 2,
+            precip: 2,
+            wind_heading_deg: 90.0,
+            wind_speed: 15.0,
+            ..Default::default()
+        });
+        assert_eq!(storm.cloud_kind, CloudKind::Storm);
+        assert_eq!(storm.precipitation, PrecipitationKind::Rain);
+        assert_eq!(storm.precipitation_intensity, 1.0);
+        assert_eq!(storm.visibility_m, 5000.0);
+        // Heading 90 = blowing towards the east, +X.
+        assert!(storm.wind.abs_diff_eq(Vec3::new(15.0, 0.0, 0.0), 1e-4));
+        assert!(storm.effective_visibility_m() < 1500.0);
+
+        // Rain from a clear sky gets a deck; out-of-range levels clamp.
+        let rain = Weather::from_mission(&MissionWeather {
+            fog: 9,
+            precip: 1,
+            ..Default::default()
+        });
+        assert!(rain.cloud_cover >= 0.85 && rain.cloud_kind == CloudKind::Overcast);
+        assert_eq!(rain.visibility_m, FOG_LEVEL_VISIBILITY_M[3]);
+
+        let arctic = MissionWeather {
+            clouds: 2,
+            precip: 1,
+            sea_type: Some(150),
+            month: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            Weather::from_mission(&arctic).precipitation,
+            PrecipitationKind::Snow
+        );
+        let summer = MissionWeather {
+            month: Some(7),
+            ..arctic
+        };
+        assert_eq!(
+            Weather::from_mission(&summer).precipitation,
+            PrecipitationKind::Rain
+        );
+    }
+
+    #[test]
+    fn visibility_from_extinction() {
+        let fog = Weather::preset(WeatherPreset::Fog);
+        let v = fog.effective_visibility_m();
+        assert!((v - 500.0).abs() < 5.0, "{v}");
+        // The clear air alone is far clearer than any fog level.
+        let clear = Weather::preset(WeatherPreset::Clear);
+        assert!((clear.effective_visibility_m() - 20_000.0).abs() < 50.0);
+    }
+
+    #[test]
+    fn presets_parse() {
+        assert_eq!("Storm".parse(), Ok(WeatherPreset::Storm));
+        assert!("hail".parse::<WeatherPreset>().is_err());
+    }
+
+    #[test]
+    fn celestial_rotation_places_the_pole_and_the_meridian() {
+        // At 50 N the celestial pole stands 50° above the northern horizon.
+        let m = celestial_rotation(50.0, 123.0);
+        let pole = m * Vec3::Z;
+        let up = 50f32.to_radians();
+        assert!(
+            pole.abs_diff_eq(Vec3::new(0.0, up.sin(), -up.cos()), 1e-5),
+            "{pole}"
+        );
+        // A star on the equator at RA = LST is on the meridian, due south, at 90 − φ.
+        let lst = 123f32.to_radians();
+        let star = m * Vec3::new(lst.cos(), lst.sin(), 0.0);
+        let el = 40f32.to_radians();
+        assert!(
+            star.abs_diff_eq(Vec3::new(0.0, el.sin(), el.cos()), 1e-5),
+            "{star}"
+        );
+        // Six sidereal hours later it sets due west (−X).
+        let m6 = celestial_rotation(50.0, 123.0 + 90.0);
+        let set = m6 * Vec3::new(lst.cos(), lst.sin(), 0.0);
+        assert!(set.abs_diff_eq(Vec3::NEG_X, 1e-5), "{set}");
+        assert!((m.determinant() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn moon_phase_law() {
+        assert!((moon_phase_brightness(0.0) - 1.0).abs() < 1e-6);
+        // Quarter moon: about a tenth of full (the known opposition surge).
+        let q = moon_phase_brightness(90.0);
+        assert!((0.07..0.12).contains(&q), "{q}");
+        assert!(moon_phase_brightness(170.0) < 0.01);
+        let full = moon_phase_angle_deg(Vec3::Y, Vec3::NEG_Y);
+        assert!(full < 1e-3);
+    }
+
+    #[test]
+    fn no_weather_changes_nothing() {
+        let l = Lighting::daylight(sun_direction(30.0, 40.0), SkyDesc::default());
+        let (out, u) = prepare(&l, None, None, Vec3::ZERO);
+        assert_eq!(out, l);
+        assert_eq!(u, WeatherUniforms::off());
+    }
+
+    #[test]
+    fn overcast_is_dimmer_and_greyer() {
+        let l = Lighting::daylight(sun_direction(30.0, 40.0), SkyDesc::default());
+        let clear = weather_lighting(&l, Some(&Weather::preset(WeatherPreset::Clear)), None);
+        let over = weather_lighting(&l, Some(&Weather::preset(WeatherPreset::Overcast)), None);
+        let storm = weather_lighting(&l, Some(&Weather::preset(WeatherPreset::Storm)), None);
+        assert_eq!(clear.sky_color, l.sky_color);
+        // The light under the deck: less than clear sky plus sun, grey, storms darker.
+        let total = luma(l.sun_color * l.direction_to_sun.y + PI * l.sky_color);
+        assert!(PI * luma(over.sky_color) < 0.5 * total);
+        assert!(luma(storm.sky_color) < luma(over.sky_color));
+        let blue = |c: Vec3| c.z / c.x;
+        assert!(blue(over.sky_color) < blue(clear.sky_color));
+        assert!(over.ground_color.max_element() < clear.ground_color.max_element());
+    }
+
+    #[test]
+    fn moonlight_brightens_the_night() {
+        let sun = sun_direction(0.0, -30.0);
+        let l = Lighting::daylight(sun, SkyDesc::default());
+        let full_moon = NightSky::new(sun_direction(180.0, 40.0), 50.0, 0.0);
+        let new_moon = NightSky::new(sun_direction(10.0, 40.0), 50.0, 0.0);
+        let mut s = WeatherState {
+            night: Some(full_moon),
+            ..Default::default()
+        };
+        let (lit, u) = s.prepare(&l);
+        s.night = Some(new_moon);
+        let (dark, _) = s.prepare(&l);
+        // The moonless glow is tuned to the observed night sky, so the full moon adds less
+        // than in nature (about 1.7× here).
+        assert!(luma(lit.sky_color) > 1.4 * luma(dark.sky_color));
+        assert!(u.moon_light[0] > 0.0 && u.moon_dir[3] > 0.99);
+        // Even a moonless night is not pitch black (the glow of the night sky).
+        assert!(dark.sky_color.min_element() > 0.0);
+        // And far below daylight.
+        let day = Lighting::daylight(sun_direction(0.0, 40.0), SkyDesc::default());
+        assert!(luma(lit.sky_color) < 0.01 * luma(day.sky_color));
+    }
+
+    #[test]
+    fn cloud_map_is_equalised_and_tiles() {
+        let map = cloud_map(None, None);
+        assert_eq!((map.width, map.height), (256, 256));
+        let r: Vec<u8> = map.pixels.chunks(4).map(|p| p[0]).collect();
+        let above = r.iter().filter(|&&v| v > 127).count() as f32 / r.len() as f32;
+        assert!((above - 0.5).abs() < 0.02, "{above}");
+        // From a data-like texture: density in alpha, any size.
+        let tex = TextureData {
+            label: "t".into(),
+            width: 32,
+            height: 32,
+            pixels: (0..32 * 32)
+                .flat_map(|i| [200, 210, 220, (i % 199) as u8])
+                .collect(),
+            color_space: ColorSpace::Srgb,
+        };
+        let m = cloud_map(Some(&tex), Some(&tex));
+        assert_eq!(m.width, 32);
+        assert_eq!(m.pixels.len(), 32 * 32 * 4);
+    }
+
+    #[test]
+    fn particle_counts_follow_intensity_and_settings() {
+        let mut s = WeatherState {
+            weather: Some(Weather::preset(WeatherPreset::Storm)),
+            ..Default::default()
+        };
+        assert_eq!(s.particle_count(), MAX_RAIN_DROPS as u32);
+        s.set_settings(WeatherSettings::LOW);
+        assert_eq!(s.particle_count(), 0);
+        s.set_settings(WeatherSettings::default());
+        s.weather = Some(Weather::preset(WeatherPreset::Overcast));
+        assert_eq!(s.particle_count(), 0);
+    }
+}

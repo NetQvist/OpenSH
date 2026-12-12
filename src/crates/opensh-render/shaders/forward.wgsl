@@ -4,6 +4,9 @@
 // Fresnel) from one directional sun, shadowed by cascaded shadow maps (3x3 PCF), plus a
 // hemispheric ambient term for diffuse and a matching rough environment estimate for
 // specular. Light maps multiply the diffuse part.
+//
+// Weather (weather.wgsl): the cloud deck's shadow on the sun, moonlight (diffuse), wet
+// surfaces (darker, glossier) and the fog towards the camera.
 
 // 0 = opaque, 1 = mask (alpha test), 2 = blend (premultiplied output).
 override ALPHA_MODE: u32 = 0u;
@@ -113,12 +116,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let n_dot_h = max(dot(n, h), 0.0);
     let v_dot_h = max(dot(v, h), 0.0);
 
-    let roughness = clamp(material.params.x, 0.045, 1.0);
+    // Rain wets surfaces: darker (water fills the pores) and glossier.
+    let wet = wx_wetness(n);
+    let roughness = mix(clamp(material.params.x, 0.045, 1.0), 0.12, 0.7 * wet);
     let metallic = clamp(material.params.y, 0.0, 1.0);
     let a = roughness * roughness;
     let a2 = a * a;
     let f0 = mix(vec3<f32>(0.04), base.rgb, metallic);
-    let diffuse_color = base.rgb * (1.0 - metallic) * light_map;
+    let diffuse_color = base.rgb * (1.0 - metallic) * light_map * (1.0 - 0.45 * wet);
 
     // Direct sun.
     let f = f_schlick(f0, v_dot_h);
@@ -126,9 +131,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let diffuse = (vec3<f32>(1.0) - f) * diffuse_color / PI;
     var shadow = 1.0;
     if n_dot_l > 0.0 {
-        shadow = sun_shadow(in.world_pos, n, n_dot_l);
+        shadow = sun_shadow(in.world_pos, n, n_dot_l) * wx_cloud_shadow(in.world_pos, l);
     }
-    let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow;
+    let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow
+        + diffuse_color / PI * wx_moon_irradiance(in.world_pos, n);
 
     // Hemispheric ambient: diffuse from the normal, specular from the (roughness-blurred)
     // reflection direction.
@@ -147,6 +153,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         if eye_underwater(dir) {
             color = water_fog(color, dir, dist);
         }
+    }
+    if !eye_underwater(normalize(in.world_pos - frame.camera_pos.xyz)) {
+        color = wx_fog(color, in.world_pos);
     }
     if ALPHA_MODE == 2u {
         return vec4<f32>(color * base.a, base.a);

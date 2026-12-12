@@ -115,12 +115,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let hg = (1.0 - HG_G * HG_G) / pow(1.0 + HG_G * HG_G - 2.0 * HG_G * cos_vl, 1.5);
     let fwd = in.light.z * (1.0 - 0.5 * tex.a);
     let sun_term = mix(wrap, min(hg, 8.0) * 0.5, fwd);
-    let e_sun = frame.sun_color.rgb * in.light.x * sun_term;
+    let e_sun = frame.sun_color.rgb * in.light.x * sun_term * wx_cloud_shadow(in.world, l);
     let e_sky = PI * frame.sky_color.rgb * in.light.y * (0.65 + 0.35 * n.y)
         + PI * frame.ground_color.rgb * 0.3 * max(-n.y, 0.0);
     let detail = 0.45 + tex.r;
     let radiance = in.albedo_opacity.rgb / PI * (e_sun + e_sky) * detail
         + in.emissive_size.rgb * (0.4 + tex.r);
     let rgb = radiance * in.through_layer.rgb + in.inscatter_soft.rgb;
-    return vec4<f32>(rgb * a, a * in.light.w);
+    // Weather fog between the particle and the eye (weather.wgsl).
+    return vec4<f32>(wx_fog_premultiplied(rgb * a, a, in.world), a * in.light.w);
 }

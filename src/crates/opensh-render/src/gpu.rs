@@ -8,6 +8,7 @@ use crate::camera::Camera;
 use crate::exposure::{ExposureSettings, KEY};
 use crate::scene::{Background, Lighting, MeshData};
 use crate::shadow::{Cascade, MAX_CASCADES};
+use crate::weather::WeatherUniforms;
 
 /// Interleaved vertex (40 bytes): position, normal, uv0, uv1.
 #[repr(C)]
@@ -85,7 +86,7 @@ impl InstanceRaw {
     }
 }
 
-/// `Frame` uniform shared by `forward.wgsl`, `sky.wgsl` and `ocean.wgsl` (576 bytes).
+/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 864 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -119,6 +120,8 @@ pub(crate) struct FrameUniforms {
     /// camera, y: 1 = a sea is drawn (water volume below it), z: mean sea level, w: camera
     /// near-plane distance.
     pub water: [f32; 4],
+    /// Weather and night sky (`weather.wgsl`); all off unless set.
+    pub weather: WeatherUniforms,
 }
 
 impl FrameUniforms {
@@ -176,6 +179,7 @@ impl FrameUniforms {
                 0.0,
             ],
             water: [0.0, 0.0, 0.0, camera.near],
+            weather: WeatherUniforms::off(),
         }
     }
 }
@@ -333,7 +337,7 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 592);
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 864);
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE

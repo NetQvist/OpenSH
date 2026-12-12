@@ -83,6 +83,14 @@ All 20 keys present in 302/302 files, always in this order.
 | `SeaType` | 0 / 80 / 150 (247/19/36) | not in the manual; meaning Unknown (sea-state or region preset?) |
 | `Briefing` | text, `|` = newline | briefing, including the author's headings (manual: free text) |
 
+Weather level names (data: the menu string table `en_menu.txt`, strings 4100–4103 "None,
+Light, Medium, Heavy" for fog, 4110–4112 "Clear, Partial, Overcast" for clouds, 4120–4122
+"None, Medium, Heavy" for precipitation, 4128 a weather summary format; the random-mission
+screen, 3223–3225, says "Precipitations", "rain", "heavy rain"). The level counts match
+`Fog` 0..3, `Clouds` 0..2, `Precip` 0..2, so Likely the level order. No string names snow,
+lightning or the moon. OpenSH's mapping to visibility, cover and rain:
+`documentation/rendering.md`, "Weather and night".
+
 ### [Group N] (scripted group) and [Group N.Unit M]
 
 `[Group N]` keys (6, fixed order): `GroupName` (text; 936 distinct), `CommandUnitName` (the `Name` of

@@ -46,6 +46,9 @@ impl ForwardPass {
                 texture_entry(3, true),
                 texture_entry(4, true),
                 sampler_entry(5),
+                // Weather: the cloud map and its repeat sampler (weather.wgsl).
+                texture_entry(6, true),
+                sampler_entry(7),
             ],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

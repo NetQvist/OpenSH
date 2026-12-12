@@ -15,6 +15,10 @@
 // crests; whitecap foam where the Jacobian folds; sun shadows; aerial perspective along
 // the view ray with the sky's own model.
 //
+// Weather (weather.wgsl): the cloud deck in the reflected sky and its shadow on the sun
+// light, the night sky and moon glint, rain rings and a rougher surface in rain, and the
+// fog towards the camera.
+//
 // Group 0 (`frame`, `sun_shadow`) comes from frame.wgsl and the atmosphere model from
 // atmosphere.wgsl, both prepended by the renderer.
 
@@ -180,7 +184,19 @@ fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
     let r = EARTH_RADIUS + MIN_ALTITUDE;
     let sun = frame.sun_dir.xyz;
     let s = integrate_scattering(r, dir.y, sun.y, dot(dir, sun), distance_to_top(r, dir.y), REFLECTION_STEPS);
-    return s.light * frame.sun_illuminance.rgb;
+    return wx_sky_with_clouds(s.light * frame.sun_illuminance.rgb + wx_night_sky_mean(), dir);
+}
+
+// Reflected light of a directional source (sun or moon) of irradiance `e` along unit `l`:
+// GGX with the slope variance `a2` as roughness.
+fn glint_of(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, a2: f32, n_dot_v: f32, e: vec3<f32>) -> vec3<f32> {
+    let h = normalize(l + v);
+    let n_dot_l = max(dot(n, l), 0.0);
+    return min(
+        d_ggx(max(dot(n, h), 0.0), a2) * v_smith_ggx_correlated(n_dot_v, n_dot_l, a2)
+            * fresnel_water(max(dot(v, h), 0.0)) * n_dot_l * e,
+        vec3<f32>(GLINT_MAX),
+    );
 }
 
 struct WakeSample {
@@ -399,6 +415,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         der.y += wake.slope.y;
     }
 
+    // Raindrop rings near the camera.
+    let ripples = wx_rain_ripples(frame.camera_pos.xz + in.rel.xz, length(in.rel));
+    der.x += ripples.x;
+    der.y += ripples.y;
+
     let l = frame.sun_dir.xyz;
     let sun_up = max(l.y, 0.0);
     let ray_len = max(length(in.rel), 1e-3);
@@ -427,8 +448,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
     // Sun visibility at the surface (geometric normal up).
     var shadow = 0.0;
+    let surface_pos = frame.camera_pos.xyz + in.rel;
     if sun_up > 0.0 {
-        shadow = sun_shadow(frame.camera_pos.xyz + in.rel, vec3<f32>(0.0, 1.0, 0.0), max(l.y, 0.05));
+        shadow = sun_shadow(surface_pos, vec3<f32>(0.0, 1.0, 0.0), max(l.y, 0.05))
+            * wx_cloud_shadow(surface_pos, l);
     }
     let e_sun = frame.sun_color.rgb * shadow;
     let e_sky = PI * frame.sky_color.rgb;
@@ -440,22 +463,24 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let reflected = sky_radiance(r) * fresnel;
 
     // Sun glint: GGX with the unresolved slope variance as roughness (alpha^2).
-    var micro = ocean.micro.x;
+    // Rain roughens the surface: a duller, wider glint.
+    var micro = ocean.micro.x + 0.006 * frame.weather.wind.w;
     if wake.slick > 0.0 {
         // Turbulence damps the ripples: a smoother, glossier band.
         micro *= 1.0 - 0.6 * wake.slick;
     }
     let a2 = clamp(unresolved + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
-    let h = normalize(l + v);
-    let n_dot_l = max(dot(n, l), 0.0);
-    let glint = min(
-        d_ggx(max(dot(n, h), 0.0), a2) * v_smith_ggx_correlated(n_dot_v, n_dot_l, a2)
-            * fresnel_water(max(dot(v, h), 0.0)) * n_dot_l * e_sun,
-        vec3<f32>(GLINT_MAX),
-    );
+    var glint = glint_of(n, v, l, a2, n_dot_v, e_sun);
+    // The moon's glint (its light dimmed by the deck), and its light in the water body.
+    let lm = frame.weather.moon_dir.xyz;
+    var e_moon = vec3<f32>(0.0);
+    if frame.weather.moon_dir.w > 0.0 && lm.y > 0.0 {
+        e_moon = frame.weather.moon_light.rgb * wx_cloud_shadow(surface_pos, lm);
+        glint += glint_of(n, v, lm, a2, n_dot_v, e_moon);
+    }
 
     // Water body and thin crests lit through (stronger looking towards the sun).
-    let body = BODY_ALBEDO / PI * (e_sun * sun_up + e_sky);
+    let body = BODY_ALBEDO / PI * (e_sun * sun_up + e_moon * max(lm.y, 0.0) + e_sky);
     let crest = clamp(disp.y / max(2.0 * ocean.surface.w, 0.05), 0.0, 1.0);
     let towards_sun = pow(clamp(dot(-v, l), 0.0, 1.0), 4.0);
     let through = CREST_COLOR * e_sun * crest * (0.2 + towards_sun);
@@ -496,5 +521,5 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let s = integrate_scattering(r0, dir.y, l.y, dot(dir, l), dist, AERIAL_STEPS);
         color = color * s.through + s.light * frame.sun_illuminance.rgb;
     }
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(wx_fog_ray(color, -v, dist), 1.0);
 }

@@ -4,10 +4,16 @@
 // triangle at the far plane (reverse-Z depth 0) with depth test GreaterEqual, so only
 // pixels no geometry covered are shaded.
 //
-// Group 0 (`frame`) comes from frame.wgsl and the atmosphere model from atmosphere.wgsl,
-// both prepended by the renderer.
+// Group 0 (`frame`) comes from frame.wgsl, the weather from weather.wgsl and the
+// atmosphere model from atmosphere.wgsl, all prepended by the renderer.
+//
+// Weather and night (weather.wgsl): the moonlit atmosphere (the same model lit by the
+// moon), the night sky's glow, the stars and the moon's disc behind the cloud deck, then
+// the fog along the ray.
 
 const VIEW_STEPS: u32 = 24u;
+// Steps of the moonlit atmosphere (dim: fewer suffice).
+const MOON_STEPS: u32 = 8u;
 // Sun disc radiance cap (half-float range; the disc size comes from frame.sun_disc).
 const SUN_DISC_MAX: f32 = 30000.0;
 
@@ -31,6 +37,12 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let far = frame.sky_inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let view = normalize(far.xyz / far.w);
+    // Before any branch (screen derivatives): the pixel's size and where the view ray
+    // meets the cloud deck.
+    let pixel = max(length(dpdx(view)), length(dpdy(view)));
+    let deck = wx_deck_point(view);
+    let deck_dx = dpdx(deck.xy);
+    let deck_dy = dpdy(deck.xy);
     if eye_underwater(view) {
         // Nothing in the way under water: the water's own light, out to infinity.
         let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
@@ -73,6 +85,31 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let edge = clamp((nu - cos_radius) / (1.0 - cos_radius), 0.0, 1.0);
         let limb = 0.6 + 0.4 * sqrt(edge);
         color += min(sun_e * view_t / frame.sun_disc.y * limb, vec3<f32>(SUN_DISC_MAX));
+    }
+
+    // Night: the glow of the night sky, the moonlit air, stars and moon seen through it.
+    let w = frame.weather;
+    color += w.night_sky.rgb;
+    if w.moon_sky.w > 0.0 && w.moon_dir.y > -0.3 {
+        let moon = w.moon_dir.xyz;
+        let lit = integrate_scattering(r, mu, moon.y, dot(view, moon), ray_length, MOON_STEPS);
+        color += lit.light * w.moon_sky.w * WX_MOON_TINT;
+    }
+    if !ground {
+        let air = transmittance(r, mu);
+        color += (wx_stars(view, pixel) + wx_moon_disc(view, pixel)) * air;
+        // The cloud deck in front of all of it.
+        if w.cloud_map.w > 0.5 && deck.z > 0.0 {
+            let c = wx_cloud_shade(view, wx_cloud_grad(deck.xy, deck_dx, deck_dy));
+            color = wx_over_sky(color, c, deck.z);
+        }
+    }
+    if wx_on() {
+        var dist = WX_FAR;
+        if ground {
+            dist = ray_length;
+        }
+        color = wx_fog_ray(color, vec3<f32>(view.x, mu, view.z), dist);
     }
     return vec4<f32>(color, 1.0);
 }
