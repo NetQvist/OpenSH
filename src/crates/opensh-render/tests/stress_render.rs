@@ -289,3 +289,140 @@ fn stress_render_effects_cost() {
         off.0, off.1, wk.0, wk.1, all.0, all.1, s.wakes, s.effect_particles
     );
 }
+
+/// Sinking-ship cost at 1920×1080 (`documentation/rendering.md`, "Sinking ships"): three
+/// burning ships (two fires each, oil, one of them broken in two) at different stages,
+/// seen from 30 m; frame + readback and CPU record time with and without the ships. The
+/// hull meshes are not drawn: this is the cost of the effects (particles, sea patches,
+/// lights, wet boxes).
+#[test]
+#[ignore]
+fn stress_render_sinking_cost() {
+    use glam::{DVec2, Mat4, Vec3};
+    use opensh_render::camera::Camera;
+    use opensh_render::sky::sun_direction;
+    use opensh_render::{
+        FireSpot, HullBox, Lighting, OceanCascade, OceanFrame, SceneDesc, ShipLoss, ShipVisual,
+        ShipsFrame, SkyDesc,
+    };
+    let mut r = match Renderer::new(RendererOptions::default()) {
+        Ok(r) => r,
+        Err(RenderError::NoAdapter(why)) => {
+            eprintln!("skipping: {why}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let sea = opensh_ocean::SeaState::wind(6.0, DVec2::new(0.8, -0.6));
+    let grids = opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1)
+        .unwrap()
+        .evaluate(100.0, 8);
+    r.set_ocean(Some(&OceanFrame {
+        cascades: grids
+            .cascades
+            .iter()
+            .map(|c| OceanCascade {
+                patch_size: c.patch_size,
+                resolution: c.resolution as u32,
+                displacement: &c.displacement,
+                derivatives: &c.derivatives,
+            })
+            .collect(),
+        origin: DVec2::ZERO,
+        sea_level: 0.0,
+        wind_speed: 6.0,
+    }))
+    .unwrap();
+    let fires = [
+        FireSpot {
+            position: Vec3::new(0.0, 6.0, -25.0),
+            size: 7.0,
+            intensity: 1.0,
+        },
+        FireSpot {
+            position: Vec3::new(0.0, 6.0, 30.0),
+            size: 5.0,
+            intensity: 0.8,
+        },
+    ];
+    let hull = HullBox {
+        centre: Vec3::ZERO,
+        length: 130.0,
+        beam: 17.0,
+        draught: 8.0,
+        freeboard: 6.0,
+    };
+    let losses = [
+        (ShipLoss::Founder, 120.0, -2.0),
+        (ShipLoss::PlungeBow, 40.0, -6.0),
+        (ShipLoss::BreakInTwo, 30.0, -3.0),
+    ];
+    let ships: Vec<ShipVisual<'_>> = losses
+        .iter()
+        .enumerate()
+        .map(|(i, &(loss, t, y))| ShipVisual {
+            pose: Mat4::from_translation(Vec3::new(-250.0 + 250.0 * i as f32, y, -350.0))
+                * Mat4::from_rotation_y(0.4 * i as f32),
+            hull,
+            velocity: Vec3::ZERO,
+            loss: Some(loss),
+            since_loss: t,
+            damaged_for: t + 200.0,
+            break_z: 0.0,
+            fires: &fires,
+            oil: 0.6,
+            seed: i as u32,
+        })
+        .collect();
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(200.0, 45.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    let cam = Camera::look_at(
+        Vec3::new(0.0, 30.0, 150.0),
+        Vec3::new(0.0, 20.0, -350.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    let frame = scene.frame(cam);
+    let time = |r: &mut Renderer, on: bool| {
+        let ships_frame = ShipsFrame {
+            time: 900.0,
+            wind: Vec3::new(6.0, 0.0, -2.0),
+            ships: &ships,
+        };
+        r.set_ships(on.then_some(&ships_frame));
+        r.render_image(&frame, 1920, 1080).unwrap();
+        let n: u32 = 50;
+        let mut cpu = 0;
+        let t = Instant::now();
+        for _ in 0..n {
+            r.render_image(&frame, 1920, 1080).unwrap();
+            cpu += r.last_frame_stats().cpu_micros;
+        }
+        (
+            t.elapsed().as_secs_f64() * 1e3 / f64::from(n),
+            cpu / u64::from(n),
+        )
+    };
+    let (mut off, mut on) = ((f64::MAX, 0), (f64::MAX, 0));
+    for _ in 0..3 {
+        let o = time(&mut r, false);
+        let a = time(&mut r, true);
+        if o.0 < off.0 {
+            off = o;
+        }
+        if a.0 < on.0 {
+            on = a;
+        }
+    }
+    let s = r.last_frame_stats();
+    eprintln!(
+        "1920x1080, frame + readback (CPU record): no ships {:.3} ms ({} µs), 3 sinking ships \
+         {:.3} ms ({} µs); {} particles",
+        off.0, off.1, on.0, on.1, s.effect_particles
+    );
+}

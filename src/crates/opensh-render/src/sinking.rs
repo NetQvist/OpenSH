@@ -1,0 +1,930 @@
+//! Sinking and burning ships on screen (`documentation/rendering.md`, "Sinking ships"):
+//! hull halves of a ship broken in two, the waterline foam and air bubbles of a sinking
+//! hull, fires with their light and soot, oil slicks spreading on the sea, floating debris.
+//!
+//! Engine-neutral, like [`crate::effects`]: the caller (the game) describes each damaged
+//! ship in plain values every frame ([`crate::Renderer::set_ships`]) and poses its model
+//! parts with [`ShipVisual::part_pose`]; the renderer derives everything else. Stateless:
+//! every derived value is a closed-form function of the inputs (times since the hit and
+//! since the loss, seeds), so a frame renders the same after any history.
+//!
+//! What the renderer derives per ship (all CPU, see [`derive`]):
+//! - **Waterline**: the hull box (or each half's) cut by the sea surface gives an oriented
+//!   footprint; the ocean shader rings it with foam and boiling aerated water while the
+//!   ship sinks, and a boil marks where it went under until the hull is about 40 m down.
+//! - **Bubbles**: streams rising from the submerged hull (fogged under water) and bursts
+//!   along the waterline.
+//! - **Fire**: each [`FireSpot`] above the water is a fire emitter (flames and a black
+//!   column, [`crate::SmokeKind::Fire`]), a flickering point light (hull, sea and smoke lit
+//!   at night) and soot darkening the surfaces around it.
+//! - **Oil**: a slick spreading from the hull (darker water without glint), drifting
+//!   downwind, burning near the hull when a tanker burns.
+//! - **Wetness**: the hull below its intact waterline and anything within the wash band
+//!   just above the sea looks wet (darker, glossier).
+//!
+//! Debris is drawn as the caller's models (the data's debris library) at the poses
+//! [`ShipVisual::debris`] gives.
+//!
+//! Motion models are our choices (marked *guess*), tuned by eye; data values (from the
+//! particle library's fire, smoke, oil and bubble generators, `notes/formats/controllers.md`)
+//! are marked *data*.
+
+use std::f32::consts::TAU;
+
+use glam::{Mat4, Quat, Vec2, Vec3};
+
+use crate::effects::{SmokeEmitter, SmokeKind, rand3};
+
+/// Most fire point lights per frame (nearest kept).
+pub const MAX_SHIP_LIGHTS: usize = 8;
+/// Most hull boxes (wetness, soot) per frame (nearest kept; a broken ship takes two).
+pub const MAX_WET_BOXES: usize = 8;
+/// Most sea-surface patches (waterline foam, boils, slicks) per frame.
+pub const MAX_PATCHES: usize = 24;
+/// Most fire spots used per ship.
+pub const MAX_FIRES_PER_SHIP: usize = 4;
+
+/// How a ship is lost (the simulation's loss mode, `documentation/simulation.md`, "Damage").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShipLoss {
+    /// Settles on an even keel until the deck is awash, then goes down.
+    Founder,
+    /// Goes down by the bow.
+    PlungeBow,
+    /// Goes down by the stern.
+    PlungeStern,
+    /// Rolls over.
+    Capsize,
+    /// The hull girder broke: two halves, each on its own path.
+    BreakInTwo,
+}
+
+/// The hull as a box in model space (render frame axes: bow towards −Z, +Y up, the intact
+/// waterline at y = 0).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullBox {
+    /// Centre of the waterplane (y = 0).
+    pub centre: Vec3,
+    /// Length (m).
+    pub length: f32,
+    /// Beam (m).
+    pub beam: f32,
+    /// Keel below the waterline (m).
+    pub draught: f32,
+    /// Deck above the waterline (m).
+    pub freeboard: f32,
+}
+
+impl HullBox {
+    /// Model-space corners of the part of the box between `z0` and `z1`.
+    fn corners(&self, z0: f32, z1: f32) -> [Vec3; 8] {
+        let (hx, c) = (0.5 * self.beam, self.centre);
+        let (y0, y1) = (-self.draught, self.freeboard);
+        let mut out = [Vec3::ZERO; 8];
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = Vec3::new(
+                c.x + if i & 1 == 0 { -hx } else { hx },
+                if i & 2 == 0 { y0 } else { y1 },
+                if i & 4 == 0 { z0 } else { z1 },
+            );
+        }
+        out
+    }
+
+    /// Bow (−Z) and stern ends of the box in model space.
+    fn ends(&self) -> (f32, f32) {
+        (
+            self.centre.z - 0.5 * self.length,
+            self.centre.z + 0.5 * self.length,
+        )
+    }
+}
+
+/// A fire on a ship.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FireSpot {
+    /// Where it burns, in model space (on deck).
+    pub position: Vec3,
+    /// Size of the fire (m across).
+    pub size: f32,
+    /// How fiercely it burns (0 … 1).
+    pub intensity: f32,
+}
+
+/// One damaged, burning or sinking ship ([`crate::Renderer::set_ships`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShipVisual<'a> {
+    /// Model → render frame of the whole ship this frame: the simulation's pose (position
+    /// with its sinkage, heading, pitch with trim, roll with list).
+    pub pose: Mat4,
+    /// The hull's box in model space.
+    pub hull: HullBox,
+    /// Velocity (m/s, render frame): smoke trails behind a moving ship.
+    pub velocity: Vec3,
+    /// How the ship is being lost; `None` while afloat.
+    pub loss: Option<ShipLoss>,
+    /// Seconds since the loss began (ignored without `loss`).
+    pub since_loss: f32,
+    /// Seconds since the first damage (oil spreads from then); 0 = undamaged.
+    pub damaged_for: f32,
+    /// Model-space z where a broken hull parted (used with [`ShipLoss::BreakInTwo`]).
+    pub break_z: f32,
+    /// Fires on board (at most [`MAX_FIRES_PER_SHIP`] used).
+    pub fires: &'a [FireSpot],
+    /// Oil leaking: 0 none, about 0.3 a merchant's bunkers, 1 a tanker's cargo.
+    pub oil: f32,
+    /// Picks the random variation; keep it fixed for the ship.
+    pub seed: u32,
+}
+
+/// Everything about damaged ships in one frame.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ShipsFrame<'a> {
+    /// Seconds on the effects clock ([`crate::EffectsFrame::time`]).
+    pub time: f64,
+    /// Wind at 10 m (m/s, render frame; x and z used).
+    pub wind: Vec3,
+    /// The ships.
+    pub ships: &'a [ShipVisual<'a>],
+}
+
+/// Which hull half a model part belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HullHalf {
+    /// Forward of the break.
+    Fore,
+    /// Aft of the break.
+    Aft,
+}
+
+/// Model → render transforms of the two halves (both the ship's pose while whole).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HalfPoses {
+    /// The fore half.
+    pub fore: Mat4,
+    /// The aft half.
+    pub aft: Mat4,
+}
+
+impl HalfPoses {
+    /// The pose of `half`.
+    pub fn of(&self, half: HullHalf) -> Mat4 {
+        match half {
+            HullHalf::Fore => self.fore,
+            HullHalf::Aft => self.aft,
+        }
+    }
+}
+
+/// A floating piece of debris to draw.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DebrisPiece {
+    /// Which of the caller's debris models (`0 … kinds − 1`).
+    pub kind: usize,
+    /// Model → render frame (at mean sea level; add the wave height at its x, z).
+    pub transform: Mat4,
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Seconds over which a broken hull's halves fold apart (*guess*; the simulation's break
+/// motion takes 30–60 s).
+const HINGE_TIME: f32 = 40.0;
+
+impl ShipVisual<'_> {
+    /// True if the hull is in two halves: draw the halves (the model's hidden fore/aft
+    /// hull meshes) instead of the whole hull.
+    pub fn is_broken(&self) -> bool {
+        self.loss == Some(ShipLoss::BreakInTwo)
+    }
+
+    /// The half a model-space point (a part's origin or centre) belongs to.
+    pub fn half_of(&self, model_z: f32) -> HullHalf {
+        if model_z < self.break_z {
+            HullHalf::Fore
+        } else {
+            HullHalf::Aft
+        }
+    }
+
+    /// The pose of each half. A broken hull folds about the deck at the break: each
+    /// half's outer end rises and its broken end drops (a V), the halves drift a little
+    /// apart and roll differently (*guesses*: hinge 20–35°, 4 % of the length apart,
+    /// rolls up to 6°, over [`HINGE_TIME`]); on top of the ship's pose, which already
+    /// carries the simulation's trim towards the heavier end and the sinking.
+    pub fn half_poses(&self) -> HalfPoses {
+        if !self.is_broken() {
+            return HalfPoses {
+                fore: self.pose,
+                aft: self.pose,
+            };
+        }
+        let r = |k| rand3(self.seed, 0x6272_6b00, k);
+        let f = smoothstep(0.0, HINGE_TIME, self.since_loss.max(0.0));
+        let hinge = (20.0 + 15.0 * r(0)).to_radians() * f;
+        let apart = 0.04 * self.hull.length * f;
+        let drop = 0.5 * self.hull.draught * f;
+        // Hinged at the deck: the keels open (a deck hinge never interpenetrates).
+        let pivot = Vec3::new(self.hull.centre.x, self.hull.freeboard, self.break_z);
+        let roll_f = (6.0 * (r(1) - 0.5)).to_radians() * 2.0 * f;
+        let roll_a = (6.0 * (r(2) - 0.5)).to_radians() * 2.0 * f;
+        let fold = |angle: f32, roll: f32, dz: f32| {
+            Mat4::from_translation(pivot + Vec3::new(0.0, -drop, dz))
+                * Mat4::from_quat(Quat::from_rotation_x(angle) * Quat::from_rotation_z(roll))
+                * Mat4::from_translation(-pivot)
+        };
+        HalfPoses {
+            // Positive x-rotation raises the bow (−Z).
+            fore: self.pose * fold(hinge, roll_f, -apart),
+            aft: self.pose * fold(-hinge, roll_a, apart),
+        }
+    }
+
+    /// Model → render transform for a part whose origin (or centre) is at model-space
+    /// `model_z`: the ship's pose, or its half's when broken.
+    pub fn part_pose(&self, model_z: f32) -> Mat4 {
+        if self.is_broken() {
+            self.half_poses().of(self.half_of(model_z))
+        } else {
+            self.pose
+        }
+    }
+
+    /// Hull boxes with their poses: one, or one per half.
+    fn boxes(&self) -> Vec<(Mat4, [Vec3; 8], f32)> {
+        let (bow, stern) = self.hull.ends();
+        if self.is_broken() {
+            let b = self.break_z.clamp(bow + 1.0, stern - 1.0);
+            let h = self.half_poses();
+            vec![
+                (h.fore, self.hull.corners(bow, b), b - bow),
+                (h.aft, self.hull.corners(b, stern), stern - b),
+            ]
+        } else {
+            vec![(self.pose, self.hull.corners(bow, stern), self.hull.length)]
+        }
+    }
+
+    /// Floating debris: `count` pieces of `kinds` models, released over the first two
+    /// minutes of the loss (a few at the first damage) at random points along the hull,
+    /// spreading out and drifting downwind at 3 % of the wind (*guesses*: leeway of
+    /// floating wreckage). `time` is the effects clock (slow spin and bob phase).
+    pub fn debris(&self, kinds: usize, count: usize, wind: Vec3, time: f64) -> Vec<DebrisPiece> {
+        if kinds == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let since_hit = self.damaged_for.max(0.0);
+        let since_loss = self.loss.map(|_| self.since_loss.max(0.0));
+        let wind = Vec3::new(wind.x, 0.0, wind.z);
+        for i in 0..count as u32 {
+            let r = |k| rand3(self.seed ^ 0x6465_6272, i, k);
+            // A quarter of the pieces come off at the hit, the rest while sinking.
+            let age = if r(0) < 0.25 {
+                since_hit - 5.0 * r(1)
+            } else {
+                match since_loss {
+                    Some(t) => t - 120.0 * r(1),
+                    None => continue,
+                }
+            };
+            if age <= 0.0 {
+                continue;
+            }
+            let along = (r(2) - 0.5) * 0.9 * self.hull.length;
+            let side = if r(3) < 0.5 { -1.0 } else { 1.0 };
+            let local =
+                self.hull.centre + Vec3::new(side * (0.5 * self.hull.beam + 1.0), 0.0, along);
+            let start = self.pose.transform_point3(local);
+            let dir = Vec2::from_angle(TAU * r(4));
+            let spread = (0.2 + 0.4 * r(5)) * 60.0 * (1.0 - (-age / 60.0).exp());
+            let pos = Vec3::new(start.x, 0.0, start.z)
+                + Vec3::new(dir.x, 0.0, dir.y) * spread
+                + wind * 0.03 * age;
+            let yaw = TAU * r(6) + 0.02 * (r(7) - 0.5) * age;
+            let phase = time as f32 * (0.6 + 0.4 * r(8)) + TAU * r(9);
+            let tilt = Quat::from_rotation_x(0.08 * phase.sin())
+                * Quat::from_rotation_z(0.06 * (1.3 * phase).cos());
+            out.push(DebrisPiece {
+                kind: (hash_kind(self.seed, i) as usize) % kinds,
+                transform: Mat4::from_rotation_translation(Quat::from_rotation_y(yaw) * tilt, pos),
+            });
+        }
+        out
+    }
+}
+
+fn hash_kind(seed: u32, i: u32) -> u32 {
+    crate::effects::hash_triple(seed, i, 0x6b69_6e64)
+}
+
+/// An owned copy of a [`ShipsFrame`].
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ShipsState {
+    pub time: f64,
+    pub wind: Vec3,
+    pub ships: Vec<OwnedShip>,
+}
+
+/// A [`ShipVisual`] with its fires copied.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OwnedShip {
+    pub pose: Mat4,
+    pub hull: HullBox,
+    pub velocity: Vec3,
+    pub loss: Option<ShipLoss>,
+    pub since_loss: f32,
+    pub damaged_for: f32,
+    pub break_z: f32,
+    pub fires: Vec<FireSpot>,
+    pub oil: f32,
+    pub seed: u32,
+}
+
+impl OwnedShip {
+    fn view(&self) -> ShipVisual<'_> {
+        ShipVisual {
+            pose: self.pose,
+            hull: self.hull,
+            velocity: self.velocity,
+            loss: self.loss,
+            since_loss: self.since_loss,
+            damaged_for: self.damaged_for,
+            break_z: self.break_z,
+            fires: &self.fires,
+            oil: self.oil,
+            seed: self.seed,
+        }
+    }
+}
+
+impl ShipsState {
+    /// Copies the frame, dropping ships with non-finite or meaningless values.
+    pub fn from_frame(frame: &ShipsFrame<'_>) -> Self {
+        let ok = |s: &ShipVisual<'_>| {
+            s.pose.is_finite()
+                && s.hull.centre.is_finite()
+                && [s.hull.length, s.hull.beam]
+                    .iter()
+                    .all(|v| v.is_finite() && *v > 0.0)
+                && [s.hull.draught, s.hull.freeboard]
+                    .iter()
+                    .all(|v| v.is_finite() && *v >= 0.0)
+                && s.velocity.is_finite()
+                && s.since_loss.is_finite()
+                && s.damaged_for.is_finite()
+                && s.break_z.is_finite()
+                && s.oil.is_finite()
+        };
+        Self {
+            time: if frame.time.is_finite() {
+                frame.time
+            } else {
+                0.0
+            },
+            wind: if frame.wind.is_finite() {
+                frame.wind
+            } else {
+                Vec3::ZERO
+            },
+            ships: frame
+                .ships
+                .iter()
+                .filter(|s| ok(s))
+                .map(|s| OwnedShip {
+                    pose: s.pose,
+                    hull: s.hull,
+                    velocity: s.velocity,
+                    loss: s.loss,
+                    since_loss: s.since_loss.max(0.0),
+                    damaged_for: s.damaged_for.max(0.0),
+                    break_z: s.break_z,
+                    fires: s
+                        .fires
+                        .iter()
+                        .filter(|f| {
+                            f.position.is_finite()
+                                && f.size.is_finite()
+                                && f.size > 0.0
+                                && f.intensity.is_finite()
+                                && f.intensity > 0.0
+                        })
+                        .take(MAX_FIRES_PER_SHIP)
+                        .copied()
+                        .collect(),
+                    oil: s.oil.clamp(0.0, 1.0),
+                    seed: s.seed,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ships.is_empty()
+    }
+}
+
+/// Kind of a sea-surface patch (`ocean.wgsl`, `sample_patches`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PatchKind {
+    /// Foam and aerated water around a hull's waterline footprint.
+    Waterline = 0,
+    /// Boiling foam where a hull went under.
+    Boil = 1,
+    /// An oil slick.
+    Oil = 2,
+}
+
+/// A sea-surface patch (render frame, x and z).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Patch {
+    pub kind: PatchKind,
+    pub centre: Vec2,
+    /// Unit axis of the half length.
+    pub axis: Vec2,
+    pub half_length: f32,
+    pub half_width: f32,
+    /// Foam strength (waterline, boil) or oil thickness (0 … 1).
+    pub strength: f32,
+    pub seed: u32,
+}
+
+/// A fire's point light and soot sphere.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FireLight {
+    pub position: Vec3,
+    /// Radiant intensity (relative units; irradiance = intensity / d²).
+    pub color: Vec3,
+    /// Soot radius (m) around the fire.
+    pub soot_radius: f32,
+}
+
+/// A hull box for wetness: world → model rows, half extents and the box centre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WetBox {
+    pub world_to_model: Mat4,
+    pub min: Vec3,
+    pub max: Vec3,
+    /// 1 = sinking (wet everywhere below the intact waterline), lower afloat.
+    pub wet: f32,
+}
+
+/// A particle source of a ship (built by `effects::particles`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ShipParticles {
+    /// Bubbles rising from a submerged point towards the surface (`rate` 0 … 1).
+    Bubbles {
+        origin: Vec3,
+        spread: f32,
+        surface: f32,
+        rate: f32,
+        seed: u32,
+    },
+    /// Spray bursts of escaping air along a waterline footprint.
+    Burst {
+        centre: Vec3,
+        axis: Vec2,
+        half_length: f32,
+        half_width: f32,
+        rate: f32,
+        seed: u32,
+    },
+    /// Oil burning on the water: low flames over a disc.
+    OilFire {
+        centre: Vec3,
+        radius: f32,
+        intensity: f32,
+        seed: u32,
+    },
+}
+
+/// Everything derived from the ships for one frame.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Derived {
+    pub smoke: Vec<SmokeEmitter>,
+    pub particles: Vec<ShipParticles>,
+    pub patches: Vec<Patch>,
+    pub lights: Vec<FireLight>,
+    pub wet: Vec<WetBox>,
+}
+
+/// Oriented footprint of a box (model corners under `pose`) on the plane `y = level`: its
+/// centre, unit long axis, half length and half width; `None` if the box does not cross
+/// the plane.
+pub(crate) fn waterline_footprint(
+    pose: Mat4,
+    corners: &[Vec3; 8],
+    level: f32,
+) -> Option<(Vec2, Vec2, f32, f32)> {
+    let world: Vec<Vec3> = corners.iter().map(|&c| pose.transform_point3(c)).collect();
+    let mut hits: Vec<Vec2> = Vec::new();
+    for a in 0..8 {
+        for bit in [1, 2, 4] {
+            let b = a | bit;
+            if b == a {
+                continue;
+            }
+            let (p, q) = (world[a], world[b]);
+            if (p.y - level) * (q.y - level) <= 0.0 && (p.y - q.y).abs() > 1e-6 {
+                let t = (level - p.y) / (q.y - p.y);
+                let x = p.lerp(q, t);
+                hits.push(Vec2::new(x.x, x.z));
+            }
+        }
+    }
+    if hits.len() < 3 {
+        return None;
+    }
+    // Long axis: the hull's forward projected on the plane (or its side when it stands
+    // nearly upright).
+    let fwd = pose.transform_vector3(Vec3::NEG_Z);
+    let side = pose.transform_vector3(Vec3::X);
+    let axis = Vec2::new(fwd.x, fwd.z)
+        .try_normalize()
+        .or_else(|| Vec2::new(side.x, side.z).try_normalize())
+        .unwrap_or(Vec2::Y);
+    let perp = Vec2::new(-axis.y, axis.x);
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for h in &hits {
+        let p = Vec2::new(h.dot(axis), h.dot(perp));
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let mid = 0.5 * (lo + hi);
+    let centre = axis * mid.x + perp * mid.y;
+    let half = 0.5 * (hi - lo);
+    Some((centre, axis, half.x.max(0.5), half.y.max(0.5)))
+}
+
+/// Derives the frame's fires, smoke, bubbles, sea patches and wet boxes from the ships;
+/// `sea_level` is the mean sea level (render y), `camera` decides which are kept when
+/// there are more than the limits.
+pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derived {
+    let mut d = Derived::default();
+    let mut order: Vec<(f32, usize)> = state
+        .ships
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.pose.w_axis.truncate().distance(camera), i))
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let wind = Vec3::new(state.wind.x, 0.0, state.wind.z);
+    for &(_, i) in &order {
+        let ship = &state.ships[i];
+        let v = ship.view();
+        let sinking = ship.loss.is_some();
+        let t_loss = ship.since_loss;
+        for (k, (pose, corners, part_len)) in v.boxes().into_iter().enumerate() {
+            let seed = ship.seed.wrapping_add(k as u32 * 7919);
+            let world: Vec<Vec3> = corners.iter().map(|&c| pose.transform_point3(c)).collect();
+            let top = world.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+            let bottom = world.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            let centre = world.iter().copied().sum::<Vec3>() / 8.0;
+            // Wetness box (model space of this pose).
+            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for c in &corners {
+                lo = lo.min(*c);
+                hi = hi.max(*c);
+            }
+            d.wet.push(WetBox {
+                world_to_model: pose.inverse(),
+                min: lo - Vec3::splat(1.0),
+                max: hi + Vec3::splat(1.0),
+                wet: if sinking { 1.0 } else { 0.6 },
+            });
+            if !sinking {
+                continue;
+            }
+            // Escaping air: strong while the hull goes down, *guess*.
+            let air = (0.6 + 0.4 * (-t_loss / 120.0).exp()).min(1.0);
+            match waterline_footprint(pose, &corners, sea_level) {
+                Some((c, axis, hl, hw)) => {
+                    d.patches.push(Patch {
+                        kind: PatchKind::Waterline,
+                        centre: c,
+                        axis,
+                        half_length: hl,
+                        half_width: hw,
+                        strength: air,
+                        seed,
+                    });
+                    d.particles.push(ShipParticles::Burst {
+                        centre: Vec3::new(c.x, sea_level, c.y),
+                        axis,
+                        half_length: hl,
+                        half_width: hw,
+                        rate: air,
+                        seed,
+                    });
+                }
+                None if top < sea_level => {
+                    // Gone under: a boil over where it went down, fading as it sinks
+                    // deeper (about 40 m), *guess*.
+                    let depth = sea_level - top;
+                    let strength = (-depth / 15.0).exp();
+                    if strength > 0.05 {
+                        d.patches.push(Patch {
+                            kind: PatchKind::Boil,
+                            centre: Vec2::new(centre.x, centre.z),
+                            axis: Vec2::Y,
+                            half_length: 0.35 * part_len + 0.5 * depth,
+                            half_width: 0.35 * part_len + 0.5 * depth,
+                            strength,
+                            seed,
+                        });
+                        d.particles.push(ShipParticles::Burst {
+                            centre: Vec3::new(centre.x, sea_level, centre.z),
+                            axis: Vec2::Y,
+                            half_length: 0.25 * part_len,
+                            half_width: 0.25 * part_len,
+                            rate: strength,
+                            seed,
+                        });
+                    }
+                }
+                None => {}
+            }
+            // Bubble streams from the submerged hull: the deck edge where it is under,
+            // else halfway up the side (a few points along each side).
+            if bottom < sea_level {
+                let n = 5;
+                for j in 0..n {
+                    let f = (j as f32 + 0.5) / n as f32;
+                    let (lo, hi) = if j % 2 == 0 { (0, 2) } else { (1, 3) };
+                    let deck = corners[hi].lerp(corners[hi + 4], f);
+                    let keel = corners[lo].lerp(corners[lo + 4], f);
+                    let deck_w = pose.transform_point3(deck);
+                    let p = if deck_w.y < sea_level - 0.5 {
+                        deck_w
+                    } else {
+                        pose.transform_point3(deck.lerp(keel, 0.5))
+                    };
+                    if p.y < sea_level - 0.5 && p.y > sea_level - 60.0 {
+                        d.particles.push(ShipParticles::Bubbles {
+                            origin: p,
+                            spread: 0.15 * part_len / n as f32 + 1.0,
+                            surface: sea_level,
+                            rate: air,
+                            seed: seed.wrapping_add(j * 31),
+                        });
+                    }
+                }
+            }
+        }
+        // Fires: above the water they burn, light and soot; under it they go out.
+        for (j, f) in ship.fires.iter().enumerate() {
+            let pos = v.part_pose(f.position.z).transform_point3(f.position);
+            let height = pos.y - sea_level;
+            if height < 0.3 {
+                continue;
+            }
+            let size = f.size * f.intensity.clamp(0.0, 1.0).sqrt();
+            d.smoke.push(SmokeEmitter {
+                position: pos,
+                velocity: ship.velocity,
+                size,
+                density: f.intensity.clamp(0.0, 1.0),
+                kind: SmokeKind::Fire,
+                seed: ship.seed.wrapping_mul(13).wrapping_add(j as u32),
+            });
+            // Flicker: two incommensurate tones (*guess*).
+            let t = state.time as f32 + j as f32 * 1.7;
+            let flicker = 0.85 + 0.1 * (7.3 * t).sin() + 0.05 * (17.9 * t + 1.3).sin();
+            // About 120 at 20 m from a 6 m fire: E ≈ 0.3 (night: bright orange), *guess*.
+            let intensity = 3.5 * size * size * f.intensity * flicker;
+            d.lights.push(FireLight {
+                position: pos + Vec3::Y * (0.6 * size),
+                color: Vec3::new(1.0, 0.42, 0.12) * intensity,
+                soot_radius: 1.2 * f.size,
+            });
+        }
+        // Oil slick: spreads with √t from the hull, elongated and carried downwind; a
+        // tanker's burns near the hull while the ship burns (*guesses*; history: slicks of
+        // hundreds of metres within the hour).
+        if ship.oil > 0.0 && ship.damaged_for > 0.0 {
+            let t = ship.damaged_for;
+            let radius = ((0.5 * ship.hull.beam + 2.5 * t.sqrt()) * ship.oil.cbrt()).min(500.0);
+            let here = ship.pose.w_axis.truncate();
+            let wind_dir = Vec2::new(wind.x, wind.z).try_normalize().unwrap_or(Vec2::Y);
+            let drift = Vec2::new(wind.x, wind.z) * 0.015 * t.min(3600.0);
+            let centre = Vec2::new(here.x, here.z) + 0.5 * drift;
+            d.patches.push(Patch {
+                kind: PatchKind::Oil,
+                centre,
+                axis: wind_dir,
+                half_length: 1.4 * radius + 0.5 * drift.length(),
+                half_width: radius,
+                strength: (0.5 + 0.5 * ship.oil) * smoothstep(0.0, 20.0, t),
+                seed: ship.seed ^ 0x6f69_6c00,
+            });
+            let burning: f32 = ship.fires.iter().map(|f| f.intensity).fold(0.0, f32::max);
+            if burning > 0.0 && ship.oil >= 0.5 {
+                let r = radius.min(0.6 * ship.hull.length);
+                d.particles.push(ShipParticles::OilFire {
+                    centre: Vec3::new(here.x, sea_level, here.z),
+                    radius: r,
+                    intensity: burning * ship.oil,
+                    seed: ship.seed ^ 0x6275_726e,
+                });
+                d.smoke.push(SmokeEmitter {
+                    position: Vec3::new(here.x, sea_level + 2.0, here.z),
+                    velocity: Vec3::ZERO,
+                    size: (0.3 * r).clamp(4.0, 25.0),
+                    density: burning * ship.oil,
+                    kind: SmokeKind::Fire,
+                    seed: ship.seed ^ 0x6f73_6d6b,
+                });
+                let size = (0.3 * r).clamp(4.0, 25.0);
+                d.lights.push(FireLight {
+                    position: Vec3::new(here.x, sea_level + 0.6 * size, here.z),
+                    color: Vec3::new(1.0, 0.42, 0.12) * 3.5 * size * size * burning * ship.oil,
+                    soot_radius: 0.0,
+                });
+            }
+        }
+    }
+    d.patches.truncate(MAX_PATCHES);
+    d.wet.truncate(MAX_WET_BOXES);
+    d.lights.sort_by(|a, b| {
+        a.position
+            .distance(camera)
+            .total_cmp(&b.position.distance(camera))
+    });
+    d.lights.truncate(MAX_SHIP_LIGHTS);
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hull() -> HullBox {
+        HullBox {
+            centre: Vec3::ZERO,
+            length: 120.0,
+            beam: 16.0,
+            draught: 7.0,
+            freeboard: 5.0,
+        }
+    }
+
+    fn ship(loss: Option<ShipLoss>, t: f32, pose: Mat4) -> ShipVisual<'static> {
+        ShipVisual {
+            pose,
+            hull: hull(),
+            velocity: Vec3::ZERO,
+            loss,
+            since_loss: t,
+            damaged_for: t + 60.0,
+            break_z: 5.0,
+            fires: &[],
+            oil: 0.3,
+            seed: 7,
+        }
+    }
+
+    #[test]
+    fn whole_ship_parts_follow_the_pose() {
+        let pose = Mat4::from_translation(Vec3::new(10.0, -2.0, 3.0));
+        let s = ship(Some(ShipLoss::Founder), 30.0, pose);
+        assert!(!s.is_broken());
+        assert_eq!(s.part_pose(-40.0), pose);
+        assert_eq!(s.half_poses().fore, pose);
+    }
+
+    #[test]
+    fn broken_halves_fold_into_a_v() {
+        let s = ship(Some(ShipLoss::BreakInTwo), 60.0, Mat4::IDENTITY);
+        assert!(s.is_broken());
+        assert_eq!(s.half_of(-30.0), HullHalf::Fore);
+        assert_eq!(s.half_of(30.0), HullHalf::Aft);
+        let h = s.half_poses();
+        let bow = h.fore.transform_point3(Vec3::new(0.0, 0.0, -60.0));
+        let stern = h.aft.transform_point3(Vec3::new(0.0, 0.0, 60.0));
+        let fore_keel = h.fore.transform_point3(Vec3::new(0.0, -7.0, 5.0));
+        let aft_keel = h.aft.transform_point3(Vec3::new(0.0, -7.0, 5.0));
+        // Outer ends up, broken ends down, keels opened apart.
+        assert!(bow.y > 10.0 && stern.y > 10.0, "{bow} {stern}");
+        assert!(fore_keel.y < -7.0 && aft_keel.y < -7.0);
+        assert!(aft_keel.z - fore_keel.z > 2.0, "{fore_keel} {aft_keel}");
+        // At the moment of the break the halves are still in place.
+        let s0 = ship(Some(ShipLoss::BreakInTwo), 0.0, Mat4::IDENTITY);
+        assert!(s0.half_poses().fore.abs_diff_eq(Mat4::IDENTITY, 1e-5));
+    }
+
+    #[test]
+    fn footprint_of_a_level_and_a_plunging_hull() {
+        let h = hull();
+        let c = h.corners(-60.0, 60.0);
+        let (centre, axis, hl, hw) = waterline_footprint(Mat4::IDENTITY, &c, 0.0).unwrap();
+        assert!(centre.length() < 1e-3);
+        assert!((axis - Vec2::new(0.0, -1.0)).length() < 1e-5);
+        assert!((hl - 60.0).abs() < 1e-3 && (hw - 8.0).abs() < 1e-3);
+        // Bow down 40°: only a short piece of the hull crosses the surface.
+        let plunge = Mat4::from_rotation_x(-40f32.to_radians());
+        let (_, _, hl, _) = waterline_footprint(plunge, &c, 0.0).unwrap();
+        assert!(hl < 15.0, "{hl}");
+        // Deep below: no footprint.
+        let deep = Mat4::from_translation(Vec3::new(0.0, -50.0, 0.0));
+        assert!(waterline_footprint(deep, &c, 0.0).is_none());
+    }
+
+    #[test]
+    fn derived_effects_follow_the_state() {
+        let fires = [FireSpot {
+            position: Vec3::new(0.0, 3.0, -20.0),
+            size: 6.0,
+            intensity: 1.0,
+        }];
+        let afloat = ShipVisual {
+            fires: &fires,
+            ..ship(None, 0.0, Mat4::IDENTITY)
+        };
+        let st = ShipsState::from_frame(&ShipsFrame {
+            time: 3.0,
+            wind: Vec3::new(8.0, 0.0, 0.0),
+            ships: &[afloat],
+        });
+        let d = derive(&st, 0.0, Vec3::new(0.0, 10.0, 200.0));
+        assert_eq!(d.smoke.len(), 1);
+        assert_eq!(d.lights.len(), 1);
+        assert!(d.patches.iter().any(|p| p.kind == PatchKind::Oil));
+        assert!(!d.patches.iter().any(|p| p.kind == PatchKind::Waterline));
+        assert!(d.particles.is_empty());
+        // Sinking, deck under at the fire: it goes out; foam rings the waterline.
+        let low = Mat4::from_translation(Vec3::new(0.0, -4.0, 0.0));
+        let sinking = ShipVisual {
+            fires: &fires,
+            ..ship(Some(ShipLoss::Founder), 200.0, low)
+        };
+        let st = ShipsState::from_frame(&ShipsFrame {
+            time: 3.0,
+            wind: Vec3::ZERO,
+            ships: &[sinking],
+        });
+        let d = derive(&st, 0.0, Vec3::ZERO);
+        assert!(d.smoke.is_empty() && d.lights.is_empty());
+        assert!(d.patches.iter().any(|p| p.kind == PatchKind::Waterline));
+        assert!(
+            d.particles
+                .iter()
+                .any(|p| matches!(p, ShipParticles::Bubbles { .. }))
+        );
+        // Far under: a boil fading with depth.
+        let deep = |y: f32| {
+            let s = ship(
+                Some(ShipLoss::Founder),
+                300.0,
+                Mat4::from_translation(Vec3::Y * y),
+            );
+            let st = ShipsState::from_frame(&ShipsFrame {
+                time: 0.0,
+                wind: Vec3::ZERO,
+                ships: &[s],
+            });
+            derive(&st, 0.0, Vec3::ZERO)
+                .patches
+                .iter()
+                .find(|p| p.kind == PatchKind::Boil)
+                .map_or(0.0, |p| p.strength)
+        };
+        assert!(deep(-10.0) > deep(-30.0) && deep(-30.0) > 0.0 && deep(-200.0) == 0.0);
+    }
+
+    #[test]
+    fn debris_appears_and_drifts() {
+        let s = ship(Some(ShipLoss::Founder), 300.0, Mat4::IDENTITY);
+        let wind = Vec3::new(10.0, 0.0, 0.0);
+        let a = s.debris(12, 40, wind, 5.0);
+        assert!(a.len() > 30, "{}", a.len());
+        assert!(a.iter().all(|p| p.kind < 12 && p.transform.is_finite()));
+        assert_eq!(a, s.debris(12, 40, wind, 5.0));
+        let mean_x = a.iter().map(|p| p.transform.w_axis.x).sum::<f32>() / a.len() as f32;
+        assert!(mean_x > 20.0, "{mean_x}");
+        // Afloat and undamaged: none.
+        let intact = ShipVisual {
+            damaged_for: 0.0,
+            ..ship(None, 0.0, Mat4::IDENTITY)
+        };
+        assert!(intact.debris(12, 40, wind, 5.0).is_empty());
+        assert!(s.debris(0, 40, wind, 5.0).is_empty());
+    }
+
+    #[test]
+    fn bad_ships_are_dropped() {
+        let mut bad = ship(None, 0.0, Mat4::IDENTITY);
+        bad.hull.length = f32::NAN;
+        let good = ship(None, 0.0, Mat4::IDENTITY);
+        let st = ShipsState::from_frame(&ShipsFrame {
+            time: f64::NAN,
+            wind: Vec3::NAN,
+            ships: &[bad, good],
+        });
+        assert_eq!(st.ships.len(), 1);
+        assert_eq!(st.time, 0.0);
+        assert_eq!(st.wind, Vec3::ZERO);
+    }
+}

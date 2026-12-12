@@ -86,6 +86,67 @@ fn hemisphere(dir_y: f32) -> vec3<f32> {
     return mix(frame.ground_color.rgb, frame.sky_color.rgb, clamp(dir_y * 0.5 + 0.5, 0.0, 1.0));
 }
 
+// Damaged ships (src/sinking.rs, documentation/rendering.md "Sinking ships"): inside a
+// ship's hull box, wet below its intact waterline and within the wash band just above the
+// sea (darker, glossier); soot around fires; fires light surfaces (point lights, no
+// shadows).
+fn ship_wetness(p: vec3<f32>) -> f32 {
+    var wet = 0.0;
+    let count = u32(frame.wet_params.x);
+    let band = frame.water.z + 1.2;
+    for (var i = 0u; i < count; i++) {
+        let p4 = vec4<f32>(p, 1.0);
+        let m = vec3<f32>(
+            dot(frame.wet[5u * i], p4),
+            dot(frame.wet[5u * i + 1u], p4),
+            dot(frame.wet[5u * i + 2u], p4),
+        );
+        let lo = frame.wet[5u * i + 3u];
+        let hi = frame.wet[5u * i + 4u];
+        if all(m >= lo.xyz) && all(m <= hi.xyz) {
+            var w = 0.0;
+            if m.y < 0.3 || (frame.water.y > 0.5 && p.y < band) {
+                w = lo.w;
+            }
+            wet = max(wet, w);
+        }
+    }
+    return wet;
+}
+
+fn fire_soot(p: vec3<f32>) -> f32 {
+    var soot = 0.0;
+    let count = u32(frame.lights_params.x);
+    for (var i = 0u; i < count; i++) {
+        let l = frame.lights[2u * i];
+        if l.w > 0.0 {
+            soot = max(soot, 1.0 - smoothstep(0.3 * l.w, l.w, distance(p, l.xyz)));
+        }
+    }
+    return soot;
+}
+
+fn fire_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, diffuse_color: vec3<f32>, f0: vec3<f32>, a2: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    let count = u32(frame.lights_params.x);
+    for (var i = 0u; i < count; i++) {
+        let to = frame.lights[2u * i].xyz - p;
+        let d2 = max(dot(to, to), 1.0);
+        let l = to * inverseSqrt(d2);
+        let n_dot_l = dot(n, l);
+        if n_dot_l <= 0.0 {
+            continue;
+        }
+        let e = frame.lights[2u * i + 1u].rgb / d2 * n_dot_l;
+        let h = normalize(l + v);
+        let spec = d_ggx(max(dot(n, h), 0.0), a2)
+            * v_smith_ggx_correlated(max(dot(n, v), 1e-4), n_dot_l, a2)
+            * f_schlick(f0, max(dot(v, h), 0.0));
+        sum += (diffuse_color / PI + spec) * e;
+    }
+    return sum;
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let base = material.base_color * textureSample(base_tex, base_samp, in.uv0);
@@ -117,13 +178,15 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let v_dot_h = max(dot(v, h), 0.0);
 
     // Rain wets surfaces: darker (water fills the pores) and glossier.
-    let wet = wx_wetness(n);
+    let wet = max(wx_wetness(n), ship_wetness(in.world_pos));
     let roughness = mix(clamp(material.params.x, 0.045, 1.0), 0.12, 0.7 * wet);
     let metallic = clamp(material.params.y, 0.0, 1.0);
     let a = roughness * roughness;
     let a2 = a * a;
     let f0 = mix(vec3<f32>(0.04), base.rgb, metallic);
-    let diffuse_color = base.rgb * (1.0 - metallic) * light_map * (1.0 - 0.45 * wet);
+    let soot = fire_soot(in.world_pos);
+    let diffuse_color = base.rgb * (1.0 - metallic) * light_map * (1.0 - 0.45 * wet)
+        * (1.0 - 0.75 * soot);
 
     // Direct sun.
     let f = f_schlick(f0, v_dot_h);
@@ -134,7 +197,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         shadow = sun_shadow(in.world_pos, n, n_dot_l) * wx_cloud_shadow(in.world_pos, l);
     }
     let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow
-        + diffuse_color / PI * wx_moon_irradiance(in.world_pos, n);
+        + diffuse_color / PI * wx_moon_irradiance(in.world_pos, n)
+        + fire_light(in.world_pos, n, v, diffuse_color, f0, a2);
 
     // Hemispheric ambient: diffuse from the normal, specular from the (roughness-blurred)
     // reflection direction.

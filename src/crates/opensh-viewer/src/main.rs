@@ -9,6 +9,7 @@ mod hull;
 mod library;
 mod light;
 mod seascape;
+mod sink;
 mod ui;
 mod window;
 mod worker;
@@ -213,6 +214,17 @@ pub struct Args {
     /// Longitude in degrees (east positive) for `--clock`.
     #[arg(long, default_value_t = -20.0, allow_negative_numbers = true)]
     lon: f64,
+    /// The unit sinks this way (founder, bow, stern, capsize, break): hull halves, foam,
+    /// bubbles, oil, debris, fires with `--fire`; the clock (`--time`) is the time since
+    /// the loss began (scrub it; negative: still afloat, damaged).
+    #[arg(long)]
+    sink: Option<sink::SinkMode>,
+    /// Clock time at which the loss begins (seconds).
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    sink_at: f64,
+    /// Oil leaking from the sinking ship: 0 none, 0.3 a merchant's bunkers, 1 a tanker.
+    #[arg(long, default_value_t = 0.3)]
+    oil: f32,
 }
 
 impl Args {
@@ -258,7 +270,8 @@ impl Args {
             under_way: self.wake,
             speed_kn: self.speed.clamp(0.0, seascape::MAX_SPEED_KN),
             smoke: self.smoke,
-            fire: self.fire,
+            // A sinking ship's fires are its own (`sink`).
+            fire: self.fire && self.sink.is_none(),
         }
     }
 
@@ -270,6 +283,16 @@ impl Args {
             loaded.ground,
             self.time,
         );
+        if let (Some(mode), Some(parts)) = (self.sink, loaded.sink.clone()) {
+            sea.sink = Some(seascape::Sinking {
+                mode,
+                parts,
+                at: self.sink_at,
+                oil: self.oil.clamp(0.0, 1.0),
+                fire: self.fire,
+                fire_anchor: loaded.hull.fire,
+            });
+        }
         let side = eye.x - loaded.hull.centre.x;
         for &t in &self.hit {
             sea.clock = t;

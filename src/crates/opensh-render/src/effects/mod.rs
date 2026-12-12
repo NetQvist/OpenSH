@@ -21,6 +21,32 @@ pub(crate) mod wake;
 
 use glam::{Vec2, Vec3};
 
+pub use sprites::SpriteAlpha;
+
+/// A particle sprite that can come from the data ([`crate::Renderer::set_effect_sprite`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EffectSprite {
+    /// Smoke, mist and steam puffs.
+    Smoke,
+    /// Spray of water columns, splashes and bursting air.
+    Spray,
+    /// Flame tongues (fires, burning oil).
+    Flame,
+    /// Air bubbles under water.
+    Bubbles,
+}
+
+impl EffectSprite {
+    pub(crate) fn layer(self) -> u32 {
+        match self {
+            Self::Smoke => sprites::SpriteLayer::Puff as u32,
+            Self::Spray => sprites::SpriteLayer::Spray as u32,
+            Self::Flame => sprites::SpriteLayer::Flame as u32,
+            Self::Bubbles => sprites::SpriteLayer::Bubble as u32,
+        }
+    }
+}
+
 /// Everything the effects show in one frame ([`crate::Renderer::set_effects`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EffectsFrame<'a> {

@@ -17,6 +17,7 @@ use opensh_vfs::Vfs;
 use crate::Args;
 use crate::anim::Animator;
 use crate::hull::HullInfo;
+use crate::sink::SinkParts;
 
 /// A loaded model: the render scene and, if the model has clips, their playback.
 #[derive(Debug)]
@@ -29,6 +30,8 @@ pub struct LoadedModel {
     pub hull: HullInfo,
     /// The scene's ground plane instance, hidden when the sea is shown.
     pub ground: Option<usize>,
+    /// Hull halves, debris and sprites for `--sink` (`None` otherwise).
+    pub sink: Option<SinkParts>,
 }
 
 impl LoadedModel {
@@ -46,6 +49,7 @@ impl LoadedModel {
             scene,
             anim: None,
             ground,
+            sink: None,
         }
     }
 }
@@ -74,6 +78,8 @@ pub struct ModelLoader {
     vfs: Vfs,
     cache: AssetCache,
     options: UnitOptions,
+    /// Load units for `--sink` (hull halves, debris, sprites).
+    sink: bool,
 }
 
 impl ModelLibrary {
@@ -98,6 +104,7 @@ impl ModelLibrary {
                     loadout: args.loadout.clone(),
                     ..UnitOptions::default()
                 },
+                sink: args.sink.is_some(),
             },
         }))
     }
@@ -119,6 +126,17 @@ impl ModelIndex {
 impl ModelLoader {
     /// Loads a model or unit (equipment from its `.eqp` mounted) as a scene.
     pub fn load(&mut self, path: &str) -> Result<LoadedModel> {
+        if self.sink {
+            let (model, scene, parts) =
+                crate::sink::load(&self.vfs, &mut self.cache, path, &self.options)?;
+            return Ok(LoadedModel {
+                hull: HullInfo::from_model(&model),
+                scene,
+                anim: None,
+                ground: None,
+                sink: Some(parts),
+            });
+        }
         let start = Instant::now();
         let UnitScene {
             model,
@@ -147,6 +165,7 @@ impl ModelLoader {
             anim,
             hull,
             ground: None,
+            sink: None,
         })
     }
 }

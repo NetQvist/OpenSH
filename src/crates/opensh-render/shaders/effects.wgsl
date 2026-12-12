@@ -121,7 +121,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let detail = 0.45 + tex.r;
     let radiance = in.albedo_opacity.rgb / PI * (e_sun + e_sky) * detail
         + in.emissive_size.rgb * (0.4 + tex.r);
-    let rgb = radiance * in.through_layer.rgb + in.inscatter_soft.rgb;
+    var rgb = radiance * in.through_layer.rgb + in.inscatter_soft.rgb;
+    if frame.water.y > 0.5 && in.world.y < frame.water.z {
+        // Under the sea (bubbles): daylight dimmed by the water above, the water's fog
+        // towards an eye below the surface (frame.wgsl, "Water").
+        rgb = radiance * water_light(water_depth(in.world.y));
+        if eye_underwater(view_dir) {
+            rgb = water_fog(rgb, view_dir, d_part);
+        }
+    }
+    if eye_underwater(view_dir) {
+        return vec4<f32>(rgb * a, a * in.light.w);
+    }
     // Weather fog between the particle and the eye (weather.wgsl).
     return vec4<f32>(wx_fog_premultiplied(rgb * a, a, in.world), a * in.light.w);
 }

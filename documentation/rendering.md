@@ -61,6 +61,8 @@ GPU side (`Renderer`):
 | `set_ocean_settings(OceanSettings)` / `ocean_settings()` / `ocean_texture_format()` | Ocean quality (grid segments, radius, curvature, foam); GPU format of the grids. |
 | `set_effects(Option<&EffectsFrame>)` | Wakes, explosions, water columns, smoke and fire for the following frames (call every frame; "Effects"). |
 | `set_effects_settings(EffectsSettings)` / `effects_settings()` / `set_wake_foam_texture(Option<&TextureData>)` | Effects quality (wakes, Kelvin waves, particles, particle density); the wake foam pattern (procedural by default). |
+| `set_ships(Option<&ShipsFrame>)` | Damaged and sinking ships for the following frames (call every frame): waterline foam, bubbles, fires lighting the scene, smoke, oil slicks, wet hulls ("Sinking ships"). |
+| `set_effect_sprite(EffectSprite, Option<(&TextureData, SpriteAlpha)>)` | Replaces a particle sprite (smoke, spray, flame, bubbles) with a data texture, `None` restores the procedural one. |
 | `last_frame_stats()` | Draw calls, instances, triangles (ocean triangles separately too), shadow cascades and shadow draw calls, bloom levels, whether auto-exposure ran, CPU record time. |
 
 `FrameDesc { camera, lighting, instances: &[DrawInstance], delta_time: Option<f32> }` is all
@@ -96,8 +98,9 @@ Group 0 of the forward, sky and ocean shaders is the frame (`shaders/frame.wgsl`
 to each because WGSL has no includes; it also holds the `sun_shadow` lookup; the sky and
 ocean shaders also get `shaders/atmosphere.wgsl`, the GPU copy of the atmosphere model;
 every pass shader also gets `shaders/weather.wgsl`, see "Weather and night"): the `Frame`
-uniform (`gpu::FrameUniforms`, 864 bytes: camera, sun, ambient, cascade matrices and splits,
-sky ray matrix, sky inputs, water, weather block of 17 vec4), the shadow map
+uniform (`gpu::FrameUniforms`, 1792 bytes: camera, sun, ambient, cascade matrices and splits,
+sky ray matrix, sky inputs, water, weather block of 17 vec4, up to 8 fire lights and 8 wet
+hull boxes, "Sinking ships"), the shadow map
 (`texture_depth_2d_array` + comparison sampler), the two sky tables (+ linear sampler) and
 the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
 
@@ -322,8 +325,10 @@ With a sea set, the space below it is a water volume (`frame.wgsl`, "Water"; uni
   total internal reflection of the water below (its in-scattered light); Fresnel by Schlick
   on the air-side angle. Then the water between camera and surface. Waves break the window's
   edge into the familiar bright patches.
-- **Not yet**: sun shafts (god rays), caustics on hulls, particles and wakes fogged under
-  water, bubbles, the waterline meniscus, the underside of whitecaps and wake foam.
+- Particles below the surface are dimmed by the water above them and, seen from below,
+  fogged by the water between them and the eye (no weather fog there).
+- **Not yet**: sun shafts (god rays), caustics on hulls, wakes fogged under water, the
+  waterline meniscus, the underside of whitecaps and wake foam.
 - **Screenshots** (`tools/local/render/under/`, viewer `--ocean` with negative `--pitch`):
   5, 20 and 70 m below a Type VIIC and the camera crossing the surface; the game's external
   camera at the same depths.
@@ -453,13 +458,89 @@ a funnel (position from the model's funnel node or above the hull centre, densit
 engine order), `Fire` while a unit is damaged below about 50 % integrity or sinking. `wind`
 from the weather, `time` = sim time in seconds.
 
-**Not yet**: original effect textures (the data has foam frames, wake streaks and explosion
-masks, `notes/content/missions-and-misc.md`; the foam can already be passed in, the
-particle sprites cannot), lighting of the scene by fire and flashes (no point lights yet),
+**Not yet**: original effect textures for the explosion masks, foam frames and wake streaks
+(`notes/content/missions-and-misc.md`; the foam and the four particle sprites can be passed
+in, "Sinking ships" does so for smoke, flame and bubbles), lighting by flashes (fires light
+the scene, "Sinking ships"),
 shadows of ships on smoke and of smoke on the sea, foam memory when a wake's trail is not
 supplied (a straight track is drawn), wake foam seen from below, spray at the bow and
 rain/snow particles, bioluminescent or night-lit wakes (the original draws them bright at
 night), particle LOD by distance and GPU-side particle generation.
+
+## Sinking ships
+
+Module `sinking` (`opensh-render/src/sinking.rs`): a damaged or sinking ship as the renderer
+sees it, and what follows from it each frame. Stateless like "Effects": the same
+`ShipsFrame` gives the same frame. The hull meshes stay the caller's (it poses them with the
+helpers below); the renderer adds the rest.
+
+```rust
+let ships = [ShipVisual {
+    pose,                       // model → render, the simulation's posture (pitch/roll incl.)
+    hull: HullBox { centre, length, beam, draught, freeboard },   // model space, waterplane centre
+    velocity,                   // m/s, render frame
+    loss: Some(ShipLoss::PlungeBow),   // None while afloat; Founder/PlungeBow/PlungeStern/Capsize/BreakInTwo
+    since_loss: 42.0,           // s since the loss began
+    damaged_for: 300.0,         // s since the first damage (oil and fires grow with it)
+    break_z: -1.9,              // model z where the halves meet
+    fires: &[FireSpot { position, size, intensity }],   // model space, ≤ 4 used
+    oil: 0.3,                   // 0 none … 1 a tanker
+    seed,
+}];
+renderer.set_ships(Some(&ShipsFrame { time: sim_seconds, wind, ships: &ships }));
+```
+
+What it draws:
+
+| Part | How |
+|------|-----|
+| Waterline foam | The hull box cut by the sea plane at its pose gives a waterplane footprint (a superellipse: full amidships, pointed ends); the ocean shader draws a foam band along its edge and pale aerated water around it (sea patches in the wake uniform, 24 at most). Strength `0.6 + 0.4·e^(−t/120)` while sinking. |
+| Boil | Once the hull is under: a disc of aerated water above it, strength `e^(−depth/15)`. |
+| Bubbles | Streams rising (0.6–1.1 m/s) from five points along the submerged side or deck edge, life = depth / 0.8 m/s (1–40 s); bubble sprite. |
+| Burst | Spray puffs on the footprint rim and low foam mist: 8 m puffs, opacity 0.29, life 20 s, growing to 1.8× (the particle library's sinking foam). |
+| Fire | Per fire above the water: a `SmokeKind::Fire` column (flames and long smoke drifting with the wind) and a point light (colour (1, 0.42, 0.12), intensity `3.5·size²·intensity·flicker`) that lights hulls (diffuse + GGX) and puts a glint on the sea; soot darkens the hull within 1.2 × size. Up to 8 lights, nearest the camera first. |
+| Oil | A slick radius `(0.5·beam + 2.5·√t)·oil^(1/3)` m (≤ 500 m), drifting at 1.5 % of the wind, 1.4× long; darkens the sea, removes its glint, reflection and foam. Oil ≥ 0.5 on a burning ship burns: flames over the slick, smoke and a light. |
+| Wet hull | Up to 8 world-space hull boxes in the frame uniform; inside one, surfaces below the deck line or below sea level + 1.2 m are wet (darker, glossier; the weather's wetness model). |
+| Debris | `ShipVisual::debris(kinds, count, wind, time)` → `DebrisPiece { kind, transform }`: a quarter at the hit, the rest released over 120 s of the loss, spreading at 0.2–0.6 m/s (decaying over 60 s), leeway 3 % of the wind, bobbing. The caller draws its debris models there (lifted onto the waves). |
+
+Hull halves: `is_broken()`, `half_poses()` → `HalfPoses { fore, aft }` (the halves hinge
+about the deck at `break_z` by 20–35° over 40 s, drift 4 % of the length apart and settle
+half a draught), `part_pose(model_z)` for a part by where it is. Ship models carry hidden
+fore and aft hull meshes under the whole hull (`notes/formats/dat.md`); broken, the caller
+hides the whole hull, shows the halves and moves each part with the half it hangs under.
+
+Data values used (particle library `data/Library/particles.dat`, materials in
+`data/Library/Materials.dat`, decoded with `controllers::decode`): the sinking foam's size,
+opacity, life and growth; bubble size and life; the smoke and flame textures (the big ship
+fire's smoke, burning oil's flame, the sinking bubbles), resolved from
+`BitmapParticles[].Material` to the material's texture. Not every data set has these
+textures (the stock copy here lacks them); without one the procedural sprite stays. The
+motion constants above are *stand-ins* (marked in the code).
+
+**Game hook** (per frame, for every unit that is damaged or sinking): pose from the body
+transform; `loss` from `UnitView::loss` (`Founder`, `PlungeBow`, `PlungeStern`, `Capsize`,
+`Break`); `since_loss` from the tick the loss began; `damaged_for` from the first damage;
+`break_z` where the model's halves meet; fires while integrity is below 0.5 (at the fire
+anchor and aft); `oil` by cargo (tanker 1, others 0.3); then `renderer.set_ships`. Draw the
+hull parts with `half_poses`/`part_pose` when broken, and the debris pieces. Call
+`set_effect_sprite` once at load with the data textures. A ship that sank deeper than about
+100 m and has no oil left can be dropped.
+
+**Cost** (`stress_render_sinking_cost`, RTX 4090, 1920×1080, release): three burning,
+sinking ships with oil, one broken: frame + readback 2.53 → 4.13 ms, CPU record 30 µs →
+1.29 ms (2361 particles; almost all CPU time is particle generation and sorting).
+
+**Viewer**: `--sink founder|bow|stern|capsize|break` with `--time` as the scrub (seconds
+since the loss; negative: afloat and burning), `--fire`, `--oil 0..1`, `--sink-at`; the
+posture is a stand-in for the simulation's sinking motion (`sink.rs`). Screenshots in
+`tools/local/sink/` (break in two at 30 s, each mode at 40 s, a founder at dusk lit by its
+fire, a tanker's slick from above, a plunge from below).
+
+**Not yet**: wetness that stays after a part rises again (no per-instance history), steam
+where fire meets water, the oil slick from the data texture (`splash_donut`), the slick's
+own fire texture, smoke shadows, hull damage decals and holes, the camera following a
+sinking ship under water (visibility under water is short; a sunk hull fades within about
+40 m), and the debris library's pieces sorted by ship type.
 
 ## Shadows
 

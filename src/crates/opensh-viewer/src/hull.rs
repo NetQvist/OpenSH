@@ -130,7 +130,7 @@ fn vertical_hit(a: Vec3, b: Vec3, c: Vec3, x: f32, z: f32) -> Option<f32> {
 }
 
 /// Model-space transform of every node (parents precede children).
-fn node_transforms(model: &Model) -> Vec<Mat4> {
+pub(crate) fn node_transforms(model: &Model) -> Vec<Mat4> {
     let mut world: Vec<Mat4> = Vec::with_capacity(model.nodes.len());
     for n in &model.nodes {
         let parent = n.parent.and_then(|p| world.get(p)).copied();

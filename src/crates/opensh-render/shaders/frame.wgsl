@@ -33,6 +33,14 @@ struct Frame {
     water: vec4<f32>,
     // Weather and the night sky (weather.wgsl; src/weather.rs `WeatherUniforms`).
     weather: Weather,
+    // Ship fires (src/sinking.rs): x: light count.
+    lights_params: vec4<f32>,
+    // Per light: (position, soot radius), (radiant intensity, 0); irradiance = I / d².
+    lights: array<vec4<f32>, 16>,
+    // x: wet hull box count.
+    wet_params: vec4<f32>,
+    // Per box: three rows of world -> model, (min, wetness), (max, 0).
+    wet: array<vec4<f32>, 40>,
 };
 
 // Weather block of the frame (src/weather.rs `WeatherUniforms`, field by field).

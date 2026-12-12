@@ -1,14 +1,15 @@
 //! Procedural effect textures, made once at start-up (OpenSH ships no art, ADR 0009): the
-//! particle sprites (soft smoke puff, clumpy spray, flame tongue) and a tiling foam pattern
-//! for wakes. The foam can be replaced by a foam texture from the user's data
-//! ([`crate::Renderer::set_wake_foam_texture`]). Deterministic: integer hashes only.
+//! particle sprites (soft smoke puff, clumpy spray, flame tongue, bubble cluster) and a
+//! tiling foam pattern for wakes. Both can be replaced by textures from the user's data
+//! ([`crate::Renderer::set_wake_foam_texture`], [`crate::Renderer::set_effect_sprite`],
+//! converted by [`sprite_from_texture`]). Deterministic: integer hashes only.
 
 use super::hash_triple;
 
 /// Edge of each particle sprite (texels).
 pub(crate) const SPRITE_SIZE: u32 = 128;
 /// Sprite layers, in the order of [`SpriteLayer`].
-pub(crate) const SPRITE_LAYERS: u32 = 3;
+pub(crate) const SPRITE_LAYERS: u32 = 4;
 /// Edge of the procedural foam pattern (texels; tiles seamlessly).
 pub(crate) const FOAM_SIZE: u32 = 256;
 
@@ -21,6 +22,8 @@ pub(crate) enum SpriteLayer {
     Spray = 1,
     /// Flame tongue, brighter at the base.
     Flame = 2,
+    /// A cluster of small air bubbles.
+    Bubble = 3,
 }
 
 impl SpriteLayer {
@@ -122,6 +125,18 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                         let a = fall.powf(0.8) * (0.3 + 0.7 * clumps + 0.4 * drops);
                         (0.75 + 0.35 * (f - 0.5), a.min(1.0))
                     }
+                    3 => {
+                        // Bubbles: a cluster of small bright rings (cell walls of a
+                        // fine Worley pattern), thinning out towards the rim.
+                        let (d1, _) = worley(u, v, 7, 53);
+                        let ring = (1.0 - ((d1 - 0.22).abs() / 0.07)).clamp(0.0, 1.0);
+                        let fill = (1.0 - d1 / 0.3).clamp(0.0, 1.0);
+                        let keep = fbm(u, v, 4, 2, 59);
+                        let fall = (1.0 - r * r).max(0.0);
+                        let keep = smooth(((keep - 0.25) * 2.5).clamp(0.0, 1.0));
+                        let a = fall * (0.9 * ring + 0.45 * fill) * keep;
+                        (0.6 + 0.4 * ring, a.min(1.0))
+                    }
                     _ => {
                         // Flame: a tongue narrowing upwards (v = 0 is the top), with
                         // licking noise, brightest at the base.
@@ -140,6 +155,86 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                 out.extend_from_slice(&[d, d, d, to_u8(alpha)]);
             }
         }
+    }
+    out
+}
+
+/// How a data texture's pixels become sprite coverage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpriteAlpha {
+    /// The alpha channel is the coverage; the colour's brightness is the detail.
+    Alpha,
+    /// An additive texture on black (no useful alpha): brightness is the coverage.
+    Luminance,
+}
+
+/// Converts any RGBA8 image (rows top to bottom) into one sprite layer: resampled
+/// (bilinear, area-averaged when shrinking) to `SPRITE_SIZE`², grey detail from the
+/// brightness, coverage by `mode`, faded to zero at the rim like the procedural sprites.
+pub(crate) fn sprite_from_texture(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    mode: SpriteAlpha,
+) -> Vec<u8> {
+    let n = SPRITE_SIZE;
+    let (w, h) = (width.max(1) as usize, height.max(1) as usize);
+    let texel = |x: usize, y: usize| -> [f32; 4] {
+        let i = (y.min(h - 1) * w + x.min(w - 1)) * 4;
+        match rgba.get(i..i + 4) {
+            Some(p) => [p[0], p[1], p[2], p[3]].map(|c| c as f32 / 255.0),
+            None => [0.0; 4],
+        }
+    };
+    // Box filter footprint per output texel (≥ 1 source texel).
+    let (sx, sy) = (w as f32 / n as f32, h as f32 / n as f32);
+    let taps = |s: f32| (s.ceil() as usize).clamp(1, 8);
+    let (tx, ty) = (taps(sx), taps(sy));
+    // Resample to (brightness, coverage) per texel.
+    let mut texels = Vec::with_capacity((n * n) as usize);
+    for j in 0..n {
+        for i in 0..n {
+            let mut acc = [0.0f32; 4];
+            for b in 0..ty {
+                for a in 0..tx {
+                    let x = ((i as f32 + (a as f32 + 0.5) / tx as f32) * sx).floor() as usize;
+                    let y = ((j as f32 + (b as f32 + 0.5) / ty as f32) * sy).floor() as usize;
+                    let t = texel(x, y);
+                    for k in 0..4 {
+                        acc[k] += t[k];
+                    }
+                }
+            }
+            let k = (tx * ty) as f32;
+            let [r, g, b, a] = acc.map(|c| c / k);
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            texels.push(match mode {
+                SpriteAlpha::Alpha => (lum, a),
+                SpriteAlpha::Luminance => (1.0, lum.max(r.max(g).max(b))),
+            });
+        }
+    }
+    // Detail is relative: scaled so the covered texels average 0.55, as the procedural
+    // sprites do (the shader lights by `0.45 + detail`).
+    let (sum, weight) = texels
+        .iter()
+        .fold((0.0, 0.0), |(s, w), &(l, a)| (s + l * a, w + a));
+    let scale = if mode == SpriteAlpha::Alpha && sum > 1e-3 {
+        0.55 * weight / sum
+    } else {
+        1.0
+    };
+    let mut out = Vec::with_capacity((n * n * 4) as usize);
+    for (idx, &(lum, alpha)) in texels.iter().enumerate() {
+        let (i, j) = (idx as u32 % n, idx as u32 / n);
+        let u = (i as f32 + 0.5) / n as f32;
+        let v = (j as f32 + 0.5) / n as f32;
+        let rr = ((2.0 * u - 1.0).powi(2) + (2.0 * v - 1.0).powi(2)).sqrt();
+        // The data's sprites fade out by themselves; only the corners are cut (they
+        // swing out when the billboard rotates).
+        let alpha = alpha * ((1.4 - rr) / 0.12).clamp(0.0, 1.0);
+        let d = to_u8(lum * scale);
+        out.extend_from_slice(&[d, d, d, to_u8(alpha)]);
     }
     out
 }
@@ -191,9 +286,34 @@ mod tests {
                 .map(|(i, j)| u32::from(px(i, j)))
                 .sum();
             let mean = body / ((hi - lo) * (hi - lo)) as u32;
-            assert!(mean > 60, "layer {layer} has a body: {mean}");
+            // Bubbles are a sparse cluster; the others are solid.
+            let least = if layer == 3 { 20 } else { 60 };
+            assert!(mean > least, "layer {layer} has a body: {mean}");
         }
         assert_eq!(s, particle_sprites(), "deterministic");
+    }
+
+    #[test]
+    fn data_textures_become_sprites() {
+        // A 2×2 image: white opaque left column, black transparent right column.
+        let px = [
+            255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0,
+        ];
+        let s = sprite_from_texture(2, 2, &px, SpriteAlpha::Alpha);
+        let n = SPRITE_SIZE as usize;
+        assert_eq!(s.len(), n * n * 4);
+        let at = |i: usize, j: usize, c: usize| s[(j * n + i) * 4 + c];
+        assert!(at(n / 4, n / 2, 3) > 200 && at(3 * n / 4, n / 2, 3) < 10);
+        // Detail normalised to a mean of 0.55 over the covered texels.
+        assert!((130..=150).contains(&at(n / 4, n / 2, 0)));
+        // Additive: brightness is the coverage.
+        let add = sprite_from_texture(2, 2, &px, SpriteAlpha::Luminance);
+        assert!(add[((n / 2) * n + n / 4) * 4 + 3] > 200);
+        // Short or empty input does not panic.
+        assert_eq!(
+            sprite_from_texture(4, 4, &[], SpriteAlpha::Alpha).len(),
+            n * n * 4
+        );
     }
 
     #[test]

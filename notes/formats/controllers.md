@@ -1816,6 +1816,10 @@ grow strongly in mods (`WaterReflection` 803 -> 4641 / 2569, `WaterInteraction` 
 
 ## Open questions
 
+(Answered, OpenSH reader 2026-12-12: the particle library's `BitmapParticles[].Material` ids
+resolve to material records in the library's material file `data/Library/Materials.dat`,
+whose texture names are the particle sprites; `opensh-viewer/tests/real_sink.rs` lists them.)
+
 - `StateMachineClass` layout; the exact meaning of the `LipsSyncMng` shape indices.
 - Meaning of most numeric parameters (marked Likely or Unknown per class); units are only confirmed where a cfg or manual value matched.
 - Colour byte order (`0xRRGGBBAA` is inferred).

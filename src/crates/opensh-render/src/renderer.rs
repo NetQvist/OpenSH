@@ -14,7 +14,9 @@ use crate::bounds::Aabb;
 use crate::camera::Camera;
 use crate::context::{AdapterSummary, ContextOptions, GpuContext};
 use crate::effects::wake::{self, WakeUniforms};
-use crate::effects::{EffectsFrame, EffectsSettings, EffectsState, particles};
+use crate::effects::{
+    EffectSprite, EffectsFrame, EffectsSettings, EffectsState, SpriteAlpha, particles,
+};
 use crate::exposure::{ExposureReading, ExposureSettings};
 use crate::gpu::{
     EffectsUniforms, ExposureUniforms, FrameUniforms, InstanceRaw, MaterialUniforms,
@@ -40,6 +42,7 @@ use crate::scene::{
     SceneError, TextureData,
 };
 use crate::shadow::{ShadowSettings, fit_cascades};
+use crate::sinking::{self, ShipsFrame, ShipsState};
 use crate::surface::WindowSurface;
 use crate::targets::FrameTargets;
 use crate::terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc};
@@ -244,6 +247,8 @@ pub struct Renderer {
     /// The effects of the following frames ([`Self::set_effects`]).
     effects: EffectsState,
     effects_settings: EffectsSettings,
+    /// Damaged ships of the following frames ([`Self::set_ships`]).
+    ships: ShipsState,
     meshes: Slots<MeshKind, GpuMesh>,
     textures: Slots<TextureKind, GpuTexture>,
     materials: Slots<MaterialKind, GpuMaterial>,
@@ -362,6 +367,7 @@ impl Renderer {
             cloud_sampler,
             effects: EffectsState::default(),
             effects_settings: EffectsSettings::default(),
+            ships: ShipsState::default(),
             meshes: Slots::default(),
             textures: Slots::default(),
             materials: Slots::default(),
@@ -616,6 +622,31 @@ impl Renderer {
     /// as without effects.
     pub fn set_effects_settings(&mut self, settings: EffectsSettings) {
         self.effects_settings = settings.sanitized();
+    }
+
+    /// Sets (or with `None` clears) the damaged, burning and sinking ships of every
+    /// following frame (call every frame): fires with their light and soot, waterline foam,
+    /// bubbles, boils, oil slicks and wet hulls ("Sinking ships"). Pose the ships' parts
+    /// with [`crate::sinking::ShipVisual::part_pose`] and draw debris at
+    /// [`crate::sinking::ShipVisual::debris`] yourself. [`EffectsSettings::particles`]
+    /// and `wakes` switch the particles and the sea patches as for [`Self::set_effects`].
+    pub fn set_ships(&mut self, frame: Option<&ShipsFrame<'_>>) {
+        self.ships = frame.map(ShipsState::from_frame).unwrap_or_default();
+    }
+
+    /// Replaces a particle sprite with a texture (e.g. the data's smoke, flame or bubble
+    /// textures; any size, resampled to 128²), `mode` telling how its pixels give the
+    /// coverage; `None` restores the procedural sprite.
+    pub fn set_effect_sprite(
+        &mut self,
+        sprite: EffectSprite,
+        texture: Option<(&TextureData, SpriteAlpha)>,
+    ) {
+        let pixels = texture.map(|(t, mode)| {
+            crate::effects::sprites::sprite_from_texture(t.width, t.height, &t.pixels, mode)
+        });
+        self.effects_pass
+            .set_sprite(&self.ctx.queue, sprite.layer(), pixels.as_deref());
     }
 
     /// Replaces the foam pattern of wakes with a texture (e.g. a foam texture from the
@@ -1241,15 +1272,41 @@ impl Renderer {
         let terrain = self.terrain.prepare(device, queue, &camera, aspect);
         // Effects: wakes into the ocean's uniforms, particles into the effects pass.
         let fx = self.effects_settings;
-        let (wake_uniforms, wakes) = if ocean && fx.wakes && !self.effects.wakes.is_empty() {
+        let (mut wake_uniforms, wakes) = if ocean && fx.wakes && !self.effects.wakes.is_empty() {
             wake::pack(&self.effects.wakes, camera.position, fx.kelvin_waves)
         } else {
             (WakeUniforms::default(), 0)
         };
-        self.ocean.write_wakes(queue, &wake_uniforms, wakes);
+        // Damaged ships: their fires, bubbles, sea patches, lights and wet hulls.
+        let ships = if self.ships.is_empty() {
+            sinking::Derived::default()
+        } else {
+            let level = if ocean {
+                self.ocean.sea_level().unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            sinking::derive(&self.ships, level, camera.position)
+        };
+        let mut patches = 0;
+        if ocean && fx.wakes && !ships.patches.is_empty() {
+            wake::pack_patches(&mut wake_uniforms, &ships.patches, camera.position);
+            patches = ships.patches.len().min(sinking::MAX_PATCHES) as u32;
+        }
+        self.ocean
+            .write_wakes(queue, &wake_uniforms, wakes + patches);
         let particles = if fx.particles {
+            // One clock: the ships' when set (the game passes the same time to both).
+            let time = if self.ships.is_empty() {
+                self.effects.time
+            } else {
+                self.ships.time
+            };
             particles::build(
                 &self.effects,
+                time,
+                &ships.smoke,
+                &ships.particles,
                 fx.particle_density,
                 camera.position,
                 lighting,
@@ -1271,6 +1328,7 @@ impl Renderer {
             shadow_settings.resolution,
         );
         frame_uniforms.weather = weather_uniforms;
+        frame_uniforms.set_ships(&ships.lights, &ships.wet);
         let mut precip_uniforms = EffectsUniforms::new(&camera, width, height);
         precip_uniforms.viewport[3] = 0.5 * height as f32 / (0.5 * camera.fov_y).tan();
         self.precip

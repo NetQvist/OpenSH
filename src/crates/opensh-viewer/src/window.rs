@@ -793,10 +793,16 @@ impl App {
         let path = done.key.as_str();
         let uploaded = done.result.and_then(|loaded| {
             let scene = self.renderer.upload_scene(&loaded.scene)?;
-            Ok((scene, loaded.anim, loaded.hull, loaded.ground))
+            Ok((scene, loaded.anim, loaded.hull, loaded.ground, loaded.sink))
         });
         match uploaded {
-            Ok((scene, anim, hull, ground)) => {
+            Ok((scene, anim, hull, ground, sink)) => {
+                // A sinking ship takes the new model's halves, debris and sprites.
+                if let (Some(s), Some(parts)) = (self.sea.sink.as_mut(), sink) {
+                    s.parts = parts;
+                    s.fire_anchor = hull.fire;
+                    self.sea.sprites_applied = false;
+                }
                 self.sea.hull = hull;
                 self.sea.ground = ground;
                 self.sea.hits.clear();

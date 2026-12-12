@@ -276,3 +276,63 @@ fn gpu_effects_wake_foam_texture_replaceable() {
     r.set_wake_foam_texture(None).unwrap();
     assert_eq!(procedural, render(&mut r, noon()), "procedural restored");
 }
+
+/// A burning, sinking ship 200 m ahead: no hull drawn, the sea and particles carry it.
+fn ship(t: f32, fires: &[opensh_render::FireSpot]) -> opensh_render::ShipVisual<'_> {
+    use opensh_render::{HullBox, ShipLoss, ShipVisual};
+    ShipVisual {
+        pose: glam::Mat4::from_translation(Vec3::new(0.0, -3.0, -200.0)),
+        hull: HullBox {
+            centre: Vec3::ZERO,
+            length: 120.0,
+            beam: 16.0,
+            draught: 7.0,
+            freeboard: 6.0,
+        },
+        velocity: Vec3::ZERO,
+        loss: Some(ShipLoss::Founder),
+        since_loss: t,
+        damaged_for: t + 200.0,
+        break_z: 0.0,
+        fires,
+        oil: 0.8,
+        seed: 7,
+    }
+}
+
+const FIRES: [opensh_render::FireSpot; 1] = [opensh_render::FireSpot {
+    position: Vec3::new(0.0, 6.0, -20.0),
+    size: 6.0,
+    intensity: 1.0,
+}];
+
+#[test]
+fn gpu_effects_sinking_ships_show_and_clear() {
+    use opensh_render::ShipsFrame;
+    let Some(mut r) = renderer() else { return };
+    let g = grids();
+    set_sea(&mut r, &g);
+    let before = render(&mut r, noon());
+    // No ships: unchanged.
+    r.set_ships(Some(&ShipsFrame::default()));
+    assert_eq!(before, render(&mut r, noon()), "no ships");
+    let set = |r: &mut Renderer, t: f32| {
+        let ships = [ship(t, &FIRES)];
+        r.set_ships(Some(&ShipsFrame {
+            time: 500.0 + f64::from(t),
+            wind: Vec3::new(5.0, 0.0, 0.0),
+            ships: &ships,
+        }));
+    };
+    set(&mut r, 30.0);
+    let a = render(&mut r, noon());
+    assert_ne!(before, a, "a sinking ship shows");
+    assert!(r.last_frame_stats().effect_particles > 50);
+    assert_eq!(a, render(&mut r, noon()), "deterministic");
+    set(&mut r, 90.0);
+    assert_ne!(a, render(&mut r, noon()));
+    set(&mut r, 30.0);
+    assert_eq!(a, render(&mut r, noon()), "no state carried over");
+    r.set_ships(None);
+    assert_eq!(before, render(&mut r, noon()), "cleared");
+}

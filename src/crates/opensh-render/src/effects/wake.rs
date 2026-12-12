@@ -17,6 +17,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
 use super::{OwnedWake, WakeKind, heading_forward};
+use crate::sinking::{MAX_PATCHES, Patch};
 
 /// Most wakes drawn at once (the nearest are kept).
 pub(crate) const MAX_WAKES: usize = 32;
@@ -40,6 +41,8 @@ pub(crate) struct WakeUniforms {
     pub wakes: [[f32; 4]; 4 * MAX_WAKES],
     /// Trail points: (x, z) relative to the camera, half width (m), intensity.
     pub points: [[f32; 4]; MAX_WAKE_POINTS],
+    /// Sea-surface patches of sinking ships (see [`pack_patches`]).
+    pub patches: [[f32; 4]; 2 * MAX_PATCHES],
 }
 
 impl Default for WakeUniforms {
@@ -225,6 +228,25 @@ pub(crate) fn pack(wakes: &[OwnedWake], camera: Vec3, kelvin: bool) -> (WakeUnif
     }
     u.params = [count as f32, if kelvin { 1.0 } else { 0.0 }, 0.0, 0.0];
     (u, count as u32)
+}
+
+/// Writes the sea-surface patches of sinking ships (`sinking::derive`, at most
+/// [`MAX_PATCHES`]) relative to `camera`: per patch the centre and long axis, then half
+/// length, half width, kind and strength (`ocean.wgsl`, `sample_patches`).
+pub(crate) fn pack_patches(u: &mut WakeUniforms, patches: &[Patch], camera: Vec3) {
+    let cam = Vec2::new(camera.x, camera.z);
+    let n = patches.len().min(MAX_PATCHES);
+    for (i, p) in patches.iter().take(n).enumerate() {
+        let c = p.centre - cam;
+        u.patches[2 * i] = [c.x, c.y, p.axis.x, p.axis.y];
+        u.patches[2 * i + 1] = [
+            p.half_length,
+            p.half_width,
+            p.kind as u32 as f32,
+            p.strength,
+        ];
+    }
+    u.params[2] = n as f32;
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ use crate::camera::Camera;
 use crate::exposure::{ExposureSettings, KEY};
 use crate::scene::{Background, Lighting, MeshData};
 use crate::shadow::{Cascade, MAX_CASCADES};
+use crate::sinking::{FireLight, MAX_SHIP_LIGHTS, MAX_WET_BOXES, WetBox};
 use crate::weather::WeatherUniforms;
 
 /// Interleaved vertex (40 bytes): position, normal, uv0, uv1.
@@ -86,7 +87,7 @@ impl InstanceRaw {
     }
 }
 
-/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 864 bytes).
+/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 1792 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -122,6 +123,14 @@ pub(crate) struct FrameUniforms {
     pub water: [f32; 4],
     /// Weather and night sky (`weather.wgsl`); all off unless set.
     pub weather: WeatherUniforms,
+    /// Ship fires (`sinking`): x: light count.
+    pub lights_params: [f32; 4],
+    /// Per light: (position, soot radius), (radiant intensity rgb, 0).
+    pub lights: [[f32; 4]; 2 * MAX_SHIP_LIGHTS],
+    /// x: wet hull box count.
+    pub wet_params: [f32; 4],
+    /// Per box: three rows of world → model, (min, wetness), (max, 0).
+    pub wet: [[f32; 4]; 5 * MAX_WET_BOXES],
 }
 
 impl FrameUniforms {
@@ -180,6 +189,29 @@ impl FrameUniforms {
             ],
             water: [0.0, 0.0, 0.0, camera.near],
             weather: WeatherUniforms::off(),
+            lights_params: [0.0; 4],
+            lights: [[0.0; 4]; 2 * MAX_SHIP_LIGHTS],
+            wet_params: [0.0; 4],
+            wet: [[0.0; 4]; 5 * MAX_WET_BOXES],
+        }
+    }
+
+    /// Writes the ships' fire lights and wet hull boxes (`sinking::derive`).
+    pub fn set_ships(&mut self, lights: &[FireLight], wet: &[WetBox]) {
+        let n = lights.len().min(MAX_SHIP_LIGHTS);
+        self.lights_params[0] = n as f32;
+        for (i, l) in lights.iter().take(n).enumerate() {
+            self.lights[2 * i] = l.position.extend(l.soot_radius).to_array();
+            self.lights[2 * i + 1] = l.color.extend(0.0).to_array();
+        }
+        let n = wet.len().min(MAX_WET_BOXES);
+        self.wet_params[0] = n as f32;
+        for (i, b) in wet.iter().take(n).enumerate() {
+            for r in 0..3 {
+                self.wet[5 * i + r] = b.world_to_model.row(r).to_array();
+            }
+            self.wet[5 * i + 3] = b.min.extend(b.wet).to_array();
+            self.wet[5 * i + 4] = b.max.extend(0.0).to_array();
         }
     }
 }
@@ -337,7 +369,7 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 864);
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 1792);
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE
@@ -355,6 +387,7 @@ mod tests {
             std::mem::size_of::<crate::effects::wake::WakeUniforms>(),
             16 + 16 * 4 * crate::effects::wake::MAX_WAKES
                 + 16 * crate::effects::wake::MAX_WAKE_POINTS
+                + 32 * crate::sinking::MAX_PATCHES
         );
     }
 

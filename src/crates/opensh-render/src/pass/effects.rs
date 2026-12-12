@@ -20,6 +20,7 @@ pub(crate) struct EffectsPass {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
+    sprite_texture: wgpu::Texture,
     sprites: wgpu::TextureView,
     sampler: wgpu::Sampler,
     instances: wgpu::Buffer,
@@ -119,11 +120,13 @@ impl EffectsPass {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let (sprite_texture, sprites) = upload_sprites(device, queue);
         Self {
             layout,
             pipeline,
             uniforms,
-            sprites: upload_sprites(device, queue),
+            sprite_texture,
+            sprites,
             sampler,
             instances: create_instances(device, 256),
             count: 0,
@@ -149,6 +152,21 @@ impl EffectsPass {
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(particles));
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
+    }
+
+    /// Replaces sprite layer `layer` with `pixels` (`SPRITE_SIZE`² RGBA8, from
+    /// `sprites::sprite_from_texture`), or restores the procedural one.
+    pub fn set_sprite(&mut self, queue: &wgpu::Queue, layer: u32, pixels: Option<&[u8]>) {
+        let procedural;
+        let data = match pixels {
+            Some(p) => p,
+            None => {
+                procedural = particle_sprites();
+                let bytes = (SPRITE_SIZE * SPRITE_SIZE * 4) as usize;
+                &procedural[layer as usize * bytes..(layer as usize + 1) * bytes]
+            }
+        };
+        write_layer(queue, &self.sprite_texture, layer, data);
     }
 
     /// Particles to draw this frame (the forward pass keeps its depth when > 0).
@@ -221,7 +239,10 @@ fn create_instances(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
 }
 
 /// The procedural sprite array with full mips (linear RGBA8).
-fn upload_sprites(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+fn upload_sprites(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let n = SPRITE_SIZE;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("effect sprites"),
@@ -242,39 +263,46 @@ fn upload_sprites(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureVi
     let layer_bytes = (n * n * 4) as usize;
     for layer in 0..SPRITE_LAYERS {
         let pixels = &all[layer as usize * layer_bytes..(layer as usize + 1) * layer_bytes];
-        let mips = mipmap::generate(n, n, pixels, ColorSpace::Linear);
-        let levels = std::iter::once((n, n, pixels)).chain(
-            mips.iter()
-                .map(|m| (m.width, m.height, m.pixels.as_slice())),
-        );
-        for (level, (w, h, data)) in levels.enumerate() {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: level as u32,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: layer,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * 4),
-                    rows_per_image: Some(h),
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
+        write_layer(queue, &texture, layer, pixels);
     }
-    texture.create_view(&wgpu::TextureViewDescriptor {
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
-    })
+    });
+    (texture, view)
+}
+
+/// Writes one sprite layer with its mip chain.
+fn write_layer(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, pixels: &[u8]) {
+    let n = SPRITE_SIZE;
+    let mips = mipmap::generate(n, n, pixels, ColorSpace::Linear);
+    let levels = std::iter::once((n, n, pixels)).chain(
+        mips.iter()
+            .map(|m| (m.width, m.height, m.pixels.as_slice())),
+    );
+    for (level, (w, h, data)) in levels.enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
 }

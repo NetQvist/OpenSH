@@ -13,6 +13,7 @@
 //! | [`ocean`] | Sea surface input ([`OceanFrame`]) and quality settings |
 //! | [`terrain`] | Terrain height tiles ([`TerrainTileDesc`]), ground textures ([`TerrainLook`]), draw list ([`TerrainFrame`]) |
 //! | [`effects`] | Wakes, explosions, water columns, smoke and fire ([`EffectsFrame`]) |
+//! | [`sinking`] | Damaged, burning and sinking ships: hull halves, fire light, foam, bubbles, oil, debris ([`ShipsFrame`]) |
 //! | [`weather`] | Fog, clouds, rain and snow ([`Weather`]), moon and stars ([`NightSky`]), mission weather mapping |
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
 //! | [`shadow`] | Sun shadow settings and the cascade fit |
@@ -61,6 +62,7 @@ pub mod overlay;
 pub mod primitives;
 pub mod scene;
 pub mod shadow;
+pub mod sinking;
 pub mod sky;
 pub mod terrain;
 pub mod ui2d;
@@ -71,8 +73,8 @@ pub use bounds::Aabb;
 pub use camera::{Camera, FlyCamera, Orbit};
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
 pub use effects::{
-    EffectsFrame, EffectsSettings, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind,
-    TrailPoint, Wake, WakeKind,
+    EffectSprite, EffectsFrame, EffectsSettings, PointEffect, PointEffectKind, SmokeEmitter,
+    SmokeKind, SpriteAlpha, TrailPoint, Wake, WakeKind,
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
@@ -86,6 +88,9 @@ pub use scene::{
     SceneDesc, SceneError, TextureData, TextureRef,
 };
 pub use shadow::ShadowSettings;
+pub use sinking::{
+    DebrisPiece, FireSpot, HalfPoses, HullBox, HullHalf, ShipLoss, ShipVisual, ShipsFrame,
+};
 pub use sky::SkyDesc;
 pub use surface::WindowSurface;
 pub use terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc, TerrainTypeLook};

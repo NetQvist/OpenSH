@@ -30,6 +30,25 @@ use opensh_render::{
 };
 
 use crate::hull::HullInfo;
+use crate::sink::{SinkMode, SinkParts, demo_fires};
+
+/// Pieces of debris a sinking ship leaves (`--sink`).
+const DEBRIS_PIECES: usize = 40;
+
+/// A sinking ship (`--sink`): how, the model's sinking parts, when the loss begins.
+#[derive(Debug, Clone)]
+pub struct Sinking {
+    pub mode: SinkMode,
+    pub parts: SinkParts,
+    /// Clock time at which the loss begins (s).
+    pub at: f64,
+    /// Oil leak (0 … 1).
+    pub oil: f32,
+    /// Fires on board.
+    pub fire: bool,
+    /// Where the first fire burns (model space).
+    pub fire_anchor: Vec3,
+}
 
 /// Metres per second in one knot.
 pub const KNOT: f64 = 1852.0 / 3600.0;
@@ -309,6 +328,12 @@ pub struct SeaView {
     ocean_set: bool,
     effects_set: bool,
     instances: Vec<DrawInstance>,
+    /// A sinking ship (`--sink`).
+    pub sink: Option<Sinking>,
+    /// The renderer holds ships ([`Renderer::set_ships`]).
+    ships_set: bool,
+    /// The sink's data sprites were handed to the renderer.
+    pub sprites_applied: bool,
 }
 
 /// What [`SeaView::prepare`] did, for timing output.
@@ -333,24 +358,27 @@ impl SeaView {
             ocean_set: false,
             effects_set: false,
             instances: Vec::new(),
+            sink: None,
+            ships_set: false,
+            sprites_applied: false,
         }
     }
 
     /// True while anything is shown, so the window keeps drawing (unless paused).
     pub fn animating(&self) -> bool {
-        (self.settings.any() || !self.hits.is_empty()) && !self.paused
+        self.active() && !self.paused
     }
 
     /// True if anything at sea is shown.
     pub fn active(&self) -> bool {
-        self.settings.any() || !self.hits.is_empty()
+        self.settings.any() || !self.hits.is_empty() || self.sink.is_some()
     }
 
     /// True if [`SeaView::prepare`] must run (something is shown, or the renderer still
     /// holds the sea or effects of an earlier frame); frames then use
     /// [`SeaView::instances`].
     pub fn needs_prepare(&self) -> bool {
-        self.active() || self.ocean_set || self.effects_set
+        self.active() || self.ocean_set || self.effects_set || self.ships_set
     }
 
     /// Adds a torpedo hit now on `side` (+1 = starboard).
@@ -410,6 +438,38 @@ impl SeaView {
         }
         let hide = self.ground.filter(|_| self.settings.ocean);
         self.instances.clear();
+        if let Some(sink) = &self.sink {
+            if !self.sprites_applied {
+                sink.parts.apply_sprites(renderer);
+                self.sprites_applied = true;
+            }
+            let t = (clock - sink.at) as f32;
+            let fires = if sink.fire {
+                demo_fires(&sink.parts.hull, sink.fire_anchor, t)
+            } else {
+                Vec::new()
+            };
+            let ship = sink.parts.visual(sink.mode, t, sink.oil, &fires);
+            let wind = self.settings.relative_wind();
+            renderer.set_ships(Some(&opensh_render::ShipsFrame {
+                time: clock,
+                wind,
+                ships: &[ship],
+            }));
+            self.ships_set = true;
+            let debris = ship.debris(sink.parts.debris_kinds, DEBRIS_PIECES, wind, clock);
+            let height = |x: f32, z: f32| {
+                grids.map_or(0.0, |g| {
+                    g.height(DVec2::new(origin.x + f64::from(x), origin.z + f64::from(z))) as f32
+                })
+            };
+            sink.parts
+                .pose(&ship, scene, &debris, height, &mut self.instances);
+            return Ok(done);
+        } else if self.ships_set {
+            renderer.set_ships(None);
+            self.ships_set = false;
+        }
         self.instances.extend(
             scene
                 .iter()

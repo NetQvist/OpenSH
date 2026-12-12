@@ -26,6 +26,7 @@ use glam::Vec3;
 use super::sprites::SpriteLayer;
 use super::{EffectsState, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, rand3};
 use crate::scene::{Background, Lighting};
+use crate::sinking::ShipParticles;
 
 /// Most particles drawn in one frame (the farthest are dropped beyond it).
 pub(crate) const MAX_PARTICLES: usize = 16_384;
@@ -377,11 +378,149 @@ fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Pa
                 let mut p = Particle::new(pos, size, SpriteLayer::Puff);
                 p.albedo = Vec3::splat(0.05);
                 p.extinction = 1.0;
-                p.extinction = 1.0;
                 p.opacity = (d * 0.8 * smoothstep(0.0, 1.0, a) * (-a / 25.0).exp()).min(1.0);
                 // Lit from below by the flames while young.
                 p.emissive = fire_color(0.4) * 3.0 * d * (-a / 1.5).exp();
                 p.rotation = TAU * r(4) + a * 0.04 * (r(5) - 0.5);
+                out.push(p);
+            }
+        }
+    }
+}
+
+/// Particles of a sinking or burning ship (`sinking::derive`): bubble streams, bursts of
+/// escaping air at the waterline, oil burning on the water.
+fn ship_particles(
+    src: &ShipParticles,
+    time: f64,
+    density: f32,
+    wind: Vec3,
+    out: &mut Vec<Particle>,
+) {
+    match *src {
+        ShipParticles::Bubbles {
+            origin,
+            spread,
+            surface,
+            rate,
+            seed,
+        } => {
+            // Clusters of bubbles rise at about 0.8 m/s (*guess*; the data's bubble
+            // generators live 10 s, `controllers.md`) and wobble; they end at the surface.
+            let depth = (surface - origin.y).max(0.0);
+            let life = (depth / 0.8).clamp(1.0, 40.0);
+            let interval = 0.25 / rate.max(0.05);
+            let count = scaled((life / interval).ceil() as u32, density).min(160);
+            for (k, a) in emitted(time, interval / density, life, count) {
+                let r = |j| rand3(seed, k, j);
+                let speed = 0.6 + 0.5 * r(0);
+                let y = origin.y + speed * a;
+                if y > surface - 0.2 {
+                    continue;
+                }
+                let ang = TAU * r(1);
+                let wobble = 0.4 * (2.3 * a + TAU * r(2)).sin();
+                let pos = origin
+                    + Vec3::new(ang.cos(), 0.0, ang.sin()) * (spread * r(3) + wobble)
+                    + Vec3::Y * (y - origin.y);
+                let mut p = Particle::new(pos, 0.6 + 0.9 * r(4) + 0.03 * a, SpriteLayer::Bubble);
+                p.albedo = Vec3::splat(0.9);
+                p.opacity = 0.7 * smoothstep(0.0, 0.5, a) * (1.0 - smoothstep(0.8 * life, life, a));
+                p.forward = 0.5;
+                p.extinction = 0.05;
+                p.rotation = TAU * r(5);
+                out.push(p);
+            }
+        }
+        ShipParticles::Burst {
+            centre,
+            axis,
+            half_length,
+            half_width,
+            rate,
+            seed,
+        } => {
+            let side = glam::Vec2::new(-axis.y, axis.x);
+            let on_rim = |r1: f32, r2: f32| {
+                // A point on the footprint's rim, a little outside it.
+                let perimeter = 4.0 * (half_length + half_width);
+                let s = r1 * perimeter;
+                let (u, v) = if s < 2.0 * half_length {
+                    (s - half_length, half_width)
+                } else if s < 2.0 * half_length + 2.0 * half_width {
+                    (half_length, s - 2.0 * half_length - half_width)
+                } else if s < 4.0 * half_length + 2.0 * half_width {
+                    (s - 3.0 * half_length - 2.0 * half_width, -half_width)
+                } else {
+                    (-half_length, s - 4.0 * half_length - 3.0 * half_width)
+                };
+                let o = 1.0 + 1.5 * r2;
+                let (u, v) = (u + u.signum() * o * 0.3, v + v.signum() * o);
+                let q = axis * u + side * v;
+                centre + Vec3::new(q.x, 0.0, q.y)
+            };
+            // Spray of bursting air: short white puffs thrown up a metre or two.
+            let (interval, life) = (0.05 / rate.max(0.05), 2.2);
+            let count = scaled((life / interval) as u32, density).min(120);
+            for (k, a) in emitted(time, interval / density, life, count) {
+                let r = |j| rand3(seed ^ 0x6275_7273, k, j);
+                let v = 2.0 + 3.0 * r(0);
+                let y = (v * a - 0.5 * G * a * a).max(0.0);
+                let pos = on_rim(r(1), r(2)) + Vec3::Y * y + wind * 0.3 * a;
+                let mut p = Particle::new(pos, 1.2 + 1.8 * r(3) + 1.2 * a, SpriteLayer::Spray);
+                p.albedo = Vec3::splat(0.85);
+                p.opacity =
+                    0.75 * smoothstep(0.0, 0.1, a) * (1.0 - smoothstep(0.4 * life, life, a));
+                p.forward = 0.5;
+                p.extinction = 0.12;
+                p.rotation = TAU * r(4);
+                out.push(p);
+            }
+            // Low foam mist over the water (the data's sinking foam: 8 m puffs at opacity
+            // 0.29 growing to 1.8 times, 30 s; we keep 20 s).
+            let (interval, life) = (0.8 / rate.max(0.05), 20.0);
+            let count = scaled((life / interval) as u32, density).min(60);
+            for (k, a) in emitted(time, interval / density, life, count) {
+                let r = |j| rand3(seed ^ 0x666f_616d, k, j);
+                let pos = on_rim(r(0), r(1)) + Vec3::Y * 1.0 + wind * 0.5 * a;
+                let grow = 1.0 + 0.8 * (a / life);
+                let mut p = Particle::new(pos, 8.0 * (0.8 + 0.4 * r(2)) * grow, SpriteLayer::Puff);
+                p.albedo = Vec3::splat(0.85);
+                p.opacity = 0.29
+                    * rate.min(1.0)
+                    * smoothstep(0.0, 2.0, a)
+                    * (1.0 - smoothstep(0.5 * life, life, a));
+                p.forward = 0.4;
+                p.extinction = 0.1;
+                p.rotation = TAU * r(3) + 0.02 * a;
+                out.push(p);
+            }
+        }
+        ShipParticles::OilFire {
+            centre,
+            radius,
+            intensity,
+            seed,
+        } => {
+            // Flames over the burning slick: the data's burning-oil fire lives 1.3 s × 2
+            // and rises at 1.2 m/s × 1.1; its colours run yellow, orange-red, black.
+            let (interval, life) = (0.02, 2.6);
+            let count = scaled((life / interval) as u32, density).min(150);
+            for (k, a) in emitted(time, interval / density, life, count) {
+                let r = |j| rand3(seed, k, j);
+                let d = radius * r(0).sqrt();
+                let ang = TAU * r(1);
+                let f = a / life;
+                let pos = centre
+                    + Vec3::new(ang.cos() * d, 0.5 + 1.3 * a, ang.sin() * d)
+                    + wind * 0.2 * a;
+                let size = (2.5 + 3.5 * r(2)) * (1.0 - 0.4 * f);
+                let mut p = Particle::new(pos, size, SpriteLayer::Flame);
+                p.albedo = Vec3::ZERO;
+                p.emissive = fire_color(1.0 - f) * 10.0 * (1.0 - f).powf(1.5) * (0.7 + 0.6 * r(3));
+                p.opacity = 0.55 * (1.0 - f) * intensity.min(1.0);
+                p.occlusion = 0.2;
+                p.rotation = 0.3 * (r(4) - 0.5);
                 out.push(p);
             }
         }
@@ -434,6 +573,9 @@ fn group_light(group: &[Particle], sun: Vec3) -> Vec<(f32, f32)> {
 /// packed for the GPU (at most [`MAX_PARTICLES`], the nearest kept).
 pub(crate) fn build(
     state: &EffectsState,
+    time: f64,
+    ship_smoke: &[SmokeEmitter],
+    ships: &[ShipParticles],
     density: f32,
     camera: Vec3,
     lighting: &Lighting,
@@ -497,8 +639,12 @@ pub(crate) fn build(
         }
         flush(&mut group, &mut particles);
     }
-    for s in &state.smoke {
-        smoke(s, state.time, density, wind, &mut group);
+    for s in state.smoke.iter().chain(ship_smoke) {
+        smoke(s, time, density, wind, &mut group);
+        flush(&mut group, &mut particles);
+    }
+    for src in ships {
+        ship_particles(src, time, density, wind, &mut group);
         flush(&mut group, &mut particles);
     }
     let mut items: Vec<(f32, ParticleRaw)> = particles
@@ -574,8 +720,24 @@ mod tests {
     fn particles_are_deterministic_and_sorted() {
         let light = Lighting::daylight(sun_direction(120.0, 30.0), SkyDesc::default());
         let s = state(vec![column(2.0)], vec![funnel()], 1234.5);
-        let a = build(&s, 1.0, Vec3::new(0.0, 10.0, 50.0), &light);
-        let b = build(&s, 1.0, Vec3::new(0.0, 10.0, 50.0), &light);
+        let a = build(
+            &s,
+            s.time,
+            &[],
+            &[],
+            1.0,
+            Vec3::new(0.0, 10.0, 50.0),
+            &light,
+        );
+        let b = build(
+            &s,
+            s.time,
+            &[],
+            &[],
+            1.0,
+            Vec3::new(0.0, 10.0, 50.0),
+            &light,
+        );
         assert!(!a.is_empty());
         assert_eq!(a, b);
         let cam = Vec3::new(0.0, 10.0, 50.0);
@@ -585,7 +747,7 @@ mod tests {
             .collect();
         assert!(d.windows(2).all(|w| w[0] >= w[1]), "back to front");
         // Fewer with a lower density.
-        assert!(build(&s, 0.3, cam, &light).len() < a.len());
+        assert!(build(&s, s.time, &[], &[], 0.3, cam, &light).len() < a.len());
     }
 
     #[test]
@@ -593,21 +755,50 @@ mod tests {
         let light = Lighting::daylight(sun_direction(120.0, 30.0), SkyDesc::default());
         let cam = Vec3::new(0.0, 10.0, 0.0);
         let top = |age| {
-            build(&state(vec![column(age)], vec![], 0.0), 1.0, cam, &light)
-                .iter()
-                .map(|p| p.center_size[1])
-                .fold(0.0f32, f32::max)
+            build(
+                &state(vec![column(age)], vec![], 0.0),
+                0.0,
+                &[],
+                &[],
+                1.0,
+                cam,
+                &light,
+            )
+            .iter()
+            .map(|p| p.center_size[1])
+            .fold(0.0f32, f32::max)
         };
         assert!(top(0.5) < top(2.5), "{} {}", top(0.5), top(2.5));
         assert!(top(2.5) > 25.0 && top(2.5) < 70.0, "{}", top(2.5));
-        assert!(build(&state(vec![column(30.0)], vec![], 0.0), 1.0, cam, &light).is_empty());
+        assert!(
+            build(
+                &state(vec![column(30.0)], vec![], 0.0),
+                0.0,
+                &[],
+                &[],
+                1.0,
+                cam,
+                &light
+            )
+            .is_empty()
+        );
     }
 
     #[test]
     fn smoke_trails_downwind_and_is_stable_over_time() {
         let light = Lighting::daylight(sun_direction(120.0, 30.0), SkyDesc::default());
         let cam = Vec3::new(0.0, 10.0, 200.0);
-        let at = |t| build(&state(vec![], vec![funnel()], t), 1.0, cam, &light);
+        let at = |t| {
+            build(
+                &state(vec![], vec![funnel()], t),
+                t,
+                &[],
+                &[],
+                1.0,
+                cam,
+                &light,
+            )
+        };
         let p = at(100.0);
         // Old puffs are downwind (+x) and behind the ship (it moves towards −z).
         let far = p

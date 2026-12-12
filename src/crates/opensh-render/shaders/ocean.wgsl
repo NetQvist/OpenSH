@@ -45,7 +45,8 @@ struct Ocean {
 // Wakes (src/effects/wake.rs, documentation/rendering.md "Effects"): 4 vec4 per wake and a
 // polyline of trail points per wake, all relative to the camera.
 struct Wakes {
-    // x: wake count (0 = none: every wake term is skipped), y: 1 = Kelvin waves.
+    // x: wake count (0 = none: every wake term is skipped), y: 1 = Kelvin waves, z: patch
+    // count (sinking ships: waterline foam, boils, oil slicks; src/sinking.rs).
     params: vec4<f32>,
     // Per wake: [0] bow (x, z), forward (x, z); [1] speed, length, beam, kind (0 hull,
     // 1 submerged, 2 bubbles); [2] Kelvin amplitude, Kelvin range, bow foam, point count;
@@ -53,6 +54,9 @@ struct Wakes {
     wakes: array<vec4<f32>, 128>,
     // Trail: (x, z), half width, intensity.
     points: array<vec4<f32>, 512>,
+    // Per patch: [0] centre (x, z), unit long axis (x, z); [1] half length, half width,
+    // kind (0 waterline, 1 boil, 2 oil), strength.
+    patches: array<vec4<f32>, 48>,
 };
 @group(1) @binding(4) var<uniform> wakes: Wakes;
 // Foam pattern for wakes (procedural, or a foam texture from the data); tiles in the world.
@@ -334,6 +338,73 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
     return out;
 }
 
+// Sea-surface patches of sinking ships at `p` (camera-relative x, z): foam and aerated
+// water around a hull's waterline and where it went under, oil slicks. `pattern` is the
+// foam texture value, `patches` the large-scale noise (ragged edges).
+struct PatchSample {
+    foam: f32,
+    aerated: f32,
+    oil: f32,
+};
+
+fn sample_patches(p: vec2<f32>, pattern: f32, patches: f32) -> PatchSample {
+    var out = PatchSample(0.0, 0.0, 0.0);
+    let count = u32(wakes.params.z);
+    for (var i = 0u; i < count; i++) {
+        let a = wakes.patches[2u * i];
+        let b = wakes.patches[2u * i + 1u];
+        let axis = a.zw;
+        let side = vec2<f32>(-axis.y, axis.x);
+        let q = p - a.xy;
+        let local = vec2<f32>(dot(q, axis), dot(q, side));
+        let kind = u32(b.z + 0.5);
+        let strength = b.w;
+        if kind == 2u {
+            // Oil: a ragged ellipse, thicker in streaks.
+            let e = length(local / max(b.xy, vec2<f32>(1.0)));
+            let edge = e + 0.35 * (patches - 0.5) + 0.1 * (pattern - 0.5);
+            let thick = 1.0 - smoothstep(0.6, 1.0, edge);
+            out.oil = max(out.oil, strength * thick * (0.75 + 0.25 * patches));
+        } else {
+            // Signed distance to the footprint (a box), or to the boil's disc.
+            var d: f32;
+            if kind == 0u {
+                // A hull's waterplane: full amidships, pointed towards the ends (a
+                // superellipse; about the distance in metres near the sides).
+                let q = abs(local) / max(b.xy, vec2<f32>(0.5));
+                d = (sqrt(pow(q.x, 3.0) + q.y * q.y) - 1.0) * b.y;
+            } else {
+                d = length(local) - b.x;
+            }
+            let w = 2.0 + 0.15 * b.y;
+            let ragged = d + w * (0.8 * (patches - 0.5) + 0.4 * (pattern - 0.5));
+            // A band of foam along the waterline (both sides of it: water washing over a
+            // sinking deck), pale boiling water wider around it.
+            let ring = strength * exp(-abs(ragged) / w);
+            out.foam = max(out.foam, 1.4 * ring);
+            let inside = select(1.0, 0.35, ragged < 0.0);
+            out.aerated = max(out.aerated, strength * inside * exp(-abs(ragged) / (3.0 * w)));
+        }
+    }
+    return out;
+}
+
+// Light from the frame's point lights (fires) reflected by the sea at `pos` with normal
+// `n`, seen along `v`: a GGX glint of roughness `a2` per light (no shadows).
+fn fire_glint(pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, a2: f32, n_dot_v: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    let count = u32(frame.lights_params.x);
+    for (var i = 0u; i < count; i++) {
+        let lp = frame.lights[2u * i];
+        let to = lp.xyz - pos;
+        let d2 = max(dot(to, to), 1.0);
+        let l = to * inverseSqrt(d2);
+        let e = frame.lights[2u * i + 1u].rgb / d2;
+        sum += glint_of(n, v, l, a2, n_dot_v, e) + BODY_ALBEDO / PI * e * max(l.y, 0.0);
+    }
+    return sum;
+}
+
 // The surface seen from under water along `ray` (unit, from the camera) at `dist` metres:
 // inside Snell's window the sky and sun refracted through the waves (radiance gains n² on
 // entering the water), outside it total internal reflection of the water below; then the
@@ -415,6 +486,18 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         der.y += wake.slope.y;
     }
 
+    var sea_patch = PatchSample(0.0, 0.0, 0.0);
+    if wakes.params.z > 0.5 {
+        let big = foam_octave(mid, 6, in.ref_xz, footprint);
+        sea_patch = sample_patches(in.ref_xz, wake_pattern, big);
+        wake.foam = max(wake.foam, sea_patch.foam);
+        wake.aerated = max(wake.aerated, sea_patch.aerated);
+        // Oil damps the ripples (smoother) and the foam.
+        wake.slick = max(wake.slick, sea_patch.oil);
+        wake.foam *= 1.0 - 0.8 * sea_patch.oil;
+        wake.aerated *= 1.0 - sea_patch.oil;
+    }
+
     // Raindrop rings near the camera.
     let ripples = wx_rain_ripples(frame.camera_pos.xz + in.rel.xz, length(in.rel));
     der.x += ripples.x;
@@ -479,12 +562,21 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         glint += glint_of(n, v, lm, a2, n_dot_v, e_moon);
     }
 
+    // Fires reflected in the water.
+    if frame.lights_params.x > 0.5 {
+        glint += fire_glint(surface_pos, n, v, a2, n_dot_v);
+    }
+    // Oil: a dark film without glint (*guess*: the look of slicks from a ship's deck).
+    glint *= 1.0 - 0.9 * sea_patch.oil;
+
     // Water body and thin crests lit through (stronger looking towards the sun).
-    let body = BODY_ALBEDO / PI * (e_sun * sun_up + e_moon * max(lm.y, 0.0) + e_sky);
+    let body = BODY_ALBEDO / PI * (e_sun * sun_up + e_moon * max(lm.y, 0.0) + e_sky)
+        * (1.0 - 0.85 * sea_patch.oil);
     let crest = clamp(disp.y / max(2.0 * ocean.surface.w, 0.05), 0.0, 1.0);
     let towards_sun = pow(clamp(dot(-v, l), 0.0, 1.0), 4.0);
     let through = CREST_COLOR * e_sun * crest * (0.2 + towards_sun);
-    var color = reflected + glint + (1.0 - fresnel) * (body + through);
+    var color = reflected * (1.0 - 0.45 * sea_patch.oil) + glint
+        + (1.0 - fresnel) * (body + through * (1.0 - sea_patch.oil));
     if wake.aerated > 0.0 {
         // Bubbly water scatters light back up: pale turquoise.
         color += (1.0 - fresnel) * AERATED_ALBEDO / PI * (e_sun * sun_up + e_sky) * wake.aerated;
