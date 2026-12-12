@@ -41,6 +41,6 @@ fixes. Result: accepted.
 | `oae/oae-edition-manual` | `4d4de17be853d363` |
 | `oae/pennant-writer` | `ae1c7fcfb957bf1e` |
 | `oae/sound-update` | `232d7785364e3a8a` |
-| `oae/stiebler-4c-patch` | `266300dddf4dfe34` |
+| `oae/stiebler-4c-patch` | `5057ca19b5465b5b` |
 | `oae/surface-attack-project` | `de8b552cd21238b8` |
 | `oae/world-map` | `424e9a1da7c8ad77` |
