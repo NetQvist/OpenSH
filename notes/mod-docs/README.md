@@ -1,6 +1,7 @@
 # Approved mod-pack documents (register, ADR 0020)
 
-The clean-room rewrites of the OAE and GWX documentation that OpenSH may use, under
+The clean-room rewrites of the documentation that ships with the released OAE and GWX mod
+packs, which OpenSH may use under
 `decisions/0020-audited-mod-pack-documentation.md`. The set lives outside the repository at
 `$OPENSH_MOD_DOCS` and is read-only. A document not listed here is not approved. A document
 whose fingerprint no longer matches has changed since its audit and must not be used until it

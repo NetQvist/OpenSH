@@ -65,7 +65,8 @@ stock/data/Objects", "observed in-game", "stock manual"). If unsure whether a so
 allowed, don't use it — ask the user.
 
 ## Audited mod-pack documentation (ADR 0020)
-- The clean-room rewrites of the OAE and GWX documentation at `$OPENSH_MOD_DOCS` may be read for
+- The clean-room rewrites of the documentation that ships with the released OAE and GWX mod
+  packs, at `$OPENSH_MOD_DOCS`, may be read for
   **how the mod packs behave**: features, options, settings, defaults, ranges, dates, which data
   files a mod changes, player-visible effects and known limits.
 - Only documents in the register `notes/mod-docs/README.md` whose fingerprint still matches
