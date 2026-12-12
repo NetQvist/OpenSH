@@ -178,10 +178,20 @@ No version number, mod branding or third-party overlay (frame counter, capture t
 on any screen. The HUD is the stock layout; text is English with some German instrument labels
 inside gauge art. A watchmaker's brand name appears on the chronometer dial (part of the art).
 
+## Cross-check with the layout data (2026-12-12, our note)
+Rendering `Page layout` from the stock data with OpenSH reproduces the observed HUD: the
+officer category and order counts above match once the layout's transparent (unused)
+entries are left out; the gauges pop-up shows fuel column, battery, compressed air and CO2
+as observed. The green buttons under the dials are the layout's `Toggle Throttle Speed`,
+`Toggle Rudder Heading` and `Toggle Depth25 Depth250`: the alternatives are a speed dial
+(0–20 knots), a rudder dial (35 each side, `Bb`/`Stb`) and a 0–260 m depth gauge (from the
+data; not yet seen in the running original). Data findings: `notes/formats/menu-ini.md`.
+
 ## Open questions
 - What the green silhouette strip really is, and whether it changes colour.
 - What the tiny green readout and the P button in the time panel are.
-- How the green button under each dial swaps instruments, and what the alternatives look like.
+- Whether the alternative instruments (above, from the data) look the same in the running
+  original.
 - Exact meaning of the `Port` readout and whether it also shows `Starboard`.
 - Whether the HUD re-lays out or just scales at other resolutions.
 - Full set of order icons per officer and their names (only some captions seen).

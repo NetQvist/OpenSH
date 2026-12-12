@@ -1,0 +1,511 @@
+//! The in-game HUD and station pages on real data (ADR 0004): three example states
+//! (surfaced cruising, periscope attack, deep under attack) drawn on every station, with
+//! screenshots in `tools/local/ui-hud/<set>-<state>-<station>.png` (repository root), and
+//! scripted clicks and drags on the dials and buttons. Ignored by default; run with
+//! `cargo test -p opensh-ui --release --test real_ui_hud -- --ignored --nocapture`.
+
+#[path = "common/data.rs"]
+#[allow(dead_code)]
+mod data;
+
+use opensh_ui::hud::{
+    DialKind, Hud, HudCommand, HudModel, LogLine, Officer, Station, TdcModel, Telegraph, TubeLamp,
+    TubeModel,
+};
+use opensh_ui::placement::Viewport;
+use opensh_ui::screens::Input;
+use opensh_ui::tree::CanvasPolicy;
+use opensh_ui::{Ui, raster};
+
+const W: u32 = 1920;
+const H: u32 = 1080;
+
+fn log(lines: &[(&str, &str)]) -> Vec<LogLine> {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, (role, text))| LogLine {
+            time: (13, 40 + i as u8),
+            role: role.to_string(),
+            text: text.to_string(),
+        })
+        .collect()
+}
+
+fn tubes(bow: usize, stern: usize, loading: &[usize], empty: &[usize]) -> Vec<TubeModel> {
+    (0..bow + stern)
+        .map(|i| TubeModel {
+            stern: i >= bow,
+            lamp: if loading.contains(&i) {
+                TubeLamp::Loading
+            } else if empty.contains(&i) {
+                TubeLamp::Empty
+            } else {
+                TubeLamp::Ready
+            },
+            torpedo: (!empty.contains(&i)).then(|| "T I (G7a)".to_string()),
+        })
+        .collect()
+}
+
+/// Surfaced, cruising at standard speed on a new course.
+fn cruising() -> HudModel {
+    HudModel {
+        station: Station::CommandRoom,
+        clock: 13.0 * 3600.0 + 47.0 * 60.0,
+        compression: 8,
+        heading: 62.0,
+        ordered_course: Some(87.0),
+        speed: 8.4,
+        telegraph: Telegraph::Standard,
+        rudder: 15.0,
+        depth: 4.0,
+        ordered_depth: 0.0,
+        periscope_depth: 11.0,
+        battery: Some(1.0),
+        fuel: Some(0.8),
+        compressed_air: Some(190.0),
+        co2: Some(0.05),
+        noise: 0.2,
+        tubes: tubes(4, 1, &[], &[]),
+        log: log(&[
+            ("CE", "Ahead standard"),
+            ("CE", "New course 087 degrees!"),
+            ("WO", "Ship spotted, sir! Bearing 045! Long range!"),
+        ]),
+        ..Default::default()
+    }
+}
+
+/// At periscope depth, a target in the solution, one torpedo running, tube I reloading.
+fn attack() -> HudModel {
+    HudModel {
+        station: Station::AttackPeriscope,
+        clock: 5.0 * 3600.0 + 12.0 * 60.0,
+        compression: 1,
+        heading: 300.0,
+        speed: 2.1,
+        telegraph: Telegraph::Slow,
+        depth: 11.0,
+        ordered_depth: 11.0,
+        periscope_depth: 11.0,
+        battery: Some(0.85),
+        compressed_air: Some(170.0),
+        co2: Some(0.2),
+        silent_running: true,
+        noise: 0.05,
+        tubes: tubes(4, 1, &[0], &[]),
+        selected_tube: 1,
+        torpedoes_running: 1,
+        tdc: Some(TdcModel {
+            bearing: 12.0,
+            range: 1200.0,
+            angle_on_bow: 75.0,
+            target_speed: 9.0,
+            gyro_angle: 354.0,
+            torpedo_depth: 4.0,
+            torpedo_speed_setting: 2,
+            torpedo_speed: 44.0,
+            magnetic: true,
+            spread: 4.0,
+            locked: true,
+            target_name: Some("Large Merchant".into()),
+            run_time: Some(83.0),
+            ..Default::default()
+        }),
+        zoom: 6.0,
+        chronometer: 95.0,
+        log: log(&[
+            ("WE", "Firing tube 1, sir!"),
+            (
+                "SO",
+                "Sound contact, sir! Merchant Moving slow Closing! Bearing 312! Medium range!",
+            ),
+        ]),
+        ..Default::default()
+    }
+}
+
+/// Deep, flank speed, hard to port, depth charges close, at 90 % of crush depth.
+fn deep() -> HudModel {
+    HudModel {
+        station: Station::CommandRoom,
+        clock: 22.0 * 3600.0 + 5.0 * 60.0,
+        compression: 1,
+        heading: 190.0,
+        ordered_course: Some(120.0),
+        speed: 6.5,
+        ordered_speed: Some(7.5),
+        telegraph: Telegraph::Flank,
+        rudder: -35.0,
+        depth: 182.0,
+        ordered_depth: 200.0,
+        crush_depth: Some(200.0),
+        battery: Some(0.35),
+        compressed_air: Some(90.0),
+        co2: Some(0.55),
+        noise: 0.9,
+        night: true,
+        tubes: tubes(4, 1, &[2], &[4]),
+        log: log(&[
+            ("SO", "Depth charges in the water!"),
+            ("CE", "We're taking damage!"),
+            ("CE", "Flooding in the bow torpedo room!"),
+            ("CE", "New depth 200 meters!"),
+        ]),
+        ..Default::default()
+    }
+}
+
+struct Run {
+    label: &'static str,
+    ui: Ui,
+    hud: Hud,
+    commands: Vec<HudCommand>,
+}
+
+impl Run {
+    fn draw(&mut self) {
+        self.hud.draw(&mut self.ui, Viewport::new(W, H));
+    }
+
+    fn shot(&mut self, model: &HudModel, state: &str) {
+        self.hud.update(&self.ui, model);
+        let list = self.hud.draw(&mut self.ui, Viewport::new(W, H));
+        let img = raster::rasterize(&list, &self.ui.textures, W, H, [40, 60, 72, 255]);
+        let dir = data::repo_root().join("tools/local/ui-hud");
+        std::fs::create_dir_all(&dir).expect("output folder");
+        let path = dir.join(format!(
+            "{}-{state}-{}.png",
+            self.label,
+            format!("{:?}", model.station).to_ascii_lowercase()
+        ));
+        opensh_app::image_io::save_image(&path, &img).expect("screenshot");
+        if let Some(v) = self.hud.view_area(&self.ui) {
+            println!(
+                "[{}] {state} {:?}: view {:.0},{:.0} {:.0}x{:.0}{}",
+                self.label,
+                model.station,
+                v.rect.x,
+                v.rect.y,
+                v.rect.w,
+                v.rect.h,
+                if v.circular { " circle" } else { "" }
+            );
+        }
+    }
+
+    fn input(&mut self, i: Input) {
+        self.hud.handle(&self.ui, &i);
+        self.commands.extend(self.hud.take_commands());
+    }
+
+    fn click_at(&mut self, x: f32, y: f32) {
+        self.input(Input::PointerMoved { x, y });
+        self.input(Input::PointerDown { x, y });
+        self.input(Input::PointerUp { x, y });
+    }
+
+    fn click_named(&mut self, name: &str) -> bool {
+        self.draw();
+        let Some(id) = self.hud.item_named(&self.ui, name) else {
+            return false;
+        };
+        let Some(r) = self.hud.item_rect(&self.ui, id) else {
+            return false;
+        };
+        self.click_at(r.x + r.w * 0.5, r.y + r.h * 0.5);
+        self.draw();
+        true
+    }
+
+    /// The screen point at `angle` (degrees clockwise from up) on a needle's dial.
+    fn dial_point(&self, needle: opensh_formats::menu::ItemId, angle: f32) -> (f32, f32) {
+        let r = self.hud.item_rect(&self.ui, needle).expect("needle drawn");
+        let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+        let rad = r.w.max(r.h) * 0.35;
+        let a = angle.to_radians();
+        (cx + a.sin() * rad, cy - a.cos() * rad)
+    }
+
+    fn take(&mut self) -> Vec<HudCommand> {
+        std::mem::take(&mut self.commands)
+    }
+}
+
+fn runs() -> Vec<Run> {
+    data::data_sets()
+        .into_iter()
+        .map(|(label, vfs)| {
+            let ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+            let hud = Hud::new(&ui);
+            Run {
+                label,
+                ui,
+                hud,
+                commands: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// Every station in the three states; the optics report their view opening.
+#[test]
+#[ignore]
+fn real_ui_hud_screens() {
+    for mut run in runs() {
+        let t = std::time::Instant::now();
+        let mut shots = 0;
+        // Surfaced: command room with the chief engineer's menu, bridge, maps, crew.
+        let mut m = cruising();
+        run.hud.update(&run.ui, &m);
+        run.hud.select_officer(Some(Officer::ChiefEngineer));
+        for s in [
+            Station::CommandRoom,
+            Station::NavigationMap,
+            Station::Uzo,
+            Station::Binoculars,
+            Station::Crew,
+            Station::MissionOrders,
+        ] {
+            m.station = s;
+            run.shot(&m, "cruise");
+            shots += 1;
+        }
+        // Periscope attack: periscopes, recognition manual, attack map with the TDC.
+        let mut m = attack();
+        run.hud.select_officer(Some(Officer::Weapons));
+        for s in [
+            Station::AttackPeriscope,
+            Station::ObsPeriscope,
+            Station::AttackMap,
+        ] {
+            m.station = s;
+            run.shot(&m, "attack");
+            shots += 1;
+        }
+        m.station = Station::AttackPeriscope;
+        m.recognition_manual = true;
+        m.periscope_raised = false;
+        run.shot(&m, "attack-manual");
+        shots += 1;
+        let view = run.hud.view_area(&run.ui).expect("periscope opening");
+        assert!(view.circular, "[{}] periscope circle", run.label);
+        assert!(
+            view.rect.w > 500.0 && (view.rect.w - view.rect.h).abs() < view.rect.w * 0.05,
+            "[{}] periscope opening {view:?}",
+            run.label
+        );
+        // Deep: alternative instruments (speed, rudder, coarse depth), gauges pop-up.
+        let m = deep();
+        run.hud.update(&run.ui, &m);
+        run.draw();
+        for toggle in [
+            "Toggle Throttle Speed",
+            "Toggle Rudder Heading",
+            "Toggle Ruder Heading",
+            "Toggle Depth25 Depth250",
+        ] {
+            run.click_named(toggle);
+        }
+        run.hud.select_officer(Some(Officer::ChiefEngineer));
+        run.hud.update(&run.ui, &m);
+        // The gauges pop-up (stock and OAE; GWX moves the gauges out of the officer menu).
+        if !run.click_named("&>CE Report dials") {
+            println!("[{}] no report-dials category", run.label);
+        }
+        run.shot(&m, "deep");
+        shots += 1;
+        let mut m2 = m.clone();
+        m2.station = Station::AttackMap;
+        run.shot(&m2, "deep");
+        shots += 1;
+        println!("[{}] {shots} screenshots, {:?}", run.label, t.elapsed());
+    }
+}
+
+/// Clicks and drags: telegraph notch, depth dial drag, station and officer menus, time
+/// compression.
+#[test]
+#[ignore]
+fn real_ui_hud_interaction() {
+    for mut run in runs() {
+        let label = run.label;
+        let m = cruising();
+        run.hud.update(&run.ui, &m);
+        run.draw();
+
+        // Telegraph: press on the throttle dial at the angle of a notch.
+        let throttle = run.hud.dial_needles(&run.ui, DialKind::Throttle);
+        let needle = *throttle.first().expect("throttle needle drawn");
+        let def = run.hud.dial_def(needle).unwrap().clone();
+        let a = def.angle(opensh_ui::hud::telegraph_value(Telegraph::Full));
+        let (x, y) = run.dial_point(needle, a);
+        run.click_at(x, y);
+        let got = run.take();
+        assert!(
+            got.contains(&HudCommand::Telegraph(Telegraph::Full)),
+            "[{label}] telegraph notch: {got:?}"
+        );
+
+        // Depth: drag the fine depth dial from 5 m to 20 m.
+        let depth = run.hud.dial_needles(&run.ui, DialKind::Depth);
+        let needle = *depth.first().expect("depth needle drawn");
+        let def = run.hud.dial_def(needle).unwrap().clone();
+        let (x0, y0) = run.dial_point(needle, def.angle(5.0));
+        let (x1, y1) = run.dial_point(needle, def.angle(20.0));
+        run.input(Input::PointerMoved { x: x0, y: y0 });
+        run.input(Input::PointerDown { x: x0, y: y0 });
+        run.input(Input::PointerMoved {
+            x: (x0 + x1) * 0.5,
+            y: (y0 + y1) * 0.5,
+        });
+        run.input(Input::PointerMoved { x: x1, y: y1 });
+        assert!(
+            run.take().is_empty(),
+            "[{label}] no depth order while dragging"
+        );
+        run.input(Input::PointerUp { x: x1, y: y1 });
+        let got = run.take();
+        let ok = got
+            .iter()
+            .any(|c| matches!(c, HudCommand::Depth(d) if (d - 20.0).abs() < 1.0));
+        assert!(ok, "[{label}] depth drag: {got:?}");
+
+        // Course: a click on the compass card ahead of the bow orders the heading.
+        let compass = run.hud.dial_needles(&run.ui, DialKind::Compass);
+        if let Some(&needle) = compass.first() {
+            let (x, y) = run.dial_point(needle, 30.0);
+            run.click_at(x, y);
+            let got = run.take();
+            let ok = got.iter().any(
+                |c| matches!(c, HudCommand::Course(c) if (c - (m.heading + 30.0)).abs() < 2.0),
+            );
+            assert!(ok, "[{label}] course: {got:?}");
+        }
+
+        // Stations column.
+        assert!(run.click_named("&Navigation map"), "[{label}] station");
+        assert!(
+            run.take()
+                .contains(&HudCommand::Station(Station::NavigationMap)),
+            "[{label}] station command"
+        );
+
+        // Officer → category → order.
+        assert!(run.click_named("&>Helmsman orders"), "[{label}] officer");
+        assert_eq!(run.hud.officer(), Some(Officer::ChiefEngineer));
+        assert!(
+            run.click_named("&>CE Emergency orders") || run.click_named("&>CE Emergency Maneuvers"),
+            "[{label}] category"
+        );
+        assert!(run.hud.popup().is_some(), "[{label}] order row open");
+        assert!(run.click_named("&Crash dive"), "[{label}] crash dive");
+        assert!(
+            run.take().contains(&HudCommand::CrashDive),
+            "[{label}] crash dive command"
+        );
+        assert!(run.hud.popup().is_none(), "[{label}] row closed");
+
+        // Time compression and pause.
+        assert!(run.click_named("Plus"), "[{label}] plus");
+        assert!(run.click_named("Pause"), "[{label}] pause");
+        assert_eq!(
+            run.take(),
+            vec![HudCommand::TimeCompression(1), HudCommand::TogglePause],
+            "[{label}] time"
+        );
+
+        // Fire and tube selection on the periscope. Stock only: the mods' periscope
+        // pages carry extra instrument groups over the buttons whose default visibility
+        // is not known yet (documentation/ui.md, gaps).
+        if label != "stock" {
+            println!("[{label}] interaction ok");
+            continue;
+        }
+        let mut a = attack();
+        a.station = Station::AttackPeriscope;
+        run.hud.update(&run.ui, &a);
+        assert!(run.click_named("Torp launch"), "[{label}] fire button");
+        assert!(run.click_named("Tube III"), "[{label}] tube lamp");
+        assert_eq!(
+            run.take(),
+            vec![HudCommand::Fire, HudCommand::SelectTube(2)],
+            "[{label}] periscope"
+        );
+        println!("[{label}] interaction ok");
+    }
+}
+
+/// Close-ups of the quick-control dials at 4096x3072 (for checking needle angles against
+/// the dial faces): one per telegraph step and one per instrument pair.
+#[test]
+#[ignore]
+fn real_ui_hud_dial_closeups() {
+    let (w, h) = (4096u32, 3072u32);
+    for mut run in runs() {
+        let dir = data::repo_root().join("tools/local/ui-hud/closeups");
+        std::fs::create_dir_all(&dir).expect("output folder");
+        let mut m = cruising();
+        m.rudder = -20.0;
+        for t in [
+            Telegraph::FullAstern,
+            Telegraph::Stop,
+            Telegraph::Slow,
+            Telegraph::Flank,
+        ] {
+            m.telegraph = t;
+            run.hud.update(&run.ui, &m);
+            let list = run.hud.draw(&mut run.ui, Viewport::new(w, h));
+            let img = raster::rasterize(&list, &run.ui.textures, w, h, [40, 60, 72, 255]);
+            // The quick controls: the bottom right quarter-strip.
+            let (x0, y0) = (w * 64 / 100, h * 80 / 100);
+            let crop = crop(&img, x0, y0, w - x0, h - y0);
+            let path = dir.join(format!("{}-dials-{t:?}.png", run.label).to_ascii_lowercase());
+            opensh_app::image_io::save_image(&path, &crop).expect("close-up");
+        }
+        // The alternative instruments and the gauges pop-up, deep.
+        let m = deep();
+        run.hud.update(&run.ui, &m);
+        for toggle in [
+            "Toggle Throttle Speed",
+            "Toggle Rudder Heading",
+            "Toggle Ruder Heading",
+            "Toggle Depth25 Depth250",
+        ] {
+            run.click_named(toggle);
+        }
+        run.hud.select_officer(Some(Officer::ChiefEngineer));
+        run.hud.update(&run.ui, &m);
+        run.click_named("&>CE Report dials");
+        let list = run.hud.draw(&mut run.ui, Viewport::new(w, h));
+        let img = raster::rasterize(&list, &run.ui.textures, w, h, [40, 60, 72, 255]);
+        let (x0, y0) = (w * 64 / 100, h * 80 / 100);
+        let path = dir.join(format!("{}-dials-alternative.png", run.label));
+        opensh_app::image_io::save_image(&path, &crop(&img, x0, y0, w - x0, h - y0))
+            .expect("close-up");
+        let (x0, y0) = (w * 20 / 100, h * 50 / 100);
+        let path = dir.join(format!("{}-gauges.png", run.label));
+        opensh_app::image_io::save_image(&path, &crop(&img, x0, y0, w * 60 / 100, h * 50 / 100))
+            .expect("close-up");
+    }
+}
+
+fn crop(
+    img: &opensh_render::RgbaImage,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> opensh_render::RgbaImage {
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    for row in y..y + h {
+        let start = ((row * img.width + x) * 4) as usize;
+        pixels.extend_from_slice(&img.pixels[start..start + (w * 4) as usize]);
+    }
+    opensh_render::RgbaImage {
+        width: w,
+        height: h,
+        pixels,
+    }
+}

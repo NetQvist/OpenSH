@@ -1,0 +1,469 @@
+//! The HUD's input and output as plain data: [`HudModel`] (what the instruments show, filled
+//! by the game once per frame) and [`HudCommand`] (what the player asked for). No game or
+//! simulation types: the game maps them to its orders (`documentation/ui.md`, "HUD and
+//! stations").
+
+/// A station (camera position or 2D screen) of the stations column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Station {
+    /// The command room (3D).
+    CommandRoom,
+    /// The attack periscope.
+    AttackPeriscope,
+    /// The observation periscope.
+    ObsPeriscope,
+    /// The bridge (3D).
+    Bridge,
+    /// The UZO (surface target bearing transmitter).
+    Uzo,
+    /// The bridge binoculars.
+    Binoculars,
+    /// The navigation map.
+    NavigationMap,
+    /// The attack map with the torpedo data computer (the station titled ATTACK MAP).
+    AttackMap,
+    /// Crew and damage management.
+    Crew,
+    /// The mission orders.
+    MissionOrders,
+    /// The captain's log.
+    CaptainsLog,
+    /// The radio messages.
+    RadioMessages,
+    /// The radio room (3D).
+    RadioRoom,
+    /// The deck gun.
+    DeckGun,
+    /// The flak gun(s).
+    FlakGun,
+    /// The free (external) camera.
+    FreeCamera,
+}
+
+impl Station {
+    /// Every station.
+    pub const ALL: [Station; 16] = [
+        Station::CommandRoom,
+        Station::AttackPeriscope,
+        Station::ObsPeriscope,
+        Station::Bridge,
+        Station::Uzo,
+        Station::Binoculars,
+        Station::NavigationMap,
+        Station::AttackMap,
+        Station::Crew,
+        Station::MissionOrders,
+        Station::CaptainsLog,
+        Station::RadioMessages,
+        Station::RadioRoom,
+        Station::DeckGun,
+        Station::FlakGun,
+        Station::FreeCamera,
+    ];
+
+    /// The station of a stations-column button, by the button's layout name without the
+    /// leading `&` (stock and mods).
+    pub fn from_button(name: &str) -> Option<Station> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "command room" => Station::CommandRoom,
+            "periscope" => Station::AttackPeriscope,
+            "obsscope" => Station::ObsPeriscope,
+            "bridge" => Station::Bridge,
+            "uzo" => Station::Uzo,
+            "navigation map" => Station::NavigationMap,
+            "tdc" => Station::AttackMap,
+            "crew control" => Station::Crew,
+            "mission orders" => Station::MissionOrders,
+            "captains log" => Station::CaptainsLog,
+            "radio messages" => Station::RadioMessages,
+            "radio room" => Station::RadioRoom,
+            "deckgun camera" => Station::DeckGun,
+            "cycle flak cameras" => Station::FlakGun,
+            "free camera" => Station::FreeCamera,
+            _ => return None,
+        })
+    }
+
+    /// The menu string of the station title (the `Title` label at the top left; the
+    /// strings' "Ingame 3D/2D station names" blocks).
+    pub fn title_string(self) -> u32 {
+        match self {
+            Station::CommandRoom => 3700,
+            Station::FreeCamera => 3701,
+            Station::AttackPeriscope => 3702,
+            Station::Bridge => 3705,
+            Station::Binoculars => 3706,
+            Station::DeckGun => 3707,
+            Station::RadioRoom => 3708,
+            Station::FlakGun => 3709,
+            Station::Uzo => 3718,
+            Station::ObsPeriscope => 3727,
+            Station::NavigationMap => 3740,
+            Station::AttackMap => 3741,
+            Station::Crew => 3742,
+            Station::MissionOrders => 3743,
+            Station::CaptainsLog => 3744,
+            Station::RadioMessages => 3745,
+        }
+    }
+}
+
+/// Engine telegraph positions (the simulation's `EngineOrder` steps).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Telegraph {
+    /// Full astern.
+    FullAstern,
+    /// Half astern.
+    HalfAstern,
+    /// Slow astern.
+    SlowAstern,
+    /// All stop.
+    Stop,
+    /// Ahead slow.
+    Slow,
+    /// Ahead one third.
+    OneThird,
+    /// Ahead standard.
+    Standard,
+    /// Ahead full.
+    Full,
+    /// Ahead flank.
+    Flank,
+}
+
+impl Telegraph {
+    /// Astern to ahead.
+    pub const ALL: [Telegraph; 9] = [
+        Telegraph::FullAstern,
+        Telegraph::HalfAstern,
+        Telegraph::SlowAstern,
+        Telegraph::Stop,
+        Telegraph::Slow,
+        Telegraph::OneThird,
+        Telegraph::Standard,
+        Telegraph::Full,
+        Telegraph::Flank,
+    ];
+}
+
+/// The officers of the officers panel, left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Officer {
+    /// Chief engineer (helmsman orders).
+    ChiefEngineer,
+    /// Navigator.
+    Navigator,
+    /// Weapons officer.
+    Weapons,
+    /// Sonar man.
+    Sonar,
+    /// Radio man.
+    Radio,
+    /// Watch officer.
+    Watch,
+}
+
+impl Officer {
+    /// The officer of a portrait button, by its layout name (`&>Helmsman orders`, ...).
+    pub fn from_button(name: &str) -> Option<Officer> {
+        let n = name.trim_start_matches(['&', '>']).to_ascii_lowercase();
+        Some(match n.split_whitespace().next()? {
+            "helmsman" => Officer::ChiefEngineer,
+            "navigator" => Officer::Navigator,
+            "weapons" => Officer::Weapons,
+            "sonar" => Officer::Sonar,
+            "radio" => Officer::Radio,
+            "watch" => Officer::Watch,
+            _ => return None,
+        })
+    }
+}
+
+/// A torpedo tube's lamp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TubeLamp {
+    /// Loaded and ready (green).
+    #[default]
+    Ready,
+    /// Reloading (red).
+    Loading,
+    /// Empty, nothing to load (dark).
+    Empty,
+}
+
+/// One torpedo tube.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TubeModel {
+    /// Stern tube.
+    pub stern: bool,
+    /// Lamp state.
+    pub lamp: TubeLamp,
+    /// Torpedo loaded (shown in the attack map's tube list), e.g. `T I (G7a)`.
+    pub torpedo: Option<String>,
+}
+
+/// One line of the message log.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LogLine {
+    /// Game clock (hours, minutes).
+    pub time: (u8, u8),
+    /// Role code (`CE`, `WE`, `SO`, `WO`, ...).
+    pub role: String,
+    /// The report.
+    pub text: String,
+}
+
+/// The torpedo data computer's dials (attack map station; also the periscope notepad).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TdcModel {
+    /// Target bearing (degrees, relative to the bow, 0..360).
+    pub bearing: f32,
+    /// Target range (metres).
+    pub range: f32,
+    /// Angle on bow (degrees, -180..180, positive = starboard).
+    pub angle_on_bow: f32,
+    /// Target speed (knots).
+    pub target_speed: f32,
+    /// Gyro angle of the solution (degrees 0..360).
+    pub gyro_angle: f32,
+    /// Torpedo running depth (metres).
+    pub torpedo_depth: f32,
+    /// Torpedo speed setting (0 slow, 1 medium, 2 fast).
+    pub torpedo_speed_setting: u8,
+    /// Torpedo speed at that setting (knots), for the inner speed scale.
+    pub torpedo_speed: f32,
+    /// Magnetic pistol (false = impact).
+    pub magnetic: bool,
+    /// Salvo (false = single shot).
+    pub salvo: bool,
+    /// Spread angle of a salvo (degrees, 0..20).
+    pub spread: f32,
+    /// Dead-reckon the target data (`Autoupdate` switch).
+    pub auto_update: bool,
+    /// Locked on a target.
+    pub locked: bool,
+    /// The target's name for the notepad, if identified.
+    pub target_name: Option<String>,
+    /// Estimated torpedo run time to the target (seconds), for the chronometer.
+    pub run_time: Option<f32>,
+}
+
+/// Mission orders texts (orders station).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OrdersModel {
+    /// Briefing.
+    pub briefing: String,
+    /// Objectives, one per line.
+    pub objectives: Vec<String>,
+    /// Their states (`Incomplete`, `Complete`), one per objective.
+    pub states: Vec<String>,
+}
+
+/// What the HUD and the station screens show. The game fills it once per frame from the
+/// simulation snapshot; every value is in the units the instruments use. `None` hides an
+/// instrument's needle or readout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HudModel {
+    /// The current station (selects the pages under the HUD).
+    pub station: Station,
+    /// Game clock, seconds since midnight (local time of the mission).
+    pub clock: f64,
+    /// Time compression factor.
+    pub compression: u32,
+    /// The achieved compression is below the requested one (readout turns red).
+    pub compression_limited: bool,
+    /// Paused.
+    pub paused: bool,
+    /// Heading (degrees 0..360).
+    pub heading: f32,
+    /// Ordered course (degrees), if steering to one.
+    pub ordered_course: Option<f32>,
+    /// Speed through the water (knots).
+    pub speed: f32,
+    /// Ordered speed (knots), if one was ordered instead of a telegraph step.
+    pub ordered_speed: Option<f32>,
+    /// Engine telegraph.
+    pub telegraph: Telegraph,
+    /// Rudder angle (degrees, positive = starboard).
+    pub rudder: f32,
+    /// Keel depth (metres).
+    pub depth: f32,
+    /// Ordered depth (metres).
+    pub ordered_depth: f32,
+    /// Periscope depth of the class (metres; the periscope's depth-scale marker).
+    pub periscope_depth: f32,
+    /// Crush depth (metres), if known.
+    pub crush_depth: Option<f32>,
+    /// Battery charge 0..1.
+    pub battery: Option<f32>,
+    /// Fuel 0..1.
+    pub fuel: Option<f32>,
+    /// Compressed air (kg/cm², 0..200).
+    pub compressed_air: Option<f32>,
+    /// CO₂ in the air 0..1.
+    pub co2: Option<f32>,
+    /// Rigged for silent running.
+    pub silent_running: bool,
+    /// Radiated noise / detectability 0..1 (stealth meter; 1 = loudest).
+    pub noise: f32,
+    /// Held contacts (for the game's own markers; not shown by the layout).
+    pub contacts: usize,
+    /// Torpedo tubes, bow tubes first.
+    pub tubes: Vec<TubeModel>,
+    /// Selected tube (index into `tubes`).
+    pub selected_tube: usize,
+    /// Torpedoes running (the launched-torpedo icons).
+    pub torpedoes_running: usize,
+    /// The TDC, for boats with one.
+    pub tdc: Option<TdcModel>,
+    /// The periscope (or UZO) is up and shows the view; false = covered.
+    pub periscope_raised: bool,
+    /// Optic magnification label (`1.5`, `6`).
+    pub zoom: f32,
+    /// Night lighting (red light in the optics, night filter on the maps).
+    pub night: bool,
+    /// Stopwatch on the chronometer (seconds).
+    pub chronometer: f32,
+    /// The recognition manual is open.
+    pub recognition_manual: bool,
+    /// Message log, oldest first.
+    pub log: Vec<LogLine>,
+    /// Mission orders.
+    pub orders: Option<OrdersModel>,
+}
+
+impl Default for HudModel {
+    fn default() -> Self {
+        HudModel {
+            station: Station::CommandRoom,
+            clock: 12.0 * 3600.0,
+            compression: 1,
+            compression_limited: false,
+            paused: false,
+            heading: 0.0,
+            ordered_course: None,
+            speed: 0.0,
+            ordered_speed: None,
+            telegraph: Telegraph::Stop,
+            rudder: 0.0,
+            depth: 0.0,
+            ordered_depth: 0.0,
+            periscope_depth: 11.0,
+            crush_depth: None,
+            battery: None,
+            fuel: None,
+            compressed_air: None,
+            co2: None,
+            silent_running: false,
+            noise: 0.0,
+            contacts: 0,
+            tubes: Vec::new(),
+            selected_tube: 0,
+            torpedoes_running: 0,
+            tdc: None,
+            periscope_raised: true,
+            zoom: 1.5,
+            night: false,
+            chronometer: 0.0,
+            recognition_manual: false,
+            log: Vec::new(),
+            orders: None,
+        }
+    }
+}
+
+impl HudModel {
+    /// The keel is within 10 % of the crush depth (or below it).
+    pub fn crush_warning(&self) -> bool {
+        self.crush_depth
+            .is_some_and(|c| c > 0.0 && self.depth >= 0.9 * c)
+    }
+}
+
+/// A TDC dial or switch the player set (values in the dial's units).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TdcSetting {
+    /// Target bearing (degrees).
+    Bearing(f32),
+    /// Target range (metres).
+    Range(f32),
+    /// Angle on bow (degrees, positive = starboard).
+    AngleOnBow(f32),
+    /// Target speed (knots).
+    TargetSpeed(f32),
+    /// Torpedo running depth (metres).
+    TorpedoDepth(f32),
+    /// Torpedo speed setting (0..2).
+    TorpedoSpeed(u8),
+    /// Magnetic pistol (false = impact).
+    Magnetic(bool),
+    /// Salvo (false = single shot).
+    Salvo(bool),
+    /// Tube for single shots (0-based).
+    Tube(u8),
+    /// Spread angle (degrees).
+    Spread(f32),
+    /// Dead-reckon the target data.
+    AutoUpdate(bool),
+}
+
+/// What the player asked for through the HUD and the station pages.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HudCommand {
+    /// Set the engine telegraph.
+    Telegraph(Telegraph),
+    /// Hold an exact speed (knots).
+    Speed(f32),
+    /// Steer to a course (degrees).
+    Course(f32),
+    /// Hold the rudder (degrees, positive = starboard).
+    Rudder(f32),
+    /// Go to a keel depth (metres).
+    Depth(f32),
+    /// Surface.
+    Surface,
+    /// Periscope depth.
+    PeriscopeDepth,
+    /// Crash dive.
+    CrashDive,
+    /// Emergency surface (blow ballast).
+    EmergencySurface,
+    /// Rig for (true) or secure from silent running.
+    SilentRunning(bool),
+    /// Switch to a station.
+    Station(Station),
+    /// A stations-column button that is not a station (mods: raise/lower masts, flags).
+    Shortcut(String),
+    /// Time compression one step up (+1) or down (-1).
+    TimeCompression(i32),
+    /// Pause or resume.
+    TogglePause,
+    /// An officer order without its own command, by the layout's button name without
+    /// `&` (e.g. `Rise snorkel`, `NO Plot course`, `WP Target nearest ship`).
+    OfficerOrder {
+        /// Who.
+        officer: Officer,
+        /// The order.
+        order: String,
+    },
+    /// Open another page (officer menus: `Page torpedo`, `Page shell`).
+    OpenPage(String),
+    /// Select a torpedo tube (0-based).
+    SelectTube(u8),
+    /// Fire the selected tube (or the salvo) along the solution.
+    Fire,
+    /// Lock on the target in the view, or unlock.
+    ToggleLock,
+    /// Raise or lower the periscope.
+    TogglePeriscope,
+    /// Open or close the recognition manual.
+    ToggleRecognitionManual,
+    /// A TDC dial or switch changed.
+    Tdc(TdcSetting),
+    /// Notepad: accept the data (send to the TDC).
+    NotepadAccept,
+    /// Notepad: reject (clear) the data.
+    NotepadReject,
+    /// A map tool button (`Zoom in`, `Zoom out`, `Ruler`, ...; layout name).
+    MapTool(String),
+}

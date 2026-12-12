@@ -272,6 +272,48 @@ Semantics Unknown beyond names.
 - **Modal groups**: full-canvas groups inside a page are pop-ups (they hold a click-capture
   layer); hidden until opened.
 
+## In-game HUD and station pages (from the bytes, checked against renders and observations)
+- **Officer menus** (`Page layout`): an officer button `&>X` opens order group `X`; `&X`
+  is an order, `&>Page X` / `&WA>Page X` open pages. Entries with `Color` alpha 0
+  (`FFFFFF00`) are unused and not shown (e.g. `Speed dials`, `Direction dials`, `Depth
+  dials`, `&>CE Dive modes`, `RO Request`, `RO Radio`, `WA Torpedo attack`, `WA Reports`).
+  With them hidden the counts match the observed menus (chief engineer 5 categories; rows
+  of 6/5/2/3 orders; navigator 4, weapons 4, sonar 3, radio 3 categories). Likely.
+- **Tooltips**: `ToolTipText` (string id) with `ToolTipBox` (the id of the text item that
+  shows it, e.g. the strip above the officers). Likely (observed caption position).
+- **Selection / Highlight**: two frame items in the HUD, gold `D2AA00` = selected officer,
+  orange `D26400` = hovered button; drawn over the target button. Likely.
+- **Dial types** (`Dials.cfg` `Type`): 0 depth, 1 speed, 4 throttle, 5 rudder, 12 compass,
+  13/14/40/41 chronometer hands, 15–33 TDC settings, 34 fuel, 35 compressed air, 36
+  battery, 39 CO2, 42 notepad angle on bow. The mods keep the codes and add dials (OAE 140,
+  GWX 152 in all), so binding by type works across sets. Likely.
+- **Throttle** (`DialVal=45,-15`, `RealVal=0,10`): the end angle below the start means a
+  clockwise sweep through 0 (300°). The face's ten 30° segments have their dividers at
+  45° + 30° k (measured on the rendered face): the needle at value `i + 0.5` sits in
+  segment `i`; 0..4 astern (red, right), 4..5 stop (bottom), 5..10 ahead (left, flank at
+  the top left). Likely.
+- **Speed** `RealVal=0,10.3` is m/s: the face reads 0–20 knots over the same sweep. Likely.
+- **Rudder** `RealVal=35,-35`: positive values are port (needle left of 0, `Bb` side).
+- **`Circular=No`** (fuel): a linear marker; `DialVal` is the marker's travel in canvas px
+  (bottom edge below the group top). Likely.
+- **`NoStretch` crops past the texture edge wrap**: the gauges pop-up (`Bkgr` of `FBAC
+  levels`) starts at u 0.789 of a 512-wide sheet and is 512 px wide; wrapped it shows the
+  fuel column followed by battery, compressed-air and CO2 gauges, as in the original. Likely.
+- **Periscope water level** (`Water level` group): the item name `Gradation (4,33)(10,228)
+  (20,412)` is a calibration, (depth m, px above the group bottom); the yellow `Sub level`
+  column is the keel depth and `Periscope level` the red marker; the `Glass` item (467x22)
+  needs a 90° turn to cover the vertical scale (centres agree). Likely.
+- **Stealth meter**: stock levels are named by minutes to detection (`3 min - highest` ..
+  `1000 min - lowest`) plus `Contour`; OAE renames them `Fog_*` (a weather display there).
+- **Optics openings**: stock periscopes have surround pieces (`Black` day, `RedLight`
+  night; `Left/Right/Top/Bottom` plus corners) around a 590x590 opening at canvas (68,48)
+  (centre 0.355, 0.445 of the screen as observed); UZO `Filter` with `Background left/…`;
+  binocular `Viewport`. OAE and GWX keep those groups off-canvas or empty and draw the frame
+  as one full-screen `Background` with a transparent lens; OAE also adds a `Reticule`.
+- **Station title strings**: 3700–3727 (3D stations), 3740–3745 (map, attack map,
+  crew/damage, orders, captain's log, radio messages). Readout strings: 2700 `Kts`, 2704
+  `Port`, 2705 `Stb`, 2027 `m`, 2702 `x`, 955 `0;min`.
+
 ## Stock vs OAE vs GWX
 - Same header layout and 87 page entries in all three. Items: 2,812 / 3,242 / 3,296.
   Additional fonts in the mods (above). Mods comment out keys with `;`, mistype key names and

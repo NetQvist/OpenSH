@@ -156,6 +156,9 @@ pub struct UiState {
     sliders: HashMap<ItemId, f32>,
     angles: HashMap<ItemId, f32>,
     scroll: HashMap<ItemId, usize>,
+    rects: HashMap<ItemId, Rect>,
+    follow: HashMap<ItemId, ItemId>,
+    highlight: HashMap<ItemId, (usize, [u8; 4])>,
     ticker: f32,
     dragging: Option<ItemId>,
 }
@@ -299,6 +302,51 @@ impl UiState {
     /// First visible line of a scroll text.
     pub fn scroll(&self, id: ItemId) -> usize {
         self.scroll.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Moves or resizes an item: `rect` (top-down canvas pixels of its page) replaces the
+    /// layout's rectangle; the item keeps its piece's anchor. For leaves (a liquid column,
+    /// a marker); children keep their own rectangles. `None` restores the layout's.
+    pub fn set_canvas_rect(&mut self, id: ItemId, rect: Option<Rect>) {
+        match rect {
+            Some(r) => self.rects.insert(id, r),
+            None => self.rects.remove(&id),
+        };
+    }
+
+    /// The canvas rectangle set at run time, if any.
+    pub fn canvas_rect(&self, id: ItemId) -> Option<Rect> {
+        self.rects.get(&id).copied()
+    }
+
+    /// Draws `marker` (a frame such as the HUD's `Selection` or `Highlight`) over
+    /// `target`: at the target's screen rectangle, after the rest of its page so that it
+    /// shows on top. `None` returns it to its layout place.
+    pub fn set_follow(&mut self, marker: ItemId, target: Option<ItemId>) {
+        match target {
+            Some(t) => self.follow.insert(marker, t),
+            None => self.follow.remove(&marker),
+        };
+    }
+
+    /// The item a marker follows.
+    pub fn follow(&self, marker: ItemId) -> Option<ItemId> {
+        self.follow.get(&marker).copied()
+    }
+
+    /// Draws the text of `id` from its `paragraph`-th `|`-separated paragraph on in
+    /// `tint` (sRGB, straight alpha) instead of the item colour (the newest message of a
+    /// log). `None` clears it.
+    pub fn set_text_highlight(&mut self, id: ItemId, from: Option<(usize, [u8; 4])>) {
+        match from {
+            Some(h) => self.highlight.insert(id, h),
+            None => self.highlight.remove(&id),
+        };
+    }
+
+    /// The paragraph highlight of a text item.
+    pub fn text_highlight(&self, id: ItemId) -> Option<(usize, [u8; 4])> {
+        self.highlight.get(&id).copied()
     }
 
     /// Advances animations (the main-menu ticker) by `dt` seconds.

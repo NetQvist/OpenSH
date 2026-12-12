@@ -1,0 +1,1320 @@
+//! The in-game HUD and the station pages, bound to game state (`documentation/ui.md`,
+//! "HUD and stations").
+//!
+//! The game fills a [`HudModel`] once per frame and hands it to [`Hud::update`], draws
+//! with [`Hud::draw`] (the station's pages, then the HUD page `Page layout` on top), feeds
+//! pointer input to [`Hud::handle`] and takes the player's orders with
+//! [`Hud::take_commands`]. [`Hud::view_area`] tells where an optic's 3D view shows
+//! through the station page.
+//!
+//! Bindings (by layout name and by `cfg/Dials.cfg` dial type, so the mods' rebuilt pages
+//! bind too):
+//! - stations column (`Group shortcuts`): buttons → [`HudCommand::Station`];
+//! - officers (`Group officers`): a portrait opens its category row (`<officer> orders`);
+//!   a category `&>X` opens the order row `X` (a group of `Group orders`), `&X` is an
+//!   order, `&>Page X` opens a page; entries with a fully transparent `Color` are unused
+//!   and hidden. The gold `Selection` frame follows the chosen officer, the orange
+//!   `Highlight` the hovered button; tooltips go to the item named by `ToolTipBox`;
+//! - quick controls (`Group feedback`): needles of the throttle, speed, rudder, compass
+//!   and both depth dials; the green buttons swap telegraph/speed, compass/rudder and
+//!   fine/coarse depth; drags on the dials order telegraph, speed, rudder, course, depth;
+//! - readouts (`Knots val`, `Degrees` + `Side`, `Meters val`), the clock, compression
+//!   (`X times val green/red`) with `Plus`/`Minus`/`Pause`, the message log with its
+//!   scroll buttons, the silent-running sign and the stealth meter.
+
+pub mod find;
+pub mod model;
+pub mod stations;
+
+use std::collections::HashMap;
+
+use opensh_formats::menu::ItemId;
+
+pub use model::{
+    HudCommand, HudModel, LogLine, Officer, OrdersModel, Station, TdcModel, TdcSetting, Telegraph,
+    TubeLamp, TubeModel,
+};
+pub use stations::ViewArea;
+
+use crate::Ui;
+use crate::dials::DialDef;
+use crate::draw::DrawList;
+use crate::format::{Arg, format};
+use crate::placement::Viewport;
+use crate::screens::Input;
+use crate::state::{Placed, UiState};
+use crate::tree::{NodeIndex, Rect};
+use stations::StationView;
+
+/// The HUD page.
+pub const HUD_PAGE: &str = "Page layout";
+/// The recognition manual page (over the optics).
+pub const MANUAL_PAGE: &str = "Page recognition manual";
+
+/// Orange of the newest log line and of changing readouts (the layout's highlight
+/// orange `0xE26522`, `menu-ini.md`).
+const ORANGE: [u8; 4] = [0xE2, 0x65, 0x22, 0xFF];
+
+/// Metres per second in a knot. The speed dial's `RealVal=0,10.3` is in m/s: its face
+/// reads 0–20 knots over the same sweep (Likely, rendered face).
+const MS_PER_KNOT: f32 = 1852.0 / 3600.0;
+
+/// What a dial shows (`Type` in `cfg/Dials.cfg`; names from the file's comments).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialKind {
+    /// 0 `DIAL_DEPTH` (fine 0–25 m and coarse 0–260 m).
+    Depth,
+    /// 1 `DIAL_SPEED` (value in m/s, face in knots).
+    Speed,
+    /// 4 `DIAL_THROTTLE` (engine telegraph).
+    Throttle,
+    /// 5 `DIAL_RUDDER`.
+    Rudder,
+    /// 12 `DIAL_GYROCOMPASS` (the card turns with the heading: `Dynamic`).
+    Compass,
+    /// 13 / 14 chronometer seconds / minutes.
+    ChronoSec,
+    /// 14.
+    ChronoMin,
+    /// 15 salvo switch.
+    SalvoMode,
+    /// 16 torpedo running depth.
+    TorpDepth,
+    /// 17 torpedo speed scale (knots).
+    TorpSpeed,
+    /// 18 torpedo speed setting (slow, medium, fast).
+    TorpSpeedSetting,
+    /// 19 pistol (impact, magnetic).
+    Pistol,
+    /// 24 target bearing.
+    Bearing,
+    /// 25 bearing units.
+    BearingUnits,
+    /// 26 target range.
+    Range,
+    /// 27 angle on bow (TDC).
+    AngleOnBow,
+    /// 28 target speed.
+    TargetSpeed,
+    /// 29 gyro angle.
+    Gyro,
+    /// 30 gyro angle units.
+    GyroUnits,
+    /// 31 / 32 tube selection (single / salvo).
+    Tube,
+    /// 33 spread angle.
+    Spread,
+    /// 34 fuel.
+    Fuel,
+    /// 35 compressed air.
+    Air,
+    /// 36 batteries.
+    Battery,
+    /// 39 CO₂.
+    Co2,
+    /// 40 / 41 estimated torpedo run, seconds / minutes.
+    RunSec,
+    /// 41.
+    RunMin,
+    /// 42 the notepad's angle on bow (periscope, UZO).
+    NotepadAob,
+    /// Pattern-running settings (20–23) and unknown types: not driven.
+    Other,
+}
+
+impl DialKind {
+    /// The kind of a dial `Type`.
+    pub fn of(kind: i64) -> DialKind {
+        match kind {
+            0 => DialKind::Depth,
+            1 => DialKind::Speed,
+            4 => DialKind::Throttle,
+            5 => DialKind::Rudder,
+            12 => DialKind::Compass,
+            13 => DialKind::ChronoSec,
+            14 => DialKind::ChronoMin,
+            15 => DialKind::SalvoMode,
+            16 => DialKind::TorpDepth,
+            17 => DialKind::TorpSpeed,
+            18 => DialKind::TorpSpeedSetting,
+            19 => DialKind::Pistol,
+            24 => DialKind::Bearing,
+            25 => DialKind::BearingUnits,
+            26 => DialKind::Range,
+            27 => DialKind::AngleOnBow,
+            28 => DialKind::TargetSpeed,
+            29 => DialKind::Gyro,
+            30 => DialKind::GyroUnits,
+            31 | 32 => DialKind::Tube,
+            33 => DialKind::Spread,
+            34 => DialKind::Fuel,
+            35 => DialKind::Air,
+            36 => DialKind::Battery,
+            39 => DialKind::Co2,
+            40 => DialKind::RunSec,
+            41 => DialKind::RunMin,
+            42 => DialKind::NotepadAob,
+            _ => DialKind::Other,
+        }
+    }
+}
+
+/// Telegraph → throttle dial value. The face (`RealVal=0,10` over 45°..345° clockwise)
+/// has ten 30° segments: four red astern segments on the right (60°..150°), `Stopp` at
+/// the bottom (180°), five black ahead segments up the left side (210°..330°); a step is
+/// a segment's centre, value `i + 0.5` (Likely: dividers measured at 45° + 30° k on the
+/// rendered face; flank at the upper left as observed). The simulation's three astern
+/// steps take the three red segments nearest stop (the outermost, `Äußerste Kraft`
+/// astern, is the original's emergency astern, which the simulation lacks).
+pub fn telegraph_value(t: Telegraph) -> f32 {
+    match t {
+        Telegraph::FullAstern => 1.5,
+        Telegraph::HalfAstern => 2.5,
+        Telegraph::SlowAstern => 3.5,
+        Telegraph::Stop => 4.5,
+        Telegraph::Slow => 5.5,
+        Telegraph::OneThird => 6.5,
+        Telegraph::Standard => 7.5,
+        Telegraph::Full => 8.5,
+        Telegraph::Flank => 9.5,
+    }
+}
+
+/// The telegraph step nearest a throttle dial value.
+pub fn telegraph_at(value: f32) -> Telegraph {
+    Telegraph::ALL
+        .into_iter()
+        .min_by(|a, b| {
+            (telegraph_value(*a) - value)
+                .abs()
+                .total_cmp(&(telegraph_value(*b) - value).abs())
+        })
+        .unwrap_or(Telegraph::Stop)
+}
+
+/// A dial of `cfg/Dials.cfg` whose needle exists in the layout.
+#[derive(Debug, Clone)]
+struct BoundDial {
+    def: DialDef,
+    kind: DialKind,
+    /// The needle's group (the instrument).
+    group: Option<NodeIndex>,
+    /// The canvas rectangle of the needle in the layout (linear needles).
+    needle_rect: Option<Rect>,
+    /// The group's rectangle (linear needles are placed in it).
+    group_rect: Option<Rect>,
+}
+
+/// What a click on an item does.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Hot {
+    Station(Station),
+    Shortcut(String),
+    Officer(Officer),
+    Submenu(ItemId),
+    Order(String),
+    Toggle(usize),
+    LogScroll(i32),
+    Cmd(HudCommand),
+    Tube(u8),
+    AutoUpdate,
+    OrdersTab(bool),
+}
+
+/// The HUD page's items.
+#[derive(Debug, Default)]
+struct Items {
+    officers: Vec<(Officer, ItemId, Option<ItemId>)>,
+    popups: Vec<ItemId>,
+    hidden: Vec<ItemId>,
+    selection: Option<ItemId>,
+    highlight: Option<ItemId>,
+    title: Option<ItemId>,
+    messages: Option<NodeIndex>,
+    msg_slider: Option<ItemId>,
+    knots: Option<ItemId>,
+    degrees: Option<ItemId>,
+    side: Option<ItemId>,
+    meters: Option<ItemId>,
+    x_green: Option<ItemId>,
+    x_red: Option<ItemId>,
+    hour: Option<ItemId>,
+    minute: Option<ItemId>,
+    /// Instrument pairs sharing a place: (default, alternative) groups.
+    pairs: [(Option<ItemId>, Option<ItemId>); 3],
+    silent: Option<ItemId>,
+    stealth: Vec<ItemId>,
+    /// The bottom strip's groups (hidden on screens without it).
+    strip: Vec<ItemId>,
+    /// Items that show tooltips.
+    tooltip_boxes: Vec<ItemId>,
+}
+
+/// An ongoing drag on a dial.
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    dial: usize,
+    /// Value at the press (relative dials).
+    start_value: f32,
+    start_angle: f32,
+    value: f32,
+    /// Value last sent (commands while dragging).
+    sent: Option<f32>,
+}
+
+/// The in-game HUD with its station pages.
+#[derive(Debug)]
+pub struct Hud {
+    layout: Option<NodeIndex>,
+    manual: Option<NodeIndex>,
+    items: Items,
+    dials: Vec<BoundDial>,
+    stations: HashMap<Station, StationView>,
+    hot: HashMap<ItemId, Hot>,
+    tooltip: HashMap<ItemId, (ItemId, u32)>,
+    state: UiState,
+    model: HudModel,
+    placed: Vec<Placed>,
+    pages: Vec<NodeIndex>,
+    officer: Option<Officer>,
+    popup: Option<ItemId>,
+    alternative: [bool; 3],
+    drag: Option<Drag>,
+    pressed: Option<ItemId>,
+    log_first: Option<usize>,
+    log_lines: (usize, usize),
+    commands: Vec<HudCommand>,
+}
+
+impl Hud {
+    /// Binds the HUD and station pages of the loaded layout and the dials of
+    /// `cfg/Dials.cfg`.
+    pub fn new(ui: &Ui) -> Hud {
+        let tree = &ui.tree;
+        let layout = tree.find_page(HUD_PAGE);
+        let mut hot = HashMap::new();
+        let mut state = UiState::default();
+        let dials: Vec<BoundDial> = crate::dials::load(&ui.vfs)
+            .into_iter()
+            .filter_map(|def| {
+                let needle = tree.node(def.needle)?;
+                let group = tree.nodes[needle].parent;
+                Some(BoundDial {
+                    kind: DialKind::of(def.kind),
+                    group,
+                    needle_rect: tree.nodes[needle].rect,
+                    group_rect: group.and_then(|g| tree.nodes[g].rect),
+                    def,
+                })
+            })
+            .collect();
+        let items = match layout {
+            Some(page) => bind_layout(ui, page, &dials, &mut hot, &mut state),
+            None => {
+                tracing::warn!("hud: no `{HUD_PAGE}` in the layout");
+                Items::default()
+            }
+        };
+        let stations = Station::ALL
+            .into_iter()
+            .map(|s| (s, StationView::bind(ui, s, &mut hot)))
+            .collect();
+        let manual = tree.find_page(MANUAL_PAGE);
+        if let Some(m) = manual
+            && let Some(id) = find::id(tree, m, "Rec manual")
+        {
+            hot.insert(id, Hot::Cmd(HudCommand::ToggleRecognitionManual));
+        }
+        // Tooltips: hovering an item with `ToolTipText` and `ToolTipBox` shows the text
+        // in the box (observed: the category name above the officers).
+        let mut tooltip = HashMap::new();
+        for (n, item) in tree.layout.items.iter().enumerate() {
+            if let (Some(text), Some(b)) = (item.tooltip_text, find::tooltip_box(tree, n)) {
+                tooltip.insert(item.id, (b, text));
+            }
+        }
+        let mut hud = Hud {
+            layout,
+            manual,
+            items,
+            dials,
+            stations,
+            hot,
+            tooltip,
+            state,
+            model: HudModel::default(),
+            placed: Vec::new(),
+            pages: Vec::new(),
+            officer: None,
+            popup: None,
+            alternative: [false; 3],
+            drag: None,
+            pressed: None,
+            log_first: None,
+            log_lines: (0, 0),
+            commands: Vec::new(),
+        };
+        hud.items.tooltip_boxes = hud.tooltip.values().map(|v| v.0).collect();
+        hud.items.tooltip_boxes.sort_by_key(|i| i.0);
+        hud.items.tooltip_boxes.dedup();
+        hud.clear_tooltips(ui);
+        hud.update(ui, &HudModel::default());
+        hud
+    }
+
+    /// The model of the last update.
+    pub fn model(&self) -> &HudModel {
+        &self.model
+    }
+
+    /// The item state (for tests and the game's debugging).
+    pub fn state(&self) -> &UiState {
+        &self.state
+    }
+
+    /// The officer whose orders are open.
+    pub fn officer(&self) -> Option<Officer> {
+        self.officer
+    }
+
+    /// The open order row (a group of `Group orders`).
+    pub fn popup(&self) -> Option<ItemId> {
+        self.popup
+    }
+
+    /// Opens an officer's category row (as a click on the portrait does); `None` closes.
+    pub fn select_officer(&mut self, officer: Option<Officer>) {
+        self.officer = officer;
+        self.popup = None;
+    }
+
+    /// The pages drawn for the current station, bottom to top.
+    pub fn pages(&self) -> Vec<NodeIndex> {
+        let mut pages = self
+            .stations
+            .get(&self.model.station)
+            .map(|s| s.pages.clone())
+            .unwrap_or_default();
+        if self.model.recognition_manual
+            && let Some(m) = self.manual
+        {
+            pages.push(m);
+        }
+        pages.extend(self.layout);
+        pages
+    }
+
+    /// Takes the player's orders since the last call.
+    pub fn take_commands(&mut self) -> Vec<HudCommand> {
+        std::mem::take(&mut self.commands)
+    }
+
+    /// Where the 3D view shows through the station page (optics), from the last draw;
+    /// `None` when the station is the plain 3D view or a 2D screen.
+    pub fn view_area(&self, ui: &Ui) -> Option<ViewArea> {
+        self.stations
+            .get(&self.model.station)?
+            .view_area(ui, &self.placed)
+    }
+
+    /// Sets every item from `model` (once per frame, before [`Hud::draw`]).
+    pub fn update(&mut self, ui: &Ui, model: &HudModel) {
+        let station_changed = model.station != self.model.station;
+        self.model = model.clone();
+        if station_changed {
+            self.popup = None;
+        }
+        let st = &mut self.state;
+        let it = &self.items;
+        let show = |st: &mut UiState, id: Option<ItemId>, on: bool| {
+            if let Some(id) = id {
+                st.set_visible(id, on);
+            }
+        };
+        for &h in &it.hidden {
+            st.set_visible(h, false);
+        }
+        let strip = !stations::without_strip(model.station);
+        for &g in &it.strip {
+            st.set_visible(g, strip);
+        }
+        // Officers, their category rows and the open order row.
+        for &(o, button, menu) in &it.officers {
+            let on = self.officer == Some(o);
+            st.set_selected(button, on);
+            show(st, menu, on);
+        }
+        for &p in &it.popups {
+            st.set_visible(p, self.popup == Some(p));
+        }
+        let officer_button = self
+            .officer
+            .and_then(|o| it.officers.iter().find(|e| e.0 == o).map(|e| e.1));
+        if let Some(s) = it.selection {
+            st.set_visible(s, officer_button.is_some());
+            st.set_follow(s, officer_button);
+        }
+        // Title.
+        if let Some(t) = it.title {
+            let s = ui.strings.get(model.station.title_string()).unwrap_or("");
+            st.set_text(t, s.split(';').next().unwrap_or(s).trim_end().to_string());
+        }
+        // Instrument pairs.
+        for (i, &(a, b)) in it.pairs.iter().enumerate() {
+            show(st, a, !self.alternative[i]);
+            show(st, b, self.alternative[i]);
+        }
+        // Readouts (orange while the value is changing, observed).
+        let readout = |st: &mut UiState, id: Option<ItemId>, text: String, moving: bool| {
+            if let Some(id) = id {
+                st.set_text(id, text);
+                st.set_text_highlight(id, moving.then_some((0, ORANGE)));
+            }
+        };
+        let target_speed = model.ordered_speed;
+        readout(
+            st,
+            it.knots,
+            format("%.0f", &[Arg::Float(f64::from(model.speed.abs()))]),
+            target_speed.is_some_and(|t| (t - model.speed).abs() > 0.5),
+        );
+        readout(
+            st,
+            it.degrees,
+            format("%.0f", &[Arg::Float(f64::from(model.rudder.abs()))]),
+            model
+                .ordered_course
+                .is_some_and(|c| angle_diff(c, model.heading).abs() > 1.0),
+        );
+        if let Some(side) = it.side {
+            let id = if model.rudder > 0.5 { 2705 } else { 2704 };
+            let s = ui.strings.get(id).unwrap_or("");
+            st.set_text(side, s.split(';').next().unwrap_or(s).to_string());
+        }
+        readout(
+            st,
+            it.meters,
+            format("%.0f", &[Arg::Float(f64::from(model.depth.max(0.0)))]),
+            (model.ordered_depth - model.depth).abs() > 0.5,
+        );
+        if model.crush_warning()
+            && let Some(m) = it.meters
+        {
+            st.set_text_highlight(m, Some((0, [0xFF, 0x20, 0x20, 0xFF])));
+        }
+        // Clock and compression.
+        let minutes = (model.clock.rem_euclid(86_400.0) / 60.0) as i64;
+        readout(
+            st,
+            it.hour,
+            format("%02d", &[Arg::Int(minutes / 60)]),
+            false,
+        );
+        readout(
+            st,
+            it.minute,
+            format("%02d", &[Arg::Int(minutes % 60)]),
+            false,
+        );
+        let x = if model.paused {
+            "0".to_string()
+        } else {
+            model.compression.to_string()
+        };
+        let red = model.paused || model.compression_limited;
+        readout(st, it.x_green, x.clone(), false);
+        readout(st, it.x_red, x, false);
+        show(st, it.x_green, !red);
+        show(st, it.x_red, red);
+        // Silent running sign and stealth meter (levels listed loudest first).
+        show(st, it.silent, model.silent_running);
+        let n = it.stealth.len();
+        if n > 0 {
+            let level = ((1.0 - model.noise.clamp(0.0, 1.0)) * (n - 1) as f32).round() as usize;
+            for (i, &s) in it.stealth.iter().enumerate() {
+                st.set_visible(s, i == level);
+            }
+        }
+        // Message log.
+        if let Some(m) = it.messages {
+            let id = ui.tree.layout.items[m].id;
+            let text: Vec<String> = model
+                .log
+                .iter()
+                .map(|l| {
+                    format!(
+                        "{:02}:{:02}  {}:  {}",
+                        l.time.0,
+                        l.time.1,
+                        l.role,
+                        l.text.replace('|', " ")
+                    )
+                })
+                .collect();
+            let newest = text.len().saturating_sub(1);
+            st.set_text(id, text.join("|"));
+            st.set_text_highlight(id, (!text.is_empty()).then_some((newest, ORANGE)));
+        }
+        // Dials.
+        for d in &self.dials {
+            set_dial(st, d, model);
+        }
+        if let Some(drag) = self.drag {
+            let d = &self.dials[drag.dial];
+            if let Some(new) = d.def.new_needle {
+                st.set_angle(new, d.def.angle(drag.value));
+                st.set_visible(new, true);
+            }
+        }
+        // Station pages.
+        if let Some(view) = self.stations.get(&model.station) {
+            view.update(ui, &mut self.state, model);
+        }
+    }
+
+    /// Draws the station's pages and the HUD for `viewport`; keeps the placed items for
+    /// input.
+    pub fn draw(&mut self, ui: &mut Ui, viewport: Viewport) -> DrawList {
+        self.scroll_log(ui);
+        self.pages = self.pages();
+        let list = ui.draw(&self.pages, viewport, &self.state, &Default::default());
+        self.placed = list.placed.clone();
+        list
+    }
+
+    /// Keeps the log at its newest lines unless the player scrolled back.
+    fn scroll_log(&mut self, ui: &mut Ui) {
+        let Some(m) = self.items.messages else {
+            return;
+        };
+        let item = &ui.tree.layout.items[m];
+        let (id, font) = (item.id, item.font);
+        let Some(rect) = ui.tree.nodes[m].rect else {
+            return;
+        };
+        let text = self.state.text(id).unwrap_or("").to_string();
+        let Some(font) = font.and_then(|f| {
+            ui.fonts
+                .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, f)
+                .cloned()
+        }) else {
+            return;
+        };
+        let total = if text.is_empty() {
+            0
+        } else {
+            crate::draw::wrap_lines(&font, &text, rect.w, true).len()
+        };
+        let visible = ((rect.h / font.line_height.max(1.0)).floor() as usize).max(1);
+        let last = total.saturating_sub(visible);
+        let first = self.log_first.map_or(last, |f| f.min(last));
+        self.log_lines = (total, visible);
+        self.state.set_scroll(id, first);
+        if let Some(s) = self.items.msg_slider {
+            let f = if last == 0 {
+                1.0
+            } else {
+                first as f32 / last as f32
+            };
+            self.state.set_slider(s, f);
+        }
+    }
+
+    /// Feeds one pointer input (screen pixels of the last draw). Returns true when the
+    /// HUD used it (the game then does not pass it to the 3D view).
+    pub fn handle(&mut self, ui: &Ui, input: &Input) -> bool {
+        match *input {
+            Input::PointerMoved { x, y } => {
+                let hovered = self.hit(ui, x, y);
+                self.hover(ui, hovered);
+                if let Some(mut drag) = self.drag {
+                    drag.value = self.dial_value_at(ui, &drag, x, y);
+                    self.drag = Some(drag);
+                    self.drag_moved();
+                    return true;
+                }
+                hovered.is_some()
+            }
+            Input::PointerDown { x, y } => {
+                let hit = self.hit(ui, x, y);
+                self.pressed = hit;
+                self.state.pressed = hit;
+                if hit.is_some() {
+                    return true;
+                }
+                if let Some(dial) = self.dial_at(ui, x, y) {
+                    let start_angle = self.pointer_angle(ui, dial, x, y).unwrap_or(0.0);
+                    let start_value = self.dial_current(dial);
+                    let mut drag = Drag {
+                        dial,
+                        start_value,
+                        start_angle,
+                        value: start_value,
+                        sent: None,
+                    };
+                    drag.value = self.dial_value_at(ui, &drag, x, y);
+                    self.drag = Some(drag);
+                    self.drag_moved();
+                    return true;
+                }
+                // A click beside an open order row closes it.
+                if self.popup.take().is_some() {
+                    return true;
+                }
+                false
+            }
+            Input::PointerUp { x, y } => {
+                let pressed = self.pressed.take();
+                self.state.pressed = None;
+                if let Some(drag) = self.drag.take() {
+                    let d = &self.dials[drag.dial];
+                    if !d.def.drag || drag.sent != Some(drag.value) {
+                        self.dial_command(drag.dial, drag.value);
+                    }
+                    return true;
+                }
+                let hit = self.hit(ui, x, y);
+                match (hit, pressed) {
+                    (Some(h), Some(p)) if h == p => {
+                        self.click(ui, h);
+                        true
+                    }
+                    _ => hit.is_some(),
+                }
+            }
+            Input::Wheel { x, y, lines } => {
+                let Some(m) = self.items.messages else {
+                    return false;
+                };
+                let over = self
+                    .placed
+                    .iter()
+                    .any(|p| p.node == m && p.rect.contains(x, y));
+                if over {
+                    self.scroll_by(lines);
+                }
+                over
+            }
+            _ => false,
+        }
+    }
+
+    fn scroll_by(&mut self, lines: i32) {
+        let (total, visible) = self.log_lines;
+        let last = total.saturating_sub(visible);
+        let cur = self.log_first.unwrap_or(last) as i64;
+        let first = (cur + i64::from(lines)).clamp(0, last as i64) as usize;
+        self.log_first = (first < last).then_some(first);
+    }
+
+    /// The topmost clickable item at a point (from the last draw).
+    fn hit(&self, ui: &Ui, x: f32, y: f32) -> Option<ItemId> {
+        self.placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .map(|p| ui.tree.layout.items[p.node].id)
+            .find(|id| self.hot.contains_key(id))
+    }
+
+    /// The draggable dial (one with a command) whose dial face is at a point.
+    fn dial_at(&self, ui: &Ui, x: f32, y: f32) -> Option<usize> {
+        self.placed.iter().rev().find_map(|p| {
+            if !p.rect.contains(x, y) {
+                return None;
+            }
+            let id = ui.tree.layout.items[p.node].id;
+            self.dials.iter().position(|d| {
+                !d.def.command.is_empty()
+                    && d.kind != DialKind::Other
+                    && (d.def.dial == id || d.def.needle == id)
+            })
+        })
+    }
+
+    /// Tooltip boxes back to their own text (labels that double as boxes keep it); boxes
+    /// without text of their own go blank.
+    fn clear_tooltips(&mut self, ui: &Ui) {
+        for &b in &self.items.tooltip_boxes {
+            let own = ui
+                .tree
+                .node(b)
+                .and_then(|n| ui.tree.layout.items[n].text)
+                .is_some_and(|t| t != 0);
+            if own {
+                self.state.clear_text(b);
+            } else {
+                self.state.set_text(b, "");
+            }
+        }
+    }
+
+    fn hover(&mut self, ui: &Ui, hovered: Option<ItemId>) {
+        if self.state.hovered == hovered {
+            return;
+        }
+        self.state.hovered = hovered;
+        if let Some(h) = self.items.highlight {
+            let on = hovered.is_some_and(|id| {
+                matches!(
+                    self.hot.get(&id),
+                    Some(Hot::Station(_) | Hot::Submenu(_) | Hot::Order(_) | Hot::Shortcut(_))
+                )
+            });
+            self.state.set_visible(h, on);
+            self.state.set_follow(h, hovered.filter(|_| on));
+        }
+        self.clear_tooltips(ui);
+        if let Some((b, text)) = hovered.and_then(|h| self.tooltip.get(&h)) {
+            let s = ui.strings.get(*text).unwrap_or("");
+            self.state
+                .set_text(*b, s.split(';').next().unwrap_or(s).to_string());
+        }
+    }
+
+    fn click(&mut self, ui: &Ui, id: ItemId) {
+        let Some(hot) = self.hot.get(&id).cloned() else {
+            return;
+        };
+        let officer = self.officer;
+        let mut out = |c: HudCommand| self.commands.push(c);
+        match hot {
+            Hot::Station(s) => out(HudCommand::Station(s)),
+            Hot::Shortcut(s) => out(HudCommand::Shortcut(s)),
+            Hot::Officer(o) => {
+                self.popup = None;
+                self.officer = (self.officer != Some(o)).then_some(o);
+            }
+            Hot::Submenu(g) => {
+                self.popup = (self.popup != Some(g)).then_some(g);
+            }
+            Hot::Order(name) => {
+                self.popup = None;
+                if let Some(page) = name.split_once('>').map(|(_, p)| p.trim().to_string()) {
+                    self.commands.push(HudCommand::OpenPage(page));
+                } else if let Some(c) = order_command(&name) {
+                    self.commands.push(c);
+                } else if let Some(o) = officer {
+                    self.commands.push(HudCommand::OfficerOrder {
+                        officer: o,
+                        order: name,
+                    });
+                }
+            }
+            Hot::Toggle(i) => self.alternative[i] = !self.alternative[i],
+            Hot::LogScroll(d) => self.scroll_by(d),
+            Hot::Cmd(c) => out(c),
+            Hot::Tube(t) => out(HudCommand::SelectTube(t)),
+            Hot::AutoUpdate => {
+                let on = !self.model.tdc.as_ref().is_some_and(|t| t.auto_update);
+                out(HudCommand::Tdc(TdcSetting::AutoUpdate(on)));
+            }
+            Hot::OrdersTab(briefing) => {
+                if let Some(v) = self.stations.get_mut(&Station::MissionOrders) {
+                    v.briefing_tab = briefing;
+                }
+            }
+        }
+        let model = self.model.clone();
+        self.update(ui, &model);
+    }
+
+    /// Pointer direction from a dial's centre (degrees clockwise from up).
+    fn pointer_angle(&self, ui: &Ui, dial: usize, x: f32, y: f32) -> Option<f32> {
+        let d = &self.dials[dial];
+        let centre = |id: ItemId| {
+            self.placed
+                .iter()
+                .rev()
+                .find(|p| ui.tree.layout.items[p.node].id == id)
+                .map(|p| (p.rect.x + p.rect.w * 0.5, p.rect.y + p.rect.h * 0.5))
+        };
+        let (cx, cy) = centre(d.def.needle).or_else(|| centre(d.def.dial))?;
+        Some((x - cx).atan2(cy - y).to_degrees())
+    }
+
+    /// The value a dial shows now (start of a relative drag).
+    fn dial_current(&self, dial: usize) -> f32 {
+        dial_values(&self.dials[dial], &self.model)
+            .1
+            .or(dial_values(&self.dials[dial], &self.model).0)
+            .unwrap_or(self.dials[dial].def.values.0)
+    }
+
+    fn dial_value_at(&self, ui: &Ui, drag: &Drag, x: f32, y: f32) -> f32 {
+        let d = &self.dials[drag.dial];
+        let Some(a) = self.pointer_angle(ui, drag.dial, x, y) else {
+            return drag.value;
+        };
+        let (a0, a1) = d.def.sweep();
+        let (v0, v1) = d.def.values;
+        if d.kind == DialKind::Compass {
+            // The card turns with the heading: the pointer gives a relative bearing.
+            return (self.model.heading + a).rem_euclid(360.0);
+        }
+        if d.def.relative && (a1 - a0).abs() > f32::EPSILON {
+            let turn = angle_diff(a, drag.start_angle);
+            let v = drag.start_value + turn * (v1 - v0) / (a1 - a0);
+            return v.clamp(v0.min(v1), v0.max(v1));
+        }
+        d.def.value(a)
+    }
+
+    fn drag_moved(&mut self) {
+        let Some(mut drag) = self.drag else { return };
+        let d = &self.dials[drag.dial];
+        if let Some(new) = d.def.new_needle {
+            let angle = if d.kind == DialKind::Compass {
+                angle_diff(drag.value, self.model.heading)
+            } else {
+                d.def.angle(drag.value)
+            };
+            self.state.set_angle(new, angle);
+            self.state.set_visible(new, true);
+        }
+        if d.def.drag && drag.sent != Some(drag.value) {
+            drag.sent = Some(drag.value);
+            self.drag = Some(drag);
+            self.dial_command(drag.dial, drag.value);
+        }
+    }
+
+    fn dial_command(&mut self, dial: usize, v: f32) {
+        let d = &self.dials[dial];
+        let c = match d.kind {
+            DialKind::Throttle => HudCommand::Telegraph(telegraph_at(v)),
+            DialKind::Speed => HudCommand::Speed(v / MS_PER_KNOT),
+            // `RealVal=35,-35`: positive values are to port.
+            DialKind::Rudder => HudCommand::Rudder(-v),
+            DialKind::Compass => HudCommand::Course(v),
+            DialKind::Depth => HudCommand::Depth(v.max(0.0)),
+            DialKind::TorpDepth => HudCommand::Tdc(TdcSetting::TorpedoDepth(v)),
+            DialKind::TorpSpeedSetting => {
+                HudCommand::Tdc(TdcSetting::TorpedoSpeed(v.round().clamp(0.0, 2.0) as u8))
+            }
+            DialKind::Pistol => HudCommand::Tdc(TdcSetting::Magnetic(v >= 0.5)),
+            DialKind::SalvoMode => HudCommand::Tdc(TdcSetting::Salvo(v >= 0.5)),
+            DialKind::Bearing => HudCommand::Tdc(TdcSetting::Bearing(v.rem_euclid(360.0))),
+            DialKind::Range => HudCommand::Tdc(TdcSetting::Range(v)),
+            DialKind::AngleOnBow | DialKind::NotepadAob => {
+                HudCommand::Tdc(TdcSetting::AngleOnBow(v))
+            }
+            DialKind::TargetSpeed => HudCommand::Tdc(TdcSetting::TargetSpeed(v)),
+            DialKind::Tube => {
+                HudCommand::Tdc(TdcSetting::Tube((v.round().max(1.0) - 1.0).min(7.0) as u8))
+            }
+            DialKind::Spread => HudCommand::Tdc(TdcSetting::Spread(v)),
+            _ => return,
+        };
+        self.commands.push(c);
+    }
+
+    /// The screen rectangle of an item from the last draw (scripted input, tests).
+    pub fn item_rect(&self, ui: &Ui, id: ItemId) -> Option<Rect> {
+        self.placed
+            .iter()
+            .rev()
+            .find(|p| ui.tree.layout.items[p.node].id == id)
+            .map(|p| p.rect)
+    }
+
+    /// An item of the drawn pages by layout name (first in page order), for scripted input.
+    pub fn item_named(&self, ui: &Ui, name: &str) -> Option<ItemId> {
+        self.pages.iter().find_map(|&p| find::id(&ui.tree, p, name))
+    }
+
+    /// The needles of the dials of a kind that were drawn last (tests, scripted drags).
+    pub fn dial_needles(&self, ui: &Ui, kind: DialKind) -> Vec<ItemId> {
+        self.dials
+            .iter()
+            .filter(|d| d.kind == kind && self.item_rect(ui, d.def.needle).is_some())
+            .map(|d| d.def.needle)
+            .collect()
+    }
+
+    /// The dial definition behind a needle.
+    pub fn dial_def(&self, needle: ItemId) -> Option<&DialDef> {
+        self.dials
+            .iter()
+            .find(|d| d.def.needle == needle)
+            .map(|d| &d.def)
+    }
+}
+
+/// Signed difference `a - b` wrapped to -180..180.
+fn angle_diff(a: f32, b: f32) -> f32 {
+    (a - b + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// The orders with their own command (by layout name without `&`).
+fn order_command(name: &str) -> Option<HudCommand> {
+    Some(match find::plain(name).as_str() {
+        "crash dive" => HudCommand::CrashDive,
+        "blow balast" | "blow ballast" => HudCommand::EmergencySurface,
+        "ce periscope depth" | "periscope depth" => HudCommand::PeriscopeDepth,
+        "surface" => HudCommand::Surface,
+        "rig for silent running" => HudCommand::SilentRunning(true),
+        "secure from silent running" => HudCommand::SilentRunning(false),
+        _ => return None,
+    })
+}
+
+/// (current, ordered) values of a dial from the model; `None` hides the needle.
+fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
+    let tdc = m.tdc.as_ref();
+    match d.kind {
+        DialKind::Depth => (Some(m.depth.max(0.0)), Some(m.ordered_depth.max(0.0))),
+        DialKind::Speed => (
+            Some(m.speed.abs() * MS_PER_KNOT),
+            m.ordered_speed.map(|s| s.abs() * MS_PER_KNOT),
+        ),
+        DialKind::Throttle => {
+            let v = telegraph_value(m.telegraph);
+            (Some(v), Some(v))
+        }
+        DialKind::Rudder => (Some(-m.rudder), None),
+        DialKind::Compass => (Some(m.heading), m.ordered_course),
+        DialKind::ChronoSec => (Some(m.chronometer.rem_euclid(60.0)), None),
+        DialKind::ChronoMin => (Some((m.chronometer / 60.0).rem_euclid(60.0)), None),
+        DialKind::RunSec => (
+            tdc.and_then(|t| t.run_time).map(|s| s.rem_euclid(60.0)),
+            None,
+        ),
+        DialKind::RunMin => (
+            tdc.and_then(|t| t.run_time)
+                .map(|s| (s / 60.0).rem_euclid(60.0)),
+            None,
+        ),
+        DialKind::SalvoMode => (tdc.map(|t| f32::from(u8::from(t.salvo))), None),
+        DialKind::TorpDepth => (tdc.map(|t| t.torpedo_depth), None),
+        DialKind::TorpSpeed => (tdc.map(|t| t.torpedo_speed), None),
+        DialKind::TorpSpeedSetting => (tdc.map(|t| f32::from(t.torpedo_speed_setting)), None),
+        DialKind::Pistol => (tdc.map(|t| f32::from(u8::from(t.magnetic))), None),
+        DialKind::Bearing => (tdc.map(|t| t.bearing.rem_euclid(360.0)), None),
+        DialKind::BearingUnits => (tdc.map(|t| t.bearing.rem_euclid(10.0)), None),
+        DialKind::Range => (tdc.map(|t| t.range), None),
+        DialKind::AngleOnBow | DialKind::NotepadAob => (tdc.map(|t| t.angle_on_bow), None),
+        DialKind::TargetSpeed => (tdc.map(|t| t.target_speed), None),
+        DialKind::Gyro => (tdc.map(|t| t.gyro_angle.rem_euclid(360.0)), None),
+        DialKind::GyroUnits => (tdc.map(|t| t.gyro_angle.rem_euclid(10.0)), None),
+        DialKind::Tube => (Some(m.selected_tube as f32 + 1.0), None),
+        DialKind::Spread => (tdc.map(|t| t.spread), None),
+        DialKind::Fuel => (m.fuel, None),
+        DialKind::Air => (m.compressed_air, None),
+        DialKind::Battery => (m.battery, None),
+        DialKind::Co2 => (m.co2, None),
+        DialKind::Other => (None, None),
+    }
+}
+
+/// Turns (or, for linear dials, moves) a dial's needles to the model's values.
+fn set_dial(st: &mut UiState, d: &BoundDial, m: &HudModel) {
+    let (cur, new) = dial_values(d, m);
+    if d.kind == DialKind::Other {
+        return;
+    }
+    let angle = |v: f32| {
+        if d.kind == DialKind::Compass {
+            // `Dynamic`: the card turns so that the heading is at the top; the course
+            // pointer stands at the ordered course on the card (Likely).
+            angle_diff(-v, 0.0)
+        } else {
+            d.def.angle(v)
+        }
+    };
+    match cur {
+        Some(v) if d.def.circular => {
+            st.set_visible(d.def.needle, true);
+            st.set_angle(d.def.needle, angle(v));
+        }
+        Some(v) => {
+            // A linear needle: `DialVal` gives its bottom edge below the group's top.
+            st.set_visible(d.def.needle, true);
+            if let (Some(n), Some(g)) = (d.needle_rect, d.group_rect) {
+                let bottom = g.y + d.def.angle(v);
+                st.set_canvas_rect(d.def.needle, Some(Rect::new(n.x, bottom - n.h, n.w, n.h)));
+            }
+        }
+        None => st.set_visible(d.def.needle, false),
+    }
+    if let Some(n) = d.def.new_needle {
+        match new {
+            Some(v) => {
+                st.set_visible(n, true);
+                let a = if d.kind == DialKind::Compass {
+                    angle_diff(v, m.heading)
+                } else {
+                    angle(v)
+                };
+                st.set_angle(n, a);
+            }
+            None => st.set_visible(n, false),
+        }
+    }
+}
+
+/// Binds the HUD page.
+fn bind_layout(
+    ui: &Ui,
+    page: NodeIndex,
+    dials: &[BoundDial],
+    hot: &mut HashMap<ItemId, Hot>,
+    state: &mut UiState,
+) -> Items {
+    let tree = &ui.tree;
+    let f = |name: &str| find::id(tree, page, name);
+    let mut it = Items {
+        selection: f("Selection"),
+        highlight: f("Highlight"),
+        ..Default::default()
+    };
+    state.hide_modal_groups(tree, page);
+    for h in [it.selection, it.highlight].into_iter().flatten() {
+        state.set_visible(h, false);
+    }
+    // Click-capture layers and the right-click group: not drawn (ours).
+    it.hidden.extend(
+        ["Capture mouse", "Group RClick back"]
+            .iter()
+            .filter_map(|n| f(n)),
+    );
+    // Stations column.
+    if let Some(col) = find::node(tree, page, "Group shortcuts") {
+        for (n, id, name) in find::children(tree, col) {
+            if tree.layout.items[n].kind != opensh_formats::menu::ItemKind::Button {
+                continue;
+            }
+            let h = match Station::from_button(&name) {
+                Some(s) => Hot::Station(s),
+                None => Hot::Shortcut(find::name(tree, n).trim_start_matches('&').to_string()),
+            };
+            hot.insert(id, h);
+        }
+    }
+    // Order rows: the groups under `Group orders`.
+    if let Some(g) = find::node(tree, page, "Group orders") {
+        for (n, id, _) in find::children(tree, g) {
+            it.popups.push(id);
+            for (c, cid, _) in find::children(tree, n) {
+                bind_menu_button(tree, page, c, cid, hot, &mut it.hidden);
+            }
+        }
+    }
+    // Officers and their category rows.
+    if let Some(g) = find::node(tree, page, "Group officers") {
+        for (n, id, _) in find::children(tree, g) {
+            let raw = find::name(tree, n);
+            let Some(o) = Officer::from_button(raw) else {
+                continue;
+            };
+            if !raw.starts_with("&>") {
+                continue;
+            }
+            let menu = find::node(tree, page, raw.trim_start_matches("&>").trim());
+            if let Some(m) = menu {
+                for (c, cid, _) in find::children(tree, m) {
+                    bind_menu_button(tree, page, c, cid, hot, &mut it.hidden);
+                }
+            }
+            hot.insert(id, Hot::Officer(o));
+            it.officers
+                .push((o, id, menu.map(|m| tree.layout.items[m].id)));
+        }
+    }
+    it.title = find::path(tree, page, &["Title", "Title"]).map(|n| tree.layout.items[n].id);
+    // Messages.
+    if let Some(g) = find::node(tree, page, "Group messages") {
+        it.messages = find::node(tree, g, "Messages");
+        it.msg_slider = find::id(tree, g, "MsgSlider");
+        if let Some(u) = find::id(tree, g, "UpBtnSlider") {
+            hot.insert(u, Hot::LogScroll(-1));
+        }
+        if let Some(d) = find::id(tree, g, "DownBtnSlider") {
+            hot.insert(d, Hot::LogScroll(1));
+        }
+    }
+    // Quick controls.
+    if let Some(fb) = find::node(tree, page, "Group feedback") {
+        let t = |n: &str| find::id(tree, fb, n);
+        it.knots = t("Knots val");
+        it.degrees = t("Degrees");
+        it.side = t("Side");
+        it.meters = t("Meters val");
+        it.x_green = t("X times val green");
+        it.x_red = t("X times val red");
+        it.hour = t("Time hour");
+        it.minute = t("Time min");
+        for (name, h) in [
+            ("Plus", Hot::Cmd(HudCommand::TimeCompression(1))),
+            ("Minus", Hot::Cmd(HudCommand::TimeCompression(-1))),
+            ("Pause", Hot::Cmd(HudCommand::TogglePause)),
+        ] {
+            if let Some(id) = t(name) {
+                hot.insert(id, h);
+            }
+        }
+        // Instrument pairs: dial groups of the quick controls that share a place; the
+        // first of each pair is the observed default (telegraph, compass, fine depth).
+        let group_of = |kind: DialKind, deep: Option<bool>| {
+            dials
+                .iter()
+                .filter(|d| d.kind == kind)
+                .filter(|d| deep.is_none_or(|deep| (d.def.values.1 > 100.0) == deep))
+                .filter_map(|d| d.group)
+                .find(|&g| tree.nodes[g].root == page && is_under(tree, g, fb))
+                .map(|g| tree.layout.items[g].id)
+        };
+        it.pairs = [
+            (
+                group_of(DialKind::Throttle, None),
+                group_of(DialKind::Speed, None),
+            ),
+            (
+                group_of(DialKind::Compass, None),
+                group_of(DialKind::Rudder, None),
+            ),
+            (
+                group_of(DialKind::Depth, Some(false)),
+                group_of(DialKind::Depth, Some(true)),
+            ),
+        ];
+        for (_, id, name) in find::children(tree, fb) {
+            if !name.starts_with("toggle") {
+                continue;
+            }
+            let i = if name.contains("throttle") {
+                0
+            } else if name.contains("heading") {
+                1
+            } else if name.contains("depth") {
+                2
+            } else {
+                continue;
+            };
+            hot.insert(id, Hot::Toggle(i));
+        }
+    }
+    // Silent running sign, stealth meter.
+    if let Some(bar) = find::node(tree, page, "Group msg top bar") {
+        it.silent = ["Sillent running", "Silent running"]
+            .iter()
+            .find_map(|n| find::id(tree, bar, n));
+        if let Some(s) = find::node(tree, bar, "Stealthmeter") {
+            // Levels named by the minutes to detection (`3 min - highest` ..
+            // `1000 min - lowest`): loudest first. Without numbers (OAE renames them):
+            // file order.
+            let mut levels: Vec<(Option<u32>, ItemId)> = find::children(tree, s)
+                .into_iter()
+                .filter(|c| c.2 != "contour")
+                .map(|c| {
+                    (
+                        c.2.split_whitespace().next().and_then(|w| w.parse().ok()),
+                        c.1,
+                    )
+                })
+                .collect();
+            if levels.iter().all(|l| l.0.is_some()) {
+                levels.sort_by_key(|l| l.0);
+            }
+            it.stealth = levels.into_iter().map(|l| l.1).collect();
+        }
+    }
+    it.strip = [
+        "Group messages",
+        "Group msg top bar",
+        "Group officers",
+        "Group feedback",
+        "Group orders",
+    ]
+    .iter()
+    .filter_map(|n| f(n))
+    .collect();
+    it
+}
+
+fn is_under(tree: &crate::tree::UiTree, mut n: NodeIndex, ancestor: NodeIndex) -> bool {
+    while let Some(p) = tree.nodes[n].parent {
+        if p == ancestor {
+            return true;
+        }
+        n = p;
+    }
+    false
+}
+
+/// A button of an officer's category row or of an order row: `&>X` opens the order row
+/// `X` (or a page), `&X` is an order; unused entries (transparent, or opening a row the
+/// layout lacks) are hidden.
+fn bind_menu_button(
+    tree: &crate::tree::UiTree,
+    page: NodeIndex,
+    n: NodeIndex,
+    id: ItemId,
+    hot: &mut HashMap<ItemId, Hot>,
+    hidden: &mut Vec<ItemId>,
+) {
+    if tree.layout.items[n].kind != opensh_formats::menu::ItemKind::Button {
+        return;
+    }
+    let raw = find::name(tree, n);
+    if find::transparent(tree, n) {
+        hidden.push(id);
+        return;
+    }
+    let Some(rest) = raw.strip_prefix('&') else {
+        // Not an order (stock: none besides the transparent ones).
+        return;
+    };
+    if let Some(target) = rest.strip_prefix('>') {
+        let target = target.trim();
+        if target.to_ascii_lowercase().starts_with("page ") {
+            hot.insert(id, Hot::Order(format!(">{target}")));
+        } else if let Some(g) = find::node(tree, page, target) {
+            hot.insert(id, Hot::Submenu(tree.layout.items[g].id));
+        } else {
+            hidden.push(id);
+        }
+    } else {
+        hot.insert(id, Hot::Order(rest.trim().to_string()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telegraph_round_trip() {
+        for t in Telegraph::ALL {
+            assert_eq!(telegraph_at(telegraph_value(t)), t);
+        }
+        assert_eq!(telegraph_at(0.0), Telegraph::FullAstern);
+        assert_eq!(telegraph_at(10.0), Telegraph::Flank);
+    }
+
+    #[test]
+    fn angles() {
+        assert_eq!(angle_diff(10.0, 350.0), 20.0);
+        assert_eq!(angle_diff(350.0, 10.0), -20.0);
+    }
+
+    #[test]
+    fn known_orders() {
+        assert_eq!(order_command("Crash dive"), Some(HudCommand::CrashDive));
+        assert_eq!(
+            order_command("&CE Periscope depth"),
+            Some(HudCommand::PeriscopeDepth)
+        );
+        assert_eq!(
+            order_command("Rig for silent running"),
+            Some(HudCommand::SilentRunning(true))
+        );
+        assert_eq!(order_command("Rise snorkel"), None);
+        assert_eq!(DialKind::of(12), DialKind::Compass);
+        assert_eq!(Station::from_button("Crew control"), Some(Station::Crew));
+        assert_eq!(
+            Officer::from_button("&>Helmsman orders"),
+            Some(Officer::ChiefEngineer)
+        );
+    }
+}

@@ -34,28 +34,53 @@ pub struct DialDef {
     pub angles: (f32, f32),
     /// `RealVal`: values at the two ends.
     pub values: (f32, f32),
-    /// `CmdOnDrag`.
+    /// `CmdOnDrag`: the command goes out while dragging (else on release).
     pub drag: bool,
+    /// `RelativeDrag`: a drag turns the needle by the pointer's turn (the range dial).
+    pub relative: bool,
+    /// `Circular` (default yes). `No` (the fuel marker) moves the needle in a straight
+    /// line: `DialVal` are then the needle's bottom edge in canvas pixels below the top of
+    /// its group for the two ends (Likely: at rest the stock marker sits at the full end).
+    pub circular: bool,
     /// `Logarithmic` parameter, if set (mapping still linear, see the module docs).
     pub logarithmic: Option<f32>,
 }
 
 impl DialDef {
+    /// The angle range, start to end. A circular dial whose end angle is below its start
+    /// turns clockwise through 0 (the throttle's `DialVal=45,-15` spans 300°: the
+    /// telegraph face's dividers sit at 45° + 30° k, Likely).
+    pub fn sweep(&self) -> (f32, f32) {
+        let (a0, a1) = self.angles;
+        if self.circular && a1 < a0 {
+            (a0, a1 + 360.0)
+        } else {
+            (a0, a1)
+        }
+    }
+
     /// The needle angle (degrees, clockwise from the bitmap's own orientation) for a
     /// value, clamped to the range.
     pub fn angle(&self, value: f32) -> f32 {
         let (v0, v1) = self.values;
+        let (a0, a1) = self.sweep();
         let t = if (v1 - v0).abs() < f32::EPSILON {
             0.0
         } else {
             ((value - v0) / (v1 - v0)).clamp(0.0, 1.0)
         };
-        self.angles.0 + (self.angles.1 - self.angles.0) * t
+        a0 + (a1 - a0) * t
     }
 
-    /// The value for a needle angle (inverse of [`DialDef::angle`], clamped).
+    /// The value for a needle angle (inverse of [`DialDef::angle`], clamped). Angles a
+    /// full turn away count (a pointer at -90° on a dial running 20°..340° is 270°).
     pub fn value(&self, angle: f32) -> f32 {
-        let (a0, a1) = self.angles;
+        let (a0, a1) = self.sweep();
+        let (lo, hi) = (a0.min(a1), a0.max(a1));
+        let angle = [angle, angle + 360.0, angle - 360.0]
+            .into_iter()
+            .find(|a| (lo..=hi).contains(a))
+            .unwrap_or(angle);
         let t = if (a1 - a0).abs() < f32::EPSILON {
             0.0
         } else {
@@ -101,6 +126,8 @@ pub fn parse(bytes: &[u8]) -> Vec<DialDef> {
                 angles: pair(s.get("DialVal"))?,
                 values: pair(s.get("RealVal"))?,
                 drag: s.get("CmdOnDrag").and_then(parse_bool).unwrap_or(false),
+                relative: s.get("RelativeDrag").and_then(parse_bool).unwrap_or(false),
+                circular: s.get("Circular").and_then(parse_bool).unwrap_or(true),
                 logarithmic: s.get_f64("Logarithmic").map(|v| v as f32),
             })
         })
@@ -134,9 +161,20 @@ mod tests {
         assert_eq!(dial.needle, ItemId(0x3B06_0001));
         assert_eq!(dial.new_needle, None);
         assert!(dial.drag);
+        assert!(dial.circular && !dial.relative);
         assert_eq!(dial.angle(0.0), 30.0);
         assert_eq!(dial.angle(12.5), 180.0);
         assert_eq!(dial.angle(99.0), 330.0, "clamped");
         assert_eq!(dial.value(180.0), 12.5);
+        // A clockwise sweep through 0 (the throttle).
+        let throttle = DialDef {
+            angles: (45.0, -15.0),
+            values: (0.0, 10.0),
+            ..dial.clone()
+        };
+        assert_eq!(throttle.sweep(), (45.0, 345.0));
+        assert_eq!(throttle.angle(4.5), 180.0);
+        assert_eq!(throttle.value(-30.0), 9.5);
+        assert_eq!(throttle.value(60.0), 0.5);
     }
 }

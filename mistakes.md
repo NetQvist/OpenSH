@@ -79,6 +79,9 @@ has the history. With no open entries, the section just says _None._
 - Fix: did the survey as an `#[ignore]` real-data test instead (now `real_units`).
 - Prevention / migrated to: for batch surveys over the data, write a real-data test rather
   than a shell loop; if it recurs, teach the hook to see that the redirect target is fixed.
+- Recurred 2026-12-12 (HUD agent): a loop dumping layout pages with `$(...)` in the
+  redirect target was blocked; literal file names worked. Second occurrence: the hook fix
+  above is now due.
 
 ### 2026-12-12 — A test's relative output path created a folder in the workspace's crates/
 - What happened: a GPU test saving images to `OPENSH_UI_GPU_OUT=../tools/local/ui-gpu`

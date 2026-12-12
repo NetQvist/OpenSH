@@ -107,7 +107,7 @@ A 1920x1080 page renders in 0.2–1 s (release, first use loads and mips the tex
   horizontal selectors, sliders (drag, steps), knobs and needles (drag or set angle),
   edit boxes, word wrap and scrolling, the main-menu ticker, `|` line breaks, printf
   placeholders, modal groups hidden at start, the message box.
-- Not yet: movies (blank), boat-type sheets on the crew/damage cutaway, tooltips, the
+- Not yet: movies (blank), boat-type sheets on the crew/damage cutaway, the
   logarithmic dial, credits text (`credits.crd` not decoded), career/academy/museum/
   multiplayer logic (pages shown as stubs).
 
@@ -190,8 +190,86 @@ main menu (9 draw calls incl. the side extension's 3 passes) and 0.6–1.0 ms fo
 (composite only). The CPU raster takes 130–230 ms for the same frames. First use uploads
 the textures (main menu: 5, under 1 s with the TGA decode and mips on the CPU).
 
+## In-game HUD and stations (`hud`)
+`hud::Hud` binds the HUD page (`Page layout`) and the station pages to a renderer-neutral
+`HudModel` and turns clicks and drags into `HudCommand`s. It does not depend on the game
+or the simulation; the game converts in both directions.
+
+Per frame:
+```rust
+let mut hud = Hud::new(&ui);                    // once, after Ui::load
+hud.update(&ui, &model);                        // fill from the game state (HudModel)
+let list = hud.draw(&mut ui, viewport);         // DrawList → GpuUi::set / raster
+for input in inputs { consumed |= hud.handle(&ui, &input); } // after draw (hit tests)
+for cmd in hud.take_commands() { /* → sim Command, station switch, time */ }
+if let Some(v) = hud.view_area(&ui) { /* render the 3D optics view into v.rect */ }
+```
+- `HudModel` (all optional data `Option`/defaults): `station`, `clock` (s since midnight),
+  `compression`, `compression_limited`, `paused`, `heading`, `ordered_course`, `speed` and
+  `ordered_speed` (knots), `telegraph`, `rudder` (degrees, + = starboard), `depth`,
+  `ordered_depth`, `periscope_depth`, `crush_depth` (readout red at 90 %), `battery`,
+  `fuel`, `co2` (0..1), `compressed_air` (bar), `silent_running`, `noise` (0..1, stealth
+  meter), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
+  `torpedoes_running`, `tdc` (`TdcModel`: bearing, range, AOB, target speed, gyro,
+  torpedo depth/speed, magnetic, salvo/spread, auto-update, lock, target name, run time),
+  `periscope_raised`, `zoom`, `night`, `chronometer`, `recognition_manual`, `log`
+  (`LogLine{time, role, text}`, newest last), `orders` (mission orders text).
+- `handle` returns whether the HUD consumed the input (then the camera must not see it).
+  Hover shows the `Highlight` frame and tooltips; the selected officer gets the
+  `Selection` frame; officer → category → order rows open as in the original.
+- `view_area` (after `draw`): the opening of the periscope / UZO / binocular page in
+  screen pixels, `circular` for the periscope lens. Stock: between the surround pieces
+  (`Black`, `Filter`, `Viewport`); mods: the see-through hole of the page's `Background`
+  art (largest transparent region, found once at bind time), else the reticle. Render the
+  3D view there (scissor or a circular mask); everything else of the page is opaque art.
+- Instrument pairs: telegraph/speed, compass/rudder, fine/coarse depth switch with the
+  original's toggle buttons inside the HUD (state kept by `Hud`).
+
+`HudCommand` → simulation (`opensh-sim` `Command`), the game's job:
+
+| `HudCommand` | `Command` |
+|---|---|
+| `Telegraph(t)` | `Telegraph(EngineOrder)` (same nine steps) |
+| `Speed(kn)` | `Speed(kn × 1852/3600 m/s)` |
+| `Course(deg)` | `Course(rad)` |
+| `Rudder(deg, + stb)` | `Rudder(rad)` |
+| `Depth(m)` | `Depth(m)` |
+| `Surface` / `PeriscopeDepth` | `Depth(0)` / `Depth(depths.periscope)` |
+| `CrashDive` | `CrashDive` |
+| `EmergencySurface` | blow ballast (`Depth(0)` until the sim has it) |
+| `SilentRunning(b)` | `SilentRunning(b)` |
+| `Tdc(TdcSetting::…)` | `Tdc(TdcCommand::…)` (bearing, range, AOB, speed, depth, speed setting, pistol, spread, auto-update) |
+| `Fire` / `ToggleLock` / `SelectTube(i)` | `Tdc(Fire)` / `Tdc(Lock)` / `Tdc(Tube(i))` |
+| `Station(s)`, `TimeCompression(±1)`, `TogglePause`, `TogglePeriscope`, `ToggleRecognitionManual`, `OpenPage`, `MapTool`, `Shortcut` | game / camera, not the simulation |
+| `OfficerOrder{officer, order}` | the remaining officer orders by their layout name (`&Report ...` etc.) |
+
+Dials (`cfg/Dials.cfg`, bound by `Type`, so the mods' extra dials bind too):
+throttle (type 4) values 0..10 over 45°..345° clockwise, one 30° segment per telegraph
+step (astern four red segments on the right; the simulation's three astern steps use the
+three nearest stop); speed (1) in m/s (face in knots); rudder (5) positive = port;
+compass (12) the card turns by −heading, the ordered-course pointer by ordered − heading;
+depth (0) fine 0..25 m and coarse 0..260 m. `CmdOnDrag` dials order while dragging,
+the others on release; clicks set the ordered value at the pointer.
+
+Tests: `tests/real_ui_hud.rs` (ignored, real data): three example states (surfaced cruise,
+periscope attack, deep under attack) on every station, close-ups of the dials,
+and scripted interactions (telegraph notch, depth drag, compass click, station button,
+officer menu → crash dive, time compression, fire and tube on the periscope).
+Screenshots in `tools/local/ui-hud/`.
+
+Gaps (2026-12-12): the mods' periscope/UZO/TDC pages carry many extra instrument groups
+(attack disc, extra dials, charts) whose default visibility and toggles are unknown, so
+they all show and cover the stock buttons (interaction test of fire/tubes is stock only);
+pattern torpedo settings, the logarithmic range dial, the compass tape on the optics, the
+attack-map target symbol, the recognition manual contents and the crew page are not bound
+beyond visibility; OAE renames the stealth meter levels (`Fog_*`, a weather display), so
+the noise level binds by file order there; the original's fourth astern step has no
+simulation order; tube lamp slot meanings (ready/loading/empty) are Likely. GWX: no opening
+found on the observation periscope page yet, and its gauges are not in the chief
+engineer's menu (a separate HUD button, not bound).
+
 ## Next steps for the game
 - Show the front end before the 3D game (`ScreenStack` + `GpuUi`) and start missions from
   `Action::StartMission`; persist `Settings`.
-- Drive HUD and station pages from game state through `UiState` and `dials`.
+- Replace the overlay HUD with `hud::Hud` (above) and render the optics into `view_area`.
 - Renderer-side rotation for `UiCommand::Image` would replace the CPU-rotated sprites.

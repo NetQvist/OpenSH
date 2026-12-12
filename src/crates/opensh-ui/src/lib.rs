@@ -15,6 +15,7 @@
 //! | [`format`](mod@format) | printf subset for string placeholders |
 //! | [`dials`] | `cfg/Dials.cfg` needles: value ↔ angle |
 //! | [`missions`], [`settings`] | single-mission list; front-end settings model |
+//! | [`hud`] | the in-game HUD and station pages bound to a `HudModel`; `HudCommand`s out |
 //! | [`screens`] | screen stack, message box and the front-end menu flow |
 //!
 //! Typical use:
@@ -34,6 +35,7 @@ pub mod dials;
 pub mod draw;
 pub mod format;
 pub mod gpu;
+pub mod hud;
 pub mod missions;
 pub mod placement;
 pub mod raster;

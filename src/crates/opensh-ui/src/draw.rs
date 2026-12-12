@@ -100,6 +100,38 @@ fn clip_source(src: Rect, dst: Rect, tw: f32, th: f32) -> Option<(Rect, Rect)> {
     ))
 }
 
+/// Splits a 1:1 source that starts inside the texture and runs off its right or bottom
+/// edge into pieces that continue at the opposite edge (texture wrap), with the matching
+/// destination pieces. Sources inside the texture come back unchanged.
+fn wrap_pieces(src: Rect, dst: Rect, tw: f32, th: f32) -> Vec<(Rect, Rect)> {
+    fn axis(s0: f32, sw: f32, limit: f32) -> Vec<(f32, f32, f32, f32)> {
+        // (source start, source length, destination fraction start, fraction length)
+        if sw <= 0.0 || s0 < 0.0 || s0 >= limit || s0 + sw <= limit + 0.5 || sw > limit {
+            return vec![(s0, sw, 0.0, 1.0)];
+        }
+        let first = limit - s0;
+        vec![
+            (s0, first, 0.0, first / sw),
+            (0.0, sw - first, first / sw, (sw - first) / sw),
+        ]
+    }
+    let mut out = Vec::new();
+    for (sx, sw, fx, fw) in axis(src.x, src.w, tw) {
+        for (sy, sh, fy, fh) in axis(src.y, src.h, th) {
+            out.push((
+                Rect::new(sx, sy, sw, sh),
+                Rect::new(
+                    dst.x + fx * dst.w,
+                    dst.y + fy * dst.h,
+                    fw * dst.w,
+                    fh * dst.h,
+                ),
+            ));
+        }
+    }
+    out
+}
+
 /// `TextFlags` bit: wrap words to the box (multi-line boxes: briefings, scroll texts,
 /// dialog messages; Likely, `menu-ini.md`).
 pub const TEXT_WRAP: u32 = 0x10;
@@ -149,10 +181,23 @@ pub fn text_lines(text: &str) -> Vec<Vec<u8>> {
 /// move to the next line when they would cross the width (a word longer than the box
 /// stays on its own line).
 pub fn wrap_lines(font: &BitmapFont, text: &str, width: f32, wrap: bool) -> Vec<Vec<u8>> {
+    wrap_paragraphs(font, text, width, wrap)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// [`wrap_lines`] with the index of the `|`-separated paragraph each line comes from.
+pub fn wrap_paragraphs(
+    font: &BitmapFont,
+    text: &str,
+    width: f32,
+    wrap: bool,
+) -> Vec<(usize, Vec<u8>)> {
     let mut out = Vec::new();
-    for para in text_lines(text) {
+    for (p, para) in text_lines(text).into_iter().enumerate() {
         if !wrap || font.line_width(&para) <= width {
-            out.push(para);
+            out.push((p, para));
             continue;
         }
         let mut line: Vec<u8> = Vec::new();
@@ -167,11 +212,11 @@ pub fn wrap_lines(font: &BitmapFont, text: &str, width: f32, wrap: bool) -> Vec<
             if font.line_width(&candidate) <= width {
                 line = candidate;
             } else {
-                out.push(std::mem::take(&mut line));
+                out.push((p, std::mem::take(&mut line)));
                 line.extend_from_slice(word);
             }
         }
-        out.push(line);
+        out.push((p, line));
     }
     out
 }
@@ -191,6 +236,8 @@ pub struct TextStyle {
     pub first_line: usize,
     /// Horizontal shift in screen pixels (ticker).
     pub shift_x: f32,
+    /// Paragraphs from this index on use the second colour (a log's newest message).
+    pub highlight: Option<(usize, [u8; 4])>,
 }
 
 impl TextStyle {
@@ -203,6 +250,7 @@ impl TextStyle {
             clip: None,
             first_line: 0,
             shift_x: 0.0,
+            highlight: None,
         }
     }
 }
@@ -218,7 +266,7 @@ pub fn layout_text(
 ) -> usize {
     let scale = style.scale;
     let wrap = style.flags & TEXT_WRAP != 0;
-    let lines = wrap_lines(font, text, rect.w / scale.max(1e-3), wrap);
+    let lines = wrap_paragraphs(font, text, rect.w / scale.max(1e-3), wrap);
     let lh = font.line_height * scale;
     let (ha, va) = text_align(style.flags);
     let shown = &lines[style.first_line.min(lines.len())..];
@@ -228,7 +276,11 @@ pub fn layout_text(
     } else {
         rect.y + (rect.h - total_h) * va
     };
-    for codes in shown {
+    for (para, codes) in shown {
+        let tint = match style.highlight {
+            Some((from, tint)) if *para >= from => tint,
+            _ => style.tint,
+        };
         if let Some(c) = style.clip
             && y >= c.bottom()
         {
@@ -242,7 +294,7 @@ pub fn layout_text(
                     texture: font.texture,
                     src: Rect::new(g.x, g.y, g.w, g.h),
                     dst: Rect::new(pen, y, g.w * scale, g.h * scale),
-                    tint: style.tint,
+                    tint,
                     clip: style.clip,
                 });
             }
@@ -285,6 +337,8 @@ impl Ui {
                 .flatten();
             let order = self.tree.subtree(page);
             let mut hidden: Vec<bool> = vec![false; self.tree.nodes.len()];
+            // Markers drawn over another item, after the page (`UiState::set_follow`).
+            let mut markers: Vec<(NodeIndex, NodeIndex)> = Vec::new();
             for node in order {
                 let parent_hidden = self.tree.nodes[node].parent.is_some_and(|p| hidden[p]);
                 let id = self.tree.layout.items[node].id;
@@ -292,7 +346,13 @@ impl Ui {
                     hidden[node] = true;
                     continue;
                 }
-                let Some(canvas_rect) = self.tree.nodes[node].rect else {
+                if let Some(target) = state.follow(id).and_then(|t| self.tree.node(t))
+                    && self.tree.nodes[target].root == self.tree.nodes[node].root
+                {
+                    markers.push((node, target));
+                    continue;
+                }
+                let Some(canvas_rect) = state.canvas_rect(id).or(self.tree.nodes[node].rect) else {
                     continue;
                 };
                 let anchor = placement.anchor_of(&self.tree, node);
@@ -315,6 +375,25 @@ impl Ui {
                         content: placement.content,
                     });
                 }
+            }
+            // Markers over their (visible) targets, on top of the page.
+            for (marker, target) in markers {
+                if hidden[target] {
+                    continue;
+                }
+                let tid = self.tree.layout.items[target].id;
+                let Some(r) = state.canvas_rect(tid).or(self.tree.nodes[target].rect) else {
+                    continue;
+                };
+                let rect = placement.to_screen(&r, placement.anchor_of(&self.tree, target));
+                let place = ItemPlace {
+                    node: marker,
+                    canvas: r,
+                    rect,
+                    scale: placement.scale,
+                    content: placement.content,
+                };
+                self.draw_item(&place, state, &mut list.cmds);
             }
         }
         list
@@ -413,8 +492,14 @@ impl Ui {
             Display::NoStretch => {
                 // Texels 1:1 with canvas pixels from the crop origin; the crop's size
                 // fields are then mostly 1.0 (`documentation/ui.md`).
+                // A source running off the right or bottom edge from inside the texture
+                // continues at the opposite edge (Likely: the HUD's gauge panel starts at
+                // u 0.79 of a 512-wide sheet and is 512 wide; wrapped, it shows the fuel
+                // column followed by the three round gauges, as observed).
                 let src = Rect::new(crop_px.x, crop_px.y, dst.w / scale, dst.h / scale);
-                image(tex, src, dst, out);
+                for (s, d) in wrap_pieces(src, dst, tw, th) {
+                    image(tex, s, d, out);
+                }
             }
             Display::Centered => {
                 if let Some(s) = widgets::centered(crop_px, dst, scale) {
@@ -556,6 +641,7 @@ impl Ui {
                     style.clip = Some(rect);
                     style.first_line = state.scroll(id);
                 }
+                style.highlight = state.text_highlight(id);
                 self.draw_text(f, &text, rect, &style, out);
             }
         }
@@ -687,6 +773,19 @@ impl Ui {
 mod tests {
     use super::*;
     use opensh_formats::off::{Font, Glyph};
+
+    #[test]
+    fn sources_wrap_at_the_texture_edge() {
+        let dst = Rect::new(0.0, 0.0, 512.0, 200.0);
+        let p = wrap_pieces(Rect::new(404.0, 0.0, 512.0, 200.0), dst, 512.0, 256.0);
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].0, Rect::new(404.0, 0.0, 108.0, 200.0));
+        assert_eq!(p[0].1, Rect::new(0.0, 0.0, 108.0, 200.0));
+        assert_eq!(p[1].0, Rect::new(0.0, 0.0, 404.0, 200.0));
+        assert_eq!(p[1].1, Rect::new(108.0, 0.0, 404.0, 200.0));
+        let inside = Rect::new(10.0, 10.0, 40.0, 40.0);
+        assert_eq!(wrap_pieces(inside, dst, 512.0, 256.0), vec![(inside, dst)]);
+    }
 
     #[test]
     fn text_alignment_and_lines() {
