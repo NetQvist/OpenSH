@@ -384,6 +384,11 @@ Semantics Unknown beyond names.
 - GWX adds `de`, `fr` menus and three credits variants; OAE only `en`. String count and max id
   grow (5000 -> 5020).
 - OAE sets SlidingSpeed to 999999, GWX 12000.
+- String 13 of `en_menu.txt` (the main menu's motto line): stock and GWX a quotation; OAE
+  its pack name with a version number (`1.5`) instead (Confirmed, read 2026-12-12).
+- OpenSH tells the sets apart by `SlidingSpeed` (200 / 999999 / 12000) and confirms with
+  `data/Cfg/Main.cfg` (packs only); the OAE version comes from string 13
+  (`opensh_app::profile`, ADR 0019).
 
 ## Implications for OpenSH layout (ADR 0008)
 Data is absolute pixels on a fixed canvas (stock 1024x768; OAE/GWX 1920x1080, see

@@ -2,7 +2,10 @@
 //! game and the viewer do not each carry a copy.
 //!
 //! - [`logging`]: `tracing` subscriber setup.
-//! - [`data`]: opening the data roots from `--data` or `OPENSH_DATA`.
+//! - [`data`]: opening the data roots and mod layers (`--data`/`OPENSH_DATA`,
+//!   `--mod`/`OPENSH_MODS`).
+//! - [`profile`]: which data set it is (stock, OAE, GWX, unknown), and OpenSH's per-profile
+//!   settings for differences the data cannot express (ADR 0019).
 //! - [`image_io`]: writing screenshots (PNG / JPEG).
 //! - [`scene`]: building a renderer scene from a unit.
 //! - [`options`]: renderer options from command-line values.
@@ -24,6 +27,7 @@ pub mod help;
 pub mod image_io;
 pub mod logging;
 pub mod options;
+pub mod profile;
 pub mod scene;
 pub mod sea;
 pub mod sinking;

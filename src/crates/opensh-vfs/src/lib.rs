@@ -6,6 +6,11 @@
 //! because the original data was authored on Windows and its text files refer to paths
 //! with arbitrary case.
 //!
+//! Each root is a *layer* (ADR 0019): a full data set (`assets/stock`) is one layer; a mod
+//! installed over it is a second layer holding only the files it adds or replaces, laid out
+//! like the base (`<layer>/data/...`). [`Vfs::provenance`] tells which layer a file comes
+//! from and which lower layers it hides.
+//!
 //! The VFS is strictly read-only: it never creates, modifies or deletes anything.
 
 use std::collections::HashMap;
@@ -54,12 +59,29 @@ impl Entry {
     }
 }
 
+/// Where a visible file comes from (see [`Vfs::provenance`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Provenance<'a> {
+    /// Index of the winning layer (0 = the base).
+    pub layer: usize,
+    /// The winning layer's root folder.
+    pub root: &'a Path,
+    /// The real file that is read.
+    pub real: &'a Path,
+    /// Lower layers that also hold this file and are hidden by the winner, bottom to top
+    /// (empty when no layer overrides another for this file).
+    pub shadowed: &'a [usize],
+}
+
 /// Case-insensitive, overlay-capable view of one or more data roots.
 #[derive(Debug, Default)]
 pub struct Vfs {
     roots: Vec<PathBuf>,
     /// Key: normalised (lower-case, `/`-separated) virtual path.
     entries: HashMap<String, Entry>,
+    /// Key as in `entries`: the lower layers a file of a higher layer hides, bottom to top.
+    /// Only files that some layer overrides are listed.
+    shadowed: HashMap<String, Vec<usize>>,
 }
 
 impl Vfs {
@@ -91,15 +113,17 @@ impl Vfs {
         let count = found.len();
         for (path, real, size) in found {
             let key = normalise(&path);
-            self.entries.insert(
-                key,
-                Entry {
-                    path,
-                    real,
-                    root: index,
-                    size,
-                },
-            );
+            let entry = Entry {
+                path,
+                real,
+                root: index,
+                size,
+            };
+            if let Some(old) = self.entries.insert(key.clone(), entry)
+                && old.root != index
+            {
+                self.shadowed.entry(key).or_default().push(old.root);
+            }
         }
         tracing::debug!("indexed {count} files in data root {}", root.display());
         self.roots.push(root);
@@ -109,6 +133,40 @@ impl Vfs {
     /// The data roots in overlay order.
     pub fn roots(&self) -> &[PathBuf] {
         &self.roots
+    }
+
+    /// Number of layers (roots).
+    pub fn layer_count(&self) -> usize {
+        self.roots.len()
+    }
+
+    /// Which layer a virtual path (any case, `/` or `\`) is read from, and which lower
+    /// layers it hides; `None` if no layer has the file.
+    pub fn provenance(&self, path: &str) -> Option<Provenance<'_>> {
+        let key = normalise(path);
+        let entry = self.entries.get(&key)?;
+        Some(Provenance {
+            layer: entry.root,
+            root: &self.roots[entry.root],
+            real: &entry.real,
+            shadowed: self.shadowed.get(&key).map_or(&[], Vec::as_slice),
+        })
+    }
+
+    /// The visible files that a layer supplies (it wins for them), sorted by virtual path.
+    pub fn files_from_layer(&self, layer: usize) -> Vec<&Entry> {
+        self.files()
+            .into_iter()
+            .filter(|e| e.root == layer)
+            .collect()
+    }
+
+    /// The visible files of a layer that replace a file of a lower layer, sorted.
+    pub fn overrides_of_layer(&self, layer: usize) -> Vec<&Entry> {
+        self.files_from_layer(layer)
+            .into_iter()
+            .filter(|e| self.shadowed.contains_key(&normalise(&e.path)))
+            .collect()
     }
 
     /// Number of distinct files visible.
@@ -289,6 +347,57 @@ mod tests {
         assert_eq!(vfs.read("data/b.txt").unwrap(), b"base");
         fs::remove_dir_all(base).unwrap();
         fs::remove_dir_all(overlay).unwrap();
+    }
+
+    #[test]
+    fn three_layers_precedence_and_provenance() {
+        let base = temp_root("l0");
+        let mod1 = temp_root("l1");
+        let mod2 = temp_root("l2");
+        put(&base, "data/Cfg/Basic.cfg", "base");
+        put(&base, "data/Menu/en_menu.txt", "base");
+        put(&base, "data/Sea/Ship/Ship.cfg", "base");
+        // Mod 1 replaces two files, its folders and names in another case;
+        // mod 2 replaces one of them again and adds a new file.
+        put(&mod1, "DATA/cfg/BASIC.CFG", "mod1");
+        put(&mod1, "DATA/menu/EN_MENU.txt", "mod1");
+        put(&mod2, "Data/CFG/basic.cfg", "mod2");
+        put(&mod2, "Data/Sea/New/New.cfg", "mod2");
+        let vfs = Vfs::new([&base, &mod1, &mod2]).unwrap();
+        assert_eq!(vfs.layer_count(), 3);
+        assert_eq!(vfs.len(), 4);
+        assert_eq!(vfs.read(r"data\cfg\basic.cfg").unwrap(), b"mod2");
+        assert_eq!(vfs.read("DATA/MENU/en_menu.TXT").unwrap(), b"mod1");
+        assert_eq!(vfs.read("data/sea/ship/ship.cfg").unwrap(), b"base");
+
+        let p = vfs.provenance("data/cfg/Basic.cfg").unwrap();
+        assert_eq!((p.layer, p.shadowed), (2, &[0, 1][..]));
+        assert_eq!(p.root, mod2.as_path());
+        assert!(p.real.starts_with(&mod2));
+        let p = vfs.provenance("data/menu/en_menu.txt").unwrap();
+        assert_eq!((p.layer, p.shadowed), (1, &[0][..]));
+        let p = vfs.provenance("data/sea/ship/ship.cfg").unwrap();
+        assert_eq!((p.layer, p.shadowed), (0, &[][..]));
+        assert!(vfs.provenance("data/nope.cfg").is_none());
+        // The winning entry keeps the case of the winning layer.
+        assert_eq!(
+            vfs.entry("data/cfg/basic.cfg").unwrap().path,
+            "Data/CFG/basic.cfg"
+        );
+
+        let names = |v: Vec<&Entry>| v.iter().map(|e| e.path.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            names(vfs.files_from_layer(2)),
+            ["Data/CFG/basic.cfg", "Data/Sea/New/New.cfg"]
+        );
+        assert_eq!(names(vfs.overrides_of_layer(2)), ["Data/CFG/basic.cfg"]);
+        assert_eq!(names(vfs.overrides_of_layer(1)), ["DATA/menu/EN_MENU.txt"]);
+        assert!(vfs.overrides_of_layer(0).is_empty());
+        // Directory listing merges folders of every layer whatever their case.
+        assert_eq!(vfs.files_in("data/sea").len(), 2);
+        for d in [base, mod1, mod2] {
+            fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]

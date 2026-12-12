@@ -50,7 +50,9 @@ add it here in the same change; remove rules that no longer hold.
 | Glare around bright pixels | `bloom::BloomSettings` (`Renderer::set_bloom_settings`) | `opensh-render` |
 | Background loading with one owner thread, newest request wins | `worker::LoadWorker` (viewer; move to a shared crate when a second crate needs it) | `opensh-viewer` |
 | Logging setup in a binary | `logging::init_logging` | `opensh-app` |
-| Open data roots from flags / `OPENSH_DATA` | `data::{open_vfs, try_open_vfs}` | `opensh-app` |
+| Open data roots and mod layers from flags / `OPENSH_DATA` / `OPENSH_MODS` | `data::{open_layers, try_open_layers, open_vfs, try_open_vfs}` | `opensh-app` |
+| Which layer a file comes from, what a layer replaces | `Vfs::{provenance, files_from_layer, overrides_of_layer}` | `opensh-vfs` |
+| Per-set differences (ADR 0019): data first, then detection from the data, then profile settings | `profile::{detect, choose, Profile, ProfileId, ProfileSettings, Resolved, Source}`; lower crates never branch on the profile, the executable passes values down | `opensh-app` |
 | Write a screenshot (PNG/JPG) | `image_io::save_image` | `opensh-app` |
 | Wave grids for the ocean pass: worker thread (window) or synchronous (stills), upload once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (the game's `sea.rs` still has its own copy; switch it over) | `opensh-app` |
 | Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
@@ -65,7 +67,7 @@ add it here in the same change; remove rules that no longer hold.
 | Sound table, sound files and playback | `opensh_formats::sdl::SoundTable`, `SoundBank`, `Audio` (`play`, `set_listener`, buses), `spatial` (attenuation, pan, Doppler), `SpeechIndex` | `opensh-audio` |
 | Campaign traffic at a time and place, streaming around the player | `Campaign::load`, `spawns_in`, `Area`, `CampaignTime`, `Streamer`, `SpawnGroup::to_mis_group` | `opensh-campaign` |
 | A unit model's sound sources (`.dsd`: `SoundSource`, `AmbientVolume`, `ShipSound`) | `unit_sounds::parse_dsd` (move to `opensh-assets` when a second crate needs it) | `opensh` |
-| What the game plays for an event, place, depth band; officers' voice lines for reports | `sound_map`, `voice::{utterance, resolve}`, `audio::GameAudio` | `opensh` |
+| What the game plays for an event, place, depth band; officers' voice lines for reports | `sound_map`, `speech::{Report, resolve, channel}`, `audio::GameAudio`; the queue and intercom `opensh_audio::speaker` | `opensh` |
 | Real-data test roots | `data_sets()` helper pattern in `opensh-formats/tests/real_formats.rs` (to become a shared test-support crate once a third crate needs it) | — |
 
 ## Layering and boundaries

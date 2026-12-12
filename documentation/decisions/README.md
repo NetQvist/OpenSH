@@ -23,3 +23,4 @@ new one. Name: `NNNN-short-title.md`.
 | 0016 | Simulation core: state tables, fixed tick order, orders, events, snapshots | Accepted |
 | 0017 | User-reviewed gameplay videos allowed as observation (amends 0005) | Accepted |
 | 0018 | Audio: cpal output, lewton Vorbis decoding, own real-time mixer | Accepted |
+| 0019 | Data layers and profiles: mods over a base, detecting the set, per-profile settings as the last resort (extends 0003) | Accepted |

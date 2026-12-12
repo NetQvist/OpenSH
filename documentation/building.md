@@ -13,12 +13,19 @@ cargo run -p opensh -- --data <path to data root>
 ```
 
 No game data is included. Point `--data` (or `OPENSH_DATA`) at an original install or a mod
-pack root (`decisions/0003-data-roots-and-mods.md`).
+pack root (`decisions/0003-data-roots-and-mods.md`). Mods go on top as layers: `--mod <dir>`
+(repeatable, later wins; or `OPENSH_MODS`), each laid out like a root (`<dir>/data/...`) and
+holding only the files it adds or replaces. The data set is detected (stock, OAE, GWX or
+unknown) and logged; OpenSH's per-profile settings are in `src/crates/opensh-app/profiles/`,
+and a user can override them with `profiles/<id>.ini` next to the settings file
+(`decisions/0019-data-profiles.md`).
 
 ## Environment variables
 | Variable | Meaning |
 |----------|---------|
 | `OPENSH_DATA` | Data root for OpenSH (stock or a mod pack). |
+| `OPENSH_MODS` | Optional mod layers over the base root, bottom to top (path list: `;`-separated on Windows, `:` elsewhere); used only when neither `--data` nor `--mod` is given (`decisions/0019-data-profiles.md`). Read-only like the data. |
+| `OPENSH_PROFILE` | Optional: force the data profile (`stock`, `oae`, `gwx`, `unknown`) instead of detecting it (ADR 0019). |
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
 | `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
 | `OPENSH_CONFIG` | Optional: the game's settings file (default `%APPDATA%\OpenSH\settings.ini`, else `$XDG_CONFIG_HOME/opensh/settings.ini` or `~/.config/opensh/settings.ini`; `game.md`, "Settings file"). Never inside the data or the original install. |
