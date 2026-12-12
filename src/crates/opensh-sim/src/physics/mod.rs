@@ -498,8 +498,27 @@ fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
     advance(body, false);
     if !(hurt.sinking || hurt.flooding) {
         body.pitch = model::lag(body.pitch, 0.0, model::PITCH_TAU, DT);
-        step_heel(body, false);
+        let steady = handling.steady_rate(row.helm.rudder, body.speed, p.hull.length, false);
+        match row.waves.response {
+            Some(r) => step_ship_heel(body, &r, p.hull.draught, steady),
+            None => step_heel(body, false),
+        }
     }
+}
+
+/// Heel of a surface ship in a turn: outward `atan(u·r·(KG − T/2)/(g·GM))` (the centrifugal
+/// force at G against the water's pull at half draught; standard ship theory,
+/// `physics-review-ships.md` item 6), with a brief inward heel while the rudder force leads
+/// the turn: −0.2 × the heel of the rate still to come *(guess)*. Lag [`model::ROLL_TAU`],
+/// at most [`model::MAX_SHIP_HEEL`].
+fn step_ship_heel(body: &mut Body, hull: &HullResponse, draught: f64, steady_rate: f64) {
+    let lever = (hull.kg - 0.5 * draught).max(0.0) / (model::G * hull.gm.max(1e-3));
+    let heel = |rate: f64| (body.speed * rate * lever).atan();
+    let outward = heel(body.turn_rate);
+    let inward = model::INWARD_HEEL * heel(steady_rate - body.turn_rate);
+    // Positive roll = starboard down; a starboard turn heels the ship to port (outward).
+    let target = (-(outward - inward)).clamp(-model::MAX_SHIP_HEEL, model::MAX_SHIP_HEEL);
+    body.roll = model::lag(body.roll, target, model::ROLL_TAU, DT);
 }
 
 fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt) {

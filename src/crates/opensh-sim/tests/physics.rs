@@ -706,3 +706,58 @@ fn crash_stop_by_machinery() {
         "{results:?}"
     );
 }
+
+/// Heel in a hard-over turn from flank (`physics-review-ships.md`: destroyer 6–15° at 30 kt,
+/// merchant under 3°): the lever `KG − T/2` against the type's GM band.
+#[test]
+fn heel_in_a_hard_over_turn() {
+    let fletcher = ShipParams {
+        unit_type: 4,
+        hull: HullDims {
+            length: 115.0,
+            beam: 14.0,
+            draught: 4.9,
+        },
+        mass: 2_325.0e3,
+        gc_height: 3.0,
+        propulsion: Propulsion {
+            max_speed: 30.0 * KNOT,
+            power: 60_000.0 * HP,
+            rpm: 400.0,
+        },
+        ..ShipParams::default()
+    };
+    let merchant = ShipParams {
+        unit_type: 102,
+        gc_height: 6.5,
+        ..cargo()
+    };
+    let mut heels = Vec::new();
+    for (name, p) in [("destroyer", fletcher), ("cargo", merchant)] {
+        let v0 = p.propulsion.max_speed;
+        let (mut s, id) = world(
+            ClassParams::Ship(p),
+            UnitKind::Ship,
+            Body {
+                speed: v0,
+                ..Body::default()
+            },
+        );
+        let mut events = Vec::new();
+        step(&mut s, &[order(id, Command::Rudder(0.6))], &mut events);
+        let (mut most_in, mut most_out) = (0.0f64, 0.0f64);
+        for _ in 0..(120 * 20) {
+            step(&mut s, &[], &mut events);
+            let roll = s.bodies[id.index()].roll.to_degrees();
+            most_in = most_in.max(roll);
+            most_out = most_out.max(-roll);
+        }
+        println!("{name}: heel outward {most_out:.1}°, inward {most_in:.1}°");
+        heels.push((most_out, most_in));
+    }
+    // The review's band caps the destroyer's GM at 0.10 B (1.4 m, the data's 3.8 m is
+    // above it): about 4°, under the review's 6–15° (which assumes GM 0.6–1.2 m).
+    assert!((3.0..=15.0).contains(&heels[0].0), "{heels:?}");
+    assert!(heels[0].1 > 0.0, "brief inward heel: {heels:?}");
+    assert!(heels[1].0 < 3.0, "{heels:?}");
+}

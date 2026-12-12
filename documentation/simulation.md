@@ -205,8 +205,14 @@ the reference point is at sea level when surfaced. Ordered depth is clamped to [
   ends within 1 m of it. While damage says a boat is sinking, physics leaves its depth and
   attitude alone.
 
-**Attitude.** Submarine pitch is dynamic (above). Heel = (u·r/g) rad, outward on the
-surface, inward submerged, ±10°, 4 s lag *(guess)*. Surface ships have no heave: physics
+**Attitude.** Submarine pitch is dynamic (above). Submarine heel = (u·r/g) rad, outward on
+the surface, inward submerged, ±10°, 4 s lag *(guess)*. Surface ships heel outward by
+`atan(u·r·(KG − T/2)/(g·GM))` (KG and GM of the hull response, "Sea"; standard ship theory,
+`physics-review-ships.md` item 6) less 0.2 × the heel of the turn rate still to come (the
+brief inward heel while the rudder leads, *guess*), 4 s lag, ±20° *(guess)*. Hard over from
+flank (test `heel_in_a_hard_over_turn`): 115 m destroyer at 30 kt 4.0° (the review's 6–15°
+assumes GM 0.6–1.2 m; the band caps the data's 3.8 m at 1.4 m), 140 m cargo ship 2.0°
+(target under 3°). Surface ships have no heave: physics
 never writes their height, and leaves pitch/roll to damage while they flood or sink.
 
 **Battery.** `dSoC/dt = −(P_e)^1.25 / t_ref` with `P_e = 0.06 + (u/u_max)³` (Peukert k = 1.25
@@ -295,15 +301,20 @@ different seed, wind direction mapping or cascade set makes the hulls ride invis
 hold half their draught, merchants about their draught; Likely). Public ship-theory
 approximations *(guess where marked)*: block coefficient `C_b = m/(ρLBT)` (0.35..0.9),
 waterplane `C_wp = (1 + 2C_b)/3`, `KB = T(5/6 − C_b/(3C_wp))` (Morrish), waterplane inertias
-`C_wp²LB³/12` and `C_wp²BL³/12`, `GM = KB + BM − KG` (≥ 0.02 B; no `gc_height`: KG = T for
-ships, T/2 for submarines). Natural periods: heave `2π√((1 + 1.0)m/(ρgC_wpLB))`, pitch with a
+`C_wp²LB³/12` and `C_wp²BL³/12`, `GM = KB + BM − KG` (no `gc_height`: KG = T for ships, T/2
+for submarines). Ships' GM is clamped to the type's band *(history / naval architecture,
+`physics-review-ships.md`)*: merchants and other types 0.03–0.07 B (laden; no loading state
+yet), escorts and destroyers (types 0–5, 12) 0.06–0.10 B, cruisers 0.05–0.09 B, carriers and
+battleships 0.05–0.09 B of a waterline beam of 0.9 × the cfg beam (bulges, *guess*);
+submarines ≥ 0.02 B. `HullResponse::kg` = `KB + BM − GM` (consistent with the clamp) feeds the
+heel in turns and damage. Natural periods: heave `2π√((1 + 1.0)m/(ρgC_wpLB))`, pitch with a
 radius of gyration 0.25 L and added inertia 1.0, roll `2π·0.4B/√(g·GM)` *(guesses: added
 mass, gyradii)*; at least 1.5 s. Damping ratios 0.25 heave, 0.25 pitch, 0.08 roll *(guess)*.
 
 | Class (stock) | Heave | Pitch | Roll | GM |
 |---------------|------:|------:|-----:|---:|
 | Type VIIC (67.4 × 5.3 × 4.8 m, 761 t, KG 2.4) | 5.2 s | 5.7 s | 4.4 s | 0.92 m |
-| C2 cargo `KLS` (140.5 × 19.5 × 7.8 m, 14 225 t, KG 6.5) | 7.3 s | 7.2 s | 12.9 s | 1.47 m |
+| C2 cargo `KLS` (140.5 × 19.5 × 7.8 m, 14 225 t, KG 6.5) | 7.3 s | 7.2 s | 13.4 s | 1.37 m (data 1.47, band top) |
 
 **Motion.** Three centreline stations (stern, midship, bow at −0.4 L, 0, +0.4 L) give the
 surface height and slope (`SurfaceAt::sample_reference`; the horizontal displacement is
@@ -329,12 +340,12 @@ amplitude = 2 × RMS, max in brackets):
 | Wind (`H_s`) | VIIC pitch | VIIC roll | C2 pitch | C2 roll |
 |--------------|-----------:|----------:|---------:|--------:|
 | 5 m/s (0.56 m) | 0.1° (0.2°) | 2.5° (4.2°) | 0.03° (0.05°) | 0.1° (0.2°) |
-| 10 m/s (2.25 m) | 1.4° (2.3°) | 6.2° (10.8°) | 0.6° (0.9°) | 0.7° (1.1°) |
-| 15 m/s (5.05 m) | 2.8° (4.1°) | 6.1° (10.7°) | 1.3° (2.0°) | 5.5° (6.4°) |
+| 10 m/s (2.25 m) | 1.4° (2.3°) | 6.2° (10.8°) | 0.6° (0.9°) | 0.6° (0.9°) |
+| 15 m/s (5.05 m) | 2.8° (4.1°) | 6.1° (10.7°) | 1.3° (2.0°) | 4.6° (5.6°) |
 
 Heave (significant): VIIC 0.07 / 0.31 / 0.98 m, C2 0.03 / 0.36 / 0.68 m. The VIIC's roll
 saturates above 10 m/s: in a fully developed sea the wave slope at a period well below the
-peak (its 4.4 s roll period) no longer grows with the wind; the C2's 12.9 s roll meets the
+peak (its 4.4 s roll period) no longer grows with the wind; the C2's 13.4 s roll meets the
 15 m/s peak (11.2 s). The pruned sampler adds to that (with 2048 components the VIIC rolls
 6.4° / 6.8°).
 

@@ -100,6 +100,11 @@ pub const HEEL_GAIN: f64 = 1.0;
 pub const MAX_ROLL: f64 = 10.0 * PI / 180.0;
 /// Roll lag (s).
 pub const ROLL_TAU: f64 = 4.0;
+/// Largest heel of a surface ship in a turn (*guess*, `physics-review-ships.md`).
+pub const MAX_SHIP_HEEL: f64 = 20.0 * PI / 180.0;
+/// Inward heel while the rudder leads the turn, share of the outward heel of the rate
+/// still to come (*naval architecture, guess*: about −0.2 φ for a few seconds).
+pub const INWARD_HEEL: f64 = 0.2;
 
 /// Peukert exponent of the battery. *Historical* (U-570 capacity at the 8 / 5 / 1.5 h
 /// rates; `physics-review-submarine.md` item 3).
