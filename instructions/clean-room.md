@@ -12,7 +12,9 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
 - **All community documentation about the original, for now** (except ADR 0007): wikis, forum posts,
   third-party descriptions of the original's proprietary formats, and mod-pack
   documentation/readmes/tool manuals (they may describe executable patches, memory addresses
-  or hooking).
+  or hooking). The proposed exception for the audited clean-room rewrites of mod-pack
+  documentation (ADR 0020) is **not in force**: do not open or use that material until the
+  user has voted 0020 in and the document is in the approved register.
 - **Recalled or searched knowledge about the original's proprietary formats or internals.**
   An AI model may "remember" community findings (format layouts, tool behaviour). Do not use
   that, and do not web-search the original's formats. Every fact about a proprietary format
