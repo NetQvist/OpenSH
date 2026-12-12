@@ -42,5 +42,7 @@ cargo run -p opensh-inspect -- --data ../assets/stock files --ext dat --dir data
 cargo run -p opensh-inspect -- --data ../assets/stock scene <virtual path> --full
 cargo run -p opensh-inspect -- crop <screenshot.png> ../tools/local/crop.png --rect 50,330,480,170 --scale 2
 ```
-Subcommands: `files`, `ini`, `records`, `scene`, `tga` (`--help` for each). Run it through
+Subcommands: `files`, `ini`, `records`, `scene`, `tga`, `crop` (`--help` for each). The
+simulation's class values per unit: `cargo run --release -p opensh-sim --example units --
+../assets/stock [filter]`. Run it through
 `cargo run`: the guard hook refuses other programs given a path below `assets/`.

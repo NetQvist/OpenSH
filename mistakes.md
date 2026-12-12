@@ -79,12 +79,3 @@ has the history. With no open entries, the section just says _None._
 - Fix: did the survey as an `#[ignore]` real-data test instead (now `real_units`).
 - Prevention / migrated to: for batch surveys over the data, write a real-data test rather
   than a shell loop; if it recurs, teach the hook to see that the redirect target is fixed.
-
-### 2026-12-12 — Research agents read the data from scratchpad programs
-- What happened: the two physics-review agents each built a throwaway cargo program in the
-  scratchpad that used our loaders to dump per-class values from `assets/stock` (read-only).
-- Cause: no repo tool prints unit parameters, and the brief only said "data via `cargo run`
-  / `cargo test` from `src/`".
-- Fix: none needed (nothing was written to the data); the values are in the reviews.
-- Prevention / migrated to: add a `units` subcommand to `opensh-inspect` that prints a
-  class's physics values, and point research briefs at it.

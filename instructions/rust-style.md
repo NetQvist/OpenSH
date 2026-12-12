@@ -11,6 +11,9 @@ Test tiers, grouping and when to run them: `testing.md`.
   parsing and wiring only; logic goes in libraries.
 - Dependencies: versions in `[workspace.dependencies]`, crates use `dep.workspace = true`;
   lints via `[workspace.lints]` and `lints.workspace = true`.
+- Create a new crate's `src/lib.rs` (or `main.rs`) **before** its `Cargo.toml`: the workspace
+  takes every folder under `crates/`, and a manifest without a target breaks the build for
+  every other session and agent working in parallel.
 - Adding a new crate: update `documentation/architecture.md` (diagram + table) in the same
   commit.
 - Parsers: never panic on bad input; return `Result` with descriptive errors (`thiserror` in
