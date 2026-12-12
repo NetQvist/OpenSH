@@ -21,6 +21,8 @@ struct Material {
     base_color: vec4<f32>,
     // x: roughness, y: metallic, z: alpha cutoff, w: unused.
     params: vec4<f32>,
+    // rgb: emissive colour (times the base colour, unlit; tinted by frame.interior[0]).
+    emissive: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_tex: texture_2d<f32>;
@@ -204,10 +206,22 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // reflection direction.
     let r = reflect(-v, n);
     let f_env = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - n_dot_v, 5.0);
-    let ambient = diffuse_color * hemisphere(n.y)
-        + f_env * hemisphere(mix(r.y, n.y, roughness)) * (1.0 - 0.5 * roughness);
+    // Indoors the room is the environment: its reflection is as dark as the baked light map
+    // says (no bright rims on dark pipes).
+    var env_spec = f_env * hemisphere(mix(r.y, n.y, roughness)) * (1.0 - 0.5 * roughness);
+    if frame.interior[0].w > 0.5 {
+        env_spec *= light_map * base.rgb;
+    }
+    let ambient = diffuse_color * hemisphere(n.y) + env_spec;
 
-    var color = direct + ambient;
+    var color = direct + ambient + material.emissive.rgb * base.rgb * frame.interior[0].rgb;
+    if frame.interior[0].w > 0.5 {
+        // Interior room fog (src/interior.rs), linear in the distance from the eye.
+        let d = distance(in.world_pos, frame.camera_pos.xyz);
+        let fog = frame.interior[1].w
+            * clamp((d - frame.interior[2].x) / (frame.interior[2].y - frame.interior[2].x), 0.0, 1.0);
+        color = mix(color, frame.interior[1].rgb, fog);
+    }
     if frame.water.y > 0.5 {
         // Under the sea surface the daylight has passed through water.
         color *= water_light(water_depth(in.world_pos.y));

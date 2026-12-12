@@ -24,6 +24,7 @@ use crate::gpu::{
     TonemapUniforms, interleave,
 };
 use crate::handle::{Handle, Slots};
+use crate::interior::{InteriorFrame, InteriorMode};
 use crate::mipmap;
 use crate::ocean::{OceanFrame, OceanSettings};
 use crate::pass::bloom::BloomPass;
@@ -50,7 +51,9 @@ use crate::targets::FrameTargets;
 use crate::terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc};
 use crate::ui2d::{UiFrame, UiTextureHandle};
 use crate::upload::{SceneUpload, UploadStep};
-use crate::weather::{NightSky, Weather, WeatherSettings, WeatherState, cloud_map};
+use crate::weather::{
+    NightSky, Weather, WeatherSettings, WeatherState, WeatherUniforms, cloud_map,
+};
 
 /// Marker kind for mesh handles.
 #[derive(Debug)]
@@ -255,6 +258,8 @@ pub struct Renderer {
     combat: CombatState,
     /// Propeller wash of the following frames ([`Self::set_screws`]).
     screws: ScrewsState,
+    /// Interior mode of the following frames ([`Self::set_interior`]).
+    interior: Option<InteriorMode>,
     meshes: Slots<MeshKind, GpuMesh>,
     textures: Slots<TextureKind, GpuTexture>,
     materials: Slots<MaterialKind, GpuMaterial>,
@@ -406,6 +411,7 @@ impl Renderer {
             targets: None,
             offscreen: None,
             stats: FrameStats::default(),
+            interior: None,
             ctx,
         })
     }
@@ -661,6 +667,17 @@ impl Renderer {
         self.screws = frame.map(ScrewsState::from_frame).unwrap_or_default();
     }
 
+    /// Sets (or with `None` clears) interior mode for every following frame
+    /// (`documentation/rendering.md`, "Interiors"; build the frame with
+    /// [`crate::InteriorView::prepare`]). While set, frames draw only the instances: no
+    /// sky, sea, terrain, weather, shadows, wakes, ship effects, combat, particles or
+    /// precipitation (their state is kept for when the mode is cleared). The lamps light
+    /// the scene as point lights, materials' emissive colour is tinted by the glow colour
+    /// and the room fog darkens the far end.
+    pub fn set_interior(&mut self, frame: Option<&InteriorFrame<'_>>) {
+        self.interior = frame.map(InteriorMode::from_frame);
+    }
+
     /// Replaces a particle sprite with a texture (e.g. the data's smoke, flame or bubble
     /// textures; any size, resampled to 128²), `mode` telling how its pixels give the
     /// coverage; `None` restores the procedural sprite.
@@ -893,6 +910,7 @@ impl Renderer {
         let uniforms = MaterialUniforms {
             base_color: m.base_color_factor.to_array(),
             params: [m.roughness, m.metallic, cutoff, 0.0],
+            emissive: m.emissive.extend(0.0).to_array(),
         };
         let device = &self.ctx.device;
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1270,11 +1288,16 @@ impl Renderer {
         let camera = frame.camera;
         let (transforms, batches) = build_batches(&items, camera.position);
         let aspect = width as f32 / height as f32;
+        let indoor = self.interior.is_some();
         // The light under the weather and by the moon; the block for weather.wgsl.
-        let (weather_lighting, weather_uniforms) = self.weather.prepare(&frame.lighting);
+        let (weather_lighting, weather_uniforms) = if indoor {
+            (frame.lighting, WeatherUniforms::off())
+        } else {
+            self.weather.prepare(&frame.lighting)
+        };
         let lighting = &weather_lighting;
         let shadow_settings = self.shadow.settings();
-        let cascades = if lighting.sun_color.max_element() > 0.0 {
+        let cascades = if !indoor && lighting.sun_color.max_element() > 0.0 {
             fit_cascades(
                 &camera,
                 aspect,
@@ -1295,17 +1318,22 @@ impl Renderer {
         // Upload per-frame data.
         let device = &self.ctx.device;
         let queue = &self.ctx.queue;
-        let ocean = self.ocean.prepare(device, queue, &camera);
-        let terrain = self.terrain.prepare(device, queue, &camera, aspect);
-        // Effects: wakes into the ocean's uniforms, particles into the effects pass.
-        let fx = self.effects_settings;
+        let ocean = !indoor && self.ocean.prepare(device, queue, &camera);
+        let terrain = !indoor && self.terrain.prepare(device, queue, &camera, aspect);
+        // Effects: wakes into the ocean's uniforms, particles into the effects pass. None
+        // indoors.
+        let mut fx = self.effects_settings;
+        if indoor {
+            fx.particles = false;
+            fx.wakes = false;
+        }
         let (mut wake_uniforms, wakes) = if ocean && fx.wakes && !self.effects.wakes.is_empty() {
             wake::pack(&self.effects.wakes, camera.position, fx.kelvin_waves)
         } else {
             (WakeUniforms::default(), 0)
         };
         // Damaged ships: their fires, bubbles, sea patches, lights and wet hulls.
-        let mut ships = if self.ships.is_empty() {
+        let mut ships = if indoor || self.ships.is_empty() {
             sinking::Derived::default()
         } else {
             let level = if ocean {
@@ -1316,7 +1344,7 @@ impl Renderer {
             sinking::derive(&self.ships, level, camera.position)
         };
         // Propeller wash: bubbles and spray as particle groups, foam boils as sea patches.
-        let screws = if self.screws.is_empty() {
+        let screws = if indoor || self.screws.is_empty() {
             screws::Derived::default()
         } else {
             let sea = &self.ocean;
@@ -1390,11 +1418,29 @@ impl Renderer {
             shadow_settings.resolution,
         );
         frame_uniforms.weather = weather_uniforms;
-        frame_uniforms.set_ships(&ships.lights, &ships.wet);
+        if let Some(room) = &self.interior {
+            let lamps: Vec<sinking::FireLight> = room
+                .nearest_lamps(camera.position)
+                .iter()
+                .map(|l| sinking::FireLight {
+                    position: l.position,
+                    color: l.intensity,
+                    soot_radius: 0.0,
+                })
+                .collect();
+            frame_uniforms.set_ships(&lamps, &[]);
+            frame_uniforms.set_interior(room.glow, room.fog.as_ref());
+        } else {
+            frame_uniforms.set_ships(&ships.lights, &ships.wet);
+        }
         let mut precip_uniforms = EffectsUniforms::new(&camera, width, height);
         precip_uniforms.viewport[3] = 0.5 * height as f32 / (0.5 * camera.fov_y).tan();
-        self.precip
-            .prepare(queue, self.weather.particle_count(), &precip_uniforms);
+        let precip = if indoor {
+            0
+        } else {
+            self.weather.particle_count()
+        };
+        self.precip.prepare(queue, precip, &precip_uniforms);
         // The sea covers the ground: the sky shows the horizon at the sea's edge samples.
         frame_uniforms.sun_disc[2] = if ocean { 1.0 } else { 0.0 };
         // The water volume under the sea, and where its surface is at the camera.

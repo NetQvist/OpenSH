@@ -328,6 +328,19 @@ impl Pose {
         }
     }
 
+    /// Sets one node's local transform (call [`Pose::compose`] afterwards); ignored for an
+    /// index outside the model.
+    pub fn set_local(&mut self, node: usize, local: Mat4) {
+        if let Some(l) = self.local.get_mut(node) {
+            *l = local;
+        }
+    }
+
+    /// The local transform of a node, if it exists.
+    pub fn local(&self, node: usize) -> Option<Mat4> {
+        self.local.get(node).copied()
+    }
+
     /// Recomputes model-space transforms from the local ones (parents precede children in
     /// [`Model::nodes`]).
     pub fn compose(&mut self, model: &Model) {

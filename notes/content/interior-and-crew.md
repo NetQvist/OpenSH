@@ -12,6 +12,8 @@ Formats: [dat.md](../formats/dat.md) (container, nodes, controllers), [cam.md](.
 
 ## 1. Interior (`data/Interior`)
 
+How the room files fit together, the dials, lights and cameras: [interior.md](../formats/interior.md).
+
 ### Layout
 One folder per boat type: `<prefix><type>/` with the same name stem for every file. Four types
 in every set (stock): types **2, 7, 9, 21** (the four small/medium/large/electric boat families

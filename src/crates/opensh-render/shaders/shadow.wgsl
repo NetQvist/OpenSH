@@ -11,6 +11,8 @@ struct Material {
     base_color: vec4<f32>,
     // x: roughness, y: metallic, z: alpha cutoff, w: unused.
     params: vec4<f32>,
+    // rgb: emissive colour (unused here; same layout as forward.wgsl).
+    emissive: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_tex: texture_2d<f32>;

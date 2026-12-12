@@ -30,6 +30,10 @@ pub enum AlphaMode {
     Opaque,
     /// Alpha tested against the cutoff (cut-out foliage, nets, propeller discs).
     Mask(f32),
+    /// Alpha blended (glass, light glows). Model loaders that know a material is
+    /// transparent set it (interiors, `interior` module); plain models never do, because
+    /// the blend modes of the texture flags are not worked out (`dat.md`).
+    Blend,
 }
 
 /// A material in engine terms.
@@ -49,6 +53,11 @@ pub struct MaterialAsset {
     pub clamp: bool,
     /// Stored opacity 0..1 (transparency is not rendered yet).
     pub opacity: f32,
+    /// Self-lit colour (linear, multiplied by the base colour): lamp glass and light glows
+    /// of interiors; black for everything else.
+    pub emissive: Vec3,
+    /// The texture flags as stored (`dat.md`, material offset 20; 0 without a texture).
+    pub texture_flags: u32,
 }
 
 impl MaterialAsset {
@@ -62,6 +71,8 @@ impl MaterialAsset {
             alpha: AlphaMode::Opaque,
             clamp: false,
             opacity: 1.0,
+            emissive: Vec3::ZERO,
+            texture_flags: 0,
         }
     }
 }
@@ -704,6 +715,8 @@ impl<'a> ModelBuilder<'a> {
             light_map,
             clamp: m.uv_clamp(),
             opacity: m.opacity as f32 / 255.0,
+            emissive: Vec3::ZERO,
+            texture_flags: m.texture_flags,
         };
         let textured = asset.base_texture.is_some();
         self.model.materials.push(asset);

@@ -63,6 +63,7 @@ GPU side (`Renderer`):
 | `set_effects_settings(EffectsSettings)` / `effects_settings()` / `set_wake_foam_texture(Option<&TextureData>)` | Effects quality (wakes, Kelvin waves, particles, particle density); the wake foam pattern (procedural by default). |
 | `set_ships(Option<&ShipsFrame>)` | Damaged and sinking ships for the following frames (call every frame): waterline foam, bubbles, fires lighting the scene, smoke, oil slicks, wet hulls ("Sinking ships"). |
 | `set_screws(Option<&ScrewsFrame>)` | Propeller wash for the following frames (call every frame): cavitation bubbles, spiral trail, haze, foam boil and spray ("Propeller wash"). |
+| `set_interior(Option<&InteriorFrame>)` | Interior mode for the following frames: only the instances, lit by the room's lamps, with glow tint and room fog; no sky, sea, terrain, weather, shadows or outdoor effects ("Interiors"). |
 | `set_effect_sprite(EffectSprite, Option<(&TextureData, SpriteAlpha)>)` | Replaces a particle sprite (smoke, spray, flame, bubbles) with a data texture, `None` restores the procedural one. |
 | `last_frame_stats()` | Draw calls, instances, triangles (ocean triangles separately too), shadow cascades and shadow draw calls, bloom levels, whether auto-exposure ran, CPU record time. |
 
@@ -525,6 +526,65 @@ is in view.
 **Viewer**: `--screws` (two screws at the stern, speed from `--speed`), `--screws-depth <m>`
 (lowers the hull: a submerged boat), `--screws-rpm <rpm>` (negative backs), `--screws-load`;
 use with `--ocean` and a negative `--pitch` to look from under the sea.
+
+## Interiors
+
+Code: `opensh-assets/src/interior.rs` (loading a room, dials, pendulums, eyes; unit tests),
+`opensh-render/src/interior.rs` (`InteriorView`, `InteriorCamera`, `InteriorFrame`), the
+interior branch of `encode_frame` and `forward.wgsl` (emissive, room fog, darker indoor
+reflections). Data: `notes/formats/interior.md`. A room is its own scene with its own
+camera; the game shows it instead of the outdoor scene.
+
+```rust
+// Once per room (boat type and room from the player's boat and station):
+let room = Interior::load(&vfs, &mut cache, "7", Room::Command)?;
+let (mut view, scene) = InteriorView::new(room);
+let uploaded = renderer.upload_scene(&scene)?;
+let mut instances = uploaded.instances.clone();
+let mut cam = InteriorCamera::new(view.interior().default_eye().unwrap_or(0));
+// Every frame:
+cam.look(-dx * sens, -dy * sens, &view.interior().eyes[cam.eye]);   // mouse look
+cam.zoom_by(wheel_factor);
+let p = view.prepare(&InteriorInput { state: &gauges, hull: HullAttitude { roll, pitch },
+    camera: &cam, night, dt, light_level: 1.0 }, &mut instances);
+renderer.set_interior(Some(&p.frame()));
+renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
+    instances: &instances, delta_time: Some(dt) }, ...);
+// Leaving the interior: renderer.set_interior(None) and the outdoor frame again.
+```
+
+- `InteriorState`: depth, speed, revolutions, rudder, planes, course, telegraphs (the data's
+  steps 0..10), battery, air, CO2, fuel, water under the keel, clock, tube switches; `by_type`
+  and `by_name` set any other dial (torpedo computer). `Dial::display_for` maps a value as
+  the data says (clamped, or wrapped for full-turn dials).
+- Hull: the room turns about the eye with roll (positive heels to starboard) and pitch
+  (positive bow up); `InteriorCamera::hull_follow` (0.3) is how much the head follows, so
+  the room sways on screen. Hanging items swing as damped pendulums towards gravity.
+- Eyes: `Interior::eyes` with the library camera's field of view (75° read as horizontal at
+  4:3, about 60° vertical), yaw and pitch limits and links; `switch_to(eye)` moves between
+  them (`eye_by_camera(3)` is the forward command room view). Near plane 0.05 m.
+- Light: ambient = the room's day or night colour × intensity × `InteriorLook::ambient`
+  (2.2; the baked light maps carry the lamps); the lamps' positions are point lights
+  (nearest 8, `InteriorLook::lamp`); lamp glass and glows are emissive, tinted by the room
+  colour; room fog linear from the data's near to far distance, at most 35 %.
+  `PreparedInterior::exposure_compensation_ev` (−1 EV) is the auto-exposure compensation to
+  use indoors (the viewer applies it).
+- Night: the stock night colour is red; the whole room turns red (auto-exposure keeps it
+  readable).
+
+Cost (RTX 4090, 1024×768, 4× MSAA): stock type-7 command room 233 draw calls, 262k triangles,
+about 2–10 ms per frame with readback, CPU record 0.3–1 ms, `prepare` under 0.05 ms; the mods'
+merged command rooms 730 draw calls, 550k–620k triangles, 2 ms per frame. Loading a room
+0.3–1.6 s (the textures), upload 0.1–0.5 s.
+
+Viewer: `--interior <type> [--room cr|ct|rr] [--night] [--eye <index or name>]
+[--look-yaw deg] [--look-pitch deg] [--zoom f] [--roll deg] [--hull-pitch deg] [--depth m]
+--screenshot <file>` (headless only).
+
+Not yet: crew figures at the `DMY_Soclu_*` sockets (`HideObj` lists which to hide per
+camera), the halo glow sprites (`RayTracedHalo`), flicker on damage (`Interior::flicker_level`
+gives the level; pass it as `light_level`), cracked glass (`TextureChanger`), clickable
+instruments, the free cameras' movement, the camera sway.
 
 ## Sinking ships
 

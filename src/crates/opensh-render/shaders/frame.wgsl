@@ -41,6 +41,9 @@ struct Frame {
     wet_params: vec4<f32>,
     // Per box: three rows of world -> model, (min, wetness), (max, 0).
     wet: array<vec4<f32>, 40>,
+    // Interior frames (src/interior.rs): [0] rgb glow tint, w 1 = interior; [1] rgb fog
+    // colour, w fog max; [2] x fog near, y fog far (m).
+    interior: array<vec4<f32>, 3>,
 };
 
 // Weather block of the frame (src/weather.rs `WeatherUniforms`, field by field).

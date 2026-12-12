@@ -1,5 +1,6 @@
 //! `opensh-viewer`: renders a scene headless to an image (`--screenshot`) or in a window
-//! with an orbit camera; `--terrain` shows a coast from the world data (`coast`). Thin:
+//! with an orbit camera; `--terrain` shows a coast from the world data (`coast`),
+//! `--interior` a room of a boat's interior (`interior`). Thin:
 //! argument parsing and wiring; logic lives in `opensh-render` and `opensh-world`.
 
 mod anim;
@@ -7,6 +8,7 @@ mod coast;
 mod environment;
 mod gunfire;
 mod hull;
+mod interior;
 mod library;
 mod light;
 mod screws;
@@ -180,7 +182,7 @@ pub struct Args {
     #[arg(long, allow_negative_numbers = true)]
     bearing: Option<f64>,
     /// Coast view: look this many degrees above (negative: below) the horizon instead of
-    /// at the place.
+    /// at the place. Interior view: look up (positive) from the eye's rest direction.
     #[arg(long, allow_negative_numbers = true)]
     look_pitch: Option<f32>,
     /// Coast view: terrain tiles out to this distance in metres.
@@ -250,6 +252,36 @@ pub struct Args {
     /// at the action of `--gunfire`.
     #[arg(long, value_parser = parse_vec3, allow_negative_numbers = true)]
     look_at: Option<glam::Vec3>,
+    /// Interior view: a room of this boat type's interior (`7`, `9`, `2`, `21`; screenshot
+    /// only).
+    #[arg(long)]
+    interior: Option<String>,
+    /// Interior view: the room, `cr` (command room, default), `ct` (conning tower) or `rr`
+    /// (radio room).
+    #[arg(long)]
+    room: Option<String>,
+    /// Interior view: night lighting.
+    #[arg(long)]
+    night: bool,
+    /// Interior view: eye point as a camera index (`3`) or part of its name (`Helmsman`);
+    /// default the room's first fixed eye.
+    #[arg(long)]
+    eye: Option<String>,
+    /// Interior view: look left (positive) of the eye's rest direction, degrees.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    look_yaw: f32,
+    /// Interior view: zoom factor (1 = the eye's field of view).
+    #[arg(long, default_value_t = 1.0)]
+    zoom: f32,
+    /// Interior view: hull roll in degrees (positive: heeling to starboard).
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    roll: f32,
+    /// Interior view: hull pitch in degrees (positive: bow up).
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    hull_pitch: f32,
+    /// Interior view: depth shown on the gauges, metres.
+    #[arg(long, default_value_t = 4.0)]
+    depth: f32,
 }
 
 impl Args {
@@ -567,6 +599,12 @@ fn main() -> Result<()> {
             bail!("--terrain renders headless: pass --screenshot <file>");
         };
         return coast::screenshot(&args, out);
+    }
+    if args.interior.is_some() {
+        let Some(out) = &args.screenshot else {
+            bail!("--interior renders headless: pass --screenshot <file>");
+        };
+        return interior::screenshot(&args, out);
     }
     match &args.screenshot {
         Some(out) => screenshot(&args, out),

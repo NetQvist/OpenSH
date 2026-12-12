@@ -138,6 +138,7 @@ impl SceneImporter {
         let alpha_mode = match m.alpha {
             AssetAlpha::Opaque => AlphaMode::Opaque,
             AssetAlpha::Mask(cutoff) => AlphaMode::Mask { cutoff },
+            AssetAlpha::Blend => AlphaMode::Blend,
         };
         self.scene.add_material(MaterialDesc {
             label: m.name.clone(),
@@ -147,6 +148,7 @@ impl SceneImporter {
             // Cut-out geometry (foliage, nets, propeller discs) is single-layer: show both sides.
             double_sided: matches!(alpha_mode, AlphaMode::Mask { .. }),
             alpha_mode,
+            emissive: m.emissive,
             ..MaterialDesc::default()
         })
     }

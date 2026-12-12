@@ -13,7 +13,7 @@ Counts are files; sizes in MB. Extensions are case-insensitive.
 | zon | 108 / 0.9 | 324 / 3.0 | 353 / 3.0 | Shared binary container | `zon.md` |
 | dsd | 98 / 0.2 | 285 / 0.5 | 302 / 0.4 | Shared binary container | `dsd.md` |
 | val | 70 / 0.5 | 232 / 2.3 | 221 / 2.0 | Shared binary container | `val.md` |
-| cam | 32 / 0.2 | 47 / 0.2 | 32 / 0.2 | Shared binary container | `cam.md` |
+| cam | 32 / 0.2 | 47 / 0.2 | 32 / 0.2 | Shared binary container | `cam.md`, `interior.md` (boat interiors: rooms, dials, cameras) |
 | anm | 18 / 32 | 27 / 68 | 30 / 40 | Shared binary container (variant 1) | `anm.md` |
 | cfg | 576 / 1.9 | 2440 / 2.4 | 2284 / 2.4 | INI-style text | `cfg.md` — shared INI dialect + unit/roster configs |
 | eqp | 100 / 0.1 | 294 / 0.3 | 331 / 0.4 | INI-style text | `eqp.md` |

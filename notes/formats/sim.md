@@ -35,6 +35,7 @@ No properties; marker (mod files only, 2 bodies; name suggests a signalling lamp
 #### `Dial`
 
 Interactive gauge or knob in an interior; the target node is the needle/handle. `Type` is an enum (0..62, kinds not decoded). `DispVal` = (min, max) of the displayed range, `RealVal` = (min, max) of the real quantity (Likely). `Command` is a command name: 577 of 616 non-empty values (sim and cam, all sets) are `Name=` entries of `Cfg/Commands_en.cfg`. `CmdOnDrag`/`RelativeDrag` control mouse-drag behaviour (Likely). Also used in `.cam` (35 stock) and 16 OAE `.dat` bodies.
+Interior dials: the types used in the rooms, the rotation axis and sense and the `Display` slide mode are in [interior.md](interior.md#dials-sim-controller-dial).
 
 2530 bodies.
 
@@ -858,6 +859,6 @@ More classes in mods (OAE 43, GWX 47: e.g. `GlobalWind`, `WaterReflection`, `Fas
 ## Open questions
 
 - Units/meaning of `obj_Hydro` quantities (`mass`, `gc_height`, `fr_ratio`, drag components).
-- `Dial.Type` values (0..62) and the exact meaning of `DispVal`/`RealVal`.
+- `Dial.Type` values outside the interiors (the interior ones: [interior.md](interior.md)).
 - `StateMachineClass` body layout (see controllers.md).
 - Whether `max_force`/`prop_fact` are used by the simulation.

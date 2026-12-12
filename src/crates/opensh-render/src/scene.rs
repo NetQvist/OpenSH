@@ -295,6 +295,10 @@ pub struct MaterialDesc<T> {
     pub metallic: f32,
     /// Render both faces (no back-face culling; back faces get a flipped normal).
     pub double_sided: bool,
+    /// Self-lit colour (linear RGB) multiplied by the base colour and added unlit: lamp
+    /// glass and light glows. In interior frames it is tinted by
+    /// [`crate::InteriorFrame::glow`].
+    pub emissive: Vec3,
 }
 
 impl<T> Default for MaterialDesc<T> {
@@ -308,6 +312,7 @@ impl<T> Default for MaterialDesc<T> {
             roughness: 0.6,
             metallic: 0.0,
             double_sided: false,
+            emissive: Vec3::ZERO,
         }
     }
 }
@@ -336,6 +341,7 @@ impl<T> MaterialDesc<T> {
             roughness: self.roughness,
             metallic: self.metallic,
             double_sided: self.double_sided,
+            emissive: self.emissive,
         })
     }
 }

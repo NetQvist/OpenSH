@@ -131,6 +131,9 @@ pub(crate) struct FrameUniforms {
     pub wet_params: [f32; 4],
     /// Per box: three rows of world → model, (min, wetness), (max, 0).
     pub wet: [[f32; 4]; 5 * MAX_WET_BOXES],
+    /// Interior frames (`interior`): (glow tint rgb, 1 = interior), (fog rgb, fog max),
+    /// (fog near, fog far, 0, 0).
+    pub interior: [[f32; 4]; 3],
 }
 
 impl FrameUniforms {
@@ -193,6 +196,16 @@ impl FrameUniforms {
             lights: [[0.0; 4]; 2 * MAX_SHIP_LIGHTS],
             wet_params: [0.0; 4],
             wet: [[0.0; 4]; 5 * MAX_WET_BOXES],
+            interior: [[1.0, 1.0, 1.0, 0.0], [0.0; 4], [0.0; 4]],
+        }
+    }
+
+    /// Switches the frame to an interior: glow tint and room fog (`interior`).
+    pub fn set_interior(&mut self, glow: glam::Vec3, fog: Option<&crate::interior::InteriorFog>) {
+        self.interior[0] = glow.extend(1.0).to_array();
+        if let Some(f) = fog {
+            self.interior[1] = f.color.extend(f.max.clamp(0.0, 1.0)).to_array();
+            self.interior[2] = [f.near, f.far.max(f.near + 1e-3), 0.0, 0.0];
         }
     }
 
@@ -234,6 +247,8 @@ pub(crate) struct MaterialUniforms {
     pub base_color: [f32; 4],
     /// roughness, metallic, alpha cutoff, unused.
     pub params: [f32; 4],
+    /// rgb: emissive colour; w unused.
+    pub emissive: [f32; 4],
 }
 
 /// `Params` uniform in `tonemap.wgsl`.
@@ -369,12 +384,12 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 1792);
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 1840);
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE
         );
-        assert_eq!(std::mem::size_of::<MaterialUniforms>(), 32);
+        assert_eq!(std::mem::size_of::<MaterialUniforms>(), 48);
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 32);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 368);

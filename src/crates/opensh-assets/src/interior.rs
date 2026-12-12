@@ -1,0 +1,1271 @@
+//! Submarine interiors: the rooms the player looks around in (`notes/formats/interior.md`,
+//! `notes/content/interior-and-crew.md`, `documentation/rendering.md` "Interiors").
+//!
+//! A room is three files of one stem in `data/Interior/<boat folder>/`: the `.dat` model
+//! (geometry with baked light maps, the ambient light node, camera and crew dummies), the
+//! `.sim` (gauge needles and other moving parts: `Dial`, hanging food: `obj_Pendulum`) and the
+//! `.cam` (which camera of `data/Library/Cameras.dat` sits on which dummy, and what is hidden
+//! from which camera). [`Interior::load`] reads them into a [`Model`] in the engine frame,
+//! re-based near the origin, with:
+//! - [`Eye`]s: the fixed eye points with their field of view and look limits,
+//! - [`Dial`]s: animated needles and sliders, driven by an [`InteriorState`],
+//! - [`Pendulum`]s: hanging items that swing with the hull,
+//! - the room light (day and night colours), the room fog, lamp positions and flicker
+//!   patterns.
+//!
+//! [`InteriorPose`] turns a state and the hull's attitude into node transforms each frame.
+
+use std::collections::HashMap;
+
+use glam::{Mat4, Quat, Vec2, Vec3};
+use opensh_formats::container::ObjectId;
+use opensh_formats::controllers::{self, PropertyTree, Value};
+use opensh_formats::scene::{NodeKind, Scene};
+use opensh_vfs::Vfs;
+
+use crate::anim::Pose;
+use crate::model::{AlphaMode, AssetCache, Model, ModelBuilder, srgb_to_linear};
+use crate::{AssetError, frame};
+
+/// The main view of each room, by camera index: the command room looking forward (3; the
+/// original's command room key shows this view: observed by an agent playing the original
+/// stock game, 2026-12-12), the conning tower (15) and the radio room (8).
+pub const MAIN_CAMERAS: [i32; 3] = [3, 15, 8];
+
+/// Folder of the interiors.
+pub const INTERIOR_DIR: &str = "data/Interior";
+/// The camera library: one dummy per camera index with its parameters (`interior.md`).
+pub const CAMERA_LIBRARY: &str = "data/Library/Cameras.dat";
+/// Folder (and file stem) prefix of a boat's interior: `<prefix><type>/<prefix><type>_CR.dat`.
+const FOLDER_PREFIX: &str = "NSS_Uboat";
+/// A room `.dat` smaller than this is a mod's empty stand-in (`interior-and-crew.md`).
+const MIN_ROOM_BYTES: u64 = 1024;
+
+/// A room of a boat's interior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Room {
+    /// The control room (`_CR`): gauges, telegraphs, chart table, periscope well.
+    Command,
+    /// The conning tower (`_CT`): attack periscope and torpedo computer.
+    ConningTower,
+    /// The radio and sonar room (`_RR`); in type 2 and in the mods' types 7 and 9 it is part
+    /// of the command room model.
+    Radio,
+}
+
+impl Room {
+    /// Every room, in file-suffix order.
+    pub const ALL: [Room; 3] = [Room::Command, Room::ConningTower, Room::Radio];
+
+    /// The two-letter file suffix.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Room::Command => "CR",
+            Room::ConningTower => "CT",
+            Room::Radio => "RR",
+        }
+    }
+
+    /// Parses `cr`/`ct`/`rr` or `command`/`conning`/`radio` (case-insensitive).
+    pub fn parse(s: &str) -> Option<Room> {
+        match s.to_ascii_lowercase().as_str() {
+            "cr" | "command" | "control" => Some(Room::Command),
+            "ct" | "conning" | "tower" => Some(Room::ConningTower),
+            "rr" | "radio" | "sonar" => Some(Room::Radio),
+            _ => None,
+        }
+    }
+}
+
+/// The boat types that have an interior folder (`"2"`, `"7"`, `"9"`, `"21"` in every set),
+/// sorted by number.
+pub fn boat_types(vfs: &Vfs) -> Vec<String> {
+    let prefix = FOLDER_PREFIX.to_ascii_lowercase();
+    let mut types: Vec<String> = vfs
+        .files_in(INTERIOR_DIR)
+        .iter()
+        .filter_map(|e| {
+            let folder = e.path.split('/').nth(2)?;
+            let lower = folder.to_ascii_lowercase();
+            lower
+                .strip_prefix(&prefix)
+                .map(|t| folder[folder.len() - t.len()..].to_string())
+        })
+        .collect();
+    types.sort_by_key(|t| (t.parse::<u32>().unwrap_or(u32::MAX), t.clone()));
+    types.dedup();
+    types
+}
+
+/// Virtual path of a room file (`ext` without the dot).
+pub fn room_path(boat: &str, room: Room, ext: &str) -> String {
+    format!(
+        "{INTERIOR_DIR}/{FOLDER_PREFIX}{boat}/{FOLDER_PREFIX}{boat}_{}.{ext}",
+        room.suffix()
+    )
+}
+
+/// The rooms of a boat that have a model and cameras. Mods leave empty stand-in files, and
+/// GWX keeps a type-7 radio room model whose `.cam` is empty (its cameras moved into the
+/// command room).
+pub fn rooms_of(vfs: &Vfs, boat: &str) -> Vec<Room> {
+    let size = |r, ext| vfs.entry(&room_path(boat, r, ext)).map_or(0, |e| e.size);
+    Room::ALL
+        .into_iter()
+        .filter(|&r| size(r, "dat") >= MIN_ROOM_BYTES && size(r, "cam") > 0)
+        .collect()
+}
+
+/// What a dial shows, from its `Dial.Type` (`notes/formats/interior.md`, "Dials"; roles from
+/// the node names and commands, Likely).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DialRole {
+    /// Depth in metres (type 0).
+    Depth,
+    /// Speed (type 1; the data's range is 0 to about 10 for every boat, unit Unknown; fed
+    /// with knots).
+    Speed,
+    /// Port shaft revolutions per minute (type 2).
+    RpmPort,
+    /// Starboard shaft revolutions per minute (type 3).
+    RpmStarboard,
+    /// Rudder angle in degrees, positive to starboard (type 5).
+    Rudder,
+    /// Bow planes angle in degrees (type 6).
+    BowPlanes,
+    /// Stern planes angle in degrees (type 7).
+    SternPlanes,
+    /// Clock hour hand, hours 0..24 (type 8).
+    ClockHours,
+    /// Clock minute hand, minutes 0..60 (type 9).
+    ClockMinutes,
+    /// Course in degrees (type 12).
+    Course,
+    /// Fuel 0..1 (type 34).
+    Fuel,
+    /// Compressed air (type 35; 0..200, bar Likely).
+    CompressedAir,
+    /// Battery charge 0..1 (type 36).
+    BatteryCharge,
+    /// Battery 1 and 2 state 0..1 (types 37, 38).
+    Battery(u8),
+    /// CO2 level 0..1 (type 39).
+    Co2,
+    /// Port and starboard engine telegraphs (types 43, 44): the data's steps 0..10.
+    Telegraph(u8),
+    /// Echo sounder: depth under the keel in metres, coarse and fine dials (types 45, 46).
+    EchoSounder(u8),
+    /// Torpedo tube switches 1..5 (types 48..52), 0 or 1.
+    TubeSwitch(u8),
+    /// Any other type (torpedo computer dials, level columns): use
+    /// [`InteriorState::by_type`] or [`InteriorState::by_name`].
+    Other(i32),
+}
+
+impl DialRole {
+    /// The role of a `Dial.Type` value.
+    pub fn from_type(t: i32) -> DialRole {
+        match t {
+            0 => DialRole::Depth,
+            1 => DialRole::Speed,
+            2 => DialRole::RpmPort,
+            3 => DialRole::RpmStarboard,
+            5 => DialRole::Rudder,
+            6 => DialRole::BowPlanes,
+            7 => DialRole::SternPlanes,
+            8 => DialRole::ClockHours,
+            9 => DialRole::ClockMinutes,
+            12 => DialRole::Course,
+            34 => DialRole::Fuel,
+            35 => DialRole::CompressedAir,
+            36 => DialRole::BatteryCharge,
+            37 => DialRole::Battery(1),
+            38 => DialRole::Battery(2),
+            39 => DialRole::Co2,
+            43 => DialRole::Telegraph(0),
+            44 => DialRole::Telegraph(1),
+            45 => DialRole::EchoSounder(0),
+            46 => DialRole::EchoSounder(1),
+            48..=52 => DialRole::TubeSwitch((t - 47) as u8),
+            other => DialRole::Other(other),
+        }
+    }
+}
+
+/// How a dial's node moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialMotion {
+    /// Turns about the node's local X axis (`Display` 0); positive display angles turn
+    /// clockwise as seen from the face (Likely).
+    Rotate,
+    /// Slides along the node's local Z axis (original frame; `Display` 1), display values
+    /// in metres here.
+    Slide,
+}
+
+/// A moving gauge part (`Dial` controller of the room's `.sim`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dial {
+    /// The node it moves (index into [`Model::nodes`]).
+    pub node: usize,
+    /// Node name.
+    pub name: String,
+    /// `Dial.Type`.
+    pub kind: i32,
+    /// What it shows.
+    pub role: DialRole,
+    /// Rotation or slide.
+    pub motion: DialMotion,
+    /// Display range: degrees ([`DialMotion::Rotate`]) or metres ([`DialMotion::Slide`]).
+    pub display: Vec2,
+    /// The real quantity's range that maps onto `display` (may run backwards).
+    pub real: Vec2,
+    /// `Dial.LogFactor`: non-zero for a logarithmic scale (the range dial; exact law
+    /// Unknown, OpenSH uses a plain logarithmic map).
+    pub log_factor: f32,
+    /// Command the dial sends when dragged (empty for read-only instruments).
+    pub command: String,
+}
+
+impl Dial {
+    /// The display value (degrees or metres) for a real value. Dials whose display range
+    /// spans a full turn or more (clocks, compass cards) wrap; others clamp to the range.
+    pub fn display_for(&self, value: f32) -> f32 {
+        let (r0, r1) = (self.real.x, self.real.y);
+        let span = r1 - r0;
+        if span == 0.0 || !value.is_finite() {
+            return self.display.x;
+        }
+        let wraps =
+            self.motion == DialMotion::Rotate && (self.display.y - self.display.x).abs() >= 359.0;
+        let mut t = if self.log_factor > 0.0 && r0 > 0.0 && r1 > 0.0 {
+            (value.max(r0.min(r1)).ln() - r0.ln()) / (r1.ln() - r0.ln())
+        } else {
+            (value - r0) / span
+        };
+        if wraps {
+            t = t.rem_euclid(1.0);
+        } else {
+            t = t.clamp(0.0, 1.0);
+        }
+        self.display.x + t * (self.display.y - self.display.x)
+    }
+
+    /// The node's local transform showing `value`, from its rest local transform.
+    pub fn local_for(&self, rest: Mat4, value: f32) -> Mat4 {
+        let d = self.display_for(value);
+        match self.motion {
+            // Engine local X is the original local X (the Z mirror leaves it); the face looks
+            // along +X, so clockwise seen from the face is a negative right-handed turn.
+            DialMotion::Rotate => rest * Mat4::from_rotation_x(-d.to_radians()),
+            DialMotion::Slide => rest * Mat4::from_translation(Vec3::new(0.0, 0.0, -d)),
+        }
+    }
+}
+
+/// Values for the room's dials. Unset named fields read 0. `by_type` overrides the named
+/// fields for a `Dial.Type`, `by_name` (lower-case node name) overrides everything.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InteriorState {
+    /// Depth of the keel in metres.
+    pub depth_m: f32,
+    /// Speed through the water in knots.
+    pub speed_kn: f32,
+    /// Shaft revolutions per minute, port and starboard (negative astern).
+    pub rpm: [f32; 2],
+    /// Rudder angle in degrees, positive to starboard.
+    pub rudder_deg: f32,
+    /// Bow and stern planes angles in degrees.
+    pub planes_deg: [f32; 2],
+    /// Course in degrees.
+    pub course_deg: f32,
+    /// Engine telegraphs, port and starboard, in the data's steps 0..10 (the order of the
+    /// steps is not known from the data; the game maps its orders).
+    pub telegraph: [f32; 2],
+    /// Battery charge 0..1 (also drives both battery dials).
+    pub battery: f32,
+    /// Compressed air (the dial's unit, 0..200).
+    pub compressed_air: f32,
+    /// CO2 level 0..1.
+    pub co2: f32,
+    /// Fuel 0..1.
+    pub fuel: f32,
+    /// Water under the keel in metres.
+    pub under_keel_m: f32,
+    /// Local time of day in hours (0..24).
+    pub clock_hours: f32,
+    /// Torpedo tube switches 1..5 (0 or 1).
+    pub tube_switches: [f32; 5],
+    /// Raw values per `Dial.Type`.
+    pub by_type: HashMap<i32, f32>,
+    /// Raw values per dial node name (lower case).
+    pub by_name: HashMap<String, f32>,
+}
+
+impl InteriorState {
+    /// The value a dial shows, `None` for an [`DialRole::Other`] dial nobody set.
+    pub fn value(&self, dial: &Dial) -> Option<f32> {
+        if let Some(&v) = self.by_name.get(&dial.name.trim().to_lowercase()) {
+            return Some(v);
+        }
+        if let Some(&v) = self.by_type.get(&dial.kind) {
+            return Some(v);
+        }
+        Some(match dial.role {
+            DialRole::Depth => self.depth_m,
+            DialRole::Speed => self.speed_kn,
+            DialRole::RpmPort => self.rpm[0],
+            DialRole::RpmStarboard => self.rpm[1],
+            DialRole::Rudder => self.rudder_deg,
+            DialRole::BowPlanes => self.planes_deg[0],
+            DialRole::SternPlanes => self.planes_deg[1],
+            DialRole::ClockHours => self.clock_hours.rem_euclid(24.0),
+            DialRole::ClockMinutes => self.clock_hours.rem_euclid(1.0) * 60.0,
+            DialRole::Course => self.course_deg,
+            DialRole::Fuel => self.fuel,
+            DialRole::CompressedAir => self.compressed_air,
+            DialRole::BatteryCharge | DialRole::Battery(_) => self.battery,
+            DialRole::Co2 => self.co2,
+            DialRole::Telegraph(i) => self.telegraph[usize::from(i).min(1)],
+            DialRole::EchoSounder(_) => self.under_keel_m,
+            DialRole::TubeSwitch(i) => self.tube_switches[usize::from(i).clamp(1, 5) - 1],
+            DialRole::Other(_) => return None,
+        })
+    }
+}
+
+/// A fixed eye point of a room: a camera of the camera library placed on a dummy node of
+/// the room (`.cam` `CamUserData`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Eye {
+    /// Camera index (`CamUserData.Camera`).
+    pub camera: i32,
+    /// Camera name from the library dummy (`InteriorFore`, `HelmsmanView`, ...).
+    pub name: String,
+    /// The room node it sits on (index into [`Model::nodes`]).
+    pub node: usize,
+    /// Model-space eye transform at rest (the dummy chain of the library applied); the eye
+    /// looks along its local −Z with +Y up.
+    pub transform: Mat4,
+    /// `CameraParams.AngularAngle` in degrees (75 for every interior camera; read as the
+    /// horizontal field of view at 4:3, Likely).
+    pub fov_deg: f32,
+    /// Near and far plane in metres (`ClipDistance`, `FarDistance`; unit Likely).
+    pub clip: Vec2,
+    /// A free-moving camera (`FreeMove`/`FreeMode`) rather than a fixed eye.
+    pub free: bool,
+    /// Yaw limits in degrees about the rest direction (positive = to the left); `None` =
+    /// all round.
+    pub yaw_limits: Option<Vec2>,
+    /// Pitch limits in degrees (positive = up); `None` = ±89.
+    pub pitch_limits: Option<Vec2>,
+    /// Cameras this one leads to (`CameraPositioner.VirtualCameras`), as camera indices.
+    pub links: Vec<i32>,
+}
+
+impl Eye {
+    /// Eye position in model space.
+    pub fn position(&self) -> Vec3 {
+        self.transform.w_axis.truncate()
+    }
+
+    /// Eye orientation in model space.
+    pub fn rotation(&self) -> Quat {
+        let (_, r, _) = self.transform.to_scale_rotation_translation();
+        r.normalize()
+    }
+
+    /// Vertical field of view in radians (the horizontal angle taken at 4:3).
+    pub fn fov_y(&self) -> f32 {
+        let half = (self.fov_deg.clamp(10.0, 150.0) * 0.5).to_radians();
+        2.0 * (half.tan() * 0.75).atan()
+    }
+}
+
+/// A hanging item (`obj_Pendulum`): it keeps hanging along gravity while the hull rolls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pendulum {
+    /// The node (index into [`Model::nodes`]); it hangs from its origin.
+    pub node: usize,
+    /// Distance from the pivot to the centre of the item, metres.
+    pub length_m: f32,
+}
+
+/// A lamp of the room: where a light glow sits (`Halo_*` nodes with a particle glow).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lamp {
+    /// Node index.
+    pub node: usize,
+    /// Model-space position at rest.
+    pub position: Vec3,
+}
+
+/// The room's light (`InteriorLight` on the ambient light node): colours are linear RGB.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoomLight {
+    /// Day light colour.
+    pub day: Vec3,
+    /// Night light colour (red in stock, grey in OAE).
+    pub night: Vec3,
+    /// The light node's intensity (1 in stock, 0.4 in OAE command rooms).
+    pub intensity: f32,
+}
+
+impl Default for RoomLight {
+    fn default() -> Self {
+        let grey = Vec3::splat(srgb_to_linear(180.0 / 255.0));
+        RoomLight {
+            day: grey,
+            night: grey,
+            intensity: 1.0,
+        }
+    }
+}
+
+/// The room's fog (`FogParameters` on the room node); distances in metres (Likely).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoomFog {
+    /// Fog starts here.
+    pub near_m: f32,
+    /// Fog is full here.
+    pub far_m: f32,
+    /// Linear RGB.
+    pub color: Vec3,
+}
+
+/// A loaded room.
+#[derive(Debug, Clone)]
+pub struct Interior {
+    /// Boat type (`"7"`).
+    pub boat: String,
+    /// Which room.
+    pub room: Room,
+    /// The room model, engine frame, shifted by [`Interior::origin`].
+    pub model: Model,
+    /// The point (engine frame, metres, in the original's placement) moved to the origin:
+    /// the first fixed eye. The rooms are modelled far from the original's origin.
+    pub origin: Vec3,
+    /// Fixed eye points, in `.cam` order.
+    pub eyes: Vec<Eye>,
+    /// Moving gauge parts.
+    pub dials: Vec<Dial>,
+    /// Hanging items.
+    pub pendulums: Vec<Pendulum>,
+    /// Lamps (light glows).
+    pub lamps: Vec<Lamp>,
+    /// Parts that turn to face the camera (`LookAt`; indices into [`Model::parts`]).
+    pub billboards: Vec<usize>,
+    /// Room light.
+    pub light: RoomLight,
+    /// Room fog.
+    pub fog: Option<RoomFog>,
+    /// Light flicker patterns (`LightEffect.Categories`): (level, seconds) steps.
+    pub flicker: Vec<Vec<(f32, f32)>>,
+    /// Nodes hidden from some cameras (`HideObj`): node index and camera indices (crew
+    /// sockets of the station the player takes).
+    pub hidden: Vec<(usize, Vec<i32>)>,
+}
+
+impl Interior {
+    /// Loads a room of a boat type through `cache`.
+    pub fn load(
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        boat: &str,
+        room: Room,
+    ) -> Result<Interior, AssetError> {
+        let dat = room_path(boat, room, "dat");
+        let scene = cache.scene(vfs, &dat)?;
+        let mut builder = ModelBuilder::new(vfs, cache);
+        builder.add_file(&dat, Mat4::IDENTITY)?;
+        let index: HashMap<ObjectId, usize> = scene
+            .nodes
+            .iter()
+            .filter_map(|n| builder.node_from(&dat, n.id).map(|i| (n.id, i)))
+            .collect();
+        let node_of = |id: ObjectId| index.get(&id).copied();
+
+        let world = Pose::new(builder.model()).world().to_vec();
+
+        // Controllers of the room file itself: light, fog, flicker, billboards, lamps.
+        let mut light = RoomLight::default();
+        let mut light_seen = false;
+        let mut fog = None;
+        let mut flicker = Vec::new();
+        let mut billboard_nodes = Vec::new();
+        let mut lamps = Vec::new();
+        for c in &scene.controllers {
+            match c.class.as_str() {
+                // The first one: mods merge the radio room, with its own light, into the
+                // command room file.
+                "InteriorLight" if !light_seen => {
+                    light_seen = true;
+                    if let Some(t) = tree_of(c) {
+                        light.day = rgba_linear(t.get("DayLightColor")).unwrap_or(light.day);
+                        light.night = rgba_linear(t.get("NightLightColor")).unwrap_or(light.night);
+                    }
+                    if let Some(node) = scene.node(c.target)
+                        && let NodeKind::Light(l) = &node.kind
+                        && l.intensity.is_finite()
+                    {
+                        light.intensity = l.intensity.max(0.0);
+                    }
+                }
+                "FogParameters" => {
+                    if let Some(t) = tree_of(c) {
+                        let f = |k: &str| t.get(k).and_then(Value::as_f32);
+                        if let (Some(near_m), Some(far_m), Some(color)) = (
+                            f("NearDistance"),
+                            f("FarDistance"),
+                            rgba_linear(t.get("Color")),
+                        ) && far_m > near_m
+                            && fog.is_none()
+                        {
+                            fog = Some(RoomFog {
+                                near_m,
+                                far_m,
+                                color,
+                            });
+                        }
+                    }
+                }
+                "LightEffect" if flicker.is_empty() => {
+                    if let Some(t) = tree_of(c) {
+                        flicker = flicker_patterns(&t);
+                    }
+                }
+                "LookAt" => {
+                    if let Some(n) = node_of(c.target) {
+                        billboard_nodes.push(n);
+                    }
+                }
+                "ParticleGenerator" => {
+                    let is_halo = scene
+                        .name(c.target)
+                        .is_some_and(|n| n.to_ascii_lowercase().starts_with("halo"));
+                    if is_halo
+                        && let Some(n) = node_of(c.target)
+                        && !lamps.iter().any(|l: &Lamp| l.node == n)
+                    {
+                        lamps.push(Lamp {
+                            node: n,
+                            position: world[n].w_axis.truncate(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Dials and pendulums (`.sim`).
+        let mut dials = Vec::new();
+        let mut pendulums = Vec::new();
+        if let Some(sim) = optional_scene(vfs, builder.cache(), &room_path(boat, room, "sim")) {
+            for c in &sim.controllers {
+                let Some(node) = node_of(c.target) else {
+                    continue;
+                };
+                match c.class.as_str() {
+                    "Dial" => {
+                        if let Some(d) =
+                            tree_of(c).and_then(|t| dial_of(&t, node, &scene, c.target))
+                        {
+                            dials.push(d);
+                        }
+                    }
+                    "obj_Pendulum" => {
+                        let length_m = scene
+                            .node(c.target)
+                            .and_then(|n| scene.mesh(n.mesh))
+                            .map(|m| {
+                                let low = m.positions.iter().map(|p| p[1]).fold(0.0f32, f32::min);
+                                -low * frame::UNIT_METRES * 0.5
+                            })
+                            .unwrap_or(0.2)
+                            .max(0.05);
+                        pendulums.push(Pendulum { node, length_m });
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Eyes and hidden nodes (`.cam`), with the camera library.
+        let library = CameraLibrary::load(vfs, builder.cache());
+        let mut eyes = Vec::new();
+        let mut hidden = Vec::new();
+        if let Some(cam) = optional_scene(vfs, builder.cache(), &room_path(boat, room, "cam")) {
+            for c in &cam.controllers {
+                let Some(node) = node_of(c.target) else {
+                    continue;
+                };
+                let Some(t) = tree_of(c) else { continue };
+                match c.class.as_str() {
+                    "CamUserData" => {
+                        if let Some(index) = t.get("Camera").and_then(Value::as_i32) {
+                            eyes.push(library.eye(index, node, world[node]));
+                        }
+                    }
+                    "HideObj" => {
+                        let cams = int_list(t.get("CamerasList"));
+                        hidden.push((node, cams));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut model = builder.finish();
+        model.parts.retain(|p| !is_helper(&p.name));
+        let billboards: Vec<usize> = model
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| billboard_nodes.contains(&p.node))
+            .map(|(i, _)| i)
+            .collect();
+        mark_materials(&mut model, &billboards);
+        // The first fixed eye (the room's main view; mods' merged rooms are long, so the
+        // bounds centre can be far from it), else the centre of the geometry.
+        let origin = eyes
+            .iter()
+            .find(|e| !e.free)
+            .map(Eye::position)
+            .or_else(|| model.bounds().map(|(lo, hi)| (lo + hi) * 0.5))
+            .unwrap_or(Vec3::ZERO);
+        rebase(&mut model, origin);
+        let shift = Mat4::from_translation(-origin);
+        for e in &mut eyes {
+            e.transform = shift * e.transform;
+        }
+        for l in &mut lamps {
+            l.position -= origin;
+        }
+        Ok(Interior {
+            boat: boat.to_string(),
+            room,
+            model,
+            origin,
+            eyes,
+            dials,
+            pendulums,
+            lamps,
+            billboards,
+            light,
+            fog,
+            flicker,
+            hidden,
+        })
+    }
+
+    /// The first eye with this camera index.
+    pub fn eye_by_camera(&self, camera: i32) -> Option<usize> {
+        self.eyes.iter().position(|e| e.camera == camera)
+    }
+
+    /// The eye whose camera name is `name`, else the first whose name contains it
+    /// (case-insensitive).
+    pub fn eye_by_name(&self, name: &str) -> Option<usize> {
+        let name = name.to_lowercase();
+        self.eyes
+            .iter()
+            .position(|e| e.name.to_lowercase() == name)
+            .or_else(|| {
+                self.eyes
+                    .iter()
+                    .position(|e| e.name.to_lowercase().contains(&name))
+            })
+    }
+
+    /// The eye to start in: the room's main view (the forward command room camera, the
+    /// conning tower or the radio room camera: [`MAIN_CAMERAS`]), else the first fixed one.
+    pub fn default_eye(&self) -> Option<usize> {
+        MAIN_CAMERAS
+            .iter()
+            .find_map(|&c| self.eye_by_camera(c))
+            .or_else(|| self.eyes.iter().position(|e| !e.free))
+            .or(if self.eyes.is_empty() { None } else { Some(0) })
+    }
+
+    /// The flicker level of pattern `category` at `t` seconds since it started (1.0 when
+    /// there is no such pattern or it has finished; patterns do not loop).
+    pub fn flicker_level(&self, category: usize, t: f32) -> f32 {
+        let Some(steps) = self.flicker.get(category) else {
+            return 1.0;
+        };
+        let mut at = 0.0;
+        for &(level, duration) in steps {
+            at += duration.max(0.0);
+            if t < at {
+                return level;
+            }
+        }
+        1.0
+    }
+}
+
+/// The hull's attitude, for tilting the room and swinging pendulums.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HullAttitude {
+    /// Roll in radians, positive = heeling to starboard.
+    pub roll: f32,
+    /// Pitch in radians, positive = bow up.
+    pub pitch: f32,
+}
+
+impl HullAttitude {
+    /// The room-to-world rotation (engine frame: bow −Z, starboard +X).
+    pub fn rotation(self) -> Quat {
+        Quat::from_rotation_x(self.pitch) * Quat::from_rotation_z(-self.roll)
+    }
+}
+
+/// Damping ratio of the hanging items (our choice: they swing a few times and settle).
+const PENDULUM_DAMPING: f32 = 0.08;
+/// Longest pendulum step (s); longer frames are split.
+const PENDULUM_STEP: f32 = 1.0 / 120.0;
+
+/// Swing state of one pendulum: small rotation angles about the room's X and Z axes.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Swing {
+    angle: Vec2,
+    rate: Vec2,
+}
+
+/// A room posed for one frame: dials set from an [`InteriorState`], pendulums swinging.
+#[derive(Debug, Clone)]
+pub struct InteriorPose {
+    pose: Pose,
+    rest_local: Vec<Mat4>,
+    rest_world: Vec<Mat4>,
+    swings: Vec<Swing>,
+}
+
+impl InteriorPose {
+    /// The room at rest.
+    pub fn new(interior: &Interior) -> Self {
+        let pose = Pose::new(&interior.model);
+        InteriorPose {
+            rest_local: interior.model.nodes.iter().map(|n| n.local).collect(),
+            rest_world: pose.world().to_vec(),
+            pose,
+            swings: vec![Swing::default(); interior.pendulums.len()],
+        }
+    }
+
+    /// Sets the dials from `state`, advances the pendulums by `dt` seconds under `hull`
+    /// and composes the node transforms.
+    pub fn update(
+        &mut self,
+        interior: &Interior,
+        state: &InteriorState,
+        hull: HullAttitude,
+        dt: f32,
+    ) {
+        for d in &interior.dials {
+            let Some(&rest) = self.rest_local.get(d.node) else {
+                continue;
+            };
+            let local = match state.value(d) {
+                Some(v) => d.local_for(rest, v),
+                None => rest,
+            };
+            self.pose.set_local(d.node, local);
+        }
+        // Gravity in the room frame, and the swing that would hang along it.
+        let down = hull.rotation().inverse() * Vec3::NEG_Y;
+        let target = Quat::from_rotation_arc(Vec3::NEG_Y, down).to_scaled_axis();
+        let target = Vec2::new(target.x, target.z);
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 0.5)
+        } else {
+            0.0
+        };
+        let steps = (dt / PENDULUM_STEP).ceil().max(1.0);
+        let h = dt / steps;
+        for (p, s) in interior.pendulums.iter().zip(&mut self.swings) {
+            let omega = (9.81 / p.length_m).sqrt();
+            for _ in 0..steps as u32 {
+                let accel =
+                    -omega * omega * (s.angle - target) - 2.0 * PENDULUM_DAMPING * omega * s.rate;
+                s.rate += accel * h;
+                s.angle += s.rate * h;
+            }
+            let (Some(&world), Some(&local)) =
+                (self.rest_world.get(p.node), self.rest_local.get(p.node))
+            else {
+                continue;
+            };
+            let pivot = world.w_axis.truncate();
+            let swing = Quat::from_scaled_axis(Vec3::new(s.angle.x, 0.0, s.angle.y));
+            let moved = Mat4::from_translation(pivot)
+                * Mat4::from_quat(swing)
+                * Mat4::from_translation(-pivot)
+                * world;
+            // Parent at rest (pendulums hang from fixed room nodes).
+            let parent = world * local.inverse();
+            self.pose.set_local(p.node, parent.inverse() * moved);
+        }
+        self.pose.compose(&interior.model);
+    }
+
+    /// Model-space transform of every node.
+    pub fn world(&self) -> &[Mat4] {
+        self.pose.world()
+    }
+
+    /// Model-space transform of each part, in [`Model::parts`] order.
+    pub fn part_transforms<'a>(&'a self, model: &'a Model) -> impl Iterator<Item = Mat4> + 'a {
+        self.pose.part_transforms(model)
+    }
+}
+
+/// The camera library (`Cameras.dat`): camera index → dummy chain and parameters.
+#[derive(Debug, Default)]
+struct CameraLibrary {
+    cameras: HashMap<i32, LibraryCamera>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct LibraryCamera {
+    name: String,
+    chain: Mat4,
+    fov_deg: Option<f32>,
+    clip: Option<Vec2>,
+    free: bool,
+    yaw: Option<Vec2>,
+    pitch: Option<Vec2>,
+    links: Vec<i32>,
+}
+
+impl CameraLibrary {
+    fn load(vfs: &Vfs, cache: &mut AssetCache) -> CameraLibrary {
+        let Some(scene) = optional_scene(vfs, cache, CAMERA_LIBRARY) else {
+            return CameraLibrary::default();
+        };
+        let mut index_of: HashMap<ObjectId, i32> = HashMap::new();
+        for c in scene
+            .controllers
+            .iter()
+            .filter(|c| c.class == "CamUserData")
+        {
+            if let Some(i) = tree_of(c).and_then(|t| t.get("Camera").and_then(Value::as_i32)) {
+                index_of.entry(c.target).or_insert(i);
+            }
+        }
+        let mut cameras = HashMap::new();
+        for (&root, &index) in &index_of {
+            cameras
+                .entry(index)
+                .or_insert_with(|| library_camera(&scene, root, &index_of));
+        }
+        CameraLibrary { cameras }
+    }
+
+    fn eye(&self, camera: i32, node: usize, node_world: Mat4) -> Eye {
+        let c = self.cameras.get(&camera).cloned().unwrap_or_default();
+        Eye {
+            camera,
+            name: if c.name.is_empty() {
+                format!("camera {camera}")
+            } else {
+                c.name
+            },
+            node,
+            transform: node_world * c.chain,
+            fov_deg: c.fov_deg.unwrap_or(75.0),
+            clip: c.clip.unwrap_or(Vec2::new(0.1, 20.0)),
+            free: c.free,
+            yaw_limits: c.yaw,
+            pitch_limits: c.pitch,
+            links: c.links,
+        }
+    }
+}
+
+/// A library camera: the dummy, its single-child chain and their controllers.
+fn library_camera(
+    scene: &Scene,
+    root: ObjectId,
+    index_of: &HashMap<ObjectId, i32>,
+) -> LibraryCamera {
+    let mut cam = LibraryCamera {
+        name: scene
+            .name(root)
+            .unwrap_or("")
+            .trim_start_matches('_')
+            .trim_start_matches("Dummy_Cam_")
+            .to_string(),
+        chain: Mat4::IDENTITY,
+        ..LibraryCamera::default()
+    };
+    let mut id = root;
+    for _ in 0..8 {
+        let Some(node) = scene.node(id) else { break };
+        cam.chain *= frame::local_transform(node.translation, node.rotation);
+        for c in scene.controllers_of(id) {
+            let Some(t) = tree_of(c) else { continue };
+            match c.class.as_str() {
+                "CameraParams" => {
+                    let f = |k: &str| t.get(k).and_then(Value::as_f32);
+                    cam.fov_deg = cam.fov_deg.or(f("AngularAngle").filter(|a| *a > 1.0));
+                    if let (Some(near), Some(far)) = (f("ClipDistance"), f("FarDistance"))
+                        && near > 0.0
+                        && far > near
+                    {
+                        cam.clip.get_or_insert(Vec2::new(near, far));
+                    }
+                    if t.get("FreeMode").and_then(Value::as_bool) == Some(true) {
+                        cam.free = true;
+                    }
+                }
+                "FreeMove" => cam.free = true,
+                "AxisRotation" => {
+                    let range = range_of(&t, "Angles");
+                    match t.get("Axe").and_then(Value::as_i32) {
+                        Some(0) => cam.pitch = cam.pitch.or(range),
+                        Some(1) => cam.yaw = cam.yaw.or(range),
+                        _ => {}
+                    }
+                }
+                "RestrictedRotation" => {
+                    cam.yaw = cam.yaw.or(range_of(&t, "Azimunth"));
+                    cam.pitch = cam.pitch.or(range_of(&t, "Elevation"));
+                }
+                "CameraPositioner" => {
+                    if let Some(items) = t.get("VirtualCameras").and_then(Value::as_array) {
+                        cam.links.extend(items.iter().filter_map(|v| {
+                            v.get("Object")
+                                .and_then(Value::as_id)
+                                .and_then(|o| index_of.get(&o).copied())
+                        }));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut children = scene.children(id);
+        match (children.next(), children.next()) {
+            (Some(child), None) => id = child.id,
+            _ => break,
+        }
+    }
+    // A full turn means no limit.
+    cam.yaw = cam.yaw.filter(|r| r.y - r.x < 359.0);
+    cam
+}
+
+/// `Min`/`Max` of a struct property as degrees; `None` when both are 0 (no limit).
+fn range_of(t: &PropertyTree, key: &str) -> Option<Vec2> {
+    let v = t.get(key)?;
+    let f = |k: &str| v.get(k).and_then(Value::as_f32);
+    let (lo, hi) = (f("Min")?, f("Max")?);
+    (lo != 0.0 || hi != 0.0).then_some(Vec2::new(lo.min(hi), lo.max(hi)))
+}
+
+fn dial_of(t: &PropertyTree, node: usize, scene: &Scene, id: ObjectId) -> Option<Dial> {
+    let kind = t.get("Type").and_then(Value::as_i32)?;
+    let pair = |k: &str| {
+        t.get(k)
+            .and_then(Value::as_vec2)
+            .map(|[a, b]| Vec2::new(a, b))
+    };
+    let motion = match t.get("Display").and_then(Value::as_i32) {
+        Some(1) => DialMotion::Slide,
+        _ => DialMotion::Rotate,
+    };
+    let mut display = pair("DispVal")?;
+    if motion == DialMotion::Slide {
+        display *= frame::UNIT_METRES;
+    }
+    Some(Dial {
+        node,
+        name: scene.name(id).unwrap_or("").trim().to_string(),
+        kind,
+        role: DialRole::from_type(kind),
+        motion,
+        display,
+        real: pair("RealVal")?,
+        log_factor: t.get("LogFactor").and_then(Value::as_f32).unwrap_or(0.0),
+        command: t
+            .get("Command")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+    })
+}
+
+fn flicker_patterns(t: &PropertyTree) -> Vec<Vec<(f32, f32)>> {
+    let Some(categories) = t.get("Categories").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    categories
+        .iter()
+        .filter_map(Value::as_array)
+        .map(|keys| {
+            keys.iter()
+                .filter_map(|k| {
+                    Some((
+                        k.get("Value").and_then(Value::as_f32)?,
+                        k.get("Time").and_then(Value::as_f32)?,
+                    ))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn int_list(v: Option<&Value>) -> Vec<i32> {
+    v.and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_i32).collect())
+        .unwrap_or_default()
+}
+
+fn tree_of(c: &opensh_formats::scene::Controller) -> Option<PropertyTree> {
+    match controllers::decode(c).ok()? {
+        controllers::ControllerBody::Tree(t) => Some(t),
+        _ => None,
+    }
+}
+
+/// An `rgba` colour as linear RGB (the bytes read as sRGB).
+fn rgba_linear(v: Option<&Value>) -> Option<Vec3> {
+    let [r, g, b, _] = v?.as_rgba()?.components();
+    let c = |x: u8| srgb_to_linear(f32::from(x) / 255.0);
+    Some(Vec3::new(c(r), c(g), c(b)))
+}
+
+/// A scene file that may be missing or empty (mods): `None` instead of an error.
+fn optional_scene(vfs: &Vfs, cache: &mut AssetCache, path: &str) -> Option<std::sync::Arc<Scene>> {
+    if vfs.entry(path).is_none_or(|e| e.size == 0) {
+        return None;
+    }
+    match cache.scene(vfs, path) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            tracing::warn!("{path}: {e}");
+            None
+        }
+    }
+}
+
+/// Interior materials: glass and glows with an alpha texture and a blend field of 5 or 9
+/// blend (`interior.md`, "Materials"); billboard glows and untextured lamp glass glow.
+fn mark_materials(model: &mut Model, billboards: &[usize]) {
+    let glow: Vec<usize> = billboards
+        .iter()
+        .filter_map(|&p| model.parts.get(p))
+        .flat_map(|p| p.mesh.submeshes.iter().map(|s| s.material))
+        .collect();
+    for (i, m) in model.materials.iter_mut().enumerate() {
+        let blend = (m.texture_flags >> 8) & 0xF;
+        let has_alpha = m.texture_flags & 1 != 0;
+        if m.base_texture.is_some() && has_alpha && matches!(blend, 5 | 9) {
+            m.alpha = AlphaMode::Blend;
+        }
+        if glow.contains(&i) {
+            m.emissive = Vec3::splat(GLOW_EMISSIVE);
+        } else if m.base_texture.is_none() && m.name.to_ascii_lowercase().contains("lamp") {
+            m.emissive = Vec3::splat(LAMP_GLASS_EMISSIVE);
+        }
+    }
+}
+
+/// Emissive strength of light glows (relative to the room light; our choice).
+const GLOW_EMISSIVE: f32 = 2.0;
+/// Emissive strength of lamp glass (our choice).
+const LAMP_GLASS_EMISSIVE: f32 = 1.5;
+
+/// Helper meshes of the mods' rooms that are not drawn: mouse pick volumes
+/// (`Dummy_Pick_*`) and proxies (`Proxy_*`), untextured pure green in the data.
+fn is_helper(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    n.contains("pick") || n.starts_with("proxy") || n.starts_with("dummy") || n.starts_with("dmy")
+}
+
+/// Moves every root, part and mount point by `-origin`.
+fn rebase(model: &mut Model, origin: Vec3) {
+    let shift = Mat4::from_translation(-origin);
+    for n in model.nodes.iter_mut().filter(|n| n.parent.is_none()) {
+        n.local = shift * n.local;
+    }
+    for p in &mut model.parts {
+        p.transform = shift * p.transform;
+    }
+    for m in &mut model.mount_points {
+        m.transform = shift * m.transform;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dial(motion: DialMotion, display: [f32; 2], real: [f32; 2]) -> Dial {
+        Dial {
+            node: 0,
+            name: "ac_test".into(),
+            kind: 0,
+            role: DialRole::Depth,
+            motion,
+            display: Vec2::from(display),
+            real: Vec2::from(real),
+            log_factor: 0.0,
+            command: String::new(),
+        }
+    }
+
+    #[test]
+    fn dial_maps_and_clamps() {
+        let d = dial(DialMotion::Rotate, [-130.0, 130.0], [0.0, 25.0]);
+        assert_eq!(d.display_for(0.0), -130.0);
+        assert_eq!(d.display_for(25.0), 130.0);
+        assert!((d.display_for(12.5)).abs() < 1e-4);
+        assert_eq!(d.display_for(100.0), 130.0, "clamped");
+        // A backwards real range (rudder 35..-35).
+        let r = dial(DialMotion::Rotate, [-95.0, 95.0], [35.0, -35.0]);
+        assert_eq!(r.display_for(35.0), -95.0);
+        assert_eq!(r.display_for(-35.0), 95.0);
+    }
+
+    #[test]
+    fn full_turn_dials_wrap() {
+        let minutes = dial(DialMotion::Rotate, [0.0, 360.0], [0.0, 60.0]);
+        assert!((minutes.display_for(75.0) - 90.0).abs() < 1e-3);
+        let hours = dial(DialMotion::Rotate, [0.0, 720.0], [0.0, 24.0]);
+        assert!((hours.display_for(18.0) - 540.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn rotate_is_clockwise_from_the_face_and_slide_moves_along_z() {
+        let d = dial(DialMotion::Rotate, [0.0, 90.0], [0.0, 1.0]);
+        // Seen from +X with +Y up, engine −Z (the needle at rest, original +Z) is to the
+        // right; a clockwise quarter turn takes it down to −Y.
+        let tip = d
+            .local_for(Mat4::IDENTITY, 1.0)
+            .transform_vector3(Vec3::NEG_Z);
+        assert!((tip - Vec3::NEG_Y).length() < 1e-5, "{tip}");
+        let s = dial(DialMotion::Slide, [0.0, -0.78], [-30.0, 30.0]);
+        let p = s
+            .local_for(Mat4::IDENTITY, 30.0)
+            .transform_point3(Vec3::ZERO);
+        assert!((p - Vec3::new(0.0, 0.0, 0.78)).length() < 1e-5);
+    }
+
+    #[test]
+    fn state_values_by_role_type_and_name() {
+        let mut s = InteriorState {
+            depth_m: 4.0,
+            clock_hours: 10.25,
+            ..Default::default()
+        };
+        let mut d = dial(DialMotion::Rotate, [0.0, 360.0], [0.0, 60.0]);
+        assert_eq!(s.value(&d), Some(4.0));
+        d.role = DialRole::ClockMinutes;
+        assert_eq!(s.value(&d), Some(15.0));
+        d.role = DialRole::Other(26);
+        d.kind = 26;
+        assert_eq!(s.value(&d), None);
+        s.by_type.insert(26, 3000.0);
+        assert_eq!(s.value(&d), Some(3000.0));
+        s.by_name.insert("ac_test".into(), 1.0);
+        assert_eq!(s.value(&d), Some(1.0));
+    }
+
+    #[test]
+    fn roles_and_rooms() {
+        assert_eq!(DialRole::from_type(0), DialRole::Depth);
+        assert_eq!(DialRole::from_type(44), DialRole::Telegraph(1));
+        assert_eq!(DialRole::from_type(50), DialRole::TubeSwitch(3));
+        assert_eq!(DialRole::from_type(26), DialRole::Other(26));
+        assert_eq!(Room::parse("RR"), Some(Room::Radio));
+        assert_eq!(
+            room_path("7", Room::Command, "dat"),
+            format!("data/Interior/{FOLDER_PREFIX}7/{FOLDER_PREFIX}7_CR.dat")
+        );
+    }
+
+    #[test]
+    fn hull_attitude_signs() {
+        let starboard_down = HullAttitude {
+            roll: 0.2,
+            pitch: 0.0,
+        }
+        .rotation()
+            * Vec3::X;
+        assert!(starboard_down.y < 0.0);
+        let bow_up = HullAttitude {
+            roll: 0.0,
+            pitch: 0.2,
+        }
+        .rotation()
+            * Vec3::NEG_Z;
+        assert!(bow_up.y > 0.0);
+    }
+
+    fn empty() -> Interior {
+        Interior {
+            boat: "7".into(),
+            room: Room::Command,
+            model: Model::default(),
+            origin: Vec3::ZERO,
+            eyes: Vec::new(),
+            dials: Vec::new(),
+            pendulums: Vec::new(),
+            lamps: Vec::new(),
+            billboards: Vec::new(),
+            light: RoomLight::default(),
+            fog: None,
+            flicker: Vec::new(),
+            hidden: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn flicker_steps() {
+        let i = Interior {
+            flicker: vec![vec![(0.1, 0.5), (2.0, 0.5)]],
+            ..empty()
+        };
+        assert_eq!(i.flicker_level(0, 0.2), 0.1);
+        assert_eq!(i.flicker_level(0, 0.7), 2.0);
+        assert_eq!(i.flicker_level(0, 5.0), 1.0);
+        assert_eq!(i.flicker_level(3, 0.0), 1.0);
+    }
+
+    #[test]
+    fn pendulum_settles_along_gravity() {
+        let model = Model {
+            nodes: vec![crate::model::ModelNode {
+                name: "salam".into(),
+                parent: None,
+                local: Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0)),
+            }],
+            ..Model::default()
+        };
+        let i = Interior {
+            pendulums: vec![Pendulum {
+                node: 0,
+                length_m: 0.3,
+            }],
+            model,
+            ..empty()
+        };
+        let mut pose = InteriorPose::new(&i);
+        let hull = HullAttitude {
+            roll: 0.3,
+            pitch: 0.0,
+        };
+        for _ in 0..600 {
+            pose.update(&i, &InteriorState::default(), hull, 1.0 / 60.0);
+        }
+        // In the world (room tilted by the hull) the item hangs straight down.
+        let hang = pose.world()[0].transform_vector3(Vec3::NEG_Y);
+        let world_hang = hull.rotation() * hang;
+        assert!((world_hang - Vec3::NEG_Y).length() < 0.02, "{world_hang}");
+        // The pivot stays put.
+        let pivot = pose.world()[0].w_axis.truncate();
+        assert!((pivot - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-4);
+    }
+}

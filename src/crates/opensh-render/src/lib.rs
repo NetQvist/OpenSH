@@ -14,6 +14,7 @@
 //! | [`terrain`] | Terrain height tiles ([`TerrainTileDesc`]), ground textures ([`TerrainLook`]), draw list ([`TerrainFrame`]) |
 //! | [`effects`] | Wakes, explosions, water columns, smoke and fire ([`EffectsFrame`]) |
 //! | [`combat`] | Gunfire and air combat: muzzle flashes, tracers, splashes, flak, falling bombs, propeller discs, crashes ([`CombatFrame`]) |
+//! | [`interior`] | Submarine interiors: interior frames ([`InteriorFrame`]), the room adapter ([`InteriorView`]) and look-around ([`InteriorCamera`]) |
 //! | [`sinking`] | Damaged, burning and sinking ships: hull halves, fire light, foam, bubbles, oil, debris ([`ShipsFrame`]) |
 //! | [`weather`] | Fog, clouds, rain and snow ([`Weather`]), moon and stars ([`NightSky`]), mission weather mapping |
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
@@ -58,6 +59,7 @@ pub mod effects;
 pub mod exposure;
 pub mod handle;
 pub mod import;
+pub mod interior;
 pub mod mipmap;
 pub mod ocean;
 pub mod overlay;
@@ -85,6 +87,10 @@ pub use effects::{
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
+pub use interior::{
+    InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
+    InteriorView, PreparedInterior,
+};
 pub use ocean::{OceanCascade, OceanFrame, OceanInputError, OceanSettings};
 pub use renderer::{
     DrawInstance, FrameDesc, FrameStats, MAX_OUTPUT_SIZE, MaterialHandle, MaterialKind, MeshHandle,

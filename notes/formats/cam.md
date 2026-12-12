@@ -41,6 +41,8 @@ Wrapper: embedded `AxisRotation` (see controllers.md) plus `InstaceOccurence`.
 
 #### `CamUserData`
 
+The `Camera` index selects a camera dummy chain of `data/Library/Cameras.dat` (field of view, look limits, neighbours): [interior.md](interior.md#cameras).
+
 `Camera` (i32 0..27) camera-slot index; the `CamerasList` entries of `Focusable3DObj`/`HideObj` in the same file are a subset of these in 62 of 71 files that have both (indices 0 and 4 used without definition, Likely global views).
 
 531 bodies.

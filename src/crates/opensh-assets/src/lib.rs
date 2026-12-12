@@ -3,16 +3,20 @@
 //! This is the single place where the original's conventions are converted to the engine's
 //! (ADR 0011): coordinate frame and units ([`frame`]), meshes with normals and UV sets
 //! ([`model`]), texture lookup and decoding ([`textures`]), unit assembly with mounted
-//! equipment ([`unit`]), and keyframe animation clips and poses ([`anim`]). Output types are engine-neutral; the renderer consumes them through
+//! equipment ([`unit`]), submarine interiors ([`interior`]), and keyframe animation clips and poses ([`anim`]). Output types are engine-neutral; the renderer consumes them through
 //! its own scene description.
 
 pub mod anim;
 pub mod frame;
+pub mod interior;
 pub mod model;
 pub mod textures;
 pub mod unit;
 
 pub use anim::{Clip, ClipBinding, Pose};
+pub use interior::{
+    Dial, DialMotion, DialRole, Eye, HullAttitude, Interior, InteriorPose, InteriorState, Room,
+};
 pub use model::{
     AlphaMode, AssetCache, Funnel, MaterialAsset, MeshAsset, Model, ModelBuilder, ModelNode,
     MountPoint, Part, Submesh,
