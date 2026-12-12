@@ -109,8 +109,8 @@ A 1920x1080 page renders in 0.2–1 s (release, first use loads and mips the tex
   edit boxes, word wrap and scrolling, the main-menu ticker, `|` line breaks, printf
   placeholders, modal groups hidden at start, the message box.
 - Not yet: movies (blank), boat-type sheets on the crew/damage cutaway, the
-  logarithmic dial, credits text (`credits.crd` not decoded), career/academy/museum/
-  multiplayer logic (pages shown as stubs).
+  logarithmic dial, credits text (`credits.crd` not decoded), museum/multiplayer logic
+  (pages shown as stubs), saved careers and the career office screens, academy exams.
 
 ## Runtime state (`state`)
 `UiState` holds everything the data does not: `set_visible`, `set_enabled`,
@@ -145,9 +145,28 @@ class from its configuration year to the mission year (ours), "Realism N%", Star
 `Realism` (17 switches, presets after "Are you sure?", percentage, descriptions on
 hover, Accept), `Options` (three language selectors) → `Video` (check boxes, particle
 slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB), `Credits` (blank),
-`Stub` pages for career, academy, museum, multiplayer. `Action`s: `StartMission(
-MissionLaunch{mission, boat, realism})`, `ResumeGame`, `SettingsChanged(Settings)`,
-`Quit`, `Entered(name)`, `NotAvailable(name)`.
+`Stub` pages for museum and multiplayer.
+
+`screens::academy`: `AcademyMenu` (`Page NavalAcademy`: the player's name, the five
+course buttons, strings 1350–1354) → `AcademyCourse` (`Page Academy`: course title,
+Training/Exam radio pair, the course manual `NavalAcademyManual_<en|ge|fr>.log` in pages
+of a heading and up to two paragraphs with Prev/Next, "Results: No exam yet", Start →
+`StartMission` with the course's `.mis` from
+`data/NavalAcademy/<course>/<language>/<title>/`; View Tutorial → `NotAvailable`).
+`screens::career`: `CareerMenu` (`Page career new`: NEW CAREER; CONTINUE and SAVED
+CAREERS → `NotAvailable("saved careers")`) → `NewCareer` (`Page career main`: year and
+flotilla selectors from `data/Cfg/Flotilla.cfg`, their history texts (strings 260+ and
+270+); the name box, difficulty and map markers hidden) → `PatrolStartPage` (`Page
+Campaign`: the orders text from template string 46 — boat type, departure point in
+degrees and minutes, heading, grid, base — realism and Change Realism; Start →
+`StartCareer(CareerLaunch{start, realism})`). `career::load_starts(vfs)` lists every
+flotilla's dated entries as `CareerStart` (year, month, boat class `SSType<version>` from
+`Basic.cfg`, base, departure point in mission metres, heading, first grid of the pool,
+renown).
+
+`Action`s: `StartMission(MissionLaunch{mission, boat, realism})`,
+`StartCareer(CareerLaunch)`, `ResumeGame`, `SettingsChanged(Settings)`, `Quit`,
+`Entered(name)`, `NotAvailable(name)`.
 
 The game creates `FrontEndData { settings, realism, missions, game_running }`
 (`settings::RealismModel` from `opensh_sim::realism::RealismSettings` presets and

@@ -400,6 +400,14 @@ corvette, aircraft, interior panels) and comparing with the user's museum screen
   in harbour files fit the same scale.
 - **Waterline at y = 0** for ships and boats (draft ≈ −min y × 10, median ratio 1.04).
   Interiors are modelled far above the origin (e.g. a control room around y ≈ 300).
+- **Propeller nodes** (Likely; 103 nodes of the stock boats and ships, OpenSH
+  `tests/real_propellers.rs`): the node's origin is the screw's hub and its local Z the
+  shaft line; the node's mesh includes the shaft, so its bounds centre lies up to ~3 m
+  forward of the hub. Twin-screw boats' shafts are toed out about 3° (node Z ≈ ±0.052 in
+  X). Some ships' propeller nodes face aft (local Z pointing astern) and hang under a
+  bracket node `…sup_propellerL/R` that has no screw geometry of its own. Names vary in
+  case and spacing: `…_propeller_L`, `…_PROPELLER R`, `…_PROPELLER  R   ` (inner and
+  trailing spaces).
 
 ### Node transform (Confirmed)
 Each node maps its local coordinates to its parent's: `p_parent = R · p_local + t`, with

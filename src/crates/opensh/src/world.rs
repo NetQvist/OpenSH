@@ -162,51 +162,156 @@ fn uzo_eye(model: &Model) -> Option<Vec3> {
         .map(|(min, max)| Vec3::new(0.5 * (min.x + max.x), max.y + 0.1, max.z + 0.3))
 }
 
-/// A propeller of a model: its instances in the uploaded scene and the hub it turns about.
+/// A propeller of a model: its instances in the uploaded scene and the hub and shaft it
+/// turns about.
 #[derive(Debug, Clone, PartialEq)]
 struct Propeller {
     instances: Range<usize>,
-    /// Hub (model space): the centre of the propeller's geometry.
+    /// Hub (model space).
     hub: Vec3,
-    /// Blade length (m): half the larger extent across the shaft.
+    /// Shaft axis (model space, unit, pointing aft).
+    axis: Vec3,
+    /// Blade length (m).
     radius: f32,
     /// +1 or −1: the port screw of a twin-screw ship turns the other way.
     sense: f32,
 }
 
-/// Propeller parts of a model: parts under a node whose name contains `propeller` (the
-/// stock models' screws, e.g. `…_propeller_L`/`_R`; `aud_…` sound anchors have no parts)
-/// or `helix` (aircraft: the drawn blur disc `…fake_helix…`; the hidden blades are not
-/// built).
-fn propellers(model: &Model, parts: &[Range<usize>]) -> Vec<Propeller> {
+/// A propeller node's turning geometry in model space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PropellerAxis {
+    /// Node index.
+    pub node: usize,
+    /// Hub: the node's origin (the stock screws are pivoted at their hub), else the centroid
+    /// of its vertices.
+    pub hub: Vec3,
+    /// Shaft axis: the node's Z axis, pointing aft (+Z); the stock boats' shafts are toed
+    /// out by about 3°, some ships' inclined by about 3.6°. Aircraft (`helix`): model Z.
+    pub axis: Vec3,
+    /// Blade radius (m): the farthest vertex from the shaft line.
+    pub radius: f32,
+    /// +1 / −1 (port screw `…_l` / `… l` / `…_L0…`: −1).
+    pub sense: f32,
+    /// The centre of the node's bounding box (the pivot OpenSH used before; it lies off
+    /// the hub because the node includes the shaft and the blades are not symmetric).
+    pub bounds_centre: Vec3,
+}
+
+/// A node name for matching: lower case, trimmed, spaces as `_`.
+fn propeller_name(name: &str) -> String {
+    name.trim().to_ascii_lowercase().replace(' ', "_")
+}
+
+fn is_propeller_node(name: &str) -> bool {
+    (name.contains("propeller") || name.contains("helix")) && !name.starts_with("aud_")
+}
+
+/// The propeller nodes of a model with their hub and shaft axis: nodes whose name contains
+/// `propeller` (the stock screws, e.g. `…_propeller_L`/`_R`, `…_PROPELLER L`; `aud_…`
+/// sound anchors excluded) or `helix` (aircraft: the drawn blur disc `…fake_helix…`).
+/// A matching node with a matching node below it (a shaft bracket such as
+/// `…_sup_propellerL` holding `…_propeller_L`) is not a screw and is skipped.
+pub fn propeller_axes(model: &Model) -> Vec<PropellerAxis> {
+    let names: Vec<String> = model
+        .nodes
+        .iter()
+        .map(|n| propeller_name(&n.name))
+        .collect();
+    let matching: Vec<usize> = (0..model.nodes.len())
+        .filter(|&i| is_propeller_node(&names[i]))
+        .collect();
     let mut out = Vec::new();
-    for (i, node) in model.nodes.iter().enumerate() {
-        let name = node.name.to_ascii_lowercase();
-        if !(name.contains("propeller") || name.contains("helix")) || name.starts_with("aud_") {
+    for &i in &matching {
+        if matching
+            .iter()
+            .any(|&j| j != i && model.is_descendant(j, i))
+        {
             continue;
         }
         let Some((min, max)) = model.subtree_bounds(i) else {
             continue;
         };
-        let hub = 0.5 * (min + max);
-        let radius = 0.5 * (max.x - min.x).max(max.y - min.y);
+        let name = &names[i];
+        let mut pts: Vec<Vec3> = Vec::new();
+        let mut own: Option<Mat4> = None;
+        for p in model
+            .parts
+            .iter()
+            .filter(|p| model.is_descendant(p.node, i))
+        {
+            if p.node == i {
+                own = Some(p.transform);
+            }
+            pts.extend(
+                p.mesh
+                    .positions
+                    .iter()
+                    .map(|&v| p.transform.transform_point3(v)),
+            );
+        }
+        if pts.is_empty() {
+            continue;
+        }
+        let centroid = pts.iter().copied().sum::<Vec3>() / pts.len() as f32;
+        let aircraft = name.contains("helix");
+        let (hub, axis) = match own {
+            Some(m) if !aircraft => {
+                let z = m.z_axis.truncate().normalize_or_zero();
+                let z = if z == Vec3::ZERO {
+                    Vec3::Z
+                } else if z.z < 0.0 {
+                    -z
+                } else {
+                    z
+                };
+                (m.w_axis.truncate(), z)
+            }
+            _ if aircraft => (0.5 * (min + max), Vec3::Z),
+            _ => (centroid, Vec3::Z),
+        };
+        let radius = pts
+            .iter()
+            .map(|p| (*p - hub).reject_from_normalized(axis).length())
+            .fold(0.0, f32::max);
         let sense = if name.ends_with("_l") || name.contains("_l0") {
             -1.0
         } else {
             1.0
         };
+        out.push(PropellerAxis {
+            node: i,
+            hub,
+            axis,
+            radius,
+            sense,
+            bounds_centre: 0.5 * (min + max),
+        });
+    }
+    out
+}
+
+/// Propeller parts of a model ([`propeller_axes`]) with their scene instances.
+fn propellers(model: &Model, parts: &[Range<usize>]) -> Vec<Propeller> {
+    let mut out = Vec::new();
+    for a in propeller_axes(model) {
         for (p, range) in model.parts.iter().zip(parts) {
-            if model.is_descendant(p.node, i) && !range.is_empty() {
+            if model.is_descendant(p.node, a.node) && !range.is_empty() {
                 out.push(Propeller {
                     instances: range.clone(),
-                    hub,
-                    radius,
-                    sense,
+                    hub: a.hub,
+                    axis: a.axis,
+                    radius: a.radius,
+                    sense: a.sense,
                 });
             }
         }
     }
     out
+}
+
+/// The turn of a propeller by `angle` (radians) about its shaft through the hub.
+fn propeller_spin(hub: Vec3, axis: Vec3, angle: f32) -> Mat4 {
+    Mat4::from_translation(hub) * Mat4::from_axis_angle(axis, angle) * Mat4::from_translation(-hub)
 }
 
 /// What a scene instance is to a sinking ship.
@@ -241,10 +346,22 @@ struct BuiltModel {
     sink: SinkModel,
 }
 
-/// Shaft angles of every unit's propellers, advanced with simulation time.
+/// Screw load at a steady speed (0..1, the renderer's wash scale).
+pub const SCREW_LOAD_STEADY: f32 = 0.3;
+/// Acceleration (m/s²) that drives the screw load to 1. *Our choice*.
+const SCREW_LOAD_ACCEL: f64 = 0.15;
+/// Seconds over which a raised load falls back. *Our choice*.
+const SCREW_LOAD_DECAY: f64 = 4.0;
+/// Screws farther than this from the camera get no wash (m). *Our choice*.
+const SCREW_WASH_RANGE: f64 = 1500.0;
+
+/// Shaft angles of every unit's propellers, advanced with simulation time, and how hard
+/// each unit's screws work (from its acceleration).
 #[derive(Debug, Clone, Default)]
 pub struct PropellerPhases {
     angles: HashMap<UnitId, f64>,
+    /// Last speed (m/s) and the screw load.
+    loads: HashMap<UnitId, (f64, f32)>,
 }
 
 impl PropellerPhases {
@@ -278,7 +395,24 @@ impl PropellerPhases {
                 let a = self.angles.entry(u.id).or_insert(0.0);
                 *a = (*a + turns * std::f64::consts::TAU).rem_euclid(std::f64::consts::TAU);
             }
+            // Load: steady 0.3, raised at once by acceleration or deceleration, falling
+            // back over a few seconds (an order change works the screws hard).
+            let (last, load) = self
+                .loads
+                .entry(u.id)
+                .or_insert((u.speed, SCREW_LOAD_STEADY));
+            let accel = ((u.speed - *last) / seconds).abs();
+            let target = SCREW_LOAD_STEADY
+                + (1.0 - SCREW_LOAD_STEADY) * (accel / SCREW_LOAD_ACCEL).min(1.0) as f32;
+            let fall = (-(seconds / SCREW_LOAD_DECAY)).exp() as f32;
+            *load = target.max(SCREW_LOAD_STEADY + (*load - SCREW_LOAD_STEADY) * fall);
+            *last = u.speed;
         }
+    }
+
+    /// How hard a unit's screws work (0..1; [`SCREW_LOAD_STEADY`] when unknown).
+    pub fn load(&self, id: UnitId) -> f32 {
+        self.loads.get(&id).map_or(SCREW_LOAD_STEADY, |l| l.1)
     }
 
     /// The shaft angle of a unit (radians).
@@ -651,6 +785,65 @@ impl World {
         out
     }
 
+    /// The propeller wash input (`Renderer::set_screws`): every turning screw of a live
+    /// ship or submarine within [`SCREW_WASH_RANGE`] of the render origin (not of a ship
+    /// broken in two): hub and thrust axis (forward along the shaft) in the render frame,
+    /// radius from the node mesh, the unit's velocity, signed rpm from the shaft speed
+    /// ([`PropellerPhases::turns_per_second`]) and the load.
+    pub fn screws(
+        &self,
+        units: &[UnitView],
+        poses: &[UnitPose],
+        origin: DVec3,
+        phases: &PropellerPhases,
+        ships: Option<&ShipsBuffers>,
+    ) -> Vec<opensh_render::ScrewVisual> {
+        let mut out = Vec::new();
+        for pose in poses {
+            let Some(u) = units.get(pose.id.index()).filter(|u| {
+                u.id == pose.id
+                    && u.alive
+                    && !u.removed
+                    && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
+            }) else {
+                continue;
+            };
+            if (pose.position - origin).length() > SCREW_WASH_RANGE
+                || ships.and_then(|s| s.get(u.id)).is_some_and(|s| s.broken())
+            {
+                continue;
+            }
+            let rpm = (PropellerPhases::turns_per_second(u) * 60.0) as f32;
+            if rpm == 0.0 {
+                continue;
+            }
+            let Some(Some(m)) = self.models.get(&u.model) else {
+                continue;
+            };
+            let rot = pose_rotation(pose.heading, pose.pitch, pose.roll);
+            let (s, c) = pose.heading.sin_cos();
+            let velocity = (DVec3::new(s, 0.0, -c) * u.speed).as_vec3();
+            let mut seen: Vec<Vec3> = Vec::new();
+            for (k, p) in m.propellers.iter().enumerate() {
+                // A screw with several parts is one screw.
+                if seen.contains(&p.hub) {
+                    continue;
+                }
+                seen.push(p.hub);
+                out.push(opensh_render::ScrewVisual {
+                    hub: (pose_point(pose, p.hub) - origin).as_vec3(),
+                    axis: rot * -p.axis,
+                    radius: p.radius,
+                    velocity,
+                    rpm,
+                    load: phases.load(u.id),
+                    seed: u.id.0.wrapping_mul(16).wrapping_add(k as u32),
+                });
+            }
+        }
+        out
+    }
+
     /// The draw list for a frame: every unit of `units` at its pose in `poses` (live
     /// torpedoes only; ships stay as wrecks) with its propellers at their angle, the sinking
     /// depth charges, and with `options.markers` a marker pole standing on the waves of
@@ -687,10 +880,8 @@ impl World {
                         if ship.is_none_or(|s| !s.broken()) {
                             let angle = options.propellers.angle(unit.id);
                             for p in &m.propellers {
-                                // Turn about the hub around the shaft (the model's Z axis).
-                                let spin = Mat4::from_translation(p.hub)
-                                    * Mat4::from_rotation_z(angle * p.sense)
-                                    * Mat4::from_translation(-p.hub);
+                                // Turn about the hub around the shaft.
+                                let spin = propeller_spin(p.hub, p.axis, angle * p.sense);
                                 for i in p.instances.clone() {
                                     if let (Some(d), Some(rest)) =
                                         (out.get_mut(first + i), m.scene.instances.get(i))
@@ -788,6 +979,36 @@ mod tests {
             Vec3::new(0.0, 0.0, -10.0),
         );
         assert!((bow - pose.position - DVec3::new(10.0, 0.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn propellers_spin_about_their_own_shaft() {
+        // A toed-out shaft (3°) through a hub off the centre line, as the stock boats'.
+        let hub = Vec3::new(0.93, -2.24, 27.73);
+        let axis = Vec3::new(0.052, 0.0, 0.9986).normalize();
+        let spin = propeller_spin(hub, axis, 1.3);
+        // The hub and every point on the shaft line stay put.
+        assert!((spin.transform_point3(hub) - hub).length() < 1e-4);
+        let on_shaft = hub + axis * 2.0;
+        assert!((spin.transform_point3(on_shaft) - on_shaft).length() < 1e-4);
+        // A blade tip keeps its distance from the shaft and its place along it.
+        let tip = hub + Vec3::Y * 0.75;
+        let moved = spin.transform_point3(tip);
+        assert!(((moved - hub).reject_from(axis).length() - 0.75).abs() < 1e-4);
+        assert!((moved - hub).dot(axis).abs() < 1e-4);
+        // Port screws turn the other way, whatever the name's spelling.
+        for n in [
+            "NSS_Uboat7c_propeller_L",
+            "NSS_Uboat2A_PROPELLER L",
+            " X_PROPELLER  L ",
+        ] {
+            let n = propeller_name(n);
+            assert!(n.ends_with("_l"), "{n}");
+        }
+        assert!(is_propeller_node(&propeller_name(
+            "NSS_Uboat21_PROPELLER R"
+        )));
+        assert!(!is_propeller_node("aud_propeller_ub7c"));
     }
 
     #[test]

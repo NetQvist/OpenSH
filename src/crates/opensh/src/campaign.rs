@@ -41,6 +41,8 @@ pub struct PatrolStart {
     pub boat: String,
     /// Traffic radius around the boat, map metres.
     pub radius_m: f64,
+    /// Initial heading (compass degrees; a career patrol: the base's departure heading).
+    pub heading_deg: f64,
 }
 
 impl PatrolStart {
@@ -58,6 +60,7 @@ impl PatrolStart {
             at,
             boat: boat.to_string(),
             radius_m: radius_km * 1000.0,
+            heading_deg: 0.0,
         })
     }
 }
@@ -216,7 +219,7 @@ fn header(t: CampaignTime) -> MisHeader {
     }
 }
 
-/// The player's boat as a mission unit: stopped, surfaced, heading north.
+/// The player's boat as a mission unit: stopped, surfaced, on the start's heading.
 fn player_unit(start: &PatrolStart) -> MisUnit {
     let [long, lat, _] = WorldPos::from_geo(start.at).to_mission();
     MisUnit {
@@ -228,6 +231,7 @@ fn player_unit(start: &PatrolStart) -> MisUnit {
         commander: true,
         long,
         lat,
+        heading_deg: start.heading_deg,
         crew_rating: DEFAULT_CREW_RATING,
         ..MisUnit::default()
     }

@@ -1,5 +1,6 @@
-//! The game's cameras: an external orbit around a unit, the bridge (with binoculars), the
-//! attack and observation periscopes and the UZO. The optics' magnifications and fields come
+//! The game's cameras: an external orbit around a unit, the free camera (F12: flies
+//! through the scene), the bridge (with binoculars), the attack and observation periscopes
+//! and the UZO. The optics' magnifications and fields come
 //! from [`crate::periscope`].
 //!
 //! Every frame is rendered relative to an `f64` origin (ADR 0013): the orbit target or the
@@ -36,6 +37,15 @@ const DRAG_SPEED: f32 = 0.005;
 const LOOK_SPEED: f64 = 0.003;
 /// Orbit distance limits (metres).
 const ORBIT_DISTANCE: (f32, f32) = (5.0, 20_000.0);
+/// Free camera height limits (metres above sea level): the original's manual gives 50 m
+/// above and 300 m below the sea (`notes/manual/player-interface.md`).
+pub const FREE_HEIGHT: (f64, f64) = (-300.0, 50.0);
+/// Free camera speed (m/s; Shift ×5, Ctrl ×0.2). *Our choice*.
+pub const FREE_SPEED: f64 = 15.0;
+/// Free camera turn rate (radians per second). *Our choice*.
+pub const FREE_TURN: f64 = 0.9;
+/// Free camera: metres per wheel line (forward). *Our choice*.
+const FREE_WHEEL_STEP: f64 = 10.0;
 
 /// Which camera is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +60,8 @@ pub enum ViewMode {
     ObsPeriscope,
     /// Through the UZO on the bridge.
     Uzo,
+    /// The free camera: flies through the scene (arrows, Home/End, mouse look).
+    Free,
 }
 
 impl ViewMode {
@@ -62,6 +74,7 @@ impl ViewMode {
             "periscope" | "attack" => Some(Self::Periscope),
             "observation" | "obs-periscope" => Some(Self::ObsPeriscope),
             "uzo" => Some(Self::Uzo),
+            "free" | "free-camera" => Some(Self::Free),
             _ => None,
         }
     }
@@ -74,12 +87,13 @@ impl ViewMode {
             Self::Periscope => "attack periscope",
             Self::ObsPeriscope => "observation periscope",
             Self::Uzo => "UZO",
+            Self::Free => "free camera",
         }
     }
 
     /// A first-person view from the player's boat.
     pub fn first_person(self) -> bool {
-        self != Self::External
+        !matches!(self, Self::External | Self::Free)
     }
 
     /// Looks through a periscope (eye at the periscope head, own boat hidden).
@@ -117,6 +131,29 @@ pub struct View {
     pub uzo_eye: Option<DVec3>,
     /// Bridge eye in the boat's model space (from the watch mount), if known.
     pub bridge_eye: Option<DVec3>,
+    /// Free camera eye (mission frame, metres).
+    pub free_eye: DVec3,
+    /// Free camera view direction (compass bearing, radians).
+    pub free_yaw: f64,
+    /// Free camera elevation (radians, positive = up).
+    pub free_pitch: f64,
+}
+
+/// Free camera movement held this frame (each −1, 0 or 1) and the speed factor.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FreeMove {
+    /// Forward (+) / back (−).
+    pub forward: f64,
+    /// Right (+) / left (−) sideways.
+    pub strafe: f64,
+    /// Up (+) / down (−).
+    pub rise: f64,
+    /// Turn right (+) / left (−).
+    pub turn: f64,
+    /// Look up (+) / down (−).
+    pub tilt: f64,
+    /// Speed factor (Shift 5, Ctrl 0.2, else 1).
+    pub speed: f64,
 }
 
 impl Default for View {
@@ -134,6 +171,9 @@ impl Default for View {
             optic_radius: periscope::OPTIC_RADIUS,
             uzo_eye: None,
             bridge_eye: None,
+            free_eye: DVec3::new(0.0, 10.0, 0.0),
+            free_yaw: 0.0,
+            free_pitch: 0.0,
         }
     }
 }
@@ -184,9 +224,63 @@ impl View {
             .map(|p| p.as_dvec3() + DVec3::Y * WATCH_EYE_ABOVE);
     }
 
+    /// Switches to the free camera, starting where the current camera is and looking the
+    /// same way (from a first-person view: behind and above the boat as the orbit would).
+    pub fn enter_free(&mut self, poses: &[UnitPose], player: Option<UnitId>) {
+        if self.mode == ViewMode::Free {
+            return;
+        }
+        let mut from = *self;
+        if from.mode.first_person() {
+            from.mode = ViewMode::External;
+        }
+        let f = from.frame(poses, player);
+        let fwd = f.camera.forward();
+        self.free_eye = f.origin + f.camera.position.as_dvec3();
+        self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
+        self.free_yaw = bearing_of(fwd);
+        self.free_pitch = f64::from(fwd.y.clamp(-1.0, 1.0)).asin();
+        self.mode = ViewMode::Free;
+        self.zoomed = false;
+    }
+
+    /// Moves the free camera by `m` over `seconds` (wall time).
+    pub fn fly(&mut self, m: FreeMove, seconds: f64) {
+        if self.mode != ViewMode::Free || !(seconds.is_finite() && seconds > 0.0) {
+            return;
+        }
+        let speed = FREE_SPEED * if m.speed > 0.0 { m.speed } else { 1.0 };
+        self.free_yaw = (self.free_yaw + m.turn * FREE_TURN * seconds).rem_euclid(TAU);
+        self.free_pitch = (self.free_pitch + m.tilt * FREE_TURN * seconds).clamp(-1.5, 1.5);
+        let (s, c) = self.free_yaw.sin_cos();
+        // North = −Z, east = +X.
+        let ahead = DVec3::new(s, 0.0, -c);
+        let right = DVec3::new(c, 0.0, s);
+        self.free_eye +=
+            (ahead * m.forward + right * m.strafe + DVec3::Y * m.rise) * speed * seconds;
+        self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
+    }
+
     /// The viewpoint for the given poses.
     pub fn frame(&self, poses: &[UnitPose], player: Option<UnitId>) -> ViewFrame {
         let own = player.and_then(|p| pose_of(poses, p));
+        if self.mode == ViewMode::Free {
+            let rotation = Quat::from_rotation_y(-self.free_yaw as f32)
+                * Quat::from_rotation_x(self.free_pitch as f32);
+            return ViewFrame {
+                camera: Camera {
+                    position: Vec3::ZERO,
+                    rotation,
+                    fov_y: DEFAULT_FOV_Y,
+                    near: 0.2,
+                    far: FAR,
+                },
+                origin: self.free_eye,
+                bearing: self.free_yaw,
+                hidden: None,
+                mode: ViewMode::Free,
+            };
+        }
         match (self.mode, own) {
             (mode, Some(boat)) if mode.first_person() => {
                 // Eye in the boat's model space: the periscope head above the reference
@@ -270,6 +364,10 @@ impl View {
                 self.yaw = o.yaw;
                 self.pitch = o.pitch;
             }
+            ViewMode::Free => {
+                self.free_yaw = (self.free_yaw - f64::from(dx) * LOOK_SPEED).rem_euclid(TAU);
+                self.free_pitch = (self.free_pitch + f64::from(dy) * LOOK_SPEED).clamp(-1.5, 1.5);
+            }
             _ => {
                 let k = LOOK_SPEED / f64::from(self.magnification());
                 self.look = (self.look - f64::from(dx) * k).rem_euclid(TAU);
@@ -285,6 +383,14 @@ impl View {
                 self.distance =
                     (self.distance * 0.9f32.powf(lines)).clamp(ORBIT_DISTANCE.0, ORBIT_DISTANCE.1);
             }
+            ViewMode::Free => self.fly(
+                FreeMove {
+                    forward: f64::from(lines),
+                    speed: FREE_WHEEL_STEP / FREE_SPEED,
+                    ..FreeMove::default()
+                },
+                1.0,
+            ),
             _ if lines > 0.0 => self.zoomed = true,
             _ if lines < 0.0 => self.zoomed = false,
             _ => {}
@@ -358,6 +464,55 @@ mod tests {
         assert_eq!(f.mode, ViewMode::External);
         assert_eq!(f.origin, DVec3::new(1.0e6, -9.0, -2.0e6));
         assert!((bearing_of(f.camera.forward()) - f.bearing).abs() < 1e-5);
+    }
+
+    #[test]
+    fn free_camera_starts_at_the_orbit_eye_and_flies() {
+        let mut view = View {
+            mode: ViewMode::Periscope,
+            ..View::default()
+        };
+        let poses = [boat(0.0)];
+        let orbit = View::default().frame(&poses, Some(UnitId(0)));
+        view.enter_free(&poses, Some(UnitId(0)));
+        assert_eq!(view.mode, ViewMode::Free);
+        let f = view.frame(&poses, Some(UnitId(0)));
+        let eye = orbit.origin + orbit.camera.position.as_dvec3();
+        assert!((f.origin - eye).length() < 1e-3, "{} {}", f.origin, eye);
+        assert!((f.camera.forward() - orbit.camera.forward()).length() < 1e-3);
+        assert!(!ViewMode::Free.first_person());
+        // Face east, fly 2 s forward at Shift speed: +X by 150 m.
+        view.free_yaw = std::f64::consts::FRAC_PI_2;
+        let before = view.free_eye;
+        view.fly(
+            FreeMove {
+                forward: 1.0,
+                speed: 5.0,
+                ..FreeMove::default()
+            },
+            2.0,
+        );
+        let d = view.free_eye - before;
+        assert!((d.x - 150.0).abs() < 1e-6 && d.z.abs() < 1e-6, "{d}");
+        // Height limits.
+        view.fly(
+            FreeMove {
+                rise: -1.0,
+                speed: 5.0,
+                ..FreeMove::default()
+            },
+            100.0,
+        );
+        assert_eq!(view.free_eye.y, FREE_HEIGHT.0);
+        view.fly(
+            FreeMove {
+                rise: 1.0,
+                speed: 5.0,
+                ..FreeMove::default()
+            },
+            100.0,
+        );
+        assert_eq!(view.free_eye.y, FREE_HEIGHT.1);
     }
 
     #[test]

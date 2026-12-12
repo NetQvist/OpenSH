@@ -10,6 +10,8 @@
 //!
 //! The front-end flow built on it is in [`frontend`].
 
+pub mod academy;
+pub mod career;
 pub mod frontend;
 
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -77,8 +79,10 @@ pub struct MissionLaunch {
 /// What the game should do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// Start a single mission.
+    /// Start a single mission (also an academy course).
     StartMission(MissionLaunch),
+    /// Start a career patrol from the flotilla's base.
+    StartCareer(career::CareerLaunch),
     /// Return to the mission in progress (main menu "GO TO GAME").
     ResumeGame,
     /// The settings changed (applied or accepted on an options page).
@@ -87,7 +91,7 @@ pub enum Action {
     Quit,
     /// A screen was entered (by name; for logs and scripted tests).
     Entered(&'static str),
-    /// Something chosen that OpenSH does not have yet (career, academy, multiplayer, ...).
+    /// Something chosen that OpenSH does not have yet (saved careers, multiplayer, ...).
     NotAvailable(&'static str),
 }
 

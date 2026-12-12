@@ -234,7 +234,7 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
         ));
     }
     let zoom = match h.view.mode {
-        ViewMode::External => String::new(),
+        ViewMode::External | ViewMode::Free => String::new(),
         _ => format!(" {:.1}x", h.view.magnification()),
     };
     lines.push(format!(

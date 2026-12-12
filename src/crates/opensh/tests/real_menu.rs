@@ -4,7 +4,10 @@
 
 use std::path::PathBuf;
 
-use opensh::menu::{FrontEnd, START_FIRST_MISSION, load_launch, parse_script, realism_model};
+use opensh::menu::{
+    FrontEnd, Launch, START_ACADEMY, START_CAREER, START_FIRST_MISSION, load_launch, parse_script,
+    realism_model,
+};
 use opensh::session::{Session, open_vfs};
 use opensh_sim::realism::Realism;
 use opensh_ui::screens::Action;
@@ -44,7 +47,9 @@ fn real_menu_starts_first_single_mission() {
         .expect("missions");
     let steps = parse_script(START_FIRST_MISSION).unwrap();
     let out = opensh::menu::run_script(&mut front, &steps, SIZE, |_, _| Ok(())).unwrap();
-    let launch = out.launch.expect("the script starts a mission");
+    let Some(Launch::Mission(launch)) = out.launch else {
+        panic!("the script starts a mission: {:?}", out.actions);
+    };
     assert_eq!(launch.mission.path, first.path);
     assert_eq!(launch.realism, settings.realism);
     assert!(
@@ -66,6 +71,82 @@ fn real_menu_starts_first_single_mission() {
     assert!(dump.starts_with("tick 100 (5 s)"), "{dump}");
     assert!(dump.contains("\nplayer unit "), "{dump}");
     println!("{}", dump.lines().next().unwrap_or(""));
+}
+
+/// Main menu → NAVAL ACADEMY → Navigation → Start: the course mission of the data loads
+/// and runs 5 s.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_menu_starts_academy_course() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
+    let model = realism_model(&vfs);
+    let mut front =
+        FrontEnd::open(&[root], opensh::config::defaults(&model), model, false).unwrap();
+    let steps = parse_script(START_ACADEMY).unwrap();
+    let out = opensh::menu::run_script(&mut front, &steps, SIZE, |_, _| Ok(())).unwrap();
+    let Some(launch) = out.launch else {
+        panic!("the academy starts a course: {:?}", out.actions);
+    };
+    let path = launch
+        .mission_path()
+        .expect("a mission file")
+        .to_ascii_lowercase();
+    assert!(path.starts_with("data/navalacademy/navigation/"), "{path}");
+    println!("academy: {}", launch.describe());
+    let loaded = launch.load(&vfs, 1).unwrap();
+    assert!(loaded.scenario.state.player().is_some());
+    let mut session = Session::new(loaded.scenario).unwrap();
+    session.run(&[], 5 * 20, |_| 0.0);
+    assert!(session.dump().starts_with("tick 100 (5 s)"));
+}
+
+/// Main menu → CAREER → NEW CAREER → Start → Start: the first start of the data (stock:
+/// 1939, 1st Flotilla, a Type IIA from Wilhelmshaven) becomes a campaign patrol from the
+/// base's departure point and runs 5 s.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_menu_starts_career_patrol() {
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
+    let model = realism_model(&vfs);
+    let mut front =
+        FrontEnd::open(&[root], opensh::config::defaults(&model), model, false).unwrap();
+    let steps = parse_script(START_CAREER).unwrap();
+    let out = opensh::menu::run_script(&mut front, &steps, SIZE, |_, _| Ok(())).unwrap();
+    let Some(Launch::Career(career)) = out.launch.clone() else {
+        panic!("the career starts a patrol: {:?}", out.actions);
+    };
+    let s = &career.start;
+    println!(
+        "career: {}-{:02} flotilla {} {} ({}) from {} heading {:.0}, grid {:?}",
+        s.year, s.month, s.flotilla, s.boat, s.class, s.base_name, s.heading, s.grid
+    );
+    assert!(s.year >= 1939 && s.class.starts_with("SSType"));
+    let patrol = opensh::menu::career_patrol(&career).unwrap();
+    let loaded = Launch::Career(career.clone()).load(&vfs, 1).unwrap();
+    assert!(loaded.patrol.is_some());
+    let state = &loaded.scenario.state;
+    let player = state.player().expect("the boat loaded");
+    let heading = state.bodies[player.index()]
+        .heading
+        .to_degrees()
+        .rem_euclid(360.0);
+    assert!(
+        (heading - patrol.heading_deg.rem_euclid(360.0)).abs() < 0.5,
+        "{heading} vs {}",
+        patrol.heading_deg
+    );
+    let mut session = Session::new(loaded.scenario).unwrap();
+    session.run(&[], 5 * 20, |_| 0.0);
+    let dump = session.dump();
+    assert!(dump.contains("\nplayer unit "), "{dump}");
 }
 
 /// The in-game menu: the main menu with GO TO GAME resumes; EXIT asks, Yes quits.

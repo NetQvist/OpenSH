@@ -1,5 +1,6 @@
 //! The front end in the game (`documentation/game.md`, "Front end"): the original's menus
-//! from `opensh_ui::screens` (main menu, single missions, difficulty, options) plus the
+//! from `opensh_ui::screens` (main menu, single missions, Naval Academy, career set-up,
+//! difficulty, options) plus the
 //! loading screen ([`crate::loading`]), the data they work on, the scenario a menu launch
 //! starts, and the `--menu-script` syntax for scripted runs.
 
@@ -12,6 +13,7 @@ use opensh_ui::Ui;
 use opensh_ui::draw::DrawList;
 use opensh_ui::missions::list_single_missions;
 use opensh_ui::placement::Viewport;
+use opensh_ui::screens::career::CareerLaunch;
 use opensh_ui::screens::frontend::MainMenu;
 use opensh_ui::screens::{Action, FrontEndData, Input, MissionLaunch, ScreenStack};
 use opensh_ui::settings::{RealismModel, Settings};
@@ -60,6 +62,130 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
         own_weather: true,
         patrol: None,
     })
+}
+
+/// Traffic radius of a career patrol (map metres; the `--radius-km` default).
+pub const CAREER_RADIUS_M: f64 = 200_000.0;
+/// Hour of day (UTC) a career patrol leaves its base (*ours*: the observed first patrol
+/// shows only the date).
+pub const CAREER_START_HOUR: u32 = 8;
+
+/// The patrol of a career launch: the start month's first day at
+/// [`CAREER_START_HOUR`], the flotilla base's departure point and heading, the start
+/// entry's boat class.
+pub fn career_patrol(launch: &CareerLaunch) -> Result<crate::campaign::PatrolStart> {
+    let s = &launch.start;
+    let time = opensh_campaign::CampaignTime::parse(&format!(
+        "{:04}-{:02}-01T{:02}:00",
+        s.year, s.month, CAREER_START_HOUR
+    ))
+    .ok_or_else(|| anyhow!("bad career start date {}-{}", s.year, s.month))?;
+    let at =
+        opensh_core::coords::WorldPos::from_mission(s.departure.0, s.departure.1, 0.0).to_geo();
+    Ok(crate::campaign::PatrolStart {
+        time,
+        at,
+        boat: s.class.clone(),
+        radius_m: CAREER_RADIUS_M,
+        heading_deg: s.heading,
+    })
+}
+
+/// Loads a career launch: the campaign patrol from the base with the realism switches.
+pub fn load_career(vfs: &Vfs, launch: &CareerLaunch, seed: u64) -> Result<Loaded> {
+    let start = career_patrol(launch)?;
+    tracing::info!(
+        "career: flotilla {} entry {}, {} ({}) from {} at {:.3}N {:.3}E heading {:.0}, {}",
+        launch.start.flotilla,
+        launch.start.entry,
+        launch.start.boat,
+        start.boat,
+        launch.start.base_name,
+        start.at.lat,
+        start.at.lon,
+        start.heading_deg,
+        start.time
+    );
+    let (mut scenario, patrol) = crate::campaign::patrol_scenario(vfs, &start, seed)?;
+    scenario
+        .state
+        .set_realism(Realism::from_flags(launch.realism));
+    Ok(Loaded {
+        scenario,
+        own_weather: true,
+        patrol: Some(patrol),
+    })
+}
+
+/// What a menu starts: a mission (single mission or academy course) or a career patrol.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Launch {
+    /// A mission file.
+    Mission(MissionLaunch),
+    /// A career patrol.
+    Career(CareerLaunch),
+}
+
+impl Launch {
+    /// The launch of a menu action, if it starts something.
+    pub fn of(action: &Action) -> Option<Launch> {
+        match action {
+            Action::StartMission(l) => Some(Launch::Mission(l.clone())),
+            Action::StartCareer(l) => Some(Launch::Career(l.clone())),
+            _ => None,
+        }
+    }
+
+    /// The mission file, if any.
+    pub fn mission_path(&self) -> Option<&str> {
+        match self {
+            Launch::Mission(l) => Some(&l.mission.path),
+            Launch::Career(_) => None,
+        }
+    }
+
+    /// The realism switches.
+    pub fn realism(&self) -> &[bool; opensh_ui::settings::REALISM_OPTIONS] {
+        match self {
+            Launch::Mission(l) => &l.realism,
+            Launch::Career(l) => &l.realism,
+        }
+    }
+
+    /// One line for logs.
+    pub fn describe(&self) -> String {
+        match self {
+            Launch::Mission(l) => format!("{} ({})", l.mission.name, l.mission.path),
+            Launch::Career(l) => format!(
+                "career patrol: {} {}-{:02}, {} from {}",
+                l.start.flotilla_string,
+                l.start.year,
+                l.start.month,
+                l.start.boat,
+                l.start.base_name
+            ),
+        }
+    }
+
+    /// The loading picture: the mission's (`Media.cfg`), for a patrol the campaign map
+    /// picture `Map.tga` of `data/Menu/Loading` when the data has it.
+    pub fn picture(&self, vfs: &Vfs) -> Option<String> {
+        match self {
+            Launch::Mission(l) => crate::loading::picture_for(vfs, Some(&l.mission.path)),
+            Launch::Career(_) => {
+                let p = "data/Menu/Loading/Map.tga";
+                vfs.exists(p).then(|| p.to_string())
+            }
+        }
+    }
+
+    /// Loads the scenario.
+    pub fn load(&self, vfs: &Vfs, seed: u64) -> Result<Loaded> {
+        match self {
+            Launch::Mission(l) => load_launch(vfs, l, seed),
+            Launch::Career(l) => load_career(vfs, l, seed),
+        }
+    }
 }
 
 /// What the front end shows besides the menus.
@@ -318,11 +444,19 @@ pub fn parse_script(s: &str) -> Result<Vec<MenuStep>> {
 /// SINGLE MISSIONS, the start button of the stock layout).
 pub const START_FIRST_MISSION: &str = "click:4; click:1941; click:0x66000002";
 
+/// The script that starts the Navigation course of the Naval Academy (NAVAL ACADEMY,
+/// Navigation, Start).
+pub const START_ACADEMY: &str = "click:2; click:1350; click:4010";
+
+/// The script that starts a new career with the first year and flotilla (CAREER, NEW
+/// CAREER, Start on the set-up page, Start on the patrol orders).
+pub const START_CAREER: &str = "click:3; click:0x3000001; click:4010; click:4010";
+
 /// Where a scripted run ended up.
 #[derive(Debug, Default)]
 pub struct ScriptOutcome {
-    /// The launch, if the script started a mission.
-    pub launch: Option<MissionLaunch>,
+    /// The launch, if the script started a mission or a patrol.
+    pub launch: Option<Launch>,
     /// Quit was confirmed.
     pub quit: bool,
     /// Every action, in order.
@@ -358,16 +492,14 @@ pub fn run_script(
             bail!("menu script: step {step:?} after the menus closed");
         }
         for action in front.step(step, w, h)? {
-            match &action {
-                Action::StartMission(l) => tracing::info!("menu: start {}", l.mission.path),
-                other => tracing::info!("menu: {other:?}"),
+            if let Some(l) = Launch::of(&action) {
+                tracing::info!("menu: start {}", l.describe());
+                front.loading = Some(LoadingView::new(l.picture(&front.ui.vfs)));
+                out.launch = Some(l);
+            } else {
+                tracing::info!("menu: {action:?}");
             }
             match &action {
-                Action::StartMission(l) => {
-                    let picture = crate::loading::picture_for(&front.ui.vfs, Some(&l.mission.path));
-                    front.loading = Some(LoadingView::new(picture));
-                    out.launch = Some(l.clone());
-                }
                 Action::SettingsChanged(s) => front.apply_settings(s),
                 Action::Quit => out.quit = true,
                 _ => {}
@@ -405,5 +537,7 @@ mod tests {
         assert!(parse_script("jump:1").is_err());
         assert!(parse_script("row:3").is_err());
         assert_eq!(parse_script(START_FIRST_MISSION).unwrap().len(), 3);
+        assert_eq!(parse_script(START_ACADEMY).unwrap().len(), 3);
+        assert_eq!(parse_script(START_CAREER).unwrap().len(), 4);
     }
 }

@@ -18,7 +18,7 @@ use opensh_sim::{EngineOrder, Order, Snapshot, TdcCommand, Tick, UnitKind};
 use opensh_ui::gpu::GpuUi;
 use opensh_ui::hud::{HudCommand, OrdersModel, Station};
 use opensh_ui::screens::frontend::MainMenu;
-use opensh_ui::screens::{Action as UiAction, Input, MissionLaunch, Screen};
+use opensh_ui::screens::{Action as UiAction, Input, Screen};
 use opensh_ui::settings::{RealismModel, Settings};
 use opensh_ui::state::Key as UiKey;
 use opensh_vfs::Vfs;
@@ -139,6 +139,10 @@ struct Game {
     hud_drawn: Option<Instant>,
     hud_dirty: bool,
     last_frame: Option<Instant>,
+    /// Keys held down (the free camera moves while they are).
+    held: std::collections::HashSet<KeyCode>,
+    /// Rooms whose "no interior" notice was logged (bit 1 command room, 2 radio room).
+    interior_notice: u8,
     instances: Vec<DrawInstance>,
     sea: SeaWorker,
     sea_state: SeaState,
@@ -361,6 +365,8 @@ impl Game {
             hud_drawn: None,
             hud_dirty: true,
             last_frame: None,
+            held: std::collections::HashSet::new(),
+            interior_notice: 0,
             instances: Vec::new(),
             sea,
             sea_state,
@@ -383,8 +389,6 @@ impl Game {
                 Some(s) => game.set_station(s),
                 None => anyhow::bail!("unknown station `{name}`"),
             }
-        } else if game.view.mode == ViewMode::External {
-            game.external_station = Station::FreeCamera;
         }
         // The initial snapshot is published at once; its units are what loads.
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -760,15 +764,51 @@ impl Game {
             s => {
                 self.map.close();
                 if let Some((mode, zoomed)) = crate::game_hud::station_view(s) {
-                    self.view.mode = mode;
-                    self.view.zoomed = zoomed;
+                    if mode == ViewMode::Free {
+                        self.enter_free_camera();
+                    } else {
+                        self.view.mode = mode;
+                        self.view.zoomed = zoomed;
+                    }
                     self.external_station = s;
+                }
+                if s == Station::CommandRoom || s == Station::RadioRoom {
+                    self.no_interior_notice(s);
                 }
             }
         }
         self.dragging = false;
         self.limit_compression_off_map();
         self.hud_dirty = true;
+    }
+
+    /// Switches the camera to the free camera, starting at the current view.
+    fn enter_free_camera(&mut self) {
+        let now = Instant::now();
+        let poses = self.interp.poses(now);
+        let player = self.player_id();
+        self.view.enter_free(&poses, player);
+    }
+
+    /// Says in the log that a 3D room is not built yet (once per mission and room): the
+    /// command room and radio room show the external camera around the boat.
+    fn no_interior_notice(&mut self, s: Station) {
+        let bit = if s == Station::CommandRoom { 1 } else { 2 };
+        if self.interior_notice & bit != 0 {
+            return;
+        }
+        self.interior_notice |= bit;
+        if let Some(snap) = self.latest() {
+            let room = if bit == 1 {
+                "command room"
+            } else {
+                "radio room"
+            };
+            self.log.push(
+                snap.tick,
+                format!("The {room} interior is not built yet: outside view of the boat (F12: free camera)"),
+            );
+        }
     }
 
     /// The original HUD's instruments for `snap`.
@@ -1077,6 +1117,11 @@ impl Game {
         if matches!(code, KeyCode::ShiftLeft | KeyCode::ShiftRight) {
             self.shift = event.state == ElementState::Pressed;
         }
+        if event.state == ElementState::Pressed {
+            self.held.insert(code);
+        } else {
+            self.held.remove(&code);
+        }
         if event.state != ElementState::Pressed || event.repeat {
             return GameSignal::None;
         }
@@ -1093,6 +1138,13 @@ impl Game {
             return GameSignal::None;
         }
         if self.crew_key(code) {
+            return GameSignal::None;
+        }
+        // The free camera takes its movement keys (moved every frame while held).
+        if self.view.mode == ViewMode::Free
+            && !self.map.is_open()
+            && crate::game_hud::is_free_camera_key(code)
+        {
             return GameSignal::None;
         }
         if let Some(out) = self.map.key(code, self.ctrl, self.shift) {
@@ -1134,7 +1186,8 @@ impl Game {
                     return GameSignal::Menu;
                 }
             }
-            KeyCode::F2 | KeyCode::F12 => self.view.mode = ViewMode::External,
+            KeyCode::F2 => self.view.mode = ViewMode::External,
+            KeyCode::F12 => self.enter_free_camera(),
             KeyCode::F3 => self.view.mode = ViewMode::Periscope,
             KeyCode::F4 => self.view.mode = ViewMode::Bridge,
             KeyCode::Tab => self.view.zoomed = !self.view.zoomed,
@@ -1250,6 +1303,12 @@ impl Game {
         let now = Instant::now();
         let dt = self.last_frame.map(|t| (now - t).as_secs_f32().min(0.25));
         self.last_frame = Some(now);
+        if self.view.mode == ViewMode::Free && !self.map.is_open() {
+            let m = crate::game_hud::free_camera_move(&self.held, self.shift, self.ctrl);
+            if m != crate::view::FreeMove::default() {
+                self.view.fly(m, f64::from(dt.unwrap_or(0.0)));
+            }
+        }
         let Some(snap) = self.latest() else {
             return Ok(());
         };
@@ -1334,6 +1393,17 @@ impl Game {
         });
         let debris = ships.debris(self.world.debris_kinds());
         ships.with_frame(|f| renderer.set_ships(Some(f)));
+        let screws = self.world.screws(
+            &snap.units,
+            &poses,
+            frame.origin,
+            &self.propellers,
+            Some(&ships),
+        );
+        renderer.set_screws((!screws.is_empty()).then_some(&opensh_render::ScrewsFrame {
+            time,
+            screws: &screws,
+        }));
         let props = self.world.prop_discs(&snap.units, &poses, frame.origin);
         let combat = self.combat.build(&crate::combat::CombatInput {
             time,
@@ -1628,6 +1698,7 @@ impl Game {
                 self.dragging = false;
                 self.shift = false;
                 self.ctrl = false;
+                self.held.clear();
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.shift = m.state().shift_key();
@@ -1826,20 +1897,26 @@ impl Shell {
     /// direct start brings its scenario. The running game, if any, ends.
     fn start_loading(
         &mut self,
-        launch: Option<MissionLaunch>,
+        launch: Option<crate::menu::Launch>,
         ready: Option<Loaded>,
     ) -> Result<()> {
         if let Some(g) = self.game.take() {
             self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
         }
         let mission = match (&launch, &self.args.mission) {
-            (Some(l), _) => Some(l.mission.path.clone()),
+            (Some(l), _) => l.mission_path().map(str::to_string),
             (None, m) => m.clone(),
         };
-        let picture = crate::loading::picture_for(&self.vfs, mission.as_deref());
+        let picture = match &launch {
+            Some(l) => l.picture(&self.vfs),
+            None => crate::loading::picture_for(&self.vfs, mission.as_deref()),
+        };
         let lang = self.settings.languages.text.clone();
         self.orders = match (&launch, &mission) {
-            (Some(l), _) => crate::game_hud::orders_of_briefing(&l.mission.briefing),
+            (Some(crate::menu::Launch::Mission(l)), _) => {
+                crate::game_hud::orders_of_briefing(&l.mission.briefing)
+            }
+            (Some(crate::menu::Launch::Career(_)), _) => None,
             (None, Some(m)) => crate::game_hud::orders_for(&self.vfs, &lang, m),
             _ => None,
         };
@@ -1861,7 +1938,7 @@ impl Shell {
                     .spawn(move || {
                         let loaded = Vfs::new(roots)
                             .context("opening data roots")
-                            .and_then(|vfs| crate::menu::load_launch(&vfs, &launch, seed));
+                            .and_then(|vfs| launch.load(&vfs, seed));
                         let _ = tx.send(loaded);
                     })
                     .context("starting the mission loader")?;
@@ -1954,14 +2031,18 @@ impl Shell {
     fn menu_actions(&mut self, event_loop: &ActiveEventLoop, actions: Vec<UiAction>) {
         for action in actions {
             let result = match action {
-                UiAction::StartMission(launch) => {
-                    tracing::info!(
-                        "starting {} ({}), realism {} %",
-                        launch.mission.name,
-                        launch.mission.path,
-                        self.realism.percentage(&launch.realism)
-                    );
-                    self.start_loading(Some(launch), None)
+                UiAction::StartMission(_) | UiAction::StartCareer(_) => {
+                    match crate::menu::Launch::of(&action) {
+                        Some(launch) => {
+                            tracing::info!(
+                                "starting {}, realism {} %",
+                                launch.describe(),
+                                self.realism.percentage(launch.realism())
+                            );
+                            self.start_loading(Some(launch), None)
+                        }
+                        None => Ok(()),
+                    }
                 }
                 UiAction::ResumeGame => {
                     self.resume_game();

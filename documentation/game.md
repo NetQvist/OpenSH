@@ -101,7 +101,23 @@ id, e.g. `4` = SINGLE MISSION; `0x…` an item id; else an item name), `row:<tar
 enter|backspace`, `tick:<seconds>`, `shot:<file>` (renders what the front end shows on
 the GPU, also the loading screen after a launch) and `progress:<0..1>` (sets the loading
 bar, for screenshots). `menu::START_FIRST_MISSION` = `click:4; click:1941;
-click:0x66000002` starts the first single mission (stock: Barham, 29 % realism).
+click:0x66000002` starts the first single mission (stock: Barham, 29 % realism);
+`menu::START_ACADEMY` = `click:2; click:1350; click:4010` the first academy course
+(Navigation, training); `menu::START_CAREER` = `click:3; click:0x3000001; click:4010;
+click:4010` a new career with the first year and flotilla (stock: September 1939, Type
+IIA from Wilhelmshaven). A script's launch is a `menu::Launch`: `Mission` (a mission
+file, as single missions and the academy) or `Career` (a campaign patrol, below).
+
+- **Naval academy** (`opensh-ui` `screens/academy.rs`, `ui.md`): the five courses start
+  the course's training mission from `data/NavalAcademy/<course>/<language>/` like a
+  single mission (the player's realism, the mission's boat).
+- **Career** (`screens/career.rs`, `menu.rs` `career_patrol`): NEW CAREER → year and
+  flotilla (`data/Cfg/Flotilla.cfg`) → the patrol orders page → Start loads the campaign
+  (as `--campaign`) with a `PatrolStart`: the 1st of the entry's month at 08:00, the
+  flotilla's departure point and heading for the base of that date, its boat class, the
+  campaign radius 200 km (*our choice*). The loading picture is `data/Menu/Loading/Map.tga`
+  when present. Saved careers, the office screens, renown and the patrol grid's effect are
+  gaps (below).
 
 ## Settings file
 
@@ -168,12 +184,22 @@ already is).
   (Effects). Dragging the external camera below the surface shows the units themselves,
   against the underside of the sea drawn as flat dark water (no underwater rendering yet).
   Depth charges sinking are drawn as small dark drums (`Snapshot.depth_charges`).
-- **Propellers** (`world.rs`, `PropellerPhases`): the drawn nodes whose name contains
-  `propeller` (not the `aud_` sound anchors) turn about the centre of their own geometry
-  (`Model::subtree_bounds`) around the shaft (model Z): angle += rpm/60 · 2π · seconds of
-  simulation time shown, rpm = speed through the water in knots × 28 for submarines, × 8
-  for ships (*guesses*; the data gives no shaft rpm), sign from ahead/astern, and a node
-  ending `_l` (port screw of a twin-screw boat) turns the other way. The phase is per unit
+- **Propellers** (`world.rs`, `propeller_axes`, `PropellerPhases`): the drawn nodes whose
+  name (trimmed, lower case, spaces as `_`) contains `propeller` (not the `aud_` sound
+  anchors; a bracket node such as `sup_propeller…` that holds a propeller node is skipped)
+  turn about their own shaft: through the node's origin (the hub; the node's geometry
+  includes the shaft, so its bounds centre lies metres forward of the hub) along the
+  node's Z axis (the stock shafts are toed out about 3°, ships' nodes point the other
+  way: the axis is taken pointing aft). Angle += rpm/60 · 2π · seconds of simulation time
+  shown, rpm = speed through the water in knots × 28 for submarines, × 8 for ships
+  (*guesses*; the data gives no shaft rpm), sign from ahead/astern, and a port screw (name
+  ending `_l`, also `PROPELLER L`) turns the other way. `tests/real_propellers.rs` checks
+  hubs, axes and radii of the stock models.
+- **Propeller wash** (`World::screws` → `Renderer::set_screws`, `rendering.md`): every
+  turning screw of a live ship or boat within 1.5 km of the camera's origin (not of a ship
+  broken in two): hub and thrust axis in the render frame, radius from the node, the
+  unit's velocity, signed rpm as above and a load of 0.3, raised towards 1 by
+  acceleration (0.15 m/s² = 1) and falling back over about 4 s (*our choices*). The phase is per unit
   and integrated over the shown time, so it stops when paused and speeds up with time
   compression. Aircraft: nodes named `…helix…` turn at 22 turns per second (*guess*) while
   the aircraft is alive (port engines, `_L0…`, the other way); the data's drawn blur quads
@@ -187,7 +213,11 @@ already is).
     25 m (fading with depth), none deeper; a periscope feather (a narrow hull wake 2 m long)
     while the player's periscope head is above the surface; torpedo bubble tracks (steam
     torpedoes, class `G7a…`: visible; electric: 0.05, nearly invisible), all with trails
-    sampled every 3 s of simulation time and kept 600 s;
+    sampled every 3 s of simulation time and kept 600 s (newest first; each sample is
+    moved from the unit's reference point to the wake's own point by the offset turned to
+    the sample's heading; a unit that jumps more than 30 m beyond twice its speed since
+    the last sample, or a sample from a later time, starts a new trail, so no foam band
+    joins an old place to a new one);
   - hits: `TorpedoHit` → water column on the surface plus an explosion 3 m above;
     `DepthChargeLaunched` → a small splash; `DepthChargeDetonated` → a water column when the
     burst is shallower than 40 m, fading to a boil at 200 m, strength 0.5 (a 290 lb amatol
@@ -364,7 +394,8 @@ kept where the function exists. F1 shows the list in the window.
 | Insert | next torpedo speed setting | new |
 | `L` | lock the TDC on the contact nearest the crosshair inside the optic's field (external view: the nearest contact, camera turned to it); again: unlock | yes ("lock view to target") |
 | `N` | recognition manual (Left/Right page, Space identify, `N`/Esc close) | yes (manual p. 17; p. 39 says `M`) |
-| F2 or F12 / F3 / F4 | external / attack periscope / bridge view | F3, F4, F12 yes; F2 is the command room there |
+| F2 / F3 / F4 | command room (external camera until there is an interior) / attack periscope / bridge view | yes |
+| F12 | free camera (below) | yes |
 | `O` / `U` / `B` | observation periscope / UZO / bridge binoculars | yes |
 | Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |
 | F5 / F6 | navigation map / attack map (again: close); map keys and Ctrl+key tools in "Maps" | yes (F6 is the TDC station there, whose chart is the attack map) |
@@ -478,10 +509,19 @@ text HUD described further below.
   deck gun, F11 flak gun, F12 free camera, U UZO, O observation periscope, B binoculars, M
   radio messages, K captain's log; X raises/lowers the snorkel, Page Up/Down raise/lower
   the periscope (Shift: volume), Esc closes a 2D page before opening the menu. The command
-  room and radio room use the external camera (no interiors yet); the deck and flak gun
+  room and radio room use the external camera around the boat (no interiors yet; the
+  first time the log says so); the deck and flak gun
   pages look through their sight opening with the bridge eye at binocular magnification
   (no eye at the gun yet). The station shown is the last one picked while the camera is
   still the one it set.
+- **Free camera** (F12, `view.rs` `ViewMode::Free`, the original's defaults in
+  `notes/content/rules-commands.md`): starts at the external camera's eye looking the same
+  way and flies free of the boat: Up/Down or numpad 8/2 forward/back, Left/Right or numpad
+  4/6 turn, numpad 7/1 or Home/End rise/sink, numpad 9/3 tilt, mouse drag looks, wheel
+  moves along the view; 15 m/s, Shift ×4, Ctrl ×0.25 (*our speeds*); kept between 300 m
+  below and 50 m above the sea. While it is active those keys move the camera (Home/End
+  then do not set the torpedo depth). `--view free` starts in it (headless: from the
+  external orbit given by `--yaw/--pitch/--distance`).
 - **Pages** (`ui.md` follow-ups): log lines without a role pass an empty role; the crew
   page (`Page barracks`) shows the crew model (`HudModel::crew`: compartments by the menu
   strings 245–256 with efficiency and one figure per man by grade, the boat line, date,
@@ -875,8 +915,14 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
   and keyboard languages are stored only; texts already on screen change language when
   their page is entered again; the in-game menu is the main menu (the layout's
   `Page Ingame Options` is a game/multiplayer options dialog, not wired); no start-up
-  logo screen (`Intro.tga`) and no intro video; career, academy, museum, multiplayer and
-  saved missions are stubs; loading pictures of the mod packs are drawn by the stock
+  logo screen (`Intro.tga`) and no intro video; museum, multiplayer and saved missions are
+  stubs; career: no saved careers (CONTINUE / SAVED CAREERS say "not available"), no
+  office screens (crew, boat, medals, history), no name or difficulty on the new-career
+  page, renown not kept, the base/flotilla markers on the map hidden, the first grid of
+  the date's pool is shown but the patrol has no orders to reach it; academy: no exam
+  scoring or certificate, no tutorial video, the course missions' own objectives only as
+  far as single missions have them; the command room and radio room have no interior
+  (the data's interior models are not loaded yet); loading pictures of the mod packs are drawn by the stock
   frame position.
 - Campaign: no air traffic or land units; streaming leaves are judged by the campaign's
   dead reckoning, not by where the sim moved the group; sunk groups' wrecks are removed

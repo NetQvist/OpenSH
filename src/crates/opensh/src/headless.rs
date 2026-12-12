@@ -130,8 +130,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
                 .and_then(crate::game_hud::parse_station)
                 .and_then(crate::game_hud::station_view)
         {
-            view.mode = mode;
-            view.zoomed = zoomed;
+            set_camera(&mut view, mode, zoomed, &snap);
         }
         if view.mode.first_person()
             && let Some(p) = snap.player.as_ref()
@@ -152,6 +151,20 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         println!("wrote {}", out.display());
     }
     Ok(())
+}
+
+/// Sets a station's camera; the free camera starts where the orbit camera of the flags
+/// (`--yaw`, `--pitch`, `--distance`) would be.
+fn set_camera(view: &mut View, mode: crate::view::ViewMode, zoomed: bool, snap: &Snapshot) {
+    if mode == crate::view::ViewMode::Free {
+        if view.mode != mode {
+            view.mode = crate::view::ViewMode::External;
+            view.enter_free(&snapshot_poses(snap), snap.player.as_ref().map(|p| p.id));
+        }
+        return;
+    }
+    view.mode = mode;
+    view.zoomed = zoomed;
 }
 
 /// Runs `--menu-script` on the front end (settings from `--config` if given, else the
@@ -190,14 +203,15 @@ pub fn menu_launch(args: &Args, vfs: &opensh_vfs::Vfs, script: &str) -> Result<O
         );
         return Ok(None);
     };
+    if let crate::menu::Launch::Mission(m) = &launch {
+        println!("menu: boat {:?}", m.boat);
+    }
     println!(
-        "menu: start {} ({}), boat {:?}, realism {} %",
-        launch.mission.name,
-        launch.mission.path,
-        launch.boat,
-        front.stack.data.realism.percentage(&launch.realism)
+        "menu: start {}, realism {} %",
+        launch.describe(),
+        front.stack.data.realism.percentage(launch.realism())
     );
-    Ok(Some(crate::menu::load_launch(vfs, &launch, args.seed)?))
+    Ok(Some(launch.load(vfs, args.seed)?))
 }
 
 /// Renders the session's current state from `view`.
@@ -265,6 +279,12 @@ fn screenshot(
         debris.len()
     );
     ships.with_frame(|f| renderer.set_ships(Some(f)));
+    let screws = world.screws(&snap.units, &poses, frame.origin, &propellers, Some(&ships));
+    tracing::info!("screws: {} with wash", screws.len());
+    renderer.set_screws((!screws.is_empty()).then_some(&opensh_render::ScrewsFrame {
+        time: snap.tick.seconds(),
+        screws: &screws,
+    }));
     let combat_view = CombatView::capture(&session.state, &[]);
     let props = world.prop_discs(&snap.units, &poses, frame.origin);
     let combat = session.combat.build(&CombatInput {
@@ -447,8 +467,8 @@ impl HudShot {
             None => crate::game_hud::station_of_view(view, Station::FreeCamera),
         };
         if let Some((mode, zoomed)) = crate::game_hud::station_view(station) {
-            view.mode = mode;
-            view.zoomed = zoomed || (args.zoom && mode != crate::view::ViewMode::Bridge);
+            let zoomed = zoomed || (args.zoom && mode != crate::view::ViewMode::Bridge);
+            set_camera(view, mode, zoomed, snap);
         }
         let lang = crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs))
             .languages

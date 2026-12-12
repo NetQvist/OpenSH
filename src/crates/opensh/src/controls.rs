@@ -326,7 +326,14 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("T", "engage the locked contact (else the one in view)"),
     ("V", "next ammunition"),
     ("", "Views"),
-    ("F2 or F12", "external camera around the focused unit"),
+    (
+        "F2",
+        "command room (no interior yet: camera around the focused unit)",
+    ),
+    (
+        "F12",
+        "free camera: arrows/numpad 8 2 4 6 move and turn, 7/1 or Home/End rise and sink, 9/3 tilt, Shift fast, Ctrl slow",
+    ),
     (
         "F3 / O",
         "attack periscope 1.5x/6x / observation periscope 1x/4x",

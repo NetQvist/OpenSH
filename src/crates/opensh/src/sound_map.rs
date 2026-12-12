@@ -258,7 +258,7 @@ pub fn listening(mode: ViewMode, station_open: bool, eye_y: f64) -> Listening {
         Listening::Interior
     } else if eye_y < 0.0 {
         Listening::BelowWater
-    } else if mode == ViewMode::External {
+    } else if matches!(mode, ViewMode::External | ViewMode::Free) {
         Listening::AboveWater
     } else {
         Listening::Deck

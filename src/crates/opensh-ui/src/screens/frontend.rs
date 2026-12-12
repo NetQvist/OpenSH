@@ -1,8 +1,9 @@
 //! The front-end flow on the original pages (`notes/observed/front-end-menus.md`,
 //! `career-menus.md`): main menu → single mission sub-menu → single missions (list,
 //! briefing, boat, realism) → start; options with language, video and sound pages; the
-//! difficulty (realism) page; credits; quit confirmation. Career, academy, museum and
-//! multiplayer show their first page as a stub with a working back button.
+//! difficulty (realism) page; credits; quit confirmation. The Naval Academy is in
+//! [`super::academy`], the career set-up in [`super::career`]; museum and multiplayer
+//! show their first page as a stub with a working back button.
 //!
 //! Items are found by their string id (`Text=`) where they have one, else by name or stock
 //! item id: the mods move and renumber some items but keep the string ids.
@@ -84,7 +85,7 @@ pub mod strings {
 
 /// Sets `"<rank>: <name>"` on the top bar of porthole pages: the static text with
 /// string 0 (empty) at the top left of the page (observed main menu).
-fn profile_line(cx: &mut ScreenCtx<'_>) {
+pub(crate) fn profile_line(cx: &mut ScreenCtx<'_>) {
     let p = &cx.data.settings.profile;
     if p.name.is_empty() {
         return;
@@ -114,7 +115,7 @@ fn profile_line(cx: &mut ScreenCtx<'_>) {
 }
 
 /// The string id an item shows.
-fn text_of(cx: &ScreenCtx<'_>, id: ItemId) -> Option<u32> {
+pub(crate) fn text_of(cx: &ScreenCtx<'_>, id: ItemId) -> Option<u32> {
     cx.ui
         .tree
         .node(id)
@@ -171,8 +172,8 @@ impl Screen for MainMenu {
             Some(strings::SINGLE_MISSION) => Nav::Push(Box::new(SingleMissionMenu)),
             Some(strings::OPTIONS) => Nav::Push(Box::new(Options::default())),
             Some(strings::CREDITS) => Nav::Push(Box::new(Credits)),
-            Some(strings::ACADEMY) => stub(cx, "naval academy", &["NavalAcademy"]),
-            Some(strings::CAREER) => stub(cx, "career", &["background", "career new"]),
+            Some(strings::ACADEMY) => Nav::Push(Box::new(super::academy::AcademyMenu)),
+            Some(strings::CAREER) => Nav::Push(Box::new(super::career::CareerMenu)),
             Some(strings::MULTIPLAYER) => stub(cx, "multiplayer", &["Net Main"]),
             Some(strings::MUSEUM) => stub(cx, "museum", &["Museum"]),
             Some(strings::EXIT) => Nav::Ask(Dialog {

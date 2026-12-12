@@ -33,6 +33,9 @@ use crate::world::{HullShape, TORPEDO_HALF, pose_point};
 
 /// Seconds of simulation time between two trail samples of a unit.
 pub const TRAIL_INTERVAL: f64 = 3.0;
+/// A unit that moved more than this beyond twice its speed since its last trail sample
+/// starts a new trail (m).
+const TRAIL_JUMP_M: f64 = 30.0;
 /// Trail samples older than this are dropped (seconds; the renderer fades a trail over a
 /// few minutes).
 pub const TRAIL_LIFETIME: f64 = 600.0;
@@ -83,7 +86,8 @@ impl Burst {
 #[derive(Debug, Clone, Default)]
 pub struct EffectsTracker {
     /// Samples, newest first: (simulation seconds, position).
-    trails: HashMap<UnitId, VecDeque<(f64, DVec3)>>,
+    /// Samples: time, reference-point position, heading.
+    trails: HashMap<UnitId, VecDeque<(f64, DVec3, f64)>>,
     bursts: Vec<Burst>,
     count: u32,
 }
@@ -203,16 +207,30 @@ impl EffectsTracker {
     pub fn observe(&mut self, snap: &Snapshot) {
         let now = snap.tick.seconds();
         for u in &snap.units {
-            let moving = u.alive && u.speed.abs() > 0.1;
+            let moving = u.alive && !u.removed && u.speed.abs() > 0.1;
             let trail = self.trails.entry(u.id).or_default();
-            if !moving {
+            // A sample from the future (a restart) or one the unit cannot have come from
+            // (a teleport, a slot taken by another unit) starts a new trail: kept, it would
+            // draw a foam band from the old place to the new, ahead of the bow too.
+            let jumped = trail.front().is_some_and(|(t, p, _)| {
+                let dt = now - t;
+                dt < 0.0 || (u.position - *p).length() > TRAIL_JUMP_M + 2.0 * u.speed.abs() * dt
+            });
+            if !moving || jumped {
                 trail.clear();
+            }
+            if !moving {
                 continue;
             }
-            if trail.front().is_none_or(|(t, _)| now - t >= TRAIL_INTERVAL) {
-                trail.push_front((now, u.position));
+            if trail
+                .front()
+                .is_none_or(|(t, _, _)| now - t >= TRAIL_INTERVAL)
+            {
+                trail.push_front((now, u.position, u.heading));
             }
-            while trail.back().is_some_and(|(t, _)| now - t > TRAIL_LIFETIME)
+            while trail
+                .back()
+                .is_some_and(|(t, _, _)| now - t > TRAIL_LIFETIME)
                 || trail.len() > MAX_TRAIL_POINTS
             {
                 trail.pop_back();
@@ -302,23 +320,33 @@ impl EffectsTracker {
             };
             let depth = -pose.position.y;
             let speed = u.speed.max(0.0);
-            let trail = |pose: &UnitPose| -> Vec<TrailPoint> {
+            // The samples are of the reference point; the wake sits at `at` (the hull
+            // centre, the periscope): each sample is moved by that offset turned to the
+            // sample's heading, so the track runs through the wake's own point (a model
+            // whose origin is far from its centre otherwise drew the track ahead of it).
+            let trail = |pose: &UnitPose, at: DVec3| -> Vec<TrailPoint> {
+                let d = at - pose.position;
                 self.trails.get(&pose.id).map_or_else(Vec::new, |t| {
                     t.iter()
-                        .filter(|(at, _)| input.time - at > 0.0)
-                        .map(|(at, p)| TrailPoint {
-                            position: Vec2::new(
-                                (p.x - input.origin.x) as f32,
-                                (p.z - input.origin.z) as f32,
-                            ),
-                            age: (input.time - at) as f32,
+                        .filter(|(when, _, _)| input.time - when > 0.0)
+                        .map(|(when, p, h)| {
+                            let (s, c) = (h - pose.heading).sin_cos();
+                            let x = p.x + d.x * c - d.z * s;
+                            let z = p.z + d.z * c + d.x * s;
+                            TrailPoint {
+                                position: Vec2::new(
+                                    (x - input.origin.x) as f32,
+                                    (z - input.origin.z) as f32,
+                                ),
+                                age: (input.time - when) as f32,
+                            }
                         })
                         .collect()
                 })
             };
             let wake =
                 |kind: WakeKind, at: DVec3, beam: f32, length: f32, out: &mut EffectsBuffers| {
-                    out.trails.push(trail(pose));
+                    out.trails.push(trail(pose, at));
                     out.wakes.push((
                         WakeSpec {
                             position: rel(at),
@@ -528,6 +556,71 @@ mod tests {
         // Samples at 0, 3, 6, 9 s, newest first.
         let ages: Vec<f32> = trail.iter().map(|p| p.age).collect();
         assert_eq!(ages, [1.0, 4.0, 7.0, 10.0]);
+    }
+
+    #[test]
+    fn trails_run_through_the_wake_point_and_behind_it() {
+        // A ship heading north at 5 m/s whose hull centre is 30 m astern of its reference
+        // point (a model origin forward of its centre): the track starts at the centre and
+        // every point lies astern of it. Samples of the reference point itself would have
+        // started the track 30 m ahead of the wake.
+        let mut t = EffectsTracker::default();
+        let mut u = unit(0, UnitKind::Ship, 5.0, 0.0);
+        for s in 0..10u64 {
+            u.position.z = -5.0 * s as f64;
+            t.observe(&snap(s * 20, vec![u.clone()]));
+        }
+        let units = [u.clone()];
+        let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
+        let shape = |_: &UnitView| {
+            let mut s = HullShape::from_half_extents(Vec3::new(4.0, 10.0, 30.0));
+            s.centre = Vec3::new(0.0, 0.0, 30.0);
+            s
+        };
+        let b = t.build(&EffectsInput {
+            time: 10.0,
+            units: &units,
+            poses: &poses,
+            origin: DVec3::ZERO,
+            sea: None,
+            wind: DVec2::new(3.0, 0.0),
+            periscope: None,
+            shape: &shape,
+        });
+        let (w, i) = &b.wakes[0];
+        let trail = &b.trails[*i];
+        assert!(!trail.is_empty());
+        // The newest sample (the ship stopped sampling at 9 s, where it still is) sits on
+        // the centre; the older ones 15 m apart astern.
+        assert!(
+            (trail[0].position.y - w.position.z).abs() < 1e-3,
+            "{trail:?}"
+        );
+        for (i, p) in trail.iter().enumerate() {
+            assert!(
+                (p.position.y - (w.position.z + 15.0 * i as f32)).abs() < 1e-3,
+                "{trail:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn trails_restart_after_a_jump() {
+        let mut t = EffectsTracker::default();
+        let mut u = unit(0, UnitKind::Ship, 5.0, 0.0);
+        for s in 0..4u64 {
+            u.position.z = -5.0 * s as f64;
+            t.observe(&snap(s * 20, vec![u.clone()]));
+        }
+        assert_eq!(t.trails[&u.id].len(), 2);
+        // The slot now holds a unit 2 km away.
+        u.position.x = 2000.0;
+        t.observe(&snap(80, vec![u.clone()]));
+        assert_eq!(t.trails[&u.id].len(), 1);
+        // A restart at an earlier time.
+        t.observe(&snap(0, vec![u.clone()]));
+        assert_eq!(t.trails[&u.id].len(), 1);
+        assert_eq!(t.trails[&u.id][0].0, 0.0);
     }
 
     #[test]
