@@ -11,6 +11,7 @@
 //! | [`sky`] | Atmosphere model: sky radiance, [`Lighting::daylight`], sun direction |
 //! | [`bloom`] | Bloom settings |
 //! | [`ocean`] | Sea surface input ([`OceanFrame`]) and quality settings |
+//! | [`terrain`] | Terrain height tiles ([`TerrainTileDesc`]), ground textures ([`TerrainLook`]), draw list ([`TerrainFrame`]) |
 //! | [`effects`] | Wakes, explosions, water columns, smoke and fire ([`EffectsFrame`]) |
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
 //! | [`shadow`] | Sun shadow settings and the cascade fit |
@@ -59,6 +60,7 @@ pub mod primitives;
 pub mod scene;
 pub mod shadow;
 pub mod sky;
+pub mod terrain;
 pub mod ui2d;
 
 pub use bloom::BloomSettings;
@@ -83,4 +85,5 @@ pub use scene::{
 pub use shadow::ShadowSettings;
 pub use sky::SkyDesc;
 pub use surface::WindowSurface;
+pub use terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc, TerrainTypeLook};
 pub use ui2d::{UiCommand, UiFrame, UiRect, UiTextureHandle};

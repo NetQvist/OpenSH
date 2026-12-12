@@ -238,3 +238,133 @@ fn real_world_sea_regions() {
         println!("[{label}] sea regions ok");
     }
 }
+
+/// Survey for the relief → metres scale: every land unit (types 400..499) of every mission
+/// and campaign layer with its `Height` (metres, written by the mission editor) and the raw
+/// relief bytes around its position. Writes `tools/local/analysis/relief/<set>_units.csv`
+/// (one row per unit: set, file, type, lon, lat, height, mask, the fractional raw-grid
+/// coordinates for sample offset 2, then the 4 x 4 raw bytes around the point, row-major,
+/// starting at floor - 1), for offline fitting.
+#[test]
+#[ignore]
+fn real_world_relief_survey() {
+    use opensh_formats::ini::{Comments, Ini};
+    use std::fmt::Write as _;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/local/analysis/relief");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (label, vfs) in data_sets() {
+        let db = TerrainDatabase::open(&vfs).unwrap();
+        let mut cache = CellCache::new(64);
+        let mut csv = String::new();
+        let mut rows = 0;
+        for entry in vfs.files_with_extension("mis") {
+            let Ok(bytes) = vfs.read(&entry.path) else {
+                continue;
+            };
+            let ini = Ini::parse(&bytes, Comments::Inline);
+            let file = entry.path.rsplit('/').next().unwrap_or("").to_string();
+            for s in &ini.sections {
+                let (Some(t), Some(x), Some(z), Some(h)) = (
+                    s.get_i64("Type"),
+                    s.get_f64("Long"),
+                    s.get_f64("Lat"),
+                    s.get_f64("Height"),
+                ) else {
+                    continue;
+                };
+                if !(400..500).contains(&t) {
+                    continue;
+                }
+                let (lon, lat) = (x / 120_000.0, z / 120_000.0);
+                if !(-180.0..180.0).contains(&lon) || !(-89.0..89.0).contains(&lat) {
+                    continue;
+                }
+                let id = CellId::containing(lon, lat);
+                let Ok(cell) = cache.get_or_load(&db, id) else {
+                    continue;
+                };
+                let fx = 2.0 + (lon - f64::from(id.west)) * 120.0;
+                let fy = 2.0 + (f64::from(id.north) - lat) * 120.0;
+                let mask = cell.mask_at(GeoPos::new(lon, lat, 0.0));
+                let m = match mask {
+                    MaskClass::Sea => 0,
+                    MaskClass::Land => 1,
+                    MaskClass::Other(v) => i32::from(v),
+                };
+                let _ = write!(
+                    csv,
+                    "{label},{file},{t},{lon:.6},{lat:.6},{h:.3},{m},{fx:.4},{fy:.4}"
+                );
+                let (x0, y0) = (fx.floor() as usize - 1, fy.floor() as usize - 1);
+                let raw = cell.relief();
+                for yy in y0..y0 + 4 {
+                    for xx in x0..x0 + 4 {
+                        let _ = write!(csv, ",{}", raw[yy.min(125) * 126 + xx.min(125)]);
+                    }
+                }
+                csv.push('\n');
+                rows += 1;
+            }
+        }
+        std::fs::write(dir.join(format!("{label}_units.csv")), csv).unwrap();
+        // Lake surfaces (flat, so one byte each): the most common relief byte in a 7 x 7
+        // block of samples around a point inside the lake (positions: general geography).
+        let lakes: [(&str, f64, f64); 36] = [
+            ("sea:DoggerBank", 2.0, 54.8),
+            ("sea:NorthSeaCentral", 3.0, 56.5),
+            ("sea:NorwegianTrench", 4.5, 58.6),
+            ("sea:ChannelWest", -3.0, 49.9),
+            ("sea:CelticSea", -7.0, 50.0),
+            ("sea:BiscayAbyssal", -6.0, 45.5),
+            ("sea:MidAtlanticRidge", -29.0, 45.0),
+            ("sea:AtlanticAbyssal", -40.0, 35.0),
+            ("sea:GotlandDeep", 20.0, 57.3),
+            ("sea:AdriaticNorth", 13.0, 45.0),
+            ("sea:PersianGulf", 51.5, 27.0),
+            ("sea:IonianAbyssal", 19.0, 36.0),
+            ("Ladoga", 31.5, 61.0),
+            ("Onega", 35.5, 61.7),
+            ("Vanern", 13.2, 58.9),
+            ("Neagh", -6.42, 54.62),
+            ("Garda", 10.68, 45.62),
+            ("Balaton", 17.75, 46.85),
+            ("Geneva", 6.55, 46.45),
+            ("Constance", 9.4, 47.6),
+            ("Ontario", -77.8, 43.6),
+            ("Erie", -81.2, 42.2),
+            ("Michigan", -87.0, 43.5),
+            ("Superior", -87.5, 47.7),
+            ("Winnipeg", -97.8, 52.5),
+            ("Baikal", 108.0, 53.2),
+            ("Malawi", 34.6, -12.0),
+            ("Victoria", 33.0, -1.0),
+            ("Kivu", 29.2, -2.0),
+            ("GreatSalt", -112.5, 41.1),
+            ("IssykKul", 77.3, 42.4),
+            ("Van", 42.9, 38.6),
+            ("Tana", 37.3, 12.0),
+            ("Sevan", 45.3, 40.35),
+            ("Tahoe", -120.03, 39.1),
+            ("Titicaca", -69.4, -15.8),
+        ];
+        for (name, lon, lat) in lakes {
+            let id = CellId::containing(lon, lat);
+            let Ok(cell) = cache.get_or_load(&db, id) else {
+                continue;
+            };
+            let fx = 3.0 + (lon - f64::from(id.west)) * 120.0;
+            let fy = 3.0 + (f64::from(id.north) - lat) * 120.0;
+            let mut counts = [0u32; 256];
+            for dy in -3i32..=3 {
+                for dx in -3i32..=3 {
+                    let x = (fx.round() as i32 + dx).clamp(0, 125) as usize;
+                    let y = (fy.round() as i32 + dy).clamp(0, 125) as usize;
+                    counts[usize::from(cell.relief()[y * 126 + x])] += 1;
+                }
+            }
+            let (mode, n) = counts.iter().enumerate().max_by_key(|(_, n)| **n).unwrap();
+            println!("[{label}] lake {name}: byte {mode} ({n}/49)");
+        }
+        println!("[{label}] {rows} land units written");
+    }
+}

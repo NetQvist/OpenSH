@@ -75,13 +75,16 @@ Decoded with the `.RL` byte codec (`rl.md`): 15,876 = 126 x 126 bytes, row-major
 - Scale: the same 8-bit relief scale as `Map2`/`Map1` (`raw.md`). Cell means equal 1-degree block means of
   `Map2` to 0.17 on average; sea level is value ~46 (sea pixels peak at 46, 208,811 of the sampled
   sea samples; land mostly >= 48), values below 46 are sea floor depth (continental shelf 20-45),
-  0 is deep ocean; land rises to 255 (see below). Mapping to metres: unknown (probably non-linear).
+  0 is deep ocean; land rises to 255 (see below). Mapping to metres: see "Relief heights".
 - Sample spacing: **5 mask pixels** (= 120 samples per degree). Adjacent cells overlap by **6
   samples** (columns 120..125 of a cell equal columns 0..5 of the east neighbour; same for rows
-  to the south; 396/396 random pairs identical). The best alignment against the mask puts sample
-  index *r* at mask coordinate 5 x (r - 2) (agreement 99.87% of coastal samples vs 99.6% for offset 3);
-  so the cell's own samples are indices 2..122 (121 samples, west/north edge to east/south edge)
-  with 2 apron samples before and 3 after. Likely, off-by-one not excluded.
+  to the south; 396/396 random pairs identical). Sample index *r* lies at mask coordinate
+  5 x (r - 3), so the cell's own samples are indices 3..123 (121 samples, west/north edge to
+  east/south edge) with 3 apron samples before and 2 after (**Likely**). Evidence: the
+  mission editor's `Height` of land units (see "Relief heights") fits offset 3 best on both axes
+  (median error 3.1 m vs 7.8 m for offset 2; offset 2.5 and mixed offsets are worse). An earlier
+  mask-agreement statistic slightly favoured offset 2 (99.87% vs 99.6% of coastal samples), but
+  the mask and relief are separate rasters and their coasts need not align exactly.
 - A sea-only cell is 256 bytes (header 4 + 125 runs of 127 zeros + one literal zero).
   Parser count over all stock cells (`real_bfd`, 2026-12-11): 34,767 relief entries are 256
   bytes long and 33,876 decode to all zeros (an earlier count gave 33,881); 34,636 cells have one value
@@ -142,6 +145,32 @@ then a broad land continuum with a peak around 218..230 (ice sheets). Mapped geo
   engine's own terrain heights (black-box: observed land heights in a harbour scene, `Locations.cfg`
   `MinBuildingTerrainHeight` = 3 m is a game-unit height).
 
+### Relief heights (metres per byte)
+Two data sources, no recalled values:
+- **Mission land units.** Land units (`.mis` sections of `Type` 403..408: coastal guns, radars,
+  buildings) carry the editor's `Height` (metres) and their position. Survey test
+  `real_world_relief_survey` (opensh-world, `#[ignore]`) writes them with the 4 x 4 relief
+  neighbourhood to `tools/local/analysis/relief/<set>_units.csv`: 391 stock, 2,112 OAE, 2,616
+  GWX units; 1,913 usable (heights 4.0 / 5.0 and <= 0 are editor defaults or sea and are
+  excluded). Bilinear interpolation in byte space at offset 3, then a fit of `h(v)`:
+  `h = 83 m x (exp((v - 46)/54) - 1)` for bytes 46..~110 (median error ~3 m).
+- **Lake surfaces.** The relief over large lakes is flat at the lake's surface level; the mode
+  of a 7 x 7 block (stock): Ladoga 48, Neagh 53, Onega 60, Ontario 83, Erie 108, Michigan 109,
+  Superior 110, Winnipeg 115, Geneva 135, Constance 138, Baikal 144, Malawi 146, Victoria 182,
+  Great Salt Lake 187, Kivu 192, Issyk-Kul 197, Van 198, Tana 202, Sevan and Tahoe 206,
+  Titicaca 232 (weak modes: Vänern 71, Garda 81, Balaton 90). Their surface elevations are
+  general geography (history tier) and give the knots of the land table.
+- **Table** (`opensh_world::relief`, log-linear in `ln(1 + h/50 m)` between knots): 46 -> 0,
+  48 -> 4, 50 -> 6, 53 -> 13, 60 -> 27, 70 -> 45, 83 -> 78, 100 -> 145, 110 -> 183,
+  115 -> 217, 136 -> 380, 145 -> 460, 182 -> 1,134, 192 -> 1,460, 197 -> 1,610, 206 -> 1,900,
+  232 -> 3,812, 255 -> 7,060 m. Likely up to ~2,000 m; the top is extrapolated.
+- **Sea floor.** Bytes at points of known shelf depth (general geography): stock Dogger Bank 39,
+  central North Sea 27, Norwegian Trench 6, western Channel 29, Celtic Sea 21, Gotland Deep 7,
+  northern Adriatic 26, Persian Gulf 28, abyssal plain 0. OAE re-made the shelf (Dogger 42,
+  North Sea 33, Trench 19, Channel 33, Celtic 30, Gotland 20, Adriatic 28); GWX equals stock at
+  these points. Fit: `depth = 90 m x (exp((46 - v)/30) - 1)`; byte 0 = deep ocean (open: the
+  real depth; we use -1,000 m). Low.
+
 ## Terrain configs
 
 ### TerMaps.cfg (stock; OAE/GWX identical to each other)
@@ -196,9 +225,9 @@ Snow, Stone (01-05). OAE: 32 files (adds `HSand01`, `HRock01`, `HRock02` for ter
 - All entry headers (126x126 / 601x601) are the same in all sets.
 
 ## Open questions
-- Exact height-to-metres mapping of the relief byte (compressive, see above); how `RS` and `MK`
-  are combined at runtime (mask used as a cut-out of the relief mesh?).
-- Exact placement of RS sample 0 relative to the cell edge (offset 2 vs 3). The parser uses 2.
+- Relief metres above ~2,000 m and the sea-floor scale (see "Relief heights"); how `RS` and
+  `MK` are combined at runtime (OpenSH's rule: `documentation/world.md`, "Terrain tiles").
+- The remaining residual of the unit heights (cliffs and steep coasts at 1 km resolution).
 - Meaning of `TransparencyStart/End`; exact use of each `ZoomLevels` entry.
 - The mask is strictly 0/1 in stock and GWX. OAE also uses 255 for land (see the land mask
   section). Does the original engine treat 255 differently from 1?

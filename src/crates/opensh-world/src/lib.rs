@@ -8,15 +8,23 @@
 //! | [`coast`] | coastline polylines from a land mask (marching squares) |
 //! | [`regions`] | sea-region map (Atlantic / Mediterranean / Arctic) |
 //! | [`overview`] | low-resolution whole-world relief rasters (`Map1`/`Map2`) |
+//! | [`tiles`] | terrain tiles for rendering: LOD quadtree selection, tile meshes with the waterline |
+//! | [`streamer`] | [`TerrainStreamer`]: tiles built on worker threads, draw list with fallbacks |
+//! | [`landcover`] | terrain types (`TerrainTypes.raw`) and their seasonal ground textures (`Terrain.cfg`) |
+//! | [`locations`] | ports and settlements (`Locations.cfg`) |
 //!
 //! Everything here is `Send + Sync` or single-owner and free of global state, so terrain
 //! can be decoded on worker threads (ADR 0010).
 
 pub mod coast;
+pub mod landcover;
+pub mod locations;
 pub mod overview;
 pub mod regions;
 pub mod relief;
+pub mod streamer;
 pub mod terrain;
+pub mod tiles;
 
 use std::path::PathBuf;
 
@@ -24,10 +32,14 @@ use opensh_formats::FormatError;
 use opensh_vfs::VfsError;
 
 pub use coast::Coastline;
+pub use landcover::{LandCover, TerrainTexturing};
+pub use locations::{Location, Locations};
 pub use opensh_formats::bfd::CellId;
 pub use overview::ReliefOverview;
 pub use regions::{SeaRegion, SeaRegions};
+pub use streamer::{StreamEvents, StreamStats, TerrainStreamer};
 pub use terrain::{CellCache, TerrainCell, TerrainDatabase};
+pub use tiles::{LodSettings, TileKey, TileMesh};
 
 /// Errors from loading world data.
 #[derive(Debug, thiserror::Error)]
@@ -62,7 +74,7 @@ pub enum WorldError {
 }
 
 impl WorldError {
-    fn format(what: impl Into<String>, source: FormatError) -> Self {
+    pub(crate) fn format(what: impl Into<String>, source: FormatError) -> Self {
         WorldError::Format {
             what: what.into(),
             source,

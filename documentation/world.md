@@ -35,9 +35,9 @@ no simulation. Coordinates follow ADR 0014 (`opensh_core::coords`). Format detai
     neighbour's first.
   - `relief()`: the raw 126 × 126 relief bytes.
   - `heights()`: the cell's own 121 × 121 relief samples, converted to metres. Relief index
-    `i` lies at `(i − 2)/120` degrees from the west or north edge (Likely; an offset of 3
-    is not excluded).
-  - `mask_at` (nearest pixel), `height_at` (bilinear), `land_fraction`, `coastlines`.
+    `i` lies at `(i − 3)/120` degrees from the west or north edge (Likely; see "Heights").
+  - `mask_at` (nearest pixel), `relief_at` (bilinear, bytes), `height_at` (metres),
+    `land_fraction`, `coastlines`.
 - Land is any **non-zero** mask value. Stock, GWX and most OAE cells use 0 and 1. In OAE,
   15 cells hold 255: the land around western Lake Ontario and Lake Erie (where OAE turned
   the lakes into water, `bfd.md`), plus a few pixels elsewhere. `MaskClass` keeps the raw
@@ -48,18 +48,100 @@ no simulation. Coordinates follow ADR 0014 (`opensh_core::coords`). Format detai
   order. It wraps at the date line and skips rows beyond the poles. Use it to order
   streaming requests.
 
-## Heights (`relief`), provisional
-The relief byte is mapped through one table, `relief::metres`:
-- **46 = sea level** (Confirmed);
-- **land** (bytes above 46): `h = 50 m · (exp((v − 46)/40) − 1)`, the note's fit of the
-  compressive scale (confidence **Low**);
-- **sea floor** (bytes below 46): the same shape with a steeper scale, so that byte 0 is
-  about −4,000 m. This is an assumption with no data evidence.
+## Heights (`relief`)
+The relief byte is mapped through one table, `relief::metres` (`metres_f` for fractional
+bytes, linear between table entries). Evidence and the fits are in
+`notes/formats/bfd.md`, "Relief heights":
+- **46 = sea level** (Confirmed).
+- **Land** (bytes above 46): a piecewise table, log-linear between knots taken from lake
+  surfaces of known elevation (the mode of the relief over each lake; 21 lakes, stock) and
+  checked against the mission editor's `Height` of 1,913 land units in the three sets
+  (median error 3 m). Confidence **Likely** up to about 2,000 m (byte 206); above that
+  only one knot (byte 232) and the end of the range.
+- **Sea floor** (bytes below 46): `depth = 90 m · (exp((46 − v)/30) − 1)`, fitted to the
+  bytes of shelf seas of known depth (Dogger Bank, North Sea, Channel, Baltic, Gulf);
+  byte 0 is the deep ocean (`DEEP_OCEAN`, −1,000 m: deeper than any shelf and enough for
+  the renderer, which hides it under the sea). Confidence **Low** (the mods re-made the
+  shelf, `bfd.md`).
+
+**Sample positions**: relief index `i` lies at `(i − 3)/120` degrees from the west or
+north edge (`terrain::RELIEF_FIRST`, **Likely**: the unit heights fit offset 3 best,
+median error 3.1 m against 7.8 m for offset 2). `TerrainCell::relief_at` interpolates
+bilinearly in byte space (fits the unit heights better than metre space) and
+`height_at` converts the result.
 
 All height users go through `relief::metres`, so a better mapping changes one place.
 Byte 49 is a fill for land at or below sea level (Caspian, depressions, ice shelves) and
-currently maps to about 4 m. The mask, not the height, decides land or water at the coast:
-the mask is 200 m (nominal), the relief 1 km.
+maps to about 6 m. The mask, not the relief, decides land or water at the coast: the mask
+is 200 m (nominal), the relief 1 km; see "Terrain tiles" for how the two are combined.
+
+## Terrain tiles (`tiles`)
+The land the renderer draws is a quadtree of square tiles (CDLOD-like), built from the
+cells on demand:
+- `LodSettings`: level-0 vertex spacing 50 m, 64 quads per tile side (65 × 65 vertices),
+  8 levels (tile size 3.2 km at level 0, 410 km at level 7), range 120 km, split factor
+  2.5 (a tile splits while the eye's 3D distance is below 2.5 × its size). Engine choices.
+- `TileKey { level, x, z }` (`id()` packs it into a `u64` for the renderer),
+  `select_tiles(eye, settings)` gives the tiles of a view (no overlaps, finest first),
+  `LodSettings::morph_range(level)` the distances over which a tile morphs to its
+  parent's grid (no cracks or pops between levels).
+- `build_tile(source, cover, key, settings) -> TileMesh`: heights, the parent-grid
+  (`coarse`) heights for the morph, normals, per-vertex land-cover blend and coverage, the
+  tile's two main terrain types, and its height range. About 0.6–0.9 ms per tile.
+- **Waterline**: `shape_height(relief, coverage)` combines the 1 km relief with the 200 m
+  mask. `coverage` is the bilinear land fraction of the mask (box-filtered on coarse
+  levels), `d = (coverage − 0.5) · 200 m` the signed distance to the coast. Land is the
+  positive relief faded in over the first 100 m inland plus a 2 % beach slope; sea is the
+  negative relief faded in over 100 m plus a 5 % shelf slope. So the 0 m line follows the
+  mask exactly and the ocean (0 m) meets the land there. Engine choice (the original's own
+  rule is unknown).
+- `height_at(source, x, z)`: the same heights at a point (placement of objects).
+- Missing cells (outside the database) are deep sea.
+
+## Tile streaming (`streamer`)
+`TerrainStreamer::spawn(db, cover, settings, workers)` builds tiles on worker threads
+(each with its own `CellCache` of 48 cells; the database reads are lock-free):
+- `update(eye) -> StreamEvents { loaded, evicted }`: requests the tiles of the view
+  (coarse ancestors first, so something is always drawn), returns tiles built since the
+  last call and keys evicted (LRU, 1024 resident tiles). Call once per frame.
+- `draw_list()`: the tiles to draw: each wanted tile, or its nearest resident ancestor
+  while it is still being built; no overlaps.
+- `wait(timeout)` (headless: everything built), `stats()` (wanted, resident, pending,
+  drawn, mean build time). Dropping the streamer stops and joins the workers.
+
+Memory: a tile is 65 × 65 vertices; CPU about 0.2 MB, GPU 0.15 MB (36-byte vertices).
+A coastal view at 120 km range resides 300–370 tiles: about 45–56 MB of vertex data.
+
+## Land cover (`landcover`)
+`LandCover::open(vfs)` reads the texturing rules (`Terrain.cfg`: textures per kilometre,
+detail factor, low-ground height limit, slope start and end) and the terrain-type raster
+(class per pixel → terrain type, by season with `MMDD` ranges that may wrap the year). It
+gives `type_at(pos)`, `def_for(type, mmdd)` (the type's four textures: low, plain, slope,
+detail) and `max_type()`. See `notes/formats/env.md` and `notes/formats/raw.md`.
+
+## Locations (`locations`)
+`Locations::open(vfs)` parses the harbour and settlement list (`notes/formats/locations.md`):
+position, heading, on-land flag, placement file, name, map flag; plus the building rules
+(`MinBuildingTerrainHeight`, `MaxBuildingSlope`). `find(query)` (exact name, then
+substring), `near(centre, radius)`. The placement files hold instances of library pieces;
+the viewer's `harbour` module assembles them (to move to a shared crate for the game).
+
+## Using the terrain in a frame
+What a client (the game) calls; the viewer's `coast` module is the reference:
+1. Once: `TerrainDatabase::open`, `LandCover::open`, `TerrainStreamer::spawn(db, cover,
+   LodSettings::default(), workers)`; build the ground textures (`coast::terrain_look`)
+   and call `Renderer::set_terrain_look`.
+2. Each frame, with the camera's world position `eye` (f64) and the frame's origin:
+   - `let ev = streamer.update(eye)`;
+   - for each `ev.loaded` tile: `renderer.add_terrain_tile(&coast::tile_desc(t, &lod))`
+     (tiles entirely below −40 m can be skipped while the eye is above the sea);
+   - for each `ev.evicted` key: `renderer.remove_terrain_tile(key.id())`;
+   - `renderer.set_terrain(Some(&TerrainFrame { origin, tiles: &ids }))` with the ids of
+     `streamer.draw_list()`.
+   Upload cost: about 0.1–0.4 ms per tile on the render thread; cap the uploads per frame
+   (e.g. 16) when streaming while moving.
+3. Harbours: `Locations::near` the player, assembled once per harbour into scene
+   instances (`harbour::build`), placed in the frame like units.
 
 ## Coastlines (`coast`)
 Coastlines are extracted by marching squares on the mask (land = non-zero):
@@ -101,10 +183,14 @@ degree, 233 MB) give the whole-world relief, with `relief_at` and `height_at`. U
   - checks that coastline ends agree on the shared cell edge;
   - times cold, cached and 4-thread decoding;
   - checks sea regions at known places.
+- `real_world_relief_survey` (`#[ignore]`): writes the mission land units with their
+  relief neighbourhoods to `tools/local/analysis/relief/<set>_units.csv` and prints the
+  relief byte over lakes and seas of known level (the evidence for "Heights").
 - Format tests are in `opensh-formats` (`real_bfd`).
 
 ## Open
-- Relief metres (black-box: observed terrain heights). The RS sample offset (2 or 3).
-- How the original combines mask and relief at the coast (a cut-out of the relief mesh?).
+- Relief metres above 2,000 m and the sea floor (black-box: observed terrain heights and
+  depths). The remaining height residual at cliffs (1 km relief).
+- How the original combines mask and relief at the coast (our rule: "Terrain tiles").
 - Whether the mods' 255 mask value means anything beyond "land".
 - The gameplay metric (ADR 0014, Open).

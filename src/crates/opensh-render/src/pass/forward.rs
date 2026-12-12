@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use glam::Vec3;
 
 use super::ocean::OceanPass;
+use super::terrain::TerrainPass;
 use super::{DEPTH_FORMAT, HDR_FORMAT, PassContext, sampler_entry, texture_entry, uniform_entry};
 use crate::batch::{PassKind, PipelineKey};
 use crate::gpu::{InstanceRaw, Vertex};
@@ -94,8 +95,9 @@ impl ForwardPass {
         &self.material_layout
     }
 
-    /// Records the pass: `clear` is the background colour (ignored by the sky); `ocean`
-    /// (prepared for this frame) is drawn after opaque and masked geometry; `keep_depth`
+    /// Records the pass: `clear` is the background colour (ignored by the sky); `terrain`
+    /// and then `ocean` (prepared for this frame) are drawn after opaque and masked
+    /// geometry; `keep_depth`
     /// stores the depth buffer for a later pass (the effects' soft particles).
     #[allow(clippy::too_many_arguments)]
     pub fn record(
@@ -104,6 +106,7 @@ impl ForwardPass {
         cx: &PassContext<'_>,
         clear: Vec3,
         sky: bool,
+        terrain: Option<&TerrainPass>,
         ocean: Option<&OceanPass>,
         keep_depth: bool,
         stats: &mut FrameStats,
@@ -156,8 +159,11 @@ impl ForwardPass {
             .unwrap_or(batches.len());
         let mut current: Option<PipelineKey> = None;
         let mut current_material = None;
-        // Ocean and sky after the last opaque or masked batch, before blended ones.
+        // Terrain, ocean and sky after the last opaque or masked batch, before blended ones.
         let background = |pass: &mut wgpu::RenderPass<'_>, stats: &mut FrameStats| {
+            if let Some(terrain) = terrain {
+                terrain.draw(pass, stats);
+            }
             if let Some(ocean) = ocean {
                 ocean.draw(pass, stats);
             }

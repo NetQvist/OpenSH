@@ -29,6 +29,7 @@ use crate::pass::exposure::ExposurePass;
 use crate::pass::forward::ForwardPass;
 use crate::pass::ocean::OceanPass;
 use crate::pass::shadow::ShadowPass;
+use crate::pass::terrain::TerrainPass;
 use crate::pass::tonemap::{TonemapInputs, TonemapPass};
 use crate::pass::ui2d::Ui2dPass;
 use crate::pass::{DEPTH_FORMAT, HDR_FORMAT, PassContext};
@@ -40,6 +41,7 @@ use crate::scene::{
 use crate::shadow::{ShadowSettings, fit_cascades};
 use crate::surface::WindowSurface;
 use crate::targets::FrameTargets;
+use crate::terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc};
 use crate::ui2d::{UiFrame, UiTextureHandle};
 
 /// Marker kind for mesh handles.
@@ -181,6 +183,10 @@ pub struct FrameStats {
     pub auto_exposure: bool,
     /// Triangles of the ocean grid (0 = no ocean drawn); also counted in `triangles`.
     pub ocean_triangles: u64,
+    /// Terrain tiles drawn (one draw call each, counted in `draw_calls`).
+    pub terrain_tiles: u32,
+    /// Terrain triangles (also counted in `triangles`).
+    pub terrain_triangles: u64,
     /// Wakes drawn on the sea.
     pub wakes: u32,
     /// Effect particles (billboards) drawn.
@@ -222,6 +228,7 @@ pub struct Renderer {
     /// The 2D interface layer ([`Self::set_ui`]).
     ui: Ui2dPass,
     ocean: OceanPass,
+    terrain: TerrainPass,
     effects_pass: EffectsPass,
     /// The effects of the following frames ([`Self::set_effects`]).
     effects: EffectsState,
@@ -297,6 +304,7 @@ impl Renderer {
         let tonemap = TonemapPass::new(device);
         let ui = Ui2dPass::new(device, &ctx.queue);
         let ocean = OceanPass::new(device, &ctx.queue, forward.frame_layout(), samples);
+        let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -331,6 +339,7 @@ impl Renderer {
             tonemap,
             ui,
             ocean,
+            terrain,
             effects_pass,
             effects: EffectsState::default(),
             effects_settings: EffectsSettings::default(),
@@ -507,6 +516,53 @@ impl Renderer {
     /// it, else `Rgba16Float`).
     pub fn ocean_texture_format(&self) -> wgpu::TextureFormat {
         self.ocean.texture_format()
+    }
+
+    /// Uploads (or replaces) a terrain tile under `desc.id` (`documentation/rendering.md`,
+    /// "Terrain"). Tiles stay until removed; [`Self::set_terrain`] picks which are drawn.
+    pub fn add_terrain_tile(&mut self, desc: &TerrainTileDesc<'_>) -> Result<(), RenderError> {
+        self.terrain
+            .add_tile(&self.ctx.device, desc)
+            .map_err(RenderError::from)
+    }
+
+    /// Frees a terrain tile; `false` if the id is unknown.
+    pub fn remove_terrain_tile(&mut self, id: u64) -> bool {
+        self.terrain.remove_tile(id)
+    }
+
+    /// Frees every terrain tile.
+    pub fn clear_terrain_tiles(&mut self) {
+        self.terrain.clear_tiles();
+    }
+
+    /// Number of uploaded terrain tiles.
+    pub fn terrain_tile_count(&self) -> usize {
+        self.terrain.tile_count()
+    }
+
+    /// Sets (or with `None` removes) the terrain drawn in every following frame: which
+    /// uploaded tiles, and where the local frame's origin is in the world (call it each
+    /// frame with the camera's frame; the list is copied).
+    pub fn set_terrain(&mut self, frame: Option<&TerrainFrame<'_>>) {
+        self.terrain.set_frame(frame);
+    }
+
+    /// Sets the terrain's ground textures and type table (replaces the flat default).
+    pub fn set_terrain_look(&mut self, look: &TerrainLook) -> Result<(), RenderError> {
+        self.terrain
+            .set_look(&self.ctx.device, &self.ctx.queue, look)
+            .map_err(RenderError::from)
+    }
+
+    /// Terrain quality in use.
+    pub fn terrain_settings(&self) -> TerrainSettings {
+        self.terrain.settings()
+    }
+
+    /// Changes the terrain quality (clamped).
+    pub fn set_terrain_settings(&mut self, settings: TerrainSettings) {
+        self.terrain.set_settings(&self.ctx.queue, settings);
     }
 
     /// Sets (or with `None` clears) the effects drawn in every following frame: wakes on
@@ -989,6 +1045,7 @@ impl Renderer {
         let device = &self.ctx.device;
         let queue = &self.ctx.queue;
         let ocean = self.ocean.prepare(device, queue, &camera);
+        let terrain = self.terrain.prepare(device, queue, &camera, aspect);
         // Effects: wakes into the ocean's uniforms, particles into the effects pass.
         let fx = self.effects_settings;
         let (wake_uniforms, wakes) = if ocean && fx.wakes && !self.effects.wakes.is_empty() {
@@ -1088,6 +1145,7 @@ impl Renderer {
             &cx,
             clear,
             sky,
+            terrain.then_some(&self.terrain),
             ocean.then_some(&self.ocean),
             self.effects_pass.count() > 0,
             &mut stats,

@@ -1,7 +1,10 @@
 //! `opensh-viewer`: renders a scene headless to an image (`--screenshot`) or in a window
-//! with an orbit camera. Thin: argument parsing and wiring; logic lives in `opensh-render`.
+//! with an orbit camera; `--terrain` shows a coast from the world data (`coast`). Thin:
+//! argument parsing and wiring; logic lives in `opensh-render` and `opensh-world`.
 
 mod anim;
+mod coast;
+mod harbour;
 mod hull;
 mod library;
 mod light;
@@ -154,6 +157,44 @@ pub struct Args {
     /// starts there and runs on.
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     time: f64,
+    /// Coast view: the land, harbours and sea at `--at` or `--place` from the world data
+    /// (screenshot only). `--distance` is the camera's distance from the place, `--date`
+    /// picks the season of the ground textures.
+    #[arg(long)]
+    terrain: bool,
+    /// Coast view: the place as latitude,longitude in degrees (e.g. `48.38,-4.49`).
+    #[arg(long, allow_hyphen_values = true)]
+    at: Option<String>,
+    /// Coast view: the place as a harbour name from `Locations.cfg` (e.g. `Brest`).
+    #[arg(long)]
+    place: Option<String>,
+    /// Coast view: eye height above sea level in metres.
+    #[arg(long, default_value_t = 12.0)]
+    eye_height: f64,
+    /// Coast view: compass bearing the camera looks along to the place (default: from the
+    /// most open water).
+    #[arg(long, allow_negative_numbers = true)]
+    bearing: Option<f64>,
+    /// Coast view: look this many degrees above (negative: below) the horizon instead of
+    /// at the place.
+    #[arg(long, allow_negative_numbers = true)]
+    look_pitch: Option<f32>,
+    /// Coast view: terrain tiles out to this distance in metres.
+    #[arg(long, default_value_t = 120_000.0)]
+    terrain_range: f64,
+    /// Coast view: no harbour models.
+    #[arg(long)]
+    no_harbours: bool,
+    /// Coast view: no sea.
+    #[arg(long)]
+    no_sea: bool,
+    /// Coast view: also write a top-down map of the place (terrain, waterline, harbour
+    /// pieces, camera) to this image.
+    #[arg(long)]
+    map: Option<std::path::PathBuf>,
+    /// Coast view: half the width of `--map` in metres.
+    #[arg(long, default_value_t = 4_000.0)]
+    map_radius: f64,
 }
 
 impl Args {
@@ -413,6 +454,12 @@ fn main() -> Result<()> {
     let args = Args::parse();
     if args.width == 0 || args.height == 0 {
         bail!("--width and --height must be positive");
+    }
+    if args.terrain {
+        let Some(out) = &args.screenshot else {
+            bail!("--terrain renders headless: pass --screenshot <file>");
+        };
+        return coast::screenshot(&args, out);
     }
     match &args.screenshot {
         Some(out) => screenshot(&args, out),

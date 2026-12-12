@@ -11,7 +11,9 @@
 //!   `lat = north - y / 600` (the last row/column is the neighbour's first).
 //! - Heights: the cell's own 121 × 121 relief samples, 1/120 degree apart, from the west /
 //!   north edge to the east / south edge inclusive: relief index `i` lies at
-//!   `(i - 2) / 120` degrees from the edge (Likely, `bfd.md`; an offset of 3 is not excluded).
+//!   `(i - 3) / 120` degrees from the edge (Likely, `bfd.md`: the mission editor's land-unit
+//!   heights fit offset 3 on both axes clearly better than 2; the land mask agrees slightly
+//!   better with 2).
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -35,8 +37,9 @@ pub const BFD_PATH: &str = "data/Terrain/Data/TerrainData.BFD";
 pub const MASK_PER_DEGREE: usize = MASK_SIDE - 1;
 /// Height samples per side of a cell (120 per degree + the shared edge).
 pub const HEIGHT_SIDE: usize = 121;
-/// Index in the relief grid of the sample on the cell's west / north edge (Likely).
-pub const RELIEF_FIRST: usize = 2;
+/// Index in the relief grid of the sample on the cell's west / north edge (Likely, see the
+/// module docs).
+pub const RELIEF_FIRST: usize = 3;
 
 /// What a land-mask pixel says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,9 +162,9 @@ impl TerrainCell {
         self.mask_class(p.x.clamp(0.0, max) as usize, p.y.clamp(0.0, max) as usize)
     }
 
-    /// Height in metres at a position in degrees, bilinear between the relief samples
-    /// (positions outside the cell are clamped to its border).
-    pub fn height_at(&self, pos: GeoPos) -> f32 {
+    /// The relief value at a position in degrees, bilinear between the cell's own relief
+    /// samples (fractional byte; positions outside the cell are clamped to its border).
+    pub fn relief_at(&self, pos: GeoPos) -> f32 {
         let p = self.mask_coords(pos.lon, pos.lat) / 5.0; // 5 mask pixels per relief step
         let max = (HEIGHT_SIDE - 1) as f64;
         let (fx, fy) = (p.x.clamp(0.0, max), p.y.clamp(0.0, max));
@@ -170,10 +173,18 @@ impl TerrainCell {
             (fy as usize).min(HEIGHT_SIDE - 2),
         );
         let (tx, ty) = ((fx - x0 as f64) as f32, (fy - y0 as f64) as f32);
-        let h = |x: usize, y: usize| self.heights[y * HEIGHT_SIDE + x];
-        let top = h(x0, y0) + (h(x0 + 1, y0) - h(x0, y0)) * tx;
-        let bottom = h(x0, y0 + 1) + (h(x0 + 1, y0 + 1) - h(x0, y0 + 1)) * tx;
+        let r = |x: usize, y: usize| {
+            f32::from(self.relief[(y + RELIEF_FIRST) * RELIEF_SIDE + x + RELIEF_FIRST])
+        };
+        let top = r(x0, y0) + (r(x0 + 1, y0) - r(x0, y0)) * tx;
+        let bottom = r(x0, y0 + 1) + (r(x0 + 1, y0 + 1) - r(x0, y0 + 1)) * tx;
         top + (bottom - top) * ty
+    }
+
+    /// Height in metres at a position in degrees: the relief bilinear in byte space, then
+    /// converted ([`relief::metres_f`]; the engine's own heights behave so, `bfd.md`).
+    pub fn height_at(&self, pos: GeoPos) -> f32 {
+        relief::metres_f(self.relief_at(pos))
     }
 
     /// Coastlines of the land mask (land = non-zero), land on the left, in degrees. Lines
@@ -413,13 +424,15 @@ mod tests {
         assert_eq!(c.mask_at(GeoPos::new(-4.9, 48.5, 0.0)), MaskClass::Land);
         assert_eq!(c.mask_at(GeoPos::new(-4.1, 48.5, 0.0)), MaskClass::Sea);
         assert_eq!(c.mask_at(GeoPos::new(100.0, -60.0, 0.0)), MaskClass::Sea); // clamped
-        // West edge sample = relief index 2 (value 48); halfway between samples interpolates.
+        // West edge sample = relief index 3 (value 49); halfway between samples the byte
+        // interpolates before conversion.
         let west = c.height_at(GeoPos::new(-5.0, 48.5, 0.0));
-        assert_eq!(west, relief::metres(48));
-        let mid = c.height_at(GeoPos::new(-5.0 + 0.5 / 120.0, 48.5, 0.0));
-        assert!((mid - (relief::metres(48) + relief::metres(49)) / 2.0).abs() < 1e-3);
+        assert_eq!(west, relief::metres(49));
+        let mid = GeoPos::new(-5.0 + 0.5 / 120.0, 48.5, 0.0);
+        assert!((c.relief_at(mid) - 49.5).abs() < 1e-4);
+        assert_eq!(c.height_at(mid), relief::metres_f(49.5));
         let east = c.height_at(GeoPos::new(-4.0, 48.5, 0.0));
-        assert_eq!(east, relief::metres(46 + 122));
+        assert_eq!(east, relief::metres(46 + 123));
         assert_eq!(c.heights().len(), HEIGHT_SIDE * HEIGHT_SIDE);
         assert!((c.land_fraction() - 300.0 / 601.0).abs() < 1e-9);
         assert_eq!(MaskClass::from_byte(255), MaskClass::Other(255));

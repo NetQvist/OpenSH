@@ -17,6 +17,7 @@ pub(crate) mod exposure;
 pub(crate) mod forward;
 pub(crate) mod ocean;
 pub(crate) mod shadow;
+pub(crate) mod terrain;
 pub(crate) mod tonemap;
 pub(crate) mod ui2d;
 

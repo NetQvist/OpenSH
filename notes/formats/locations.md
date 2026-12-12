@@ -5,7 +5,7 @@
 | **Status** | Confirmed (cfg keys, georeferencing, file references, file structure); Likely (heading, `OnLand`, mask meaning); Unknown (mask scale) |
 | **Provenance** | `Terrain/Locations.cfg` parsed in all three sets; every file of `Terrain/Locations/` walked with the container of `dat.md` (stock 97 files, OAE 112, GWX 109); ids resolved against all stock `.dat` nodes; positions plotted on `Map1`/`SeaInf.raw` (scratch `locs_world.jpg`); compared with mission positions (`bfd.md`). |
 | **Files** | `Locations.cfg`; `Locations/<name>.dat` (placement + models), `.dsd` (ambient sound sources), `.tga` (1024 x 1024 map). |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | `opensh-world::Locations` (cfg, tolerant of glued and commented blocks); placement assembly in `opensh-viewer` (`harbour.rs`: instance targets resolved against every `data/Library/*.dat`, one model per library file). |
 
 ## Locations.cfg
 INI (`cfg.md` dialect; `;` comments). `[Config]`: `MinBuildingTerrainHeight` (metres; stock 3, OAE/GWX 0) and
@@ -91,6 +91,18 @@ metres per pixel. Pixel extents are 0.6-1.0 of the model's instance extents in u
 
 ## Open questions
 - Meaning and scale of the `.tga` mask; what the engine does with it.
-- How `OnLand` entries are rotated/anchored relative to the harbour; how `Heading` convention (clockwise from north?) maps to the model frame.
+- Anchoring (Likely, 2026-12-12): the instances of a placement file hang under one top-level
+  group node. In the settlement and industry blocks and in some harbours (Lorient) that node
+  sits 650–900 units from the file origin (`City_Fr_Gr`: (650, 0, 61); `Industry`:
+  (−141, 0, 492); Lorient: (721, 0, 566); Brest and Kiel: 0). Placing the file origin at the
+  location put the blocks 5–9 km away, in the sea; dropping the group node's translation
+  (keeping its rotation) puts every block on land at its location, and the share of pieces
+  rejected by the building height/slope rule fell from 15–60% to 2–8%. OpenSH anchors the
+  group node at the location.
+- `Heading` read as clockwise from north (yaw = −heading about the vertical axis, model frame
+  of `opensh_assets::frame`). With it, Brest's breakwater runs parallel to the mask coast and
+  Lorient's and Kiel's quays lie in their estuaries (viewer `--map`; Likely, not exhaustive).
+- OAE locations reference library pieces OpenSH does not resolve yet (Wilhelmshaven: 1,661 of
+  4,154 instances), probably pieces in files outside `data/Library/*.dat`.
 - Whether model-local units are exactly 10 m.
 - Which Library model supplies which animated crane/ship dummy.
