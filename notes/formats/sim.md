@@ -5,7 +5,7 @@
 | **Status** | Container Confirmed; every property tree parses with the schemas below (stock 100%); property meanings Likely or Unknown as stated |
 | **Provenance** | Byte inspection of every `.sim` in `assets/{stock,oae,gwx}/data` (2026-12-11), cross-checked against the paired `.dat` files. |
 | **Files** | stock 117 / OAE 348 (1 empty) / GWX 353 (1 empty) |
-| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw) |
+| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw); `obj_Funnel` read by `opensh-assets::unit` |
 
 Container, ids, controller records (types 10/6) and the property-tree encoding: see
 [dat.md](dat.md).
@@ -377,6 +377,17 @@ Extensible mast part: `type` (0,1,3,5), `max_height` (0..5.5), `ext_time` (8.3, 
 #### `obj_Funnel`
 
 `smoke` link to a smoke-effect node (511 of 521 resolve; targets carry particle generators) and `shaft` (0/1).
+
+The controller targets the funnel node of the same-stem `.dat` (names such as `…_Cosh`,
+`…_cos01`, `…_cos_top`, `…_top_funnel`; in mods also mesh-less `…_smoke` dummies). Two
+controllers in one unit = two funnels (e.g. a battleship's `cos01` with `shaft` 0 and `cos2`
+with `shaft` 1; a destroyer likewise). `smoke` resolves to a **root** node of a
+`Library/` particle file: stock 63/63 to `#funnel_smoke` in the particle library; OAE
+238/244 and GWX 208/214 to roots such as `#funnel_smoke_warship_old`,
+`#funnel_smoke_merchant_diesel` / `_coal`, `#funnel_smoke_coastal_vessel` in their own
+funnel-smoke libraries (Confirmed by id lookup, 2026-12-12). `shaft` meaning Unknown (only
+on second funnels seen so far). OpenSH: `opensh_assets::Model::funnels()` (node, outlet at
+the top of the funnel geometry, smoke effect name).
 
 521 bodies.
 

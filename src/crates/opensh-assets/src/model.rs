@@ -131,6 +131,22 @@ pub struct MountPoint {
     pub transform: Mat4,
 }
 
+/// A funnel of a ship: the node an `obj_Funnel` controller of the unit's `.sim` targets and
+/// where its smoke comes out (`notes/formats/sim.md`, `obj_Funnel`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Funnel {
+    /// The funnel node (index into [`Model::nodes`]); follow it when a pose moves it.
+    pub node: usize,
+    /// Smoke outlet at rest, model space (engine frame): the top centre of the funnel's
+    /// geometry, or the node's origin for a mesh-less funnel node (our choice).
+    pub outlet: Vec3,
+    /// Name of the smoke effect the `smoke` link points to (a root node of a
+    /// `data/Library/*.dat` particle file, e.g. `#funnel_smoke`), if it resolves.
+    pub smoke: Option<String>,
+    /// The controller's `shaft` value (0/1; meaning Unknown).
+    pub shaft: i32,
+}
+
 /// An engine-ready model.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
@@ -144,9 +160,25 @@ pub struct Model {
     pub nodes: Vec<ModelNode>,
     /// Animation clips bound to the nodes.
     pub animations: Vec<ClipBinding>,
+    /// Funnels with their smoke outlets (units with a `.sim`; empty otherwise).
+    pub funnels: Vec<Funnel>,
 }
 
 impl Model {
+    /// The funnels and their smoke outlets (see [`Funnel`]).
+    pub fn funnels(&self) -> &[Funnel] {
+        &self.funnels
+    }
+
+    /// Model-space bounding box at rest of the parts hanging on `node` or below it.
+    pub fn subtree_bounds(&self, node: usize) -> Option<(Vec3, Vec3)> {
+        bounds_of(
+            self.parts
+                .iter()
+                .filter(|p| self.is_descendant(p.node, node)),
+        )
+    }
+
     /// True if node `node` is `ancestor` or below it.
     pub fn is_descendant(&self, node: usize, ancestor: usize) -> bool {
         let mut at = Some(node);
@@ -161,29 +193,34 @@ impl Model {
 
     /// Model-space bounding box of all parts, if any.
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
-        let mut acc: Option<(Vec3, Vec3)> = None;
-        for p in &self.parts {
-            let (lo, hi) = p.mesh.bounds;
-            for i in 0..8 {
-                let c = Vec3::new(
-                    if i & 1 == 0 { lo.x } else { hi.x },
-                    if i & 2 == 0 { lo.y } else { hi.y },
-                    if i & 4 == 0 { lo.z } else { hi.z },
-                );
-                let w = p.transform.transform_point3(c);
-                acc = Some(match acc {
-                    Some((a, b)) => (a.min(w), b.max(w)),
-                    None => (w, w),
-                });
-            }
-        }
-        acc
+        bounds_of(self.parts.iter())
     }
 
     /// Total triangle count.
     pub fn triangle_count(&self) -> usize {
         self.parts.iter().map(|p| p.mesh.indices.len() / 3).sum()
     }
+}
+
+/// Model-space bounding box of `parts` at rest, if any.
+fn bounds_of<'p>(parts: impl Iterator<Item = &'p Part>) -> Option<(Vec3, Vec3)> {
+    let mut acc: Option<(Vec3, Vec3)> = None;
+    for p in parts {
+        let (lo, hi) = p.mesh.bounds;
+        for i in 0..8 {
+            let c = Vec3::new(
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            );
+            let w = p.transform.transform_point3(c);
+            acc = Some(match acc {
+                Some((a, b)) => (a.min(w), b.max(w)),
+                None => (w, w),
+            });
+        }
+    }
+    acc
 }
 
 /// Shared, reusable state for building many models: decoded textures, parsed scene files and
@@ -298,6 +335,24 @@ pub struct ModelBuilder<'a> {
     /// Model-space rest transform per node (parallel to `model.nodes`).
     worlds: Vec<Mat4>,
     pending: Vec<PendingClip>,
+    /// (normalised file, node id) → model node, for resolving controller links. A node added
+    /// more than once (a library object on several mounts) maps to its last copy.
+    sources: HashMap<(String, ObjectId), usize>,
+    /// Paint scheme for `cfg#TXR_…` materials (1-based).
+    texture_variant: u32,
+    /// The first file added (the unit's own model) and its textured materials by stored
+    /// diffuse grey and name: texture-less library materials take the host's texture
+    /// (`dat.md`, "Material slots of mounted equipment").
+    host: Option<String>,
+    host_slots: Vec<HostSlot>,
+}
+
+/// A textured material of the host model, for texture-less equipment materials.
+#[derive(Debug, Clone)]
+struct HostSlot {
+    name: String,
+    diffuse: [u8; 3],
+    material: usize,
 }
 
 impl<'a> ModelBuilder<'a> {
@@ -311,7 +366,16 @@ impl<'a> ModelBuilder<'a> {
             model: Model::default(),
             worlds: Vec::new(),
             pending: Vec::new(),
+            sources: HashMap::new(),
+            texture_variant: 1,
+            host: None,
+            host_slots: Vec::new(),
         }
+    }
+
+    /// Paint scheme `n` (1-based) for `cfg#TXR_…` materials (default 1).
+    pub fn set_texture_variant(&mut self, n: u32) {
+        self.texture_variant = n.max(1);
     }
 
     /// The VFS used.
@@ -331,6 +395,9 @@ impl<'a> ModelBuilder<'a> {
 
     /// Adds every root of a scene file, each with its own transform under `base`.
     pub fn add_file(&mut self, path: &str, base: Mat4) -> Result<(), AssetError> {
+        if self.host.is_none() {
+            self.host = Some(opensh_vfs::normalise(path));
+        }
         self.add_roots(path, |_, local| (None, base * local))
     }
 
@@ -352,7 +419,7 @@ impl<'a> ModelBuilder<'a> {
     ) -> Result<(), AssetError> {
         let scene = self.scene(path)?;
         let parent = self.mount_node_index(mount);
-        self.add_subtree(&scene, path, node, parent, Some(Mat4::IDENTITY), true);
+        self.add_subtree(&scene, path, node, parent, Some(Mat4::IDENTITY));
         Ok(())
     }
 
@@ -380,7 +447,7 @@ impl<'a> ModelBuilder<'a> {
                 node,
                 frame::local_transform(node.translation, node.rotation),
             );
-            if let Some(i) = self.add_subtree(&scene, path, id, parent, Some(local), true) {
+            if let Some(i) = self.add_subtree(&scene, path, id, parent, Some(local)) {
                 added.push(i);
             }
         }
@@ -428,6 +495,23 @@ impl<'a> ModelBuilder<'a> {
         &self.model.mount_points
     }
 
+    /// The model built so far.
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    /// The model node made from node `id` of file `path`, if it was added.
+    pub fn node_from(&self, path: &str, id: ObjectId) -> Option<usize> {
+        self.sources
+            .get(&(opensh_vfs::normalise(path), id))
+            .copied()
+    }
+
+    /// Adds a funnel (`unit` module).
+    pub(crate) fn push_funnel(&mut self, funnel: Funnel) {
+        self.model.funnels.push(funnel);
+    }
+
     /// The finished model, with its animation clips bound.
     pub fn finish(mut self) -> Model {
         let mut seen = std::collections::HashSet::new();
@@ -471,7 +555,6 @@ impl<'a> ModelBuilder<'a> {
         id: ObjectId,
         parent: Option<usize>,
         root_local: Option<Mat4>,
-        parent_visible: bool,
     ) -> Option<usize> {
         let node = scene.node(id)?;
         let local =
@@ -488,6 +571,8 @@ impl<'a> ModelBuilder<'a> {
             local,
         });
         self.worlds.push(world);
+        self.sources
+            .insert((opensh_vfs::normalise(path), id), index);
         for c in scene
             .controllers_of(id)
             .filter(|c| c.class == anim::DRIVER_CLASS)
@@ -501,8 +586,9 @@ impl<'a> ModelBuilder<'a> {
                 });
             }
         }
-        // Visibility of a hidden node is assumed to hide its subtree (Likely).
-        let visible = parent_visible && node.visible;
+        // The visible flag hides the node's own mesh only, not its subtree: ships keep their
+        // superstructure under hidden fore/aft hull halves (`dat.md`, "Assembling a unit").
+        let visible = node.visible;
         if node.mesh.is_none() {
             self.model.mount_points.push(MountPoint {
                 name: name.clone(),
@@ -525,7 +611,7 @@ impl<'a> ModelBuilder<'a> {
         }
         let children: Vec<ObjectId> = scene.children(id).map(|n| n.id).collect();
         for child in children {
-            self.add_subtree(scene, path, child, Some(index), None, visible);
+            self.add_subtree(scene, path, child, Some(index), None);
         }
         Some(index)
     }
@@ -572,11 +658,23 @@ impl<'a> ModelBuilder<'a> {
         let Some(m) = scene.material(id) else {
             return self.fallback_material();
         };
-        let base_texture = m.texture.as_ref().and_then(|t| {
-            self.cache
+        let name = scene.name(id).unwrap_or("");
+        let is_host = self.host.as_deref() == Some(key.0.as_str());
+        if m.texture.is_none()
+            && !is_host
+            && let Some(i) = self.host_slot(name, m.diffuse)
+        {
+            self.materials.insert(key, i);
+            return i;
+        }
+        let base_texture = match &m.texture {
+            Some(t) => self
+                .cache
                 .textures
-                .resolve(self.vfs, &t.name, path, t.embedded.as_deref())
-        });
+                .resolve(self.vfs, &t.name, path, t.embedded.as_deref()),
+            None => paint_scheme(self.vfs, name, path, self.texture_variant)
+                .and_then(|file| self.cache.textures.resolve(self.vfs, &file, path, None)),
+        };
         let light_map = scene
             .texture_maps_of(id)
             .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
@@ -595,7 +693,7 @@ impl<'a> ModelBuilder<'a> {
             Vec4::new(c(m.diffuse[0]), c(m.diffuse[1]), c(m.diffuse[2]), 1.0)
         };
         let asset = MaterialAsset {
-            name: scene.name(id).unwrap_or("").to_string(),
+            name: name.to_string(),
             base_color,
             alpha: if base_texture.is_some() && m.alpha_cutout() {
                 AlphaMode::Mask(0.5)
@@ -607,11 +705,50 @@ impl<'a> ModelBuilder<'a> {
             clamp: m.uv_clamp(),
             opacity: m.opacity as f32 / 255.0,
         };
+        let textured = asset.base_texture.is_some();
         self.model.materials.push(asset);
         let i = self.model.materials.len() - 1;
+        if is_host && textured {
+            self.host_slots.push(HostSlot {
+                name: name.to_lowercase(),
+                diffuse: m.diffuse,
+                material: i,
+            });
+        }
         self.materials.insert(key, i);
         i
     }
+
+    /// The host material for a texture-less equipment material: same name, else the same
+    /// stored diffuse grey (the slot convention 255 / 245 / 235 = normal / complete /
+    /// two-sided).
+    fn host_slot(&self, name: &str, diffuse: [u8; 3]) -> Option<usize> {
+        let lower = name.to_lowercase();
+        self.host_slots
+            .iter()
+            .find(|h| h.name == lower)
+            .or_else(|| self.host_slots.iter().find(|h| h.diffuse == diffuse))
+            .map(|h| h.material)
+    }
+}
+
+/// Material-name prefix of paint-scheme materials (`dat.md`, "Paint-scheme textures").
+const PAINT_SCHEME_PREFIX: &str = "cfg#txr_";
+
+/// The texture file name for a texture-less paint-scheme material `name` of the `.dat` at
+/// `path`: `<file stem>_T<nn>.tga` next to it, scheme `variant`, else scheme 1; `None` if
+/// the material is not a paint-scheme slot or no such file exists.
+fn paint_scheme(vfs: &Vfs, name: &str, path: &str, variant: u32) -> Option<String> {
+    if !name.to_lowercase().starts_with(PAINT_SCHEME_PREFIX) {
+        return None;
+    }
+    let (dir, file) = path.rsplit_once(['/', '\\']).unwrap_or(("", path));
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    [variant, 1].into_iter().find_map(|n| {
+        let candidate = format!("{stem}_T{n:02}.tga");
+        vfs.exists(&format!("{dir}/{candidate}"))
+            .then_some(candidate)
+    })
 }
 
 /// The clip name and value range of an `ExtAnimCtl` controller (`controllers.md`).

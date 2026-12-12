@@ -5,7 +5,7 @@
 | **Status** | Container: Confirmed. `.dat` geometry, materials, nodes, names, index: Confirmed (field meanings partly Likely). Coordinate frame, units, Euler convention, winding, texture lookup: Confirmed (see "Rendering a model"). Normal generation: Likely. Controller payloads: partly. |
 | **Provenance** | Byte inspection only (2026-12-11): every file with the extensions `.dat .sim .zon .dsd .val .cam .anm` under `assets/{stock,oae,gwx}/data` was walked and checked with throw-away inline Python. Geometry round 2 (2026-12-11): whole models assembled (nodes + `.eqp` mounts) and rendered textured with a throw-away software rasteriser under 48 candidate rotation conventions; checked numerically across all three sets and against the user's museum screenshots (`notes/observed/museum.md`) and unit `.cfg` dimensions. No community documentation, no recalled knowledge. |
 | **Files** | `.dat` stock 293 / OAE 622 / GWX 630 (OAE and GWX each have one 0-byte `.dat`). The same container is used by `.sim`, `.zon`, `.dsd`, `.val`, `.cam`, `.anm` (see their notes). |
-| **OpenSH parser** | `opensh-formats::container`, `opensh-formats::scene` — parses every non-empty file of all three sets (stock 736, OAE 1906, GWX 1921); real-data test `real_scene_all_files` reproduces the stock counts below |
+| **OpenSH parser** | `opensh-formats::container`, `opensh-formats::scene` (unit assembly: `opensh-assets::{model,unit}`) — parses every non-empty file of all three sets (stock 736, OAE 1906, GWX 1921); real-data test `real_scene_all_files` reproduces the stock counts below |
 
 The container is shared by seven extensions; it is documented here once. Payload notes:
 [sim.md](sim.md), [zon.md](zon.md), [dsd.md](dsd.md), [val.md](val.md), [cam.md](cam.md),
@@ -272,7 +272,7 @@ Common part (all subtypes):
 | 8 | 8 | id | parent node id, 0 = root | Confirmed | non-zero parents resolve to a type-4 node in the same file in all stock nodes |
 | 16 | 8 | id | mesh id, 0 = none | Confirmed | stock all resolve to a type-1 record |
 | 24 | 1 | u8 | flags: 0 in 10 633 stock nodes; 64 on the sky and sun nodes of `scene.dat`, 128 on four event-camera nodes, 2 on a net's collision node and a mine | Unknown (special-object kind) | |
-| 25 | 1 | u8 | **initially visible**: 0 on 1308/1328 `SHD_` shadow meshes, 657/658 `reflect_` meshes, and on 139 other meshes that are switched in at runtime (aircraft real propellers while the blur disc is shown, debris pieces, particle material templates `$mat_…`, a collision mesh); 1 otherwise | Likely | |
+| 25 | 1 | u8 | **initially visible** (the node's own mesh only, not its subtree): 0 on 1308/1328 `SHD_` shadow meshes, 657/658 `reflect_` meshes, and on 139 other meshes that are switched in at runtime (ship fore/aft hull halves `_F`/`_B`, aircraft real propellers while the blur disc is shown, debris pieces, particle material templates `$mat_…`, a collision mesh); 1 otherwise | Likely | |
 | 26 | 12 | f32×3 | translation relative to parent | Confirmed | |
 | 38 | 12 | f32×3 | rotation, Euler angles in radians (rx, ry, rz) — convention in "Rendering a model" | Confirmed | stock components: 23 690 zero, 6502 multiples of π/2, 1640 other values in [−π, π], 91 outside |
 | 50 | 4 | u32 | material count N | Confirmed | |
@@ -427,8 +427,9 @@ turrets, guns, masts, cranes, carrier aircraft, conning towers and shipyard work
 stand upright and point the right way.
 
 ### Assembling a unit (Likely)
-- Skip nodes with byte 25 = 0 (shadow volumes `SHD_…`, reflection proxies `reflect_…`, and
-  hidden runtime alternatives). `cfg#…`, `DMY…`, `@…`, `aud_…` nodes have no mesh (mount
+- Skip the **mesh** of nodes with byte 25 = 0 (shadow volumes `SHD_…`, reflection proxies
+  `reflect_…`, and hidden runtime alternatives) but **not their subtree** (see "Hidden hull
+  halves" below). `cfg#…`, `DMY…`, `@…`, `aud_…` nodes have no mesh (mount
   points, effect and sound anchors). Interior `Pick_…` quads are click areas, not visible
   geometry. Nodes driven by `SearchLightEffect`/`ParticleGenerator` controllers are effects,
   not solid geometry.
@@ -438,6 +439,46 @@ stand upright and point the right way.
   **replaced** by the mount node's world transform (library roots carry layout positions:
   e.g. the gun library places each gun side by side; a conning-tower root's offset equals its
   mount point's). Mounted objects may contain further `cfg#` mount points (tower AA guns).
+
+#### Hidden hull halves carry the superstructure (Likely, 2026-12-12)
+Ship models have a root mesh named like the unit (the whole hull) with two children
+`<unit>_F` and `<unit>_B` (fore and aft hull halves) whose byte 25 is 0, and **every**
+funnel, mast, derrick, boat, pipe and most `cfg#` mount points hang below those halves with
+byte 25 = 1. Counted over all `.dat` (mesh nodes with byte 25 = 0 that have visible,
+non-`SHD_`/`reflect_` mesh descendants): stock 67 (32 `_B`, 32 `_F`, harbour pens, net),
+OAE 244 (112 + 112, plus 14 periscope `…_High` nodes of conning towers), GWX 171 (82 + 82,
+plus aircraft engine parts and a gun's `rot` node). The halves are most likely the pieces
+shown when a ship breaks in two; the intact ship shows the root hull and everything under
+the halves. So byte 25 hides only the node's own mesh. Hiding the subtree (our earlier
+reading) drew stock merchants and warships as bare hulls (e.g. a stock cargo ship 14 parts
+→ 48 parts with funnel, derricks, boats and masts).
+
+#### Paint-scheme textures (Likely, 2026-12-12)
+Materials named `cfg#TXR_<name>` without a texture of their own are slots filled from the
+unit folder: `<dat file stem>_T01.tga`, `_T02`, … (stock: 28 such materials in 14 files,
+24 resolve; 22 materials have 3 files, 2 have 2). The stem is that of the `.dat`, not the
+`<name>` in the material (the slice merchant `NKLS_.dat` has `cfg#TXR_NKLs_` and files
+`NKLs__T01..T03.tga`; a fishing boat `NF_boat.dat` has `cfg#TXR_NF` and `NF_boat_T01..04`).
+The numbered files are most likely alternative paint schemes; which one a ship gets is
+Unknown (OpenSH: `UnitOptions::texture_variant`, default 1). The unresolved ones are mostly
+mod files whose material names another unit's slot or already carries a texture (OAE 102 of
+186, GWX 30 of 73 resolve by this rule). Without this the slice merchant rendered white.
+
+#### Material slots of mounted equipment (Likely, 2026-12-12)
+Library equipment (`platforme.dat` platforms, `guns.dat` guns) uses materials named
+`normal`, `complete`, `2 sided`, `shadow` with **no texture**; the unit's own `.dat` has
+materials of the same names (or, in paint-scheme units, `cfg#TXR_…`) with its textures.
+Their stored diffuse grey follows one convention in both: 255 = normal, 245 = complete,
+235 = two-sided, 225 = shadow (seen in the stock merchants and destroyer checked and in the
+platform library). Reading: equipment takes the host unit's material of the same slot, so
+it wears the ship's texture atlas. Rendered that way, the platforms and 4.7-inch guns of the
+stock ships check show plausible painted detail instead of blank white (OpenSH: match by
+name, else by diffuse grey). Stock units after this: 9 of 356 used materials untextured.
+
+#### Funnels
+`obj_Funnel` controllers in the unit's `.sim` target the funnel node of the `.dat`; their
+`smoke` link names a particle effect root (`#funnel_smoke` in stock) in a `Library/` file;
+see [sim.md](sim.md), `obj_Funnel`.
 
 Engine assembly (`opensh-assets`, 2026-12-11): the stock Type VIIC with its 1941 `.eqp`
 (tower, 88 mm deck gun, 20 mm flak from `Library/`) assembles to 45 parts, 67.4 m long; all

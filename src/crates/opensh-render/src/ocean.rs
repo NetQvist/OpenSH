@@ -194,8 +194,27 @@ pub fn cox_munk_slope_variance(u: f32) -> f32 {
 /// E. C. Monahan and I. O'Muircheartaigh, "Optimal power-law description of oceanic
 /// whitecap coverage dependence on wind speed", J. Phys. Oceanogr. 10 (1980):
 /// `3.84·10⁻⁶ U^3.41` (about 0.1 % at 5 m/s, 1 % at 10 m/s, 4 % at 15 m/s); at most 20 %.
+/// Waves do not break below about 3 m/s (the onset wind speed of whitecapping in the same
+/// observations), so the coverage fades in between [`WHITECAP_ONSET`] and 1 m/s above it.
 pub fn whitecap_coverage(u: f32) -> f32 {
-    (3.84e-6 * u.max(0.0).powf(3.41)).min(0.2)
+    let u = u.max(0.0);
+    let onset = ((u - WHITECAP_ONSET).clamp(0.0, 1.0)).powi(2);
+    (3.84e-6 * u.powf(3.41)).min(0.2) * onset
+}
+
+/// Wind speed (m/s at 10 m) below which there are no whitecaps (history: open-ocean
+/// observations put the onset of breaking at 3 to 4 m/s).
+pub const WHITECAP_ONSET: f32 = 3.0;
+
+/// Widest Jacobian range over which whitecap foam ramps in around the threshold.
+pub(crate) const FOAM_EDGE: f32 = 0.12;
+
+/// Where whitecap foam starts and how sharply: the Jacobian threshold below which the
+/// requested coverage lies, and the width of the ramp around it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FoamRamp {
+    pub threshold: f32,
+    pub edge: f32,
 }
 
 // ---- CPU preparation -------------------------------------------------------------------
@@ -322,10 +341,21 @@ fn sample_periodic(grid: &[[f32; 4]], n: usize, x: f64, z: f64) -> [f32; 4] {
 /// (foam where the Jacobian is lower) cover that fraction. The Jacobian is that of the
 /// [`foam_cascades`] (whitecaps break on the larger waves, not on the shortest ripples).
 /// Estimated from a fixed set of points over the largest patch (deterministic).
-pub(crate) fn foam_threshold(frame: &OceanFrame<'_>, coverage: f32) -> f32 {
-    let Some(first) = frame.cascades.first() else {
-        return f32::NEG_INFINITY;
+///
+/// The ramp is [`FOAM_EDGE`] wide, narrowed to the Jacobian's standard deviation over the
+/// samples: on a calm sea the Jacobian hardly varies, and a fixed ramp would spread foam
+/// over most of the surface. Without coverage the threshold lies far below every sample.
+pub(crate) fn foam_ramp(frame: &OceanFrame<'_>, coverage: f32) -> FoamRamp {
+    const NONE: FoamRamp = FoamRamp {
+        threshold: -1000.0,
+        edge: FOAM_EDGE,
     };
+    let Some(first) = frame.cascades.first() else {
+        return NONE;
+    };
+    if coverage <= 0.0 {
+        return NONE;
+    }
     let k = FOAM_SAMPLES;
     let mut jacobians = Vec::with_capacity(k * k);
     for i in 0..k {
@@ -346,6 +376,17 @@ pub(crate) fn foam_threshold(frame: &OceanFrame<'_>, coverage: f32) -> f32 {
             jacobians.push((1.0 + dxx) * (1.0 + dzz) - dxz * dxz);
         }
     }
+    let count = jacobians.len() as f32;
+    let mean = jacobians.iter().sum::<f32>() / count;
+    let std = (jacobians.iter().map(|j| (j - mean).powi(2)).sum::<f32>() / count).sqrt();
+    let edge = std.clamp(1e-4, FOAM_EDGE);
+    let threshold = quantile(jacobians, coverage);
+    FoamRamp { threshold, edge }
+}
+
+/// The `coverage` quantile of `jacobians`, interpolated; below the lowest sample it is
+/// extrapolated downwards.
+fn quantile(mut jacobians: Vec<f32>, coverage: f32) -> f32 {
     jacobians.sort_by(f32::total_cmp);
     let rank = coverage.clamp(0.0, 1.0) * jacobians.len() as f32;
     let i = rank.floor() as usize;
@@ -360,6 +401,77 @@ pub(crate) fn foam_threshold(frame: &OceanFrame<'_>, coverage: f32) -> f32 {
     } else {
         lo + (hi - lo) * f
     }
+}
+
+/// The wave displacement of the last [`OceanFrame`], kept on the CPU to find the height of
+/// the sea surface above a point (the camera: above or under water).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HeightProbe {
+    /// Per cascade: patch size, cells per side, `(Dx, h, Dz)` per cell.
+    cascades: Vec<(f64, usize, Vec<[f32; 3]>)>,
+}
+
+impl HeightProbe {
+    /// Copies the displacement of `frame`'s cascades (reusing the buffers).
+    pub(crate) fn update(&mut self, frame: &OceanFrame<'_>) {
+        self.cascades
+            .resize_with(frame.cascades.len(), Default::default);
+        for (dst, c) in self.cascades.iter_mut().zip(&frame.cascades) {
+            dst.0 = c.patch_size;
+            dst.1 = c.resolution as usize;
+            dst.2.clear();
+            dst.2
+                .extend(c.displacement.iter().map(|d| [d[0], d[1], d[2]]));
+        }
+    }
+
+    /// Displacement `(Dx, h, Dz)` of the surface point whose undisplaced reference point is
+    /// world `(x, z)` (metres, relative to the frame's origin is fine: patches tile).
+    fn displacement(&self, world: DVec2) -> [f32; 3] {
+        let mut d = [0.0f32; 3];
+        for (patch, n, grid) in &self.cascades {
+            let cell = patch / *n as f64;
+            let s = sample_periodic3(grid, *n, world.x / cell, world.y / cell);
+            for i in 0..3 {
+                d[i] += s[i];
+            }
+        }
+        d
+    }
+
+    /// Height of the displaced surface above the mean sea level at world `(x, z)`: finds the
+    /// reference point whose horizontal displacement lands on `(x, z)` by fixed-point
+    /// iteration (the choppy waves move points sideways by less than their spacing).
+    pub(crate) fn height_at(&self, world: DVec2) -> f32 {
+        if self.cascades.is_empty() {
+            return 0.0;
+        }
+        let mut reference = world;
+        for _ in 0..4 {
+            let d = self.displacement(reference);
+            reference = world - DVec2::new(f64::from(d[0]), f64::from(d[2]));
+        }
+        self.displacement(reference)[1]
+    }
+}
+
+/// Bilinear sample of a periodic row-major `n²` grid of 3-vectors at cell coordinates.
+fn sample_periodic3(grid: &[[f32; 3]], n: usize, x: f64, z: f64) -> [f32; 3] {
+    if grid.len() < n * n || n == 0 {
+        return [0.0; 3];
+    }
+    let (x0, z0) = (x.floor(), z.floor());
+    let (fx, fz) = ((x - x0) as f32, (z - z0) as f32);
+    let wrap = |v: f64| (v as i64).rem_euclid(n as i64) as usize;
+    let (x0, z0) = (wrap(x0), wrap(z0));
+    let (x1, z1) = ((x0 + 1) % n, (z0 + 1) % n);
+    let at = |x: usize, z: usize| grid[z * n + x];
+    let (a, b, c, d) = (at(x0, z0), at(x1, z0), at(x0, z1), at(x1, z1));
+    std::array::from_fn(|i| {
+        let top = a[i] + (b[i] - a[i]) * fx;
+        let bottom = c[i] + (d[i] - c[i]) * fx;
+        top + (bottom - top) * fz
+    })
 }
 
 /// Cascades whose Jacobian makes foam: all but the smallest, when there are several.
@@ -558,12 +670,67 @@ mod tests {
             sea_level: 0.0,
             wind_speed: 10.0,
         };
-        let t = foam_threshold(&frame, 0.25);
-        // J = 1 − x/64 over the patch: a quarter of the surface lies below about 0.25.
-        assert!((t - 0.25).abs() < 0.03, "{t}");
-        assert!(foam_threshold(&frame, 0.0) < 0.02);
+        let ramp = foam_ramp(&frame, 0.25);
+        // J = 1 − x/64 over the patch: a quarter of the surface lies below about 0.25; the
+        // spread (std 0.29) is wider than the widest ramp.
+        assert!((ramp.threshold - 0.25).abs() < 0.03, "{ramp:?}");
+        assert_eq!(ramp.edge, FOAM_EDGE);
+        assert!(foam_ramp(&frame, 0.0).threshold < -100.0);
         assert!((whitecap_coverage(10.0) - 0.0099).abs() < 0.001);
         assert!(whitecap_coverage(0.0) == 0.0);
+        assert!(whitecap_coverage(2.0) == 0.0 && whitecap_coverage(3.0) == 0.0);
+        assert!(whitecap_coverage(5.0) > 0.0008);
+    }
+
+    #[test]
+    fn height_probe_follows_displaced_points() {
+        // Height h = x (metres) along a 64 m patch, every point shifted 2 m towards +x: the
+        // surface above world x = 10 comes from reference point 8, so its height is 8.
+        let n = 64u32;
+        let d: Vec<[f32; 4]> = (0..64 * 64)
+            .map(|i| [2.0, (i % 64) as f32, 0.0, 0.0])
+            .collect();
+        let g = vec![[0.0f32; 4]; 64 * 64];
+        let frame = OceanFrame {
+            cascades: vec![OceanCascade {
+                patch_size: 64.0,
+                resolution: n,
+                displacement: &d,
+                derivatives: &g,
+            }],
+            origin: DVec2::ZERO,
+            sea_level: 0.0,
+            wind_speed: 5.0,
+        };
+        let mut probe = HeightProbe::default();
+        assert_eq!(probe.height_at(DVec2::new(10.0, 3.0)), 0.0);
+        probe.update(&frame);
+        let h = probe.height_at(DVec2::new(10.0, 3.0));
+        assert!((h - 8.0).abs() < 1e-3, "{h}");
+    }
+
+    #[test]
+    fn foam_ramp_narrows_on_a_calm_sea() {
+        // Jacobian within 1 ± 0.01: the ramp shrinks to that spread.
+        let n = 64u32;
+        let d = vec![[0.0f32; 4]; 64 * 64];
+        let g: Vec<[f32; 4]> = (0..64 * 64)
+            .map(|i| [0.0, 0.0, 0.01 * (((i % 64) as f32 / 32.0) - 1.0), 0.0])
+            .collect();
+        let frame = OceanFrame {
+            cascades: vec![OceanCascade {
+                patch_size: 100.0,
+                resolution: n,
+                displacement: &d,
+                derivatives: &g,
+            }],
+            origin: DVec2::ZERO,
+            sea_level: 0.0,
+            wind_speed: 4.0,
+        };
+        let ramp = foam_ramp(&frame, 0.001);
+        assert!(ramp.edge < 0.01, "{ramp:?}");
+        assert!(ramp.threshold < 0.991, "{ramp:?}");
     }
 
     #[test]

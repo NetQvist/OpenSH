@@ -985,6 +985,18 @@ impl Renderer {
         );
         // The sea covers the ground: the sky shows the horizon at the sea's edge samples.
         frame_uniforms.sun_disc[2] = if ocean { 1.0 } else { 0.0 };
+        // The water volume under the sea, and where its surface is at the camera.
+        if ocean
+            && let (Some(surface), Some(level)) = (
+                self.ocean
+                    .surface_height(camera.position.x, camera.position.z),
+                self.ocean.sea_level(),
+            )
+        {
+            frame_uniforms.water[0] = surface;
+            frame_uniforms.water[1] = 1.0;
+            frame_uniforms.water[2] = level;
+        }
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
         self.shadow.write_cascades(queue, &cascades);
         let auto_exposure = self.exposure.is_auto();

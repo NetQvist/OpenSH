@@ -28,6 +28,9 @@ struct Frame {
     // x: cosine of the sun disc's angular radius, y: its solid angle (sr), z: 1 = the ocean
     // covers everything below the horizon.
     sun_disc: vec4<f32>,
+    // Water (see "Water" below): x: local y of the wavy surface above the camera, y: 1 = a
+    // sea is drawn, z: mean sea level, w: camera near-plane distance.
+    water: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
@@ -75,4 +78,84 @@ fn sun_shadow(world_pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> f32 {
     let end = frame.cascade_far[count - 1u];
     let fade = clamp((depth - fade_start) / max(end - fade_start, 1e-3), 0.0, 1.0);
     return mix(lit, 1.0, fade);
+}
+
+// ---- Water ------------------------------------------------------------------------------
+// The water volume under the sea surface (documentation/rendering.md, "Under water"):
+// light falls off with depth (Beer–Lambert with the diffuse attenuation K_d) and a view ray
+// through water keeps exp(−c·d) of what it sees (beam attenuation c = a + b) and gains the
+// light scattered into it (b) from the downwelling light at each depth. Clear open-ocean
+// (Atlantic, oceanic) water; per channel R, G, B (about 620, 530, 490 nm: the display
+// primaries' blue lies towards violet, where sea water is no clearer).
+// Absorption a: pure water (history: Pope & Fry 1997, about 0.27, 0.045, 0.015 /m at
+// these wavelengths) plus a little chlorophyll (guess).
+const WATER_ABSORPTION: vec3<f32> = vec3<f32>(0.29, 0.048, 0.018);
+// Scattering b of clear oceanic water (history: Petzold's clear-ocean b ≈ 0.04 /m at
+// 530 nm; spectral slope a guess).
+const WATER_SCATTERING: vec3<f32> = vec3<f32>(0.025, 0.032, 0.036);
+// Diffuse attenuation of downwelling light K_d (history: Jerlov oceanic type I–IA, about
+// 0.3, 0.05, 0.025 /m at these wavelengths; red kept below c).
+const WATER_KD: vec3<f32> = vec3<f32>(0.30, 0.052, 0.026);
+// Refractive index of sea water.
+const WATER_IOR: f32 = 1.34;
+
+fn water_extinction() -> vec3<f32> {
+    return WATER_ABSORPTION + WATER_SCATTERING;
+}
+
+// True when the view ray `dir` (unit, from the camera) starts under water: its point on
+// the near plane lies below the surface above the camera. Splits the screen along the
+// waterline when the camera crosses the waves.
+fn eye_underwater(dir: vec3<f32>) -> bool {
+    if frame.water.y < 0.5 {
+        return false;
+    }
+    let along = max(dot(dir, frame.camera_forward.xyz), 0.05);
+    let near_y = frame.camera_pos.y + dir.y * frame.water.w / along;
+    return near_y < frame.water.x;
+}
+
+// Depth of local point `y` below the mean sea surface (0 above it).
+fn water_depth(y: f32) -> f32 {
+    return max(frame.water.z - y, 0.0);
+}
+
+// Light left of the daylight at `depth` metres (per channel).
+fn water_light(depth: f32) -> vec3<f32> {
+    return exp(-WATER_KD * depth);
+}
+
+// Direction sunlight travels in the water (refracted at a flat surface).
+fn water_sun_dir() -> vec3<f32> {
+    let incident = -frame.sun_dir.xyz;
+    let t = refract(incident, vec3<f32>(0.0, 1.0, 0.0), 1.0 / WATER_IOR);
+    if dot(t, t) < 1e-6 {
+        return vec3<f32>(0.0, -1.0, 0.0);
+    }
+    return normalize(t);
+}
+
+// Light scattered into the view ray `dir` over `dist` metres, starting at `depth` metres
+// below the surface (single scattering of the downwelling light; analytic along the ray).
+fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
+    let c = water_extinction();
+    // Downwelling light just below the surface: the sun's and the sky's, less what the
+    // surface reflects (a few per cent).
+    let sun_up = max(frame.sun_dir.y, 0.0);
+    let e_sun = frame.sun_color.rgb * sun_up * 0.97;
+    let e_sky = 3.14159265 * frame.sky_color.rgb * 0.93;
+    // Strongly forward scattering: brighter looking up towards the refracted sun.
+    let towards = max(dot(dir, -water_sun_dir()), 0.0);
+    let phase_sun = 0.6 + 6.0 * pow(towards, 12.0) + 1.2 * towards * towards;
+    let source = WATER_SCATTERING / (4.0 * 3.14159265) * (e_sun * phase_sun + e_sky);
+    // Depth along the ray: depth − s·dir.y; integrand exp(−K_d·depth(s) − c·s).
+    let k = max(c - WATER_KD * dir.y, vec3<f32>(1e-4));
+    let along = (vec3<f32>(1.0) - exp(-k * dist)) / k;
+    return source * exp(-WATER_KD * depth) * along;
+}
+
+// `color` seen through `dist` metres of water along `dir` from the camera.
+fn water_fog(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
+    let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
+    return color * exp(-water_extinction() * dist) + water_inscatter(dir, dist, depth);
 }

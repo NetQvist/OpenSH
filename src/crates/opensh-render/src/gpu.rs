@@ -115,6 +115,10 @@ pub(crate) struct FrameUniforms {
     /// x: cosine of the sun disc's angular radius, y: its solid angle (sr), z: 1 = the
     /// ocean covers everything below the horizon.
     pub sun_disc: [f32; 4],
+    /// Under water (`frame.wgsl`, "Water"): x: local `y` of the wavy surface above the
+    /// camera, y: 1 = a sea is drawn (water volume below it), z: mean sea level, w: camera
+    /// near-plane distance.
+    pub water: [f32; 4],
 }
 
 impl FrameUniforms {
@@ -171,6 +175,7 @@ impl FrameUniforms {
                 0.0,
                 0.0,
             ],
+            water: [0.0, 0.0, 0.0, camera.near],
         }
     }
 }
@@ -327,7 +332,7 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 576);
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 592);
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE

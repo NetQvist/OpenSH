@@ -7,17 +7,23 @@
 //! root's own transform is replaced by the mount point's and it hangs on the mount point's
 //! node, so it follows that node when an animation moves it. Mounted objects may carry further
 //! mount points (e.g. AA guns on a conning tower), so mounting repeats until nothing changes.
+//!
+//! Funnels come from the `obj_Funnel` controllers of the same-stem `.sim`
+//! (`notes/formats/sim.md`): the controller targets the funnel node of the `.dat`, its
+//! `smoke` link names a particle effect in `data/Library`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use opensh_formats::container::ObjectId;
+use opensh_formats::controllers::{self, Value};
 use opensh_formats::ini::{Comments, Ini, parse_i64};
+use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
 use crate::AssetError;
-use crate::model::{AssetCache, Model, ModelBuilder};
+use crate::model::{AssetCache, Funnel, Model, ModelBuilder};
 
 /// Which equipment variant to assemble.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -32,6 +38,10 @@ pub struct UnitOptions {
     /// of the chosen label override them per node; other labels are skipped (our reading of
     /// `eqp.md`, Likely). `None` = base set only.
     pub loadout: Option<String>,
+    /// Paint scheme: `n` picks `<unit>_T<nn>.tga` for the unit's `cfg#TXR_…` materials
+    /// (`dat.md`, "Paint-scheme textures"); `None` = 1. A scheme the unit lacks falls back
+    /// to 1.
+    pub texture_variant: Option<u32>,
 }
 
 /// One usable `[Equipment N]` entry.
@@ -90,16 +100,19 @@ fn select_pass(ini: &Ini, options: &UnitOptions, labelled: bool, chosen: &mut Ve
     }
 }
 
-/// Root-node names of all `data/Library/*.dat` files → (file, node id). Built once.
+/// Root-node names of all `data/Library/*.dat` files → (file, node id), and node ids →
+/// names. Built once.
 #[derive(Debug, Default)]
 pub struct LibraryIndex {
     roots: HashMap<String, (String, ObjectId)>,
+    names: HashMap<ObjectId, String>,
 }
 
 impl LibraryIndex {
     /// Scans the library folder (parses each `.dat` once through the builder's cache).
     pub fn build(builder: &mut ModelBuilder<'_>) -> LibraryIndex {
         let mut roots = HashMap::new();
+        let mut names = HashMap::new();
         let files: Vec<String> = builder
             .vfs()
             .files_in("data/Library")
@@ -111,6 +124,11 @@ impl LibraryIndex {
             let Ok(scene) = builder.scene(&path) else {
                 continue;
             };
+            for node in &scene.nodes {
+                if let Some(name) = scene.name(node.id) {
+                    names.entry(node.id).or_insert_with(|| name.to_string());
+                }
+            }
             for root in scene.roots() {
                 if let Some(name) = scene.name(root.id) {
                     roots
@@ -119,7 +137,12 @@ impl LibraryIndex {
                 }
             }
         }
-        LibraryIndex { roots }
+        LibraryIndex { roots, names }
+    }
+
+    /// The name of library node `id` (controller links into the library, e.g. smoke).
+    pub fn name_of(&self, id: ObjectId) -> Option<&str> {
+        self.names.get(&id).map(String::as_str)
     }
 
     /// The library file and root node named `name` (case-insensitive).
@@ -137,8 +160,10 @@ pub fn load_unit(
     options: &UnitOptions,
 ) -> Result<Model, AssetError> {
     let mut b = ModelBuilder::new(vfs, cache);
+    b.set_texture_variant(options.texture_variant.unwrap_or(1));
     b.add_file(dat_path, Mat4::IDENTITY)?;
     let stem = dat_path.rsplit_once('.').map_or(dat_path, |(s, _)| s);
+    add_funnels(&mut b, dat_path, &format!("{stem}.sim"));
     let eqp_path = format!("{stem}.eqp");
     if !vfs.exists(&eqp_path) {
         return Ok(b.finish());
@@ -175,6 +200,75 @@ pub fn load_unit(
     Ok(b.finish())
 }
 
+/// The library index, built on first use.
+fn library(b: &mut ModelBuilder<'_>) -> Arc<LibraryIndex> {
+    match b.cache().library.clone() {
+        Some(index) => index,
+        None => {
+            let index = Arc::new(LibraryIndex::build(b));
+            b.cache().library = Some(index.clone());
+            index
+        }
+    }
+}
+
+/// Adds the funnels of the `obj_Funnel` controllers in `sim_path` (if it exists) whose
+/// target is a node of `dat_path`. The outlet is the top centre of the funnel's geometry
+/// at rest (our choice; the original's emitter offset is Unknown).
+fn add_funnels(b: &mut ModelBuilder<'_>, dat_path: &str, sim_path: &str) {
+    if !b.vfs().exists(sim_path) {
+        return;
+    }
+    let scene = match b.vfs().read(sim_path).map(|d| Scene::parse(&d)) {
+        Ok(Ok(scene)) => scene,
+        Ok(Err(e)) => return tracing::warn!("{sim_path}: {e}"),
+        Err(e) => return tracing::warn!("{sim_path}: {e}"),
+    };
+    for c in scene
+        .controllers
+        .iter()
+        .filter(|c| c.class.eq_ignore_ascii_case("obj_Funnel"))
+    {
+        let Some(node) = b.node_from(dat_path, c.target) else {
+            tracing::debug!("{sim_path}: funnel target {:?} not in the model", c.target);
+            continue;
+        };
+        let tree = controllers::decode(c).ok();
+        let tree = tree.as_ref().and_then(|body| body.tree());
+        let smoke_id = tree.and_then(|t| t.get("smoke")).and_then(Value::as_id);
+        let shaft = tree
+            .and_then(|t| t.get("shaft"))
+            .and_then(Value::as_i32)
+            .unwrap_or(0);
+        let smoke = smoke_id
+            .filter(|id| !id.is_none())
+            .and_then(|id| library(b).name_of(id).map(str::to_string));
+        let model = b.model();
+        let outlet = match model.subtree_bounds(node) {
+            Some((lo, hi)) => Vec3::new((lo.x + hi.x) * 0.5, hi.y, (lo.z + hi.z) * 0.5),
+            None => model_space_origin(model, node),
+        };
+        b.push_funnel(Funnel {
+            node,
+            outlet,
+            smoke,
+            shaft,
+        });
+    }
+}
+
+/// Model-space rest position of node `node`'s origin.
+fn model_space_origin(model: &Model, node: usize) -> Vec3 {
+    let mut m = Mat4::IDENTITY;
+    let mut at = Some(node);
+    while let Some(i) = at {
+        let Some(n) = model.nodes.get(i) else { break };
+        m = n.local * m;
+        at = n.parent.filter(|&p| p < i);
+    }
+    m.transform_point3(Vec3::ZERO)
+}
+
 /// Mounts one link on mount point `mount`.
 fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), String> {
     let lower = link.to_lowercase().replace('\\', "/");
@@ -186,14 +280,7 @@ fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), 
         };
         return b.mount_file(&path, mount).map_err(|e| e.to_string());
     }
-    let index = match b.cache().library.clone() {
-        Some(index) => index,
-        None => {
-            let index = Arc::new(LibraryIndex::build(b));
-            b.cache().library = Some(index.clone());
-            index
-        }
-    };
+    let index = library(b);
     match index.find(link).cloned() {
         Some((path, node)) => b.mount_node(&path, node, mount).map_err(|e| e.to_string()),
         None => Err(format!("link {link} not found in data/Library")),

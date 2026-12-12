@@ -92,8 +92,8 @@ effects (CPU)          (1 layer each)      Rgba16Float ×4 + Depth32F ×4      (
 
 Group 0 of the forward, sky and ocean shaders is the frame (`shaders/frame.wgsl`, prepended
 to each because WGSL has no includes; it also holds the `sun_shadow` lookup; the sky and
-ocean shaders also get `shaders/atmosphere.wgsl`, the GPU copy of the atmosphere model): the `Frame` uniform (`gpu::FrameUniforms`, 560 bytes: camera,
-sun, ambient, cascade matrices and splits, sky ray matrix, sky inputs), the shadow map
+ocean shaders also get `shaders/atmosphere.wgsl`, the GPU copy of the atmosphere model): the `Frame` uniform (`gpu::FrameUniforms`, 592 bytes: camera,
+sun, ambient, cascade matrices and splits, sky ray matrix, sky inputs, water), the shadow map
 (`texture_depth_2d_array` + comparison sampler) and the two sky tables (+ linear sampler).
 
 1. **Batching** (`batch.rs`): instances are resolved to pipeline key (pass part, double-sided),
@@ -174,7 +174,12 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   `FLOAT32_FILTERABLE` (requested if available), else `Rgba16Float` (converted on the CPU).
   A foam threshold is set on the CPU too: the Jacobian quantile (4096 fixed points, all but
   the smallest cascade) at the whitecap coverage of Monahan & O'Muircheartaigh (1980),
-  `3.84·10⁻⁶ U^3.41` (≈ 0.1 % at 5 m/s, 1 % at 10, 4 % at 15).
+  `3.84·10⁻⁶ U^3.41` (≈ 0.1 % at 5 m/s, 1 % at 10, 4 % at 15), faded in between 3 and 4 m/s
+  (no breaking below the onset wind of about 3 m/s; `ocean::WHITECAP_ONSET`, history). The
+  foam ramps in over a Jacobian range around the threshold of at most 0.12, narrowed to
+  the standard deviation of the sampled Jacobians: on a calm sea the Jacobian hardly
+  varies, and a fixed 0.12 ramp put lacy foam on most of the surface at 1–2 m/s. Winds of
+  10 and 15 m/s render as before (their spread exceeds 0.12).
 - **Geometry**: a camera-centred polar grid (`ocean::polar_grid`): a centre vertex and rings
   of `segments` vertices, radius growing geometrically from 0.25 m to `max_distance`
   (100 km), radial step 3× the angular one (grazing views foreshorten it). One mesh, no
@@ -210,8 +215,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   just above it, so MSAA edge samples at the horizon show horizon sky, not the sky's ground.
 - **Boats** intersect the water through the depth test; water inside an open hull is not
   removed (no hull masking yet).
-- **Underwater**: not modelled. Seen from below (back faces with the camera under them) the
-  surface is drawn flat dark water; nothing breaks below y = 0.
+- **Underwater**: see "Under water" below.
 - **Quality** (`OceanSettings`): `segments` 256 (cheap) / 512 (default) / 1024; `foam` 0
   turns foam off; `curvature`; no ocean at all = `set_ocean(None)`.
 - **Cost** (RTX 4090, Vulkan, 1920×1080, MSAA 4x, 10 m/s, eye 10 m; `stress_render_ocean_cost`):
@@ -228,9 +232,53 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
 - **Wakes** are part of the ocean shading (see "Effects").
 - **Not yet**: reflections of boats and the coast (screen-space/planar), refraction, foam
   persistence (wake foam is analytic, see "Effects"), GPU FFT and GPU mips, tile-breaking for the 37.5 m patch at
-  5 m/s (its regular ripples show faintly at mid distance), underwater, shallow water and
+  5 m/s (its regular ripples show faintly at mid distance), shallow water and
   shorelines, aerial perspective on other geometry, ocean on the `Background::Color` path
   reflects the flat `sky_color`.
+
+## Under water
+
+With a sea set, the space below it is a water volume (`frame.wgsl`, "Water"; uniforms
+`Frame.water`). The look follows clear open-ocean (Atlantic, oceanic) water.
+
+- **Camera below the surface**: `OceanPass` keeps a CPU copy of the cascades' displacement
+  (`ocean::HeightProbe`) and finds the wavy surface height above the camera (fixed-point
+  search for the reference point displaced onto the camera's `(x, z)`, 4 iterations). Per
+  pixel, `eye_underwater(dir)` compares the pixel's point on the near plane with that
+  height, so the screen splits along the waterline while the camera passes through it and
+  switches cleanly otherwise (no blend over time).
+- **Water** (per channel R, G, B ≈ 620, 530, 490 nm; the display blue lies towards violet,
+  where sea water is no clearer): absorption `a` = (0.29, 0.048, 0.018) /m (pure water,
+  history: Pope & Fry 1997, plus a little chlorophyll, guess), scattering `b` = (0.025,
+  0.032, 0.036) /m (history: Petzold's clear ocean ≈ 0.04 /m at 530 nm; spectral slope a
+  guess), beam attenuation `c = a + b`, diffuse attenuation of daylight `K_d` = (0.30,
+  0.052, 0.026) /m (history: Jerlov oceanic types I–IA). A dark hull fades out at about
+  4.8 / c ≈ 60 m (green).
+- **Light falloff** (Beer–Lambert): any lit point below the mean sea level is multiplied by
+  `exp(−K_d·depth)` (forward pass), so hulls darken and turn blue-green with depth.
+- **Fog along the view ray**: `color·exp(−c·d) + L_in`, with `L_in` the single scattering of
+  the downwelling light (sun and sky just below the surface, ≈ 3 % reflected) along the
+  ray, integrated analytically because the light at depth `z − s·dir.y` is
+  `exp(−K_d·depth)`: `L_in = b/4π · E₀ · phase · exp(−K_d·z_cam) · (1 − e^{−k·d}) / k`,
+  `k = c − K_d·dir.y`. The phase is boosted towards the refracted sun (water scatters
+  strongly forwards). Applied to forward geometry, the ocean seen from below, and the sky
+  pass (rays that hit nothing: `d` → ∞).
+- **The surface from below** (`ocean.wgsl`, `underside`): the wave normal (from the same
+  filtered grids) turned to the water side; inside Snell's window (refraction from
+  IOR 1.34) the sky along the refracted ray and the sun as a lobe of the pixel's slope
+  variance, times `(1 − F)·n²` (radiance gains n² entering the denser medium); outside it
+  total internal reflection of the water below (its in-scattered light); Fresnel by Schlick
+  on the air-side angle. Then the water between camera and surface. Waves break the window's
+  edge into the familiar bright patches.
+- **Not yet**: sun shafts (god rays), caustics on hulls, particles and wakes fogged under
+  water, bubbles, the waterline meniscus, the underside of whitecaps and wake foam.
+- **Screenshots** (`tools/local/render/under/`, viewer `--ocean` with negative `--pitch`):
+  5, 20 and 70 m below a Type VIIC and the camera crossing the surface; the game's external
+  camera at the same depths.
+- **Cost**: the height probe copies the displacement grids once per `set_ocean` (12 bytes
+  per cell, ≈ 3 MB for 4 × 256²; the game's headless `set_ocean` measured 2.4 ms against
+  2.3 ms before); the camera height search is 5 bilinear lookups per cascade; shading adds
+  a few ALU per pixel; no new pass or target.
 
 ## Effects
 
@@ -592,9 +640,10 @@ and unit screenshots are byte-identical to before).
   mean wave height over the waterplane (9 × 3 samples), pitch and roll = least-squares
   slopes along and across it (roll halved). No hydrodynamics.
 - *Anchors*: funnels by node name — mount points `…dummy_funnel…`, else nodes whose last
-  `_` word is `Cos`, `Cosh` or `cos` + digits (found by listing stock ship nodes; the
-  `obj_Funnel` controller's `smoke` link would be exact once controller links resolve);
-  none found: above the hull centre. The fire burns a quarter length forward of the centre
+  `_` word is `Cos`, `Cosh` or `cos` + digits (found by listing stock ship nodes); none
+  found: above the hull centre. `opensh_assets::Model::funnels()` now gives the exact
+  funnels from the unit's `obj_Funnel` controllers (node, outlet at the top of the funnel's
+  geometry, smoke effect name); the viewer still uses the name rule. The fire burns a quarter length forward of the centre
   at the deck height found by a vertical ray cast through the model's triangles. A hit is a
   `WaterColumn` on the wave surface beside the hull (0.15 L aft of the centre) plus an
   `Explosion` 5 m above it.

@@ -14,8 +14,8 @@ pub mod unit;
 
 pub use anim::{Clip, ClipBinding, Pose};
 pub use model::{
-    AlphaMode, AssetCache, MaterialAsset, MeshAsset, Model, ModelBuilder, ModelNode, MountPoint,
-    Part, Submesh,
+    AlphaMode, AssetCache, Funnel, MaterialAsset, MeshAsset, Model, ModelBuilder, ModelNode,
+    MountPoint, Part, Submesh,
 };
 pub use textures::{TextureAsset, TextureLibrary};
 pub use unit::{UnitOptions, load_unit};

@@ -18,9 +18,9 @@ use crate::effects::wake::WakeUniforms;
 use crate::gpu::OceanUniforms;
 use crate::mipmap;
 use crate::ocean::{
-    MAP_RADIUS, MAX_OCEAN_CASCADES, OceanFrame, OceanInputError, OceanSettings, PreparedCascade,
-    VARIANCE_LEVELS, cascade_offset, foam_threshold, micro_slope_variance, mip_levels, polar_grid,
-    whitecap_coverage,
+    FOAM_EDGE, FoamRamp, HeightProbe, MAP_RADIUS, MAX_OCEAN_CASCADES, OceanFrame, OceanInputError,
+    OceanSettings, PreparedCascade, VARIANCE_LEVELS, cascade_offset, foam_ramp,
+    micro_slope_variance, mip_levels, polar_grid, whitecap_coverage,
 };
 use crate::renderer::FrameStats;
 use crate::scene::{ColorSpace, SceneError, TextureData};
@@ -56,7 +56,7 @@ struct OceanState {
     unresolved: [[f32; VARIANCE_LEVELS]; MAX_OCEAN_CASCADES],
     height_std: f32,
     micro: f32,
-    foam_threshold: f32,
+    foam: FoamRamp,
     coverage: f32,
 }
 
@@ -74,6 +74,8 @@ pub(crate) struct OceanPass {
     prepared: Vec<PreparedCascade>,
     state: Option<OceanState>,
     half_scratch: Vec<u16>,
+    /// CPU copy of the wave heights (is the camera under water?).
+    probe: HeightProbe,
     /// Wakes for the shader (`effects::wake`); count 0 skips every wake term.
     wake_buffer: wgpu::Buffer,
     /// Whether the wake buffer holds wakes (so clearing it is written once).
@@ -218,6 +220,7 @@ impl OceanPass {
             prepared: Vec::new(),
             state: None,
             half_scratch: Vec::new(),
+            probe: HeightProbe::default(),
             wake_buffer,
             wakes_written: false,
             foam,
@@ -343,6 +346,7 @@ impl OceanPass {
             return Ok(());
         };
         frame.validate()?;
+        self.probe.update(frame);
         let count = frame.cascades.len();
         let n = frame.cascades[0].resolution;
         self.ensure_textures(device, n, count as u32);
@@ -356,10 +360,13 @@ impl OceanPass {
             unresolved: [[0.0; VARIANCE_LEVELS]; MAX_OCEAN_CASCADES],
             height_std: 0.0,
             micro: 0.0,
-            foam_threshold: 0.0,
+            foam: FoamRamp {
+                threshold: 0.0,
+                edge: FOAM_EDGE,
+            },
             coverage: whitecap_coverage(frame.wind_speed),
         };
-        state.foam_threshold = foam_threshold(frame, state.coverage);
+        state.foam = foam_ramp(frame, state.coverage);
         let mut height_variance = 0.0;
         let mut grid_slope_variance = 0.0;
         let textures = self.textures.as_ref().expect("created above");
@@ -492,7 +499,12 @@ impl OceanPass {
                 s.foam,
                 state.height_std,
             ],
-            micro: [state.micro, state.foam_threshold, state.coverage, 0.0],
+            micro: [
+                state.micro,
+                state.foam.threshold,
+                state.coverage,
+                state.foam.edge,
+            ],
         };
         for i in 0..state.count {
             let patch = state.patches[i];
@@ -504,6 +516,18 @@ impl OceanPass {
         }
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
         true
+    }
+
+    /// Local `y` of the sea surface (waves included) above local `(x, z)`, if a sea is set.
+    pub fn surface_height(&self, x: f32, z: f32) -> Option<f32> {
+        let state = self.state.as_ref()?;
+        let world = state.origin + DVec2::new(f64::from(x), f64::from(z));
+        Some(state.sea_level + self.probe.height_at(world))
+    }
+
+    /// Local `y` of the mean sea surface, if a sea is set.
+    pub fn sea_level(&self) -> Option<f32> {
+        self.state.as_ref().map(|s| s.sea_level)
     }
 
     /// Draws the surface into the open forward pass (after [`Self::prepare`] returned true).

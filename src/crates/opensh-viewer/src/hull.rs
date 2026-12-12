@@ -1,12 +1,11 @@
 //! Where a model's effects attach: hull size, funnel tops and a point on deck, in model
 //! space (engine frame: bow towards −Z, waterline at y = 0 for ships, `notes/formats/dat.md`).
 //!
-//! Funnels are found by node name (seen in the stock ship models by listing their nodes):
-//! mount points named `…dummy_funnel…` (the smoke outlet above a funnel, in some merchants)
-//! and otherwise nodes whose last `_`-separated word is `Cos`, `Cosh` or `cos` + digits (the
-//! funnel nodes of the merchants and warships checked). The `obj_Funnel` controller's
-//! `smoke` link (`notes/formats/sim.md`) would be the exact source once the assets layer
-//! resolves controller links. Without a funnel, smoke rises above the hull centre.
+//! Funnels come from the unit's `obj_Funnel` controllers (`Model::funnels`, the outlet at the
+//! top of each funnel; `notes/formats/sim.md`). Models without them (loose `.dat` files
+//! opened without their `.sim`) fall back to node names: mount points named `…dummy_funnel…`
+//! and nodes whose last `_`-separated word is `Cos`, `Cosh` or `cos` + digits. Without a
+//! funnel, smoke rises above the hull centre.
 
 use glam::{Mat4, Vec3};
 use opensh_assets::Model;
@@ -46,13 +45,20 @@ impl HullInfo {
         }
     }
 
-    /// From a built model: funnels by node name, the fire at the deck height found under
+    /// From a built model: the data's funnels (else by node name), the fire at the deck height found under
     /// a point a quarter length forward of the centre.
     pub fn from_model(model: &Model) -> Self {
         let Some((min, max)) = model.bounds() else {
             return Self::from_bounds(Aabb::EMPTY);
         };
         let mut hull = Self::from_bounds(Aabb { min, max });
+        if !model.funnels().is_empty() {
+            hull.funnels = model.funnels().iter().map(|f| f.outlet).collect();
+            if let Some(deck) = top_surface(model, hull.fire.x, hull.fire.z) {
+                hull.fire.y = deck.max(0.0);
+            }
+            return hull;
+        }
         let world = node_transforms(model);
         let dummies: Vec<Vec3> = model
             .mount_points

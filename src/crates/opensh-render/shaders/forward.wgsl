@@ -137,7 +137,17 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let ambient = diffuse_color * hemisphere(n.y)
         + f_env * hemisphere(mix(r.y, n.y, roughness)) * (1.0 - 0.5 * roughness);
 
-    let color = direct + ambient;
+    var color = direct + ambient;
+    if frame.water.y > 0.5 {
+        // Under the sea surface the daylight has passed through water.
+        color *= water_light(water_depth(in.world_pos.y));
+        let to_point = in.world_pos - frame.camera_pos.xyz;
+        let dist = length(to_point);
+        let dir = to_point / max(dist, 1e-4);
+        if eye_underwater(dir) {
+            color = water_fog(color, dir, dist);
+        }
+    }
     if ALPHA_MODE == 2u {
         return vec4<f32>(color * base.a, base.a);
     }

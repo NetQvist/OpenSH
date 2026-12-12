@@ -27,7 +27,8 @@ struct Ocean {
     params: vec4<f32>,
     // x: curvature 1 / 2R, y: grid segments, z: foam strength, w: height std dev (m).
     surface: vec4<f32>,
-    // x: sub-grid slope variance, y: foam Jacobian threshold, z: whitecap coverage.
+    // x: sub-grid slope variance, y: foam Jacobian threshold, z: whitecap coverage,
+    // w: width of the foam ramp around the threshold (narrower on a calm sea).
     micro: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> ocean: Ocean;
@@ -62,9 +63,6 @@ const BODY_ALBEDO: vec3<f32> = vec3<f32>(0.0035, 0.014, 0.020);
 // Light through thin, sunlit wave crests (subsurface scattering, green-tinted).
 const CREST_COLOR: vec3<f32> = vec3<f32>(0.004, 0.030, 0.026);
 const FOAM_ALBEDO: f32 = 0.8;
-// Foam ramps in over this Jacobian range around the threshold (ocean.micro.y, set on the
-// CPU so whitecaps cover the measured fraction of the sea for the wind).
-const FOAM_EDGE: f32 = 0.12;
 // Slope variance of the sun's own disc (about 0.5 degrees): keeps the glint finite.
 const SUN_SLOPE_VARIANCE: f32 = 0.0001;
 const REFLECTION_STEPS: u32 = 12u;
@@ -320,6 +318,38 @@ fn sample_wakes(p: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> Wak
     return out;
 }
 
+// The surface seen from under water along `ray` (unit, from the camera) at `dist` metres:
+// inside Snell's window the sky and sun refracted through the waves (radiance gains n² on
+// entering the water), outside it total internal reflection of the water below; then the
+// water between the camera and the surface.
+fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresolved: f32) -> vec3<f32> {
+    let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
+    let t_z = vec3<f32>(disp.w, der.y, 1.0 + der.w);
+    let n_up = normalize(cross(t_z, t_x));
+    // Water-side normal, facing the incoming ray.
+    var n = -n_up;
+    let facing = dot(ray, n);
+    if facing > -0.01 {
+        n = normalize(n - ray * (facing + 0.01));
+    }
+    var r = reflect(ray, n);
+    r = normalize(vec3<f32>(r.x, min(r.y, -0.02), r.z));
+    let below = water_inscatter(r, 1e5, 0.0);
+    let t = refract(ray, n, WATER_IOR);
+    var color = below;
+    if dot(t, t) > 1e-6 {
+        let tt = normalize(t);
+        let f = fresnel_water(max(dot(tt, n_up), 0.0));
+        let sky = sky_radiance(normalize(vec3<f32>(tt.x, max(tt.y, 0.0), tt.z)));
+        let l = frame.sun_dir.xyz;
+        let a2 = clamp(unresolved + ocean.micro.x + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
+        let lobe = exp(-max(1.0 - dot(tt, l), 0.0) / a2) / (TAU * a2);
+        let sun = min(frame.sun_color.rgb * lobe, vec3<f32>(GLINT_MAX));
+        color = (1.0 - f) * WATER_IOR * WATER_IOR * (sky + sun) + f * below;
+    }
+    return water_fog(color, ray, dist);
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let count = u32(ocean.params.x);
@@ -371,8 +401,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
     let l = frame.sun_dir.xyz;
     let sun_up = max(l.y, 0.0);
+    let ray_len = max(length(in.rel), 1e-3);
+    let ray = in.rel / ray_len;
+    if eye_underwater(ray) {
+        return vec4<f32>(underside(ray, ray_len, disp, der, unresolved), 1.0);
+    }
     if !front && in.rel.y > 0.0 {
-        // Seen from below (underwater view is not modelled yet): flat dark water.
+        // The underside seen from above the water (a wave face turned away): dark water.
         let e = frame.sun_color.rgb * sun_up + PI * frame.sky_color.rgb;
         return vec4<f32>(BODY_ALBEDO / PI * e * 0.5, 1.0);
     }
@@ -433,7 +468,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Whitecaps where the surface is most compressed; where the waves are filtered away,
     // their average coverage instead.
     // Dense where the fold is strong, lacy towards its edges.
-    let local = clamp((ocean.micro.y - jacobian) / FOAM_EDGE + 0.5, 0.0, 1.0);
+    // Foam ramps in over ocean.micro.w around the threshold ocean.micro.y (both set on the
+    // CPU so whitecaps cover the measured fraction of the sea for the wind).
+    let local = clamp((ocean.micro.y - jacobian) / max(ocean.micro.w, 1e-4) + 0.5, 0.0, 1.0);
     let lacy = clamp((foam_pattern - (1.0 - local)) * 4.0, 0.0, 1.0);
     let foam = clamp(mix(lacy, ocean.micro.z, filtered) * ocean.surface.z, 0.0, 1.0);
     // Foam lit as a diffuse surface, thinner (darker, more transparent) in the pattern's gaps.
