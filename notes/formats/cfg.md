@@ -228,6 +228,14 @@ Likely (from names and `notes/manual/career.md`).
 | `Sound/Music/music.cfg` | `[GENERAL]` (`CertainityTime`, `MinDuration`, `FadeTime`), `[STATES]` (`States=8`, `State1..8` names BEGIN NORMAL BATTLE TENSION HIGH TENSION VICTORY DEFEAT JOY), one section per state with `Tracks=n`, `Track1..n=<file>.ogg` (OAE/GWX trim to few tracks) |
 | `Museum/Media.cfg`, `NavalAcademy/**/Media.cfg`, `SingleMissions/<lang>/<Mission>/Media.cfg` | `[Loading]`: `Map=<tga>` (loading screen map image: `museum.tga`, `map.tga`, `SingleMissions.tga`), optional `Path=x,y x,y ...` (route markers, usually commented out) and `EndZone=` | loading screen description (see `notes/observed/loading-screens.md`) |
 
+Loading pictures (`data/Menu/Loading/`, stock, from the bytes): `SingleMissions.tga` and
+`museum.tga` are 1024x1024 16-bit (1 alpha bit, clear in every pixel sampled), `Intro.tga`
+and `Map.tga` 1024x1024 24-bit; the image occupies the top 1024x768 (the 4:3 screen; rows
+below 764 are black). The two 16-bit pictures carry the empty progress-bar frame at the
+same place: light outline texels x 57-615, y 688-705 (top-down), black inside x 59-613,
+y 690-703, matching the observed bar (`loading-screens.md`). Likely: the engine draws the
+picture opaque and fills the inside of that frame. OpenSH: `crates/opensh/src/loading.rs`.
+
 ## Menu cfg (UI fragments, `Menu/cfg/...`, `Menu/MouseCurs/Mouse.cfg`)
 Each file is a set of UI element definitions with rectangles and texture crops:
 `Pos=x,y,w,h` (pixels at 1024x768), `Pos<K>`/`PosFlot<K>`/`PosBase<K>` variants, `Materials=n`, `Mat <J>=<tga path>` and `Crop <J>=l,t,w,h` (UV

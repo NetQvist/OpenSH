@@ -53,6 +53,8 @@ const START_RADIUS_SHARE: f32 = 1.0;
 const STOP_RADIUS_SHARE: f32 = 1.15;
 /// Master volume step of the in-game volume keys.
 pub const VOLUME_STEP: f32 = 0.1;
+/// The sound table record of the menu music.
+pub const MENU_TRACK: &str = "Menu.Music.Track1";
 /// Music is silent above this time compression (like effects and ambience; voice stays).
 const MUSIC_MAX_COMPRESSION: u32 = 8;
 
@@ -353,8 +355,9 @@ impl GameAudio {
             .unwrap_or_default();
         let creak_sounds = CreakSounds::from_bank(&bank);
         // Music volume 0: no music at all (its streams decode on threads, so an offline
-        // mix with music is not sample-exact between runs).
-        let music = (options.music > 0.0)
+        // mix with music is not sample-exact between runs). A device keeps the player:
+        // the options page can turn the music up later.
+        let music = (options.music > 0.0 || *output == Output::Device)
             .then(|| load_music(&bank, seed))
             .flatten();
         tracing::info!(
@@ -438,6 +441,81 @@ impl GameAudio {
     /// Muted by the in-game key.
     pub fn muted(&self) -> bool {
         self.muted
+    }
+
+    /// New bus volumes (the options page), ramped over 0.2 s.
+    pub fn set_options(&mut self, options: AudioOptions) {
+        self.options = options;
+        self.apply_buses(0.2);
+    }
+
+    /// The bus volumes in effect.
+    pub fn options(&self) -> AudioOptions {
+        self.options
+    }
+
+    /// The menu music file: the sound table's `Menu.Music.Track1` (`notes/formats/
+    /// music-cfg.md`), resolved in the data.
+    pub fn menu_track(&self) -> Option<String> {
+        let bank = self.audio.bank();
+        let def = bank.get(MENU_TRACK)?;
+        def.path.clone().or_else(|| {
+            tracing::warn!("{MENU_TRACK}: no file");
+            None
+        })
+    }
+
+    /// The front end opens: every game sound stops (the music too unless the menu track
+    /// replaces it) and the menu track plays, looping, cross-faded from what played.
+    pub fn enter_menu(&mut self) {
+        self.stop_everything(0.3);
+        self.paused = true;
+        let track = self.menu_track();
+        let Some(music) = self.music.as_mut() else {
+            return;
+        };
+        if music.current_track() == track.as_deref() && music.is_playing() {
+            return;
+        }
+        match track {
+            Some(path) => {
+                if let Err(e) = music.play_file(&mut self.audio, &path, true) {
+                    tracing::warn!("menu music {path}: {e}");
+                }
+            }
+            None => music.stop(&mut self.audio, 1.0),
+        }
+    }
+
+    /// Per-frame update while a menu or loading screen shows: the mix and the music only.
+    pub fn update_menu(&mut self, dt: f32) {
+        self.audio.update(dt);
+        if let Some(m) = self.music.as_mut() {
+            m.update(&mut self.audio, dt);
+        }
+    }
+
+    /// A new mission starts: forgets the previous one's units, beds, voice lines, music
+    /// situation and boat state (the loaded sounds and the menu music stay; the
+    /// situation music takes over by the config's timing).
+    pub fn begin_mission(&mut self) {
+        self.stop_everything(0.3);
+        self.units.clear();
+        self.listening = None;
+        self.dive = None;
+        self.surface_change = None;
+        self.creak_last = None;
+        self.director = MusicDirector::default();
+        self.sinking.clear();
+        self.last_alarm = None;
+        self.last_damage = None;
+        self.time = 0.0;
+        self.paused = false;
+        self.compression = 1;
+        if self.mix != (1.0, 1.0) {
+            self.mix = (1.0, 1.0);
+            self.apply_buses(0.3);
+        }
     }
 
     /// The music situation asked for last and the current piece, if music plays.

@@ -61,7 +61,7 @@ in Rust (x86-64) with wgpu, targeting Vulkan first. Stock data is the initial ta
 
 ## Environment variables
 `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`, `OPENSH_GAME`, `OPENSH_PROTECTED`,
-`OPENSH_FORBIDDEN_NAMES` — see
+`OPENSH_FORBIDDEN_NAMES`, `OPENSH_CONFIG` (game settings file, optional) — see
 `documentation/building.md`.
 
 ## Build

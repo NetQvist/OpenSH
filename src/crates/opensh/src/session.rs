@@ -132,7 +132,7 @@ pub fn load_from_args(vfs: &Vfs, args: &crate::cli::Args) -> Result<Loaded> {
             patrol: Some(patrol),
         });
     }
-    let scenario = load_scenario(vfs, args.mission.as_deref(), &args.scenario, args.seed)?;
+    let scenario = load_scenario(vfs, args.mission.as_deref(), args.builtin(), args.seed)?;
     Ok(Loaded {
         scenario,
         own_weather: args.mission.is_some(),

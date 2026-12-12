@@ -1613,6 +1613,7 @@ dependencies = [
  "opensh-ocean",
  "opensh-render",
  "opensh-sim",
+ "opensh-ui",
  "opensh-vfs",
  "opensh-world",
  "tracing",

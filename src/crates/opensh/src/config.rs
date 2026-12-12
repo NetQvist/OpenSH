@@ -1,0 +1,227 @@
+//! The user settings file (`documentation/game.md`, "Settings file"): what the front end's
+//! option pages edit (languages, video, sound, realism, profile), kept between runs in a
+//! small INI file in the user's configuration folder, never in a data root.
+//!
+//! Location, first match: `--config <file>`, the `OPENSH_CONFIG` environment variable (a
+//! file path), then `%APPDATA%\OpenSH\settings.ini` (Windows), `$XDG_CONFIG_HOME/opensh/
+//! settings.ini`, `$HOME/.config/opensh/settings.ini`. A missing or partly unreadable file
+//! gives the defaults for what is missing.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use opensh_formats::ini::{Comments, Ini};
+use opensh_sim::realism::KEYS;
+use opensh_ui::settings::{RealismModel, Settings};
+
+/// File name inside the configuration folder.
+pub const FILE_NAME: &str = "settings.ini";
+
+/// The settings file the flags and environment ask for (see the module docs); `None` when
+/// no folder can be found.
+pub fn path(flag: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = flag {
+        return Some(p.to_path_buf());
+    }
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(p) = var("OPENSH_CONFIG") {
+        return Some(p);
+    }
+    if cfg!(windows)
+        && let Some(d) = var("APPDATA")
+    {
+        return Some(d.join("OpenSH").join(FILE_NAME));
+    }
+    if let Some(d) = var("XDG_CONFIG_HOME") {
+        return Some(d.join("opensh").join(FILE_NAME));
+    }
+    var("HOME").map(|h| h.join(".config").join("opensh").join(FILE_NAME))
+}
+
+/// OpenSH's defaults: the menus' observed defaults, the data's Normal realism, and a
+/// window rather than full screen (OpenSH starts in a window of `--width`×`--height`;
+/// ours).
+pub fn defaults(model: &RealismModel) -> Settings {
+    let mut s = Settings::with_realism(model);
+    s.video.full_screen = false;
+    s
+}
+
+/// Reads the settings file; defaults (logged) when it is missing or unreadable.
+pub fn load(path: Option<&Path>, model: &RealismModel) -> Settings {
+    let defaults = defaults(model);
+    let Some(path) = path else {
+        return defaults;
+    };
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            tracing::info!("settings from {}", path.display());
+            from_text(&bytes, defaults)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::info!("no settings file at {}; defaults", path.display());
+            defaults
+        }
+        Err(e) => {
+            tracing::warn!("settings file {} not read: {e}; defaults", path.display());
+            defaults
+        }
+    }
+}
+
+/// Writes the settings file (creating its folder).
+pub fn save(path: &Path, settings: &Settings) -> Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    std::fs::write(path, to_text(settings))
+        .with_context(|| format!("writing {}", path.display()))?;
+    tracing::info!("settings saved to {}", path.display());
+    Ok(())
+}
+
+fn flag(b: bool) -> u8 {
+    u8::from(b)
+}
+
+/// The file text for `s`.
+pub fn to_text(s: &Settings) -> String {
+    let mut out = String::from("; OpenSH user settings (written by the game)\n");
+    let l = &s.languages;
+    out += &format!(
+        "\n[Languages]\nText={}\nVoice={}\nKeyboard={}\n",
+        l.text, l.voice, l.keyboard
+    );
+    let v = &s.video;
+    out += &format!(
+        "\n[Video]\nEventCamera={}\nFullScreen={}\nVSync={}\nHighTextures={}\nParticleDensity={}\n",
+        flag(v.event_camera),
+        flag(v.full_screen),
+        flag(v.vsync),
+        flag(v.high_textures),
+        v.particle_density
+    );
+    let a = &s.audio;
+    out += &format!(
+        "\n[Sound]\nMusic={}\nGeneral={:.3}\nMusicVolume={:.3}\nEffects={:.3}\nSpeech={:.3}\n",
+        flag(a.music),
+        a.general,
+        a.music_volume,
+        a.fx,
+        a.speech
+    );
+    out += "\n[Realism]\n";
+    for (k, on) in KEYS.iter().zip(s.realism) {
+        out += &format!("{k}={}\n", flag(on));
+    }
+    out += &format!(
+        "\n[Profile]\nRank={}\nName={}\n",
+        s.profile.rank, s.profile.name
+    );
+    out
+}
+
+/// Settings from file text; what is missing or malformed keeps its value in `defaults`.
+pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
+    let ini = Ini::parse(bytes, Comments::LineOnly);
+    let mut s = defaults;
+    let text = |sec: &str, key: &str, into: &mut String| {
+        if let Some(v) = ini.get(sec, key).map(str::trim).filter(|v| !v.is_empty()) {
+            *into = v.to_string();
+        }
+    };
+    let boolean = |sec: &str, key: &str, into: &mut bool| {
+        if let Some(v) = ini.section(sec).and_then(|x| x.get_bool(key)) {
+            *into = v;
+        }
+    };
+    let volume = |sec: &str, key: &str, into: &mut f32| {
+        if let Some(v) = ini.section(sec).and_then(|x| x.get_f64(key))
+            && v.is_finite()
+        {
+            *into = v.clamp(0.0, 1.0) as f32;
+        }
+    };
+    text("Languages", "Text", &mut s.languages.text);
+    text("Languages", "Voice", &mut s.languages.voice);
+    text("Languages", "Keyboard", &mut s.languages.keyboard);
+    boolean("Video", "EventCamera", &mut s.video.event_camera);
+    boolean("Video", "FullScreen", &mut s.video.full_screen);
+    boolean("Video", "VSync", &mut s.video.vsync);
+    boolean("Video", "HighTextures", &mut s.video.high_textures);
+    if let Some(v) = ini
+        .section("Video")
+        .and_then(|x| x.get_i64("ParticleDensity"))
+    {
+        s.video.particle_density = v.clamp(0, 100) as u32;
+    }
+    boolean("Sound", "Music", &mut s.audio.music);
+    volume("Sound", "General", &mut s.audio.general);
+    volume("Sound", "MusicVolume", &mut s.audio.music_volume);
+    volume("Sound", "Effects", &mut s.audio.fx);
+    volume("Sound", "Speech", &mut s.audio.speech);
+    for (i, k) in KEYS.iter().enumerate() {
+        boolean("Realism", k, &mut s.realism[i]);
+    }
+    if let Some(p) = ini.section("Profile") {
+        s.profile.rank = p.get("Rank").unwrap_or("").trim().to_string();
+        s.profile.name = p.get("Name").unwrap_or("").trim().to_string();
+    }
+    s
+}
+
+/// The sound bus volumes for the settings (`documentation/audio.md`: General → master,
+/// Music → music, FX → effects and ambience, Speech → speech; music off → 0).
+pub fn audio_options(s: &Settings) -> crate::audio::AudioOptions {
+    let a = &s.audio;
+    let v = |x: f32| x.clamp(0.0, 1.0);
+    crate::audio::AudioOptions {
+        master: v(a.general),
+        effects: v(a.fx),
+        ambience: v(a.fx),
+        speech: v(a.speech),
+        music: if a.music { v(a.music_volume) } else { 0.0 },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_and_defaults() {
+        let mut model = RealismModel::default();
+        model.presets[1][7] = true;
+        let mut s = defaults(&model);
+        assert!(s.realism[7] && !s.video.full_screen);
+        s.languages.text = "de".into();
+        s.video.vsync = true;
+        s.video.particle_density = 40;
+        s.audio.music = false;
+        s.audio.fx = 0.25;
+        s.realism[0] = true;
+        s.profile.name = "Test".into();
+        let back = from_text(to_text(&s).as_bytes(), defaults(&model));
+        assert_eq!(back, s);
+        // Missing and malformed values keep the defaults.
+        let partial = from_text(
+            b"[Sound]\nGeneral=x\nSpeech=2\n[Realism]\nLimitedBatteries=1\n",
+            defaults(&model),
+        );
+        assert_eq!(partial.audio.general, 1.0);
+        assert_eq!(partial.audio.speech, 1.0);
+        assert!(partial.realism[0] && partial.realism[7]);
+        let o = audio_options(&s);
+        assert_eq!((o.music, o.effects, o.ambience), (0.0, 0.25, 0.25));
+    }
+
+    #[test]
+    fn path_flag_wins() {
+        let p = Path::new("x/settings.ini");
+        assert_eq!(path(Some(p)).as_deref(), Some(p));
+    }
+}

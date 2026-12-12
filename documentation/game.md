@@ -1,7 +1,8 @@
 # The game executable (`opensh`)
 
 `crates/opensh` plays the vertical slice (`simulation.md`): the player's boat and a merchant
-from the built-in slice scenario or a single mission, in a window or headless. Threads:
+from the built-in slice scenario or a single mission, in a window or headless. Started
+without a mission it opens the original's menus (see "Front end"). Threads:
 ADR 0010; simulation contract: ADR 0016; maths: ADR 0013. The crate is a thin `main.rs`
 over a library (`src/lib.rs`), so the logic can be unit-tested and used by integration tests.
 
@@ -9,8 +10,11 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 
 ```
 cd src
-cargo run --release -p opensh -- --data ../assets/stock                  # window, slice scenario
+cargo run --release -p opensh -- --data ../assets/stock                  # window, main menu
+cargo run --release -p opensh -- --data ../assets/stock --scenario slice # window, slice scenario
 cargo run --release -p opensh -- --data ../assets/stock --mission <vpath.mis> --seed 3
+cargo run --release -p opensh -- --data ../assets/stock --seconds 5 \
+    --menu-script "click:4; click:1941; click:0x66000002"               # menus, then 5 s headless
 cargo run --release -p opensh -- --data ../assets/stock --campaign --date 1941-06-01T12:00 --at 47.5N,5W
 cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
     --script "t=0:telegraph full; t=5:periscope; t=30:fire 0" \
@@ -20,8 +24,11 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | Flag | Meaning |
 |------|---------|
 | `--data <dir>` (repeatable) | data roots, later overlay earlier; default `OPENSH_DATA` |
-| `--mission <vpath>` | a `.mis` file (default: the built-in slice scenario) |
-| `--scenario slice\|escort\|bail` | built-in scenario when no mission is given (default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario`) |
+| `--mission <vpath>` | a `.mis` file (window default: the main menu; headless default: the built-in slice scenario) |
+| `--scenario slice\|escort` | built-in scenario when no mission is given (headless default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario`) |
+| `--menu` | window: start in the main menu (also the default without `--mission`, `--scenario`, `--campaign`) |
+| `--menu-script "<steps>"` | headless: drive the menus first (see "Front end"); a launched mission then runs for `--seconds`/`--ticks` (alone: 0 ticks) |
+| `--config <file>` | the user settings file (see "Settings file"); headless runs read one only when given |
 | `--campaign`, `--date <YYYY-MM-DD[THH:MM]>`, `--at <lat>N\|S,<lon>E\|W`, `--boat <class>`, `--radius-km <km>` | campaign patrol (see "Campaign patrol"): start time (default 1941-06-01T12:00), position (default 47.5N,5W), boat class (default `SSTypeVIIC`), traffic radius (default 200 km) |
 | `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
 | `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
@@ -36,12 +43,76 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer |
 | `--audio device\|off\|offline:<file.wav>` | sound output: the device (window default), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root) |
-| `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume`, `--music-volume` | master off; master, effects, ambience, voice and music volumes 0..1 (default 1) |
+| `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume`, `--music-volume` | master off; master, effects, ambience, voice and music volumes 0..1 (default 1; in a window the settings file's, the flags given on top) |
 
 The state dump (stdout; logs go to stderr) lists the tick and UTC time, every unit
 (position, heading, speed in knots, reference-point depth, integrity), the player's helm
 (with keel depth) and tubes, contacts and the event log, one item per line with fixed
 formatting, so runs can be compared as text.
+
+## Front end
+
+Window mode has three screens (`window.rs`, `Shell`): the menus, the loading screen and the
+game, all on one renderer and one sound output.
+
+- **Menus** (`menu.rs`, `FrontEnd`): the original's pages through `opensh_ui::screens`
+  (`documentation/ui.md`, "Screens and the front end"): a `ScreenStack` rooted at
+  `MainMenu`, its draw list set with `GpuUi::set_over` (opaque black under it) over
+  `ui2d::blank_frame()`. Window input goes in as `Input`s (pointer, wheel, Escape, Enter,
+  Backspace, text); the menu ticker runs on `Input::Tick`. The menu data: settings from
+  the settings file, realism presets and weights of the data (`GameplaySettings.cfg` via
+  `opensh_sim::realism`), the single missions of the text language.
+- **Music**: the menu track is the sound table's `Menu.Music.Track1` (a ` LOOP` file of
+  `data/Sound/Music`, `notes/formats/music-cfg.md`), played looping through
+  `MusicPlayer::play_file` when a menu opens and through the loading screen; the
+  situation music takes over in the game by the config's timing. Game sounds stop while a
+  menu shows (`GameAudio::enter_menu`, `update_menu`).
+- **Actions**: `StartMission(MissionLaunch)` ends a running mission and loads the chosen
+  one: the mission file with the launch's realism switches (`SimState::set_realism`;
+  the boat list's configuration year is logged, not applied: the simulation fits the boat
+  for the mission year). `ResumeGame` (GO TO GAME) returns to the paused mission.
+  `SettingsChanged` applies the sound volumes (General → master, Music → music, FX →
+  effects and ambience, Speech → speech, music off → 0), full screen (borderless) and the
+  menu text language (strings and mission list reload), and saves the settings file;
+  realism applies at the next start. `Quit` (EXIT GAME, confirmed) closes the window.
+- **Escape in the game** (when no station, map, manual or help uses it) pauses the
+  simulation and opens the main menu with GO TO GAME; GO TO GAME resumes (time runs
+  again unless it was paused before); SINGLE MISSION starts another mission; EXIT quits.
+- **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the
+  mission folder's `Media.cfg` `[Loading] Map=` (stock: `SingleMissions.tga` for every
+  single mission; `notes/formats/cfg.md`) in `data/Menu/Loading/`, placed like a stock
+  screen page (4:3, centred, sides extended). The stock pictures carry the empty progress
+  bar frame; OpenSH fills its inside dark red from the left (the observed loading
+  screens, `notes/observed/loading-screens.md`). Their one-bit alpha is clear everywhere,
+  so the picture is drawn opaque. Progress: 20 % when the mission file is read (on a
+  worker thread), the rest by unit models loaded (one at a time, about 40 ms of loading
+  per frame, so the window stays responsive). The simulation thread starts paused and
+  runs once everything is loaded. A load error returns to the menu (logged).
+- **Direct starts** (`--mission`, `--scenario`, `--campaign`) read the scenario before the
+  window opens, then show the same loading screen for the models; Escape opens the menu.
+
+`--menu-script` steps, separated by `;`: `click:<target>` (target: a decimal menu string
+id, e.g. `4` = SINGLE MISSION; `0x…` an item id; else an item name), `row:<target>:<n>`
+(visible row `n` of a list), `answer:<n>` / `yes` / `no` (the message box), `key:escape|
+enter|backspace`, `tick:<seconds>`, `shot:<file>` (renders what the front end shows on
+the GPU, also the loading screen after a launch) and `progress:<0..1>` (sets the loading
+bar, for screenshots). `menu::START_FIRST_MISSION` = `click:4; click:1941;
+click:0x66000002` starts the first single mission (stock: Barham, 29 % realism).
+
+## Settings file
+
+`config.rs`: what the options pages edit (languages, video, sound, realism switches,
+profile), as a small INI file written by the game, never in a data root or the original
+install. Location, first match: `--config <file>`, `OPENSH_CONFIG` (a file path),
+`%APPDATA%\OpenSH\settings.ini` (Windows), `$XDG_CONFIG_HOME/opensh/settings.ini`,
+`$HOME/.config/opensh/settings.ini`. Sections `[Languages]` (`Text`, `Voice`, `Keyboard`:
+`en`/`de`/`fr`), `[Video]` (`EventCamera`, `FullScreen`, `VSync`, `HighTextures` 0/1,
+`ParticleDensity` 0..100), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
+`Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Profile]`
+(`Rank`, `Name`). Missing or malformed values keep the defaults: the menus' observed ones,
+the data's Normal realism, and a window rather than full screen (ours). Window mode reads
+it at start and writes it on every `SettingsChanged`; headless runs read it only with
+`--config` (and never write it).
 
 ## Threads (ADR 0010)
 
@@ -584,6 +655,12 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
   is in contact at once) to high tension at the attack, a piece playing throughout.
   `music::tests`: situations by events (holds, charge range, warship contacts, victory
   only for the player's hits, defeat sticks).
+- Front end: `menu::tests` (script syntax), `config::tests` (round trip, defaults for
+  missing values, bus volumes), `loading::tests` (picture placement).
+  `tests/real_menu.rs` (`#[ignore]`, stock): the menus start the first single mission by
+  script (realism carried into the simulation) and it runs 5 s; the in-game main menu
+  resumes and EXIT quits; a video setting changed on its page survives the settings file.
+  Screenshots by `--menu-script … shot:` in `tools/local/game/menu-*.png`.
 - `tests/real_campaign.rs` (`#[ignore]`, stock): a 10-minute patrol off Brest streams
   traffic in (11 updates, 2 groups) and is identical for the same seed; a 20 km patrol
   next to a fast boat sees it leave and removed. `campaign::tests`: `--at`/`--date`
@@ -595,12 +672,22 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
   ping), so the ping sound plays only that often; each ping needs a per-ping event (sim).
 - Offline mixes with music are not sample-exact (stream pumps run on threads); a
   synchronous pump for the offline backend would fix it (audio).
-- Music: the menu track, Joy (back in port) and how the original picks situations.
+- Music: Joy (back in port) and how the original picks situations.
+- Front end: the boat's configuration year is not applied (the simulation fits the boat
+  for the mission year); vertical sync, particle density, event camera and texture
+  quality are stored but not applied; no resolution choice (the window size); the voice
+  and keyboard languages are stored only; texts already on screen change language when
+  their page is entered again; the in-game menu is the main menu (the layout's
+  `Page Ingame Options` is a game/multiplayer options dialog, not wired); no start-up
+  logo screen (`Intro.tga`) and no intro video; career, academy, museum, multiplayer and
+  saved missions are stubs; loading pictures of the mod packs are drawn by the stock
+  frame position.
 - Campaign: no air traffic or land units; streaming leaves are judged by the campaign's
   dead reckoning, not by where the sim moved the group; sunk groups' wrecks are removed
   when the group leaves.
-- Models load synchronously on the main thread (at start, and when a new model first
-  appears); move to a loader thread when missions have many classes.
+- Models load on the main thread (at start one per loading-screen frame; a model that
+  first appears in play stalls a frame); move to a loader thread when missions have many
+  classes.
 - Sea: `set_ocean` re-uploads the grids every frame (≈ 1.9 ms on the render thread) even
   when only the origin moved; an origin-only update or GPU mips would remove most of it.
   No hull masking, no roll from the waves, no underwater view; the weather does
@@ -612,11 +699,9 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
 - Sound: no sound station, so the `_hyd` hydrophone versions are not used; the escort's
   pings are heard only when the simulation reports "pinging us" (every 180 s), not each
   ping; no periscope/bridge up-down sounds (the table has none outside the 2D menu
-  sounds); no music yet (the music state machine belongs to `opensh-audio`); the crew
-  configs' voice index per officer is not read; the original's mood selection, mix levels
-  and attention rules for sound are not known; volumes are flags only (no options screen,
-  no in-game mute key); sound positions use the unit's reference point, not the
-  `SoundSource` node; the `.dsd` reader lives in the game crate (move to `opensh-assets`
+  sounds); the crew configs' voice index per officer is not read; the original's mood
+  selection, mix levels and attention rules for sound are not known; sound positions use
+  the unit's reference point, not the `SoundSource` node; the `.dsd` reader lives in the game crate (move to `opensh-assets`
   when a second crate needs it).
 - `world::HullShape` (model bounds, funnels, eye mounts) overlaps the viewer's `hull.rs`;
   candidate for a shared helper in `opensh-app`.

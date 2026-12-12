@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use opensh_render::{ContextOptions, FrameDesc, Renderer, RendererOptions, RgbaImage};
 use opensh_sim::{SimEvent, Snapshot};
+use opensh_ui::gpu::GpuUi;
 
 use crate::audio::GameAudio;
 use crate::cli::{Args, audio_options, start_view};
@@ -14,11 +15,12 @@ use crate::effects::EffectsInput;
 use crate::events::EventLog;
 use crate::hud::{self, HudInput};
 use crate::interp::UnitPose;
+use crate::menu::FrontEnd;
 use crate::messages::Messages;
 use crate::recognition_ui::RecognitionBook;
 use crate::script;
 use crate::sea::{self, SeaUpload};
-use crate::session::{Session, load_from_args, open_vfs};
+use crate::session::{Loaded, Session, load_from_args, open_vfs};
 use crate::sky::SunClock;
 use crate::view::View;
 use crate::world::{DrawOptions, PropellerPhases, World};
@@ -49,7 +51,13 @@ pub fn view_bearing(view: &View, snap: &Snapshot) -> f64 {
 /// Runs headless for `ticks` ticks.
 pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let vfs = open_vfs(&args.data)?;
-    let loaded = load_from_args(&vfs, args)?;
+    let loaded = match &args.menu_script {
+        Some(script) => match menu_launch(args, &vfs, script)? {
+            Some(loaded) => loaded,
+            None => return Ok(()),
+        },
+        None => load_from_args(&vfs, args)?,
+    };
     let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
     let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
@@ -123,6 +131,52 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         println!("wrote {}", out.display());
     }
     Ok(())
+}
+
+/// Runs `--menu-script` on the front end (settings from `--config` if given, else the
+/// defaults) at the `--width`×`--height` screen; `shot:` steps render it on the GPU. The
+/// scenario of the launched mission, `None` when the script started none.
+pub fn menu_launch(args: &Args, vfs: &opensh_vfs::Vfs, script: &str) -> Result<Option<Loaded>> {
+    let steps = crate::menu::parse_script(script)?;
+    let realism = crate::menu::realism_model(vfs);
+    let settings = crate::config::load(args.config.as_deref(), &realism);
+    let mut front = FrontEnd::open(vfs.roots(), settings, realism, false)?;
+    let size = (args.width, args.height);
+    let mut gpu: Option<(Renderer, GpuUi)> = None;
+    let outcome = crate::menu::run_script(&mut front, &steps, size, |front, path| {
+        let (renderer, gpu) = match &mut gpu {
+            Some(g) => g,
+            None => gpu.insert((Renderer::new(renderer_options(args))?, GpuUi::default())),
+        };
+        let list = front.draw(size.0, size.1);
+        let image = opensh_ui::gpu::render_image(
+            renderer,
+            gpu,
+            &list,
+            &front.ui.textures,
+            size,
+            [0, 0, 0],
+        )?;
+        save_image(path, &image)?;
+        println!("wrote {}", path.display());
+        Ok(())
+    })?;
+    let Some(launch) = outcome.launch else {
+        println!(
+            "menu script ended on `{}`{}",
+            front.stack.current(),
+            if outcome.quit { " (quit)" } else { "" }
+        );
+        return Ok(None);
+    };
+    println!(
+        "menu: start {} ({}), boat {:?}, realism {} %",
+        launch.mission.name,
+        launch.mission.path,
+        launch.boat,
+        front.stack.data.realism.percentage(&launch.realism)
+    );
+    Ok(Some(crate::menu::load_launch(vfs, &launch, args.seed)?))
 }
 
 /// Renders the session's current state from `view`.

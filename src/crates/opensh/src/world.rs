@@ -357,11 +357,7 @@ impl World {
     /// placeholder). Failures are logged once and drawn as a placeholder.
     pub fn prepare(&mut self, renderer: &mut Renderer, vfs: &Vfs, units: &[UnitView]) {
         for u in units {
-            if u.kind == UnitKind::Torpedo
-                || u.removed
-                || u.model.is_empty()
-                || self.models.contains_key(&u.model)
-            {
+            if self.is_prepared(u) {
                 continue;
             }
             let loaded = load_model(vfs, &mut self.cache, &u.model, &self.options).and_then(
@@ -385,6 +381,43 @@ impl World {
         let missing = self.cache.textures.missing();
         if !missing.is_empty() {
             tracing::debug!("missing textures: {missing:?}");
+        }
+    }
+
+    /// True when `unit` needs no model loading (loaded or failed before, or drawn without
+    /// a model); the loading screen prepares the others one by one.
+    pub fn is_prepared(&self, unit: &UnitView) -> bool {
+        unit.kind == UnitKind::Torpedo
+            || unit.removed
+            || unit.model.is_empty()
+            || self.models.contains_key(&unit.model)
+    }
+
+    /// Distinct models of `units` still to load.
+    pub fn models_to_load(&self, units: &[UnitView]) -> usize {
+        let mut models: Vec<&str> = units
+            .iter()
+            .filter(|u| !self.is_prepared(u))
+            .map(|u| u.model.as_str())
+            .collect();
+        models.sort_unstable();
+        models.dedup();
+        models.len()
+    }
+
+    /// Frees everything this world uploaded (a mission ends).
+    pub fn release(self, renderer: &mut Renderer) {
+        for m in self.models.into_values().flatten() {
+            renderer.release_scene(m.scene);
+        }
+        for s in [
+            self.torpedo,
+            self.fallback,
+            self.depth_charge,
+            self.torpedo_marker,
+            self.boat_marker,
+        ] {
+            renderer.release_scene(s);
         }
     }
 

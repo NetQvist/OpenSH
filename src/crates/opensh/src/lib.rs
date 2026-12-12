@@ -10,6 +10,9 @@
 //! | Module | Content |
 //! |--------|---------|
 //! | [`cli`] | Command-line arguments |
+//! | [`config`] | The user settings file |
+//! | [`menu`] | The front end: the original's menus, mission launch, `--menu-script` |
+//! | [`loading`] | The loading screen |
 //! | [`session`] | Data roots, scenario loading, mission info, the scripted tick loop |
 //! | [`sim_thread`] | The simulation thread: pacing, time compression, snapshots |
 //! | [`controls`] | Player actions → simulation commands, fire control, key list |
@@ -30,12 +33,13 @@
 //! | [`map`] | Navigation map (F5) and attack map (F6); [`map_course`] the navigator, [`map_tools`] the plotting tools, [`map_view`] map geometry, [`map_terrain`] the chart, [`map_draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music; [`sound_map`] what plays when, [`unit_sounds`] a model's sound sources, [`voice`] officers' voice lines, [`music`] the music situation |
-//! | [`window`] | Window mode (winit) |
+//! | [`window`] | Window mode (winit): menus, loading screen, game |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
 
 pub mod audio;
 pub mod campaign;
 pub mod cli;
+pub mod config;
 pub mod controls;
 pub mod crew_ui;
 pub mod effects;
@@ -43,12 +47,14 @@ pub mod events;
 pub mod headless;
 pub mod hud;
 pub mod interp;
+pub mod loading;
 pub mod map;
 pub mod map_course;
 pub mod map_draw;
 pub mod map_terrain;
 pub mod map_tools;
 pub mod map_view;
+pub mod menu;
 pub mod messages;
 pub mod music;
 pub mod periscope;

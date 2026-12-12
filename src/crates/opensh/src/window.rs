@@ -1,25 +1,34 @@
-//! Window mode: the winit event loop on the main thread, the simulation on its own thread
-//! ([`crate::sim_thread`]), interpolated rendering every frame and keyboard/mouse input
-//! turned into orders ([`crate::controls::CONTROLS`] lists every key).
+//! Window mode: the winit event loop on the main thread with three screens: the original's
+//! menus ([`crate::menu`]), the loading screen ([`crate::loading`]) and the game. In the
+//! game the simulation runs on its own thread ([`crate::sim_thread`]), frames are rendered
+//! interpolated, and keyboard/mouse input turns into orders
+//! ([`crate::controls::CONTROLS`] lists every key); Escape opens the menu over the paused
+//! game (`documentation/game.md`, "Front end").
 
 use std::f64::consts::TAU;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use opensh_ocean::SeaState;
 use opensh_render::{DrawInstance, FrameDesc, Renderer, WindowSurface};
 use opensh_sim::{EngineOrder, Order, Snapshot, TdcCommand, Tick, UnitKind};
+use opensh_ui::gpu::GpuUi;
+use opensh_ui::screens::frontend::MainMenu;
+use opensh_ui::screens::{Action as UiAction, Input, MissionLaunch, Screen};
+use opensh_ui::settings::{RealismModel, Settings};
+use opensh_ui::state::Key as UiKey;
 use opensh_vfs::Vfs;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
+use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::audio::{AudioFrame, Ears, GameAudio, VOLUME_STEP};
-use crate::cli::{Args, audio_options, audio_output, start_view};
+use crate::cli::{Args, audio_options_over, audio_output, start_view};
 use crate::controls::{
     Action, DEPTH_STEP, FireControl, FireSpec, HARD_RUDDER_DEG, Instruments, to_command,
 };
@@ -30,11 +39,12 @@ use crate::headless::renderer_options;
 use crate::hud::{self, HudInput};
 use crate::interp::Interpolator;
 use crate::map::{MapOutput, MapScreen, MapState};
+use crate::menu::{FrontEnd, LoadingView};
 use crate::messages::Messages;
 use crate::periscope::OpticGeometry;
 use crate::recognition_ui::RecognitionBook;
 use crate::sea::{self, SeaUpload, SeaWorker};
-use crate::session::{MissionInfo, load_from_args, open_vfs};
+use crate::session::{Loaded, MissionInfo, load_from_args, open_vfs};
 use crate::sim_thread::{SimControl, SimThread, level_at_least, step_compression};
 use crate::sky::SunClock;
 use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, Button, TargetPick, hit};
@@ -53,13 +63,27 @@ const MAP_LOAD_BUDGET: Duration = Duration::from_millis(12);
 struct Running {
     window: Arc<Window>,
     surface: WindowSurface,
-    world: World,
 }
 
-struct App {
-    renderer: Renderer,
-    vfs: Vfs,
+/// What a key in the game asks of the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GameSignal {
+    /// Nothing for the shell.
+    None,
+    /// Open the menu (Escape with nothing else to close).
+    Menu,
+}
+
+/// One mission being played: the simulation thread, its view and the 3D world.
+struct Game {
     info: MissionInfo,
+    /// The window size (kept by the shell).
+    size: PhysicalSize<u32>,
+    world: World,
+    /// Distinct models to load when loading started (the loading screen's progress).
+    load_total: Option<usize>,
+    /// The simulation was paused when the menu opened.
+    paused_before_menu: bool,
     sim: SimThread,
     interp: Interpolator,
     sun: SunClock,
@@ -70,8 +94,6 @@ struct App {
     fire: FireControl,
     view: View,
     help: bool,
-    initial_size: PhysicalSize<u32>,
-    running: Option<Running>,
     dragging: bool,
     last_cursor: Option<PhysicalPosition<f64>>,
     shift: bool,
@@ -87,8 +109,6 @@ struct App {
     crew_buttons: Vec<CrewButton>,
     /// Wakes, bursts and smoke.
     effects: EffectsTracker,
-    /// Sound (`None`: `--audio off` or no sound table).
-    sound: Option<GameAudio>,
     /// Propeller angles and the simulation time they were advanced to.
     propellers: PropellerPhases,
     propeller_time: Option<f64>,
@@ -104,9 +124,6 @@ struct App {
     sea_stats: SeaStats,
     /// Ticks of the two snapshots the interpolator holds (previous, newest).
     shown_ticks: (Option<Tick>, Option<Tick>),
-    frames: u32,
-    exit_after: Option<u32>,
-    error: Option<anyhow::Error>,
 }
 
 /// Sea cost counters (wall time, summed) for the exit report.
@@ -149,7 +166,160 @@ fn key_action(code: KeyCode, shift: bool) -> Option<Action> {
     })
 }
 
-impl App {
+impl Game {
+    /// Starts a mission: weather and sea, the simulation thread (paused until
+    /// [`Game::begin`]), maps, log and an empty world; waits for the first snapshot.
+    /// Models load with [`Game::load_step`].
+    fn new(
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        args: &Args,
+        loaded: Loaded,
+        sound: Option<&mut GameAudio>,
+        size: PhysicalSize<u32>,
+    ) -> Result<Game> {
+        let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
+        // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
+        let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
+        if let Some(s) = sound {
+            s.begin_mission();
+            s.set_weather(weather.wind_speed, weather.precip);
+        }
+        let sea_state = sea::sea_state(&weather);
+        scenario.state.set_sea_state(sea_state);
+        scenario.state.sea.prepare();
+        let info = MissionInfo::of(&scenario)?;
+        let mut view = start_view(args)?;
+        if let Some(p) = Snapshot::capture(&scenario.state).player {
+            view.periscope_height = crate::session::periscope_eye_height(&p);
+        }
+        let compression = level_at_least(args.compression);
+        let sea = SeaWorker::spawn(scenario.state.seed)?;
+        let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
+        let messages = Messages::load(vfs);
+        let map = MapState::new(&info, Some(vfs), messages.clone());
+        let log = EventLog::new(messages);
+        let book = RecognitionBook::load(vfs);
+        let world = World::new(renderer, info.date_yyyymmdd())?;
+        let mut game = Game {
+            info,
+            size,
+            world,
+            load_total: None,
+            paused_before_menu: false,
+            sim,
+            interp: Interpolator::default(),
+            sun: SunClock::new(info),
+            log,
+            compression,
+            effective: f64::from(compression),
+            paused: false,
+            fire: FireControl::default(),
+            view,
+            help: args.show_controls,
+            dragging: false,
+            last_cursor: None,
+            shift: false,
+            ctrl: false,
+            map,
+            attack: AttackUi::new(book),
+            buttons: Vec::new(),
+            crew: CrewScreen {
+                open: args.crew,
+                selected: None,
+            },
+            crew_buttons: Vec::new(),
+            effects: EffectsTracker::default(),
+            propellers: PropellerPhases::default(),
+            propeller_time: None,
+            markers: args.markers,
+            hud_drawn: None,
+            hud_dirty: true,
+            last_frame: None,
+            instances: Vec::new(),
+            sea,
+            sea_state,
+            sea_upload: SeaUpload::default(),
+            sea_stats: SeaStats::default(),
+            shown_ticks: (None, None),
+        };
+        // The initial snapshot is published at once; its units are what loads.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while game.interp.latest().is_none() && Instant::now() < deadline {
+            game.drain(None);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(game)
+    }
+
+    /// Loads unit models for about `budget`; the share loaded so far, `None` when all are.
+    fn load_step(&mut self, renderer: &mut Renderer, vfs: &Vfs, budget: Duration) -> Option<f32> {
+        let snap = self.latest()?;
+        let start = Instant::now();
+        let total = *self
+            .load_total
+            .get_or_insert_with(|| self.world.models_to_load(&snap.units));
+        for u in &snap.units {
+            if start.elapsed() >= budget {
+                break;
+            }
+            if !self.world.is_prepared(u) {
+                self.world.prepare(renderer, vfs, std::slice::from_ref(u));
+            }
+        }
+        let left = self.world.models_to_load(&snap.units);
+        (left > 0).then(|| 1.0 - left as f32 / total.max(1) as f32)
+    }
+
+    /// Everything loaded: eyes from the boat's model, the first sea, time runs.
+    fn begin(&mut self) {
+        if let Some(snap) = self.latest() {
+            if let Some(boat) = snap
+                .player
+                .as_ref()
+                .and_then(|p| snap.units.get(p.id.index()))
+            {
+                self.view.set_eyes(&self.world.shape(boat));
+            }
+            // The first frame shows the sea, not an empty horizon.
+            self.sea.update(self.sea_state, snap.tick.seconds());
+            self.sea.wait_first(Duration::from_secs(5));
+        }
+        self.sim.send(SimControl::Pause(false));
+        self.paused = false;
+        self.hud_dirty = true;
+        eprintln!("press F1 in the window for the list of controls; Esc opens the menu");
+    }
+
+    /// The menu opens over the game: time stops.
+    fn pause_for_menu(&mut self) {
+        self.paused_before_menu = self.paused;
+        self.dragging = false;
+        if !self.paused {
+            self.sim.send(SimControl::Pause(true));
+        }
+    }
+
+    /// Back from the menu: time runs again unless it was paused before.
+    fn resume(&mut self) {
+        if !self.paused_before_menu {
+            self.sim.send(SimControl::Pause(false));
+        }
+        self.last_frame = None;
+        self.hud_dirty = true;
+    }
+
+    /// Ends the mission: the simulation and sea threads stop, the GPU resources go.
+    fn release(self, renderer: &mut Renderer) {
+        self.report_sea();
+        renderer.set_effects(None);
+        renderer.set_overlay(None);
+        if let Err(e) = renderer.set_ocean(None) {
+            tracing::warn!("clearing the sea: {e}");
+        }
+        self.world.release(renderer);
+    }
+
     fn latest(&self) -> Option<Arc<Snapshot>> {
         self.interp.latest().cloned()
     }
@@ -377,10 +547,10 @@ impl App {
 
     /// The stadimeter line follows the mouse.
     fn stadimeter_to(&mut self, y: f64) {
-        let (Some(optic), Some(run)) = (self.view.optic(), self.running.as_ref()) else {
+        let Some(optic) = self.view.optic() else {
             return;
         };
-        let size = run.window.inner_size();
+        let size = self.size;
         let g = OpticGeometry::new(size.width, size.height, optic, self.view.magnification());
         self.attack.stadimeter = Some(g.elevation_at(y).max(0.0));
         self.hud_dirty = true;
@@ -514,32 +684,32 @@ impl App {
         self.hud_dirty = true;
     }
 
-    fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
+    fn key(&mut self, event: KeyEvent, sound: Option<&mut GameAudio>) -> GameSignal {
         let PhysicalKey::Code(code) = event.physical_key else {
-            return;
+            return GameSignal::None;
         };
         if matches!(code, KeyCode::ShiftLeft | KeyCode::ShiftRight) {
             self.shift = event.state == ElementState::Pressed;
         }
         if event.state != ElementState::Pressed || event.repeat {
-            return;
+            return GameSignal::None;
         }
         self.hud_dirty = true;
         if code == KeyCode::F12 && self.shift {
             self.markers = !self.markers;
-            return;
+            return GameSignal::None;
         }
         if self.crew_key(code) {
-            return;
+            return GameSignal::None;
         }
         if let Some(out) = self.map.key(code, self.ctrl, self.shift) {
             self.apply_map(out);
             self.limit_compression_off_map();
-            return;
+            return GameSignal::None;
         }
         if self.ctrl {
             // Ctrl+key belongs to the maps; never fall through to the plain-key orders.
-            return;
+            return GameSignal::None;
         }
         if self.map.is_open()
             && matches!(code, KeyCode::F2 | KeyCode::F3 | KeyCode::F4 | KeyCode::F12)
@@ -548,11 +718,11 @@ impl App {
             self.limit_compression_off_map();
         }
         if !self.map.is_open() && self.attack_key(code) {
-            return;
+            return GameSignal::None;
         }
         if let Some(action) = key_action(code, self.shift) {
             self.order(action);
-            return;
+            return GameSignal::None;
         }
         match code {
             KeyCode::F1 => self.help = !self.help,
@@ -562,7 +732,7 @@ impl App {
                 if self.help {
                     self.help = false;
                 } else {
-                    event_loop.exit();
+                    return GameSignal::Menu;
                 }
             }
             KeyCode::F2 | KeyCode::F12 => self.view.mode = ViewMode::External,
@@ -608,17 +778,18 @@ impl App {
                 self.paused = !self.paused;
                 self.sim.send(SimControl::Pause(self.paused));
             }
-            KeyCode::Backslash | KeyCode::NumpadMultiply => self.sound_key(None),
-            KeyCode::PageUp if self.shift => self.sound_key(Some(VOLUME_STEP)),
-            KeyCode::PageDown if self.shift => self.sound_key(Some(-VOLUME_STEP)),
+            KeyCode::Backslash | KeyCode::NumpadMultiply => self.sound_key(None, sound),
+            KeyCode::PageUp if self.shift => self.sound_key(Some(VOLUME_STEP), sound),
+            KeyCode::PageDown if self.shift => self.sound_key(Some(-VOLUME_STEP), sound),
             _ => self.hud_dirty = false,
         }
+        GameSignal::None
     }
 
     /// The sound keys: mute toggle (`None`) or a master volume step; the result goes to the
     /// message log.
-    fn sound_key(&mut self, step: Option<f32>) {
-        let Some(sound) = self.sound.as_mut() else {
+    fn sound_key(&mut self, step: Option<f32>, sound: Option<&mut GameAudio>) {
+        let Some(sound) = sound else {
             return;
         };
         let text = match step {
@@ -631,50 +802,8 @@ impl App {
         }
     }
 
-    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let window = Arc::new(
-            event_loop.create_window(
-                Window::default_attributes()
-                    .with_title("OpenSH")
-                    .with_inner_size(self.initial_size),
-            )?,
-        );
-        let size = window.inner_size();
-        let surface = self
-            .renderer
-            .create_surface(window.clone(), size.width, size.height)?;
-        let mut world = World::new(&mut self.renderer, self.info.date_yyyymmdd())?;
-        // The initial snapshot is published at once; load its models before the first frame.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while self.interp.latest().is_none() && Instant::now() < deadline {
-            self.drain();
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        if let Some(snap) = self.latest() {
-            world.prepare(&mut self.renderer, &self.vfs, &snap.units);
-            if let Some(boat) = snap
-                .player
-                .as_ref()
-                .and_then(|p| snap.units.get(p.id.index()))
-            {
-                self.view.set_eyes(&world.shape(boat));
-            }
-            // The first frame shows the sea, not an empty horizon.
-            self.sea.update(self.sea_state, snap.tick.seconds());
-            self.sea.wait_first(Duration::from_secs(5));
-        }
-        window.request_redraw();
-        self.running = Some(Running {
-            window,
-            surface,
-            world,
-        });
-        eprintln!("press F1 in the window for the list of controls");
-        Ok(())
-    }
-
     /// Takes everything the simulation published.
-    fn drain(&mut self) {
+    fn drain(&mut self, mut sound: Option<&mut GameAudio>) {
         let now = Instant::now();
         for p in self.sim.drain() {
             self.log.observe(&p.snapshot);
@@ -684,7 +813,7 @@ impl App {
                 self.log.extend(&p.events, Some(&p.snapshot));
                 self.hud_dirty = true;
             }
-            if let Some(sound) = self.sound.as_mut() {
+            if let Some(sound) = sound.as_deref_mut() {
                 sound.on_events(&p.events, &p.snapshot);
                 sound.speak(&self.log.take_spoken(), &p.snapshot);
             }
@@ -696,13 +825,20 @@ impl App {
         }
     }
 
-    fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        self.drain();
+    /// Draws a frame of the game into `surface`.
+    fn redraw(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        surface: &mut WindowSurface,
+        mut sound: Option<&mut GameAudio>,
+    ) -> Result<()> {
+        self.drain(sound.as_deref_mut());
         let now = Instant::now();
         let dt = self.last_frame.map(|t| (now - t).as_secs_f32().min(0.25));
         self.last_frame = Some(now);
         let Some(snap) = self.latest() else {
-            return;
+            return Ok(());
         };
         let poses = self.interp.poses(now);
         // The sea at the interpolated time; the worker's newest grids (≤ one request old).
@@ -717,13 +853,11 @@ impl App {
         self.apply_map(out);
         self.follow_lock(&snap, &poses);
         let player = snap.player.as_ref().map(|p| p.id);
-        if let Some(run) = self.running.as_ref() {
-            let size = run.window.inner_size();
-            self.view.optic_radius = crate::periscope::optic_radius(size.width, size.height);
-        }
+        let size = self.size;
+        self.view.optic_radius = crate::periscope::optic_radius(size.width, size.height);
         let frame = self.view.frame(&poses, player);
         let time = self.shown_time(now);
-        if let Some(sound) = self.sound.as_mut() {
+        if let Some(sound) = sound {
             // Station screens put the listener inside the hull.
             let station = self.map.is_open() || self.crew.open || self.attack.book.open;
             let audio = AudioFrame {
@@ -736,18 +870,14 @@ impl App {
             };
             sound.update(&audio, dt.unwrap_or(0.0));
         }
-        let Some(run) = self.running.as_mut() else {
-            return;
-        };
         // Models of units that appeared since (e.g. a new class) load on first sight.
-        run.world
-            .prepare(&mut self.renderer, &self.vfs, &snap.units);
+        self.world.prepare(renderer, vfs, &snap.units);
         if let Some(t0) = self.propeller_time {
             self.propellers.advance(&snap.units, time - t0);
         }
         self.propeller_time = Some(time);
         let charges: Vec<_> = snap.depth_charges.iter().map(|c| c.position).collect();
-        run.world.draw_list(
+        self.world.draw_list(
             &snap.units,
             &poses,
             &frame,
@@ -759,7 +889,7 @@ impl App {
             },
             &mut self.instances,
         );
-        let world = &run.world;
+        let world = &self.world;
         let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
         let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
         let effects = self.effects.build(&EffectsInput {
@@ -775,9 +905,9 @@ impl App {
                 .map(|p| (p.id, self.view.periscope_height)),
             shape: &shape,
         });
-        effects.with_frame(|f| self.renderer.set_effects(Some(f)));
+        effects.with_frame(|f| renderer.set_effects(Some(f)));
         if let Some(g) = self.sea.latest() {
-            match self.sea_upload.apply(&mut self.renderer, g, frame.origin) {
+            match self.sea_upload.apply(renderer, g, frame.origin) {
                 Ok(d) if !d.is_zero() => {
                     self.sea_stats.uploads += 1;
                     self.sea_stats.upload += d;
@@ -786,9 +916,8 @@ impl App {
                 Err(e) => tracing::warn!("sea upload: {e:#}"),
             }
         }
-        let size = run.window.inner_size();
         if size.width == 0 || size.height == 0 {
-            return;
+            return Ok(());
         }
         if self.hud_dirty || self.hud_drawn.is_none_or(|t| now - t >= HUD_INTERVAL) {
             let hud = HudInput {
@@ -824,7 +953,7 @@ impl App {
                     None => hud_image,
                 }
             } else {
-                self.attack.book.prepare(&self.vfs);
+                self.attack.book.prepare(vfs);
                 let drawn = hud::draw_with(
                     &hud,
                     Some(&self.attack),
@@ -837,7 +966,7 @@ impl App {
                 self.crew_buttons = drawn.crew_buttons;
                 drawn.image
             };
-            self.renderer.set_overlay(Some(&image));
+            renderer.set_overlay(Some(&image));
             self.hud_drawn = Some(now);
             // Chart cells still loading: draw again on the next frame.
             self.hud_dirty = chart_loading;
@@ -849,45 +978,15 @@ impl App {
             instances: &self.instances,
             delta_time: dt,
         };
-        if let Err(e) = self.renderer.render_to_surface(&mut run.surface, &desc) {
-            self.error = Some(e.into());
-            event_loop.exit();
-            return;
-        }
-        self.frames += 1;
-        if self.exit_after.is_some_and(|n| self.frames >= n) {
-            println!("presented {} frames", self.frames);
-            self.report_sea();
-            event_loop.exit();
-        }
+        renderer.render_to_surface(surface, &desc)?;
+        Ok(())
     }
 }
 
-impl ApplicationHandler for App {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.running.is_none()
-            && let Err(e) = self.start(event_loop)
-        {
-            self.error = Some(e);
-            event_loop.exit();
-        }
-    }
-
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if let Some(run) = &self.running {
-            run.window.request_redraw();
-        }
-    }
-
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+impl Game {
+    /// A window event while the game shows (the shell handles close, resize and redraw).
+    fn window_event(&mut self, event: WindowEvent, sound: Option<&mut GameAudio>) -> GameSignal {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => {
-                if let Some(run) = self.running.as_mut() {
-                    run.surface.resize(&self.renderer, size.width, size.height);
-                }
-                self.hud_dirty = true;
-            }
             WindowEvent::Focused(false) => {
                 self.dragging = false;
                 self.shift = false;
@@ -897,7 +996,7 @@ impl ApplicationHandler for App {
                 self.shift = m.state().shift_key();
                 self.ctrl = m.state().control_key();
             }
-            WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
+            WindowEvent::KeyboardInput { event, .. } => return self.key(event, sound),
             WindowEvent::MouseInput { state, button, .. } if self.map.is_open() => {
                 let at = self
                     .last_cursor
@@ -967,95 +1066,571 @@ impl ApplicationHandler for App {
                 }
                 self.hud_dirty = true;
             }
-            WindowEvent::RedrawRequested => self.redraw(event_loop),
             _ => {}
+        }
+        GameSignal::None
+    }
+}
+
+/// Model loading time per loading-screen frame.
+const LOAD_BUDGET: Duration = Duration::from_millis(40);
+/// Share of the loading bar for reading the mission (the rest is the models; ours).
+const SCENARIO_SHARE: f32 = 0.2;
+
+/// What the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// The menus (over a paused game when one runs).
+    Menu,
+    /// The loading screen.
+    Loading,
+    /// The game.
+    Game,
+}
+
+/// A mission on its way: the scenario (read on a worker thread for a menu launch), then
+/// the models (on this thread, a slice per frame).
+enum Load {
+    /// The worker reads the mission.
+    Reading(mpsc::Receiver<Result<Loaded>>),
+    /// The scenario is ready (direct starts).
+    Ready(Box<Loaded>),
+    /// `Shell::game` loads its models.
+    Models,
+}
+
+/// The window: menus, loading screen and the game, one renderer, one sound output.
+struct Shell {
+    args: Args,
+    renderer: Renderer,
+    vfs: Vfs,
+    running: Option<Running>,
+    size: PhysicalSize<u32>,
+    sound: Option<GameAudio>,
+    /// The settings file (`None`: no configuration folder).
+    config: Option<PathBuf>,
+    settings: Settings,
+    realism: RealismModel,
+    front: Option<FrontEnd>,
+    gpu: GpuUi,
+    game: Option<Game>,
+    mode: Mode,
+    load: Option<Load>,
+    cursor: (f32, f32),
+    last_frame: Option<Instant>,
+    frames: u32,
+    exit_after: Option<u32>,
+    error: Option<anyhow::Error>,
+}
+
+impl Shell {
+    fn window(&self) -> Option<&Window> {
+        self.running.as_ref().map(|r| r.window.as_ref())
+    }
+
+    /// The front end, loaded on first use.
+    fn front(&mut self) -> Result<&mut FrontEnd> {
+        let front = match self.front.take() {
+            Some(f) => f,
+            None => FrontEnd::open(
+                self.vfs.roots(),
+                self.settings.clone(),
+                self.realism.clone(),
+                self.game.is_some(),
+            )?,
+        };
+        Ok(self.front.insert(front))
+    }
+
+    /// Shows the main menu (with GO TO GAME over a running game) and plays the menu track.
+    fn open_menu(&mut self) -> Result<()> {
+        let running = self.game.is_some();
+        if let Some(g) = self.game.as_mut() {
+            g.pause_for_menu();
+        }
+        self.front()?.main_menu(running);
+        if let Some(s) = self.sound.as_mut() {
+            s.enter_menu();
+        }
+        self.renderer.set_overlay(None);
+        self.mode = Mode::Menu;
+        Ok(())
+    }
+
+    /// Back to the game from the menu.
+    fn resume_game(&mut self) {
+        let Some(g) = self.game.as_mut() else {
+            return;
+        };
+        g.resume();
+        g.size = self.size;
+        self.mode = Mode::Game;
+        if let Err(e) = self.renderer.set_ui(None) {
+            tracing::warn!("clearing the menu layer: {e}");
+        }
+    }
+
+    /// Starts loading a mission: a menu launch reads the mission on a worker thread, a
+    /// direct start brings its scenario. The running game, if any, ends.
+    fn start_loading(
+        &mut self,
+        launch: Option<MissionLaunch>,
+        ready: Option<Loaded>,
+    ) -> Result<()> {
+        if let Some(g) = self.game.take() {
+            g.release(&mut self.renderer);
+        }
+        let mission = match (&launch, &self.args.mission) {
+            (Some(l), _) => Some(l.mission.path.clone()),
+            (None, m) => m.clone(),
+        };
+        let picture = crate::loading::picture_for(&self.vfs, mission.as_deref());
+        self.front()?.loading = Some(LoadingView::new(picture));
+        if let Some(s) = self.sound.as_mut()
+            && launch.is_some()
+        {
+            // The menu track plays on through the loading screen.
+            s.enter_menu();
+        }
+        self.load = Some(match (launch, ready) {
+            (_, Some(loaded)) => Load::Ready(Box::new(loaded)),
+            (Some(launch), None) => {
+                let roots = self.vfs.roots().to_vec();
+                let seed = self.args.seed;
+                let (tx, rx) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("mission load".into())
+                    .spawn(move || {
+                        let loaded = Vfs::new(roots)
+                            .context("opening data roots")
+                            .and_then(|vfs| crate::menu::load_launch(&vfs, &launch, seed));
+                        let _ = tx.send(loaded);
+                    })
+                    .context("starting the mission loader")?;
+                Load::Reading(rx)
+            }
+            (None, None) => anyhow::bail!("nothing to load"),
+        });
+        self.renderer.set_overlay(None);
+        self.mode = Mode::Loading;
+        Ok(())
+    }
+
+    /// One loading step; the progress shown.
+    fn load_step(&mut self) -> Result<f32> {
+        let progress = match self.load.take() {
+            Some(Load::Reading(rx)) => match rx.try_recv() {
+                Ok(loaded) => {
+                    self.load = Some(Load::Ready(Box::new(loaded?)));
+                    SCENARIO_SHARE
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.load = Some(Load::Reading(rx));
+                    0.0
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    anyhow::bail!("the mission loader stopped")
+                }
+            },
+            Some(Load::Ready(loaded)) => {
+                let game = Game::new(
+                    &mut self.renderer,
+                    &self.vfs,
+                    &self.args,
+                    *loaded,
+                    self.sound.as_mut(),
+                    self.size,
+                )?;
+                self.game = Some(game);
+                self.load = Some(Load::Models);
+                SCENARIO_SHARE
+            }
+            Some(Load::Models) => {
+                let Some(game) = self.game.as_mut() else {
+                    anyhow::bail!("no game to load");
+                };
+                match game.load_step(&mut self.renderer, &self.vfs, LOAD_BUDGET) {
+                    Some(p) => {
+                        self.load = Some(Load::Models);
+                        SCENARIO_SHARE + (1.0 - SCENARIO_SHARE) * p
+                    }
+                    None => {
+                        game.begin();
+                        game.size = self.size;
+                        self.mode = Mode::Game;
+                        if let Some(f) = self.front.as_mut() {
+                            f.loading = None;
+                        }
+                        self.renderer.set_ui(None)?;
+                        1.0
+                    }
+                }
+            }
+            None => 1.0,
+        };
+        Ok(progress)
+    }
+
+    /// Acts on what the menus asked for.
+    fn menu_actions(&mut self, event_loop: &ActiveEventLoop, actions: Vec<UiAction>) {
+        for action in actions {
+            let result = match action {
+                UiAction::StartMission(launch) => {
+                    tracing::info!(
+                        "starting {} ({}), realism {} %",
+                        launch.mission.name,
+                        launch.mission.path,
+                        self.realism.percentage(&launch.realism)
+                    );
+                    self.start_loading(Some(launch), None)
+                }
+                UiAction::ResumeGame => {
+                    self.resume_game();
+                    Ok(())
+                }
+                UiAction::SettingsChanged(s) => {
+                    self.apply_settings(s);
+                    Ok(())
+                }
+                UiAction::Quit => {
+                    event_loop.exit();
+                    Ok(())
+                }
+                UiAction::Entered(name) => {
+                    tracing::debug!("menu: {name}");
+                    Ok(())
+                }
+                UiAction::NotAvailable(name) => {
+                    tracing::info!("menu: {name} is not available in OpenSH yet");
+                    Ok(())
+                }
+            };
+            if let Err(e) = result {
+                tracing::error!("{e:#}");
+                eprintln!("error: {e:#}");
+                self.load = None;
+                let _ = self.open_menu();
+            }
+        }
+    }
+
+    /// New settings from the options pages: sound volumes, full screen, the menu texts;
+    /// saved to the settings file. Realism applies at the next mission start (the
+    /// launch carries it); vertical sync and particle density are not applied yet.
+    fn apply_settings(&mut self, s: Settings) {
+        if let Some(sound) = self.sound.as_mut() {
+            let mut o = crate::config::audio_options(&s);
+            if self.args.mute {
+                o.master = 0.0;
+            }
+            sound.set_options(o);
+        }
+        if s.video.full_screen != self.settings.video.full_screen
+            && let Some(w) = self.window()
+        {
+            w.set_fullscreen(s.video.full_screen.then_some(Fullscreen::Borderless(None)));
+        }
+        if let Some(f) = self.front.as_mut() {
+            f.apply_settings(&s);
+        }
+        self.settings = s;
+        if let Some(path) = &self.config
+            && let Err(e) = crate::config::save(path, &self.settings)
+        {
+            tracing::warn!("{e:#}");
+        }
+    }
+
+    fn menu_input(&mut self, event_loop: &ActiveEventLoop, input: Input) {
+        if self.mode != Mode::Menu {
+            return;
+        }
+        let Some(front) = self.front.as_mut() else {
+            return;
+        };
+        // Escape on the main menu over a running game goes back to it (ours; the main
+        // menu itself has no back).
+        if input == Input::Key(UiKey::Escape)
+            && self.game.is_some()
+            && front.stack.dialog().is_none()
+            && front.stack.current() == MainMenu.name()
+        {
+            self.resume_game();
+            return;
+        }
+        let actions = front.handle(input);
+        self.menu_actions(event_loop, actions);
+    }
+
+    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let mut attrs = Window::default_attributes()
+            .with_title("OpenSH")
+            .with_inner_size(self.size);
+        if self.mode == Mode::Menu && self.settings.video.full_screen {
+            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        let window = Arc::new(event_loop.create_window(attrs)?);
+        let size = window.inner_size();
+        let surface = self
+            .renderer
+            .create_surface(window.clone(), size.width, size.height)?;
+        self.size = size;
+        window.request_redraw();
+        self.running = Some(Running { window, surface });
+        if self.mode == Mode::Menu {
+            self.open_menu()?;
+        }
+        Ok(())
+    }
+
+    /// Draws the front end (menus or loading screen) over a blank frame.
+    fn draw_front(&mut self, dt: f32) -> Result<()> {
+        let (w, h) = (self.size.width.max(1), self.size.height.max(1));
+        self.front()?;
+        let Some(front) = self.front.as_mut() else {
+            return Ok(());
+        };
+        let _ = front.handle(Input::Tick(dt));
+        let list = front.draw(w, h);
+        self.gpu.set_over(
+            &mut self.renderer,
+            &list,
+            &front.ui.textures,
+            w,
+            h,
+            Some([0, 0, 0]),
+        )?;
+        let Some(run) = self.running.as_mut() else {
+            return Ok(());
+        };
+        self.renderer
+            .render_to_surface(&mut run.surface, &opensh_render::ui2d::blank_frame())?;
+        Ok(())
+    }
+
+    fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let now = Instant::now();
+        let dt = self
+            .last_frame
+            .map_or(0.0, |t| (now - t).as_secs_f32().min(0.25));
+        self.last_frame = Some(now);
+        if self.size.width == 0 || self.size.height == 0 {
+            return Ok(());
+        }
+        match self.mode {
+            Mode::Menu => {
+                if let Some(s) = self.sound.as_mut() {
+                    s.update_menu(dt);
+                }
+                self.draw_front(dt)?;
+            }
+            Mode::Loading => {
+                if let Some(s) = self.sound.as_mut() {
+                    s.update_menu(dt);
+                }
+                let progress = match self.load_step() {
+                    Ok(p) => p,
+                    Err(e) => {
+                        // Back to the menus with the reason in the log.
+                        tracing::error!("loading failed: {e:#}");
+                        eprintln!("error: loading failed: {e:#}");
+                        self.load = None;
+                        if let Some(g) = self.game.take() {
+                            g.release(&mut self.renderer);
+                        }
+                        self.open_menu()?;
+                        return Ok(());
+                    }
+                };
+                if self.mode == Mode::Loading {
+                    if let Some(l) = self.front.as_mut().and_then(|f| f.loading.as_mut()) {
+                        l.progress = l.progress.max(progress);
+                    }
+                    self.draw_front(dt)?;
+                }
+            }
+            Mode::Game => {
+                let (Some(game), Some(run)) = (self.game.as_mut(), self.running.as_mut()) else {
+                    return Ok(());
+                };
+                game.redraw(
+                    &mut self.renderer,
+                    &self.vfs,
+                    &mut run.surface,
+                    self.sound.as_mut(),
+                )?;
+            }
+        }
+        self.frames += 1;
+        if self.exit_after.is_some_and(|n| self.frames >= n) {
+            println!("presented {} frames", self.frames);
+            event_loop.exit();
+        }
+        Ok(())
+    }
+}
+
+/// The menu key of a winit key event.
+fn menu_key(event: &KeyEvent) -> Option<Input> {
+    if event.state != ElementState::Pressed {
+        return None;
+    }
+    match &event.logical_key {
+        WKey::Named(NamedKey::Escape) => Some(Input::Key(UiKey::Escape)),
+        WKey::Named(NamedKey::Enter) => Some(Input::Key(UiKey::Enter)),
+        WKey::Named(NamedKey::Backspace) => Some(Input::Key(UiKey::Backspace)),
+        _ => event
+            .text
+            .as_ref()
+            .filter(|t| !t.chars().any(char::is_control))
+            .map(|t| Input::Text(t.to_string())),
+    }
+}
+
+impl ApplicationHandler for Shell {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.running.is_none()
+            && let Err(e) = self.start(event_loop)
+        {
+            self.error = Some(e);
+            event_loop.exit();
+        }
+    }
+
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        if let Some(w) = self.window() {
+            w.request_redraw();
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                self.size = size;
+                if let Some(run) = self.running.as_mut() {
+                    run.surface.resize(&self.renderer, size.width, size.height);
+                }
+                if let Some(g) = self.game.as_mut() {
+                    g.size = size;
+                    g.hud_dirty = true;
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                if let Err(e) = self.redraw(event_loop) {
+                    self.error = Some(e);
+                    event_loop.exit();
+                }
+            }
+            event if self.mode == Mode::Menu => match event {
+                WindowEvent::CursorMoved { position, .. } => {
+                    self.cursor = (position.x as f32, position.y as f32);
+                    let (x, y) = self.cursor;
+                    self.menu_input(event_loop, Input::PointerMoved { x, y });
+                }
+                WindowEvent::MouseInput {
+                    state,
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    let (x, y) = self.cursor;
+                    let input = match state {
+                        ElementState::Pressed => Input::PointerDown { x, y },
+                        ElementState::Released => Input::PointerUp { x, y },
+                    };
+                    self.menu_input(event_loop, input);
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    let lines = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
+                        MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
+                    };
+                    let (x, y) = self.cursor;
+                    self.menu_input(event_loop, Input::Wheel { x, y, lines });
+                }
+                WindowEvent::KeyboardInput { event, .. } => {
+                    if let Some(input) = menu_key(&event) {
+                        self.menu_input(event_loop, input);
+                    }
+                }
+                // Modifier state stays current for the game underneath.
+                e @ (WindowEvent::ModifiersChanged(_) | WindowEvent::Focused(_)) => {
+                    if let Some(g) = self.game.as_mut() {
+                        g.window_event(e, None);
+                    }
+                }
+                _ => {}
+            },
+            event if self.mode == Mode::Game => {
+                let Some(game) = self.game.as_mut() else {
+                    return;
+                };
+                if game.window_event(event, self.sound.as_mut()) == GameSignal::Menu
+                    && let Err(e) = self.open_menu()
+                {
+                    tracing::error!("opening the menu: {e:#}");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(g) = self.game.take() {
+            g.release(&mut self.renderer);
         }
     }
 }
 
-/// Loads the scenario, starts the simulation thread, opens the window and plays until it
-/// is closed.
+/// Opens the window and plays: the main menu (no mission, scenario or campaign given, or
+/// `--menu`), else the scenario the flags ask for; until the window is closed or the
+/// menu's EXIT is confirmed.
 pub fn run(args: &Args) -> Result<()> {
     let vfs = open_vfs(&args.data)?;
-    let loaded = load_from_args(&vfs, args)?;
-    let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
-    // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
-    let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
-    let mut sound = GameAudio::open(
-        vfs.roots(),
-        &audio_output(args, false)?,
-        audio_options(args),
-        args.seed,
-    )?;
-    if let Some(s) = sound.as_mut() {
-        s.set_weather(weather.wind_speed, weather.precip);
-    }
-    let sea_state = sea::sea_state(&weather);
-    scenario.state.set_sea_state(sea_state);
-    scenario.state.sea.prepare();
-    let info = MissionInfo::of(&scenario)?;
-    let mut view = start_view(args)?;
-    if let Some(p) = Snapshot::capture(&scenario.state).player {
-        view.periscope_height = crate::session::periscope_eye_height(&p);
-    }
+    let realism = crate::menu::realism_model(&vfs);
+    let config = crate::config::path(args.config.as_deref());
+    let settings = crate::config::load(config.as_deref(), &realism);
+    let in_menu = args.starts_in_menu();
+    // Direct starts read the scenario before the window opens (errors end the run).
+    let ready = if in_menu {
+        None
+    } else {
+        Some(load_from_args(&vfs, args)?)
+    };
+    let options = audio_options_over(args, crate::config::audio_options(&settings));
+    let sound = GameAudio::open(vfs.roots(), &audio_output(args, false)?, options, args.seed)?;
     let renderer = Renderer::new(renderer_options(args))?;
     println!("adapter: {}", renderer.adapter_summary());
-    let compression = level_at_least(args.compression);
-    let sea = SeaWorker::spawn(scenario.state.seed)?;
-    let sim = SimThread::spawn(scenario.state, compression, false, loaded.patrol)?;
-    let messages = Messages::load(&vfs);
-    let map = MapState::new(&info, Some(&vfs), messages.clone());
-    let log = EventLog::new(messages);
-    let book = RecognitionBook::load(&vfs);
     let event_loop = EventLoop::new()?;
-    let mut app = App {
+    let mut shell = Shell {
+        args: args.clone(),
         renderer,
         vfs,
-        info,
-        sim,
-        interp: Interpolator::default(),
-        sun: SunClock::new(info),
-        log,
-        compression,
-        effective: f64::from(compression),
-        paused: false,
-        fire: FireControl::default(),
-        view,
-        help: args.show_controls,
-        initial_size: PhysicalSize::new(args.width, args.height),
         running: None,
-        dragging: false,
-        last_cursor: None,
-        shift: false,
-        ctrl: false,
-        map,
-        attack: AttackUi::new(book),
-        buttons: Vec::new(),
-        crew: CrewScreen {
-            open: args.crew,
-            selected: None,
-        },
-        crew_buttons: Vec::new(),
-        effects: EffectsTracker::default(),
+        size: PhysicalSize::new(args.width, args.height),
         sound,
-        propellers: PropellerPhases::default(),
-        propeller_time: None,
-        markers: args.markers,
-        hud_drawn: None,
-        hud_dirty: true,
+        config,
+        settings,
+        realism,
+        front: None,
+        gpu: GpuUi::default(),
+        game: None,
+        mode: if in_menu { Mode::Menu } else { Mode::Loading },
+        load: None,
+        cursor: (0.0, 0.0),
         last_frame: None,
-        instances: Vec::new(),
-        sea,
-        sea_state,
-        sea_upload: SeaUpload::default(),
-        sea_stats: SeaStats::default(),
-        shown_ticks: (None, None),
         frames: 0,
         exit_after: args.exit_after_frames,
         error: None,
     };
-    event_loop.run_app(&mut app)?;
-    match app.error.take() {
+    if let Some(loaded) = ready {
+        shell.start_loading(None, Some(loaded))?;
+    }
+    event_loop.run_app(&mut shell)?;
+    if let Some(g) = shell.game.take() {
+        g.release(&mut shell.renderer);
+    }
+    match shell.error.take() {
         Some(e) => Err(e),
         None => Ok(()),
     }

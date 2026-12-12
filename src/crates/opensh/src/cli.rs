@@ -16,10 +16,24 @@ pub struct Args {
     /// Mission to play (virtual path of a `.mis` file). Default: the built-in slice scenario.
     #[arg(long)]
     pub mission: Option<String>,
-    /// Built-in scenario when no mission is given: `slice` (the boat and a merchant) or
-    /// `escort` (the slice plus an escort that hunts the boat with sonar and depth charges).
-    #[arg(long, default_value = "slice", conflicts_with = "mission")]
-    pub scenario: String,
+    /// Built-in scenario when no mission is given: `slice` (the boat and a merchant, the
+    /// default of headless runs) or `escort` (the slice plus an escort that hunts the boat
+    /// with sonar and depth charges).
+    #[arg(long, conflicts_with = "mission")]
+    pub scenario: Option<String>,
+    /// Window: start in the main menu (the default when no mission, scenario or campaign
+    /// is given).
+    #[arg(long, conflicts_with_all = ["mission", "scenario", "campaign"])]
+    pub menu: bool,
+    /// Headless: drive the menus first, e.g. "click:4; click:1941; click:0x66000002"
+    /// (`documentation/game.md`, "Front end"); a launched mission then runs for
+    /// `--seconds`/`--ticks`.
+    #[arg(long, conflicts_with_all = ["mission", "scenario", "campaign"])]
+    pub menu_script: Option<String>,
+    /// User settings file (default: `OPENSH_CONFIG`, else the user's configuration
+    /// folder; headless runs read one only when given here).
+    #[arg(long)]
+    pub config: Option<PathBuf>,
     /// Campaign patrol: the boat at `--at` on `--date` among the campaign's traffic
     /// (`documentation/game.md`, "Campaign patrol").
     #[arg(long, conflicts_with = "mission")]
@@ -115,21 +129,22 @@ pub struct Args {
     /// No sound (master volume 0; the sound still runs).
     #[arg(long)]
     pub mute: bool,
-    /// Master volume 0..1.
-    #[arg(long, default_value_t = 1.0)]
-    pub volume: f32,
-    /// Effects volume 0..1 (engines, weapons, explosions, interior sounds).
-    #[arg(long, default_value_t = 1.0)]
-    pub sfx_volume: f32,
-    /// Ambience volume 0..1 (sea, wind, rain, interior hum).
-    #[arg(long, default_value_t = 1.0)]
-    pub ambience_volume: f32,
-    /// Officers' voice volume 0..1.
-    #[arg(long, default_value_t = 1.0)]
-    pub speech_volume: f32,
-    /// Music volume 0..1.
-    #[arg(long, default_value_t = 1.0)]
-    pub music_volume: f32,
+    /// Master volume 0..1 (default 1, or the settings file's in the menus).
+    #[arg(long)]
+    pub volume: Option<f32>,
+    /// Effects volume 0..1 (engines, weapons, explosions, interior sounds; default as
+    /// `--volume`).
+    #[arg(long)]
+    pub sfx_volume: Option<f32>,
+    /// Ambience volume 0..1 (sea, wind, rain, interior hum; default as `--volume`).
+    #[arg(long)]
+    pub ambience_volume: Option<f32>,
+    /// Officers' voice volume 0..1 (default 1, or the settings file's in the menus).
+    #[arg(long)]
+    pub speech_volume: Option<f32>,
+    /// Music volume 0..1 (default 1, or the settings file's in the menus).
+    #[arg(long)]
+    pub music_volume: Option<f32>,
 }
 
 /// The sound output the flags ask for (`headless` picks the default: off headless, the
@@ -151,15 +166,27 @@ pub fn audio_output(args: &Args, headless: bool) -> anyhow::Result<crate::audio:
     }
 }
 
-/// Bus volumes from the flags.
+/// Bus volumes from the flags (1 where not given).
 pub fn audio_options(args: &Args) -> crate::audio::AudioOptions {
-    let v = |x: f32| x.clamp(0.0, 1.0);
+    audio_options_over(args, crate::audio::AudioOptions::default())
+}
+
+/// Bus volumes: `base` (e.g. the settings file's) with the flags given on top.
+pub fn audio_options_over(
+    args: &Args,
+    base: crate::audio::AudioOptions,
+) -> crate::audio::AudioOptions {
+    let v = |flag: Option<f32>, base: f32| flag.unwrap_or(base).clamp(0.0, 1.0);
     crate::audio::AudioOptions {
-        master: if args.mute { 0.0 } else { v(args.volume) },
-        effects: v(args.sfx_volume),
-        ambience: v(args.ambience_volume),
-        speech: v(args.speech_volume),
-        music: v(args.music_volume),
+        master: if args.mute {
+            0.0
+        } else {
+            v(args.volume, base.master)
+        },
+        effects: v(args.sfx_volume, base.effects),
+        ambience: v(args.ambience_volume, base.ambience),
+        speech: v(args.speech_volume, base.speech),
+        music: v(args.music_volume, base.music),
     }
 }
 
@@ -168,7 +195,17 @@ impl Args {
     pub fn headless_ticks(&self) -> Option<u64> {
         self.ticks
             .or_else(|| self.seconds.map(crate::session::seconds_to_ticks))
-            .or_else(|| self.screenshot.as_ref().map(|_| 0))
+            .or_else(|| (self.screenshot.is_some() || self.menu_script.is_some()).then_some(0))
+    }
+
+    /// Window mode starts in the main menu: asked for, or nothing else to play given.
+    pub fn starts_in_menu(&self) -> bool {
+        self.menu || (self.mission.is_none() && self.scenario.is_none() && !self.campaign)
+    }
+
+    /// The built-in scenario (`--scenario`, default `slice`).
+    pub fn builtin(&self) -> &str {
+        self.scenario.as_deref().unwrap_or("slice")
     }
 }
 

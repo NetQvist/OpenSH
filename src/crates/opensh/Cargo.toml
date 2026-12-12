@@ -19,6 +19,7 @@ opensh-formats.workspace = true
 opensh-ocean.workspace = true
 opensh-render.workspace = true
 opensh-sim.workspace = true
+opensh-ui.workspace = true
 opensh-vfs.workspace = true
 opensh-world.workspace = true
 tracing.workspace = true
