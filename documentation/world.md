@@ -127,7 +127,9 @@ substring), `near(centre, radius)`. The placement files hold instances of librar
 the viewer's `harbour` module assembles them (to move to a shared crate for the game).
 
 ## Using the terrain in a frame
-What a client (the game) calls; the viewer's `coast` module is the reference:
+What a client calls; `opensh_app::coast` has the glue (`TerrainStream` does steps 1–2
+with an upload cap) and the game's `land` module is the reference client
+(`game.md`, "Land and harbours"):
 1. Once: `TerrainDatabase::open`, `LandCover::open`, `TerrainStreamer::spawn(db, cover,
    LodSettings::default(), workers)`; build the ground textures (`coast::terrain_look`)
    and call `Renderer::set_terrain_look`.
@@ -139,9 +141,11 @@ What a client (the game) calls; the viewer's `coast` module is the reference:
    - `renderer.set_terrain(Some(&TerrainFrame { origin, tiles: &ids }))` with the ids of
      `streamer.draw_list()`.
    Upload cost: about 0.1–0.4 ms per tile on the render thread; cap the uploads per frame
-   (e.g. 16) when streaming while moving.
-3. Harbours: `Locations::near` the player, assembled once per harbour into scene
-   instances (`harbour::build`), placed in the frame like units.
+   (e.g. 16) when streaming while moving, and draw a tile not uploaded yet as its nearest
+   uploaded ancestor (`coast::draw_ids`).
+3. Harbours: the locations near the player, assembled into scene instances
+   (`opensh_app::harbour::HarbourKit::build`, on a worker thread), uploaded once and
+   placed in the frame like units.
 
 ## Coastlines (`coast`)
 Coastlines are extracted by marching squares on the mask (land = non-zero):

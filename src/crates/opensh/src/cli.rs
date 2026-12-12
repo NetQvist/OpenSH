@@ -116,6 +116,13 @@ pub struct Args {
     /// Window mode: close after this many presented frames (smoke tests).
     #[arg(long)]
     pub exit_after_frames: Option<u32>,
+    /// No land: no terrain tiles and no harbours (open sea everywhere; a testing aid).
+    #[arg(long)]
+    pub no_land: bool,
+    /// Headless: after the screenshot, render this many more frames and print the mean
+    /// frame time (with readback), with the land and without it.
+    #[arg(long, requires = "screenshot")]
+    pub time_frames: Option<u32>,
     /// Show the crew and damage screen (F7) at start (window) or in the screenshot.
     #[arg(long)]
     pub crew: bool,

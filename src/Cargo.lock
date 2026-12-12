@@ -1629,9 +1629,12 @@ dependencies = [
  "glam",
  "image",
  "opensh-assets",
+ "opensh-core",
+ "opensh-formats",
  "opensh-ocean",
  "opensh-render",
  "opensh-vfs",
+ "opensh-world",
  "tracing",
  "tracing-subscriber",
 ]

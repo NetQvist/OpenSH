@@ -8,8 +8,15 @@
 //! - [`options`]: renderer options from command-line values.
 //! - [`sea`]: wave grids for the ocean pass (worker thread or synchronous).
 //! - [`help`]: the F1 controls panel and the shared overlay colours.
+//! - [`clouds`]: the data's cloud textures for the renderer's cloud deck.
+//! - [`coast`]: the land in a frame: ground textures, streamed terrain tiles with an upload
+//!   cap.
+//! - [`harbour`]: harbours and settlements assembled from the library pieces.
 
+pub mod clouds;
+pub mod coast;
 pub mod data;
+pub mod harbour;
 pub mod help;
 pub mod image_io;
 pub mod logging;

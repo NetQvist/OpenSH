@@ -42,6 +42,8 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--view external\|bridge\|periscope`, `--look <deg>`, `--zoom` | start camera; `--look` is relative to the bow |
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer |
+| `--no-land` | no terrain and no harbours (open sea everywhere; a testing aid) |
+| `--time-frames N` | headless, with `--screenshot`: render N more frames and print the mean frame time (with readback) with the land and without it |
 | `--audio device\|off\|offline:<file.wav>` | sound output: the device (window default), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root) |
 | `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume`, `--music-volume` | master off; master, effects, ambience, voice and music volumes 0..1 (default 1; in a window the settings file's, the flags given on top) |
 
@@ -229,8 +231,48 @@ already is).
     one evaluation.
 - **Sun and sky** (`sky.rs`): `opensh_core::astro::sky_state` for the mission start plus
   the elapsed time at the mission origin's latitude/longitude, turned into
-  `Lighting::daylight`; recomputed every 10 simulated seconds. Auto-exposure as the renderer
+  `Lighting::daylight`; recomputed every 10 simulated seconds, with the night sky
+  (`NightSky`: the moon's direction, the stars turned by the local sidereal time). Auto-exposure as the renderer
   sets it (headless frames snap, window frames adapt).
+- **Weather** (`sky.rs`, `MissionSky`; renderer: `rendering.md`, "Weather and night"): the
+  mission's `Fog`, `Clouds`, `Precip` and wind through `Weather::from_mission`, with the
+  sea region at the mission origin (`SeaRegions`) as the sea type and the mission month
+  (snow in the Arctic outside summer). Fixed for the mission (the random weather changes are
+  not simulated yet). Every frame `set_weather` gets the shown simulation time (rain,
+  cloud drift) and the world position of the render origin (clouds stay put), and
+  `set_night_sky` the night sky. The data's cloud textures are set once per renderer
+  (`opensh_app::clouds`). The headless log prints the weather (cover, deck, visibility).
+- **Land and harbours** (`land.rs`; `world.md`, "Using the terrain in a frame"): the world
+  data of a data set (`LandData`: terrain database, land cover, harbour locations by
+  area) is opened once (window: at the first mission start). Per mission `Land` sets the
+  ground textures of the mission date (`opensh_app::coast::terrain_look`), runs a
+  `TerrainStream` (`opensh_app::coast`: `TerrainStreamer` on half the cores, 1–8) with a
+  120 km range around the camera's world position (mission-frame point + the world position
+  of the mission origin), and gives the renderer the draw list each frame.
+  - Upload cap while playing: at most 16 tiles or 3 ms per frame (`UploadCap::FRAME`); tiles
+    waiting for upload are drawn as their nearest uploaded ancestor, so the coast has no
+    holes. Tiles that stay below −40 m are kept off the GPU while the eye is above the sea
+    and uploaded when it dives.
+  - Harbours: the map is cut into 60 km squares; every location with a placement file
+    belongs to the square of its position. Squares within 30 km of the eye are built on
+    the "harbours" worker thread (`opensh_app::harbour::HarbourKit`: library index and
+    library files kept between builds; heights from `TerrainGround`, the tiles' own rule)
+    into one scene each, uploaded once and drawn as instances relative to the frame's
+    origin; squares beyond 45 km are released.
+  - Loading: the loading screen waits (at most 30 s) until the terrain around the start is
+    built and uploaded and the harbour squares near it are uploaded; headless stills wait
+    for all of it (at most 120 s). `--no-land` turns it off.
+  - Cost (release, RTX 4090, 16 threads, 1920 × 1080, MSAA 4×, 2026-12-12): a harbour
+    start (Lorient, campaign `--at 47.735N,3.355W`) loads in 0.5–0.7 s (about 300 tiles,
+    0.6–0.9 ms each on the workers; one harbour square of 4,241 instances built in
+    0.3–0.4 s on the worker, uploaded in 125–150 ms). Headless frame plus readback:
+    4.0–5.0 ms with the land (≈ 94 terrain tiles, 0.82 M terrain triangles, 4,300
+    instances) against 3.0 ms without; open sea 2.9 ms either way. Window (vsync-bound
+    120 Hz display, 600 frames): median 8.3 ms with the land, without it and on the open
+    sea alike. Moving into a new harbour square costs one frame of about 150–200 ms on
+    the render thread (the scene upload). The window prints the frame times on exit (mean,
+    median, 95th percentile, worst).
+
 - **Cameras** (`view.rs`):
   - external: orbit around the focused unit (default the player's boat), mouse drag and
     wheel; `,`/`.` cycle the focus through all units;
@@ -665,6 +707,13 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
   traffic in (11 updates, 2 groups) and is identical for the same seed; a 20 km patrol
   next to a fast boat sees it leave and removed. `campaign::tests`: `--at`/`--date`
   parsing and the player unit.
+- Land and sky: `land::tests` (harbour squares), `sky::tests` (mission weather keys, the
+  night sky turning), `opensh_app::coast::tests` (ancestor fallback of the draw list).
+  `tests/real_land.rs` (`#[ignore]`, stock, GPU): the Narvik single mission's land settles
+  with the per-frame cap (about 40 frames: 367 tiles uploaded, the harbour square with
+  4,241 instances; slowest update ≈ 190 ms, the harbour upload) and is freed on release;
+  headless stills of a campaign start off Lorient from the bridge and outside
+  (`tools/local/game/land_harbour_*.jpg`, frame times printed).
 
 ## Open points
 

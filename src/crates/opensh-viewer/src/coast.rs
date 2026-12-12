@@ -3,57 +3,33 @@
 //! the season, the harbours' library pieces and the sea; headless screenshot with timings,
 //! and an optional top-down map (`--map`) to check placement against the land mask.
 //!
-//! The glue here (streamer → renderer tiles, land cover → terrain look) is what the game
-//! needs each frame; see `documentation/world.md`, "Using the terrain in a frame".
+//! The glue (streamer → renderer tiles, land cover → terrain look) and the harbours are
+//! shared with the game in `opensh_app::{coast, harbour}`; see `documentation/world.md`,
+//! "Using the terrain in a frame".
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use glam::{DVec3, Vec3};
+use opensh_app::coast::{HIDDEN_BELOW, apply_events, terrain_look};
+use opensh_app::harbour::{self, Ground, TerrainGround};
 use opensh_app::image_io::save_image;
 use opensh_assets::AssetCache;
 use opensh_core::coords::{GeoPos, WorldPos, bearing_vector};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::import::SceneImporter;
-use opensh_render::{
-    ColorSpace, FrameDesc, Renderer, RgbaImage, TerrainFrame, TerrainLook, TerrainTileDesc,
-    TerrainTypeLook, TextureData,
-};
-use opensh_vfs::Vfs;
-use opensh_world::tiles::{self, DbCells, LodSettings, TileMesh};
-use opensh_world::{
-    CellCache, LandCover, Locations, StreamEvents, TerrainDatabase, TerrainStreamer,
-};
+use opensh_render::{FrameDesc, Renderer, RgbaImage, TerrainFrame};
+use opensh_world::tiles::LodSettings;
+use opensh_world::{LandCover, Locations, TerrainDatabase, TerrainStreamer};
 
 use crate::Args;
-use crate::harbour::{self, Ground};
 
 /// Default distance from the camera to the place (metres).
 const DEFAULT_DISTANCE: f64 = 3_000.0;
 /// Harbours within this distance of the place are built (metres).
 const HARBOUR_RADIUS: f64 = 25_000.0;
-/// Tiles that stay this far below sea level are not uploaded while the eye is above the
-/// sea (the ocean covers them).
-const HIDDEN_BELOW: f32 = -40.0;
-
-/// Terrain heights for placing pieces: the tiles' own rule, on a private cell cache.
-struct CellGround<'a> {
-    db: &'a TerrainDatabase,
-    cache: CellCache,
-}
-
-impl Ground for CellGround<'_> {
-    fn height(&mut self, x: f64, z: f64) -> f64 {
-        let mut src = DbCells {
-            db: self.db,
-            cache: &mut self.cache,
-        };
-        f64::from(tiles::height_at(&mut src, x, z))
-    }
-}
 
 /// Parses `lat,lon` in degrees.
 pub fn parse_lat_lon(s: &str) -> Result<GeoPos> {
@@ -66,116 +42,6 @@ pub fn parse_lat_lon(s: &str) -> Result<GeoPos> {
         bail!("--at {s}: out of range");
     }
     Ok(GeoPos::new(lon, lat, 0.0))
-}
-
-/// The ground textures of every terrain type for day `mmdd` (`Terrain.cfg`), deduplicated
-/// into layers. Unreadable textures fall back to a flat tint.
-pub fn terrain_look(vfs: &Vfs, cover: &LandCover, mmdd: u16) -> TerrainLook {
-    let mut look = TerrainLook {
-        layers: Vec::new(),
-        types: Vec::new(),
-        detail: None,
-        tiles_per_km: cover.texturing.tiles_per_km,
-        detail_factor: cover.texturing.detail_factor,
-        low_max_height: cover.texturing.low_max_height,
-        slope_start: cover.texturing.slope_start,
-        slope_end: cover.texturing.slope_end,
-    };
-    let fallback = TerrainLook::default();
-    let mut index: HashMap<String, Option<u32>> = HashMap::new();
-    let mut layer = |path: &str, look: &mut TerrainLook| -> Option<u32> {
-        let key = opensh_vfs::normalise(path);
-        *index.entry(key).or_insert_with(|| {
-            let img = vfs
-                .read(path)
-                .ok()
-                .and_then(|b| opensh_formats::tga::decode(&b).ok());
-            match img {
-                Some(img) => {
-                    look.layers.push(TextureData {
-                        label: path.to_string(),
-                        width: img.width,
-                        height: img.height,
-                        pixels: img.rgba,
-                        color_space: ColorSpace::Srgb,
-                    });
-                    Some(look.layers.len() as u32 - 1)
-                }
-                None => {
-                    tracing::warn!("terrain texture {path} missing or unreadable");
-                    None
-                }
-            }
-        })
-    };
-    let max = cover.max_type().min(15);
-    for t in 0..=max {
-        let Some(def) = cover.def_for(t, mmdd) else {
-            look.types.push(fallback.types[0]);
-            continue;
-        };
-        let ids = [
-            layer(&def.textures[0], &mut look),
-            layer(&def.textures[1], &mut look),
-            layer(&def.textures[2], &mut look),
-        ];
-        if look.detail.is_none() {
-            look.detail = layer(&def.textures[3], &mut look);
-        }
-        let mut ty = TerrainTypeLook::default();
-        for (slot, id) in ids.iter().enumerate() {
-            match id {
-                Some(i) => match slot {
-                    0 => ty.low = *i,
-                    1 => ty.plain = *i,
-                    _ => ty.slope = *i,
-                },
-                None => ty.tints[slot] = fallback.types[0].tints[slot],
-            }
-        }
-        look.types.push(ty);
-    }
-    if look.layers.is_empty() {
-        return fallback;
-    }
-    look
-}
-
-/// Uploads newly built tiles and frees evicted ones; returns how many were uploaded.
-pub fn apply_events(
-    renderer: &mut Renderer,
-    events: &StreamEvents,
-    lod: &LodSettings,
-    eye_above_sea: bool,
-) -> Result<usize> {
-    let mut n = 0;
-    for t in &events.loaded {
-        if eye_above_sea && t.below(HIDDEN_BELOW) {
-            continue;
-        }
-        renderer.add_terrain_tile(&tile_desc(t, lod))?;
-        n += 1;
-    }
-    for k in &events.evicted {
-        renderer.remove_terrain_tile(k.id());
-    }
-    Ok(n)
-}
-
-/// The renderer's view of a built tile.
-pub fn tile_desc<'a>(t: &'a TileMesh, lod: &LodSettings) -> TerrainTileDesc<'a> {
-    TerrainTileDesc {
-        id: t.key.id(),
-        origin: t.origin,
-        spacing: t.spacing,
-        side: t.side,
-        heights: &t.heights,
-        coarse: &t.coarse,
-        normals: &t.normals,
-        attributes: &t.attributes,
-        types: t.types,
-        morph: lod.morph_range(t.key.level),
-    }
 }
 
 /// Where the camera stands: `distance` from the place towards `bearing` (from the camera to
@@ -227,10 +93,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         }
         (None, None) => bail!("--terrain needs --at <lat,lon> or --place <harbour name>"),
     };
-    let mut ground = CellGround {
-        db: &db,
-        cache: CellCache::new(16),
-    };
+    let mut ground = TerrainGround::new(db.clone());
     let target = WorldPos::from_geo(target_geo).0;
     let target_h = ground.height(target.x, target.z);
     let distance = args.distance.map_or(DEFAULT_DISTANCE, f64::from);
@@ -261,6 +124,9 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
 
     let mut renderer = Renderer::new(crate::renderer_options(args))?;
     renderer.set_exposure_settings(args.exposure_settings());
+    // Weather and the sky at `--clock` (crate::environment).
+    let clock_sky = crate::environment::sky_at_clock(args)?;
+    crate::environment::apply(args, &mut renderer, clock_sky.map(|c| c.1))?;
     let lod = *streamer.settings();
     let uploaded_start = Instant::now();
     let uploaded = apply_events(&mut renderer, &events, &lod, eye.y > 0.0)?;
@@ -319,7 +185,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     if !args.no_sea {
         let sea = crate::seascape::SeaSettings {
             ocean: true,
-            wind: args.wind.clamp(0.0, crate::seascape::MAX_WIND),
+            wind: args.wind_speed().clamp(0.0, crate::seascape::MAX_WIND),
             wind_heading: args.wind_heading,
             seed: args.sea_seed,
             under_way: false,
@@ -354,7 +220,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         );
     }
     let frame = FrameDesc {
-        lighting: args.sun().lighting(),
+        lighting: args.sun_at(clock_sky.map(|c| c.0)).lighting(),
         ..scene.frame(camera)
     };
     let t3 = Instant::now();

@@ -26,6 +26,7 @@
 //! | [`tdc_panel`] | Attack-station notepad, actions → TDC commands, the TDC panel with per-tube solutions |
 //! | [`recognition_ui`] | Recognition manual: ship pages with silhouettes from the data |
 //! | [`world`] | Unit models, hull shapes, propellers, placeholders, draw lists |
+//! | [`land`] | Terrain tiles streamed around the eye, harbour areas built on a worker |
 //! | [`effects`] | Wakes, torpedo tracks, bursts, smoke and fire from the simulation |
 //! | [`crew_ui`] | Crew and damage screen (F7) |
 //! | [`sea`] | Sea state from the weather, wave grids (worker thread), cosmetic wave motion |
@@ -47,6 +48,7 @@ pub mod events;
 pub mod headless;
 pub mod hud;
 pub mod interp;
+pub mod land;
 pub mod loading;
 pub mod map;
 pub mod map_course;

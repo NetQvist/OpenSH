@@ -2,6 +2,7 @@
 //! scripted orders, a final text dump and optionally a screenshot of the final state.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use opensh_render::{ContextOptions, FrameDesc, Renderer, RendererOptions, RgbaImage};
@@ -15,15 +16,19 @@ use crate::effects::EffectsInput;
 use crate::events::EventLog;
 use crate::hud::{self, HudInput};
 use crate::interp::UnitPose;
+use crate::land::{Land, LandData};
 use crate::menu::FrontEnd;
 use crate::messages::Messages;
 use crate::recognition_ui::RecognitionBook;
 use crate::script;
 use crate::sea::{self, SeaUpload};
 use crate::session::{Loaded, Session, load_from_args, open_vfs};
-use crate::sky::SunClock;
+use crate::sky::{self, MissionSky, mission_weather};
 use crate::view::View;
 use crate::world::{DrawOptions, PropellerPhases, World};
+
+/// Longest wait for the land of a still (terrain tiles and harbours).
+const LAND_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Renderer options from the flags.
 pub fn renderer_options(args: &Args) -> RendererOptions {
@@ -126,7 +131,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             session.state.tick.seconds(),
         )?;
         tracing::info!("sea: {} m/s, grids in {:.1?}", sea.sea.wind.speed, sea.cost);
-        let image = screenshot(args, &vfs, &session, &view, &sea)?;
+        let image = screenshot(args, &vfs, &session, &view, &sea, &weather)?;
         save_image(out, &image)?;
         println!("wrote {}", out.display());
     }
@@ -186,9 +191,11 @@ fn screenshot(
     session: &Session,
     view: &View,
     sea: &sea::SeaGrids,
+    weather: &opensh_sim::mission::Weather,
 ) -> Result<RgbaImage> {
     let mut renderer = Renderer::new(renderer_options(args))?;
     tracing::info!("adapter: {}", renderer.adapter_summary());
+    opensh_app::clouds::apply(vfs, &mut renderer)?;
     let snap = Snapshot::capture(&session.state);
     let mut world = World::new(&mut renderer, session.info.date_yyyymmdd())?;
     world.prepare(&mut renderer, vfs, &snap.units);
@@ -219,6 +226,19 @@ fn screenshot(
         },
         &mut instances,
     );
+    let unit_instances = instances.len();
+    // The land: terrain and harbours around the eye, loaded completely for the still.
+    let land = match LandData::open(vfs).filter(|_| !args.no_land) {
+        Some(data) => {
+            let start = Instant::now();
+            let mut land = Land::new(&mut renderer, vfs, data, &session.info)?;
+            land.load(&mut renderer, &frame, LAND_TIMEOUT)?;
+            land.draw(frame.origin, &mut instances);
+            tracing::info!("{} (loaded in {:.2?})", land.summary(), start.elapsed());
+            Some(land)
+        }
+        None => None,
+    };
     let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
     let effects = session.effects.build(&EffectsInput {
         time: snap.tick.seconds(),
@@ -239,8 +259,19 @@ fn screenshot(
     effects.with_frame(|f| renderer.set_effects(Some(f)));
     let upload = SeaUpload::default().apply(&mut renderer, sea, frame.origin)?;
     tracing::info!("set_ocean {upload:.2?}");
-    let mut sun = SunClock::new(session.info);
-    let lighting = sun.lighting(snap.tick.seconds());
+    let sky_weather = mission_weather(weather, &session.info, sky::sea_type(vfs, &session.info));
+    let mut sky = MissionSky::new(session.info, sky_weather);
+    let lighting = sky.apply(&mut renderer, snap.tick.seconds(), frame.origin);
+    let w = sky.weather();
+    tracing::info!(
+        "weather: cloud cover {:.2} ({:?}), visibility {:.0} m (effective {:.0} m), {:?} {:.1}",
+        w.cloud_cover,
+        w.cloud_kind,
+        w.visibility_m,
+        w.effective_visibility_m(),
+        w.precipitation,
+        w.precipitation_intensity
+    );
     let hud = HudInput {
         snapshot: Some(&snap),
         info: &session.info,
@@ -279,10 +310,43 @@ fn screenshot(
             "exposure {:+.2} EV (metered log2 luminance {:.2}), sun elevation {:.1} deg",
             e.exposure_ev,
             e.metered_log2,
-            sun.sun_elevation_deg()
+            sky.sun().sun_elevation_deg()
         );
     }
+    if let Some(n) = args.time_frames.filter(|&n| n > 0) {
+        let stats = renderer.last_frame_stats();
+        let with = time_frames(&mut renderer, &desc, n, args)?;
+        renderer.set_terrain(None);
+        let without = time_frames(
+            &mut renderer,
+            &FrameDesc {
+                instances: &instances[..unit_instances],
+                ..desc
+            },
+            n,
+            args,
+        )?;
+        println!(
+            "frame time {}x{} over {n} frames (incl. readback): {with:.2} ms with the land ({} terrain tiles, {} terrain triangles, {} instances, {} draw calls), {without:.2} ms without",
+            args.width,
+            args.height,
+            stats.terrain_tiles,
+            stats.terrain_triangles,
+            stats.instances,
+            stats.draw_calls
+        );
+    }
+    drop(land);
     Ok(image)
+}
+
+/// Mean time (ms) of `n` headless frames of `desc`.
+fn time_frames(renderer: &mut Renderer, desc: &FrameDesc<'_>, n: u32, args: &Args) -> Result<f64> {
+    let start = Instant::now();
+    for _ in 0..n {
+        renderer.render_image(desc, args.width, args.height)?;
+    }
+    Ok(start.elapsed().as_secs_f64() * 1e3 / f64::from(n))
 }
 
 /// Writes an image as PNG or JPEG (by extension), creating the folder.

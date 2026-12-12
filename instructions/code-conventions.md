@@ -25,6 +25,7 @@ add it here in the same change; remove rules that no longer hold.
 | File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
 | World positions, lat/long, mission coordinates, origin rebasing, distance/bearing | `coords::{WorldPos, GeoPos, LocalFrame}` (ADR 0014) | `opensh-core` |
 | Sun/moon position, moon phase, twilight from UTC and place | `astro::{UtcDateTime, sky_state, sun_events}`; `Horizontal::direction()` gives the engine-frame vector | `opensh-core` |
+| Mission weather → render weather (fog visibility, clouds, rain/snow), effective visibility for sensors, moon and stars | `weather::{Weather::from_mission, Weather::effective_visibility_m, NightSky::new}`, `Renderer::{set_weather, set_night_sky}` | `opensh-render` |
 | Sea surface: height, normal, velocity at a point; GPU wave grids | `WaveField`, `SurfaceSampler`, `FieldGrids` (one field from `(SeaState, seed)`) | `opensh-ocean` |
 | Terrain heights, land mask, coastlines, sea regions | `TerrainDatabase`, `CellCache`, `TerrainCell::{height_at, coastlines}`, `SeaRegions` | `opensh-world` |
 | Vector/matrix math | `glam` (no hand-written matrix code); world positions `DVec3`, local hot math `f32` SIMD types, no fast-math (ADR 0013) | workspace dep |
@@ -55,6 +56,9 @@ add it here in the same change; remove rules that no longer hold.
 | Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
 | F1 controls panel | `help::draw_help` | `opensh-app` |
 | Renderer options from flags | `options::renderer_options` | `opensh-app` |
+| Terrain in a frame: ground textures of a date, streamed tiles → renderer with an upload cap and ancestor fallback | `coast::{terrain_look, TerrainStream, UploadCap, tile_desc, apply_events}` | `opensh-app` |
+| Harbours and settlements from the library pieces; terrain heights for placing | `harbour::{HarbourKit, build, TerrainGround, BuildingRules}` | `opensh-app` |
+| The data's cloud textures for the renderer | `clouds::apply` | `opensh-app` |
 | Keyframe clips, poses, binding to model nodes | `anim::{Clip, ClipBinding, Pose}`, `AssetCache::clips` | `opensh-assets` |
 | Part → instance map for moving parts | `import::ModelInstances` | `opensh-render` |
 | Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |

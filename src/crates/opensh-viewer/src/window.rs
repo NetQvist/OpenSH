@@ -951,6 +951,11 @@ impl App {
         } else {
             &run.scene.instances
         };
+        // The weather's clock (falling rain, drifting clouds) runs with the sea's.
+        if let Some(mut w) = self.renderer.weather() {
+            w.time_s = self.sea.clock;
+            self.renderer.set_weather(Some(&w));
+        }
         let frame = FrameDesc {
             lighting: self.sun.lighting(),
             delta_time,
@@ -1001,6 +1006,10 @@ pub fn run(
     loaded: LoadedModel,
     library: Option<ModelLibrary>,
 ) -> Result<()> {
+    let mut renderer = renderer;
+    let clock_sky = crate::environment::sky_at_clock(args)?;
+    crate::environment::apply(args, &mut renderer, clock_sky.map(|c| c.1))?;
+    let clock_sun = clock_sky.map(|c| c.0);
     let event_loop = EventLoop::<Loaded>::with_user_event().build()?;
     let (index, loader) = match library {
         Some(lib) => (
@@ -1040,7 +1049,7 @@ pub fn run(
         running: None,
         input: Input::default(),
         ui,
-        sun: args.sun(),
+        sun: args.sun_at(clock_sun),
         shadow_cascades: args.shadows.clamp(1, 4),
         bloom_strength: if args.bloom > 0.0 {
             args.bloom

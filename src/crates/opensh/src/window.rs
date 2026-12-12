@@ -11,6 +11,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use opensh_app::coast::UploadCap;
 use opensh_ocean::SeaState;
 use opensh_render::{DrawInstance, FrameDesc, Renderer, WindowSurface};
 use opensh_sim::{EngineOrder, Order, Snapshot, TdcCommand, Tick, UnitKind};
@@ -38,6 +39,7 @@ use crate::events::EventLog;
 use crate::headless::renderer_options;
 use crate::hud::{self, HudInput};
 use crate::interp::Interpolator;
+use crate::land::{Land, LandData};
 use crate::map::{MapOutput, MapScreen, MapState};
 use crate::menu::{FrontEnd, LoadingView};
 use crate::messages::Messages;
@@ -46,7 +48,7 @@ use crate::recognition_ui::RecognitionBook;
 use crate::sea::{self, SeaUpload, SeaWorker};
 use crate::session::{Loaded, MissionInfo, load_from_args, open_vfs};
 use crate::sim_thread::{SimControl, SimThread, level_at_least, step_compression};
-use crate::sky::SunClock;
+use crate::sky::{MissionSky, mission_weather};
 use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, Button, TargetPick, hit};
 use crate::view::{View, ViewMode, cycle};
 use crate::world::{DrawOptions, PropellerPhases, World};
@@ -59,6 +61,11 @@ const SPEED_SETTINGS: usize = 3;
 const MAX_COMPRESSION_OFF_MAP: u32 = 32;
 /// Chart cell loading per map redraw (the rest loads on the next redraws).
 const MAP_LOAD_BUDGET: Duration = Duration::from_millis(12);
+/// Longest the loading screen waits for the land around the start (terrain tiles and
+/// harbours); what is missing then streams in while playing.
+const LAND_LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// Share of the loading bar for the land after the models (ours).
+const LAND_SHARE: f32 = 0.1;
 
 struct Running {
     window: Arc<Window>,
@@ -80,13 +87,20 @@ struct Game {
     /// The window size (kept by the shell).
     size: PhysicalSize<u32>,
     world: World,
+    /// Terrain and harbours (`None`: no world data, or `--no-land`).
+    land: Option<Land>,
+    /// When the loading screen started waiting for the land.
+    land_wait: Option<Instant>,
+    /// Frame time statistics of the game frames (CPU time of `redraw`).
+    frame_stats: FrameStats,
     /// Distinct models to load when loading started (the loading screen's progress).
     load_total: Option<usize>,
     /// The simulation was paused when the menu opened.
     paused_before_menu: bool,
     sim: SimThread,
     interp: Interpolator,
-    sun: SunClock,
+    /// Sun, moon, stars and weather.
+    sky: MissionSky,
     log: EventLog,
     compression: u32,
     effective: f64,
@@ -124,6 +138,33 @@ struct Game {
     sea_stats: SeaStats,
     /// Ticks of the two snapshots the interpolator holds (previous, newest).
     shown_ticks: (Option<Tick>, Option<Tick>),
+}
+
+/// Game frame times for the exit report.
+#[derive(Debug, Default)]
+struct FrameStats {
+    /// CPU time of each game frame (`Game::redraw`, presentation included), ms.
+    times: Vec<f32>,
+}
+
+impl FrameStats {
+    fn report(&self, size: PhysicalSize<u32>) {
+        if self.times.is_empty() {
+            return;
+        }
+        let mut t = self.times.clone();
+        t.sort_by(f32::total_cmp);
+        let mean = t.iter().sum::<f32>() / t.len() as f32;
+        let p95 = t[(t.len() * 95 / 100).min(t.len() - 1)];
+        tracing::info!(
+            "frames: {} at {}x{}: mean {mean:.2} ms, median {:.2} ms, 95th percentile {p95:.2} ms, worst {:.2} ms",
+            t.len(),
+            size.width,
+            size.height,
+            t[t.len() / 2],
+            t[t.len() - 1]
+        );
+    }
 }
 
 /// Sea cost counters (wall time, summed) for the exit report.
@@ -170,11 +211,13 @@ impl Game {
     /// Starts a mission: weather and sea, the simulation thread (paused until
     /// [`Game::begin`]), maps, log and an empty world; waits for the first snapshot.
     /// Models load with [`Game::load_step`].
+    #[allow(clippy::too_many_arguments)]
     fn new(
         renderer: &mut Renderer,
         vfs: &Vfs,
         args: &Args,
         loaded: Loaded,
+        land: Option<Arc<LandData>>,
         sound: Option<&mut GameAudio>,
         size: PhysicalSize<u32>,
     ) -> Result<Game> {
@@ -201,15 +244,27 @@ impl Game {
         let log = EventLog::new(messages);
         let book = RecognitionBook::load(vfs);
         let world = World::new(renderer, info.date_yyyymmdd())?;
+        let land = match land {
+            Some(data) => Land::new(renderer, vfs, data, &info)
+                .inspect_err(|e| tracing::warn!("land: {e:#}"))
+                .ok(),
+            None => None,
+        };
         let mut game = Game {
             info,
             size,
             world,
+            land,
+            land_wait: None,
+            frame_stats: FrameStats::default(),
             load_total: None,
             paused_before_menu: false,
             sim,
             interp: Interpolator::default(),
-            sun: SunClock::new(info),
+            sky: MissionSky::new(
+                info,
+                mission_weather(&weather, &info, crate::sky::sea_type(vfs, &info)),
+            ),
             log,
             compression,
             effective: f64::from(compression),
@@ -268,7 +323,36 @@ impl Game {
             }
         }
         let left = self.world.models_to_load(&snap.units);
-        (left > 0).then(|| 1.0 - left as f32 / total.max(1) as f32)
+        if left > 0 {
+            return Some((1.0 - left as f32 / total.max(1) as f32) * (1.0 - LAND_SHARE));
+        }
+        // Then the land around the start: tiles build on the workers meanwhile.
+        let frame = self.view.frame(
+            &crate::headless::snapshot_poses(&snap),
+            snap.player.as_ref().map(|p| p.id),
+        );
+        let since = *self.land_wait.get_or_insert(start);
+        let land = self.land.as_mut()?;
+        let cap = UploadCap {
+            tiles: usize::MAX,
+            budget: budget.saturating_sub(start.elapsed()),
+        };
+        if let Err(e) = land.update(renderer, &frame, cap) {
+            tracing::warn!("land: {e:#}");
+            return None;
+        }
+        if land.ready() {
+            tracing::info!("{} (loaded in {:.2?})", land.summary(), since.elapsed());
+            return None;
+        }
+        if since.elapsed() > LAND_LOAD_TIMEOUT {
+            tracing::warn!(
+                "land: still loading after {LAND_LOAD_TIMEOUT:.0?}; {}",
+                land.summary()
+            );
+            return None;
+        }
+        Some(1.0 - LAND_SHARE * 0.5)
     }
 
     /// Everything loaded: eyes from the boat's model, the first sea, time runs.
@@ -312,8 +396,15 @@ impl Game {
     /// Ends the mission: the simulation and sea threads stop, the GPU resources go.
     fn release(self, renderer: &mut Renderer) {
         self.report_sea();
+        self.frame_stats.report(self.size);
+        if let Some(land) = self.land {
+            tracing::info!("{}", land.summary());
+            land.release(renderer);
+        }
         renderer.set_effects(None);
         renderer.set_overlay(None);
+        renderer.set_weather(None);
+        renderer.set_night_sky(None);
         if let Err(e) = renderer.set_ocean(None) {
             tracing::warn!("clearing the sea: {e}");
         }
@@ -889,6 +980,12 @@ impl Game {
             },
             &mut self.instances,
         );
+        if let Some(land) = self.land.as_mut() {
+            if let Err(e) = land.update(renderer, &frame, UploadCap::FRAME) {
+                tracing::warn!("land: {e:#}");
+            }
+            land.draw(frame.origin, &mut self.instances);
+        }
         let world = &self.world;
         let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
         let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
@@ -971,7 +1068,7 @@ impl Game {
             // Chart cells still loading: draw again on the next frame.
             self.hud_dirty = chart_loading;
         }
-        let lighting = self.sun.lighting(snap.tick.seconds());
+        let lighting = self.sky.apply(renderer, time, frame.origin);
         let desc = FrameDesc {
             camera: frame.camera,
             lighting,
@@ -979,6 +1076,9 @@ impl Game {
             delta_time: dt,
         };
         renderer.render_to_surface(surface, &desc)?;
+        self.frame_stats
+            .times
+            .push(now.elapsed().as_secs_f32() * 1e3);
         Ok(())
     }
 }
@@ -1121,11 +1221,22 @@ struct Shell {
     frames: u32,
     exit_after: Option<u32>,
     error: Option<anyhow::Error>,
+    /// The world data, opened at the first mission start (`Some(None)`: none, or
+    /// `--no-land`).
+    land: Option<Option<Arc<LandData>>>,
 }
 
 impl Shell {
     fn window(&self) -> Option<&Window> {
         self.running.as_ref().map(|r| r.window.as_ref())
+    }
+
+    /// The world data for the land, opened once.
+    fn land_data(&mut self) -> Option<Arc<LandData>> {
+        let (vfs, no_land) = (&self.vfs, self.args.no_land);
+        self.land
+            .get_or_insert_with(|| if no_land { None } else { LandData::open(vfs) })
+            .clone()
     }
 
     /// The front end, loaded on first use.
@@ -1233,11 +1344,13 @@ impl Shell {
                 }
             },
             Some(Load::Ready(loaded)) => {
+                let land = self.land_data();
                 let game = Game::new(
                     &mut self.renderer,
                     &self.vfs,
                     &self.args,
                     *loaded,
+                    land,
                     self.sound.as_mut(),
                     self.size,
                 )?;
@@ -1599,8 +1712,9 @@ pub fn run(args: &Args) -> Result<()> {
     };
     let options = audio_options_over(args, crate::config::audio_options(&settings));
     let sound = GameAudio::open(vfs.roots(), &audio_output(args, false)?, options, args.seed)?;
-    let renderer = Renderer::new(renderer_options(args))?;
+    let mut renderer = Renderer::new(renderer_options(args))?;
     println!("adapter: {}", renderer.adapter_summary());
+    opensh_app::clouds::apply(&vfs, &mut renderer)?;
     let event_loop = EventLoop::new()?;
     let mut shell = Shell {
         args: args.clone(),
@@ -1622,6 +1736,7 @@ pub fn run(args: &Args) -> Result<()> {
         frames: 0,
         exit_after: args.exit_after_frames,
         error: None,
+        land: None,
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;

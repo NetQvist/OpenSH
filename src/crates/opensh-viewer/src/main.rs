@@ -4,7 +4,7 @@
 
 mod anim;
 mod coast;
-mod harbour;
+mod environment;
 mod hull;
 mod library;
 mod light;
@@ -128,9 +128,10 @@ pub struct Args {
     /// Show the sea (it replaces the demo's ground plane); the model rides its waves.
     #[arg(long)]
     ocean: bool,
-    /// Wind speed in m/s (wave height, whitecaps, smoke drift).
-    #[arg(long, default_value_t = 5.0)]
-    wind: f64,
+    /// Wind speed in m/s (wave height, whitecaps, smoke drift, rain slant; default 5, or
+    /// the `--weather` preset's).
+    #[arg(long)]
+    wind: Option<f64>,
     /// Compass heading the wind blows towards, in degrees (the model heads north, 0).
     #[arg(long, default_value_t = 60.0, allow_negative_numbers = true)]
     wind_heading: f64,
@@ -195,18 +196,43 @@ pub struct Args {
     /// Coast view: half the width of `--map` in metres.
     #[arg(long, default_value_t = 4_000.0)]
     map_radius: f64,
+    /// Weather: clear, partly, overcast, fog, rain, storm or snow (fog, clouds, rain and
+    /// snow; `documentation/rendering.md`, "Weather and night").
+    #[arg(long)]
+    weather: Option<opensh_render::WeatherPreset>,
+    /// Override the weather's fog visibility in metres.
+    #[arg(long)]
+    visibility: Option<f32>,
+    /// Time of day as HH:MM UTC: the sun, moon and stars from the date (`--date`, default
+    /// 19410601) and place (`--lat`, `--lon`), instead of `--sun-azimuth/--sun-elevation`.
+    #[arg(long)]
+    clock: Option<String>,
+    /// Latitude in degrees (north positive) for `--clock` and the stars.
+    #[arg(long, default_value_t = 50.0, allow_negative_numbers = true)]
+    lat: f64,
+    /// Longitude in degrees (east positive) for `--clock`.
+    #[arg(long, default_value_t = -20.0, allow_negative_numbers = true)]
+    lon: f64,
 }
 
 impl Args {
-    /// The sun and background the flags ask for.
-    fn sun(&self) -> light::Sun {
+    /// The sun and background the flags ask for (`(azimuth, elevation)` from `--clock`
+    /// when given).
+    fn sun_at(&self, clock_sun: Option<(f32, f32)>) -> light::Sun {
+        let (azimuth, elevation) = clock_sun.unwrap_or((self.sun_azimuth, self.sun_elevation));
         light::Sun::new(
-            self.sun_azimuth,
-            self.sun_elevation,
+            azimuth,
+            elevation,
             !self.no_sky,
             self.exposure,
             self.sun_radius,
         )
+    }
+
+    /// Wind speed (m/s): `--wind`, else the weather preset's.
+    fn wind_speed(&self) -> f64 {
+        self.wind
+            .unwrap_or_else(|| environment::preset_wind(self.weather))
     }
 
     /// The exposure control the flags ask for.
@@ -226,7 +252,7 @@ impl Args {
     fn sea_settings(&self) -> SeaSettings {
         SeaSettings {
             ocean: self.ocean,
-            wind: self.wind.clamp(0.0, seascape::MAX_WIND),
+            wind: self.wind_speed().clamp(0.0, seascape::MAX_WIND),
             wind_heading: self.wind_heading,
             seed: self.sea_seed,
             under_way: self.wake,
@@ -334,6 +360,8 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let built = t0.elapsed();
     let mut renderer = Renderer::new(renderer_options(args))?;
     renderer.set_exposure_settings(args.exposure_settings());
+    let clock_sky = environment::sky_at_clock(args)?;
+    environment::apply(args, &mut renderer, clock_sky.map(|c| c.1))?;
     let init = t0.elapsed() - built;
     println!(
         "adapter: {} | MSAA {}x",
@@ -392,7 +420,7 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
         &scene.instances
     };
     let frame = FrameDesc {
-        lighting: args.sun().lighting(),
+        lighting: args.sun_at(clock_sky.map(|c| c.0)).lighting(),
         instances,
         ..scene.frame(camera)
     };
@@ -432,13 +460,14 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
         stats.cpu_micros as f64 / 1e3,
     );
     println!(
-        "frame: {} draw calls, {} instances, {} triangles ({} ocean), {} wakes, {} particles, {}x{}; shadows: {} cascades, {} draw calls; bloom: {} levels",
+        "frame: {} draw calls, {} instances, {} triangles ({} ocean), {} wakes, {} particles, {} rain/snow, {}x{}; shadows: {} cascades, {} draw calls; bloom: {} levels",
         stats.draw_calls,
         stats.instances,
         stats.triangles,
         stats.ocean_triangles,
         stats.wakes,
         stats.effect_particles,
+        stats.precipitation_particles,
         image.width,
         image.height,
         stats.shadow_cascades,
