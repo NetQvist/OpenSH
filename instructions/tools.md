@@ -28,5 +28,11 @@
   a replacement string is not), and `$VAR` text is only an expansion where something
   expands it. Block messages must say what matched (without expanded protected paths, which
   can contain the original's name), so false positives can be diagnosed.
+- Prefer the Edit tool for doc text that mentions a data folder: an inline script whose text
+  names a protected path is blocked as "writes files" even when it only reads. For reading,
+  use Grep/Read or our own `--dump` tools, not inline Python.
+- Batch surveys over the data are real-data tests (`#[ignore]`, `real_*`), not shell loops:
+  the hook cannot resolve `$(...)` in a redirect target and assumes the worst. Literal
+  redirect targets are fine.
 - When fixing file encodings, convert only files that are not valid UTF-8, and grep for
   mojibake (`â€`, `Ã`) afterwards.

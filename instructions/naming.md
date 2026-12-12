@@ -19,6 +19,8 @@
   entities, URL escapes and common look-alike letters, and catches the abbreviation glued to
   a preceding word. It does **not** catch inserted words, spelled-out numbers or digit-for-
   letter swaps: still read what you write.
+- `--all` also scans new untracked files. Avoid identifiers that embed digits after a short
+  word (a helper once tripped the checker that way); pick a plain name.
 - Run `python tools/name_check.py --all` before large commits. Exit code 2 means the variable
   is missing: the hooks then **refuse** the commit. `OPENSH_NAME_CHECK_OPTOUT=1` overrides
   for one command; only the user may decide to use it.
