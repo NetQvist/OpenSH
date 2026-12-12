@@ -95,7 +95,8 @@ cargo run --release -p opensh-ui --example page -- --data ../assets/stock \
 ```
 Options: `--page` (repeat to stack; name, unique part of a name, or hex id), `--aspect W:H`,
 `--height`, `--lang`, `--canvas auto|stock|wide`, `--ui-scale`, `--background RRGGBB`,
-`--hover x,y`, `--show-modals`, `--list` (pages with canvas and mode), `--dump` (item tree).
+`--hover x,y`, `--show-modals`, `--list` (pages with canvas and mode), `--dump` (item tree),
+`--keys` (with `--dump`: each item's less common keys, e.g. `HorizSlide`, `IdGroup`).
 A 1920x1080 page renders in 0.2–1 s (release, first use loads and mips the textures).
 
 ## Status (2026-12-12, checked by screenshot at 4:3, 16:9, 21:9 on all three data sets)
@@ -199,10 +200,14 @@ Per frame:
 ```rust
 let mut hud = Hud::new(&ui);                    // once, after Ui::load
 hud.update(&ui, &model);                        // fill from the game state (HudModel)
+hud.tick(dt);                                   // slide-out panels (or Input::Tick)
 let list = hud.draw(&mut ui, viewport);         // DrawList → GpuUi::set / raster
+// or hud.draw_except(&mut ui, viewport, &["Page barracks"]) to leave pages out
 for input in inputs { consumed |= hud.handle(&ui, &input); } // after draw (hit tests)
 for cmd in hud.take_commands() { /* → sim Command, station switch, time */ }
+for cmd in hud.take_page_commands() { /* PageCommand: manual, stadimeter, log, radio */ }
 if let Some(v) = hud.view_area(&ui) { /* render the 3D optics view into v.rect */ }
+if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are the original's tool buttons */ }
 ```
 - `HudModel` (all optional data `Option`/defaults): `station`, `clock` (s since midnight),
   `compression`, `compression_limited`, `paused`, `heading`, `ordered_course`, `speed` and
@@ -213,7 +218,45 @@ if let Some(v) = hud.view_area(&ui) { /* render the 3D optics view into v.rect *
   `torpedoes_running`, `tdc` (`TdcModel`: bearing, range, AOB, target speed, gyro,
   torpedo depth/speed, magnetic, salvo/spread, auto-update, lock, target name, run time),
   `periscope_raised`, `zoom`, `night`, `chronometer`, `recognition_manual`, `log`
-  (`LogLine{time, role, text}`, newest last), `orders` (mission orders text).
+  (`LogLine{time, role, text}`, newest last; an empty `role` drops the role column),
+  `orders` (mission orders text), `captains_log` (entries, `|` = line break),
+  `radio_messages` (`LogLine`s, newest last), `recognition` (`RecognitionModel{entry,
+  selected}`, the manual's open page), `stadimeter` (`StadimeterModel{mast, angle, range,
+  measuring}`, the notepad's range sheet), `crew` (`CrewModel{date, boat, hull_integrity,
+  boat_type, compartments: [CompartmentModel{name, efficiency, crew: [look]}]}`; names are
+  the layout's compartment strings, e.g. `bow torpedo`; `None` leaves the page as drawn).
+- `PageCommand` (from `take_page_commands`, a separate list so `HudCommand` stays as the
+  game matches it): `RecognitionPage(±1)`, `RecognitionSelect`, `Stadimeter` (the range
+  sheet's measure button), `LogEntry(text)` (captain's log editor OK), `SendStatusReport`,
+  `SendContactReport`.
+- `recognition::load_book(&vfs, lang)`: the manual's pages, one per sea unit with a
+  silhouette (`data/Sea/<unit>/<unit>.cfg` `[Unit]` ClassName, UnitType, Length, Width,
+  Displacement, MaxSpeed, Draft, Mast; `<unit>_sil.tga`; display names from
+  `data/Sea/<Language>Names.cfg`), sorted by type then name (stock 49, OAE 185, GWX 170).
+  The game keeps the index and passes `book[i].entry` in `HudModel.recognition`.
+- `map_view` (after `draw`, navigation and attack map): `chart`, the screen rectangle for
+  the game's chart (the page's night-filter area above the table art), and `tools`, the
+  original's tool buttons with their drawn rectangles (`None` = slid out); clicks on them
+  come as `HudCommand::MapTool`. The game can drop its own toolbar and scale bar.
+- Slide-out panels (`hud::slides`): groups with `HorizSlide`/`VertSlide` start pushed off
+  by that amount and slide in while the pointer is over their visible sliver or open
+  extent, at the layout's `SlidingSpeed` (px/s) when `tick` is called, at once otherwise.
+  This collapses the stock stations column and map tool strip and the mods' extra panels
+  (attack disc, big compass, rudder/depth, GWX TDC dials), so the stock buttons are free.
+- 2D pages: captain's log (pages of the text by First/Previous/Next/Last, the entry
+  editor with OK/Cancel, keyboard text input while open); radio messages (newest first in
+  the upper list, a click opens the message, `BackB` returns); recognition manual
+  (cover/unit pages, name, silhouette via `UiState::set_image`, data with the units of
+  strings 2027–2029, the select check; Prev/Next unit); notepad sheets on the optics
+  (range: ship, mast, angle, range, measure button; angle on bow needle; speed: ship,
+  chronometer time, speed); crew page at sea (see below).
+- Crew page (`Page barracks`, one flat page for the barracks in base and the crew screen
+  at sea): with `HudModel.crew` the compartments the model names show with their
+  efficiency bars (`ProgressBar` items are drawn from `UiState::slider`), the layout's
+  figure places fill in reading order (`crew` = figure look per man), the rest stay
+  hidden; the base-only items (buttons, radio rows, crewman details, the title), place
+  markers, badges and compartment overlays are hidden. Matches the observed stock IIA
+  screen (`notes/observed/stations.md`) except the items listed under gaps.
 - `handle` returns whether the HUD consumed the input (then the camera must not see it).
   Hover shows the `Highlight` frame and tooltips; the selected officer gets the
   `Selection` frame; officer → category → order rows open as in the original.
@@ -254,22 +297,31 @@ the others on release; clicks set the ordered value at the pointer.
 Tests: `tests/real_ui_hud.rs` (ignored, real data): three example states (surfaced cruise,
 periscope attack, deep under attack) on every station, close-ups of the dials,
 and scripted interactions (telegraph notch, depth drag, compass click, station button,
-officer menu → crash dive, time compression, fire and tube on the periscope).
+officer menu → crash dive, time compression, fire and tube on the periscope, all three
+sets), the 2D pages (captain's log, radio, crew, the manual with a page from the data,
+slid-out stations column and map tools, `map_view` print).
 Screenshots in `tools/local/ui-hud/`.
 
-Gaps (2026-12-12): the mods' periscope/UZO/TDC pages carry many extra instrument groups
-(attack disc, extra dials, charts) whose default visibility and toggles are unknown, so
-they all show and cover the stock buttons (interaction test of fire/tubes is stock only);
-pattern torpedo settings, the logarithmic range dial, the compass tape on the optics, the
-attack-map target symbol, the recognition manual contents and the crew page are not bound
-beyond visibility; OAE renames the stealth meter levels (`Fog_*`, a weather display), so
-the noise level binds by file order there; the original's fourth astern step has no
-simulation order; tube lamp slot meanings (ready/loading/empty) are Likely. GWX: no opening
-found on the observation periscope page yet, and its gauges are not in the chief
-engineer's menu (a separate HUD button, not bound).
+Gaps (2026-12-12): the slide-out reading (collapsed by default, open on hover) is from
+the stock stations column and map strip as observed; for the mods' panels it is Likely
+(nothing else in the layout toggles them); the OAE navigation map's pull-out handles are
+not bound. Pattern torpedo settings, the logarithmic range dial, the compass tape on the
+optics and the attack-map target symbol are not bound beyond visibility. Crew page: the
+qualification badges, wound/fatigue marks and the compartment damage overlays have no
+model data (hidden), the damage control team panel's texts (`Min Max Crt`, `TOTAL CREW`)
+show their layout defaults, the lower info panel and six-slot grid draw empty; per-type
+leader seats are the layout's template. The radio page's lower list has no known use
+(left empty). OAE renames the stealth meter levels (`Fog_*`), so the noise level binds by
+file order there; the original's fourth astern step has no simulation order; tube lamp
+slot meanings are Likely. GWX: its gauges are not in the chief engineer's menu (a separate
+HUD button, not bound); its big compass overlays inside the strip group are hidden.
 
 ## Next steps for the game
 - Show the front end before the 3D game (`ScreenStack` + `GpuUi`) and start missions from
   `Action::StartMission`; persist `Settings`.
 - Replace the overlay HUD with `hud::Hud` (above) and render the optics into `view_area`.
+- Pass `role: ""` for role-less log lines (not `"--"`); fill `HudModel.crew` and stop
+  redrawing without the crew pages (or call `draw_except(&["Page barracks"])` once instead
+  of drawing twice); call `tick(dt)`; handle `take_page_commands`; fill `recognition` from
+  `recognition::load_book`; use `map_view` instead of the game's own map toolbar.
 - Renderer-side rotation for `UiCommand::Image` would replace the CPU-rotated sprites.

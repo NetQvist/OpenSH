@@ -9,7 +9,8 @@
 mod data;
 
 use opensh_ui::hud::{
-    DialKind, Hud, HudCommand, HudModel, LogLine, Officer, Station, TdcModel, Telegraph, TubeLamp,
+    CompartmentModel, CrewModel, DialKind, Hud, HudCommand, HudModel, LogLine, Officer,
+    PageCommand, RecognitionModel, StadimeterModel, Station, TdcModel, Telegraph, TubeLamp,
     TubeModel,
 };
 use opensh_ui::placement::Viewport;
@@ -211,6 +212,17 @@ impl Run {
         let Some(id) = self.hud.item_named(&self.ui, name) else {
             return false;
         };
+        // Hover first (twice: a slide-out panel opens at its on-screen sliver, then the
+        // item moves to its open place).
+        for _ in 0..2 {
+            let Some(r) = self.hud.item_rect(&self.ui, id) else {
+                return false;
+            };
+            let x = (r.x + r.w * 0.5).clamp(1.0, W as f32 - 1.0);
+            let y = (r.y + r.h * 0.5).clamp(1.0, H as f32 - 1.0);
+            self.input(Input::PointerMoved { x, y });
+            self.draw();
+        }
         let Some(r) = self.hud.item_rect(&self.ui, id) else {
             return false;
         };
@@ -247,6 +259,139 @@ fn runs() -> Vec<Run> {
             }
         })
         .collect()
+}
+
+/// The crew of a small boat in seven compartments (as observed on the crew screen).
+fn crew() -> CrewModel {
+    let c = |name: &str, efficiency: f32, crew: &[usize]| CompartmentModel {
+        name: name.into(),
+        efficiency,
+        crew: crew.to_vec(),
+    };
+    CrewModel {
+        date: "September 1, 1939".into(),
+        boat: "U-2 TypeIIA".into(),
+        hull_integrity: 1.0,
+        boat_type: 0,
+        compartments: vec![
+            c("electric engines", 0.4, &[1, 1, 2]),
+            c("diesel engines", 0.05, &[1, 1, 1, 2]),
+            c("stern quarters", 0.0, &[]),
+            c("command room", 1.0, &[3, 3, 3, 0, 0, 0]),
+            c("sonar radio", 0.5, &[4, 5]),
+            c("bow quarters", 0.1, &[0, 0, 0, 0, 0, 0, 0, 0]),
+            c("bow torpedo", 0.15, &[6, 6, 6, 0]),
+        ],
+    }
+}
+
+/// The 2D pages: captain's log, radio messages, crew, the recognition manual with a page
+/// from the data, the notepad's range sheet, the stations column and the map tool strip
+/// slid out.
+#[test]
+#[ignore]
+fn real_ui_hud_pages() {
+    for mut run in runs() {
+        let book = opensh_ui::recognition::load_book(&run.ui.vfs, "en");
+        println!("[{}] recognition manual: {} pages", run.label, book.len());
+        assert!(book.len() > 20, "[{}] book", run.label);
+        let mut m = cruising();
+        m.captains_log = (1..=30)
+            .map(|d| format!("September {d}, 1939, 08:00|Patrolling grid AN47. Nothing sighted."))
+            .collect();
+        m.radio_messages = vec![
+            LogLine {
+                time: (8, 15),
+                role: "BdU".into(),
+                text: "Proceed to grid AN47.|Report contacts.".into(),
+            },
+            LogLine {
+                time: (13, 2),
+                role: String::new(),
+                text: "Weather report: wind 4, visibility good.".into(),
+            },
+        ];
+        m.log.push(LogLine {
+            time: (13, 45),
+            role: String::new(),
+            text: "A line without a role".into(),
+        });
+        m.crew = Some(crew());
+        for s in [Station::CaptainsLog, Station::RadioMessages, Station::Crew] {
+            m.station = s;
+            run.shot(&m, "pages");
+        }
+        // Recognition manual open at a page from the data, notepad range sheet.
+        let mut a = attack();
+        a.recognition_manual = true;
+        a.recognition = Some(RecognitionModel {
+            entry: book[book.len() / 2].entry.clone(),
+            selected: true,
+        });
+        a.stadimeter = Some(StadimeterModel {
+            mast: book[book.len() / 2].entry.mast,
+            angle: Some(2.5),
+            range: Some(1450.0),
+            measuring: false,
+        });
+        run.hud.update(&run.ui, &a);
+        run.click_named("Range");
+        run.shot(&a, "manual-sheet");
+        assert!(run.click_named("Next unit"), "[{}] next unit", run.label);
+        assert!(
+            run.hud
+                .take_page_commands()
+                .contains(&PageCommand::RecognitionPage(1)),
+            "[{}] next unit command",
+            run.label
+        );
+        // The stations column and the map tools slid out (hovered).
+        let mut n = cruising();
+        n.station = Station::NavigationMap;
+        run.hud.update(&run.ui, &n);
+        run.draw();
+        if let Some(v) = run.hud.map_view(&run.ui) {
+            println!(
+                "[{}] map chart {:.0},{:.0} {:.0}x{:.0}; tools {:?}",
+                run.label,
+                v.chart.x,
+                v.chart.y,
+                v.chart.w,
+                v.chart.h,
+                v.tools
+                    .iter()
+                    .map(|t| (t.0.as_str(), t.1.map(|r| (r.x as i32, r.y as i32))))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let hover = |run: &mut Run, x: f32, y: f32| {
+            run.input(Input::PointerMoved { x, y });
+            run.draw();
+        };
+        hover(&mut run, 3.0, H as f32 * 0.2);
+        run.shot(&n, "slid-column");
+        if let Some(t) = run
+            .hud
+            .map_view(&run.ui)
+            .and_then(|v| v.tools.first().and_then(|t| t.1))
+        {
+            hover(&mut run, t.x + t.w * 0.5, 2.0);
+            hover(&mut run, t.x + t.w * 0.5, t.y.max(0.0) + 2.0);
+            run.shot(&n, "slid-tools");
+        }
+        let open = run
+            .hud
+            .slides()
+            .list
+            .iter()
+            .filter(|s| s.open > 0.5)
+            .count();
+        println!(
+            "[{}] {} slide-out panels, {open} open",
+            run.label,
+            run.hud.slides().list.len()
+        );
+    }
 }
 
 /// Every station in the three states; the optics report their view opening.
@@ -416,13 +561,8 @@ fn real_ui_hud_interaction() {
             "[{label}] time"
         );
 
-        // Fire and tube selection on the periscope. Stock only: the mods' periscope
-        // pages carry extra instrument groups over the buttons whose default visibility
-        // is not known yet (documentation/ui.md, gaps).
-        if label != "stock" {
-            println!("[{label}] interaction ok");
-            continue;
-        }
+        // Fire and tube selection on the periscope (the mods' extra panels are slid out
+        // by default, so the buttons are free on all three sets).
         let mut a = attack();
         a.station = Station::AttackPeriscope;
         run.hud.update(&run.ui, &a);

@@ -61,6 +61,9 @@ struct Args {
     /// Print the item tree of the pages (id, kind, name, canvas rect, materials) and exit.
     #[arg(long)]
     dump: bool,
+    /// With `--dump`: also print each item's remaining keys (all but the common ones).
+    #[arg(long)]
+    keys: bool,
     /// Draw on the GPU (`opensh_ui::gpu`) instead of the CPU raster.
     #[arg(long)]
     gpu: bool,
@@ -152,6 +155,44 @@ fn main() -> Result<()> {
                     mats,
                     indent = depth * 2
                 );
+                if args.keys {
+                    const COMMON: [&str; 16] = [
+                        "Name",
+                        "Type",
+                        "ItemID",
+                        "ParentID",
+                        "Pos",
+                        "Color",
+                        "Materials",
+                        "Display",
+                        "MatFlags",
+                        "TexFmt",
+                        "Font",
+                        "Text",
+                        "TextFlags",
+                        "StatesColors",
+                        "Crop",
+                        "Mat",
+                    ];
+                    let rest: Vec<String> = item
+                        .keys
+                        .iter()
+                        .filter(|(k, _)| {
+                            !COMMON.iter().any(|c| k.eq_ignore_ascii_case(c))
+                                && !k.to_ascii_lowercase().starts_with("mat")
+                                && !k.to_ascii_lowercase().starts_with("crop")
+                        })
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect();
+                    if !rest.is_empty() {
+                        println!(
+                            "{:indent$}  keys: {}",
+                            "",
+                            rest.join(" "),
+                            indent = depth * 2
+                        );
+                    }
+                }
             }
         }
         return Ok(());

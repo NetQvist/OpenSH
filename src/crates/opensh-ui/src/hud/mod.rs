@@ -24,6 +24,8 @@
 
 pub mod find;
 pub mod model;
+pub(crate) mod pages;
+pub mod slides;
 pub mod stations;
 
 use std::collections::HashMap;
@@ -31,7 +33,8 @@ use std::collections::HashMap;
 use opensh_formats::menu::ItemId;
 
 pub use model::{
-    HudCommand, HudModel, LogLine, Officer, OrdersModel, Station, TdcModel, TdcSetting, Telegraph,
+    CompartmentModel, CrewModel, HudCommand, HudModel, LogLine, Officer, OrdersModel, PageCommand,
+    RecognitionEntry, RecognitionModel, StadimeterModel, Station, TdcModel, TdcSetting, Telegraph,
     TubeLamp, TubeModel,
 };
 pub use stations::ViewArea;
@@ -44,7 +47,31 @@ use crate::placement::Viewport;
 use crate::screens::Input;
 use crate::state::{Placed, UiState};
 use crate::tree::{NodeIndex, Rect};
+use slides::Slides;
 use stations::StationView;
+
+/// A map station's chart and tools on screen ([`Hud::map_view`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapView {
+    /// Where the chart shows (screen pixels of the last draw): the game draws its chart
+    /// here, under the page.
+    pub chart: Rect,
+    /// The original's tool buttons (layout name, screen rectangle of the last draw,
+    /// `None` when the button was not drawn): clicks on them come as
+    /// [`HudCommand::MapTool`].
+    pub tools: Vec<(String, Option<Rect>)>,
+}
+
+/// Page state kept by the HUD between frames (not in the model).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PageState {
+    /// The notepad's open measuring sheet (0 range, 1 angle on bow, 2 speed).
+    pub sheet: Option<u8>,
+    /// The captain's log entry editor is open.
+    pub log_entry: bool,
+    /// The radio message shown (index into `HudModel::radio_messages`).
+    pub radio_open: Option<usize>,
+}
 
 /// The HUD page.
 pub const HUD_PAGE: &str = "Page layout";
@@ -219,6 +246,20 @@ pub(crate) enum Hot {
     Tube(u8),
     AutoUpdate,
     OrdersTab(bool),
+    /// A page order out ([`PageCommand`]).
+    Page(PageCommand),
+    /// Captain's log: 0 first, 1 previous, 2 next, 3 last page.
+    LogNav(u8),
+    /// Captain's log entry: open (`Some(true)`), cancel (`Some(false)`), OK (`None`).
+    LogEntry(Option<bool>),
+    /// Radio messages: back from a message to the lists.
+    RadioBack,
+    /// Radio messages: a list (rows chosen by position).
+    RadioList,
+    /// Notepad: open a measuring sheet (`None`: back to the solution rows).
+    Sheet(Option<u8>),
+    /// Notepad: accept (true) or reject.
+    Notepad(bool),
 }
 
 /// The HUD page's items.
@@ -284,6 +325,14 @@ pub struct Hud {
     log_first: Option<usize>,
     log_lines: (usize, usize),
     commands: Vec<HudCommand>,
+    page_commands: Vec<PageCommand>,
+    slides: Slides,
+    viewport: Option<Viewport>,
+    page_state: PageState,
+    manual_view: Option<pages::Manual>,
+    /// Captain's log: first line shown (`None` = the last page) and (total, visible) lines.
+    captains_first: Option<usize>,
+    captains_lines: (usize, usize),
 }
 
 impl Hud {
@@ -315,7 +364,7 @@ impl Hud {
                 Items::default()
             }
         };
-        let stations = Station::ALL
+        let stations: HashMap<Station, StationView> = Station::ALL
             .into_iter()
             .map(|s| (s, StationView::bind(ui, s, &mut hot)))
             .collect();
@@ -325,6 +374,16 @@ impl Hud {
         {
             hot.insert(id, Hot::Cmd(HudCommand::ToggleRecognitionManual));
         }
+        let manual_view = manual.map(|m| pages::Manual::bind(tree, m, &mut hot));
+        let mut slide_pages: Vec<NodeIndex> = layout.into_iter().chain(manual).collect();
+        for v in stations.values() {
+            for &p in &v.pages {
+                if !slide_pages.contains(&p) {
+                    slide_pages.push(p);
+                }
+            }
+        }
+        let slides = Slides::bind(tree, &slide_pages);
         // Tooltips: hovering an item with `ToolTipText` and `ToolTipBox` shows the text
         // in the box (observed: the category name above the officers).
         let mut tooltip = HashMap::new();
@@ -353,6 +412,13 @@ impl Hud {
             log_first: None,
             log_lines: (0, 0),
             commands: Vec::new(),
+            page_commands: Vec::new(),
+            slides,
+            viewport: None,
+            page_state: PageState::default(),
+            manual_view,
+            captains_first: None,
+            captains_lines: (0, 0),
         };
         hud.items.tooltip_boxes = hud.tooltip.values().map(|v| v.0).collect();
         hud.items.tooltip_boxes.sort_by_key(|i| i.0);
@@ -409,6 +475,77 @@ impl Hud {
         std::mem::take(&mut self.commands)
     }
 
+    /// Takes the 2D pages' orders since the last call (recognition manual, stadimeter,
+    /// captain's log entries, radio reports).
+    pub fn take_page_commands(&mut self) -> Vec<PageCommand> {
+        std::mem::take(&mut self.page_commands)
+    }
+
+    /// Advances the slide-out panels by `dt` seconds (at the layout's `SlidingSpeed`).
+    /// Without calls they open and close at once.
+    pub fn tick(&mut self, dt: f32) {
+        self.slides.tick(dt);
+        self.slides.apply(&mut self.state);
+    }
+
+    /// The slide-out panels (tests and debugging).
+    pub fn slides(&self) -> &Slides {
+        &self.slides
+    }
+
+    /// The chart area and tool buttons of the map stations (navigation map; attack map:
+    /// the whole page), from the last draw; `None` on other stations.
+    pub fn map_view(&self, ui: &Ui) -> Option<MapView> {
+        let viewport = self.viewport?;
+        let view = self.stations.get(&self.model.station)?;
+        let page = *view.pages.first()?;
+        let tree = &ui.tree;
+        let placement = crate::placement::PagePlacement::new(tree, page, viewport, &HashMap::new());
+        let screen = |n: NodeIndex| {
+            let r = tree.nodes[n].rect?;
+            Some(placement.to_screen(&r, placement.anchor_of(tree, n)))
+        };
+        let drawn = |n: NodeIndex| {
+            self.placed
+                .iter()
+                .rev()
+                .find(|p| p.node == n)
+                .map(|p| p.rect)
+        };
+        match self.model.station {
+            Station::NavigationMap => {
+                let nav = view.nav.as_ref()?;
+                let mut chart = nav.chart.and_then(screen).unwrap_or(placement.content);
+                if let Some(t) = nav.table.and_then(screen)
+                    && t.y > chart.y
+                {
+                    chart.h = chart.h.min(t.y - chart.y);
+                }
+                Some(MapView {
+                    chart,
+                    tools: nav
+                        .tools
+                        .iter()
+                        .map(|&n| (find::name(tree, n).to_string(), drawn(n)))
+                        .collect(),
+                })
+            }
+            Station::AttackMap => Some(MapView {
+                chart: placement.content,
+                tools: find::node(tree, page, "Buttons")
+                    .map(|b| {
+                        find::children(tree, b)
+                            .into_iter()
+                            .filter(|c| self.hot.contains_key(&c.1))
+                            .map(|c| (find::name(tree, c.0).to_string(), drawn(c.0)))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            }),
+            _ => None,
+        }
+    }
+
     /// Where the 3D view shows through the station page (optics), from the last draw;
     /// `None` when the station is the plain 3D view or a 2D screen.
     pub fn view_area(&self, ui: &Ui) -> Option<ViewArea> {
@@ -423,6 +560,8 @@ impl Hud {
         self.model = model.clone();
         if station_changed {
             self.popup = None;
+            self.page_state = PageState::default();
+            self.captains_first = None;
         }
         let st = &mut self.state;
         let it = &self.items;
@@ -538,19 +677,7 @@ impl Hud {
         // Message log.
         if let Some(m) = it.messages {
             let id = ui.tree.layout.items[m].id;
-            let text: Vec<String> = model
-                .log
-                .iter()
-                .map(|l| {
-                    format!(
-                        "{:02}:{:02}  {}:  {}",
-                        l.time.0,
-                        l.time.1,
-                        l.role,
-                        l.text.replace('|', " ")
-                    )
-                })
-                .collect();
+            let text: Vec<String> = model.log.iter().map(log_line).collect();
             let newest = text.len().saturating_sub(1);
             st.set_text(id, text.join("|"));
             st.set_text_highlight(id, (!text.is_empty()).then_some((newest, ORANGE)));
@@ -568,18 +695,78 @@ impl Hud {
         }
         // Station pages.
         if let Some(view) = self.stations.get(&model.station) {
-            view.update(ui, &mut self.state, model);
+            view.update(ui, &mut self.state, model, &self.page_state);
         }
+        if let Some(m) = &self.manual_view {
+            m.update(ui, &mut self.state, model);
+        }
+        let pages = self.pages();
+        self.slides.close_others(&pages);
+        self.slides.apply(&mut self.state);
     }
 
     /// Draws the station's pages and the HUD for `viewport`; keeps the placed items for
     /// input.
     pub fn draw(&mut self, ui: &mut Ui, viewport: Viewport) -> DrawList {
+        self.draw_except(ui, viewport, &[])
+    }
+
+    /// [`Hud::draw`] without the station pages named in `omit` (layout page names, any
+    /// case; e.g. `["Page barracks"]` where the game draws its own crew screen). Hit
+    /// tests use this draw.
+    pub fn draw_except(&mut self, ui: &mut Ui, viewport: Viewport, omit: &[&str]) -> DrawList {
         self.scroll_log(ui);
-        self.pages = self.pages();
+        self.scroll_captains_log(ui);
+        self.pages = self
+            .pages()
+            .into_iter()
+            .filter(|&p| {
+                let name = find::name(&ui.tree, p);
+                !omit.iter().any(|o| o.trim().eq_ignore_ascii_case(name))
+            })
+            .collect();
+        self.viewport = Some(viewport);
         let list = ui.draw(&self.pages, viewport, &self.state, &Default::default());
         self.placed = list.placed.clone();
         list
+    }
+
+    /// Pages the captain's log by whole screens of lines.
+    fn scroll_captains_log(&mut self, ui: &mut Ui) {
+        let Some(t) = self
+            .stations
+            .get(&Station::CaptainsLog)
+            .and_then(|v| v.captains_text())
+        else {
+            return;
+        };
+        let Some((total, visible)) = self.wrapped_lines(ui, t) else {
+            return;
+        };
+        self.captains_lines = (total, visible);
+        let last = total.saturating_sub(1) / visible.max(1) * visible.max(1);
+        let first = self.captains_first.map_or(last, |f| f.min(last));
+        let id = ui.tree.layout.items[t].id;
+        self.state.set_scroll(id, first);
+    }
+
+    /// (total wrapped lines, visible lines) of a text item's current text.
+    fn wrapped_lines(&self, ui: &mut Ui, node: NodeIndex) -> Option<(usize, usize)> {
+        let item = &ui.tree.layout.items[node];
+        let (id, font) = (item.id, item.font?);
+        let rect = ui.tree.nodes[node].rect?;
+        let text = self.state.text(id).unwrap_or("").to_string();
+        let font = ui
+            .fonts
+            .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, font)
+            .cloned()?;
+        let total = if text.is_empty() {
+            0
+        } else {
+            crate::draw::wrap_lines(&font, &text, rect.w, true).len()
+        };
+        let visible = ((rect.h / font.line_height.max(1.0)).floor() as usize).max(1);
+        Some((total, visible))
     }
 
     /// Keeps the log at its newest lines unless the player scrolled back.
@@ -625,8 +812,16 @@ impl Hud {
     pub fn handle(&mut self, ui: &Ui, input: &Input) -> bool {
         match *input {
             Input::PointerMoved { x, y } => {
+                let screen = self.viewport.map_or((0.0, 0.0), |v| (v.width, v.height));
+                let slid = self
+                    .slides
+                    .pointer(&ui.tree, &self.pages, &self.placed, screen, (x, y));
+                self.slides.apply(&mut self.state);
                 let hovered = self.hit(ui, x, y);
                 self.hover(ui, hovered);
+                if slid && hovered.is_none() {
+                    return true;
+                }
                 if let Some(mut drag) = self.drag {
                     drag.value = self.dial_value_at(ui, &drag, x, y);
                     self.drag = Some(drag);
@@ -676,11 +871,33 @@ impl Hud {
                 let hit = self.hit(ui, x, y);
                 match (hit, pressed) {
                     (Some(h), Some(p)) if h == p => {
-                        self.click(ui, h);
+                        if self.hot.get(&h) == Some(&Hot::RadioList) {
+                            self.radio_click(ui, x, y);
+                        } else {
+                            self.click(ui, h);
+                        }
                         true
                     }
                     _ => hit.is_some(),
                 }
+            }
+            Input::Tick(dt) => {
+                self.tick(dt);
+                false
+            }
+            Input::Text(ref t) if self.page_state.log_entry => {
+                self.state.text_input(&ui.tree, t);
+                true
+            }
+            Input::Key(k) if self.page_state.log_entry => {
+                match k {
+                    crate::state::Key::Escape => self.log_entry(ui, Some(false)),
+                    crate::state::Key::Enter => {}
+                    _ => {
+                        self.state.key(k);
+                    }
+                }
+                true
             }
             Input::Wheel { x, y, lines } => {
                 let Some(m) = self.items.messages else {
@@ -814,9 +1031,83 @@ impl Hud {
                     v.briefing_tab = briefing;
                 }
             }
+            Hot::Page(c) => self.page_commands.push(c),
+            Hot::LogNav(i) => {
+                let (total, visible) = self.captains_lines;
+                let v = visible.max(1);
+                let last = total.saturating_sub(1) / v * v;
+                let cur = self.captains_first.unwrap_or(last).min(last);
+                let first = match i {
+                    0 => 0,
+                    1 => cur.saturating_sub(v),
+                    2 => (cur + v).min(last),
+                    _ => last,
+                };
+                self.captains_first = (first < last).then_some(first);
+            }
+            Hot::LogEntry(a) => self.log_entry(ui, a),
+            Hot::RadioBack => self.page_state.radio_open = None,
+            Hot::RadioList => {}
+            Hot::Sheet(s) => self.page_state.sheet = s,
+            Hot::Notepad(accept) => {
+                self.page_state.sheet = None;
+                out(if accept {
+                    HudCommand::NotepadAccept
+                } else {
+                    HudCommand::NotepadReject
+                });
+            }
         }
         let model = self.model.clone();
         self.update(ui, &model);
+    }
+
+    /// The captain's log entry editor: open (`Some(true)`), cancel (`Some(false)`) or
+    /// OK (`None`, sends the text as [`PageCommand::LogEntry`]).
+    fn log_entry(&mut self, ui: &Ui, action: Option<bool>) {
+        let edit = self
+            .stations
+            .get(&Station::CaptainsLog)
+            .and_then(|v| v.captains_edit());
+        match action {
+            Some(true) => {
+                self.page_state.log_entry = true;
+                if let Some(e) = edit {
+                    self.state.set_text(e, "");
+                }
+                self.state.focus = edit;
+            }
+            _ => {
+                if action.is_none()
+                    && let Some(e) = edit
+                {
+                    let text = self.state.text(e).unwrap_or("").trim().to_string();
+                    if !text.is_empty() {
+                        self.page_commands.push(PageCommand::LogEntry(text));
+                    }
+                }
+                self.page_state.log_entry = false;
+                self.state.focus = None;
+            }
+        }
+        let model = self.model.clone();
+        self.update(ui, &model);
+    }
+
+    /// A click on the radio messages' list: open the message of the row.
+    fn radio_click(&mut self, ui: &Ui, x: f32, y: f32) {
+        let Some(radio) = self
+            .stations
+            .get(&Station::RadioMessages)
+            .and_then(|v| v.radio.as_ref())
+        else {
+            return;
+        };
+        if let Some(i) = radio.row_at(ui, &self.state, &self.placed, &self.model, x, y) {
+            self.page_state.radio_open = Some(i);
+            let model = self.model.clone();
+            self.update(ui, &model);
+        }
     }
 
     /// Pointer direction from a dial's centre (degrees clockwise from up).
@@ -938,6 +1229,17 @@ impl Hud {
             .iter()
             .find(|d| d.def.needle == needle)
             .map(|d| &d.def)
+    }
+}
+
+/// One message log line: `hh:mm  RO:  text`, without the role column when the line has
+/// no role.
+fn log_line(l: &LogLine) -> String {
+    let text = l.text.replace('|', " ");
+    if l.role.trim().is_empty() {
+        format!("{:02}:{:02}  {}", l.time.0, l.time.1, text)
+    } else {
+        format!("{:02}:{:02}  {}:  {}", l.time.0, l.time.1, l.role, text)
     }
 }
 
@@ -1134,7 +1436,29 @@ fn bind_layout(
         }
     }
     // Quick controls.
-    if let Some(fb) = find::node(tree, page, "Group feedback") {
+    // OAE has two groups of that name: a slide-out compass panel first, then the quick
+    // controls (the one with the readouts).
+    let feedback = tree
+        .subtree(page)
+        .into_iter()
+        .filter(|&n| find::name(tree, n).eq_ignore_ascii_case("Group feedback"))
+        .min_by_key(|&n| find::node(tree, n, "Knots val").is_none());
+    if let Some(fb) = feedback {
+        // GWX nests big compass dials (640x640, `Group feedback`, `Large Compass`) in the
+        // strip's group, far above it: overlays the strip opens on demand (Likely), hidden
+        // by default.
+        if let Some(strip) = tree.nodes[fb].rect {
+            for &c in &tree.nodes[fb].children {
+                if tree.layout.items[c].kind == opensh_formats::menu::ItemKind::Group
+                    && let Some(r) = tree.nodes[c].rect
+                    && r.w >= 400.0
+                    && r.h >= 400.0
+                    && r.bottom() < strip.y
+                {
+                    it.hidden.push(tree.layout.items[c].id);
+                }
+            }
+        }
         let t = |n: &str| find::id(tree, fb, n);
         it.knots = t("Knots val");
         it.degrees = t("Degrees");
@@ -1228,6 +1552,7 @@ fn bind_layout(
     ]
     .iter()
     .filter_map(|n| f(n))
+    .chain(feedback.map(|n| tree.layout.items[n].id))
     .collect();
     it
 }
@@ -1282,6 +1607,17 @@ fn bind_menu_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_line_without_role() {
+        let l = |role: &str| LogLine {
+            time: (9, 5),
+            role: role.into(),
+            text: "Ship|spotted".into(),
+        };
+        assert_eq!(log_line(&l("WO")), "09:05  WO:  Ship spotted");
+        assert_eq!(log_line(&l("")), "09:05  Ship spotted");
+    }
 
     #[test]
     fn telegraph_round_trip() {

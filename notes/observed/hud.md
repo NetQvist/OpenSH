@@ -185,7 +185,10 @@ entries are left out; the gauges pop-up shows fuel column, battery, compressed a
 as observed. The green buttons under the dials are the layout's `Toggle Throttle Speed`,
 `Toggle Rudder Heading` and `Toggle Depth25 Depth250`: the alternatives are a speed dial
 (0–20 knots), a rudder dial (35 each side, `Bb`/`Stb`) and a 0–260 m depth gauge (from the
-data; not yet seen in the running original). Data findings: `notes/formats/menu-ini.md`.
+data; not yet seen in the running original). The collapsed stations panel matches the
+layout's `Group shortcuts` `HorizSlide=-30` (a 30 px push to the left leaves the observed
+sliver); hovering it slides it in, as observed. Data findings: `notes/formats/menu-ini.md`
+("Slide-out panels").
 
 ## Open questions
 - What the green silhouette strip really is, and whether it changes colour.

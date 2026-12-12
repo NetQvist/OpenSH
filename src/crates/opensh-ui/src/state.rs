@@ -158,6 +158,8 @@ pub struct UiState {
     scroll: HashMap<ItemId, usize>,
     rects: HashMap<ItemId, Rect>,
     follow: HashMap<ItemId, ItemId>,
+    offsets: HashMap<ItemId, (f32, f32)>,
+    images: HashMap<ItemId, String>,
     highlight: HashMap<ItemId, (usize, [u8; 4])>,
     ticker: f32,
     dragging: Option<ItemId>,
@@ -317,6 +319,35 @@ impl UiState {
     /// The canvas rectangle set at run time, if any.
     pub fn canvas_rect(&self, id: ItemId) -> Option<Rect> {
         self.rects.get(&id).copied()
+    }
+
+    /// Shifts an item and its whole subtree by `(dx, dy)` canvas pixels (top-down), e.g. a
+    /// slide-out panel pushed off the screen edge. Offsets of nested items add up;
+    /// `None` (or a zero shift) restores the layout's place.
+    pub fn set_offset(&mut self, id: ItemId, shift: Option<(f32, f32)>) {
+        match shift {
+            Some(s) if s != (0.0, 0.0) => self.offsets.insert(id, s),
+            _ => self.offsets.remove(&id),
+        };
+    }
+
+    /// The item's own shift (not including its parents').
+    pub fn offset(&self, id: ItemId) -> Option<(f32, f32)> {
+        self.offsets.get(&id).copied()
+    }
+
+    /// Shows the picture at a virtual path (e.g. a ship silhouette) stretched over the
+    /// item instead of its layout material; `None` goes back to the material.
+    pub fn set_image(&mut self, id: ItemId, path: Option<String>) {
+        match path {
+            Some(p) => self.images.insert(id, p),
+            None => self.images.remove(&id),
+        };
+    }
+
+    /// The picture set with [`UiState::set_image`].
+    pub fn image(&self, id: ItemId) -> Option<&str> {
+        self.images.get(&id).map(String::as_str)
     }
 
     /// Draws `marker` (a frame such as the HUD's `Selection` or `Highlight`) over

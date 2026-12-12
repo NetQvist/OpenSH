@@ -305,6 +305,57 @@ pub fn layout_text(
     lines.len()
 }
 
+/// A progress bar (`1039`) at `fraction`: `RGB=<fill>, <background>` (colours as
+/// `0xRRGGBBAA`), filled left to right when `Horizontal` (bottom up otherwise), from the
+/// other end when `Dir=false` (Likely: the crew screen's green efficiency bars).
+fn progress_bar(item: &Item, rect: Rect, fraction: f32, out: &mut Vec<DrawCmd>) {
+    let colours: Vec<[u8; 4]> = item
+        .get("RGB")
+        .map(|v| {
+            v.split(',')
+                .filter_map(|c| {
+                    let c = c.trim();
+                    let hex = c.strip_prefix("0x").or_else(|| c.strip_prefix("0X"))?;
+                    u32::from_str_radix(hex, 16).ok().map(u32::to_be_bytes)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let fill = colours
+        .first()
+        .copied()
+        .unwrap_or(item.color.unwrap_or(Rgba::WHITE).to_bytes());
+    if let Some(&bg) = colours.get(1) {
+        out.push(DrawCmd::Fill {
+            dst: rect,
+            color: bg,
+        });
+    }
+    let f = fraction.clamp(0.0, 1.0);
+    let flag = |k: &str| {
+        item.get(k)
+            .is_none_or(|v| v.trim().eq_ignore_ascii_case("true"))
+    };
+    let forward = flag("Dir");
+    let dst = if flag("Horizontal") {
+        let w = rect.w * f;
+        let x = if forward { rect.x } else { rect.right() - w };
+        Rect::new(x, rect.y, w, rect.h)
+    } else {
+        let h = rect.h * f;
+        let y = if forward { rect.bottom() - h } else { rect.y };
+        Rect::new(rect.x, y, rect.w, h)
+    };
+    if dst.w > 0.0 && dst.h > 0.0 {
+        out.push(DrawCmd::Fill { dst, color: fill });
+    }
+}
+
+/// `r` moved by `(dx, dy)`.
+fn shifted(r: Rect, (dx, dy): (f32, f32)) -> Rect {
+    Rect::new(r.x + dx, r.y + dy, r.w, r.h)
+}
+
 /// Where one item is drawn.
 #[derive(Debug, Clone, Copy)]
 struct ItemPlace {
@@ -337,6 +388,8 @@ impl Ui {
                 .flatten();
             let order = self.tree.subtree(page);
             let mut hidden: Vec<bool> = vec![false; self.tree.nodes.len()];
+            // Accumulated shifts (`UiState::set_offset`) of each node's subtree.
+            let mut shift: Vec<(f32, f32)> = vec![(0.0, 0.0); self.tree.nodes.len()];
             // Markers drawn over another item, after the page (`UiState::set_follow`).
             let mut markers: Vec<(NodeIndex, NodeIndex)> = Vec::new();
             for node in order {
@@ -346,6 +399,11 @@ impl Ui {
                     hidden[node] = true;
                     continue;
                 }
+                let inherited = self.tree.nodes[node]
+                    .parent
+                    .map_or((0.0, 0.0), |p| shift[p]);
+                let own = state.offset(id).unwrap_or((0.0, 0.0));
+                shift[node] = (inherited.0 + own.0, inherited.1 + own.1);
                 if let Some(target) = state.follow(id).and_then(|t| self.tree.node(t))
                     && self.tree.nodes[target].root == self.tree.nodes[node].root
                 {
@@ -355,6 +413,7 @@ impl Ui {
                 let Some(canvas_rect) = state.canvas_rect(id).or(self.tree.nodes[node].rect) else {
                     continue;
                 };
+                let canvas_rect = shifted(canvas_rect, shift[node]);
                 let anchor = placement.anchor_of(&self.tree, node);
                 let rect = placement.to_screen(&canvas_rect, anchor);
                 list.placed.push(Placed {
@@ -385,6 +444,7 @@ impl Ui {
                 let Some(r) = state.canvas_rect(tid).or(self.tree.nodes[target].rect) else {
                     continue;
                 };
+                let r = shifted(r, shift[target]);
                 let rect = placement.to_screen(&r, placement.anchor_of(&self.tree, target));
                 let place = ItemPlace {
                     node: marker,
@@ -580,6 +640,13 @@ impl Ui {
                 }
             }
             ItemKind::ListBox => self.draw_list(at, state, out),
+            ItemKind::ProgressBar => {
+                // Only bars the game sets (`UiState::set_slider`): the menus' bars are
+                // filled by screens OpenSH does not drive yet.
+                if let Some(f) = state.slider(id) {
+                    progress_bar(item, rect, f, out);
+                }
+            }
             ItemKind::HorizListBox => self.draw_selector(at, interaction, state, out),
             ItemKind::Slider => {
                 let (steps, initial) = widgets::slider_steps(item);
@@ -605,6 +672,21 @@ impl Ui {
                     let mut style = TextStyle::new(flags, scale, tint);
                     style.clip = Some(rect);
                     self.draw_text(f, &shown, rect, &style, out);
+                }
+            }
+            _ if state.image(id).is_some() => {
+                let path = state.image(id).unwrap_or_default().to_string();
+                let tint = item.color.unwrap_or(Rgba::WHITE).to_bytes();
+                if let Some(tex) = self.textures.load(&self.vfs, &path)
+                    && let Some(t) = self.textures.get(tex)
+                {
+                    out.push(DrawCmd::Image {
+                        texture: tex,
+                        src: Rect::new(0.0, 0.0, t.width() as f32, t.height() as f32),
+                        dst: rect,
+                        tint,
+                        clip: None,
+                    });
                 }
             }
             _ => {

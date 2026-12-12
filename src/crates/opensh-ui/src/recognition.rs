@@ -1,0 +1,97 @@
+//! The recognition manual's contents from the data: every sea unit with a side-view
+//! silhouette (`data/Sea/<Base>/<Base>_sil.tga`), its `[Unit]` dimensions from
+//! `<Base>.cfg` and its display name from `data/Sea/<Language>Names.cfg`
+//! (`notes/formats/cfg.md`, `documentation/ui.md`, "Recognition manual").
+//!
+//! The book's order is our choice: by `UnitType` (the roster's ship categories), then by
+//! name.
+
+use opensh_formats::ini::{Comments, Ini};
+use opensh_vfs::Vfs;
+
+use crate::hud::RecognitionEntry;
+
+/// One page of the book with the unit's identity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BookPage {
+    /// `[Unit] ClassName` (what missions and the simulation call the class).
+    pub class: String,
+    /// `[Unit] UnitType`.
+    pub unit_type: i64,
+    /// What the page shows.
+    pub entry: RecognitionEntry,
+}
+
+/// The names file of a text language (`en`, `de`, `fr`; others fall back to English).
+fn names_file(lang: &str) -> &'static str {
+    match lang {
+        "de" | "ge" => "data/Sea/GermanNames.cfg",
+        "fr" => "data/Sea/FrenchNames.cfg",
+        _ => "data/Sea/EnglishNames.cfg",
+    }
+}
+
+/// The recognition manual of a data set: sea units with a silhouette, sorted.
+pub fn load_book(vfs: &Vfs, lang: &str) -> Vec<BookPage> {
+    let names = |file: &str| {
+        vfs.read(file)
+            .ok()
+            .map(|b| Ini::parse(&b, Comments::Inline))
+    };
+    let local = names(names_file(lang));
+    let english = names(names_file("en"));
+    let mut pages = Vec::new();
+    for e in vfs.files_in("data/Sea") {
+        let parts: Vec<&str> = e.path.split(['/', '\\']).collect();
+        let [_, _, dir, file] = parts.as_slice() else {
+            continue;
+        };
+        let Some(base) = file
+            .strip_suffix(".cfg")
+            .or_else(|| file.strip_suffix(".CFG"))
+        else {
+            continue;
+        };
+        if !base.eq_ignore_ascii_case(dir) {
+            continue;
+        }
+        let sil = format!("data/Sea/{dir}/{base}_sil.tga");
+        if !vfs.exists(&sil) {
+            continue;
+        }
+        let Ok(bytes) = vfs.read(&e.path) else {
+            continue;
+        };
+        let ini = Ini::parse(&bytes, Comments::Inline);
+        let Some(unit) = ini.section("Unit") else {
+            continue;
+        };
+        let class = unit.get("ClassName").unwrap_or(base).trim().to_string();
+        let f = |k: &str| unit.get_f64(k).map(|v| v as f32);
+        let name = [&local, &english]
+            .into_iter()
+            .flatten()
+            .find_map(|n| n.get("Names", &class))
+            .map_or_else(|| class.clone(), |s| s.trim().to_string());
+        pages.push(BookPage {
+            unit_type: unit.get_i64("UnitType").unwrap_or(i64::MAX),
+            entry: RecognitionEntry {
+                name,
+                silhouette: Some(sil),
+                length: f("Length"),
+                beam: f("Width").or_else(|| f("Beam")),
+                tonnage: f("Displacement"),
+                speed: f("MaxSpeed"),
+                draft: f("Draft"),
+                mast: f("Mast"),
+            },
+            class,
+        });
+    }
+    pages.sort_by(|a, b| {
+        a.unit_type
+            .cmp(&b.unit_type)
+            .then_with(|| a.entry.name.cmp(&b.entry.name))
+    });
+    pages
+}

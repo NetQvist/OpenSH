@@ -16,6 +16,7 @@
 //! | [`dials`] | `cfg/Dials.cfg` needles: value ↔ angle |
 //! | [`missions`], [`settings`] | single-mission list; front-end settings model |
 //! | [`hud`] | the in-game HUD and station pages bound to a `HudModel`; `HudCommand`s out |
+//! | [`recognition`] | the recognition manual's pages (sea units with a silhouette) |
 //! | [`screens`] | screen stack, message box and the front-end menu flow |
 //!
 //! Typical use:
@@ -39,6 +40,7 @@ pub mod hud;
 pub mod missions;
 pub mod placement;
 pub mod raster;
+pub mod recognition;
 pub mod screens;
 pub mod settings;
 pub mod state;

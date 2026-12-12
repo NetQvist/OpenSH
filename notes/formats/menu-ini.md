@@ -211,7 +211,8 @@ the page id used in item ids (see below).
 `Drag`, `BmpState` (0 or 1), `NeedFocus`, `SelOne` (true/false), `IdGroup` (radio/array
 exclusive group id), `CheckBoxWidth`; lists: `MaxNumItems`, `VisibleItems`, `NumItems`,
 `AllocationType` (0/1/2), `AllocationParameter`; progress bar: `RGB=` two colours, `Horizontal`,
-`Dir`; sliders: `SliderValue`, `SliderNumSteps`, `HorizSlide`/`VertSlide`/`Vertical`; pages:
+`Dir`; sliders: `SliderValue`, `SliderNumSteps`, `Vertical`; groups: `HorizSlide`/`VertSlide`
+(slide-out panels, below); pages:
 `LoadingMode` (1/2/3: 50/29/3 pages, probably how the page is loaded/streamed), `Warnings`,
 `File=` (a page may point to another ini that is **absent** from every data set: 5 stock
 references to a UBoats menu ini). `MovieName=` a .bik video for the background page.
@@ -310,6 +311,68 @@ Semantics Unknown beyond names.
   (centre 0.355, 0.445 of the screen as observed); UZO `Filter` with `Background left/…`;
   binocular `Viewport`. OAE and GWX keep those groups off-canvas or empty and draw the frame
   as one full-screen `Background` with a transparent lens; OAE also adds a `Reticule`.
+- **Slide-out panels** (`HorizSlide`/`VertSlide` on a Group, canvas px; 2026-12-12). Key
+  census of all three sets: besides the interaction keys above, no visibility or toggle key
+  exists, so these two keys are the only layout-side way panels hide. Evidence: stock
+  `Group shortcuts` (the stations column) `HorizSlide=-30` and the navigation/attack map
+  `Buttons` strips `VertSlide=30` are exactly the pieces observed collapsed to a sliver and
+  expanding on hover (`notes/observed/hud.md`, `stations.md`); `[Settings] SlidingSpeed`
+  (stock 200 px/s, OAE 999999, GWX 12000) is their speed. The amount is about the group's
+  size and pushes it off its nearest canvas edge (top-down shift = `(HorizSlide,
+  -VertSlide)`): a sliver or nothing remains. Mod panels using it: OAE `Group feedback`
+  0x3F010020 (big compass, 601x601, `VertSlide=601`; a second group of that name, the
+  quick controls, follows it), the six-dial compass group 0x3F0C0000 (`VertSlide=601`),
+  `FBAC levels slideout` (`HorizSlide=-512`), `Lagewinkelscheibe` (AOB disc in the
+  navigator's orders, `HorizSlide=600`), `Angriffscheibe` (attack disc in the weapons
+  officer's orders, `VertSlide=720`), `Rudder` and `Depth 260` (`VertSlide=-344`), the
+  periscope pages' `Bearing` group inside `TorpedoesAttPer` (`VertSlide=960`),
+  `Group shortcuts` (`HorizSlide=-54`); GWX `DOpticsTDC`/`NOpticsTDC` on UZO, night and
+  attack periscope (785,0 1144x274, `VertSlide=222`), the TDC page's `TDC` group
+  (`HorizSlide=1095`), `Angriffscheibe` (`VertSlide=744`), `Group shortcuts`
+  (`HorizSlide=-24`). Reading: collapsed by default, open while the pointer is over the
+  sliver or the open panel. Confirmed for the stock pieces (observed), Likely for the mods'
+  panels (same keys; with it the stock buttons are uncovered on all three sets). OAE's
+  navigation map `… Handle menu` BitmapArrays with child templates are draggable pull-outs,
+  not slides (Unknown, not bound).
+- **GWX big compass overlays**: GWX nests `Group feedback` (1150,230 640x640) and `Large
+  Compass` inside the bottom strip's `Group feedback`, far above the strip, without slide
+  keys; read as overlays the strip opens on demand and hidden by default (Likely).
+- **GWX renames** the observation periscope page `Page night periscope` (same page id
+  0x2B) and its night lighting group `DimmedLight` (stock `RedLight`); the frame art is
+  `Background` with a transparent lens as in OAE.
+- **Target markers**: `SeaTarget` / `AirTarget` StaticBitmaps (the two halves of
+  `target.tga`, 16x16) on the optics pages are target designation marks the engine
+  positions; the layout parks them inside the view (stock binoculars 103,335), where they
+  showed as a stray gun icon. Hidden until a target is designated (Likely).
+- **Notepad sheets** (optics `Solution`): `SolParams` rows plus transparent Buttons `Ship`,
+  `Range`, `Angle on bow`, `Speed`, `Expert targeting` over them; sheet groups `Range`
+  (`Ship val`, `Mast val`, `Angle val`, `Range val`, `Get angle` = the stadimeter button, 2
+  states), `Angle on bow` (`AOB dial`, `AOB crt val` needle with `Display=5`, `Angle on bow
+  val`), `Speed` (`Ship val`, `Time val`, `Speed val`, `Range1..3 val`, `Start chrono`),
+  `Accept/Reject`. Reading: a row button opens its sheet over `SolParams`, accept/reject
+  close it (Likely). Labels: strings 2001–2009.
+- **Progress bars**: `RGB=fill, background` (`0xRRGGBBAA`), `Horizontal`, `Dir`; the crew
+  page's efficiency bars use `0x38B173FF, 0x223E2FFF`. Drawn as a background rectangle
+  with the fill fraction from the runtime value.
+- **Captain's log** (`Page captain log`): one large StaticText (the log), buttons by
+  string 4020–4023 (First/Previous/Next/Last), 4025 (Add Log Entry) opening
+  `AddLogEntryGrp` (EditBox `LogText`, `TextMaxLen=1014`, `Ok`, `Cancel`). **Radio
+  messages**: two ListBoxes (`VisibleItems=7`), an overlapping StaticText (message view),
+  buttons 4030/4031 (send status/contact report) and `BackB` (GWX `BackB back to
+  messages`). **Recognition manual**: groups `Cover`, `Unit`, `Unit info`, `Browsing`,
+  `Critical zones`, item `Profile` (the silhouette), `Name`, value texts with labels
+  2016–2022, `Selected` check, `Prev unit`/`Next unit`. Likely (names and observed pages).
+- **Crew page** (`Page barracks`, 0x67): one flat page for the barracks in base and the
+  crew screen at sea. Per compartment a CheckBox (strings 245–256) with a 22x22 icon at the
+  same left x, a ProgressBar under it, a box frame (`BB00`), a 32x40 leader slot, and
+  `petsea01` figure BitmapArrays (16x40 cells, the looks) laid out in the box (the largest
+  arrangement, see `notes/content/rules-crew.md`); `crew_sign` place markers and `QSmall`
+  badges at the places, `comp-2`/`Snorkel` compartment overlays on the cutaways, the
+  cutaway BitmapArray (`Typ2/Typ7/Typ9/Typ21` states), `Info` (date, boat) and an unnamed
+  text under it (hull integrity, string 589). Base-only: the Enlist/Dismiss/Awards
+  buttons, the Radio rows, crewman detail texts, the title (string 18). Which items the
+  at-sea screen shows is our reading of the observation (`notes/observed/stations.md`),
+  Likely.
 - **Station title strings**: 3700–3727 (3D stations), 3740–3745 (map, attack map,
   crew/damage, orders, captain's log, radio messages). Readout strings: 2700 `Kts`, 2704
   `Port`, 2705 `Stb`, 2027 `m`, 2702 `x`, 955 `0;min`.

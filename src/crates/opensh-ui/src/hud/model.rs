@@ -259,6 +259,81 @@ pub struct OrdersModel {
     pub states: Vec<String>,
 }
 
+/// One class of the recognition manual (a page of the book): the unit's data from its
+/// `.cfg` and its `_sil.tga` side view ([`crate::recognition`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RecognitionEntry {
+    /// Display name (the type's `EnglishNames.cfg` etc.).
+    pub name: String,
+    /// Virtual path of the silhouette picture, if the unit has one.
+    pub silhouette: Option<String>,
+    /// Length (metres).
+    pub length: Option<f32>,
+    /// Beam (metres).
+    pub beam: Option<f32>,
+    /// Displacement (tonnes).
+    pub tonnage: Option<f32>,
+    /// Maximum speed (knots).
+    pub speed: Option<f32>,
+    /// Draft (metres).
+    pub draft: Option<f32>,
+    /// Mast height (metres).
+    pub mast: Option<f32>,
+}
+
+/// The recognition manual as the game shows it: the page open and whether it is ticked
+/// as the target's class.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RecognitionModel {
+    /// The class on the open page.
+    pub entry: RecognitionEntry,
+    /// The page is ticked (identified as the target, the `Selected` check box).
+    pub selected: bool,
+}
+
+/// The notepad's range sheet (stadimeter): the target's mast height, the measured angle
+/// and the range worked out from them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StadimeterModel {
+    /// Mast height of the identified class (metres).
+    pub mast: Option<f32>,
+    /// Angle between waterline and masthead, in reticle marks.
+    pub angle: Option<f32>,
+    /// The resulting range (metres).
+    pub range: Option<f32>,
+    /// A measurement is in progress (the `Get angle` button lit).
+    pub measuring: bool,
+}
+
+/// One compartment of the crew and damage screen.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CompartmentModel {
+    /// Compartment name as the menu strings spell it (`diesel engines`, `command room`,
+    /// `bow torpedo`, ...; case-insensitive). Compartments of the layout that are not
+    /// listed are hidden.
+    pub name: String,
+    /// Efficiency 0..1 (the green bar).
+    pub efficiency: f32,
+    /// The crew in it, one figure each: the figure's picture index (0..12 in the stock
+    /// sheet; the game's choice of look, e.g. by rank).
+    pub crew: Vec<usize>,
+}
+
+/// The crew and damage screen.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CrewModel {
+    /// The mission date as shown (`September 1, 1939`).
+    pub date: String,
+    /// The boat line (`U-2 TypeIIA`).
+    pub boat: String,
+    /// Hull integrity 0..1.
+    pub hull_integrity: f32,
+    /// Cutaway picture index of the boat type (0 Type II, 1 VII, 2 IX, 3 XXI in stock).
+    pub boat_type: usize,
+    /// Compartments.
+    pub compartments: Vec<CompartmentModel>,
+}
+
 /// What the HUD and the station screens show. The game fills it once per frame from the
 /// simulation snapshot; every value is in the units the instruments use. `None` hides an
 /// instrument's needle or readout.
@@ -330,6 +405,17 @@ pub struct HudModel {
     pub log: Vec<LogLine>,
     /// Mission orders.
     pub orders: Option<OrdersModel>,
+    /// Captain's log entries, oldest first (`|` breaks lines).
+    pub captains_log: Vec<String>,
+    /// Radio messages, oldest first (`role` = sender, may be empty).
+    pub radio_messages: Vec<LogLine>,
+    /// The recognition manual's open page (shown when `recognition_manual` is set;
+    /// `None` shows the closed cover).
+    pub recognition: Option<RecognitionModel>,
+    /// The notepad's range sheet.
+    pub stadimeter: Option<StadimeterModel>,
+    /// The crew and damage screen.
+    pub crew: Option<CrewModel>,
 }
 
 impl Default for HudModel {
@@ -368,6 +454,11 @@ impl Default for HudModel {
             recognition_manual: false,
             log: Vec::new(),
             orders: None,
+            captains_log: Vec::new(),
+            radio_messages: Vec::new(),
+            recognition: None,
+            stadimeter: None,
+            crew: None,
         }
     }
 }
@@ -466,4 +557,23 @@ pub enum HudCommand {
     NotepadReject,
     /// A map tool button (`Zoom in`, `Zoom out`, `Ruler`, ...; layout name).
     MapTool(String),
+}
+
+/// Orders of the 2D pages that the game handles besides [`HudCommand`] (taken with
+/// [`crate::hud::Hud::take_page_commands`]; a separate list so that the game's match
+/// over `HudCommand` stays complete).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PageCommand {
+    /// Recognition manual: previous (-1) or next (+1) class.
+    RecognitionPage(i32),
+    /// Recognition manual: tick (or untick) the open class as the target's.
+    RecognitionSelect,
+    /// Notepad range sheet: start a stadimeter measurement (`Get angle`).
+    Stadimeter,
+    /// Captain's log: a new entry written by the player.
+    LogEntry(String),
+    /// Radio messages: send a status report.
+    SendStatusReport,
+    /// Radio messages: send a contact report.
+    SendContactReport,
 }

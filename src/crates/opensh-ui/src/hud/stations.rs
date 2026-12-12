@@ -18,9 +18,9 @@ use std::collections::HashMap;
 
 use opensh_formats::menu::ItemId;
 
-use super::Hot;
-use super::find;
-use super::model::{HudCommand, HudModel, Station, TubeLamp};
+use super::model::{HudCommand, HudModel, PageCommand, Station, TubeLamp};
+use super::pages::{CaptainLog, Crew, Radio};
+use super::{Hot, PageState, find};
 use crate::Ui;
 use crate::format::{Arg, format};
 use crate::state::UiState;
@@ -30,7 +30,8 @@ use crate::tree::{NodeIndex, Rect, UiTree};
 pub fn page_names(station: Station) -> &'static [&'static str] {
     match station {
         Station::AttackPeriscope => &["Page attack periscope"],
-        Station::ObsPeriscope => &["Page obs periscope"],
+        // GWX renames the page (same id 0x2B, `notes/formats/menu-ini.md`).
+        Station::ObsPeriscope => &["Page obs periscope", "Page night periscope"],
         Station::Uzo => &["Page UZO"],
         Station::Binoculars => &["Page binocular"],
         Station::NavigationMap => &["Page navigation map"],
@@ -69,6 +70,12 @@ pub(crate) struct Optic {
     night: Option<ItemId>,
     zoom: Option<ItemId>,
     notepad_modes: Vec<ItemId>,
+    sol_params: Option<ItemId>,
+    sheet_range: [Option<ItemId>; 5],
+    sheet_aob: Option<(ItemId, Option<ItemId>)>,
+    sheet_speed: [Option<ItemId>; 3],
+    get_angle: Option<ItemId>,
+    markers: Vec<ItemId>,
     ship: Option<ItemId>,
     range: Option<ItemId>,
     aob: Option<ItemId>,
@@ -190,6 +197,13 @@ impl Optic {
             zoom: f("Zoom"),
             expert: f("Expert targeting"),
             mark: f("Mark"),
+            // Target markers (`target.tga`: a sea and an air symbol) that the engine
+            // puts over the designated target; the layout parks them inside the view
+            // (they showed as a stray gun-like icon on the binoculars).
+            markers: ["SeaTarget", "AirTarget"]
+                .iter()
+                .filter_map(|n| f(n))
+                .collect(),
             ..Default::default()
         };
         // Day surround (`Black`, UZO `Filter`, binocular `Bkgr`) and the night one.
@@ -197,7 +211,8 @@ impl Optic {
             .iter()
             .find_map(|n| find::node(tree, page, n));
         o.day = day.map(|n| tree.layout.items[n].id);
-        o.night = f("RedLight");
+        // GWX calls the night lighting `DimmedLight`.
+        o.night = f("RedLight").or_else(|| f("DimmedLight"));
         if let Some(d) = day {
             let edge = |names: &[&str]| names.iter().find_map(|n| find::id(tree, d, n));
             o.edges = [
@@ -220,18 +235,51 @@ impl Optic {
         if let Some(sol) = find::node(tree, page, "Solution") {
             for mode in ["Range", "Angle on bow", "Speed"] {
                 // The notepad's measuring sheets: direct children groups of `Solution`.
-                if let Some((_, id, _)) = find::children(tree, sol)
+                if let Some((n, id, _)) = find::children(tree, sol)
                     .into_iter()
                     .find(|(_, _, n)| n == &mode.to_ascii_lowercase())
                 {
                     o.notepad_modes.push(id);
+                    let g = |name: &str| find::id(tree, n, name);
+                    match mode {
+                        "Range" => {
+                            o.sheet_range = [
+                                g("Ship val"),
+                                g("Mast val"),
+                                g("Angle val"),
+                                g("Range val"),
+                                None,
+                            ];
+                            o.get_angle = g("Get angle");
+                            if let Some(id) = o.get_angle {
+                                hot.insert(id, Hot::Page(PageCommand::Stadimeter));
+                            }
+                        }
+                        "Angle on bow" => {
+                            o.sheet_aob = g("AOB crt val").map(|n| (n, g("Angle on bow val")));
+                        }
+                        _ => {
+                            o.sheet_speed = [g("Ship val"), g("Time val"), g("Speed val")];
+                        }
+                    }
                 }
             }
             if let Some(params) = find::node(tree, sol, "SolParams") {
+                o.sol_params = Some(tree.layout.items[params].id);
                 o.ship = find::id(tree, params, "Ship val");
                 o.range = find::id(tree, params, "Range val");
                 o.aob = find::id(tree, params, "Angle on bow val");
                 o.speed = find::id(tree, params, "Speed val");
+                // The transparent buttons over the rows open the measuring sheets.
+                for (i, name) in ["Range", "Angle on bow", "Speed"].iter().enumerate() {
+                    if let Some((n, id, _)) = find::children(tree, params)
+                        .into_iter()
+                        .find(|c| c.2 == name.to_ascii_lowercase())
+                        && tree.layout.items[n].kind == opensh_formats::menu::ItemKind::Button
+                    {
+                        hot.insert(id, Hot::Sheet(Some(i as u8)));
+                    }
+                }
             }
             if let Some(g) = find::node(tree, sol, "Gyroangle") {
                 o.digits = (1..=3)
@@ -240,10 +288,10 @@ impl Optic {
             }
             if let Some(a) = find::node(tree, sol, "Accept/Reject") {
                 if let Some(id) = find::id(tree, a, "Accept") {
-                    hot.insert(id, Hot::Cmd(HudCommand::NotepadAccept));
+                    hot.insert(id, Hot::Notepad(true));
                 }
                 if let Some(id) = find::id(tree, a, "Reject") {
-                    hot.insert(id, Hot::Cmd(HudCommand::NotepadReject));
+                    hot.insert(id, Hot::Notepad(false));
                 }
             }
         }
@@ -264,16 +312,23 @@ impl Optic {
                 }
             }
         }
-        if let Some(t) = find::node(tree, page, "Torpedoes") {
-            o.tubes = Tubes::bind(tree, t, hot);
-            for (name, cmd) in [
-                ("Torp launch", HudCommand::Fire),
-                ("Mark", HudCommand::ToggleLock),
-                ("Periscope btn", HudCommand::TogglePeriscope),
-            ] {
-                if let Some(id) = find::id(tree, t, name) {
-                    hot.insert(id, Hot::Cmd(cmd));
-                }
+        // The torpedo panel: `Torpedoes` (OAE: `TorpedoesAttPer`, `TorpedoesUZO`, ...);
+        // GWX keeps the buttons beside the group, so they are looked up page-wide.
+        let torpedoes = find::children(tree, page)
+            .into_iter()
+            .find(|c| c.2.starts_with("torpedoes"))
+            .map(|c| c.0);
+        o.tubes = Tubes::bind(tree, torpedoes.unwrap_or(page), hot);
+        for (name, cmd) in [
+            ("Torp launch", HudCommand::Fire),
+            ("Mark", HudCommand::ToggleLock),
+            ("Periscope btn", HudCommand::TogglePeriscope),
+        ] {
+            let id = torpedoes
+                .and_then(|t| find::id(tree, t, name))
+                .or_else(|| f(name));
+            if let Some(id) = id {
+                hot.insert(id, Hot::Cmd(cmd));
             }
         }
         if let Some(id) = f("Rec manual") {
@@ -282,7 +337,10 @@ impl Optic {
         o
     }
 
-    fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel) {
+    fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel, sheet: Option<u8>) {
+        for &m in &self.markers {
+            state.set_visible(m, false);
+        }
         if let Some(c) = self.cover {
             state.set_visible(c, !model.periscope_raised);
         }
@@ -293,9 +351,14 @@ impl Optic {
         if let Some(z) = self.zoom {
             state.set_text(z, format!("X{}", trim_float(model.zoom)));
         }
-        for &m in &self.notepad_modes {
-            state.set_visible(m, false);
+        // The notepad: the solution rows, or one measuring sheet over them.
+        for (i, &m) in self.notepad_modes.iter().enumerate() {
+            state.set_visible(m, sheet == Some(i as u8));
         }
+        if let Some(p) = self.sol_params {
+            state.set_visible(p, sheet.is_none() || self.notepad_modes.is_empty());
+        }
+        self.update_sheets(ui, state, model);
         if let Some(e) = self.expert {
             state.set_visible(e, false);
         }
@@ -363,6 +426,55 @@ impl Optic {
             state.set_value(m, usize::from(tdc.is_some_and(|t| t.locked)));
         }
         self.tubes.update(state, model);
+    }
+}
+
+impl Optic {
+    /// The measuring sheets' readouts (range: stadimeter; angle on bow; speed).
+    fn update_sheets(&self, ui: &Ui, state: &mut UiState, model: &HudModel) {
+        let tdc = model.tdc.as_ref();
+        let ship = tdc
+            .and_then(|t| t.target_name.clone())
+            .unwrap_or("-".into());
+        let st = model.stadimeter.clone().unwrap_or_default();
+        let m = super::pages::string(ui, 2027);
+        let texts = [
+            Some(ship.clone()),
+            Some(st.mast.map_or("-".into(), |v| format!("{v:.1} {m}"))),
+            Some(st.angle.map_or("-".into(), |v| format!("{v:.1}"))),
+            Some(st.range.map_or("-".into(), |v| format!("{v:.0} {m}"))),
+            None,
+        ];
+        for (id, t) in self.sheet_range.iter().zip(texts) {
+            if let (Some(id), Some(t)) = (id, t) {
+                state.set_text(*id, t);
+            }
+        }
+        if let Some(g) = self.get_angle {
+            state.set_value(g, usize::from(st.measuring));
+        }
+        if let Some((needle, text)) = self.sheet_aob {
+            let aob = tdc.map_or(0.0, |t| t.angle_on_bow);
+            // The sheet's dial: 0 at the top, port to the left (Likely).
+            state.set_angle(needle, aob);
+            if let Some(t) = text {
+                state.set_text(t, tdc.map_or("-".into(), |t| aob_text(ui, t.angle_on_bow)));
+            }
+        }
+        let [ship_id, time_id, speed_id] = self.sheet_speed;
+        if let Some(id) = ship_id {
+            state.set_text(id, ship);
+        }
+        if let Some(id) = time_id {
+            let s = model.chronometer.max(0.0) as u32;
+            state.set_text(id, format!("{:02}:{:02}", s / 60, s % 60));
+        }
+        if let Some(id) = speed_id {
+            state.set_text(
+                id,
+                tdc.map_or("-".into(), |t| format!("{:.0} kn", t.target_speed)),
+            );
+        }
     }
 }
 
@@ -515,6 +627,12 @@ fn map_buttons(tree: &UiTree, page: NodeIndex, hot: &mut HashMap<ItemId, Hot>) {
 #[derive(Debug, Default)]
 pub(crate) struct NavMap {
     night: Option<ItemId>,
+    /// The item whose rectangle is the chart (the night filter covers exactly it).
+    pub chart: Option<NodeIndex>,
+    /// Full-width art along the bottom (the mods' map table edge) that the chart ends at.
+    pub table: Option<NodeIndex>,
+    /// The tool buttons (`Buttons` group), in file order.
+    pub tools: Vec<NodeIndex>,
 }
 
 /// The mission orders page.
@@ -532,8 +650,11 @@ pub(crate) struct StationView {
     optic: Option<Optic>,
     tdc: Option<Tdc>,
     attack_map: Option<AttackMap>,
-    nav: Option<NavMap>,
+    pub nav: Option<NavMap>,
     orders: Option<Orders>,
+    log: Option<CaptainLog>,
+    pub radio: Option<Radio>,
+    crew: Option<Crew>,
     /// Orders page: the briefing tab is shown (else the orders).
     pub briefing_tab: bool,
     pub briefing_button: Option<ItemId>,
@@ -559,17 +680,52 @@ impl StationView {
         for &p in &v.pages.clone() {
             let name = find::plain(find::name(tree, p));
             match name.as_str() {
-                "page attack periscope" | "page obs periscope" | "page uzo" | "page binocular" => {
+                "page attack periscope"
+                | "page obs periscope"
+                | "page night periscope"
+                | "page uzo"
+                | "page binocular" => {
                     v.optic = Some(Optic::bind(&ui.vfs, tree, p, hot));
                 }
                 "page tdc" => v.tdc = Some(Tdc::bind(tree, p, hot)),
                 "page attack map" => v.attack_map = Some(AttackMap::bind(tree, p, hot)),
                 "page navigation map" => {
                     map_buttons(tree, p, hot);
+                    let night = find::children(tree, p)
+                        .into_iter()
+                        .find(|c| c.2.ends_with("night filter"));
+                    let canvas = tree.canvas(p);
+                    let table = find::children(tree, p).into_iter().find(|&(n, _, _)| {
+                        tree.nodes[n].rect.is_some_and(|r| {
+                            r.w >= canvas.width * 0.9
+                                && r.y > canvas.height * 0.75
+                                && r.h < canvas.height * 0.25
+                        })
+                    });
                     v.nav = Some(NavMap {
-                        night: find::id(tree, p, "Night filter"),
+                        night: night.as_ref().map(|c| c.1),
+                        chart: night.map(|c| c.0),
+                        table: table.map(|c| c.0),
+                        tools: find::node(tree, p, "Buttons")
+                            .map(|b| {
+                                find::children(tree, b)
+                                    .into_iter()
+                                    .filter(|&(n, _, _)| {
+                                        matches!(
+                                            tree.layout.items[n].kind,
+                                            opensh_formats::menu::ItemKind::Button
+                                                | opensh_formats::menu::ItemKind::CheckBox
+                                        )
+                                    })
+                                    .map(|c| c.0)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
                     });
                 }
+                "page captain log" => v.log = Some(CaptainLog::bind(tree, p, hot)),
+                "page radio messages" => v.radio = Some(Radio::bind(tree, p, hot)),
+                "page barracks" => v.crew = Some(Crew::bind(ui, p)),
                 "page mission order" => {
                     v.orders = Some(Orders {
                         briefing: find::id(tree, p, "Briefing text"),
@@ -588,9 +744,18 @@ impl StationView {
         v
     }
 
-    pub fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel) {
+    pub fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel, ps: &PageState) {
         if let Some(o) = &self.optic {
-            o.update(ui, state, model);
+            o.update(ui, state, model, ps.sheet);
+        }
+        if let Some(l) = &self.log {
+            l.update(ui, state, model, ps.log_entry);
+        }
+        if let Some(r) = &self.radio {
+            r.update(state, model, ps.radio_open);
+        }
+        if let Some(c) = &self.crew {
+            c.update(ui, state, model);
         }
         if let Some(t) = &self.tdc {
             t.update(state, model);
@@ -630,6 +795,16 @@ impl StationView {
                 orders.states.join("||"),
             );
         }
+    }
+
+    /// The captain's log text item.
+    pub fn captains_text(&self) -> Option<NodeIndex> {
+        self.log.as_ref()?.text
+    }
+
+    /// The captain's log entry edit box.
+    pub fn captains_edit(&self) -> Option<ItemId> {
+        self.log.as_ref()?.edit
     }
 
     /// The opening of an optics page from the last draw's placed items.
