@@ -5,8 +5,7 @@
   files, local tool files, code defaults, tests or docs.
 - Variables (full table in `documentation/building.md`):
   `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`, `OPENSH_GAME`, `OPENSH_PROTECTED`,
-  `OPENSH_CONFIG`, `OPENSH_MODS`, `OPENSH_MOD_DOCS` (reserved by the proposed ADR 0020; not in
-  use until it is accepted)
+  `OPENSH_CONFIG`, `OPENSH_MODS`, `OPENSH_MOD_DOCS` (the audited mod-pack documentation, ADR 0020)
   (and the non-path `OPENSH_FORBIDDEN_NAMES`, `OPENSH_PROFILE`).
 - Scripts locate the repo from their own file (`Path(__file__)`, `git rev-parse --show-toplevel`)
   and Claude hooks use `$CLAUDE_PROJECT_DIR`.

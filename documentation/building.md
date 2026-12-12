@@ -25,6 +25,7 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 |----------|---------|
 | `OPENSH_DATA` | Data root for OpenSH (stock or a mod pack). |
 | `OPENSH_MODS` | Optional mod layers over the base root, bottom to top (path list: `;`-separated on Windows, `:` elsewhere); used only when neither `--data` nor `--mod` is given (`decisions/0019-data-profiles.md`). Read-only like the data. |
+| `OPENSH_MOD_DOCS` | Optional: the audited clean-room rewrites of the mod packs' documentation (`decisions/0020-audited-mod-pack-documentation.md`, register `notes/mod-docs/README.md`). Read-only; never copied into the repository. |
 | `OPENSH_PROFILE` | Optional: force the data profile (`stock`, `oae`, `gwx`, `unknown`) instead of detecting it (ADR 0019). |
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
 | `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |

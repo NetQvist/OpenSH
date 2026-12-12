@@ -1,7 +1,8 @@
 # 0020 — Audited clean-room rewrites of mod-pack documentation
 
-**Status:** Proposed (2026-12-12). Not in force: nothing may use the material until the user
-has voted to accept this record. Would amend 0005.
+**Status:** Accepted (2026-12-12, by the user's vote, after two audits that did not reject the
+documents: "they are the mod community's work and not the original creator's work").
+Amends 0005.
 
 **Context:** OpenSH runs the OAE and GWX mod packs. The packs change a lot of behaviour,
 values and interface, and their documentation describes what they change: features,
@@ -14,14 +15,15 @@ original's name removed. The rewrites have been reviewed several times, and a fi
 (2026-12-12) found no code, addresses, mechanics, layouts or forbidden names, with a short
 list of wording and privacy fixes for the user.
 
-**Decision (proposed):** The rewritten mod-pack documentation may be used as a reference for
+**Decision:** The rewritten mod-pack documentation may be used as a reference for
 how the mod packs behave, under these rules:
 
 1. **Voted and audited only.** A document may be used only when the user has voted it in and
    an audit is recorded for it. The register of approved documents (document, date of the
-   vote, audit date and result) lives in `notes/mod-docs/README.md` once the first vote is
-   held. A document not in the register does not exist for OpenSH; a document changed after
-   its audit needs a new audit.
+   vote, audit date and result, and a fingerprint of its files) lives in
+   `notes/mod-docs/README.md`; `tools/mod_docs_check.py` checks the fingerprints. A document
+   not in the register does not exist for OpenSH; a document changed after its audit needs a
+   new audit.
 2. **Where it is.** The set lives outside the repository, at the path in `OPENSH_MOD_DOCS`
    (`instructions/paths.md`). It is read-only like `assets/`: never written, moved or copied.
 3. **What it may be used for.** Mod behaviour and values: what a mod or option does, its
@@ -40,5 +42,5 @@ how the mod packs behave, under these rules:
 
 **Consequences:** Agents can implement the packs' features from their documented behaviour
 instead of guessing, and per-pack values get a documented source. The cost is a vote and an
-audit per document, and one more source to keep provenance for. Until this record is
-accepted, 0005's ban on mod-pack documentation stands unchanged.
+audit per document, and one more source to keep provenance for.
+Other community documentation (wikis, forums, format descriptions) stays banned by 0005.

@@ -12,9 +12,8 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
 - **All community documentation about the original, for now** (except ADR 0007): wikis, forum posts,
   third-party descriptions of the original's proprietary formats, and mod-pack
   documentation/readmes/tool manuals (they may describe executable patches, memory addresses
-  or hooking). The proposed exception for the audited clean-room rewrites of mod-pack
-  documentation (ADR 0020) is **not in force**: do not open or use that material until the
-  user has voted 0020 in and the document is in the approved register.
+  or hooking). Exception: the audited clean-room rewrites of mod-pack documentation (ADR 0020,
+  see "Audited mod-pack documentation" below).
 - **Recalled or searched knowledge about the original's proprietary formats or internals.**
   An AI model may "remember" community findings (format layouts, tool behaviour). Do not use
   that, and do not web-search the original's formats. Every fact about a proprietary format
@@ -64,3 +63,18 @@ Use of the user's original install: `instructions/original-install.md`.
 Every note in `notes/` states how the knowledge was obtained ("inspected 40 `.dat` files in
 stock/data/Objects", "observed in-game", "stock manual"). If unsure whether a source is
 allowed, don't use it — ask the user.
+
+## Audited mod-pack documentation (ADR 0020)
+- The clean-room rewrites of the OAE and GWX documentation at `$OPENSH_MOD_DOCS` may be read for
+  **how the mod packs behave**: features, options, settings, defaults, ranges, dates, which data
+  files a mod changes, player-visible effects and known limits.
+- Only documents in the register `notes/mod-docs/README.md` whose fingerprint still matches
+  (`python tools/mod_docs_check.py`). Anything else there is not approved.
+- Read-only; never copy their text or images into the repository; write our own notes in our
+  own words. Cite as "mod-pack documentation (clean-room rewrite, <document folder>)".
+- Never for the original's formats or internals: formats are learnt from the bytes only.
+- Precedence: data files first, then observation of the original; a mod document's values rank
+  above history and guesses for that mod's behaviour.
+- If a document holds anything this file forbids (code, addresses, patch or loader mechanics,
+  internals, format layouts, the original's name), stop, tell the user, and record nothing
+  from it.

@@ -24,4 +24,4 @@ new one. Name: `NNNN-short-title.md`.
 | 0017 | User-reviewed gameplay videos allowed as observation (amends 0005) | Accepted |
 | 0018 | Audio: cpal output, lewton Vorbis decoding, own real-time mixer | Accepted |
 | 0019 | Data layers and profiles: mods over a base, detecting the set, per-profile settings as the last resort (extends 0003) | Accepted |
-| 0020 | Audited clean-room rewrites of mod-pack documentation (would amend 0005) | Proposed (not in force) |
+| 0020 | Audited clean-room rewrites of mod-pack documentation (amends 0005) | Accepted |

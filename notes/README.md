@@ -12,3 +12,4 @@ and confidence (**Confirmed / Likely / Unknown**).
 | `data-layout.md` | Directory structure of the data root and the two mod packs. |
 | `formats/README.md` | Index of per-format notes. |
 | `history/README.md` | Real-world historical reference (ADR 0012), kept apart from knowledge of the original. |
+| `mod-docs/README.md` | Register of the approved, audited mod-pack documents (ADR 0020) with their fingerprints. |
