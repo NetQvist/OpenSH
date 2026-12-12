@@ -59,6 +59,20 @@ enum Command {
         #[arg(long)]
         png: Option<std::path::PathBuf>,
     },
+    /// Cut a rectangle out of a screenshot (PNG/JPG) and enlarge it (nearest neighbour), for
+    /// reading small details of observed screens. Needs no data root.
+    Crop {
+        /// Input image.
+        input: PathBuf,
+        /// Output PNG (outside the data folders).
+        output: PathBuf,
+        /// Rectangle `x,y,w,h` in input pixels.
+        #[arg(long, value_delimiter = ',')]
+        rect: Vec<u32>,
+        /// Enlargement factor.
+        #[arg(long, default_value_t = 2)]
+        scale: u32,
+    },
 }
 
 fn main() -> Result<()> {
@@ -67,6 +81,15 @@ fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
+    if let Command::Crop {
+        input,
+        output,
+        rect,
+        scale,
+    } = &cli.command
+    {
+        return crop(input, output, rect, *scale);
+    }
     let mut roots = cli.data;
     if roots.is_empty() {
         match std::env::var_os("OPENSH_DATA") {
@@ -81,6 +104,7 @@ fn main() -> Result<()> {
         Command::Records { path } => records(&vfs, &path),
         Command::Scene { path, full } => scene(&vfs, &path, full),
         Command::Tga { path, png } => tga_info(&vfs, &path, png.as_deref()),
+        Command::Crop { .. } => unreachable!("handled before the data root"),
     }
 }
 
@@ -247,5 +271,26 @@ fn tga_info(vfs: &Vfs, path: &str, png: Option<&std::path::Path>) -> Result<()> 
         rgba.save(out)?;
         println!("wrote {}", out.display());
     }
+    Ok(())
+}
+
+fn crop(input: &std::path::Path, output: &std::path::Path, rect: &[u32], scale: u32) -> Result<()> {
+    let &[x, y, w, h] = rect else {
+        bail!("--rect needs x,y,w,h");
+    };
+    let img = image::open(input)
+        .with_context(|| format!("reading {}", input.display()))?
+        .to_rgba8();
+    let part = image::imageops::crop_imm(&img, x, y, w, h).to_image();
+    let scale = scale.max(1);
+    let big = image::imageops::resize(
+        &part,
+        part.width() * scale,
+        part.height() * scale,
+        image::imageops::FilterType::Nearest,
+    );
+    big.save(output)
+        .with_context(|| format!("writing {}", output.display()))?;
+    println!("{}x{} -> {}", big.width(), big.height(), output.display());
     Ok(())
 }

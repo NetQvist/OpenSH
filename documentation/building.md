@@ -39,6 +39,7 @@ each set.
 ```
 cargo run -p opensh-inspect -- --data ../assets/stock files --ext dat --dir data/Sea
 cargo run -p opensh-inspect -- --data ../assets/stock scene <virtual path> --full
+cargo run -p opensh-inspect -- crop <screenshot.png> ../tools/local/crop.png --rect 50,330,480,170 --scale 2
 ```
 Subcommands: `files`, `ini`, `records`, `scene`, `tga` (`--help` for each). Run it through
 `cargo run`: the guard hook refuses other programs given a path below `assets/`.

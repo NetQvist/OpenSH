@@ -30,7 +30,7 @@ A crate depends only on crates in lower layers. `opensh-inspect` needs only laye
 | `opensh-ui` | lib, layer 4 | 2D interface from the original layout file (`ui.md`): item tree with per-page canvas (1024x768 / 1920x1080), ADR 0008 placement (centred screen pages, anchored HUD pieces), textures with mips and bitmap fonts, renderer-neutral draw list, CPU rasterizer (linear premultiplied, trilinear/bicubic), hover/click state and hit-testing; headless `page` example |
 | `opensh-app` | lib, layer 5 | shared application shell: logging setup, data roots (`--data` / `OPENSH_DATA`), screenshot writing (PNG/JPG), unit-to-scene import, renderer options from flags, F1 controls panel and overlay colours, the sea (wave grids on a worker thread or synchronous); the viewer uses it, the game switches over next |
 | `opensh-viewer` | bin | orbit and first-person cameras, F1 controls list, model search and swap; demo or data scene, headless `--screenshot` (PNG/JPG) or a winit window with orbit camera; plays model animation clips (`P`, `,`/`.`, `--anim`, `--anim-time`); the model at sea with wake, funnel smoke, fire and torpedo hits (`--ocean`, `--wake`, `--smoke`, `--fire`, `--hit`) |
-| `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `tga` (`--png` writes the decoded image) subcommands over the VFS |
+| `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `tga` (`--png` writes the decoded image) subcommands over the VFS; `crop` enlarges part of a screenshot (observation work, no data root) |
 | all others | lib / bin | planned |
 
 `opensh-formats` keeps the file-level model raw (ids, stored Euler angles, the original

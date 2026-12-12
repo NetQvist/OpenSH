@@ -205,19 +205,22 @@ impl CrewRules {
 }
 
 /// Crew slots per compartment and boat type (`[SUBMARINE0..3]`: II, VII, IX, XXI), indexed
-/// by compartment id. The **Type VII row is from the data**: the ordinary crew markers per
-/// compartment on the crew page of the menu layout (`notes/content/rules-crew.md`, "Crew
-/// places on the crew page"); every working compartment's count is an exact `[COMPARTMENT]`
-/// key. The layout has one template, read as the Type VII (Likely). *(guess: the other
-/// types, the stern torpedo room (no markers placed) and the damage-control team (1 + 8,
-/// observed on the crew screen); the data gives no per-type counts.)*
+/// by compartment id: **observed** on the original's crew screen (stock, one screenshot each
+/// of a Type IIA 1939, VIIB 1939, IXC 1943 and XXI; `notes/observed/crew-screen.md`). Each
+/// working compartment has one large seat for its leader (officer or petty officer) plus
+/// small places; the command room has the three officers' posts (CE, NO, WP) plus three
+/// places; radio/sonar has two operators; 0 = the screen shows no box. *(guess: the
+/// damage-control team (1 + 8, observed elsewhere on the crew screen, not on these shots);
+/// flak follows the boat's fit (VIIB 1939: 1, IXC 1943: 2), the per-date rule is not known;
+/// variants (VIIC vs VIIB, IXB vs IXC) may differ.)* The menu layout's crew page holds the
+/// largest arrangement as a template (`notes/content/rules-crew.md`).
 const CAPACITY: [[u32; COMPARTMENTS]; 4] = [
     // bridge, radio, command, diesel, electric, bow torp, bow qtrs, stern qtrs, stern torp,
     // deck gun, flak, damage control
-    [6, 2, 6, 8, 8, 7, 10, 5, 6, 3, 4, 9],
-    [4, 2, 3, 10, 10, 14, 16, 16, 6, 3, 6, 9],
-    [6, 2, 6, 10, 12, 15, 14, 7, 6, 3, 4, 9],
-    [6, 2, 6, 12, 12, 15, 15, 7, 6, 3, 4, 9],
+    [5, 2, 6, 7, 7, 11, 15, 7, 0, 0, 0, 9],
+    [5, 2, 6, 9, 9, 15, 17, 9, 7, 3, 1, 9],
+    [5, 2, 6, 9, 9, 15, 17, 13, 9, 3, 2, 9],
+    [5, 2, 6, 11, 11, 13, 17, 17, 0, 0, 0, 9],
 ];
 
 /// Roster type labels of the four `[SUBMARINEn]` sections when the data gives no version

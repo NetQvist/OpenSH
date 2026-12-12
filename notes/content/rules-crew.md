@@ -106,8 +106,8 @@ compartment with N slots use these thresholds" has exactly this shape. Read as c
 it fails: the bridge (id 0, 5 roster men) would need 15, the flak (id 10, 2-4 men) 14, and a
 tier-1 watch would start at None. Confidence: Likely (strong). The file order of the rows carries
 no meaning. Per-type slot counts are not in the config files; the crew page of the menu layout
-gives one template (next section), which OpenSH uses for the Type VII; the other types use a
-guessed table (`documentation/simulation.md`, "Crew").
+gives one template (next section); the per-type counts come from the observed crew screens
+(`notes/observed/crew-screen.md`, `documentation/simulation.md`, "Crew").
 
 ### Crew places on the crew page (menu layout, 2026-12-12)
 From `Menu/menu_1024_768.ini` (stock), page `Page barracks` (0x67), read from the bytes: each
@@ -131,15 +131,15 @@ same strings as the compartment ids above) and a box image; crew places are smal
 | flak | 6 | |
 | damage control team | – | none placed |
 
-Every working compartment's count (4, 2, 3, 10, 14, 3, 6) is an exact `NumberOfCrew` key of
-`[COMPARTMENT]`, which supports both readings (markers = slots, table keyed by slot count).
-A second series `0x67000110..0x6700011C` (13 items of the same kind: same image, crop and
-flags) sits offset beside the rows (one per box, three in the command room, three unplaced at
-`32,-10`); its role is **unknown** (an earlier reading as one "leader seat" per compartment is
-withdrawn: nothing in the bytes supports it). 14 ordinary markers sit at `0,0,0,0` (spares).
-The page has one template, not one per boat type; OpenSH reads it as the Type VII (Likely).
-Confidence: counts Confirmed from the bytes. The manual's 15 for the bow torpedo room is
-unexplained. What is compared with the intervals stays inferred
+The second series `0x67000110..0x6700011C` (13 items of the same kind) sits offset beside the
+rows, one per box and three in the command room: these are the **leader seats** (the large
+portrait seat of each compartment and the CE/NO/WP officer posts, observed on the crew screen,
+`notes/observed/crew-screen.md`); three sit unplaced at `32,-10`, 14 ordinary markers at
+`0,0,0,0` (spares). The page is one template holding the **largest arrangement** (diesel and
+electric 10, stern quarters 16 = the Type XXI; stern torpedo hidden); the game hides and moves
+places per boat type, which the layout does not record. Per-type counts are therefore taken
+from the observed crew screens. Confidence: counts Confirmed from the bytes; the template
+reading Likely (agrees with the four observed boats). What is compared with the intervals stays inferred
 (OpenSH: `QualEffect` for a man holding the compartment's qualification, else 1).
 
 **Compartment numbering (one numbering for rosters, `[SUBMARINEn]` and `[FATIGUE_COEF]`).**
@@ -209,9 +209,9 @@ is the damage-control team (GWX comment "repair station"). The unit of time is n
 - `[COMPARTMENT]` identical.
 
 ## Open questions
-- The slot count of each compartment for the Type II, IX and XXI, and of the stern torpedo
-  room and damage-control team (not placed in the crew-page template); what exactly is summed
-  and compared with `Interval1..3`.
+- The damage-control team's slots and the per-date flak places; type variants (VIIC, IXB,
+  IID) not observed; what exactly is summed and compared with `Interval1..3` (slot totals such
+  as 17 are above the largest `NumberOfCrew` key, 15).
 - Selection rule for crew tier 1/2/3 (missions give the player boat `CrewRating` 2-3 in stock,
   0-4 in GWX; OpenSH maps 0-1/2/3-4 to tiers 1/2/3, a guess) and meaning of `Rank=11/12` in
   rosters and `Renown` 11/101/1001.

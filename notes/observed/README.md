@@ -22,6 +22,7 @@ branding or third-party overlays visible.
 | `environment.md` | Day/dusk/night/dawn and underwater looks, sampled colours vs the environment colour tables. |
 | `time-compression.md` | Time compression limits and the original's problems above ×1024. |
 | `storm.md` | Heavy storm (user screenshots, install not recorded): sea state, rain, foam, haze. |
+| `crew-screen.md` | Crew screen per boat type (user screenshots): leader seats and crew places per compartment for the IIA, VIIB, IXC and XXI. |
 | `slice-measurements.md` | Black-box test sheet for the vertical slice: acceleration, turning, diving, torpedo, detection and sinking measurements. |
 | `video1-message-log.md` | Third-party video 1: message log transcript and wording patterns (partial). |
 | `video1-timings.md` | Third-party video 1: timings and detection ranges (very limited). |
