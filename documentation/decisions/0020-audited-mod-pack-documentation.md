@@ -8,7 +8,7 @@ Amends 0005.
 values and interface, and their documentation describes what they change: features,
 options, settings, tuning values, dates and known limits. 0005 forbids all community
 documentation, mod-pack documentation included, because some of it describes the original
-executable's code (patches, addresses, hooks). The source is the documentation that ships
+executable's code (patches, addresses, hooks). The source is the documentation bundled
 with the released OAE and GWX mod packs. The user has had that documentation rewritten
 into a separate set of clean-room Markdown files: behaviour, options and values only, with
 code, addresses, patch and loader mechanics, engine internals, binary-format layouts and the
