@@ -1678,6 +1678,7 @@ dependencies = [
  "opensh-formats",
  "opensh-sim",
  "opensh-vfs",
+ "opensh-world",
  "thiserror 2.0.21",
  "tracing",
 ]

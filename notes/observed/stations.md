@@ -22,6 +22,10 @@ and command room (3D, 19:25:34).
   mask is visibly low resolution, cells about 6–8 px on screen), no depth shading visible here.
 - A thin green **grid** of large squares with labels in grey at the square corners: AN93, AN94,
   AN95, AN96, AN97, AN98 (two columns × three rows visible; squares about 675×405 px on screen).
+  Re-measured 2026-12-12: the labels sit at the centres of the cells, not the corners: AN93 | AN94 in
+  the top row, AN95 | AN96 below, AN97 | AN98 at the bottom (Wilhelmshaven in AN98). The column
+  right of them (Kiel) has no label. Lines at x 78, 753, 1428 and y 282, 687, 1092; the use of
+  these lines is in `notes/content/naval-grid.md`.
 - Named places as dot plus blue text: Flensburg, Kiel, Hamburg, Wilhelmshaven. The own boat symbol (a small
   arrow in a ringed dot) sits at Wilhelmshaven, with a short line.
 - **Scale bar** lower left: 0–25–50–75–100–125 KM (about 470 px for 125 km, so roughly 3.8 px/km).

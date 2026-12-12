@@ -1,0 +1,423 @@
+//! A career patrol in the game (`documentation/game.md`, "Career patrols"): the career of
+//! `opensh_campaign::career` around a running campaign patrol. [`CareerRun`] rides on the
+//! [`super::PatrolStreamer`]: once per game second it feeds the boat's place, depth and the
+//! time to the patrol tracker (objectives, headquarters radio, entering the base), counts
+//! the ships sunk (tonnage and `RenownAwarded` from the unit cfg) and, when the boat is back
+//! in base, writes the report into the career, refits, saves and posts the end on the
+//! [`PatrolBoard`] that the window and tests read.
+//!
+//! Saves live in the user's settings folder ([`careers_dir`]), never in a data root.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result};
+use opensh_campaign::career::{
+    Career, CareerData, CareerEnd, Kill, KillKind, KillSide, PatrolEvent, PatrolPhase,
+    PatrolRecord, PatrolTracker,
+};
+use opensh_campaign::grid::GridSquare;
+use opensh_campaign::radio::{RadioSchedule, load_messages};
+use opensh_campaign::save;
+use opensh_campaign::time::CampaignTime;
+use opensh_core::coords::WorldPos;
+use opensh_formats::ini::{Comments, Ini};
+use opensh_sim::data::UnitCatalog;
+use opensh_sim::state::{ClassParams, ShipCategory, Side, UnitKind};
+use opensh_sim::{SimState, UnitId};
+use opensh_vfs::Vfs;
+
+/// Folder name of the career saves inside the settings folder.
+pub const CAREERS_FOLDER: &str = "careers";
+/// Game seconds between two career checks.
+pub const CHECK_INTERVAL: f64 = 1.0;
+
+/// The careers folder: `careers` next to the settings file (`crate::config::path`).
+pub fn careers_dir(config: Option<&Path>) -> Option<PathBuf> {
+    let settings = crate::config::path(config)?;
+    let dir = settings.parent().filter(|d| !d.as_os_str().is_empty())?;
+    Some(dir.join(CAREERS_FOLDER))
+}
+
+/// A new save file in `dir` for `career` (the captain and start date; a number is added
+/// when taken).
+pub fn new_save_path(dir: &Path, career: &Career) -> PathBuf {
+    let stem = save::file_stem(&career.captain, career.started);
+    let ext = save::SAVE_EXTENSION;
+    let mut p = dir.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while p.exists() {
+        p = dir.join(format!("{stem}-{n}.{ext}"));
+        n += 1;
+    }
+    p
+}
+
+/// Writes a career save (creating the folder).
+pub fn write_save(path: &Path, career: &Career) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    std::fs::write(path, save::to_text(career))
+        .with_context(|| format!("writing {}", path.display()))?;
+    tracing::info!("career saved to {}", path.display());
+    Ok(())
+}
+
+/// Reads a career save.
+pub fn read_save(path: &Path) -> Result<Career> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    save::from_text(&String::from_utf8_lossy(&bytes))
+        .with_context(|| format!("loading {}", path.display()))
+}
+
+/// How a patrol ended.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PatrolEnd {
+    /// The patrol's report.
+    pub record: PatrolRecord,
+    /// The career's save file (`None`: no careers folder).
+    pub save: Option<PathBuf>,
+    /// Set when the career is over.
+    pub career_over: Option<CareerEnd>,
+}
+
+/// What a career patrol shows: objectives, radio log, the goal, the end.
+#[derive(Debug, Clone, Default)]
+pub struct PatrolBoard {
+    /// Objective lines and whether each is done.
+    pub objectives: Vec<(String, bool)>,
+    /// Radio messages received (time, text), oldest first.
+    pub radio: Vec<(CampaignTime, String)>,
+    /// The patrol grid (the goal on the map).
+    pub goal: Option<GridSquare>,
+    /// Phase of the patrol.
+    pub phase: PatrolPhase,
+    /// Set when the boat is back in base.
+    pub ended: Option<PatrolEnd>,
+    /// Counts changes (pollers compare it).
+    pub revision: u64,
+}
+
+/// The board shared between the simulation thread and the window.
+pub type SharedBoard = Arc<Mutex<PatrolBoard>>;
+
+/// Unit cfg values for the report.
+#[derive(Debug, Clone, Copy, Default)]
+struct ClassFigures {
+    tonnage: f64,
+    renown: f64,
+}
+
+/// The career side of a running patrol.
+#[derive(Debug)]
+pub struct CareerRun {
+    data: Arc<CareerData>,
+    /// The career (as at the start of the patrol until it ends).
+    pub career: Career,
+    /// The patrol tracker.
+    pub tracker: PatrolTracker,
+    save: Option<PathBuf>,
+    board: SharedBoard,
+    next_check: f64,
+    counted: BTreeSet<UnitId>,
+    figures: HashMap<String, ClassFigures>,
+    /// The player's boat was seen (its loss ends the career).
+    had_player: bool,
+}
+
+impl CareerRun {
+    /// The run of `career`'s next patrol (`None` when the career has no orders), with the
+    /// headquarters messages in `lang`.
+    pub fn new(
+        vfs: &Vfs,
+        data: Arc<CareerData>,
+        career: Career,
+        save: Option<PathBuf>,
+        lang: &str,
+    ) -> Option<CareerRun> {
+        let orders = career.orders.clone()?;
+        let table = load_messages(vfs, lang);
+        let radio =
+            RadioSchedule::new(&table, orders.start, career.seed ^ u64::from(orders.number));
+        let tracker = PatrolTracker::new(orders, radio);
+        let board = Arc::new(Mutex::new(PatrolBoard {
+            objectives: tracker.objectives().to_vec(),
+            goal: tracker.square.clone(),
+            ..PatrolBoard::default()
+        }));
+        Some(CareerRun {
+            data,
+            career,
+            tracker,
+            save,
+            board,
+            next_check: 0.0,
+            counted: BTreeSet::new(),
+            figures: HashMap::new(),
+            had_player: false,
+        })
+    }
+
+    /// The board.
+    pub fn board(&self) -> SharedBoard {
+        Arc::clone(&self.board)
+    }
+
+    /// The save file.
+    pub fn save_path(&self) -> Option<&Path> {
+        self.save.as_deref()
+    }
+
+    fn figures(&mut self, vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> ClassFigures {
+        if let Some(f) = self.figures.get(class) {
+            return *f;
+        }
+        let f = catalog
+            .find(class)
+            .and_then(|e| vfs.read(&e.cfg).ok())
+            .map(|b| {
+                let ini = Ini::parse(&b, Comments::Inline);
+                let v = |k: &str| {
+                    ini.get("Unit", k)
+                        .and_then(|v| v.trim().replace(',', ".").parse::<f64>().ok())
+                        .unwrap_or(0.0)
+                };
+                ClassFigures {
+                    tonnage: v("Displacement"),
+                    renown: v("RenownAwarded"),
+                }
+            })
+            .unwrap_or_default();
+        self.figures.insert(class.to_string(), f);
+        f
+    }
+
+    /// Ships and boats sunk since the last call.
+    fn count_kills(&mut self, state: &SimState, vfs: &Vfs, catalog: &UnitCatalog, t: CampaignTime) {
+        for (i, u) in state.units.iter().enumerate() {
+            let id = UnitId(i as u32);
+            if u.alive
+                || u.removed
+                || u.player
+                || !matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
+                || self.counted.contains(&id)
+            {
+                continue;
+            }
+            self.counted.insert(id);
+            let class = state.class_of(id);
+            let kind = match class.category() {
+                ShipCategory::Merchant => KillKind::Merchant,
+                ShipCategory::Warship => KillKind::Warship,
+                ShipCategory::Submarine => KillKind::Submarine,
+                ShipCategory::Other => KillKind::Other,
+            };
+            let mut fig = self.figures(vfs, catalog, &class.name);
+            if fig.tonnage <= 0.0
+                && let ClassParams::Ship(p) = &class.params
+            {
+                fig.tonnage = p.mass / 1000.0;
+            }
+            let kill = Kill {
+                class: class.name.clone(),
+                name: u.name.clone(),
+                kind,
+                side: match u.side {
+                    Side::Neutral => KillSide::Neutral,
+                    Side::Allies => KillSide::Allied,
+                    Side::Axis => KillSide::Axis,
+                },
+                tonnage: fig.tonnage,
+                renown_awarded: fig.renown,
+                time: t,
+            };
+            tracing::info!(
+                "career: sunk {} ({}), {:.0} t, renown {:.0}",
+                kill.name,
+                kill.class,
+                kill.tonnage,
+                kill.renown(&self.data.rules)
+            );
+            self.tracker.add_kill(kill);
+        }
+    }
+
+    /// One check at simulation time `now` (patrol start = 0 s); returns what happened.
+    pub fn after_tick(
+        &mut self,
+        state: &SimState,
+        start: CampaignTime,
+        vfs: &Vfs,
+        catalog: &UnitCatalog,
+    ) -> Vec<PatrolEvent> {
+        let now = state.tick.seconds();
+        if now < self.next_check || self.tracker.phase == PatrolPhase::InBase {
+            return Vec::new();
+        }
+        self.next_check = now + CHECK_INTERVAL;
+        let t = start.plus_minutes(now / 60.0);
+        self.count_kills(state, vfs, catalog, t);
+        let player = state.player().filter(|p| state.units[p.index()].alive);
+        let Some(player) = player else {
+            if self.had_player {
+                self.end(t, 0.0, true);
+                return vec![PatrolEvent::EnteredBase];
+            }
+            return Vec::new();
+        };
+        self.had_player = true;
+        let body = &state.bodies[player.index()];
+        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+        let pos = origin.offset(body.position).wrapped().to_geo();
+        let periscope = match &state.class_of(player).params {
+            ClassParams::Submarine(p) => p.depths.periscope - p.depths.surface,
+            _ => 0.0,
+        };
+        let surfaced = opensh_sim::physics::SubmarineParams::surfaced(body);
+        let can_listen = surfaced || body.depth() <= periscope.max(0.0) + 1.0;
+        let events = self.tracker.update(t, pos, surfaced, can_listen);
+        if events.is_empty() {
+            return events;
+        }
+        for e in &events {
+            match e {
+                PatrolEvent::ReachedGrid(g) => tracing::info!("career: reached grid {g}"),
+                PatrolEvent::StationComplete(m) => tracing::info!("career: {m}"),
+                PatrolEvent::Radio(m) => tracing::info!("career: radio: {}", m.text),
+                PatrolEvent::EnteredBase => tracing::info!("career: entered the base"),
+            }
+        }
+        if self.tracker.phase == PatrolPhase::InBase {
+            let hull = state.damage.integrity(player);
+            self.end(t, hull, false);
+        } else {
+            self.post();
+        }
+        events
+    }
+
+    fn post(&self) {
+        if let Ok(mut b) = self.board.lock() {
+            b.objectives = self.tracker.objectives().to_vec();
+            b.radio = self.tracker.radio_log.clone();
+            b.phase = self.tracker.phase;
+            b.revision += 1;
+        }
+    }
+
+    /// Ends the patrol now (back in base, or `lost`): report, refit, next orders, save.
+    pub fn end(&mut self, t: CampaignTime, hull: f64, lost: bool) {
+        if self.tracker.ended.is_none() {
+            self.tracker.ended = Some(t);
+        }
+        self.tracker.phase = PatrolPhase::InBase;
+        let record = self
+            .data
+            .finish_patrol(&mut self.career, &self.tracker, t, hull, lost);
+        tracing::info!("career: patrol report\n{}", record.report());
+        if let Some(p) = &self.save
+            && let Err(e) = write_save(p, &self.career)
+        {
+            tracing::error!("{e:#}");
+        }
+        self.post();
+        if let Ok(mut b) = self.board.lock() {
+            b.ended = Some(PatrolEnd {
+                record,
+                save: self.save.clone(),
+                career_over: self.career.ended.clone(),
+            });
+            b.revision += 1;
+        }
+    }
+}
+
+/// What [`BoardReader::sync`] found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BoardSync {
+    /// Something changed (redraw the HUD).
+    pub changed: bool,
+    /// Radio messages new since the last sync (for the message log).
+    pub new_radio: Vec<String>,
+    /// The patrol ended (reported once).
+    pub ended: Option<PatrolEnd>,
+}
+
+/// Reads a [`PatrolBoard`] for the HUD: the orders page and the radio messages page.
+#[derive(Debug)]
+pub struct BoardReader {
+    board: SharedBoard,
+    revision: u64,
+    radio_seen: usize,
+    end_seen: bool,
+}
+
+impl BoardReader {
+    /// A reader of `board`.
+    pub fn new(board: SharedBoard) -> Self {
+        BoardReader {
+            board,
+            revision: u64::MAX,
+            radio_seen: 0,
+            end_seen: false,
+        }
+    }
+
+    /// The orders page of the patrol now: the orders line and the objectives with their
+    /// states (`Complete`, `Incomplete`).
+    pub fn orders(&self) -> opensh_ui::hud::OrdersModel {
+        let Ok(b) = self.board.lock() else {
+            return opensh_ui::hud::OrdersModel::default();
+        };
+        orders_of(&b)
+    }
+
+    /// Updates `orders` and appends new radio messages to `radio` when the board changed.
+    pub fn sync(
+        &mut self,
+        orders: &mut Option<opensh_ui::hud::OrdersModel>,
+        radio: &mut Vec<opensh_ui::hud::LogLine>,
+    ) -> BoardSync {
+        let mut out = BoardSync::default();
+        let Ok(b) = self.board.lock() else {
+            return out;
+        };
+        if b.revision == self.revision {
+            return out;
+        }
+        self.revision = b.revision;
+        out.changed = true;
+        *orders = Some(orders_of(&b));
+        for (t, text) in b.radio.iter().skip(self.radio_seen) {
+            let (_, _, _, h, m) = t.ymd_hm();
+            radio.push(opensh_ui::hud::LogLine {
+                time: (h as u8, m as u8),
+                role: String::new(),
+                text: text.clone(),
+            });
+            out.new_radio.push(text.clone());
+        }
+        self.radio_seen = b.radio.len();
+        if !self.end_seen && b.ended.is_some() {
+            self.end_seen = true;
+            out.ended = b.ended.clone();
+        }
+        out
+    }
+}
+
+/// The orders page of a board.
+pub fn orders_of(b: &PatrolBoard) -> opensh_ui::hud::OrdersModel {
+    let grid = b.goal.as_ref().map_or("-", |g| g.name.as_str());
+    opensh_ui::hud::OrdersModel {
+        briefing: format!("Mission Orders: Patrol grid {grid}"),
+        objectives: b.objectives.iter().map(|(t, _)| t.clone()).collect(),
+        states: b
+            .objectives
+            .iter()
+            .map(|(_, d)| if *d { "Complete" } else { "Incomplete" }.to_string())
+            .collect(),
+    }
+}

@@ -5,15 +5,19 @@
 //! starts, and the `--menu-script` syntax for scripted runs.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
+use opensh_campaign::career::{Career, CareerData};
 use opensh_formats::menu::ItemId;
 use opensh_sim::realism::{Preset, Realism, RealismSettings};
 use opensh_ui::Ui;
 use opensh_ui::draw::DrawList;
 use opensh_ui::missions::list_single_missions;
 use opensh_ui::placement::Viewport;
-use opensh_ui::screens::career::CareerLaunch;
+use opensh_ui::screens::career::{
+    CareerLaunch, CareerOffice, PatrolHistory, SavedCareer, careers_dir, set_careers_dir,
+};
 use opensh_ui::screens::frontend::MainMenu;
 use opensh_ui::screens::{Action, FrontEndData, Input, MissionLaunch, ScreenStack};
 use opensh_ui::settings::{RealismModel, Settings};
@@ -91,9 +95,68 @@ pub fn career_patrol(launch: &CareerLaunch) -> Result<crate::campaign::PatrolSta
     })
 }
 
-/// Loads a career launch: the campaign patrol from the base with the realism switches.
+/// The career of a launch: the saved one it continues, else a new one at the launch's
+/// flotilla entry (saved at once in the careers folder, so CONTINUE resumes at the start
+/// of this patrol). The realism switches of the launch apply.
+pub fn career_of(
+    data: &CareerData,
+    launch: &CareerLaunch,
+    seed: u64,
+) -> Result<(Career, Option<PathBuf>)> {
+    let realism = launch.realism.to_vec();
+    if let Some(path) = &launch.career {
+        let mut c = crate::campaign::career::read_save(path)?;
+        c.realism = realism;
+        return Ok((c, Some(path.clone())));
+    }
+    let captain = if launch.captain.trim().is_empty() {
+        "Captain"
+    } else {
+        launch.captain.trim()
+    };
+    let c = data
+        .new_career(
+            captain,
+            launch.start.flotilla,
+            launch.start.entry,
+            realism,
+            seed,
+        )
+        .ok_or_else(|| {
+            anyhow!(
+                "no career for flotilla {} entry {} (no base or patrol grid)",
+                launch.start.flotilla,
+                launch.start.entry
+            )
+        })?;
+    let path = careers_dir().map(|d| crate::campaign::career::new_save_path(&d, &c));
+    if let Some(p) = &path {
+        crate::campaign::career::write_save(p, &c)?;
+    }
+    Ok((c, path))
+}
+
+/// The patrol start of a career's next orders.
+pub fn patrol_of(career: &Career) -> Result<crate::campaign::PatrolStart> {
+    let o = career
+        .orders
+        .as_ref()
+        .ok_or_else(|| anyhow!("the career is over ({:?})", career.ended))?;
+    Ok(crate::campaign::PatrolStart {
+        time: o.start,
+        at: o.departure_geo(),
+        boat: o.class(),
+        radius_m: CAREER_RADIUS_M,
+        heading_deg: o.heading,
+    })
+}
+
+/// Loads a career launch: the career (new or saved), the campaign patrol of its next
+/// orders from the base with the realism switches, and the career run on the patrol.
 pub fn load_career(vfs: &Vfs, launch: &CareerLaunch, seed: u64) -> Result<Loaded> {
-    let start = career_patrol(launch)?;
+    let data = Arc::new(CareerData::load(vfs));
+    let (career, path) = career_of(&data, launch, seed)?;
+    let start = patrol_of(&career)?;
     tracing::info!(
         "career: flotilla {} entry {}, {} ({}) from {} at {:.3}N {:.3}E heading {:.0}, {}",
         launch.start.flotilla,
@@ -106,10 +169,19 @@ pub fn load_career(vfs: &Vfs, launch: &CareerLaunch, seed: u64) -> Result<Loaded
         start.heading_deg,
         start.time
     );
-    let (mut scenario, patrol) = crate::campaign::patrol_scenario(vfs, &start, seed)?;
+    let (mut scenario, mut patrol) = crate::campaign::patrol_scenario(vfs, &start, seed)?;
     scenario
         .state
         .set_realism(Realism::from_flags(launch.realism));
+    let lang = if launch.language.is_empty() {
+        "en"
+    } else {
+        &launch.language
+    };
+    match crate::campaign::career::CareerRun::new(vfs, data, career, path, lang) {
+        Some(run) => patrol.attach_career(run),
+        None => bail!("the career has no orders"),
+    }
     Ok(Loaded {
         scenario,
         own_weather: true,
@@ -231,6 +303,11 @@ impl FrontEnd {
         game_running: bool,
     ) -> Result<FrontEnd> {
         let vfs = Vfs::new(roots.iter().cloned()).context("opening data roots")?;
+        // The window sets the careers folder from its settings path; scripted runs and
+        // tests get one only from `OPENSH_CONFIG` (never the user's own folder by default).
+        if careers_dir().is_none() && std::env::var_os("OPENSH_CONFIG").is_some() {
+            set_careers_dir(crate::campaign::career::careers_dir(None));
+        }
         let lang = settings.languages.text.clone();
         let missions = list_single_missions(&vfs, &lang);
         tracing::info!(
@@ -263,6 +340,22 @@ impl FrontEnd {
         let mut data = std::mem::take(&mut self.stack.data);
         data.game_running = game_running;
         self.stack = ScreenStack::new(&mut self.ui, data, Box::new(MainMenu));
+        self.loading = None;
+    }
+
+    /// After a career patrol: the patrol report (`Page_patrolHist`, the last patrol
+    /// selected), whose Back opens the office (`Page career menu`, Back to the main menu).
+    /// Without a save (no careers folder) the main menu.
+    pub fn after_patrol(&mut self, save: Option<&Path>) {
+        let career = save.and_then(SavedCareer::read);
+        let mut data = std::mem::take(&mut self.stack.data);
+        data.game_running = false;
+        let root: Box<dyn opensh_ui::screens::Screen> = match career {
+            Some(c) if !c.patrols.is_empty() => Box::new(PatrolHistory::new(c, true)),
+            Some(c) => Box::new(CareerOffice::new(c, true)),
+            None => Box::new(MainMenu),
+        };
+        self.stack = ScreenStack::new(&mut self.ui, data, root);
         self.loading = None;
     }
 

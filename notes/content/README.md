@@ -34,6 +34,7 @@ provenance and checks.
 | `rules-crew.md` | Crew ranks, morale/fatigue, compartments, crew rosters. |
 | `rules-boats.md` | Boat types, prices, torpedoes, towers, guns, equipment upgrades. |
 | `rules-flotillas.md` | Flotillas, bases, start boats, patrol grids, torpedo supply. |
+| `naval-grid.md` | Where the naval grid squares lie (measured from the printed and in-game maps), numbering, pool squares at sea. |
 | `rules-damage-zones.md` | Damage zone table. |
 | `damage-page.md` | Damage page cfgs, art states, layout items, strings, boat equipment table. |
 | `rules-commands.md` | Command table and default key bindings. |

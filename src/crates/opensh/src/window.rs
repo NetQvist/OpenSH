@@ -173,6 +173,10 @@ struct Game {
     captains_log: Vec<String>,
     /// Radio messages (the reports sent), newest last.
     radio: Vec<opensh_ui::hud::LogLine>,
+    /// A career patrol's board (objectives, headquarters radio, the end of the patrol).
+    board: Option<crate::campaign::career::BoardReader>,
+    /// The career patrol ended (the shell then shows the report).
+    patrol_end: Option<crate::campaign::career::PatrolEnd>,
 }
 
 /// Game frame times for the exit report.
@@ -309,6 +313,12 @@ impl Game {
         }
         let compression = level_at_least(args.compression);
         let sea = SeaWorker::spawn(scenario.state.seed)?;
+        let board = loaded
+            .patrol
+            .as_ref()
+            .and_then(|p| p.board())
+            .map(crate::campaign::career::BoardReader::new);
+        let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
         let messages = Messages::load(vfs);
         let map = MapState::new(&info, Some(vfs), messages.clone());
@@ -383,6 +393,8 @@ impl Game {
             hud_pressed: false,
             captains_log: Vec::new(),
             radio: Vec::new(),
+            board,
+            patrol_end: None,
         };
         if let Some(name) = &args.station {
             match crate::game_hud::parse_station(name) {
@@ -1288,6 +1300,19 @@ impl Game {
             self.paused = p.paused;
             self.shown_ticks = (self.shown_ticks.1, Some(p.snapshot.tick));
             self.interp.push(p.snapshot, now);
+        }
+        if let Some(b) = self.board.as_mut() {
+            let s = b.sync(&mut self.orders, &mut self.radio);
+            self.hud_dirty |= s.changed;
+            if let Some(snap) = self.interp.latest() {
+                let tick = snap.tick;
+                for text in s.new_radio {
+                    self.log.push(tick, format!("Radio: {text}"));
+                }
+            }
+            if s.ended.is_some() {
+                self.patrol_end = s.ended;
+            }
         }
     }
 
@@ -2220,6 +2245,18 @@ impl Shell {
                     &mut run.surface,
                     self.sound.as_mut(),
                 )?;
+                // A career patrol back in base: the report, then the office.
+                if let Some(end) = game.patrol_end.take() {
+                    if let Some(g) = self.game.take() {
+                        self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
+                    }
+                    self.front()?.after_patrol(end.save.as_deref());
+                    if let Some(s) = self.sound.as_mut() {
+                        s.enter_menu();
+                    }
+                    self.renderer.set_overlay(None);
+                    self.mode = Mode::Menu;
+                }
             }
         }
         self.frames += 1;
@@ -2350,6 +2387,11 @@ pub fn run(args: &Args) -> Result<()> {
     let vfs = open_vfs(&args.data)?;
     let realism = crate::menu::realism_model(&vfs);
     let config = crate::config::path(args.config.as_deref());
+    opensh_ui::screens::career::set_careers_dir(
+        config
+            .as_deref()
+            .and_then(|p| crate::campaign::career::careers_dir(Some(p))),
+    );
     let settings = crate::config::load(config.as_deref(), &realism);
     let in_menu = args.starts_in_menu();
     // Direct starts read the scenario before the window opens (errors end the run).

@@ -1,0 +1,1001 @@
+//! A career (`documentation/campaign.md`, "Career patrols"): the state between patrols
+//! (date, flotilla, boat, crew, renown, patrol history, the next orders), the patrol cycle
+//! (orders to a grid, arrival, time on station, the order to return, entering the base)
+//! and what happens in base (report, renown, refit and re-arm, the next orders).
+//!
+//! Rules come from the data where it has them: `Flotilla.cfg` (bases, boats by date,
+//! patrol pools, torpedo supply; [`crate::flotilla`]) and `Basic.cfg` (`[RENOWN]` rewards
+//! and side multipliers, `[PLAYER_RENOWN]` rank levels, `[TIME]` days in base,
+//! `[SUBMARINE<n>]` boat names, crew complement and days in base, `[SUBMARINE_AMMO<n>]` the
+//! default torpedo load by year; `notes/content/rules-career.md`, `rules-boats.md`).
+//! Observed: the objectives "Reach grid" and "Patrol grid for 24 hours"
+//! (`notes/observed/stations.md`). *Ours*: how close to the base ends a patrol, that time
+//! on station adds up while inside the grid, the hour of departure.
+
+use opensh_core::coords::{GeoPos, WorldPos};
+use opensh_formats::ini::{Comments, Ini, Section};
+use opensh_vfs::Vfs;
+
+use crate::flotilla::{Flotilla, FlotillaTable, year_month, year_month_of};
+use crate::grid::GridSquare;
+use crate::radio::{RadioMessage, RadioSchedule};
+use crate::time::{CampaignTime, MINUTES_PER_DAY};
+
+/// Virtual path of the career rules.
+pub const BASIC_CFG: &str = "data/Cfg/Basic.cfg";
+/// Hours on station of the patrol objective (observed "Patrol grid AN47 for 24 hours").
+pub const STATION_HOURS: u32 = 24;
+/// A patrol ends when the boat comes within this distance of its base's departure point,
+/// surfaced, after it has been farther than twice the distance (map metres; *ours*).
+pub const BASE_RADIUS_M: f64 = 8_000.0;
+/// Hour of day (UTC) patrols leave the base (*ours*: the observed first patrol shows only
+/// the date).
+pub const DEPARTURE_HOUR: u32 = 8;
+/// The war ends in May 1945 whatever the start (`notes/manual/career.md`).
+pub const WAR_END: (i32, u32, u32) = (1945, 5, 8);
+/// Torpedo designations by `[TORPEDO_TYPE<n>]` index (the file's section comments).
+pub const TORPEDO_NAMES: [&str; 11] = [
+    "T I (G7a)",
+    "T I FaT I",
+    "T II (G7e)",
+    "T III (G7e)",
+    "T III FaT II",
+    "T IV (G7es)",
+    "T V (G7es)",
+    "T I LuT I",
+    "T III LuT II",
+    "T XI (G7es)",
+    "type 10",
+];
+
+/// The torpedo name of a type index.
+pub fn torpedo_name(t: usize) -> String {
+    TORPEDO_NAMES
+        .get(t)
+        .map_or_else(|| format!("type {t}"), |s| (*s).to_string())
+}
+
+/// Crew counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CrewCount {
+    /// Officers.
+    pub officers: u32,
+    /// Petty officers.
+    pub petty: u32,
+    /// Seamen.
+    pub seamen: u32,
+}
+
+/// A boat type of `Basic.cfg` `[SUBMARINE<n>]`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BoatType {
+    /// Version names (`IIA`, `IID`).
+    pub versions: Vec<String>,
+    /// Maximum crew.
+    pub crew_max: CrewCount,
+    /// Days in base between patrols.
+    pub days_in_base: Option<u32>,
+}
+
+/// The default torpedo load of one boat version by year (`[SUBMARINE_AMMO<n>]`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DefaultLoad {
+    /// Boat type and version.
+    pub boat: (usize, usize),
+    /// (year, torpedo type index of every tube and internal reload).
+    pub years: Vec<(i32, Vec<usize>)>,
+}
+
+/// The career rules of `Basic.cfg`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CareerRules {
+    /// `[RENOWN] RenownReachGridObjCompleted`.
+    pub reach_grid: f64,
+    /// `[RENOWN] RenownPatrolGridObjCompleted`.
+    pub patrol_grid: f64,
+    /// `[RENOWN] CompletedPatrol`.
+    pub completed_patrol: f64,
+    /// Kill multipliers by side: neutral, allied (the enemy), axis (own side).
+    pub side_multiplier: [f64; 3],
+    /// `[RENOWN] EndCampaign`: the career ends at or below this renown.
+    pub end_campaign: f64,
+    /// `[TIME] NbDaysInBase`.
+    pub days_in_base: u32,
+    /// `[PLAYER_RENOWN] RankLevel0..`: renown earned for each rank level.
+    pub rank_levels: Vec<f64>,
+    /// Boat types.
+    pub boats: Vec<BoatType>,
+    /// Default torpedo loads.
+    pub loads: Vec<DefaultLoad>,
+}
+
+impl Default for CareerRules {
+    /// The stock values (`rules-career.md`) for data without `Basic.cfg`.
+    fn default() -> Self {
+        CareerRules {
+            reach_grid: 500.0,
+            patrol_grid: 200.0,
+            completed_patrol: 100.0,
+            side_multiplier: [-1.0, 1.0, -10.0],
+            end_campaign: -5000.0,
+            days_in_base: 28,
+            rank_levels: vec![0.0, 5000.0, 15000.0, 25000.0],
+            boats: Vec::new(),
+            loads: Vec::new(),
+        }
+    }
+}
+
+fn first_value<'a>(s: &'a Section, key: &str) -> Option<&'a str> {
+    s.get(key)
+        .map(|v| v.split(';').next().unwrap_or(v).trim())
+        .filter(|v| !v.is_empty())
+}
+
+fn f(s: &Section, key: &str) -> Option<f64> {
+    first_value(s, key)?.parse().ok()
+}
+
+impl CareerRules {
+    /// Reads `Basic.cfg` (stock defaults for what is missing).
+    pub fn load(vfs: &Vfs) -> CareerRules {
+        match vfs.read(BASIC_CFG) {
+            Ok(b) => CareerRules::parse(&Ini::parse(&b, Comments::Inline)),
+            Err(e) => {
+                tracing::warn!(path = BASIC_CFG, %e, "career rules not read; stock values");
+                CareerRules::default()
+            }
+        }
+    }
+
+    /// From the parsed `Basic.cfg`.
+    pub fn parse(basic: &Ini) -> CareerRules {
+        let mut r = CareerRules::default();
+        if let Some(s) = basic.section("RENOWN") {
+            r.reach_grid = f(s, "RenownReachGridObjCompleted").unwrap_or(r.reach_grid);
+            r.patrol_grid = f(s, "RenownPatrolGridObjCompleted").unwrap_or(r.patrol_grid);
+            r.completed_patrol = f(s, "CompletedPatrol").unwrap_or(r.completed_patrol);
+            r.end_campaign = f(s, "EndCampaign").unwrap_or(r.end_campaign);
+            for (i, k) in ["NEUTRAL", "ALLIED", "AXIS"].iter().enumerate() {
+                r.side_multiplier[i] = f(s, k).unwrap_or(r.side_multiplier[i]);
+            }
+        }
+        if let Some(s) = basic.section("PLAYER_RENOWN") {
+            let levels: Vec<f64> = (0..16)
+                .map_while(|k| f(s, &format!("RankLevel{k}")))
+                .collect();
+            if !levels.is_empty() {
+                r.rank_levels = levels;
+            }
+        }
+        if let Some(d) = basic
+            .section("TIME")
+            .and_then(|s| f(s, "NbDaysInBase"))
+            .filter(|d| *d > 0.0)
+        {
+            r.days_in_base = d as u32;
+        }
+        r.boats = (0..16)
+            .map_while(|t| basic.section(&format!("SUBMARINE{t}")))
+            .map(|s| BoatType {
+                versions: (0..16)
+                    .map_while(|v| first_value(s, &format!("Name{v}")).map(str::to_string))
+                    .collect(),
+                crew_max: CrewCount {
+                    officers: f(s, "NrMaxOff").unwrap_or(0.0) as u32,
+                    petty: f(s, "NrMaxPO").unwrap_or(0.0) as u32,
+                    seamen: f(s, "NrMaxSeamen").unwrap_or(0.0) as u32,
+                },
+                days_in_base: f(s, "DaysSpentInBase")
+                    .filter(|d| *d > 0.0)
+                    .map(|d| d as u32),
+            })
+            .collect();
+        r.loads = (0..32)
+            .map_while(|n| basic.section(&format!("SUBMARINE_AMMO{n}")))
+            .map(default_load)
+            .collect();
+        r
+    }
+
+    /// The version name of a boat (`VIIC`), `?` when unknown.
+    pub fn boat_name(&self, boat: (usize, usize)) -> String {
+        self.boats
+            .get(boat.0)
+            .and_then(|b| b.versions.get(boat.1))
+            .cloned()
+            .unwrap_or_else(|| "?".into())
+    }
+
+    /// Days in base between patrols for a boat: the boat's `DaysSpentInBase`, else
+    /// `[TIME] NbDaysInBase`.
+    pub fn base_days(&self, boat: (usize, usize)) -> u32 {
+        self.boats
+            .get(boat.0)
+            .and_then(|b| b.days_in_base)
+            .unwrap_or(self.days_in_base)
+    }
+
+    /// The rank level (0 = the first) for renown earned over the career.
+    pub fn rank_level(&self, earned: f64) -> usize {
+        self.rank_levels
+            .iter()
+            .rposition(|&l| earned >= l)
+            .unwrap_or(0)
+    }
+
+    /// The default torpedo load of a boat in `year` (the latest year row at or before it,
+    /// else the first): torpedo type index → count.
+    pub fn default_load(&self, boat: (usize, usize), year: i32) -> Vec<(usize, u32)> {
+        let Some(load) = self.loads.iter().find(|l| l.boat == boat) else {
+            return Vec::new();
+        };
+        let row = load
+            .years
+            .iter()
+            .filter(|(y, _)| *y <= year)
+            .max_by_key(|(y, _)| *y)
+            .or_else(|| load.years.first());
+        let mut counts: Vec<(usize, u32)> = Vec::new();
+        for &t in row.map(|(_, t)| t.as_slice()).unwrap_or(&[]) {
+            match counts.iter_mut().find(|(k, _)| *k == t) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((t, 1)),
+            }
+        }
+        counts.sort_unstable();
+        counts
+    }
+}
+
+fn default_load(s: &Section) -> DefaultLoad {
+    let boat = (
+        f(s, "Type").unwrap_or(0.0) as usize,
+        f(s, "Version").unwrap_or(0.0) as usize,
+    );
+    let years = (0..16)
+        .filter_map(|y| {
+            let year = f(s, &format!("Year{y}"))? as i32;
+            let mut types = Vec::new();
+            for key in ["ForeTube", "AftTube", "ForeResIntern", "AftResIntern"] {
+                for i in 0..32 {
+                    match f(s, &format!("{key}{y}{i}")) {
+                        Some(t) if t >= 0.0 => types.push(t as usize),
+                        Some(_) => {}
+                        None => break,
+                    }
+                }
+            }
+            Some((year, types))
+        })
+        .collect();
+    DefaultLoad { boat, years }
+}
+
+/// The unit class of a version name: `VIIC/41` → `SSTypeVIIC`.
+pub fn class_of(version: &str) -> String {
+    format!(
+        "SSType{}",
+        version.split('/').next().unwrap_or(version).trim()
+    )
+}
+
+/// The orders of a patrol.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PatrolOrders {
+    /// Patrol number (1 = the first).
+    pub number: u32,
+    /// Departure time.
+    pub start: CampaignTime,
+    /// The patrol grid (`AN47`).
+    pub grid: String,
+    /// Menu string of the base.
+    pub base_string: u32,
+    /// The base name of the file.
+    pub base_name: String,
+    /// Departure point in mission metres (longitude, latitude axes).
+    pub departure: (f64, f64),
+    /// Departure heading (degrees).
+    pub heading: f64,
+    /// Boat type and version.
+    pub boat: (usize, usize),
+    /// The boat's version name.
+    pub boat_name: String,
+    /// Hours to patrol the grid.
+    pub station_hours: u32,
+}
+
+impl PatrolOrders {
+    /// The departure point.
+    pub fn departure_geo(&self) -> GeoPos {
+        WorldPos::from_mission(self.departure.0, self.departure.1, 0.0).to_geo()
+    }
+
+    /// The boat's unit class.
+    pub fn class(&self) -> String {
+        class_of(&self.boat_name)
+    }
+
+    /// The grid square (`None` for a grid the table cannot place).
+    pub fn square(&self) -> Option<GridSquare> {
+        GridSquare::parse(&self.grid)
+    }
+}
+
+/// What a ship sunk counts as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KillKind {
+    /// Merchant.
+    #[default]
+    Merchant,
+    /// Warship.
+    Warship,
+    /// Submarine.
+    Submarine,
+    /// Anything else.
+    Other,
+}
+
+/// The side of a kill, as the renown multipliers use it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KillSide {
+    /// Neutral.
+    Neutral,
+    /// The enemy ("allied").
+    #[default]
+    Allied,
+    /// Own side.
+    Axis,
+}
+
+/// A ship sunk on a patrol.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Kill {
+    /// Class name.
+    pub class: String,
+    /// Ship name.
+    pub name: String,
+    /// What it was.
+    pub kind: KillKind,
+    /// Side.
+    pub side: KillSide,
+    /// Tonnage (the unit cfg's `Displacement`).
+    pub tonnage: f64,
+    /// The unit cfg's `RenownAwarded`.
+    pub renown_awarded: f64,
+    /// When.
+    pub time: CampaignTime,
+}
+
+impl Kill {
+    /// Renown for the kill: `RenownAwarded` × the side multiplier.
+    pub fn renown(&self, rules: &CareerRules) -> f64 {
+        let i = match self.side {
+            KillSide::Neutral => 0,
+            KillSide::Allied => 1,
+            KillSide::Axis => 2,
+        };
+        self.renown_awarded * rules.side_multiplier[i]
+    }
+}
+
+/// Phase of a patrol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PatrolPhase {
+    /// On the way to the grid.
+    #[default]
+    Outbound,
+    /// Arrived; time on station runs while in the grid.
+    OnStation,
+    /// Ordered home.
+    Returning,
+    /// Back in base: the patrol is over.
+    InBase,
+}
+
+/// Something that happened on a patrol.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatrolEvent {
+    /// Arrived in the patrol grid.
+    ReachedGrid(String),
+    /// The time on station is done; headquarters orders the boat home.
+    StationComplete(String),
+    /// A headquarters radio message.
+    Radio(RadioMessage),
+    /// Entered the base: the patrol is over.
+    EnteredBase,
+}
+
+/// A patrol in progress: the orders, the objectives and their progress, the ships sunk.
+#[derive(Debug, Clone)]
+pub struct PatrolTracker {
+    /// The orders.
+    pub orders: PatrolOrders,
+    /// The grid square, if it can be placed.
+    pub square: Option<GridSquare>,
+    /// Phase.
+    pub phase: PatrolPhase,
+    /// When the grid was reached.
+    pub reached: Option<CampaignTime>,
+    /// Minutes spent in the grid so far.
+    pub station_minutes: i64,
+    /// When the time on station was done.
+    pub station_done: Option<CampaignTime>,
+    /// The boat has been away from the base.
+    pub left_base: bool,
+    /// Ships sunk.
+    pub kills: Vec<Kill>,
+    /// Radio messages received (time, sender, text), including headquarters' orders.
+    pub radio_log: Vec<(CampaignTime, String)>,
+    /// When the patrol ended.
+    pub ended: Option<CampaignTime>,
+    last: Option<CampaignTime>,
+    was_inside: bool,
+    radio: RadioSchedule,
+}
+
+impl PatrolTracker {
+    /// A patrol under `orders`, receiving the messages of `radio`.
+    pub fn new(orders: PatrolOrders, radio: RadioSchedule) -> Self {
+        PatrolTracker {
+            square: orders.square(),
+            orders,
+            phase: PatrolPhase::Outbound,
+            reached: None,
+            station_minutes: 0,
+            station_done: None,
+            left_base: false,
+            kills: Vec::new(),
+            radio_log: Vec::new(),
+            ended: None,
+            last: None,
+            was_inside: false,
+            radio,
+        }
+    }
+
+    /// The objective lines and whether each is done: reach the grid, patrol it.
+    pub fn objectives(&self) -> [(String, bool); 2] {
+        [
+            (
+                format!("Reach grid {}", self.orders.grid),
+                self.reached.is_some(),
+            ),
+            (
+                format!(
+                    "Patrol grid {} for {} hours",
+                    self.orders.grid, self.orders.station_hours
+                ),
+                self.station_done.is_some(),
+            ),
+        ]
+    }
+
+    /// Advances the patrol to `now` with the boat at `pos` (`surfaced`; `can_listen` for
+    /// the radio: surfaced or at periscope depth).
+    pub fn update(
+        &mut self,
+        now: CampaignTime,
+        pos: GeoPos,
+        surfaced: bool,
+        can_listen: bool,
+    ) -> Vec<PatrolEvent> {
+        let mut out = Vec::new();
+        if self.phase == PatrolPhase::InBase {
+            return out;
+        }
+        let dt = self.last.map_or(0, |l| now.minutes_since(l).max(0));
+        self.last = Some(now);
+        let inside = self.square.as_ref().is_some_and(|s| s.contains(pos));
+        if inside && self.reached.is_none() {
+            self.reached = Some(now);
+            self.phase = PatrolPhase::OnStation;
+            out.push(PatrolEvent::ReachedGrid(self.orders.grid.clone()));
+        }
+        if inside && self.was_inside && self.station_done.is_none() {
+            self.station_minutes += dt;
+            if self.station_minutes >= i64::from(self.orders.station_hours) * 60 {
+                self.station_done = Some(now);
+                self.phase = PatrolPhase::Returning;
+                let text = format!(
+                    "Patrol of grid {} complete. Return to {}.",
+                    self.orders.grid, self.orders.base_name
+                );
+                self.radio_log.push((now, text.clone()));
+                out.push(PatrolEvent::StationComplete(text));
+            }
+        }
+        self.was_inside = inside;
+        for m in self.radio.receive(now, can_listen) {
+            let line = match &m.sender {
+                Some(s) => format!("{s}: {}", m.text.replace('\n', " / ")),
+                None => m.text.replace('\n', " / "),
+            };
+            self.radio_log.push((now, line));
+            out.push(PatrolEvent::Radio(m));
+        }
+        let base = WorldPos::from_geo(self.orders.departure_geo());
+        let d = WorldPos::from_geo(pos).horizontal_distance(base);
+        if d > 2.0 * BASE_RADIUS_M {
+            self.left_base = true;
+        }
+        if self.left_base && surfaced && d <= BASE_RADIUS_M {
+            self.phase = PatrolPhase::InBase;
+            self.ended = Some(now);
+            out.push(PatrolEvent::EnteredBase);
+        }
+        out
+    }
+
+    /// Records a ship sunk.
+    pub fn add_kill(&mut self, kill: Kill) {
+        self.kills.push(kill);
+    }
+}
+
+/// One patrol of the history.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PatrolRecord {
+    /// Patrol number.
+    pub number: u32,
+    /// Departure.
+    pub start: CampaignTime,
+    /// Return.
+    pub end: CampaignTime,
+    /// The patrol grid.
+    pub grid: String,
+    /// Base name.
+    pub base: String,
+    /// The boat's version name.
+    pub boat: String,
+    /// Grid reached, grid patrolled.
+    pub objectives: (bool, bool),
+    /// Ships sunk.
+    pub kills: Vec<Kill>,
+    /// Renown earned.
+    pub renown: f64,
+    /// Hull integrity at the end, 0..1.
+    pub hull: f64,
+}
+
+impl PatrolRecord {
+    /// Merchants sunk and their tonnage.
+    pub fn merchants(&self) -> (usize, f64) {
+        self.sum(|k| k.kind == KillKind::Merchant)
+    }
+
+    /// Warships (submarines included) sunk and their tonnage.
+    pub fn warships(&self) -> (usize, f64) {
+        self.sum(|k| matches!(k.kind, KillKind::Warship | KillKind::Submarine))
+    }
+
+    fn sum(&self, pick: impl Fn(&Kill) -> bool) -> (usize, f64) {
+        self.kills
+            .iter()
+            .filter(|k| pick(k))
+            .fold((0, 0.0), |(n, t), k| (n + 1, t + k.tonnage))
+    }
+
+    /// The report text (one item per line).
+    pub fn report(&self) -> String {
+        let (mn, mt) = self.merchants();
+        let (wn, wt) = self.warships();
+        let mark = |b: bool| if b { "Complete" } else { "Incomplete" };
+        let mut s = format!(
+            "Patrol {}\nDeparture: {}\nReturn: {}\nBase: {}\nSubmarine: {}\n\
+             Reach grid {}: {}\nPatrol grid {}: {}\n\
+             Merchants sunk: {mn} ({mt:.0} t)\nWarships sunk: {wn} ({wt:.0} t)\n",
+            self.number,
+            self.start,
+            self.end,
+            self.base,
+            self.boat,
+            self.grid,
+            mark(self.objectives.0),
+            self.grid,
+            mark(self.objectives.1),
+        );
+        for k in &self.kills {
+            s.push_str(&format!("  {} ({}), {:.0} t\n", k.name, k.class, k.tonnage));
+        }
+        s.push_str(&format!(
+            "Hull integrity: {:.0} %\nRenown (per patrol): {:.2}",
+            self.hull * 100.0,
+            self.renown
+        ));
+        s
+    }
+}
+
+/// Why a career is over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CareerEnd {
+    /// The war is over (May 1945).
+    WarOver,
+    /// Renown fell to `[RENOWN] EndCampaign`.
+    Dismissed,
+    /// The boat was lost.
+    BoatLost,
+}
+
+/// The career state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Career {
+    /// Captain's name.
+    pub captain: String,
+    /// Flotilla index.
+    pub flotilla: usize,
+    /// Menu string of the flotilla name.
+    pub flotilla_string: u32,
+    /// When the career started.
+    pub started: CampaignTime,
+    /// The current date (in base: the next departure).
+    pub date: CampaignTime,
+    /// Boat type and version.
+    pub boat: (usize, usize),
+    /// The boat's version name.
+    pub boat_name: String,
+    /// Current renown.
+    pub renown: f64,
+    /// Renown earned over the career (the rank "score").
+    pub renown_earned: f64,
+    /// Player rank level (0 = the first; `[PLAYER_RENOWN] RankLevel<n>`).
+    pub rank: usize,
+    /// Crew.
+    pub crew: CrewCount,
+    /// Patrols done.
+    pub patrols: Vec<PatrolRecord>,
+    /// The next patrol's orders (`None` once the career is over).
+    pub orders: Option<PatrolOrders>,
+    /// Torpedo load for the next patrol: (type index, count).
+    pub torpedoes: Vec<(usize, u32)>,
+    /// Torpedo supply in base: (type index, min, max).
+    pub supply: Vec<(usize, u32, u32)>,
+    /// Realism switches.
+    pub realism: Vec<bool>,
+    /// Seed of the career's random draws.
+    pub seed: u64,
+    /// Set when the career is over.
+    pub ended: Option<CareerEnd>,
+}
+
+/// The data a career needs: flotillas and rules.
+#[derive(Debug, Clone, Default)]
+pub struct CareerData {
+    /// `Flotilla.cfg`.
+    pub flotillas: FlotillaTable,
+    /// `Basic.cfg`.
+    pub rules: CareerRules,
+}
+
+impl CareerData {
+    /// Reads both files.
+    pub fn load(vfs: &Vfs) -> CareerData {
+        CareerData {
+            flotillas: FlotillaTable::load(vfs),
+            rules: CareerRules::load(vfs),
+        }
+    }
+
+    fn flotilla(&self, f: usize) -> Option<&Flotilla> {
+        self.flotillas.get(f)
+    }
+
+    /// The orders of patrol `number` for flotilla `f` leaving at `start` in `boat`;
+    /// `None` when the flotilla has no base or no patrol grid that can be placed.
+    pub fn orders(
+        &self,
+        f: usize,
+        number: u32,
+        start: CampaignTime,
+        boat: (usize, usize),
+        seed: u64,
+    ) -> Option<PatrolOrders> {
+        let fl = self.flotilla(f)?;
+        let base = fl.base_at(year_month_of(start))?;
+        let grid = fl.patrol_grid(start, number.saturating_sub(1), seed)?;
+        Some(PatrolOrders {
+            number,
+            start,
+            grid,
+            base_string: base.string,
+            base_name: base.name.clone(),
+            departure: base.departure,
+            heading: base.heading,
+            boat,
+            boat_name: self.rules.boat_name(boat),
+            station_hours: STATION_HOURS,
+        })
+    }
+
+    /// The first departure of a career starting at the flotilla's dated entry `entry`.
+    fn departure(year: i32, month: u32) -> CampaignTime {
+        CampaignTime::from_ymd_hm(year, month, 1, DEPARTURE_HOUR, 0).unwrap_or_default()
+    }
+
+    /// A new career at flotilla `f`'s dated entry `entry`.
+    pub fn new_career(
+        &self,
+        captain: &str,
+        f: usize,
+        entry: usize,
+        realism: Vec<bool>,
+        seed: u64,
+    ) -> Option<Career> {
+        let fl = self.flotilla(f)?;
+        let e = fl.entries.get(entry)?;
+        let ym = e.from;
+        let (year, month) = (ym.div_euclid(12), ym.rem_euclid(12) as u32 + 1);
+        let start = Self::departure(year, month);
+        let orders = self.orders(f, 1, start, e.boat, seed)?;
+        let crew = self
+            .rules
+            .boats
+            .get(e.boat.0)
+            .map(|b| b.crew_max)
+            .unwrap_or_default();
+        Some(Career {
+            captain: captain.to_string(),
+            flotilla: f,
+            flotilla_string: fl.string,
+            started: start,
+            date: start,
+            boat: e.boat,
+            boat_name: self.rules.boat_name(e.boat),
+            renown: e.renown,
+            renown_earned: 0.0,
+            rank: self.rules.rank_level(0.0),
+            crew,
+            patrols: Vec::new(),
+            torpedoes: self.rules.default_load(e.boat, year),
+            supply: e.torpedoes.clone(),
+            orders: Some(orders),
+            realism,
+            seed,
+            ended: None,
+        })
+    }
+
+    /// Ends a patrol: the report and its renown, then the time in base (crew rest, refit
+    /// and re-arm), the flotilla's boat and base for the new date, and the next orders.
+    /// `hull` is the hull integrity at the end (0..1); `lost` ends the career.
+    pub fn finish_patrol(
+        &self,
+        career: &mut Career,
+        tracker: &PatrolTracker,
+        end: CampaignTime,
+        hull: f64,
+        lost: bool,
+    ) -> PatrolRecord {
+        let r = &self.rules;
+        let done = (tracker.reached.is_some(), tracker.station_done.is_some());
+        let mut renown: f64 = tracker.kills.iter().map(|k| k.renown(r)).sum();
+        if done.0 {
+            renown += r.reach_grid;
+        }
+        if done.1 {
+            renown += r.patrol_grid;
+        }
+        if !lost {
+            renown += r.completed_patrol;
+        }
+        let record = PatrolRecord {
+            number: tracker.orders.number,
+            start: tracker.orders.start,
+            end,
+            grid: tracker.orders.grid.clone(),
+            base: tracker.orders.base_name.clone(),
+            boat: tracker.orders.boat_name.clone(),
+            objectives: done,
+            kills: tracker.kills.clone(),
+            renown,
+            hull: hull.clamp(0.0, 1.0),
+        };
+        career.renown += renown;
+        career.renown_earned += renown.max(0.0);
+        career.rank = r.rank_level(career.renown_earned);
+        career.patrols.push(record.clone());
+        if lost {
+            career.ended = Some(CareerEnd::BoatLost);
+            career.orders = None;
+            return record;
+        }
+        if career.renown <= r.end_campaign {
+            career.ended = Some(CareerEnd::Dismissed);
+            career.orders = None;
+            return record;
+        }
+        // Time in base: the boat's days (the refit), from the day after the return.
+        let days = i64::from(r.base_days(career.boat).max(1));
+        let day0 = end.0.div_euclid(MINUTES_PER_DAY) + days;
+        let next = CampaignTime(day0 * MINUTES_PER_DAY + i64::from(DEPARTURE_HOUR) * 60);
+        career.date = next;
+        let (y, m, d, ..) = next.ymd_hm();
+        if (y, m, d) > WAR_END {
+            career.ended = Some(CareerEnd::WarOver);
+            career.orders = None;
+            return record;
+        }
+        // The flotilla's boat for the new date (a newer type or version replaces the
+        // boat; minimal re-equipment, no purchase).
+        if let Some(e) = self
+            .flotilla(career.flotilla)
+            .and_then(|f| f.entry_at(year_month(y, m)))
+        {
+            if e.boat > career.boat {
+                tracing::info!(
+                    "career: the flotilla re-equips with {}",
+                    r.boat_name(e.boat)
+                );
+                career.boat = e.boat;
+                career.boat_name = r.boat_name(e.boat);
+                if let Some(b) = r.boats.get(e.boat.0) {
+                    career.crew = b.crew_max;
+                }
+            }
+            career.supply = e.torpedoes.clone();
+        }
+        career.torpedoes = r.default_load(career.boat, y);
+        let number = career.patrols.len() as u32 + 1;
+        career.orders = self.orders(career.flotilla, number, next, career.boat, career.seed);
+        record
+    }
+}
+
+impl Career {
+    /// The rank level of the captain.
+    pub fn rank_level(&self, rules: &CareerRules) -> usize {
+        rules.rank_level(self.renown_earned)
+    }
+
+    /// Totals over the career: patrols, ships sunk, tonnage.
+    pub fn totals(&self) -> (usize, usize, f64) {
+        let ships = self.patrols.iter().map(|p| p.kills.len()).sum();
+        let tons = self
+            .patrols
+            .iter()
+            .flat_map(|p| p.kills.iter().map(|k| k.tonnage))
+            .sum();
+        (self.patrols.len(), ships, tons)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::flotilla::tests::table;
+    use crate::radio::parse_messages;
+
+    pub(crate) const BASIC: &str = "[RENOWN]\r\nRenownReachGridObjCompleted=500\r\n\
+        RenownPatrolGridObjCompleted=200\r\nCompletedPatrol=100\r\nNEUTRAL=-1\r\nALLIED=1\r\n\
+        AXIS=-10\r\nEndCampaign=-5000\r\n[PLAYER_RENOWN]\r\nRankLevel0=0\r\nRankLevel1=5000\r\n\
+        [TIME]\r\nNbDaysInBase=28\r\n[SUBMARINE0]\r\nName0=IIA\r\nName1=IID\r\nNrMaxOff=4\r\n\
+        NrMaxPO=9\r\nNrMaxSeamen=14\r\nDaysSpentInBase=28\r\n[SUBMARINE1]\r\nName0=VIIB\r\n\
+        Name1=VIIC\r\nNrMaxOff=5\r\nNrMaxPO=16\r\nNrMaxSeamen=30\r\n[SUBMARINE_AMMO0]; IIA\r\n\
+        Type=0\r\nVersion=0\r\nYear0=1939\r\nForeTube00=0;T1\r\nForeTube01=0\r\nForeTube02=0\r\n\
+        ForeResIntern00=0\r\nForeResIntern01=0\r\nYear1=1940\r\nForeTube10=2\r\nForeTube11=2\r\n\
+        ForeTube12=0\r\nForeResIntern10=2\r\nForeResIntern11=-1\r\n";
+
+    pub(crate) fn data() -> CareerData {
+        CareerData {
+            flotillas: table(),
+            rules: CareerRules::parse(&Ini::parse(BASIC.as_bytes(), Comments::Inline)),
+        }
+    }
+
+    #[test]
+    fn rules_parse() {
+        let r = data().rules;
+        assert_eq!(
+            (r.reach_grid, r.patrol_grid, r.completed_patrol),
+            (500.0, 200.0, 100.0)
+        );
+        assert_eq!(r.side_multiplier, [-1.0, 1.0, -10.0]);
+        assert_eq!(r.rank_levels, vec![0.0, 5000.0]);
+        assert_eq!(r.boat_name((1, 1)), "VIIC");
+        assert_eq!(r.base_days((0, 0)), 28);
+        assert_eq!(
+            r.boats[0].crew_max,
+            CrewCount {
+                officers: 4,
+                petty: 9,
+                seamen: 14
+            }
+        );
+        assert_eq!(r.default_load((0, 0), 1939), vec![(0, 5)]);
+        assert_eq!(r.default_load((0, 0), 1942), vec![(0, 1), (2, 3)]);
+        assert_eq!(r.rank_level(4999.0), 0);
+        assert_eq!(r.rank_level(5000.0), 1);
+        assert_eq!(class_of("VIIC/41"), "SSTypeVIIC");
+    }
+
+    #[test]
+    fn a_patrol_cycle() {
+        let d = data();
+        let mut c = d.new_career("Kapitan", 0, 0, vec![true; 3], 5).unwrap();
+        let o = c.orders.clone().unwrap();
+        assert_eq!(
+            (o.number, o.grid.as_str(), o.base_name.as_str()),
+            (1, "AN47", "Home")
+        );
+        assert_eq!(o.start.ymd_hm(), (1939, 9, 1, 8, 0));
+        assert_eq!((c.renown, c.boat_name.as_str()), (500.0, "IIA"));
+        let radio =
+            parse_messages(b"19390901\t1200\t19390905\t1200\t1\t100\t20\t@HQ@^...^Hello\r\n");
+        let mut t = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
+        let base = o.departure_geo();
+        let sq = o.square().unwrap();
+        let mut now = o.start;
+        // At the base at the start: nothing ends.
+        assert!(t.update(now, base, true, true).is_empty());
+        now = now.plus_minutes(26.0 * 60.0);
+        let ev = t.update(now, sq.centre(), true, true);
+        assert!(ev.contains(&PatrolEvent::ReachedGrid("AN47".into())));
+        assert!(ev.iter().any(|e| matches!(e, PatrolEvent::Radio(_))));
+        for _ in 0..24 {
+            now = now.plus_minutes(60.0);
+            t.update(now, sq.centre(), false, false);
+        }
+        assert_eq!(t.phase, PatrolPhase::Returning);
+        assert!(t.objectives().iter().all(|(_, d)| *d));
+        t.add_kill(Kill {
+            class: "NKLC".into(),
+            name: "SS Test".into(),
+            tonnage: 5000.0,
+            renown_awarded: 300.0,
+            ..Kill::default()
+        });
+        // Submerged at the base does not end the patrol; surfaced does.
+        now = now.plus_minutes(30.0 * 60.0);
+        assert!(t.update(now, base, false, true).is_empty());
+        assert_eq!(
+            t.update(now, base, true, true),
+            vec![PatrolEvent::EnteredBase]
+        );
+        let rec = d.finish_patrol(&mut c, &t, now, 0.9, false);
+        assert_eq!(rec.renown, 500.0 + 200.0 + 100.0 + 300.0);
+        assert_eq!(c.renown, 1600.0);
+        assert_eq!(rec.merchants(), (1, 5000.0));
+        assert!(rec.report().contains("Reach grid AN47: Complete"));
+        // 28 days in base; then the second patrol's orders.
+        let next = c.orders.clone().unwrap();
+        assert_eq!(next.number, 2);
+        assert_eq!(
+            next.start.0.div_euclid(MINUTES_PER_DAY) - now.0.div_euclid(MINUTES_PER_DAY),
+            28
+        );
+        assert_eq!(c.totals(), (1, 1, 5000.0));
+    }
+
+    #[test]
+    fn neutral_and_own_kills_cost_renown_and_end_careers() {
+        let d = data();
+        let mut c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
+        let o = c.orders.clone().unwrap();
+        let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+        t.add_kill(Kill {
+            side: KillSide::Axis,
+            renown_awarded: 600.0,
+            ..Kill::default()
+        });
+        let rec = d.finish_patrol(&mut c, &t, o.start.plus_minutes(600.0), 1.0, false);
+        assert_eq!(rec.renown, -6000.0 + 100.0);
+        assert_eq!(c.ended, Some(CareerEnd::Dismissed));
+        assert!(c.orders.is_none());
+    }
+
+    #[test]
+    fn the_flotilla_re_equips_by_date() {
+        let d = data();
+        let mut c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
+        let o = c.orders.clone().unwrap();
+        let t = PatrolTracker::new(o, RadioSchedule::default());
+        // A return in early 1941: the 1941-03 entry (VIIC) applies after 28 days.
+        let end = CampaignTime::parse("1941-02-20T12:00").unwrap();
+        d.finish_patrol(&mut c, &t, end, 1.0, false);
+        assert_eq!((c.boat, c.boat_name.as_str()), ((1, 1), "VIIC"));
+        let o = c.orders.unwrap();
+        assert_eq!((o.base_name.as_str(), o.grid.as_str()), ("Away", "BE55"));
+        assert_eq!(c.crew.seamen, 30);
+    }
+}

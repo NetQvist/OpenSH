@@ -9,6 +9,12 @@
 //! [`mission::spawn_group`] (as mission groups, [`SpawnGroup::to_mis_group`]), groups
 //! beyond 1.2× the radius (or gone from the campaign) are taken out with
 //! [`mission::remove_units`]. Everything is deterministic for the seed.
+//!
+//! A career patrol also carries a [`career::CareerRun`] (objectives, headquarters radio,
+//! ships sunk, the return to base, the report and the save), checked once per game second
+//! after the streaming.
+
+pub mod career;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -93,6 +99,7 @@ pub struct PatrolStreamer {
     next_update: f64,
     groups: BTreeMap<GroupKey, (String, Vec<UnitId>)>,
     stats: StreamStats,
+    career: Option<career::CareerRun>,
 }
 
 impl std::fmt::Debug for PatrolStreamer {
@@ -101,6 +108,7 @@ impl std::fmt::Debug for PatrolStreamer {
             .field("start", &self.start)
             .field("active", &self.groups.len())
             .field("stats", &self.stats)
+            .field("career", &self.career.is_some())
             .finish()
     }
 }
@@ -123,11 +131,40 @@ impl PatrolStreamer {
             .map(|(n, ids)| (n.as_str(), ids.as_slice()))
     }
 
-    /// Call after every tick: runs a streaming update when one is due.
+    /// Call after every tick: runs a streaming update when one is due, then the career
+    /// check.
     pub fn after_tick(&mut self, state: &mut SimState) {
         if state.tick.seconds() >= self.next_update {
             self.update(state);
         }
+        if let Some(run) = self.career.as_mut() {
+            run.after_tick(state, self.start.time, &self.vfs, &self.catalog);
+        }
+    }
+
+    /// Attaches the career of a career patrol.
+    pub fn attach_career(&mut self, run: career::CareerRun) {
+        self.career = Some(run);
+    }
+
+    /// The career run, if this is a career patrol.
+    pub fn career(&self) -> Option<&career::CareerRun> {
+        self.career.as_ref()
+    }
+
+    /// The career run, mutable.
+    pub fn career_mut(&mut self) -> Option<&mut career::CareerRun> {
+        self.career.as_mut()
+    }
+
+    /// The career patrol's board (objectives, radio, goal, end), if any.
+    pub fn board(&self) -> Option<career::SharedBoard> {
+        self.career.as_ref().map(career::CareerRun::board)
+    }
+
+    /// The patrol start.
+    pub fn start(&self) -> &PatrolStart {
+        &self.start
     }
 
     /// One streaming update around the player's boat now.
@@ -276,6 +313,7 @@ pub fn patrol_scenario(
         next_update: 0.0,
         groups: BTreeMap::new(),
         stats: StreamStats::default(),
+        career: None,
     };
     streamer.update(&mut scenario.state);
     scenario.report.spawned += streamer.stats.units_spawned;

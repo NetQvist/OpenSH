@@ -8,15 +8,24 @@
 //! first `NbStartingFlotilla` flotillas, their start entries with `Starting=Yes`, the boat
 //! of the entry (type and version names from `Basic.cfg` `[SUBMARINE<n>]`), the base in use
 //! in the start month with its departure point and heading, and the first grid of the
-//! month's patrol pool. Saved careers, the office and its screens (barracks, U-boat,
-//! logs), renown and the patrol objectives are not implemented.
+//! month's patrol pool.
+//!
+//! Saved careers (written by the game, `opensh_campaign::save`, in [`careers_dir`]):
+//! CONTINUE opens the newest career with orders in the office (`Page career menu`:
+//! calendar, captain, rank, renown, boat, flotilla; the wall map opens the next patrol's
+//! orders, the desk the patrol history `Page_patrolHist`); SAVED CAREER lists them
+//! (`Page LoadCareer`: load, delete). The barracks, U-boat and options screens of the office
+//! are not implemented.
+
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 
 use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::menu::ItemKind;
 use opensh_vfs::Vfs;
 
-use super::frontend::{Realism, profile_line, text_of};
-use super::{Action, Nav, Screen, ScreenCtx};
+use super::frontend::{MainMenu, Realism, profile_line, text_of};
+use super::{Action, Dialog, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::state::UiEvent;
 
@@ -106,10 +115,16 @@ impl CareerStart {
 /// A career launch: the start and the realism switches.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CareerLaunch {
-    /// The chosen start.
+    /// The chosen start (a new career), or the next orders of a saved one.
     pub start: CareerStart,
     /// Realism switches in effect.
     pub realism: [bool; crate::settings::REALISM_OPTIONS],
+    /// The save file of the career the patrol belongs to (`None`: a new career).
+    pub career: Option<PathBuf>,
+    /// The captain's name (the profile's) for a new career.
+    pub captain: String,
+    /// Text language (for the headquarters radio messages).
+    pub language: String,
 }
 
 /// The value before a `;` comment.
@@ -262,10 +277,16 @@ impl Screen for CareerMenu {
         };
         match text_of(cx, *id) {
             Some(strings::NEW) => Nav::Push(Box::new(NewCareer::default())),
-            Some(strings::CONTINUE) | Some(strings::SAVED) => {
-                cx.emit(Action::NotAvailable("saved careers"));
-                Nav::Stay
-            }
+            Some(strings::CONTINUE) => match careers_dir()
+                .and_then(|d| list_saved(&d).into_iter().find(|c| c.next.is_some()))
+            {
+                Some(c) => Nav::Push(Box::new(CareerOffice::new(c, false))),
+                None => {
+                    cx.emit(Action::NotAvailable("continue: no saved career"));
+                    Nav::Stay
+                }
+            },
+            Some(strings::SAVED) => Nav::Push(Box::new(LoadCareerPage::default())),
             _ => Nav::Stay,
         }
     }
@@ -428,7 +449,10 @@ impl Screen for NewCareer {
             }
             UiEvent::Clicked(id) if text_of(cx, id) == Some(strings::START) => {
                 match self.chosen() {
-                    Some(s) => Nav::Push(Box::new(PatrolStartPage { start: s.clone() })),
+                    Some(s) => Nav::Push(Box::new(PatrolStartPage {
+                        start: s.clone(),
+                        career: None,
+                    })),
                     None => {
                         cx.emit(Action::NotAvailable("career without flotilla data"));
                         Nav::Stay
@@ -445,6 +469,8 @@ impl Screen for NewCareer {
 pub struct PatrolStartPage {
     /// The start.
     pub start: CareerStart,
+    /// The saved career the patrol continues (`None`: a new career).
+    pub career: Option<PathBuf>,
 }
 
 impl PatrolStartPage {
@@ -506,11 +532,602 @@ impl Screen for PatrolStartPage {
                 cx.emit(Action::StartCareer(CareerLaunch {
                     start: self.start.clone(),
                     realism: cx.data.settings.realism,
+                    career: self.career.clone(),
+                    captain: cx.data.settings.profile.name.clone(),
+                    language: cx.data.settings.languages.text.clone(),
                 }));
                 Nav::Stay
             }
             _ => Nav::Stay,
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Saved careers and the office.
+
+/// Where the game keeps career saves (set by the game at start-up; `None`: no folder, saved
+/// careers are not offered).
+static CAREERS_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// Sets the careers folder.
+pub fn set_careers_dir(dir: Option<PathBuf>) {
+    if let Ok(mut d) = CAREERS_DIR.write() {
+        *d = dir;
+    }
+}
+
+/// The careers folder, if set.
+pub fn careers_dir() -> Option<PathBuf> {
+    CAREERS_DIR.read().ok().and_then(|d| d.clone())
+}
+
+/// Extension of career save files.
+pub const SAVE_EXTENSION: &str = "career";
+
+/// Menu strings of the office and the history pages.
+pub mod office_strings {
+    /// January (the other months follow).
+    pub const JANUARY: u32 = 691;
+    /// Sunday (the other days follow).
+    pub const SUNDAY: u32 = 1400;
+    /// Player ranks by level, `from;to` pairs (the first alternative is the rank).
+    pub const RANKS: u32 = 170;
+    /// Patrol %3d.
+    pub const PATROL_ROW: u32 = 95;
+    /// Patrol number, dates, locations, submarine, flotilla, emblem.
+    pub const PATROL_HEAD: u32 = 140;
+    /// Merchants and warships sunk.
+    pub const PATROL_SUNK: u32 = 141;
+    /// Crew experience, hull integrity, renown per patrol.
+    pub const PATROL_TAIL: u32 = 143;
+    /// Load Save.
+    pub const LOAD: u32 = 1716;
+    /// Delete Save.
+    pub const DELETE: u32 = 1715;
+    /// Are you sure?
+    pub const SURE: u32 = 59;
+}
+
+/// A patrol of a saved career (display fields).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SavedPatrol {
+    /// Number.
+    pub number: u32,
+    /// Departure (year, month, day).
+    pub start: (i32, u32, u32),
+    /// Return.
+    pub end: (i32, u32, u32),
+    /// Patrol grid.
+    pub grid: String,
+    /// Base.
+    pub base: String,
+    /// Boat.
+    pub boat: String,
+    /// Merchants sunk and tonnage.
+    pub merchants: (u32, f64),
+    /// Warships sunk and tonnage.
+    pub warships: (u32, f64),
+    /// Hull integrity 0..1.
+    pub hull: f64,
+    /// Renown of the patrol.
+    pub renown: f64,
+    /// Grid reached, grid patrolled.
+    pub objectives: (bool, bool),
+}
+
+/// A saved career as the screens show it (read from the save's `[career]`, `[orders]` and
+/// `[patrol <n>]` sections).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SavedCareer {
+    /// The save file.
+    pub path: PathBuf,
+    /// Captain.
+    pub captain: String,
+    /// Player rank level (0 = the first).
+    pub rank: usize,
+    /// Renown.
+    pub renown: f64,
+    /// Boat version name.
+    pub boat: String,
+    /// Menu string of the flotilla.
+    pub flotilla_string: u32,
+    /// Current date (year, month, day).
+    pub date: (i32, u32, u32),
+    /// Patrols done.
+    pub patrols: Vec<SavedPatrol>,
+    /// The next patrol's orders (`None`: the career is over).
+    pub next: Option<CareerStart>,
+    /// Why the career ended, if it did.
+    pub ended: String,
+}
+
+fn ymd(s: &str) -> Option<(i32, u32, u32)> {
+    let d = s.split('T').next()?;
+    let mut p = d.split('-');
+    Some((
+        p.next()?.parse().ok()?,
+        p.next()?.parse().ok()?,
+        p.next()?.parse().ok()?,
+    ))
+}
+
+impl SavedCareer {
+    /// Parses save text; `None` when it is not a career save.
+    pub fn parse(path: &Path, text: &str) -> Option<SavedCareer> {
+        let ini = Ini::parse_str(text, Comments::LineOnly);
+        let c = ini.section("career")?;
+        let n = |s: &Section, k: &str| s.get(k).and_then(|v| v.trim().parse::<f64>().ok());
+        let flotilla = n(c, "Flotilla").unwrap_or(0.0) as usize;
+        let renown = n(c, "Renown").unwrap_or(0.0);
+        let next = ini.section("orders").and_then(|o| {
+            let (year, month, _) = ymd(o.get("Start")?)?;
+            Some(CareerStart {
+                flotilla,
+                flotilla_string: n(c, "FlotillaString").unwrap_or(0.0) as u32,
+                entry: 0,
+                year,
+                month,
+                boat: o.get("BoatName")?.to_string(),
+                class: o.get("Class")?.to_string(),
+                base_string: n(o, "BaseString").unwrap_or(0.0) as u32,
+                base_name: o.get("BaseName").unwrap_or("").to_string(),
+                departure: (n(o, "DepartureLong")?, n(o, "DepartureLat")?),
+                heading: n(o, "Heading").unwrap_or(0.0),
+                grid: o.get("Grid").map(str::to_string),
+                renown,
+            })
+        });
+        let count = n(c, "Patrols").unwrap_or(0.0) as u32;
+        let patrols = (1..=count)
+            .filter_map(|k| {
+                let p = ini.section(&format!("patrol {k}"))?;
+                let mut sp = SavedPatrol {
+                    number: k,
+                    start: ymd(p.get("Start")?)?,
+                    end: ymd(p.get("End")?)?,
+                    grid: p.get("Grid").unwrap_or("").to_string(),
+                    base: p.get("Base").unwrap_or("").to_string(),
+                    boat: p.get("Boat").unwrap_or("").to_string(),
+                    hull: n(p, "Hull").unwrap_or(1.0),
+                    renown: n(p, "Renown").unwrap_or(0.0),
+                    objectives: p
+                        .get("Objectives")
+                        .and_then(|v| v.split_once(','))
+                        .map_or((false, false), |(a, b)| (a.trim() == "1", b.trim() == "1")),
+                    ..SavedPatrol::default()
+                };
+                for kill in (0..10_000).map_while(|i| p.get(&format!("Kill{i}"))) {
+                    let f: Vec<&str> = kill.split('|').collect();
+                    let tons = f.get(5).and_then(|t| t.parse::<f64>().ok()).unwrap_or(0.0);
+                    let slot = match f.get(3) {
+                        Some(&"merchant") => &mut sp.merchants,
+                        Some(&"warship") | Some(&"submarine") => &mut sp.warships,
+                        _ => continue,
+                    };
+                    slot.0 += 1;
+                    slot.1 += tons;
+                }
+                Some(sp)
+            })
+            .collect();
+        Some(SavedCareer {
+            path: path.to_path_buf(),
+            captain: c.get("Captain").unwrap_or("").to_string(),
+            rank: n(c, "RankLevel").unwrap_or(0.0) as usize,
+            renown,
+            boat: c.get("BoatName").unwrap_or("").to_string(),
+            flotilla_string: n(c, "FlotillaString").unwrap_or(0.0) as u32,
+            date: c.get("Date").and_then(ymd).unwrap_or((1939, 9, 1)),
+            patrols,
+            next,
+            ended: c.get("Ended").unwrap_or("").to_string(),
+        })
+    }
+
+    /// Reads a save file.
+    pub fn read(path: &Path) -> Option<SavedCareer> {
+        let bytes = std::fs::read(path).ok()?;
+        SavedCareer::parse(path, &String::from_utf8_lossy(&bytes))
+    }
+
+    /// One line for the list.
+    pub fn line(&self, cx: &ScreenCtx<'_>) -> String {
+        let (y, m, d) = self.date;
+        let mut s = format!(
+            "{} - {} - {} - {d:02}/{m:02}/{y} - {:.0}",
+            self.captain,
+            cx.string(self.flotilla_string),
+            self.boat,
+            self.renown
+        );
+        if !self.ended.is_empty() {
+            s.push_str(&format!(" ({})", self.ended));
+        }
+        s
+    }
+}
+
+/// The saves in `dir`, newest first.
+pub fn list_saved(dir: &Path) -> Vec<SavedCareer> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(std::time::SystemTime, SavedCareer)> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case(SAVE_EXTENSION))
+        })
+        .filter_map(|p| {
+            let t = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
+            Some((t, SavedCareer::read(&p)?))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
+    found.into_iter().map(|(_, c)| c).collect()
+}
+
+/// Day of the week, 0 = Sunday.
+fn weekday(y: i32, m: u32, d: u32) -> u32 {
+    // Sakamoto's method.
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if m < 3 { y - 1 } else { y };
+    ((y + y / 4 - y / 100 + y / 400 + T[(m as usize).clamp(1, 12) - 1] + d as i32).rem_euclid(7))
+        as u32
+}
+
+/// The rank name of a level (menu strings 170.. first alternative).
+fn rank_name(cx: &ScreenCtx<'_>, level: usize) -> String {
+    cx.string(office_strings::RANKS + level.min(4) as u32)
+}
+
+/// The office (`Page career menu`): calendar, the captain's file, and the objects that
+/// open the career screens.
+#[derive(Debug)]
+pub struct CareerOffice {
+    /// The career.
+    pub career: SavedCareer,
+    /// The office is the bottom screen (opened by the game after a patrol): Back goes to
+    /// the main menu.
+    pub root: bool,
+}
+
+impl CareerOffice {
+    /// The office of `career`.
+    pub fn new(career: SavedCareer, root: bool) -> Self {
+        CareerOffice { career, root }
+    }
+}
+
+impl Screen for CareerOffice {
+    fn name(&self) -> &'static str {
+        "career office"
+    }
+
+    fn pages(&self) -> Vec<&'static str> {
+        vec!["career menu"]
+    }
+
+    fn enter(&mut self, cx: &mut ScreenCtx<'_>, again: bool) {
+        if again && let Some(c) = SavedCareer::read(&self.career.path) {
+            self.career = c;
+        }
+        let c = &self.career;
+        let (y, m, d) = c.date;
+        let set = |cx: &mut ScreenCtx<'_>, name: &str, text: String| {
+            let id = cx.items_named(name).first().copied();
+            cx.set_text(id, text);
+        };
+        set(cx, "Year", y.to_string());
+        set(cx, "Data", d.to_string());
+        let month = cx.string(office_strings::JANUARY + m.clamp(1, 12) - 1);
+        set(cx, "Month", month);
+        let day = cx.string(office_strings::SUNDAY + weekday(y, m, d));
+        set(cx, "DataOfWeek", day);
+        let desc = format!(
+            "{}|{}|{}|{}|{}|{:.2}|{}|{}|{}|{}",
+            cx.string(strings::CAPTAIN),
+            c.captain,
+            "PLAYER'S RANK",
+            rank_name(cx, c.rank),
+            cx.string(49),
+            c.renown,
+            cx.string(51),
+            c.boat,
+            "FLOTILLA",
+            cx.string(c.flotilla_string),
+        );
+        set(cx, "Desc", desc);
+    }
+
+    fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
+        let UiEvent::Clicked(id) = *event else {
+            return Nav::Stay;
+        };
+        let named = |cx: &ScreenCtx<'_>, n: &str| cx.items_named(n).contains(&id);
+        if named(cx, "Mission") {
+            return match &self.career.next {
+                Some(start) => Nav::Push(Box::new(PatrolStartPage {
+                    start: start.clone(),
+                    career: Some(self.career.path.clone()),
+                })),
+                None => {
+                    cx.emit(Action::NotAvailable("patrol: the career is over"));
+                    Nav::Stay
+                }
+            };
+        }
+        if named(cx, "Logs") {
+            return Nav::Push(Box::new(PatrolHistory::new(self.career.clone(), false)));
+        }
+        if named(cx, "Crew") || named(cx, "UBoat") || named(cx, "Options") {
+            cx.emit(Action::NotAvailable("office: barracks, U-boat and options"));
+        }
+        Nav::Stay
+    }
+
+    fn back(&mut self, _cx: &mut ScreenCtx<'_>) -> Nav {
+        if self.root {
+            Nav::Replace(Box::new(MainMenu))
+        } else {
+            Nav::Pop
+        }
+    }
+}
+
+/// Patrol history (`Page_patrolHist`): the patrols and the selected one's report. Opened
+/// by the game after a patrol (`office_after`: Back then opens the office).
+#[derive(Debug)]
+pub struct PatrolHistory {
+    career: SavedCareer,
+    office_after: bool,
+    selected: usize,
+}
+
+impl PatrolHistory {
+    /// The history of `career`, the last patrol selected.
+    pub fn new(career: SavedCareer, office_after: bool) -> Self {
+        let selected = career.patrols.len().saturating_sub(1);
+        PatrolHistory {
+            career,
+            office_after,
+            selected,
+        }
+    }
+
+    /// The report text of patrol `i` from the data's templates.
+    fn report(cx: &ScreenCtx<'_>, c: &SavedCareer, i: usize) -> String {
+        let Some(p) = c.patrols.get(i) else {
+            return String::new();
+        };
+        let head = cx.ui.strings.get(office_strings::PATROL_HEAD).unwrap_or("");
+        let sunk = cx.ui.strings.get(office_strings::PATROL_SUNK).unwrap_or("");
+        let tail = cx.ui.strings.get(office_strings::PATROL_TAIL).unwrap_or("");
+        let flotilla = cx.string(c.flotilla_string);
+        let mut args: Vec<Arg> = vec![
+            Arg::from(p.number as i64),
+            Arg::from(p.start.2 as i64),
+            Arg::from(p.start.1 as i64),
+            Arg::from(p.start.0 as i64),
+            Arg::from(&p.base),
+            Arg::from(p.end.2 as i64),
+            Arg::from(p.end.1 as i64),
+            Arg::from(p.end.0 as i64),
+            Arg::from(&p.base),
+            Arg::from(&p.boat),
+            Arg::from(&flotilla),
+            Arg::from("-"),
+        ];
+        let mut text = format(head, &args);
+        args = vec![
+            Arg::from(i64::from(p.merchants.0)),
+            Arg::from(p.merchants.1),
+            Arg::from(i64::from(p.warships.0)),
+            Arg::from(p.warships.1),
+        ];
+        // The warship classes are not counted yet.
+        args.extend(std::iter::repeat_n(Arg::from(0i64), 14));
+        text.push_str(&format(sunk, &args));
+        text.push_str(&format(
+            tail,
+            &[
+                Arg::from(0i64),
+                Arg::from(p.hull * 100.0),
+                Arg::from(p.renown),
+            ],
+        ));
+        let mark = |b: bool| {
+            if b { cx.string(4221) } else { cx.string(4220) }
+        };
+        text.push_str(&format!(
+            "|Reach grid {}: {}|Patrol grid {}: {}",
+            p.grid,
+            mark(p.objectives.0),
+            p.grid,
+            mark(p.objectives.1)
+        ));
+        text
+    }
+
+    fn show(&self, cx: &mut ScreenCtx<'_>) {
+        let text = Self::report(cx, &self.career, self.selected);
+        let id = cx.items_named("Hist").first().copied();
+        cx.set_text(id, text);
+        if let Some(i) = id {
+            cx.state.set_scroll(i, 0);
+        }
+    }
+}
+
+impl Screen for PatrolHistory {
+    fn name(&self) -> &'static str {
+        "patrol history"
+    }
+
+    fn pages(&self) -> Vec<&'static str> {
+        vec!["Page_patrolHist"]
+    }
+
+    fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
+        let template = cx.string(office_strings::PATROL_ROW);
+        let rows: Vec<String> = self
+            .career
+            .patrols
+            .iter()
+            .map(|p| {
+                format(&template, &[Arg::from(i64::from(p.number))])
+                    .trim()
+                    .to_string()
+            })
+            .collect();
+        if let Some(list) = cx.items_named("Patrols").first().copied() {
+            let n = rows.len();
+            cx.state.set_rows(list, rows);
+            cx.state
+                .select_row(list, (n > 0).then_some(self.selected), 1);
+        }
+        // "View Captain's Log" is not implemented.
+        let log = cx.item_by_text(34, Some(ItemKind::Button));
+        cx.show(log, false);
+        self.show(cx);
+    }
+
+    fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
+        if let UiEvent::Selected { item, row } = *event
+            && cx.items_named("Patrols").contains(&item)
+        {
+            self.selected = row.min(self.career.patrols.len().saturating_sub(1));
+            self.show(cx);
+        }
+        Nav::Stay
+    }
+
+    fn back(&mut self, _cx: &mut ScreenCtx<'_>) -> Nav {
+        if self.office_after {
+            Nav::Replace(Box::new(CareerOffice::new(self.career.clone(), true)))
+        } else {
+            Nav::Pop
+        }
+    }
+}
+
+/// SAVED CAREER (`Page LoadCareer`): the saves, their summary, load and delete.
+#[derive(Debug, Default)]
+pub struct LoadCareerPage {
+    saves: Vec<SavedCareer>,
+    selected: usize,
+}
+
+impl LoadCareerPage {
+    fn list(&mut self, cx: &mut ScreenCtx<'_>) {
+        self.saves = careers_dir().map(|d| list_saved(&d)).unwrap_or_default();
+        self.selected = self.selected.min(self.saves.len().saturating_sub(1));
+        let rows = self.saves.iter().map(|c| c.line(cx)).collect();
+        if let Some(list) = cx.items_named("ListCareer").first().copied() {
+            cx.state.set_rows(list, rows);
+            cx.state
+                .select_row(list, (!self.saves.is_empty()).then_some(self.selected), 1);
+        }
+        self.show(cx);
+    }
+
+    fn show(&self, cx: &mut ScreenCtx<'_>) {
+        let text = match self.saves.get(self.selected) {
+            Some(c) => {
+                let (y, m, d) = c.date;
+                let mut t = format!(
+                    "{}: {} {}|{} {:.2}|{}|{}|{d:02}/{m:02}/{y}",
+                    cx.string(strings::CAPTAIN),
+                    rank_name(cx, c.rank),
+                    c.captain,
+                    cx.string(49),
+                    c.renown,
+                    cx.string(c.flotilla_string),
+                    c.boat,
+                );
+                for p in &c.patrols {
+                    t.push_str(&format!(
+                        "|Patrol {}: {} - {}/{}, {} ships, {:.0} t, renown {:.0}",
+                        p.number,
+                        p.grid,
+                        p.end.1,
+                        p.end.0,
+                        p.merchants.0 + p.warships.0,
+                        p.merchants.1 + p.warships.1,
+                        p.renown
+                    ));
+                }
+                if let Some(n) = &c.next {
+                    t.push_str(&format!(
+                        "|Next patrol: grid {} from {}",
+                        n.grid.as_deref().unwrap_or("-"),
+                        n.base_name
+                    ));
+                }
+                t
+            }
+            None => String::new(),
+        };
+        let id = cx.items_named("InfoCareers").first().copied();
+        cx.set_text(id, text);
+    }
+}
+
+impl Screen for LoadCareerPage {
+    fn name(&self) -> &'static str {
+        "load career"
+    }
+
+    fn pages(&self) -> Vec<&'static str> {
+        vec!["Page LoadCareer"]
+    }
+
+    fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
+        // View Awards and View Captain's Log are not implemented.
+        for t in [1713, 34] {
+            let b = cx.item_by_text(t, Some(ItemKind::Button));
+            cx.show(b, false);
+        }
+        self.list(cx);
+    }
+
+    fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
+        match *event {
+            UiEvent::Selected { item, row } if cx.items_named("ListCareer").contains(&item) => {
+                self.selected = row.min(self.saves.len().saturating_sub(1));
+                self.show(cx);
+                Nav::Stay
+            }
+            UiEvent::Clicked(id) => match text_of(cx, id) {
+                Some(office_strings::LOAD) => match self.saves.get(self.selected) {
+                    Some(c) => Nav::Push(Box::new(CareerOffice::new(c.clone(), false))),
+                    None => Nav::Stay,
+                },
+                Some(office_strings::DELETE) if !self.saves.is_empty() => Nav::Ask(Dialog {
+                    tag: "delete career",
+                    title: cx.string(office_strings::DELETE),
+                    text: cx.string(office_strings::SURE),
+                    buttons: vec!["Yes".into(), "No".into()],
+                }),
+                _ => Nav::Stay,
+            },
+            _ => Nav::Stay,
+        }
+    }
+
+    fn dialog(&mut self, cx: &mut ScreenCtx<'_>, tag: &'static str, button: usize) -> Nav {
+        if tag == "delete career"
+            && button == 0
+            && let Some(c) = self.saves.get(self.selected)
+        {
+            if let Err(e) = std::fs::remove_file(&c.path) {
+                tracing::warn!("deleting {}: {e}", c.path.display());
+            }
+            self.list(cx);
+        }
+        Nav::Stay
     }
 }
 
@@ -556,5 +1173,41 @@ mod tests {
         assert_eq!(s[1].grid, None);
         assert_eq!(dm(8.164, 'E', 'W'), "8\u{b0} 09' E");
         assert_eq!(dm(-4.45, 'E', 'W'), "4\u{b0} 27' W");
+    }
+
+    #[test]
+    fn saved_careers_read_for_display() {
+        let text = "; OpenSH career save\n[career]\nFormat=1\nCaptain=Otto\nFlotilla=0\n\
+            FlotillaString=902\nDate=1939-09-29T08:00\nBoatName=IIA\nRenown=1300\n\
+            RankLevel=1\nPatrols=1\nEnded=\n\n[orders]\nNumber=2\nStart=1939-09-29T08:00\n\
+            Grid=AM24\nBaseString=752\nBaseName=Home\nDepartureLong=979726\n\
+            DepartureLat=6426436\nHeading=66\nBoatName=IIA\nClass=SSTypeIIA\n\n\
+            [patrol 1]\nStart=1939-09-01T08:00\nEnd=1939-09-20T10:00\nGrid=AN47\nBase=Home\n\
+            Boat=IIA\nObjectives=1,0\nRenown=800\nHull=0.5\n\
+            Kill0=1939-09-05T10:00|NKLC|SS A|merchant|allied|5000|300\n\
+            Kill1=1939-09-06T10:00|DDV|HMS B|warship|allied|1200|400\n";
+        let c = SavedCareer::parse(Path::new("x.career"), text).unwrap();
+        assert_eq!((c.captain.as_str(), c.rank, c.renown), ("Otto", 1, 1300.0));
+        assert_eq!(c.date, (1939, 9, 29));
+        let n = c.next.unwrap();
+        assert_eq!(
+            (n.year, n.month, n.grid.as_deref()),
+            (1939, 9, Some("AM24"))
+        );
+        assert_eq!(
+            (n.class.as_str(), n.base_name.as_str()),
+            ("SSTypeIIA", "Home")
+        );
+        let p = &c.patrols[0];
+        assert_eq!((p.merchants, p.warships), ((1, 5000.0), (1, 1200.0)));
+        assert_eq!(
+            (p.objectives, p.hull, p.end),
+            ((true, false), 0.5, (1939, 9, 20))
+        );
+        assert!(SavedCareer::parse(Path::new("y"), "[other]\nx=1").is_none());
+        // 1 September 1939 was a Friday, 29 September too.
+        assert_eq!(weekday(1939, 9, 1), 5);
+        assert_eq!(weekday(1939, 9, 29), 5);
+        assert_eq!(weekday(1945, 5, 8), 2);
     }
 }

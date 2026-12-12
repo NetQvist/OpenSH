@@ -32,6 +32,10 @@ pub(crate) enum Purpose {
     AirSession = 8,
     /// Which aircraft type a launch sends, and where it searches.
     AirLaunch = 9,
+    /// The patrol grid a career patrol is ordered to.
+    PatrolGrid = 10,
+    /// Whether a headquarters radio message is sent in a patrol.
+    Radio = 11,
 }
 
 /// A stream of draws keyed by a seed and identity words.

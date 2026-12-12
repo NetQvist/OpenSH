@@ -60,6 +60,9 @@ its evidence level.
   ships, centred on the route point, the `CommandEntry` unit first; escorts evenly round a
   screen `ESCORT_SCREEN_M` = 3 km outside the columns, the first one ahead. Groups without
   non-escorts put their escorts in the columns.
+  In the mission these offsets become the members' stations: the sim's `convoy` module
+  keeps the group in formation, zig-zags, turns and scatters it
+  (`documentation/simulation.md`, "Convoys"; real-data test `tests/real_convoy.rs`).
 - Aircraft groups (`Category=1`, OAE 74 / GWX 116 templates; heights 100..1500 m) are
   returned like ships with `GroupCategory::Air`; the sim does not fly them yet.
 
@@ -144,6 +147,50 @@ are about 550 km away), and OAE's bases near the bay hold only two
 aircraft each and its 150 min sessions with the 1500 km close-to-base term give nearly
 nothing: in OAE the bay's air cover comes from its layers' own air groups.
 
+
+## Careers (`career`, `flotilla`, `grid`, `radio`, `save`)
+
+- `flotilla::FlotillaTable` reads `data/Cfg/Flotilla.cfg`: bases with their months,
+  dated entries (start boat, renown, monthly grid pools, torpedo supply).
+  `Flotilla::patrol_grid(t, patrol, seed)` gives the first grid of the pool's first row
+  for patrol 1 (as observed: the first stock patrol goes to AN47). Later patrols pick, with
+  a seed, among the month's grids that `grid` can place.
+- `grid::GridSquare` turns a naval grid name (`AN47`, `CA5432`, and the mods' named seas)
+  into a latitude/longitude box. No data file gives the squares' positions. The bands are
+  our model: they are fitted to anchors (the map at Wilhelmshaven shows AN93..AN98;
+  history: AN18 east of Scotland, BF off Biscay, CA off New York). A square is 8.1° of
+  latitude tall, and the digits split it 3×3 in reading order. Known misfit: AN47 is
+  mostly over land, and some mod squares off Africa lie on land.
+- `radio::RadioSchedule` holds the headquarters messages
+  (`data/Campaigns/Campaign/messages_<lang>.txt`) by date, with a probability roll and
+  repeats. Messages are received only while the boat can listen.
+- `career::CareerRules` reads `Basic.cfg`: `[RENOWN]`, `[PLAYER_RENOWN]`, `[TIME]
+  NbDaysInBase`, `[SUBMARINE<n>]` and `[SUBMARINE_AMMO<n>]` (the torpedo load by year).
+- `career::PatrolTracker` runs the objectives: "Reach grid X", then "Patrol grid X for 24
+  hours" (time inside the square), then the return to base. It also records the kills.
+- `CareerData::finish_patrol` runs at the end of a patrol. Renown is the kills (the
+  unit's `RenownAwarded` × the side's factor), +500 for reaching the grid, +200 for
+  patrolling it and +100 for completing the patrol. It sets the rank by `RankLevel`. The
+  next date is the return day plus `NbDaysInBase`, at 08:00. The boat follows the
+  flotilla's dated entry when that boat is newer; the torpedo load is the year's default
+  load. The next orders are set. The career ends when the boat is lost, when renown falls to
+  `EndCampaign`, or after 8 May 1945.
+
+### Career save file (`save`, format 1)
+
+It is a text file in the shared INI dialect, named `<captain>-<yyyymmdd>.career` and kept
+in the careers folder next to the settings file. `[career]`: `Format`, `Captain`,
+`Flotilla`, `FlotillaString`, `Started`, `Date` (ISO `YYYY-MM-DDTHH:MM`), `Boat`
+(type,version), `BoatName`, `Renown`, `RenownEarned`, `RankLevel`, `Crew`
+(officers,petty,seamen), `Torpedoes` (`<type>x<n>`,...), `Supply`
+(`<type>:<from>-<to>`,...), `Realism` (a 0/1 string), `Seed`, `Patrols`, `Ended` (empty,
+`war over`, `dismissed`, `boat lost`). `[orders]` holds the next patrol: `Number`,
+`Start`, `Grid`, `BaseString`, `BaseName`, `DepartureLong`/`Lat` (mission metres),
+`Heading`, `Boat`, `BoatName`, `Class`, `StationHours`. `[patrol <n>]` holds each patrol
+done: `Start`, `End`, `Grid`, `Base`, `Boat`, `Objectives` (two 0/1 values), `Renown`,
+`Hull` (0..1), and `Kill<k>=time|class|name|merchant/warship|side|tonnage|renown`. A
+newer `Format` is refused. A save resumes at the start of the next patrol; there is no
+mid-patrol save.
 
 ## What the sim and game must do to use it
 1. At campaign start: `Campaign::load` once per data set (stock 0.3-0.7 s, OAE/GWX about

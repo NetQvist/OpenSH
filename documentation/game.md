@@ -85,8 +85,10 @@ game, all on one renderer and one sound output.
 - **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the
   mission folder's `Media.cfg` `[Loading] Map=` (stock: `SingleMissions.tga` for every
   single mission; `notes/formats/cfg.md`) in `data/Menu/Loading/`, placed like a stock
-  screen page (4:3, centred, sides extended). The stock pictures carry the empty progress
-  bar frame; OpenSH fills its inside dark red from the left (the observed loading
+  screen page (4:3, centred, sides extended). The pictures carry the empty progress
+  bar frame at a place that differs per data set (stock bottom left, OAE middle left, GWX
+  shorter at the bottom); OpenSH detects the frame in the picture's pixels (cached per
+  picture, the stock position as fallback) and fills its inside dark red from the left (the observed loading
   screens, `notes/observed/loading-screens.md`). Their one-bit alpha is clear everywhere,
   so the picture is drawn opaque. Progress: 20 % when the mission file is read (on a
   worker thread), the rest by unit models loaded (one at a time, about 40 ms of loading
@@ -116,8 +118,13 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   (as `--campaign`) with a `PatrolStart`: the 1st of the entry's month at 08:00, the
   flotilla's departure point and heading for the base of that date, its boat class, the
   campaign radius 200 km (*our choice*). The loading picture is `data/Menu/Loading/Map.tga`
-  when present. Saved careers, the office screens, renown and the patrol grid's effect are
-  gaps (below).
+  when present. A new career is saved at once; the patrol then runs as a career patrol
+  (below). After the patrol the front end shows the patrol report and the office.
+- **Career office** (`screens/career.rs`): CONTINUE opens the newest save that has next
+  orders, SAVED CAREER lists the saves (Load Save, Delete Save). The office's wall map
+  opens the next patrol's orders page, Logs the patrol history. Saves live in
+  `careers/` next to the settings file (`OPENSH_CONFIG`, else `%APPDATA%\OpenSH`), never
+  in the data; scripted runs without `OPENSH_CONFIG` use no careers folder.
 
 ## Settings file
 
@@ -571,28 +578,39 @@ screen yet.
 ### Event log
 
 Lines read `HH:MM ROLE: text` (game clock; the last four are shown, the newest orange, older
-white; `src/crates/opensh/src/{events,messages}.rs`). Roles: CE chief engineer, WO watch
-officer, WE weapons officer, SO sonar man. Sensor and damage reports (string ids of
+white; `src/crates/opensh/src/{events,speech,messages}.rs`). Every line is a `speech::Report`:
+its text (data string or fallback) and its voice line come from the same report. Roles: CE
+chief engineer, WO watch officer, WE weapons officer, SO sonar man. Sensor and damage reports (string ids of
 `Menu/en_menu.txt`): SO sound contact with type, speed word, closing/moving away, bearing and
 range class (815, 821/822, 4240+, 841/842), "Enemy is pinging us" (598), "Depth charges in
 the water" (603), sonar echo (fallback text); CE flooding in a compartment (635 with the
 compartment names 636+), compartment destroyed (634), system damaged/destroyed (633/634 with
 the system names), "We're taking damage" at crush depth (604), the worst flooding level
-rising (592–594), a warning at 90 % of crush depth (514), rig/secure for silent running
-(1003/1004), crew refusals (the refusal strings); WE tube ready (659). Reports: WO sightings of ships and submarines
-("Ship spotted, sir! Bearing 045! Medium range!"; the range class comes from the contact
-range limits in `Contacts.cfg` `[ContactRange]`, defaults 1000/3000/20000 m); WE tube fired,
-torpedo impact, dud, missed; CE "Hull damaged, sir!" for the player's boat. Order echoes are
-detected from snapshots (the player's ordered telegraph, course and depth changing), so they
-work for scripts and window input alike: CE "Ahead full", "New course 045 degrees!" (4428),
-"Surface the boat", "Periscope depth", "Crash dive" (depth and flank ordered together),
-"New depth 25 meters!" (4427), and "Current depth 11 meters" when an ordered depth is reached.
-Identical lines are not repeated within 10 s.
+rising (592–594), a warning at 90 % of crush depth (514), "We are diving too deep" below
+crush depth (515), the battery passing 30/20/10 % (4420, *our steps*) and empty (4421),
+rig/secure for silent running (1003/1004), crew refusals (the refusal strings); WE tube
+ready (659), "We've been spotted" when an enemy gains contact on the boat (596), "We're under
+attack" when shells hit it (602), "Enemy ship is ramming us" on a collision with an enemy ship
+(606); SO "Enemy ship engaging us" when a warship fires at the boat (599). Reports: WO sightings of ships, submarines and aircraft
+("Ship spotted, sir! Bearing 045! Medium range!", 810–812; the range class comes from the contact
+range limits in `Contacts.cfg` `[ContactRange]`, defaults 1000/3000/20000 m), "Enemy aircraft
+engaging us" (600); WE tube fired and "Torpedo in the water" (706), torpedo impact, dud,
+missed (also for a premature detonation, *our choice*); SO ship sinking; CE "Hull damaged, sir!" for the player's boat. Order echoes come from
+the crew's acknowledgements (`SimEventKind::OrderAcknowledged`, after the crew's delay): CE
+"Ahead full", "Set speed 8 knots!" (4426), "New course 045 degrees!" (4428), "Hard to port" /
+"Rudder 15 degrees to starboard!" / "Rudder amidships" (1026–1028, 4400/4401), "Surface the
+boat", "Periscope depth", "Snorkel depth" (1033), "New depth 25 meters!" (4427), "Crash
+dive", "Rising/Lowering snorkel!" (4415/4416). Without acknowledgement events (crew orders
+off) the echoes are detected from snapshots (ordered telegraph, course and depth changing;
+"Crash dive" when depth and flank are ordered together). "Current depth 11 meters" when an
+ordered depth is reached. Identical lines are not repeated within 10 s (60 s for pinging,
+engaging, under attack and spotted).
 
 Wording comes from the original's English string table (`Menu/en_menu.txt`) read through the
 VFS at load (`Messages::load`): sighting templates, range words, telegraph names, depth and
 surface phrases, torpedo messages, hull damaged. Hard-coded English fallbacks (the data has
-no string): "Target sunk, sir!", the sonar echo report; the
+no string): "Ship sinking, sir!" (SO; the voice line exists), the sonar echo, aircraft shot
+down and deck-clearing reports; the
 whole set is also the fallback when the table is missing. Window mode builds its log the same
 way and calls `EventLog::observe` for every published snapshot.
 
@@ -796,7 +814,7 @@ thread for chart cells; the original's zoom limits; a navigator for headless scr
 
 `audio.rs` (`GameAudio`) over `opensh-audio` (`documentation/audio.md`, ADR 0018); what
 plays when is in `sound_map.rs` (pure), a model's sound sources in `unit_sounds.rs`, the
-voice lines in `voice.rs`. Window: updated every frame from the interpolated poses, events
+crew's reports and their voice lines in `speech.rs`. Window: updated every frame from the interpolated poses, events
 and voice lines taken as the snapshots arrive. Headless with `--audio offline:…`: one
 update per tick (`Session::run_observed`), the mix rendered up to the tick's time, so the
 WAV is deterministic for a seed (without music, `--music-volume 0`: music streams decode on threads). Thresholds and curves marked *our choice* in the code are
@@ -814,8 +832,8 @@ ours; the data gives names, files, loop flags, volumes and radii.
 | Sound sources | a unit's looping sources play at their node of the model (`SoundSource` targets a node of the paired `.dat`; `unit_sounds::resolve_offsets`, the node's transform chain in model space, turned with the unit's pose); stock: every source of the slice and escort models placed. |
 | Music | `opensh_audio::music::MusicPlayer` over `Music/music.cfg` (the config's certainty time, minimum play time and fade). The situation (`music.rs`, `MusicDirector`, *our rules and hold times*): **Defeat** once the boat is lost; **Victory** 90 s after a ship hit by the player's torpedoes sinks; **Battle** while any torpedo runs and 45 s after a torpedo was fired, hit or ran out; **High tension** 120 s after depth charges in the water, a charge within 2 km or damage to the boat; **Tension** while a hostile warship is among the contacts and 180 s after the boat was pinged or detected by an enemy; **Begin** for the first 90 s; else **Normal**. Music plays on through a pause; `--music-volume 0` turns it off entirely. |
 | Ambience | outside/deck: ocean skyline (calm version below 7 m/s wind), wind (volume by wind), rain when the mission has precipitation (the local rain on the bridge); under water: the underwater bed; inside: the interior hum. Cross-faded over 1.5 s on a change of place. |
-| Voice lines | the reports the HUD prints that have a voice form (`EventLog::take_spoken`): telegraph and depth/course echoes, current depth, crash dive, firing tube N, torpedo impact/dud/missed, ship spotted (the watch officer has no digit files: no bearing), sound contacts (type, closing, bearing digits, range), pinging, depth charges, hull damaged, taking damage, flooding levels, critical depth, tube N ready, rig for silent running, system damage with a phrase, ship sinking. English speech folder if present, else German; one voice set per officer (chief engineer 1, weapons officer 2, sound man 3, watch officer 4: our choice); mood `S` when rigged for silent running, `P` for alarms and within 60 s of a charge or damage, else `K`, falling back to the other moods and sets; parts scheduled back to back; at most 3 waiting, dropped after 12 s. Other reports stay text only. |
-| Time compression | 1×: everything; 2-8×: effects ×0.6, ambience ×0.5, no creaks; above 8×: effects, ambience and music silent, voice lines kept (only the newest when several wait). Pause stops every voice but the music; loops and beds restart on resume. |
+| Voice lines | the reports the log prints that have a voice form (`EventLog::take_spoken`, `speech::Report::utterance`): order echoes (telegraph, course with digits, rudder hard over or with degrees, depth with digits, periscope/snorkel depth, surface, crash dive; `Yes_Sir` for speed, snorkel, amidships and securing silent running), current depth, firing tube N, torpedo in the water, impact/dud/missed, tube N ready, ship and aircraft sightings (the watch officer has no digit files: no bearing), enemy aircraft engaging, sound contacts (type, closing, bearing digits, range), pinging, depth charges, enemy ship engaging, ramming, spotted, under attack, hull damaged, taking damage, flooding levels, critical depth, too deep, rig for silent running, system damage with a phrase, ship sinking. Played by `opensh_audio::speaker::SpeechPlayer` (`documentation/audio.md` "Crew speech"): priority and timeout from the data's `Cfg/Message_*.cfg` entry offering the line's first phrase (else orders 3 / 6 s, others 5 / 20 s, *our choice*); one officer speaks at a time, priority 1-2 interrupts the others. English speech folder by default, German with `GameAudio::set_voice_language(true)`, the other if one is missing; one voice set per officer (`VoiceCast`: chief engineer 1, weapons officer 2, sound man 3, watch officer 4, navigator 5, radio man 6: our choice); mood `S` when rigged for silent running, `P` for alarms and within 60 s of a charge or damage, else `K`, falling back to the other moods and sets. Officers in another compartment over the intercom (band-limited): from the bridge everyone below, from inside the watch officer when surfaced, from an outside camera everyone. Other reports (flooding in a compartment, compartment destroyed, battery, sonar echo, submarine sighting, refusals) stay text only: the data has no voice line. |
+| Time compression | 1×: everything; 2-8×: effects ×0.6, ambience ×0.5, no creaks; above 8×: effects, ambience and music silent, voice lines kept (the queue's timeouts drop stale ones). Pause stops every voice but the music; loops and beds restart on resume. |
 | Keys | `\` / Numpad `*` mute toggle, Shift+PgUp/PgDn master volume (see "Controls"). |
 
 ## Campaign patrol
@@ -838,6 +856,27 @@ Stock, 1941-06-01 12:00 at 47.5N 5W, 200 km: one group at the start (a patrol bo
 off), a trawler enters after 4 minutes; land units at Brest and Lorient are skipped.
 Loading the campaign and building the patrol takes about 0.6 s; 10 simulated minutes
 0.2 s (release). With 20 km at 49.0N 5.1W the patrol boat nearby leaves after 27 minutes.
+
+## Career patrols
+
+`campaign/career.rs` (`CareerRun`, attached to the `PatrolStreamer`) follows a career
+patrol after every simulation tick, once per game second (`opensh_campaign::career`
+`PatrolTracker`). The patrol is outbound until the boat is inside its orders' grid square
+("Reach grid X" complete). It is then on station; the time inside the square counts up to
+24 hours (*our choice*), and then "Patrol grid X for 24 hours" is complete and a
+headquarters signal orders the boat home. Kills are dead ships and submarines that are not
+the player's. Their tonnage and renown come from the unit's cfg (`Displacement`,
+`RenownAwarded`), scaled by `Basic.cfg` `[RENOWN]` for the side. Headquarters radio
+messages from `data/Campaigns/Campaign/messages_<lang>.txt` arrive by date while the boat
+can listen (surfaced or at periscope depth). The patrol ends when the boat, having been
+more than 16 km out, is surfaced within 8 km of the base's departure point (*our choice*),
+or when the boat is lost.
+
+The end writes the save: the patrol record, renown, the date after the base days, the
+re-equipped boat, the torpedo load and the next orders. The window shows the objectives on
+the orders page (`BoardReader` → `OrdersModel`), and the signals on the radio page and in
+the message log. When the patrol ends it goes back to the menus with the report.
+`board.goal` (the grid square) is ready for a map marker; the maps do not draw it yet.
 
 ## Tests
 
@@ -863,11 +902,16 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
   without data. `tests/real_map.rs` (`#[ignore]`, needs the stock data root): the slice
   with a plotted course followed for 600 s, a TDC attack with a torpedo running, and the
   chart near Brest at 60/600/6000 m per pixel; writes JPGs to `tools/local/game/map_*.jpg`.
-- Sound unit tests (`sound_map`, `voice`, `unit_sounds`, `audio`, `events`): event →
+- Sound unit tests (`sound_map`, `speech`, `unit_sounds`, `audio`, `events`): event →
   sound mapping (depth charges by distance, depth and place; torpedo, damage, ping cues),
   listening places, curves and creak bands, dive/surface cues, utterances and their file
-  resolution with mood/set/number fallbacks, spoken reports from the log, own-boat engine
-  gating, `--audio` parsing. `tests/real_audio.rs` (`#[ignore]`, stock): every unit `.dsd`
+  resolution with mood/set/number fallbacks, text and voice of every report naming the same
+  officer, priorities from the message files, intercom choice, order echoes from
+  acknowledgements, battery steps, spoken reports from the log, own-boat engine
+  gating, `--audio` parsing. `tests/real_speech.rs` (`#[ignore]`, stock/OAE/GWX): every
+  voiced report resolves to existing, decodable files in every speech language and mood, and
+  its message entry offers all its phrases; an offline render of a short attack's reports
+  (`tools/local/speech/attack_<set>.wav`). `tests/real_audio.rs` (`#[ignore]`, stock): every unit `.dsd`
   parses (57 files, 382 sources); the slice's 60 s mix has sound every second and is
   identical for the same seed; the escort scenario's 430 s mix has a peak above 5× the
   quiet level at each of its 10 depth-charge detonations (render: 0.4 s / 1 s at 22 kHz,
@@ -916,10 +960,10 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
   their page is entered again; the in-game menu is the main menu (the layout's
   `Page Ingame Options` is a game/multiplayer options dialog, not wired); no start-up
   logo screen (`Intro.tga`) and no intro video; museum, multiplayer and saved missions are
-  stubs; career: no saved careers (CONTINUE / SAVED CAREERS say "not available"), no
-  office screens (crew, boat, medals, history), no name or difficulty on the new-career
-  page, renown not kept, the base/flotilla markers on the map hidden, the first grid of
-  the date's pool is shown but the patrol has no orders to reach it; academy: no exam
+  stubs; career: the office's crew, boat and options doors, medals and captain's log are
+  stubs; no name or difficulty on the new-career page (the captain is "Captain"); the
+  base/flotilla markers on the map hidden, the goal grid is not drawn on the maps; saves
+  hold only the start of a patrol (no mid-patrol save); academy: no exam
   scoring or certificate, no tutorial video, the course missions' own objectives only as
   far as single missions have them; the command room and radio room have no interior
   (the data's interior models are not loaded yet); loading pictures of the mod packs are drawn by the stock
@@ -941,7 +985,10 @@ Loading the campaign and building the patrol takes about 0.6 s; 10 simulated min
 - Sound: no sound station, so the `_hyd` hydrophone versions are not used; the escort's
   pings are heard only when the simulation reports "pinging us" (every 180 s), not each
   ping; no periscope/bridge up-down sounds (the table has none outside the 2D menu
-  sounds); the crew configs' voice index per officer is not read; the original's mood
+  sounds); the crew configs' voice index per officer is not read; gun-order replies
+  (`guns_ui::reply`) are pushed as text only (their `WaO` lines exist); the voice language is
+  not yet taken from the settings' `[Languages] Voice` (`GameAudio::set_voice_language`
+  exists); the original's mood
   selection, mix levels and attention rules for sound are not known; sound positions use
   the unit's reference point, not the `SoundSource` node; the `.dsd` reader lives in the game crate (move to `opensh-assets`
   when a second crate needs it).

@@ -5,6 +5,7 @@
 | **Status** | Confirmed for the key grammar, flotilla/base/start-date tables and their string-id links; Likely for the per-month patrol grid pools and the torpedo supply ranges (consistent with one observation, semantics not tested in play) |
 | **Provenance** | `data/Cfg/Flotilla.cfg` of `assets/{stock,oae,gwx}` (stock 109 KB, 7333 lines) parsed with a throw-away script; names resolved through `data/Menu/en_menu.txt`; compared with `notes/manual/career.md` (flotilla x year table), `notes/observed/career-menus.md` (career set-up and campaign pages) and `notes/formats/mis.md` (coordinates). Boat names (hull numbers) are listed only as counts. |
 | **Files** | one `Flotilla.cfg` per data set. |
+| **OpenSH parser** | `opensh_campaign::flotilla::FlotillaTable` (bases, dated entries, month pools, torpedo supply; line comments only, values cut at `;`); real-data check `opensh-campaign/tests/real_career.rs` (every flotilla-month has a base and a placeable grid on all three sets). |
 
 ## Grammar (all keys under the single section `[Flotilla]`)
 

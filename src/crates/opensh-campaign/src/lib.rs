@@ -13,10 +13,15 @@
 pub mod air;
 mod area;
 mod campaign;
+pub mod career;
+pub mod flotilla;
+pub mod grid;
 pub mod layers;
+pub mod radio;
 mod rng;
 pub mod roster;
 mod route;
+pub mod save;
 mod spawn;
 mod stream;
 pub mod time;

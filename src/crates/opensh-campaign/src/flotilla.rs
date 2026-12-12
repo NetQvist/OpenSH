@@ -1,0 +1,346 @@
+//! The flotilla table `data/Cfg/Flotilla.cfg` (`notes/content/rules-flotillas.md`):
+//! flotillas, their bases by date with departure points, dated entries with the boat, the
+//! monthly patrol grid pools and the torpedo supply ranges.
+
+use opensh_formats::ini::{Comments, Ini, Section};
+use opensh_vfs::Vfs;
+
+use crate::grid::GridSquare;
+use crate::rng::{Purpose, Roll};
+use crate::time::CampaignTime;
+
+/// Virtual path of the flotilla table.
+pub const FLOTILLA_CFG: &str = "data/Cfg/Flotilla.cfg";
+
+/// Month key prefixes of the patrol pools.
+pub const MONTH_KEYS: [&str; 12] = [
+    "Jan", "Febr", "March", "April", "May", "June", "July", "Aug", "Sept", "Oct", "Nov", "Dec",
+];
+
+/// A year and month as one ordinal (`year * 12 + month - 1`).
+pub fn year_month(year: i32, month: u32) -> i32 {
+    year * 12 + month.clamp(1, 12) as i32 - 1
+}
+
+/// The year-month ordinal of a time.
+pub fn year_month_of(t: CampaignTime) -> i32 {
+    let (y, m, ..) = t.ymd_hm();
+    year_month(y, m)
+}
+
+/// A base of a flotilla.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Base {
+    /// Menu string of the base name.
+    pub string: u32,
+    /// The name written in the file.
+    pub name: String,
+    /// First and last month in use (year-month ordinals, [`year_month`]).
+    pub from: i32,
+    /// Last month in use.
+    pub to: i32,
+    /// Departure point in mission metres (longitude, latitude axes).
+    pub departure: (f64, f64),
+    /// Departure heading (degrees).
+    pub heading: f64,
+}
+
+/// A dated entry of a flotilla: the boat the flotilla gives from that month, the patrol
+/// pools and the torpedo supply.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DateEntry {
+    /// Year-month ordinal of the entry.
+    pub from: i32,
+    /// A career can start here.
+    pub starting: bool,
+    /// Boat type and version index (`Basic.cfg` `[SUBMARINE<type>]` `Name<version>`).
+    pub boat: (usize, usize),
+    /// Starting renown.
+    pub renown: f64,
+    /// Patrol pools by month (0 = January), rows of grid names (empty names dropped).
+    pub pools: [Vec<Vec<String>>; 12],
+    /// Torpedo supply: (type index, min, max).
+    pub torpedoes: Vec<(usize, u32, u32)>,
+}
+
+/// A flotilla.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Flotilla {
+    /// Index in the file.
+    pub index: usize,
+    /// Menu string of the name.
+    pub string: u32,
+    /// Menu string of the theatre of operations.
+    pub theatre: u32,
+    /// Bases.
+    pub bases: Vec<Base>,
+    /// Dated entries in file order.
+    pub entries: Vec<DateEntry>,
+}
+
+impl Flotilla {
+    /// The base in use at `ym` (a year-month ordinal): the one whose months include it,
+    /// else the nearest by date.
+    pub fn base_at(&self, ym: i32) -> Option<&Base> {
+        self.bases
+            .iter()
+            .find(|b| b.from <= ym && ym <= b.to)
+            .or_else(|| {
+                self.bases
+                    .iter()
+                    .min_by_key(|b| (b.from - ym).abs().min((b.to - ym).abs()))
+            })
+    }
+
+    /// The dated entry in effect at `ym`: the latest one starting at or before it (else the
+    /// first).
+    pub fn entry_at(&self, ym: i32) -> Option<&DateEntry> {
+        self.entries
+            .iter()
+            .filter(|e| e.from <= ym)
+            .max_by_key(|e| e.from)
+            .or_else(|| self.entries.first())
+    }
+
+    /// The patrol pool rows for the month of `t` from the entry in effect; when that entry
+    /// has no pool for the month (the first entry of a flotilla starts its pools in its
+    /// start month), the nearest earlier entry or month with one.
+    pub fn pool_at(&self, t: CampaignTime) -> Vec<Vec<String>> {
+        let ym = year_month_of(t);
+        let month = ym.rem_euclid(12) as usize;
+        let mut entries: Vec<&DateEntry> = self.entries.iter().filter(|e| e.from <= ym).collect();
+        entries.sort_by_key(|e| std::cmp::Reverse(e.from));
+        entries.extend(self.entries.iter().filter(|e| e.from > ym));
+        for e in &entries {
+            if !e.pools[month].is_empty() {
+                return e.pools[month].clone();
+            }
+        }
+        // No entry has this month: any month of the entry in effect.
+        entries
+            .first()
+            .and_then(|e| e.pools.iter().find(|p| !p.is_empty()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The patrol grid of patrol number `patrol` (0 = the first) at `t`: the first patrol
+    /// takes the first grid of the first row (observed: the first patrol of a 1939 career
+    /// is the pool's first value), later patrols a seeded pick among the pool's grids that
+    /// [`GridSquare::parse`] can place. `None` when the pool is empty or nothing in it can
+    /// be placed.
+    pub fn patrol_grid(&self, t: CampaignTime, patrol: u32, seed: u64) -> Option<String> {
+        let pool = self.pool_at(t);
+        let placeable: Vec<&String> = pool
+            .iter()
+            .flatten()
+            .filter(|g| GridSquare::parse(g).is_some())
+            .collect();
+        if patrol == 0
+            && let Some(first) = pool.first().and_then(|r| r.first())
+            && GridSquare::parse(first).is_some()
+        {
+            return Some(first.clone());
+        }
+        if placeable.is_empty() {
+            return None;
+        }
+        let roll = Roll::new(
+            seed,
+            Purpose::PatrolGrid,
+            &[self.index as u64, u64::from(patrol), t.0 as u64],
+        );
+        Some(placeable[roll.u64(0) as usize % placeable.len()].clone())
+    }
+}
+
+/// The value before a `;` comment, trimmed, non-empty.
+fn value<'a>(s: &'a Section, key: &str) -> Option<&'a str> {
+    s.get(key)
+        .map(|v| v.split(';').next().unwrap_or(v).trim())
+        .filter(|v| !v.is_empty())
+}
+
+fn num(s: &Section, key: &str) -> Option<f64> {
+    value(s, key)?.parse().ok()
+}
+
+/// The flotilla table.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FlotillaTable {
+    /// All flotillas in file order.
+    pub flotillas: Vec<Flotilla>,
+    /// How many of the first flotillas can be picked at career start.
+    pub starting: usize,
+}
+
+impl FlotillaTable {
+    /// Reads `data/Cfg/Flotilla.cfg` (empty table when missing).
+    pub fn load(vfs: &Vfs) -> FlotillaTable {
+        match vfs.read(FLOTILLA_CFG) {
+            Ok(b) => FlotillaTable::parse(&Ini::parse(&b, Comments::LineOnly)),
+            Err(e) => {
+                tracing::warn!(path = FLOTILLA_CFG, %e, "flotilla table not read");
+                FlotillaTable::default()
+            }
+        }
+    }
+
+    /// From the parsed file.
+    pub fn parse(ini: &Ini) -> FlotillaTable {
+        let Some(s) = ini.section("Flotilla") else {
+            return FlotillaTable::default();
+        };
+        let n = num(s, "NbFlotilla").unwrap_or(0.0).clamp(0.0, 64.0) as usize;
+        let starting = num(s, "NbStartingFlotilla").map_or(n, |v| v.max(0.0) as usize);
+        let flotillas = (0..n).map(|f| flotilla(s, f)).collect();
+        FlotillaTable {
+            flotillas,
+            starting,
+        }
+    }
+
+    /// Flotilla `f`.
+    pub fn get(&self, f: usize) -> Option<&Flotilla> {
+        self.flotillas.get(f)
+    }
+}
+
+fn flotilla(s: &Section, f: usize) -> Flotilla {
+    let nb_bases = num(s, &format!("NbBases{f}"))
+        .unwrap_or(0.0)
+        .clamp(0.0, 16.0) as usize;
+    let bases = (0..nb_bases)
+        .filter_map(|b| {
+            let raw = s.get(&format!("Base{f}_{b}"))?;
+            let (id, name) = raw.split_once(';').unwrap_or(("0", raw));
+            let ym = |k: usize| {
+                Some(year_month(
+                    num(s, &format!("Date{f}_{b}_{k}"))? as i32,
+                    num(s, &format!("Month{f}_{b}_{k}"))? as u32,
+                ))
+            };
+            Some(Base {
+                string: id.trim().parse().unwrap_or(0),
+                name: name.trim().to_string(),
+                from: ym(0).unwrap_or(i32::MIN),
+                to: ym(1).unwrap_or(i32::MAX),
+                departure: (
+                    num(s, &format!("DeparturePointLong{f}_{b}")).unwrap_or(0.0),
+                    num(s, &format!("DeparturePointLat{f}_{b}")).unwrap_or(0.0),
+                ),
+                heading: num(s, &format!("Heading{f}_{b}")).unwrap_or(0.0),
+            })
+        })
+        .collect();
+    let dates = num(s, &format!("NbDate{f}"))
+        .unwrap_or(0.0)
+        .clamp(0.0, 64.0) as usize;
+    let entries = (0..dates)
+        .filter_map(|d| {
+            let year = num(s, &format!("Date{f}{d}"))? as i32;
+            let month = num(s, &format!("Month{f}{d}"))? as u32;
+            let mut pools: [Vec<Vec<String>>; 12] = Default::default();
+            for (m, key) in MONTH_KEYS.iter().enumerate() {
+                for y in 0..8 {
+                    let row: Vec<String> = (0..8)
+                        .filter_map(|i| value(s, &format!("{key}{f}{d}{y}{i}")))
+                        .filter(|g| *g != "0")
+                        .map(str::to_string)
+                        .collect();
+                    if !row.is_empty() {
+                        pools[m].push(row);
+                    }
+                }
+            }
+            let torpedoes = (0..16)
+                .filter_map(|t| {
+                    let min = num(s, &format!("T{t}_{f}{d}0"))?;
+                    let max = num(s, &format!("T{t}_{f}{d}1")).unwrap_or(min);
+                    Some((t, min.max(0.0) as u32, max.max(min).max(0.0) as u32))
+                })
+                .collect();
+            Some(DateEntry {
+                from: year_month(year, month),
+                starting: value(s, &format!("Starting{f}{d}"))
+                    .is_some_and(|v| v.eq_ignore_ascii_case("yes")),
+                boat: (
+                    num(s, &format!("TypeSub{f}{d}")).unwrap_or(0.0).max(0.0) as usize,
+                    num(s, &format!("VersionSub{f}{d}")).unwrap_or(0.0).max(0.0) as usize,
+                ),
+                renown: num(s, &format!("PlayerStartRenown{f}{d}")).unwrap_or(0.0),
+                pools,
+                torpedoes,
+            })
+        })
+        .collect();
+    Flotilla {
+        index: f,
+        string: num(s, &format!("Flotilla{f}")).unwrap_or(0.0) as u32,
+        theatre: num(s, &format!("TO{f}")).unwrap_or(0.0) as u32,
+        bases,
+        entries,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A small table in the file's grammar (synthetic).
+    pub(crate) const FLOTILLA: &str = "[Flotilla]\r\nNbFlotilla=1\r\nNbStartingFlotilla=1\r\n\
+        Flotilla0=902\r\nTO0=940\r\nNbDate0=2\r\nNbBases0=2\r\nBase0_0=752;Home\r\n\
+        Date0_0_0=1939\r\nMonth0_0_0=6\r\nDate0_0_1=1940\r\nMonth0_0_1=7\r\n\
+        DeparturePointLong0_0=979726.0\r\nDeparturePointLat0_0=6426436.0\r\nHeading0_0=65.99\r\n\
+        Base0_1=751;Away\r\nDate0_1_0=1940\r\nMonth0_1_0=8\r\nDate0_1_1=1944\r\nMonth0_1_1=9\r\n\
+        DeparturePointLong0_1=-534234.0\r\nDeparturePointLat0_1=5805791.0\r\nHeading0_1=180\r\n\
+        Date00=1939\r\nMonth00=9\r\nStarting00=Yes\r\nTypeSub00=0; IIA\r\nVersionSub00=0\r\n\
+        PlayerStartRenown00=500\r\nSept0000=AN47\r\nSept0001=AN56\r\nSept0010=AM55\r\n\
+        Oct0000=AN15\r\nOct0001=0\r\nOct0002=NOWHERE\r\nT0_000=60\r\nT0_001=80\r\nT2_000=15\r\n\
+        T2_001=20\r\nDate01=1941\r\nMonth01=3\r\nStarting01=Yes\r\nTypeSub01=1; VIIC\r\n\
+        VersionSub01=1\r\nMarch0100=BE55\r\n";
+
+    pub(crate) fn table() -> FlotillaTable {
+        FlotillaTable::parse(&Ini::parse(FLOTILLA.as_bytes(), Comments::LineOnly))
+    }
+
+    #[test]
+    fn bases_entries_and_pools() {
+        let t = table();
+        let f = t.get(0).unwrap();
+        assert_eq!((f.string, f.theatre), (902, 940));
+        assert_eq!(f.base_at(year_month(1939, 9)).unwrap().name, "Home");
+        assert_eq!(f.base_at(year_month(1941, 1)).unwrap().name, "Away");
+        assert_eq!(
+            f.base_at(year_month(1950, 1)).unwrap().name,
+            "Away",
+            "nearest"
+        );
+        let e = f.entry_at(year_month(1939, 12)).unwrap();
+        assert_eq!((e.boat, e.renown), ((0, 0), 500.0));
+        assert_eq!(e.pools[8], vec![vec!["AN47", "AN56"], vec!["AM55"]]);
+        assert_eq!(e.pools[9], vec![vec!["AN15", "NOWHERE"]]);
+        assert_eq!(e.torpedoes, vec![(0, 60, 80), (2, 15, 20)]);
+        assert_eq!(f.entry_at(year_month(1942, 1)).unwrap().boat, (1, 1));
+    }
+
+    #[test]
+    fn the_first_patrol_takes_the_first_grid() {
+        let t = table();
+        let f = t.get(0).unwrap();
+        let sept = CampaignTime::parse("1939-09-01T08:00").unwrap();
+        assert_eq!(f.patrol_grid(sept, 0, 1).as_deref(), Some("AN47"));
+        for seed in 0..20 {
+            let g = f.patrol_grid(sept, 3, seed).unwrap();
+            assert!(["AN47", "AN56", "AM55"].contains(&g.as_str()));
+        }
+        // October: the unknown name cannot be placed; only AN15 is left.
+        let oct = CampaignTime::parse("1939-10-20T08:00").unwrap();
+        assert!(matches!(f.patrol_grid(oct, 2, 7).as_deref(), Some("AN15")));
+        // 1941-03 uses the second entry; a month it lacks falls back to the first entry.
+        let m41 = CampaignTime::parse("1941-03-05T08:00").unwrap();
+        assert_eq!(f.patrol_grid(m41, 1, 7).as_deref(), Some("BE55"));
+        let s41 = CampaignTime::parse("1941-09-05T08:00").unwrap();
+        assert!(f.patrol_grid(s41, 1, 7).is_some());
+    }
+}
