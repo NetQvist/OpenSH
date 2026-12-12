@@ -34,7 +34,7 @@ disk clean-up: `build-folders.md`.
   module lists they don't own, `README.md` indexes or other agents' files: the coordinator
   integrates. They use only dependencies already in `[workspace.dependencies]`; if one truly
   needs another, it stops and reports.
-- Agents read the data only as `guard-hook.md` allows, test only what they change
+- Agents never write to the data (`assets.md`), test only what they change
   (`testing.md`), clean up their build folders (`build-folders.md`) and don't commit.
 
 ## Briefs

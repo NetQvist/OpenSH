@@ -45,5 +45,5 @@ At the end of every milestone (an item in `documentation/status.md` finished):
 2. Check every `README.md` index matches its folder.
 3. Re-read `mistakes.md`; migrate patterns into instructions and prune.
 4. Check notes' confidence levels against what the code now proves.
-5. Run `python tools/name_check.py --all` and `python tools/claude-hooks/test_guard_assets.py`.
+5. Run `python tools/name_check.py --all`.
 6. Run the full test suites and record notable timings (`testing.md`).

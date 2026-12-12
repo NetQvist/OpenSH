@@ -6,8 +6,7 @@ path contains the forbidden name: refer to it only as `$OPENSH_GAME` / `$env:OPE
 and never write the literal path anywhere (`naming.md`).
 `OPENSH_GAME` points at the install used for the current run. Switch it between a stock, an
 OAE and a GWX install as needed (`setx OPENSH_GAME "<install>"`, then restart the shell or
-session). The guard hook protects `$OPENSH_GAME`, reading the persistent Windows user
-variable from the registry if the session started before it was set.
+session). The install is read-only (`assets.md`).
 
 ## Contents
 - Currently: the stock game, plus one third-party compatibility fix (a graphics-hook DLL with its own
@@ -34,7 +33,7 @@ variable from the registry if the session started before it was set.
 - Screenshots used as references are stored outside the repo unless the user agrees to
   commit them.
 - Screenshot workflow: `cp` the screenshots out of `$OPENSH_GAME` into a temporary folder (the
-  scratchpad or `tools/local/analysis/`; scripts may not read protected paths directly),
+  scratchpad or `tools/local/analysis/`; never convert or write inside the install),
   convert them to **JPG** (~90, with the `tools/local/venv` Python) into the gitignored
   `tools/local/observations/<YYYY-MM-DD>/<topic>/`, drop the game prefix from file names (keep
   the timestamp), then delete the temporary copy. Notes cite screenshots by folder and

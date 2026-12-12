@@ -69,15 +69,11 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
 ## Working rules that bit us
 
 - **Running binaries on data:** use `cargo run -p <crate> -- --data ../assets/stock ...`
-  from `src/`. The guard hook blocks a direct `./target/...` run that is given an assets
-  path.
+  from `src/`.
 - **Real-data tests:**
   - Command: `OPENSH_DATA=../assets/stock OPENSH_DATA_OAE=../assets/oae
     OPENSH_DATA_GWX=../assets/gwx cargo test --release -p <crate> -- --ignored`.
-  - Run them from the main session; the hook has blocked them in subagents.
   - Full suites only at milestones (`instructions/testing.md`).
-- **Commit messages** that mention the assets folder can trip the hook. Write the message
-  to `tools/local/` and use `git commit -F`.
 - **Staging:** stage named files only, never `git add -A`, while other agents work in the
   tree.
 - **Commit trailers:** end commits with the session's `Co-Authored-By` lines.
@@ -85,7 +81,8 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
 - **Agents:** structural choices (APIs, module layout, data models) are Opus's. Cheaper
   models are for mechanical work. The coding brief for agents is
   `tools/local/analysis/brief-code.md`.
-- **Before each commit:** run `python tools/name_check.py --all`, which must exit 0.
+- **Before each commit:** run `python tools/name_check.py --staged` (and `--msg` on the
+  message) by hand; no git hook runs it any more (ADR 0022).
 - **Lint and test:** `cd src && cargo fmt --check && cargo clippy --workspace --all-targets
   -- -D warnings && cargo test --workspace`.
 

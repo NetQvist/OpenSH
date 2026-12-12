@@ -26,13 +26,12 @@ How to learn the original's file formats clean-room (`clean-room.md`). Results g
   a "Likely" mapping of art needs a look at the art.
 
 ## Tooling
-- `assets/` is read-only (`assets.md`). Read it with inline Python (`python - <<'EOF' … EOF` or
-  `python -c`) or `xxd`/`od`/`head`; the guard hook blocks saved scripts that take protected
-  paths, and anything that writes there (`guard-hook.md`, "Reading the data").
+- `assets/` is read-only (`assets.md`, "Reading the data"): any read-only way of reading it is
+  fine; never write there.
 - Write outputs to `tools/local/analysis/<topic>/` (durable, gitignored; the session
   scratchpad can disappear mid-task), never into the repo.
 - Python packages for analysis (e.g. PyMuPDF for rendering/JPG) live in the gitignored venv
-  `tools/local/venv/`; never give it protected paths (extract data with the system Python
+  `tools/local/venv/`; never give it paths in the data or the install (extract data with the system Python
   first).
 - Reusable inspection code belongs in the Rust tools (`opensh-inspect`, ADR 0006), not in
   ad-hoc scripts in the repo (`tools.md`).

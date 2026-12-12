@@ -47,6 +47,5 @@ under "Keep".
 - **Coordinator:** after each commit (copy, index, entry lists); when an agent finishes (its
   leftovers, if any); at a quiet point once a day, a size check:
   `du -sh src/target/* tools/local/* "$OPENSH_BUILD"/*` and remove what the table allows.
-- Spell paths out literally in delete commands (no `$(...)` around them; the guard hook must
-  see them), delete only inside `src/target`, `tools/local` and `$OPENSH_BUILD`, and never
+- Spell paths out literally in delete commands (no `$(...)` around them), delete only inside `src/target`, `tools/local` and `$OPENSH_BUILD`, and never
   with a pattern that could reach `assets/`.

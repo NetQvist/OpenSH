@@ -6,7 +6,8 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
 
 ### Repository and tooling
 - Instructions, docs/notes structure, GPL-3.0-or-later licence, decision records 0001-0018.
-- Guard hook for read-only data, forbidden-name checker and git hooks (no hosted CI).
+- Forbidden-name checker, run by hand before commits (no hosted CI). The guard hook and git
+  hooks were removed 2026-12-12 (ADR 0022); the rules stay.
 - Research data (stock, OAE, GWX) and black-box observation of the original install
   (`notes/observed/`, reviewed gameplay videos: ADR 0017); history notes (`notes/history/`).
 
@@ -76,7 +77,5 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
 - Open items in the docs: input switch manual mode,
   response-weighted wave sampling, vertex morphs and crew animation.
 - Physics pass from `physics-review-*.md` (remaining ranked items).
-- Guard hook: tell a write target from mentioned text and resolve fixed redirect targets
-  (two recurrences logged and migrated to `instructions/tools.md`).
 - Observe the original for the constants in `open-values.md` (top priority first).
 - Later phases (`roadmap.md`): video playback, multiplayer, mission editor.

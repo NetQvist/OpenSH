@@ -1,10 +1,8 @@
 # Building
 
 Requirements: stable Rust >= 1.95 (x86-64, MSVC on Windows), a Vulkan-capable GPU/driver,
-Python 3 (repo tooling and hooks). Linux: the ALSA development package (`libasound2-dev` or
+Python 3 (repo tooling). Linux: the ALSA development package (`libasound2-dev` or
 `alsa-lib-devel`) for sound output (`opensh-audio`'s default `device` feature).
-
-After cloning: `git config core.hooksPath tools/git-hooks` (see `tools/README.md`).
 
 ```
 cd src
@@ -30,9 +28,8 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 | `OPENSH_BUILD` | Optional: root for build output outside the repo (agents' target folders `<root>/<task>`, the commit check `<root>/check`); on the owner's machine a Dev Drive folder. Clean-up rules: `instructions/build-folders.md`. |
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
 | `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
+| `OPENSH_FORBIDDEN_NAMES` | Forbidden terms for `tools/name_check.py`, run by hand before commits (private; `instructions/naming.md`). |
 | `OPENSH_CONFIG` | Optional: the game's settings file (default `%APPDATA%\OpenSH\settings.ini`, else `$XDG_CONFIG_HOME/opensh/settings.ini` or `~/.config/opensh/settings.ini`; `game.md`, "Settings file"). Never inside the data or the original install. |
-| `OPENSH_FORBIDDEN_NAMES` | Forbidden terms for `tools/name_check.py` (private; see `instructions/naming.md`). |
-| `OPENSH_PROTECTED` | Optional extra read-only roots for the guard hook (`;`-separated on Windows). |
 
 On Windows set them persistently with `setx NAME "value"`. No path in the repo may be
 absolute (`instructions/paths.md`).
@@ -54,8 +51,7 @@ cargo run -p opensh-inspect -- crop <screenshot.png> ../tools/local/crop.png --r
 ```
 Subcommands: `files`, `ini`, `records`, `scene`, `tga`, `crop` (`--help` for each). The
 simulation's class values per unit: `cargo run --release -p opensh-sim --example units --
-../assets/stock [filter]`. Run it through
-`cargo run`: the guard hook refuses other programs given a path below `assets/`.
+../assets/stock [filter]`.
 
 ## Build speed (optional, per machine)
 - **Compile cache:** `sccache` (`cargo install --locked --no-default-features sccache`: local

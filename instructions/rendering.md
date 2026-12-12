@@ -17,7 +17,7 @@
 - Every visual tool has a headless mode: deterministic frame (fixed size/camera/time),
   offscreen render, PNG output. Use it to verify rendering by screenshot. Keep surface/window
   code separate from drawing so both targets share one code path (ADR 0006).
-- Screenshot output goes outside the repo and never into protected folders; images kept are
+- Screenshot output goes outside the repo and never into `assets/` or the original install; images kept are
   JPG (`documentation-workflow.md`, "Images").
 - Aspect ratios and UI scaling follow ADR 0008: 4:3 to 21:9 (16:9 and 21:9 required),
   Hor+ 3D views, optics sized by screen height, 2D UI uniformly scaled from a 4:3
