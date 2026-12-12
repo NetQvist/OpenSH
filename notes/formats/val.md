@@ -136,6 +136,14 @@ Wake strip: `WakeTextureName`, `LayerAnimation` (list of foam `.tga`), `StartPar
 
 682 bodies.
 
+Examples (stock, 2026-12-12): the Type VIIC's strip lasts `TotalWakeTime` 30 s (20 quads,
+start half width 0.9 m), a destroyer's 60 s (30 quads, 2.1 m), a battleship's 120 s (40 quads,
+3.5 m); all three name `foam01..12.tga` as `LayerAnimation` and `GlobalTransparency` 0.01 → 0.5
+or 0.6. Reading (Likely, our note): the strip's life grows with the ship, so its length is
+speed × time; the transparency pair is a speed ramp in an unknown unit. OpenSH use: the
+renderer's strip time is fitted through these times (`documentation/rendering.md`, "Wakes");
+the viewer reads the controller (`opensh-viewer` `wake_data.rs`) and uses the first foam frame.
+
 | Property | Type | Values |
 |---|---|---|
 | `UseDummyForwardDirection` | bool | true 681 / 681 *(681/682)* |

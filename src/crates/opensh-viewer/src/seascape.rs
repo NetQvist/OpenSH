@@ -344,6 +344,8 @@ pub struct SeaView {
     ships_set: bool,
     /// The sink's data sprites were handed to the renderer.
     pub sprites_applied: bool,
+    /// The data's wake foam texture, handed to the renderer at the first prepare.
+    pub wake_foam: Option<opensh_render::scene::TextureData>,
 }
 
 /// What [`SeaView::prepare`] did, for timing output.
@@ -374,6 +376,7 @@ impl SeaView {
             screws_set: false,
             ships_set: false,
             sprites_applied: false,
+            wake_foam: None,
         }
     }
 
@@ -419,6 +422,11 @@ impl SeaView {
         grids: Option<&SeaGrids>,
     ) -> Result<Prepared> {
         let mut done = Prepared::default();
+        if let Some(foam) = self.wake_foam.take()
+            && let Err(e) = renderer.set_wake_foam_texture(Some(&foam))
+        {
+            tracing::warn!("wake foam texture: {e}");
+        }
         let origin = self.settings.origin(self.clock);
         let grids = grids.filter(|_| self.settings.ocean);
         match grids {

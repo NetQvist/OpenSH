@@ -1375,6 +1375,19 @@ impl Renderer {
         if fx.particles {
             combat.groups.extend(screws.groups);
         }
+        // White water heaped along surface hulls and spray at their stems ("Wakes").
+        if ocean && fx.wakes && fx.particles && !indoor && !self.effects.wakes.is_empty() {
+            let sea = &self.ocean;
+            let level = sea.sea_level().unwrap_or(0.0);
+            let surface = |x: f32, z: f32| sea.surface_height(x, z).unwrap_or(level);
+            combat.groups.extend(wake::wash(
+                &self.effects.wakes,
+                self.effects.time,
+                fx.particle_density,
+                camera.position,
+                &surface,
+            ));
+        }
         if !combat.lights.is_empty() {
             ships.lights.extend(combat.lights.iter().copied());
             ships.lights.sort_by(|a, b| {

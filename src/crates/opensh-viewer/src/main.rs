@@ -15,6 +15,7 @@ mod screws;
 mod seascape;
 mod sink;
 mod ui;
+mod wake_data;
 mod window;
 mod worker;
 
@@ -146,6 +147,10 @@ pub struct Args {
     /// Under way: the model moves through the water at --speed and leaves a wake.
     #[arg(long)]
     wake: bool,
+    /// With `--wake`: keep the renderer's procedural wake foam instead of the data's foam
+    /// texture.
+    #[arg(long)]
+    procedural_foam: bool,
     /// Speed in knots when under way.
     #[arg(long, default_value_t = 10.0)]
     speed: f64,
@@ -370,6 +375,7 @@ impl Args {
                 load: self.screws_load.clamp(0.0, 1.0),
             });
         }
+        sea.wake_foam = loaded.wake_foam.clone();
         sea.clock = self.time;
         sea
     }

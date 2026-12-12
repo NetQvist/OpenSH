@@ -347,7 +347,8 @@ foam from wakes, Kelvin wakes, spray; "Weather": wind-driven smoke). Code:
 `src/pass/effects.rs`, `shaders/effects.wgsl`, the wake part of `shaders/ocean.wgsl`.
 Observations of the original used for art direction only: `notes/observed/environment.md`
 and `exterior-rendering.md` (white bow wash and stern foam bed at 13 kn, a long narrow pale
-wake, a torpedo's bubble trail, smoke puffs on ships).
+wake, a torpedo's bubble trail, smoke puffs on ships), `wake.md` (the boat's wake, bow wave
+and deck wash at 5, 11 and 15 kn, warships' wakes).
 
 **Input** (engine-neutral, render frame, metres; no simulation types). Each frame:
 
@@ -384,30 +385,79 @@ keeps its randomness for its life. Same input → same bytes, after any history 
 fresh renderer (`gpu_effects_deterministic_without_history`).
 
 **Wakes** (ocean pass; drawn only with a sea; at most 32 wakes, 512 trail points, nearest
-first; positions relative to the camera, exact far from the origin):
+first; positions relative to the camera, exact far from the origin). The look follows the
+original's wakes at 5, 11 and 15 kn and its warships' (`notes/observed/wake.md`) and the
+data's wake strips (`notes/formats/val.md`, `ShipWake`); the numbers are ours where the data
+has none:
 - *Kelvin waves*: analytic stationary-phase pattern behind the bow — the transverse and
   divergent systems with wave angle `tan θ = (1 ∓ √(1 − 8 tan²α)) / (4 tan α)` inside the
   19.47° wedge and phase `k₀ r cos(θ − α) / cos²θ`, `k₀ = g/U²` (Lamb, *Hydrodynamics*
   §256; Lighthill, *Waves in Fluids*, 1978). Added as a slope (normal perturbation) to the
-  wave grids' slopes; amplitude `0.09 U²/g · √(beam/8)` decaying as `√(L/(L+r))`, range
-  15 L (≤ 800 m), an Airy-like fade outside the cusp line, waves shorter than the pixel's
-  long footprint axis faded out (no moiré at grazing views).
-- *Patch edges fade*: the bow wave and side wash fade in over the stem (`−0.04 L … 0.06 L`) and
-  out past the stern (`0.9 L … 1.3 L`), the trail is gated to zero ahead of the bow
+  wave grids' slopes; amplitude `0.04 U²/g · √(beam/8)` (low: no wave pattern shows beside
+  the observed wakes in a moderate sea) decaying as `√(L/(L+r))`, range 15 L (≤ 800 m), an
+  Airy-like fade outside the cusp line, waves shorter than the pixel's long footprint axis
+  faded out (no moiré at grazing views).
+- *Patch edges fade*: the bow wave and side wash fade in over the stem (`−0.04 L … 0.03 L`) and
+  out past the stern (`1.0 L … 1.3 L`), the trail is gated to zero ahead of the bow
   (`gate` in `sample_wakes`), and the lacy part of whitecaps and wake foam is multiplied by
-  a smoothstep of its own strength, so no straight patch edge and no stray white cracks
-  where the foam strength is about zero (`gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched`).
-- *Bow wave and side wash*: foam on a crest spreading from the stem (`|y| ≈ hull half-beam +
-  0.3 x`) and along the hull sides, from about 3 kn, decaying over 0.35 L.
-- *Trail*: a polyline of stern positions (the given track shifted by half a length), each
-  with a half width `0.5·beam·(1.1 + 1.6 (d/L)^0.4)` and an intensity `s·(0.55 e^(−a/240 s) +
-  1.5 e^(−d/0.8 L))` (`s` = speed/7 m/s, capped): white propeller wash for the first
-  lengths, then a pale turquoise aerated band (light scattered by bubbles, albedo (0.025,
-  0.075, 0.08)) and a smoother band (sub-grid ripple variance × (1 − 0.6 slick), so the sun
-  glitter shows it) that last minutes. Edges and foam are broken up by a world-anchored
-  foam pattern (procedural bubble cells and streaks, tiling ≈ 9 m with the smallest wave
-  patch; replaceable by a data foam texture with `set_wake_foam_texture`) and by large
-  ≈ 25 m patches. Foam is lit like the whitecaps.
+  a smoothstep of its own strength (wake foam also gets fainter, not only lacier, as it
+  thins), so no straight patch edge and no stray white cracks where the foam strength is
+  about zero (`gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched`).
+- *Foam opacity vs speed* (`wake::foam_opacity`): linear from rest to full at 4.6 m/s (9 kn),
+  up to 1.25 at 7.6 m/s (the data's strips fade in linearly with speed, in a unit we cannot
+  tell; fitted to the observed 5/11/15 kn wakes: faint and short, white, brighter).
+- *Bow wave and side wash*: a low white curl at the stem (`e^(−x/0.05 L)`), a short weak
+  crest spreading at `|y| ≈ half breadth + 0.15 x` (decaying over 0.2 L), and a broad sheet
+  of white water hugging both sides, `min(beam, 9 m)·(0.8 + 0.8 x/L)·entry·(0.4 + 0.6
+  opacity) + 0.4 m` wide outside the waterline half breadth (a fine entry over 0.15 L,
+  narrower at the stern; `entry = 0.25 + 0.75 smoothstep(0, 0.15 L, x)` keeps it narrow at
+  the stem): dense white over the inner quarter, thinning to a ragged edge broken by
+  world-anchored streak noise (value noise stretched along the heading, cells ≈ 7 m × 1.6 m
+  plus a finer octave; `wake_streaks`), brightest at the bow shoulders (≈ 0.15 L), running
+  into the trail. No tall bow sheet: the observed bow waves stay low.
+- *Trail*: a polyline of stern positions (the given track shifted by half a length) with,
+  per point, age `a`, distance and the speed the hull had there (from the track: distance
+  over time between points, so after a speed change the stern shows the speed of the last
+  stretch and the older trail keeps the old look; a straight track uses the current speed).
+  A surface hull's white strip lasts `T = 30 s·(L/67 m)^1.3` (15–180 s; through the data's
+  strip times 30 s for the 67 m boat, 60 s for a 115 m destroyer, 120 s for a 190 m
+  battleship), so its length is speed × T: about one hull length at 5 kn, three at 15 kn.
+  Half width `0.5 beam + min(beam, 9 m)·(1.1 + 0.6 (1 − e^(−a/0.3T)))` (as wide as the band
+  round the hull at the stern, then spreading like the data's strip texture, which is full
+  width from a third of its length); a band with soft edges (`1 − smoothstep(0.3, 1.2, r)`
+  of the relative distance `r`), a thinner middle (× 0.75 on the centre line, the rims of
+  hull foam brighter), edges and density broken by the streak noise and the patches;
+  foam `0.8·intensity·(0.6 + 0.8 streaks)`; intensity
+  `opacity·(max(1 − a/T, 0)^1.3 + 0.07 e^(−a/1.5T))`: white, fading and breaking into lace
+  towards the end, then only a faint aerated, smoother band (sub-grid ripple variance ×
+  (1 − 0.6 slick), so the sun glitter shows it) until `4T`. Submerged hulls keep the older
+  model: a pale turquoise aerated band (albedo (0.025, 0.075, 0.08)) for minutes, white only
+  where strong. Edges and foam are broken up by a world-anchored foam pattern (procedural
+  bubble cells and streaks, tiling ≈ 9 m with the smallest wave patch; replaced by the data's
+  foam frame with `set_wake_foam_texture`, which the viewer does with the first frame the
+  unit's wake strip names) and by large ≈ 25 m patches. Foam is lit like the whitecaps.
+- *Hull wash* (particles, `wake::wash`; with `particles` and `wakes` on and a sea; the 8
+  nearest surface hulls within 2.5 km faster than 1 m/s): white water heaped against both
+  sides, rising with speed to `H = 1.2 U²/2g` (the flow's stagnation height plus spray;
+  0.4 m at 5 kn, 2.0 m at 11 kn, 3.6 m at 15 kn, at most half the beam), highest at
+  the stem, lower amidships, up again at the stern quarter. Per side a lane of billboards
+  stretched along the hull (white sheets 1.3× as tall as the water climbs, opacity 0.8) and
+  two lanes of low flat sheets spread over the foam band outboard (the band's width
+  without the `+0.4 m`; denser, higher and more opaque near the hull; at least a third of
+  their size above the sea so the soft-particle fade does not eat them), spaced
+  `max(0.2 beam, 1.2 m)`, moving aft with the water for `1.6 L/U` (fading out
+  `1.0 … 1.6 L` behind the stem, so the white water runs on into the trail) and sitting
+  on the sea surface at their position (`ocean.surface_height`), plus a little spray at the
+  stem. So a low casing goes awash from about standard speed and a high freeboard does not
+  (observed: the boat's deck dry at 5 kn, awash at 11 kn, in white water at 15 kn).
+  Stateless (emission slots), about 540 particles for the boat at 15 kn.
+- *Real data* (`opensh-viewer` `tests/real_wake.rs`, `real_wake_strips`, `#[ignore]`):
+  wake strips in stock 97 (70 `.val`, strip times 5–120 s, median 30 s), OAE 304 (2–400 s,
+  median 60 s), GWX 270 (2–120 s, median 60 s); every strip names foam frames; `foam01`
+  decodes (128² stock, 512² in both mods).
+- *Not drawn by the renderer*: the lag of the wash after a speed change comes from the
+  inputs: the speed the game passes (the simulation's, which itself rises slowly) and the
+  trail history it passes (see above).
 
 **Particles** (CPU-built billboards, `effects` pass after the forward pass, before exposure
 and bloom; at most 16,384, nearest kept; sorted back to front):
@@ -441,7 +491,10 @@ original's particle density slider, `notes/observed/front-end-menus.md`).
 frame + readback 2.44 ms without effects, +0.25 ms with the wakes, +0.89 ms with
 everything (quiet machine; with other GPU work running, +0.6 and +1.1–1.4 ms). CPU record
 time with effects ≈ 0.6 ms (particle generation, self-shadow capped at 64 occluders per
-group, aerial perspective per group, sort); without ≈ 0.03 ms.
+group, aerial perspective per group, sort); without ≈ 0.03 ms. With the broader hull wash (2026-12-12,
+second pass; the 8 nearest of the 10 wakes add about 3,900 particles, 5,024 in all): +0.5 ms
+with the wakes, +5.0 ms with everything, CPU record 4.3 ms (the wash is by far the largest
+particle set of the frame; particle LOD by distance is the next step).
 
 **Screenshots**: `cargo run --release -p opensh-render --example effects_shot --
 ../tools/local/effects` writes wakes (high, low, sunset, bow, stern views, each also
@@ -465,13 +518,14 @@ a funnel (position from the model's funnel node or above the hull centre, densit
 engine order), `Fire` while a unit is damaged below about 50 % integrity or sinking. `wind`
 from the weather, `time` = sim time in seconds.
 
-**Not yet**: original effect textures for the explosion masks, foam frames and wake streaks
-(`notes/content/missions-and-misc.md`; the foam and the four particle sprites can be passed
-in, "Sinking ships" does so for smoke, flame and bubbles), lighting by flashes (fires light
+**Not yet**: original effect textures for the explosion masks, the animated foam frames and
+the wake streak textures (`notes/content/missions-and-misc.md`; one foam frame and the four
+particle sprites can be passed in, the viewer passes the foam frame, "Sinking ships" the
+smoke, flame and bubbles; the streak textures' shape is followed analytically), per-class
+strip widths from the data's wake strips (the renderer derives them from beam and length), lighting by flashes (fires light
 the scene, "Sinking ships"),
 shadows of ships on smoke and of smoke on the sea, foam memory when a wake's trail is not
-supplied (a straight track is drawn), wake foam seen from below, spray at the bow and
-rain/snow particles, bioluminescent or night-lit wakes (the original draws them bright at
+supplied (a straight track is drawn), wake foam seen from below, rain/snow particles, bioluminescent or night-lit wakes (the original draws them bright at
 night), particle LOD by distance and GPU-side particle generation.
 
 ## Propeller wash
@@ -1126,7 +1180,10 @@ headless screenshot logs `read_exposure` after its second frame.
 wake, funnel smoke, a fire and torpedo hits. Flags: `--ocean` (the sea; it replaces the
 demo's ground plane), `--wind <m/s>` (default 5; waves, whitecaps, smoke drift),
 `--wind-heading <deg>` (direction the wind blows towards, default 60), `--sea-seed` (default
-1), `--wake` (under way: the model moves at `--speed <kn>`, default 10, and leaves a wake),
+1), `--wake` (under way: the model moves at `--speed <kn>`, default 10, and leaves a wake;
+with a unit, the viewer reads the unit's wake strip from its `.val` (`wake_data.rs`, logged)
+and hands the first foam frame it names to `set_wake_foam_texture`; `--procedural-foam`
+keeps the procedural pattern),
 `--smoke`, `--fire`, `--hit <s>` (a torpedo hit at that clock time on the hull side facing
 the camera; repeatable), `--time <s>` (the sea and effects clock: the moment a screenshot
 shows, the window's start). Keys: `O` sea, `1`/`2` wind −/+1 m/s, `K` under way, `3`/`4`
@@ -1256,7 +1313,7 @@ triangles): upload ≈ 3–20 ms, second frame + readback ≈ 2–15 ms, CPU rec
   frame time at 1920×1080; `stress_render_ocean_cost`, frame time without and with the sea
   per grid quality and the `set_ocean` cost.
 - Effects: unit tests (input sanitising, heading convention, hashes, sprites fade at the
-  rim and the foam tiles, wake widening/decay/depth fade, straight and history trails,
+  rim and the foam tiles, wake widening/decay/depth fade, strip times through the data's, speed from the trail history (lag after a speed change), hull wash rising with speed, straight and history trails,
   camera-relative packing and budgets, particle determinism and back-to-front order, a
   water column rising and ending, smoke trailing downwind, self-shadow, emission slots);
   GPU tests `tests/gpu_effects.rs` (`gpu_effects_*`): effects off / empty / cleared give the
