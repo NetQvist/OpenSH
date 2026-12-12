@@ -14,3 +14,5 @@
 __pycache__/
 # IDE state (Visual Studio)
 .vs/
+# Local-only cargo settings (compile cache wrapper)
+/.cargo/

@@ -69,7 +69,7 @@ By task:
 
 ## Environment variables
 `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`, `OPENSH_GAME`, `OPENSH_PROTECTED`,
-`OPENSH_FORBIDDEN_NAMES`, `OPENSH_CONFIG` (game settings file, optional), `OPENSH_MODS` (mod layers over the data, optional), `OPENSH_PROFILE` (force stock/oae/gwx, optional) — see
+`OPENSH_FORBIDDEN_NAMES`, `OPENSH_CONFIG` (game settings file, optional), `OPENSH_MODS` (mod layers over the data, optional), `OPENSH_PROFILE` (force stock/oae/gwx, optional), `OPENSH_BUILD` (build output root, optional) — see
 `documentation/building.md`.
 
 ## Build

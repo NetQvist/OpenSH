@@ -13,6 +13,8 @@ before a commit.
   python tools/test.py real-fast [--sets ...]           all real-data groups except slow ones
   python tools/test.py full [--sets ...]                coordinator: fmt, clippy, all tests,
                                                         all ignored tests (real, slow, stress)
+  python tools/test.py audit                            dependency advisories (cargo-audit,
+                                                        RustSec database); also run by `full`
 
 Options: --target-dir DIR (default: cargo's, i.e. src/target), --jobs N (CARGO_BUILD_JOBS),
 --threads N (test threads), --dry-run (print the commands), --no-nextest (plain cargo test).
@@ -157,9 +159,13 @@ def slow_tests() -> list[str]:
     return ["_slow_", "stress_", *re.findall(r"test\(=(\w+)\)", section)]
 
 
+# Dependency advisories: fails on a known vulnerability; unmaintained crates only warn.
+AUDIT = ["cargo", "audit"]
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    p.add_argument("command", choices=["quick", "unit", "area", "real-fast", "full"])
+    p.add_argument("command", choices=["quick", "unit", "area", "real-fast", "full", "audit"])
     p.add_argument("names", nargs="*", help="crates (quick/unit) or one area (area)")
     p.add_argument("-p", "--package", action="append", default=[], help="crate(s) for area")
     p.add_argument("--sets", default="stock,oae,gwx", help="data sets, comma-separated")
@@ -222,6 +228,9 @@ def main() -> int:
         )
         return run(cmd, env, dry)
 
+    if args.command == "audit":
+        return run(AUDIT, env, dry)
+
     if args.command == "real-fast":
         cmd = test_cmd(args, [], profile="real-fast", release=True, ignored="only", name_filter="real_")
         return run(cmd, env, dry)
@@ -233,6 +242,10 @@ def main() -> int:
         test_cmd(args, [], profile="default", release=False, ignored="default"),
         test_cmd(args, [], profile="real-full", release=True, ignored="only"),
     ]
+    if shutil.which("cargo-audit"):
+        steps.append(AUDIT)
+    else:
+        print("note: cargo-audit not found; skipping the dependency audit", file=sys.stderr)
     if args.nextest:
         # nextest does not run doctests.
         steps.insert(3, ["cargo", "test", "--workspace", "--doc", *common(args)])

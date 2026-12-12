@@ -47,7 +47,7 @@ real-data run to those sets, `--target-dir target/<task>` keeps a private build
 | Agent, while coding | `python tools/test.py quick <crate>...` (or `cargo test -p <crate> <module>::`) | unit tests of the touched crates, debug, no GPU |
 | Agent, its area | `python tools/test.py area <area> [-p <crate>] [--sets stock]` | `real_<area>*`, `realtest` profile (release without LTO), ignored only, without slow tests; `--slow` adds the slow ones and `stress_<area>*` |
 | Agent, before reporting | `quick` of its crates + `area` of its area, plus fmt/clippy of its crates | |
-| Coordinator, before a commit | `python tools/test.py full` on the clean snapshot | fmt check, clippy `-D warnings`, all unit + gpu tests, doctests, every ignored test (real incl. slow, stress) |
+| Coordinator, before a commit | `python tools/test.py full` on the clean snapshot | fmt check, clippy `-D warnings`, all unit + gpu tests, doctests, every ignored test (real incl. slow, stress), dependency audit (`cargo audit`, RustSec advisories: a known vulnerability fails, an unmaintained crate only warns; `python tools/test.py audit` alone) |
 | Anyone, wide check | `python tools/test.py real-fast [--sets ...]` | all real-data groups except slow ones and stress |
 
 Area names are the test-name prefix after `real_` (`tdc`, `map`, `breakup`, `shelling`,

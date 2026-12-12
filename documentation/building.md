@@ -27,6 +27,7 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 | `OPENSH_MODS` | Optional mod layers over the base root, bottom to top (path list: `;`-separated on Windows, `:` elsewhere); used only when neither `--data` nor `--mod` is given (`decisions/0019-data-profiles.md`). Read-only like the data. |
 | `OPENSH_MOD_DOCS` | Optional: the audited clean-room rewrites of the mod packs' documentation (`decisions/0020-audited-mod-pack-documentation.md`, register `notes/mod-docs/README.md`). Read-only; never copied into the repository. |
 | `OPENSH_PROFILE` | Optional: force the data profile (`stock`, `oae`, `gwx`, `unknown`) instead of detecting it (ADR 0019). |
+| `OPENSH_BUILD` | Optional: root for build output outside the repo (agents' target folders `<root>/<task>`, the commit check `<root>/check`); on the owner's machine a Dev Drive folder. Clean-up rules: `instructions/build-folders.md`. |
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
 | `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
 | `OPENSH_CONFIG` | Optional: the game's settings file (default `%APPDATA%\OpenSH\settings.ini`, else `$XDG_CONFIG_HOME/opensh/settings.ini` or `~/.config/opensh/settings.ini`; `game.md`, "Settings file"). Never inside the data or the original install. |
@@ -55,3 +56,15 @@ Subcommands: `files`, `ini`, `records`, `scene`, `tga`, `crop` (`--help` for eac
 simulation's class values per unit: `cargo run --release -p opensh-sim --example units --
 ../assets/stock [filter]`. Run it through
 `cargo run`: the guard hook refuses other programs given a path below `assets/`.
+
+## Build speed (optional, per machine)
+- **Compile cache:** `sccache` (`cargo install --locked --no-default-features sccache`: local
+  disk only, no remote backends) as the rustc wrapper, set in a gitignored
+  `.cargo/config.toml` at the repo root (`[build] rustc-wrapper = "sccache"`). Its cache
+  folder and size cap go in sccache's own config file. It shares compiled crates between
+  target folders; incremental crates (our own, in dev builds) are not cached.
+- **Dev Drive:** build output on a Windows Dev Drive (`OPENSH_BUILD`) keeps antivirus
+  scanning asynchronous. Without one, a Defender exclusion for the build folders helps; scan
+  release binaries on demand.
+- **Dependency audit:** `cargo-audit` (RustSec advisories), run by `python tools/test.py
+  audit` and at the end of `full`.
