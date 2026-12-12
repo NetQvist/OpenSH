@@ -122,6 +122,9 @@ pub struct UnitInfo {
     pub alive: bool,
     /// When it was spawned.
     pub spawned: Tick,
+    /// Taken out of the scenario (`mission::remove_units`): not alive, not in the
+    /// snapshot, no sinking.
+    pub removed: bool,
 }
 
 /// Kinematic state: what physics writes and everything else reads.
@@ -190,6 +193,9 @@ pub struct SimState {
     /// The realism switches; set them with [`SimState::set_realism`] so the systems
     /// follow (default: the data's `[Normal]` preset).
     pub realism: realism::Realism,
+    /// Origin of the mission frame (map position of the frame's 0), set by the mission
+    /// loader; used to place groups added later (`mission::spawn_group`).
+    pub mission_origin: Option<opensh_core::coords::WorldPos>,
     /// Hull pairs in contact (`collision`).
     pub collisions: crate::collision::Contacts,
 }
@@ -265,6 +271,7 @@ impl SimState {
             player,
             alive: true,
             spawned: self.tick,
+            removed: false,
         });
         self.bodies.push(body);
         let class = self.classes[class.0 as usize].clone();

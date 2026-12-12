@@ -19,7 +19,7 @@ use crate::ai::{Jump, PathEnd, Route, Waypoint};
 use crate::data::{self, DataError, UnitCatalog};
 use crate::physics::{KNOT, Propulsion, ShipParams, SubmarineParams};
 use crate::sea;
-use crate::state::{Body, ClassId, ClassParams, Side, SimState, UnitClass, UnitKind};
+use crate::state::{Body, ClassId, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
 use crate::weapons::{self, SubmarineFit};
 
 pub use mis::{MisFile, MisUnit};
@@ -239,9 +239,13 @@ pub fn build_scenario(
     let geo = origin.to_geo();
 
     let mut state = SimState::new(seed);
-    let mut classes: HashMap<String, Option<ClassId>> = HashMap::new();
-    let date = h.date_code();
-    let mut player_taken = false;
+    state.mission_origin = Some(origin);
+    let mut spawner = Spawner {
+        origin,
+        date: h.date_code(),
+        classes: HashMap::new(),
+        player_taken: false,
+    };
 
     let groups = file
         .groups
@@ -249,14 +253,67 @@ pub fn build_scenario(
         .map(|g| (g.units.as_slice(), Some(g.command_index())));
     let singles = file.units.iter().map(|u| (std::slice::from_ref(u), None));
     for (units, command) in groups.chain(singles) {
+        spawner.spawn(
+            &mut state,
+            units,
+            command,
+            &mut report,
+            &mut load_class,
+            &mut load_fit,
+        );
+    }
+
+    let weather = Weather {
+        fog: h.fog,
+        clouds: h.clouds,
+        precip: h.precip,
+        wind_heading_deg: h.wind_heading_deg,
+        wind_speed: h.wind_speed,
+    };
+    // The sea from the mission's wind; stock wave keys until `load_mission` reads the data.
+    state.sea = sea::Sea::from_weather(&weather, seed, sea::WaveConfig::default());
+    Scenario {
+        state,
+        start_utc: (h.year, h.month, h.day, h.hour, h.minute, 0),
+        origin_lat_lon: (geo.lat, geo.lon),
+        title: h.title.clone(),
+        weather,
+        report,
+    }
+}
+
+/// The spawning loop shared by [`build_scenario`] and [`spawn_group`]: date and type
+/// filters, class cache, the player (first commander submarine), group routes.
+struct Spawner {
+    origin: WorldPos,
+    /// Date code `YYYYMMDD` for the entry/exit filters.
+    date: i64,
+    classes: HashMap<String, Option<ClassId>>,
+    player_taken: bool,
+}
+
+impl Spawner {
+    /// Spawns `units` (a group with its command unit index, or one single unit); returns the
+    /// new ids in order.
+    fn spawn(
+        &mut self,
+        state: &mut SimState,
+        units: &[MisUnit],
+        command: Option<usize>,
+        report: &mut LoadReport,
+        load_class: &mut impl FnMut(&str) -> Result<UnitClass, DataError>,
+        load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
+    ) -> Vec<UnitId> {
+        let origin = self.origin;
         let leader = command.and_then(|i| units.get(i));
+        let mut spawned = Vec::new();
         for unit in units {
             let Some(type_kind) = kind_of_type(unit.type_code) else {
                 report.unsupported += 1;
                 continue;
             };
-            if (unit.entry_date > 0 && unit.entry_date > date)
-                || (unit.exit_date > 0 && unit.exit_date < date)
+            if (unit.entry_date > 0 && unit.entry_date > self.date)
+                || (unit.exit_date > 0 && unit.exit_date < self.date)
             {
                 report.out_of_service += 1;
                 continue;
@@ -265,9 +322,9 @@ pub fn build_scenario(
                 report.delayed += 1;
                 continue;
             }
-            let class_id = *classes.entry(unit.class.clone()).or_insert_with(|| {
+            let class_id = *self.classes.entry(unit.class.clone()).or_insert_with(|| {
                 match load_class(&unit.class) {
-                    Ok(class) => Some(add_class_with_fit(&mut state, class, &mut load_fit)),
+                    Ok(class) => Some(add_class_with_fit(state, class, load_fit)),
                     Err(e) => {
                         tracing::warn!(class = %unit.class, error = %e, "unit class not loaded; its units are skipped");
                         None
@@ -293,8 +350,8 @@ pub fn build_scenario(
             if kind != type_kind {
                 tracing::debug!(class = %unit.class, ?kind, ?type_kind, "class kind differs from the mission type code");
             }
-            let player = unit.commander && kind == UnitKind::Submarine && !player_taken;
-            player_taken |= player;
+            let player = unit.commander && kind == UnitKind::Submarine && !self.player_taken;
+            self.player_taken |= player;
 
             let position = mission_frame_position(origin, unit.long, unit.lat, unit.height);
             let body = Body {
@@ -313,6 +370,7 @@ pub fn build_scenario(
             };
             let id = state.spawn(name, kind, side_of(unit.side), class_id, player, body);
             report.spawned += 1;
+            spawned.push(id);
             if player {
                 continue;
             }
@@ -332,24 +390,61 @@ pub fn build_scenario(
             }
             state.ai.set_route(id, route);
         }
+        spawned
     }
+}
 
-    let weather = Weather {
-        fog: h.fog,
-        clouds: h.clouds,
-        precip: h.precip,
-        wind_heading_deg: h.wind_heading_deg,
-        wind_speed: h.wind_speed,
+/// Adds a mission group to a running scenario (campaign traffic streaming in;
+/// `documentation/campaign.md`): the same filters, routes and station keeping as
+/// [`build_scenario`], positions in the scenario's mission frame
+/// ([`SimState::mission_origin`]; the map origin if unset), classes through `catalog`
+/// (reusing classes already in the state), escort fits for `date` (`YYYYMMDD`,
+/// [`crate::asw::equip_units`]). Never makes a player unit. Returns the new ids (existing
+/// ids are unchanged; the spawn is deterministic for the same state and group).
+pub fn spawn_group(
+    state: &mut SimState,
+    vfs: &Vfs,
+    catalog: &UnitCatalog,
+    group: &mis::MisGroup,
+    date: u32,
+) -> (Vec<UnitId>, LoadReport) {
+    let mut spawner = Spawner {
+        origin: state.mission_origin.unwrap_or(WorldPos::ORIGIN),
+        date: i64::from(date),
+        classes: state
+            .classes
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.name.clone(), Some(ClassId(i as u32))))
+            .collect(),
+        player_taken: true,
     };
-    // The sea from the mission's wind; stock wave keys until `load_mission` reads the data.
-    state.sea = sea::Sea::from_weather(&weather, seed, sea::WaveConfig::default());
-    Scenario {
+    let year = i32::try_from(date / 10_000).unwrap_or(0);
+    let mut report = LoadReport::default();
+    let ids = spawner.spawn(
         state,
-        start_utc: (h.year, h.month, h.day, h.hour, h.minute, 0),
-        origin_lat_lon: (geo.lat, geo.lon),
-        title: h.title.clone(),
-        weather,
-        report,
+        &group.units,
+        Some(group.command_index()),
+        &mut report,
+        &mut |name| catalog.load(vfs, name),
+        &mut |name| submarine_fit(vfs, name, year),
+    );
+    crate::asw::equip_units(vfs, state, date, &ids);
+    tracing::debug!(group = %group.name, spawned = ids.len(), skipped = report.skipped(), "group spawned");
+    (ids, report)
+}
+
+/// Removes units from a running scenario (campaign traffic streaming out): they stop
+/// taking part (marked not alive and [`crate::state::UnitInfo::removed`], left out of the
+/// snapshot) without a `Sunk` event. Ids stay stable: the slots are never reused.
+pub fn remove_units(state: &mut SimState, ids: &[UnitId]) {
+    for id in ids {
+        if let Some(u) = state.units.get_mut(id.index())
+            && !u.player
+        {
+            u.alive = false;
+            u.removed = true;
+        }
     }
 }
 

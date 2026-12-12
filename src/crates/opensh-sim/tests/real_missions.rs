@@ -244,3 +244,50 @@ fn real_missions_slice_wired() {
         );
     }
 }
+
+/// Campaign streaming: a mission's groups added to a running scenario (`spawn_group`) get
+/// new ids after the existing ones, routes and fits; removing them (`remove_units`) keeps
+/// every id stable and the run deterministic.
+#[test]
+#[ignore]
+fn real_missions_spawn_and_remove_groups() {
+    for (set, vfs) in data_sets() {
+        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let Some((path, file)) = single_missions(&vfs).into_iter().find_map(|p| {
+            let f = mis::parse(&vfs.read(&p).ok()?).ok()?;
+            (!f.groups.is_empty()).then_some((p, f))
+        }) else {
+            continue;
+        };
+        let date = u32::try_from(file.header.date_code()).unwrap();
+        let run = || {
+            let mut sc = mission::load_mission_with(&vfs, &catalog, &path, 5).unwrap();
+            let before = sc.state.units.len();
+            let mut added = Vec::new();
+            for g in &file.groups {
+                let (ids, _) = mission::spawn_group(&mut sc.state, &vfs, &catalog, g, date);
+                added.extend(ids);
+            }
+            assert!(added.iter().all(|id| id.index() >= before));
+            let mut events = Vec::new();
+            for _ in 0..200 {
+                opensh_sim::step(&mut sc.state, &[], &mut events);
+            }
+            mission::remove_units(&mut sc.state, &added);
+            for _ in 0..200 {
+                opensh_sim::step(&mut sc.state, &[], &mut events);
+            }
+            let snap = opensh_sim::Snapshot::capture(&sc.state);
+            assert!(added.iter().all(|id| snap.units[id.index()].removed));
+            assert!(added.iter().all(|id| snap.units[id.index()].id == *id));
+            assert!(!events.iter().any(|e| matches!(e.kind,
+                opensh_sim::SimEventKind::Sunk { unit } if added.contains(&unit))));
+            (before, added.len(), format!("{:?}", sc.state.bodies))
+        };
+        let (before, added, a) = run();
+        let (_, _, b) = run();
+        eprintln!("{set}: {path}: {before} units, {added} more from its groups; deterministic");
+        assert!(added > 0);
+        assert_eq!(a, b);
+    }
+}

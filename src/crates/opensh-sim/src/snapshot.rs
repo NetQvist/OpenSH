@@ -61,6 +61,10 @@ pub struct UnitView {
     pub length: f64,
     /// Hull beam in metres (class data; 0 for torpedoes).
     pub beam: f64,
+    /// Taken out of the scenario (`mission::remove_units`, campaign traffic streaming
+    /// out): not alive, not sunk; the game should neither draw nor list it. The entry
+    /// stays so `units[id.index()]` keeps working.
+    pub removed: bool,
 }
 
 impl Default for UnitView {
@@ -85,6 +89,7 @@ impl Default for UnitView {
             category: ShipCategory::Other,
             length: 0.0,
             beam: 0.0,
+            removed: false,
         }
     }
 }
@@ -222,6 +227,7 @@ impl Snapshot {
                     category: class.category(),
                     length,
                     beam,
+                    removed: info.removed,
                 }
             })
             .collect();

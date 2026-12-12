@@ -743,6 +743,18 @@ acoustic and ASW constants), and the player's crew from the commander unit's `Cr
 A roster that fails to load leaves the boat without a crew (warning). Real data: every single
 mission of all three sets gives its player a crew (stock 20/20, OAE 7/7, GWX 153/153).
 
+**Groups added and removed while running** (campaign traffic, `documentation/campaign.md`):
+`mission::spawn_group(state, vfs, catalog, &MisGroup, date) -> (Vec<UnitId>, LoadReport)`
+spawns a group into a running state with the same loop as the mission loader (filters,
+class cache seeded from the classes already in the state, routes and station keeping),
+positions in the scenario's frame (`SimState::mission_origin`, set by the loader), escort
+fits for the date (`asw::equip_units`); never a player unit; new ids follow the existing
+ones. `mission::remove_units(state, &ids)` takes units out: not alive, `UnitInfo::removed` /
+`UnitView::removed` set, no `Sunk` event; the snapshot keeps their entries so
+`units[id.index()]` stays valid (the game skips removed units). Ids are never reused. Test
+`real_missions_spawn_and_remove_groups` (all three sets: a mission's groups added again,
+run, removed, run; bit-identical twice).
+
 Not applied yet: `RandStartRadius` and waypoint `Radius` (units unknown), `DeleteOnLastWaypoint`
 (units are never removed; they hold course), `CfgDate` versions, cargo, report
 intervals, formations of random groups. Objectives are parsed but not evaluated.

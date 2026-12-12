@@ -205,6 +205,19 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     }
 }
 
+/// [`equip`] for some units only (units added to a running scenario): their dated fits;
+/// the configuration already loaded stays.
+pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
+    if ids.is_empty() {
+        return;
+    }
+    let lib = AswLibrary::load(vfs);
+    for &id in ids {
+        let fit = lib.fit(vfs, state.class_of(id), date);
+        set_fit(state, id, fit);
+    }
+}
+
 /// Orders the player gives that imply another: rigging for silent running slows the
 /// engines to ahead slow when they run faster (manual: silent running and slow speed).
 pub fn expand_orders(state: &SimState, orders: &mut Vec<Order>) {
