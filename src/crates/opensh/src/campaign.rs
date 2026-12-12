@@ -1,0 +1,333 @@
+//! Campaign patrol (`--campaign`, `documentation/game.md` "Campaign patrol"): the player's
+//! boat at a place and date among the campaign's traffic (`opensh-campaign`,
+//! `documentation/campaign.md`).
+//!
+//! The scenario starts with the player's boat alone (built by the sim's mission loader,
+//! [`mission::build_scenario`] + [`mission::finish_scenario`], which also fixes the
+//! mission frame). A [`PatrolStreamer`] then runs a [`Streamer`] once per game minute
+//! ([`STREAM_INTERVAL`]) around the boat: groups coming within the radius are added with
+//! [`mission::spawn_group`] (as mission groups, [`SpawnGroup::to_mis_group`]), groups
+//! beyond 1.2× the radius (or gone from the campaign) are taken out with
+//! [`mission::remove_units`]. Everything is deterministic for the seed.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, anyhow};
+use opensh_campaign::{Campaign, CampaignTime, GroupKey, SpawnGroup, Streamer};
+use opensh_core::coords::{GeoPos, WorldPos};
+use opensh_sim::data::UnitCatalog;
+use opensh_sim::mission::mis::{DEFAULT_CREW_RATING, MisFile, MisHeader, MisUnit};
+use opensh_sim::mission::{self, SLICE_WEATHER, Scenario};
+use opensh_sim::{SimState, UnitId};
+use opensh_vfs::Vfs;
+
+/// Simulation seconds between two streaming updates (one game minute; our choice).
+pub const STREAM_INTERVAL: f64 = 60.0;
+/// Mission `Type` code given to the player's boat (submarines are 200..299; the class
+/// decides the rest).
+const PLAYER_TYPE_CODE: i64 = 200;
+/// Side code of the player's boat (2 = Axis).
+const PLAYER_SIDE: i64 = 2;
+
+/// Where and when a patrol starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PatrolStart {
+    /// Start time (UTC).
+    pub time: CampaignTime,
+    /// Start position.
+    pub at: GeoPos,
+    /// The boat's class name.
+    pub boat: String,
+    /// Traffic radius around the boat, map metres.
+    pub radius_m: f64,
+}
+
+impl PatrolStart {
+    /// From the flags `--date`, `--at`, `--boat`, `--radius-km`.
+    pub fn parse(date: &str, at: &str, boat: &str, radius_km: f64) -> Result<Self> {
+        let time = CampaignTime::parse(date)
+            .ok_or_else(|| anyhow!("bad --date `{date}` (YYYY-MM-DD or YYYY-MM-DDTHH:MM)"))?;
+        let at = parse_position(at)
+            .ok_or_else(|| anyhow!("bad --at `{at}` (e.g. 47.5N,5W or 47.5,-5)"))?;
+        if !(radius_km.is_finite() && radius_km > 0.0) {
+            anyhow::bail!("--radius-km must be positive");
+        }
+        Ok(Self {
+            time,
+            at,
+            boat: boat.to_string(),
+            radius_m: radius_km * 1000.0,
+        })
+    }
+}
+
+/// Counts of what the streamer did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StreamStats {
+    /// Streaming updates run.
+    pub updates: usize,
+    /// Groups added so far.
+    pub groups_entered: usize,
+    /// Groups taken out so far.
+    pub groups_left: usize,
+    /// Units spawned so far.
+    pub units_spawned: usize,
+    /// Units removed so far.
+    pub units_removed: usize,
+    /// Units of entering groups the sim's loader skipped (aircraft, land units, missing
+    /// classes).
+    pub units_skipped: usize,
+}
+
+/// Streams campaign groups into and out of a running patrol.
+pub struct PatrolStreamer {
+    campaign: Arc<Campaign>,
+    streamer: Streamer,
+    vfs: Vfs,
+    catalog: UnitCatalog,
+    start: PatrolStart,
+    next_update: f64,
+    groups: BTreeMap<GroupKey, (String, Vec<UnitId>)>,
+    stats: StreamStats,
+}
+
+impl std::fmt::Debug for PatrolStreamer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PatrolStreamer")
+            .field("start", &self.start)
+            .field("active", &self.groups.len())
+            .field("stats", &self.stats)
+            .finish()
+    }
+}
+
+impl PatrolStreamer {
+    /// Campaign time at simulation time `seconds`.
+    pub fn time_at(&self, seconds: f64) -> CampaignTime {
+        self.start.time.plus_minutes(seconds / 60.0)
+    }
+
+    /// What it did so far.
+    pub fn stats(&self) -> StreamStats {
+        self.stats
+    }
+
+    /// Names and unit ids of the groups in play.
+    pub fn active_groups(&self) -> impl Iterator<Item = (&str, &[UnitId])> {
+        self.groups
+            .values()
+            .map(|(n, ids)| (n.as_str(), ids.as_slice()))
+    }
+
+    /// Call after every tick: runs a streaming update when one is due.
+    pub fn after_tick(&mut self, state: &mut SimState) {
+        if state.tick.seconds() >= self.next_update {
+            self.update(state);
+        }
+    }
+
+    /// One streaming update around the player's boat now.
+    pub fn update(&mut self, state: &mut SimState) {
+        let now = state.tick.seconds();
+        self.next_update = now + STREAM_INTERVAL;
+        let Some(player) = state.player() else {
+            return;
+        };
+        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+        let centre = origin
+            .offset(state.bodies[player.index()].position)
+            .wrapped()
+            .to_geo();
+        let t = self.time_at(now);
+        let update = self.streamer.update(&self.campaign, t, centre);
+        self.stats.updates += 1;
+        let date = t.date_code();
+        for key in &update.left {
+            if let Some((name, ids)) = self.groups.remove(key).filter(|(_, ids)| !ids.is_empty()) {
+                mission::remove_units(state, &ids);
+                self.stats.groups_left += 1;
+                self.stats.units_removed += ids.len();
+                tracing::info!(t = now, "campaign group left: {name} ({} units)", ids.len());
+            }
+        }
+        for g in update.entered.iter().filter(|g| !g.units.is_empty()) {
+            let (ids, report) =
+                mission::spawn_group(state, &self.vfs, &self.catalog, &g.to_mis_group(), date);
+            self.stats.units_skipped += report.skipped();
+            if ids.is_empty() {
+                // Nothing the sim runs (land units, aircraft): kept as active without units
+                // so the streamer does not offer it again while it stays near.
+                self.groups.insert(g.key, (g.name.clone(), Vec::new()));
+                continue;
+            }
+            tracing::info!(
+                t = now,
+                "campaign group entered: {} ({} units, {:.0} km)",
+                g.name,
+                ids.len(),
+                WorldPos::from_geo(centre).horizontal_distance(g.position) / 1000.0
+            );
+            self.stats.groups_entered += 1;
+            self.stats.units_spawned += ids.len();
+            self.groups.insert(g.key, (g.name.clone(), ids));
+        }
+    }
+}
+fn coordinate(text: &str, pos: char, neg: char) -> Option<f64> {
+    let t = text.trim();
+    let last = t.chars().last()?.to_ascii_uppercase();
+    let v = if last == pos {
+        t[..t.len() - 1].trim().parse().ok()
+    } else if last == neg {
+        t[..t.len() - 1].trim().parse::<f64>().ok().map(|v| -v)
+    } else {
+        t.parse().ok()
+    }?;
+    v.is_finite().then_some(v)
+}
+
+/// Parses `<lat>N|S,<lon>E|W` or signed degrees `lat,lon`.
+pub fn parse_position(text: &str) -> Option<GeoPos> {
+    let (lat, lon) = text.split_once(',')?;
+    let lat = coordinate(lat, 'N', 'S')?;
+    let lon = coordinate(lon, 'E', 'W')?;
+    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon))
+        .then(|| GeoPos::new(lon, lat, 0.0))
+}
+
+/// The mission header of a patrol start: its date and time, the mission editor's default
+/// weather (as the built-in slice).
+fn header(t: CampaignTime) -> MisHeader {
+    let (year, month, day, hour, minute) = t.ymd_hm();
+    MisHeader {
+        title: "Campaign patrol".into(),
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        fog: SLICE_WEATHER.fog,
+        clouds: SLICE_WEATHER.clouds,
+        precip: SLICE_WEATHER.precip,
+        wind_heading_deg: SLICE_WEATHER.wind_heading_deg,
+        wind_speed: SLICE_WEATHER.wind_speed,
+        ..MisHeader::default()
+    }
+}
+
+/// The player's boat as a mission unit: stopped, surfaced, heading north.
+fn player_unit(start: &PatrolStart) -> MisUnit {
+    let [long, lat, _] = WorldPos::from_geo(start.at).to_mission();
+    MisUnit {
+        section: "Campaign player".into(),
+        name: "Player".into(),
+        class: start.boat.clone(),
+        type_code: PLAYER_TYPE_CODE,
+        side: PLAYER_SIDE,
+        commander: true,
+        long,
+        lat,
+        crew_rating: DEFAULT_CREW_RATING,
+        ..MisUnit::default()
+    }
+}
+
+/// Loads the campaign and builds the patrol: the boat alone, then the first streaming
+/// update places the traffic around it.
+pub fn patrol_scenario(
+    vfs: &Vfs,
+    start: &PatrolStart,
+    seed: u64,
+) -> Result<(Scenario, PatrolStreamer)> {
+    let campaign = Campaign::load(vfs).context("loading the campaign layers")?;
+    let file = MisFile {
+        header: header(start.time),
+        units: vec![player_unit(start)],
+        ..MisFile::default()
+    };
+    let catalog = UnitCatalog::build(vfs);
+    let year = file.header.year;
+    let mut scenario = mission::build_scenario(
+        &file,
+        seed,
+        |name| catalog.load(vfs, name),
+        |name| mission::submarine_fit(vfs, name, year),
+    );
+    scenario
+        .state
+        .sea
+        .set_config(opensh_sim::sea::WaveConfig::load(vfs));
+    let date = u32::try_from(file.header.date_code()).unwrap_or(0);
+    mission::finish_scenario(vfs, &mut scenario.state, date, DEFAULT_CREW_RATING);
+    if scenario.state.player().is_none() {
+        anyhow::bail!("campaign boat class `{}` did not load", start.boat);
+    }
+    let mut streamer = PatrolStreamer {
+        campaign: Arc::new(campaign),
+        streamer: Streamer::new(start.radius_m, seed),
+        vfs: Vfs::new(vfs.roots().iter().cloned()).context("opening data roots")?,
+        catalog,
+        start: start.clone(),
+        next_update: 0.0,
+        groups: BTreeMap::new(),
+        stats: StreamStats::default(),
+    };
+    streamer.update(&mut scenario.state);
+    scenario.report.spawned += streamer.stats.units_spawned;
+    tracing::info!(
+        "campaign patrol at {:.2}N {:.2}E, {}: {} groups ({} units) within {:.0} km",
+        start.at.lat,
+        start.at.lon,
+        start.time,
+        streamer.stats.groups_entered,
+        streamer.stats.units_spawned,
+        start.radius_m / 1000.0,
+    );
+    Ok((scenario, streamer))
+}
+
+/// The groups `campaign` places inside `radius_m` of the start (for listings and tests).
+pub fn groups_near(campaign: &Campaign, start: &PatrolStart, seed: u64) -> Vec<SpawnGroup> {
+    campaign.spawns_in(
+        start.time,
+        &opensh_campaign::Area::around(start.at, start.radius_m),
+        seed,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_and_flags_parse() {
+        let p = parse_position("47.5N,5W").unwrap();
+        assert_eq!((p.lat, p.lon), (47.5, -5.0));
+        let p = parse_position(" 10.25S , 30E ").unwrap();
+        assert_eq!((p.lat, p.lon), (-10.25, 30.0));
+        let p = parse_position("50,-20").unwrap();
+        assert_eq!((p.lat, p.lon), (50.0, -20.0));
+        assert!(parse_position("95N,5W").is_none());
+        assert!(parse_position("47.5N").is_none());
+        let s = PatrolStart::parse("1941-06-01T12:00", "47.5N,5W", "SSTypeVIIC", 200.0).unwrap();
+        assert_eq!(s.time.ymd_hm(), (1941, 6, 1, 12, 0));
+        assert_eq!(s.radius_m, 200_000.0);
+        assert!(PatrolStart::parse("1941-13-01", "47.5N,5W", "x", 200.0).is_err());
+        assert!(PatrolStart::parse("1941-06-01", "47.5N,5W", "x", 0.0).is_err());
+    }
+
+    #[test]
+    fn the_player_unit_is_the_commander_at_the_start() {
+        let s = PatrolStart::parse("1941-06-01T12:00", "47.5N,5W", "SSTypeVIIC", 200.0).unwrap();
+        let u = player_unit(&s);
+        assert!(u.commander);
+        let back = WorldPos::from_mission(u.long, u.lat, 0.0).to_geo();
+        assert!((back.lat - 47.5).abs() < 1e-9 && (back.lon + 5.0).abs() < 1e-9);
+        let h = header(s.time);
+        assert_eq!(
+            (h.year, h.month, h.day, h.hour, h.minute),
+            (1941, 6, 1, 12, 0)
+        );
+    }
+}

@@ -338,6 +338,9 @@ pub const CONTROLS: &[(&str, &str)] = &[
         "time compression up / down (also = and -; above x32 on the F5 map only)",
     ),
     ("Backspace or Pause", "pause / resume"),
+    ("", "Sound"),
+    ("\\ or Numpad *", "sound off / on"),
+    ("Shift+PgUp / PgDn", "master volume up / down"),
     ("", "Debug"),
     (
         "Shift+F12",

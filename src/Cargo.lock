@@ -1607,6 +1607,7 @@ dependencies = [
  "opensh-app",
  "opensh-assets",
  "opensh-audio",
+ "opensh-campaign",
  "opensh-core",
  "opensh-formats",
  "opensh-ocean",

@@ -270,7 +270,11 @@ impl EffectsTracker {
         };
         let rel = |p: DVec3| (p - input.origin).as_vec3();
         for pose in input.poses {
-            let Some(u) = input.units.get(pose.id.index()).filter(|u| u.id == pose.id) else {
+            let Some(u) = input
+                .units
+                .get(pose.id.index())
+                .filter(|u| u.id == pose.id && !u.removed)
+            else {
                 continue;
             };
             let shape = (input.shape)(u);

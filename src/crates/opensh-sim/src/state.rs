@@ -196,6 +196,8 @@ pub struct SimState {
     /// Origin of the mission frame (map position of the frame's 0), set by the mission
     /// loader; used to place groups added later (`mission::spawn_group`).
     pub mission_origin: Option<opensh_core::coords::WorldPos>,
+    /// Collision avoidance memory of the AI units (`avoid`).
+    pub avoid: crate::avoid::AvoidState,
     /// Hull pairs in contact (`collision`).
     pub collisions: crate::collision::Contacts,
 }

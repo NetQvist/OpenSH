@@ -20,6 +20,22 @@ pub struct Args {
     /// `escort` (the slice plus an escort that hunts the boat with sonar and depth charges).
     #[arg(long, default_value = "slice", conflicts_with = "mission")]
     pub scenario: String,
+    /// Campaign patrol: the boat at `--at` on `--date` among the campaign's traffic
+    /// (`documentation/game.md`, "Campaign patrol").
+    #[arg(long, conflicts_with = "mission")]
+    pub campaign: bool,
+    /// Campaign start, UTC: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`.
+    #[arg(long, default_value = "1941-06-01T12:00", requires = "campaign")]
+    pub date: String,
+    /// Campaign start position: `<lat>N|S,<lon>E|W` (e.g. `47.5N,5W`) or signed degrees.
+    #[arg(long, default_value = "47.5N,5W", requires = "campaign")]
+    pub at: String,
+    /// Campaign boat class (a unit folder name, e.g. `SSTypeVIIC`).
+    #[arg(long, default_value = "SSTypeVIIC", requires = "campaign")]
+    pub boat: String,
+    /// Campaign traffic radius around the boat, km.
+    #[arg(long, default_value_t = 200.0, requires = "campaign")]
+    pub radius_km: f64,
     /// Draw the debug marker poles over submerged boats and running torpedoes (window:
     /// Shift+F12 toggles them).
     #[arg(long)]
@@ -111,6 +127,9 @@ pub struct Args {
     /// Officers' voice volume 0..1.
     #[arg(long, default_value_t = 1.0)]
     pub speech_volume: f32,
+    /// Music volume 0..1.
+    #[arg(long, default_value_t = 1.0)]
+    pub music_volume: f32,
 }
 
 /// The sound output the flags ask for (`headless` picks the default: off headless, the
@@ -140,7 +159,7 @@ pub fn audio_options(args: &Args) -> crate::audio::AudioOptions {
         effects: v(args.sfx_volume),
         ambience: v(args.ambience_volume),
         speech: v(args.speech_volume),
-        music: 1.0,
+        music: v(args.music_volume),
     }
 }
 

@@ -18,7 +18,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use crate::audio::{AudioFrame, Ears, GameAudio};
+use crate::audio::{AudioFrame, Ears, GameAudio, VOLUME_STEP};
 use crate::cli::{Args, audio_options, audio_output, start_view};
 use crate::controls::{
     Action, DEPTH_STEP, FireControl, FireSpec, HARD_RUDDER_DEG, Instruments, to_command,
@@ -34,7 +34,7 @@ use crate::messages::Messages;
 use crate::periscope::OpticGeometry;
 use crate::recognition_ui::RecognitionBook;
 use crate::sea::{self, SeaUpload, SeaWorker};
-use crate::session::{MissionInfo, load_scenario, open_vfs};
+use crate::session::{MissionInfo, load_from_args, open_vfs};
 use crate::sim_thread::{SimControl, SimThread, level_at_least, step_compression};
 use crate::sky::SunClock;
 use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, Button, TargetPick, hit};
@@ -574,7 +574,7 @@ impl App {
                     let ids: Vec<_> = snap
                         .units
                         .iter()
-                        .filter(|u| u.alive || u.kind != UnitKind::Torpedo)
+                        .filter(|u| !u.removed && (u.alive || u.kind != UnitKind::Torpedo))
                         .map(|u| u.id)
                         .collect();
                     let current = self.view.focus.or(self.player_id());
@@ -608,7 +608,26 @@ impl App {
                 self.paused = !self.paused;
                 self.sim.send(SimControl::Pause(self.paused));
             }
+            KeyCode::Backslash | KeyCode::NumpadMultiply => self.sound_key(None),
+            KeyCode::PageUp if self.shift => self.sound_key(Some(VOLUME_STEP)),
+            KeyCode::PageDown if self.shift => self.sound_key(Some(-VOLUME_STEP)),
             _ => self.hud_dirty = false,
+        }
+    }
+
+    /// The sound keys: mute toggle (`None`) or a master volume step; the result goes to the
+    /// message log.
+    fn sound_key(&mut self, step: Option<f32>) {
+        let Some(sound) = self.sound.as_mut() else {
+            return;
+        };
+        let text = match step {
+            None if sound.toggle_mute() => "Sound off".to_string(),
+            None => "Sound on".to_string(),
+            Some(d) => format!("Volume {:.0} %", sound.step_volume(d) * 100.0),
+        };
+        if let Some(snap) = self.latest() {
+            self.log.push(snap.tick, text);
         }
     }
 
@@ -958,9 +977,10 @@ impl ApplicationHandler for App {
 /// is closed.
 pub fn run(args: &Args) -> Result<()> {
     let vfs = open_vfs(&args.data)?;
-    let mut scenario = load_scenario(&vfs, args.mission.as_deref(), &args.scenario, args.seed)?;
+    let loaded = load_from_args(&vfs, args)?;
+    let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
-    let weather = sea::scenario_weather(scenario.weather, args.mission.is_some(), args.wind);
+    let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
     let mut sound = GameAudio::open(
         vfs.roots(),
         &audio_output(args, false)?,
@@ -982,7 +1002,7 @@ pub fn run(args: &Args) -> Result<()> {
     println!("adapter: {}", renderer.adapter_summary());
     let compression = level_at_least(args.compression);
     let sea = SeaWorker::spawn(scenario.state.seed)?;
-    let sim = SimThread::spawn(scenario.state, compression, false)?;
+    let sim = SimThread::spawn(scenario.state, compression, false, loaded.patrol)?;
     let messages = Messages::load(&vfs);
     let map = MapState::new(&info, Some(&vfs), messages.clone());
     let log = EventLog::new(messages);

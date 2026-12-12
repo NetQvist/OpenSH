@@ -18,7 +18,7 @@ use crate::messages::Messages;
 use crate::recognition_ui::RecognitionBook;
 use crate::script;
 use crate::sea::{self, SeaUpload};
-use crate::session::{Session, load_scenario, open_vfs};
+use crate::session::{Session, load_from_args, open_vfs};
 use crate::sky::SunClock;
 use crate::view::View;
 use crate::world::{DrawOptions, PropellerPhases, World};
@@ -49,13 +49,14 @@ pub fn view_bearing(view: &View, snap: &Snapshot) -> f64 {
 /// Runs headless for `ticks` ticks.
 pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let vfs = open_vfs(&args.data)?;
-    let scenario = load_scenario(&vfs, args.mission.as_deref(), &args.scenario, args.seed)?;
-    let mut scenario = scenario;
+    let loaded = load_from_args(&vfs, args)?;
+    let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
-    let weather = sea::scenario_weather(scenario.weather, args.mission.is_some(), args.wind);
+    let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
     scenario.state.set_sea_state(sea::sea_state(&weather));
     scenario.state.sea.prepare();
     let mut session = Session::new(scenario)?;
+    session.patrol = loaded.patrol;
     session.log = EventLog::new(Messages::load(&vfs));
     session.attack.book = RecognitionBook::load(&vfs);
     let script = match &args.script {

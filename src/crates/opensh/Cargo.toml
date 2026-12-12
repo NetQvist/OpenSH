@@ -13,6 +13,7 @@ image.workspace = true
 opensh-app.workspace = true
 opensh-assets.workspace = true
 opensh-audio.workspace = true
+opensh-campaign.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
 opensh-ocean.workspace = true

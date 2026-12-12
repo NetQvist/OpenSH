@@ -101,12 +101,22 @@ pub struct SimThread {
 
 impl SimThread {
     /// Starts the thread with `state`, at `compression`, publishing the initial snapshot.
-    pub fn spawn(state: SimState, compression: u32, paused: bool) -> Result<Self> {
+    /// A campaign `patrol` streams traffic in and out after every tick.
+    pub fn spawn(
+        state: SimState,
+        compression: u32,
+        paused: bool,
+        patrol: Option<crate::campaign::PatrolStreamer>,
+    ) -> Result<Self> {
         let (tx, control_rx) = mpsc::channel();
         let (publish_tx, rx) = mpsc::channel();
         let handle = std::thread::Builder::new()
             .name("simulation".into())
-            .spawn(move || Runner::new(state, compression, paused, control_rx, publish_tx).run())
+            .spawn(move || {
+                let mut runner = Runner::new(state, compression, paused, control_rx, publish_tx);
+                runner.patrol = patrol;
+                runner.run()
+            })
             .context("starting the simulation thread")?;
         Ok(Self {
             tx,
@@ -151,6 +161,7 @@ struct Runner {
     rate_window: (Instant, u64),
     effective: f64,
     quit: bool,
+    patrol: Option<crate::campaign::PatrolStreamer>,
 }
 
 impl Runner {
@@ -175,6 +186,7 @@ impl Runner {
             rate_window: (now, tick),
             effective: 0.0,
             quit: false,
+            patrol: None,
         }
     }
 
@@ -241,6 +253,9 @@ impl Runner {
                 let orders = std::mem::take(&mut self.orders);
                 let first = self.events.len();
                 step(&mut self.state, &orders, &mut self.events);
+                if let Some(p) = self.patrol.as_mut() {
+                    p.after_tick(&mut self.state);
+                }
                 // Something needs attention: drop to the compression it allows and end the
                 // batch (the change re-anchors the pacing and publishes at once).
                 if let Some(m) = opensh_sim::attention::limit(&self.events[first..])
@@ -324,7 +339,7 @@ mod tests {
 
     #[test]
     fn thread_publishes_and_stops() {
-        let sim = SimThread::spawn(SimState::new(1), 1024, false).unwrap();
+        let sim = SimThread::spawn(SimState::new(1), 1024, false, None).unwrap();
         let start = Instant::now();
         let mut last = 0;
         while start.elapsed() < Duration::from_secs(2) && last < 200 {

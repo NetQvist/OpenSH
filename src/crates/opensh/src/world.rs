@@ -358,6 +358,7 @@ impl World {
     pub fn prepare(&mut self, renderer: &mut Renderer, vfs: &Vfs, units: &[UnitView]) {
         for u in units {
             if u.kind == UnitKind::Torpedo
+                || u.removed
                 || u.model.is_empty()
                 || self.models.contains_key(&u.model)
             {
@@ -422,7 +423,8 @@ impl World {
             let Some(unit) = units.get(pose.id.index()).filter(|u| u.id == pose.id) else {
                 continue;
             };
-            if frame.hidden == Some(unit.id) {
+            // Removed units (campaign traffic streamed out) are gone.
+            if frame.hidden == Some(unit.id) || unit.removed {
                 continue;
             }
             let transform = pose_transform(pose, frame.origin);

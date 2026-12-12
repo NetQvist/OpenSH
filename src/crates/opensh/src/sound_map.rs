@@ -1,5 +1,6 @@
 //! What the game plays when: simulation events → sound-table names, where the listener is,
-//! the mixer environment, engine curves, hull creaks by depth and the ambience beds
+//! the mixer environment, engine curves and the ambience beds (hull creaks:
+//! `opensh_audio::creaks`)
 //! (`documentation/audio.md` "Event → sound", `documentation/game.md` "Sound"). Pure
 //! functions; [`crate::audio`] plays the results.
 //!
@@ -246,23 +247,6 @@ pub fn speed_volume(share: f32) -> f32 {
     share.clamp(0.0, 1.0).sqrt()
 }
 
-/// The hull-creak level 1..4 by keel depth as a share of the current crush depth (*our
-/// choice*: 35 %, 55 %, 75 %, 90 %); `None` above the first band.
-pub fn creak_level(keel_depth: f64, crush_depth: Option<f64>) -> Option<usize> {
-    let crush = crush_depth.filter(|c| *c > 0.0)?;
-    let share = keel_depth / crush;
-    [0.9, 0.75, 0.55, 0.35]
-        .iter()
-        .position(|t| share >= *t)
-        .map(|i| 4 - i)
-}
-
-/// Seconds until the next creak at a level, from a random number 0..1 (*our choice*: 6-16 s
-/// at level 1, shorter deeper).
-pub fn creak_interval(level: usize, random: f64) -> f64 {
-    (6.0 + 10.0 * random.clamp(0.0, 1.0)) / (1.0 + 0.4 * (level.saturating_sub(1)) as f64)
-}
-
 /// Effects and ambience bus factors at a time compression (*our choice*, like the
 /// original's attention rules lowering compression for events: full at 1×, thinned up to
 /// 8×, silent above; voice lines stay).
@@ -494,11 +478,6 @@ mod tests {
         let (p0, v0) = engine_curve(0.3);
         let (p1, v1) = engine_curve(1.0);
         assert!(p1 > p0 && v1 > v0 && (p1 - 1.15).abs() < 1e-6);
-        assert_eq!(creak_level(30.0, Some(200.0)), None);
-        assert_eq!(creak_level(80.0, Some(200.0)), Some(1));
-        assert_eq!(creak_level(185.0, Some(200.0)), Some(4));
-        assert_eq!(creak_level(185.0, None), None);
-        assert!(creak_interval(4, 0.5) < creak_interval(1, 0.5));
         assert_eq!(compression_mix(1), (1.0, 1.0));
         assert_eq!(compression_mix(32), (0.0, 0.0));
         let b = beds(Listening::Deck, 10.0, 2);

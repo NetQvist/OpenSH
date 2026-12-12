@@ -2,8 +2,9 @@
 //! sound bank and an output (device, none, or offline into a WAV file), places the listener
 //! at the camera, keeps looping voices on the units (engines, propellers, wakes, running
 //! torpedoes, sinking ships), plays one-shots for simulation events ([`crate::sound_map`]),
-//! the diving and surfacing sounds, hull creaks by depth, ambience beds by place and
-//! weather, and the officers' voice lines ([`crate::voice`]).
+//! the diving and surfacing sounds, hull creaks by depth (`opensh_audio::creaks`), ambience
+//! beds by place and weather, the officers' voice lines ([`crate::voice`]) and the music
+//! (`opensh_audio::music`, situation from [`crate::music`]).
 //!
 //! Timers run on simulation time (deterministic headless runs); voice lines on the audio
 //! clock. Randomness comes from one seeded generator.
@@ -14,15 +15,19 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use glam::{DVec3, Vec3};
+use opensh_audio::creaks::{Creak, CreakConfig, CreakSounds, HullCreaks, HullState};
+use opensh_audio::music::{MusicPlayer, Situation};
 use opensh_audio::pcm::{PcmBuffer, encode_wav};
 use opensh_audio::{
     Audio, Bus, Listener, Mixer, MixerSettings, PlayParams, SoundBank, SoundFiles, SpeechIndex,
     VoiceId,
 };
+use opensh_formats::music::MusicConfig;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, Tick, UnitId, UnitKind};
 use opensh_vfs::Vfs;
 
 use crate::interp::UnitPose;
+use crate::music::MusicDirector;
 use crate::sound_map::{self, CueContext, DiveState};
 use crate::unit_sounds::{self, ChannelGains, Listening, LoopKind, UnitSounds};
 use crate::voice::{self, Mood, Report};
@@ -46,6 +51,10 @@ const DEFAULT_STANDBY: f32 = 0.6;
 /// Loops start inside this share of their sound's audible radius and stop beyond the next.
 const START_RADIUS_SHARE: f32 = 1.0;
 const STOP_RADIUS_SHARE: f32 = 1.15;
+/// Master volume step of the in-game volume keys.
+pub const VOLUME_STEP: f32 = 0.1;
+/// Music is silent above this time compression (like effects and ambience; voice stays).
+const MUSIC_MAX_COMPRESSION: u32 = 8;
 
 /// Where the sound goes (`--audio`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,6 +170,8 @@ struct Loop {
     table_gain: f32,
     table_pitch: f32,
     radius: f32,
+    /// Position of the source's node on the model (model space), if known.
+    offset: Option<Vec3>,
     voice: Option<VoiceId>,
     volume: f32,
     pitch: f32,
@@ -233,8 +244,13 @@ pub struct GameAudio {
     dive: Option<DiveState>,
     /// Simulation time the boat last left or reached the surface.
     surface_change: Option<f64>,
-    creaks: Vec<String>,
-    next_creak: Option<f64>,
+    creak_sounds: CreakSounds,
+    creaks: HullCreaks,
+    /// Simulation time and keel depth of the last creak update (dive rate).
+    creak_last: Option<(f64, f64)>,
+    music: Option<MusicPlayer>,
+    director: MusicDirector,
+    muted: bool,
     sinking: Vec<Sinking>,
     voice_queue: VecDeque<(f64, Vec<String>)>,
     voice_busy_until: f64,
@@ -335,16 +351,19 @@ impl GameAudio {
             })
             .find(|i| !i.is_empty())
             .unwrap_or_default();
-        let creaks = bank
-            .resolve("Creaks_Level1.wav")
-            .map(|p| bank.variants(&p))
-            .unwrap_or_default();
+        let creak_sounds = CreakSounds::from_bank(&bank);
+        // Music volume 0: no music at all (its streams decode on threads, so an offline
+        // mix with music is not sample-exact between runs).
+        let music = (options.music > 0.0)
+            .then(|| load_music(&bank, seed))
+            .flatten();
         tracing::info!(
-            "sound: {} table records, {} voice lines in {} sets, {} creak levels, opened in {:.0?}",
+            "sound: {} table records, {} voice lines in {} sets, {} creak levels, {} music situations, opened in {:.0?}",
             bank.defs().len(),
             speech.len(),
             speech.sets().len(),
-            creaks.len(),
+            creak_sounds.files.iter().flatten().count(),
+            music.as_ref().map_or(0, |m| m.config().states.len()),
             start.elapsed()
         );
         let mut game = Self {
@@ -362,8 +381,20 @@ impl GameAudio {
             listening: None,
             dive: None,
             surface_change: None,
-            creaks,
-            next_creak: None,
+            creak_sounds,
+            // The test depth is set per update from the boat's crush depth (see
+            // `update_boat_state`); 1 here makes the stress the keel depth's share of it.
+            creaks: HullCreaks::new(
+                CreakConfig {
+                    test_depth: 1.0,
+                    ..CreakConfig::default()
+                },
+                seed ^ 0x0C2E_A4C5,
+            ),
+            creak_last: None,
+            music,
+            director: MusicDirector::default(),
+            muted: false,
             sinking: Vec::new(),
             voice_queue: VecDeque::new(),
             voice_busy_until: 0.0,
@@ -388,13 +419,41 @@ impl GameAudio {
         next_random(&mut self.rng)
     }
 
-    fn random_unit(&mut self) -> f64 {
-        (self.random() >> 11) as f64 / (1u64 << 53) as f64
+    /// Mutes or unmutes everything (the in-game key); returns true when muted now.
+    pub fn toggle_mute(&mut self) -> bool {
+        self.muted = !self.muted;
+        self.apply_buses(0.2);
+        self.muted
+    }
+
+    /// Changes the master volume by `delta` (clamped to 0..1) and unmutes; returns the new
+    /// volume.
+    pub fn step_volume(&mut self, delta: f32) -> f32 {
+        self.options.master = (self.options.master + delta).clamp(0.0, 1.0);
+        self.muted = false;
+        self.apply_buses(0.1);
+        self.options.master
+    }
+
+    /// Muted by the in-game key.
+    pub fn muted(&self) -> bool {
+        self.muted
+    }
+
+    /// The music situation asked for last and the current piece, if music plays.
+    pub fn music_state(&mut self, snap: &Snapshot, time: f64) -> (Situation, Option<String>) {
+        let s = self.director.situation(snap, time);
+        let track = self
+            .music
+            .as_ref()
+            .and_then(|m| m.current_track().map(str::to_string));
+        (s, track)
     }
 
     fn apply_buses(&mut self, ramp: f32) {
         let o = self.options;
-        self.audio.set_master_volume(o.master, ramp);
+        let master = if self.muted { 0.0 } else { o.master };
+        self.audio.set_master_volume(master, ramp);
         self.audio.set_bus_volume(Bus::Speech, o.speech, ramp);
         self.audio.set_bus_volume(Bus::Music, o.music, ramp);
         self.audio
@@ -444,6 +503,7 @@ impl GameAudio {
         if self.paused {
             return;
         }
+        self.director.on_events(events, snap);
         let player = snap.player.as_ref().map(|p| p.id);
         for e in events {
             match &e.kind {
@@ -458,7 +518,13 @@ impl GameAudio {
                 SimEventKind::CrushDepth { unit, .. }
                     if Some(*unit) == player && self.listening == Some(Listening::Interior) =>
                 {
-                    self.creak(4);
+                    self.creak_sounds.play(
+                        &mut self.audio,
+                        &Creak {
+                            level: 4,
+                            volume: 1.0,
+                        },
+                    );
                 }
                 _ => {}
             }
@@ -544,30 +610,13 @@ impl GameAudio {
         }
     }
 
-    fn creak(&mut self, level: usize) {
-        let Some(path) = self
-            .creaks
-            .get(level.clamp(1, self.creaks.len().max(1)) - 1)
-        else {
-            return;
-        };
-        let path = path.clone();
-        let params = PlayParams {
-            exterior: Some(false),
-            ..PlayParams::default()
-        };
-        if let Err(e) = self.audio.play_file(&path, Bus::Effects, params) {
-            tracing::debug!("creak {path}: {e}");
-        }
-    }
-
     /// The sounds a unit model carries, read once per model.
     fn model_sounds(&mut self, model: &str) -> Arc<UnitSounds> {
         let key = model.to_ascii_lowercase();
         if let Some(s) = self.models.get(&key) {
             return s.clone();
         }
-        let sounds = unit_sounds::dsd_path(model)
+        let mut sounds = unit_sounds::dsd_path(model)
             .and_then(|p| self.files.read(&p).ok())
             .and_then(|b| match unit_sounds::parse_dsd(&b) {
                 Ok(s) => Some(s),
@@ -577,6 +626,21 @@ impl GameAudio {
                 }
             })
             .unwrap_or_default();
+        // The sources' nodes are in the model's `.dat`.
+        if !sounds.sources.is_empty()
+            && let Ok(bytes) = self.files.read(model)
+        {
+            match opensh_formats::scene::Scene::parse(&bytes) {
+                Ok(scene) => {
+                    let placed = unit_sounds::resolve_offsets(&mut sounds, &scene);
+                    tracing::debug!(
+                        "{model}: {placed} of {} sources placed",
+                        sounds.sources.len()
+                    );
+                }
+                Err(e) => tracing::debug!("{model}: nodes not read: {e}"),
+            }
+        }
         let sounds = Arc::new(sounds);
         self.models.insert(key, sounds.clone());
         sounds
@@ -587,21 +651,21 @@ impl GameAudio {
     fn unit_loops(&mut self, u: &opensh_sim::snapshot::UnitView) -> UnitLoops {
         let (sources, standby) = match u.kind {
             UnitKind::Torpedo => (
-                vec![("Torpedo.Cruise".to_string(), ChannelGains::default())],
+                vec![("Torpedo.Cruise".to_string(), ChannelGains::default(), None)],
                 None,
             ),
             _ => {
                 let s = self.model_sounds(&u.model);
-                let mut v: Vec<(String, ChannelGains)> = s
+                let mut v: Vec<(String, ChannelGains, Option<Vec3>)> = s
                     .sources
                     .iter()
-                    .map(|s| (s.name.clone(), s.gains))
+                    .map(|s| (s.name.clone(), s.gains, s.offset))
                     .collect();
                 if v.is_empty() && u.kind == UnitKind::Ship {
                     let class = unit_sounds::fallback_class(u.category, u.length);
                     v = ["Engine", "Propeller", "Shipwake"]
                         .iter()
-                        .map(|c| (format!("Ship.{class}.{c}"), ChannelGains::default()))
+                        .map(|c| (format!("Ship.{class}.{c}"), ChannelGains::default(), None))
                         .collect();
                 }
                 (v, s.standby_rpm)
@@ -610,11 +674,11 @@ impl GameAudio {
         let bank = self.audio.bank();
         let loops = sources
             .into_iter()
-            .filter(|(n, _)| {
+            .filter(|(n, ..)| {
                 let l = n.to_ascii_lowercase();
                 !l.contains("_hyd") && !l.contains("_mix")
             })
-            .filter_map(|(name, gains)| {
+            .filter_map(|(name, gains, offset)| {
                 let def = bank.get(&name)?;
                 (def.looping && def.path.is_some()).then(|| Loop {
                     kind: LoopKind::of(&name),
@@ -622,6 +686,7 @@ impl GameAudio {
                     table_gain: def.gain,
                     table_pitch: def.pitch,
                     radius: def.max_radius,
+                    offset,
                     voice: None,
                     volume: 0.0,
                     pitch: 1.0,
@@ -648,7 +713,11 @@ impl GameAudio {
             }
         }
         if self.paused {
+            // The music plays on through a pause.
             self.audio.update(dt);
+            if let Some(m) = self.music.as_mut() {
+                m.update(&mut self.audio, dt);
+            }
             return;
         }
         if frame.compression != self.compression {
@@ -677,10 +746,30 @@ impl GameAudio {
         self.update_boat_state(frame);
         self.update_voice();
         self.audio.update(dt);
+        self.update_music(frame, dt);
     }
 
+    /// The music: the situation from the director, silent above
+    /// [`MUSIC_MAX_COMPRESSION`]; after [`Audio::update`].
+    fn update_music(&mut self, frame: &AudioFrame, dt: f32) {
+        let Some(music) = self.music.as_mut() else {
+            return;
+        };
+        let situation = self.director.situation(frame.snapshot, frame.time);
+        music.set_situation(situation);
+        music.set_volume(if frame.compression > MUSIC_MAX_COMPRESSION {
+            0.0
+        } else {
+            1.0
+        });
+        music.update(&mut self.audio, dt);
+    }
+
+    /// Stops every voice except the music.
     fn stop_everything(&mut self, fade: f32) {
-        self.audio.stop_all(None, fade);
+        for bus in [Bus::Effects, Bus::Speech, Bus::Ambience] {
+            self.audio.stop_all(Some(bus), fade);
+        }
         for u in self.units.values_mut() {
             for l in &mut u.loops {
                 l.voice = None;
@@ -700,6 +789,10 @@ impl GameAudio {
         let player = snap.player.as_ref();
         let inside = ears.listening == Listening::Interior;
         for u in &snap.units {
+            // A removed unit (streamed out) stops its loops; never start new ones.
+            if u.removed && !self.units.contains_key(&u.id) {
+                continue;
+            }
             if !self.units.contains_key(&u.id) {
                 let loops = self.unit_loops(u);
                 self.units.insert(u.id, loops);
@@ -708,12 +801,13 @@ impl GameAudio {
                 .poses
                 .get(u.id.index())
                 .filter(|p| p.id == u.id)
-                .map_or(u.position, |p| p.position);
-            let distance = (pose - ears.position).length() as f32;
+                .copied()
+                .unwrap_or_else(|| UnitPose::of(u));
+            let distance = (pose.position - ears.position).length() as f32;
             let is_player = player.is_some_and(|p| p.id == u.id);
             let submerged = match (is_player, player) {
                 (true, Some(p)) => !p.surfaced,
-                _ => pose.y < -2.0,
+                _ => pose.position.y < -2.0,
             };
             let mut entry = self.units.remove(&u.id).unwrap_or_default();
             // The own boat is heard inside the hull without the hull filter: restart its
@@ -745,7 +839,12 @@ impl GameAudio {
                             } else {
                                 START_RADIUS_SHARE
                             };
-                let position = to_f32(pose);
+                // At the source's node (exact for the distance test is not needed: the
+                // radius is hundreds of metres, the offset tens).
+                let position = to_f32(
+                    l.offset
+                        .map_or(pose.position, |o| crate::world::pose_point(&pose, o)),
+                );
                 let velocity = velocity_of(u.heading, u.speed);
                 match (l.voice, audible) {
                     (Some(v), false) => {
@@ -894,21 +993,31 @@ impl GameAudio {
                 self.play_cue(&cue);
             }
         }
-        let level = (!p.surfaced)
-            .then(|| sound_map::creak_level(p.keel_depth, p.crush_depth))
-            .flatten();
-        match level {
-            Some(level) if inside && self.compression <= 1 => {
-                let due = *self
-                    .next_creak
-                    .get_or_insert(frame.time + sound_map::creak_interval(level, 0.5));
-                if frame.time >= due {
-                    self.creak(level);
-                    let r = self.random_unit();
-                    self.next_creak = Some(frame.time + sound_map::creak_interval(level, r));
-                }
-            }
-            _ => self.next_creak = None,
+        // Hull creaks: inside the hull, submerged, at 1× only; the stress is the keel
+        // depth's share of the current crush depth (the scheduler's test depth is 1), plus
+        // diving speed and hull damage.
+        let dt = self
+            .creak_last
+            .map_or(0.0, |(t, _)| (frame.time - t).max(0.0));
+        let depth_rate = match self.creak_last {
+            Some((t, d)) if frame.time > t => (p.keel_depth - d) / (frame.time - t),
+            _ => 0.0,
+        };
+        self.creak_last = Some((frame.time, p.keel_depth));
+        let Some(crush) = p.crush_depth.filter(|c| *c > 1.0) else {
+            return;
+        };
+        if p.surfaced || !inside || self.compression > 1 {
+            return;
+        }
+        let state = HullState {
+            depth: (p.keel_depth / crush) as f32,
+            depth_rate: depth_rate as f32,
+            damage: (1.0 - boat.integrity).clamp(0.0, 1.0) as f32,
+        };
+        if let Some(c) = self.creaks.update(dt as f32, &state) {
+            tracing::debug!(t = frame.time, level = c.level, "creak");
+            self.creak_sounds.play(&mut self.audio, &c);
         }
     }
 
@@ -968,6 +1077,19 @@ impl GameAudio {
             );
         }
         Ok(Some(buffer))
+    }
+}
+
+/// The music player over the data's `Music/music.cfg`; `None` (logged) without one.
+fn load_music(bank: &SoundBank, seed: u64) -> Option<MusicPlayer> {
+    let path = bank.resolve("Music/music.cfg")?;
+    let bytes = bank.read_file(&path)?;
+    match MusicConfig::parse(&bytes) {
+        Ok(cfg) => Some(MusicPlayer::new(cfg, seed ^ 0x6D75_5349)),
+        Err(e) => {
+            tracing::warn!("no music: {e}");
+            None
+        }
     }
 }
 
@@ -1058,6 +1180,7 @@ mod tests {
             table_gain: 1.0,
             table_pitch: 1.0,
             radius: 1000.0,
+            offset: None,
             voice: None,
             volume: 0.0,
             pitch: 1.0,

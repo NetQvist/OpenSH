@@ -11,6 +11,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 cd src
 cargo run --release -p opensh -- --data ../assets/stock                  # window, slice scenario
 cargo run --release -p opensh -- --data ../assets/stock --mission <vpath.mis> --seed 3
+cargo run --release -p opensh -- --data ../assets/stock --campaign --date 1941-06-01T12:00 --at 47.5N,5W
 cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
     --script "t=0:telegraph full; t=5:periscope; t=30:fire 0" \
     --view periscope --look 45 --zoom --screenshot ../tools/local/game/shot.png
@@ -21,6 +22,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--data <dir>` (repeatable) | data roots, later overlay earlier; default `OPENSH_DATA` |
 | `--mission <vpath>` | a `.mis` file (default: the built-in slice scenario) |
 | `--scenario slice\|escort\|bail` | built-in scenario when no mission is given (default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario`) |
+| `--campaign`, `--date <YYYY-MM-DD[THH:MM]>`, `--at <lat>N\|S,<lon>E\|W`, `--boat <class>`, `--radius-km <km>` | campaign patrol (see "Campaign patrol"): start time (default 1941-06-01T12:00), position (default 47.5N,5W), boat class (default `SSTypeVIIC`), traffic radius (default 200 km) |
 | `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
 | `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
 | `--seed N` | simulation seed (default 1; also seeds the waves) |
@@ -34,7 +36,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer |
 | `--audio device\|off\|offline:<file.wav>` | sound output: the device (window default), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root) |
-| `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume` | master off; master, effects, ambience and voice volumes 0..1 (default 1) |
+| `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume`, `--music-volume` | master off; master, effects, ambience, voice and music volumes 0..1 (default 1) |
 
 The state dump (stdout; logs go to stderr) lists the tick and UTC time, every unit
 (position, heading, speed in knots, reference-point depth, integrity), the player's helm
@@ -219,6 +221,8 @@ kept where the function exists. F1 shows the list in the window.
 | Shift+F12 | debug marker poles on / off | new |
 | Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
 | Backspace or Pause | pause | yes (Backspace) |
+| `\` or Numpad `*` | sound off / on (message in the log) | new (both keys are unbound in the stock command table, `notes/content/rules-commands.md`) |
+| Shift+PgUp / Shift+PgDn | master volume ±10 % (unmutes) | new (PgUp/PgDn raise/lower the periscope there; Shift is unbound) |
 | F1 | controls list | yes |
 | Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
 
@@ -513,7 +517,7 @@ plays when is in `sound_map.rs` (pure), a model's sound sources in `unit_sounds.
 voice lines in `voice.rs`. Window: updated every frame from the interpolated poses, events
 and voice lines taken as the snapshots arrive. Headless with `--audio offline:…`: one
 update per tick (`Session::run_observed`), the mix rendered up to the tick's time, so the
-WAV is deterministic for a seed. Thresholds and curves marked *our choice* in the code are
+WAV is deterministic for a seed (without music, `--music-volume 0`: music streams decode on threads). Thresholds and curves marked *our choice* in the code are
 ours; the data gives names, files, loop flags, volumes and radii.
 
 | What | When / how |
@@ -523,10 +527,34 @@ ours; the data gives names, files, loop flags, volumes and radii.
 | Own boat | its `.dsd`: diesels (`DieselEx`; `DieselUw` for an under-water camera) on the surface, electric motors submerged, both off at All stop, pitch/volume from the telegraph's revolutions (Slow 0.3 … Flank 1.0); propeller by speed share; wake and wave lap on the surface (lap by wind). Inside the hull its voices play unfiltered (restarted when the listener moves in or out). |
 | Events | torpedo fired by the player: tube door, then launch 0.8 s later; hit: the great torpedo explosion at the impact; dud at the torpedo; depth charges: inside the hull within 300 m the near interior blast, else the deep-water blast; outside the outside blast (deep-water version below 60 m); player damaged: two interior damage sounds (pipes, glass) in the hull, system damage sparks, leaks a pipe break, at most one per 0.35 s; enemy ping on the boat: the ping (+ the hull "coat" ping submerged); own ping echo: the ping. |
 | Diving | dive ordered on the surface or crash dive: dive alarm, tanks flooding 1.5 s later; leaving the surface: the diving sound; surfacing ordered submerged: tanks blowing; reaching the surface: the surfacing sound (not repeated within 20 s: a boat at the surface line). Alarm and tanks play in the boat when the listener is aboard, else from the boat. |
-| Hull creaks | inside the hull, submerged, at 1×: the four unreferenced `Creaks_Level1..4` files by keel depth as a share of the current crush depth (35/55/75/90 %), every 6-16 s (shorter deeper; seeded); below crush depth the level-4 creak with each warning. |
+| Hull creaks | inside the hull, submerged, at 1×: `opensh_audio::creaks` (`HullCreaks` + `CreakSounds`, the four unreferenced `Creaks_Level1..4` files; `documentation/audio.md`) with the stress = keel depth / current crush depth + diving speed + hull damage (the scheduler's test depth is 1, so its thresholds 0.35/0.55/0.75/0.95 are shares of the crush depth); seeded; below crush depth the level-4 creak with each warning. |
+| Sound sources | a unit's looping sources play at their node of the model (`SoundSource` targets a node of the paired `.dat`; `unit_sounds::resolve_offsets`, the node's transform chain in model space, turned with the unit's pose); stock: every source of the slice and escort models placed. |
+| Music | `opensh_audio::music::MusicPlayer` over `Music/music.cfg` (the config's certainty time, minimum play time and fade). The situation (`music.rs`, `MusicDirector`, *our rules and hold times*): **Defeat** once the boat is lost; **Victory** 90 s after a ship hit by the player's torpedoes sinks; **Battle** while any torpedo runs and 45 s after a torpedo was fired, hit or ran out; **High tension** 120 s after depth charges in the water, a charge within 2 km or damage to the boat; **Tension** while a hostile warship is among the contacts and 180 s after the boat was pinged or detected by an enemy; **Begin** for the first 90 s; else **Normal**. Music plays on through a pause; `--music-volume 0` turns it off entirely. |
 | Ambience | outside/deck: ocean skyline (calm version below 7 m/s wind), wind (volume by wind), rain when the mission has precipitation (the local rain on the bridge); under water: the underwater bed; inside: the interior hum. Cross-faded over 1.5 s on a change of place. |
 | Voice lines | the reports the HUD prints that have a voice form (`EventLog::take_spoken`): telegraph and depth/course echoes, current depth, crash dive, firing tube N, torpedo impact/dud/missed, ship spotted (the watch officer has no digit files: no bearing), sound contacts (type, closing, bearing digits, range), pinging, depth charges, hull damaged, taking damage, flooding levels, critical depth, tube N ready, rig for silent running, system damage with a phrase, ship sinking. English speech folder if present, else German; one voice set per officer (chief engineer 1, weapons officer 2, sound man 3, watch officer 4: our choice); mood `S` when rigged for silent running, `P` for alarms and within 60 s of a charge or damage, else `K`, falling back to the other moods and sets; parts scheduled back to back; at most 3 waiting, dropped after 12 s. Other reports stay text only. |
-| Time compression | 1×: everything; 2-8×: effects ×0.6, ambience ×0.5, no creaks; above 8×: effects and ambience silent, voice lines kept (only the newest when several wait). Pause stops every voice; loops and beds restart on resume. |
+| Time compression | 1×: everything; 2-8×: effects ×0.6, ambience ×0.5, no creaks; above 8×: effects, ambience and music silent, voice lines kept (only the newest when several wait). Pause stops every voice but the music; loops and beds restart on resume. |
+| Keys | `\` / Numpad `*` mute toggle, Shift+PgUp/PgDn master volume (see "Controls"). |
+
+## Campaign patrol
+
+`--campaign` (`campaign.rs`) starts the boat (`--boat`, default the Type VIIC) stopped and
+surfaced at `--at` on `--date` with the mission editor's default weather. The scenario is
+built by the sim's mission loader from a mission file holding only the boat (which fixes
+the mission frame at the start). A `PatrolStreamer` then runs `opensh_campaign::Streamer`
+around the boat at the start and every game minute (after the tick that passes it; in the
+window on the simulation thread, headless in `Session::run_observed`): groups within
+`--radius-km` (default 200) enter through `mission::spawn_group` (`SpawnGroup::to_mis_group`,
+routes and stations as in missions), groups beyond 1.2× the radius or gone from the
+campaign leave through `mission::remove_units` (the units stay in the snapshot flagged
+`removed`; drawing, effects, sound, target picks, focus cycling and the dump skip them).
+Groups the sim cannot run (land units, aircraft) are kept as active without units so they
+are not offered again. Deterministic for `--seed`. The HUD shows the date and time as in
+missions; the maps show contacts as usual.
+
+Stock, 1941-06-01 12:00 at 47.5N 5W, 200 km: one group at the start (a patrol boat 183 km
+off), a trawler enters after 4 minutes; land units at Brest and Lorient are skipped.
+Loading the campaign and building the patrol takes about 0.6 s; 10 simulated minutes
+0.2 s (release). With 20 km at 49.0N 5.1W the patrol boat nearby leaves after 27 minutes.
 
 ## Tests
 
@@ -551,10 +579,26 @@ ours; the data gives names, files, loop flags, volumes and radii.
   parses (57 files, 382 sources); the slice's 60 s mix has sound every second and is
   identical for the same seed; the escort scenario's 430 s mix has a peak above 5× the
   quiet level at each of its 10 depth-charge detonations (render: 0.4 s / 1 s at 22 kHz,
-  release).
+  release; these renders run without music, whose streams decode on threads);
+  `real_audio_music_situations`: the escort scenario's music goes from tension (the escort
+  is in contact at once) to high tension at the attack, a piece playing throughout.
+  `music::tests`: situations by events (holds, charge range, warship contacts, victory
+  only for the player's hits, defeat sticks).
+- `tests/real_campaign.rs` (`#[ignore]`, stock): a 10-minute patrol off Brest streams
+  traffic in (11 updates, 2 groups) and is identical for the same seed; a 20 km patrol
+  next to a fast boat sees it leave and removed. `campaign::tests`: `--at`/`--date`
+  parsing and the player unit.
 
 ## Open points
 
+- Enemy pings: the sim emits `Pinged` at most every 180 s per boat (a report, not each
+  ping), so the ping sound plays only that often; each ping needs a per-ping event (sim).
+- Offline mixes with music are not sample-exact (stream pumps run on threads); a
+  synchronous pump for the offline backend would fix it (audio).
+- Music: the menu track, Joy (back in port) and how the original picks situations.
+- Campaign: no air traffic or land units; streaming leaves are judged by the campaign's
+  dead reckoning, not by where the sim moved the group; sunk groups' wrecks are removed
+  when the group leaves.
 - Models load synchronously on the main thread (at start, and when a new model first
   appears); move to a loader thread when missions have many classes.
 - Sea: `set_ocean` re-uploads the grids every frame (≈ 1.9 ms on the render thread) even

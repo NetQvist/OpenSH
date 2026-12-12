@@ -27,7 +27,7 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Headings | Compass radians: 0 = north, π/2 = east; positive turn rate and rudder = to starboard. |
 | State | `SimState`: unit registry, `bodies` (kinematics), one table per system, dense by `UnitId`. Units are never removed (`alive = false`). |
 | Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
-| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → physics → collisions → weapons → ASW (depth charges) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
+| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → physics → collisions → weapons → ASW (depth charges) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
 | Realism | `SimState::realism` (`realism::Realism`, the 17 switches of `GameplaySettings.cfg`; default and mission default = the data's `[Normal]` preset: limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes; stock 29 %, OAE 32 %, GWX 36 %). Set with `SimState::set_realism`: the TDC takes manual targeting, physics limited batteries (off: no drain); the rest (map contact updates, cameras, noise meter, officer assist) is for the game, shown as `PlayerView::realism`. `RealismSettings::load` gives the four presets and the percentage weights. |
 | Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`. `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`; per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
@@ -804,6 +804,24 @@ suspended while `asw.controls(id)` and resumes its route on return to patrol.
 Tests: `tests/ai.rs` (stand-in kinematics for the helmsman alone, plus runs through the real
 tick including the slice merchant crossing the bow) and `tests/mission.rs` (synthetic
 `.mis`, malformed input, frame conversion, slice scenario).
+
+### Collision avoidance
+
+Module `avoid` (`src/crates/opensh-sim/src/avoid.rs`), on the tick's orders after the
+helmsmen and escorts. It remembers each AI unit's wanted course and speed; once a second per
+unit (staggered) it checks that velocity against every hull within reach by the closest
+point of approach (constant velocities, 240 s ahead *(guess)*). Safe distance: the two half
+lengths + 2 × the larger beam + 100 m *(guess)*; a pair already closer must open the range.
+If the wanted velocity is unsafe it takes the cheapest safe one from course offsets 0, ±15 …
+±90, 120, 180° (starboard preferred, rule of the road) × speed 100 / 60 / 30 / 0 % (cost
+`|offset|/60° + 1.5·(1 − speed share)`), else the least unsafe; it holds that until the
+wanted velocity is safe again, then gives the wanted course and speed back. Obstacles:
+ships and submarines with the keel above 15 m; escorts that are hunting (not on patrol)
+ignore hostile submarines, so they still ram. The player is never steered.
+`state.avoid.active(id)` tells whether a unit is avoiding. Test `tests/avoid.rs`: 15
+merchants in 5 columns (900 m × 550 m) at 9 kt with a 40° turn, 4 escorts weaving ±60°
+every 5 min at 16 kt, 2 h: no collision (closest centres 203 m, 100 unit-minutes avoiding);
+the same run without avoidance: 11 collisions.
 
 ## Escorts and depth charges
 

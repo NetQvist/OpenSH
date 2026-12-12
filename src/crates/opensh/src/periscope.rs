@@ -277,7 +277,7 @@ pub fn nearest_contact(snap: &Snapshot) -> Option<&ContactView> {
 fn target_kind(snap: &Snapshot, c: &ContactView) -> bool {
     snap.units
         .get(c.target.index())
-        .is_some_and(|u| u.alive && u.kind != UnitKind::Torpedo)
+        .is_some_and(|u| u.alive && !u.removed && u.kind != UnitKind::Torpedo)
 }
 
 /// Why the optic shows nothing, if it does.

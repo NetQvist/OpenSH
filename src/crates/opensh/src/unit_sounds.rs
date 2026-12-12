@@ -5,7 +5,13 @@
 //!
 //! Units without a `.dsd` (or with no usable source) fall back to a sound-table class chosen
 //! by category and length ([`fallback_class`], our choice).
+//!
+//! A `SoundSource` controller targets a node of the paired `.dat`; [`resolve_offsets`]
+//! places every source at its node (model space, engine frame), so a sound plays from the
+//! funnel or the stern rather than the unit's reference point.
 
+use glam::{Mat4, Vec3};
+use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, Value};
 use opensh_formats::scene::Scene;
 use opensh_sim::ShipCategory;
@@ -80,6 +86,11 @@ pub struct SoundSource {
     pub identifier: String,
     /// Its channel gains (default if the file has none for this channel).
     pub gains: ChannelGains,
+    /// The node it is attached to (an id of the paired `.dat`).
+    pub node: ObjectId,
+    /// The node's position in model space (engine frame, metres; bow towards −Z), once
+    /// [`resolve_offsets`] has found it.
+    pub offset: Option<Vec3>,
 }
 
 /// The sound sources of one model.
@@ -98,7 +109,7 @@ fn f(v: Option<&Value>) -> Option<f32> {
 /// Reads the sound sources of a `.dsd` file. Controllers that do not decode are skipped.
 pub fn parse_dsd(bytes: &[u8]) -> Result<UnitSounds, opensh_formats::FormatError> {
     let scene = Scene::parse(bytes)?;
-    let mut sources: Vec<(String, String)> = Vec::new();
+    let mut sources: Vec<(String, String, ObjectId)> = Vec::new();
     let mut gains: Vec<(String, ChannelGains)> = Vec::new();
     let mut standby_rpm = None;
     for c in &scene.controllers {
@@ -113,9 +124,9 @@ pub fn parse_dsd(bytes: &[u8]) -> Result<UnitSounds, opensh_formats::FormatError
                 let name = tree.get("Name").and_then(Value::as_str);
                 let ident = tree.get("Identifier").and_then(Value::as_str);
                 if let Some(name) = name.filter(|n| !n.is_empty())
-                    && !sources.iter().any(|(n, _)| n.eq_ignore_ascii_case(name))
+                    && !sources.iter().any(|(n, ..)| n.eq_ignore_ascii_case(name))
                 {
-                    sources.push((name.to_string(), ident.unwrap_or("").to_string()));
+                    sources.push((name.to_string(), ident.unwrap_or("").to_string(), c.target));
                 }
             }
             "AmbientVolume" => {
@@ -144,7 +155,7 @@ pub fn parse_dsd(bytes: &[u8]) -> Result<UnitSounds, opensh_formats::FormatError
     }
     let sources = sources
         .into_iter()
-        .map(|(name, identifier)| {
+        .map(|(name, identifier, node)| {
             let gains = gains
                 .iter()
                 .find(|(i, _)| i.eq_ignore_ascii_case(&identifier))
@@ -153,6 +164,8 @@ pub fn parse_dsd(bytes: &[u8]) -> Result<UnitSounds, opensh_formats::FormatError
                 name,
                 identifier,
                 gains,
+                node,
+                offset: None,
             }
         })
         .collect();
@@ -160,6 +173,38 @@ pub fn parse_dsd(bytes: &[u8]) -> Result<UnitSounds, opensh_formats::FormatError
         sources,
         standby_rpm,
     })
+}
+
+/// Places every source at its node of the model's `.dat` scene: the node's translation
+/// through its parent chain (model space, engine frame, metres). Sources whose node is not
+/// in `dat` keep `None` (they play at the unit's reference point). Returns how many were
+/// placed.
+pub fn resolve_offsets(sounds: &mut UnitSounds, dat: &Scene) -> usize {
+    let mut placed = 0;
+    for s in &mut sounds.sources {
+        s.offset = node_position(dat, s.node);
+        placed += usize::from(s.offset.is_some());
+    }
+    placed
+}
+
+/// A node's origin in model space: its local transforms composed up to the root (at most
+/// 64 levels, so a malformed parent loop cannot hang).
+fn node_position(scene: &Scene, id: ObjectId) -> Option<Vec3> {
+    let mut node = scene.node(id)?;
+    let mut m = Mat4::IDENTITY;
+    for _ in 0..64 {
+        m = opensh_assets::frame::local_transform(node.translation, node.rotation) * m;
+        if node.parent.is_none() {
+            break;
+        }
+        match scene.node(node.parent) {
+            Some(p) => node = p,
+            None => break,
+        }
+    }
+    let p = m.transform_point3(Vec3::ZERO);
+    p.is_finite().then_some(p)
 }
 
 /// The `.dsd` path of a model (`data/Sea/X/X.dat` → `data/Sea/X/X.dsd`).

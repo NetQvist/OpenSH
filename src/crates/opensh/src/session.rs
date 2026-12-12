@@ -119,6 +119,39 @@ pub fn load_scenario(
     Ok(scenario)
 }
 
+/// The scenario the flags ask for: a campaign patrol (`--campaign`), a mission file
+/// (`--mission`) or a built-in scenario (`--scenario`).
+pub fn load_from_args(vfs: &Vfs, args: &crate::cli::Args) -> Result<Loaded> {
+    if args.campaign {
+        let start =
+            crate::campaign::PatrolStart::parse(&args.date, &args.at, &args.boat, args.radius_km)?;
+        let (scenario, patrol) = crate::campaign::patrol_scenario(vfs, &start, args.seed)?;
+        return Ok(Loaded {
+            scenario,
+            own_weather: true,
+            patrol: Some(patrol),
+        });
+    }
+    let scenario = load_scenario(vfs, args.mission.as_deref(), &args.scenario, args.seed)?;
+    Ok(Loaded {
+        scenario,
+        own_weather: args.mission.is_some(),
+        patrol: None,
+    })
+}
+
+/// A scenario loaded from the flags.
+#[derive(Debug)]
+pub struct Loaded {
+    /// The scenario.
+    pub scenario: Scenario,
+    /// The scenario's own weather applies (missions and patrols; the built-in ones use
+    /// the slice's).
+    pub own_weather: bool,
+    /// The campaign traffic streamer of a patrol.
+    pub patrol: Option<crate::campaign::PatrolStreamer>,
+}
+
 /// Called after every tick of [`Session::run_observed`] with the snapshot, the tick's
 /// events and the event log.
 pub type TickObserver<'a> = dyn FnMut(&Snapshot, &[SimEvent], &mut EventLog) + 'a;
@@ -144,6 +177,8 @@ pub struct Session {
     pub attack: AttackUi,
     /// Trails and bursts for the effects of a screenshot.
     pub effects: EffectsTracker,
+    /// Campaign traffic streaming (a patrol), run after every tick.
+    pub patrol: Option<crate::campaign::PatrolStreamer>,
 }
 
 impl Session {
@@ -159,6 +194,7 @@ impl Session {
             weather: scenario.weather,
             attack: AttackUi::default(),
             effects: EffectsTracker::default(),
+            patrol: None,
         })
     }
 
@@ -204,6 +240,9 @@ impl Session {
             due.clear();
             tick_events.clear();
             step(&mut self.state, &orders, &mut tick_events);
+            if let Some(p) = self.patrol.as_mut() {
+                p.after_tick(&mut self.state);
+            }
             // Orders are echoed and arrivals noticed from snapshots: after every order and
             // once per second.
             let look = !orders.is_empty()
@@ -318,7 +357,7 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
         seconds,
         format_utc(&info.time_at(seconds))
     );
-    for u in &snap.units {
+    for u in snap.units.iter().filter(|u| !u.removed) {
         let kind = match u.kind {
             UnitKind::Submarine => "submarine",
             UnitKind::Ship => "ship",

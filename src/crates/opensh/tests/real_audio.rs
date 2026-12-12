@@ -84,14 +84,14 @@ fn render(
         path: None,
         sample_rate: RATE,
     };
-    let mut sound = GameAudio::open(
-        &[root.to_path_buf()],
-        &output,
-        AudioOptions::default(),
-        seed,
-    )
-    .unwrap()
-    .expect("the data has a sound table");
+    // No music: its streams decode on threads (the mix would not be sample-exact).
+    let options = AudioOptions {
+        music: 0.0,
+        ..AudioOptions::default()
+    };
+    let mut sound = GameAudio::open(&[root.to_path_buf()], &output, options, seed)
+        .unwrap()
+        .expect("the data has a sound table");
     sound.set_weather(weather.wind_speed, weather.precip);
     let view = View::default();
     let script = script::parse(script_text).unwrap();
@@ -170,4 +170,47 @@ fn real_audio_escort_depth_charges() {
         first > 1.3 * before,
         "first charge {first:.0} vs before {before:.0}"
     );
+}
+
+/// The music follows the escort scenario: Begin at the start, then tension and depth-charge
+/// music while the escort hunts; a piece plays throughout.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_audio_music_situations() {
+    use opensh_audio::music::Situation;
+    let Some(root) = data_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
+    let scenario = load_scenario(&vfs, None, "escort", 1).unwrap();
+    let mut session = Session::new(scenario).unwrap();
+    session.log = EventLog::new(opensh::messages::Messages::load(&vfs));
+    let output = Output::Offline {
+        path: None,
+        sample_rate: RATE,
+    };
+    let mut sound = GameAudio::open(&[root], &output, AudioOptions::default(), 1)
+        .unwrap()
+        .unwrap();
+    let view = View::default();
+    let mut seen: Vec<(u64, Situation, Option<String>)> = Vec::new();
+    let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
+        sound.tick(&view, false, snap, events, log);
+        if snap.tick.0.is_multiple_of(200) {
+            let (s, track) = sound.music_state(snap, snap.tick.seconds());
+            seen.push((snap.tick.0 / 20, s, track));
+        }
+    };
+    let script = script::parse("t=0:telegraph standard; t=5:depth 60").unwrap();
+    session.run_observed(&script, 430 * 20, |_| 0.0, Some(&mut observe));
+    for (t, s, track) in &seen {
+        println!("{t:>4} s {s:?} {track:?}");
+    }
+    // The escort is a warship in contact from the start: tension at once, depth-charge
+    // music once it attacks.
+    assert!(seen.iter().any(|(_, s, _)| *s == Situation::Tension));
+    assert!(seen.iter().any(|(_, s, _)| *s == Situation::HighTension));
+    let playing = seen.iter().filter(|(_, _, t)| t.is_some()).count();
+    assert!(playing + 2 >= seen.len(), "{playing} of {}", seen.len());
 }
