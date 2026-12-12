@@ -17,6 +17,6 @@ Scoped rules for working on OpenSH. Each file covers one topic; keep them short 
 | `tools.md` | The tools/ folder and hooks. |
 | `git.md` | Commits and repository hygiene. |
 | `format-analysis.md` | How to analyse data formats clean-room; tooling; note content. |
-| `agents.md` | Subagent delegation and model choice (Haiku/Sonnet first). |
+| `agents.md` | Subagent delegation, model choice (Haiku/Sonnet first), disk clean-up. |
 
 New topic -> new file here + a row in this table + a line in `/CLAUDE.md`.
