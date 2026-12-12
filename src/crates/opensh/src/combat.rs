@@ -36,6 +36,29 @@ const TRACER_EVERY: u64 = 3;
 const BOMB_SIZE: (f32, f32) = (1.4, 0.3);
 /// Aerial depth charges: body length and diameter (m). *Guess* (a Mk VIII, 250 lb).
 const AIR_CHARGE_SIZE: (f32, f32) = (1.3, 0.45);
+/// Hedgehog bombs: body length and diameter (m). *Historical* (a 7.2-inch bomb about
+/// 1.2 m long with its tail).
+const HEDGEHOG_SIZE: (f32, f32) = (1.2, 0.18);
+/// Radius of a hedgehog salvo's ring of splashes when the bombs are not in the snapshot
+/// (m). *Historical* (the pattern was some 40 m across).
+const HEDGEHOG_RING: f64 = 20.0;
+/// Splash size of a hedgehog bomb (the bore the splash is sized by, m).
+const HEDGEHOG_SPLASH: f32 = 0.18;
+/// The bombs of a salvo land over this many seconds (first to last). *Guess.*
+const HEDGEHOG_SPREAD_TIME: f64 = 1.5;
+/// A star shell's height above the sea when it burns out (m) and its sink rate under the
+/// parachute (m/s): it burns from about 350 m down to 50 m. *Guess* (historical star
+/// shells burst some hundreds of metres up and fell slowly).
+const FLARE_LOW: f64 = 50.0;
+const FLARE_SINK: f64 = 5.0;
+/// The bore the star shell's light is sized as (m; the flash light grows with it and is
+/// capped at three times an 88 mm gun's). *Our choice.*
+const FLARE_CALIBRE: f32 = 0.3;
+/// The ambient light (linear) a star shell gives the sea at full illumination, warm white.
+/// *Guess*, tuned on screenshots.
+pub const FLARE_AMBIENT: f32 = 0.12;
+const FLARE_COLOUR: Vec3 = Vec3::new(1.0, 0.93, 0.78);
+
 /// Aircraft below this health trail smoke (0..1). *Guess.*
 const SMOKE_HEALTH: f64 = 0.6;
 /// Aircraft below this health burn. *Guess.*
@@ -61,7 +84,7 @@ pub struct ShellView {
 }
 
 /// A bomb or depth charge falling.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StoreView {
     /// Position (mission frame).
     pub position: DVec3,
@@ -69,6 +92,8 @@ pub struct StoreView {
     pub velocity: DVec3,
     /// A contact-fused bomb (else a depth charge).
     pub bomb: bool,
+    /// Library node name (its model).
+    pub name: String,
 }
 
 /// What the game needs of the simulation's guns and aircraft (the snapshot carries none of
@@ -87,6 +112,20 @@ pub struct CombatView {
     pub aircraft: Vec<AircraftView>,
     /// Bore of the mounts that fired in the events captured with this view.
     pub calibres: Vec<((UnitId, u8), f32)>,
+    /// The attack map's plot of the player's shots and running torpedoes
+    /// (`opensh_sim::tdc::plot`; needs the simulation state, so it is captured here).
+    pub attack: Option<opensh_sim::tdc::plot::AttackPlot>,
+    /// Star shells burning (`opensh_sim::asw::AswState::flares`).
+    pub flares: Vec<FlareView>,
+}
+
+/// A star shell burning over the sea.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlareView {
+    /// Sea-level point under it (mission frame).
+    pub position: DVec3,
+    /// Seconds it still burns.
+    pub left: f64,
 }
 
 /// The bore of a gun (m) from its library name (`88mm…`, `20mm…`, `4inch…`, `2cm…`), else by
@@ -166,6 +205,7 @@ impl CombatView {
                 position: s.position,
                 velocity: s.velocity,
                 bomb: s.params.contact_fuse,
+                name: s.params.name.clone(),
             })
             .collect();
         let calibres = events
@@ -184,6 +224,17 @@ impl CombatView {
             stores,
             aircraft: state.air.views(),
             calibres,
+            attack: player.and_then(|p| opensh_sim::tdc::plot::attack_plot(state, p)),
+            flares: state
+                .asw
+                .flares()
+                .iter()
+                .filter(|f| f.until > state.tick)
+                .map(|f| FlareView {
+                    position: f.position,
+                    left: f.until.seconds() - state.tick.seconds(),
+                })
+                .collect(),
         }
     }
 
@@ -255,6 +306,12 @@ pub struct CombatInput<'a> {
     pub view: &'a CombatView,
     /// Running propellers (render frame).
     pub props: &'a [PropDisc],
+    /// Charges in the water (the snapshot's): hedgehog bombs without a model are drawn
+    /// here, the drums by the world.
+    pub charges: &'a [opensh_sim::asw::DepthChargeView],
+    /// True for a store or charge name the world draws with its model
+    /// (`World::weapon_modelled`): those get no streak here.
+    pub modelled: &'a dyn Fn(&str) -> bool,
 }
 
 impl std::fmt::Debug for CombatInput<'_> {
@@ -448,6 +505,43 @@ impl CombatTracker {
                 SimEventKind::AircraftLanded { unit, .. } => {
                     self.falling.remove(&unit);
                 }
+                // A hedgehog salvo: a ring of small splashes where its bombs went in (the
+                // snapshot's contact bombs near the aim point, else a ring of the usual size).
+                SimEventKind::HedgehogFired {
+                    position, count, ..
+                } => {
+                    let reach = (HEDGEHOG_RING * 4.0).powi(2);
+                    let mut points: Vec<DVec3> = snap
+                        .depth_charges
+                        .iter()
+                        .filter(|c| c.contact)
+                        .map(|c| c.position)
+                        .filter(|p| {
+                            (p.x - position.x).powi(2) + (p.z - position.z).powi(2) <= reach
+                        })
+                        .collect();
+                    if points.is_empty() {
+                        points = (0..count)
+                            .map(|k| {
+                                let a =
+                                    std::f64::consts::TAU * f64::from(k) / f64::from(count.max(1));
+                                position + DVec3::new(a.sin(), 0.0, -a.cos()) * HEDGEHOG_RING
+                            })
+                            .collect();
+                    }
+                    let n = points.len().max(1) as f64;
+                    for (k, p) in points.into_iter().enumerate() {
+                        let seed = self.seed();
+                        self.bursts.push(Pending {
+                            kind: BurstKind::Splash,
+                            position: DVec3::new(p.x, 0.0, p.z),
+                            on_surface: true,
+                            time: t + HEDGEHOG_SPREAD_TIME * k as f64 / n,
+                            size: HEDGEHOG_SPLASH,
+                            seed,
+                        });
+                    }
+                }
                 _ => {}
             }
         }
@@ -480,6 +574,29 @@ impl CombatTracker {
                 seed: f.seed,
             })
             .collect();
+        // Star shells: a bright light hanging over the sea and slowly falling, drawn as a
+        // muzzle flash kept at its first instant (the brightest light) and a burning trail.
+        for (k, f) in input.view.flares.iter().enumerate() {
+            let height = FLARE_LOW + FLARE_SINK * f.left.max(0.0);
+            let p = DVec3::new(f.position.x, height, f.position.z);
+            let seed = (mix(f.position.x.to_bits(), f.position.z.to_bits()) & 0xFFFF_FFFF) as u32;
+            out.flashes.push(MuzzleFlash {
+                position: rel(p),
+                direction: Vec3::NEG_Y,
+                fired: now,
+                calibre: FLARE_CALIBRE,
+                seed,
+            });
+            out.trails.push(SmokeTrail {
+                position: rel(p),
+                velocity: Vec3::new(0.0, -FLARE_SINK as f32, 0.0),
+                size: 1.0,
+                density: 0.3,
+                burning: true,
+                falling: false,
+                seed: seed ^ (k as u32),
+            });
+        }
         out.shells = input
             .view
             .shells
@@ -517,6 +634,7 @@ impl CombatTracker {
             .view
             .stores
             .iter()
+            .filter(|s| !(input.modelled)(&s.name))
             .map(|s| {
                 let (length, diameter) = if s.bomb { BOMB_SIZE } else { AIR_CHARGE_SIZE };
                 FallingStore {
@@ -532,6 +650,20 @@ impl CombatTracker {
                 }
             })
             .collect();
+        // Hedgehog bombs sinking (the world draws the drums, and the bombs it has a model for).
+        out.stores.extend(
+            input
+                .charges
+                .iter()
+                .filter(|c| c.contact && !(input.modelled)(&c.name))
+                .map(|c| FallingStore {
+                    kind: StoreKind::Bomb,
+                    position: rel(c.position),
+                    velocity: Vec3::new(0.0, -c.fall_speed as f32, 0.0),
+                    length: HEDGEHOG_SIZE.0,
+                    diameter: HEDGEHOG_SIZE.1,
+                }),
+        );
         for pose in input.poses {
             let Some(u) = input
                 .units
@@ -576,6 +708,32 @@ impl CombatTracker {
             .collect();
         out
     }
+}
+
+/// How much the star shells light the sea at `at` (0..1; the simulation's
+/// `asw::AswState::illumination` from the captured flares).
+pub fn flare_light(view: &CombatView, at: DVec3) -> f64 {
+    use opensh_sim::asw::{FLARE_LIGHT, FLARE_RADIUS};
+    view.flares
+        .iter()
+        .filter(|f| f.left > 0.0)
+        .map(|f| {
+            let d = (f.position.x - at.x).hypot(f.position.z - at.z);
+            FLARE_LIGHT * (1.0 - d / FLARE_RADIUS).max(0.0)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Lights the scene round `at` with the star shells: the ambient (sky and ground colours)
+/// raised to at least the flares' warm light (`lighting` stays as it is without flares).
+pub fn light_by_flares(lighting: &mut opensh_render::Lighting, view: &CombatView, at: DVec3) {
+    let k = flare_light(view, at) as f32;
+    if k <= 0.0 {
+        return;
+    }
+    let lit = FLARE_COLOUR * FLARE_AMBIENT * k;
+    lighting.sky_color = lighting.sky_color.max(lit);
+    lighting.ground_color = lighting.ground_color.max(lit * 0.6);
 }
 
 #[cfg(test)]
@@ -658,6 +816,8 @@ mod tests {
             wind: DVec2::ZERO,
             view: &view,
             props: &[],
+            charges: &[],
+            modelled: &|_| false,
         };
         let b = t.build(&input(3.5));
         assert_eq!(b.flashes.len(), 1);

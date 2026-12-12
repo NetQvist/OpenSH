@@ -1,0 +1,174 @@
+//! The sea floor from the world relief on the real data (`#[ignore]`; `OPENSH_DATA`,
+//! optionally `OPENSH_DATA_OAE` / `OPENSH_DATA_GWX`; relative roots are resolved against
+//! `src/`): plausible depths at places of known depth (general geography: a shallow bank
+//! and the central North Sea, the open Atlantic, land), and the stock-set single missions
+//! with the floor installed: how many units start below the relief's floor (exempt), and
+//! how many touch it in the first minute.
+//!
+//! Run: `cd src && OPENSH_DATA=../assets/stock OPENSH_DATA_OAE=../assets/oae
+//! OPENSH_DATA_GWX=../assets/gwx cargo test -p opensh --release --test real_seabed --
+//! --ignored --nocapture`.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use opensh::land::LandData;
+use opensh::seabed::WorldSeabed;
+use opensh::session::open_vfs;
+use opensh_core::coords::{GeoPos, WorldPos};
+use opensh_sim::seabed::SeabedSource;
+use opensh_sim::{SimEventKind, TICKS_PER_SECOND, step};
+use opensh_vfs::Vfs;
+
+fn root(var: &str) -> Option<PathBuf> {
+    let root = PathBuf::from(std::env::var_os(var)?);
+    Some(if root.is_relative() {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(root)
+    } else {
+        root
+    })
+}
+
+/// The data sets that are set, each on its own (the mods are complete installs).
+fn data_sets() -> Vec<(&'static str, Vfs)> {
+    let mut out = Vec::new();
+    for (label, var) in [
+        ("stock", "OPENSH_DATA"),
+        ("OAE", "OPENSH_DATA_OAE"),
+        ("GWX", "OPENSH_DATA_GWX"),
+    ] {
+        if let Some(r) = root(var) {
+            out.push((label, open_vfs(&[r]).expect("data root")));
+        }
+    }
+    if out.is_empty() {
+        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
+    }
+    out
+}
+
+/// (name, longitude, latitude, expected depth range in metres). Depths from general
+/// geography, widened for the relief's 1 km grid and the Low-confidence byte mapping
+/// (`notes/formats/bfd.md`); the mods re-made the shelf.
+const PLACES: [(&str, f64, f64, (f64, f64)); 6] = [
+    ("Dogger Bank", 2.0, 54.8, (5.0, 60.0)),
+    ("central North Sea", 3.0, 56.5, (25.0, 150.0)),
+    ("western Channel", -4.0, 49.8, (30.0, 150.0)),
+    (
+        "open Atlantic west of Ireland",
+        -20.0,
+        52.0,
+        (300.0, 6000.0),
+    ),
+    ("Bay of Biscay abyssal plain", -7.0, 45.0, (300.0, 6000.0)),
+    ("land: Paris basin", 2.4, 48.8, (-2000.0, -10.0)),
+];
+
+#[test]
+#[ignore]
+fn real_seabed_depths_at_known_places() {
+    for (label, vfs) in data_sets() {
+        let data = LandData::open(&vfs).expect("terrain database");
+        for (name, lon, lat, (lo, hi)) in PLACES {
+            let origin = WorldPos::from_geo(GeoPos::new(lon, lat, 0.0));
+            let floor = WorldSeabed::new(data.db.clone(), origin);
+            let start = Instant::now();
+            let d = floor.depth_at(0.0, 0.0).expect("a depth");
+            let first = start.elapsed();
+            // A few km around: cached cell, the cost per query.
+            let start = Instant::now();
+            let n = 1000;
+            let mut sum = 0.0;
+            for i in 0..n {
+                sum += floor
+                    .depth_at(f64::from(i) * 5.0, f64::from(i % 7) * 50.0)
+                    .unwrap_or(0.0);
+            }
+            let per = start.elapsed() / n;
+            println!(
+                "{label}: {name} ({lat:.1}N {lon:.1}E): {d:.0} m (first {first:.2?}, then {per:.2?} per query; mean {:.0} m)",
+                sum / f64::from(n)
+            );
+            assert!((lo..=hi).contains(&d), "{label} {name}: {d} m");
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn real_seabed_single_missions() {
+    for (label, vfs) in data_sets() {
+        let Some(data) = LandData::open(&vfs) else {
+            panic!("{label}: no terrain database");
+        };
+        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let paths: Vec<String> = vfs
+            .files_in("data/SingleMissions")
+            .into_iter()
+            .filter(|e| e.extension() == "mis")
+            .map(|e| e.path.clone())
+            .collect();
+        let (mut units, mut exempt, mut contacts, mut damaged) = (0usize, 0usize, 0usize, 0usize);
+        let (mut player_floor, mut players) = (Vec::new(), 0usize);
+        let start = Instant::now();
+        for path in &paths {
+            let Ok(scenario) = opensh_sim::mission::load_mission_with(&vfs, &catalog, path, 1)
+            else {
+                continue;
+            };
+            let mut state = scenario.state;
+            opensh::seabed::install(&mut state, Some(&data));
+            let mut events = Vec::new();
+            step(&mut state, &[], &mut events);
+            for id in state.ids() {
+                let kind = state.units[id.index()].kind;
+                if !matches!(
+                    kind,
+                    opensh_sim::UnitKind::Ship | opensh_sim::UnitKind::Submarine
+                ) {
+                    continue;
+                }
+                units += 1;
+                if opensh_sim::seabed::depth_under_keel(&state, id).is_some_and(|d| d < 0.0) {
+                    exempt += 1;
+                }
+            }
+            if let Some(p) = state.player() {
+                players += 1;
+                if let Some(d) = opensh_sim::seabed::depth_under_keel(&state, p) {
+                    player_floor.push(d);
+                }
+            }
+            for _ in 0..60 * TICKS_PER_SECOND {
+                step(&mut state, &[], &mut events);
+            }
+            for e in &events {
+                if let SimEventKind::SeabedContact { damaged: d, .. } = e.kind {
+                    contacts += 1;
+                    damaged += usize::from(d);
+                }
+            }
+        }
+        player_floor.sort_by(f64::total_cmp);
+        let median = player_floor.get(player_floor.len() / 2).copied();
+        println!(
+            "{label}: {} missions in {:.1?}: {units} ships and boats, {exempt} start below the \
+             floor (exempt), {contacts} floor contacts in the first minute ({damaged} with \
+             damage); player boats {players}, water under the keel min {:.0} m, median {:.0?} m",
+            paths.len(),
+            start.elapsed(),
+            player_floor.first().copied().unwrap_or(f64::NAN),
+            median
+        );
+        assert!(units > 0);
+        // Missions start in navigable water: few units below the relief's floor, and the
+        // first minute brings few contacts.
+        assert!(
+            exempt * 10 <= units,
+            "{label}: {exempt} of {units} below the floor"
+        );
+        assert!(contacts * 20 <= units, "{label}: {contacts} contacts");
+    }
+}

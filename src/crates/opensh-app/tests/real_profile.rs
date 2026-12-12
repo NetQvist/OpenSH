@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use opensh_app::profile::{self, Confidence, ProfileId, ProfileSettings, Source};
+use opensh_app::profile::{self, Confidence, GlobalTuning, ProfileId, ProfileSettings, Source};
 use opensh_vfs::Vfs;
 
 /// The root an environment variable names (relative roots against `src/`).
@@ -48,6 +48,29 @@ fn check(var: &str, expected: ProfileId, version: Option<&str>) {
     match expected {
         ProfileId::Stock => assert_eq!(r.source, Source::Profile(ProfileId::Stock)),
         _ => assert!(matches!(r.source, Source::Data(_)), "{:?}", r.source),
+    }
+
+    // The global tuning file (found by structure): only OAE ships one; its depth-charge
+    // disturbance is 60 s and switched on (notes/content/rules-misc.md).
+    let global = GlobalTuning::find(&vfs);
+    println!(
+        "{var}: global tuning file {}",
+        global.as_ref().map_or("none", |g| g.path.as_str())
+    );
+    match expected {
+        ProfileId::Oae => {
+            let g = global.expect("OAE tuning file");
+            let t = g
+                .get_f64("Duration water disturbance of hydrophone and sonar after DC (sec)")
+                .unwrap();
+            assert_eq!(t.value, 60.0);
+            assert!(
+                g.get_switch("Switch impact DC Explosions on sensors on or off")
+                    .unwrap()
+                    .value
+            );
+        }
+        _ => assert!(global.is_none()),
     }
 }
 

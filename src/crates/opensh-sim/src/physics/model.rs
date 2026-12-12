@@ -38,17 +38,28 @@ pub const DEFAULT_T90: f64 = 90.0;
 /// but still ends a coast in finite time. *Guess* (`physics-review-ships.md`, "Surge").
 pub const LOW_SPEED_DRAG: f64 = 0.3;
 /// Rate at which a submarine's engines follow a telegraph change (fraction of flank per
-/// second): stop to flank in 1 s. Observed (2026-12-12): after the crew's answer the
-/// telegraph needle swings from stop to flank in about a second and the speed rises at
-/// once (`notes/observed/orders.md`; was a 0.2/s *tuning*).
-pub const THROTTLE_RATE: f64 = 1.0;
-/// Constant-power thrust of a submarine's diesels and motors: the thrust is the engines'
-/// power over the speed, `P_t/max(|u|, u_b)`, no more than at this speed (m/s, the bollard
-/// pull). Observed (2026-12-12): a Type VIIC surfaced at flank gains about 1.7 kt/s from
-/// 1 kt to 10 kt, then slows to well under 0.5 kt/s above 12 kt (`notes/observed/orders.md`);
-/// the steady speeds are unchanged (thrust = drag at the ordered speed). *Tuning* of `u_b`
-/// to that start.
+/// second): stop to flank in 0.5 s. Observed (2026-12-12): after the crew's answer the
+/// telegraph needle swings from stop to flank within a second, and a boat at rest already
+/// shows 1 kt 0.5 s after the answer (`notes/observed/orders.md`; was 1.0/s, before that a
+/// 0.2/s *tuning*).
+pub const THROTTLE_RATE: f64 = 2.0;
+/// Constant-power thrust of a submarine's electric motors (submerged): the thrust is the
+/// motors' power over the speed, `P_t/max(|u|, u_b)`, no more than at this speed (m/s, the
+/// bollard pull); the steady speeds are unchanged (thrust = drag at the ordered speed).
+/// *Tuning* (the surfaced value of the first flank observation, kept for the motors: the
+/// submerged fits of `notes/observed/diving.md` were made with it).
 pub const BOLLARD_SPEED: f64 = 1.7;
+/// Thrust of a submarine's diesels (surfaced) below the ordered speed:
+/// `T(u_t)·(u_t/max(|u|, u_b))^n` with this `u_b` (m/s) and
+/// [`SURFACED_THRUST_EXPONENT`] `n`. Observed (2026-12-12): a Type VIIC surfaced in a calm
+/// sea, ahead flank from rest, shows 1 kt 3.2 s after the key, then gains about 2 kt/s to
+/// 10 kt (8.5 s), 13 kt at 12.8 s, 15 kt at 18 s, 16 kt at 31.5 s and the data's 17 kt from
+/// about 40 s on (`notes/observed/orders.md`); the constant-power law (`n` = 1, `u_b`
+/// 1.7 m/s) was 2-3 kt slow from 8 to 21 s. *Tuning* of `u_b` and `n` to that curve (was
+/// [`BOLLARD_SPEED`] with `n` = 1).
+pub const SURFACED_BOLLARD_SPEED: f64 = 3.3;
+/// Exponent `n` of the surfaced thrust law, see [`SURFACED_BOLLARD_SPEED`]. *Tuning*.
+pub const SURFACED_THRUST_EXPONENT: f64 = 1.75;
 /// Speeds below this (m/s) with the engines stopped snap to zero.
 pub const REST_SPEED: f64 = 0.005;
 
@@ -80,8 +91,10 @@ pub const TURN_FROUDE_SLOPE: f64 = 1.15;
 /// coefficient), so a steady turn at drift ratio `L/R` runs at `1/√(1 + c·(L/R)²)` of the
 /// straight speed. *Historical calibration*: the VIIC's 1 min 10 s from flank and 2 min 23 s
 /// from slow to the reciprocal heading, hard over (with [`NOMOTO_K`]; the source gives no
-/// speed in the turn, only that the rpm drops).
-pub const TURN_SPEED_LOSS: f64 = 3.0;
+/// speed in the turn, only that the rpm drops). Was 3.0; raised to 4.0 with the observed
+/// surfaced thrust law ([`SURFACED_THRUST_EXPONENT`], 2026-12-12), which holds more speed
+/// in a turn (flank 66 s and ×0.84 speed, slow 149 s).
+pub const TURN_SPEED_LOSS: f64 = 4.0;
 /// Nomoto time constant T′ (non-dimensional): T = T′·L/u. *Historical calibration* (time
 /// to the reciprocal heading, see [`TURN_SPEED_LOSS`]).
 pub const NOMOTO_T: f64 = 1.0;
@@ -208,6 +221,9 @@ pub struct SpeedDynamics {
     /// Constant-power thrust below the ordered speed, capped at this speed (m/s; the
     /// bollard pull, [`BOLLARD_SPEED`] for submarines); 0 = thrust ∝ rpm² (ships).
     pub bollard: f64,
+    /// Exponent of the thrust law below the ordered speed (1 = constant power; see
+    /// [`thrust_at`](Self::thrust_at) and [`SURFACED_THRUST_EXPONENT`]).
+    pub thrust_exponent: f64,
 }
 
 impl SpeedDynamics {
@@ -229,6 +245,7 @@ impl SpeedDynamics {
             astern: 1.0,
             turn_drag: TURN_SPEED_LOSS,
             bollard: 0.0,
+            thrust_exponent: 1.0,
         }
     }
 
@@ -255,10 +272,11 @@ impl SpeedDynamics {
     }
 
     /// Thrust per unit mass at throttle `throttle` and speed `v`. With a
-    /// [`bollard`](Self::bollard) speed the engines give constant power below the ordered
-    /// speed: `thrust(throttle)·|v_t|/max(|v|, u_b)` while `|v| < |v_t|` in the same
-    /// direction (the full [`thrust`](Self::thrust) at and above it, so the steady speed is
-    /// unchanged); without, [`thrust`](Self::thrust).
+    /// [`bollard`](Self::bollard) speed the thrust grows below the ordered speed:
+    /// `thrust(throttle)·(|v_t|/max(|v|, u_b))^n` (`n` the
+    /// [`thrust_exponent`](Self::thrust_exponent); 1 = constant power) while `|v| < |v_t|`
+    /// in the same direction (the full [`thrust`](Self::thrust) at and above it, so the
+    /// steady speed is unchanged); without, [`thrust`](Self::thrust).
     pub fn thrust_at(&self, throttle: f64, v: f64) -> f64 {
         let t = self.thrust(throttle);
         let ordered = (throttle * self.max_speed).abs();
@@ -269,7 +287,12 @@ impl SpeedDynamics {
         if along >= ordered {
             return t;
         }
-        t * ordered / along.max(self.bollard)
+        let ratio = ordered / along.max(self.bollard);
+        if self.thrust_exponent == 1.0 {
+            t * ratio
+        } else {
+            t * ratio.powf(self.thrust_exponent)
+        }
     }
 
     /// Drag deceleration per unit mass at speed `v` (signed like `v`).

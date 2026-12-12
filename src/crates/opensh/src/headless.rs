@@ -26,7 +26,7 @@ use crate::messages::Messages;
 use crate::recognition_ui::RecognitionBook;
 use crate::script;
 use crate::sea::{self, SeaUpload};
-use crate::session::{Loaded, Session, load_from_args, open_vfs};
+use crate::session::{Loaded, Session, load_from_args};
 use crate::sinking::ShipsInput;
 use crate::sky::{self, MissionSky, mission_weather};
 use crate::view::View;
@@ -60,7 +60,8 @@ pub fn view_bearing(view: &View, snap: &Snapshot) -> f64 {
 
 /// Runs headless for `ticks` ticks.
 pub fn run(args: &Args, ticks: u64) -> Result<()> {
-    let vfs = open_vfs(&args.data)?;
+    let (vfs, profile) = crate::session::open_data(args)?;
+    tracing::info!("data profile: {}", profile.profile.name);
     let loaded = match &args.menu_script {
         Some(script) => match menu_launch(args, &vfs, script)? {
             Some(loaded) => loaded,
@@ -73,7 +74,23 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
     scenario.state.set_sea_state(sea::sea_state(&weather));
     scenario.state.sea.prepare();
+    // The world's sea floor under the units, as in the window (none with `--no-land`).
+    let floor = if args.no_land {
+        None
+    } else {
+        LandData::open(&vfs)
+    };
+    crate::seabed::install(&mut scenario.state, floor.as_ref());
+    // The data set's tuning (data first, then the profile; ADR 0019).
+    let limits = crate::profile::CompressionLimits::load(&vfs, &profile.settings);
+    scenario.state.set_tuning(crate::profile::load_tuning(
+        &vfs,
+        &profile.settings,
+        &limits,
+    ));
     let mut session = Session::new(scenario)?;
+    // Dated torpedo failures follow the mission's (or the patrol's) date.
+    session.state.weapons.config.date = Some(session.info.date_yyyymmdd());
     session.patrol = loaded.patrol;
     session.log = EventLog::new(Messages::load(&vfs));
     session.attack.book = RecognitionBook::load(&vfs);
@@ -226,6 +243,7 @@ fn screenshot(
     let mut renderer = Renderer::new(renderer_options(args))?;
     tracing::info!("adapter: {}", renderer.adapter_summary());
     opensh_app::clouds::apply(vfs, &mut renderer)?;
+    opensh_app::foam::apply(vfs, &mut renderer)?;
     let snap = Snapshot::capture(&session.state);
     let mut world = World::new(&mut renderer, session.info.date_yyyymmdd())?;
     world.prepare(&mut renderer, vfs, &snap.units);
@@ -259,7 +277,6 @@ fn screenshot(
     }
     let mut propellers = PropellerPhases::default();
     propellers.advance(&snap.units, snap.tick.seconds());
-    let charges: Vec<_> = snap.depth_charges.iter().map(|c| c.position).collect();
     let wind2 = sea.sea.wind.direction * sea.sea.wind.speed;
     let wind = glam::Vec3::new(wind2.x as f32, 0.0, wind2.y as f32);
     let sink_model = |u: &opensh_sim::snapshot::UnitView| world.sink_model(u);
@@ -286,6 +303,17 @@ fn screenshot(
         screws: &screws,
     }));
     let combat_view = CombatView::capture(&session.state, &[]);
+    // Charges and stores with their models (bombs without one stay combat streaks).
+    let weapons = crate::world::weapon_poses(&snap.depth_charges, &combat_view.stores);
+    world.prepare_weapons(&mut renderer, vfs, &weapons);
+    tracing::info!(
+        "weapons: {} outside the unit table, {} weapon models",
+        weapons.len(),
+        world.weapon_model_count()
+    );
+    for w in &weapons {
+        tracing::debug!("weapon {} ({:?}) at {:.1}", w.name, w.kind, w.position);
+    }
     let props = world.prop_discs(&snap.units, &poses, frame.origin);
     let combat = session.combat.build(&CombatInput {
         time: snap.tick.seconds(),
@@ -296,6 +324,8 @@ fn screenshot(
         wind: wind2,
         view: &combat_view,
         props: &props,
+        charges: &snap.depth_charges,
+        modelled: &|name| world.weapon_modelled(name),
     });
     tracing::info!(
         "combat: {} flashes, {} shells, {} bursts, {} stores, {} propellers, {} trails, {} crashes",
@@ -317,7 +347,7 @@ fn screenshot(
         &DrawOptions {
             markers: args.markers,
             propellers: &propellers,
-            depth_charges: &charges,
+            weapons: &weapons,
             ships: Some(&ships),
             debris: &debris,
         },
@@ -358,7 +388,8 @@ fn screenshot(
     tracing::info!("set_ocean {upload:.2?}");
     let sky_weather = mission_weather(weather, &session.info, sky::sea_type(vfs, &session.info));
     let mut sky = MissionSky::new(session.info, sky_weather);
-    let lighting = sky.apply(&mut renderer, snap.tick.seconds(), frame.origin);
+    let mut lighting = sky.apply(&mut renderer, snap.tick.seconds(), frame.origin);
+    crate::combat::light_by_flares(&mut lighting, &combat_view, frame.origin);
     let w = sky.weather();
     tracing::info!(
         "weather: cloud cover {:.2} ({:?}), visibility {:.0} m (effective {:.0} m), {:?} {:.1}",
@@ -401,11 +432,56 @@ fn screenshot(
             .image,
         )),
     }
-    let desc = FrameDesc {
-        camera: frame.camera,
-        lighting,
-        instances: &instances,
-        delta_time: None,
+    // The command room and radio room: the boat's room from the station's eye point.
+    let mut interiors = crate::interior::Interiors::default();
+    let place = args
+        .station
+        .as_deref()
+        .filter(|_| shot.is_some())
+        .and_then(crate::interior::place_of_station);
+    let boat = snap
+        .player
+        .as_ref()
+        .and_then(|p| snap.units.get(p.id.index()).filter(|u| u.id == p.id));
+    let mut room = None;
+    if let (Some(place), Some(p), Some(b)) = (place, snap.player.as_ref(), boat) {
+        match interiors.enter(&mut renderer, vfs, &b.class, place) {
+            Ok(()) => {
+                let t = session.info.time_at(snap.tick.seconds());
+                let hours = f64::from(t.hour) + f64::from(t.minute) / 60.0 + t.second / 3600.0;
+                let gauges = crate::interior::gauges(p, Some(b), hours);
+                let hull = crate::interior::hull_of(Some(b));
+                let night = sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
+                // Let the hanging items settle (two simulated seconds).
+                for _ in 0..119 {
+                    let _ = interiors.frame(&mut renderer, &gauges, hull, night, 1.0 / 60.0);
+                }
+                room = interiors
+                    .frame(&mut renderer, &gauges, hull, night, 1.0 / 60.0)
+                    .map(|(f, i)| (f, i.to_vec()));
+            }
+            Err(e) => tracing::warn!("interior: {e:#}"),
+        }
+    }
+    let desc = match &room {
+        Some((f, room_instances)) => {
+            let mut e = renderer.exposure_settings();
+            e.compensation_ev = f.exposure_compensation_ev;
+            renderer.set_exposure_settings(e);
+            tracing::info!("interior {place:?}: {} instances", room_instances.len());
+            FrameDesc {
+                camera: f.camera,
+                lighting: f.lighting,
+                instances: room_instances,
+                delta_time: None,
+            }
+        }
+        None => FrameDesc {
+            camera: frame.camera,
+            lighting,
+            instances: &instances,
+            delta_time: None,
+        },
     };
     let image = renderer.render_image(&desc, args.width, args.height)?;
     if let Ok(Some(e)) = renderer.read_exposure() {
@@ -555,10 +631,13 @@ impl HudShot {
         let under = if let Some(screen) = screen {
             let mut map = MapState::new(&session.info, Some(vfs), Messages::load(vfs));
             map.open(screen);
-            map.original_tools = self
-                .ghud
-                .map_view()
-                .is_some_and(|v| v.tools.iter().any(|t| t.1.is_some()));
+            map.set_page(self.ghud.map_view().as_ref());
+            map.set_attack_plot(
+                session
+                    .state
+                    .player()
+                    .and_then(|p| opensh_sim::tdc::plot::attack_plot(&session.state, p)),
+            );
             let _ = map.update(snap);
             map.draw(snap, &session.info, w, h, None)
                 .map(|(img, _)| img)

@@ -72,8 +72,9 @@ pub const PING_REPORT_INTERVAL: f64 = 180.0;
 /// within this radius (m). *Guess*; the stock manual says only "for some time"
 /// (`notes/manual/enemy-threats.md`).
 pub const DISTURBANCE_RADIUS: f64 = 400.0;
-/// How long the disturbance lasts (s). *Guess*, taken from the OAE tuning file's value
-/// (60 s, `notes/content/rules-misc.md`), which the stock engine does not read.
+/// How long the disturbance lasts (s), stock default of `tuning::Tuning::disturbance_time`.
+/// *Guess* for stock, taken from the OAE tuning file's value (60 s,
+/// `notes/content/rules-misc.md`); the OAE profile reads that file (`opensh-app`).
 pub const DISTURBANCE_TIME: f64 = 60.0;
 /// Shortest interval between two reports of the same sound contact whose description
 /// (speed, closing, range class) changed (s). *Guess.*
@@ -596,9 +597,10 @@ impl AcousticState {
         self.disturbances.push((position, tick));
     }
 
-    fn disturbed(&self, p: DVec3, tick: Tick) -> bool {
+    /// `p` lies in disturbed water at `tick` (disturbances last `time` seconds).
+    fn disturbed(&self, p: DVec3, tick: Tick, time: f64) -> bool {
         self.disturbances.iter().any(|(d, t)| {
-            (tick.0.saturating_sub(t.0)) as f64 * DT <= DISTURBANCE_TIME
+            (tick.0.saturating_sub(t.0)) as f64 * DT <= time
                 && horizontal(*d - p) <= DISTURBANCE_RADIUS
         })
     }
@@ -966,10 +968,17 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             unit_noise(state, id, keel)
         })
         .collect();
+    // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
+    let disturbance_time = state.tuning.disturbance_time;
+    let deaf: Vec<bool> = (0..n)
+        .map(|o| {
+            state.tuning.hydrophone_deaf_on_snorkel && state.physics.snorkelling(UnitId(o as u32))
+        })
+        .collect();
     let acoustic = &mut state.sensors.acoustic;
     acoustic
         .disturbances
-        .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= DISTURBANCE_TIME);
+        .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= disturbance_time);
     let cfg = acoustic.config.clone();
     // Per-unit values needed as targets.
     let targets: Vec<Option<(Body, HullProfile, f64, f64)>> = (0..n)
@@ -1013,11 +1022,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             );
             continue;
         };
-        let listener_disturbed = acoustic.disturbed(ob.position, tick);
+        let listener_disturbed = acoustic.disturbed(ob.position, tick, disturbance_time);
         // Hydrophone.
         let hset = acoustic.hydrophones[o]
             .clone()
-            .filter(|s| listening(s, okeel));
+            .filter(|s| !deaf[o] && listening(s, okeel));
         let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone) * operators[o];
         for t in 0..n {
             let det = hset
@@ -1025,7 +1034,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 .filter(|_| t != o && !listener_disturbed)
                 .and_then(|set| {
                     let (tb, _, tk, noise) = targets[t]?;
-                    if acoustic.disturbed(tb.position, tick) {
+                    if acoustic.disturbed(tb.position, tick, disturbance_time) {
                         return None;
                     }
                     let g = geometry(&ob, okeel, &tb, tk);
@@ -1100,7 +1109,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 .filter(|_| t != o && !listener_disturbed)
                 .and_then(|set| {
                     let (tb, td, tk, _) = (*target)?;
-                    if acoustic.disturbed(tb.position, tick) {
+                    if acoustic.disturbed(tb.position, tick, disturbance_time) {
                         return None;
                     }
                     let g = geometry(&ob, okeel, &tb, tk);

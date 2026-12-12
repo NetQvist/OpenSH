@@ -48,6 +48,8 @@ pub fn path(flag: Option<&Path>) -> Option<PathBuf> {
 pub fn defaults(model: &RealismModel) -> Settings {
     let mut s = Settings::with_realism(model);
     s.video.full_screen = false;
+    s.profile.name = opensh_ui::settings::DEFAULT_PROFILE.into();
+    s.profile.names = vec![s.profile.name.clone()];
     s
 }
 
@@ -119,8 +121,10 @@ pub fn to_text(s: &Settings) -> String {
         out += &format!("{k}={}\n", flag(on));
     }
     out += &format!(
-        "\n[Profile]\nRank={}\nName={}\n",
-        s.profile.rank, s.profile.name
+        "\n[Profile]\nRank={}\nName={}\nNames={}\n",
+        s.profile.rank,
+        s.profile.name,
+        s.profile.names.join("|")
     );
     out
 }
@@ -169,7 +173,20 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
     }
     if let Some(p) = ini.section("Profile") {
         s.profile.rank = p.get("Rank").unwrap_or("").trim().to_string();
-        s.profile.name = p.get("Name").unwrap_or("").trim().to_string();
+        // An empty name (files written before profiles) keeps the default profile.
+        text("Profile", "Name", &mut s.profile.name);
+        s.profile.names = p
+            .get("Names")
+            .unwrap_or("")
+            .split('|')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .collect();
+        // Files written before the list: the current name is the only profile.
+        if s.profile.names.is_empty() && !s.profile.name.is_empty() {
+            s.profile.names.push(s.profile.name.clone());
+        }
     }
     s
 }
@@ -205,6 +222,7 @@ mod tests {
         s.audio.fx = 0.25;
         s.realism[0] = true;
         s.profile.name = "Test".into();
+        s.profile.names = vec!["Player".into(), "Test".into()];
         let back = from_text(to_text(&s).as_bytes(), defaults(&model));
         assert_eq!(back, s);
         // Missing and malformed values keep the defaults.

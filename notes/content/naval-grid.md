@@ -111,8 +111,9 @@ Brittany), CH94 (Algiers coast), CJ22/CJ56 (Italian coast), AD19 (Greenland coas
 AO98 (Poland). The test requires at most 5 % below half on each set.
 
 ## Open questions
-- The in-game label order of the two-digit cells (93, 94 / 95, 96 / 97, 98 in two columns)
-  does not follow the reading order in its upper rows; more in-game views of grid labels
+- The in-game label order of the two-digit cells (93, 94 / 95, 96 / 97, 98 and, at a career
+  start, 95, 96 / 97, 98 / 99, 09 in two columns; `notes/observed/stations.md`) does not
+  follow the reading order; more in-game views of grid labels
   elsewhere would settle the numbering and the A row.
 - Which square holds the strip 52.87..51.07 (English Channel, southern North Sea) in the game.
 - Rows north of 69° (AP..AS of the mods' arctic pools) and the Black Sea squares (CL, CM)

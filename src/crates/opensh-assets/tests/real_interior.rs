@@ -242,3 +242,45 @@ fn real_interior_rooms() {
         );
     }
 }
+
+/// Every light-mapped submesh has light-map UVs: meshes without the map's UV channel (the
+/// mods' added hanging food, a few gauge parts) draw with the material's mean baked level
+/// instead of the atlas smeared over the base UVs (`notes/formats/interior.md`, "Materials").
+#[test]
+#[ignore]
+fn real_interior_light_map_uvs() {
+    use opensh_assets::AssetCache;
+    use opensh_assets::interior::{self, Interior};
+    for (set, vfs) in data_sets() {
+        let mut cache = AssetCache::new();
+        for boat in interior::boat_types(&vfs) {
+            for room in interior::rooms_of(&vfs, &boat) {
+                let i = Interior::load(&vfs, &mut cache, &boat, room).expect("room loads");
+                let mut mapped = 0;
+                let mut level_lit = 0;
+                for part in &i.model.parts {
+                    for s in &part.mesh.submeshes {
+                        let m = &i.model.materials[s.material];
+                        if m.light_map.is_some() {
+                            mapped += 1;
+                            assert!(
+                                part.mesh.uv1.is_some(),
+                                "{set} {boat} {room:?} {}: light map {:?} without light-map UVs",
+                                part.name,
+                                m.name
+                            );
+                        } else if m.base_texture.is_some()
+                            && m.base_color.truncate().max_element() < 1.0
+                        {
+                            // A light-mapped material's variant at its mean level.
+                            level_lit += 1;
+                        }
+                    }
+                }
+                eprintln!(
+                    "{set} {boat} {room:?}: {mapped} light-mapped submeshes, {level_lit} at the mean level"
+                );
+            }
+        }
+    }
+}

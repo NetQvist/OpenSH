@@ -1339,11 +1339,14 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
             Some(m.speed.abs() * MS_PER_KNOT),
             m.ordered_speed.map(|s| s.abs() * MS_PER_KNOT),
         ),
-        DialKind::Throttle => {
-            let v = telegraph_value(m.telegraph);
-            (Some(v), Some(v))
-        }
-        DialKind::Rudder => (Some(-m.rudder), None),
+        // The answering needle (`CrtVal`) at the engine room's answer, the order handle
+        // (`NewVal`) at the order (`notes/observed/orders.md`).
+        DialKind::Throttle => (
+            Some(telegraph_value(m.answered_telegraph)),
+            Some(telegraph_value(m.telegraph)),
+        ),
+        // The dial's values are port-positive (`notes/formats/menu-ini.md`, Rudder).
+        DialKind::Rudder => (Some(-m.rudder), m.ordered_rudder.map(|r| -r)),
         DialKind::Compass => (Some(m.heading), m.ordered_course),
         DialKind::ChronoSec => (Some(m.chronometer.rem_euclid(60.0)), None),
         DialKind::ChronoMin => (Some((m.chronometer / 60.0).rem_euclid(60.0)), None),

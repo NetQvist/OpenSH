@@ -77,16 +77,25 @@ impl MissionInfo {
     }
 }
 
-/// Opens the data roots: `--data` values (later overlay earlier), else `OPENSH_DATA`.
+/// Opens the data roots: `--data` values (later overlay earlier), else `OPENSH_DATA` (with
+/// `OPENSH_MODS` layered on top; `opensh_app::data::open_layers`, ADR 0019).
 pub fn open_vfs(roots: &[PathBuf]) -> Result<Vfs> {
-    let mut roots = roots.to_vec();
-    if roots.is_empty() {
-        match std::env::var_os("OPENSH_DATA") {
-            Some(r) => roots.push(PathBuf::from(r)),
-            None => bail!("no data root: pass --data <dir> or set OPENSH_DATA"),
-        }
-    }
-    Vfs::new(roots).context("opening data roots")
+    opensh_app::data::open_layers(roots, &[])
+}
+
+/// Opens the data the flags name: `--data` and `--mod` layers (else `OPENSH_DATA` and
+/// `OPENSH_MODS`), then chooses the profile (`--profile`, else `OPENSH_PROFILE`, else
+/// detected) and applies the data set's optics ([`crate::profile::read_optics`]).
+pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GameProfile)> {
+    let vfs = opensh_app::data::open_layers(&args.data, &args.mods)?;
+    let settings_file = crate::config::path(args.config.as_deref());
+    let profile = crate::profile::GameProfile::choose(
+        &vfs,
+        args.profile.as_deref(),
+        settings_file.as_deref(),
+    );
+    crate::periscope::set_optics(crate::profile::read_optics(&vfs));
+    Ok((vfs, profile))
 }
 
 /// Built-in scenarios (`--scenario`).
@@ -381,8 +390,8 @@ impl Session {
                     let c = crate::guns_ui::command(g, &stations, &snap, view_bearing);
                     match &c {
                         Some(cmd) => {
-                            if let Some(text) = crate::guns_ui::reply(cmd, self.log.messages()) {
-                                self.log.push(snap.tick, text);
+                            if let Some(r) = crate::guns_ui::reply(cmd) {
+                                self.log.report(snap.tick, r);
                             }
                         }
                         None => tracing::warn!("scripted gun order {g:?} has no effect"),

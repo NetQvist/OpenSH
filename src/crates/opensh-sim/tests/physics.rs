@@ -1155,16 +1155,23 @@ fn check_series(name: &str, times: &[f64], observed: &[f64], model: &[f64], tol:
     }
 }
 
-/// Ahead flank from 1 kt surfaced (`orders.md`): nothing for 2.2 s, the telegraph answered
-/// by 3.2 s, 3 kt at 4.3 s, then about a knot a second to 10 kt and 13 kt at 16.5 s.
-/// Later the observed boat rode a seaway (14-16 kt from 47 s on, the data's flank is 17 kt);
-/// in calm water the model must be at least as fast and not above the data's flank.
+/// Ahead flank from 1 kt surfaced in a seaway (`orders.md`): nothing for 2.2 s, the
+/// telegraph answered by 3.2 s, 3 kt at 4.3 s, then about a knot a second to 10 kt, 13 kt at
+/// 16.5 s, and 14-16 kt (mean 15.1) from 47 s on, the depth gauge swinging 4-6 m. The same
+/// boat in a calm sea is 1-2 kt faster from 6 s on and makes the data's 17 kt
+/// ([`observed_flank_from_rest_calm`]), so the run has a head sea ([`SEAWAY_WIND`]) in
+/// which the model's steady flank is the observed mean.
 #[test]
 fn observed_flank_acceleration_surfaced() {
     let (mut s, id) = sub_world(Body {
         speed: 1.0 * KNOT,
         ..Body::default()
     });
+    s.sea = opensh_sim::sea::Sea::new(
+        opensh_ocean::SeaState::wind(SEAWAY_WIND, opensh_sim::sea::wind_direction(180.0)),
+        7,
+        opensh_sim::sea::WaveConfig::default(),
+    );
     s.physics.set_crew_orders(true);
     run(
         &mut s,
@@ -1205,14 +1212,52 @@ fn observed_flank_acceleration_surfaced() {
     assert!(telegraph.iter().all(|t| t.0 == EngineOrder::Flank));
     assert_eq!(telegraph[1].1, EngineOrder::Stop, "answered before 2.2 s");
     assert_eq!(telegraph[2].1, EngineOrder::Flank, "not answered by 3.2 s");
-    let later = sample_at(&mut s, &[], &[15.1, 30.2], |s| {
-        s.bodies[id.index()].speed / KNOT
-    });
-    println!(
-        "flank surfaced: 31.6 s {:.2} kt, 46.7 s {:.2} kt",
-        later[0], later[1]
+    // Every 15.1 s from 16.5 s on: the observed boat swung by a knot about its mean.
+    let times: Vec<f64> = (1..16).map(|i| 15.1 * i as f64).collect();
+    let observed = [
+        14.0, 15.0, 15.0, 15.0, 16.0, 15.0, 16.0, 16.0, 15.0, 16.0, 14.0, 14.0, 15.0, 15.0, 15.0,
+    ];
+    let later = sample_at(&mut s, &[], &times, |s| s.bodies[id.index()].speed / KNOT);
+    let shown: Vec<f64> = times.iter().map(|t| t + 16.5).collect();
+    check_series("flank in a seaway, kt", &shown, &observed, &later, 1.5);
+}
+
+/// Wind (m/s) of the head sea in [`observed_flank_acceleration_surfaced`]: our wave speed
+/// loss ([`model::wave_speed_factor`]) keeps 0.89 of the flank in it (15.2 kt; observed
+/// mean 15.1).
+const SEAWAY_WIND: f64 = 11.2;
+
+/// Ahead flank from a complete standstill, surfaced in a calm sea (`orders.md`): 0 kt to
+/// 2.2 s, 1 kt at 3.2 s, about 2 kt/s to 10 kt, 13 kt at 12.8 s, 15 kt at 18.1 s, 16 kt at
+/// 31.5 s and the data's 17 kt from 41.5 s to 203 s.
+#[test]
+fn observed_flank_from_rest_calm() {
+    let (mut s, id) = sub_world(Body::default());
+    s.physics.set_crew_orders(true);
+    let times = [
+        1.1, 2.2, 3.2, 4.3, 5.4, 6.4, 7.5, 8.5, 9.6, 10.7, 11.7, 12.8, 13.9, 14.9, 16.0, 17.1,
+        18.1, 19.2, 20.3, 21.3, 31.5, 41.5, 51.6, 61.7, 71.8, 81.9, 92.0, 102.0, 112.1, 122.2,
+        132.3, 142.3, 152.4, 162.5, 172.6, 182.6, 192.7, 202.8,
+    ];
+    let mut observed = vec![
+        0.0, 0.0, 1.0, 3.0, 5.0, 7.0, 8.0, 10.0, 10.0, 11.0, 12.0, 13.0, 13.0, 13.0, 14.0, 14.0,
+        15.0, 15.0, 15.0, 15.0, 16.0,
+    ];
+    observed.resize(times.len(), 17.0);
+    let mut answered = Vec::new();
+    let model = sample_at(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Flank))],
+        &times,
+        |s| {
+            answered.push(s.physics.answered(id).telegraph);
+            s.bodies[id.index()].speed / KNOT
+        },
     );
-    assert!(later[0] >= 14.0 - 1.0 && later[1] >= 15.0 - 1.0 && later[1] <= 17.05);
+    check_series("flank from rest, kt", &times, &observed, &model, 1.0);
+    assert_eq!(answered[1], EngineOrder::Stop, "answered before 2.2 s");
+    assert_eq!(answered[2], EngineOrder::Flank, "not answered by 3.2 s");
+    assert!(model.iter().all(|&v| v <= 17.0 + 1e-9));
 }
 
 /// Hard to port at flank, then amidships (`orders.md`): the readout still at the old angle

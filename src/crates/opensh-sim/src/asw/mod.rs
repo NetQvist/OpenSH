@@ -125,7 +125,7 @@ pub struct DepthCharge {
 }
 
 /// What the renderer needs of a charge in the water.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DepthChargeView {
     /// Position (mission frame).
     pub position: DVec3,
@@ -133,6 +133,8 @@ pub struct DepthChargeView {
     pub fall_speed: f64,
     /// A hedgehog bomb.
     pub contact: bool,
+    /// Library node name of the charge (its model).
+    pub name: String,
 }
 
 /// A star shell burning over the sea.
@@ -189,6 +191,7 @@ impl AswState {
                 position: c.position,
                 fall_speed: c.params.fall_speed,
                 contact: c.contact,
+                name: c.params.name.clone(),
             })
             .collect()
     }

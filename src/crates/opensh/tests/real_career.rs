@@ -133,7 +133,9 @@ fn real_career_patrol_cycle() {
     let end = b.ended.expect("the patrol ended in base");
     println!("{}", end.record.report());
     assert_eq!(end.record.objectives, (true, true));
-    assert!(end.record.renown > 0.0);
+    // Stock and OAE reward the patrol's objectives with renown; GWX's `Basic.cfg` gives them
+    // none, and no ship is sunk here, so only "not negative" holds for every set.
+    assert!(end.record.renown >= 0.0);
     let career = read_save(&save).unwrap();
     assert_eq!(career.patrols.len(), 1);
     let next = career.orders.clone().expect("next orders");
@@ -168,7 +170,7 @@ fn real_career_patrol_cycle() {
     let mut fe = front(&root);
     let out = run_script(
         &mut fe,
-        &parse_script("click:3; click:899").unwrap(),
+        &parse_script("click:3; click:212; click:899").unwrap(),
         SIZE,
         |_, _| Ok(()),
     )
@@ -177,7 +179,7 @@ fn real_career_patrol_cycle() {
     let mut fe = front(&root);
     run_script(
         &mut fe,
-        &parse_script("click:3; click:901; click:1716").unwrap(),
+        &parse_script("click:3; click:212; click:901; click:1716").unwrap(),
         SIZE,
         |_, _| Ok(()),
     )

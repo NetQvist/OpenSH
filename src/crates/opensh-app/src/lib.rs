@@ -12,6 +12,7 @@
 //! - [`sea`]: wave grids for the ocean pass (worker thread or synchronous).
 //! - [`help`]: the F1 controls panel and the shared overlay colours.
 //! - [`clouds`]: the data's cloud textures for the renderer's cloud deck.
+//! - [`foam`]: the data's foam texture for the renderer's wake foam pattern.
 //! - [`coast`]: the land in a frame: ground textures, streamed terrain tiles with an upload
 //!   cap.
 //! - [`harbour`]: harbours and settlements assembled from the library pieces.
@@ -22,6 +23,7 @@ pub mod clouds;
 pub mod coast;
 pub mod combat_sprites;
 pub mod data;
+pub mod foam;
 pub mod harbour;
 pub mod help;
 pub mod image_io;

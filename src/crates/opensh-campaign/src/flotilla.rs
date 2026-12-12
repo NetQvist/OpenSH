@@ -124,24 +124,28 @@ impl Flotilla {
             .unwrap_or_default()
     }
 
-    /// The patrol grid of patrol number `patrol` (0 = the first) at `t`: the first patrol
-    /// takes the first grid of the first row (observed: the first patrol of a 1939 career
-    /// is the pool's first value), later patrols a seeded pick among the pool's grids that
-    /// [`GridSquare::parse`] can place. `None` when the pool is empty or nothing in it can
-    /// be placed.
+    /// The patrol grid of patrol number `patrol` (0 = the first) at `t`: a seeded pick among
+    /// the grids [`GridSquare::parse`] can place, for the first patrol from the pool's first
+    /// row only (observed: two new 1939 careers of the 1st Flotilla got `AN47` and `AN16`,
+    /// the first and the last value of the September pool's first row; the row's nearer
+    /// squares suit the first boats), for later patrols from the whole pool. `None` when
+    /// nothing can be placed.
     pub fn patrol_grid(&self, t: CampaignTime, patrol: u32, seed: u64) -> Option<String> {
         let pool = self.pool_at(t);
-        let placeable: Vec<&String> = pool
-            .iter()
+        let first_row: Vec<&String> = pool
+            .first()
+            .into_iter()
             .flatten()
             .filter(|g| GridSquare::parse(g).is_some())
             .collect();
-        if patrol == 0
-            && let Some(first) = pool.first().and_then(|r| r.first())
-            && GridSquare::parse(first).is_some()
-        {
-            return Some(first.clone());
-        }
+        let placeable: Vec<&String> = if patrol == 0 && !first_row.is_empty() {
+            first_row
+        } else {
+            pool.iter()
+                .flatten()
+                .filter(|g| GridSquare::parse(g).is_some())
+                .collect()
+        };
         if placeable.is_empty() {
             return None;
         }
@@ -325,11 +329,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_first_patrol_takes_the_first_grid() {
+    fn the_first_patrol_draws_from_the_first_row() {
         let t = table();
         let f = t.get(0).unwrap();
         let sept = CampaignTime::parse("1939-09-01T08:00").unwrap();
-        assert_eq!(f.patrol_grid(sept, 0, 1).as_deref(), Some("AN47"));
+        let firsts: std::collections::BTreeSet<String> = (0..40)
+            .filter_map(|seed| f.patrol_grid(sept, 0, seed))
+            .collect();
+        assert_eq!(
+            firsts.into_iter().collect::<Vec<_>>(),
+            vec!["AN47", "AN56"],
+            "both values of the first row, never the second row's"
+        );
         for seed in 0..20 {
             let g = f.patrol_grid(sept, 3, seed).unwrap();
             assert!(["AN47", "AN56", "AM55"].contains(&g.as_str()));

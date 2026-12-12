@@ -69,10 +69,29 @@ difference is handled.
    settings and a real-data check per set.
 4. Document the difference in the note of the format or content area.
 
+**Profile keys** (2026-12-12; the files say why each exists and where its value comes from;
+per pack: `notes/content/oae-behaviour.md`, `gwx-behaviour.md`, from the audited mod-pack
+documentation, ADR 0020). A key a profile lacks keeps OpenSH's default, which is stock's.
+
+| Section, key | Meaning | stock | OAE | GWX |
+|---|---|---|---|---|
+| `[TIME COMPRESSION] EnemyDetected`, `AirEnemyDetected`, `CriticalDamage`, `RadioReport`, `3DRender`, `Maximum` | caps per situation (data: `Main.cfg` in the packs) | 8, 1, 1, 8, 32, 1024 | data | data |
+| `[SENSORS] DisturbanceTime` | depth-charge disturbance of hydrophone and sonar (s); data first: the OAE global tuning file | 60 | data (60) | 60 |
+| `[SENSORS] HydrophoneDeafOnSnorkel` | the player's hydrophone is deaf while the diesels run on the snorkel | false | true | false |
+| `[REPAIR] EquipmentFactor` | equipment repair times × this | 1 | 60 | 60 |
+| `[REPAIR] RealisticFactor` | repair times × this with `RealisticRepairTime` | 3 | 3 | 3 |
+| `[TORPEDOES] FailurePeriods` | own impact / magnetic failure rates, `from:impact:magnetic` | (history) | 25/15 %, from 1940-07 10/10 %, from 1942-07 3/2 % | (history; KC values commented) |
+| `[TORPEDOES] WaveDepthFailure` | shallow settings fail in a seaway, failed runs at 25 m | false | true | false |
+| `[TORPEDOES] StormReloadWind`, `StormReloadDepth` | reloads stop from this wind (m/s) unless below this depth (m) | – | 15, 16 | 15, 16 |
+
+The executable resolves them in `opensh::profile` (`CompressionLimits::load`, `load_tuning`)
+and hands plain values down (`opensh_sim::SimState::set_tuning`).
+
 **Consequences:**
 - Users can run small mods over any set without copying it, and see what a layer changed.
 - Code keeps working for unknown mods as long as steps 1–2 are used; profile keys are rare
   and each one is documented.
 - Detection costs one small read of two files (milliseconds).
-- `opensh`'s own `session::open_vfs` duplicates `opensh_app::data::open_vfs` and has no
-  `--mod`; the game switches over when it adopts the flag.
+- The game opens its data with `opensh_app::data::open_layers` (`--mod`, `--profile`;
+  `session::open_vfs` is a thin wrapper kept for tests) and takes its time-compression
+  limits and optics from the data set (`documentation/game.md`, "Data profile").

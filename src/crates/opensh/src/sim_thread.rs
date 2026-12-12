@@ -37,6 +37,9 @@ pub enum SimControl {
     Compression(u32),
     /// Pause (`true`) or resume.
     Pause(bool),
+    /// The data set's time-compression limits for attention events (default: the
+    /// simulation's own).
+    Limits(crate::profile::CompressionLimits),
     /// Stop the thread.
     Quit,
 }
@@ -164,6 +167,7 @@ struct Runner {
     effective: f64,
     quit: bool,
     patrol: Option<crate::campaign::PatrolStreamer>,
+    limits: crate::profile::CompressionLimits,
 }
 
 impl Runner {
@@ -189,6 +193,7 @@ impl Runner {
             effective: 0.0,
             quit: false,
             patrol: None,
+            limits: crate::profile::CompressionLimits::default(),
         }
     }
 
@@ -198,6 +203,7 @@ impl Runner {
             SimControl::Order(o) => self.orders.push(o),
             SimControl::Compression(c) => self.compression = c.clamp(1, 1 << 20),
             SimControl::Pause(p) => self.paused = p,
+            SimControl::Limits(l) => self.limits = l,
             SimControl::Quit => self.quit = true,
         }
         if before != (self.compression, self.paused) {
@@ -262,7 +268,9 @@ impl Runner {
                 }
                 // Something needs attention: drop to the compression it allows and end the
                 // batch (the change re-anchors the pacing and publishes at once).
-                if let Some(m) = opensh_sim::attention::limit(&self.events[first..])
+                if let Some(m) = self
+                    .limits
+                    .limit(&self.events[first..], &self.state)
                     .filter(|&m| m < self.compression)
                 {
                     self.handle(SimControl::Compression(m));

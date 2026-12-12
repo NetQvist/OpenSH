@@ -453,6 +453,13 @@ const RELOAD_EPSILON: f64 = 1e-9;
 pub fn reload_rates(state: &SimState, unit: UnitId) -> [f64; 2] {
     use crate::crew::{self, System};
     use crate::damage::BoatSystem;
+    // A data set may stop reloads near the surface in a storm (`tuning::StormReload`).
+    if let Some(storm) = state.tuning.storm_reload {
+        let wind = state.sea.sea_state().map_or(0.0, |s| s.wind.speed);
+        if !storm.allows(wind, state.bodies[unit.index()].depth()) {
+            return [0.0; 2];
+        }
+    }
     [
         crew::efficiency(state, unit, System::BowReload)
             * state.damage.system_health(unit, BoatSystem::BowTubes),
@@ -700,6 +707,7 @@ pub fn fire(
         torpedo_body,
     );
     run.faults = launch_faults(state, id, params, shot.pistol, planned);
+    run.faults.depth_error += wave_depth_fault(state, id, run.depth);
     run.depth += run.faults.depth_error;
     state.weapons.runs[id.index()] = Some(run);
     events.push(SimEvent {
@@ -733,7 +741,7 @@ pub fn launch_faults(
     else {
         return Faults::NONE;
     };
-    let r = reliability::reliability(date, params.propulsion);
+    let r = dated_reliability(state, date, params.propulsion);
     let latitude = state.mission_origin.map(|o| o.to_geo().lat);
     let premature = r.magnetic_premature
         * reliability::premature_factor(state.sea.significant_height(), latitude);
@@ -745,6 +753,39 @@ pub fn launch_faults(
         )
     });
     Faults::roll(&r, pistol, premature, params.arming_distance, planned, u)
+}
+
+/// The failure chances on `date` for a drive: OpenSH's historical table, with the impact
+/// and magnetic failure rates replaced by the data set's own table where it has one
+/// (`tuning::TorpedoTuning::failure_periods`).
+fn dated_reliability(
+    state: &SimState,
+    date: u32,
+    propulsion: reliability::Propulsion,
+) -> reliability::Reliability {
+    let mut r = reliability::reliability(date, propulsion);
+    if let Some(p) = state.tuning.torpedo.period(date) {
+        r.impact_dud = p.impact_dud;
+        r.magnetic_failure = p.magnetic_failure;
+    }
+    r
+}
+
+/// Extra running depth (m) of a torpedo set to `depth` that fails in the waves
+/// (`tuning::TorpedoTuning::wave_failure_chance`; with `DudTorpedoes` and the data set's
+/// switch only): it then runs at `tuning::WAVE_FAILURE_DEPTH`. 0 otherwise.
+pub fn wave_depth_fault(state: &SimState, torpedo: UnitId, depth: f64) -> f64 {
+    if !state.realism.dud_torpedoes || state.weapons.config.date.is_none() {
+        return 0.0;
+    }
+    let wind = state.sea.sea_state().map_or(0.0, |s| s.wind.speed);
+    let chance = state.tuning.torpedo.wave_failure_chance(depth, wind, 0.0);
+    let u = roll(state.seed ^ 0x5DEE_CE66_D1CE_4E5B, state.tick.0, torpedo);
+    if u < chance {
+        (crate::tuning::WAVE_FAILURE_DEPTH - depth).max(0.0)
+    } else {
+        0.0
+    }
 }
 
 /// The registered class id of a torpedo class, adding it at its first use.
@@ -883,7 +924,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 state.bodies[i].speed = 0.0;
                 let dated = match state.weapons.config.date {
                     Some(date) if state.realism.dud_torpedoes => {
-                        let r = reliability::reliability(date, params.propulsion);
+                        let r = dated_reliability(state, date, params.propulsion);
                         let angle = body.heading - state.bodies[target.index()].heading;
                         reliability::impact_dud_chance(r.impact_dud, angle)
                     }

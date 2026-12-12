@@ -84,6 +84,20 @@ dials name sounds from the sound table (`Menu.TDC.Speed_S/M/F`).
 - **In-game map symbols** (`Gui/Units`, 20 images 8-64 px): torpedo, selection, destroyed ship/air,
   city, and military symbols for warship / merchant / submarine / aircraft in small, medium, large
   convoy sizes (naming `Unit<type>[M|L]`), driven by `Maps.cfg` (`MatSymb<X><Y>`).
+  The symbols are white outlines with alpha (warship diamond, merchant square, submarine
+  circle, aircraft triangle; 16 px, the M/L group sizes 32 px); `Selection` is a red pencil
+  ellipse, `City` an 8 px dot. `Maps.cfg` also holds per map (`[Map0]` navigation, `[Map1]`
+  attack) the chart `Resolution` in layout pixels (stock 1024 × 656 / 1024 × 768; OAE
+  1920 × 1057, GWX 1920 × 950 for both), `ZoomLevels` in metres per layout pixel (stock
+  navigation 1 … 40 000, initial 500; attack 1 … 20, initial 2; the mods change both),
+  `MajorSqrs`/`MinorSqrs`/`PixPerUnit` (a screen grid of 50 px units; use unknown) and the
+  zooms `SymbolZoom`, `GroupsZoom`, `CityZoom`, `KriegZoom`, `HarborZoom` (their comments:
+  symbols from, groups from, city names up to, separate grid labels from, harbours from).
+  `Gui/StrTactMap.tga` (1024 × 512) is the navigation chart's paper (a pale sea-chart sheet
+  with a printed header and a compass rose); `MapTools`/`MapTools2` hold the tool button
+  icons (zoom in/out, help, ruler, pencil line, eraser, protractor, compass, clear) in
+  normal and highlighted rows. `Terrain/TerMaps.cfg` assigns the world rasters to zooms
+  (`Map1` 10 000 m and up, `Map2` 500-4000, the cells 200 and below).
 - **Recognition manual** (`Gui/RecManual`, 27 in stock, 48-57 in OAE/GWX): 256x32 or 512x64
   strip captions (one image per unit entry) plus a few 512x256 pages.
 - **HUD overlay**: `Gui/Periscope`, `Binocular`, `UZO` (1024x1024 optics masks), `Night_filter`,

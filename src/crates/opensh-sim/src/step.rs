@@ -1,5 +1,5 @@
 //! One simulation tick in the fixed system order of ADR 0016:
-//! orders → AI (helmsmen, convoys, then escorts) → physics → aircraft → weapons → guns → ASW (depth
+//! orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → aircraft → weapons → guns → ASW (depth
 //! charges, aircraft stores in the water) → convoys' reactions → damage → fire → sensors → TDC → crew, then attention
 //! (reads the tick's events, changes no state).
 
@@ -35,6 +35,7 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
         }
     }
     physics::update(state, events);
+    crate::seabed::update(state, events);
     crate::collision::update(state, events);
     air::update(state, events);
     weapons::update(state, events);

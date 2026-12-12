@@ -9,7 +9,8 @@
 //! `[SUBMARINE<n>]` boat names, crew complement and days in base, `[SUBMARINE_AMMO<n>]` the
 //! default torpedo load by year; `notes/content/rules-career.md`, `rules-boats.md`).
 //! Observed: the objectives "Reach grid" and "Patrol grid for 24 hours"
-//! (`notes/observed/stations.md`). *Ours*: how close to the base ends a patrol, that time
+//! (`notes/observed/stations.md`); the patrol starts in harbour, at a quay of the base
+//! (`notes/observed/career.md`: [`Berth`], the land layer's naval base unit). *Ours*: how close to the base ends a patrol, that time
 //! on station adds up while inside the grid, the hour of departure.
 
 use opensh_core::coords::{GeoPos, WorldPos};
@@ -659,22 +660,99 @@ pub struct Career {
     pub ended: Option<CareerEnd>,
 }
 
-/// The data a career needs: flotillas and rules.
+/// Virtual path of the campaign's land layer (its naval bases give the berths).
+pub const LAND_LAYER: &str = "data/Campaigns/Campaign/Campaign_LND.mis";
+/// Unit type of a naval base (`notes/content/game-rules.md`).
+pub const NAVAL_BASE_TYPE: i64 = 407;
+
+/// Where the player's boat lies in a base when a patrol starts: the land layer's naval
+/// base unit of that name (a 1 × 1 m `NavalBase` marker, `Type` 407; observed: the first
+/// patrol starts at a quay in the base, `notes/observed/career.md`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Berth {
+    /// The unit's name (the base's).
+    pub name: String,
+    /// The side's nation (`German` ...).
+    pub origin: String,
+    /// Position in mission metres (longitude, latitude axes).
+    pub position: (f64, f64),
+    /// Heading (degrees).
+    pub heading: f64,
+}
+
+impl Berth {
+    /// The position.
+    pub fn geo(&self) -> GeoPos {
+        WorldPos::from_mission(self.position.0, self.position.1, 0.0).to_geo()
+    }
+}
+
+/// A base name for matching: lower-case letters and digits only (`St. Nazaire` and
+/// `St Nazaire` match).
+fn base_key(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// The naval bases of the land layer (empty, logged, when it is missing).
+pub fn load_berths(vfs: &Vfs) -> Vec<Berth> {
+    let file = match vfs
+        .read(LAND_LAYER)
+        .map_err(|e| e.to_string())
+        .and_then(|b| opensh_sim::mission::mis::parse(&b).map_err(|e| e.to_string()))
+    {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::warn!(path = LAND_LAYER, "career: no naval bases ({e})");
+            return Vec::new();
+        }
+    };
+    file.all_units()
+        .filter(|u| u.type_code == NAVAL_BASE_TYPE)
+        .map(|u| Berth {
+            name: u.name.trim().to_string(),
+            origin: u.origin.clone(),
+            position: (u.long, u.lat),
+            heading: u.heading_deg,
+        })
+        .collect()
+}
+
+/// The data a career needs: flotillas, rules and the bases' berths.
 #[derive(Debug, Clone, Default)]
 pub struct CareerData {
     /// `Flotilla.cfg`.
     pub flotillas: FlotillaTable,
     /// `Basic.cfg`.
     pub rules: CareerRules,
+    /// The naval bases of the land layer.
+    pub berths: Vec<Berth>,
 }
 
 impl CareerData {
-    /// Reads both files.
+    /// Reads the files.
     pub fn load(vfs: &Vfs) -> CareerData {
         CareerData {
             flotillas: FlotillaTable::load(vfs),
             rules: CareerRules::load(vfs),
+            berths: load_berths(vfs),
         }
+    }
+
+    /// The berth of a base by its name in `Flotilla.cfg`: the German naval base of that
+    /// name, else any of that name; `None` when the land layer has none (the patrol then
+    /// starts at the departure point).
+    pub fn berth(&self, base_name: &str) -> Option<&Berth> {
+        let key = base_key(base_name);
+        if key.is_empty() {
+            return None;
+        }
+        let named = || self.berths.iter().filter(|b| base_key(&b.name) == key);
+        named()
+            .find(|b| b.origin.eq_ignore_ascii_case("German"))
+            .or_else(|| named().next())
     }
 
     fn flotilla(&self, f: usize) -> Option<&Flotilla> {
@@ -880,6 +958,20 @@ pub(crate) mod tests {
         CareerData {
             flotillas: table(),
             rules: CareerRules::parse(&Ini::parse(BASIC.as_bytes(), Comments::Inline)),
+            berths: vec![
+                Berth {
+                    name: "Home".into(),
+                    origin: "British".into(),
+                    position: (1.0, 2.0),
+                    heading: 10.0,
+                },
+                Berth {
+                    name: "home".into(),
+                    origin: "German".into(),
+                    position: (979_000.0, 6_420_000.0),
+                    heading: 160.0,
+                },
+            ],
         }
     }
 
@@ -914,10 +1006,9 @@ pub(crate) mod tests {
         let d = data();
         let mut c = d.new_career("Kapitan", 0, 0, vec![true; 3], 5).unwrap();
         let o = c.orders.clone().unwrap();
-        assert_eq!(
-            (o.number, o.grid.as_str(), o.base_name.as_str()),
-            (1, "AN47", "Home")
-        );
+        assert_eq!((o.number, o.base_name.as_str()), (1, "Home"));
+        assert!(["AN47", "AN56"].contains(&o.grid.as_str()), "{}", o.grid);
+        let grid = o.grid.clone();
         assert_eq!(o.start.ymd_hm(), (1939, 9, 1, 8, 0));
         assert_eq!((c.renown, c.boat_name.as_str()), (500.0, "IIA"));
         let radio =
@@ -930,7 +1021,7 @@ pub(crate) mod tests {
         assert!(t.update(now, base, true, true).is_empty());
         now = now.plus_minutes(26.0 * 60.0);
         let ev = t.update(now, sq.centre(), true, true);
-        assert!(ev.contains(&PatrolEvent::ReachedGrid("AN47".into())));
+        assert!(ev.contains(&PatrolEvent::ReachedGrid(grid.clone())));
         assert!(ev.iter().any(|e| matches!(e, PatrolEvent::Radio(_))));
         for _ in 0..24 {
             now = now.plus_minutes(60.0);
@@ -956,7 +1047,10 @@ pub(crate) mod tests {
         assert_eq!(rec.renown, 500.0 + 200.0 + 100.0 + 300.0);
         assert_eq!(c.renown, 1600.0);
         assert_eq!(rec.merchants(), (1, 5000.0));
-        assert!(rec.report().contains("Reach grid AN47: Complete"));
+        assert!(
+            rec.report()
+                .contains(&format!("Reach grid {grid}: Complete"))
+        );
         // 28 days in base; then the second patrol's orders.
         let next = c.orders.clone().unwrap();
         assert_eq!(next.number, 2);
@@ -965,6 +1059,16 @@ pub(crate) mod tests {
             28
         );
         assert_eq!(c.totals(), (1, 1, 5000.0));
+    }
+
+    #[test]
+    fn berths_by_base_name() {
+        let d = data();
+        let b = d.berth("HOME").unwrap();
+        assert_eq!((b.origin.as_str(), b.heading), ("German", 160.0));
+        assert!(d.berth("Away").is_none());
+        assert!(d.berth("").is_none());
+        assert_eq!(base_key("St. Nazaire"), base_key("St Nazaire"));
     }
 
     #[test]

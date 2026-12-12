@@ -166,20 +166,17 @@ pub fn officer_order(order: &str) -> Vec<GunAction> {
     }
 }
 
-/// The gunner's reply to a gun order for the log (`WO: Firing at will`), from the string
-/// table; manning orders are echoed by the crew model's own reports.
-pub fn reply(command: &Command, m: &crate::messages::Messages) -> Option<String> {
-    use crate::messages::id;
+/// The gunner's reply to a gun order (`WO: Firing at will`, from the string table, with
+/// the watch officer's voice line); manning orders are echoed by the crew model's own
+/// reports.
+pub fn reply(command: &Command) -> Option<crate::speech::Report> {
     let Command::Guns(GunCommand::Mode { station, mode }) = command else {
         return None;
     };
-    let (sid, fallback) = match (station, mode) {
-        (GunStation::Deck, FireMode::FireAtWill) => (id::DECK_FIRING_AT_WILL, "Firing at will"),
-        (GunStation::Deck, FireMode::Hold) => (id::DECK_HOLDING_FIRE, "Holding fire"),
-        (GunStation::Flak, FireMode::FireAtWill) => (id::FLAK_FIRING_AT_WILL, "Firing at will"),
-        (GunStation::Flak, FireMode::Hold) => (id::FLAK_HOLDING_FIRE, "Holding fire"),
-    };
-    Some(format!("WO: {}", m.text(sid, fallback)))
+    Some(crate::speech::Report::GunMode {
+        deck: *station == GunStation::Deck,
+        fire: *mode == FireMode::FireAtWill,
+    })
 }
 
 /// The gun-page line of a station for the log and the text HUD: guns, manned, mode,

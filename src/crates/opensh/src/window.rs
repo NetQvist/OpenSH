@@ -48,7 +48,7 @@ use crate::messages::Messages;
 use crate::periscope::OpticGeometry;
 use crate::recognition_ui::RecognitionBook;
 use crate::sea::{self, SeaUpload, SeaWorker};
-use crate::session::{Loaded, MissionInfo, load_from_args, open_vfs};
+use crate::session::{Loaded, MissionInfo, load_from_args};
 use crate::sim_thread::{SimControl, SimThread, level_at_least, step_compression};
 use crate::sky::{MissionSky, mission_weather};
 use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, Button, TargetPick, hit};
@@ -59,8 +59,6 @@ use crate::world::{DrawOptions, PropellerPhases, World};
 const HUD_INTERVAL: Duration = Duration::from_millis(100);
 /// Speed settings cycled by `Insert` until the simulation publishes the torpedo's table.
 const SPEED_SETTINGS: usize = 3;
-/// Time compression allowed outside the navigation map (`notes/manual/player-interface.md`).
-const MAX_COMPRESSION_OFF_MAP: u32 = 32;
 /// Chart cell loading per map redraw (the rest loads on the next redraws).
 const MAP_LOAD_BUDGET: Duration = Duration::from_millis(12);
 /// Longest the loading screen waits for the land around the start (terrain tiles and
@@ -143,6 +141,13 @@ struct Game {
     held: std::collections::HashSet<KeyCode>,
     /// Rooms whose "no interior" notice was logged (bit 1 command room, 2 radio room).
     interior_notice: u8,
+    /// The boat's rooms (`crate::interior`).
+    interiors: crate::interior::Interiors,
+    /// A room to show (`Some(None)`: leave the interior), applied at the next frame (it
+    /// needs the renderer).
+    want_interior: Option<Option<crate::interior::Place>>,
+    /// The exposure settings outside, kept while indoors.
+    outdoor_exposure: Option<opensh_render::ExposureSettings>,
     instances: Vec<DrawInstance>,
     sea: SeaWorker,
     sea_state: SeaState,
@@ -177,6 +182,8 @@ struct Game {
     board: Option<crate::campaign::career::BoardReader>,
     /// The career patrol ended (the shell then shows the report).
     patrol_end: Option<crate::campaign::career::PatrolEnd>,
+    /// The data set's time-compression limits (`crate::profile`).
+    limits: crate::profile::CompressionLimits,
 }
 
 /// Game frame times for the exit report.
@@ -307,6 +314,8 @@ impl Game {
         scenario.state.set_sea_state(sea_state);
         scenario.state.sea.prepare();
         let info = MissionInfo::of(&scenario)?;
+        // Dated torpedo failures follow the mission's (or the patrol's) date.
+        scenario.state.weapons.config.date = Some(info.date_yyyymmdd());
         let mut view = start_view(args)?;
         if let Some(p) = Snapshot::capture(&scenario.state).player {
             view.periscope_height = crate::session::periscope_eye_height(&p);
@@ -319,9 +328,11 @@ impl Game {
             .and_then(|p| p.board())
             .map(crate::campaign::career::BoardReader::new);
         let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
+        crate::seabed::install(&mut scenario.state, land.as_ref());
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
         let messages = Messages::load(vfs);
-        let map = MapState::new(&info, Some(vfs), messages.clone());
+        let mut map = MapState::new(&info, Some(vfs), messages.clone());
+        map.goal = board.as_ref().and_then(|b| b.goal());
         let log = EventLog::new(messages);
         let book = RecognitionBook::load(vfs);
         let world = World::new(renderer, info.date_yyyymmdd())?;
@@ -377,6 +388,9 @@ impl Game {
             last_frame: None,
             held: std::collections::HashSet::new(),
             interior_notice: 0,
+            interiors: crate::interior::Interiors::default(),
+            want_interior: None,
+            outdoor_exposure: None,
             instances: Vec::new(),
             sea,
             sea_state,
@@ -395,6 +409,7 @@ impl Game {
             radio: Vec::new(),
             board,
             patrol_end: None,
+            limits: crate::profile::CompressionLimits::default(),
         };
         if let Some(name) = &args.station {
             match crate::game_hud::parse_station(name) {
@@ -513,6 +528,11 @@ impl Game {
             tracing::info!("{}", land.summary());
             land.release(renderer);
         }
+        self.interiors.leave(renderer);
+        self.interiors.unload(renderer);
+        if let Some(e) = self.outdoor_exposure.take() {
+            renderer.set_exposure_settings(e);
+        }
         renderer.set_effects(None);
         renderer.set_overlay(None);
         renderer.set_weather(None);
@@ -571,8 +591,8 @@ impl Game {
         if let Action::Gun(g) = action {
             match crate::guns_ui::command(g, &self.combat_view.stations, &snap, at.view_bearing) {
                 Some(command) => {
-                    if let Some(text) = crate::guns_ui::reply(&command, self.log.messages()) {
-                        self.log.push(snap.tick, text);
+                    if let Some(r) = crate::guns_ui::reply(&command) {
+                        self.log.report(snap.tick, r);
                     }
                     self.sim.send(SimControl::Order(Order {
                         unit: player.id,
@@ -761,6 +781,8 @@ impl Game {
     /// Switches to a station: its camera, map or screen.
     fn set_station(&mut self, station: Station) {
         self.page = None;
+        // Any other station leaves the boat's rooms (the 3D stations below say otherwise).
+        self.want_interior = Some(None);
         self.crew.open = false;
         match station {
             Station::NavigationMap => self.map.open(MapScreen::Navigation),
@@ -775,6 +797,7 @@ impl Game {
             }
             s => {
                 self.map.close();
+
                 if let Some((mode, zoomed)) = crate::game_hud::station_view(s) {
                     if mode == ViewMode::Free {
                         self.enter_free_camera();
@@ -784,13 +807,43 @@ impl Game {
                     }
                     self.external_station = s;
                 }
-                if s == Station::CommandRoom || s == Station::RadioRoom {
-                    self.no_interior_notice(s);
-                }
+                self.want_interior = Some(match s {
+                    Station::CommandRoom => Some(crate::interior::Place::CommandRoom),
+                    Station::RadioRoom => Some(crate::interior::Place::RadioRoom),
+                    _ => None,
+                });
             }
         }
         self.dragging = false;
         self.limit_compression_off_map();
+        self.hud_dirty = true;
+    }
+
+    /// Shows or leaves the room asked for by the last station change (needs the
+    /// renderer); a boat without the room keeps the outside view and says so once.
+    fn apply_interior(&mut self, renderer: &mut Renderer, vfs: &Vfs, snap: &Snapshot) {
+        let Some(want) = self.want_interior.take() else {
+            return;
+        };
+        let Some(place) = want else {
+            self.interiors.leave(renderer);
+            return;
+        };
+        let class = snap
+            .player
+            .as_ref()
+            .and_then(|p| snap.units.get(p.id.index()))
+            .map(|u| u.class.clone())
+            .unwrap_or_default();
+        if let Err(e) = self.interiors.enter(renderer, vfs, &class, place) {
+            tracing::warn!("interior: {e:#}");
+            let station = if place == crate::interior::Place::RadioRoom {
+                Station::RadioRoom
+            } else {
+                Station::CommandRoom
+            };
+            self.no_interior_notice(station);
+        }
         self.hud_dirty = true;
     }
 
@@ -802,8 +855,8 @@ impl Game {
         self.view.enter_free(&poses, player);
     }
 
-    /// Says in the log that a 3D room is not built yet (once per mission and room): the
-    /// command room and radio room show the external camera around the boat.
+    /// Says in the log that the boat's room cannot be shown (once per mission and room):
+    /// the command room and radio room then show the external camera around the boat.
     fn no_interior_notice(&mut self, s: Station) {
         let bit = if s == Station::CommandRoom { 1 } else { 2 };
         if self.interior_notice & bit != 0 {
@@ -818,7 +871,9 @@ impl Game {
             };
             self.log.push(
                 snap.tick,
-                format!("The {room} interior is not built yet: outside view of the boat (F12: free camera)"),
+                format!(
+                    "No {room} interior for this boat: outside view of the boat (F12: free camera)"
+                ),
             );
         }
     }
@@ -922,6 +977,15 @@ impl Game {
                 let out = self.map.resume_course();
                 self.apply_map(out);
             }
+            GameOp::DepthUnderKeel => {
+                if let Some(snap) = self.latest()
+                    && let Some(d) = snap.player.as_ref().and_then(|p| p.depth_under_keel)
+                {
+                    let r = crate::speech::Report::DepthUnderKeel(d.max(0.0).round() as u32);
+                    self.log.report(snap.tick, r);
+                    self.hud_dirty = true;
+                }
+            }
             GameOp::MapTool(name) => match self.map.tool_named(&name) {
                 Some(out) => self.apply_map(out),
                 None => self.unavailable(&name),
@@ -948,13 +1012,50 @@ impl Game {
             return false;
         };
         let (used, commands, pages) = h.input(&input);
+        let (attack, damage) = h.take_extra();
         if !commands.is_empty() {
             self.apply_hud(commands);
         }
         if !pages.is_empty() {
             self.apply_pages(pages);
         }
+        for c in attack {
+            self.send_command(opensh_sim::Command::Tdc(crate::game_hud::attack_command(c)));
+            self.hud_dirty = true;
+        }
+        for c in damage {
+            self.damage_command(c);
+        }
         used
+    }
+
+    /// Sends one command for the player's boat.
+    fn send_command(&mut self, command: opensh_sim::Command) {
+        if let Some(id) = self.player_id() {
+            self.sim
+                .send(SimControl::Order(Order { unit: id, command }));
+        }
+    }
+
+    /// A damage-page order: the damage-control team to a location (or automatic), unless
+    /// it cannot be done (no team: string 504; outside the hull while submerged: 109).
+    fn damage_command(&mut self, c: opensh_ui::hud::DamageCommand) {
+        use opensh_sim::crew::{Compartment, CrewCommand};
+        let opensh_ui::hud::DamageCommand::AssignTeam(id) = c;
+        let Some(snap) = self.latest() else {
+            return;
+        };
+        let Some(p) = snap.player.as_ref() else {
+            return;
+        };
+        let target = id.and_then(|i| Compartment::from_id(i64::from(i)));
+        if let Some((sid, fallback)) = crate::game_hud::repair_refusal(p, target) {
+            let text = format!("CE: {}", self.log.messages().text(sid, fallback));
+            self.log.push(snap.tick, text);
+        } else {
+            self.send_command(opensh_sim::Command::Crew(CrewCommand::Repair(target)));
+        }
+        self.hud_dirty = true;
     }
 
     /// Left click: a panel button, the stadimeter's reading, else start dragging the view.
@@ -1075,13 +1176,30 @@ impl Game {
         );
     }
 
+    /// Takes the data set's time-compression limits (also for the simulation thread's
+    /// attention checks).
+    fn set_limits(&mut self, limits: crate::profile::CompressionLimits) {
+        self.limits = limits;
+        self.sim.send(SimControl::Limits(limits));
+        if self.compression > limits.maximum {
+            self.compression = limits.maximum.max(1);
+            self.sim.send(SimControl::Compression(self.compression));
+        }
+    }
+
     fn set_compression(&mut self, up: bool) {
         let next = step_compression(self.compression, up);
-        if next > MAX_COMPRESSION_OFF_MAP && self.map.screen != Some(MapScreen::Navigation) {
+        if next > self.limits.maximum {
+            return;
+        }
+        if next > self.limits.render_3d && self.map.screen != Some(MapScreen::Navigation) {
             if let Some(snap) = self.latest() {
                 self.log.push(
                     snap.tick,
-                    "Time compression above x32 only on the navigation map (F5)".into(),
+                    format!(
+                        "Time compression above x{} only on the navigation map (F5)",
+                        self.limits.render_3d
+                    ),
                 );
             }
             return;
@@ -1090,12 +1208,11 @@ impl Game {
         self.sim.send(SimControl::Compression(self.compression));
     }
 
-    /// Leaving the navigation map drops a compression above ×32 to ×32.
+    /// Leaving the navigation map drops a compression above the 3D limit (×32) to it.
     fn limit_compression_off_map(&mut self) {
-        if self.map.screen != Some(MapScreen::Navigation)
-            && self.compression > MAX_COMPRESSION_OFF_MAP
-        {
-            self.compression = MAX_COMPRESSION_OFF_MAP;
+        let cap = self.limits.render_3d.max(1);
+        if self.map.screen != Some(MapScreen::Navigation) && self.compression > cap {
+            self.compression = cap;
             self.sim.send(SimControl::Compression(self.compression));
         }
     }
@@ -1140,6 +1257,12 @@ impl Game {
         self.hud_dirty = true;
         if code == KeyCode::F12 && self.shift {
             self.markers = !self.markers;
+            return GameSignal::None;
+        }
+        // Shift+F2: the command room's second spot at the periscope column.
+        if self.ghud.is_some() && !self.ctrl && self.shift && code == KeyCode::F2 {
+            self.set_station(Station::CommandRoom);
+            self.want_interior = Some(Some(crate::interior::Place::CommandAft));
             return GameSignal::None;
         }
         if self.ghud.is_some()
@@ -1337,6 +1460,7 @@ impl Game {
         let Some(snap) = self.latest() else {
             return Ok(());
         };
+        self.apply_interior(renderer, vfs, &snap);
         let poses = self.interp.poses(now);
         // The sea at the interpolated time; the worker's newest grids (≤ one request old).
         if self.sea.update(self.sea_state, self.shown_time(now))
@@ -1345,6 +1469,7 @@ impl Game {
             self.sea_stats.grids += 1;
             self.sea_stats.fft += g.cost;
         }
+        self.map.set_attack_plot(self.combat_view.attack.clone());
         // The navigator follows the plotted course whether or not a map is shown.
         let out = self.map.update(&snap);
         self.apply_map(out);
@@ -1366,10 +1491,8 @@ impl Game {
         };
         // The original map page brings its own tool buttons (their clicks come as
         // `MapTool` commands): the chart then drops OpenSH's strip, panel and scale bar.
-        self.map.original_tools = hud_frame
-            .as_ref()
-            .and_then(|f| f.2.as_ref())
-            .is_some_and(|v| v.tools.iter().any(|t| t.1.is_some()));
+        self.map
+            .set_page(hud_frame.as_ref().and_then(|f| f.2.as_ref()));
         let optic_area = hud_frame
             .as_ref()
             .and_then(|f| f.1)
@@ -1403,7 +1526,9 @@ impl Game {
             self.propellers.advance(&snap.units, time - t0);
         }
         self.propeller_time = Some(time);
-        let charges: Vec<_> = snap.depth_charges.iter().map(|c| c.position).collect();
+        // Charges and stores with their models (bombs without one stay combat streaks).
+        let weapons = crate::world::weapon_poses(&snap.depth_charges, &self.combat_view.stores);
+        self.world.prepare_weapons(renderer, vfs, &weapons);
         let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
         let wind3 = glam::Vec3::new(wind.x as f32, 0.0, wind.y as f32);
         let world = &self.world;
@@ -1439,6 +1564,8 @@ impl Game {
             wind,
             view: &self.combat_view,
             props: &props,
+            charges: &snap.depth_charges,
+            modelled: &|name| world.weapon_modelled(name),
         });
         combat.with_frame(|f| renderer.set_combat(Some(f)));
         self.world.draw_list(
@@ -1449,7 +1576,7 @@ impl Game {
             &DrawOptions {
                 markers: self.markers,
                 propellers: &self.propellers,
-                depth_charges: &charges,
+                weapons: &weapons,
                 ships: Some(&ships),
                 debris: &debris,
             },
@@ -1544,13 +1671,60 @@ impl Game {
             // Chart cells still loading: draw again on the next frame.
             self.hud_dirty = chart_loading;
         }
-        let lighting = self.sky.apply(renderer, time, frame.origin);
+        let mut lighting = self.sky.apply(renderer, time, frame.origin);
+        crate::combat::light_by_flares(&mut lighting, &self.combat_view, frame.origin);
         self.night = self.sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
-        let desc = FrameDesc {
-            camera: frame.camera,
-            lighting,
-            instances: &self.instances,
-            delta_time: dt,
+        // Indoors: the room's camera, light and instances instead of the world's.
+        let boat = snap
+            .player
+            .as_ref()
+            .and_then(|p| snap.units.get(p.id.index()).filter(|u| u.id == p.id));
+        let indoor = snap.player.as_ref().map(|p| {
+            let t = self.info.time_at(time);
+            let hours = f64::from(t.hour) + f64::from(t.minute) / 60.0 + t.second / 3600.0;
+            (
+                crate::interior::gauges(p, boat, hours),
+                crate::interior::hull_of(boat),
+            )
+        });
+        let room = match indoor {
+            Some((gauges, hull)) => self.interiors.frame(
+                renderer,
+                &gauges,
+                hull,
+                self.night,
+                dt.unwrap_or(1.0 / 60.0),
+            ),
+            None => None,
+        };
+        let desc = match room {
+            Some((f, instances)) => {
+                let mut e = renderer.exposure_settings();
+                if self.outdoor_exposure.is_none() {
+                    self.outdoor_exposure = Some(e);
+                }
+                if e.compensation_ev != f.exposure_compensation_ev {
+                    e.compensation_ev = f.exposure_compensation_ev;
+                    renderer.set_exposure_settings(e);
+                }
+                FrameDesc {
+                    camera: f.camera,
+                    lighting: f.lighting,
+                    instances,
+                    delta_time: dt,
+                }
+            }
+            None => {
+                if let Some(e) = self.outdoor_exposure.take() {
+                    renderer.set_exposure_settings(e);
+                }
+                FrameDesc {
+                    camera: frame.camera,
+                    lighting,
+                    instances: &self.instances,
+                    delta_time: dt,
+                }
+            }
         };
         renderer.render_to_surface(surface, &desc)?;
         self.frame_stats
@@ -1781,8 +1955,12 @@ impl Game {
                 if self.dragging
                     && let Some(last) = self.last_cursor
                 {
-                    self.view
-                        .drag((position.x - last.x) as f32, (position.y - last.y) as f32);
+                    let (dx, dy) = ((position.x - last.x) as f32, (position.y - last.y) as f32);
+                    if self.interiors.place().is_some() {
+                        self.interiors.drag(dx, dy);
+                    } else {
+                        self.view.drag(dx, dy);
+                    }
                     self.hud_dirty = true;
                 }
                 self.last_cursor = Some(position);
@@ -1794,6 +1972,8 @@ impl Game {
                 };
                 if self.map.is_open() {
                     self.map.wheel(f64::from(lines));
+                } else if self.interiors.place().is_some() {
+                    self.interiors.wheel(lines);
                 } else {
                     self.view.wheel(lines);
                 }
@@ -1861,6 +2041,10 @@ struct Shell {
     spare_hud: Option<GameHud>,
     /// Mission orders of the mission being loaded.
     orders: Option<OrdersModel>,
+    /// The data set's time-compression limits.
+    limits: crate::profile::CompressionLimits,
+    /// The data set's simulation tuning (`crate::profile::load_tuning`).
+    tuning: opensh_sim::tuning::Tuning,
 }
 
 impl Shell {
@@ -2011,17 +2195,21 @@ impl Shell {
                         }
                     }
                 };
+                let mut loaded = *loaded;
+                loaded.scenario.state.set_tuning(self.tuning.clone());
                 let game = Game::new(
                     &mut self.renderer,
                     &self.vfs,
                     &self.args,
-                    *loaded,
+                    loaded,
                     land,
                     self.sound.as_mut(),
                     self.size,
                     ghud,
                     self.orders.take(),
                 )?;
+                let mut game = game;
+                game.set_limits(self.limits);
                 self.game = Some(game);
                 self.load = Some(Load::Models);
                 SCENARIO_SHARE
@@ -2109,6 +2297,9 @@ impl Shell {
                 o.master = 0.0;
             }
             sound.set_options(o);
+            if s.languages.voice != self.settings.languages.voice {
+                sound.set_voice_language(german_voice(&s));
+            }
         }
         if s.video.full_screen != self.settings.video.full_screen
             && let Some(w) = self.window()
@@ -2384,7 +2575,10 @@ impl ApplicationHandler for Shell {
 /// `--menu`), else the scenario the flags ask for; until the window is closed or the
 /// menu's EXIT is confirmed.
 pub fn run(args: &Args) -> Result<()> {
-    let vfs = open_vfs(&args.data)?;
+    let (vfs, profile) = crate::session::open_data(args)?;
+    let limits = crate::profile::CompressionLimits::load(&vfs, &profile.settings);
+    let tuning = crate::profile::load_tuning(&vfs, &profile.settings, &limits);
+    println!("data profile: {}", profile.profile.name);
     let realism = crate::menu::realism_model(&vfs);
     let config = crate::config::path(args.config.as_deref());
     opensh_ui::screens::career::set_careers_dir(
@@ -2401,10 +2595,14 @@ pub fn run(args: &Args) -> Result<()> {
         Some(load_from_args(&vfs, args)?)
     };
     let options = audio_options_over(args, crate::config::audio_options(&settings));
-    let sound = GameAudio::open(vfs.roots(), &audio_output(args, false)?, options, args.seed)?;
+    let mut sound = GameAudio::open(vfs.roots(), &audio_output(args, false)?, options, args.seed)?;
+    if let Some(s) = sound.as_mut() {
+        s.set_voice_language(german_voice(&settings));
+    }
     let mut renderer = Renderer::new(renderer_options(args))?;
     println!("adapter: {}", renderer.adapter_summary());
     opensh_app::clouds::apply(&vfs, &mut renderer)?;
+    opensh_app::foam::apply(&vfs, &mut renderer)?;
     let event_loop = EventLoop::new()?;
     let mut shell = Shell {
         args: args.clone(),
@@ -2429,6 +2627,8 @@ pub fn run(args: &Args) -> Result<()> {
         land: None,
         spare_hud: None,
         orders: None,
+        limits,
+        tuning,
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;
@@ -2441,4 +2641,11 @@ pub fn run(args: &Args) -> Result<()> {
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// The settings' speech language (`[Languages] Voice`): German for `de` (or `ge`, the
+/// data's file suffix), else English.
+fn german_voice(s: &Settings) -> bool {
+    let v = s.languages.voice.trim().to_ascii_lowercase();
+    matches!(v.as_str(), "de" | "ge" | "german" | "deutsch")
 }

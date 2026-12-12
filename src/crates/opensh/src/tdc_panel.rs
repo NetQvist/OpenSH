@@ -10,15 +10,14 @@
 //!   angle, run time and a valid flag, salvo and spread, LOCK and FIRE; it returns the
 //!   clickable [`Button`]s. A plain readable stand-in for the art-styled panel of ADR 0008.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
-use glam::DVec2;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::snapshot::PlayerView;
-use opensh_sim::tdc::{MAX_SPREAD, Pistol, Solution, TdcView, solve};
+use opensh_sim::tdc::{MAX_SPREAD, Pistol, Solution, TdcView, notepad, solve};
 use opensh_sim::weapons::GuidanceKind;
 use opensh_sim::weapons::run::wrap_angle;
-use opensh_sim::{Command, Snapshot, TdcCommand, Tick, UnitId};
+use opensh_sim::{Command, Snapshot, TdcCommand, UnitId};
 
 use crate::controls::{FireControl, Instruments, TORPEDO_DEPTH_RANGE, tdc_fire_commands};
 use crate::periscope::{self, stadimeter_range};
@@ -176,13 +175,8 @@ pub fn hit(buttons: &[Button], x: f64, y: f64) -> Option<AttackAction> {
         .map(|b| b.action)
 }
 
-/// A timed sighting for the speed clock.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Sighting {
-    tick: Tick,
-    /// Target position estimate (east, north) from the boat's position, bearing and range.
-    target: DVec2,
-}
+/// A timed sighting for the speed clock (`opensh_sim::tdc::notepad::Fix`).
+type Sighting = notepad::Fix;
 
 /// The notepad: what the player has measured.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -534,22 +528,23 @@ impl AttackUi {
             .and_then(|p| p.tdc)
             .filter(|t| t.tdc.lock.is_some())
             .map_or(view_bearing, |t| t.tdc.bearing);
-        let target = solve::plane(boat.position) + solve::direction(bearing) * range;
         let now = Sighting {
-            tick: snap.tick,
-            target,
+            time: snap.tick.seconds(),
+            bearing,
+            range,
+            own: solve::plane(boat.position),
         };
         let Some(first) = self.notepad.clock.take() else {
             self.notepad.clock = Some(now);
             return "Speed clock started".into();
         };
-        let dt = now.tick.seconds() - first.tick.seconds();
-        if dt < MIN_CLOCK_SECONDS {
+        let dt = now.time - first.time;
+        let Some((speed, course)) = notepad::track_from_fixes(&first, &now, MIN_CLOCK_SECONDS)
+        else {
             self.notepad.clock = Some(first);
             return "Speed clock: wait longer before stopping".into();
-        }
-        let (speed, course) = track_from_sightings(first.target, now.target, dt);
-        let aob = wrap_angle(bearing + PI - course);
+        };
+        let aob = notepad::aob(bearing, course);
         self.notepad.speed = Some(speed);
         self.notepad.aob = Some(aob);
         format!(
@@ -558,13 +553,6 @@ impl AttackUi {
             aob_text(aob)
         )
     }
-}
-
-/// Speed (m/s) and compass course (radians) of a target seen at `a` and, `seconds` later,
-/// at `b` (positions east, north).
-pub fn track_from_sightings(a: DVec2, b: DVec2, seconds: f64) -> (f64, f64) {
-    let v = (b - a) / seconds.max(f64::MIN_POSITIVE);
-    (v.length(), solve::compass(v).rem_euclid(TAU))
 }
 
 /// Draws one button with a frame; returns it.
@@ -1032,6 +1020,7 @@ pub fn draw_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::DVec2;
     use opensh_sim::tdc::Tdc;
     use opensh_sim::weapons::TubeView;
 
@@ -1107,8 +1096,14 @@ mod tests {
 
     #[test]
     fn clock_derives_speed_and_course() {
-        let (v, c) = track_from_sightings(DVec2::new(0.0, 0.0), DVec2::new(-60.0, 0.0), 10.0);
-        assert!((v - 6.0).abs() < 1e-12);
+        let fix = |time, east: f64| Sighting {
+            time,
+            bearing: std::f64::consts::FRAC_PI_2,
+            range: east,
+            own: DVec2::ZERO,
+        };
+        let (v, c) = notepad::track_from_fixes(&fix(0.0, 100.0), &fix(10.0, 40.0), 5.0).unwrap();
+        assert!((v - 6.0).abs() < 1e-9);
         assert!((c.to_degrees() - 270.0).abs() < 1e-9);
     }
 

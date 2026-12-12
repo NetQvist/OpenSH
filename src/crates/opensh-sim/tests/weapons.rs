@@ -880,3 +880,36 @@ fn steam_wakes_are_seen_electric_ones_are_not() {
         }
     }
 }
+
+#[test]
+fn ships_comb_a_torpedo_wake_they_see() {
+    use opensh_sim::weapons::{Propulsion, wake};
+    let mut class = torpedo_class();
+    if let ClassParams::Torpedo(p) = &mut class.params {
+        p.propulsion = Propulsion::Steam;
+    }
+    let (mut state, boat, ship) = scenario_with(
+        fit_of(class),
+        Some((DVec3::new(0.0, 0.0, -1200.0), PI / 2.0, MERCHANT)),
+    );
+    let ship = ship.unwrap();
+    launch(&mut state, boat, vec![], 0.0);
+    let mut events = Vec::new();
+    for _ in 0..20 {
+        step(&mut state, &[], &mut events);
+    }
+    let seen = wake::sighted_torpedoes(&state, ship);
+    assert!(seen.first().is_some_and(|w| w.threat), "{seen:?}");
+    let comb = wake::comb_course(state.bodies[ship.index()].heading, seen[0].heading);
+    // A helmsman holding its course turns to comb the track.
+    state
+        .ai
+        .set_route(ship, opensh_sim::ai::Route::new(Vec::new(), 0.0));
+    let mut orders = Vec::new();
+    opensh_sim::ai::update(&mut state, &mut orders, &mut events);
+    assert!(
+        orders.iter().any(|o| o.unit == ship
+            && matches!(o.command, Command::Course(c) if (c - comb).abs() < 1e-9)),
+        "{orders:?}"
+    );
+}

@@ -460,6 +460,52 @@ pub fn time_compression_limit(
     })
 }
 
+/// A data set's global tuning file: the one `.cfg` in `data/Cfg` with keys before any
+/// section header (`notes/content/rules-misc.md`, "OAE-only global tuning file"; found by
+/// that structure, not by name, so a mod that ships such a file under another name is read
+/// the same way). Stock and GWX have none.
+#[derive(Debug, Clone)]
+pub struct GlobalTuning {
+    /// Virtual path of the file.
+    pub path: String,
+    ini: Ini,
+}
+
+impl GlobalTuning {
+    /// Finds the file (the first one in path order if several have global keys).
+    pub fn find(vfs: &Vfs) -> Option<GlobalTuning> {
+        vfs.files_in("data/Cfg")
+            .into_iter()
+            .filter(|e| e.extension() == "cfg")
+            .find_map(|e| {
+                let bytes = vfs.read(&e.path).ok()?;
+                let ini = Ini::parse(&bytes, Comments::Inline);
+                ini.section("").is_some().then(|| GlobalTuning {
+                    path: e.path.clone(),
+                    ini,
+                })
+            })
+    }
+
+    /// A number by its key (the file's keys are English phrases; any case).
+    pub fn get_f64(&self, key: &str) -> Option<Resolved<f64>> {
+        let value = self.ini.get("", key).and_then(ini::parse_f64)?;
+        Some(Resolved {
+            value,
+            source: Source::Data(self.path.clone()),
+        })
+    }
+
+    /// A switch by its key: the file writes switches as numbers (`1.0` on, `0.0` off).
+    pub fn get_switch(&self, key: &str) -> Option<Resolved<bool>> {
+        let r = self.get_f64(key)?;
+        Some(Resolved {
+            value: r.value != 0.0,
+            source: r.source,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -645,6 +691,36 @@ mod tests {
         let s = ProfileSettings::load(ProfileId::Gwx, Some(&udir));
         assert!(s.get("TIME COMPRESSION", "EnemyDetected").is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn global_tuning_file_by_structure() {
+        let root = synthetic(
+            "global",
+            "999999",
+            Some("[TIME COMPRESSION]\r\nMaximum=1024\r\n"),
+            "x",
+        );
+        put(
+            &root,
+            "data/Cfg/Extra.cfg",
+            "Some duration in seconds = 45.0 ;[0-100]\r\nSome switch on or off = 0.0\r\n",
+        );
+        let vfs = Vfs::new([&root]).unwrap();
+        let g = GlobalTuning::find(&vfs).unwrap();
+        assert_eq!(g.path, "data/Cfg/Extra.cfg");
+        let r = g.get_f64("some duration in seconds").unwrap();
+        assert_eq!(
+            (r.value, r.source),
+            (45.0, Source::Data("data/Cfg/Extra.cfg".into()))
+        );
+        assert!(!g.get_switch("Some switch on or off").unwrap().value);
+        assert!(g.get_f64("Missing").is_none());
+        let stock = synthetic("global-none", "200", None, "x");
+        assert!(GlobalTuning::find(&Vfs::new([&stock]).unwrap()).is_none());
+        for d in [root, stock] {
+            fs::remove_dir_all(d).unwrap();
+        }
     }
 
     /// The migrated example: data first, then the profile, then the caller's default.

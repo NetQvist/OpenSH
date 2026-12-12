@@ -356,6 +356,8 @@ pub struct ModelBuilder<'a> {
     /// (`dat.md`, "Material slots of mounted equipment").
     host: Option<String>,
     host_slots: Vec<HostSlot>,
+    /// Light-mapped material → its variant for meshes without light-map UVs.
+    unmapped: HashMap<usize, usize>,
 }
 
 /// A textured material of the host model, for texture-less equipment materials.
@@ -381,6 +383,7 @@ impl<'a> ModelBuilder<'a> {
             texture_variant: 1,
             host: None,
             host_slots: Vec::new(),
+            unmapped: HashMap::new(),
         }
     }
 
@@ -632,22 +635,67 @@ impl<'a> ModelBuilder<'a> {
         if let Some(m) = self.meshes.get(&key) {
             return m.clone();
         }
-        let slots: Vec<usize> = node
+        let mut slots: Vec<usize> = node
             .materials
             .iter()
             .map(|&id| self.material_index(scene, path, id))
             .collect();
         // Light-map UV channel: the channel of the first light map among the node's materials.
-        let light_channel = node.materials.iter().find_map(|&id| {
+        let mut light_channel = node.materials.iter().find_map(|&id| {
             scene
                 .texture_maps_of(id)
                 .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
                 .map(|t| t.channel)
         });
+        // A mesh without that UV channel (some mod meshes, a few stock gauge parts;
+        // `interior.md`, "Materials") cannot place the light map: sampling the atlas with the
+        // base UVs smears unrelated patches over it. Its light-mapped materials take the
+        // material's mean baked level instead.
+        if let Some(ch) = light_channel
+            && !mesh.uv_channels.iter().any(|c| u32::from(c.channel) == ch)
+        {
+            light_channel = None;
+            for (slot, &id) in slots.iter_mut().zip(&node.materials) {
+                *slot = self.unmapped_material(scene, id, *slot);
+            }
+        }
         let fallback = self.fallback_material();
         let built = Arc::new(build_mesh(mesh, &slots, fallback, light_channel));
         self.meshes.insert(key, built.clone());
         built
+    }
+
+    /// The variant of material `index` (scene material `id`) for meshes without light-map
+    /// UVs: no light map, the base colour scaled by the map's mean level where the file's
+    /// other meshes place it. `index` itself when the material has no light map.
+    fn unmapped_material(&mut self, scene: &Scene, id: ObjectId, index: usize) -> usize {
+        if let Some(&i) = self.unmapped.get(&index) {
+            return i;
+        }
+        let Some(light_map) = self.model.materials[index].light_map.clone() else {
+            return index;
+        };
+        let placed = scene
+            .texture_maps_of(id)
+            .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
+            .and_then(|t| placed_light_level(scene, id, t.channel, &light_map));
+        let level = placed.unwrap_or_else(|| mean_light_level(&light_map));
+        tracing::debug!(
+            "material {:?}: meshes without light-map UVs lit at {level:.3} ({})",
+            self.model.materials[index].name,
+            if placed.is_some() {
+                "where the map is placed"
+            } else {
+                "the map's mean"
+            }
+        );
+        let mut variant = self.model.materials[index].clone();
+        variant.light_map = None;
+        variant.base_color = (variant.base_color.truncate() * level).extend(variant.base_color.w);
+        self.model.materials.push(variant);
+        let i = self.model.materials.len() - 1;
+        self.unmapped.insert(index, i);
+        i
     }
 
     fn fallback_material(&mut self) -> usize {
@@ -794,6 +842,76 @@ fn is_drawable(scene: &Scene, node: &Node, name: &str) -> bool {
             .iter()
             .any(|e| c.class.eq_ignore_ascii_case(e))
     })
+}
+
+/// Mean linear level of `map` at the corners of the faces of `material` in the meshes of
+/// `scene` that carry UV channel `channel` (nearest texel, repeat); `None` if no mesh does.
+fn placed_light_level(
+    scene: &Scene,
+    material: ObjectId,
+    channel: u32,
+    map: &TextureAsset,
+) -> Option<Vec3> {
+    let mut sum = Vec3::ZERO;
+    let mut n = 0u32;
+    for node in &scene.nodes {
+        let Some(slot) = node.materials.iter().position(|&m| m == material) else {
+            continue;
+        };
+        let Some(mesh) = scene.mesh(node.mesh) else {
+            continue;
+        };
+        let Some(uv) = mesh
+            .uv_channels
+            .iter()
+            .find(|c| u32::from(c.channel) == channel)
+        else {
+            continue;
+        };
+        for (face, corners) in mesh.faces.iter().zip(&uv.faces) {
+            if face.material as usize != slot {
+                continue;
+            }
+            for &t in corners {
+                if let Some(&[u, v]) = mesh.uvs.get(t as usize) {
+                    sum += texel_linear(map, u, v);
+                    n += 1;
+                }
+            }
+        }
+    }
+    (n > 0).then(|| sum / n as f32)
+}
+
+/// Mean linear level of the lit texels of `map` (black atlas gaps left out); white for an
+/// empty or black map.
+fn mean_light_level(map: &TextureAsset) -> Vec3 {
+    let mut sum = Vec3::ZERO;
+    let mut n = 0u32;
+    for px in map.rgba.chunks_exact(4) {
+        if px[..3].iter().any(|&c| c > 0) {
+            sum += Vec3::new(px[0] as f32, px[1] as f32, px[2] as f32)
+                .map(|c| srgb_to_linear(c / 255.0));
+            n += 1;
+        }
+    }
+    if n == 0 { Vec3::ONE } else { sum / n as f32 }
+}
+
+/// The texel of `map` at (`u`, `v`) (nearest, repeat), linear.
+fn texel_linear(map: &TextureAsset, u: f32, v: f32) -> Vec3 {
+    if map.width == 0 || map.height == 0 {
+        return Vec3::ONE;
+    }
+    let wrap = |c: f32, size: u32| ((c.rem_euclid(1.0) * size as f32) as u32).min(size - 1);
+    let (x, y) = (wrap(u, map.width), wrap(v, map.height));
+    let i = ((y * map.width + x) * 4) as usize;
+    match map.rgba.get(i..i + 3) {
+        Some(px) => {
+            Vec3::new(px[0] as f32, px[1] as f32, px[2] as f32).map(|c| srgb_to_linear(c / 255.0))
+        }
+        None => Vec3::ONE,
+    }
 }
 
 /// sRGB transfer function to linear.
@@ -1050,5 +1168,30 @@ mod tests {
     fn srgb_curve() {
         assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
         assert!((srgb_to_linear(0.5) - 0.214).abs() < 1e-3);
+    }
+
+    /// A 2×1 light map: black (an atlas gap) and white.
+    fn two_texel_map() -> TextureAsset {
+        TextureAsset {
+            name: "lm".into(),
+            width: 2,
+            height: 1,
+            rgba: vec![0, 0, 0, 255, 255, 255, 255, 255],
+        }
+    }
+
+    #[test]
+    fn light_map_texels_wrap_and_mean_skips_gaps() {
+        let map = two_texel_map();
+        assert_eq!(texel_linear(&map, 0.25, 0.5), Vec3::ZERO);
+        assert_eq!(texel_linear(&map, 0.75, 0.5), Vec3::ONE);
+        assert_eq!(texel_linear(&map, -0.25, 3.5), Vec3::ONE);
+        assert_eq!(mean_light_level(&map), Vec3::ONE);
+        let black = TextureAsset {
+            rgba: vec![0, 0, 0, 255],
+            width: 1,
+            ..two_texel_map()
+        };
+        assert_eq!(mean_light_level(&black), Vec3::ONE);
     }
 }

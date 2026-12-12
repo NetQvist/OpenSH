@@ -81,6 +81,14 @@ pub mod id {
     pub const NAMED_DESTROYED: u32 = 634;
     /// "Flooding in %s, sir!"
     pub const FLOODING_IN: u32 = 635;
+    /// "%s repaired, sir!"
+    pub const NAMED_REPAIRED: u32 = 707;
+    /// "Depth under keel is %d meters" (the navigator).
+    pub const DEPTH_UNDER_KEEL: u32 = 4705;
+    /// "We cannot stop the flooding!!!"
+    pub const FLOODING_UNCONTROLLED: u32 = 4518;
+    /// Equipment names by damage slot (`451 + slot`; `damage::EquipmentDef::name_string`).
+    pub const EQUIPMENT_NAMES: u32 = 451;
     /// Compartment names in crew compartment id order: Watch Tower, Radio Room, Command
     /// Room, Diesel Engines, Electric Engines, Bow Torpedo, Bow Quarters, Stern Quarters,
     /// Stern Torpedo, Forward Deck, Flak Gun (+0 … +10).

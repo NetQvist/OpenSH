@@ -62,6 +62,7 @@ pub fn front_end_data(vfs: &Vfs, lang: &str) -> FrontEndData {
     settings.profile = Profile {
         rank: "Lieutenant Jr.".into(),
         name: "OpenSH".into(),
+        names: vec!["OpenSH".into()],
     };
     settings.languages.text = lang.to_string();
     FrontEndData {

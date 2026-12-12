@@ -39,3 +39,9 @@ provenance and checks.
 | `damage-page.md` | Damage page cfgs, art states, layout items, strings, boat equipment table. |
 | `rules-commands.md` | Command table and default key bindings. |
 | `rules-misc.md` | Voice messages, ace scoreboard, localisation, mod tuning file, environment. |
+
+## Mod-pack behaviour (from the audited mod-pack documentation, ADR 0020)
+| File | Topic |
+|------|-------|
+| `oae-behaviour.md` | OAE: behaviour differences from stock, which data carries each, what OpenSH does (profile keys, follow-ups). |
+| `gwx-behaviour.md` | GWX: the same; our data is the KC edition, with the older GWX 3 manual bundled. |

@@ -222,6 +222,11 @@ pub struct SimState {
     pub fire: fire::FireState,
     /// Convoys and formations: stations, zig-zags, reactions (`convoy`).
     pub convoy: crate::convoy::ConvoyState,
+    /// The sea floor source and the units' contact with it (`seabed`); no floor by
+    /// default. Set with [`SimState::set_seabed`].
+    pub seabed: crate::seabed::SeabedState,
+    /// Per-data-set tuning (`tuning`); stock by default. Set with [`SimState::set_tuning`].
+    pub tuning: crate::tuning::Tuning,
 }
 
 impl SimState {
@@ -247,12 +252,23 @@ impl SimState {
         self.tdc.config.manual_targeting = realism.manual_targeting;
     }
 
+    /// Sets the data set's tuning (`tuning::Tuning`, resolved by the executable from the
+    /// data and its profile settings; ADR 0019).
+    pub fn set_tuning(&mut self, tuning: crate::tuning::Tuning) {
+        self.tuning = tuning;
+    }
+
     /// The realism switches in effect (`manual_targeting` as the TDC applies it).
     pub fn effective_realism(&self) -> realism::Realism {
         realism::Realism {
             manual_targeting: self.tdc.config.manual_targeting,
             ..self.realism
         }
+    }
+
+    /// Sets (or clears) the sea floor (`seabed`): `None` is the deep ocean everywhere.
+    pub fn set_seabed(&mut self, source: Option<std::sync::Arc<dyn crate::seabed::SeabedSource>>) {
+        self.seabed.set_source(source);
     }
 
     /// Registers a class and returns its id.
@@ -312,6 +328,7 @@ impl SimState {
         self.air.on_spawn(id, &class, &body);
         self.guns.on_spawn(id, &class);
         self.fire.on_spawn(id, &class);
+        self.seabed.on_spawn(id);
         id
     }
 

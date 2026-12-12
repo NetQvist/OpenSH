@@ -29,7 +29,30 @@ Then every 15.1 s from 16.5 s to 243.4 s: 13, 14, 15, 15, 15, 16, 15, 16, 16, 15
 - (our note) The crew answers about 2.7 s after the key (between 2.2 and 3.2 s, the same as the
   rudder below); the needle takes about a second; the speed rises at once, about 1.7 kt/s up
   to 10 kt, then slower (0.4 kt/s at 11–13 kt, 13 → 15 kt in 30 s). In this sea the boat held
-  14–16 kt, below the data's 17 kt.
+  14–16 kt, below the data's 17 kt (in a calm sea it makes 17 kt, next section).
+
+## Ahead flank from a complete standstill, calm sea (key 5)
+
+A separate test run (same stock data and settings): a Type VIIC surfaced and at 0 kt in a
+calm sea at noon, command room view. Our readings of the speed field in every shot (they
+agree with the observation's own list):
+
+| t (s) | 0–2.2 | 3.2 | 4.3 | 5.4 | 6.4 | 7.5 | 8.5 | 9.6 | 10.7 | 11.7 | 12.8 | 13.9 | 14.9 | 16.0 | 17.1 | 18.1–21.3 | 31.5 | 41.5–202.8 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| speed (kt) | 0 | 1 | 3 | 5 | 7 | 8 | 10 | 10 | 11 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 16 | 17 |
+
+(The late shots come every 10.1 s from 21.4 s; we read 41.5, 102.0 and 202.8 s ourselves,
+17 kt each, and the observation lists 17 for all of them.) The depth gauge reads 5 m
+throughout, the rudder 0.
+
+- The 2.2 s shot has no message and the telegraph needle still at stop; the 3.2 s shot
+  shows the message "Ahead flank" and the needle already at the full-ahead field, with
+  1 kt on the readout.
+- (our note) Same answer delay as from 1 kt (between 2.2 and 3.2 s). The boat moves at once:
+  about 2 kt/s from 3 to 10 kt, then about 0.8 kt/s to 13 kt, 0.35 kt/s to 15 kt, and the
+  last 2 kt take about 20 s more; the data's flank (17 kt) is shown from about 40 s on and
+  held. In the seaway of the run above the same boat was 1–2 kt slower from 6 s on and
+  never held 17 kt.
 
 ## Rudder hard to port (key `[`), then amidships (key `'`), at flank surfaced
 
@@ -62,7 +85,9 @@ the data's `SurfaceDepth` is 5.8 m).
 ## Not yet observed
 - A depth order to a given depth such as 40 m (the bottom-bar depth gauge only reads 0–25 m;
   try the D key, the map or the command-room gauge).
-- Steady flank and the acceleration in calm water; every telegraph step's steady speed.
+- Every telegraph step's steady speed and acceleration (standard, full) from rest; the
+  speed while coasting to a stop from flank (all stop).
+- Hard over at flank in a calm sea: speed in the turn and time to the reciprocal heading.
 - Telegraph and rudder timings submerged, and with a thin or tired crew.
 
 ## OpenSH use
@@ -70,6 +95,7 @@ The player's order shows on the order indicators at once; the message, the crew'
 the answering needle follow at the observed times above, and the rudder, engines and planes
 from then on at their observed rates.
 `src/crates/opensh-sim/src/physics/orders.rs` (`ACK_HELM` 2.75 s, `ACK_ENGINES` 2.7 s),
-`physics/model.rs` (`THROTTLE_RATE`, `BOLLARD_SPEED`, `MAX_RUDDER` 40°, `RUDDER_RATE`
-9.7°/s); regression tests `observed_*` in `src/crates/opensh-sim/tests/physics.rs`;
+`physics/model.rs` (`THROTTLE_RATE` 2/s, `SURFACED_BOLLARD_SPEED` 3.3 m/s and
+`SURFACED_THRUST_EXPONENT` 1.75 surfaced, `BOLLARD_SPEED` submerged, `MAX_RUDDER` 40°,
+`RUDDER_RATE` 9.7°/s); regression tests `observed_*` in `src/crates/opensh-sim/tests/physics.rs`;
 `documentation/simulation.md`, "Physics".

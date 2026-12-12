@@ -153,22 +153,32 @@ Training/Exam radio pair, the course manual `NavalAcademyManual_<en|ge|fr>.log` 
 of a heading and up to two paragraphs with Prev/Next, "Results: No exam yet", Start →
 `StartMission` with the course's `.mis` from
 `data/NavalAcademy/<course>/<language>/<title>/`; View Tutorial → `NotAvailable`).
-`screens::career`: `CareerMenu` (`Page career new`: NEW CAREER; CONTINUE → `CareerOffice`
-of the newest save with next orders; SAVED CAREER → `LoadCareerPage` (`LoadCareer`: the
-saves newest first in `ListCareer`, their summary in `InfoCareers`, Load Save → office,
-Delete Save asks, then removes the file)). `CareerOffice` (`career menu`: calendar date and
-weekday, captain, rank (strings 170+), renown, boat, flotilla; Mission → the next orders'
-`PatrolStartPage`, Logs → `PatrolHistory` (`Page_patrolHist`: patrols list and the report
-from strings 140/141/143), Crew/UBoat/Options → `NotAvailable`). The saves are read by
-`SavedCareer::parse` from the folder `set_careers_dir` names. NEW CAREER → `NewCareer` (`Page career main`: year and
-flotilla selectors from `data/Cfg/Flotilla.cfg`, their history texts (strings 260+ and
-270+); the name box, difficulty and map markers hidden) → `PatrolStartPage` (`Page
-Campaign`: the orders text from template string 46 — boat type, departure point in
-degrees and minutes, heading, grid, base — realism and Change Realism; Start →
-`StartCareer(CareerLaunch{start, realism})`). `career::load_starts(vfs)` lists every
-flotilla's dated entries as `CareerStart` (year, month, boat class `SSType<version>` from
-`Basic.cfg`, base, departure point in mission metres, heading, first grid of the pool,
-renown).
+`screens::career` (observed flow, `notes/observed/career.md`): CAREER → `Profiles` (`Page
+SetPlayerName`: the profiles list from `Settings.profile.names`, a row puts its name in the
+box, Delete profile asks then removes it, Accept or Enter makes the typed name the current
+profile, emits `SettingsChanged` and opens) `CareerMenu` (`Page career new`: NEW CAREER;
+CONTINUE CAREER, shown only when a save has next orders → `CareerOffice` of the newest such
+save; SAVED CAREER → `LoadCareerPage` (`LoadCareer`: the saves newest first in
+`ListCareer`, their summary in `InfoCareers`, Load Save → office, Delete Save asks, then
+removes the file)). NEW CAREER → `NewCareer` (`Page career main`: year and flotilla
+selectors from `data/Cfg/Flotilla.cfg`, their history texts (strings 260+ and 270+); the
+name box, difficulty and map markers hidden); Start draws the first grid
+(`CareerStart::draw_grid`, from the first row of the month's pool) and replaces the page
+with the office of the unsaved new career (`SavedCareer::new_career`, captain = the
+profile's name). `CareerOffice` (`career menu`: calendar date and weekday, the captain's
+panel with the data's labels (strings 200, 14, 49, 51, 15), rank (strings 170+), renown,
+boat, flotilla; Mission → the next orders' `PatrolStartPage`, Logs → `LogsDesk` (`Page
+logs`: Patrol → `PatrolHistory` (`Page_patrolHist`: patrols list and the report from
+strings 140/141/143); Career, Transfer, PersonalFiles, UboatAcces, Awards → their pages
+as stubs), Options → `SettingsMenu` (`Page settings menu`: Video, Sound), Return →
+the main menu (`Nav::Root`), UBoat and Crew → `Page Uboat` / `Page barracks` as stubs).
+`PatrolStartPage` (`Page Campaign`: the orders text from template string 46 — boat type,
+departure point in degrees and minutes, heading, grid, base — realism and Change Realism;
+Start → `StartCareer(CareerLaunch{start, realism, career, captain})`; a new career has no
+save path yet). `career::load_starts(vfs)` lists every flotilla's dated entries as
+`CareerStart` (year, month, boat class `SSType<version>` from `Basic.cfg`, base, departure
+point in mission metres, heading, the pool's first row and its first grid, renown). The
+saves are read by `SavedCareer::parse` from the folder `set_careers_dir` names.
 
 `Action`s: `StartMission(MissionLaunch{mission, boat, realism})`,
 `StartCareer(CareerLaunch)`, `ResumeGame`, `SettingsChanged(Settings)`, `Quit`,
@@ -238,7 +248,9 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 ```
 - `HudModel` (all optional data `Option`/defaults): `station`, `clock` (s since midnight),
   `compression`, `compression_limited`, `paused`, `heading`, `ordered_course`, `speed` and
-  `ordered_speed` (knots), `telegraph`, `rudder` (degrees, + = starboard), `depth`,
+  `ordered_speed` (knots), `telegraph` (the order), `answered_telegraph` (the engine room's
+  answer), `rudder` (degrees, + = starboard), `ordered_rudder` (`None` while steering a
+  course), `depth`,
   `ordered_depth`, `periscope_depth`, `crush_depth` (readout red at 90 %), `battery`,
   `fuel`, `co2` (0..1), `compressed_air` (bar), `silent_running`, `noise` (0..1, stealth
   meter), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
@@ -277,7 +289,10 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 - `map_view` (after `draw`, navigation and attack map): `chart`, the screen rectangle for
   the game's chart (the page's night-filter area above the table art), and `tools`, the
   original's tool buttons with their drawn rectangles (`None` = slid out); clicks on them
-  come as `HudCommand::MapTool`. The game can drop its own toolbar and scale bar.
+  come as `HudCommand::MapTool`. The game (`MapState::set_page`) drops its own toolbar,
+  fits its chart paper, scale bar and zoom (`Maps.cfg` layout pixels) to `chart`, and maps
+  the stock names (Zoom in/out, Waypoints, Ruler, Range, Marks, Angle, Eraser, Clear map,
+  Help) to its tools (`documentation/game.md`, "Maps").
 - Slide-out panels (`hud::slides`): groups with `HorizSlide`/`VertSlide` start pushed off
   by that amount and slide in while the pointer is over their visible sliver or open
   extent, at the layout's `SlidingSpeed` (px/s) when `tick` is called, at once otherwise.
@@ -342,7 +357,9 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 Dials (`cfg/Dials.cfg`, bound by `Type`, so the mods' extra dials bind too):
 throttle (type 4) values 0..10 over 45°..345° clockwise, one 30° segment per telegraph
 step (astern four red segments on the right; the simulation's three astern steps use the
-three nearest stop); speed (1) in m/s (face in knots); rudder (5) positive = port;
+three nearest stop), the current needle (`CrtVal`) at the answered step, the second needle
+(`NewVal`) at the order; speed (1) in m/s (face in knots); rudder (5) positive = port, the
+second needle at the ordered rudder;
 compass (12) the card turns by −heading, the ordered-course pointer by ordered − heading;
 depth (0) fine 0..25 m and coarse 0..260 m. `CmdOnDrag` dials order while dragging,
 the others on release; clicks set the ordered value at the pointer. `Logarithmic` dials

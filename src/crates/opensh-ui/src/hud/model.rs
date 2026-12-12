@@ -357,10 +357,16 @@ pub struct HudModel {
     pub speed: f32,
     /// Ordered speed (knots), if one was ordered instead of a telegraph step.
     pub ordered_speed: Option<f32>,
-    /// Engine telegraph.
+    /// Engine telegraph (the order: the ordered needle, at once).
     pub telegraph: Telegraph,
+    /// The telegraph as the engine room has answered it (the current needle; follows the
+    /// order once the crew answers).
+    pub answered_telegraph: Telegraph,
     /// Rudder angle (degrees, positive = starboard).
     pub rudder: f32,
+    /// Ordered rudder angle (degrees, positive = starboard), shown at once; `None` while a
+    /// course is ordered.
+    pub ordered_rudder: Option<f32>,
     /// Keel depth (metres).
     pub depth: f32,
     /// Ordered depth (metres).
@@ -438,7 +444,9 @@ impl Default for HudModel {
             speed: 0.0,
             ordered_speed: None,
             telegraph: Telegraph::Stop,
+            answered_telegraph: Telegraph::Stop,
             rudder: 0.0,
+            ordered_rudder: None,
             depth: 0.0,
             ordered_depth: 0.0,
             periscope_depth: 11.0,

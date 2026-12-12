@@ -39,6 +39,28 @@ and command room (3D, 19:25:34).
 - Officer row: portrait 3 selected (gold frame); category icons above: four (chart/plot, crosshair
   circle, pencil/ruler, device icon). (our note: orders of the selected officer)
 
+## Navigation map at a career start (2026-12-12)
+Observed by an agent playing the original stock game (2026-12-12): stock data, 1024 × 768,
+the first patrol of a 1939 career (1st Flotilla, Type IIA; orders: patrol grid AN81), F5
+right after loading in harbour (screenshot `career/c25_navmap`, local only).
+- The boat (ringed dot with a short line) at Wilhelmshaven near the screen centre
+  (x 511, y 328); Hamburg (blue name with a dot) to the east, Kiel's dot cut at the right
+  edge. No contacts, waypoints or patrol-area marking in view (AN81 is off screen).
+- Scale bar: from x 27 to 277 at y 605, labels `0 25 50 75 100 125 KM` below it: 125 km
+  over 250 px, so 500 m per layout pixel (the `Maps.cfg` `InitialZoom`).
+- Grid lines: verticals at x 127, 487, 847 (360 px = 1.5°), horizontals at y 281, 497
+  (216 px = 0.9°): the two-digit cells. Wilhelmshaven lies 24 px east of the middle
+  vertical and 47 px below the upper horizontal.
+- Cell labels at the cells' centres: `AN95 | AN96` above Wilhelmshaven's row,
+  `AN97 | AN98` in it (Wilhelmshaven in the right one), `AN99 | AN09` below. With the
+  19:24:53 shot (`AN93 | AN94`, `AN95 | AN96`, `AN97 | AN98`) the labels count up by one
+  per cell in two columns, not in the 3 × 3 reading order (open question in
+  `notes/content/naval-grid.md`).
+- Colours (both shots, sampled on the 1920 × 1440 one): sea about 140/186/196, land about
+  228/231/206, grid lines about 23 % of a dark green, labels grey; the paper texture's
+  stains, header line and compass rose (lower right) show through: the chart is the
+  `Gui/StrTactMap.tga` sheet tinted blue for sea and lighter cream for land (our reading).
+
 ## Keyboard help overlay (19:24:56)
 A full-screen translucent dark overlay over the navigation map (visible map behind it), with a
 left menu in a typewriter-style display font: NAVIGATION, STATIONS, ATTACK ORDERS, OTHER CONTROLS,

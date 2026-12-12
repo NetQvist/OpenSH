@@ -20,23 +20,27 @@
 use std::time::Duration;
 
 use glam::DVec2;
+use opensh_campaign::grid::GridSquare;
+use opensh_core::coords::GeoPos;
 use opensh_render::RgbaImage;
 use opensh_sim::tdc::TdcCommand;
-use opensh_sim::{Command, Snapshot, Tick, UnitId, UnitKind};
+use opensh_sim::{Command, Side, Snapshot, Tick, UnitId, UnitKind};
 use opensh_vfs::Vfs;
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+use crate::map_contacts::{ContactBook, KnownContact, group};
 use crate::map_course::{NavReport, PlottedCourse};
 use crate::map_draw::{Canvas, Rgba};
-use crate::map_terrain::{Chart, ChartStyle};
+use crate::map_font::{chart_text, chart_text_height, chart_text_width};
+use crate::map_grid::{GridDetail, draw_graticule, draw_naval_grid};
+use crate::map_style::{Art, MapArt, MapSettings, SymbolKind};
+use crate::map_terrain::Chart;
 use crate::map_tools::{
     Drawing, Measurement, Tool, ToolAction, ToolState, angle_on_bow, direction, nearest,
     range_bearing, speed_course, wrap_signed,
 };
-use crate::map_view::{
-    MapCamera, MapFrame, angle_label, distance_text, duration_text, grid_step, scale_bar,
-};
+use crate::map_view::{MapCamera, MapFrame, distance_text, duration_text, scale_bar};
 use crate::messages::Messages;
 use crate::session::{MS_TO_KNOTS, MissionInfo};
 
@@ -98,8 +102,6 @@ impl MapOutput {
 pub const NAV_LIMITS: (f64, f64) = (5.0, 20_000.0);
 /// Attack map scale limits (metres per pixel).
 pub const ATTACK_LIMITS: (f64, f64) = (0.25, 200.0);
-/// Navigation map zoom steps for Tab.
-const NAV_ZOOMS: [f64; 6] = [20.0, 60.0, 200.0, 600.0, 2000.0, 6000.0];
 /// Attack map zoom steps for Tab.
 const ATTACK_ZOOMS: [f64; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
 /// Zoom factor of one wheel notch.
@@ -137,13 +139,39 @@ mod id {
     pub const LAST_WAYPOINT: u32 = 4723;
 }
 
+/// Menu string ids of the map (`data/Menu/en_menu.txt`).
+mod menu_id {
+    /// `Mark %d`.
+    pub const MARK: u32 = 2254;
+    /// `KM`.
+    pub const KM: u32 = 2698;
+}
+
 // Colours (sRGB).
-const SEA: Rgba = [192, 214, 226, 255];
-const LAND: Rgba = [232, 222, 188, 255];
-const COAST: Rgba = [118, 100, 72, 255];
+/// The chart paper's mean colour, used without the paper art (`StrTactMap.tga`, stock).
+const PAPER_MEAN: Rgba = [204, 214, 199, 255];
+/// Sea and land as factors on the paper, per channel: measured on the observed chart at
+/// Wilhelmshaven (sea 140/186/196, land 228/231/206 over a paper of 195/205/190).
+const SEA_TINT: [f64; 3] = [0.72, 0.905, 1.03];
+const LAND_TINT: [f64; 3] = [1.12, 1.08, 1.035];
+/// Coastline ink on the close-in chart (*ours*: the observed chart has none at 500 m).
+const COAST_INK: Rgba = [96, 104, 92, 150];
+/// Place names (blue, as observed).
+const PLACE: Rgba = [52, 50, 200, 255];
+/// The scale bar (black, as observed).
+const SCALE_INK: Rgba = [8, 8, 8, 255];
+/// The patrol area (*ours*: how the original marks it was not observed).
+const GOAL_LINE: Rgba = [175, 40, 30, 220];
+const GOAL_FILL: Rgba = [200, 60, 40, 32];
+/// Contact symbols by side (*ours*): enemy, own side, neutral.
+const SIDE_ENEMY: Rgba = [190, 25, 25, 255];
+const SIDE_OWN: Rgba = [30, 60, 190, 255];
+const SIDE_NEUTRAL: Rgba = [40, 120, 50, 255];
+/// Sound bearings (*ours*).
+const SOUND_LINE: Rgba = [120, 40, 140, 170];
+/// Pencil (marks, lines, circles, waypoint labels).
+const PENCIL: Rgba = [40, 40, 46, 235];
 const PAPER: Rgba = [200, 221, 234, 255];
-const GRID: Rgba = [60, 140, 90, 150];
-const GRID_TEXT: Rgba = [50, 80, 70, 255];
 const RING: Rgba = [90, 120, 150, 110];
 const OWN: Rgba = [15, 25, 55, 255];
 const SHIP: Rgba = [170, 30, 30, 255];
@@ -156,6 +184,8 @@ const COURSE_DONE: Rgba = [25, 60, 170, 110];
 const DRAW: Rgba = [30, 30, 30, 255];
 const PENDING: Rgba = [30, 30, 30, 150];
 const SOLUTION: Rgba = [215, 20, 20, 255];
+/// A shot without a valid solution (out of range or past the gyro limit; our colour).
+const SOLUTION_INVALID: Rgba = [215, 120, 20, 220];
 const TDC_TARGET: Rgba = [20, 120, 50, 255];
 const TORPEDO: Rgba = [10, 130, 60, 255];
 const TORPEDO_OLD: Rgba = [10, 130, 60, 120];
@@ -182,13 +212,37 @@ struct Press {
     travelled: f64,
 }
 
+/// What the cached chart image depends on.
+#[derive(Debug, Clone, PartialEq)]
+struct BackgroundKey {
+    camera: MapCamera,
+    size: (u32, u32),
+    rect: [f64; 4],
+    goal: Option<String>,
+}
+
 /// The cached chart image of the navigation map.
 #[derive(Debug)]
 struct Background {
-    camera: MapCamera,
-    size: (u32, u32),
+    key: BackgroundKey,
     image: RgbaImage,
     complete: bool,
+}
+
+/// The paper art scaled to the chart rectangle.
+#[derive(Debug)]
+struct ScaledPaper {
+    rect: [f64; 4],
+    size: (u32, u32),
+    /// RGB per screen pixel.
+    rgb: Vec<u8>,
+}
+
+/// A named place on the chart.
+#[derive(Debug, Clone, PartialEq)]
+struct Place {
+    name: String,
+    pos: GeoPos,
 }
 
 /// The player's boat as the maps see it.
@@ -243,8 +297,24 @@ pub struct MapState {
     /// What the realism settings allow.
     pub realism: MapRealism,
     /// The original HUD's map page shows its own tool buttons (`Hud::map_view`): the
-    /// chart then leaves out OpenSH's tool strip, info panel and scale bar.
+    /// chart then leaves out OpenSH's tool strip and info panel.
     pub original_tools: bool,
+    /// Where the original page shows the chart (screen x, y, w, h; `None`: the whole
+    /// screen): the paper, scale bar and zoom scale follow it.
+    pub chart_rect: Option<[f64; 4]>,
+    /// The career patrol's grid square, marked on the navigation map.
+    pub goal: Option<GridSquare>,
+    /// The original's "tool helper" (the Help check box): hints beside the cursor.
+    pub tool_help: bool,
+    /// Index into the navigation map's zoom levels (`Maps.cfg` `[Map0]`).
+    pub nav_level: usize,
+    settings: MapSettings,
+    art: MapArt,
+    places: Vec<Place>,
+    contacts: ContactBook,
+    no_map_update: bool,
+    paper: Option<ScaledPaper>,
+    drag_waypoint: Option<usize>,
     frame: MapFrame,
     chart: Chart,
     messages: Messages,
@@ -259,18 +329,59 @@ pub struct MapState {
     cursor: Option<DVec2>,
     press: Option<Press>,
     size: DVec2,
+    /// The simulation's attack plot (shot paths, running torpedoes), set with each
+    /// snapshot ([`MapState::set_attack_plot`]).
+    plot: Option<opensh_sim::tdc::plot::AttackPlot>,
 }
 
 impl MapState {
     /// Map state for a mission whose frame origin is `info.origin_lat_lon`, with the chart
     /// of `vfs` (`None`: no terrain, open sea) and the navigator's message text.
     pub fn new(info: &MissionInfo, vfs: Option<&Vfs>, messages: Messages) -> Self {
+        let settings = vfs.map(MapSettings::load).unwrap_or_default();
+        let nav_level = settings.nav.nearest_level(settings.nav.initial_zoom);
+        let places = vfs
+            .and_then(|v| {
+                opensh_world::Locations::open(v)
+                    .inspect_err(|e| tracing::warn!("map: no locations: {e}"))
+                    .ok()
+            })
+            .map(|l| {
+                // One label per name (a harbour may have several entries).
+                let mut seen = std::collections::HashSet::new();
+                l.locations
+                    .into_iter()
+                    .filter(|l| l.show_on_map && !l.on_land)
+                    .filter_map(|l| {
+                        let name = l.name?;
+                        seen.insert(name.to_ascii_lowercase())
+                            .then_some(Place { name, pos: l.pos })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             screen: None,
             nav: MapCamera {
                 centre: DVec2::ZERO,
-                mpp: NAV_ZOOMS[2],
+                mpp: settings
+                    .nav
+                    .zoom_levels
+                    .get(nav_level)
+                    .copied()
+                    .unwrap_or(500.0),
             },
+            chart_rect: None,
+            goal: None,
+            tool_help: false,
+            nav_level,
+            art: vfs.map(MapArt::load).unwrap_or_default(),
+            settings,
+            places,
+            contacts: ContactBook::default(),
+            no_map_update: false,
+            paper: None,
+            drag_waypoint: None,
             attack_mpp: ATTACK_ZOOMS[2],
             attack_offset: DVec2::ZERO,
             course: PlottedCourse::default(),
@@ -293,6 +404,7 @@ impl MapState {
             cursor: None,
             press: None,
             size: DVec2::new(1280.0, 720.0),
+            plot: None,
         }
     }
 
@@ -378,6 +490,10 @@ impl MapState {
             }
         }
         self.record_torpedoes(snap);
+        self.no_map_update = player.is_some_and(|(p, _)| p.realism.no_map_update);
+        if let Some(own) = self.own {
+            self.contacts.update(snap, own.pos, self.time, plane);
+        }
         if let Some((p, u)) = player.filter(|(_, u)| u.alive) {
             let (command, report) =
                 self.course
@@ -451,6 +567,60 @@ impl MapState {
         }
     }
 
+    /// The chart rectangle (x, y, w, h) on the current screen.
+    fn chart_rect_now(&self) -> [f64; 4] {
+        self.chart_rect
+            .filter(|r| r[2] > 1.0 && r[3] > 1.0)
+            .unwrap_or([0.0, 0.0, self.size.x, self.size.y])
+    }
+
+    /// Screen pixels per layout pixel of the navigation map (`Maps.cfg` `Resolution`).
+    fn layout_scale(&self) -> f64 {
+        (self.chart_rect_now()[2] / self.settings.nav.resolution.0).max(1e-3)
+    }
+
+    /// The navigation map's zoom now, in metres per layout pixel (`Maps.cfg` levels).
+    pub fn nav_zoom(&self) -> f64 {
+        let levels = &self.settings.nav.zoom_levels;
+        levels
+            .get(self.nav_level.min(levels.len().saturating_sub(1)))
+            .copied()
+            .unwrap_or(500.0)
+    }
+
+    /// Sets the navigation map's zoom level, keeping the plane point under `at` (screen;
+    /// default the centre) in place.
+    pub fn set_nav_level(&mut self, level: usize, at: Option<DVec2>) {
+        let max = self.settings.nav.zoom_levels.len().saturating_sub(1);
+        self.nav_level = level.min(max);
+        let mpp = self.nav_zoom() / self.layout_scale();
+        let at = at.unwrap_or(self.size * 0.5);
+        let factor = self.nav.mpp / mpp;
+        self.nav.zoom_at(factor, at, self.size, (1e-6, 1e9));
+        self.nav.mpp = mpp;
+    }
+
+    /// Sets the navigation map to the level nearest `zoom` metres per layout pixel.
+    pub fn set_nav_zoom(&mut self, zoom: f64) {
+        let level = self.settings.nav.nearest_level(zoom);
+        self.set_nav_level(level, None);
+    }
+
+    /// The navigation map's settings from the data (`Maps.cfg`, `TerMaps.cfg`).
+    pub fn settings(&self) -> &MapSettings {
+        &self.settings
+    }
+
+    /// One zoom step of the navigation map (`closer`: a smaller level).
+    fn nav_step(&mut self, closer: bool, at: Option<DVec2>) {
+        let level = if closer {
+            self.nav_level.saturating_sub(1)
+        } else {
+            self.nav_level + 1
+        };
+        self.set_nav_level(level, at);
+    }
+
     fn zoom(&mut self, factor: f64, at: Option<DVec2>) {
         let Some(screen) = self.screen else {
             return;
@@ -458,7 +628,11 @@ impl MapState {
         let size = self.size;
         let at = at.unwrap_or(size * 0.5);
         match screen {
-            MapScreen::Navigation => self.nav.zoom_at(factor, at, size, NAV_LIMITS),
+            MapScreen::Navigation => {
+                if (factor - 1.0).abs() > 1e-9 {
+                    self.nav_step(factor > 1.0, Some(at));
+                }
+            }
             MapScreen::Attack => {
                 let mut cam = self.camera(screen);
                 cam.zoom_at(factor, at, size, ATTACK_LIMITS);
@@ -471,7 +645,18 @@ impl MapState {
     /// Steps through the zoom presets (Tab; `out` = Shift+Tab).
     fn zoom_step(&mut self, out: bool) {
         let (steps, current) = match self.screen {
-            Some(MapScreen::Navigation) => (&NAV_ZOOMS, self.nav.mpp),
+            Some(MapScreen::Navigation) => {
+                // Through the data's levels, wrapping round at the ends.
+                let last = self.settings.nav.zoom_levels.len().saturating_sub(1);
+                let level = match (out, self.nav_level) {
+                    (true, l) if l >= last => 0,
+                    (true, l) => l + 1,
+                    (false, 0) => last,
+                    (false, l) => l - 1,
+                };
+                self.set_nav_level(level, None);
+                return;
+            }
             Some(MapScreen::Attack) => (&ATTACK_ZOOMS, self.attack_mpp),
             None => return,
         };
@@ -554,9 +739,7 @@ impl MapState {
                     Some(MapOutput::default())
                 }
                 KeyCode::KeyX => {
-                    self.drawings.clear();
-                    self.torpedoes.retain(|t| t.alive);
-                    self.last_measurement = None;
+                    self.clear_map();
                     Some(MapOutput::default())
                 }
                 _ => None,
@@ -593,7 +776,21 @@ impl MapState {
     pub fn tool_named(&mut self, name: &str) -> Option<MapOutput> {
         let n = name.trim_start_matches('&').to_ascii_lowercase();
         let has = |w: &str| n.contains(w);
-        let button = if has("zoom in") || n == "+" {
+        // The stock page's names (`menu_1024_768.ini`, page navigation map, `Buttons`;
+        // tooltips 2242-2256): Zoom in, Zoom out, Waypoints (plot course), Ruler, Range
+        // (compass), Marks (marker), Angle (protractor), Eraser, Clear map, Help (tool
+        // helper).
+        if has("clear") {
+            self.clear_map();
+            return Some(MapOutput::default());
+        }
+        if n == "help" || has("helper") {
+            self.tool_help = !self.tool_help;
+            return Some(MapOutput::default());
+        }
+        let button = if has("range") {
+            Button::Tool(Tool::Compass)
+        } else if has("zoom in") || n == "+" {
             Button::ZoomIn
         } else if has("zoom out") || n == "-" {
             Button::ZoomOut
@@ -619,6 +816,28 @@ impl MapState {
             return None;
         };
         Some(self.press_button(button))
+    }
+
+    /// "Clear map": removes the marks, lines and circles (the plotted course stays: *our
+    /// choice*, so the navigator keeps steering) and the finished torpedo tracks.
+    pub fn clear_map(&mut self) {
+        self.drawings.clear();
+        self.torpedoes.retain(|t| t.alive);
+        self.last_measurement = None;
+        self.tools.cancel();
+    }
+
+    /// Sets the original page's map view (`Hud::map_view`): its tool buttons and chart.
+    pub fn set_page(&mut self, view: Option<&opensh_ui::hud::MapView>) {
+        self.original_tools = view.is_some_and(|v| !v.tools.is_empty());
+        self.chart_rect = view.map(|v| {
+            [
+                f64::from(v.chart.x),
+                f64::from(v.chart.y),
+                f64::from(v.chart.w),
+                f64::from(v.chart.h),
+            ]
+        });
     }
 
     /// The navigator's "return to course" order (also off the map).
@@ -708,6 +927,15 @@ impl MapState {
                 if let Some(b) = self.button_at(screen, pos) {
                     return self.press_button(b);
                 }
+                // A press on a waypoint (course tool or none) drags it.
+                if screen == MapScreen::Navigation
+                    && matches!(self.tools.tool, Tool::Course | Tool::Pan)
+                    && self.tools.pending.is_empty()
+                {
+                    let cam = self.camera(screen);
+                    let at = cam.to_plane(pos, self.size);
+                    self.drag_waypoint = self.course.nearest(at, PICK_PX * cam.mpp);
+                }
                 self.press = Some(Press {
                     last: pos,
                     travelled: 0.0,
@@ -728,7 +956,7 @@ impl MapState {
         let (Some(press), Some(screen)) = (self.press.take(), self.screen) else {
             return MapOutput::default();
         };
-        if press.travelled > DRAG_THRESHOLD {
+        if self.drag_waypoint.take().is_some() || press.travelled > DRAG_THRESHOLD {
             return MapOutput::default();
         }
         let p = self.camera(screen).to_plane(pos, self.size);
@@ -772,16 +1000,23 @@ impl MapState {
             return false;
         };
         self.cursor = Some(pos);
-        if let Some(press) = self.press.as_mut() {
-            let delta = pos - press.last;
-            press.travelled += delta.length();
-            press.last = pos;
-            if press.travelled > DRAG_THRESHOLD {
-                match screen {
-                    MapScreen::Navigation => self.nav.drag(delta),
-                    MapScreen::Attack => {
-                        self.attack_offset += DVec2::new(-delta.x, delta.y) * self.attack_mpp;
-                    }
+        let Some(press) = self.press.as_mut() else {
+            return true;
+        };
+        let delta = pos - press.last;
+        press.travelled += delta.length();
+        press.last = pos;
+        let travelled = press.travelled;
+        if let Some(i) = self.drag_waypoint {
+            let p = self.camera(screen).to_plane(pos, self.size);
+            if let Some(w) = self.course.waypoints.get_mut(i) {
+                *w = p;
+            }
+        } else if travelled > DRAG_THRESHOLD {
+            match screen {
+                MapScreen::Navigation => self.nav.drag(delta),
+                MapScreen::Attack => {
+                    self.attack_offset += DVec2::new(-delta.x, delta.y) * self.attack_mpp;
                 }
             }
         }
@@ -850,6 +1085,11 @@ impl MapState {
             .map(|(b, _)| b)
     }
 
+    /// The attack plot to draw on the attack map (`crate::combat::CombatView::attack`).
+    pub fn set_attack_plot(&mut self, plot: Option<opensh_sim::tdc::plot::AttackPlot>) {
+        self.plot = plot;
+    }
+
     /// Renders the open map for `snap` at `width` × `height`. Loads chart cells for at most
     /// `budget` (`None`: everything). Returns the image and whether the chart is complete
     /// (if not, draw again soon). `None` if no map is open.
@@ -863,6 +1103,13 @@ impl MapState {
     ) -> Option<(RgbaImage, bool)> {
         let screen = self.screen?;
         self.size = DVec2::new(f64::from(width), f64::from(height));
+        if screen == MapScreen::Navigation {
+            // Follow a resize (the level's metres per layout pixel stay).
+            let mpp = self.nav_zoom() / self.layout_scale();
+            if (self.nav.mpp - mpp).abs() > 1e-9 * mpp {
+                self.nav.mpp = mpp;
+            }
+        }
         let cam = self.camera(screen);
         let mut complete = true;
         let mut c = match screen {
@@ -884,93 +1131,419 @@ impl MapState {
         self.draw_tracks(&mut c, &p, screen);
         if screen == MapScreen::Navigation {
             self.draw_course(&mut c, &p);
-        }
-        self.draw_contacts(&mut c, &p, snap, screen);
-        if screen == MapScreen::Attack {
+            self.draw_sound_bearings(&mut c, &p, snap);
+            self.draw_nav_contacts(&mut c, &p, snap);
+        } else {
+            self.draw_contacts(&mut c, &p, snap, screen);
             self.draw_tdc(&mut c, &p, snap);
         }
         self.draw_own(&mut c, &p, screen);
         self.draw_drawings(&mut c, &p, info);
         self.draw_pending(&mut c, &p);
+        if screen == MapScreen::Navigation {
+            self.draw_scale(&mut c);
+            self.draw_tool_help(&mut c);
+        }
         self.draw_frame(&mut c, &p, screen, snap);
         Some((c.into_image(), complete))
     }
 
-    /// The chart with the lat/long grid, from the cache when the view did not change.
+    /// Text scale of the navigation map: the layout's font size on screen.
+    fn text_scale(&self) -> f64 {
+        self.layout_scale().clamp(0.75, 4.0)
+    }
+
+    /// The chart (paper, sea, land, graticule, naval grid, patrol area, places), from the
+    /// cache when nothing it shows changed.
     fn nav_background(
         &mut self,
         width: u32,
         height: u32,
         budget: Option<Duration>,
     ) -> (Canvas, bool) {
+        let rect = self.chart_rect_now();
+        let key = BackgroundKey {
+            camera: self.nav,
+            size: (width, height),
+            rect,
+            goal: self.goal.as_ref().map(|g| g.name.clone()),
+        };
         if let Some(bg) = &self.background
             && bg.complete
-            && bg.size == (width, height)
-            && bg.camera == self.nav
+            && bg.key == key
         {
             return (Canvas::from_image(bg.image.clone()), true);
         }
-        let mut c = Canvas::new(width, height, SEA);
-        let style = ChartStyle {
-            sea: SEA,
-            land: LAND,
-            coast: COAST,
-        };
-        let complete = self
+        let (w, h) = (width as usize, height as usize);
+        let zoom = self.nav_zoom();
+        let source = self.settings.terrain.source(zoom);
+        let (cover, complete) = self
             .chart
-            .draw(&mut c, &self.nav, &self.frame, &style, budget);
-        let p = Plot {
-            cam: self.nav,
-            size: DVec2::new(f64::from(width), f64::from(height)),
-            scale: ui_scale(DVec2::new(f64::from(width), f64::from(height))),
-        };
-        self.draw_grid(&mut c, &p);
+            .coverage(&self.nav, &self.frame, (w, h), source, budget);
+        self.scale_paper(rect, (width, height));
+        let mut pixels = vec![0u8; w * h * 4];
+        let paper = self.paper.as_ref().map(|p| p.rgb.as_slice());
+        for i in 0..w * h {
+            let base = match paper {
+                Some(rgb) => [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]],
+                None => [PAPER_MEAN[0], PAPER_MEAN[1], PAPER_MEAN[2]],
+            };
+            let t = f64::from(cover.land[i]) / 255.0;
+            let ink = f64::from(cover.ink[i]) / 255.0 * f64::from(COAST_INK[3]) / 255.0;
+            for k in 0..3 {
+                let tint = SEA_TINT[k] * (1.0 - t) + LAND_TINT[k] * t;
+                let v = (f64::from(base[k]) * tint).min(255.0);
+                let v = v * (1.0 - ink) + f64::from(COAST_INK[k]) * ink;
+                pixels[i * 4 + k] = v.round() as u8;
+            }
+            pixels[i * 4 + 3] = 255;
+        }
+        let mut c = Canvas::from_image(RgbaImage {
+            width,
+            height,
+            pixels,
+        });
+        let size = DVec2::new(f64::from(width), f64::from(height));
+        let ts = self.text_scale();
+        let font = self.art.font.as_ref();
+        let detail = GridDetail::at(zoom, self.settings.nav.krieg_zoom);
+        // The graticule only far out: the observed chart at 500 m shows none.
+        if detail == GridDetail::Squares {
+            draw_graticule(
+                &mut c,
+                &self.nav,
+                &self.frame,
+                size,
+                (rect[0], rect[1], rect[2], rect[3]),
+                220.0 * self.layout_scale(),
+                font,
+                ts * 0.85,
+            );
+        }
+        draw_naval_grid(&mut c, &self.nav, &self.frame, size, detail, font, ts, 1.0);
+        self.draw_goal(&mut c, size);
+        if zoom <= self.settings.nav.city_zoom * 1.01 {
+            self.draw_places(&mut c, size);
+        }
         self.background = Some(Background {
-            camera: self.nav,
-            size: (width, height),
+            key,
             image: c.image().clone(),
             complete,
         });
         (c, complete)
     }
 
-    /// Latitude/longitude lines with labels at the right and bottom edges.
-    fn draw_grid(&self, c: &mut Canvas, p: &Plot) {
-        let step = grid_step(p.cam.mpp, 140.0);
-        let (sw, ne) = p.cam.bounds(p.size);
-        let (gsw, gne) = (self.frame.geo(sw), self.frame.geo(ne));
-        let s = 1;
-        let th = Canvas::text_height(s);
-        let mut lat = (gsw.lat / step).floor() * step;
-        while lat <= gne.lat + step {
-            let y = p
-                .cam
-                .to_screen(
-                    self.frame
-                        .plane(opensh_core::coords::GeoPos::new(gsw.lon, lat, 0.0)),
-                    p.size,
-                )
-                .y;
-            c.line(DVec2::new(0.0, y), DVec2::new(p.size.x, y), 1.0, GRID);
-            let text = angle_label(lat, ['N', 'S']);
-            let x = p.size.x as i32 - Canvas::text_width(&text, s) - 4;
-            c.text(x, y as i32 - th - 2, &text, GRID_TEXT, s);
-            lat += step;
+    /// Scales the paper art to the chart rectangle (cached per rectangle and screen).
+    fn scale_paper(&mut self, rect: [f64; 4], size: (u32, u32)) {
+        if self
+            .paper
+            .as_ref()
+            .is_some_and(|p| p.rect == rect && p.size == size)
+        {
+            return;
         }
-        let mut lon = (gsw.lon / step).floor() * step;
-        while lon <= gne.lon + step {
-            let x = p
+        let Some(art) = self.art.paper.as_ref() else {
+            self.paper = None;
+            return;
+        };
+        let (w, h) = (size.0 as usize, size.1 as usize);
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            let v = ((y as f64 + 0.5 - rect[1]) / rect[3]).clamp(0.0, 1.0);
+            for x in 0..w {
+                let u = ((x as f64 + 0.5 - rect[0]) / rect[2]).clamp(0.0, 1.0);
+                let px = sample_bilinear(art, u, v);
+                rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&px[..3]);
+            }
+        }
+        self.paper = Some(ScaledPaper { rect, size, rgb });
+    }
+
+    /// The career's patrol square: outlined and lightly filled, with its name.
+    fn draw_goal(&self, c: &mut Canvas, size: DVec2) {
+        let Some(g) = &self.goal else {
+            return;
+        };
+        let to = |lon: f64, lat: f64| {
+            self.nav
+                .to_screen(self.frame.plane(GeoPos::new(lon, lat, 0.0)), size)
+        };
+        let corners = [
+            to(g.west, g.north),
+            to(g.east, g.north),
+            to(g.east, g.south),
+            to(g.west, g.south),
+        ];
+        c.fill_convex(&corners, GOAL_FILL);
+        let w = 2.0 * self.layout_scale().max(1.0);
+        for k in 0..4 {
+            c.line(corners[k], corners[(k + 1) % 4], w, GOAL_LINE);
+        }
+        let ts = self.text_scale();
+        let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
+        let at = corners[0] + DVec2::splat(4.0 * ts);
+        chart_text(c, font, at, &g.name, GOAL_LINE, ts);
+    }
+
+    /// Harbours shown on the map (`Locations.cfg` `ShowOnMap`): the city dot and the name
+    /// in blue, as observed.
+    fn draw_places(&self, c: &mut Canvas, size: DVec2) {
+        let ts = self.text_scale();
+        let font = self.art.font.as_ref();
+        let th = chart_text_height(font, ts);
+        for place in &self.places {
+            let s = self.nav.to_screen(self.frame.plane(place.pos), size);
+            if s.x < -200.0 || s.y < -20.0 || s.x > size.x + 20.0 || s.y > size.y + 20.0 {
+                continue;
+            }
+            let dot = 3.0 * ts;
+            match &self.art.city {
+                Some(img) => blit_tinted(c, img, s, ts, [20, 20, 40, 255]),
+                None => c.disc(s, dot, [20, 20, 40, 255]),
+            }
+            chart_text(
+                c,
+                font,
+                s + DVec2::new(dot + 1.0, -th * 0.5),
+                &place.name,
+                PLACE,
+                ts,
+            );
+        }
+    }
+
+    /// The scale bar at the chart's lower left: a black bar in five parts, each labelled
+    /// in km (observed: `0 25 50 75 100 125 KM` at 500 m per layout pixel).
+    fn draw_scale(&self, c: &mut Canvas) {
+        let r = self.chart_rect_now();
+        let ls = self.layout_scale();
+        let ts = self.text_scale();
+        let font = self.art.font.as_ref();
+        // About 250 layout pixels in five round parts.
+        let part = scale_part(self.nav_zoom() * 250.0 / 5.0);
+        let part_px = part / self.nav.mpp;
+        let x0 = r[0] + 27.0 * ls;
+        // Observed at 1024 × 768: the bar from x 27, y 605 (51 layout pixels above the
+        // chart's bottom).
+        // The chart's height by `Maps.cfg` `Resolution` when the page's area is taller
+        // (GWX: 1920 × 950 over a full-height page).
+        let (res_w, res_h) = self.settings.nav.resolution;
+        let bottom = r[1] + r[3].min(r[2] * res_h / res_w);
+        let y0 = bottom - 51.0 * ls;
+        let thick = (2.0 * ls).max(2.0);
+        c.fill_rect(
+            x0 as i32,
+            y0 as i32,
+            (5.0 * part_px) as i32,
+            thick as i32,
+            SCALE_INK,
+        );
+        let km = part >= 1000.0;
+        let unit = if km {
+            // The entry carries a comment after `;` ("KM;kilometers").
+            let t = self.messages.text(menu_id::KM, "KM");
+            t.split(';').next().unwrap_or(t).trim().to_string()
+        } else {
+            "M".to_string()
+        };
+        for k in 0..=5 {
+            let v = part * f64::from(k);
+            let mut text = if km {
+                format!("{}", (v / 1000.0 * 100.0).round() / 100.0)
+            } else {
+                format!("{v:.0}")
+            };
+            if k == 5 {
+                text = format!("{text} {unit}");
+            }
+            let x = x0 + part_px * f64::from(k);
+            let w = if k == 0 {
+                0.0
+            } else {
+                chart_text_width(font, &text.replace(&format!(" {unit}"), ""), ts) * 0.5
+            };
+            chart_text(
+                c,
+                font,
+                DVec2::new(x - w, y0 + thick + 2.0 * ls),
+                &text,
+                SCALE_INK,
+                ts,
+            );
+        }
+        if self.art.paper.is_none() {
+            // The paper art carries the compass rose; without it, ours.
+            let p = Plot {
+                cam: self.nav,
+                size: self.size,
+                scale: ui_scale(self.size),
+            };
+            self.draw_rose(c, &p);
+        }
+    }
+
+    /// The tool helper: what the selected tool does next, beside the cursor.
+    fn draw_tool_help(&self, c: &mut Canvas) {
+        let (true, Some(cursor)) = (self.tool_help, self.cursor) else {
+            return;
+        };
+        let text = self.tools.tool.hint(self.tools.pending.len());
+        let ts = self.text_scale();
+        let font = self.art.font.as_ref();
+        let w = chart_text_width(font, text, ts);
+        let h = chart_text_height(font, ts);
+        let at = cursor + DVec2::new(18.0, 18.0);
+        c.fill_rect(
+            at.x as i32 - 3,
+            at.y as i32 - 2,
+            (w + 6.0) as i32,
+            (h + 4.0) as i32,
+            LABEL_BACK,
+        );
+        chart_text(c, font, at, text, TEXT, ts);
+    }
+
+    /// Hydrophone bearings: a line from the boat along each sound contact's bearing, as
+    /// long as its range word's band (`Contacts.cfg`), unless the contact is also held by
+    /// sight (*ours*: the original's way is not observed).
+    fn draw_sound_bearings(&self, c: &mut Canvas, p: &Plot, snap: &Snapshot) {
+        let (Some(own), Some(player)) = (self.own, snap.player.as_ref()) else {
+            return;
+        };
+        if self.no_map_update {
+            return;
+        }
+        let s = p.cam.to_screen(own.pos, p.size);
+        for sc in &player.sound_contacts {
+            if snap.contacts.iter().any(|c| c.target == sc.target) {
+                continue;
+            }
+            let reach: f64 = match sc.range {
+                opensh_sim::sensors::acoustic::RangeClass::Short => 1000.0,
+                opensh_sim::sensors::acoustic::RangeClass::Medium => 3000.0,
+                opensh_sim::sensors::acoustic::RangeClass::Long => 8000.0,
+            };
+            let reach = reach.max(60.0 * p.cam.mpp);
+            let end = p
                 .cam
-                .to_screen(
-                    self.frame
-                        .plane(opensh_core::coords::GeoPos::new(lon, gsw.lat, 0.0)),
-                    p.size,
-                )
-                .x;
-            c.line(DVec2::new(x, 0.0), DVec2::new(x, p.size.y), 1.0, GRID);
-            let text = angle_label(opensh_core::coords::wrap_lon(lon), ['E', 'W']);
-            c.text(x as i32 + 3, p.size.y as i32 - th - 4, &text, GRID_TEXT, s);
-            lon += step;
+                .to_screen(own.pos + direction(sc.bearing) * reach, p.size);
+            c.dashed_line(s, end, 1.5, 6.0, 4.0, SOUND_LINE);
+        }
+    }
+
+    /// The navigation map's contacts: the crew's knowledge ([`ContactBook`]), as the
+    /// data's symbols tinted by side, grouped from `GroupsZoom` up, as hulls below
+    /// `SymbolZoom`; out-of-date fixes faded with their age; the TDC's target ringed.
+    fn draw_nav_contacts(&self, c: &mut Canvas, p: &Plot, snap: &Snapshot) {
+        if self.no_map_update {
+            return;
+        }
+        let zoom = self.nav_zoom();
+        let ls = self.layout_scale();
+        let ts = self.text_scale();
+        let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
+        let lock = snap
+            .player
+            .as_ref()
+            .and_then(|pl| pl.tdc.as_ref())
+            .and_then(|t| t.tdc.lock);
+        let known = self.contacts.contacts();
+        let fresh = |k: &KnownContact| k.age(self.time) < 1.0;
+        // Wrecks: the destroyed marks.
+        for k in known.iter().filter(|k| !k.alive) {
+            let s = p.cam.to_screen(k.pos, p.size);
+            let art = match k.kind {
+                SymbolKind::Aircraft => self.art.air_destroyed.as_ref(),
+                _ => self.art.ship_destroyed.as_ref(),
+            };
+            match art {
+                Some(img) => blit_tinted(c, img, s, ls * 0.6, DEAD),
+                None => symbol(c, s, UnitKind::Ship, false, DEAD, p.scale),
+            }
+        }
+        let live: Vec<&KnownContact> = known.iter().copied().filter(|k| k.alive).collect();
+        if zoom < self.settings.nav.symbol_zoom * 0.99 {
+            // Close in: each contact as its hull, heading along its course.
+            for k in &live {
+                let s = p.cam.to_screen(k.pos, p.size);
+                let len = (k.size.x.max(20.0) / p.cam.mpp).max(8.0);
+                let beam = (k.size.y.max(4.0) / p.cam.mpp).max(3.0);
+                let color = fade(side_color(k.side), fresh(k));
+                hull(c, s, k.heading, len, beam, color);
+            }
+        } else {
+            let radius = if zoom >= self.settings.nav.groups_zoom * 0.99 {
+                16.0 * ls * p.cam.mpp
+            } else {
+                0.0
+            };
+            for g in group(&live, radius) {
+                let s = p.cam.to_screen(g.pos, p.size);
+                let members: Vec<&&KnownContact> =
+                    live.iter().filter(|k| g.members.contains(&k.id)).collect();
+                let all_fresh = members.iter().all(|k| fresh(k));
+                let color = fade(side_color(g.side), all_fresh);
+                // Course vector of a single, current contact (realism allowing).
+                if let [k] = members.as_slice()
+                    && all_fresh
+                    && self.realism.contact_vectors
+                    && k.kind != SymbolKind::Aircraft
+                    && k.speed > 0.05
+                {
+                    let end = p.cam.to_screen(
+                        k.pos + direction(k.heading) * k.speed * VECTOR_SECONDS.1,
+                        p.size,
+                    );
+                    let end = if (end - s).length() < 12.0 * ls {
+                        s + (end - s).normalize_or_zero() * 12.0 * ls
+                    } else {
+                        end
+                    };
+                    c.line(s, end, 1.5, color);
+                }
+                match self.art.symbol(g.kind, g.members.len()) {
+                    Some(img) => blit_tinted(c, img, s, ls, color),
+                    None => {
+                        let kind = match g.kind {
+                            SymbolKind::Aircraft => UnitKind::Aircraft,
+                            SymbolKind::Submarine => UnitKind::Submarine,
+                            _ => UnitKind::Ship,
+                        };
+                        symbol(c, s, kind, true, color, p.scale);
+                    }
+                }
+                if g.members.len() > 1 {
+                    let text = format!("{}", g.members.len());
+                    chart_text(
+                        c,
+                        font,
+                        s + DVec2::new(10.0 * ls, -14.0 * ls),
+                        &text,
+                        color,
+                        ts,
+                    );
+                }
+                // Age of an out-of-date fix ("12 min").
+                if !all_fresh {
+                    let age = members.iter().map(|k| k.age(self.time)).fold(0.0, f64::max);
+                    let text = age_text(age);
+                    chart_text(
+                        c,
+                        font,
+                        s + DVec2::new(10.0 * ls, 2.0 * ls),
+                        &text,
+                        color,
+                        ts,
+                    );
+                }
+            }
+        }
+        if let Some(k) = lock.and_then(|id| live.iter().find(|k| k.id == id)) {
+            let s = p.cam.to_screen(k.pos, p.size);
+            match &self.art.selection {
+                Some(img) => blit_tinted(c, img, s, ls * 0.6, [255, 255, 255, 255]),
+                None => c.circle(s, 12.0 * ls, 2.0, SOLUTION),
+            }
         }
     }
 
@@ -1170,9 +1743,33 @@ impl MapState {
                 c.line(to(target), to(ahead), 1.5, TDC_TARGET);
             }
         }
+        let plot = self.plot.as_ref();
+        // Each firing tube's whole path as the simulation would run it (gyro turn, run,
+        // FaT/LuT pattern): solid when the solution is valid, dashed when not.
+        let shots = plot.map_or(&[][..], |p| &p.shots[..]);
+        for shot in shots {
+            for w in shot.path.windows(2) {
+                if shot.valid {
+                    c.line(to(w[0]), to(w[1]), 2.0, SOLUTION);
+                } else {
+                    c.dashed_line(to(w[0]), to(w[1]), 1.5, 5.0, 4.0, SOLUTION_INVALID);
+                }
+            }
+        }
+        // The boat's running torpedoes: the path still ahead (what the TDC expects).
+        for r in plot.map_or(&[][..], |p| &p.running[..]) {
+            let mut last = to(r.position);
+            for &q in &r.ahead {
+                let next = to(q);
+                c.dashed_line(last, next, 1.5, 4.0, 4.0, TORPEDO);
+                last = next;
+            }
+        }
         if let Some(s) = t.solution {
             let hit = to(s.hit);
-            c.line(to(own.pos), hit, 2.0, SOLUTION);
+            if shots.iter().all(|s| s.path.len() < 2) {
+                c.line(to(own.pos), hit, 2.0, SOLUTION);
+            }
             let x = 5.0;
             c.line(hit - DVec2::splat(x), hit + DVec2::splat(x), 2.0, SOLUTION);
             c.line(
@@ -1232,30 +1829,49 @@ impl MapState {
         }
         // Heading line: a fixed length ahead on the navigation map, to the edge on the
         // attack map.
-        let reach = match screen {
-            MapScreen::Navigation => 40.0 * f64::from(p.scale),
-            MapScreen::Attack => p.size.length(),
-        };
         let start = s + fwd_s * (length_px * 0.5).max(6.0);
-        c.dashed_line(start, start + fwd_s * reach, 1.5, 10.0, 6.0, OWN);
+        match screen {
+            // A short line ahead, as observed.
+            MapScreen::Navigation => {
+                let reach = 8.0 * self.layout_scale().max(1.0);
+                c.line(start, start + fwd_s * reach, 1.5, OWN);
+            }
+            MapScreen::Attack => {
+                c.dashed_line(start, start + fwd_s * p.size.length(), 1.5, 10.0, 6.0, OWN);
+            }
+        }
     }
 
     fn draw_drawings(&self, c: &mut Canvas, p: &Plot, info: &MissionInfo) {
         let to = |q: DVec2| p.cam.to_screen(q, p.size);
+        let pencil = self.art.pencil.as_ref();
+        let pencil_scale = self.text_scale();
+        let mut marks = 0u32;
         for d in &self.drawings {
             match *d {
                 Drawing::Mark(f) => {
+                    // A pencil cross labelled `Mark <n>` (string 2254) and its time.
+                    marks += 1;
                     let s = to(f.pos);
-                    c.line(s - DVec2::splat(5.0), s + DVec2::splat(5.0), 2.0, DRAW);
-                    c.line(
-                        s + DVec2::new(-5.0, 5.0),
-                        s + DVec2::new(5.0, -5.0),
-                        2.0,
-                        DRAW,
-                    );
+                    let k = 5.0 * pencil_scale.max(1.0);
+                    c.line(s - DVec2::splat(k), s + DVec2::splat(k), 2.0, PENCIL);
+                    c.line(s + DVec2::new(-k, k), s + DVec2::new(k, -k), 2.0, PENCIL);
                     let t = info.time_at(f.time);
-                    let text = format!("{:02}:{:02}", t.hour, t.minute);
-                    c.label(s.x as i32 + 8, s.y as i32 - 12, &text, DRAW, LABEL_BACK, 1);
+                    let n = marks.to_string();
+                    let text = format!(
+                        "{} {:02}:{:02}",
+                        self.messages.line(menu_id::MARK, "Mark %d", &[n.as_str()]),
+                        t.hour,
+                        t.minute
+                    );
+                    chart_text(
+                        c,
+                        pencil,
+                        s + DVec2::new(k + 3.0, -k - 2.0 - chart_text_height(pencil, pencil_scale)),
+                        &text,
+                        PENCIL,
+                        pencil_scale,
+                    );
                 }
                 Drawing::Ruler(a, b) => ruler(c, to(a), to(b), a, b, DRAW),
                 Drawing::Circle(centre, edge) => {
@@ -1352,7 +1968,8 @@ impl MapState {
     fn draw_frame(&self, c: &mut Canvas, p: &Plot, screen: MapScreen, snap: &Snapshot) {
         let s = p.scale;
         let th = Canvas::text_height(s);
-        // The original page has its own compass and scale (under the gauges here).
+        // The original page brings its own tool buttons (and, on the attack map, its
+        // scale); the navigation map's scale bar is drawn by `draw_scale`.
         if self.original_tools {
             return;
         }
@@ -1435,6 +2052,10 @@ impl MapState {
         for (i, l) in lines.iter().enumerate() {
             let color = if i == 0 { PANEL_SELECTED } else { PANEL_TEXT };
             c.text(x + 6, y + 4 + i as i32 * lh, l, color, 1);
+        }
+        if screen == MapScreen::Navigation {
+            // The navigation map's scale bar and rose: `draw_scale`.
+            return;
         }
         // Scale bar, bottom centre (the HUD's log takes the bottom left).
         let (_, px, label) = scale_bar(p.cam.mpp, 0.2 * p.size.x);
@@ -1628,6 +2249,118 @@ fn protractor(
     let aob = angle_on_bow(t, a, o);
     let text = format!("AOB {}", aob_text(aob));
     c.label(st.x as i32 + 8, st.y as i32 + 8, &text, DRAW, LABEL_BACK, 1);
+}
+
+/// Bilinear RGBA sample of an image at texture coordinates `u`, `v` (0..1).
+fn sample_bilinear(img: &Art, u: f64, v: f64) -> [u8; 4] {
+    let (w, h) = (img.width as usize, img.height as usize);
+    if w == 0 || h == 0 {
+        return PAPER_MEAN;
+    }
+    let fx = (u * w as f64 - 0.5).clamp(0.0, (w - 1) as f64);
+    let fy = (v * h as f64 - 0.5).clamp(0.0, (h - 1) as f64);
+    let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (tx, ty) = (fx - x0 as f64, fy - y0 as f64);
+    let px = |x: usize, y: usize, k: usize| f64::from(img.pixels[(y * w + x) * 4 + k]);
+    let mut out = [0u8; 4];
+    for (k, o) in out.iter_mut().enumerate() {
+        let top = px(x0, y0, k) * (1.0 - tx) + px(x1, y0, k) * tx;
+        let bottom = px(x0, y1, k) * (1.0 - tx) + px(x1, y1, k) * tx;
+        *o = (top * (1.0 - ty) + bottom * ty).round() as u8;
+    }
+    out
+}
+
+/// Draws `img` centred on `centre`, scaled by `scale`, multiplied by `tint` (the data's
+/// symbols are white outlines with alpha).
+fn blit_tinted(c: &mut Canvas, img: &Art, centre: DVec2, scale: f64, tint: Rgba) {
+    let (w, h) = (f64::from(img.width) * scale, f64::from(img.height) * scale);
+    if w < 1.0 || h < 1.0 {
+        return;
+    }
+    let x0 = (centre.x - w * 0.5).floor() as i32;
+    let y0 = (centre.y - h * 0.5).floor() as i32;
+    let (x1, y1) = (x0 + w.ceil() as i32, y0 + h.ceil() as i32);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let u = (f64::from(x) + 0.5 - (centre.x - w * 0.5)) / w;
+            let v = (f64::from(y) + 0.5 - (centre.y - h * 0.5)) / h;
+            if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                continue;
+            }
+            let s = sample_bilinear(img, u, v);
+            let k = |i: usize| ((u32::from(s[i]) * u32::from(tint[i])) / 255) as u8;
+            let a = f64::from(s[3]) / 255.0;
+            c.blend(x, y, [k(0), k(1), k(2), tint[3]], a);
+        }
+    }
+}
+
+/// One part of the scale bar: the largest 1, 2, 2.5 or 5 × 10ⁿ metres not above `x`
+/// (observed: 25 km parts at 500 m per layout pixel).
+fn scale_part(x: f64) -> f64 {
+    if !(x.is_finite() && x > 1.0) {
+        return 1.0;
+    }
+    let p = 10f64.powf(x.log10().floor());
+    let m = x / p;
+    p * [5.0, 2.5, 2.0, 1.0]
+        .into_iter()
+        .find(|&k| m >= k)
+        .unwrap_or(1.0)
+}
+
+/// Symbol colour of a side.
+fn side_color(side: Side) -> Rgba {
+    match side {
+        Side::Allies => SIDE_ENEMY,
+        Side::Axis => SIDE_OWN,
+        Side::Neutral => SIDE_NEUTRAL,
+    }
+}
+
+/// A colour faded for an out-of-date fix.
+fn fade(color: Rgba, fresh: bool) -> Rgba {
+    if fresh {
+        color
+    } else {
+        [
+            color[0],
+            color[1],
+            color[2],
+            (u32::from(color[3]) * 11 / 20) as u8,
+        ]
+    }
+}
+
+/// Age of a fix as `40 s`, `12 min` or `2 h 05`.
+fn age_text(seconds: f64) -> String {
+    let s = seconds.max(0.0).round() as u64;
+    if s < 60 {
+        format!("{s} s")
+    } else if s < 3600 {
+        format!("{} min", s / 60)
+    } else {
+        format!("{} h {:02}", s / 3600, (s / 60) % 60)
+    }
+}
+
+/// A hull outline of `len` × `beam` pixels heading `heading` (compass radians).
+fn hull(c: &mut Canvas, s: DVec2, heading: f64, len: f64, beam: f64, color: Rgba) {
+    let fwd = direction(heading);
+    let fwd = DVec2::new(fwd.x, -fwd.y);
+    let side = DVec2::new(-fwd.y, fwd.x);
+    let (l, b) = (len * 0.5, beam * 0.5);
+    let pts = [
+        s + fwd * l,
+        s + fwd * (l * 0.55) + side * b,
+        s - fwd * (l * 0.85) + side * b * 0.85,
+        s - fwd * l,
+        s - fwd * (l * 0.85) - side * b * 0.85,
+        s + fwd * (l * 0.55) - side * b,
+    ];
+    c.fill_convex(&pts, color);
 }
 
 /// The size to draw the HUD at over a map of `width` × `height` (small text; its event

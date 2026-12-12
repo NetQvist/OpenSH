@@ -104,9 +104,9 @@ fn real_menu_starts_academy_course() {
     assert!(session.dump().starts_with("tick 100 (5 s)"));
 }
 
-/// Main menu → CAREER → NEW CAREER → Start → Start: the first start of the data (stock:
-/// 1939, 1st Flotilla, a Type IIA from Wilhelmshaven) becomes a campaign patrol from the
-/// base's departure point and runs 5 s.
+/// Main menu → CAREER → Accept (profiles) → NEW CAREER → Start → the office's wall map →
+/// Start: the first start of the data (stock: 1939, 1st Flotilla, a Type IIA from
+/// Wilhelmshaven) becomes a campaign patrol from the base's berth and runs 5 s.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_menu_starts_career_patrol() {
@@ -129,7 +129,15 @@ fn real_menu_starts_career_patrol() {
         s.year, s.month, s.flotilla, s.boat, s.class, s.base_name, s.heading, s.grid
     );
     assert!(s.year >= 1939 && s.class.starts_with("SSType"));
-    let patrol = opensh::menu::career_patrol(&career).unwrap();
+    let data = opensh_campaign::career::CareerData::load(&vfs);
+    let patrol = opensh::menu::career_patrol(&career, &data).unwrap();
+    // The patrol starts in harbour: at the base's naval base unit (observed at a quay).
+    let berth = data.berth(&s.base_name).expect("the base's berth");
+    assert!((patrol.at.lat - berth.geo().lat).abs() < 1e-9);
+    println!(
+        "harbour start {:.4}N {:.4}E heading {:.0}",
+        patrol.at.lat, patrol.at.lon, patrol.heading_deg
+    );
     let loaded = Launch::Career(career.clone()).load(&vfs, 1).unwrap();
     assert!(loaded.patrol.is_some());
     let state = &loaded.scenario.state;

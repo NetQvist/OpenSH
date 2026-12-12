@@ -70,6 +70,9 @@ From periscope 50.8 s the camera is above the water. The surfaced boat at 10 kt 
 
 ## Not yet observed
 - A dive from the surface without the crash alarm (normal dive), and to a given depth (40 m).
+  Tried in the session of 2026-12-12 but not done: the small depth gauge of the command-room
+  view reads only 0–25 m, so a 40 m order cannot be clicked on it (try the large depth
+  gauge, the map or a keyboard order).
 - Surfacing from 50 m and the final approach to the surface; the boat's posture surfacing.
 - Where a crash dive levels off; hull angles in a normal dive and near periscope depth.
 - Depth rate at other speeds (slow, standard) and stopped.

@@ -16,9 +16,10 @@ use opensh_ui::Ui;
 use opensh_ui::draw::DrawList;
 use opensh_ui::gpu::GpuUi;
 use opensh_ui::hud::{
-    CompartmentModel, CrewModel, Hud, HudCommand, HudModel, LogLine, MapView, Officer, OrdersModel,
-    PageCommand, RecognitionModel, StadimeterModel, Station, TdcModel, TdcSetting, Telegraph,
-    TubeLamp, TubeModel, ViewArea,
+    AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageCommand, DamageCompartmentModel,
+    DamageModel, DamageSystemModel, Hud, HudCommand, HudModel, LogLine, MapView, Officer,
+    OrdersModel, PageCommand, PatternModel, RecognitionModel, StadimeterModel, Station, TdcModel,
+    TdcSetting, Telegraph, TubeLamp, TubeModel, ViewArea,
 };
 use opensh_ui::placement::Viewport;
 use opensh_ui::recognition::BookPage;
@@ -286,7 +287,9 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     m.ordered_course = p.ordered_course.map(degrees);
     m.ordered_speed = p.ordered_speed.map(|s| (s * MS_TO_KNOTS) as f32);
     m.telegraph = telegraph_of(p.telegraph);
+    m.answered_telegraph = telegraph_of(p.answered_telegraph);
     m.rudder = p.rudder.to_degrees() as f32;
+    m.ordered_rudder = p.ordered_rudder.map(|r| r.to_degrees() as f32);
     m.depth = p.keel_depth as f32;
     m.ordered_depth = p.ordered_depth as f32;
     m.periscope_depth = crate::session::periscope_depth(p) as f32;
@@ -343,7 +346,90 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
             run_time: t.solution.map(|s| s.run_time as f32),
         }
     });
+    m.attack = p.tdc.map(|t| attack_model(p, &t));
+    m.damage = p
+        .damage
+        .as_ref()
+        .map(|d| damage_model(d, boat.map(|b| boat_type(&b.class)), has_repair_team(p)));
     m
+}
+
+/// The TDC page's pattern dials and FaT/LuT buttons (`HudModel.attack`): which tubes hold
+/// a pattern torpedo (`TubeView.guidance`), the pattern settings of the TDC, the automatic
+/// straight run (the selected tube's solution run), the selected tube's validity.
+pub fn attack_model(
+    p: &opensh_sim::snapshot::PlayerView,
+    t: &opensh_sim::tdc::TdcView,
+) -> AttackModel {
+    use opensh_sim::weapons::{DEFAULT_LEG, DEFAULT_STRAIGHT_RUN, GuidanceKind};
+    let pattern = t.tdc.pattern;
+    let selected = p.tubes.iter().find(|tube| tube.index == t.tdc.tube);
+    let first_leg = selected
+        .and_then(|tube| tube.pattern_legs.first().copied())
+        .unwrap_or(DEFAULT_LEG);
+    let signed = |r: f64| ((r.to_degrees() + 180.0).rem_euclid(360.0) - 180.0) as f32;
+    AttackModel {
+        pattern_tubes: p
+            .tubes
+            .iter()
+            .map(|tube| matches!(tube.guidance, Some(GuidanceKind::Fat | GuidanceKind::Lut)))
+            .collect(),
+        pattern: PatternModel {
+            straight_run: pattern.straight_run.map(|m| m as f32),
+            auto_run: t.solution.map_or(DEFAULT_STRAIGHT_RUN, |s| s.run_distance) as f32,
+            second_gyro: signed(pattern.second_gyro),
+            leg: pattern.leg.unwrap_or(first_leg) as f32,
+            angle: if pattern.starboard {
+                pattern.angle.to_degrees() as f32
+            } else {
+                -(pattern.angle.to_degrees() as f32)
+            },
+        },
+        solution_valid: selected
+            .filter(|tube| tube.loaded.is_some())
+            .map(|tube| tube.solution_valid())
+            .or_else(|| t.solution.map(|s| s.gyro_ok && s.range_ok)),
+    }
+}
+
+/// The damage page (`HudModel.damage`) from the simulation's view: per location its
+/// colour, flooding, clocks and state, the equipment not functional, the team.
+pub fn damage_model(
+    d: &opensh_sim::damage::BoatDamageView,
+    boat_type: Option<usize>,
+    team: bool,
+) -> DamageModel {
+    use opensh_sim::damage::SystemStatus;
+    DamageModel {
+        boat_type: boat_type.unwrap_or(1),
+        compartments: d
+            .locations
+            .iter()
+            .map(|l| DamageCompartmentModel {
+                id: l.location.id() as u8,
+                level: if l.destroyed { 3 } else { l.level.tint() },
+                flooding: l.flooding.clamp(0.0, 1.0) as f32,
+                repair_time: l.repair_time.map(|t| t as f32),
+                flood_time: l.flood_time.map(|t| t as f32),
+                destroyed: l.destroyed,
+            })
+            .collect(),
+        systems: d
+            .equipment
+            .iter()
+            .filter(|e| e.status != SystemStatus::Functional)
+            .map(|e| DamageSystemModel {
+                slot: e.slot,
+                status: e.status as u8,
+                health: e.health.clamp(0.0, 1.0) as f32,
+                variant: 0,
+            })
+            .collect(),
+        team: d.team_at.map(|c| c.id() as u8),
+        team_order: d.team_order.map(|c| c.id() as u8),
+        team_available: team,
+        team_power: d.team_power as f32,
+    }
 }
 
 /// What the game does besides the boat's orders.
@@ -359,6 +445,8 @@ pub enum GameOp {
     TogglePeriscope,
     /// The navigator returns to the plotted course.
     ReturnToCourse,
+    /// The navigator reports the water under the keel.
+    DepthUnderKeel,
     /// A map tool button (layout name).
     MapTool(String),
     /// The torpedo speed setting (index).
@@ -398,6 +486,7 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
             order_op(Action::Rudder(HARD_RUDDER_DEG))
         }
         "no return to course" => vec![HudOp::Game(GameOp::ReturnToCourse)],
+        _ if n.contains("keel") => vec![HudOp::Game(GameOp::DepthUnderKeel)],
         "wp fire torpedo" => order_op(Action::Fire(FireSpec::default())),
         _ if n.contains("target nearest") || n.contains("target recommended") => {
             order_op(Action::Attack(AttackAction::Lock))
@@ -462,6 +551,47 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
     }
 }
 
+/// The simulation order of a TDC pattern dial (`documentation/ui.md`, `AttackCommand`):
+/// straight run and leg in metres, the second gyro angle signed, the pattern angle's size
+/// (the dial's sign has no known meaning).
+pub fn attack_command(c: AttackCommand) -> TdcCommand {
+    match c {
+        AttackCommand::StraightRun(m) => TdcCommand::StraightRun(Some(f64::from(m.max(0.0)))),
+        AttackCommand::SecondGyro(deg) => TdcCommand::SecondGyro(f64::from(deg).to_radians()),
+        AttackCommand::PatternLeg(m) => TdcCommand::PatternLeg(Some(f64::from(m.max(0.0)))),
+        AttackCommand::PatternAngle(deg) => {
+            TdcCommand::PatternAngle(f64::from(deg.abs()).to_radians())
+        }
+    }
+}
+
+/// The boat has men in its damage-control team (a boat without a crew model: yes).
+pub fn has_repair_team(p: &opensh_sim::snapshot::PlayerView) -> bool {
+    p.crew.as_ref().is_none_or(|c| {
+        c.compartments
+            .iter()
+            .find(|v| v.compartment == opensh_sim::crew::Compartment::DamageControl)
+            .is_some_and(|v| !v.crew.is_empty())
+    })
+}
+
+/// Why a damage-page order cannot be carried out (menu string id and English fallback),
+/// checked before it is sent: no damage-control team (504), or a location outside the
+/// pressure hull while submerged (109).
+pub fn repair_refusal(
+    p: &opensh_sim::snapshot::PlayerView,
+    target: Option<opensh_sim::crew::Compartment>,
+) -> Option<(u32, &'static str)> {
+    p.damage.as_ref()?;
+    if target.is_some() && !has_repair_team(p) {
+        return Some((504, "No repair team available"));
+    }
+    if target.is_some_and(|t| t.is_outside()) && !p.surfaced {
+        return Some((109, "Cannot repair this compartment while submerged!"));
+    }
+    None
+}
+
 /// The mission orders page of a single mission (its briefing), by the mission's virtual
 /// path; `None` for the built-in scenarios and missions without a briefing.
 pub fn orders_for(vfs: &Vfs, lang: &str, mission: &str) -> Option<OrdersModel> {
@@ -486,7 +616,8 @@ pub fn orders_of_briefing(briefing: &str) -> Option<OrdersModel> {
 /// `free-camera`).
 pub fn parse_station(s: &str) -> Option<Station> {
     Some(match s.to_ascii_lowercase().replace('_', "-").as_str() {
-        "command-room" | "command" => Station::CommandRoom,
+        // `command-aft`: the command room's second spot (Shift+F2; `crate::interior`).
+        "command-room" | "command" | "command-aft" | "command-room-aft" => Station::CommandRoom,
         "attack-periscope" | "periscope" => Station::AttackPeriscope,
         "obs-periscope" | "observation" => Station::ObsPeriscope,
         "bridge" => Station::Bridge,
@@ -772,7 +903,42 @@ impl GameHud {
             let own = opensh_ui::hud::stations::page_names(model.station);
             return self.hud.draw_except(&mut self.ui, viewport, own);
         }
-        self.hud.draw(&mut self.ui, viewport)
+        let mut list = self.hud.draw(&mut self.ui, viewport);
+        if model.damage.is_some() {
+            self.draw_damage_clocks(&mut list, viewport);
+        }
+        list
+    }
+
+    /// The damage page's countdowns (`Hud::damage_clocks`, after the draw that placed the
+    /// page): `mm:ss` in the layout's first font, fitted to the clock's place (flooding in
+    /// light blue, repairs in amber; *our colours*: the layout has no text items there).
+    fn draw_damage_clocks(&mut self, list: &mut DrawList, viewport: Viewport) {
+        let clocks = self.hud.damage_clocks(&self.ui, viewport);
+        if clocks.is_empty() {
+            return;
+        }
+        let ui = &mut self.ui;
+        let ids: Vec<u32> = ui.tree.layout.items.iter().filter_map(|i| i.font).collect();
+        let font = ids.into_iter().find_map(|id| {
+            ui.fonts
+                .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, id)
+                .cloned()
+        });
+        let Some(font) = font else {
+            return;
+        };
+        for c in clocks {
+            let scale = (c.rect.h / font.line_height.max(1.0)).clamp(0.5, 3.0);
+            let tint = if c.flooding {
+                [150, 200, 255, 255]
+            } else {
+                [255, 200, 90, 255]
+            };
+            // Centred both ways (`TextFlags` bits 0 and 2).
+            let style = opensh_ui::draw::TextStyle::new(1 | 4, scale, tint);
+            opensh_ui::draw::layout_text(&font, &c.text, c.rect, &style, &mut list.cmds);
+        }
     }
 
     /// Advances the slide-out panels by `dt` wall seconds.
@@ -798,6 +964,15 @@ impl GameHud {
             used,
             self.hud.take_commands(),
             self.hud.take_page_commands(),
+        )
+    }
+
+    /// The TDC page's pattern-dial orders and the damage page's orders since the last
+    /// call.
+    pub fn take_extra(&mut self) -> (Vec<AttackCommand>, Vec<DamageCommand>) {
+        (
+            self.hud.take_attack_commands(),
+            self.hud.take_damage_commands(),
         )
     }
 

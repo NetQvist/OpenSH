@@ -17,6 +17,7 @@
 //! | [`data`] | unit classes from the original data (`.sim`, `.cfg`) | physics |
 //! | [`physics`] | ship and submarine motion, engines, rudder, diving | physics |
 //! | [`sea`] | the scenario's sea state and wave field (hull motion, sensors) | physics |
+//! | [`seabed`] | the sea floor: source, keel contact, bottoming, grounding | core |
 //! | [`mission`] | scenarios from `.mis` files | mission |
 //! | [`ai`] | AI helmsmen: waypoints, later evasion | mission |
 //! | [`air`] | aircraft: flight, patrols, radar, attack runs, stores | air |
@@ -29,6 +30,7 @@
 //! | [`avoid`] | AI collision avoidance: closest point of approach, steer or slow clear | core |
 //! | [`collision`] | unit-unit hull collisions: separation, impulse, damage | core |
 //! | [`realism`] | the realism switches and presets (`GameplaySettings.cfg`) | core |
+//! | [`tuning`] | per-data-set values the data cannot express (ADR 0019) | core |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
 //! | [`fire`] | fires, cargo explosions, burning oil on the sea | damage |
 //! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
@@ -52,12 +54,14 @@ pub mod physics;
 pub mod ram;
 pub mod realism;
 pub mod sea;
+pub mod seabed;
 pub mod sensors;
 pub mod snapshot;
 pub mod state;
 pub mod step;
 pub mod tdc;
 pub mod time;
+pub mod tuning;
 pub mod weapons;
 
 pub use attention::AttentionReason;

@@ -10,6 +10,7 @@
 use std::collections::VecDeque;
 
 use opensh_sim::command::Command;
+use opensh_sim::damage::SystemStatus;
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{
     EngineOrder, Side, SimEvent, SimEventKind, Snapshot, TICKS_PER_SECOND, Tick, UnitId, UnitKind,
@@ -48,8 +49,6 @@ pub struct EventLog {
     lines: VecDeque<(Tick, String)>,
     messages: Messages,
     seen: Option<Seen>,
-    /// The simulation acknowledges orders with events: echoes come from those.
-    acknowledged_orders: bool,
     /// Ordered depth being approached (keel depth, metres).
     pending_depth: Option<f64>,
     /// Per tube: reloading when last seen.
@@ -62,6 +61,11 @@ pub struct EventLog {
     deep_warned: bool,
     /// The too-deep warning was given (reset when above crush depth again).
     too_deep_warned: bool,
+    /// Little water under the submerged boat was reported (reset with more water).
+    keel_warned: bool,
+    /// Per equipment slot of the boat, the worst state reported (1 damaged, 2 destroyed;
+    /// the simulation reports every further loss of health).
+    equipment: std::collections::HashMap<u16, u8>,
     /// Lowest battery step reported (percent; reset when charged above it again).
     battery_warned: Option<u32>,
     /// The crew order refusal last seen.
@@ -86,8 +90,42 @@ fn is_enemy(snapshot: &Snapshot, id: UnitId) -> bool {
     unit(snapshot, id).is_some_and(|u| u.side != player.side && u.side != Side::Neutral)
 }
 
-fn degrees(radians: f64) -> f64 {
-    radians.to_degrees().rem_euclid(360.0)
+/// Water under a submerged boat's keel below which the navigator reports it (m). *Our
+/// choice.*
+const KEEL_WARNING: f64 = 20.0;
+
+/// Range out to which a star shell is seen from the bridge or the periscope (m). *Guess*:
+/// a flare hundreds of metres up, at night, carries far; the watch's visual range at night
+/// is shorter (our choice).
+const STAR_SHELL_SEEN: f64 = 12_000.0;
+/// Range within which a hedgehog salvo's splashes are heard or seen (m). *Guess.*
+const HEDGEHOG_HEARD: f64 = 3_000.0;
+
+/// True if `torpedo` was launched by the player's boat.
+fn own_torpedo(snapshot: &Snapshot, torpedo: UnitId) -> bool {
+    let launcher = unit(snapshot, torpedo).and_then(|u| u.launcher);
+    launcher.is_some_and(|l| is_player(snapshot, l))
+}
+
+/// Horizontal distance from the player's boat to `position` (m).
+fn player_distance(snapshot: &Snapshot, position: glam::DVec3) -> Option<f64> {
+    let p = snapshot.player.as_ref()?;
+    let here = unit(snapshot, p.id)?.position;
+    Some((position.x - here.x).hypot(position.z - here.z))
+}
+
+/// Within `range` of the player's boat.
+fn near(snapshot: &Snapshot, position: glam::DVec3, range: f64) -> bool {
+    player_distance(snapshot, position).is_some_and(|d| d <= range)
+}
+
+/// Within `range` and the boat can look: surfaced or at periscope depth.
+fn in_sight(snapshot: &Snapshot, position: glam::DVec3, range: f64) -> bool {
+    let Some(p) = snapshot.player.as_ref() else {
+        return false;
+    };
+    let looking = p.surfaced || p.keel_depth <= crate::session::periscope_depth(p) + 1.0;
+    looking && near(snapshot, position, range)
 }
 
 impl EventLog {
@@ -151,10 +189,16 @@ impl EventLog {
             }
             SimEventKind::TorpedoHit { .. } => one(Report::TorpedoImpact),
             SimEventKind::TorpedoDud { .. } => one(Report::TorpedoDud),
-            // A premature detonation is a miss to the weapons officer (our choice; the data
-            // has no line for it).
-            SimEventKind::TorpedoRanOut { .. } | SimEventKind::TorpedoPremature { .. } => {
-                one(Report::TorpedoMissed)
+            SimEventKind::TorpedoRanOut { .. } => one(Report::TorpedoMissed),
+            // Our own torpedoes' failures (the launcher is the boat).
+            SimEventKind::TorpedoPremature { torpedo, .. } if own_torpedo(snapshot, *torpedo) => {
+                one(Report::TorpedoPremature)
+            }
+            SimEventKind::TorpedoUnderKeel { torpedo, .. } if own_torpedo(snapshot, *torpedo) => {
+                one(Report::TorpedoUnderKeel)
+            }
+            SimEventKind::TorpedoCircling { torpedo } if own_torpedo(snapshot, *torpedo) => {
+                one(Report::TorpedoCircling)
             }
             SimEventKind::Damaged { unit, .. } if player(*unit) => one(Report::HullDamaged),
             SimEventKind::Sunk { unit } if player(*unit) => one(Report::BoatDestroyed),
@@ -185,6 +229,44 @@ impl EventLog {
             }),
             SimEventKind::Leak { unit, compartment } if player(*unit) => {
                 one(Report::FloodingIn(*compartment))
+            }
+            // A compartment's flooding rose: the same line as its leak (said once).
+            SimEventKind::FloodingChanged {
+                unit, compartment, ..
+            } if player(*unit) => one(Report::FloodingIn(*compartment)),
+            // The boat touched the sea floor (`crate::seabed`).
+            SimEventKind::SeabedContact { unit, .. } if player(*unit) => one(Report::ShallowWaters),
+            SimEventKind::FloodingUncontrolled { unit } if player(*unit) => {
+                one(Report::FloodingUncontrolled)
+            }
+            SimEventKind::EquipmentDamaged {
+                unit, slot, status, ..
+            } if player(*unit) && *status != SystemStatus::Functional => one(Report::Equipment {
+                slot: *slot,
+                destroyed: *status == SystemStatus::Destroyed,
+            }),
+            SimEventKind::EquipmentRepaired { unit, slot } if player(*unit) => {
+                one(Report::EquipmentRepaired(*slot))
+            }
+            // What the boat can see or hear of the escorts' work.
+            SimEventKind::StarShell { position, .. }
+                if in_sight(snapshot, *position, STAR_SHELL_SEEN) =>
+            {
+                one(Report::StarShell)
+            }
+            SimEventKind::HedgehogFired { position, .. }
+                if near(snapshot, *position, HEDGEHOG_HEARD) =>
+            {
+                one(Report::Hedgehog)
+            }
+            // The escorts' and convoys' own decisions: nobody aboard knows them.
+            SimEventKind::EscortCalled { .. }
+            | SimEventKind::EscortGaveUp { .. }
+            | SimEventKind::ConvoyEmergencyTurn { .. }
+            | SimEventKind::ConvoyScattered { .. }
+            | SimEventKind::ConvoyStraggler { .. } => {
+                tracing::debug!(kind = ?event.kind, "escort or convoy event");
+                Vec::new()
             }
             SimEventKind::CompartmentDestroyed { unit, compartment } if player(*unit) => {
                 one(Report::CompartmentDestroyed(*compartment))
@@ -278,10 +360,25 @@ impl EventLog {
             return;
         };
         for e in events {
-            if let SimEventKind::OrderAcknowledged { unit, .. } = e.kind
-                && is_player(snapshot, unit)
-            {
-                self.acknowledged_orders = true;
+            match e.kind {
+                SimEventKind::EquipmentDamaged {
+                    unit, slot, status, ..
+                } if is_player(snapshot, unit) => {
+                    let level = match status {
+                        SystemStatus::Functional => 0,
+                        SystemStatus::Damaged | SystemStatus::NotWorking => 1,
+                        SystemStatus::Destroyed => 2,
+                    };
+                    let reported = self.equipment.entry(slot).or_insert(0);
+                    if level <= *reported {
+                        continue;
+                    }
+                    *reported = level;
+                }
+                SimEventKind::EquipmentRepaired { unit, slot } if is_player(snapshot, unit) => {
+                    self.equipment.remove(&slot);
+                }
+                _ => {}
             }
             for r in self.reports_of(e, snapshot) {
                 self.report(e.tick, r);
@@ -295,8 +392,9 @@ impl EventLog {
     }
 
     /// Compares the player's orders in `snapshot` with the last seen: an ordered depth
-    /// reached is reported, and (until the simulation acknowledges orders with events)
-    /// new orders are echoed by the chief engineer. Call it with every snapshot (or at
+    /// reached is reported. The crew's echo of an order comes only from the simulation's
+    /// `OrderAcknowledged` (the snapshot shows an order at once, the crew answers seconds
+    /// later; echoing both said the first order twice). Call it with every snapshot (or at
     /// least once per second and right after orders).
     pub fn observe(&mut self, snapshot: &Snapshot) {
         let Some(p) = snapshot.player.as_ref() else {
@@ -308,7 +406,6 @@ impl EventLog {
             depth: p.ordered_depth,
         };
         let keel = p.keel_depth;
-        let periscope = crate::session::periscope_depth(p);
         let Some(before) = self.seen.replace(now) else {
             return;
         };
@@ -316,29 +413,6 @@ impl EventLog {
         // An ordered depth where the boat already is (the sim's initial "hold") is no order.
         let depth_changed = (now.depth - before.depth).abs() > ORDER_EPSILON
             && (keel - now.depth).abs() > DEPTH_TOLERANCE;
-        if !self.acknowledged_orders {
-            let telegraph_changed = now.telegraph != before.telegraph;
-            let crash = depth_changed
-                && telegraph_changed
-                && now.telegraph == EngineOrder::Flank
-                && now.depth > periscope + ORDER_EPSILON;
-            if crash {
-                self.report(tick, Report::CrashDive);
-            } else if telegraph_changed {
-                self.report(tick, Report::Telegraph(now.telegraph));
-            }
-            if let Some(c) = now.course
-                && before.course.is_none_or(|b| {
-                    let d = (degrees(c) - degrees(b) + 540.0).rem_euclid(360.0) - 180.0;
-                    d.abs() > ORDER_EPSILON
-                })
-            {
-                self.report(tick, Report::NewCourse(whole_degrees(c)));
-            }
-            if depth_changed && !crash {
-                self.report(tick, depth_order(now.depth, p));
-            }
-        }
         if depth_changed {
             self.pending_depth = (now.depth > ORDER_EPSILON).then_some(now.depth);
         }
@@ -410,6 +484,16 @@ impl EventLog {
                 self.too_deep_warned = true;
             } else if p.keel_depth < crush * 0.95 {
                 self.too_deep_warned = false;
+            }
+        }
+        // Little water under a submerged boat: the navigator says how much (once until
+        // there is more again).
+        if let Some(d) = p.depth_under_keel.filter(|_| !p.surfaced) {
+            if d < KEEL_WARNING && !self.keel_warned {
+                reports.push(Report::DepthUnderKeel(d.max(0.0).round() as u32));
+                self.keel_warned = true;
+            } else if d > KEEL_WARNING * 1.5 {
+                self.keel_warned = false;
             }
         }
         self.observe_battery(p.battery, &mut reports);
@@ -546,7 +630,28 @@ mod tests {
         log.observe(&snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]));
         assert!(log.is_empty());
         let p = player(EngineOrder::Full, Some(90f64.to_radians()), 11.0);
+        // The snapshot shows the orders at once: no echo before the crew answers.
         log.observe(&snap(1, p.clone(), 0.0, vec![]));
+        assert!(log.is_empty());
+        let s = snap(55, p.clone(), 0.0, vec![]);
+        let ack = |command| {
+            event(
+                55,
+                SimEventKind::OrderAcknowledged {
+                    unit: UnitId(0),
+                    command,
+                },
+            )
+        };
+        log.extend(
+            &[
+                ack(Command::Telegraph(EngineOrder::Full)),
+                ack(Command::Course(90f64.to_radians())),
+                ack(Command::Depth(11.0)),
+            ],
+            Some(&s),
+        );
+        log.observe(&s);
         assert_eq!(
             texts(&log, 9),
             [

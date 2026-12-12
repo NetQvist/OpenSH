@@ -164,3 +164,90 @@ fn real_submarine_dive_angles() {
         }
     }
 }
+
+/// Every submarine class reaches a plausible steady speed at each ahead telegraph step,
+/// surfaced (diesels) and at 30 m (electric): from rest, 900 s at the step, the speed
+/// within 0.5 kt of `fraction × max` (the plant's data maximum). Prints the table.
+#[test]
+#[ignore]
+fn real_submarine_telegraph_speeds() {
+    use glam::DVec3;
+    use opensh_sim::{Body, Command, EngineOrder, Order, Side, SimState, TICKS_PER_SECOND, step};
+    const STEPS: [EngineOrder; 5] = [
+        EngineOrder::Slow,
+        EngineOrder::OneThird,
+        EngineOrder::Standard,
+        EngineOrder::Full,
+        EngineOrder::Flank,
+    ];
+    let mut failures = Vec::new();
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        for entry in catalog.entries() {
+            if entry.kind != UnitKind::Submarine {
+                continue;
+            }
+            let Ok(class) = catalog.load(&vfs, &entry.class_name) else {
+                continue;
+            };
+            let ClassParams::Submarine(p) = class.params.clone() else {
+                continue;
+            };
+            for submerged in [false, true] {
+                let max = if submerged {
+                    p.electric.max_speed
+                } else {
+                    p.ship.max_speed()
+                };
+                if max <= 0.0 {
+                    // A static or prop entry (no plant in the data).
+                    continue;
+                }
+                let mut row = Vec::new();
+                for order in STEPS {
+                    let mut s = SimState::new(7);
+                    let c = s.add_class(class.clone());
+                    let depth = if submerged { 30.0 } else { 0.0 };
+                    let body = Body {
+                        position: DVec3::new(0.0, -depth, 0.0),
+                        ..Body::default()
+                    };
+                    let id = s.spawn("u", UnitKind::Submarine, Side::Axis, c, true, body);
+                    let mut events = Vec::new();
+                    let mut orders = vec![Order {
+                        unit: id,
+                        command: Command::Telegraph(order),
+                    }];
+                    if submerged {
+                        orders.push(Order {
+                            unit: id,
+                            command: Command::Depth(depth + p.depths.surface),
+                        });
+                    }
+                    step(&mut s, &orders, &mut events);
+                    for _ in 1..900 * TICKS_PER_SECOND {
+                        step(&mut s, &[], &mut events);
+                    }
+                    let v = s.bodies[id.index()].speed / KNOT;
+                    let want = p.ship.telegraph.fraction(order) * max / KNOT;
+                    if (v - want).abs() > 0.5 {
+                        failures.push(format!(
+                            "{label} {} {} {order:?}: {v:.1} kt, want {want:.1}",
+                            entry.class_name,
+                            if submerged { "submerged" } else { "surfaced" }
+                        ));
+                    }
+                    row.push(format!("{v:5.1}"));
+                }
+                println!(
+                    "{label:5} {:16} {:9} max {:4.1} kt: {}",
+                    entry.class_name,
+                    if submerged { "submerged" } else { "surfaced" },
+                    max / KNOT,
+                    row.join(" ")
+                );
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

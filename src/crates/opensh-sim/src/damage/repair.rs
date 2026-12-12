@@ -27,7 +27,7 @@ use crate::time::DT;
 pub const REPAIR_UNIT: f64 = 1200.0;
 /// Repair times are this many times longer with the realism switch "Realistic repair
 /// time" (the data's description: repair times "increased to more realistic values").
-/// *Guess.*
+/// *Guess*; stock default of `tuning::Tuning::realistic_repair_factor`.
 pub const REALISTIC_REPAIR: f64 = 3.0;
 /// Repair class of a compartment's structure (as an item's `TimeRecovery`). *Guess.*
 pub const STRUCTURE_RECOVERY: f64 = 2.0;
@@ -274,6 +274,8 @@ struct Env {
     team: f64,
     local: [f64; crate::crew::COMPARTMENTS],
     slow: f64,
+    /// Equipment repair times × this (`tuning::Tuning::equipment_repair_factor`).
+    equipment: f64,
 }
 
 impl Env {
@@ -299,10 +301,11 @@ impl Env {
             team: crate::crew::efficiency(state, id, System::Repair).max(0.0),
             local,
             slow: if state.realism.realistic_repair_time {
-                REALISTIC_REPAIR
+                state.tuning.realistic_repair_factor
             } else {
                 1.0
             },
+            equipment: state.tuning.equipment_repair_factor.max(f64::MIN_POSITIVE),
         }
     }
 
@@ -519,7 +522,10 @@ pub(super) fn upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent
         items.sort_by(|&a, &b| item_share(row, b).total_cmp(&item_share(row, a)));
         for k in items {
             let share = item_share(row, k);
-            let r = rate(share, f64::from(row.equipment[k].recovery.max(1)));
+            let r = rate(
+                share,
+                f64::from(row.equipment[k].recovery.max(1)) * env.equipment,
+            );
             if r <= 0.0 {
                 continue;
             }
@@ -691,8 +697,10 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 health,
                 status: SystemStatus::of(health, destroyed),
                 system: e.system,
-                repair_time: (!destroyed && share > 0.0 && p > 0.0)
-                    .then(|| share * f64::from(e.recovery.max(1)) * REPAIR_UNIT * env.slow / p),
+                repair_time: (!destroyed && share > 0.0 && p > 0.0).then(|| {
+                    share * f64::from(e.recovery.max(1)) * REPAIR_UNIT * env.slow * env.equipment
+                        / p
+                }),
             }
         })
         .collect();

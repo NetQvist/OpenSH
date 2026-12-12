@@ -13,6 +13,15 @@ pub struct Args {
     /// Defaults to `OPENSH_DATA`.
     #[arg(long)]
     pub data: Vec<PathBuf>,
+    /// Mod layer over the data (a folder laid out like a root, `<layer>/data/...`);
+    /// repeatable, later layers win. Defaults to `OPENSH_MODS` when neither `--data` nor
+    /// `--mod` is given (ADR 0019).
+    #[arg(long = "mod")]
+    pub mods: Vec<PathBuf>,
+    /// Data profile: `stock`, `oae` or `gwx` (default: `OPENSH_PROFILE`, else detected
+    /// from the data; ADR 0019).
+    #[arg(long)]
+    pub profile: Option<String>,
     /// Mission to play (virtual path of a `.mis` file). Default: the built-in slice scenario.
     #[arg(long)]
     pub mission: Option<String>,

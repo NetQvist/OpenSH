@@ -86,14 +86,8 @@ pub mod strings {
 /// Sets `"<rank>: <name>"` on the top bar of porthole pages: the static text with
 /// string 0 (empty) at the top left of the page (observed main menu).
 pub(crate) fn profile_line(cx: &mut ScreenCtx<'_>) {
-    let p = &cx.data.settings.profile;
-    if p.name.is_empty() {
+    let Some(line) = profile_text(cx) else {
         return;
-    }
-    let line = if p.rank.is_empty() {
-        p.name.clone()
-    } else {
-        format!("{}: {}", p.rank, p.name)
     };
     let ids: Vec<ItemId> = cx
         .pages
@@ -112,6 +106,25 @@ pub(crate) fn profile_line(cx: &mut ScreenCtx<'_>) {
     for id in ids {
         cx.state.set_text(id, line.clone());
     }
+}
+
+/// `"<rank>: <name>"` of the profile (observed "Lieutenant Jr.: Player"); without a rank
+/// the data's first rank (menu string 170); `None` without a name.
+pub(crate) fn profile_text(cx: &ScreenCtx<'_>) -> Option<String> {
+    let p = &cx.data.settings.profile;
+    if p.name.is_empty() {
+        return None;
+    }
+    let rank = if p.rank.is_empty() {
+        cx.string(super::career::office_strings::RANKS)
+    } else {
+        p.rank.clone()
+    };
+    Some(if rank.is_empty() {
+        p.name.clone()
+    } else {
+        format!("{rank}: {}", p.name)
+    })
 }
 
 /// The string id an item shows.
@@ -173,7 +186,8 @@ impl Screen for MainMenu {
             Some(strings::OPTIONS) => Nav::Push(Box::new(Options::default())),
             Some(strings::CREDITS) => Nav::Push(Box::new(Credits)),
             Some(strings::ACADEMY) => Nav::Push(Box::new(super::academy::AcademyMenu)),
-            Some(strings::CAREER) => Nav::Push(Box::new(super::career::CareerMenu)),
+            // CAREER opens the profiles page first (observed).
+            Some(strings::CAREER) => Nav::Push(Box::new(super::career::Profiles::default())),
             Some(strings::MULTIPLAYER) => stub(cx, "multiplayer", &["Net Main"]),
             Some(strings::MUSEUM) => stub(cx, "museum", &["Museum"]),
             Some(strings::EXIT) => Nav::Ask(Dialog {

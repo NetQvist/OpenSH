@@ -92,7 +92,8 @@ const FOUNDER_PER_TONNE: f64 = 0.02;
 /// Plunge: vertical acceleration (m/s²) and terminal sinking speed (m/s).
 const PLUNGE_ACCELERATION: f64 = 0.15;
 const PLUNGE_SPEED: f64 = 3.0;
-/// Depth where a wreck comes to rest until the sea floor is known (m).
+/// Depth where a wreck comes to rest where the sea floor is unknown (no `seabed` source,
+/// or none under the wreck) (m). With a known floor the wreck rests with its keel on it.
 pub const WRECK_REST_DEPTH: f64 = 150.0;
 /// Time constant of a wreck losing its way (s).
 const WRECK_SPEED_DECAY: f64 = 30.0;
@@ -1078,6 +1079,118 @@ pub(crate) fn collision_hit(
     });
 }
 
+/// What a boat's contact with the sea floor does to one compartment (`seabed`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct SeabedBlow<'a> {
+    /// Compartment index (stern first).
+    pub compartment: usize,
+    /// Charge units against the hull's hit points and the compartment's structure (not its
+    /// equipment inside: the keel and the pressure hull take it).
+    pub structure: f64,
+    /// Systems whose gear outside the hull (planes, rudder, screws) is hit, if hosted in
+    /// this compartment.
+    pub systems: &'a [BoatSystem],
+    /// Charge units against each item of `systems`.
+    pub external: f64,
+    /// New leak (m³/s at 50 m; the crew can stop it).
+    pub leak: f64,
+    /// New breach (m³/s at 50 m; not sealed at sea).
+    pub breach: f64,
+}
+
+/// A submarine hits the sea floor (`seabed`): structure, outside gear, leaks and breaches
+/// of one compartment (`SeabedBlow`). A hull past its hit points breaks. Emits
+/// `CompartmentDestroyed`, `SystemDamaged`, `EquipmentDamaged` and `Leak` as other hits do;
+/// the caller sends the one `Damaged`. Live submarines only.
+pub(crate) fn seabed_hit(
+    state: &mut SimState,
+    unit: UnitId,
+    blow: &SeabedBlow,
+    events: &mut Vec<SimEvent>,
+) {
+    let i = unit.index();
+    if !state.units.get(i).is_some_and(|u| u.alive) {
+        return;
+    }
+    let Some(hull) = state.damage.rows[i].hull.filter(|h| h.submarine) else {
+        return;
+    };
+    let tick = state.tick;
+    let row = &mut state.damage.rows[i];
+    let c = blow.compartment.min(hull.compartments.saturating_sub(1));
+    if c >= row.zone_damage.len() {
+        return;
+    }
+    row.damage += blow.structure.max(0.0);
+    row.zone_damage[c] += blow.structure.max(0.0);
+    let zone = &BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)];
+    if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
+        row.destroyed[c] = true;
+        row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::CompartmentDestroyed {
+                unit,
+                compartment: c as u8,
+            },
+        });
+    }
+    if blow.external > 0.0 {
+        let mut hit_systems: Vec<BoatSystem> = Vec::new();
+        for k in 0..row.equipment.len() {
+            let Some(system) = row.equipment[k].system else {
+                continue;
+            };
+            if !blow.systems.contains(&system)
+                || equipment::host_index(row.equipment[k].location) != Some(c)
+                || row.item_destroyed[k]
+            {
+                continue;
+            }
+            let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
+            if row.item_damage[k] >= cap {
+                continue;
+            }
+            row.item_damage[k] = (row.item_damage[k] + blow.external).min(cap);
+            if row.item_damage[k] >= cap && row.equipment[k].destructible {
+                row.item_destroyed[k] = true;
+            }
+            if !hit_systems.contains(&system) {
+                hit_systems.push(system);
+            }
+            report_item(row, unit, k, tick, events);
+        }
+        for system in hit_systems {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::SystemDamaged {
+                    unit,
+                    system,
+                    health: row.system_health(system),
+                },
+            });
+        }
+    }
+    if blow.leak > 0.0 || blow.breach > 0.0 {
+        row.leak[c] += blow.leak.max(0.0);
+        row.breach[c] += blow.breach.max(0.0);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::Leak {
+                unit,
+                compartment: c as u8,
+            },
+        });
+    }
+    if row.damage >= hull.hit_points && !row.broken {
+        row.broken = true;
+        row.damage = hull.hit_points;
+        for k in 0..hull.compartments {
+            row.inflow[k] += row.capacity[k] / BROKEN_FILL_TIME;
+        }
+    }
+}
+
 /// Share of a shell's charge that counts against a surface ship's hull girder: a shell
 /// bursts in the side plating or the superstructure, not under the keel as a torpedo does.
 /// *Guess.*
@@ -1586,8 +1699,14 @@ fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     };
     row.loss = Some(mode);
     let body = state.bodies[i];
+    // The reference point's height with the keel on the sea floor, where one is known.
+    let keel = row.depths.map_or(hull.dims.draft, |d| d.surface);
+    let on_floor = state
+        .seabed
+        .depth_at(body.position.x, body.position.z)
+        .map(|f| keel - f);
     row.sinking = Some(Sinking::start(
-        state.seed, state.tick, id, &hull.dims, &body, mode,
+        state.seed, state.tick, id, &hull.dims, &body, mode, on_floor,
     ));
     state.units[i].alive = false;
     events.push(SimEvent {
@@ -1602,7 +1721,10 @@ impl Sinking {
     /// listed 5–20°; a plunge goes by its end in a third of that time, steepening to
     /// 35–60°; a capsize rolls her over to 150–175° in 30–70 s; a broken hull goes in
     /// 30–60 s, its heavier end first, 25–45°. *Guesses*; signs follow the pose, else a
-    /// seeded coin.
+    /// seeded coin. The wreck comes to rest with its keel on the sea floor (`on_floor`: the
+    /// reference point's height then, from `seabed`), else at [`WRECK_REST_DEPTH`]; in water
+    /// shallower than the awash depth it settles onto the bottom with its upper works out
+    /// of the water.
     fn start(
         seed: u64,
         tick: Tick,
@@ -1610,6 +1732,7 @@ impl Sinking {
         d: &HullProfile,
         body: &Body,
         mode: LossMode,
+        on_floor: Option<f64>,
     ) -> Self {
         let r1 = unit_random(seed, tick, id, 0x51_0001);
         let r2 = unit_random(seed, tick, id, 0x51_0002);
@@ -1653,6 +1776,12 @@ impl Sinking {
             ),
         };
         let y0 = body.position.y;
+        let awash_y = -(d.freeboard() + 1.0);
+        let rest_y = match on_floor {
+            // Keel on the floor, never above where she is now.
+            Some(y) if y.is_finite() => y.min(y0),
+            _ => -(WRECK_REST_DEPTH.max(-y0 + 50.0)),
+        };
         Sinking {
             phase: Phase::Founder,
             since: tick,
@@ -1662,8 +1791,8 @@ impl Sinking {
             trim,
             list,
             founder_seconds: seconds,
-            awash_y: -(d.freeboard() + 1.0),
-            rest_y: -(WRECK_REST_DEPTH.max(-y0 + 50.0)),
+            awash_y: awash_y.max(rest_y),
+            rest_y,
         }
     }
 }

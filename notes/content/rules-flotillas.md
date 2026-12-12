@@ -80,9 +80,15 @@ first entry of a flotilla only the months from its start month are filled (Sept.
 December only for 1941-12). Keys: stock 6399, OAE/GWX 7030.
 
 Likely: the five names of a row are alternative patrol areas for that month and the row Y selects one of
-the three (four) sets, so a patrol is assigned by picking from this pool; one observation: the
-first patrol of a stock 1939 career with the 1st Flotilla was **grid AN47**, which is
-`Sept0000` (F0 D0 Y0 I0): the first value of the pool (the selection rule is not shown).
+the three (four) sets, so a patrol is assigned by picking from this pool. Two observations of the
+first patrol of a new stock 1939 career with the 1st Flotilla: **grid AN47** (2026-12-11,
+`Sept0000`, F0 D0 Y0 I0) and **grid AN16** (2026-12-12, `Sept0004`, Y0 I4;
+`notes/observed/career.md`): the first and the last value of the first row, so the grid is
+drawn, at least among the first row. The rows grow outward (stock F0 D0 September: row 0 all AN
+squares in the North Sea, rows 1 and 2 AM, AL, BF, BE squares west of the British Isles; F1 D1
+April: row 2 in the South Atlantic). OpenSH draws the first patrol among row 0 and later
+patrols among the whole pool (ours).
+Where the named squares lie: `naval-grid.md`.
 
 ## Torpedo supply `T<type>_<F><D><0|1>`
 Keys exist only for torpedo types available at the date: `T0_000=60`, `T0_001=80` = type 0 (steam), flotilla 0
@@ -104,7 +110,8 @@ drawn into the base supply at that date (units: torpedoes). Not observed in play
   AF87 AN16`, OAE `AN47 AN56 AN81 AO41 AO44` (differences only in some entries).
 
 ## Open questions
-- How the engine picks a grid from the pool (random among 5, by patrol number, by row Y).
+- How the engine picks the row for later patrols (by patrol number, date, boat range; the first
+  patrol's grid is a draw from row 0, observed twice).
 - Unit and consumer of the `T<type>_` ranges.
 - Meaning of `Uboat<F>_<j>` when it includes types that the dates never use (e.g. the 7th flotilla
   lists type XXI).

@@ -3,10 +3,11 @@
 //! `notes/manual/attack-stations.md`, `notes/manual/torpedo-attacks.md`; observed:
 //! `notes/observed/stations.md`).
 //!
-//! - **Optics**: zoom levels and field angle are the stock data's camera library values
+//! - **Optics**: zoom levels and field angle come from the data set's camera library
 //!   (`data/Library/Cameras.dat`: `Optical.ZoomLevels` and `CameraParams.AngularAngle` of the
-//!   optic camera nodes; `notes/formats/controllers.md`, `Optical`). Taken as constants until
-//!   the library is read at run time (needs an accessor below the game crate).
+//!   optic camera nodes; `notes/formats/controllers.md`, `Optical`), read at start
+//!   ([`crate::profile::read_optics`], set with [`set_optics`]); the stock values below are
+//!   the fallback.
 //! - **Geometry** (ADR 0008): the optic circle is centred and sized by the screen height
 //!   ([`OPTIC_RADIUS`]); the field across its diameter is the data's angle divided by the
 //!   magnification (Likely: the original's optic viewport is square at 4:3 and the angle
@@ -136,23 +137,82 @@ impl Optic {
     }
 
     /// Small and large reticle mark spacing in degrees, if the reticle has marks.
+    /// (`opensh_sim::tdc::notepad::reticle`, manual p. 39.)
     pub fn graduations(&self, magnification: f32) -> Option<(f64, f64)> {
-        match self.reticle {
-            Reticle::Periscope if magnification < 3.0 => Some((1.0, 5.0)),
-            Reticle::Periscope => Some((0.25, 1.25)),
-            Reticle::Uzo => Some((0.2, 1.0)),
-            Reticle::Cross => None,
+        use opensh_sim::tdc::notepad::reticle;
+        let (small, large) = match self.reticle {
+            Reticle::Periscope if magnification < 3.0 => reticle::PERISCOPE_LOW,
+            Reticle::Periscope => reticle::PERISCOPE_HIGH,
+            Reticle::Uzo => reticle::UZO,
+            Reticle::Cross => return None,
+        };
+        // Whole hundredths of a degree (the marks are 0.2° .. 5°).
+        let deg = |r: f64| (r.to_degrees() * 100.0).round() / 100.0;
+        Some((deg(small), deg(large)))
+    }
+}
+
+/// The four optics of a data set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpticSet {
+    /// Attack periscope.
+    pub attack: Optic,
+    /// Observation periscope.
+    pub observation: Optic,
+    /// UZO.
+    pub uzo: Optic,
+    /// Bridge binoculars.
+    pub binoculars: Optic,
+}
+
+impl Default for OpticSet {
+    /// The stock values.
+    fn default() -> Self {
+        OpticSet {
+            attack: ATTACK_PERISCOPE,
+            observation: OBSERVATION_PERISCOPE,
+            uzo: UZO,
+            binoculars: BINOCULARS,
         }
     }
 }
 
+static STOCK_OPTICS: OpticSet = OpticSet {
+    attack: ATTACK_PERISCOPE,
+    observation: OBSERVATION_PERISCOPE,
+    uzo: UZO,
+    binoculars: BINOCULARS,
+};
+
+/// The optics in use (the data set's, once [`set_optics`] ran; the stock values before).
+static OPTICS: std::sync::RwLock<&'static OpticSet> = std::sync::RwLock::new(&STOCK_OPTICS);
+
+/// Uses `set` for every optic from now on (once per data set opened; the set is kept for
+/// the rest of the process).
+pub fn set_optics(set: OpticSet) {
+    let current = optics();
+    if *current == set {
+        return;
+    }
+    let leaked: &'static OpticSet = Box::leak(Box::new(set));
+    if let Ok(mut o) = OPTICS.write() {
+        *o = leaked;
+    }
+}
+
+/// The optics in use.
+pub fn optics() -> &'static OpticSet {
+    OPTICS.read().map_or(&STOCK_OPTICS, |o| *o)
+}
+
 /// The optic of a view, if it looks through one.
 pub fn optic_of(mode: ViewMode, zoomed: bool) -> Option<&'static Optic> {
+    let set = optics();
     match mode {
-        ViewMode::Periscope => Some(&ATTACK_PERISCOPE),
-        ViewMode::ObsPeriscope => Some(&OBSERVATION_PERISCOPE),
-        ViewMode::Uzo => Some(&UZO),
-        ViewMode::Bridge if zoomed => Some(&BINOCULARS),
+        ViewMode::Periscope => Some(&set.attack),
+        ViewMode::ObsPeriscope => Some(&set.observation),
+        ViewMode::Uzo => Some(&set.uzo),
+        ViewMode::Bridge if zoomed => Some(&set.binoculars),
         _ => None,
     }
 }
@@ -238,17 +298,9 @@ impl OpticGeometry {
     }
 }
 
-/// Stadimeter range (manual p. 39): a mast of `mast` metres seen under `alpha` radians from
-/// the waterline to the masthead is `mast / tan(alpha)` away (the manual prints sin; equal
-/// to 0.1 % below 2.5°). `None` for a non-positive angle or mast.
-pub fn stadimeter_range(mast: f64, alpha: f64) -> Option<f64> {
-    (alpha > 0.0 && mast > 0.0 && alpha < 1.5).then(|| mast / alpha.tan())
-}
-
-/// The masthead angle of a `mast` metre mast at `range` metres.
-pub fn masthead_angle(mast: f64, range: f64) -> f64 {
-    mast.atan2(range.max(1.0))
-}
+/// Stadimeter range and masthead angle: the simulation's notepad maths (manual p. 39;
+/// `opensh_sim::tdc::notepad`).
+pub use opensh_sim::tdc::notepad::{masthead_angle, stadimeter_range};
 
 /// The contact closest to the crosshair: live ships and submarines whose bearing is within
 /// `half_field` of `view_bearing` (any bearing if `None`), smallest angle off first.

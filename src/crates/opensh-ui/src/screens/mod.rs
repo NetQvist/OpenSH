@@ -133,6 +133,8 @@ pub enum Nav {
     Pop,
     /// Replace this screen.
     Replace(Box<dyn Screen>),
+    /// Close every screen and open this one (e.g. the office's RETURN TO MENU).
+    Root(Box<dyn Screen>),
     /// Show a message box; the answer comes back through [`Screen::dialog`].
     Ask(Dialog),
 }
@@ -389,6 +391,10 @@ impl ScreenStack {
             }
             Nav::Replace(s) => {
                 self.stack.pop();
+                self.push(ui, s, actions);
+            }
+            Nav::Root(s) => {
+                self.stack.clear();
                 self.push(ui, s, actions);
             }
             Nav::Ask(d) => self.open_dialog(ui, d),

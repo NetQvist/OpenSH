@@ -180,9 +180,11 @@ fn real_speech_reports_resolve() {
             if !other_officer.is_empty() {
                 println!("[{label}] {dir}: said by another officer: {other_officer:?}");
             }
-            // Only the watch officer (no digit files) leaves numbers out.
+            // Only the watch officer and the navigator (no digit files) leave numbers out.
             assert!(
-                partial_numbers.iter().all(|p| p.starts_with("WaO:")),
+                partial_numbers
+                    .iter()
+                    .all(|p| p.starts_with("WaO:") || p.starts_with("NaO:")),
                 "[{label}] {dir}: {partial_numbers:?}"
             );
         }

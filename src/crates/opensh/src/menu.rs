@@ -74,24 +74,49 @@ pub const CAREER_RADIUS_M: f64 = 200_000.0;
 /// shows only the date).
 pub const CAREER_START_HOUR: u32 = 8;
 
+/// Where a patrol starts: the boat at its base's berth (the land layer's naval base of the
+/// base's name; observed: a career patrol starts at a quay in the base), heading as the
+/// berth lies; without a berth at the base's departure point and heading (at sea).
+pub fn start_point(
+    data: &CareerData,
+    base_name: &str,
+    departure: (f64, f64),
+    heading: f64,
+) -> (opensh_core::coords::GeoPos, f64) {
+    match data.berth(base_name) {
+        Some(b) => (b.geo(), b.heading),
+        None => {
+            tracing::warn!(
+                "career: no naval base `{base_name}` in the land layer; starting at the departure point"
+            );
+            (
+                opensh_core::coords::WorldPos::from_mission(departure.0, departure.1, 0.0).to_geo(),
+                heading,
+            )
+        }
+    }
+}
+
 /// The patrol of a career launch: the start month's first day at
-/// [`CAREER_START_HOUR`], the flotilla base's departure point and heading, the start
-/// entry's boat class.
-pub fn career_patrol(launch: &CareerLaunch) -> Result<crate::campaign::PatrolStart> {
+/// [`CAREER_START_HOUR`], the flotilla base's berth ([`start_point`]), the start entry's
+/// boat class.
+pub fn career_patrol(
+    launch: &CareerLaunch,
+    data: &CareerData,
+) -> Result<crate::campaign::PatrolStart> {
     let s = &launch.start;
     let time = opensh_campaign::CampaignTime::parse(&format!(
         "{:04}-{:02}-01T{:02}:00",
         s.year, s.month, CAREER_START_HOUR
     ))
     .ok_or_else(|| anyhow!("bad career start date {}-{}", s.year, s.month))?;
-    let at =
-        opensh_core::coords::WorldPos::from_mission(s.departure.0, s.departure.1, 0.0).to_geo();
+    let (at, heading_deg) = start_point(data, &s.base_name, s.departure, s.heading);
     Ok(crate::campaign::PatrolStart {
         time,
         at,
         boat: s.class.clone(),
         radius_m: CAREER_RADIUS_M,
-        heading_deg: s.heading,
+        heading_deg,
     })
 }
 
@@ -114,7 +139,7 @@ pub fn career_of(
     } else {
         launch.captain.trim()
     };
-    let c = data
+    let mut c = data
         .new_career(
             captain,
             launch.start.flotilla,
@@ -129,6 +154,12 @@ pub fn career_of(
                 launch.start.entry
             )
         })?;
+    // The orders the player read: the grid drawn on the menus.
+    if let (Some(o), Some(g)) = (c.orders.as_mut(), launch.start.grid.as_deref())
+        && opensh_campaign::grid::GridSquare::parse(g).is_some()
+    {
+        o.grid = g.to_string();
+    }
     let path = careers_dir().map(|d| crate::campaign::career::new_save_path(&d, &c));
     if let Some(p) = &path {
         crate::campaign::career::write_save(p, &c)?;
@@ -136,18 +167,19 @@ pub fn career_of(
     Ok((c, path))
 }
 
-/// The patrol start of a career's next orders.
-pub fn patrol_of(career: &Career) -> Result<crate::campaign::PatrolStart> {
+/// The patrol start of a career's next orders: at the base's berth ([`start_point`]).
+pub fn patrol_of(career: &Career, data: &CareerData) -> Result<crate::campaign::PatrolStart> {
     let o = career
         .orders
         .as_ref()
         .ok_or_else(|| anyhow!("the career is over ({:?})", career.ended))?;
+    let (at, heading_deg) = start_point(data, &o.base_name, o.departure, o.heading);
     Ok(crate::campaign::PatrolStart {
         time: o.start,
-        at: o.departure_geo(),
+        at,
         boat: o.class(),
         radius_m: CAREER_RADIUS_M,
-        heading_deg: o.heading,
+        heading_deg,
     })
 }
 
@@ -156,7 +188,7 @@ pub fn patrol_of(career: &Career) -> Result<crate::campaign::PatrolStart> {
 pub fn load_career(vfs: &Vfs, launch: &CareerLaunch, seed: u64) -> Result<Loaded> {
     let data = Arc::new(CareerData::load(vfs));
     let (career, path) = career_of(&data, launch, seed)?;
-    let start = patrol_of(&career)?;
+    let start = patrol_of(&career, &data)?;
     tracing::info!(
         "career: flotilla {} entry {}, {} ({}) from {} at {:.3}N {:.3}E heading {:.0}, {}",
         launch.start.flotilla,
@@ -441,6 +473,7 @@ impl FrontEnd {
                 stack.click_item(ui, id).unwrap_or_default()
             }
             MenuStep::Key(k) => stack.handle(ui, Input::Key(*k)),
+            MenuStep::Text(t) => stack.handle(ui, Input::Text(t.clone())),
             MenuStep::Tick(s) => stack.handle(ui, Input::Tick(*s)),
             MenuStep::Shot(_) | MenuStep::Progress(_) => Vec::new(),
         })
@@ -469,6 +502,8 @@ pub enum MenuStep {
     Answer(usize),
     /// `key:escape|enter|backspace`.
     Key(Key),
+    /// `text:<characters>`: typed into the focused edit box (click it first).
+    Text(String),
     /// `tick:<seconds>`: let menu time pass (the ticker).
     Tick(f32),
     /// `shot:<file>`: render what the front end shows (headless).
@@ -522,6 +557,7 @@ pub fn parse_script(s: &str) -> Result<Vec<MenuStep>> {
                     "backspace" => Key::Backspace,
                     k => bail!("unknown key `{k}` (escape, enter, backspace)"),
                 }),
+                "text" => MenuStep::Text(rest.to_string()),
                 "tick" => MenuStep::Tick(rest.trim().parse().context("tick seconds")?),
                 "shot" if !rest.trim().is_empty() => MenuStep::Shot(PathBuf::from(rest.trim())),
                 "progress" => MenuStep::Progress(rest.trim().parse().context("progress")?),
@@ -541,9 +577,11 @@ pub const START_FIRST_MISSION: &str = "click:4; click:1941; click:0x66000002";
 /// Navigation, Start).
 pub const START_ACADEMY: &str = "click:2; click:1350; click:4010";
 
-/// The script that starts a new career with the first year and flotilla (CAREER, NEW
-/// CAREER, Start on the set-up page, Start on the patrol orders).
-pub const START_CAREER: &str = "click:3; click:0x3000001; click:4010; click:4010";
+/// The script that starts a new career with the first year and flotilla (CAREER, Accept on
+/// the profiles page, NEW CAREER, Start on the set-up page, the wall map in the office,
+/// Start on the patrol orders; observed order).
+pub const START_CAREER: &str =
+    "click:3; click:212; click:0x3000001; click:4010; click:Mission; click:4010";
 
 /// Where a scripted run ended up.
 #[derive(Debug, Default)]
@@ -610,7 +648,7 @@ mod tests {
     #[test]
     fn script_syntax() {
         let s = parse_script(
-            "click:4; click:0x66000002; click:BackB; row:0x66000004:2; yes; answer:1; key:esc; tick:0.5; shot:a/b.png",
+            "click:4; click:0x66000002; click:BackB; row:0x66000004:2; yes; answer:1; key:esc; text:Otto K; tick:0.5; shot:a/b.png",
         )
         .unwrap();
         assert_eq!(
@@ -623,6 +661,7 @@ mod tests {
                 MenuStep::Answer(0),
                 MenuStep::Answer(1),
                 MenuStep::Key(Key::Escape),
+                MenuStep::Text("Otto K".into()),
                 MenuStep::Tick(0.5),
                 MenuStep::Shot(PathBuf::from("a/b.png")),
             ]
@@ -631,6 +670,6 @@ mod tests {
         assert!(parse_script("row:3").is_err());
         assert_eq!(parse_script(START_FIRST_MISSION).unwrap().len(), 3);
         assert_eq!(parse_script(START_ACADEMY).unwrap().len(), 3);
-        assert_eq!(parse_script(START_CAREER).unwrap().len(), 4);
+        assert_eq!(parse_script(START_CAREER).unwrap().len(), 6);
     }
 }

@@ -589,7 +589,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                         } else {
                             depth
                         };
-                        events.push(AttentionReason::DepthReached { depth }.event(state.tick));
+                        events.push(
+                            AttentionReason::DepthReached { depth }
+                                .event_with(state.tick, &state.tuning.attention),
+                        );
                     }
                 }
             }
@@ -847,7 +850,12 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         dynamics.max_speed = 0.0;
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
-    dynamics.bollard = model::BOLLARD_SPEED;
+    if surfaced {
+        dynamics.bollard = model::SURFACED_BOLLARD_SPEED;
+        dynamics.thrust_exponent = model::SURFACED_THRUST_EXPONENT;
+    } else {
+        dynamics.bollard = model::BOLLARD_SPEED;
+    }
     step_engine(
         &ship.telegraph,
         &dynamics,

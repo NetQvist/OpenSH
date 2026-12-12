@@ -5,7 +5,7 @@ states which screenshots it is based on; the screenshots themselves are local on
 (`tools/local/observations/<date>/`, gitignored). Interpretations are marked "(our note)".
 
 ## Observations of 2026-12-12
-`orders.md`, `diving.md`, `wake.md` and the 2026-12-12 section of `stations.md` were observed by an agent
+`orders.md`, `diving.md`, `wake.md`, `career.md` and the 2026-12-12 section of `stations.md` were observed by an agent
 playing the original stock game (2026-12-12): stock data, default realism, 1024×768, time
 compression 1×.
 
@@ -19,6 +19,7 @@ branding or third-party overlays visible.
 | `front-end-menus.md` | Main menu and all front-end screens seen: options, profiles, single missions, academy, mission summary. |
 | `loading-screens.md` | Loading screen layouts and progress bar. |
 | `career-menus.md` | Career setup, office, barracks, logs, U-boat screen, difficulty/realism screen. |
+| `career.md` | Career from the main menu to the first patrol (2026-12-12): profiles, new career, the office's objects, orders (grid drawn from the pool), the patrol starting at a quay in the base. |
 | `hud.md` | In-patrol HUD: stations column, officer portraits, message log, dials, clock, scaling at 4:3. |
 | `stations.md` | Station screens: periscope, attack map (TDC), navigation map, crew management, officer menus; station keys in a mission started submerged (2026-12-12). |
 | `orders.md` | Order acknowledgement and response (2026-12-12): telegraph, flank acceleration, rudder hard over and back, surfacing from periscope depth. |

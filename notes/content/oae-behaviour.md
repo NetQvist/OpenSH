@@ -1,0 +1,126 @@
+# OAE mod pack: behaviour differences from stock that OpenSH must reproduce
+
+| | |
+|-|-|
+| **Status** | Survey. "Stated" items are documented behaviour; values are checked against the OAE data where the data holds them (the data wins) |
+| **Provenance** | Mod-pack documentation (clean-room rewrite, `oae/oae-edition-manual`, `oae/oae-1.5-readme`, `oae/campaign-economy-overhaul`, `oae/sound-update`, `oae/attack-disc-handbook`, `oae/hsie-patch-v16b1`, `oae/fistful-of-iron`, `oae/surface-attack-project`, `oae/nsap-detection-guide`), read 2026-12-12 under ADR 0020 (all fingerprints matching); compared with the OAE data notes (`rules-career.md`, `rules-crew.md`, `rules-realism.md`, `rules-misc.md`, `notes/formats/cfg.md`). Our own words throughout. |
+| **Files** | `data/Cfg/Main.cfg`, `Basic.cfg`, `GameplaySettings.cfg`, `Sensors.cfg`, the OAE-only global tuning file in `data/Cfg` (`rules-misc.md`; its name is not reproduced), campaign files. The executable-patch settings the documents mention (an options selector and its settings file) are **not** part of the OAE data set in `assets/oae`. |
+
+Columns: **Data** = which data carries it (if any). **OpenSH** = *data* (read from the data
+already), *profile* (a key in `opensh-app/profiles/oae.ini`, `documentation/decisions/0019-data-profiles.md`),
+*done* (behaviour exists), *partial*, *no* (follow-up). Confidence: S = the document states it,
+I = our inference, D = checked against the data.
+
+How the pack is built matters for the reading: OAE is a data mod plus a set of executable
+patches whose behaviour the documents describe ("hard-code fixes"). The manual says all realism
+mods and hard-code fixes are **on by default** (S). Data changes are read by OpenSH like any
+data; patch behaviour has no data and lives in the profile.
+
+## Realism and options
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| All realism mods and hard-code fixes on by default; a launcher applies options and randomises sonar parameters, thermocline, campaign-start weather and optional seasonal waves (career start only) | `GameplaySettings.cfg` presets (OAE: `[Realistic] NoMapUpdate=false`) | data (presets); the launcher randomisation: no | S, D |
+| Launcher features left inert on purpose (malfunction probability, shipyard sabotage) | – | nothing to do | S |
+
+## Time compression
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| Per-situation caps, `Maximum` the highest (1024 suggested for weak machines) | `Main.cfg [TIME COMPRESSION]` | data (`profile::time_compression_limit`) | S, D |
+| A radio message drops compression to ×16, not ×1; war news no longer resets it | – | no (OpenSH does not drop compression on radio messages at all) | S |
+| Fog starting or ending cuts compression above ×16 to ×16 (at periscope depth or shallower) | – | no (follow-up; needs a weather-change event) | S |
+| Shift+N toggles a ×128 minimum so sightings near own bases do not drop compression | – | no (follow-up) | S |
+
+## Crew and fatigue
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| Much slower fatigue (the pack's own fatigue model, adjustable in the launcher) | `Basic.cfg [FATIGUE_COEF]` and rank rows (OAE regular 0.0025, specific 0.005, bad weather 0.01, quarters 0; `rules-crew.md`) | data | S, D |
+| Officers with enough qualifications stop tiring once they hold the German Cross in Gold | – | no (career awards are not linked to fatigue) | S |
+| Starting officers have four qualifications, can gain up to three each; ratings one | crew rosters | data (rosters) | S |
+| The first watch officer goes to the bridge on surfacing (bow quarters first) | – | done (an empty bridge gets a watch on surfacing, `simulation.md` Crew) | S |
+
+## Air: oxygen model
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| Oxygen instead of the stock CO2 build-up: 21 % falling submerged; at 17 % the engineer asks for breathing apparatus; renewable air lasts about 5–7 h, then a finite bottled supply (about 30–100 h by boat type, never refilled at sea); surfacing restores 21 % | – | no: OpenSH has no air model at all yet (follow-up) | S |
+| Consumption rises with crew, repairs, flooding work and reloading; falls under silent running | – | no | S |
+| Renewable-air factor 3.5 (was 3.0), bottled factor 1 | – | no | S |
+
+## Repair and damage
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| Equipment repairs take 60 times longer; flooding and compartment work unchanged; estimates in 1 h steps | – | **profile** `[REPAIR] EquipmentFactor=60` | S |
+| Silent running stops repairs, reloading and the bilge pumps | – | done (repairs and pumps; reloads: no) | S |
+| Ships ramming the player's boat do 8× pressure-hull damage | – | no (follow-up: collision damage scale) | S |
+| Batteries drain fully and the boat stops (stock kept a residue) | – | done (OpenSH's battery runs down to empty and the boat stops; the stock residue the documents mention is not modelled) | S |
+| Diesel overload at the top telegraph step: chance of diesel damage by a half-life table (1 h at 1.0 with healthy diesels; shorter with damaged ones) | – | no (follow-up) | S |
+| Crash dive interrupted keeps control | – | done (no such fault) | S |
+| Depth A = 80 m, 2A = 160 m critical; default crash dive to 75 m | unit cfgs (`Depths`) | data | S |
+| Abandon ship / surrender (10 min scuttle timer, rescue chance by hull integrity, new career from the loss date) | – | no (follow-up) | S |
+
+## Detection and night
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| Depth-charge disturbance of hydrophone and sonar | tuning file: duration 60 s, effects per charge 3.0 / 0.3 (D) | **data**: duration read from the tuning file (`DisturbanceTime` stand-in in the profile) | S, D |
+| Year-of-war factor on enemy sensors | tuning file: 1939–40 1.0, 1941 0.9, 1942 0.8, 1943 0.5, 1944 0.3, 1945 0.1 (D) | no (follow-up: enemy sensor model scale) | S, D |
+| Thermal layers by region (polar, season, tropical), shallow-water and near-surface sensor effects | tuning file | no (follow-up) | S, D |
+| Moon phase and moonlight by weather on night visibility; night light factors; aurora | tuning file, `Sensors.cfg` | partial (the renderer has the moon; visual detection does not use its light) | S, D |
+| Convoy lane spacing configurable (about 1000 m historical; stock 500 m) | tuning file | no (follow-up) | S, D |
+| Minimum water under the keel for a crash dive (periscope depth + 8 m) | tuning file | no | S, D |
+| The player's hydrophone is useless while the diesels run (snorkel) | – | **profile** `[SENSORS] HydrophoneDeafOnSnorkel=true` | S |
+| Officers' range reports rounded (50/100 m to 1 km, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km, 1000 m to 12 km, 2000 m beyond) | – | no (follow-up) | S |
+| Periscope blurred above 4.5 kt and lowered above 7 kt | – | no (follow-up) | S |
+| Radar switched off in high waves comes back on; radar off after loading | – | no | S |
+| Bow-on and stern-on aspect lower detection; storms lower sonar and hydrophone | `Sensors.cfg` | done (aspect and wave terms in the sensor model) | S |
+
+## Torpedoes
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| Failure rates by period (impact / magnetic): to June 1940 25 % / 15 %, to June 1942 10 % / 10 %, then 3 % / 2 % | – | **profile** `[TORPEDOES] FailurePeriods` | S |
+| A torpedo set shallower than wind / 4 (m, wind in m/s) fails 98 %; the chance falls linearly to the base rate at 0.4 × wind; a failed torpedo runs at 25 m | – | **profile** `[TORPEDOES] WaveDepthFailure=true` | S |
+| Internal reloads stop in a storm unless the boat is below 16 m | – | **profile** `[TORPEDOES] StormReloadWind=15`, `StormReloadDepth=16` | S |
+| External reloads: not in a storm, slow speed, no diving, a 4–13 min interruption | – | no (no external reload model yet) | S |
+| Pistol change applies to the whole salvo | – | done (one TDC pistol setting) | S |
+| Steam torpedo speed settings, FaT/LuT four pattern values | torpedo data | done | S |
+
+## Weather
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| Random weather at campaign start; no week-long storms or calms; wind at most 15 m/s | campaign files | partial (OpenSH takes the mission weather) | S |
+| Snorkel limits by wind: 0–5 m/s a third of speed, 6–10 slow, 11+ impossible | – | no (follow-up) | S |
+| Deck gun only up to 7 m/s of wind and not in rain | – | no (OpenSH: guns unmanned from sea state 4) | S |
+
+## Campaign economy and renown
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| No grid-objective rewards, halved rank thresholds, larger medal scores | `Basic.cfg [RENOWN]`, `[PROMOTIONS]`, `medals.cfg` (`rules-career.md`) | data | D |
+| Equipment in three price tiers; prices fall as newer kit appears; boat prices fall by year | `Basic.cfg`, upgrade files | data (career rules read the data) | S |
+| Torpedo loadouts by year | `Basic.cfg` default loads | data | S |
+| U-tanker resupply (1–4 torpedoes, quick repair, refuel at most every 2 weeks); patrol-area change once per patrol (Shift+M) | – | no (follow-up) | S |
+
+## Interface, keys, sound
+| Behaviour | Data | OpenSH | Conf. |
+|---|---|---|---|
+| Widescreen interface, new dials (depth 25/200/260/400 m, rudder, speed), optics 1.5×/6× periscopes and 7× UZO, 1/16° reticles | menu layout, `Cameras.dat` | data (layout and optics read from the data) | S, D |
+| New keys (Shift/Ctrl+U UZO, Shift+M grid, Shift/Ctrl+R radar, Shift+H/C/W hydrophone, Ctrl+J decoys, ...) | `Commands_en.cfg` | no (OpenSH keys are fixed, follow-up: read the command file) | S |
+| Nearly all sounds replaced; music removed | sound folders | data | S |
+
+## Not used
+- The executable patches' memory option: no gameplay behaviour.
+
+## Data against the documents
+- Depth-charge disturbance: the documents give 120 s and a factor 2.75 per charge; the OAE data's
+  tuning file has 60 s and 3.0 / 0.3. The data wins.
+- Year-of-war factor: the documents' table has 1943 0.4 and 1944 0.2 (their own chart shows 0.5
+  / 0.3); the data has 0.5 / 0.3. The data wins.
+- Night and sensor tuning (the night-attack document's defaults against the OAE tuning file):
+  night light factors 2.90 / 2.95 / 1.91 / 1.55 against 1.4 for every weather (the detection
+  guide recommends 1.4, as the data has); full-moon impact 0.55 against 0.6; shallow-water effect
+  hydrophone 0.5 / sonar 20 up to 40 m against 0 / 8 up to 100 m; thermal-layer offsets 30 / 50 /
+  120 m against 30 / 80 / 80 m, amplitudes 320 / 90 / 40 m against 230 / 100 / 40 m, random
+  spread 100 / 262 / 180 m against 960 / 250 / 250 m, mean days between moves 5 against 1, wind
+  erosion depth 100 m against 200 m, interior sound attenuation 10 % against 40 %, hydrophone
+  impact 0.01 / 2.5 / 3.2 against 0.5 / 3.0 / 3.5; crash-dive water under the keel "periscope
+  depth + 8 m" against 4 m. The night `ObjectsRelativeZMax` and fog factors agree with the
+  detection guide's recommendations. The data wins in every case.
+- Binocular magnification: the manual says 7×, the readme 8×; the data's camera library decides
+  (`read_optics`).

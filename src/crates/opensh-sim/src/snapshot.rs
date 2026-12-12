@@ -126,12 +126,25 @@ pub struct PlayerView {
     pub ordered_depth: f64,
     /// Rudder angle (radians).
     pub rudder: f64,
+    /// The telegraph as the engine room has answered it (the answering needle; equal to
+    /// [`Self::telegraph`] when no order waits; `PhysicsState::answered`).
+    pub answered_telegraph: EngineOrder,
+    /// The rudder angle ordered (radians, + = starboard), shown at once; `None` while a
+    /// course is ordered (`PhysicsState::ordered_rudder`).
+    pub ordered_rudder: Option<f64>,
     /// Torpedo tubes.
     pub tubes: Vec<weapons::TubeView>,
     /// The TDC's dials and firing solution (submarines).
     pub tdc: Option<tdc::TdcView>,
     /// Keel depth in metres (the depth gauge): reference-point depth + `depths.surface`.
     pub keel_depth: f64,
+    /// Water under the keel (metres; the least along the hull), `None` where the sea floor
+    /// is unknown (`seabed`; the depth-under-keel gauge and the sonar operator).
+    pub depth_under_keel: Option<f64>,
+    /// Depth of the sea floor under the boat's midship (metres), if known.
+    pub seabed_depth: Option<f64>,
+    /// The boat touches the sea floor (resting on the bottom or aground).
+    pub on_bottom: bool,
     /// On the surface (diesels; false = electric motors).
     pub surfaced: bool,
     /// The class's keel depths (surface, periscope, snorkel, crash, max, torpedo launch);
@@ -189,9 +202,14 @@ impl Default for PlayerView {
             ordered_course: None,
             ordered_depth: 0.0,
             rudder: 0.0,
+            answered_telegraph: EngineOrder::Stop,
+            ordered_rudder: None,
             tubes: Vec::new(),
             tdc: None,
             keel_depth: 0.0,
+            depth_under_keel: None,
+            seabed_depth: None,
+            on_bottom: false,
             surfaced: true,
             depths: NO_DEPTHS,
             max_speed_surfaced: 0.0,
@@ -279,9 +297,15 @@ impl Snapshot {
                 ordered_course: helm.ordered_course,
                 ordered_depth: helm.ordered_depth,
                 rudder: helm.rudder,
+                answered_telegraph: state.physics.answered(id).telegraph,
+                ordered_rudder: state.physics.ordered_rudder(id),
                 tubes: player_tubes(state, id),
                 tdc: tdc::view(state, id),
                 keel_depth: body.depth() + depths.surface,
+                depth_under_keel: crate::seabed::depth_under_keel(state, id),
+                seabed_depth: state.seabed.floor_under(id),
+                on_bottom: state.seabed.in_contact(id)
+                    && crate::seabed::depth_under_keel(state, id).is_some_and(|d| d < 0.1),
                 surfaced: SubmarineParams::surfaced(body),
                 depths,
                 max_speed_surfaced: surfaced_max,

@@ -443,4 +443,15 @@ pub enum SimEventKind {
         /// Where it works now.
         location: Option<crate::crew::Compartment>,
     },
+    /// A ship or boat touched the sea floor (`seabed`): once per contact (a new one after
+    /// it has been clear of the floor). A boat settling gently does no damage ("bottoming");
+    /// a ship's keel on the floor runs her aground.
+    SeabedContact {
+        /// The unit.
+        unit: UnitId,
+        /// Impact speed (m/s): the vertical and horizontal closing speed into the floor.
+        speed: f64,
+        /// The contact did damage (a `Damaged` event of the same tick follows).
+        damaged: bool,
+    },
 }

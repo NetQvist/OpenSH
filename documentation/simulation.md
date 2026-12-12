@@ -27,10 +27,10 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Headings | Compass radians: 0 = north, π/2 = east; positive turn rate and rudder = to starboard. |
 | State | `SimState`: unit registry, `bodies` (kinematics), one table per system, dense by `UnitId`. Units are never removed (`alive = false`). |
 | Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
-| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → ramming → dive deferral for gun crews on deck (`guns::defer_dives`) → orders applied → physics → collisions → aircraft (`air`) → weapons → guns → ASW (depth charges, aircraft stores in the water) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
+| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → ramming → dive deferral for gun crews on deck (`guns::defer_dives`) → orders applied → physics → sea floor (`seabed`) → collisions → aircraft (`air`) → weapons → guns → ASW (depth charges, aircraft stores in the water) → damage → sensors → TDC → crew, then attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
 | Realism | `SimState::realism` (`realism::Realism`, the 17 switches of `GameplaySettings.cfg`; default and mission default = the data's `[Normal]` preset: limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes; stock 29 %, OAE 32 %, GWX 36 %). Set with `SimState::set_realism`: the TDC takes manual targeting, physics limited batteries (off: no drain); the rest (map contact updates, cameras, noise meter, officer assist) is for the game, shown as `PlayerView::realism`. `RealismSettings::load` gives the four presets and the percentage weights. |
-| Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`. `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`; per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
+| Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`. `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`, `answered_telegraph` (`PhysicsState::answered`: the answering needle) and `ordered_rudder` (`PhysicsState::ordered_rudder`); per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
 | Randomness | Only from `SimState::seed`, mixed with tick and unit id (no global RNG, no call-order dependence). |
 | Units | SI inside the simulation (m, s, kg, rad, m/s). Knots, feet, degrees only at the data and UI edges. |
 
@@ -107,7 +107,7 @@ runs are equal bit for bit (test `deterministic_bit_for_bit`).
 0.40, 0.57, 0.80, 0.94, 1.0; OAE ahead 0.2 / 0.4 / 0.6 / 0.85). `BackEmergency` (−0.66;
 the controls card's "back emergency" key) has no `EngineOrder` yet. Ships use the stock
 table. The engine throttle follows the telegraph at the machinery's rate (below; a
-submarine's stop to flank in 1 s, *observed 2026-12-12*, `notes/observed/orders.md`). Until the
+submarine's stop to flank in 0.5 s, *observed 2026-12-12*, `notes/observed/orders.md`). Until the
 first telegraph order a unit keeps its spawn speed (the helm shows the nearest step).
 `Command::Speed(m/s)` holds an exact speed instead: the throttle fraction is speed / the
 current plant's maximum (diesels surfaced, electric submerged, recomputed when the plant
@@ -124,19 +124,26 @@ a = 0.1 added mass, both *(guess)*); without power data κ gives 90 s to 90 % sp
 *(guess)*. The low-speed term `u_f = 0.3 m/s` *(guess, `physics-review-ships.md`)* is
 proportional to κ, so it never outweighs the power drag at service speed but ends a coast in
 finite time (it replaced a fixed `λ = 1/150 s`, which stopped a heavy ship far too soon).
-Submarines' diesels and motors give **constant power** below the ordered speed: thrust
-`T(throttle)·|v_t|/max(|v|, u_b)` (`model::BOLLARD_SPEED` u_b = 1.7 m/s, *tuning*), the full
-`T` at and above it, so the steady speeds are unchanged (*observed 2026-12-12*: a VIIC
-surfaced gains about 1.7 kt/s from 1 to 10 kt, then 0.4 kt/s and less). Submerged their drag
+Submarines' engines give more thrust below the ordered speed:
+`T(throttle)·(|v_t|/max(|v|, u_b))^n`, the full `T` at and above it, so the steady speeds are
+unchanged. Surfaced (diesels) `u_b` = 3.3 m/s and `n` = 1.75
+(`model::SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`, *tuning* to the observed
+curve, *observed 2026-12-12*: a VIIC at rest in a calm sea shows 1 kt 3.2 s after the
+flank key, gains about 2 kt/s to 10 kt, 13 kt at 12.8 s, 15 kt at 18 s, 16 kt at 31.5 s
+and 17 kt from about 40 s; the constant-power law `n` = 1, `u_b` = 1.7 m/s was 2-3 kt slow
+from 8 to 21 s). Submerged (motors, and the diesels on the snorkel) constant power, `n` = 1,
+`u_b` = 1.7 m/s (`model::BOLLARD_SPEED`, *tuning*, kept for the submerged fits). Submerged their drag
 (and so the electric thrust) is × 6 (`model::SUBMERGED_DRAG`, *tuning* to the observed loss
 of way from 10 to 6-7 kt within 10 s of going under in a crash dive).
 Submarines use diesels/surfaced mass on the surface (reference point less than 0.5 m down)
 and the electric plant/submerged mass × 1.24 below (the free-flooding water moves with the
 boat, *historical*: VIIC about 1070 t against 865 t); a flat battery gives no thrust.
 Flooding units get `v_max × damage.speed_factor`. Turning adds a drag `κ·c·(r·L)²` (r turn
-rate, L length; c = 3.0 for submarines *(historical calibration, below)*, 5 for ships
+rate, L length; c = 4.0 for submarines *(historical calibration, below; was 3.0 before
+the observed surfaced thrust law, which holds more speed in a turn)*, 5 for ships
 *(guess)*): a steady turn at drift ratio L/R runs at `1/√(1 + c·(L/R)²)` of the straight
-speed (VIIC hard over: 0.76 from flank, 0.71 from slow).
+speed (VIIC hard over, test `turning_matches_the_viic_trials`: ×0.84 from flank, ×0.69
+from slow).
 
 **Machinery** (`physics/handling.rs`; type from the cfg `UnitType`, no data value).
 The throttle follows the telegraph at a per-machinery rate; reversing passes through stop
@@ -149,7 +156,7 @@ naval-architecture, `physics-review-ships.md`)*:
 | Geared turbines | destroyer (escort), cruisers, carriers, battleships, liners, auxiliary cruiser | 0.05 | 30 s | 0.5 |
 | Turbo-electric | tanker | 0.08 | 15 s | 0.7 |
 | Diesel | patrol craft | 0.08 | 20 s | 0.7 |
-| Submarine diesel-electric | all boats | 1.00 *(observed)* | 0 | 1.0 |
+| Submarine diesel-electric | all boats | 2.00 *(observed)* | 0 | 1.0 |
 
 A unit spawned under way keeps its engines running even when an order arrives before its
 first update. Crash stop from flank to dead in the water (test `crash_stop_by_machinery`):
@@ -287,7 +294,7 @@ original's acknowledgement voice clips show orders are repeated back; *observed 
 rudder 2.7-2.8 s and of the telegraph needle 2.2-3.2 s after the key; depth and crash-dive
 messages within 5 s; the depth rate changes only about 9-10 s after a depth order (were
 guesses of 1.5 / 3 / 2 / 1 s). Once acknowledged, the machinery's own rates do the rest:
-the throttle follows at 1.0 of flank per second (*observed*), the rudder at 9.7°/s
+the throttle follows at 2.0 of flank per second (*observed*), the rudder at 9.7°/s
 (*observed*) × crew × rudder health, the path at 2°/s × plane authority, the tanks at
 their flood and blow times × diving crew. AI units act at once; `set_crew_orders(false)` turns the delays
 off (physics tests, tools). Tests: `crew_carries_out_orders_after_a_delay`,
@@ -312,18 +319,19 @@ No drain without `Realism::limited_batteries`. No fuel model yet.
 
 **Type VIIC (stock) in the model** (tests `tests/physics.rs`, `physics/vertical.rs`,
 `physics/handling.rs`): flank 17.0 kt surfaced, 7.6 kt submerged (steady within 2 %); 90 % of
-flank from rest in 30 s (140 m cargo ship: 369 s); flank to 0.5 kt with engines stopped in
-985 s; turning circle at flank, hard over (40°), 274 m at 14.2 kt in the turn (3.1°/s,
-heel 2.3°; history 270 m), at slow 232 m (history 230 m); reciprocal heading 66 s from
-flank, 142 s from slow (history 70 s, 143 s); course change 90° at flank settles in 52 s;
+flank from rest in 20 s without the crew's delay (140 m cargo ship: 369 s); flank to 0.5 kt
+with engines stopped in 984 s; turning circle at flank, hard over (40°), 274 m at 14.2 kt in the turn (3.1°/s,
+heel 2.3°; history 270 m), at slow 229 m (history 230 m); reciprocal heading 66 s from
+flank, 149 s from slow (history 70 s, 143 s); course change 90° at flank settles in 53 s;
 planes settled at 2 / 4 / 6 kt: 0.06 / 0.46 / 0.95 m/s; dive at standard to periscope depth
 20 s, to 50 m 65 s (overshoot 0.3 m); surfacing from 50 m 53 s (bow up 12.5°); crash dive
 from 12 kt to periscope depth 19 s from the order, to 69 m 75 s, hull 12° down.
 **Observed curves** (tests `observed_*`, crew delays on, times from the key; the gauges
-show whole units): ahead flank from 1 kt surfaced within 1.5 kt of the observed series
-(3 kt at 4.3 s, 10 kt at 9.7 s, 13 kt at 16.5 s; the telegraph answered between 2.2 and
-3.2 s; in calm water 15.3 kt at 31.6 s and 16.4 kt at 46.7 s against the observed 14 and 15
-in a seaway); rudder hard to port and back within 1.2° (0 until 2.7 s, 40° at 7.3 s);
+show whole units): ahead flank from rest surfaced in a calm sea within 0.71 kt (tolerance
+1.0) of the observed series to 203 s (1 kt at 3.2 s, 10 kt at 8.5 s, 15 kt at 18.1 s, 17 kt
+from 41.5 s; the telegraph answered between 2.2 and 3.2 s); ahead flank from 1 kt in a seaway
+within 1.02 kt to 16.5 s and 1.20 kt to 243 s (tolerance 1.5; the test gives a head sea of
+11.2 m/s wind in which the guessed wave speed loss leaves 15.2 kt, the observed mean 15.1); rudder hard to port and back within 1.2° (0 until 2.7 s, 40° at 7.3 s);
 surfacing from periscope depth stopped within 1.2 m; crash dive from 10 kt within 2.2 m
 (periscope depth after 19 s); periscope depth from 58 m after it within 4.7 m (the observed
 boat turns 3 m higher, below); dive from 13 m at flank within 2.0 m (139 m at 124 s); hold
@@ -348,6 +356,8 @@ one of these):
 2. Steady speed at every telegraph step, ahead and astern (confirms the fraction table and
    the step ↔ key mapping; is `BackEmergency` reachable?).
 3. Time from all stop to 90 % of flank, surfaced and submerged (VIIC; a large merchant).
+   *VIIC surfaced from rest, calm sea, observed 2026-12-12 (15 kt, 90 %, at 18 s; 17 kt
+   from about 40 s).*
 4. Coasting: time from flank to 1 kt after all stop; stopping time with full astern.
 5. Telegraph response delay (engine spool-up) after an order. *Observed 2026-12-12 (VIIC
    surfaced, flank).*
@@ -549,8 +559,32 @@ compression the player just chose for a long leg); proximity of units the player
 detected (the manual names proximity to ships or land as a cause; contacts cover ships
 without revealing undetected ones; land has no model yet). The original's values read as
 caps while a situation lasts; OpenSH only drops at the onset (the player may raise it again).
+The caps come from `SimState::tuning.attention` (`tuning::AttentionCaps`; default the
+constants above), which the game fills from the data set (`EnemyDetected`, `CriticalDamage`,
+`RadioReport` for a reached depth; "Tuning").
 To measure in the original: which events drop compression, to which level, and whether the
 level is held while the situation lasts. Tests: `tests/attention.rs`.
+
+## Tuning (per data set)
+
+Module `tuning` (`src/crates/opensh-sim/src/tuning.rs`; ADR 0019 step 3). Values and switches
+the data cannot express but a data set expects of its engine (the mod packs' executable
+patches). The simulation never asks which set runs: the executable resolves each value (data
+first, then `opensh-app/profiles/<id>.ini`) and calls `SimState::set_tuning` before the first
+tick. `Tuning::default()` is stock: every default equals the constant it replaces, so runs
+without tuning are unchanged.
+
+| Field | Used by | Stock | Profile key |
+|---|---|---|---|
+| `attention` (`AttentionCaps`) | "Attention" | the constants | `[TIME COMPRESSION]` (data `Main.cfg` in the packs) |
+| `disturbance_time` | acoustic sensors | 60 s | `[SENSORS] DisturbanceTime` (OAE: data) |
+| `hydrophone_deaf_on_snorkel` | acoustic sensors | off | `[SENSORS] HydrophoneDeafOnSnorkel` |
+| `equipment_repair_factor`, `realistic_repair_factor` | damage control | 1, 3 | `[REPAIR] EquipmentFactor`, `RealisticFactor` |
+| `torpedo.failure_periods`, `torpedo.wave_depth_failure` | torpedo failures | history, off | `[TORPEDOES] FailurePeriods`, `WaveDepthFailure` |
+| `storm_reload` | tube reloads (`weapons::reload_rates`: stop while wind ≥ `wind` and the boat's depth < `depth`) | none | `[TORPEDOES] StormReloadWind`, `StormReloadDepth` |
+
+Per pack: `notes/content/oae-behaviour.md`, `gwx-behaviour.md`. Tests: `tuning.rs` unit
+tests, `tests/tuning.rs`.
 
 ## Weapons
 
@@ -693,14 +727,21 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   1942: the historical "running deep"). A circular runner (0.5 % per shot *(guess)*) turns
   at its full rate from 75 m of run (`TorpedoCircling`) and can hit the boat that fired it
   once armed. `WeaponsConfig::dud_chance` adds a flat dud chance on top (tests, mods).
+  A data set's own rates (`Tuning::torpedo.failure_periods`, profile key
+  `[TORPEDOES] FailurePeriods`; OAE: 25/15 %, from July 1940 10/10 %, from July 1942 3/2 %,
+  mod-pack documentation) replace the impact-dud and magnetic-failure columns
+  (`dated_reliability`). With `WaveDepthFailure` (OAE) a torpedo set shallower than
+  0.4 × wind (m, wind in m/s) fails with a chance of 98 % at or above wind / 4, falling
+  linearly to 0 at 0.4 × wind (the period rates act through the pistols), and then runs at
+  25 m (`wave_depth_fault`; `tuning::TorpedoTuning::wave_failure_chance`).
 - *Wakes* (`weapons::wake`): `TorpedoParams::propulsion` from the designation (`G7a` steam,
   `G7e`/`G7es` electric, `G7ut` turbine; data names; manual: steam highly visible, electric
   essentially wakeless). `wake::sighted_torpedoes(state, ship)` lists the running steam or
   turbine torpedoes a live ship (or surfaced boat) sees within `wake_range` = 1500 m
   *(guess)* × (0.2 + 0.8 daylight) × (1 − H_s / 4 m), capped by the visibility, with the
   closest approach, its time and a `threat` flag (passes within half the hull length +
-  30 m); `wake::comb_course` is the turn that combs the track. The AI's evasion is to call
-  them (not wired yet).
+  30 m); `wake::comb_course` is the turn that combs the track. The AI helmsmen comb the
+  nearest threatening wake they see ("AI").
 
 **Open:** decoys and seeker search patterns;
 external reserve transfer
@@ -853,7 +894,7 @@ length), 3..30. Block coefficient `C_b = V/(LBT)` (0.35..0.9), waterplane `(1 + 
 | Posture | Added weight W (tanker cargo tanks 0.15 of it): sinkage `W/(ρ·A_wp)`, trim `atan(−M_L/(Δ·BML))`, effective `GM = KB′ + BM′ − KG′ − Σ i_fs/V′` (the water's weight at half its height lowers G; the added layer raises B; BM falls with the volume; free surface `μ·l·b³/12` of each partly filled compartment, its breadth growing with the fill up to 20 % *(guess)*), list from the off-centre water of holed compartments (lever × B/4 to the hole's side) by the wall-sided formula `sin φ·(GM + ½·BM·tan² φ) = M_T/Δ` (a negative GM lolls). The pose follows the equilibrium with 10 s (sinkage, trim) and 8 s (list) lags *(guess)*; damage writes `Body` `y`, `pitch`, `roll` after physics; physics and the wave offset leave a flooding ship's pose alone. |
 | Loss | First of: **capsize** (list beyond the deck-edge angle `atan(2(f − s)/B)` + 10°, or GM < 0 with list > 20°), **plunge** (midships still dry but the deck under at more than 40 % of the compartments: by the bow or the stern), **founder** (sinkage ≥ freeboard: reserve buoyancy gone). A broken hull's loss is reported as **break**. `Sunk`, `alive = false`, `DamageState::loss_mode` and `UnitView::loss` give the mode. |
 | Afloat queries | `integrity` = min(1 − damage / hit points, 1 − W / reserve), reserve = waterplane × freeboard; `flooding` = W / reserve; `compartments` = fill per compartment; `posture` (sinkage, trim, list, effective GM, broken); `ship_model` (kind and hull figures); `speed_factor()` = 1 − 0.7 × flooding for physics. |
-| Sinking motion | Founder: over 60 s + 0.02 s/t (60..600 s) the wreck settles to deck awash (freeboard ≈ 0.45 × draught + 1 m), trims 8..20° by the heavier end and lists 5..20° to its side. Plunge: in a third of that, trim 35..60° by its end. Capsize: in 30..70 s, rolls over to 150..175°. Break: in 30..60 s, 25..45° by the heavier end. Then down at 0.15 m/s² to 3 m/s (trims below 30° steepen to 1.8×); rest at 150 m (or 50 m below a deeper start) until the sea floor is known. Way decays with a 30 s time constant. Signs follow the pose, else a seeded coin *(guesses)*. |
+| Sinking motion | Founder: over 60 s + 0.02 s/t (60..600 s) the wreck settles to deck awash (freeboard ≈ 0.45 × draught + 1 m), trims 8..20° by the heavier end and lists 5..20° to its side. Plunge: in a third of that, trim 35..60° by its end. Capsize: in 30..70 s, rolls over to 150..175°. Break: in 30..60 s, 25..45° by the heavier end. Then down at 0.15 m/s² to 3 m/s (trims below 30° steepen to 1.8×); rest with the keel on the sea floor where `seabed` knows it (in water shallower than the awash depth the wreck settles onto the bottom), else at 150 m (or 50 m below a deeper start). Way decays with a 30 s time constant. Signs follow the pose, else a seeded coin *(guesses)*. |
 | Events | `Damaged { integrity }` once per hit unit and tick; `Sunk` once. |
 | Randomness | Critical roll, coins and magnitudes from `SimState::seed` hashed with tick, unit id and a per-use salt (`damage::mix`, SplitMix64). |
 
@@ -909,7 +950,7 @@ The page's data is `PlayerView.damage` (`BoatDamageView`).
 | Who works | The local crew of every location works at 0.5 × its compartment factor (1 without a crew) *(guess)*; the damage-control team (crew compartment 11) at its efficiency (`crew::efficiency(Repair)`) where it is. Nobody works while rigged for silent running (manual) unless the crew pumps anyway (`physics::PhysicsState::pumps_anyway`), outside the pressure hull while submerged, in a destroyed compartment or one ≥ 90 % flooded *(guess)*. |
 | The team's place | The player's order (`CrewCommand::Repair(Some(location))`) while work waits there; else the most urgent reachable place: leaks first, then structure beyond 30 % damage, then equipment beyond 30 % (or not working), then the rest by damage. `RepairTeamMoved`. Refusals: `Submerged` for the bridge, deck gun and flak under water (string 109), `NoCrewAvailable` without a live team member (string 504), `NotAccessible` for a place the boat lacks. `CrewCommand::Repair(None)` returns to automatic. |
 | Leaks first | A location with a leak only seals it: the leak decays with time constant 600 s / the best worker's rate (team or local) *(guess; Normal team: 0.1 m³/s sealed in 5526 s)*, `LeakStopped` below 10⁻⁵ m³/s. Breaches (torpedo and shell openings) are not sealed at sea. |
-| Repairs | Then the structure, then the most damaged item: damage falls at rate / (class × 1200 s × realism) of the hit points per second, class = the item's `TimeRecovery` (1–3, *data*) or 2 for structure *(guess)*, rate = the team, or the local crew when it is better and the damage is within 30 % ("clock damage till 30 %" in the page data, manual: the local crew handles minor damage, *Likely*). Realistic repair time (realism option, strings 2315/2345) × 3 *(guess)*. `CompartmentRepaired`, `EquipmentRepaired { slot }`. Destroyed items and compartments are not repaired at sea. |
+| Repairs | Then the structure, then the most damaged item: damage falls at rate / (class × 1200 s × realism) of the hit points per second, class = the item's `TimeRecovery` (1–3, *data*) or 2 for structure *(guess)*, rate = the team, or the local crew when it is better and the damage is within 30 % ("clock damage till 30 %" in the page data, manual: the local crew handles minor damage, *Likely*). Realistic repair time (realism option, strings 2315/2345) × `Tuning::realistic_repair_factor` (3 *(guess)*); equipment (not structure or leaks) × `Tuning::equipment_repair_factor` (stock 1; OAE and GWX 60, mod-pack documentation). `CompartmentRepaired`, `EquipmentRepaired { slot }`. Destroyed items and compartments are not repaired at sea. |
 | Pumps | The bilge pumps deliver 0.05 m³/s × pump health / (1 + keel / 150 m) *(guess; history: the VIIC main ballast pump 80 m³/h at the surface, 30 m³/h against 105 m head, which this curve gives with 63 m; the milder guess keeps `tests/asw.rs`' silent boat savable)*, from the fullest intact compartment, plus the trim pumps' share ("Physics"). Stopped while silent unless the boat must pump. Blowing the tanks is physics'. |
 | Reports | `FloodingChanged { level }` when a compartment's flooding level rises (leaking, light ≥ 5 %, serious ≥ 30 %, critical ≥ 70 % *(guess)*; strings 570–574); `FloodingUncontrolled` when the inflow the crew cannot stop (breaches, destroyed compartments) exceeds what the pumps could remove at this depth (string 4518), again after it fell under 90 % of it. |
 
@@ -1067,7 +1108,7 @@ unit fits in. Constants: `AcousticConfig::load(vfs)` (`Sim.cfg` `[Hydrophone]`, 
 | Hydrophone | Range = set range × `range factor` × min(1, noise)^(`noise factor` × family) × (1 − `speed` × min(own speed / 15 kt, 2)) × (1 − waves × sea state / 9) × hydrophone health. Bearing and elevation windows of the set; AI sets hear only targets 10 m or more below the sea. Time as visual (`Detection time` 1 s, `Sensitivity` 0.03). |
 | Sonar | Only while pinging (`set_sonar_active`; escorts ping when they hunt). Range = set range × (echo area / `surface` 200 m²)^(0.25 × `aspect`) (side area L × B, end area B²) × (1 − (own speed / 20 kt)⁴) × waves × sonar health, capped at the set range. Elevation window 90..100° → blind closer than ≈ 5.7 × depth difference *(data)*; time 20 s × (1 + r / (0.03 × range)). |
 | Keeping | A held track stays `Decay` 150 s (`Sensors.cfg`) after the last detection; an interrupted track's progress fades over one detection time *(guess)*. Fixes: `hydrophone_fix`, `sonar_fix` (`Fix { position, velocity, at }`); hydrophone fixes are bearing-only for the AI (range drawn 0.6..1.4 ×, `asw`). |
-| Disturbance | Each detonation deafens both sets within 400 m for 60 s *(guess; manual: explosions spoil the acoustics for a while)*. |
+| Disturbance | Each detonation deafens both sets within 400 m for `Tuning::disturbance_time` (stock 60 s *(guess; manual: explosions spoil the acoustics for a while)*; OAE: its tuning file's duration *(data)*). With `Tuning::hydrophone_deaf_on_snorkel` (OAE) a boat's hydrophone hears nothing while its diesels run on the snorkel. |
 | Player reports | `SoundContact { observer, contact }` when the boat's hydrophone gains a hostile contact and when its description changes (≥ 120 s apart): `SoundContactView { target, bearing (relative), class (Merchant/Warship by unit type), speed (Stationary/Slow/Medium/Fast/VeryFast by `Contacts.cfg` thresholds), closing, range (Short ≤ 1 km / Medium ≤ 3 km / Long) }` — the manual's "Warship, moving fast, moving away, bearing 014, long range". |
 | Pinged | An escort's ping reaching the player (within 1.5 × the sonar range): `Pinged { by, target }`, at most every 180 s *(observed: the report repeats about every 3 game minutes)*. |
 | Player sonar | `Command::SonarPing { bearing }` (one ping): `SonarEcho { bearing, range ± 10 % }` per target in the beam; every hostile hydrophone within 1.5 × range hears it at once. |
@@ -1171,6 +1212,7 @@ the player and dead units.
 | Jumps | A waypoint's `Jump { to, probability }` is taken when a roll < probability; the roll is SplitMix64 of seed, tick, unit and waypoint index (no RNG state). |
 | End | `Hold` (default: keep course and speed), `Stop` (telegraph stop), `Loop` (back to waypoint 0). No waypoints = hold the spawn heading at the initial speed. |
 | Zig-zag | `Route::zigzag`: legs of (course offset, seconds) cycled from the route's first tick; `ZigZag::standard()` is ±30° for 4 minutes each. For merchant evasion later. |
+| Torpedo evasion | While any torpedo runs, a helmsman whose ship sees a wake heading for its hull (`weapons::wake::sighted_torpedoes`, `threat`) steers the nearest one's `comb_course` instead of the route's course; the route's course is ordered again once no wake threatens. Units steered by `asw` or `convoy` keep their own steering. Test: `tests/weapons.rs` `ships_comb_a_torpedo_wake_they_see`. |
 
 Escorts hunting a submarine are taken over by `asw` ("Escorts and depth charges"), and
 members of a convoy by `convoy` ("Convoys"): the helmsman is suspended while
@@ -1434,6 +1476,58 @@ escorts held contacts for hours and losses per attack rose sharply ([BOA]). The 
 shows the direction; the escape rate against a deep, silent boat is high in both years
 because the stock sonar rarely regains a 120 m boat after it goes quiet.
 
+## Sea floor
+
+Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics.
+- *Source*: `SimState::set_seabed(Some(Arc<dyn SeabedSource>))`; `SeabedSource::depth_at(x,
+  z)` gives the floor depth (m, positive down; negative = land) at a mission-frame point,
+  `None` where unknown. No source (the default) = no floor anywhere. Tests use
+  `FlatSeabed(depth)` and `SlopedSeabed { depth, gradient }`; the game fills it from the world
+  relief (`game.md`, "Sea floor"). A source must be deterministic; the simulation stays
+  renderer- and world-free.
+- *Sampling*: every live ship and submarine (not a sinking wreck) samples the floor under
+  three keel stations (stern, midship, bow at −0.4, 0, +0.4 L) and reuses the samples until
+  it has moved (or its bow swung) more than ¼ of the water under its keel, clamped to
+  2..200 m. Keel depth: a submarine's reference depth + `depths.surface` *(data)*, a ship's
+  reference depth + cfg `Draft` *(data)*, each station ∓ 0.4 L · sin(pitch).
+- *Contact* (a station's keel within 5 cm of the floor): a submerged boat pivots on the
+  deepest station onto the floor's slope at up to 5°/s (faster than the planes pitch her),
+  is lifted onto the floor, stops sinking and loses way with a 5 s time constant (her
+  engines still push): she rests on the bottom ("bottoming"). A floor that would lift her
+  above the surface, one rising more than 0.25 m/m along her course (a wall), and any
+  contact of a surfaced boat or a surface ship (they cannot rise) runs her **aground**: no
+  way towards the shallower end (she can back off), turning damped. A contact ends 0.5 m
+  clear of the floor. Queries `in_contact`, `aground`, `floor_under`,
+  `seabed::depth_under_keel(state, id)`.
+- *Impact speed*: boats submerged `hypot(sink rate + way × rise of the floor ahead, 0.3 ×
+  way)`; aground or against a wall `hypot(sink rate, 0.4 × way)`; ships their way.
+- *Damage* (once per contact, above 0.5 m/s): boats `150 × (v − 0.5)² × (t/1000)^(2/3)`
+  charge units on the hull and, shared, the touching compartments' structure (not the gear
+  inside), `damage::seabed_hit`; above 1.0 m/s also `150 × (v − 1.0)² × (t/1000)^(2/3)` on the
+  planes, rudder and screws at the touching end (stern: stern planes, rudder, screws; bow:
+  bow planes) and a leak of 0.02 m³/s per m/s over; above 2.0 m/s a breach of 0.05 m³/s per
+  m/s over (at 50 m). Ships `12 × (v − 0.5)² × (t/1000)^(2/3)` as contact hits at the keel
+  stations (`damage::collision_hit`: hit points and a hole). All *guesses*
+  (`open-values.md`).
+- *Exempt*: a unit already below the floor at its first sample (a ship in a harbour the 1 km
+  relief makes too shallow, units present when the source is set) ignores the floor until
+  it has once been clear of it.
+- *Wrecks*: a lost unit comes to rest with its keel on the floor under it (`damage`,
+  "Sinking motion").
+- *Outputs*: `SimEventKind::SeabedContact { unit, speed, damaged }` once per contact (a
+  `Damaged` follows a damaging one); `PlayerView::depth_under_keel` (least along the hull,
+  `None` without a floor), `seabed_depth` (under midship), `on_bottom`.
+
+Tests (`tests/seabed.rs`, VIIC and a 140 m cargo ship): no source, no floor; ordered to
+150 m at standard with the floor at 80 m she lies level on it (deepest station 80.00 m),
+one contact at 1.35 m/s (integrity 0.90), and stopped stays there, never below 80.00 m; at
+2 kt ordered 10 m past the floor she settles at 0.30 m/s without damage; at the submerged
+flank into a floor at 60 m: 1.68 m/s, integrity 0.81, bow planes 0.75; surfaced at 8 kt up
+a 5 % slope she grounds at 1.65 m/s (integrity 0.84), stopped, and backs off astern; the
+cargo ship at 10 kt grounds (5.1 m/s, integrity 0.41, flooding 0.59) and stops; a ship
+below a 5 m floor at its start is exempt; a sunk cargo ship rests with its keel on a 60 m
+floor; two runs are identical. Real data (`opensh` `tests/real_seabed.rs`): see `game.md`.
+
 ## Collisions
 
 Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics.
@@ -1460,8 +1554,7 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   breaks it; at 4 kt the boat loses 21 % integrity. Impacts below 50 kJ only push.
 - *Event*: `SimEventKind::Collision { a, b, speed }` (closing speed, m/s) once per contact;
   `Damaged` for each unit damaged; attention `Collision { other }` for the player.
-- *Sea floor*: no bathymetry in the simulation yet, so no grounding; to add once the
-  terrain is read (the data's terrain files).
+- *Sea floor*: see "Sea floor" (`seabed`).
 
 Tests (`tests/collision.rs`): head-on 8 + 8 kt (two 14 000 t cargo ships, 8.2 m/s
 closing): both stop and back off slightly, integrity 0.32 each, both afloat; glancing

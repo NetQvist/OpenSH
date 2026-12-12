@@ -30,6 +30,12 @@ current when a new test group or tool is introduced.
 - **Stress/perf tests:** minimal during development; run them when a performance-relevant part
   is finished, at milestones, or when investigating a regression.
 
+## Test output paths
+Cargo runs tests in the package folder. Build output paths from `CARGO_MANIFEST_DIR`
+(e.g. `../../..` for the repository root), never from the working directory or a relative
+environment variable: a stray `src/crates/tools/` folder once matched the workspace's
+`crates/*` member glob and broke every cargo command.
+
 ## Performance
 - Always consider performance in important processes: data loading and parsing, asset
   conversion, streaming, the simulation step, rendering a frame. Pick algorithms and data

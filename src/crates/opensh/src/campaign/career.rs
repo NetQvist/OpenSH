@@ -374,6 +374,11 @@ impl BoardReader {
         orders_of(&b)
     }
 
+    /// The patrol grid square (marked on the navigation map).
+    pub fn goal(&self) -> Option<GridSquare> {
+        self.board.lock().ok().and_then(|b| b.goal.clone())
+    }
+
     /// Updates `orders` and appends new radio messages to `radio` when the board changed.
     pub fn sync(
         &mut self,

@@ -32,6 +32,10 @@ well, and keep the main session's context for coordination and judgement.
   project's hard rules that apply (naming, clean-room, read-only `assets/`, no verbatim
   copying of copyrighted text, provenance header, images saved as JPG). Agents don't read `CLAUDE.md` reliably on
   their own: repeat what matters.
+- Data is read only by `cargo run` / `cargo test` from `src/`, never by scratch scripts or
+  copied binaries (the guard hook cannot see what a script does).
+- Commit finished agent work promptly so shared docs always have a committed copy to restore
+  (an agent's failed edit script once truncated a shared doc).
 - Agents report back briefly: files changed, open questions, inconsistencies.
 - The main session verifies results (name check, spot checks against the source, overlap
   check for copied text) before reporting or committing. Agents don't commit.

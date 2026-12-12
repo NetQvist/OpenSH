@@ -11,6 +11,7 @@
 use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Side, SimState, UnitId};
 use crate::time::Tick;
+use crate::tuning::AttentionCaps;
 
 /// Why the player's attention is wanted.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,25 +89,37 @@ pub const EXPLOSION_RANGE: f64 = 2000.0;
 pub const TORPEDO_LAUNCH_RANGE: f64 = 5000.0;
 
 impl AttentionReason {
-    /// The highest time compression the situation allows.
+    /// The highest time compression the situation allows with the stock caps.
     pub fn max_compression(&self) -> u32 {
-        match self {
-            Self::EnemyContact { .. } => ENEMY_DETECTED,
-            Self::Damaged | Self::Collision { .. } => DAMAGED,
-            Self::Explosion { .. } | Self::TorpedoLaunched { .. } => UNDER_ATTACK,
-            Self::TorpedoImpact { .. } => TORPEDO_IMPACT,
-            Self::Sunk { .. } => SUNK,
-            Self::DepthReached { .. } => ORDER_COMPLETED,
-        }
+        self.max_compression_with(&AttentionCaps::default())
     }
 
-    /// The event for this reason at `tick`.
+    /// The highest time compression the situation allows with a data set's caps
+    /// ([`crate::SimState::tuning`]).
+    pub fn max_compression_with(&self, caps: &AttentionCaps) -> u32 {
+        match self {
+            Self::EnemyContact { .. } => caps.enemy_detected,
+            Self::Damaged | Self::Collision { .. } => caps.damaged,
+            Self::Explosion { .. } | Self::TorpedoLaunched { .. } => caps.under_attack,
+            Self::TorpedoImpact { .. } => caps.torpedo_impact,
+            Self::Sunk { .. } => caps.sunk,
+            Self::DepthReached { .. } => caps.order_completed,
+        }
+        .max(1)
+    }
+
+    /// The event for this reason at `tick` with the stock caps.
     pub fn event(self, tick: Tick) -> SimEvent {
+        self.event_with(tick, &AttentionCaps::default())
+    }
+
+    /// The event for this reason at `tick` with a data set's caps.
+    pub fn event_with(self, tick: Tick, caps: &AttentionCaps) -> SimEvent {
         SimEvent {
             tick,
             kind: SimEventKind::Attention {
                 reason: self,
-                max_compression: self.max_compression(),
+                max_compression: self.max_compression_with(caps),
             },
         }
     }
@@ -183,7 +196,7 @@ pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
             _ => None,
         };
         if let Some(r) = reason {
-            raised.push(r.event(event.tick));
+            raised.push(r.event_with(event.tick, &state.tuning.attention));
         }
     }
     events.extend(raised);

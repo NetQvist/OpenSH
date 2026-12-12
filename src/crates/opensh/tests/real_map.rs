@@ -1,7 +1,8 @@
 //! Map screens on the real data (`#[ignore]`, `OPENSH_DATA`; relative roots are resolved
 //! against `src/`): the slice scenario stepped with the navigator following a plotted course,
 //! a TDC attack with a torpedo running, and the chart near a coast. Writes JPGs (map with
-//! the HUD over it, as in the window) to `tools/local/game/` for looking at.
+//! the HUD over it, as in the window) to `tools/local/game/` and `tools/local/game/map/`
+//! for looking at.
 //!
 //! Run: `cd src && OPENSH_DATA=../assets/stock cargo test -p opensh --release --test
 //! real_map -- --ignored --nocapture`.
@@ -138,7 +139,9 @@ fn real_map_navigation_course() {
     };
     run(&mut session, &mut map, 1, vec![]);
     map.open(MapScreen::Navigation);
-    map.nav.mpp = 15.0;
+    // About 8 m per screen pixel on every data set (the levels are per layout pixel).
+    let layout_width = map.settings().nav.resolution.0;
+    map.set_nav_zoom(8.0 * layout_width / size().x);
     map.tools.select(Tool::Course);
     // A dog-leg course: north-east, then east, then south-east (plane metres).
     for wp in [(1500.0, 2500.0), (4000.0, 3000.0), (6000.0, 1500.0)] {
@@ -170,11 +173,32 @@ fn real_map_navigation_course() {
         pos: DVec2::new(0.0, 0.0),
         time: 0.0,
     }));
+    map.drawings.push(Drawing::Mark(Fix {
+        pos: DVec2::new(3000.0, -1000.0),
+        time: 300.0,
+    }));
     map.tools.select(Tool::Pan);
     map.nav.centre = DVec2::new(2500.0, 1800.0);
-    shoot(&session, &mut map, "map_nav_course.jpg");
-    map.nav.mpp = 400.0;
-    shoot(&session, &mut map, "map_nav_zoomed_out.jpg");
+    // A waypoint dragged to a new place by the mouse.
+    let before = map.course.waypoints[2];
+    let at = map.nav.to_screen(before, size());
+    map.mouse_down(winit::event::MouseButton::Left, at);
+    map.mouse_move(at + DVec2::new(0.0, 30.0));
+    map.mouse_up(winit::event::MouseButton::Left, at + DVec2::new(0.0, 30.0));
+    assert!(
+        map.course.waypoints[2].y < before.y,
+        "the waypoint moved south"
+    );
+    // The patrol area: the grid square under the boat.
+    let frame = MapFrame::new(session.info.origin_lat_lon);
+    map.goal = opensh_campaign::grid::GridSquare::at(frame.geo(own), 2);
+    println!("goal {:?}", map.goal.as_ref().map(|g| g.name.clone()));
+    shoot(&session, &mut map, "map/nav_course_10.jpg");
+    for zoom in [100.0, 500.0, 2000.0, 10000.0] {
+        map.set_nav_zoom(zoom);
+        map.nav.centre = own;
+        shoot(&session, &mut map, &format!("map/nav_zoom_{zoom}.jpg"));
+    }
 }
 
 #[test]
@@ -259,13 +283,14 @@ fn real_map_chart_coast() {
     let frame = MapFrame::new(session.info.origin_lat_lon);
     // Brest approaches at three scales: bilinear mask with vector coasts, nearest mask with
     // outline, overview raster.
-    for (mpp, name) in [
-        (60.0, "map_chart_brest_60.jpg"),
-        (600.0, "map_chart_brest_600.jpg"),
-        (6000.0, "map_chart_atlantic_6000.jpg"),
+    for (zoom, name) in [
+        (50.0, "map/chart_brest_50.jpg"),
+        (500.0, "map/chart_brest_500.jpg"),
+        (4000.0, "map/chart_atlantic_4000.jpg"),
+        (20000.0, "map/chart_atlantic_20000.jpg"),
     ] {
+        map.set_nav_zoom(zoom);
         map.nav.centre = frame.plane(GeoPos::new(-4.6, 48.35, 0.0));
-        map.nav.mpp = mpp;
         shoot(&session, &mut map, name);
     }
 }

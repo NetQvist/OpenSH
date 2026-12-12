@@ -621,6 +621,11 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
   (2.2; the baked light maps carry the lamps); the lamps' positions are point lights
   (nearest 8, `InteriorLook::lamp`); lamp glass and glows are emissive, tinted by the room
   colour; room fog linear from the data's near to far distance, at most 35 %.
+- Light maps need the mesh's light-map UVs (the renderer otherwise samples them with uv0,
+  which smears the atlas over the part). `ModelBuilder` gives a mesh without the map's UV
+  channel a variant of each light-mapped material: no light map, the base colour scaled by
+  the map's mean level where the file's other meshes place it (`notes/formats/interior.md`,
+  "Materials"; regression test `real_interior_light_map_uvs`).
   `PreparedInterior::exposure_compensation_ev` (−1 EV) is the auto-exposure compensation to
   use indoors (the viewer applies it).
 - Night: the stock night colour is red; the whole room turns red (auto-exposure keeps it

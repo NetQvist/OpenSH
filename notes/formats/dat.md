@@ -261,6 +261,9 @@ same lookup as materials. `selfillu` maps are mostly baked light maps (names end
 interiors) sampled with the second UV set (`TMAP` channel 2); `specular` maps (stock 14) are
 greyscale masks. How they are combined with the base texture is Unknown (our note: a
 multiply of the light map onto the base colour is the natural reading of a baked light map).
+Not every mesh using a light-mapped material carries the map's `TMAP` channel: in the
+interiors some do not (counts in [interior.md](interior.md), "Materials"); the atlas cannot be
+placed on them (Confirmed, survey 2026-12-12).
 
 ### 4 — node (Confirmed)
 

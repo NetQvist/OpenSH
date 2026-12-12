@@ -609,6 +609,19 @@ impl GameAudio {
                 SimEventKind::DepthChargeDetonated { .. } | SimEventKind::Damaged { .. } => {
                     self.last_alarm = Some(e.tick.seconds());
                 }
+                // The hull grinding on the bottom (harder contacts also bring the damage
+                // sounds of their `Damaged` event).
+                SimEventKind::SeabedContact { unit, damaged, .. }
+                    if Some(*unit) == player && self.listening == Some(Listening::Interior) =>
+                {
+                    self.creak_sounds.play(
+                        &mut self.audio,
+                        &Creak {
+                            level: if *damaged { 4 } else { 2 },
+                            volume: 1.0,
+                        },
+                    );
+                }
                 SimEventKind::CrushDepth { unit, .. }
                     if Some(*unit) == player && self.listening == Some(Listening::Interior) =>
                 {

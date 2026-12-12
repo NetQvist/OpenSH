@@ -246,6 +246,12 @@ pub enum Report {
     TorpedoDud,
     /// "Torpedo missed, sir!"
     TorpedoMissed,
+    /// One of our torpedoes went off early (magnetic pistol; no data string).
+    TorpedoPremature,
+    /// One of our torpedoes went off under a keel (no data string).
+    TorpedoUnderKeel,
+    /// One of our torpedoes is running in circles (no data string).
+    TorpedoCircling,
     /// "Tube N ready, sir!" (tube index from 0).
     TubeReady(u8),
     // Watch.
@@ -299,6 +305,35 @@ pub enum Report {
     FloodingIn(u8),
     /// "<compartment> destroyed, sir!" (damage zone index).
     CompartmentDestroyed(u8),
+    /// "<equipment> damaged/destroyed, sir!" (one piece of equipment by damage slot, the
+    /// name `451 + slot`).
+    Equipment {
+        /// Damage slot.
+        slot: u16,
+        /// Destroyed rather than damaged.
+        destroyed: bool,
+    },
+    /// "<equipment> repaired, sir!"
+    EquipmentRepaired(u16),
+    /// "We cannot stop the flooding!!!"
+    FloodingUncontrolled,
+    /// A star shell lit the sea in sight (no data string).
+    StarShell,
+    /// The gunners answer a gun order: "Firing at will" / "Holding fire" (deck gun or
+    /// flak; the watch officer's voice lines).
+    GunMode {
+        /// The deck gun (else the flak).
+        deck: bool,
+        /// Firing at will (else holding fire).
+        fire: bool,
+    },
+    /// "We're in shallow waters, sir!": the boat touched the sea floor (the navigator's
+    /// voice line; the data has no line for touching the bottom).
+    ShallowWaters,
+    /// "Depth under keel is N meters": asked for, or little water under a submerged boat.
+    DepthUnderKeel(u32),
+    /// The splashes of a hedgehog salvo seen or heard near the boat (no data string).
+    Hedgehog,
     /// "<system> damaged/destroyed, sir!"
     System {
         /// The system.
@@ -429,6 +464,15 @@ fn is_hard_over(degrees: i32) -> bool {
 }
 
 /// The name of a boat damage zone by index (`damage::BOAT_COMPARTMENTS`).
+/// The name of the equipment in damage slot `slot` (`451 + slot`).
+fn equipment_name(m: &Messages, slot: u16) -> String {
+    m.text(
+        crate::messages::id::EQUIPMENT_NAMES + u32::from(slot),
+        "Equipment",
+    )
+    .to_string()
+}
+
 fn zone_name(m: &Messages, index: u8) -> String {
     opensh_sim::damage::BOAT_COMPARTMENTS
         .get(usize::from(index))
@@ -481,12 +525,18 @@ impl Report {
             | Self::CriticalDepth
             | Self::TooDeep
             | Self::BatteryLow(_)
-            | Self::BatteryEmpty => ChiefEngineer,
+            | Self::BatteryEmpty
+            | Self::Equipment { .. }
+            | Self::EquipmentRepaired(_)
+            | Self::FloodingUncontrolled => ChiefEngineer,
             Self::FiringTube(_)
             | Self::TorpedoRunning
             | Self::TorpedoImpact
             | Self::TorpedoDud
             | Self::TorpedoMissed
+            | Self::TorpedoPremature
+            | Self::TorpedoUnderKeel
+            | Self::TorpedoCircling
             | Self::TubeReady(_)
             | Self::Ramming
             | Self::SpottedUs
@@ -494,12 +544,16 @@ impl Report {
             Self::Spotted { .. }
             | Self::AircraftAttacking
             | Self::AircraftShotDown
-            | Self::DeckClearing(_) => WatchOfficer,
+            | Self::DeckClearing(_)
+            | Self::StarShell
+            | Self::GunMode { .. } => WatchOfficer,
+            Self::ShallowWaters | Self::DepthUnderKeel(_) => Navigator,
             Self::ShipSinking
             | Self::SoundContact(_)
             | Self::SonarEcho { .. }
             | Self::Pinging
             | Self::DepthCharges
+            | Self::Hedgehog
             | Self::EnemyEngaging => SoundMan,
             Self::System { system, destroyed } => {
                 return Some(system_phrase(*system, *destroyed).map_or(ChiefEngineer, |(r, _)| r));
@@ -544,6 +598,10 @@ impl Report {
                 | Self::UnderAttack
                 | Self::EnemyEngaging
                 | Self::AircraftAttacking
+                | Self::FloodingUncontrolled
+                | Self::TorpedoCircling
+                | Self::Hedgehog
+                | Self::Equipment { .. }
         )
     }
 
@@ -552,6 +610,7 @@ impl Report {
     pub fn repeat_seconds(&self) -> u64 {
         match self {
             Self::EnemyEngaging | Self::UnderAttack | Self::SpottedUs | Self::Pinging => 60,
+            Self::StarShell | Self::Hedgehog | Self::FloodingUncontrolled => 30,
             _ => 10,
         }
     }
@@ -638,6 +697,49 @@ impl Report {
             Self::TorpedoImpact => m.text(id::TORPEDO_IMPACT, "Torpedo Impact!").into(),
             Self::TorpedoDud => m.text(id::TORPEDO_DUD, "Torpedo is a dud, sir!").into(),
             Self::TorpedoMissed => m.text(id::TORPEDO_MISSED, "Torpedo missed, sir!").into(),
+            // Our texts: the data has no lines for these.
+            Self::TorpedoPremature => "Torpedo detonated prematurely, sir!".into(),
+            Self::TorpedoUnderKeel => "Detonation under the keel!".into(),
+            Self::TorpedoCircling => "Torpedo running in circles, sir!".into(),
+            Self::StarShell => "Star shell, sir!".into(),
+            Self::GunMode { deck, fire } => {
+                use crate::messages::id as mid;
+                let (sid, fallback) = match (deck, fire) {
+                    (true, true) => (mid::DECK_FIRING_AT_WILL, "Firing at will"),
+                    (true, false) => (mid::DECK_HOLDING_FIRE, "Holding fire"),
+                    (false, true) => (mid::FLAK_FIRING_AT_WILL, "Firing at will"),
+                    (false, false) => (mid::FLAK_HOLDING_FIRE, "Holding fire"),
+                };
+                m.text(sid, fallback).into()
+            }
+            Self::ShallowWaters => m
+                .text(
+                    crate::seabed::SHALLOW_WATERS,
+                    "We've touched the bottom, sir!",
+                )
+                .into(),
+            Self::DepthUnderKeel(d) => m.line(
+                crate::messages::id::DEPTH_UNDER_KEEL,
+                "Depth under keel is %d meters, sir!",
+                &[&d.to_string()],
+            ),
+            Self::Hedgehog => "Splashes close by, sir! Hedgehog!".into(),
+            Self::Equipment { slot, destroyed } => {
+                let (template, fallback) = if destroyed {
+                    (id::NAMED_DESTROYED, "%s destroyed, sir!")
+                } else {
+                    (id::NAMED_DAMAGED, "%s damaged, sir!")
+                };
+                m.line(template, fallback, &[&equipment_name(m, slot)])
+            }
+            Self::EquipmentRepaired(slot) => m.line(
+                id::NAMED_REPAIRED,
+                "%s repaired, sir!",
+                &[&equipment_name(m, slot)],
+            ),
+            Self::FloodingUncontrolled => m
+                .text(id::FLOODING_UNCONTROLLED, "We cannot stop the flooding!!!")
+                .into(),
             Self::TubeReady(t) => m.line(
                 id::TUBE_READY,
                 "Tube %d ready, sir!",
@@ -707,8 +809,12 @@ impl Report {
                 ][usize::from(slot)];
                 m.text(id::FLOODING + u32::from(slot), fallback).into()
             }
+            // The location's name (`636 + id`) where the hull compartment has one, so the
+            // leak and the flooding level of one place read the same (and are said once).
             Self::FloodingIn(z) => {
-                m.line(id::FLOODING_IN, "Flooding in %s, sir!", &[&zone_name(m, z)])
+                let name = opensh_sim::damage::equipment::location_of_hull(usize::from(z))
+                    .map_or_else(|| zone_name(m, z), |c| m.compartment(c).to_string());
+                m.line(id::FLOODING_IN, "Flooding in %s, sir!", &[&name])
             }
             Self::CompartmentDestroyed(z) => m.line(
                 id::NAMED_DESTROYED,
@@ -837,6 +943,18 @@ impl Report {
             Self::System { system, destroyed } => vec![P(system_phrase(system, destroyed)?.1)],
             Self::CriticalDepth => vec![P("We_are_closing_to_critical_depth_sir")],
             Self::TooDeep => vec![P("We_are_diving_too_deep_sir")],
+            Self::GunMode { fire: true, .. } => vec![P("Firing_at_will")],
+            Self::GunMode { fire: false, .. } => vec![P("Holding_fire")],
+            Self::ShallowWaters => vec![P("We_are_in_shallow_waters_sir")],
+            // The navigator has no digit lines: the phrase alone is spoken.
+            Self::DepthUnderKeel(d) => vec![
+                P("Depth_under_keel_is"),
+                Part::Number {
+                    label: None,
+                    digits: d.to_string(),
+                    unit: None,
+                },
+            ],
             Self::AircraftShotDown
             | Self::DeckClearing(_)
             | Self::SonarEcho { .. }
@@ -845,6 +963,14 @@ impl Report {
             | Self::BatteryLow(_)
             | Self::BatteryEmpty
             | Self::BoatDestroyed
+            | Self::TorpedoPremature
+            | Self::TorpedoUnderKeel
+            | Self::TorpedoCircling
+            | Self::StarShell
+            | Self::Hedgehog
+            | Self::Equipment { .. }
+            | Self::EquipmentRepaired(_)
+            | Self::FloodingUncontrolled
             | Self::Refusal(_) => return None,
         };
         Some(Utterance { role, parts })
@@ -931,6 +1057,31 @@ impl Report {
             Self::TorpedoImpact,
             Self::TorpedoDud,
             Self::TorpedoMissed,
+            Self::TorpedoPremature,
+            Self::TorpedoUnderKeel,
+            Self::TorpedoCircling,
+            Self::StarShell,
+            Self::Hedgehog,
+            Self::Equipment {
+                slot: 3,
+                destroyed: false,
+            },
+            Self::Equipment {
+                slot: 3,
+                destroyed: true,
+            },
+            Self::EquipmentRepaired(3),
+            Self::FloodingUncontrolled,
+            Self::GunMode {
+                deck: true,
+                fire: true,
+            },
+            Self::GunMode {
+                deck: false,
+                fire: false,
+            },
+            Self::ShallowWaters,
+            Self::DepthUnderKeel(18),
         ]);
         for kind in [Sighting::Ship, Sighting::Submarine, Sighting::Aircraft] {
             for range in [RangeClass::Short, RangeClass::Medium, RangeClass::Long] {

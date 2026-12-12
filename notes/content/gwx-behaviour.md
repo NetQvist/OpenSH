@@ -1,0 +1,106 @@
+# GWX mod pack: behaviour differences from stock that OpenSH must reproduce
+
+| | |
+|-|-|
+| **Status** | Survey. "Stated" items are documented behaviour; values are checked against the GWX data where the data holds it (the data wins) |
+| **Provenance** | Mod-pack documentation (clean-room rewrite, `gwx/gwx3-legacy/manual`, `gwx/gwx3-legacy/changelog`, `gwx/kc-manual`, `gwx/kc-revised-game-manual`, `gwx/kc-gui-guide`), read 2026-12-12 under ADR 0020 (all fingerprints matching); the mission, ship and aircraft lists and the history chapters were skimmed only. Compared with the GWX data notes (`rules-career.md`, `rules-crew.md`, `rules-realism.md`, `notes/formats/menu-ini.md`). Our own words throughout. |
+| **Files** | `data/Cfg/Main.cfg`, `Basic.cfg`, `GameplaySettings.cfg`, `Sensors.cfg`, `Commands_*.cfg`, the menu layout, unit and campaign files. The KC edition's executable-patch settings (an options selector and its settings file) and its launcher are **not** part of the data set in `assets/gwx`. |
+
+Columns as in `oae-behaviour.md`: **Data**, **OpenSH** (*data*, *profile*, *done*, *partial*,
+*no*), confidence S (stated), I (inferred), D (checked against the data). **Ed.**: L = the GWX 3
+documents (`gwx3-legacy`), KC = the later edition's documents (`kc-*`).
+
+**Which edition is our data?** The KC edition (confirmed by the user, 2026-12-12); its
+interface is laid out on a 1920x1080 canvas (`notes/formats/menu-ini.md`). The GWX 3 manual
+(`gwx3-legacy`) is the older document bundled with it: where the two disagree, the KC documents
+win (after the data). The KC documents describe a set of executable-patch fixes "enabled" in
+that edition (all on except the torpedo failure model); the GWX profile follows them.
+
+## Realism and options
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| Optional mods off by default (16 km atmosphere, light harbour traffic, open hatch, damage effects, integrated orders, regional campaigns) | L | layers a user adds | data (`--mod` layers, ADR 0019) | S |
+| Presets: `[Hard]` gains realistic sinking time; `[Realistic]` without map-update and noise-meter switches | – | `GameplaySettings.cfg` | data | D |
+| Hull integrity hidden at full realism (L); a coloured ring grey 90–100 %, yellow 60–89 %, red below (KC) | L, KC | layout | partial (the ring artwork is data; its colour rule: no) | S |
+| AI lookouts without "night vision"; detection by speed, size, aspect, range, platform stability, crew rating and light | L | `Sensors.cfg`, unit sensors | done in form (the sensor model has these terms) | S |
+
+## Time compression
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| Per-situation caps | L, KC | `Main.cfg [TIME COMPRESSION]` | data | D |
+| Fatigue builds and recovers only at or below the 3D-view cap (×32 by default); none above | L, KC | `Main.cfg 3DRender` | no (follow-up: the simulation does not know the compression; needs a rule for runs above ×32) | S |
+| Fog starting or ending cuts compression above ×16 to ×16; radio messages and the first convoy sighting no longer force ×1; optional Shift+N ×128 minimum | KC | – | no (follow-up) | S |
+
+## Crew and fatigue
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| An "8-hour" fatigue model: about one shift change a day instead of about 16 (stock reaches minimum efficiency about 80 minutes after going on duty) | L, KC | `Basic.cfg [FATIGUE_COEF]` | data | S, D |
+| Rates per compartment surfaced / submerged: torpedo rooms 0.045 / 0.045, quarters −0.0000003, radio and control room 0.01 / 0.01, bridge 0.01, diesels 0.01 / 0.00075, motors 0.00075 / 0.01, guns 0.05, damage control 0.02 / 0.02 | L, KC | the same values in `[FATIGUE_COEF]` | data | S, D |
+| Awards raise resilience; the German Cross in Gold makes a man immune to fatigue; the Knight's Cross raises his compartment's efficiency | KC | – | no (follow-up) | S |
+| The idle engine room serves as rest space | L, KC | – | no | S |
+
+The stock statement (minimum efficiency after about 80 minutes on duty) bears on OpenSH's guessed
+time unit of the fatigue rates (per hour, `simulation.md` Crew); it is about stock, so observation
+of the original decides (`documentation/open-values.md`).
+
+## Air, battery
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| Oxygen model: 21 % falling to 17 % in about 5–7 h submerged, then bottled oxygen (about 30–100 h, never refilled at sea); consumption by crew, repairs, flooding work, reloading, less silent; the CO2 gauge shows the bottled supply; the edition ships the duration factors at 2.0 and 2.5 | KC | – | no (follow-up: air model) | S |
+| Batteries drain fully and the boat stops | KC | – | done (OpenSH's battery runs down to empty; the stock residue is not modelled) | S |
+
+## Repair and damage
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| Equipment repair times × 60; flooding and compartment work unchanged; estimates in 1 h steps | KC | – | **profile** `[REPAIR] EquipmentFactor=60` | S |
+| Ships ramming the player's boat do 8× hull damage | KC | – | no (follow-up) | S |
+| Deck-gun hits do about half the damage; only hits at or below the waterline flood | L | zone and gun data | data in part | S |
+| Near depth charges move the boat up or down; heavy seas slow the boat | L | – | partial (wave drag) | S |
+| Player silent running at 2 kt; VIIC snorkel depth 12 m | L | unit cfgs | data | S |
+
+## Detection
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| Officers' range reports rounded (as OAE) | KC | – | no (follow-up) | S |
+| Visibility report instead of the stealth meter, hidden below about 13 m | KC | layout | no | S |
+| Radar comes back on after high waves; off after loading | KC | – | no | S |
+| Radar warning receivers on the snorkel (from October 1944 about 7.5 km; Type XXI from January 1945 about 9.5 km) | L, KC | equipment data | data (equipment dates) | S |
+| Leigh lights on patrol aircraft from the start of the war; aircraft drop depth charges | L | aircraft data | data | S |
+
+## Torpedoes
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| Failure model as OAE (wind/4 and 0.4 × wind depths, 98 %, period rates 25/15, 10/10, 3/2 %, failed runs at 25 m), **optional and off by default** | KC | – | profile keys exist, off in `gwx.ini` (commented values for a user override) | S |
+| Internal reloads stop in a storm unless below 16 m | KC | – | **profile** `StormReloadWind=15`, `StormReloadDepth=16` | S |
+| External reloads barred in bad weather, slow speed, no diving, 4–13 min interruption | KC | – | no | S |
+| Pistol change applies to the whole salvo | KC | – | done | S |
+| Loadouts (Type II 5, IXB 22, external reserves G7a) and availability dates | L | `Basic.cfg`, upgrade data | data | S |
+| Torpedo ranges and speeds | L, KC | torpedo data | data (the documents disagree with each other; the data decides) | S |
+
+## Weather
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| Weather changes more often (L); storms and fog cannot persist beyond 5 and 3 periods, the weather timer starts at a random point (KC) | L, KC | – | no (OpenSH uses the mission weather; campaign weather: follow-up) | S |
+
+## Renown and campaign
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| Renown only for sinking enemy ships and aircraft; penalties for friendly and neutral kills; no patrol-area or return-to-base renown; lower rank thresholds; 20 days in base | L, KC | `Basic.cfg [RENOWN]`, `[PROMOTIONS]` (`rules-career.md`) | data | S, D |
+| Career start 1 August 1939; new flotillas and bases by date | L | `Flotilla.cfg`, campaign files | data | S |
+| Longer boat ranges (+25 %, Type II +33 %) | L, KC | unit cfgs | data | S |
+| Engine upgrades give no speed | L | upgrade data | data | S |
+| Wolfpack contact reports, headquarters replies, patrol-grid change, abandon / surrender, U-tanker resupply, "smoke on the horizon" | KC | – | no (follow-ups) | S |
+
+## Interface and keys
+| Behaviour | Ed. | Data | OpenSH | Conf. |
+|---|---|---|---|---|
+| Systems panel, extra dials, attack disc, night lighting | KC | layout | data (layout) | S |
+| Keys: Shift+R radar, Ctrl+Enter fires (Enter no longer does), Shift+N, ... | L, KC | `Commands_*.cfg` | no (OpenSH keys are fixed; follow-up: read the command files) | S |
+
+## Where the documents disagree
+- Periscope magnification: GWX 3 says up to 10×, KC 1.5× and 6×. The data's camera library decides
+  (`read_optics`).
+- Torpedo ranges (GWX 3 14 / 8 / 5 km for the steam torpedo, KC 12.5 / 7.5 / 5 km): the data
+  decides.
+- Default boats by flotilla and year: the tables differ; the data (`Flotilla.cfg`) decides.
+- Time-compression advice (×64 vs ×256 near patrols): advice only.

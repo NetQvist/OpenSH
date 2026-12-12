@@ -13,7 +13,8 @@
 //! | [`config`] | The user settings file |
 //! | [`menu`] | The front end: the original's menus, mission launch, `--menu-script` |
 //! | [`loading`] | The loading screen |
-//! | [`session`] | Data roots, scenario loading, mission info, the scripted tick loop |
+//! | [`session`] | Data roots and mod layers, scenario loading, mission info, the scripted tick loop |
+//! | [`profile`] | The data set's profile: time-compression limits, the optics from the camera library |
 //! | [`sim_thread`] | The simulation thread: pacing, time compression, snapshots |
 //! | [`controls`] | Player actions → simulation commands, fire control, key list |
 //! | [`script`] | The `--script` order syntax |
@@ -22,6 +23,7 @@
 //! | [`messages`] | Officer message strings from the data |
 //! | [`game_hud`] | The original's HUD and station pages bound to the game (the default) |
 //! | [`hud`] | The interim text HUD and help drawn with the overlay canvas (`--overlay-hud`) |
+//! | [`interior`] | The boat's rooms: the station's room and eye point, mouse look, the gauges from the boat |
 //! | [`view`] | External, bridge, periscope and UZO cameras (camera-relative `f64` origin) |
 //! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |
 //! | [`tdc_panel`] | Attack-station notepad, actions → TDC commands, the TDC panel with per-tube solutions |
@@ -34,8 +36,9 @@
 //! | [`guns_ui`] | The gun stations: orders, the gun page, gun messages |
 //! | [`crew_ui`] | Crew and damage screen (F7) |
 //! | [`sea`] | Sea state from the weather, wave grids (worker thread), cosmetic wave motion |
+//! | [`seabed`] | The world relief as the simulation's sea floor; the officers' line for a contact |
 //! | [`sky`] | Sun and sky from the mission date, time and place |
-//! | [`map`] | Navigation map (F5) and attack map (F6); [`map_course`] the navigator, [`map_tools`] the plotting tools, [`map_view`] map geometry, [`map_terrain`] the chart, [`map_draw`] the 2D raster |
+//! | [`map`] | Navigation map (F5) and attack map (F6); [`map_course`] the navigator, [`map_tools`] the plotting tools, [`map_view`] map geometry, [`map_terrain`] the chart, [`map_grid`] the naval grid and graticule, [`map_contacts`] the crew's contacts, [`map_style`] `Maps.cfg` and the map art, [`map_font`] the bitmap fonts, [`map_draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music; [`sound_map`] what plays when, [`unit_sounds`] a model's sound sources, [`speech`] the crew's reports as text and voice, [`music`] the music situation |
 //! | [`window`] | Window mode (winit): menus, loading screen, game |
@@ -54,12 +57,17 @@ pub mod game_hud;
 pub mod guns_ui;
 pub mod headless;
 pub mod hud;
+pub mod interior;
 pub mod interp;
 pub mod land;
 pub mod loading;
 pub mod map;
+pub mod map_contacts;
 pub mod map_course;
 pub mod map_draw;
+pub mod map_font;
+pub mod map_grid;
+pub mod map_style;
 pub mod map_terrain;
 pub mod map_tools;
 pub mod map_view;
@@ -67,9 +75,11 @@ pub mod menu;
 pub mod messages;
 pub mod music;
 pub mod periscope;
+pub mod profile;
 pub mod recognition_ui;
 pub mod script;
 pub mod sea;
+pub mod seabed;
 pub mod session;
 pub mod sim_thread;
 pub mod sinking;

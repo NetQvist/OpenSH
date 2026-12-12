@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Container and records Confirmed (parsed); meanings Likely or Unknown as marked; the main views and the needle motion Confirmed against observation |
-| **Provenance** | Byte inspection of `data/Interior/*/` and `data/Library/Cameras.dat` in `assets/{stock,oae,gwx}` through the OpenSH parsers (survey test `real_interior_survey`, 2026-12-12); renders of every room compared with screenshots of the command room (forward view, second spot) and the radio room observed by an agent playing the original stock game (2026-12-12), and with `notes/observed/interior.md`. No community documentation. |
+| **Provenance** | Byte inspection of `data/Interior/*/` and `data/Library/Cameras.dat` in `assets/{stock,oae,gwx}` through the OpenSH parsers (survey tests `real_interior_survey`, `real_interior_light_map_uvs`, 2026-12-12); renders of every room compared with screenshots of the command room (forward view, second spot) and the radio room observed by an agent playing the original stock game (2026-12-12), and with `notes/observed/interior.md`. No community documentation. |
 | **Files** | `data/Interior/<folder><type>/<folder><type>_{CR,CT,RR}.{dat,sim,cam}` (+ `.dsd` for CR) for types 2, 7, 9, 21; `data/Library/Cameras.dat`. Catalogue: [interior-and-crew.md](../content/interior-and-crew.md). |
 | **OpenSH parser** | `opensh-assets::interior` (loading), `opensh-render::interior` (drawing) |
 
@@ -48,6 +48,25 @@ Texture flags (dat.md): bit 0 = the texture has alpha; bits 8–11 a blend field
 (`Geamuri_M`, `BRk_GLASS`) has `0x8539` (alpha, field 5), halos `0x891D` (field 9); light-mapped
 opaque walls `0x821C` (field 2). OpenSH blends fields 5 and 9 when the texture has alpha
 (Likely).
+
+Light maps are atlases: `LM04` (shared by the walls, fittings and the hanging food) is a
+mosaic of small baked patches on black, and each mesh's channel-2 UVs pick one patch (the
+stock type-7 sausages use about 3×2 texels of the 256×256 map). Some meshes have a light-mapped
+material but no UV channel matching the map's (survey test `real_interior_light_map_uvs`,
+2026-12-12; Confirmed from the bytes):
+
+| Set | Rooms and parts without the map's channel |
+|-----|-------------------------------------------|
+| Stock | every CT (8 submeshes, the `druck_DECK` gauges), the RR of types 7, 9, 21 (3, the cipher machine's rotors `dr7_lm1`), type-9 CR (13: clock, telegraph and depth-gauge parts, `m1`/`m2`; three of them carry only channel 4), type-21 CR (2, the telegraph handles) |
+| OAE | as stock, plus the type-7 CR's 31 added hanging food parts `salam_intreg_V01..` (material `food_lm4`) and a few added fittings (38 submeshes in that room) |
+| GWX | as stock, plus added fittings in the type-7 CR (a hatch handle, a gauge bezel, needles; 13 submeshes) and a crate in the type-2 CR |
+
+Sampling the atlas with the base UVs instead spreads dozens of unrelated patches over the
+part: dark noise with bright specks (the OAE food in OpenSH before the fix, 2026-12-12).
+OpenSH lights such parts with the material's mean light-map level where the file's other
+meshes place it (the stock-placed `food_lm4` food: about 0.14 linear), else the map's mean over
+its lit texels; most of them are moving needles and handles anyway. What the original does
+with them is Unknown.
 
 The mods' rooms add helper meshes that are not drawn: `Dummy_Pick_*`, `Proxy_*` (untextured
 pure green, material `normal`).

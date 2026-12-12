@@ -292,8 +292,36 @@ fn roll_percent(seed: u64, tick: Tick, unit: UnitId, waypoint: usize) -> u8 {
     (z % 100) as u8
 }
 
+/// The course a unit's lookouts turn it to: combing the nearest torpedo wake they see
+/// heading for the hull (`weapons::wake`), if any.
+fn evasion(state: &SimState, id: UnitId) -> Option<f64> {
+    let heading = state.bodies.get(id.index())?.heading;
+    crate::weapons::wake::sighted_torpedoes(state, id)
+        .into_iter()
+        .find(|w| w.threat)
+        .map(|w| crate::weapons::wake::comb_course(heading, w.heading))
+}
+
 /// Appends the orders AI-controlled units give this tick.
 pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<SimEvent>) {
+    // Torpedo wakes seen heading for a hull: that ship combs the track (only while a
+    // torpedo runs at all, so the check costs nothing otherwise).
+    let torpedoes = state
+        .units
+        .iter()
+        .any(|u| u.alive && u.kind == crate::state::UnitKind::Torpedo);
+    let evasions: Vec<Option<f64>> = if torpedoes {
+        (0..state.ai.rows.len())
+            .map(|i| {
+                let id = UnitId(i as u32);
+                (state.ai.rows[i].is_some() && state.units.get(i).is_some_and(|u| !u.player))
+                    .then(|| evasion(state, id))
+                    .flatten()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let SimState {
         tick,
         seed,
@@ -321,7 +349,8 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
             h.suspended = true;
             continue;
         }
-        steer(h, id, *tick, *seed, body, orders);
+        let evade = evasions.get(index).copied().flatten();
+        steer(h, id, *tick, *seed, body, evade, orders);
     }
 }
 
@@ -331,6 +360,7 @@ fn steer(
     tick: Tick,
     seed: u64,
     body: &Body,
+    evade: Option<f64>,
     orders: &mut Vec<Order>,
 ) {
     let (position, heading) = (body.position, body.heading);
@@ -394,6 +424,9 @@ fn steer(
     } else {
         *h.hold_course.get_or_insert(heading)
     };
+    // Combing a torpedo track overrides the route until the wake has passed; the route's
+    // course is ordered again afterwards (it differs from the last one ordered).
+    let course = evade.unwrap_or(course);
     if h.last_course
         .is_none_or(|c| angle_diff(course, c).abs() > COURSE_EPSILON)
     {

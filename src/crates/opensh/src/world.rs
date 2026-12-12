@@ -1,6 +1,8 @@
 //! What is drawn: one uploaded model per distinct unit model (loaded once, with equipment
-//! for the mission date), one instance per unit at its pose with its propellers turning, a
-//! placeholder for torpedoes and sinking depth charges, and (debug only) surface markers over
+//! for the mission date), one instance per unit at its pose with its propellers turning,
+//! the weapons' own models from the library ([`weapons`]: running torpedoes with their
+//! screws turning, sinking depth charges and hedgehog bombs, falling aircraft stores; a
+//! placeholder only where a model fails to load), and (debug only) surface markers over
 //! submerged torpedoes and boats. The sea itself is the renderer's ocean pass (`crate::sea`).
 //!
 //! Ship models also carry their hidden hull halves (`opensh_app::sinking::load_halves`): a
@@ -38,6 +40,10 @@ use crate::sea::SeaGrids;
 use crate::sinking::{ShipsBuffers, SinkModel};
 use crate::view::ViewFrame;
 
+pub mod weapons;
+
+pub use weapons::{WeaponKind, WeaponPose, weapon_poses};
+
 /// Torpedo placeholder half extents (metres): about 7 m long, 0.53 m across.
 pub const TORPEDO_HALF: Vec3 = Vec3::new(0.27, 0.27, 3.6);
 /// Placeholder for a unit whose model failed to load.
@@ -61,6 +67,9 @@ pub const SHIP_RPM_PER_KNOT: f64 = 8.0;
 /// Propeller turns per second of a flying aircraft. *Guess* (the era's propellers turned
 /// about 1,200-1,500 rpm behind the reduction gear; the data gives none).
 pub const AIRCRAFT_PROP_TURNS: f64 = 22.0;
+/// Shaft turns per minute per knot of a running torpedo. *Guess* (about 1,500 rpm at
+/// 44 kn; the data gives no shaft speed).
+pub const TORPEDO_RPM_PER_KNOT: f64 = 34.0;
 
 /// Rotation of a unit pose: heading about +Y (compass sense), then pitch (bow up) and roll
 /// (starboard down) about the unit's own axes.
@@ -290,18 +299,32 @@ pub fn propeller_axes(model: &Model) -> Vec<PropellerAxis> {
     out
 }
 
-/// Propeller parts of a model ([`propeller_axes`]) with their scene instances.
-fn propellers(model: &Model, parts: &[Range<usize>]) -> Vec<Propeller> {
+/// Propeller parts of a model ([`propeller_axes`]) with their scene instances. With
+/// `contra` (a torpedo's two screws on one shaft) both turn about the body's axis: model Z
+/// through the centre of the model's bounds across (the torpedo screws' node origins lie
+/// off the shaft, `notes/content/weapon-models.md`), at the screw's own bounds' centre
+/// along; a screw whose node name ends in `2` (`…_propeller02`) turns the other way.
+fn propellers(model: &Model, parts: &[Range<usize>], contra: bool) -> Vec<Propeller> {
     let mut out = Vec::new();
+    let body = model
+        .bounds()
+        .map_or(Vec3::ZERO, |(lo, hi)| 0.5 * (lo + hi));
     for a in propeller_axes(model) {
+        let (hub, axis, sense) = if contra {
+            let second = model.nodes[a.node].name.trim_end().ends_with('2');
+            let hub = Vec3::new(body.x, body.y, a.bounds_centre.z);
+            (hub, Vec3::Z, if second { -1.0 } else { 1.0 })
+        } else {
+            (a.hub, a.axis, a.sense)
+        };
         for (p, range) in model.parts.iter().zip(parts) {
             if model.is_descendant(p.node, a.node) && !range.is_empty() {
                 out.push(Propeller {
                     instances: range.clone(),
-                    hub: a.hub,
-                    axis: a.axis,
+                    hub,
+                    axis,
                     radius: a.radius,
-                    sense: a.sense,
+                    sense,
                 });
             }
         }
@@ -372,7 +395,7 @@ impl PropellerPhases {
         let rpm_per_knot = match unit.kind {
             UnitKind::Submarine => SUB_RPM_PER_KNOT,
             UnitKind::Ship => SHIP_RPM_PER_KNOT,
-            UnitKind::Torpedo => 0.0,
+            UnitKind::Torpedo => TORPEDO_RPM_PER_KNOT,
             UnitKind::Aircraft => {
                 return if unit.alive { AIRCRAFT_PROP_TURNS } else { 0.0 };
             }
@@ -428,8 +451,8 @@ pub struct DrawOptions<'a> {
     pub markers: bool,
     /// Propeller angles.
     pub propellers: &'a PropellerPhases,
-    /// Depth charges sinking in the water (mission frame).
-    pub depth_charges: &'a [DVec3],
+    /// Weapons outside the unit table: charges sinking, stores falling ([`weapon_poses`]).
+    pub weapons: &'a [WeaponPose<'a>],
     /// Damaged and sinking ships (broken ones show their halves).
     pub ships: Option<&'a ShipsBuffers>,
     /// Debris pieces (render frame), lifted onto the waves of the sea.
@@ -441,6 +464,8 @@ pub struct DrawOptions<'a> {
 pub struct World {
     /// Model per `.dat` path; `None` when loading failed (the placeholder is drawn).
     models: HashMap<String, Option<LoadedModel>>,
+    /// Weapon models by [`torpedo_key`] / [`weapon_key`]; `None` when loading failed.
+    weapons: HashMap<String, Option<LoadedModel>>,
     torpedo: UploadedScene,
     fallback: UploadedScene,
     depth_charge: UploadedScene,
@@ -487,7 +512,7 @@ fn load_model(
     let mut importer = SceneImporter::new();
     let placed = importer.add_model(&model, Mat4::IDENTITY);
     let shape = HullShape::of(&model);
-    let props = propellers(&model, &placed.parts);
+    let props = propellers(&model, &placed.parts, false);
     let mut roles = Vec::new();
     let mut sink = SinkModel {
         break_z: shape.centre.z,
@@ -545,6 +570,54 @@ fn load_model(
     })
 }
 
+/// Builds a weapon model cut out of its library ([`weapons`]) as a render scene with its
+/// shape and propellers (a torpedo's two screws turn against each other).
+fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltModel {
+    let mut importer = SceneImporter::new();
+    let placed = importer.add_model(model, Mat4::IDENTITY);
+    let shape = HullShape::of(model);
+    let props = propellers(model, &placed.parts, true);
+    tracing::info!(
+        "loaded {label}: {} parts, {} triangles, {} propeller part(s), length {:.2} m in {:.2?}",
+        model.parts.len(),
+        model.triangle_count(),
+        props.len(),
+        shape.length,
+        start.elapsed()
+    );
+    BuiltModel {
+        scene: importer.finish(),
+        sink: SinkModel {
+            break_z: shape.centre.z,
+            has_halves: false,
+        },
+        shape,
+        propellers: props,
+        roles: Vec::new(),
+    }
+}
+
+/// Uploads a built model.
+fn upload(renderer: &mut Renderer, m: BuiltModel) -> Result<LoadedModel> {
+    Ok(LoadedModel {
+        scene: renderer.upload_scene(&m.scene)?,
+        shape: m.shape,
+        propellers: m.propellers,
+        roles: m.roles,
+        sink: m.sink,
+    })
+}
+
+/// The weapon-model key of a torpedo unit (its library file and class).
+fn torpedo_key(unit: &UnitView) -> String {
+    format!("torpedo:{}#{}", unit.model, unit.class)
+}
+
+/// The weapon-model key of a charge or store.
+fn weapon_key(name: &str) -> String {
+    format!("store:{}", name.to_ascii_lowercase())
+}
+
 fn push_scene(out: &mut Vec<DrawInstance>, scene: &UploadedScene, transform: Mat4) {
     out.extend(scene.instances.iter().map(|i| DrawInstance {
         transform: transform * i.transform,
@@ -585,6 +658,31 @@ fn push_model(
     }
 }
 
+/// [`push_model`] with the model's propellers turned to shaft angle `angle`; a ship broken
+/// in two (`ship`) keeps its screws still at the whole-ship pose.
+fn push_spinning(
+    out: &mut Vec<DrawInstance>,
+    m: &LoadedModel,
+    transform: Mat4,
+    ship: Option<&crate::sinking::ShipEntry>,
+    angle: f32,
+) {
+    let first = out.len();
+    push_model(out, m, transform, ship);
+    if ship.is_some_and(|s| s.broken()) {
+        return;
+    }
+    for p in &m.propellers {
+        // Turn about the hub around the shaft.
+        let spin = propeller_spin(p.hub, p.axis, angle * p.sense);
+        for i in p.instances.clone() {
+            if let (Some(d), Some(rest)) = (out.get_mut(first + i), m.scene.instances.get(i)) {
+                d.transform = transform * spin * rest.transform;
+            }
+        }
+    }
+}
+
 impl World {
     /// Uploads the placeholders and markers. `date` (`YYYYMMDD`) selects unit equipment.
     pub fn new(renderer: &mut Renderer, date: u32) -> Result<Self> {
@@ -593,6 +691,7 @@ impl World {
         };
         Ok(Self {
             models: HashMap::new(),
+            weapons: HashMap::new(),
             torpedo: up(
                 "torpedo placeholder",
                 TORPEDO_HALF,
@@ -628,25 +727,27 @@ impl World {
         })
     }
 
-    /// Loads and uploads every model of `units` not loaded yet (torpedoes use the
-    /// placeholder). Failures are logged once and drawn as a placeholder.
+    /// Loads and uploads every model of `units` not loaded yet (a torpedo: its class's
+    /// library model, [`weapons::torpedo_model`]). Failures are logged once and drawn as a
+    /// placeholder.
     pub fn prepare(&mut self, renderer: &mut Renderer, vfs: &Vfs, units: &[UnitView]) {
         for u in units {
             if self.is_prepared(u) {
                 continue;
             }
+            if u.kind == UnitKind::Torpedo {
+                let start = Instant::now();
+                let label = format!("torpedo {}", u.class);
+                let loaded = weapons::torpedo_model(vfs, &mut self.cache, &u.model, &u.class)
+                    .and_then(|m| upload(renderer, build_weapon(&m, &label, start)));
+                self.insert_weapon(torpedo_key(u), &label, loaded);
+                continue;
+            }
             if u.kind == UnitKind::Ship && self.debris.is_none() {
                 self.load_debris(renderer, vfs);
             }
-            let loaded = load_model(vfs, &mut self.cache, &u.model, &self.options).and_then(|m| {
-                Ok(LoadedModel {
-                    scene: renderer.upload_scene(&m.scene)?,
-                    shape: m.shape,
-                    propellers: m.propellers,
-                    roles: m.roles,
-                    sink: m.sink,
-                })
-            });
+            let loaded = load_model(vfs, &mut self.cache, &u.model, &self.options)
+                .and_then(|m| upload(renderer, m));
             let entry = match loaded {
                 Ok(m) => Some(m),
                 Err(e) => {
@@ -660,6 +761,45 @@ impl World {
         if !missing.is_empty() {
             tracing::debug!("missing textures: {missing:?}");
         }
+    }
+
+    /// Loads and uploads the model of every charge and store in `weapons` not tried yet
+    /// ([`weapons::weapon_model`]); failures are logged once (drums then use the
+    /// placeholder, bombs the combat pass's streak).
+    pub fn prepare_weapons(&mut self, renderer: &mut Renderer, vfs: &Vfs, weapons: &[WeaponPose]) {
+        for w in weapons {
+            let key = weapon_key(w.name);
+            if self.weapons.contains_key(&key) {
+                continue;
+            }
+            let start = Instant::now();
+            let label = format!("weapon {}", w.name);
+            let loaded = weapons::weapon_model(vfs, &mut self.cache, w.kind, w.name)
+                .and_then(|m| upload(renderer, build_weapon(&m, &label, start)));
+            self.insert_weapon(key, &label, loaded);
+        }
+    }
+
+    fn insert_weapon(&mut self, key: String, label: &str, loaded: Result<LoadedModel>) {
+        let entry = match loaded {
+            Ok(m) => Some(m),
+            Err(e) => {
+                tracing::warn!("{label}: {e:#}; drawing a placeholder");
+                None
+            }
+        };
+        self.weapons.insert(key, entry);
+    }
+
+    /// True when the charge or store `name` is drawn with its model (loaded by
+    /// [`World::prepare_weapons`]).
+    pub fn weapon_modelled(&self, name: &str) -> bool {
+        matches!(self.weapons.get(&weapon_key(name)), Some(Some(_)))
+    }
+
+    /// Weapon models loaded successfully (torpedo classes, charges, stores).
+    pub fn weapon_model_count(&self) -> usize {
+        self.weapons.values().filter(|m| m.is_some()).count()
     }
 
     /// Loads the debris library's pieces and the data's particle sprites (once).
@@ -693,10 +833,13 @@ impl World {
     /// True when `unit` needs no model loading (loaded or failed before, or drawn without
     /// a model); the loading screen prepares the others one by one.
     pub fn is_prepared(&self, unit: &UnitView) -> bool {
-        unit.kind == UnitKind::Torpedo
-            || unit.removed
+        unit.removed
             || unit.model.is_empty()
-            || self.models.contains_key(&unit.model)
+            || if unit.kind == UnitKind::Torpedo {
+                !unit.alive || self.weapons.contains_key(&torpedo_key(unit))
+            } else {
+                self.models.contains_key(&unit.model)
+            }
     }
 
     /// Distinct models of `units` still to load.
@@ -713,7 +856,12 @@ impl World {
 
     /// Frees everything this world uploaded (a mission ends).
     pub fn release(self, renderer: &mut Renderer) {
-        for m in self.models.into_values().flatten() {
+        for m in self
+            .models
+            .into_values()
+            .chain(self.weapons.into_values())
+            .flatten()
+        {
             renderer.release_scene(m.scene);
         }
         for d in self.debris.into_iter().flatten() {
@@ -738,7 +886,10 @@ impl World {
     /// The hull shape of a unit: its model's, or the placeholder's.
     pub fn shape(&self, unit: &UnitView) -> HullShape {
         match unit.kind {
-            UnitKind::Torpedo => HullShape::from_half_extents(TORPEDO_HALF),
+            UnitKind::Torpedo => match self.weapons.get(&torpedo_key(unit)) {
+                Some(Some(m)) => m.shape.clone(),
+                _ => HullShape::from_half_extents(TORPEDO_HALF),
+            },
             _ => match self.models.get(&unit.model) {
                 Some(Some(m)) => m.shape.clone(),
                 _ => HullShape::from_half_extents(FALLBACK_HALF),
@@ -845,8 +996,8 @@ impl World {
     }
 
     /// The draw list for a frame: every unit of `units` at its pose in `poses` (live
-    /// torpedoes only; ships stay as wrecks) with its propellers at their angle, the sinking
-    /// depth charges, and with `options.markers` a marker pole standing on the waves of
+    /// torpedoes only; ships stay as wrecks) with its propellers at their angle, the
+    /// charges and stores of `options.weapons` with their models, and with `options.markers` a marker pole standing on the waves of
     /// `sea` (flat sea level without) over every running torpedo and every live submarine
     /// deeper than [`MARKER_DEPTH`].
     pub fn draw_list(
@@ -868,29 +1019,17 @@ impl World {
                 continue;
             }
             let transform = pose_transform(pose, frame.origin);
+            let angle = options.propellers.angle(unit.id);
             match unit.kind {
                 UnitKind::Torpedo if !unit.alive => continue,
-                UnitKind::Torpedo => push_scene(out, &self.torpedo, transform),
+                UnitKind::Torpedo => match self.weapons.get(&torpedo_key(unit)) {
+                    Some(Some(m)) => push_spinning(out, m, transform, None, angle),
+                    _ => push_scene(out, &self.torpedo, transform),
+                },
                 _ => match self.models.get(&unit.model) {
                     Some(Some(m)) => {
                         let ship = options.ships.and_then(|s| s.get(unit.id));
-                        let first = out.len();
-                        push_model(out, m, transform, ship);
-                        // Propellers keep the whole-ship pose (a broken ship's screws stop).
-                        if ship.is_none_or(|s| !s.broken()) {
-                            let angle = options.propellers.angle(unit.id);
-                            for p in &m.propellers {
-                                // Turn about the hub around the shaft.
-                                let spin = propeller_spin(p.hub, p.axis, angle * p.sense);
-                                for i in p.instances.clone() {
-                                    if let (Some(d), Some(rest)) =
-                                        (out.get_mut(first + i), m.scene.instances.get(i))
-                                    {
-                                        d.transform = transform * spin * rest.transform;
-                                    }
-                                }
-                            }
-                        }
+                        push_spinning(out, m, transform, ship, angle);
                     }
                     _ => push_scene(out, &self.fallback, transform),
                 },
@@ -924,12 +1063,17 @@ impl World {
                 );
             }
         }
-        for &p in options.depth_charges {
-            push_scene(
-                out,
-                &self.depth_charge,
-                Mat4::from_translation((p - frame.origin).as_vec3()),
+        for w in options.weapons {
+            let transform = Mat4::from_rotation_translation(
+                w.rotation(),
+                (w.position - frame.origin).as_vec3(),
             );
+            match self.weapons.get(&weapon_key(w.name)) {
+                Some(Some(m)) => push_scene(out, &m.scene, transform),
+                _ if w.kind == WeaponKind::Drum => push_scene(out, &self.depth_charge, transform),
+                // Bombs without a model are the combat pass's streaks.
+                _ => {}
+            }
         }
         let debris = self.debris.as_deref().unwrap_or(&[]);
         for piece in options.debris {
@@ -1009,6 +1153,82 @@ mod tests {
             "NSS_Uboat21_PROPELLER R"
         )));
         assert!(!is_propeller_node("aud_propeller_ub7c"));
+    }
+
+    #[test]
+    fn torpedo_screws_counter_rotate_about_the_body_axis() {
+        use opensh_assets::{MeshAsset, ModelNode, Part};
+        use std::sync::Arc;
+        // A body along Z and two screws aft whose node origins lie off the shaft (as the
+        // data's torpedo screws): the vertices sit on the shaft in model space.
+        let shift = Vec3::new(-0.09, 0.09, 0.13);
+        let disc = |z: f32| {
+            let c = Vec3::new(0.0, 0.0, z) - shift;
+            Arc::new(MeshAsset {
+                positions: vec![
+                    c + Vec3::X * 0.2,
+                    c - Vec3::X * 0.2,
+                    c + Vec3::Y * 0.2,
+                    c - Vec3::Y * 0.2,
+                ],
+                bounds: (c - Vec3::new(0.2, 0.2, 0.0), c + Vec3::new(0.2, 0.2, 0.0)),
+                ..MeshAsset::default()
+            })
+        };
+        let body = Arc::new(MeshAsset {
+            positions: vec![Vec3::new(-0.27, -0.27, -3.5), Vec3::new(0.27, 0.27, 3.3)],
+            bounds: (Vec3::new(-0.27, -0.27, -3.5), Vec3::new(0.27, 0.27, 3.3)),
+            ..MeshAsset::default()
+        });
+        let off = Mat4::from_translation(shift);
+        let node = |name: &str, parent| ModelNode {
+            name: name.into(),
+            parent,
+            local: if parent.is_some() {
+                off
+            } else {
+                Mat4::IDENTITY
+            },
+        };
+        let part = |name: &str, node, mesh: Arc<MeshAsset>, t| Part {
+            name: name.into(),
+            node,
+            transform: t,
+            mesh,
+        };
+        let model = Model {
+            nodes: vec![
+                node("T_Torpedo_X", None),
+                node("T-X_propeller01", Some(0)),
+                node("T-X_propeller02", Some(0)),
+            ],
+            parts: vec![
+                part("T_Torpedo_X", 0, body, Mat4::IDENTITY),
+                part("T-X_propeller01", 1, disc(3.47), off),
+                part("T-X_propeller02", 2, disc(3.40), off),
+            ],
+            ..Model::default()
+        };
+        let parts = [0..1, 1..2, 2..3];
+        let props = propellers(&model, &parts, true);
+        assert_eq!(props.len(), 2);
+        assert_eq!((props[0].sense, props[1].sense), (1.0, -1.0));
+        for p in &props {
+            assert_eq!(p.axis, Vec3::Z);
+            // On the body's axis (the bounds' centre across), not at the node origin.
+            assert!(p.hub.truncate().length() < 1e-5, "{}", p.hub);
+            assert!(p.hub.z > 3.3 && p.hub.z < 3.6, "{}", p.hub);
+        }
+        // Without `contra` (boats and ships) the node gives the hub and both turn alike.
+        let plain = propellers(&model, &parts, false);
+        assert_eq!((plain[0].sense, plain[1].sense), (1.0, 1.0));
+        // A running torpedo's screws turn.
+        let u = UnitView {
+            kind: UnitKind::Torpedo,
+            speed: 15.0,
+            ..UnitView::default()
+        };
+        assert!(PropellerPhases::turns_per_second(&u) > 10.0);
     }
 
     #[test]

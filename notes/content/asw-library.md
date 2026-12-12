@@ -43,6 +43,9 @@ The launcher is a gun-library entry (`wpn_Hedgehog`, stock and GWX alike): `ammo
 names the bomb and gives `launches` 10; `max_range` 172 m, `diameter` 61 m (the ring the
 bombs land on), `reload_time` 180 s.
 
+The charges' own root nodes carry no geometry; what is drawn for them, the hedgehog bomb
+and the aircraft stores: `weapon-models.md`.
+
 ## Launchers
 
 `wpn_DCRack` (stern rack) and `wpn_KGun` (thrower; `ranges` = throw distances m,

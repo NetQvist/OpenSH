@@ -152,15 +152,29 @@ nothing: in OAE the bay's air cover comes from its layers' own air groups.
 
 - `flotilla::FlotillaTable` reads `data/Cfg/Flotilla.cfg`: bases with their months,
   dated entries (start boat, renown, monthly grid pools, torpedo supply).
-  `Flotilla::patrol_grid(t, patrol, seed)` gives the first grid of the pool's first row
-  for patrol 1 (as observed: the first stock patrol goes to AN47). Later patrols pick, with
-  a seed, among the month's grids that `grid` can place.
+  `Flotilla::patrol_grid(t, patrol, seed)` draws patrol 1's grid, with a seed, among the
+  placeable grids of the pool's first row (observed: two new 1939 careers of the 1st
+  Flotilla got AN47 and AN16, the row's first and last value; `notes/observed/career.md`).
+  Later patrols draw among all the month's grids that `grid` can place (ours). A new
+  career from the menus takes the grid the orders page showed (the menus draw it,
+  `CareerStart::draw_grid`).
+- `career::load_berths` reads the naval bases (`Type` 407) of the land layer
+  `Campaign_LND.mis`; `CareerData::berth(base_name)` is the German one of the base's name.
+  A career patrol starts there, in harbour, stopped, with the unit's heading (observed: the
+  first patrol starts at a quay in Wilhelmshaven); without one, at the base's departure
+  point. The departure point stays where the patrol leaves and ends: the end of patrol is
+  measured from it (stock Wilhelmshaven: the naval base lies about 8.6 km from it).
 - `grid::GridSquare` turns a naval grid name (`AN47`, `CA5432`, and the mods' named seas)
-  into a latitude/longitude box. No data file gives the squares' positions. The bands are
-  our model: they are fitted to anchors (the map at Wilhelmshaven shows AN93..AN98;
-  history: AN18 east of Scotland, BF off Biscay, CA off New York). A square is 8.1° of
-  latitude tall, and the digits split it 3×3 in reading order. Known misfit: AN47 is
-  mostly over land, and some mod squares off Africa lie on land.
+  into a latitude/longitude box (`parse`), and a position into the square that holds it
+  (`at`, `name_at`, 0..4 digits). No data file gives the squares' positions. The rows
+  (`grid::BANDS`) are measured from the stock printed campaign map. The AN row is checked
+  against the in-game navigation map's lines; `notes/content/naval-grid.md` has the
+  measurement and the confidence of each row. A square is 8.1° of latitude tall. Its
+  width is 8.1°, 10.8°, 13.5° or about 20.2°, growing to the north. The digits split it
+  3×3 in reading order (`grid::part_cell`). Known gaps: the strip 52.87..51.07° N east of
+  39.9° W lies in no square. Rows north of 69° and the Black Sea squares are ours. About 2–4 %
+  of the pool squares are coastal squares less than half at sea (test
+  `real_campaign_grid_pool_sea`).
 - `radio::RadioSchedule` holds the headquarters messages
   (`data/Campaigns/Campaign/messages_<lang>.txt`) by date, with a probability roll and
   repeats. Messages are received only while the boat can listen.

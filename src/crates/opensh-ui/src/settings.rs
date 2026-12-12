@@ -160,14 +160,20 @@ impl AudioSettings {
     }
 }
 
-/// The player's profile line of the top bar.
+/// The player's profile: the line of the top bar and the profiles list (observed PROFILES
+/// page: a list of names, delete, a new name with Accept).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Profile {
-    /// Rank (shown before the name).
+    /// Rank (shown before the name; empty: the data's first rank).
     pub rank: String,
-    /// Name.
+    /// Name of the current profile.
     pub name: String,
+    /// The profiles' names, in the order they were made.
+    pub names: Vec<String>,
 }
+
+/// The name of a new profile folder in the original (observed: "Player").
+pub const DEFAULT_PROFILE: &str = "Player";
 
 /// Everything the option pages edit.
 #[derive(Debug, Clone, PartialEq, Default)]

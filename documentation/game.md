@@ -23,7 +23,9 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 
 | Flag | Meaning |
 |------|---------|
-| `--data <dir>` (repeatable) | data roots, later overlay earlier; default `OPENSH_DATA` |
+| `--data <dir>` (repeatable) | data roots, later overlay earlier; default `OPENSH_DATA` (with the `OPENSH_MODS` layers) |
+| `--mod <dir>` (repeatable) | a mod layer over the data (a folder laid out like a root), later layers win (ADR 0019, `opensh_app::data::open_layers`) |
+| `--profile stock\|oae\|gwx` | the data set's profile (default `OPENSH_PROFILE`, else detected from the data); see "Data profile" |
 | `--mission <vpath>` | a `.mis` file (window default: the main menu; headless default: the built-in slice scenario) |
 | `--scenario slice\|escort\|air` | built-in scenario when no mission is given (headless default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario`; `air`: the slice with the data's longest-ranged depth-charge patrol aircraft 8 km north at 300 m flying south at 60 m/s, `session::air_scenario`) |
 | `--menu` | window: start in the main menu (also the default without `--mission`, `--scenario`, `--campaign`) |
@@ -40,7 +42,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--screenshot <png\|jpg>` | headless: render the final state with the HUD (alone: at tick 0) |
 | `--dump <file>` | write the state dump to a file instead of stdout |
 | `--view external\|bridge\|periscope`, `--look <deg>`, `--zoom` | start camera; `--look` is relative to the bow |
-| `--station <name>` | start station of the original HUD (overrides `--view`): `command-room`, `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
+| `--station <name>` | start station of the original HUD (overrides `--view`): `command-room`, `command-aft` (the command room's second spot, Shift+F2), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
 | `--overlay-hud` | the interim text HUD instead of the original's HUD and station pages (a debugging aid) |
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer |
@@ -100,29 +102,39 @@ game, all on one renderer and one sound output.
 `--menu-script` steps, separated by `;`: `click:<target>` (target: a decimal menu string
 id, e.g. `4` = SINGLE MISSION; `0x…` an item id; else an item name), `row:<target>:<n>`
 (visible row `n` of a list), `answer:<n>` / `yes` / `no` (the message box), `key:escape|
-enter|backspace`, `tick:<seconds>`, `shot:<file>` (renders what the front end shows on
+enter|backspace`, `text:<characters>` (typed into the edit box clicked before), `tick:<seconds>`, `shot:<file>` (renders what the front end shows on
 the GPU, also the loading screen after a launch) and `progress:<0..1>` (sets the loading
 bar, for screenshots). `menu::START_FIRST_MISSION` = `click:4; click:1941;
 click:0x66000002` starts the first single mission (stock: Barham, 29 % realism);
 `menu::START_ACADEMY` = `click:2; click:1350; click:4010` the first academy course
-(Navigation, training); `menu::START_CAREER` = `click:3; click:0x3000001; click:4010;
-click:4010` a new career with the first year and flotilla (stock: September 1939, Type
-IIA from Wilhelmshaven). A script's launch is a `menu::Launch`: `Mission` (a mission
+(Navigation, training); `menu::START_CAREER` = `click:3; click:212; click:0x3000001;
+click:4010; click:Mission; click:4010` a new career with the first year and flotilla
+(CAREER, Accept on the profiles page, NEW CAREER, Start, the office's wall map, Start on
+the orders; stock: September 1939, Type IIA from Wilhelmshaven). A script's launch is a `menu::Launch`: `Mission` (a mission
 file, as single missions and the academy) or `Career` (a campaign patrol, below).
 
 - **Naval academy** (`opensh-ui` `screens/academy.rs`, `ui.md`): the five courses start
   the course's training mission from `data/NavalAcademy/<course>/<language>/` like a
   single mission (the player's realism, the mission's boat).
-- **Career** (`screens/career.rs`, `menu.rs` `career_patrol`): NEW CAREER → year and
-  flotilla (`data/Cfg/Flotilla.cfg`) → the patrol orders page → Start loads the campaign
-  (as `--campaign`) with a `PatrolStart`: the 1st of the entry's month at 08:00, the
-  flotilla's departure point and heading for the base of that date, its boat class, the
-  campaign radius 200 km (*our choice*). The loading picture is `data/Menu/Loading/Map.tga`
+- **Career** (`screens/career.rs`, `menu.rs` `career_patrol`; observed flow,
+  `notes/observed/career.md`): CAREER → PROFILES (the profiles list, Delete profile, a new
+  name, Accept; the profile names are kept in the settings file) → NEW CAREER → year and
+  flotilla (`data/Cfg/Flotilla.cfg`) → Start → the office of the new career (captain =
+  the profile's name) → the wall map → the patrol orders page (the first grid drawn from
+  the pool's first row) → Start loads the campaign (as `--campaign`) with a `PatrolStart`:
+  the 1st of the entry's month at 08:00 (ours; observed starts at about 11:34 and 13:46),
+  **in harbour**: at the base's naval base unit of the campaign's land layer
+  (`CareerData::berth`, `menu::start_point`; observed: the boat lies at a quay in
+  Wilhelmshaven), stopped, with its heading (else the base's departure point and heading),
+  its boat class, the campaign radius 200 km (*our choice*). The loading picture is `data/Menu/Loading/Map.tga`
   when present. A new career is saved at once; the patrol then runs as a career patrol
   (below). After the patrol the front end shows the patrol report and the office.
-- **Career office** (`screens/career.rs`): CONTINUE opens the newest save that has next
-  orders, SAVED CAREER lists the saves (Load Save, Delete Save). The office's wall map
-  opens the next patrol's orders page, Logs the patrol history. Saves live in
+- **Career office** (`screens/career.rs`): CONTINUE (shown only when a save has next
+  orders) opens the newest such save, SAVED CAREER lists the saves (Load Save, Delete
+  Save). In the office the wall map opens the next patrol's orders page, the desk the logs
+  (the patrol history; transfer, awards, personal files, aces and career history as
+  stubs), the radio the sound and video settings, the door the main menu; the U-boat and
+  barracks pages are stubs. Saves live in
   `careers/` next to the settings file (`OPENSH_CONFIG`, else `%APPDATA%\OpenSH`), never
   in the data; scripted runs without `OPENSH_CONFIG` use no careers folder.
 
@@ -136,7 +148,8 @@ install. Location, first match: `--config <file>`, `OPENSH_CONFIG` (a file path)
 `en`/`de`/`fr`), `[Video]` (`EventCamera`, `FullScreen`, `VSync`, `HighTextures` 0/1,
 `ParticleDensity` 0..100), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
 `Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Profile]`
-(`Rank`, `Name`). Missing or malformed values keep the defaults: the menus' observed ones,
+(`Rank`, `Name`, `Names`: the profiles list, `|`-separated; default one profile "Player",
+observed; an empty `Name` keeps it). Missing or malformed values keep the defaults: the menus' observed ones,
 the data's Normal realism, and a window rather than full screen (ours). Window mode reads
 it at start and writes it on every `SettingsChanged`; headless runs read it only with
 `--config` (and never write it).
@@ -164,14 +177,16 @@ it at start and writes it on every `SettingsChanged`; headless runs read it only
 Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the original's range,
 `notes/manual/player-interface.md`). As in the original, values above ×32 can be set only
 while the navigation map (F5) is open; leaving it drops a higher compression to ×32 (window
-mode, `window.rs`).
+mode, `window.rs`). The ×32 and ×1024 limits are the data set's `3DRender` and `Maximum`
+where it has them ("Data profile").
 
 **Event-driven slow-down** (ADR 0010): the simulation decides, the game applies. Each tick
 can end with `SimEventKind::Attention` events (enemy contact, damage, explosions or torpedo
 launches nearby, the player's torpedo hitting, a sinking, a depth order reached; reasons and
 limits in `simulation.md`, "Attention"), each with the highest compression it allows. The
-simulation thread checks every tick of a batch with `opensh_sim::attention::limit`; when the
-limit is below the current compression it drops to it at once, ends the batch and publishes
+simulation thread checks every tick of a batch with the data set's limits
+(`profile::CompressionLimits::limit`: the data's `EnemyDetected`, `AirEnemyDetected` and
+`CriticalDamage` for those situations, else the simulation's own); when the limit is below the current compression it drops to it at once, ends the batch and publishes
 (the HUD and the window take the new compression from the publication). Raising it again is
 the player's choice. Headless runs have no compression, so nothing changes there.
 Attention events are not written to the event log (the matching report, e.g. the sighting,
@@ -181,16 +196,32 @@ already is).
 
 - **Models** (`world.rs`): each distinct unit model (`UnitView::model`) is assembled once with
   `opensh_assets::load_unit` (equipment for the mission date) and uploaded; every live
-  unit is one set of instances at its pose. Torpedoes are a 7 m grey box (placeholder); a
-  unit whose model fails to load is drawn as a magenta box. Sunk units keep being drawn at
-  the pose the simulation gives them (they go under).
+  unit is one set of instances at its pose. A unit whose model fails to load is drawn as a
+  magenta box. Sunk units keep being drawn at the pose the simulation gives them (they go
+  under).
+- **Weapon models** (`world/weapons.rs`, `notes/content/weapon-models.md`): a running
+  torpedo is its class's root node of the torpedo library (`UnitView::model`, the root
+  whose designation is `UnitView::class`), cut out with its origin at the root, at the
+  torpedo's pose (heading, pitch); its two screws (`…_propeller01`/`02`) counter-rotate
+  about the body's axis (model Z through the model's bounds centre across: the screw
+  nodes' origins lie off the shaft) at speed in knots × 34 rpm (*guess*, about 1,500 rpm
+  at 44 kn). Charges and stores outside the unit table (`world::weapon_poses`: the
+  snapshot's `depth_charges`, the combat view's falling stores) are drawn with the library
+  root of their name (`DepthChargeView::name`, `StoreView::name`): hedgehog bombs and
+  aircraft bombs and depth charges nose (model −Z) along their velocity; a depth charge
+  whose root has no geometry (every set's) as the drum the stern rack rolls off (the
+  `DCRack_BarrelFall` node, its origin at its centre) in the rack's attitude. Models load
+  on first sight (`World::prepare`, `World::prepare_weapons`); a load failure is logged
+  once and leaves the placeholder: a 7 m grey box for a torpedo, a small dark box for a
+  drum, the combat pass's streak for a bomb (`CombatInput::modelled` says which stores
+  the world draws).
 - **Debug markers** (`world.rs`, off by default; Shift+F12 or `--markers`): an orange pole
   (0.6 m × 5 m) over a running torpedo and a yellow pole (1.5 m × 10 m) over a live
   submarine deeper than 4 m, standing on the waves. They are a testing aid only: what the
   player sees of a torpedo is its bubble track, of a dived boat its periscope feather
   (Effects). Dragging the external camera below the surface shows the units themselves,
   against the underside of the sea drawn as flat dark water (no underwater rendering yet).
-  Depth charges sinking are drawn as small dark drums (`Snapshot.depth_charges`).
+  Depth charges sinking are drawn with their models (above).
 - **Propellers** (`world.rs`, `propeller_axes`, `PropellerPhases`): the drawn nodes whose
   name (trimmed, lower case, spaces as `_`) contains `propeller` (not the `aud_` sound
   anchors; a bracket node such as `sup_propeller…` that holds a propeller node is skipped)
@@ -201,7 +232,7 @@ already is).
   shown, rpm = speed through the water in knots × 28 for submarines, × 8 for ships
   (*guesses*; the data gives no shaft rpm), sign from ahead/astern, and a port screw (name
   ending `_l`, also `PROPELLER L`) turns the other way. `tests/real_propellers.rs` checks
-  hubs, axes and radii of the stock models.
+  hubs, axes and radii of the stock models. Torpedo screws: see Weapon models.
 - **Propeller wash** (`World::screws` → `Renderer::set_screws`, `rendering.md`): every
   turning screw of a live ship or boat within 1.5 km of the camera's origin (not of a ship
   broken in two): hub and thrust axis in the render frame, radius from the node, the
@@ -220,11 +251,15 @@ already is).
     25 m (fading with depth), none deeper; a periscope feather (a narrow hull wake 2 m long)
     while the player's periscope head is above the surface; torpedo bubble tracks (steam
     torpedoes, class `G7a…`: visible; electric: 0.05, nearly invisible), all with trails
-    sampled every 3 s of simulation time and kept 600 s (newest first; each sample is
+    sampled every 5 s of simulation time and kept 600 s (newest first, with ages: the
+    renderer derives each point's speed from them, so a speed change lags along the wake;
+    each sample is
     moved from the unit's reference point to the wake's own point by the offset turned to
     the sample's heading; a unit that jumps more than 30 m beyond twice its speed since
     the last sample, or a sample from a later time, starts a new trail, so no foam band
-    joins an old place to a new one);
+    joins an old place to a new one); the wake foam pattern is the data's
+    `Misc/foam01.tga` (`opensh_app::foam::apply`, once per data set, window and headless);
+    effects particles stay on (the hull wash of surface hulls is particles);
   - hits: `TorpedoHit` → water column on the surface plus an explosion 3 m above;
     `DepthChargeLaunched` → a small splash; `DepthChargeDetonated` → a water column when the
     burst is shallower than 40 m, fading to a boil at 200 m, strength 0.5 (a 290 lb amatol
@@ -267,6 +302,16 @@ already is).
   its renderer life constant (`FLASH_LIFE`, `SPLASH_LIFE`, `FLAK_LIFE`, `HIT_LIFE`,
   `CRASH_LIFE`); store sizes are *guesses* (bomb 1.4 × 0.3 m, depth charge 1.3 × 0.45 m).
   The headless log prints "combat: N flashes, N shells, …".
+- **Star shells and hedgehogs** (`combat.rs`, through the same combat frame): each burning
+  star shell (`CombatView::flares` from `asw.flares()`) is a muzzle flash kept at its first
+  instant (bore 0.3 m: the light's size, *our choice*) and a small burning trail, hanging
+  from about 350 m down to 50 m at 5 m/s as it burns out (*guess*); the sea and hulls
+  round it get a warm ambient light, the simulation's illumination there × 0.12
+  (`light_by_flares`, *tuned on screenshots*). A `HedgehogFired` salvo makes a ring of
+  small splashes (bore 0.18 m) where its bombs went in, spread over 1.5 s; the bombs
+  sinking (`DepthChargeView.contact`) are drawn by the world with their model, as
+  1.2 × 0.18 m streaks (*historical*) only where it has none; the depth-charge drums by
+  the world.
 - **Frame**: the mission frame has the engine axes, so a pose becomes `translate(position −
   origin) · Ry(−heading) · Rx(pitch) · Rz(−roll)` (bow = −Z, ADR 0011). The subtraction is
   done in `f64` against the camera's origin (orbit target or eye) before converting to
@@ -377,6 +422,41 @@ echoes, `depths.periscope` for the periscope-depth order (11 m when the class gi
 depths.surface + 1 m` above the reference point (`session::periscope_eye_height`, set
 once at start).
 
+## Sea floor
+
+`seabed` (`src/crates/opensh/src/seabed.rs`): `WorldSeabed` answers the simulation's
+`SeabedSource` from the world relief, exactly as the drawn terrain is shaped
+(`opensh_world::tiles::height_at` through `opensh_app::harbour::TerrainGround`, own 16-cell
+cache behind a mutex): depth = − terrain height at world `origin + p` (the mission frame's
+origin, `SimState::mission_origin`). So the floor the boat touches is the floor the player
+sees; at a coast the tiles' waterline rule gives at least about 5 m of water where the 200 m
+mask says sea; the deep ocean (relief byte 0) is 1,000 m. `seabed::install(state, land)`
+is called in `Game::new` before the simulation thread starts and in headless runs before
+the session starts (nothing without land data: `--no-land` keeps the deep ocean). Cells decode on the
+simulation thread on first use (0.1-0.5 ms each); the simulation queries only every few
+metres of travel (`simulation.md`, "Sea floor").
+
+Messages and sound: a `SeabedContact` of the player's boat brings the navigator's
+`NA: We're in shallow waters, sir!` (`Report::ShallowWaters`: the data's string 4409, the
+nearest the data has, our fallback "We've touched the bottom, sir!"; voice
+`NaO_*_We_are_in_shallow_waters_sir`, which only the navigator has); a damaging contact's
+`Damaged` event brings "Hull damaged, sir!" and the damage sounds as for collisions. Inside
+the boat the hull creaks (creak level 2 for a gentle touch, 4 for a damaging one;
+`audio.rs`). The navigator reports "Depth under keel is N meters" (`Report::DepthUnderKeel`,
+string 4705, voice `Depth_under_keel_is`; the navigator has no digit lines, so the number is
+text only) when asked (a navigator officer order with "keel" in its name) and once when
+less than 20 m of water is under a submerged boat's keel (*our threshold*; again after more
+than 30 m).
+
+Real data (`tests/real_seabed.rs`): floor depths stock / OAE / GWX at Dogger Bank 29 / 18 /
+29 m, central North Sea 85 / 59 / 85 m, western Channel 90 / 54 / 90 m, the open Atlantic
+and the Biscay abyssal plain 1005 m (byte 0 plus the shelf ramp), the Paris basin −38 m
+(land); about 0.1-0.5 ms for a query in a new cell, 0.1 µs after. Single missions with the
+floor installed, first minute: stock 20 missions, 322 ships and boats, 4 start below the
+floor (exempt), 0 contacts; OAE 7 / 134 / 0 / 0; GWX 153 / 2758 / 80 exempt / 2 contacts
+(both damaging). Player boats start with 983-987 m median water under the keel (stock
+minimum −8 m: one starts exempt).
+
 ## Controls
 
 The original's default keys (`notes/manual/controls.md`, `notes/observed/stations.md`) are
@@ -401,7 +481,10 @@ kept where the function exists. F1 shows the list in the window.
 | Insert | next torpedo speed setting | new |
 | `L` | lock the TDC on the contact nearest the crosshair inside the optic's field (external view: the nearest contact, camera turned to it); again: unlock | yes ("lock view to target") |
 | `N` | recognition manual (Left/Right page, Space identify, `N`/Esc close) | yes (manual p. 17; p. 39 says `M`) |
-| F2 / F3 / F4 | command room (external camera until there is an interior) / attack periscope / bridge view | yes |
+| F2 / F3 / F4 | command room (the boat's interior, camera 3) / attack periscope / bridge view | yes |
+| Shift+F2 | the command room's second spot at the periscope column (camera 4; else the conning tower) | yes (observed) |
+| F9 | radio room (camera 8) | yes |
+| Mouse drag / wheel in a room | look round inside the eye point's limits / zoom | yes |
 | F12 | free camera (below) | yes |
 | `O` / `U` / `B` | observation periscope / UZO / bridge binoculars | yes |
 | Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |
@@ -473,13 +556,20 @@ text HUD described further below.
 - **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
   clock (UTC, like the log; whether the original shows zone time is not known), compression
   (red when the achieved rate is below 90 % of the requested one or paused), heading,
-  ordered course, speed and ordered speed in knots, telegraph, rudder, keel and ordered
+  ordered course, speed and ordered speed in knots, telegraph (the order handle at once,
+  the answering needle at the crew's answer: `PlayerView.answered_telegraph`), rudder and
+  the ordered rudder (`PlayerView.ordered_rudder`, the rudder dial's second needle), keel and ordered
   depth, periscope depth, crush depth (readout red at 90 %), battery (submarines), silent
   running, the noise meter (`PlayerView.noise`), contacts, tubes (lamp: reloading → loading,
   loaded → ready, else empty; the torpedo name), the selected tube, own torpedoes running,
   the TDC (bearing relative to the bow, range, AOB, target speed, gyro and run time of the
   solution, depth, speed setting and speed, pistol, salvo, spread, auto-update, lock, the
-  identified class from the recognition manual), periscope up, zoom, night (sun below
+  identified class from the recognition manual; the FaT/LuT pattern dials and buttons:
+  `HudModel.attack` from `TubeView.guidance`, the TDC's pattern settings and the solution's
+  run as the automatic straight run), the damage page (`HudModel.damage` from
+  `PlayerView.damage`: each location's colour, flooding, repair and flood clocks, the
+  equipment not working, the damage-control team; the clocks drawn as `mm:ss` in the
+  layout's first font after the page, `Hud::damage_clocks`, our colours), periscope up, zoom, night (sun below
   −6°), the chronometer (running from the player's last launch), the recognition manual
   open, the last 40 log lines (`CE: ...` split into role and text; the game's own notices
   an empty role) and the mission orders (the single mission's briefing). Fuel, compressed air
@@ -501,7 +591,11 @@ text HUD described further below.
 - **Input.** Mouse events go to the HUD first (`Hud::handle`); only those it does not use
   reach the camera, map or crew screen (a camera drag that started off the HUD continues
   over it). Commands map through `game_hud::ops` to the same actions as the keys
-  (`controls::to_commands`, `AttackUi::apply`) or game operations: telegraph, speed (knots
+  (`controls::to_commands`, `AttackUi::apply`) or game operations. The pattern dials send
+  `TdcCommand::StraightRun`/`PatternLeg` (metres), `SecondGyro` and `PatternAngle` (the
+  dial's size; degrees to radians); a damage-page click sends the damage-control team
+  (`CrewCommand::Repair`), refused with string 504 without a team and 109 for a place
+  outside the hull while submerged. Telegraph, speed (knots
   → m/s), course, rudder, depth, surface, periscope depth, crash dive, emergency surface
   (surface until the simulation blows ballast), silent running, TDC dials (relative bearing
   → true, optic input off; range, AOB, target speed, pistol, auto-update directly; depth,
@@ -516,8 +610,8 @@ text HUD described further below.
   deck gun, F11 flak gun, F12 free camera, U UZO, O observation periscope, B binoculars, M
   radio messages, K captain's log; X raises/lowers the snorkel, Page Up/Down raise/lower
   the periscope (Shift: volume), Esc closes a 2D page before opening the menu. The command
-  room and radio room use the external camera around the boat (no interiors yet; the
-  first time the log says so); the deck and flak gun
+  room and radio room show the boat's interior (see "Interiors"; a boat without the room
+  keeps the external camera and the log says so once); the deck and flak gun
   pages look through their sight opening with the bridge eye at binocular magnification
   (no eye at the gun yet). The station shown is the last one picked while the camera is
   still the one it set.
@@ -540,8 +634,9 @@ text HUD described further below.
   the notepad's range sheet gets the mast and range (`StadimeterModel`); the 2D pages'
   commands (`take_page_commands`) turn pages, identify, start the stadimeter, add a captain's
   log entry, and send a status or contact report (a radio message line plus a log line);
-  on a map page with the original tool buttons (`Hud::map_view`) our chart leaves out its
-  own tool strip, info panel, scale bar and compass rose.
+  on a map page with the original tool buttons (`Hud::map_view`, `MapState::set_page`) our
+  chart leaves out its own tool strip and info panel and fits its paper, scale bar and zoom
+  to the page's chart rectangle.
 - **Gaps.** The mods' extra optic and TDC panels all show (their toggles are unknown) and
   the GWX observation periscope has no opening, so it shows the scene without a mask; no
   stadimeter line or optic reticle of ours in the original's optics (the page art has its
@@ -584,8 +679,12 @@ chief engineer, WO watch officer, WE weapons officer, SO sonar man. Sensor and d
 `Menu/en_menu.txt`): SO sound contact with type, speed word, closing/moving away, bearing and
 range class (815, 821/822, 4240+, 841/842), "Enemy is pinging us" (598), "Depth charges in
 the water" (603), sonar echo (fallback text); CE flooding in a compartment (635 with the
-compartment names 636+), compartment destroyed (634), system damaged/destroyed (633/634 with
-the system names), "We're taking damage" at crush depth (604), the worst flooding level
+compartment names 636+ of the hull compartment's location, for a leak and for a
+compartment's flooding rising, `FloodingChanged`; the same line is said once), compartment
+destroyed (634), system damaged/destroyed (633/634 with the system names), each piece of
+equipment damaged/destroyed (633/634 with its name 451+slot, `EquipmentDamaged`) and
+repaired (707, `EquipmentRepaired`), "We cannot stop the flooding!!!" (4518,
+`FloodingUncontrolled`), "We're taking damage" at crush depth (604), the worst flooding level
 rising (592–594), a warning at 90 % of crush depth (514), "We are diving too deep" below
 crush depth (515), the battery passing 30/20/10 % (4420, *our steps*) and empty (4421),
 rig/secure for silent running (1003/1004), crew refusals (the refusal strings); WE tube
@@ -594,17 +693,24 @@ attack" when shells hit it (602), "Enemy ship is ramming us" on a collision with
 (606); SO "Enemy ship engaging us" when a warship fires at the boat (599). Reports: WO sightings of ships, submarines and aircraft
 ("Ship spotted, sir! Bearing 045! Medium range!", 810–812; the range class comes from the contact
 range limits in `Contacts.cfg` `[ContactRange]`, defaults 1000/3000/20000 m), "Enemy aircraft
-engaging us" (600); WE tube fired and "Torpedo in the water" (706), torpedo impact, dud,
-missed (also for a premature detonation, *our choice*); SO ship sinking; CE "Hull damaged, sir!" for the player's boat. Order echoes come from
+engaging us" (600), "Firing at will" / "Holding fire" for gun orders (1054+, with the
+watch officer's voice lines), "Star shell, sir!" when an escort's star shell burns within
+12 km and the boat can look (surfaced or at periscope depth; *our text and range*); WE
+tube fired and "Torpedo in the water" (706), torpedo impact, dud, missed; for the boat's
+own torpedoes "Torpedo detonated prematurely, sir!", "Detonation under the keel!" and
+"Torpedo running in circles, sir!" (*our texts*: the data has none); SO "Splashes close by,
+sir! Hedgehog!" for a hedgehog salvo within 3 km (*our text and range*); SO ship sinking.
+The escorts' and convoys' own decisions (an escort called in or giving up, a convoy's
+emergency turn, scatter, stragglers) are nobody aboard's knowledge: debug log only; CE "Hull damaged, sir!" for the player's boat. Order echoes come from
 the crew's acknowledgements (`SimEventKind::OrderAcknowledged`, after the crew's delay): CE
 "Ahead full", "Set speed 8 knots!" (4426), "New course 045 degrees!" (4428), "Hard to port" /
 "Rudder 15 degrees to starboard!" / "Rudder amidships" (1026–1028, 4400/4401), "Surface the
 boat", "Periscope depth", "Snorkel depth" (1033), "New depth 25 meters!" (4427), "Crash
-dive", "Rising/Lowering snorkel!" (4415/4416). Without acknowledgement events (crew orders
-off) the echoes are detected from snapshots (ordered telegraph, course and depth changing;
-"Crash dive" when depth and flank are ordered together). "Current depth 11 meters" when an
-ordered depth is reached. Identical lines are not repeated within 10 s (60 s for pinging,
-engaging, under attack and spotted).
+dive", "Rising/Lowering snorkel!" (4415/4416); only from the acknowledgements (the snapshot
+shows an order at once, the crew answers seconds later: echoing both said the first order
+twice). "Current depth 11 meters" when an ordered depth is reached. Identical lines are not repeated within 10 s (60 s for pinging,
+engaging, under attack and spotted; 30 s for star shells, hedgehogs and uncontrolled
+flooding).
 
 Wording comes from the original's English string table (`Menu/en_menu.txt`) read through the
 VFS at load (`Messages::load`): sighting templates, range words, telegraph names, depth and
@@ -621,9 +727,13 @@ The attack stations (`periscope.rs`, `tdc_panel.rs`, `recognition_ui.rs`; manual
 `notes/observed/stations.md`). Drawn with the overlay canvas, plain and readable; the
 art-styled panels of ADR 0008 come later.
 
-**Optics** (`periscope::Optic`). Zoom levels and field angle are the stock data's
+**Optics** (`periscope::Optic`). Zoom levels and field angle are the data set's
 (`data/Library/Cameras.dat`, `Optical.ZoomLevels`, `CameraParams.AngularAngle`;
-`notes/formats/controllers.md`), compiled in until the camera library is read at run time:
+`notes/formats/controllers.md`), read at start (`profile::read_optics`, "Data profile");
+the stock values below are the fallback (OAE: attack periscope 60°, observation 1.5/6×,
+UZO 1/6.6×, binoculars 8× 90°; GWX: attack periscope 50.75°, UZO 7.1×, binoculars 8×). The
+reticle marks and the stadimeter/speed-clock maths are the simulation's
+(`opensh_sim::tdc::notepad`):
 
 | Optic | Key | Zoom | Field at 1× | Reticle marks (manual p. 39) | Mask |
 |---|---|---|---|---|---|
@@ -725,39 +835,78 @@ styled UI.
 | `map_course.rs` | `PlottedCourse`: waypoints and the navigator |
 | `map_tools.rs` | Tools and their geometry (range/bearing, AOB, timed speed), drawings, eraser picking |
 | `map_view.rs` | `MapFrame` (mission frame ↔ latitude/longitude), `MapCamera` (centre, metres per pixel), scale bar, grid steps, labels |
-| `map_terrain.rs` | `Chart`: sea, land and coastlines from `opensh_world` |
+| `map_terrain.rs` | `Chart`: land coverage and coast ink from `opensh_world` (`Map1`, `Map2`, cells by zoom), in 256-pixel tiles cached per scale |
+| `map_style.rs` | `MapSettings` (`Maps.cfg` `[Map0]`/`[Map1]`, `TerMaps.cfg`), `MapArt` (paper, unit symbols, city dot, wreck and selection marks, fonts) |
+| `map_font.rs` | `ChartFont`: the original's bitmap fonts (`FPCond12` labels, `FPPencil12` tools) drawn scaled on the canvas |
+| `map_grid.rs` | Naval grid squares and two-digit cells (`opensh_campaign::grid`) with labels; the graticule |
+| `map_contacts.rs` | `ContactBook`: the crew's contacts with the time of their last fix; grouping |
 | `map_draw.rs` | `Canvas`: anti-aliased lines, circles, discs, convex polygons, text over an RGBA image |
 
 **Geometry.** Map positions are mission-frame plane points (east, north) in metres; the
 chart is the data's flat map space (ADR 0014), so map distances are the simulation's metres
 and the latitude/longitude grid is straight. North is up.
 
-**Navigation map (F5).**
-- Chart: pale sea, cream land, coastlines (`map_terrain.rs`). Land = a non-zero land-mask
-  pixel of the terrain cell. Zoomed in (a 200 m mask pixel wider than a screen pixel) the
-  mask is sampled bilinearly at ½, which follows the coastline vectors; zoomed out, nearest
-  (blocky, as observed). Coastlines: `TerrainCell::coastlines` vectors with up to 30 cells
-  on screen, else the outline of the land pixels. More than 150 cells on screen: the
-  whole-world overview raster (`Map1`, relief byte above 46 = land). Cells load on demand,
-  nearest the centre first, at most 12 ms per redraw in the window (the map redraws until
-  complete; cells the archive lacks are sea); tests load everything. The chart and grid are
-  cached until the view changes. Costs (release, 1280 × 720): 20–45 ms per chart redraw
-  (80 ms zoomed out with the own track), 4 ms for the attack map; terrain index and
-  overview open in 20–30 ms.
-- Latitude/longitude grid (1′ to 30° steps, lines at least 140 px apart; labels `48o30'N`,
-  the font has no degree sign) labelled at the right and bottom edges; scale bar (km)
-  bottom centre, compass rose bottom right (the HUD's log takes the bottom left).
-- Own boat: a ringed dot (a hull outline once 67 m is over 14 px) with a heading line; its
-  track dashed (a point per 100 m).
-- Contacts (the player's held contacts at bearing and range from the boat, so a lost contact
-  stays at its last known position): ships a red diamond, submarines a purple flat hexagon,
-  aircraft an orange cross of wings and fuselage, wrecks a grey cross; the TDC's locked
-  target boxed in red. With `MapRealism::contact_vectors` a heading/speed vector (10
-  minutes of travel here, 1 minute on the attack map; at least 12 px; none for aircraft).
+**Navigation map (F5).** Reference: the observed chart at Wilhelmshaven
+(`notes/observed/stations.md`, stock, 500 m per layout pixel); comparison shots in
+`tools/local/game/map/`.
+- **Zoom** follows `Maps.cfg` `[Map0]` (`map_style.rs`): levels in metres per *layout*
+  pixel (stock 1 … 40 000, OAE/GWX to 20 000), the chart `Resolution` (stock 1024 × 656,
+  OAE 1920 × 1057, GWX 1920 × 950) mapped onto the page's chart rectangle, so a level
+  shows the same ground at any window size; start at `InitialZoom` (500). Zoom in/out
+  buttons, the wheel (one level per notch, at the cursor) and Tab/Shift+Tab (wrapping)
+  step through the levels; left drag pans.
+- **Chart**: the paper `Gui/StrTactMap.tga` stretched over the chart rectangle (it carries
+  the printed header and the compass rose of the observed chart), times a sea tint
+  (0.72, 0.905, 1.03) or a land tint (1.12, 1.08, 1.035) per channel (measured on the
+  observation). Land comes from the raster `TerMaps.cfg` gives the zoom: `Map1` from
+  10 000, `Map2` (2 km pixels: the observed blocky coast) from 500, the terrain cells
+  below (bilinear 200 m mask with the cells' vector coastlines as a faint ink, *ours*).
+  `Map2` (233 MB) is read on a thread when first needed (`Map1` meanwhile); cells load
+  nearest first within 12 ms per redraw. Land/ink come from 256-pixel tiles cached per
+  scale (at most 320 tiles), so a pan reuses them; the composed chart is cached until the
+  view, page rectangle or goal changes. Costs (release, 1280 × 720, everything loaded):
+  35 ms (rasters) to 85-205 ms (cells, first draw) per full redraw; a cached frame only
+  copies the image.
+- **Naval grid** (`map_grid.rs`, `opensh_campaign::grid::BANDS`): thin translucent green
+  lines (about 23 % of a dark green, as measured) and grey `FPCond12` labels at the cells'
+  centres. Below `KriegZoom` (2000) the two-digit cells (a ninth of a square each way,
+  labelled with `GridSquare::name_at`, e.g. `AN98`), from it the large squares (two
+  letters). Labels that do not fit their cell are left out. The **graticule** (faint lines
+  at a round step, values at the left and top edges) only from `KriegZoom` up: the
+  observed chart at 500 shows none.
+- **Patrol area**: the career's goal square (`PatrolBoard.goal`, via
+  `BoardReader::goal` into `MapState::goal` when the game starts) outlined in red with a
+  light fill and its name in the pencil face (*ours*: not observed).
+- **Places**: harbours with `ShowOnMap` (`Locations.cfg`, one per name) as the city dot
+  and a blue name, from `CityZoom` (10 000) down, as observed.
+- **Scale bar** at the chart's lower left (27, 51 layout pixels from the corner): a black
+  bar of five parts of 1, 2, 2.5 or 5 × 10ⁿ m, labelled `0 25 50 75 100 125 KM` at 500
+  (string 2698), as observed. Without the paper art our compass rose.
+- **Own boat**: a ringed dot with a short heading line (a hull outline once 67 m is over
+  14 px); its track dashed.
+- **Contacts** (`map_contacts.rs`): only the crew's knowledge — held contacts
+  (`Snapshot::contacts`, at their last known position) and the sound man's bearings
+  (`PlayerView::sound_contacts`, a dashed line from the boat as long as the range word's
+  band: 1/3/8 km, *ours*). Type and side as the lookouts see them; course and speed only
+  while in sight. A fix is current while the reported position is the unit's this tick;
+  otherwise the symbol fades and shows its age (`12 min`); contacts the sensors dropped
+  stay remembered for an hour (*ours*). Symbols: the data's `Gui/Units` art by
+  `Maps.cfg` `MatSymb<type><size>` (warship diamond, merchant square, submarine circle,
+  aircraft triangle) tinted by side (enemy red, own blue, neutral green: *ours*), wrecks
+  the destroyed marks; below `SymbolZoom` (10) each contact as its hull; from `GroupsZoom`
+  (100) contacts of one type and side within 16 layout pixels share one symbol sized by
+  their number (1, 2-4, 5+; *ours*) with the count, so a convoy shows as the group the crew
+  sees. A current single contact gets a 10-minute course vector when
+  `MapRealism::contact_vectors` allows. The TDC's target carries the selection ring. With
+  the realism option **No map contact update** (`PlayerView.realism.no_map_update`; its
+  help text: it disables the map's "god's eye mode") no contacts or bearings are drawn
+  (*Likely*).
 - Plotted course: waypoints joined from the boat, each labelled with its number, the
   distance along the course and the time to it at the current speed; passed legs dimmed.
-  The info panel gives the waypoints left, distance and time to the end and whether the
-  navigator follows.
+  A press on a waypoint (course tool or none) drags it; the navigator steers to the moved
+  point.
+- Marks are pencil crosses labelled `Mark <n>` (string 2254) and the game time, in the
+  `FPPencil12` face.
 
 **Navigator** (`map_course.rs`; our model, the manual only describes plotting and
 following). The first waypoint of a course starts the following (NA "Following plotted
@@ -777,11 +926,21 @@ range, speed if vectors are allowed); the player's torpedo tracks (green, the ru
 torpedo labelled with its run time, finished tracks faded; the player's are those whose
 `UnitView.launcher` is the boat, else one first seen within 300 m of it); the TDC: a
 dashed bearing line to its target (bearing and range as entered), the target as a green
-ring with a dashed line to the predicted hit, and the **solution** as a red line from the
-boat to the hit point with a cross and `gyro +NN  run M:SS` (GYRO LIMIT / OUT OF RANGE).
+ring with a dashed line to the predicted hit, and the **solution**: each firing tube's
+whole torpedo path as the simulation would run it (gyro turn, run, FaT/LuT pattern legs;
+`opensh_sim::tdc::plot::attack_plot`, captured on the simulation thread with the
+`CombatView`), red and solid when valid, orange and dashed when not, and the hit point with
+a cross and `gyro +NN  run M:SS` (GYRO LIMIT / OUT OF RANGE); the boat's running torpedoes
+show the path still ahead of them dashed green. Without a plot (no tube) the solution is a
+red line from the boat to the hit point.
 
-**Tools** (both maps; tool strip at the top right: `+`, `-`, Boat, the tools, To TDC; also
-Ctrl+key). Left click uses the tool; a press that moves more than 4 px pans instead; the
+**Tools** (both maps). The original page's buttons (`Buttons` group of the page; tooltips
+2242-2256) map through `MapState::tool_named`: Zoom in, Zoom out, Waypoints (plot course),
+Ruler, Range (compass), Marks, Angle (protractor), Eraser, Clear map (removes the drawings
+and finished torpedo tracks; the plotted course stays, *ours*), Help (the tool helper: the
+tool's next step beside the cursor). Without the page: OpenSH's strip at the top right
+(`+`, `-`, Boat, the tools, To TDC); also Ctrl+key. Marks, lines, circles and the course
+are kept in `MapState` for the whole patrol (the game session). Left click uses the tool; a press that moves more than 4 px pans instead; the
 wheel zooms at the cursor; Tab / Shift+Tab step through zoom presets (navigation 20–6000,
 attack 1–32 m per pixel); right click or Esc cancels the drawing, then drops the tool, then
 closes the map; F5/F6 again closes it, F2/F3/F4/F12 leave it for that view. Drawings are
@@ -804,11 +963,14 @@ as `AngleOnBow`, a timed speed as `TargetSpeed` plus its course as the AOB at th
 current bearing (the TDC stores the course). With the optic input on, the optic overrides
 the bearing. While a map is open, Ctrl+key never falls through to the plain-key orders.
 
-**Open.** The original's tool icons, unit symbols and map colours (`Gui/Units`,
-`Maps.cfg`, map-tool art; `notes/content/menu-assets.md`); grid-square labels
-(`notes/manual/campaign-map.md`); the realism settings' effect on the map; dragging
-waypoints; ports and place names; search patterns and the navigator's reports; a loader
-thread for chart cells; the original's zoom limits; a navigator for headless scripts.
+**Open / differs from the original.** The observed labels of the two-digit cells do not
+follow the reading order (`notes/observed/stations.md`; ours print the grid's names); the
+grid lines sit 0.05-0.07° from the observed ones near Wilhelmshaven; the patrol-area
+marking, contact colours, sound bearings, grouping thresholds and the "No map contact
+update" reading are not observed; the tool cursors (`MouseCurs`) and the attack map's
+`Maps.cfg` levels are not used; depth shading (manual screenshot) is not drawn; search
+patterns and the navigator's reports; a loader thread for chart cells; a navigator for
+headless scripts.
 
 ## Sound
 
@@ -832,7 +994,7 @@ ours; the data gives names, files, loop flags, volumes and radii.
 | Sound sources | a unit's looping sources play at their node of the model (`SoundSource` targets a node of the paired `.dat`; `unit_sounds::resolve_offsets`, the node's transform chain in model space, turned with the unit's pose); stock: every source of the slice and escort models placed. |
 | Music | `opensh_audio::music::MusicPlayer` over `Music/music.cfg` (the config's certainty time, minimum play time and fade). The situation (`music.rs`, `MusicDirector`, *our rules and hold times*): **Defeat** once the boat is lost; **Victory** 90 s after a ship hit by the player's torpedoes sinks; **Battle** while any torpedo runs and 45 s after a torpedo was fired, hit or ran out; **High tension** 120 s after depth charges in the water, a charge within 2 km or damage to the boat; **Tension** while a hostile warship is among the contacts and 180 s after the boat was pinged or detected by an enemy; **Begin** for the first 90 s; else **Normal**. Music plays on through a pause; `--music-volume 0` turns it off entirely. |
 | Ambience | outside/deck: ocean skyline (calm version below 7 m/s wind), wind (volume by wind), rain when the mission has precipitation (the local rain on the bridge); under water: the underwater bed; inside: the interior hum. Cross-faded over 1.5 s on a change of place. |
-| Voice lines | the reports the log prints that have a voice form (`EventLog::take_spoken`, `speech::Report::utterance`): order echoes (telegraph, course with digits, rudder hard over or with degrees, depth with digits, periscope/snorkel depth, surface, crash dive; `Yes_Sir` for speed, snorkel, amidships and securing silent running), current depth, firing tube N, torpedo in the water, impact/dud/missed, tube N ready, ship and aircraft sightings (the watch officer has no digit files: no bearing), enemy aircraft engaging, sound contacts (type, closing, bearing digits, range), pinging, depth charges, enemy ship engaging, ramming, spotted, under attack, hull damaged, taking damage, flooding levels, critical depth, too deep, rig for silent running, system damage with a phrase, ship sinking. Played by `opensh_audio::speaker::SpeechPlayer` (`documentation/audio.md` "Crew speech"): priority and timeout from the data's `Cfg/Message_*.cfg` entry offering the line's first phrase (else orders 3 / 6 s, others 5 / 20 s, *our choice*); one officer speaks at a time, priority 1-2 interrupts the others. English speech folder by default, German with `GameAudio::set_voice_language(true)`, the other if one is missing; one voice set per officer (`VoiceCast`: chief engineer 1, weapons officer 2, sound man 3, watch officer 4, navigator 5, radio man 6: our choice); mood `S` when rigged for silent running, `P` for alarms and within 60 s of a charge or damage, else `K`, falling back to the other moods and sets. Officers in another compartment over the intercom (band-limited): from the bridge everyone below, from inside the watch officer when surfaced, from an outside camera everyone. Other reports (flooding in a compartment, compartment destroyed, battery, sonar echo, submarine sighting, refusals) stay text only: the data has no voice line. |
+| Voice lines | the reports the log prints that have a voice form (`EventLog::take_spoken`, `speech::Report::utterance`): order echoes (telegraph, course with digits, rudder hard over or with degrees, depth with digits, periscope/snorkel depth, surface, crash dive; `Yes_Sir` for speed, snorkel, amidships and securing silent running), current depth, firing tube N, torpedo in the water, impact/dud/missed, tube N ready, ship and aircraft sightings (the watch officer has no digit files: no bearing), enemy aircraft engaging, sound contacts (type, closing, bearing digits, range), pinging, depth charges, enemy ship engaging, ramming, spotted, under attack, hull damaged, taking damage, flooding levels, critical depth, too deep, rig for silent running, system damage with a phrase, ship sinking, the gunners' "Firing at will" / "Holding fire" (watch officer), "We are in shallow waters" and "Depth under keel is" (navigator). Played by `opensh_audio::speaker::SpeechPlayer` (`documentation/audio.md` "Crew speech"): priority and timeout from the data's `Cfg/Message_*.cfg` entry offering the line's first phrase (else orders 3 / 6 s, others 5 / 20 s, *our choice*); one officer speaks at a time, priority 1-2 interrupts the others. The speech language is the settings' `[Languages] Voice` (`de`/`ge`: German, else English; `GameAudio::set_voice_language`, also when the options change it), the other folder if one is missing; one voice set per officer (`VoiceCast`: chief engineer 1, weapons officer 2, sound man 3, watch officer 4, navigator 5, radio man 6: our choice); mood `S` when rigged for silent running, `P` for alarms and within 60 s of a charge or damage, else `K`, falling back to the other moods and sets. Officers in another compartment over the intercom (band-limited): from the bridge everyone below, from inside the watch officer when surfaced, from an outside camera everyone. Other reports (flooding in a compartment, compartment destroyed, equipment damaged and repaired, uncontrolled flooding, battery, sonar echo, submarine sighting, torpedo failures, star shells, hedgehogs, refusals) stay text only: the data has no voice line. |
 | Time compression | 1×: everything; 2-8×: effects ×0.6, ambience ×0.5, no creaks; above 8×: effects, ambience and music silent, voice lines kept (the queue's timeouts drop stale ones). Pause stops every voice but the music; loops and beds restart on resume. |
 | Keys | `\` / Numpad `*` mute toggle, Shift+PgUp/PgDn master volume (see "Controls"). |
 
@@ -870,15 +1032,25 @@ the player's. Their tonnage and renown come from the unit's cfg (`Displacement`,
 messages from `data/Campaigns/Campaign/messages_<lang>.txt` arrive by date while the boat
 can listen (surfaced or at periscope depth). The patrol ends when the boat, having been
 more than 16 km out, is surfaced within 8 km of the base's departure point (*our choice*),
-or when the boat is lost.
+or when the boat is lost. The patrol starts at the berth in harbour (8.6 km from the
+departure point at Wilhelmshaven), so the boat must first leave past 16 km; the departure
+point is where the patrol leaves and comes back.
 
 The end writes the save: the patrol record, renown, the date after the base days, the
 re-equipped boat, the torpedo load and the next orders. The window shows the objectives on
 the orders page (`BoardReader` → `OrdersModel`), and the signals on the radio page and in
 the message log. When the patrol ends it goes back to the menus with the report.
-`board.goal` (the grid square) is ready for a map marker; the maps do not draw it yet.
+`board.goal` (the grid square) is marked on the navigation map (`BoardReader::goal`).
 
 ## Tests
+
+- `tests/real_weapon_models.rs` (`#[ignore]`, stock/OAE/GWX, each skipped when its root
+  is unset): every torpedo class has its library model (5-9 m along Z, origin inside the
+  body, screws aft on the body's axis); every depth charge and hedgehog bomb of the ASW
+  library and the four common aircraft stores resolve to a model under 3 m (the list,
+  with each store's fuller end, is printed). Stills: `tools/local/game/torpedo/` (torpedo
+  under water and from above per set, the stock periscope, sinking drums per set, the air
+  scenario's depth charges falling).
 
 - `tests/real_combat_game.rs` (`#[ignore]`, stock; `--test-threads 1`): a four-torpedo
   salvo from the slice breaks the merchant in two (the first seed whose loss is `Break`;
@@ -901,7 +1073,10 @@ the message log. When the patrol ends it goes back to the menus with the report.
   geometry (AOB sign against the TDC's, timed speed), the navigator, keys, both maps drawn
   without data. `tests/real_map.rs` (`#[ignore]`, needs the stock data root): the slice
   with a plotted course followed for 600 s, a TDC attack with a torpedo running, and the
-  chart near Brest at 60/600/6000 m per pixel; writes JPGs to `tools/local/game/map_*.jpg`.
+  chart near Brest and the Atlantic at 50/500/4000/20 000 m per layout pixel, the course with a
+  dragged waypoint, marks and the patrol square at 10/100/500/2000/10 000; writes JPGs to
+  `tools/local/game/map_*.jpg` and `tools/local/game/map/`. Unit tests of `map_style`,
+  `map_grid`, `map_contacts`, `map_font` and the tiles in `map_terrain`.
 - Sound unit tests (`sound_map`, `speech`, `unit_sounds`, `audio`, `events`): event →
   sound mapping (depth charges by distance, depth and place; torpedo, damage, ping cues),
   listening places, curves and creak bands, dive/surface cues, utterances and their file
@@ -946,6 +1121,54 @@ the message log. When the patrol ends it goes back to the menus with the report.
   headless stills of a campaign start off Lorient from the bridge and outside
   (`tools/local/game/land_harbour_*.jpg`, frame times printed).
 
+## Interiors
+
+`interior.rs`: the command room (F2, library camera 3), the radio room (F9, camera 8; in
+boats whose radio room is part of the command room model, the command room's camera 8) and
+the command room's second spot (Shift+F2, camera 4 at the periscope column; else the
+conning tower's eye) of the player's boat type (`data/Interior/<type>`: 2, 7, 9, 21 from
+the class name). Both main views were compared with the original
+(`notes/formats/interior.md`, "Cameras"). A station change asks for the room; the next
+frame loads and uploads it (0.3-1.6 s once, then kept while the boat type and room stay)
+and draws only the room (`Renderer::set_interior`, the auto-exposure compensation of the
+room while indoors, restored outside). Mouse drag looks round inside the eye's limits,
+the wheel zooms. Gauges (`interior::gauges`): keel depth, speed, rudder, course,
+telegraphs at the answering needle, shaft rpm from the speed share, battery, water under
+the keel, the local clock, tube switches lit for loaded tubes. The room sways with the
+hull's roll and pitch; the night colour (red in stock) when the sun is below −6°. Headless:
+`--station command-room|command-aft|radio-room --screenshot` renders the room.
+
+## Data profile
+
+`profile.rs` (ADR 0019): the data opens with `opensh_app::data::open_layers` (`--data`,
+`--mod`; else `OPENSH_DATA` and `OPENSH_MODS`), the profile is `--profile`, else
+`OPENSH_PROFILE`, else detected (`opensh_app::profile::choose`), with the user's override
+file next to the settings file. From the data set:
+
+- Time compression limits (`CompressionLimits`, `opensh_app::profile::time_compression_limit`:
+  `Main.cfg [TIME COMPRESSION]` in the mod packs, the profile's values for stock):
+  `EnemyDetected` caps on an enemy ship contact, `AirEnemyDetected` on an aircraft,
+  `CriticalDamage` on damage and collisions (the simulation's own cap for every other
+  attention event), `3DRender` above which only the navigation map runs (*Likely*;
+  default 32), `Maximum` (default 1024). The simulation thread applies them
+  (`SimControl::Limits`).
+- Optics (`read_optics`, `periscope::set_optics`): zoom levels and field angle of the attack
+  and observation periscopes, the UZO and the binoculars from `data/Library/Cameras.dat`
+  (`Optical.ZoomLevels`, `CameraParams.AngularAngle` of the `_Dummy_Cam_*` nodes); the
+  stock values where a node has none.
+- Simulation tuning (`load_tuning` → `opensh_sim::tuning::Tuning`, set on the scenario's
+  state before the simulation thread starts, headless before the first tick): the attention
+  caps (`EnemyDetected`, `CriticalDamage`, `RadioReport` for a reached depth); the
+  depth-charge disturbance time from a data set's global tuning file in `data/Cfg`
+  (`opensh_app::profile::GlobalTuning`, the OAE data), else `[SENSORS] DisturbanceTime`;
+  `[SENSORS] HydrophoneDeafOnSnorkel`; `[REPAIR] EquipmentFactor`, `RealisticFactor`;
+  `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadWind`/`StormReloadDepth`
+  (keys: ADR 0019; per pack: `notes/content/oae-behaviour.md`, `gwx-behaviour.md`). Keys a
+  profile lacks keep the stock defaults.
+
+Mission and career dates set the simulation's torpedo date (`WeaponsConfig::date`: dated
+pistol and depth faults).
+
 ## Open points
 
 - Enemy pings: the sim emits `Pinged` at most every 180 s per boat (a report, not each
@@ -960,14 +1183,20 @@ the message log. When the patrol ends it goes back to the menus with the report.
   their page is entered again; the in-game menu is the main menu (the layout's
   `Page Ingame Options` is a game/multiplayer options dialog, not wired); no start-up
   logo screen (`Intro.tga`) and no intro video; museum, multiplayer and saved missions are
-  stubs; career: the office's crew, boat and options doors, medals and captain's log are
-  stubs; no name or difficulty on the new-career page (the captain is "Captain"); the
-  base/flotilla markers on the map hidden, the goal grid is not drawn on the maps; saves
+  stubs; career: the office's U-boat and barracks pages, the logs' transfer, awards, personal
+  files, aces and career history pages, medals and captain's log are stubs; the
+  base/flotilla markers on the new-career chart hidden (the chart's projection is not
+  known); the departure hour is ours (08:00); the office's hotspot labels (tooltips) are
+  not drawn; a new career is saved only when its first patrol starts; saves
   hold only the start of a patrol (no mid-patrol save); academy: no exam
   scoring or certificate, no tutorial video, the course missions' own objectives only as
-  far as single missions have them; the command room and radio room have no interior
-  (the data's interior models are not loaded yet); loading pictures of the mod packs are drawn by the stock
+  far as single missions have them; loading pictures of the mod packs are drawn by the stock
   frame position.
+- Interiors: no crew figures, no clickable instruments, no free cameras inside, no
+  flicker on damage; the planes' angles read 0 and fuel, air and CO2 full/none (the
+  simulation has none of them yet); the telegraph step order (stop 5, ahead 6-10, astern
+  2-4) and the shaft rpm (470 at flank) are guesses; the conning tower is only the fall
+  back of Shift+F2.
 - Campaign: no air traffic or land units; streaming leaves are judged by the campaign's
   dead reckoning, not by where the sim moved the group; sunk groups' wrecks are removed
   when the group leaves.
@@ -985,10 +1214,8 @@ the message log. When the patrol ends it goes back to the menus with the report.
 - Sound: no sound station, so the `_hyd` hydrophone versions are not used; the escort's
   pings are heard only when the simulation reports "pinging us" (every 180 s), not each
   ping; no periscope/bridge up-down sounds (the table has none outside the 2D menu
-  sounds); the crew configs' voice index per officer is not read; gun-order replies
-  (`guns_ui::reply`) are pushed as text only (their `WaO` lines exist); the voice language is
-  not yet taken from the settings' `[Languages] Voice` (`GameAudio::set_voice_language`
-  exists); the original's mood
+  sounds); the crew configs' voice index per officer is not read (the cast stays
+  `VoiceCast::default`); the original's mood
   selection, mix levels and attention rules for sound are not known; sound positions use
   the unit's reference point, not the `SoundSource` node; the `.dsd` reader lives in the game crate (move to `opensh-assets`
   when a second crate needs it).

@@ -31,8 +31,9 @@ use crate::interp::UnitPose;
 use crate::sea::SeaGrids;
 use crate::world::{HullShape, TORPEDO_HALF, pose_point};
 
-/// Seconds of simulation time between two trail samples of a unit.
-pub const TRAIL_INTERVAL: f64 = 3.0;
+/// Seconds of simulation time between two trail samples of a unit (the renderer derives
+/// each point's speed from the history, so a speed change shows as lag along the wake).
+pub const TRAIL_INTERVAL: f64 = 5.0;
 /// A unit that moved more than this beyond twice its speed since its last trail sample
 /// starts a new trail (m).
 const TRAIL_JUMP_M: f64 = 30.0;
@@ -553,9 +554,9 @@ mod tests {
         }
         let b = build(&t, std::slice::from_ref(&u), 10.0);
         let trail = &b.trails[b.wakes[0].1];
-        // Samples at 0, 3, 6, 9 s, newest first.
+        // Samples at 0 and 5 s, newest first.
         let ages: Vec<f32> = trail.iter().map(|p| p.age).collect();
-        assert_eq!(ages, [1.0, 4.0, 7.0, 10.0]);
+        assert_eq!(ages, [5.0, 10.0]);
     }
 
     #[test]
@@ -566,7 +567,7 @@ mod tests {
         // started the track 30 m ahead of the wake.
         let mut t = EffectsTracker::default();
         let mut u = unit(0, UnitKind::Ship, 5.0, 0.0);
-        for s in 0..10u64 {
+        for s in 0..11u64 {
             u.position.z = -5.0 * s as f64;
             t.observe(&snap(s * 20, vec![u.clone()]));
         }
@@ -578,7 +579,7 @@ mod tests {
             s
         };
         let b = t.build(&EffectsInput {
-            time: 10.0,
+            time: 11.0,
             units: &units,
             poses: &poses,
             origin: DVec3::ZERO,
@@ -590,15 +591,15 @@ mod tests {
         let (w, i) = &b.wakes[0];
         let trail = &b.trails[*i];
         assert!(!trail.is_empty());
-        // The newest sample (the ship stopped sampling at 9 s, where it still is) sits on
-        // the centre; the older ones 15 m apart astern.
+        // The newest sample (the ship stopped sampling at 10 s, where it still is) sits on
+        // the centre; the older ones 25 m apart astern (one sample every 5 s at 5 m/s).
         assert!(
             (trail[0].position.y - w.position.z).abs() < 1e-3,
             "{trail:?}"
         );
         for (i, p) in trail.iter().enumerate() {
             assert!(
-                (p.position.y - (w.position.z + 15.0 * i as f32)).abs() < 1e-3,
+                (p.position.y - (w.position.z + 25.0 * i as f32)).abs() < 1e-3,
                 "{trail:?}"
             );
         }
@@ -608,14 +609,14 @@ mod tests {
     fn trails_restart_after_a_jump() {
         let mut t = EffectsTracker::default();
         let mut u = unit(0, UnitKind::Ship, 5.0, 0.0);
-        for s in 0..4u64 {
+        for s in 0..6u64 {
             u.position.z = -5.0 * s as f64;
             t.observe(&snap(s * 20, vec![u.clone()]));
         }
         assert_eq!(t.trails[&u.id].len(), 2);
         // The slot now holds a unit 2 km away.
         u.position.x = 2000.0;
-        t.observe(&snap(80, vec![u.clone()]));
+        t.observe(&snap(120, vec![u.clone()]));
         assert_eq!(t.trails[&u.id].len(), 1);
         // A restart at an earlier time.
         t.observe(&snap(0, vec![u.clone()]));
