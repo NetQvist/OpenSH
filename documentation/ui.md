@@ -110,7 +110,7 @@ A 1920x1080 page renders in 0.2–1 s (release, first use loads and mips the tex
   placeholders, modal groups hidden at start, the message box.
 - Not yet: movies (blank), boat-type sheets on the crew/damage cutaway, the
   logarithmic dial, credits text (`credits.crd` not decoded), museum/multiplayer logic
-  (pages shown as stubs), saved careers and the career office screens, academy exams.
+  (pages shown as stubs), the office's crew, boat and awards screens, academy exams.
 
 ## Runtime state (`state`)
 `UiState` holds everything the data does not: `set_visible`, `set_enabled`,
@@ -153,8 +153,14 @@ Training/Exam radio pair, the course manual `NavalAcademyManual_<en|ge|fr>.log` 
 of a heading and up to two paragraphs with Prev/Next, "Results: No exam yet", Start →
 `StartMission` with the course's `.mis` from
 `data/NavalAcademy/<course>/<language>/<title>/`; View Tutorial → `NotAvailable`).
-`screens::career`: `CareerMenu` (`Page career new`: NEW CAREER; CONTINUE and SAVED
-CAREERS → `NotAvailable("saved careers")`) → `NewCareer` (`Page career main`: year and
+`screens::career`: `CareerMenu` (`Page career new`: NEW CAREER; CONTINUE → `CareerOffice`
+of the newest save with next orders; SAVED CAREER → `LoadCareerPage` (`LoadCareer`: the
+saves newest first in `ListCareer`, their summary in `InfoCareers`, Load Save → office,
+Delete Save asks, then removes the file)). `CareerOffice` (`career menu`: calendar date and
+weekday, captain, rank (strings 170+), renown, boat, flotilla; Mission → the next orders'
+`PatrolStartPage`, Logs → `PatrolHistory` (`Page_patrolHist`: patrols list and the report
+from strings 140/141/143), Crew/UBoat/Options → `NotAvailable`). The saves are read by
+`SavedCareer::parse` from the folder `set_careers_dir` names. NEW CAREER → `NewCareer` (`Page career main`: year and
 flotilla selectors from `data/Cfg/Flotilla.cfg`, their history texts (strings 260+ and
 270+); the name box, difficulty and map markers hidden) → `PatrolStartPage` (`Page
 Campaign`: the orders text from template string 46 — boat type, departure point in
@@ -225,6 +231,8 @@ let list = hud.draw(&mut ui, viewport);         // DrawList → GpuUi::set / ras
 for input in inputs { consumed |= hud.handle(&ui, &input); } // after draw (hit tests)
 for cmd in hud.take_commands() { /* → sim Command, station switch, time */ }
 for cmd in hud.take_page_commands() { /* PageCommand: manual, stadimeter, log, radio */ }
+for cmd in hud.take_damage_commands() { /* DamageCommand::AssignTeam → CrewCommand::Repair */ }
+for c in hud.damage_clocks(&ui, viewport) { /* draw c.text in c.rect (crew station) */ }
 if let Some(v) = hud.view_area(&ui) { /* render the 3D optics view into v.rect */ }
 if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are the original's tool buttons */ }
 ```
@@ -243,7 +251,20 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   selected}`, the manual's open page), `stadimeter` (`StadimeterModel{mast, angle, range,
   measuring}`, the notepad's range sheet), `crew` (`CrewModel{date, boat, hull_integrity,
   boat_type, compartments: [CompartmentModel{name, efficiency, crew: [look]}]}`; names are
-  the layout's compartment strings, e.g. `bow torpedo`; `None` leaves the page as drawn).
+  the layout's compartment strings, e.g. `bow torpedo`; `None` leaves the page as drawn),
+  `attack` (`AttackModel{pattern_tubes, pattern: PatternModel{straight_run, auto_run,
+  second_gyro, leg, angle}, solution_valid}`: TDC data beyond `TdcModel`, which the game
+  fills field by field), `damage` (`DamageModel{boat_type, compartments:
+  [DamageCompartmentModel{id, level, flooding, repair_time, flood_time, destroyed}],
+  systems: [DamageSystemModel{slot, status, health, variant}], team, team_order,
+  team_available, team_power}`; `id` = crew compartment id, `level` the colour 0–3,
+  `status` 0 functional .. 3 destroyed; `None` hides the overlays).
+- `AttackCommand` (from `take_attack_commands`, a third list so the game's matches over
+  `HudCommand`/`TdcSetting` stay complete): `StraightRun(m)`, `SecondGyro(deg)`,
+  `PatternLeg(m)`, `PatternAngle(deg)` from the TDC page's pattern dials (data types
+  20–23). Game side: `TdcCommand::StraightRun(Some(m))`, `SecondGyro(rad)`,
+  `PatternLeg(Some(m))`, `PatternAngle(|rad|)` (the dial runs −180..180°; the sign's
+  meaning is Unknown).
 - `PageCommand` (from `take_page_commands`, a separate list so `HudCommand` stays as the
   game matches it): `RecognitionPage(±1)`, `RecognitionSelect`, `Stadimeter` (the range
   sheet's measure button), `LogEntry(text)` (captain's log editor OK), `SendStatusReport`,
@@ -276,6 +297,18 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   hidden; the base-only items (buttons, radio rows, crewman details, the title), place
   markers, badges and compartment overlays are hidden. Matches the observed stock IIA
   screen (`notes/observed/stations.md`) except the items listed under gaps.
+- Damage page (`hud::damage`, over the crew page; `notes/content/damage-page.md`): with
+  `HudModel.damage` the crew page's overlay templates take the picture, crop and place of
+  `data/Menu/cfg/game/damage_<boat_type>.cfg` (`UiState::set_image` with
+  `set_image_crop`): `[IDk]` compartment overlays in the damage colour (selected where the
+  team works), `[ICONk]` the small repair silhouette's locations (hover and selected
+  states; a click gives `DamageCommand::AssignTeam(Some(id))`, a click on the current
+  order `AssignTeam(None)` = automatic), `[FLk]` flooding drawn from the bottom up to the
+  water level, `[SUBS<slot>]` equipment marks for items not functional (variant `Nb` by
+  `variant`), the silhouette `BitmapArray` by boat type, and the team's target text
+  (location string 636 + id and its repair time, or string 504 without a team).
+  `damage_clocks` gives the screen rectangles of `[CLK_DAMk]` / `[CLK_FLk]` with `mm:ss`
+  texts (the layout has no text items for them; the game draws them).
 - `handle` returns whether the HUD consumed the input (then the camera must not see it).
   Hover shows the `Highlight` frame and tooltips; the selected officer gets the
   `Selection` frame; officer → category → order rows open as in the original.
@@ -304,6 +337,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 | `Fire` / `ToggleLock` / `SelectTube(i)` | `Tdc(Fire)` / `Tdc(Lock)` / `Tdc(Tube(i))` |
 | `Station(s)`, `TimeCompression(±1)`, `TogglePause`, `TogglePeriscope`, `ToggleRecognitionManual`, `OpenPage`, `MapTool`, `Shortcut` | game / camera, not the simulation |
 | `OfficerOrder{officer, order}` | the remaining officer orders by their layout name (`&Report ...` etc.) |
+| `DamageCommand::AssignTeam(id)` (from `take_damage_commands`) | `Crew(CrewCommand::Repair(id.and_then(\|k\| Compartment::from_id(k.into()))))` |
 
 Dials (`cfg/Dials.cfg`, bound by `Type`, so the mods' extra dials bind too):
 throttle (type 4) values 0..10 over 45°..345° clockwise, one 30° segment per telegraph
@@ -311,23 +345,40 @@ step (astern four red segments on the right; the simulation's three astern steps
 three nearest stop); speed (1) in m/s (face in knots); rudder (5) positive = port;
 compass (12) the card turns by −heading, the ordered-course pointer by ordered − heading;
 depth (0) fine 0..25 m and coarse 0..260 m. `CmdOnDrag` dials order while dragging,
-the others on release; clicks set the ordered value at the pointer.
+the others on release; clicks set the ordered value at the pointer. `Logarithmic` dials
+(the TDC range, 300–10 000 m) map ln(value) linearly onto the sweep (Likely: the face's
+labels 3–10 hm cover about a third of it; the parameter value 30 is Unknown). TDC page:
+a tube whose torpedo runs a pattern (`AttackModel.pattern_tubes`) shows its `Fat/Lut <n>`
+button above the lamp (`Fat and Lut` group); pressing it selects the tube and swaps
+`Torp settings` for `FaT/LuT settings` (straight run 0–12 500 m, second gyro angle,
+leg 0–1600 m, pattern angle: the data's dial ranges), pressing again swaps back.
 
-Tests: `tests/real_ui_hud.rs` (ignored, real data): three example states (surfaced cruise,
+Tests: `tests/real_ui_hud.rs` (ignored, real data): `real_ui_hud_tdc_pattern_dials`
+(FaT/LuT button → pattern dials, straight-run click → `AttackCommand`, all sets); three
+example states (surfaced cruise,
 periscope attack, deep under attack) on every station, close-ups of the dials,
 and scripted interactions (telegraph notch, depth drag, compass click, station button,
 officer menu → crash dive, time compression, fire and tube on the periscope, all three
 sets), the 2D pages (captain's log, radio, crew, the manual with a page from the data,
 slid-out stations column and map tools, `map_view` print).
+`tests/real_ui_damage.rs` (ignored): the four damage cfgs parse on all sets and their
+pictures exist; a damaged Type VII draws its overlays, a click on the stern torpedo room
+of the silhouette sends the team, the clocks are placed.
 Screenshots in `tools/local/ui-hud/`.
 
 Gaps (2026-12-12): the slide-out reading (collapsed by default, open on hover) is from
 the stock stations column and map strip as observed; for the mods' panels it is Likely
 (nothing else in the layout toggles them); the OAE navigation map's pull-out handles are
-not bound. Pattern torpedo settings, the logarithmic range dial, the compass tape on the
-optics and the attack-map target symbol are not bound beyond visibility. Crew page: the
-qualification badges, wound/fatigue marks and the compartment damage overlays have no
-model data (hidden), the damage control team panel's texts (`Min Max Crt`, `TOTAL CREW`)
+not bound. The compass tape on the optics and the attack-map target symbol
+(`maptarget.tga`, a translucent 479 px plate, meaning Unknown) are not bound beyond
+visibility; the salvo tube knob (type 32) selects a tube like the single knob (its salvo
+meaning is Unknown). Crew page: the
+qualification badges and wound/fatigue marks have no model data (hidden); the damage
+overlays of the bridge, deck gun and flak (template items for crew ids 0, 9, 10) have no
+cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAMk]`,
+`[ICON_FLk]`) and the compartment/subsystem description panel (strings 502/503) are not
+bound; hover states of the big overlays follow the small icons only. The damage control
+team panel's texts (`Min Max Crt`, `TOTAL CREW`)
 show their layout defaults, the lower info panel and six-slot grid draw empty; per-type
 leader seats are the layout's template. The radio page's lower list has no known use
 (left empty). OAE renames the stealth meter levels (`Fog_*`), so the noise level binds by

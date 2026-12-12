@@ -35,7 +35,9 @@ pub use handling::{Handling, Machinery};
 use model::SpeedDynamics;
 pub use waves::{HullResponse, WavePose, WaveView};
 
-/// The orders a unit's helm is following (what the player's instruments show).
+/// A unit's helm: the orders and the rudder. [`PhysicsState::helm`] gives the orders as
+/// given (the player's order indicators, set at once); [`PhysicsState::answered`] the
+/// orders the crew has answered and the machinery follows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Helm {
     /// Telegraph (with an ordered speed: the step nearest to it).
@@ -76,6 +78,15 @@ struct Row {
     battery: f64,
     /// Main ballast tanks flooded, 0 (surfaced trim) ..1 (diving trim).
     flood: f64,
+    /// Path (glide) angle the planes hold, rad, + = up (submarines; the hull's pitch
+    /// follows it up to its caps, `vertical::hull_pitch`).
+    path: f64,
+    /// Depth the planesmen still steer for while a new depth order reaches the planes
+    /// (`planes_wait` > 0; `orders::PLANES_DELAY`).
+    planes_target: f64,
+    /// Seconds until the planes answer the last depth order (0 = they steer for the
+    /// ordered depth).
+    planes_wait: f64,
     /// The helm was initialised from the spawn body.
     ready: bool,
     /// Orders received before the first update (they win over the spawn defaults).
@@ -123,6 +134,9 @@ impl Default for Row {
             crash: false,
             battery: 1.0,
             flood: 0.0,
+            path: 0.0,
+            planes_target: 0.0,
+            planes_wait: 0.0,
             ready: false,
             telegraph_ordered: false,
             depth_ordered: false,
@@ -194,15 +208,47 @@ impl PhysicsState {
         }
     }
 
-    /// Orders of unit `id` given to the crew and not yet carried out (oldest first; the
-    /// helm shows only what was carried out).
+    /// Orders of unit `id` given to the crew and not yet acknowledged (oldest first; the
+    /// order indicators already show them, [`Self::helm`]; the machinery does not follow
+    /// them yet, [`Self::answered`]).
     pub fn pending_orders(&self, id: UnitId) -> impl Iterator<Item = &orders::PendingOrder> {
         self.pending.iter().filter(move |p| p.unit == id)
     }
 
-    /// The helm of a unit.
+    /// The helm of a unit as ordered: the order indicators (ordered telegraph, speed,
+    /// course and depth) show the player's newest orders at once, even while the crew has
+    /// not yet answered them; `rudder` is the rudder's actual angle.
     pub fn helm(&self, id: UnitId) -> Helm {
+        let mut helm = self.rows[id.index()].helm;
+        for p in self.pending_orders(id) {
+            indicate(&mut helm, &p.shown, &p.command);
+        }
+        helm
+    }
+
+    /// The helm as the crew has answered it (the answering telegraph needle and what the
+    /// machinery follows; equal to [`Self::helm`] when no order waits).
+    pub fn answered(&self, id: UnitId) -> Helm {
         self.rows[id.index()].helm
+    }
+
+    /// The rudder angle ordered (radians, + = starboard), shown at once; `None` while a
+    /// course is ordered (the helmsman sets the rudder).
+    pub fn ordered_rudder(&self, id: UnitId) -> Option<f64> {
+        let row = self.rows.get(id.index())?;
+        let mut ordered = row
+            .helm
+            .ordered_course
+            .is_none()
+            .then_some(row.rudder_order);
+        for p in self.pending_orders(id) {
+            match p.command {
+                Command::Rudder(r) => ordered = Some(r),
+                Command::Course(_) => ordered = None,
+                _ => {}
+            }
+        }
+        ordered
     }
 
     /// Battery charge 0..1 (1 for units without a battery).
@@ -280,9 +326,10 @@ impl SubmarineParams {
 }
 
 /// Takes a helm/engine/depth order (fire orders are the weapons module's). The player's
-/// orders go to the crew and are carried out after their delay ([`orders`]; a newer order
-/// for the same station replaces the waiting one, the crew already on its way); AI units'
-/// orders act at once.
+/// orders show on the order indicators at once ([`PhysicsState::helm`]) and go to the crew,
+/// who acknowledge them and set the machinery going after their delay ([`orders`]; a newer
+/// order for the same station replaces the waiting one, the crew already on its way); AI
+/// units' orders act at once.
 pub fn apply_order(state: &mut SimState, order: Order) {
     let Some(station) = orders::Station::of(&order.command) else {
         return;
@@ -298,12 +345,14 @@ pub fn apply_order(state: &mut SimState, order: Order) {
     }
     let eff = crew::efficiency(state, order.unit, station.system());
     let delay = orders::delay(&order.command, eff);
+    let shown = shown_order(state, order);
     let pending = &mut state.physics.pending;
     if let Some(p) = pending
         .iter_mut()
         .find(|p| p.unit == order.unit && p.station == station)
     {
         p.command = order.command;
+        p.shown = shown;
         p.remaining = p.remaining.min(delay);
     } else {
         pending.push(orders::PendingOrder {
@@ -311,11 +360,68 @@ pub fn apply_order(state: &mut SimState, order: Order) {
             command: order.command,
             station,
             remaining: delay,
+            shown,
         });
     }
 }
 
-/// Carries out the crew's orders whose delay ran out this tick, with an
+/// The order indicators' reading for `order` (as [`execute_order`] will set the helm,
+/// without changing anything): what [`PhysicsState::helm`] shows while it waits.
+fn shown_order(state: &SimState, order: Order) -> orders::Shown {
+    let body = &state.bodies[order.unit.index()];
+    let (telegraph, plant_max, crash) = match &state.class_of(order.unit).params {
+        ClassParams::Submarine(p) => {
+            let max = if SubmarineParams::surfaced(body) {
+                p.ship.max_speed()
+            } else {
+                p.electric.max_speed
+            };
+            (&p.ship.telegraph, max, Some(p.depths.crash))
+        }
+        ClassParams::Ship(p) => (&p.telegraph, p.max_speed(), None),
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return orders::Shown::default(),
+    };
+    let mut shown = orders::Shown::default();
+    match order.command {
+        Command::Telegraph(t) => shown.telegraph = Some(t),
+        Command::Speed(v) if v.is_finite() => {
+            shown.telegraph = Some(nearest_step(
+                telegraph,
+                speed_fraction(telegraph, v, plant_max),
+            ));
+        }
+        Command::Course(c) => shown.course = Some(model::wrap_heading(c)),
+        Command::Depth(d) => shown.depth = Some(d.max(0.0)),
+        Command::CrashDive => {
+            if let Some(depth) = crash {
+                shown.depth = Some(depth);
+                shown.telegraph = Some(EngineOrder::Flank);
+            }
+        }
+        _ => {}
+    }
+    shown
+}
+
+/// Overlays a waiting order on the helm's indicators.
+fn indicate(helm: &mut Helm, shown: &orders::Shown, command: &Command) {
+    if let Some(t) = shown.telegraph {
+        helm.telegraph = t;
+    }
+    if let Some(d) = shown.depth {
+        helm.ordered_depth = d;
+    }
+    match *command {
+        Command::Telegraph(_) | Command::CrashDive => helm.ordered_speed = None,
+        Command::Speed(v) if v.is_finite() => helm.ordered_speed = Some(v),
+        Command::Course(_) => helm.ordered_course = shown.course,
+        Command::Rudder(_) => helm.ordered_course = None,
+        _ => {}
+    }
+}
+
+/// Carries out the crew's orders whose delay ran out this tick (the machinery starts to
+/// follow them), with an
 /// [`SimEventKind::OrderAcknowledged`] each (orders of dead units are dropped).
 fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>) {
     if state.physics.pending.is_empty() {
@@ -336,6 +442,15 @@ fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
     });
     for p in due {
+        // A depth order reaches the planes only after the planesmen's own delay: until
+        // then they steer for the depth they had.
+        if let Command::Depth(_) = p.command {
+            let row = &mut state.physics.rows[p.unit.index()];
+            if row.planes_wait <= 0.0 {
+                row.planes_target = row.helm.ordered_depth;
+                row.planes_wait = orders::PLANES_DELAY;
+            }
+        }
         execute_order(
             state,
             Order {
@@ -392,6 +507,7 @@ fn execute_order(state: &mut SimState, order: Order) {
             row.depth_pending = moves(row.helm.ordered_depth);
         }
         Command::CrashDive => {
+            row.planes_wait = 0.0;
             if let Some(depth) = sub.as_ref().map(|p| p.depths.crash) {
                 row.helm.ordered_depth = depth;
                 row.helm.telegraph = EngineOrder::Flank;
@@ -566,6 +682,7 @@ fn init_row(row: &mut Row, body: &Body, telegraph: &Telegraph, max_speed: f64, k
     if body.depth() > model::SURFACED_TOLERANCE {
         row.flood = 1.0;
     }
+    row.path = body.pitch;
 }
 
 const ALL_ORDERS: [EngineOrder; 9] = [
@@ -720,12 +837,17 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
             p.submerged_mass.max(ship.mass) * model::FREE_FLOODING_MASS,
         )
     };
+    if !surfaced {
+        dynamics.kappa *= model::SUBMERGED_DRAG;
+        dynamics.lambda *= model::SUBMERGED_DRAG;
+    }
     if row.snorkelling {
         dynamics.max_speed = max_speed;
     } else if !surfaced && row.battery <= 0.0 {
         dynamics.max_speed = 0.0;
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
+    dynamics.bollard = model::BOLLARD_SPEED;
     step_engine(
         &ship.telegraph,
         &dynamics,
@@ -805,18 +927,31 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         ship.hull.beam,
     );
     let depth = body.depth();
-    let target = row.helm.ordered_depth.clamp(p.depths.surface, p.depths.max) - p.depths.surface;
+    let steered = if row.planes_wait > 0.0 {
+        row.planes_wait -= DT;
+        row.planes_target
+    } else {
+        row.helm.ordered_depth
+    };
+    let target = steered.clamp(p.depths.surface, p.depths.max) - p.depths.surface;
     let surfacing = target <= 0.0;
     let diving = hurt.diving.max(0.0);
     // Surfacing: the helmsman comes up on the planes and blows near the surface (or at
     // once when the planes cannot lift her: too slow, or sinking).
     let planes_lift = v::plane_rate(
         body.speed,
-        v::pitch_limits(body.speed, false, hurt.planes * diving.min(1.0)).1,
+        v::path_limits(body.speed, hurt.planes * diving.min(1.0)).1,
     );
-    let blow = depth < v::BLOW_DEPTH
-        || planes_lift < v::BLOW_PLANE_RATE
-        || body.vertical_speed < -v::BLOW_PLANE_RATE;
+    // Sinking: the drift of her out-of-trim weight that the hull's lift does not carry
+    // (not the planes' own dive, which the helmsman is already taking off).
+    let heavy = hurt.heavy * vert.reserve + row.pumped + row.negative * vert.negative_weight();
+    let sinking = if depth >= v::AWASH_DEPTH {
+        vert.drift(-(heavy - vert.lift(body.speed)).max(0.0))
+    } else {
+        0.0
+    };
+    let blow =
+        depth < v::BLOW_DEPTH || planes_lift < v::BLOW_PLANE_RATE || sinking < -v::BLOW_PLANE_RATE;
     if surfacing {
         // HP air down to the exhaust share (Boyle: more air per tank volume at depth),
         // then the diesel exhaust finishes on the surface.
@@ -900,11 +1035,12 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     }
     let drift = vert.drift(vert.buoyancy(depth, row.flood, trim) + suction);
 
-    // Planes: the helmsman's pitch within the ordered-angle caps (bow up to rise to the
-    // surface while blowing); afloat the waterplane holds her nearly level until the
-    // tanks fill; the angle changes no faster than the planes can turn the hull.
+    // Planes: the helmsman's path angle within its cap (up to rise to the surface while
+    // blowing); afloat the waterplane holds her nearly level until the tanks fill; the
+    // angle changes no faster than the planes can turn the hull, and the hull's pitch
+    // follows the path up to its own caps.
     let authority = hurt.planes * diving.min(1.0);
-    let (mut down, mut up) = v::pitch_limits(body.speed, row.crash, authority);
+    let (mut down, mut up) = v::path_limits(body.speed, authority);
     if depth < v::AWASH_DEPTH {
         let afloat = v::afloat_pitch(row.flood);
         down = down.min(afloat);
@@ -915,14 +1051,21 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     } else {
         v::wanted_pitch(wanted, drift, body.speed, (down, up))
     };
-    body.pitch = v::pitch_step(body.pitch, wanted_pitch, authority, model::PITCH_TAU, DT);
+    row.path = v::pitch_step(row.path, wanted_pitch, authority, model::PITCH_TAU, DT);
+    body.pitch = v::pitch_step(
+        body.pitch,
+        v::hull_pitch(row.path, row.crash),
+        authority,
+        DT,
+        DT,
+    );
     // Floating (deck not yet under): the planes only add their lift to the buoyancy (all
-    // of it at the largest afloat angle); under water the boat glides along its pitch.
+    // of it at the largest afloat angle); under water the boat glides along its path.
     let rate = if depth < v::AWASH_DEPTH {
-        let planes = vert.lift(body.speed) * body.pitch.sin() / v::AFLOAT_PITCH_MAX.sin();
+        let planes = vert.lift(body.speed) * row.path.sin() / v::AFLOAT_PITCH_MAX.sin();
         vert.drift(vert.buoyancy(depth, row.flood, trim) + planes)
     } else {
-        v::plane_rate(body.speed, body.pitch) + drift
+        v::plane_rate(body.speed, row.path) + drift
     };
     body.vertical_speed = model::lag(body.vertical_speed, rate, model::VERTICAL_TAU, DT);
     advance(body, true);

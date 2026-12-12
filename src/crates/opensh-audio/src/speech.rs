@@ -6,7 +6,12 @@
 //! `_` for spaces, or a digit with an optional `_end` variant for read-out numbers). A few
 //! files without the pattern are crowd sounds (cheers, coughing, ...). Each numbered folder
 //! holds one complete set (Likely one voice cast per set). Meaning of the mood letters:
-//! Unknown. Everything here is from the file names only.
+//! Likely calm / pressed / silent running (`notes/content/sound-and-voice.md`). The index is
+//! from the file names only.
+//!
+//! [`MessageTable`] reads the crew messages of `data/Cfg/Message_*.cfg`
+//! (`notes/content/rules-misc.md`): per message a priority, a timeout and the slots of the
+//! spoken sentence with their alternative phrases.
 
 use std::collections::HashMap;
 
@@ -156,9 +161,169 @@ impl SpeechIndex {
     }
 }
 
+/// The crew message files (`data/Cfg/Message_<code>.cfg`) and the role code of their voice
+/// lines (`notes/content/rules-misc.md`).
+pub const MESSAGE_FILES: [(&str, &str); 6] = [
+    ("CH", "ChE"),
+    ("NA", "NaO"),
+    ("RA", "RaM"),
+    ("SO", "SoM"),
+    ("WA", "WaO"),
+    ("WE", "WeO"),
+];
+
+/// One spoken crew message of a `Message_*.cfg` (`[Msg<n>]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpeechMessage {
+    /// The file code (`CH`, `SO`, ...).
+    pub file: String,
+    /// `MsgId`.
+    pub id: u32,
+    /// `Priority`: 1 = most urgent (seen 1..10).
+    pub priority: u8,
+    /// `Timeout`: seconds the message may wait to be said (Likely).
+    pub timeout: f32,
+    /// The slots in order, each with its alternative phrases (`MsgOgg<k><j>`); `"0"` marks
+    /// a spoken number, `""` an empty alternative.
+    pub slots: Vec<Vec<String>>,
+}
+
+impl SpeechMessage {
+    /// True if any slot offers `phrase` (case-insensitive, `_` or space).
+    pub fn offers(&self, phrase: &str) -> bool {
+        let p = phrase.replace(' ', "_");
+        self.slots
+            .iter()
+            .flatten()
+            .any(|a| a.eq_ignore_ascii_case(&p))
+    }
+}
+
+/// The crew messages of the six `Message_*.cfg` files.
+#[derive(Debug, Clone, Default)]
+pub struct MessageTable {
+    messages: Vec<SpeechMessage>,
+}
+
+impl MessageTable {
+    /// Parses one message file (`file`: its code, e.g. `SO`). Sections without a `MsgId`
+    /// are skipped; missing priorities read as 10, timeouts as 20 s.
+    pub fn parse(file: &str, bytes: &[u8]) -> Vec<SpeechMessage> {
+        use opensh_formats::ini::{Comments, Ini};
+        let ini = Ini::parse(bytes, Comments::Inline);
+        let mut out = Vec::new();
+        for s in &ini.sections {
+            let Some(id) = s.get_i64("MsgId").and_then(|v| u32::try_from(v).ok()) else {
+                continue;
+            };
+            let mut slots = Vec::new();
+            for k in 0.. {
+                let Some(n) = s.get_i64(&format!("Param{k}")) else {
+                    break;
+                };
+                let alts = (0..n.clamp(0, 64))
+                    .map(|j| s.get(&format!("MsgOgg{k}{j}")).unwrap_or("").to_string())
+                    .collect();
+                slots.push(alts);
+            }
+            out.push(SpeechMessage {
+                file: file.to_string(),
+                id,
+                priority: s
+                    .get_i64("Priority")
+                    .and_then(|v| u8::try_from(v).ok())
+                    .unwrap_or(10),
+                timeout: s.get_f64("Timeout").map_or(20.0, |v| v as f32),
+                slots,
+            });
+        }
+        out
+    }
+
+    /// Reads every `data/Cfg/Message_*.cfg` present.
+    pub fn load(files: &dyn crate::SoundFiles) -> MessageTable {
+        let mut messages = Vec::new();
+        for (code, _) in MESSAGE_FILES {
+            if let Some(bytes) = files.read(&format!("data/Cfg/Message_{code}.cfg")) {
+                messages.extend(Self::parse(code, &bytes));
+            }
+        }
+        MessageTable { messages }
+    }
+
+    /// All messages, by file then id as read.
+    pub fn messages(&self) -> &[SpeechMessage] {
+        &self.messages
+    }
+
+    /// A message by file code and id.
+    pub fn get(&self, file: &str, id: u32) -> Option<&SpeechMessage> {
+        self.messages
+            .iter()
+            .find(|m| m.id == id && m.file.eq_ignore_ascii_case(file))
+    }
+
+    /// The message of a file whose slots offer `phrase` (the first such, the most urgent
+    /// if several do).
+    pub fn find(&self, file: &str, phrase: &str) -> Option<&SpeechMessage> {
+        self.messages
+            .iter()
+            .filter(|m| m.file.eq_ignore_ascii_case(file) && m.offers(phrase))
+            .min_by_key(|m| m.priority)
+    }
+
+    /// Number of messages.
+    pub fn len(&self) -> usize {
+        self.messages.len()
+    }
+
+    /// True if no message file was read.
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+    }
+}
+
+/// The role code (`SoM`) of a message file code (`SO`).
+pub fn role_of_file(file: &str) -> Option<&'static str> {
+    MESSAGE_FILES
+        .iter()
+        .find(|(f, _)| f.eq_ignore_ascii_case(file))
+        .map(|(_, r)| *r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_files_parse() {
+        let text = "; comment\r\n[Msg0]\r\nMsgId=0\r\nPriority=4\r\nTimeout=5\r\nParam0=1\r\n\
+            MsgOgg00=Contact\r\n;SoM_K_Contact.ogg\r\nParam1=2\r\nMsgOgg10=Warship\r\n\
+            MsgOgg11=Merchant\r\nParam2=1\r\nMsgOgg20=0;Number -> always put 0\r\n\
+            [Msg1]\r\nMsgId=1\r\nParam0=2\r\nMsgOgg00=\r\nMsgOgg01=Firing_tube_1\r\n[Other]\r\nX=1\r\n";
+        let msgs = MessageTable::parse("SO", text.as_bytes());
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].priority, 4);
+        assert_eq!(msgs[0].timeout, 5.0);
+        assert_eq!(
+            msgs[0].slots,
+            vec![
+                vec!["Contact".to_string()],
+                vec!["Warship".into(), "Merchant".into()],
+                vec!["0".into()]
+            ]
+        );
+        assert_eq!(msgs[1].priority, 10);
+        assert_eq!(
+            msgs[1].slots[0],
+            vec!["".to_string(), "Firing_tube_1".into()]
+        );
+        let table = MessageTable { messages: msgs };
+        assert_eq!(table.find("so", "firing tube 1").map(|m| m.id), Some(1));
+        assert_eq!(table.get("SO", 0).map(|m| m.slots.len()), Some(3));
+        assert!(table.find("WE", "Contact").is_none());
+        assert_eq!(role_of_file("we"), Some("WeO"));
+    }
 
     #[test]
     fn index_and_lookup() {

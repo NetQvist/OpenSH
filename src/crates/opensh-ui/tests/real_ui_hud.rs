@@ -577,6 +577,74 @@ fn real_ui_hud_interaction() {
     }
 }
 
+/// The TDC page's FaT/LuT button swaps in the pattern dials, and a click on the straight
+/// run dial orders a straight run (all three sets; screenshot `attack-pattern`).
+#[test]
+#[ignore]
+fn real_ui_hud_tdc_pattern_dials() {
+    use opensh_ui::hud::{AttackCommand, AttackModel, PatternModel};
+    for mut run in runs() {
+        let label = run.label;
+        let mut a = attack();
+        a.station = Station::AttackMap;
+        a.selected_tube = 0;
+        a.attack = Some(AttackModel {
+            pattern_tubes: vec![true, false, false, false, false],
+            pattern: PatternModel {
+                straight_run: None,
+                auto_run: 1500.0,
+                second_gyro: 0.0,
+                leg: 800.0,
+                angle: 90.0,
+            },
+            solution_valid: Some(true),
+        });
+        run.hud.update(&run.ui, &a);
+        run.draw();
+        if !run.click_named("Fat/Lut I") {
+            println!("[{label}] no FaT/LuT button on the TDC page");
+            continue;
+        }
+        let got = run.take();
+        assert!(
+            got.is_empty(),
+            "[{label}] the selected tube's button: {got:?}"
+        );
+        run.shot(&a, "attack-pattern");
+        let needles = run.hud.dial_needles(&run.ui, DialKind::StraightRun);
+        let needle = *needles.first().expect("straight run dial drawn");
+        let def = run.hud.dial_def(needle).unwrap().clone();
+        // Drag from the needle (the auto run, 1500 m) to 3000 m: absolute and relative
+        // dials (GWX's is `RelativeDrag`) both end there.
+        let (x0, y0) = run.dial_point(needle, def.angle(1500.0));
+        let (x1, y1) = run.dial_point(needle, def.angle(3000.0));
+        run.input(Input::PointerMoved { x: x0, y: y0 });
+        run.input(Input::PointerDown { x: x0, y: y0 });
+        run.input(Input::PointerMoved {
+            x: (x0 + x1) * 0.5,
+            y: (y0 + y1) * 0.5,
+        });
+        run.input(Input::PointerMoved { x: x1, y: y1 });
+        run.input(Input::PointerUp { x: x1, y: y1 });
+        let got = run.hud.take_attack_commands();
+        assert!(
+            got.iter()
+                .rev()
+                .take(1)
+                .any(|c| matches!(c, AttackCommand::StraightRun(m) if (m - 3000.0).abs() < 200.0)),
+            "[{label}] straight run: {got:?}"
+        );
+        // Pressed again: the torpedo dials are back.
+        assert!(run.click_named("Fat/Lut I"));
+        assert!(
+            run.hud
+                .dial_needles(&run.ui, DialKind::StraightRun)
+                .is_empty()
+        );
+        println!("[{label}] pattern dials ok");
+    }
+}
+
 /// Close-ups of the quick-control dials at 4096x3072 (for checking needle angles against
 /// the dial faces): one per telegraph step and one per instrument pair.
 #[test]

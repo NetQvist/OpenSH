@@ -680,9 +680,15 @@ impl Ui {
                 if let Some(tex) = self.textures.load(&self.vfs, &path)
                     && let Some(t) = self.textures.get(tex)
                 {
+                    let (tw, th) = (t.width() as f32, t.height() as f32);
+                    let src = state
+                        .image_crop(id)
+                        .map_or(Rect::new(0.0, 0.0, tw, th), |c| {
+                            Rect::new(c[0] * tw, c[1] * th, c[2] * tw, c[3] * th)
+                        });
                     out.push(DrawCmd::Image {
                         texture: tex,
-                        src: Rect::new(0.0, 0.0, t.width() as f32, t.height() as f32),
+                        src,
                         dst: rect,
                         tint,
                         clip: None,

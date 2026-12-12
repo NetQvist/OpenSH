@@ -1,0 +1,462 @@
+//! Real-data tests of the attack workflow (ADR 0004): a manual-targeting attack on the
+//! slice scenario's merchant with stadimeter ranges from the data's mast height, two timed
+//! fixes and an estimated angle on bow, alone and over an error band; and the dated
+//! torpedo failure rates per year 1939–1942 with the data's torpedo classes, compared with
+//! the history (`notes/history/torpedoes.md`). Ignored by default; run from `src/` with
+//! `cargo test -p opensh-sim --release --test real_tdc -- --ignored --nocapture`.
+
+use std::f64::consts::PI;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use glam::{DVec2, DVec3};
+use opensh_sim::mission;
+use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
+use opensh_sim::state::ClassParams;
+use opensh_sim::tdc::notepad::{self, Fix, reticle};
+use opensh_sim::tdc::{Pistol, TdcCommand, solve};
+use opensh_sim::weapons::{KNOT, SubmarineFit, load_torpedo_classes};
+use opensh_sim::{
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
+};
+use opensh_vfs::Vfs;
+
+/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
+fn data_sets() -> Vec<(&'static str, Vfs)> {
+    let mut out = Vec::new();
+    for (label, var) in [
+        ("stock", "OPENSH_DATA"),
+        ("oae", "OPENSH_DATA_OAE"),
+        ("gwx", "OPENSH_DATA_GWX"),
+    ] {
+        if let Some(root) = std::env::var_os(var) {
+            let mut root = PathBuf::from(root);
+            if root.is_relative() {
+                root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(root);
+            }
+            out.push((label, Vfs::new([root]).expect("data root readable")));
+        }
+    }
+    if out.is_empty() {
+        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
+    }
+    out
+}
+
+/// A uniform number in [0, 1) (splitmix64), for the error band.
+fn uniform(seed: u64, k: u64) -> f64 {
+    let mut x = seed
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(k.wrapping_mul(0xBF58_476D_1CE4_E5B9));
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    (x >> 11) as f64 / (1u64 << 53) as f64
+}
+
+fn tdc(unit: UnitId, c: TdcCommand) -> Order {
+    Order {
+        unit,
+        command: Command::Tdc(c),
+    }
+}
+
+fn run_for(state: &mut SimState, seconds: f64, events: &mut Vec<SimEvent>) {
+    for _ in 0..(seconds * 20.0).round() as usize {
+        step(state, &[], events);
+    }
+}
+
+/// What the observer at the periscope measures: the true bearing (the optic) and the
+/// stadimeter range from the class's mast height, the masthead angle read to a tenth of the
+/// 6× reticle's small mark (0.025°).
+fn sight(state: &SimState, boat: UnitId, target: UnitId, mast: f64, time: f64) -> Fix {
+    let own = solve::plane(state.bodies[boat.index()].position);
+    let rel = solve::plane(state.bodies[target.index()].position) - own;
+    let alpha = notepad::masthead_angle(mast, rel.length());
+    let read = notepad::read_reticle(alpha, reticle::PERISCOPE_HIGH.0, 0.1);
+    Fix {
+        time,
+        bearing: solve::compass(rel),
+        range: notepad::stadimeter_range(mast, read).expect("a mast and an angle"),
+        own,
+    }
+}
+
+/// Errors added to the measured data (range factor, AOB radians, speed m/s).
+#[derive(Debug, Clone, Copy, Default)]
+struct Errors {
+    range: f64,
+    aob: f64,
+    speed: f64,
+}
+
+/// Outcome of one attack: (hit, measured (range, AOB°, speed kn), the truth at the send).
+struct Attack {
+    hit: bool,
+    sent: (f64, f64, f64),
+    truth: (f64, f64, f64),
+}
+
+/// The manual attack on the slice merchant: lock (bearing only), stadimeter fixes at 60 s
+/// and 120 s, speed and course from the fixes, AOB from the course rounded to 5° (the
+/// notepad's estimate), speed rounded to 0.5 kn; send with `errors` added; fire tube 0 at
+/// 4 m, impact pistol, at 130 s; run until the torpedo ends.
+fn manual_attack(base: &SimState, seed: u64, errors: Errors) -> Attack {
+    let mut state = base.clone();
+    state.seed = seed;
+    state.realism.dud_torpedoes = false;
+    state.tdc.config.manual_targeting = true;
+    let boat = state.player().expect("player");
+    let merchant = state
+        .ids()
+        .find(|&u| state.units[u.index()].kind == UnitKind::Ship)
+        .expect("merchant");
+    let mast = match &state.class_of(merchant).params {
+        ClassParams::Ship(p) => p.mast.unwrap_or(0.15 * p.hull.length + 8.0),
+        _ => panic!("merchant is a ship"),
+    };
+    // Periscope depth first: the mods' merchants carry a gun and engage a surfaced boat.
+    let periscope = match &state.class_of(boat).params {
+        ClassParams::Submarine(p) => p.depths.periscope,
+        _ => 11.0,
+    };
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[Order {
+            unit: boat,
+            command: Command::Depth(periscope),
+        }],
+        &mut events,
+    );
+    run_for(&mut state, 60.0, &mut events);
+    // Lock for the optic's bearing; without the lock the TDC dead-reckons it.
+    step(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Lock(Some(merchant))),
+            tdc(boat, TdcCommand::OpticInput(false)),
+        ],
+        &mut events,
+    );
+    let a = sight(&state, boat, merchant, mast, 60.0);
+    run_for(&mut state, 60.0, &mut events);
+    let b = sight(&state, boat, merchant, mast, 120.0);
+    let (speed, course) = notepad::track_from_fixes(&a, &b, 5.0).expect("fixes");
+    let aob = (notepad::aob(b.bearing, course).to_degrees() / 5.0).round() * 5.0;
+    let kn = (speed / KNOT * 2.0).round() / 2.0;
+    let range = b.range * (1.0 + errors.range);
+    let aob_sent = aob.to_radians() + errors.aob;
+    let speed_sent = (kn * KNOT + errors.speed).max(0.0);
+    let t = state.bodies[merchant.index()];
+    let own = state.bodies[boat.index()];
+    let rel = solve::plane(t.position) - solve::plane(own.position);
+    let truth = (
+        rel.length(),
+        notepad::aob(solve::compass(rel), t.heading).to_degrees(),
+        t.speed / KNOT,
+    );
+    step(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Bearing(b.bearing)),
+            tdc(boat, TdcCommand::Range(range)),
+            tdc(boat, TdcCommand::AngleOnBow(aob_sent)),
+            tdc(boat, TdcCommand::TargetSpeed(speed_sent)),
+            tdc(boat, TdcCommand::Depth(4.0)),
+            tdc(boat, TdcCommand::Pistol(Pistol::Impact)),
+            tdc(boat, TdcCommand::Tube(0)),
+        ],
+        &mut events,
+    );
+    run_for(&mut state, 9.0, &mut events);
+    let from = events.len();
+    step(&mut state, &[tdc(boat, TdcCommand::Fire)], &mut events);
+    let fired = events[from..]
+        .iter()
+        .find_map(|e| match e.kind {
+            SimEventKind::TorpedoFired { torpedo, .. } => Some(torpedo),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "tube 0 fired: tdc {:?}, events {:?}, alive {}, keel {:.1} m",
+                state.tdc.get(boat),
+                events
+                    .iter()
+                    .filter(|e| !matches!(e.kind, SimEventKind::OrderAcknowledged { .. }))
+                    .take(12)
+                    .collect::<Vec<_>>(),
+                state.units[boat.index()].alive,
+                state.bodies[boat.index()].depth()
+            )
+        });
+    let mut hit = false;
+    for _ in 0..20 * 900 {
+        let n = events.len();
+        step(&mut state, &[], &mut events);
+        let end = events[n..].iter().find_map(|e| match e.kind {
+            SimEventKind::TorpedoHit {
+                torpedo, target, ..
+            } if torpedo == fired => Some(target == merchant),
+            SimEventKind::TorpedoRanOut { torpedo } | SimEventKind::TorpedoDud { torpedo, .. }
+                if torpedo == fired =>
+            {
+                Some(false)
+            }
+            _ => None,
+        });
+        if let Some(h) = end {
+            hit = h;
+            break;
+        }
+    }
+    Attack {
+        hit,
+        sent: (range, aob_sent.to_degrees(), speed_sent / KNOT),
+        truth,
+    }
+}
+
+/// Error band of the manual attack (our choice; the history notes give no figure for
+/// attack data errors): range ±10 %, AOB ±10° (the manual: visual AOB estimates are "quite
+/// inaccurate"), speed ±1 kn.
+const BAND: Errors = Errors {
+    range: 0.10,
+    aob: 10.0 * PI / 180.0,
+    speed: 1.0 * KNOT,
+};
+
+#[test]
+#[ignore]
+fn real_tdc_slice_manual_attack_hits_within_the_error_band() {
+    for (label, vfs) in data_sets() {
+        let t0 = Instant::now();
+        let base = mission::slice_scenario(&vfs, 7)
+            .expect("slice scenario")
+            .state;
+        let a = manual_attack(&base, 7, Errors::default());
+        println!(
+            "{label}: measured range {:.0} m, AOB {:.0}°, speed {:.1} kn; truth {:.0} m, {:.0}°, {:.1} kn; hit {}",
+            a.sent.0, a.sent.1, a.sent.2, a.truth.0, a.truth.1, a.truth.2, a.hit
+        );
+        assert!(a.hit, "{label}: the measured attack hits");
+        // Corners and random points of the band.
+        let mut hits = 0;
+        let n = 40u64;
+        for k in 0..n {
+            let e = Errors {
+                range: BAND.range * (2.0 * uniform(k, 1) - 1.0),
+                aob: BAND.aob * (2.0 * uniform(k, 2) - 1.0),
+                speed: BAND.speed * (2.0 * uniform(k, 3) - 1.0),
+            };
+            if manual_attack(&base, 7, e).hit {
+                hits += 1;
+            }
+        }
+        let rate = f64::from(hits) / n as f64;
+        println!(
+            "{label}: {hits}/{n} single shots hit with errors within range ±10 %, AOB ±10°, speed ±1 kn ({:.1} s)",
+            t0.elapsed().as_secs_f64()
+        );
+        assert!(rate >= 0.5, "{label}: hit rate {rate:.2} within the band");
+    }
+}
+
+/// A light scenario with the data's torpedo class `class`: the boat at the origin heading
+/// north, a stopped 120 m merchant broadside 800 m ahead.
+fn shooting_range(class: UnitClass) -> (SimState, UnitId) {
+    let mut state = SimState::new(1);
+    let mut sub = SubmarineParams::default();
+    sub.ship.hull = HullDims {
+        length: 67.0,
+        beam: 6.0,
+        draught: 4.8,
+    };
+    let boat_class = state.add_class(UnitClass {
+        name: "Boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(sub),
+    });
+    state.weapons.register_fit(
+        "Boat",
+        SubmarineFit {
+            unit: "boat".into(),
+            class_name: "Boat".into(),
+            fore_tubes: 1,
+            aft_tubes: 0,
+            kinds: vec![class],
+            tubes: vec![Some(0)],
+            fore_reserve: vec![],
+            aft_reserve: vec![],
+            fore_external: vec![],
+            aft_external: vec![],
+            fore_reload_seconds: 600.0,
+            aft_reload_seconds: 600.0,
+            transfer_seconds: 600.0,
+        },
+    );
+    let ship_class = state.add_class(UnitClass {
+        name: "Merchant".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 120.0,
+                beam: 16.0,
+                draught: 7.0,
+            },
+            ..ShipParams::default()
+        }),
+    });
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        boat_class,
+        true,
+        Body::default(),
+    );
+    state.spawn(
+        "merchant",
+        UnitKind::Ship,
+        Side::Allies,
+        ship_class,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, -800.0),
+            heading: PI / 2.0,
+            ..Body::default()
+        },
+    );
+    (state, boat)
+}
+
+/// Failed torpedoes among `n` shots (duds + prematures + misses) on `date`.
+fn failures(base: &SimState, boat: UnitId, date: u32, pistol: Pistol, depth: f64, n: u64) -> u32 {
+    let mut failed = 0;
+    for i in 0..n {
+        let mut state = base.clone();
+        state.seed = 0xC0FFEE ^ (i * 7919) ^ u64::from(date);
+        state.realism.dud_torpedoes = true;
+        state.weapons.config.date = Some(date);
+        let mut events = Vec::new();
+        step(
+            &mut state,
+            &[
+                tdc(boat, TdcCommand::Pistol(pistol)),
+                Order {
+                    unit: boat,
+                    command: Command::Fire {
+                        tube: 0,
+                        course: 0.0,
+                        depth,
+                        speed_setting: 0,
+                    },
+                },
+            ],
+            &mut events,
+        );
+        let mut hit = false;
+        for _ in 0..20 * 200 {
+            let n = events.len();
+            step(&mut state, &[], &mut events);
+            if events[n..]
+                .iter()
+                .any(|e| matches!(e.kind, SimEventKind::TorpedoHit { .. }))
+            {
+                hit = true;
+                break;
+            }
+            if events[n..].iter().any(|e| {
+                matches!(
+                    e.kind,
+                    SimEventKind::TorpedoDud { .. }
+                        | SimEventKind::TorpedoRanOut { .. }
+                        | SimEventKind::TorpedoPremature { .. }
+                )
+            }) {
+                break;
+            }
+        }
+        if !hit {
+            failed += 1;
+        }
+    }
+    failed
+}
+
+/// History bands of the share of torpedoes failing (`notes/history/torpedoes.md`): the
+/// crisis 1939 – mid-1940 ([C]: 30–35 % of attacks failed in Norway; whole salvoes failed),
+/// improved but unreliable to the end of 1941 ([W]), and after it near the British ~2 % ([H]).
+const YEARS: [(u32, f64, f64); 5] = [
+    (19391015, 0.20, 0.45),
+    (19400415, 0.20, 0.45),
+    (19401015, 0.03, 0.20),
+    (19410615, 0.03, 0.20),
+    (19420615, 0.0, 0.10),
+];
+
+#[test]
+#[ignore]
+fn real_tdc_dud_rates_by_year_match_history() {
+    for (label, vfs) in data_sets() {
+        let t0 = Instant::now();
+        let classes = load_torpedo_classes(&vfs).expect("torpedo classes");
+        for name in ["G7a_TI", "G7e_TII"] {
+            let class = classes
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(name))
+                .unwrap_or_else(|| panic!("{label}: {name}"))
+                .clone();
+            let (base, boat) = shooting_range(class);
+            let n = 200;
+            let mut line = format!("{label} {name} impact @4 m:");
+            for (date, lo, hi) in YEARS {
+                let rate =
+                    f64::from(failures(&base, boat, date, Pistol::Impact, 4.0, n)) / n as f64;
+                line.push_str(&format!(" {}: {:.0} %", date / 10_000, rate * 100.0));
+                assert!(
+                    (lo..=hi).contains(&rate),
+                    "{label} {name} {date}: {rate:.2} outside the history band {lo}..{hi}"
+                );
+            }
+            println!("{line}");
+            let mut line = format!("{label} {name} magnetic @8.5 m:");
+            for (date, ..) in YEARS {
+                let rate =
+                    f64::from(failures(&base, boat, date, Pistol::Magnetic, 8.5, n)) / n as f64;
+                line.push_str(&format!(" {}: {:.0} %", date, rate * 100.0));
+            }
+            println!("{line}");
+        }
+        println!("{label}: {:.1} s", t0.elapsed().as_secs_f64());
+    }
+}
+
+#[test]
+#[ignore]
+fn real_tdc_notepad_ranges_from_the_data_masts() {
+    for (label, vfs) in data_sets() {
+        let base = mission::slice_scenario(&vfs, 1).expect("slice").state;
+        let merchant = base
+            .ids()
+            .find(|&u| base.units[u.index()].kind == UnitKind::Ship)
+            .unwrap();
+        let ClassParams::Ship(p) = &base.class_of(merchant).params else {
+            panic!("ship");
+        };
+        let mast = p.mast.expect("the slice merchant's cfg has a mast");
+        let range =
+            DVec2::new(0.0, 0.0).distance(solve::plane(base.bodies[merchant.index()].position));
+        let alpha = notepad::masthead_angle(mast, range);
+        let marks = alpha / reticle::PERISCOPE_HIGH.0;
+        println!(
+            "{label}: slice merchant mast {mast} m at {range:.0} m: {:.3}° = {marks:.2} small marks at 6×",
+            alpha.to_degrees()
+        );
+        assert!(mast > 5.0 && marks > 0.5);
+    }
+}

@@ -25,34 +25,54 @@ pub const ADDED_MASS: f64 = 0.1;
 /// free-flooding casing and tanks moves with it. *Historical*: Type VIIC total about 1070 t
 /// against 865 t submerged (`physics-review-submarine.md` item 6).
 pub const FREE_FLOODING_MASS: f64 = 1.24;
+/// Submerged drag of a submarine as a multiple of the power-derived one (the steady speeds
+/// are unchanged: the electric thrust scales with it). Observed (2026-12-12): a Type VIIC
+/// crash-diving from 10 kt surfaced is down to 6-7 kt within about 10 s of going under
+/// (`notes/observed/diving.md`); the power-derived drag alone took over a minute. *Tuning*
+/// of the factor to that drop.
+pub const SUBMERGED_DRAG: f64 = 6.0;
 /// Time to 90 % speed from rest for units without power data (s). *Tuning.*
 pub const DEFAULT_T90: f64 = 90.0;
 /// Low-speed drag term `κ·u_f·u` (u_f in m/s): proportional to the quadratic coefficient,
 /// so it never outweighs the power-derived drag at service speed (5 % on a Liberty ship)
 /// but still ends a coast in finite time. *Guess* (`physics-review-ships.md`, "Surge").
 pub const LOW_SPEED_DRAG: f64 = 0.3;
-/// Rate at which the engines follow a telegraph change (fraction of flank per second).
-/// *Tuning.*
-pub const THROTTLE_RATE: f64 = 0.2;
+/// Rate at which a submarine's engines follow a telegraph change (fraction of flank per
+/// second): stop to flank in 1 s. Observed (2026-12-12): after the crew's answer the
+/// telegraph needle swings from stop to flank in about a second and the speed rises at
+/// once (`notes/observed/orders.md`; was a 0.2/s *tuning*).
+pub const THROTTLE_RATE: f64 = 1.0;
+/// Constant-power thrust of a submarine's diesels and motors: the thrust is the engines'
+/// power over the speed, `P_t/max(|u|, u_b)`, no more than at this speed (m/s, the bollard
+/// pull). Observed (2026-12-12): a Type VIIC surfaced at flank gains about 1.7 kt/s from
+/// 1 kt to 10 kt, then slows to well under 0.5 kt/s above 12 kt (`notes/observed/orders.md`);
+/// the steady speeds are unchanged (thrust = drag at the ordered speed). *Tuning* of `u_b`
+/// to that start.
+pub const BOLLARD_SPEED: f64 = 1.7;
 /// Speeds below this (m/s) with the engines stopped snap to zero.
 pub const REST_SPEED: f64 = 0.005;
 
-/// Hard-over rudder angle (32°). *Historical* (`notes/history/uboat-performance.md`): the
-/// Type VIIC turning trials of 1940 use 32° as hard over (machinery limit 33° electric,
-/// 35° by hand). Used for every ship (no merchant value found).
-pub const MAX_RUDDER: f64 = 32.0 * PI / 180.0;
-/// Rudder slew rate (rad/s, 32° in 7.3 s ≈ 4.4°/s). *Historical*
-/// (`notes/history/uboat-performance.md`; the only Type VIIC put-in time found, from a table
-/// headed astern running).
-pub const RUDDER_RATE: f64 = 32.0 / 7.3 * PI / 180.0;
+/// Hard-over rudder angle of a submarine (40°). Observed (2026-12-12): the rudder readout
+/// of a Type VIIC stops at 40 port when put hard over (`notes/observed/orders.md`; was the
+/// 1940 trials' 32°, *historical*). The trials' turning circles are kept: [`NOMOTO_K`] is
+/// scaled so that 40° turns as the trials' 32° did.
+pub const MAX_RUDDER: f64 = 40.0 * PI / 180.0;
+/// The hard-over angle of the 1940 Type VIIC turning trials (32°, *historical*,
+/// `notes/history/uboat-performance.md`) that [`NOMOTO_K`] was calibrated with.
+pub const TRIAL_RUDDER: f64 = 32.0 * PI / 180.0;
+/// Rudder slew rate (rad/s, 10°/s). Observed (2026-12-12): hard over and back to
+/// amidships both at about 10°/s, 0 to 40° in about 4 s (`notes/observed/orders.md`; was
+/// 4.4°/s, *historical*).
+pub const RUDDER_RATE: f64 = 9.7 * PI / 180.0;
 /// Nomoto gain K′ (non-dimensional) at rest (Froude number 0): steady turn rate
 /// r = K′(Fn)·(u/L)·δ with `K′(Fn) = NOMOTO_K / (1 + TURN_FROUDE_SLOPE·Fn)`, so the steady
 /// turning diameter `2L·(1 + β·Fn)/(K′₀·δ)` grows with the Froude number `Fn = u/√(g·L)`.
 /// *Historical calibration* (`notes/history/uboat-performance.md`, with
 /// [`TURN_FROUDE_SLOPE`], [`TURN_SPEED_LOSS`] and [`NOMOTO_T`]): the stock Type VIIC (67.4 m)
 /// at hard over turns a 270 m circle entering at flank and 230 m entering at slow, as in
-/// the 1940 trials (AK / KF).
-pub const NOMOTO_K: f64 = 1.17;
+/// the 1940 trials (AK / KF). The calibration (1.17 at the trials' 32°) is rescaled to the
+/// observed hard over ([`MAX_RUDDER`]) so that hard over still turns the trials' circles.
+pub const NOMOTO_K: f64 = 1.17 * TRIAL_RUDDER / MAX_RUDDER;
 /// Growth of the turning diameter with the Froude number (β above). *Historical
 /// calibration* (the VIIC's 270 m at full vs 230 m at slow).
 pub const TURN_FROUDE_SLOPE: f64 = 1.15;
@@ -81,8 +101,9 @@ pub const COURSE_DEADBAND: f64 = 1.0e-4;
 
 /// Depth helmsman: ordered vertical speed = depth error / this (s). *Tuning.*
 pub const DEPTH_TAU: f64 = 16.0;
-/// Lag of the vertical speed behind the ordered one (s); `DEPTH_TAU ≥ 4·VERTICAL_TAU`
-/// keeps the approach critically damped. *Tuning.*
+/// Lag of the vertical speed behind the planes' rate (s); `DEPTH_TAU ≥ 4·VERTICAL_TAU`
+/// keeps the approach critically damped. *Tuning* (kept with the observed curves of
+/// 2026-12-12, `notes/observed/diving.md`).
 pub const VERTICAL_TAU: f64 = 4.0;
 /// Reference-point depth (m) below which a submarine counts as submerged (electric
 /// propulsion, submerged mass).
@@ -184,6 +205,9 @@ pub struct SpeedDynamics {
     pub astern: f64,
     /// Turn drag coefficient c ([`TURN_SPEED_LOSS`] by default; per type).
     pub turn_drag: f64,
+    /// Constant-power thrust below the ordered speed, capped at this speed (m/s; the
+    /// bollard pull, [`BOLLARD_SPEED`] for submarines); 0 = thrust ∝ rpm² (ships).
+    pub bollard: f64,
 }
 
 impl SpeedDynamics {
@@ -204,6 +228,7 @@ impl SpeedDynamics {
             max_speed: v,
             astern: 1.0,
             turn_drag: TURN_SPEED_LOSS,
+            bollard: 0.0,
         }
     }
 
@@ -229,6 +254,24 @@ impl SpeedDynamics {
         if throttle < 0.0 { t * self.astern } else { t }
     }
 
+    /// Thrust per unit mass at throttle `throttle` and speed `v`. With a
+    /// [`bollard`](Self::bollard) speed the engines give constant power below the ordered
+    /// speed: `thrust(throttle)·|v_t|/max(|v|, u_b)` while `|v| < |v_t|` in the same
+    /// direction (the full [`thrust`](Self::thrust) at and above it, so the steady speed is
+    /// unchanged); without, [`thrust`](Self::thrust).
+    pub fn thrust_at(&self, throttle: f64, v: f64) -> f64 {
+        let t = self.thrust(throttle);
+        let ordered = (throttle * self.max_speed).abs();
+        if self.bollard <= 0.0 || ordered <= self.bollard {
+            return t;
+        }
+        let along = if v * throttle > 0.0 { v.abs() } else { 0.0 };
+        if along >= ordered {
+            return t;
+        }
+        t * ordered / along.max(self.bollard)
+    }
+
     /// Drag deceleration per unit mass at speed `v` (signed like `v`).
     pub fn drag(&self, v: f64) -> f64 {
         self.kappa * v * v.abs() + self.lambda * v
@@ -244,7 +287,7 @@ impl SpeedDynamics {
     /// Like [`step`](Self::step) while turning at `rate` (rad/s) with hull length `length`:
     /// adds the turn drag `κ·c·(r·L)²` against the motion ([`TURN_SPEED_LOSS`]).
     pub fn step_turning(&self, v: f64, throttle: f64, rate: f64, length: f64, dt: f64) -> f64 {
-        let thrust = self.thrust(throttle);
+        let thrust = self.thrust_at(throttle, v);
         let target = if throttle < 0.0 && self.astern != 1.0 {
             self.speed_for(thrust)
         } else {

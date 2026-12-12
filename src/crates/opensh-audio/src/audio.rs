@@ -300,9 +300,22 @@ impl Audio {
         params: PlayParams,
     ) -> Result<VoiceId, AudioError> {
         let buffer = self.bank.file_buffer(path)?;
+        self.play_buffer(buffer, path, bus, params)
+    }
+
+    /// Plays already decoded samples (e.g. a voice line run through a filter,
+    /// [`crate::speaker::intercom_filter`]) on a bus with neutral table values, like
+    /// [`Audio::play_file`]; `name` is only for diagnostics.
+    pub fn play_buffer(
+        &mut self,
+        buffer: Arc<PcmBuffer>,
+        name: &str,
+        bus: Bus,
+        params: PlayParams,
+    ) -> Result<VoiceId, AudioError> {
         let def = SoundDef {
-            name: path.to_string(),
-            path: Some(path.to_string()),
+            name: name.to_string(),
+            path: None,
             is_folder: false,
             looping: false,
             autoplay: false,

@@ -228,3 +228,28 @@ looks like stock).
 - Colour/threshold semantics of the compartment efficiency bars and the badge icons.
 - What the top-left "damage control team" panel does when populated.
 - Hydrophone/radar/radio message/captain's log screens: not shown (only the hydrophone dial in 3D).
+
+## Station keys in a mission started submerged (2026-12-12)
+
+Observed by an agent playing the original stock game (2026-12-12): stock data, default
+realism, 1024×768, a stock single mission with a Type VIIC that starts **submerged at about
+12 m**; one shot per key, 4 s after pressing it.
+
+| Key | What it shows |
+|---|---|
+| (start) | the command room, still dark for the first moments after loading |
+| F2 | command room looking forward: the planesmen, depth and pressure gauges |
+| Shift+F2 | command room from another spot (free look), periscope column in front |
+| F3 | attack periscope: round eyepiece (black here), stopwatch, data panel and controls on the right |
+| F4 | the same attack periscope: the bridge cannot be manned submerged, the view does not change |
+| F5 | navigation map |
+| F6 | attack map with the attack instruments |
+| F7 | crew management: cut-away boat with every compartment and its crew |
+| F8 | mission orders paper with Briefing and Orders (full screen: the bottom bar is hidden) |
+| F9 | radio room (wooden cabinets, a bunk) |
+| F10, F11 | still the radio room: deck gun and flak are not available submerged |
+| F12 | external free camera at the surface; the submerged boat not in sight. `<` puts the camera beside the own boat, `>` on the next ship; the arrow keys orbit while held |
+
+In every view but F8 the bottom bar stays: crew portraits, message lines, boat silhouette,
+telegraph, rudder and depth gauges and the time-compression box. Still to observe: F4, F10
+and F11 with the boat surfaced.

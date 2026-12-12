@@ -7,6 +7,7 @@ use glam::DVec3;
 
 use super::TorpedoParams;
 use super::pattern::{self, Program, Steering};
+use super::reliability::{Faults, MAGNETIC_RANGE, Pistol};
 use crate::physics::HullDims;
 use crate::state::{Body, UnitId};
 
@@ -59,6 +60,10 @@ pub struct TorpedoRun {
     pub program: Program,
     /// Progress through the programme.
     pub steering: Steering,
+    /// Pistol setting at launch.
+    pub pistol: Pistol,
+    /// Failures decided at launch (`reliability`); [`Faults::NONE`] for a sound torpedo.
+    pub faults: Faults,
 }
 
 /// A unit a torpedo can hit.
@@ -88,6 +93,18 @@ pub enum Outcome {
         /// The pistol was armed (run distance at contact ≥ arming distance).
         armed: bool,
     },
+    /// An armed magnetic pistol sensed a hull above it and fired under the keel.
+    UnderKeel {
+        /// The unit above.
+        target: UnitId,
+        /// Detonation point (mission frame).
+        position: DVec3,
+    },
+    /// A magnetic pistol fired early ([`Faults::premature_at`]).
+    Premature {
+        /// Detonation point (mission frame).
+        position: DVec3,
+    },
 }
 
 /// Wraps an angle to (−π, π].
@@ -98,9 +115,12 @@ pub fn wrap_angle(a: f64) -> f64 {
 
 /// Advances a torpedo by `dt` seconds in `substeps` equal steps: turn as its programme
 /// steers (toward the gyro course, pattern turns, homing; [`pattern::steer`]) at most at
-/// `speed / turn_radius`, change depth at most at `max_dive_angle`, move along the
+/// `speed / turn_radius` (a circular runner turns at that rate for good once past
+/// [`Faults::circular_at`]), change depth at most at `max_dive_angle`, move along the
 /// heading and test the swept segment against every target box (the earliest contact
-/// wins; the shooter is ignored until the torpedo is armed). The last step is shortened so
+/// wins; the shooter is ignored until the torpedo is armed). An armed magnetic pistol that
+/// works fires when the torpedo ends a step under a hull within [`MAGNETIC_RANGE`] below
+/// its keel; a premature fires at [`Faults::premature_at`]. The last step is shortened so
 /// the run ends exactly at the range.
 pub fn advance(
     body: &mut Body,
@@ -123,17 +143,33 @@ pub fn advance(
         }
         let fraction = step / (run.speed * h);
         let limit = max_turn * fraction;
-        let turn = pattern::steer(
-            &run.program,
-            &mut run.steering,
-            &mut run.course,
-            body,
-            run.shooter,
-            run.travelled,
-            run.travelled >= params.arming_distance,
-            targets,
-            limit,
-        );
+        let armed = run.travelled >= params.arming_distance;
+        if run.faults.premature_at.is_some_and(|d| run.travelled >= d) && armed {
+            return Outcome::Premature {
+                position: body.position,
+            };
+        }
+        let turn = if run.faults.circular_at.is_some_and(|d| run.travelled >= d) {
+            let side = if run.faults.circle_starboard {
+                1.0
+            } else {
+                -1.0
+            };
+            run.course = wrap_angle(body.heading + side * limit);
+            side * limit
+        } else {
+            pattern::steer(
+                &run.program,
+                &mut run.steering,
+                &mut run.course,
+                body,
+                run.shooter,
+                run.travelled,
+                armed,
+                targets,
+                limit,
+            )
+        };
         body.heading = wrap_angle(body.heading + turn);
         body.turn_rate = turn / h;
         let max_dz = step * params.max_dive_angle.sin();
@@ -170,12 +206,33 @@ pub fn advance(
         }
         body.position = end;
         run.travelled += step;
+        if run.pistol == Pistol::Magnetic
+            && run.faults.magnetic_works
+            && run.travelled >= armed_at
+            && let Some(target) = targets.iter().find(|t| under_keel(end, t))
+        {
+            return Outcome::UnderKeel {
+                target: target.id,
+                position: end,
+            };
+        }
     }
     if run.travelled >= run.range {
         Outcome::RanOut
     } else {
         Outcome::Running
     }
+}
+
+/// The point lies under a target's hull box, within [`MAGNETIC_RANGE`] below its keel.
+pub fn under_keel(p: DVec3, t: &Target) -> bool {
+    let forward = t.body.forward();
+    let starboard = DVec3::new(t.body.heading.cos(), 0.0, t.body.heading.sin());
+    let d = p - t.body.position;
+    let below = -t.hull.draught - d.y;
+    d.dot(starboard).abs() <= t.hull.beam / 2.0
+        && d.dot(forward).abs() <= t.hull.length / 2.0
+        && (0.0..=MAGNETIC_RANGE).contains(&below)
 }
 
 /// First parameter s in [0, 1] at which the segment `a → b` lies inside the hull box of a

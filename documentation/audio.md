@@ -19,7 +19,8 @@ formats: `notes/formats/sdl.md` (the sound definition table) and `notes/formats/
 | `spatial` | `Listener`, `distance_gain`, `pan`/`pan_gains`, `doppler`, `cutoff`/`lowpass_coefficient`, `occlusion_gain` — pure functions. |
 | `mixer` | `Mixer` (audio thread) + `MixerLink` (game side): `Command`s in, `Event::Finished` out through `rtrb` rings. |
 | `audio` | `Audio`: the game-thread API and the backends. |
-| `speech` | `SpeechIndex`: crew voice lines by voice set, role, mood and line text. |
+| `speech` | `SpeechIndex`: crew voice lines by voice set, role, mood and line text; `MessageTable`: the crew messages of `Cfg/Message_*.cfg` (priority, timeout, slot alternatives; `find(file, phrase)`). |
+| `speaker` | `SpeechQueue` (pure priority queue of utterances), `SpeechPlayer` (plays it on an `Audio`), `intercom_filter`; see "Crew speech". |
 
 ## Using it
 
@@ -137,17 +138,49 @@ looping, one per ship class; Likely the distant/combined noise of the ship).
 | Gunfire and shells | `Particles.P02_$MGun_muzzle_flash`, `P03_$Big_muzzle_flash`, `P09_$Gun_muzzle_flash` (guns firing), `Weapons.ShellNoise` / `BigShellNoise` (incoming shell, 3D loop), `P01`/`P08` shell water explosions, `P06` splinter, `P10` shell fire explosion, `P04_@Bulet_spark` (+ unreferenced numbered variants). |
 | Aircraft | `Air.<type>.Engine` (3D loop), `.EngineDmg` when damaged, `Air.JU87Stuka.Siren`; bombs: `Particles.P17_@ref_bomb_explosion`, crash: `P12`/`P13`; hedgehog `P20`. |
 | Collisions | `Collisions.ShipImpact`, `Collisions.AntiSubmarineNet_ext` / `_int`. |
-| Officers' voice lines | Not in the table: `SpeechIndex` over `data/Sound/Speech/<set>/` (9 sets; `Speech_En/` likewise). Roles: `SoM` sonar man (`SO` in the message log, e.g. "Sound contact" + bearing read as digits, last digit `_end`: `SpeechIndex::number_lines`), `WeO` weapons officer (`WE`), `ChE` chief engineer (`CE`), `NaO` navigator, `RaM` radio man, `WaO` watch officer. Mood letter `K`/`P`/`S` (Unknown; pick one per situation). Play with `play_file(path, Bus::Speech, …)`, chain parts on `finished()`. Crowd sounds (`Cheers01` …) via `SpeechIndex::crowd`. |
+| Officers' voice lines | Not in the table: `SpeechIndex` over `data/Sound/Speech/<set>/` (9 sets; `Speech_En/` likewise). Roles: `SoM` sonar man (`SO` in the message log, e.g. "Sound contact" + bearing read as digits, last digit `_end`: `SpeechIndex::number_lines`), `WeO` weapons officer (`WE`), `ChE` chief engineer (`CE`), `NaO` navigator, `RaM` radio man, `WaO` watch officer. Mood letter `K`/`P`/`S` (Likely calm / pressed / silent running). Played through `SpeechPlayer` ("Crew speech"); which report says what: `documentation/game.md` "Sound" and the game's `speech.rs`. Crowd sounds (`Cheers01` …) via `SpeechIndex::crowd`. |
 | Ambience by weather and view | Surface/bridge: `Ambient.OceanSkyline` (or `…Light` in calm sea), `Ambient.Wind` (volume by wind speed), `Ambient.Rain` / `Ambient.RainLocal` when raining, thunder `Particles.P21..P24_@Lightning0n` with lightning; an unreferenced `Wave Bad Weather` file exists for storms. Under water camera: `Ambient.Underwater`. Inside: `Ambient.Interior`, radio room `Ambient.RadioRoom`, sound station `Ambient.Hydrophone`, `Interior.Clock`. Harbour: `Ambient.Harbour`, `Ambient.SantierSub` (yard), `Animations.*` (crowd, band, tools), `Animations.Seagulls.Seagull` (`random_variant` over `Seagull_0..6`), `Ambient.ShipSirens.ShipSiren`. Cross-fade beds over 1-2 s when the view changes; inside the hull set `Environment::exterior_cutoff_hz` ≈ 900 Hz. |
 | Interface | `Menu.Click`, `Confirm`, `Back`, `Scroll`, `Check_ON/OFF`, `TypeWriter`, `Arrows_*`, `Snd_Mute/UnMute`; TDC dials `Menu.TDC.*`; periscope `Menu.Periscope.Move/RotClick*/Chrono`. |
 | Music | `Menu.Music.Track1` (menu, a looping Vorbis file: `MusicPlayer::play_file`); in a mission `MusicPlayer` over `Music/music.cfg` (`notes/formats/music-cfg.md`): 8 situations (`Situation`: Begin, Normal, Battle, Tension, HighTension, Victory, Defeat, Joy), set by the game from the simulation. Timing from the config (1 s certainty, 20 s minimum play, 2 s fade; meanings Likely); shuffle (seeded bag, no immediate repeat) is our default; files with `LOOP` in the name repeat until the situation changes (ours); Victory and Defeat skip the minimum play time (ours); placeholder `Empty` tracks and missing files are skipped and a situation with nothing playable keeps the current music. The gramophone is the one MP3 (`data/Sound/Gramophone/`, 109.5 s, `audio.play_stream` or `play_file`); `Music.GramophoneNoise` is its crackle loop (play both while the gramophone runs). |
+
+## Crew speech
+
+The crew's reports (`notes/content/sound-and-voice.md`, `rules-misc.md`) play through
+`speaker::SpeechPlayer`:
+
+```rust
+let table = MessageTable::load(vfs.as_ref());          // Cfg/Message_*.cfg
+let mut player = SpeechPlayer::new(SpeechSettings::default());
+player.say(SpeechRequest { speaker: 3, priority: 4, timeout: 20.0,
+    channel: Channel::Intercom, files });              // files from SpeechIndex
+player.update(&mut audio, dt);                         // every frame, before audio.update
+player.set_volume(&mut audio, 0.8);                    // on top of the Speech bus
+player.stop_all(&mut audio, 0.2);                      // pause, new mission
+```
+
+| Rule | Value | Source |
+|------|-------|--------|
+| Priority, timeout | per message: `Priority` 1 (most urgent) .. 10, `Timeout` seconds (stock 20, tube messages 5) | data (`Message_*.cfg`); meaning Likely |
+| Order | the most urgent waiting utterance first, then the oldest | ours |
+| Speakers at once | 1 (`QueueSettings::max_speakers`); never two utterances of one speaker | ours |
+| Interrupt | an utterance of priority ≤ 2 (`urgent_priority`) stops a running one of priority > 2 (fade 0.12 s); the interrupted one is dropped | ours |
+| Waiting | at most 8 (the least urgent, then the oldest, goes); duplicates (same speaker, same files) dropped; expired after the timeout | ours |
+| Pause after an utterance | 0.4 s | ours |
+| Intercom | 2 × second-order high-pass at 350 Hz and low-pass at 3.2 kHz, `tanh` saturation (drive 2.5), input peak kept, gain 0.85; filtered buffers cached (64) and played with `Audio::play_buffer` | ours |
+| Volume | `SpeechSettings::volume` per utterance × the Speech bus × master | ours |
+
+The parts of an utterance are scheduled back to back with start delays (no gap); the queue
+runs on the player's own clock (the `update` time), so headless and offline runs are
+deterministic.
 
 ## Tests
 
 - Unit (default): mixer maths (pass-through, centre level, gain sums, mono down-mix),
   looping, resampling and pitch, delay, stealing, buses and ramps, pan, attenuation curve,
   low-pass, Doppler, determinism; WAV round trip/chunks/8-bit; bank resolution, variants,
-  cache eviction; speech index; `sdl` round trip, tree and error cases.
+  cache eviction; speech index; message-table parsing; speech queue order, interrupts,
+  per-speaker exclusion, timeouts and capacity; intercom filter band (Goertzel, 60 Hz and
+  12 kHz at least 20 dB under 1 kHz); `sdl` round trip, tree and error cases.
 - Streaming and music (`tests/streaming.rs`, default, offline backend with synthetic WAV files in
   memory and real decoder threads): equal-power curve, a stream plays once and ends, a 120 s
   looping render (resampled 22.05 -> 48 kHz) with zero underruns and no step at the loop point,
@@ -173,3 +206,5 @@ looping, one per ship class; Likely the distant/combined noise of the ship).
 - Game wiring: the game must call `MusicPlayer::update` after `Audio::update`, feed the
   situation, and add the long ambience beds as streams if memory matters (short loops stay
   buffers).
+- Crew speech: how the original orders, interrupts and drops reports (the queue rules above
+  are ours); a real intercom/voice-pipe sound reference.

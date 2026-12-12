@@ -39,6 +39,9 @@ explosion range m, impulse; the torpedo's impulse is 2000).
 | GWX | hedgehog bomb | 7.3 | 2500 | 0 | 30 | 750 |
 
 The hedgehog's 2500 m detonation depth reads as "contact only".
+The launcher is a gun-library entry (`wpn_Hedgehog`, stock and GWX alike): `ammo_storage`
+names the bomb and gives `launches` 10; `max_range` 172 m, `diameter` 61 m (the ring the
+bombs land on), `reload_time` 180 s.
 
 ## Launchers
 

@@ -6,16 +6,21 @@
 //! the previous tick and steer through normal orders; [`update`] (after weapons, before
 //! damage) runs the depth-charge patterns, sinks the charges and detonates them at their
 //! depth (`Explosion` + `DepthChargeDetonated`; `damage` applies the shock). Charges are
-//! not units: they live in this module's table and appear in the snapshot.
+//! not units: they live in this module's table and appear in the snapshot. Hedgehog bombs
+//! are contact fused: they explode only on a hull. Star shells light the sea for the
+//! visual sensors ([`AswState::illumination`]).
 
 pub mod data;
+pub mod doctrine;
 pub mod escort;
+pub mod radar;
 
 use glam::DVec3;
 use opensh_vfs::Vfs;
 
 pub use data::{AswFit, AswLibrary, DepthChargeParams, Launcher, LauncherKind};
-pub use escort::{EscortMode, EscortView};
+pub use doctrine::{Doctrine, Skill};
+pub use escort::{EscortMode, EscortView, HEDGEHOG_BOMBS};
 
 use crate::command::{Command, EngineOrder, Order};
 use crate::damage::unit_random;
@@ -115,6 +120,8 @@ pub struct DepthCharge {
     pub detonation_depth: f64,
     /// Its kind.
     pub params: DepthChargeParams,
+    /// Contact fused (hedgehog bomb): explodes only on a hull.
+    pub contact: bool,
 }
 
 /// What the renderer needs of a charge in the water.
@@ -124,7 +131,31 @@ pub struct DepthChargeView {
     pub position: DVec3,
     /// Sink rate (m/s; for interpolation).
     pub fall_speed: f64,
+    /// A hedgehog bomb.
+    pub contact: bool,
 }
+
+/// A star shell burning over the sea.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flare {
+    /// The escort that fired it.
+    pub escort: UnitId,
+    /// Sea-level point under it (mission frame).
+    pub position: DVec3,
+    /// When it burns out.
+    pub until: Tick,
+}
+
+/// How long a star shell lights the sea (s). *Guess.*
+pub const FLARE_TIME: f64 = 60.0;
+/// Radius it lights (m). *Guess.*
+pub const FLARE_RADIUS: f64 = 1500.0;
+/// Share of the night's darkness it takes away at its centre (0..1; falls to 0 at the
+/// radius). *Guess.*
+pub const FLARE_LIGHT: f64 = 0.7;
+/// Contact bombs deeper than this are gone without effect (m). *Guess* (the data's
+/// 2500 m detonation depth reads as "never").
+const CONTACT_MAX_DEPTH: f64 = 400.0;
 
 /// ASW table: one row per unit plus the charges in the water.
 #[derive(Debug, Clone, Default)]
@@ -133,6 +164,9 @@ pub struct AswState {
     pub config: AswConfig,
     pub(crate) rows: Vec<escort::Escort>,
     charges: Vec<DepthCharge>,
+    /// Scenario date `YYYYMMDD` for the doctrine (set by [`equip`]; 0 = unknown).
+    pub date: u32,
+    flares: Vec<Flare>,
 }
 
 impl AswState {
@@ -154,8 +188,31 @@ impl AswState {
             .map(|c| DepthChargeView {
                 position: c.position,
                 fall_speed: c.params.fall_speed,
+                contact: c.contact,
             })
             .collect()
+    }
+
+    /// The star shells burning.
+    pub fn flares(&self) -> &[Flare] {
+        &self.flares
+    }
+
+    /// Light from star shells at `position` (0..[`FLARE_LIGHT`]).
+    pub fn illumination(&self, position: DVec3, tick: Tick) -> f64 {
+        self.flares
+            .iter()
+            .filter(|f| f.until > tick)
+            .map(|f| {
+                let d = (f.position - position).x.hypot((f.position - position).z);
+                FLARE_LIGHT * (1.0 - d / FLARE_RADIUS).max(0.0)
+            })
+            .fold(0.0, f64::max)
+    }
+
+    /// The doctrine in force (from [`AswState::date`]).
+    pub fn doctrine(&self) -> Doctrine {
+        Doctrine::for_date(self.date)
     }
 
     /// The launchers of a unit.
@@ -189,6 +246,14 @@ pub fn set_fit(state: &mut SimState, id: UnitId, fit: AswFit) {
         .set_sets(id, fit.hydrophone, fit.sonar);
     if let Some(row) = state.asw.rows.get_mut(id.index()) {
         row.launchers = fit.launchers;
+        row.radar = fit.radar;
+    }
+}
+
+/// Sets a unit's crew skill from its `CrewRating` 0..4 ([`Skill::from_rating`]).
+pub fn set_crew_rating(state: &mut SimState, id: UnitId, rating: i64) {
+    if let Some(row) = state.asw.rows.get_mut(id.index()) {
+        row.skill = Skill::from_rating(rating);
     }
 }
 
@@ -199,6 +264,7 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     let lib = AswLibrary::load(vfs);
     state.sensors.acoustic.config = crate::sensors::acoustic::AcousticConfig::load(vfs);
     state.asw.config = AswConfig::load(vfs);
+    state.asw.date = date;
     for id in state.ids() {
         let fit = lib.fit(vfs, state.class_of(id), date);
         set_fit(state, id, fit);
@@ -219,7 +285,8 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
 }
 
 /// Orders the player gives that imply another: rigging for silent running slows the
-/// engines to ahead slow when they run faster (manual: silent running and slow speed).
+/// engines to ahead slow when they run faster than it (manual: silent running and slow
+/// speed); an ordered speed already at or below ahead slow is kept.
 pub fn expand_orders(state: &SimState, orders: &mut Vec<Order>) {
     let extra: Vec<Order> = orders
         .iter()
@@ -227,7 +294,8 @@ pub fn expand_orders(state: &SimState, orders: &mut Vec<Order>) {
         .filter(|o| o.unit.index() < state.units.len())
         .filter(|o| {
             let helm = state.physics.helm(o.unit);
-            helm.ordered_speed.is_some_and(|v| v > 0.0)
+            let slow = slow_speed(state, o.unit);
+            helm.ordered_speed.is_some_and(|v| v > slow)
                 || order_index(helm.telegraph) > order_index(EngineOrder::Slow)
         })
         .map(|o| Order {
@@ -236,6 +304,24 @@ pub fn expand_orders(state: &SimState, orders: &mut Vec<Order>) {
         })
         .collect();
     orders.extend(extra);
+}
+
+/// Speed of ahead slow for `unit` on its present plant (diesels surfaced, electric
+/// submerged; m/s). An ordered speed at or below it is left alone by silent running.
+fn slow_speed(state: &SimState, unit: UnitId) -> f64 {
+    let body = &state.bodies[unit.index()];
+    match &state.class_of(unit).params {
+        ClassParams::Submarine(p) => {
+            let max = if crate::physics::SubmarineParams::surfaced(body) {
+                p.ship.max_speed()
+            } else {
+                p.electric.max_speed
+            };
+            p.ship.telegraph.fraction(EngineOrder::Slow) * max
+        }
+        ClassParams::Ship(p) => p.telegraph.fraction(EngineOrder::Slow) * p.max_speed(),
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => 0.0,
+    }
 }
 
 /// The escorts decide and steer (after the helmsmen, before the orders are applied).
@@ -248,10 +334,29 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     escort::alarms(state, events);
     escort::run_patterns(state, events);
     let tick = state.tick;
+    state.asw.flares.retain(|f| f.until > tick);
+    let boats: Vec<(Body, f64, f64)> = state
+        .ids()
+        .filter(|&t| {
+            let u = &state.units[t.index()];
+            u.alive && u.kind == UnitKind::Submarine
+        })
+        .map(|t| {
+            let (l, b) = state.class_of(t).length_beam();
+            (state.bodies[t.index()], l, b)
+        })
+        .collect();
     let mut exploded = Vec::new();
     for c in &mut state.asw.charges {
         c.position.y -= c.params.fall_speed * DT;
-        if -c.position.y >= c.detonation_depth {
+        if c.contact {
+            if boats.iter().any(|(b, l, w)| on_hull(c.position, b, *l, *w)) {
+                exploded.push((c.position, c.params.impulse, c.params.explosion_range));
+                c.detonation_depth = 0.0;
+            } else if -c.position.y >= c.detonation_depth.min(CONTACT_MAX_DEPTH) {
+                c.detonation_depth = 0.0;
+            }
+        } else if -c.position.y >= c.detonation_depth {
             c.position.y = -c.detonation_depth;
             exploded.push((c.position, c.params.impulse, c.params.explosion_range));
         }
@@ -277,6 +382,54 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     }
 }
 
+/// True if `p` touches the hull of a boat at `b` (length `l`, beam `w`; height from the
+/// reference point −8 .. +3 m, a guess for a hull about 5 m deep plus the tower).
+fn on_hull(p: DVec3, b: &Body, l: f64, w: f64) -> bool {
+    let d = p - b.position;
+    let fwd = b.forward();
+    let right = DVec3::new(b.heading.cos(), 0.0, b.heading.sin());
+    d.dot(fwd).abs() <= 0.5 * l
+        && d.dot(right).abs() <= 0.5 * w + 0.5
+        && (-8.0..=3.0).contains(&d.y)
+}
+
+/// Puts one contact-fused bomb (hedgehog) in the water at `position`.
+pub fn launch_contact(
+    state: &mut SimState,
+    escort: UnitId,
+    position: DVec3,
+    params: &DepthChargeParams,
+) {
+    state.asw.charges.push(DepthCharge {
+        escort,
+        position: DVec3::new(position.x, 0.0, position.z),
+        detonation_depth: params.default_depth.max(1.0),
+        params: params.clone(),
+        contact: true,
+    });
+}
+
+/// An escort fires a star shell over `position` (`StarShell`; it lights the sea for
+/// [`FLARE_TIME`]).
+pub fn fire_star_shell(
+    state: &mut SimState,
+    escort: UnitId,
+    position: DVec3,
+    events: &mut Vec<SimEvent>,
+) {
+    let tick = state.tick;
+    let position = DVec3::new(position.x, 0.0, position.z);
+    state.asw.flares.push(Flare {
+        escort,
+        position,
+        until: Tick(tick.0 + (FLARE_TIME / DT) as u64),
+    });
+    events.push(SimEvent {
+        tick,
+        kind: SimEventKind::StarShell { escort, position },
+    });
+}
+
 /// Puts one charge in the water (used by the patterns and by tests).
 pub fn launch(
     state: &mut SimState,
@@ -295,6 +448,7 @@ pub fn launch(
         position,
         detonation_depth: depth,
         params: params.clone(),
+        contact: false,
     });
     events.push(SimEvent {
         tick: state.tick,

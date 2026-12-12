@@ -22,6 +22,7 @@
 //!   (`X times val green/red`) with `Plus`/`Minus`/`Pause`, the message log with its
 //!   scroll buttons, the silent-running sign and the stealth meter.
 
+pub mod damage;
 pub mod find;
 pub mod model;
 pub(crate) mod pages;
@@ -33,9 +34,10 @@ use std::collections::HashMap;
 use opensh_formats::menu::ItemId;
 
 pub use model::{
-    CompartmentModel, CrewModel, HudCommand, HudModel, LogLine, Officer, OrdersModel, PageCommand,
-    RecognitionEntry, RecognitionModel, StadimeterModel, Station, TdcModel, TdcSetting, Telegraph,
-    TubeLamp, TubeModel,
+    AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageClock, DamageCommand,
+    DamageCompartmentModel, DamageModel, DamageSystemModel, HudCommand, HudModel, LogLine, Officer,
+    OrdersModel, PageCommand, PatternModel, RecognitionEntry, RecognitionModel, StadimeterModel,
+    Station, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel,
 };
 pub use stations::ViewArea;
 
@@ -71,6 +73,8 @@ pub(crate) struct PageState {
     pub log_entry: bool,
     /// The radio message shown (index into `HudModel::radio_messages`).
     pub radio_open: Option<usize>,
+    /// The TDC page shows the pattern dials (a FaT/LuT button was pressed).
+    pub pattern_dials: bool,
 }
 
 /// The HUD page.
@@ -145,7 +149,15 @@ pub enum DialKind {
     RunMin,
     /// 42 the notepad's angle on bow (periscope, UZO).
     NotepadAob,
-    /// Pattern-running settings (20–23) and unknown types: not driven.
+    /// 20 `DIAL_TORP_STR_RUN`: pattern straight run (metres).
+    StraightRun,
+    /// 21 `DIAL_TORP_2ND_GYROANGLE`: second gyro angle (degrees).
+    SecondGyro,
+    /// 22 `DIAL_TORP_LEG`: pattern leg (metres).
+    PatternLeg,
+    /// 23 `DIAL_TORP_PATTERN_ANGLE`: pattern angle (degrees).
+    PatternAngle,
+    /// Unknown types: not driven.
     Other,
 }
 
@@ -165,6 +177,10 @@ impl DialKind {
             17 => DialKind::TorpSpeed,
             18 => DialKind::TorpSpeedSetting,
             19 => DialKind::Pistol,
+            20 => DialKind::StraightRun,
+            21 => DialKind::SecondGyro,
+            22 => DialKind::PatternLeg,
+            23 => DialKind::PatternAngle,
             24 => DialKind::Bearing,
             25 => DialKind::BearingUnits,
             26 => DialKind::Range,
@@ -260,6 +276,11 @@ pub(crate) enum Hot {
     Sheet(Option<u8>),
     /// Notepad: accept (true) or reject.
     Notepad(bool),
+    /// TDC: a tube's FaT/LuT button (swaps the dials, selects the tube).
+    PatternDials(u8),
+    /// Damage page: a location of the small repair silhouette (crew compartment id; a
+    /// click on the team's current order sets it back to automatic).
+    RepairTeam(u8),
 }
 
 /// The HUD page's items.
@@ -326,6 +347,8 @@ pub struct Hud {
     log_lines: (usize, usize),
     commands: Vec<HudCommand>,
     page_commands: Vec<PageCommand>,
+    attack_commands: Vec<AttackCommand>,
+    damage_commands: Vec<DamageCommand>,
     slides: Slides,
     viewport: Option<Viewport>,
     page_state: PageState,
@@ -413,6 +436,8 @@ impl Hud {
             log_lines: (0, 0),
             commands: Vec::new(),
             page_commands: Vec::new(),
+            attack_commands: Vec::new(),
+            damage_commands: Vec::new(),
             slides,
             viewport: None,
             page_state: PageState::default(),
@@ -473,6 +498,27 @@ impl Hud {
     /// Takes the player's orders since the last call.
     pub fn take_commands(&mut self) -> Vec<HudCommand> {
         std::mem::take(&mut self.commands)
+    }
+
+    /// Takes the TDC page's pattern-dial orders since the last call ([`AttackCommand`]).
+    pub fn take_attack_commands(&mut self) -> Vec<AttackCommand> {
+        std::mem::take(&mut self.attack_commands)
+    }
+
+    /// Takes the damage page's orders since the last call ([`DamageCommand`]).
+    pub fn take_damage_commands(&mut self) -> Vec<DamageCommand> {
+        std::mem::take(&mut self.damage_commands)
+    }
+
+    /// The damage page's countdowns (repair and flooding clocks) at `viewport` (after
+    /// [`Hud::draw`], which places the page), for the game to draw over the crew screen;
+    /// empty on other stations or without [`HudModel::damage`].
+    pub fn damage_clocks(&self, ui: &Ui, viewport: Viewport) -> Vec<DamageClock> {
+        self.stations
+            .get(&self.model.station)
+            .and_then(|v| v.damage.as_ref())
+            .map(|d| d.clocks(ui, &self.model, viewport, &self.placed))
+            .unwrap_or_default()
     }
 
     /// Takes the 2D pages' orders since the last call (recognition manual, stadimeter,
@@ -1032,6 +1078,11 @@ impl Hud {
                 }
             }
             Hot::Page(c) => self.page_commands.push(c),
+            Hot::RepairTeam(k) => {
+                let order = self.model.damage.as_ref().and_then(|d| d.team_order);
+                let target = (order != Some(k)).then_some(k);
+                self.damage_commands.push(DamageCommand::AssignTeam(target));
+            }
             Hot::LogNav(i) => {
                 let (total, visible) = self.captains_lines;
                 let v = visible.max(1);
@@ -1049,6 +1100,13 @@ impl Hud {
             Hot::RadioBack => self.page_state.radio_open = None,
             Hot::RadioList => {}
             Hot::Sheet(s) => self.page_state.sheet = s,
+            Hot::PatternDials(tube) => {
+                let selected = self.model.selected_tube == usize::from(tube);
+                self.page_state.pattern_dials = !(self.page_state.pattern_dials && selected);
+                if !selected {
+                    out(HudCommand::SelectTube(tube));
+                }
+            }
             Hot::Notepad(accept) => {
                 self.page_state.sheet = None;
                 out(if accept {
@@ -1145,10 +1203,10 @@ impl Hud {
         }
         if d.def.relative && (a1 - a0).abs() > f32::EPSILON {
             let turn = angle_diff(a, drag.start_angle);
-            let v = drag.start_value + turn * (v1 - v0) / (a1 - a0);
-            return v.clamp(v0.min(v1), v0.max(v1));
+            let v = to_face(d, drag.start_value) + turn * (v1 - v0) / (a1 - a0);
+            return from_face(d, v.clamp(v0.min(v1), v0.max(v1)));
         }
-        d.def.value(a)
+        from_face(d, d.def.value(a))
     }
 
     fn drag_moved(&mut self) {
@@ -1158,7 +1216,7 @@ impl Hud {
             let angle = if d.kind == DialKind::Compass {
                 angle_diff(drag.value, self.model.heading)
             } else {
-                d.def.angle(drag.value)
+                d.def.angle(to_face(d, drag.value))
             };
             self.state.set_angle(new, angle);
             self.state.set_visible(new, true);
@@ -1172,6 +1230,17 @@ impl Hud {
 
     fn dial_command(&mut self, dial: usize, v: f32) {
         let d = &self.dials[dial];
+        let pattern = match d.kind {
+            DialKind::StraightRun => Some(AttackCommand::StraightRun(v.max(0.0))),
+            DialKind::SecondGyro => Some(AttackCommand::SecondGyro(v)),
+            DialKind::PatternLeg => Some(AttackCommand::PatternLeg(v.max(0.0))),
+            DialKind::PatternAngle => Some(AttackCommand::PatternAngle(v)),
+            _ => None,
+        };
+        if let Some(c) = pattern {
+            self.attack_commands.push(c);
+            return;
+        }
         let c = match d.kind {
             DialKind::Throttle => HudCommand::Telegraph(telegraph_at(v)),
             DialKind::Speed => HudCommand::Speed(v / MS_PER_KNOT),
@@ -1305,8 +1374,40 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
         DialKind::Air => (m.compressed_air, None),
         DialKind::Battery => (m.battery, None),
         DialKind::Co2 => (m.co2, None),
+        DialKind::StraightRun => (
+            m.attack
+                .as_ref()
+                .map(|a| a.pattern.straight_run.unwrap_or(a.pattern.auto_run)),
+            None,
+        ),
+        DialKind::SecondGyro => (m.attack.as_ref().map(|a| a.pattern.second_gyro), None),
+        DialKind::PatternLeg => (m.attack.as_ref().map(|a| a.pattern.leg), None),
+        DialKind::PatternAngle => (m.attack.as_ref().map(|a| a.pattern.angle), None),
         DialKind::Other => (None, None),
     }
+}
+
+/// A dial value → the value its face shows linearly. `Logarithmic` dials (the TDC range,
+/// 300–10 000 m) have a logarithmic face: observed labels 3–10 hm over about a third of
+/// the sweep and 20–100 hm over the rest (Likely: the angle is linear in ln(value); the
+/// parameter's own meaning is Unknown).
+fn to_face(d: &BoundDial, v: f32) -> f32 {
+    let (v0, v1) = d.def.values;
+    if d.def.logarithmic.is_none() || v0 <= 0.0 || v1 <= v0 {
+        return v;
+    }
+    let v = v.clamp(v0, v1);
+    v0 + (v1 - v0) * (v / v0).ln() / (v1 / v0).ln()
+}
+
+/// Inverse of [`to_face`].
+fn from_face(d: &BoundDial, f: f32) -> f32 {
+    let (v0, v1) = d.def.values;
+    if d.def.logarithmic.is_none() || v0 <= 0.0 || v1 <= v0 {
+        return f;
+    }
+    let t = ((f - v0) / (v1 - v0)).clamp(0.0, 1.0);
+    v0 * (v1 / v0).powf(t)
 }
 
 /// Turns (or, for linear dials, moves) a dial's needles to the model's values.
@@ -1321,7 +1422,7 @@ fn set_dial(st: &mut UiState, d: &BoundDial, m: &HudModel) {
             // pointer stands at the ordered course on the card (Likely).
             angle_diff(-v, 0.0)
         } else {
-            d.def.angle(v)
+            d.def.angle(to_face(d, v))
         }
     };
     match cur {
@@ -1333,7 +1434,7 @@ fn set_dial(st: &mut UiState, d: &BoundDial, m: &HudModel) {
             // A linear needle: `DialVal` gives its bottom edge below the group's top.
             st.set_visible(d.def.needle, true);
             if let (Some(n), Some(g)) = (d.needle_rect, d.group_rect) {
-                let bottom = g.y + d.def.angle(v);
+                let bottom = g.y + d.def.angle(to_face(d, v));
                 st.set_canvas_rect(d.def.needle, Some(Rect::new(n.x, bottom - n.h, n.w, n.h)));
             }
         }
@@ -1626,6 +1727,47 @@ mod tests {
         }
         assert_eq!(telegraph_at(0.0), Telegraph::FullAstern);
         assert_eq!(telegraph_at(10.0), Telegraph::Flank);
+    }
+
+    #[test]
+    fn logarithmic_range_face() {
+        let def = crate::dials::DialDef {
+            name: "Sol_Range".into(),
+            kind: 26,
+            command: "Set_TDC_target_range".into(),
+            dial: ItemId(1),
+            needle: ItemId(2),
+            new_needle: None,
+            angles: (0.0, 330.0),
+            values: (300.0, 10_000.0),
+            drag: true,
+            relative: true,
+            circular: true,
+            logarithmic: Some(30.0),
+        };
+        let d = BoundDial {
+            def,
+            kind: DialKind::Range,
+            group: None,
+            needle_rect: None,
+            group_rect: None,
+        };
+        // 1000 m sits a third of the way round (ln 3.33 / ln 33.3).
+        let t = (to_face(&d, 1000.0) - 300.0) / 9700.0;
+        assert!((t - 0.3434).abs() < 1e-3, "{t}");
+        for v in [300.0, 1000.0, 2500.0, 10_000.0] {
+            assert!((from_face(&d, to_face(&d, v)) - v).abs() < 0.5, "{v}");
+        }
+        let linear = BoundDial {
+            def: crate::dials::DialDef {
+                logarithmic: None,
+                ..d.def.clone()
+            },
+            ..d
+        };
+        assert_eq!(to_face(&linear, 1000.0), 1000.0);
+        assert_eq!(DialKind::of(20), DialKind::StraightRun);
+        assert_eq!(DialKind::of(23), DialKind::PatternAngle);
     }
 
     #[test]

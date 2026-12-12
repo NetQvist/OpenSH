@@ -18,7 +18,15 @@
 //! leaks (pumped out and slowly stopped by the crew), and destroys a compartment past its
 //! hit points (it floods in its flooding time: the boat is lost). Below the crush depth,
 //! which falls as the hull is damaged, the pressure breaks the hull.
+//!
+//! A boat's equipment ([`equipment`]: the `[SUBMARINEn]` slots of `Basic.cfg` with their
+//! `Zones.cfg` hit points) takes the damage of the compartment it sits in; damage control
+//! ([`repair`]) seals leaks, repairs structure and equipment with the local crews and the
+//! damage-control team, and pumps; the aggregate [`BoatSystem`] health is what physics,
+//! weapons and sensors read.
 
+pub mod equipment;
+pub mod repair;
 pub mod ship;
 
 use glam::DVec3;
@@ -27,6 +35,10 @@ use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId};
 use crate::time::{DT, Tick};
 
+pub use equipment::{BoatEquipment, EquipmentDef};
+pub use repair::{
+    BoatDamageView, DamageLevel, EquipmentView, FloodLevel, LocationView, RepairState, SystemStatus,
+};
 pub use ship::{CargoKind, LossMode, ShipModel};
 
 /// Flooded share of the reserve buoyancy above which a boat rigged for silent running
@@ -94,7 +106,7 @@ const NEIGHBOUR_SHOCK: f64 = 0.5;
 /// Shock below which no leak opens (charge units; a depth charge at about 20 m). *Guess.*
 pub const LEAK_THRESHOLD: f64 = 50.0;
 /// Leak inflow per 1000 charge units at 50 m keel depth (m³/s); it grows with
-/// √(depth / 50 m) (pressure). *Guess.*
+/// √(depth / 50 m) (pressure) as the boat's depth changes. *Guess.*
 pub const LEAK_RATE: f64 = 0.2;
 /// Time constant in which the crew stops a leak (s), at Normal damage-control efficiency
 /// (divided by the repair rate: the team's `crew::efficiency(.., Repair)`, at least
@@ -103,9 +115,10 @@ pub const LEAK_REPAIR_TIME: f64 = 600.0;
 /// Repair rate of the local crew without a damage-control team, relative to a team at
 /// Normal efficiency (manual: crew present repair minor damage on their own). *Guess.*
 pub const LOCAL_REPAIR: f64 = 0.5;
-/// Leak inflow (m³/s) below which the leak counts as stopped (`LeakStopped`).
+/// Leak inflow (m³/s at 50 m) below which the leak counts as stopped (`LeakStopped`).
 pub const LEAK_STOPPED: f64 = 1e-5;
-/// Bilge pumping rate of an undamaged boat (m³/s). *Guess.*
+/// Bilge pumping rate of an undamaged boat at the surface (m³/s; it falls with depth,
+/// [`repair::pump_capacity`]). *Guess.*
 pub const PUMP_RATE: f64 = 0.05;
 /// Shock grows by this share at the boat's maximum depth (deeper hulls are more stressed).
 /// *Guess.*
@@ -196,7 +209,8 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
     },
 ];
 
-/// Repairable boat systems (`Zones.cfg` equipment zones with their `Father` compartment).
+/// The boat systems other modules read: each the aggregate of its equipment items
+/// ([`equipment::system_of`]; health = the mean of its items' working health).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum BoatSystem {
     /// Hydrophone (communications room, 200 hp).
@@ -225,23 +239,23 @@ pub enum BoatSystem {
     SternTubes,
 }
 
-/// Each system with its compartment (index into [`BOAT_COMPARTMENTS`]) and `HitPoints`
-/// (*data*: stock `Zones.cfg`; the battery sits in the forward quarters, *guess* of one of
-/// the two quarters).
-pub const BOAT_SYSTEMS: [(BoatSystem, usize, f64); 12] = [
-    (BoatSystem::Hydrophone, 5, 200.0),
-    (BoatSystem::Sonar, 5, 100.0),
-    (BoatSystem::Diesels, 2, 100.0),
-    (BoatSystem::ElectricMotors, 1, 100.0),
-    (BoatSystem::Batteries, 6, 150.0),
-    (BoatSystem::Pumps, 4, 300.0),
-    (BoatSystem::BowPlanes, 7, 100.0),
-    (BoatSystem::SternPlanes, 0, 100.0),
-    (BoatSystem::Rudder, 0, 150.0),
-    (BoatSystem::Propellers, 0, 200.0),
-    (BoatSystem::BowTubes, 7, 200.0),
-    (BoatSystem::SternTubes, 0, 200.0),
-];
+impl BoatSystem {
+    /// Every system.
+    pub const ALL: [BoatSystem; 12] = [
+        BoatSystem::Hydrophone,
+        BoatSystem::Sonar,
+        BoatSystem::Diesels,
+        BoatSystem::ElectricMotors,
+        BoatSystem::Batteries,
+        BoatSystem::Pumps,
+        BoatSystem::BowPlanes,
+        BoatSystem::SternPlanes,
+        BoatSystem::Rudder,
+        BoatSystem::Propellers,
+        BoatSystem::BowTubes,
+        BoatSystem::SternTubes,
+    ];
+}
 
 /// A surface ship's flooding posture ([`DamageState::posture`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -411,14 +425,27 @@ struct Row {
     inflow: Vec<f64>,
     /// Floodable volume per compartment (m³).
     capacity: Vec<f64>,
-    /// Leak inflow per compartment (m³/s; submarines; stopped by the crew over time).
+    /// Leak inflow per compartment (m³/s at the 50 m reference depth; submarines; sealed
+    /// by the crew over time).
     leak: Vec<f64>,
+    /// Breach inflow per compartment (m³/s at 50 m; submarines; not sealed at sea).
+    breach: Vec<f64>,
     /// Shock damage per compartment (charge units; submarines).
     zone_damage: Vec<f64>,
     /// Compartments destroyed (submarines).
     destroyed: Vec<bool>,
-    /// Damage per system of [`BOAT_SYSTEMS`] (charge units; submarines).
-    systems: Vec<f64>,
+    /// The boat's equipment (submarines).
+    equipment: Vec<EquipmentDef>,
+    /// Damage per equipment item (charge units).
+    item_damage: Vec<f64>,
+    /// Items destroyed (not repairable at sea).
+    item_destroyed: Vec<bool>,
+    /// Last reported status per item.
+    item_status: Vec<SystemStatus>,
+    /// Last reported flooding level per compartment.
+    flood_level: Vec<FloodLevel>,
+    /// Damage control.
+    repair: RepairState,
     /// The boat's depths (submarines).
     depths: Option<crate::physics::Depths>,
     /// Last crush-depth warning.
@@ -449,23 +476,51 @@ impl Row {
             None => Vec::new(),
         };
         let submarine = hull.is_some_and(|h| h.submarine);
-        Self {
+        let mut row = Self {
             hull,
             flooded: vec![0.0; n],
             inflow: vec![0.0; n],
             capacity,
             leak: vec![0.0; n],
+            breach: vec![0.0; n],
             zone_damage: vec![0.0; n],
             destroyed: vec![false; n],
-            systems: if submarine {
-                vec![0.0; BOAT_SYSTEMS.len()]
-            } else {
-                Vec::new()
-            },
+            flood_level: vec![FloodLevel::None; n],
             depths,
             flood: hull.and_then(|h| h.ship).map(|m| ship::Flood::new(&m)),
             ..Self::default()
+        };
+        if submarine {
+            row.set_equipment(BoatEquipment::type_vii().items);
         }
+        row
+    }
+
+    /// Replaces the equipment (undamaged).
+    fn set_equipment(&mut self, items: Vec<EquipmentDef>) {
+        let n = items.len();
+        self.equipment = items;
+        self.item_damage = vec![0.0; n];
+        self.item_destroyed = vec![false; n];
+        self.item_status = vec![SystemStatus::Functional; n];
+    }
+
+    /// Working health of item `k`: 0 when destroyed or not working.
+    fn item_health(&self, k: usize) -> f64 {
+        let h = 1.0 - self.item_damage[k] / (self.equipment[k].hit_points * ZONE_HP_SCALE);
+        if self.item_destroyed[k] || h <= repair::NOT_WORKING {
+            0.0
+        } else {
+            h.clamp(0.0, 1.0)
+        }
+    }
+
+    /// Health of an aggregate system (1 without items).
+    fn system_health(&self, system: BoatSystem) -> f64 {
+        let (sum, n) = (0..self.equipment.len())
+            .filter(|&k| self.equipment[k].system == Some(system))
+            .fold((0.0, 0usize), |(s, n), k| (s + self.item_health(k), n + 1));
+        if n == 0 { 1.0 } else { sum / n as f64 }
     }
 
     /// Flooded volume, weighted by each compartment's water density factor (oil tanks
@@ -536,7 +591,85 @@ impl DamageState {
             Some(Hull { ship: Some(m), .. }) => Some(ShipModel::new(&dims, m.unit_type, None)),
             None => Some(ShipModel::new(&dims, -1, None)),
         };
+        let equipment = std::mem::take(&mut row.equipment);
         *row = Row::new(Some(Hull::new(dims, model)), row.depths);
+        if !equipment.is_empty() {
+            row.set_equipment(equipment);
+        }
+    }
+
+    /// Gives a boat its equipment (from the data: [`BoatEquipment::load`]; at spawn every
+    /// boat has the stock Type VII table). Resets the equipment's damage. Ignored for
+    /// ships.
+    pub fn set_equipment(&mut self, id: UnitId, equipment: BoatEquipment) {
+        if let Some(row) = self.rows.get_mut(id.index())
+            && row.hull.is_some_and(|h| h.submarine)
+        {
+            row.set_equipment(equipment.items);
+        }
+    }
+
+    /// A boat's equipment (empty for ships).
+    pub fn equipment(&self, id: UnitId) -> &[EquipmentDef] {
+        self.rows.get(id.index()).map_or(&[], |r| &r.equipment)
+    }
+
+    /// Health 0..1 of one equipment item by slot (1 if the boat has no such slot); 0 when
+    /// destroyed or not working.
+    pub fn equipment_health(&self, id: UnitId, slot: u16) -> f64 {
+        let Some(row) = self.rows.get(id.index()) else {
+            return 1.0;
+        };
+        row.equipment
+            .iter()
+            .position(|e| e.slot == slot)
+            .map_or(1.0, |k| row.item_health(k))
+    }
+
+    /// Sets one item's health 0..1 by slot (scripts and tests; no event); 0 destroys a
+    /// `Destructible` item.
+    pub fn set_equipment_health(&mut self, id: UnitId, slot: u16, health: f64) {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return;
+        };
+        if let Some(k) = row.equipment.iter().position(|e| e.slot == slot) {
+            let h = health.clamp(0.0, 1.0);
+            row.item_damage[k] = (1.0 - h) * row.equipment[k].hit_points * ZONE_HP_SCALE;
+            row.item_destroyed[k] = h <= 0.0 && row.equipment[k].destructible;
+            row.item_status[k] = SystemStatus::of(h, row.item_destroyed[k]);
+        }
+    }
+
+    /// Opens a breach of `rate` m³/s at the 50 m reference depth in a boat compartment
+    /// (the crew cannot seal it; scripts and tests; no event).
+    pub fn add_breach(&mut self, id: UnitId, compartment: usize, rate: f64) {
+        if let Some(b) = self
+            .rows
+            .get_mut(id.index())
+            .and_then(|r| r.breach.get_mut(compartment))
+        {
+            *b += rate.max(0.0);
+        }
+    }
+
+    /// Damages a boat compartment's structure to `share` 0..1 of its hit points (scripts
+    /// and tests; no event, its equipment untouched).
+    pub fn set_compartment_damage(&mut self, id: UnitId, compartment: usize, share: f64) {
+        if let Some(d) = self
+            .rows
+            .get_mut(id.index())
+            .and_then(|r| r.zone_damage.get_mut(compartment))
+        {
+            let hp = BOAT_COMPARTMENTS[compartment.min(BOAT_COMPARTMENTS.len() - 1)].hit_points;
+            *d = share.clamp(0.0, 1.0) * hp * ZONE_HP_SCALE;
+        }
+    }
+
+    /// The damage-control state of a boat.
+    pub fn repair_state(&self, id: UnitId) -> RepairState {
+        self.rows
+            .get(id.index())
+            .map_or_else(RepairState::default, |r| r.repair)
     }
 
     /// The boat's bilge pumps are running (heard by the enemy; submarines).
@@ -584,34 +717,32 @@ impl DamageState {
             .collect()
     }
 
-    /// Health 0..1 of a boat system (1 for units without it).
+    /// Health 0..1 of a boat system: the mean working health of its equipment items (an
+    /// item not working or destroyed counts 0); 1 for units without it.
     pub fn system_health(&self, id: UnitId, system: BoatSystem) -> f64 {
-        let Some(row) = self.rows.get(id.index()) else {
-            return 1.0;
-        };
-        BOAT_SYSTEMS
-            .iter()
-            .zip(&row.systems)
-            .find(|((s, ..), _)| *s == system)
-            .map_or(1.0, |((_, _, hp), d)| {
-                (1.0 - d / (hp * ZONE_HP_SCALE)).clamp(0.0, 1.0)
-            })
+        self.rows
+            .get(id.index())
+            .map_or(1.0, |row| row.system_health(system))
     }
 
-    /// Sets a boat system's health 0..1 (scenario scripts and tests; no event). Ignored for
-    /// units without the system.
+    /// Sets a boat system's health 0..1: every item of it (scenario scripts and tests; no
+    /// event; items are not destroyed). Ignored for units without the system.
     pub fn set_system_health(&mut self, id: UnitId, system: BoatSystem, health: f64) {
         let Some(row) = self.rows.get_mut(id.index()) else {
             return;
         };
-        for ((s, _, hp), d) in BOAT_SYSTEMS.iter().zip(row.systems.iter_mut()) {
-            if *s == system {
-                *d = (1.0 - health.clamp(0.0, 1.0)) * hp * ZONE_HP_SCALE;
+        let h = health.clamp(0.0, 1.0);
+        for k in 0..row.equipment.len() {
+            if row.equipment[k].system == Some(system) {
+                row.item_damage[k] = (1.0 - h) * row.equipment[k].hit_points * ZONE_HP_SCALE;
+                row.item_destroyed[k] = false;
+                row.item_status[k] = SystemStatus::of(h, false);
             }
         }
     }
 
-    /// Opens a leak of `rate` m³/s in a compartment (scenario scripts and tests; no event).
+    /// Opens a leak of `rate` m³/s at the 50 m reference depth in a compartment (it scales
+    /// with √(keel depth / 50 m); scenario scripts and tests; no event).
     pub fn add_leak(&mut self, id: UnitId, compartment: usize, rate: f64) {
         if let Some(l) = self
             .rows
@@ -649,10 +780,12 @@ impl DamageState {
         let Some(row) = self.rows.get(id.index()) else {
             return Vec::new();
         };
-        BOAT_SYSTEMS
+        if row.equipment.is_empty() {
+            return Vec::new();
+        }
+        BoatSystem::ALL
             .iter()
-            .zip(&row.systems)
-            .map(|((s, _, hp), d)| (*s, (1.0 - d / (hp * ZONE_HP_SCALE)).clamp(0.0, 1.0)))
+            .map(|&s| (s, row.system_health(s)))
             .collect()
     }
 
@@ -671,7 +804,7 @@ impl DamageState {
                 name: z.name,
                 flooding: (row.flooded[c] / row.capacity[c]).clamp(0.0, 1.0),
                 damage: (row.zone_damage[c] / (z.hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0),
-                leaking: row.leak[c] > 1e-4 || row.inflow[c] > 0.0,
+                leaking: row.leak[c] > 1e-4 || row.inflow[c] > 0.0 || row.breach[c] > 0.0,
                 destroyed: row.destroyed[c],
             })
             .collect()
@@ -695,6 +828,22 @@ impl DamageState {
     pub fn speed_factor(&self, id: UnitId) -> f64 {
         1.0 - 0.7 * self.flooding(id)
     }
+}
+
+/// Loads a boat's equipment from the data (`Basic.cfg`, `Zones.cfg`) for its class and
+/// gives it to the boat ([`DamageState::set_equipment`]). Ships are left alone.
+pub fn load_equipment(
+    vfs: &opensh_vfs::Vfs,
+    state: &mut SimState,
+    unit: UnitId,
+) -> Result<(), crate::data::DataError> {
+    let class = state.class_of(unit);
+    if !matches!(class.params, ClassParams::Submarine(_)) {
+        return Ok(());
+    }
+    let eq = BoatEquipment::load(vfs, &class.name.clone())?;
+    state.damage.set_equipment(unit, eq);
+    Ok(())
 }
 
 /// Effective charge of an explosion of `strength` at `distance` metres from a hull:
@@ -793,6 +942,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         if state.units[id.index()].alive {
             boat_upkeep(state, id, events);
             flood(state, id, events);
+            if state.units[id.index()].alive
+                && state.damage.rows[id.index()]
+                    .hull
+                    .is_some_and(|h| h.submarine)
+            {
+                repair::report_flooding(state, id, events);
+            }
         } else if state.damage.rows[id.index()].sinking.is_some() {
             sink_motion(state, id);
         }
@@ -973,18 +1129,19 @@ pub(crate) fn shell_hit(
         let c = (((along + hull.dims.length / 2.0) / seg).floor() as isize)
             .clamp(0, hull.compartments as isize - 1) as usize;
         // Above the water line the round strikes the casing or the tower: light structure
-        // in front of the pressure hull.
-        let inner = if position.y < 0.0 {
-            charge
+        // in front of the pressure hull, but the tower's and the guns' equipment itself.
+        let (inside, outside) = if position.y < 0.0 {
+            (charge, charge * SHELL_STRUCTURE)
         } else {
-            charge * SHELL_STRUCTURE
+            (charge * SHELL_STRUCTURE, charge)
         };
         if hull.submarine {
-            compartment_hit(row, unit, c, inner, tick, events);
+            compartment_hit(row, unit, c, inside, outside, tick, events);
         }
         if position.y < 0.0 && hole_area > 0.0 {
             let head = (-position.y).max(1.0);
-            row.leak[c] += ship::DISCHARGE * hole_area * (2.0 * 9.81 * head).sqrt();
+            let pf = repair::pressure_factor(keel_of(row, &body));
+            row.leak[c] += ship::DISCHARGE * hole_area * (2.0 * 9.81 * head).sqrt() / pf;
             events.push(SimEvent {
                 tick,
                 kind: SimEventKind::Leak {
@@ -1010,20 +1167,24 @@ pub(crate) fn shell_hit(
     });
 }
 
-/// Damage `inner` (charge units) to boat compartment `c` and its systems; destroys the
-/// compartment past its hit points (it floods in its flooding time).
+/// Damage `inside` (charge units) to boat compartment `c` and the equipment in it, and
+/// `outside` to the equipment of the locations over it (bridge, guns:
+/// [`equipment::host_index`]); destroys the compartment past its hit points (it floods in
+/// its flooding time). `SystemDamaged` once per aggregate system hit, `EquipmentDamaged`
+/// when an item's status changes.
 fn compartment_hit(
     row: &mut Row,
     unit: UnitId,
     c: usize,
-    inner: f64,
+    inside: f64,
+    outside: f64,
     tick: Tick,
     events: &mut Vec<SimEvent>,
 ) {
     if c >= row.zone_damage.len() {
         return;
     }
-    row.zone_damage[c] += inner;
+    row.zone_damage[c] += inside;
     let zone = &BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)];
     if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
         row.destroyed[c] = true;
@@ -1036,20 +1197,69 @@ fn compartment_hit(
             },
         });
     }
-    for (k, (system, home, hp)) in BOAT_SYSTEMS.iter().enumerate() {
-        if *home != c || row.systems[k] >= hp * ZONE_HP_SCALE {
+    let mut hit_systems: Vec<BoatSystem> = Vec::new();
+    for k in 0..row.equipment.len() {
+        let loc = row.equipment[k].location;
+        if equipment::host_index(loc) != Some(c) || row.item_destroyed[k] {
             continue;
         }
-        row.systems[k] = (row.systems[k] + inner).min(hp * ZONE_HP_SCALE);
+        let e = if equipment::hull_index(loc).is_some() {
+            inside
+        } else {
+            outside
+        };
+        let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
+        if e <= 0.0 || row.item_damage[k] >= cap {
+            continue;
+        }
+        row.item_damage[k] = (row.item_damage[k] + e).min(cap);
+        if row.item_damage[k] >= cap && row.equipment[k].destructible {
+            row.item_destroyed[k] = true;
+        }
+        if let Some(s) = row.equipment[k].system
+            && !hit_systems.contains(&s)
+        {
+            hit_systems.push(s);
+        }
+        report_item(row, unit, k, tick, events);
+    }
+    for system in hit_systems {
         events.push(SimEvent {
             tick,
             kind: SimEventKind::SystemDamaged {
                 unit,
-                system: *system,
-                health: 1.0 - row.systems[k] / (hp * ZONE_HP_SCALE),
+                system,
+                health: row.system_health(system),
             },
         });
     }
+}
+
+/// Reports a change of item `k`'s status: `EquipmentDamaged` when it got worse,
+/// `EquipmentRepaired` when it is whole again.
+fn report_item(row: &mut Row, unit: UnitId, k: usize, tick: Tick, events: &mut Vec<SimEvent>) {
+    let health =
+        (1.0 - row.item_damage[k] / (row.equipment[k].hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0);
+    let status = SystemStatus::of(health, row.item_destroyed[k]);
+    let last = row.item_status[k];
+    if status == last {
+        return;
+    }
+    row.item_status[k] = status;
+    let slot = row.equipment[k].slot;
+    let kind = if status > last {
+        SimEventKind::EquipmentDamaged {
+            unit,
+            slot,
+            status,
+            health,
+        }
+    } else if status == SystemStatus::Functional {
+        SimEventKind::EquipmentRepaired { unit, slot }
+    } else {
+        return;
+    };
+    events.push(SimEvent { tick, kind });
 }
 
 /// Damage from a fire (`fire`): `amount` charge units against the hull girder (at
@@ -1074,7 +1284,7 @@ pub(crate) fn fire_damage(
     if let Some(c) = compartment
         && hull.submarine
     {
-        compartment_hit(row, unit, c, amount, tick, events);
+        compartment_hit(row, unit, c, amount, 0.0, tick, events);
     }
     row.damage += amount;
     if row.damage >= hull.hit_points && !row.broken {
@@ -1199,12 +1409,14 @@ fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
         return;
     }
     if hit.position.y <= BREACH_MAX_HEIGHT {
-        let inflow = REFERENCE_INFLOW * hit.charge / REFERENCE_CHARGE;
+        // The breach's inflow at this depth, kept as its 50 m rate (it scales with depth).
+        let pf = repair::pressure_factor(keel_of(row, &body));
+        let inflow = REFERENCE_INFLOW * hit.charge / REFERENCE_CHARGE / pf;
         let seg = hull.dims.length / hull.compartments as f64;
         for c in 0..hull.compartments {
             let lo = -hull.dims.length / 2.0 + c as f64 * seg;
             let overlap = ((along + half).min(lo + seg) - (along - half).max(lo)).max(0.0);
-            row.inflow[c] += inflow * overlap / (2.0 * half);
+            row.breach[c] += inflow * overlap / (2.0 * half);
         }
     }
     if (critical || row.damage >= hull.hit_points) && !row.broken {
@@ -1242,12 +1454,12 @@ fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
     let seg = hull.dims.length / hull.compartments as f64;
     let nearest = (((along + hull.dims.length / 2.0) / seg).floor() as isize)
         .clamp(0, hull.compartments as isize - 1) as usize;
-    let pressure = (keel.max(10.0) / 50.0).sqrt();
+    // Leaks open at this depth's pressure (√(max(depth, 10 m) / 50 m)) and are kept as
+    // their 50 m rate, scaling with the boat's depth from then on.
+    let pressure = (keel.max(10.0) / 50.0).sqrt() / repair::pressure_factor(keel);
     for c in nearest.saturating_sub(1)..=(nearest + 1).min(hull.compartments - 1) {
         let share = if c == nearest { 1.0 } else { NEIGHBOUR_SHOCK };
         let e = charge * share;
-        row.zone_damage[c] += e;
-        let zone = &BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)];
         if e >= LEAK_THRESHOLD && !row.destroyed[c] {
             row.leak[c] += LEAK_RATE * e / 1000.0 * pressure;
             events.push(SimEvent {
@@ -1258,31 +1470,7 @@ fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
                 },
             });
         }
-        if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
-            row.destroyed[c] = true;
-            row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
-            events.push(SimEvent {
-                tick,
-                kind: SimEventKind::CompartmentDestroyed {
-                    unit: hit.unit,
-                    compartment: c as u8,
-                },
-            });
-        }
-        for (k, (system, home, hp)) in BOAT_SYSTEMS.iter().enumerate() {
-            if *home != c || row.systems[k] >= hp * ZONE_HP_SCALE {
-                continue;
-            }
-            row.systems[k] = (row.systems[k] + e).min(hp * ZONE_HP_SCALE);
-            events.push(SimEvent {
-                tick,
-                kind: SimEventKind::SystemDamaged {
-                    unit: hit.unit,
-                    system: *system,
-                    health: 1.0 - row.systems[k] / (hp * ZONE_HP_SCALE),
-                },
-            });
-        }
+        compartment_hit(row, hit.unit, c, e, e, tick, events);
     }
     if row.damage >= hull.hit_points && !row.broken {
         row.broken = true;
@@ -1297,21 +1485,13 @@ fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
 /// crush depth the pressure damages the hull.
 fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
-    let silent = state.sensors.acoustic.silent_running(id);
-    // The bilge pumps stop while running silent (they are loud), unless the boat is
-    // sinking or too heavy to stay quiet (`physics`).
-    let pumps = if silent && !state.physics.pumps_anyway(id) {
-        0.0
-    } else {
-        state.damage.system_health(id, BoatSystem::Pumps)
-    };
-    // The local crew stops leaks on its own; a manned damage-control team works at its
-    // efficiency (1.0 without a crew). Silent running stops repairs (manual).
-    let repair = if state.sensors.acoustic.silent_running(id) {
-        0.0
-    } else {
-        crate::crew::efficiency(state, id, crate::crew::System::Repair).max(LOCAL_REPAIR)
-    };
+    if !state.damage.rows[i].hull.is_some_and(|h| h.submarine) {
+        return;
+    }
+    // Damage control: leaks sealed, repairs by the local crews and the team (none while
+    // silent, manual); the bilge pumps' output now (stopped while silent unless the boat
+    // must pump, `physics`; less the deeper the boat).
+    let pump_output = repair::upkeep(state, id, events);
     let crush = state.damage.crush_depth(id);
     let body = state.bodies[i];
     let tick = state.tick;
@@ -1322,29 +1502,11 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let Some(hull) = row.hull.filter(|h| h.submarine) else {
         return;
     };
-    let decay = (-DT * repair.max(0.0) / LEAK_REPAIR_TIME).exp();
-    for (c, l) in row.leak.iter_mut().enumerate() {
-        if *l <= 0.0 {
-            continue;
-        }
-        *l *= decay;
-        if *l < LEAK_STOPPED {
-            *l = 0.0;
-            events.push(SimEvent {
-                tick,
-                kind: SimEventKind::LeakStopped {
-                    unit: id,
-                    compartment: c as u8,
-                },
-            });
-        }
-    }
-    let leaking = row.leak.iter().any(|&l| l > 0.0);
     // The bilge pumps empty the fullest compartment first (not a destroyed one, nor a
     // broken hull), together with the water the trim pump put overboard (`physics`).
     row.pumping = false;
     if !row.broken {
-        let bilge = (PUMP_RATE * pumps * DT).min(row.flooded_total());
+        let bilge = (pump_output * DT).min(row.flooded_total());
         row.pumping = bilge > 0.0;
         let mut left = pumped_out * hull.reserve + bilge;
         while left > 0.0 {
@@ -1384,9 +1546,6 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             }
         }
     }
-    if let Some(crew) = state.crew.get_mut(id) {
-        crew.set_repairing(leaking);
-    }
 }
 
 /// Integrates flooding of a live unit, poses a flooding surface ship, and declares the
@@ -1394,6 +1553,7 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
 /// volume beyond the reserve buoyancy).
 fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
+    let keel = keel_of(&state.damage.rows[i], &state.bodies[i]);
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
     let mode = match (hull.ship, row.flood.as_mut()) {
@@ -1412,9 +1572,11 @@ fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             }
         }
         _ => {
+            // Leaks and breaches come in faster the deeper the boat (Torricelli).
+            let pf = repair::pressure_factor(keel);
             for c in 0..hull.compartments {
-                row.flooded[c] =
-                    (row.flooded[c] + (row.inflow[c] + row.leak[c]) * DT).min(row.capacity[c]);
+                let q = row.inflow[c] + (row.leak[c] + row.breach[c]) * pf;
+                row.flooded[c] = (row.flooded[c] + q * DT).min(row.capacity[c]);
             }
             if row.flooded_total() < hull.reserve {
                 return;

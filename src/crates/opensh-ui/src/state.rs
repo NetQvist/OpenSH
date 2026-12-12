@@ -160,6 +160,7 @@ pub struct UiState {
     follow: HashMap<ItemId, ItemId>,
     offsets: HashMap<ItemId, (f32, f32)>,
     images: HashMap<ItemId, String>,
+    crops: HashMap<ItemId, [f32; 4]>,
     highlight: HashMap<ItemId, (usize, [u8; 4])>,
     ticker: f32,
     dragging: Option<ItemId>,
@@ -348,6 +349,20 @@ impl UiState {
     /// The picture set with [`UiState::set_image`].
     pub fn image(&self, id: ItemId) -> Option<&str> {
         self.images.get(&id).map(String::as_str)
+    }
+
+    /// Shows only part of the picture set with [`UiState::set_image`]: `u, v, w, h` as
+    /// fractions of the texture (the layout's crop convention); `None` shows all of it.
+    pub fn set_image_crop(&mut self, id: ItemId, crop: Option<[f32; 4]>) {
+        match crop {
+            Some(c) => self.crops.insert(id, c),
+            None => self.crops.remove(&id),
+        };
+    }
+
+    /// The crop set with [`UiState::set_image_crop`].
+    pub fn image_crop(&self, id: ItemId) -> Option<[f32; 4]> {
+        self.crops.get(&id).copied()
     }
 
     /// Draws `marker` (a frame such as the HUD's `Selection` or `Highlight`) over

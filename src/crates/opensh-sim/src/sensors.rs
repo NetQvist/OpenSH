@@ -448,6 +448,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .collect();
     // A burning unit lights itself: less of the darkness loss (`fire::FIRE_NIGHT_LIGHT`).
     let glow: Vec<f64> = state.ids().map(|id| state.fire.glow(id)).collect();
+    // Star shells light the targets under them (`asw::AswState::illumination`).
+    let flare: Vec<f64> = state
+        .bodies
+        .iter()
+        .map(|b| state.asw.illumination(b.position, tick))
+        .collect();
     let sensors = &mut state.sensors;
     let cfg = sensors.visual;
     let mut env = sensors.environment;
@@ -511,10 +517,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 let d = tb.position - body.position;
                 let range = (d.x * d.x + d.z * d.z).sqrt();
                 let lit = glow.get(t).copied().unwrap_or(0.0);
-                let env = if lit > 0.0 {
+                let flared = flare.get(t).copied().unwrap_or(0.0);
+                let env = if lit > 0.0 || flared > 0.0 {
                     let mut e = env;
-                    e.daylight +=
-                        (1.0 - e.daylight.clamp(0.0, 1.0)) * crate::fire::FIRE_NIGHT_LIGHT * lit;
+                    e.daylight += (1.0 - e.daylight.clamp(0.0, 1.0))
+                        * (crate::fire::FIRE_NIGHT_LIGHT * lit).max(flared);
                     e
                 } else {
                     env

@@ -167,6 +167,9 @@ pub struct PlayerView {
     pub systems: Vec<(damage::BoatSystem, f64)>,
     /// Current crush depth, keel metres (`None` for a ship).
     pub crush_depth: Option<f64>,
+    /// The damage page: locations, equipment, the damage-control team, pumps (`None` for
+    /// a ship).
+    pub damage: Option<damage::BoatDamageView>,
     /// Torpedoes of a TDC salvo still to be launched (fire is refused while > 0).
     pub salvo_pending: usize,
     /// Torpedoes left in the bow and stern room reserves.
@@ -205,6 +208,7 @@ impl Default for PlayerView {
             compartments: Vec::new(),
             systems: Vec::new(),
             crush_depth: None,
+            damage: None,
             salvo_pending: 0,
             reserves: (0, 0),
             realism: Realism::default(),
@@ -294,6 +298,7 @@ impl Snapshot {
                 compartments: state.damage.compartment_views(id),
                 systems: state.damage.systems(id),
                 crush_depth: state.damage.crush_depth(id),
+                damage: damage::repair::view(state, id),
                 salvo_pending: state.tdc.salvo_pending(id),
                 reserves: state.weapons.reserves(id),
                 realism: state.effective_realism(),

@@ -29,7 +29,7 @@ pub enum Machinery {
 impl Machinery {
     /// Rate at which the throttle follows the telegraph (fraction of flank per second).
     /// *Guess / naval architecture* (`physics-review-ships.md`, machinery table); the
-    /// submarine keeps the earlier tuning ([`model::THROTTLE_RATE`]).
+    /// submarine's is observed ([`model::THROTTLE_RATE`], 2026-12-12).
     pub fn throttle_rate(self) -> f64 {
         match self {
             Machinery::TripleExpansion => 0.10,
@@ -89,8 +89,9 @@ pub struct Handling {
 
 /// Submerged Nomoto gain at rest (*historical calibration*: Type VIIC submerged circles at
 /// 32°, port, 280 m at 8 kt and 180 m at 1.5 kt, `notes/history/uboat-performance.md`;
-/// `physics-review-submarine.md` item 5).
-pub const SUBMERGED_NOMOTO_K: f64 = 1.54;
+/// `physics-review-submarine.md` item 5), rescaled from the trials' 32° to the observed
+/// 40° hard over ([`model::MAX_RUDDER`], observed 2026-12-12) so hard over keeps the circles.
+pub const SUBMERGED_NOMOTO_K: f64 = 1.54 * model::TRIAL_RUDDER / model::MAX_RUDDER;
 /// Fall of the submerged gain per knot (same calibration).
 pub const SUBMERGED_GAIN_SLOPE: f64 = 0.098;
 
@@ -145,8 +146,8 @@ fn type_row(p: &ShipParams) -> TypeRow {
 }
 
 impl Handling {
-    /// The Type VIIC calibration used for every submarine (surfaced trials; submerged gain
-    /// law; rudder 32° at 4.4°/s, all *historical*).
+    /// The Type VIIC calibration used for every submarine (surfaced trials and submerged
+    /// gain law, *historical*; rudder 40° at 10°/s, observed 2026-12-12).
     pub const SUBMARINE: Handling = Handling {
         machinery: Machinery::Submarine,
         nomoto_k: model::NOMOTO_K,

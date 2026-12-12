@@ -11,7 +11,8 @@
 //! | [`spatial`] | listener, distance attenuation, panning, Doppler, low-pass maths |
 //! | [`mixer`] | the real-time mixer and its command/event protocol |
 //! | [`audio`] | game-thread front end and backends (device, null, offline) |
-//! | [`speech`] | index of crew voice lines (not in the table) |
+//! | [`speech`] | index of crew voice lines (not in the table), the crew message table |
+//! | [`speaker`] | the crew's utterances: priority queue, playback, intercom filter |
 //!
 //! Threads (ADR 0010): the game thread owns [`Audio`] and sends commands through a
 //! lock-free ring; the [`Mixer`] runs on the audio thread and never blocks, allocates or
@@ -29,6 +30,7 @@ pub mod mp3;
 pub mod music;
 pub mod pcm;
 pub mod spatial;
+pub mod speaker;
 pub mod speech;
 pub mod stream;
 
@@ -40,4 +42,5 @@ pub use error::AudioError;
 pub use mixer::{Environment, Mixer, MixerSettings, VoiceId};
 pub use pcm::PcmBuffer;
 pub use spatial::Listener;
-pub use speech::SpeechIndex;
+pub use speaker::{Channel, SpeechPlayer, SpeechQueue, SpeechRequest, SpeechSettings};
+pub use speech::{MessageTable, SpeechIndex, SpeechMessage};

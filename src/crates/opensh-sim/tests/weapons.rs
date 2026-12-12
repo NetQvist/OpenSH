@@ -683,3 +683,200 @@ fn acoustic_torpedo_does_not_hear_a_slow_ship() {
     );
     assert_eq!(state.weapons.run(t).unwrap().steering.homing_on, None);
 }
+
+// --- Pistols, failures and wakes -------------------------------------------------------
+
+/// Fires tube 0 at a broadside merchant 1000 m ahead with `pistol` and `depth`; returns the
+/// events until the run ends (also ending on an under-keel or premature detonation).
+fn pistol_shot(
+    state: &mut SimState,
+    boat: UnitId,
+    pistol: opensh_sim::tdc::Pistol,
+    depth: f64,
+) -> Vec<SimEvent> {
+    let orders = [
+        tdc(boat, opensh_sim::TdcCommand::Pistol(pistol)),
+        fire(boat, 0, 0.0, depth, 0),
+    ];
+    let mut events = Vec::new();
+    step(state, &orders, &mut events);
+    for _ in 0..10_000 {
+        if events.iter().any(|e| {
+            matches!(
+                e.kind,
+                SimEventKind::TorpedoRanOut { .. }
+                    | SimEventKind::TorpedoHit { .. }
+                    | SimEventKind::TorpedoDud { .. }
+                    | SimEventKind::TorpedoPremature { .. }
+            )
+        }) {
+            break;
+        }
+        step(state, &[], &mut events);
+    }
+    events
+}
+
+fn has(events: &[SimEvent], f: impl Fn(&SimEventKind) -> bool) -> bool {
+    events.iter().any(|e| f(&e.kind))
+}
+
+#[test]
+fn magnetic_pistol_fires_under_the_keel_with_a_bigger_charge() {
+    use opensh_sim::tdc::Pistol;
+    let target = Some((DVec3::new(0.0, 0.0, -1000.0), PI / 2.0, MERCHANT));
+    // Draught 7 m, set 8.5 m: under the keel, within the sensing range.
+    let (mut state, boat, ship) = scenario(target);
+    let events = pistol_shot(&mut state, boat, Pistol::Magnetic, 8.5);
+    let ship = ship.unwrap();
+    assert!(has(
+        &events,
+        |k| matches!(k, SimEventKind::TorpedoUnderKeel { target, .. } if *target == ship)
+    ));
+    assert!(has(
+        &events,
+        |k| matches!(k, SimEventKind::TorpedoHit { target, .. } if *target == ship)
+    ));
+    // The impact pistol at the same depth passes under.
+    let (mut state, boat, _) = scenario(target);
+    let events = pistol_shot(&mut state, boat, Pistol::Impact, 8.5);
+    assert!(!has(&events, |k| matches!(
+        k,
+        SimEventKind::TorpedoHit { .. }
+    )));
+    // Too deep for the magnetic pistol: no detonation.
+    let (mut state, boat, _) = scenario(target);
+    let events = pistol_shot(&mut state, boat, Pistol::Magnetic, 12.0);
+    assert!(!has(&events, |k| matches!(
+        k,
+        SimEventKind::TorpedoHit { .. }
+    )));
+    // A contact still fires a magnetic pistol.
+    let (mut state, boat, _) = scenario(target);
+    let events = pistol_shot(&mut state, boat, Pistol::Magnetic, 4.0);
+    assert!(has(&events, |k| matches!(
+        k,
+        SimEventKind::TorpedoHit { .. }
+    )));
+    assert!(!has(&events, |k| matches!(
+        k,
+        SimEventKind::TorpedoUnderKeel { .. }
+    )));
+}
+
+#[test]
+fn under_keel_explosion_is_three_warheads() {
+    use opensh_sim::tdc::Pistol;
+    let mut class = torpedo_class();
+    if let ClassParams::Torpedo(p) = &mut class.params {
+        p.impulse = 2000.0;
+    }
+    let (mut state, boat, _) = scenario_with(
+        fit_of(class),
+        Some((DVec3::new(0.0, 0.0, -1000.0), PI / 2.0, MERCHANT)),
+    );
+    let events = pistol_shot(&mut state, boat, Pistol::Magnetic, 8.5);
+    assert!(has(
+        &events,
+        |k| matches!(k, SimEventKind::Explosion { strength, .. } if (*strength - 6000.0).abs() < 1e-9)
+    ));
+}
+
+/// Fires `n` torpedoes, one per fresh scenario (seed `seed0 + i`), with the dated failures
+/// of `date` on; counts (hits, duds, prematures, misses).
+fn failure_counts(date: u32, pistol: opensh_sim::tdc::Pistol, depth: f64, n: u64) -> [u32; 4] {
+    let mut counts = [0; 4];
+    for i in 0..n {
+        let (mut state, boat, _) =
+            scenario(Some((DVec3::new(0.0, 0.0, -800.0), PI / 2.0, MERCHANT)));
+        state.seed = 1000 + i;
+        state.realism.dud_torpedoes = true;
+        state.weapons.config.date = Some(date);
+        let events = pistol_shot(&mut state, boat, pistol, depth);
+        let k = if has(&events, |k| {
+            matches!(k, SimEventKind::TorpedoPremature { .. })
+        }) {
+            2
+        } else if has(&events, |k| matches!(k, SimEventKind::TorpedoDud { .. })) {
+            1
+        } else if has(&events, |k| matches!(k, SimEventKind::TorpedoHit { .. })) {
+            0
+        } else {
+            3
+        };
+        counts[k] += 1;
+    }
+    counts
+}
+
+#[test]
+fn dated_failures_follow_the_period_and_the_switch() {
+    use opensh_sim::tdc::Pistol;
+    // 1939, impact pistol: about 30 % duds (at right angles), no prematures.
+    let c = failure_counts(19391015, Pistol::Impact, 4.0, 200);
+    assert!((40..=80).contains(&c[1]) && c[2] == 0, "{c:?}");
+    // 1939, magnetic pistol set under the keel: prematures (sea calm, mid latitude) and
+    // failures to sense.
+    let c = failure_counts(19391015, Pistol::Magnetic, 8.5, 200);
+    assert!((40..=85).contains(&c[2]), "{c:?}");
+    // 1943: few failures.
+    let c = failure_counts(19430301, Pistol::Impact, 4.0, 200);
+    assert!(c[1] <= 16, "{c:?}");
+    // The switch off: none.
+    let (mut state, boat, _) = scenario(Some((DVec3::new(0.0, 0.0, -800.0), PI / 2.0, MERCHANT)));
+    state.realism.dud_torpedoes = false;
+    state.weapons.config.date = Some(19391015);
+    state.weapons.config.dud_chance = 0.0;
+    let events = pistol_shot(&mut state, boat, Pistol::Impact, 4.0);
+    assert!(has(&events, |k| matches!(
+        k,
+        SimEventKind::TorpedoHit { .. }
+    )));
+}
+
+#[test]
+fn electric_torpedoes_ran_deep_until_1942() {
+    let electric = class_with("G7e_TII", Guidance::Straight, &[(30.0, 5000.0)]);
+    let mut electric = electric;
+    if let ClassParams::Torpedo(p) = &mut electric.params {
+        p.propulsion = opensh_sim::weapons::Propulsion::Electric;
+    }
+    for (date, want) in [(19410601, 5.8), (19420601, 4.0)] {
+        let (mut state, boat, _) = scenario_with(fit_of(electric.clone()), None);
+        state.realism.dud_torpedoes = true;
+        state.weapons.config.date = Some(date);
+        let t = launch(&mut state, boat, vec![], 0.0);
+        let depth = state.weapons.run(t).unwrap().depth;
+        assert!((depth - want).abs() < 1e-9, "{date}: {depth}");
+    }
+}
+
+#[test]
+fn steam_wakes_are_seen_electric_ones_are_not() {
+    use opensh_sim::weapons::{Propulsion, wake};
+    for (propulsion, seen) in [(Propulsion::Steam, true), (Propulsion::Electric, false)] {
+        let mut class = torpedo_class();
+        if let ClassParams::Torpedo(p) = &mut class.params {
+            p.propulsion = propulsion;
+        }
+        let (mut state, boat, ship) = scenario_with(
+            fit_of(class),
+            Some((DVec3::new(0.0, 0.0, -1200.0), PI / 2.0, MERCHANT)),
+        );
+        launch(&mut state, boat, vec![], 0.0);
+        let mut events = Vec::new();
+        for _ in 0..20 {
+            step(&mut state, &[], &mut events);
+        }
+        let s = wake::sighted_torpedoes(&state, ship.unwrap());
+        assert_eq!(!s.is_empty(), seen, "{propulsion:?}: {s:?}");
+        if seen {
+            assert!(s[0].threat && s[0].time_to_closest > 0.0, "{s:?}");
+            let comb = wake::comb_course(PI / 2.0, s[0].heading);
+            assert!(
+                (comb - PI / 2.0).abs() > 1.0,
+                "turns onto the track: {comb}"
+            );
+        }
+    }
+}

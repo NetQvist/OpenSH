@@ -1,0 +1,300 @@
+//! Real-data group `real_convoy`: a convoy of the stock campaign layers with its escorts
+//! (formation from the data, dated fits, crew ratings) against a scripted boat that
+//! attacks submerged from ahead and then goes deep and silent; detection, attack and
+//! escape over seeds, 1940 against 1943. Run: `OPENSH_DATA=../assets/stock cargo test -p
+//! opensh-campaign --release --test real_convoy -- --ignored --nocapture`.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use glam::DVec2;
+use opensh_campaign::{
+    Area, Campaign, CampaignTime, GroupCategory, Layer, SpawnGroup, to_mis_file,
+};
+use opensh_sim::asw::EscortMode;
+use opensh_sim::data::UnitCatalog;
+use opensh_sim::mission::mis::{MisHeader, MisUnit};
+use opensh_sim::mission::{self, SLICE_PLAYER_CLASS};
+use opensh_sim::physics::KNOT;
+use opensh_sim::{Command, Order, SimEventKind, SimState, UnitId, UnitKind, step};
+use opensh_vfs::Vfs;
+
+fn stock() -> Option<Vfs> {
+    let mut root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
+    if root.is_relative() {
+        root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(root);
+    }
+    Some(Vfs::new([root]).expect("data root readable"))
+}
+
+const NORTH_ATLANTIC: Area = Area::Box {
+    west: -45.0,
+    east: -10.0,
+    south: 40.0,
+    north: 62.0,
+};
+
+/// The largest convoy (merchants, escorts ≥ 2) in the North Atlantic on one of the first
+/// days of the month.
+fn find_convoy(c: &Campaign, year: i32, month: u32) -> Option<(SpawnGroup, u32)> {
+    (1..=28).step_by(3).find_map(|day| {
+        let date = year as u32 * 10_000 + month * 100 + day;
+        let t = CampaignTime::from_codes(i64::from(date), 1200)?;
+        c.spawns_in(t, &NORTH_ATLANTIC, 1)
+            .into_iter()
+            .filter(|g| g.key.layer == Layer::Random && g.category == GroupCategory::Sea)
+            .filter(|g| {
+                let (m, e) = g.count_escorts();
+                m >= 5 && e >= 2 && g.speed_kn > 3.0
+            })
+            .max_by_key(|g| g.units.len())
+            .map(|g| (g, date))
+    })
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct Outcome {
+    detected: bool,
+    attacked: bool,
+    patterns: u32,
+    hedgehog: u32,
+    hits: u32,
+    damaged: bool,
+    sunk: bool,
+    escaped: bool,
+    first_detection: Option<f64>,
+    fired_at: Option<f64>,
+    sonar_contact: bool,
+    hydrophone_contact: bool,
+    closest_escort: f64,
+}
+
+/// One run: the boat ahead of the convoy guide, off its track, at periscope depth,
+/// waiting at 2 kt; fires a fan of four torpedoes at the nearest merchant inside 1200 m,
+/// then dives to 120 m, rigs for silent running and creeps away abeam; 3 hours.
+fn run(vfs: &Vfs, catalog: &UnitCatalog, group: &SpawnGroup, date: u32, seed: u64) -> Outcome {
+    let course = group.course_deg.to_radians();
+    let fwd = DVec2::new(course.sin(), course.cos());
+    let side = DVec2::new(course.cos(), -course.sin());
+    let p = group.position.to_mission();
+    // The boat's start varies with the seed: 5..9 km ahead, 600..2400 m off the track on
+    // either side.
+    let r = |k: u64| ((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (k * 8)) & 0xFF) as f64 / 255.0;
+    let off = (600.0 + 1800.0 * r(1)) * if r(2) < 0.5 { -1.0 } else { 1.0 };
+    let at = DVec2::new(p[0], p[1]) + fwd * (5000.0 + 4000.0 * r(3)) + side * off;
+    let header = MisHeader {
+        year: (date / 10_000) as i32,
+        month: date / 100 % 100,
+        day: date % 100,
+        hour: 12,
+        ..MisHeader::default()
+    };
+    let year = header.year;
+    let mut file = to_mis_file(std::slice::from_ref(group), header);
+    file.units.push(MisUnit {
+        section: "Unit 1".into(),
+        name: "Boat".into(),
+        class: SLICE_PLAYER_CLASS.into(),
+        type_code: 200,
+        side: 2,
+        commander: true,
+        long: at.x,
+        lat: at.y,
+        height: -10.0,
+        heading_deg: (group.course_deg + 180.0).rem_euclid(360.0),
+        crew_rating: 3,
+        ..MisUnit::default()
+    });
+    let mut scenario = mission::build_scenario(
+        &file,
+        seed,
+        |n| catalog.load(vfs, n),
+        |n| mission::submarine_fit(vfs, n, year),
+    );
+    mission::finish_scenario(vfs, &mut scenario.state, date, 3);
+    let state = &mut scenario.state;
+    let boat = state.player().expect("boat");
+    let escorts: Vec<UnitId> = state
+        .ids()
+        .filter(|&u| {
+            u != boat && state.asw.escort(u).is_some() && !state.asw.launchers(u).is_empty()
+        })
+        .collect();
+    let mut events = Vec::new();
+    let order = |command| Order {
+        unit: boat,
+        command,
+    };
+    step(
+        state,
+        &[
+            order(Command::Depth(13.0)),
+            order(Command::Speed(2.0 * KNOT)),
+        ],
+        &mut events,
+    );
+    let mut out = Outcome {
+        closest_escort: f64::INFINITY,
+        ..Outcome::default()
+    };
+    let mut fired = false;
+    let mut last_hunt = 0.0;
+    let ticks = 3 * 3600 * 20;
+    for k in 0..ticks {
+        let t = k as f64 * 0.05;
+        let mut orders = Vec::new();
+        if !fired && k % 20 == 0 && state.units[boat.index()].alive {
+            let bp = state.bodies[boat.index()].position;
+            let target = state
+                .ids()
+                .filter(|&u| {
+                    let i = &state.units[u.index()];
+                    i.alive && i.kind == UnitKind::Ship && !escorts.contains(&u)
+                })
+                .map(|u| (u, (state.bodies[u.index()].position - bp).length()))
+                .filter(|(_, d)| *d < 1200.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((u, _)) = target {
+                let tb = state.bodies[u.index()];
+                let d = tb.position - bp;
+                let v = tb.forward() * tb.speed;
+                let c = opensh_sim::ram::intercept_course(
+                    DVec2::new(d.x, d.z),
+                    DVec2::new(v.x, v.z),
+                    20.0,
+                );
+                for (tube, off) in [-4.0f64, -1.5, 1.5, 4.0].into_iter().enumerate() {
+                    orders.push(order(Command::Fire {
+                        tube: tube as u8,
+                        course: c + off.to_radians(),
+                        depth: 4.0,
+                        speed_setting: 1,
+                    }));
+                }
+                fired = true;
+                out.fired_at = Some(t);
+            }
+        }
+        if fired && k % (60 * 20) == 0 {
+            orders.push(order(Command::Depth(120.0)));
+            orders.push(order(Command::SilentRunning(true)));
+            let away = (group.course_deg + 90.0).to_radians();
+            orders.push(order(Command::Course(away)));
+        }
+        let first = events.len();
+        step(state, &orders, &mut events);
+        for e in &events[first..] {
+            match &e.kind {
+                SimEventKind::DepthChargesInWater { .. } => {
+                    out.attacked = true;
+                    out.patterns += 1;
+                }
+                SimEventKind::HedgehogFired { .. } => {
+                    out.attacked = true;
+                    out.hedgehog += 1;
+                }
+                SimEventKind::TorpedoHit { .. } => out.hits += 1,
+                SimEventKind::Sunk { unit } if *unit == boat => out.sunk = true,
+                _ => {}
+            }
+        }
+        if k % 20 == 0 {
+            let bp = state.bodies[boat.index()].position;
+            for &e in &escorts {
+                let a = &state.sensors.acoustic;
+                out.sonar_contact |= a.sonar_fix(e, boat).is_some();
+                out.hydrophone_contact |= a.hydrophone_fix(e, boat).is_some();
+                if state.units[e.index()].alive {
+                    let d = (state.bodies[e.index()].position - bp).with_y(0.0).length();
+                    out.closest_escort = out.closest_escort.min(d);
+                }
+            }
+            let hunting = escorts.iter().any(|&e| {
+                state
+                    .asw
+                    .escort(e)
+                    .is_some_and(|v| v.mode != EscortMode::Patrol && v.target == Some(boat))
+            });
+            if hunting {
+                last_hunt = t;
+                if !out.detected {
+                    out.detected = true;
+                    out.first_detection = Some(t);
+                }
+            }
+        }
+        if !state.units[boat.index()].alive {
+            out.sunk = true;
+            break;
+        }
+    }
+    out.damaged = state.damage.integrity(boat) < 0.999;
+    out.escaped = !out.sunk && (3.0 * 3600.0 - last_hunt) > 900.0;
+    check_escorts(state, &escorts);
+    out
+}
+
+/// No escort is left hunting without a contact for hours, or far off its convoy.
+fn check_escorts(state: &SimState, escorts: &[UnitId]) {
+    for &e in escorts {
+        if !state.units[e.index()].alive {
+            continue;
+        }
+        if let Some(s) = state.convoy.station_position(e) {
+            let d = (s - state.bodies[e.index()].position).with_y(0.0).length();
+            let v = state.asw.escort(e).unwrap();
+            assert!(
+                d < 40_000.0,
+                "escort {e:?} {d:.0} m from its station in mode {:?}",
+                v.mode
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn real_convoy_escorts_by_year() {
+    let Some(vfs) = stock() else {
+        eprintln!("skipped: set OPENSH_DATA");
+        return;
+    };
+    let campaign = Campaign::load(&vfs).expect("campaign");
+    let catalog = UnitCatalog::build(&vfs);
+    let seeds: u64 = std::env::var("OPENSH_CONVOY_SEEDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
+    for (year, month) in [(1940, 9), (1943, 5)] {
+        let (group, date) = find_convoy(&campaign, year, month).expect("a convoy");
+        let (m, e) = group.count_escorts();
+        let g = group.geo();
+        eprintln!(
+            "{date}: `{}` {m} merchants + {e} escorts at {:.1}N {:.1}W, {:.0}° {:.1} kt",
+            group.name, g.lat, -g.lon, group.course_deg, group.speed_kn
+        );
+        let started = Instant::now();
+        let mut all = Vec::new();
+        for seed in 1..=seeds {
+            let o = run(&vfs, &catalog, &group, date, seed);
+            eprintln!("  seed {seed}: {o:?}");
+            all.push(o);
+        }
+        let n = all.len() as f64;
+        let share = |f: fn(&Outcome) -> bool| all.iter().filter(|o| f(o)).count() as f64 / n;
+        eprintln!(
+            "  {year}: detected {:.0} %, attacked {:.0} %, damaged {:.0} %, sunk {:.0} %, escaped {:.0} %; patterns {:.1}, hedgehog {:.1}, torpedo hits {:.1} per run ({:.1?})",
+            100.0 * share(|o| o.detected),
+            100.0 * share(|o| o.attacked),
+            100.0 * share(|o| o.damaged),
+            100.0 * share(|o| o.sunk),
+            100.0 * share(|o| o.escaped),
+            all.iter().map(|o| f64::from(o.patterns)).sum::<f64>() / n,
+            all.iter().map(|o| f64::from(o.hedgehog)).sum::<f64>() / n,
+            all.iter().map(|o| f64::from(o.hits)).sum::<f64>() / n,
+            started.elapsed()
+        );
+    }
+}

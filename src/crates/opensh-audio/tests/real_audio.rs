@@ -437,3 +437,79 @@ fn real_audio_hull_creak_files() {
         }
     }
 }
+
+/// The crew message files parse (stock 34 messages; the mods drop two) and every phrase
+/// they name has a voice line in every speech folder of the set (some voice set, some mood),
+/// for its officer or, in a few holes, another officer (printed); the mods' English folders
+/// lack a few of their own phrases.
+#[test]
+#[ignore]
+fn real_audio_message_table_phrases() {
+    use opensh_audio::MessageTable;
+    use opensh_audio::speech::role_of_file;
+    for (label, vfs) in data_sets() {
+        let bank = bank(&vfs);
+        let table = MessageTable::load(vfs.as_ref());
+        let per_file: Vec<String> = ["CH", "NA", "RA", "SO", "WA", "WE"]
+            .iter()
+            .map(|f| {
+                let n = table.messages().iter().filter(|m| m.file == *f).count();
+                format!("{f} {n}")
+            })
+            .collect();
+        println!(
+            "[{label}] {} messages: {}",
+            table.len(),
+            per_file.join(", ")
+        );
+        let expected = if label == "stock" { 34 } else { 32 };
+        assert_eq!(table.len(), expected, "[{label}]");
+        for dir in ["data/Sound/Speech_En", "data/Sound/Speech"] {
+            let paths = bank.list_files(dir);
+            let idx = SpeechIndex::build(dir, paths.iter().map(String::as_str));
+            if idx.is_empty() {
+                continue;
+            }
+            let mut phrases = 0;
+            let mut missing = Vec::new();
+            let mut elsewhere = Vec::new();
+            for m in table.messages() {
+                let role = role_of_file(&m.file).unwrap();
+                for alt in m.slots.iter().flatten() {
+                    if alt.is_empty() || alt == "0" {
+                        continue;
+                    }
+                    phrases += 1;
+                    let found = idx.sets().iter().any(|s| {
+                        ['K', 'P', 'S']
+                            .iter()
+                            .any(|mood| idx.path(*s, role, *mood, alt).is_some())
+                    });
+                    if found {
+                        continue;
+                    }
+                    // A hole for this officer: another officer may have the line.
+                    let other = idx.roles().into_iter().find(|(r, _)| {
+                        idx.sets().iter().any(|s| {
+                            ['K', 'P', 'S']
+                                .iter()
+                                .any(|mood| idx.path(*s, r, *mood, alt).is_some())
+                        })
+                    });
+                    match other {
+                        Some((r, _)) => elsewhere.push(format!("{role}_{alt} (as {r})")),
+                        None => missing.push(format!("{role}_{alt}")),
+                    }
+                }
+            }
+            println!(
+                "[{label}] {dir}: {phrases} message phrases, only for another officer: {elsewhere:?}, missing: {missing:?}"
+            );
+            // The mods' tables name a few phrases their English folder lacks (GWX: 3).
+            assert!(
+                missing.is_empty() || (label != "stock" && missing.len() <= 3),
+                "[{label}] {dir}: {missing:?}"
+            );
+        }
+    }
+}

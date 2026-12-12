@@ -13,7 +13,12 @@
 //!   `SALVO_INTERVAL` apart) and spread, FaT/LuT pattern dials ([`PatternSettings`]).
 //! - [`solve`]: the firing solution; [`TdcCommand::Fire`] launches the selected tube(s)
 //!   along it through [`weapons::fire`].
+//! - [`notepad`]: the notepad's measurements (stadimeter, reticle, timed fixes, AOB).
+//! - [`plot`]: the attack map's geometry (solution lines, torpedo paths with patterns,
+//!   the believed target track, running torpedoes).
 
+pub mod notepad;
+pub mod plot;
 pub mod solve;
 
 use std::f64::consts::{PI, TAU};
@@ -39,15 +44,7 @@ pub const MAX_SPREAD: f64 = 20.0 * PI / 180.0;
 /// VIIC (`notes/history/torpedoes.md` [R]; the data and the manual give none). To be measured.
 pub const SALVO_INTERVAL: f64 = 2.5;
 
-/// Pistol setting (manual: I = impact only, M = magnetic plus impact).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Pistol {
-    /// Impact only.
-    #[default]
-    Impact,
-    /// Magnetic plus impact (not simulated yet: runs as impact).
-    Magnetic,
-}
+pub use crate::weapons::Pistol;
 
 /// Rules from the realism settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -172,12 +169,12 @@ impl Tdc {
     /// Angle on bow from the target course and the bearing, in (−π, π]; positive = the
     /// boat is on the target's starboard side. AOB = bearing + 180° − course.
     pub fn aob(&self) -> f64 {
-        wrap_angle(self.bearing + PI - self.target_course)
+        notepad::aob(self.bearing, self.target_course)
     }
 
     /// Sets the target course from an AOB at the current bearing.
     pub fn set_aob(&mut self, aob: f64) {
-        self.target_course = (self.bearing + PI - aob).rem_euclid(TAU);
+        self.target_course = notepad::course_from_aob(self.bearing, aob);
     }
 
     /// The target as the TDC believes it, seen from a boat at `own`.
@@ -402,8 +399,8 @@ fn fire(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
     let n = tubes.len();
     let interval = (SALVO_INTERVAL * TICKS_PER_SECOND as f64).round() as u64;
     for (i, tube) in tubes.into_iter().enumerate() {
-        let offset = if n > 1 && tdc.salvo {
-            tdc.spread * (i as f64 / (n - 1) as f64 - 0.5)
+        let offset = if tdc.salvo {
+            fan_offset(i, n, tdc.spread)
         } else {
             0.0
         };
@@ -419,6 +416,16 @@ fn fire(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
         } else {
             state.tdc.pending.push(shot);
         }
+    }
+}
+
+/// The fan offset (radians) of torpedo `i` of `n` in a salvo over `spread`: evenly from
+/// −spread/2 (port, first tube) to +spread/2; 0 for a single torpedo.
+pub fn fan_offset(i: usize, n: usize, spread: f64) -> f64 {
+    if n > 1 {
+        spread * (i as f64 / (n - 1) as f64 - 0.5)
+    } else {
+        0.0
     }
 }
 
@@ -460,6 +467,7 @@ fn launch_shot(state: &mut SimState, shot: &PendingShot, events: &mut Vec<SimEve
         speed_setting: tdc.speed_setting,
         pattern: tdc.pattern,
         aim_run,
+        pistol: tdc.pistol,
     };
     weapons::fire(state, shot.unit, &fire, events);
 }

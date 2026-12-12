@@ -1,6 +1,6 @@
 //! One simulation tick in the fixed system order of ADR 0016:
-//! orders → AI (helmsmen, then escorts) → physics → aircraft → weapons → guns → ASW (depth
-//! charges, aircraft stores in the water) → damage → fire → sensors → TDC → crew, then attention
+//! orders → AI (helmsmen, convoys, then escorts) → physics → aircraft → weapons → guns → ASW (depth
+//! charges, aircraft stores in the water) → convoys' reactions → damage → fire → sensors → TDC → crew, then attention
 //! (reads the tick's events, changes no state).
 
 use crate::command::{Command, Order};
@@ -14,6 +14,7 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
     let first = events.len();
     let mut all: Vec<Order> = orders.to_vec();
     ai::update(state, &mut all, events);
+    crate::convoy::orders(state, &mut all, events);
     asw::orders(state, &mut all, events);
     asw::expand_orders(state, &mut all);
     crate::avoid::update(state, &mut all);
@@ -39,6 +40,7 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
     weapons::update(state, events);
     guns::update(state, events);
     asw::update(state, events);
+    crate::convoy::update(state, events);
     damage::update(state, events);
     crate::fire::update(state, events);
     sensors::update(state, events);

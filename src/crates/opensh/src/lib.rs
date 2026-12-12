@@ -37,7 +37,7 @@
 //! | [`sky`] | Sun and sky from the mission date, time and place |
 //! | [`map`] | Navigation map (F5) and attack map (F6); [`map_course`] the navigator, [`map_tools`] the plotting tools, [`map_view`] map geometry, [`map_terrain`] the chart, [`map_draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
-//! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music; [`sound_map`] what plays when, [`unit_sounds`] a model's sound sources, [`voice`] officers' voice lines, [`music`] the music situation |
+//! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music; [`sound_map`] what plays when, [`unit_sounds`] a model's sound sources, [`speech`] the crew's reports as text and voice, [`music`] the music situation |
 //! | [`window`] | Window mode (winit): menus, loading screen, game |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
 
@@ -75,9 +75,9 @@ pub mod sim_thread;
 pub mod sinking;
 pub mod sky;
 pub mod sound_map;
+pub mod speech;
 pub mod tdc_panel;
 pub mod unit_sounds;
 pub mod view;
-pub mod voice;
 pub mod window;
 pub mod world;

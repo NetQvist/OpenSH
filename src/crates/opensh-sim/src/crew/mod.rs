@@ -377,6 +377,10 @@ pub enum CrewCommand {
     },
     /// Bury the dead (surfaced only).
     BuryDead,
+    /// Send the damage-control team to a location (a click on the damage page's small
+    /// boat silhouette, manual p. 24); `None` lets it go where it is needed most
+    /// (`damage::repair::assign`).
+    Repair(Option<Compartment>),
 }
 
 /// Why a crew order was refused (the game's messages).
@@ -650,6 +654,11 @@ pub fn load_player_crew(
     if !matches!(class.params, ClassParams::Submarine(_)) {
         return Ok(None);
     }
+    // The boat's equipment comes from the same `[SUBMARINEn]` section (damage control).
+    if let Err(e) = crate::damage::load_equipment(vfs, state, player) {
+        tracing::warn!(error = %e, "boat equipment not loaded; stock Type VII table");
+    }
+    let class = state.class_of(player);
     let crew = load_crew(vfs, &class.name.clone(), tier_for_crew_rating(crew_rating))?;
     state.crew.assign(player, crew);
     Ok(Some(player))
@@ -680,6 +689,13 @@ pub fn apply_command(
     unit: UnitId,
     command: CrewCommand,
 ) -> Result<(), CrewRefusal> {
+    if let CrewCommand::Repair(target) = command {
+        let result = crate::damage::repair::assign(state, unit, target);
+        if let Some(crew) = state.crew.get_mut(unit) {
+            crew.last_refusal = result.err();
+        }
+        return result;
+    }
     let env = model::Env::of(state, unit);
     let Some(crew) = state.crew.get_mut(unit) else {
         return Err(CrewRefusal::NotAccessible);

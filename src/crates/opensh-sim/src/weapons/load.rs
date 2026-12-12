@@ -81,13 +81,14 @@ pub fn load_torpedo_classes(vfs: &Vfs) -> Result<Vec<UnitClass>, DataError> {
                 format!("{}: no property tree", c.class),
             ));
         };
-        let params = torpedo_params(tree, &c.class, wrapped)
+        let mut params = torpedo_params(tree, &c.class, wrapped)
             .ok_or_else(|| invalid(TORPEDO_SIM, format!("{}: missing values", c.class)))?;
         let name = dat
             .as_ref()
             .and_then(|d| d.name(c.target))
             .map(torpedo_designation)
             .unwrap_or_else(|| format!("type{}", params.type_index));
+        params.propulsion = super::Propulsion::of_designation(&name);
         out.push(UnitClass {
             name,
             model: TORPEDO_DAT.to_string(),

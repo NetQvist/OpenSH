@@ -1,38 +1,38 @@
 //! The event log: what the officers report, as short lines `ROLE: text` (the HUD adds the
-//! game clock). Simulation events become reports (sightings, torpedoes, damage); changes of
-//! the player's ordered course, depth and telegraph seen in snapshots become the officers'
-//! order echoes, and reaching an ordered depth becomes "Current depth". The wording comes
-//! from the data ([`crate::messages`]); where the data has no string a fallback is used
-//! and marked `fallback` below.
+//! game clock). Simulation events become reports (sightings, torpedoes, damage); the crew's
+//! acknowledgements of the player's orders (`SimEventKind::OrderAcknowledged`) become the
+//! officers' order echoes, and reaching an ordered depth becomes "Current depth". Without
+//! acknowledgement events (crew orders off in the simulation) the echoes come from changes
+//! of the ordered telegraph, course and depth seen in snapshots. Each line is a
+//! [`Report`] ([`crate::speech`]): its text comes from the data's strings, and reports with
+//! a voice form are queued for the sound ([`EventLog::take_spoken`]).
 
 use std::collections::VecDeque;
 
+use opensh_sim::command::Command;
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{
-    EngineOrder, SimEvent, SimEventKind, Snapshot, TICKS_PER_SECOND, Tick, UnitId, UnitKind,
+    EngineOrder, Side, SimEvent, SimEventKind, Snapshot, TICKS_PER_SECOND, Tick, UnitId, UnitKind,
 };
 
-use crate::messages::{FloodLevel, Messages, id};
-use crate::session::periscope_depth;
-use crate::voice::Report;
+use crate::messages::{FloodLevel, Messages};
+use crate::speech::{Report, Sighting, depth_order, whole_degrees};
 
 /// Lines kept.
 const CAPACITY: usize = 64;
 /// Spoken reports kept until taken ([`EventLog::take_spoken`]).
 const SPOKEN_CAPACITY: usize = 16;
-/// An identical line is not repeated within this many seconds.
-const REPEAT_SECONDS: u64 = 10;
 /// An ordered depth counts as reached within this many metres.
 const DEPTH_TOLERANCE: f64 = 1.5;
 /// Ordered changes smaller than this (metres or radians-as-degrees) are not new orders.
 const ORDER_EPSILON: f64 = 0.5;
-
-const CE: &str = "CE";
-const WO: &str = "WO";
-const WE: &str = "WE";
-const SO: &str = "SO";
 /// Share of the crush depth at which the chief engineer warns (our guess).
 const CRITICAL_DEPTH_SHARE: f64 = 0.9;
+/// Battery charge shares (percent) the chief engineer reports when passed downwards (our
+/// choice; the data has the "Battery down to %d%%" string but no thresholds).
+const BATTERY_STEPS: [u32; 3] = [30, 20, 10];
+/// m/s to knots.
+const KNOTS_PER_MS: f64 = 1.943_844;
 
 /// The player's orders as last seen.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,6 +48,8 @@ pub struct EventLog {
     lines: VecDeque<(Tick, String)>,
     messages: Messages,
     seen: Option<Seen>,
+    /// The simulation acknowledges orders with events: echoes come from those.
+    acknowledged_orders: bool,
     /// Ordered depth being approached (keel depth, metres).
     pending_depth: Option<f64>,
     /// Per tube: reloading when last seen.
@@ -58,6 +60,10 @@ pub struct EventLog {
     flooding: FloodLevel,
     /// The critical-depth warning was given (reset when shallower again).
     deep_warned: bool,
+    /// The too-deep warning was given (reset when above crush depth again).
+    too_deep_warned: bool,
+    /// Lowest battery step reported (percent; reset when charged above it again).
+    battery_warned: Option<u32>,
     /// The crew order refusal last seen.
     refusal: Option<opensh_sim::crew::CrewRefusal>,
     /// Reports added since the last [`EventLog::take_spoken`] that have a voice form.
@@ -72,35 +78,16 @@ fn unit(snapshot: &Snapshot, id: UnitId) -> Option<&UnitView> {
     snapshot.units.get(id.index()).filter(|u| u.id == id)
 }
 
+/// True if `id` is a unit on another side than the player's (not neutral).
+fn is_enemy(snapshot: &Snapshot, id: UnitId) -> bool {
+    let Some(player) = snapshot.player.as_ref().and_then(|p| unit(snapshot, p.id)) else {
+        return false;
+    };
+    unit(snapshot, id).is_some_and(|u| u.side != player.side && u.side != Side::Neutral)
+}
+
 fn degrees(radians: f64) -> f64 {
     radians.to_degrees().rem_euclid(360.0)
-}
-
-/// A three-digit compass bearing (360 reads as 000).
-fn bearing_text(radians: f64) -> String {
-    format!("{:03}", degrees(radians).round() as u32 % 360)
-}
-
-/// The voice form of a depth order (see `EventLog::depth_text`).
-fn depth_report(ordered: f64, periscope_depth: f64) -> Report {
-    if ordered <= ORDER_EPSILON {
-        Report::Surface
-    } else if (ordered - periscope_depth).abs() <= ORDER_EPSILON {
-        Report::PeriscopeDepth
-    } else {
-        Report::NewDepth(ordered.round() as u32)
-    }
-}
-
-/// The name of a boat damage zone by index (`damage::BOAT_COMPARTMENTS`).
-fn zone_name(m: &Messages, index: u8) -> String {
-    opensh_sim::damage::BOAT_COMPARTMENTS
-        .get(usize::from(index))
-        .map_or_else(|| format!("compartment {index}"), |z| m.zone(z.name))
-}
-
-fn say(role: &str, text: &str) -> String {
-    format!("{role}: {text}")
 }
 
 impl EventLog {
@@ -125,10 +112,11 @@ impl EventLog {
         self.lines.push_back((tick, text));
     }
 
-    /// Adds a report unless the same text was just said; a report with a voice form is
-    /// also queued for [`EventLog::take_spoken`].
-    fn report(&mut self, tick: Tick, text: String, voice: Option<Report>) {
-        let window = REPEAT_SECONDS * u64::from(TICKS_PER_SECOND);
+    /// Adds a report unless the same text was said within its repeat time; a report with
+    /// a voice form is also queued for [`EventLog::take_spoken`].
+    pub fn report(&mut self, tick: Tick, report: Report) {
+        let text = report.text(&self.messages);
+        let window = report.repeat_seconds() * u64::from(TICKS_PER_SECOND);
         if self
             .lines
             .iter()
@@ -139,207 +127,149 @@ impl EventLog {
             return;
         }
         self.push(tick, text);
-        if let Some(r) = voice {
+        if report.utterance().is_some() {
             if self.spoken.len() == SPOKEN_CAPACITY {
                 self.spoken.pop_front();
             }
-            self.spoken.push_back((tick, r));
+            self.spoken.push_back((tick, report));
         }
     }
 
     /// The reports with a voice form added since the last call, oldest first (the sound
-    /// plays them as officers' voice lines, [`crate::voice`]).
+    /// plays them as officers' voice lines, [`crate::speech`]).
     pub fn take_spoken(&mut self) -> Vec<(Tick, Report)> {
         self.spoken.drain(..).collect()
     }
 
-    /// The voice form of an event's report (see [`EventLog::describe`]).
-    pub fn voice_of(&self, event: &SimEvent, snapshot: &Snapshot) -> Option<Report> {
-        let whole = |r: f64| degrees(r).round() as u32 % 360;
-        Some(match &event.kind {
-            SimEventKind::TorpedoFired { tube, shooter, .. } if is_player(snapshot, *shooter) => {
-                Report::FiringTube(*tube)
+    /// The reports of an event, in order (empty for events the player is not told about).
+    pub fn reports_of(&self, event: &SimEvent, snapshot: &Snapshot) -> Vec<Report> {
+        let player = |id: UnitId| is_player(snapshot, id);
+        let one = |r: Report| vec![r];
+        match &event.kind {
+            SimEventKind::TorpedoFired { tube, shooter, .. } if player(*shooter) => {
+                vec![Report::FiringTube(*tube), Report::TorpedoRunning]
             }
-            SimEventKind::TorpedoHit { .. } => Report::TorpedoImpact,
-            SimEventKind::TorpedoDud { .. } => Report::TorpedoDud,
-            SimEventKind::TorpedoRanOut { .. } => Report::TorpedoMissed,
-            SimEventKind::Damaged { unit, .. } if is_player(snapshot, *unit) => Report::HullDamaged,
-            SimEventKind::Sunk { unit } if !is_player(snapshot, *unit) => Report::ShipSinking,
-            SimEventKind::ContactGained { observer, target } if is_player(snapshot, *observer) => {
-                if unit(snapshot, *target)?.kind != UnitKind::Ship {
-                    return None;
-                }
-                let c = snapshot.contacts.iter().find(|c| c.target == *target)?;
-                Report::ShipSpotted {
-                    bearing: whole(c.bearing),
-                    range: self.messages.range_class(c.range),
-                }
+            SimEventKind::TorpedoHit { .. } => one(Report::TorpedoImpact),
+            SimEventKind::TorpedoDud { .. } => one(Report::TorpedoDud),
+            // A premature detonation is a miss to the weapons officer (our choice; the data
+            // has no line for it).
+            SimEventKind::TorpedoRanOut { .. } | SimEventKind::TorpedoPremature { .. } => {
+                one(Report::TorpedoMissed)
             }
-            SimEventKind::SoundContact { observer, contact } if is_player(snapshot, *observer) => {
-                Report::SoundContact {
-                    class: contact.class,
-                    closing: contact.closing,
-                    bearing: whole(contact.bearing),
-                    range: contact.range,
-                }
+            SimEventKind::Damaged { unit, .. } if player(*unit) => one(Report::HullDamaged),
+            SimEventKind::Sunk { unit } if player(*unit) => one(Report::BoatDestroyed),
+            SimEventKind::Sunk { .. } => one(Report::ShipSinking),
+            SimEventKind::ContactGained { observer, target } if player(*observer) => {
+                self.sighting(snapshot, *target).into_iter().collect()
             }
-            SimEventKind::Pinged { target, .. } if is_player(snapshot, *target) => Report::Pinging,
+            SimEventKind::ContactGained { observer, target }
+                if player(*target) && is_enemy(snapshot, *observer) =>
+            {
+                one(Report::SpottedUs)
+            }
+            SimEventKind::SoundContact { observer, contact } if player(*observer) => {
+                one(Report::SoundContact(*contact))
+            }
+            SimEventKind::Pinged { target, .. } if player(*target) => one(Report::Pinging),
             SimEventKind::DepthChargesInWater { .. } if snapshot.player.is_some() => {
-                Report::DepthCharges
+                one(Report::DepthCharges)
             }
-            SimEventKind::SystemDamaged {
-                unit,
-                system,
-                health,
-            } if is_player(snapshot, *unit) => Report::System {
-                system: *system,
-                destroyed: *health <= 0.0,
-            },
-            SimEventKind::CrushDepth { unit, .. } if is_player(snapshot, *unit) => {
-                Report::TakingDamage
-            }
-            _ => return None,
-        })
-    }
-
-    /// The text for an event, or `None` for events the player is not told about.
-    pub fn describe(&self, event: &SimEvent, snapshot: &Snapshot) -> Option<String> {
-        let m = &self.messages;
-        Some(match &event.kind {
-            SimEventKind::TorpedoFired { tube, shooter, .. } if is_player(snapshot, *shooter) => {
-                say(
-                    WE,
-                    &m.line(
-                        id::FIRING_TUBE,
-                        "Firing tube %d, sir!",
-                        &[&(tube + 1).to_string()],
-                    ),
-                )
-            }
-            SimEventKind::TorpedoHit { .. } => {
-                say(WE, m.text(id::TORPEDO_IMPACT, "Torpedo Impact!"))
-            }
-            SimEventKind::TorpedoDud { .. } => {
-                say(WE, m.text(id::TORPEDO_DUD, "Torpedo is a dud, sir!"))
-            }
-            SimEventKind::TorpedoRanOut { .. } => {
-                say(WE, m.text(id::TORPEDO_MISSED, "Torpedo missed, sir!"))
-            }
-            SimEventKind::Damaged { unit, .. } if is_player(snapshot, *unit) => {
-                say(CE, m.text(id::HULL_DAMAGED, "Hull damaged, sir!"))
-            }
-            SimEventKind::Sunk { unit } if is_player(snapshot, *unit) => {
-                m.text(id::BOAT_DESTROYED, "U-Boat destroyed.").to_string()
-            }
-            // fallback: the data has no "target sunk" report.
-            SimEventKind::Sunk { .. } => say(WO, "Target sunk, sir!"),
-            SimEventKind::ContactGained { observer, target } if is_player(snapshot, *observer) => {
-                self.sighting(snapshot, *target)?
-            }
-            SimEventKind::SoundContact { observer, contact } if is_player(snapshot, *observer) => {
-                say(SO, &m.sound_contact(contact))
-            }
-            SimEventKind::Pinged { target, .. } if is_player(snapshot, *target) => {
-                say(SO, m.text(id::PINGING, "Enemy is pinging us, sir!"))
-            }
-            SimEventKind::DepthChargesInWater { .. } if snapshot.player.is_some() => say(
-                SO,
-                m.text(id::DEPTH_CHARGES, "Depth charges in the water, sir!"),
-            ),
-            // fallback: the data has no sonar echo report.
             SimEventKind::SonarEcho {
                 observer,
                 bearing,
                 range,
                 ..
-            } if is_player(snapshot, *observer) => say(
-                SO,
-                &format!(
-                    "Sonar echo! Bearing {}, range {:.0} meters!",
-                    bearing_text(*bearing),
-                    range
-                ),
-            ),
-            SimEventKind::Leak { unit, compartment } if is_player(snapshot, *unit) => say(
-                CE,
-                &m.line(
-                    id::FLOODING_IN,
-                    "Flooding in %s, sir!",
-                    &[&zone_name(m, *compartment)],
-                ),
-            ),
-            SimEventKind::CompartmentDestroyed { unit, compartment }
-                if is_player(snapshot, *unit) =>
-            {
-                say(
-                    CE,
-                    &m.line(
-                        id::NAMED_DESTROYED,
-                        "%s destroyed, sir!",
-                        &[&zone_name(m, *compartment)],
-                    ),
-                )
+            } if player(*observer) => one(Report::SonarEcho {
+                bearing: whole_degrees(*bearing),
+                range: range.max(0.0).round() as u32,
+            }),
+            SimEventKind::Leak { unit, compartment } if player(*unit) => {
+                one(Report::FloodingIn(*compartment))
+            }
+            SimEventKind::CompartmentDestroyed { unit, compartment } if player(*unit) => {
+                one(Report::CompartmentDestroyed(*compartment))
             }
             SimEventKind::SystemDamaged {
                 unit,
                 system,
                 health,
-            } if is_player(snapshot, *unit) => {
-                let (template, fallback) = if *health <= 0.0 {
-                    (id::NAMED_DESTROYED, "%s destroyed, sir!")
-                } else {
-                    (id::NAMED_DAMAGED, "%s damaged, sir!")
-                };
-                say(CE, &m.line(template, fallback, &[m.system(*system)]))
+            } if player(*unit) => one(Report::System {
+                system: *system,
+                destroyed: *health <= 0.0,
+            }),
+            SimEventKind::CrushDepth { unit, .. } if player(*unit) => one(Report::TakingDamage),
+            SimEventKind::AircraftAttacking { target, .. } if player(*target) => {
+                one(Report::AircraftAttacking)
             }
-            SimEventKind::CrushDepth { unit, .. } if is_player(snapshot, *unit) => {
-                say(CE, m.text(id::TAKING_DAMAGE, "We're taking damage, sir!"))
+            SimEventKind::DeckClearing { unit, seconds } if player(*unit) => {
+                one(Report::DeckClearing(seconds.max(0.0).round() as u32))
             }
-            SimEventKind::AircraftAttacking { target, .. } if is_player(snapshot, *target) => say(
-                WO,
-                m.text(id::AIRCRAFT_ATTACKING, "Enemy aircraft engaging us, sir!"),
-            ),
-            // fallback: the data has no report for clearing the deck before a dive.
-            SimEventKind::DeckClearing { unit, seconds } if is_player(snapshot, *unit) => say(
-                WO,
-                &format!("Clear the deck! Gun crews below, diving in {seconds:.0} seconds!"),
-            ),
-            // fallback: the data has no report for an aircraft shot down.
-            SimEventKind::AircraftDestroyed { by, .. }
-                if by.is_some_and(|b| is_player(snapshot, b)) =>
+            SimEventKind::AircraftDestroyed { by, .. } if by.is_some_and(player) => {
+                one(Report::AircraftShotDown)
+            }
+            SimEventKind::StoreHit { target, .. } if player(*target) => one(Report::TakingDamage),
+            SimEventKind::ShellHit { target, .. } if player(*target) => one(Report::UnderAttack),
+            SimEventKind::GunFired {
+                unit: shooter,
+                target: Some(target),
+                ..
+            } if player(*target)
+                && unit(snapshot, *shooter).is_some_and(|u| u.kind == UnitKind::Ship) =>
             {
-                say(WO, "Aircraft shot down, sir!")
+                one(Report::EnemyEngaging)
             }
-            SimEventKind::StoreHit { target, .. } if is_player(snapshot, *target) => {
-                say(CE, m.text(id::TAKING_DAMAGE, "We're taking damage, sir!"))
+            SimEventKind::Collision { a, b, .. } if player(*a) || player(*b) => {
+                let other = if player(*a) { *b } else { *a };
+                if unit(snapshot, other).is_some_and(|u| u.kind == UnitKind::Ship)
+                    && is_enemy(snapshot, other)
+                {
+                    one(Report::Ramming)
+                } else {
+                    Vec::new()
+                }
             }
+            SimEventKind::OrderAcknowledged { unit, command } if player(*unit) => {
+                self.order_report(command, snapshot).into_iter().collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The crew's echo of an acknowledged order.
+    fn order_report(&self, command: &Command, snapshot: &Snapshot) -> Option<Report> {
+        Some(match *command {
+            Command::Telegraph(t) => Report::Telegraph(t),
+            Command::Speed(v) => Report::SetSpeed((v.abs() * KNOTS_PER_MS).round() as u32),
+            Command::Course(c) => Report::NewCourse(whole_degrees(c)),
+            Command::Rudder(r) => Report::Rudder(r.to_degrees().round() as i32),
+            Command::Depth(d) => depth_order(d, snapshot.player.as_ref()?),
+            Command::CrashDive => Report::CrashDive,
+            Command::Snorkel(up) => Report::Snorkel(up),
             _ => return None,
         })
     }
 
-    /// The watch officer's report of a newly gained contact (ships and submarines).
-    fn sighting(&self, snapshot: &Snapshot, target: UnitId) -> Option<String> {
-        let (template, fallback) = match unit(snapshot, target)?.kind {
-            UnitKind::Ship => (
-                id::SHIP_SPOTTED,
-                "Ship spotted, sir! Bearing %03d! %s range!",
-            ),
-            UnitKind::Submarine => (
-                id::SUBMARINE_SPOTTED,
-                "Submarine spotted, sir! Bearing %03d! %s range!",
-            ),
-            // Menu text id 811 (the data's aircraft-sighted report; no constant yet).
-            UnitKind::Aircraft => (811, "Aircraft spotted, sir! Bearing %03d! %s range!"),
+    /// The text of an event's first report (see [`EventLog::reports_of`]).
+    pub fn describe(&self, event: &SimEvent, snapshot: &Snapshot) -> Option<String> {
+        self.reports_of(event, snapshot)
+            .first()
+            .map(|r| r.text(&self.messages))
+    }
+
+    /// The watch officer's report of a newly gained contact.
+    fn sighting(&self, snapshot: &Snapshot, target: UnitId) -> Option<Report> {
+        let kind = match unit(snapshot, target)?.kind {
+            UnitKind::Ship => Sighting::Ship,
+            UnitKind::Submarine => Sighting::Submarine,
+            UnitKind::Aircraft => Sighting::Aircraft,
             UnitKind::Torpedo => return None,
         };
         let c = snapshot.contacts.iter().find(|c| c.target == target)?;
-        let range = self.messages.range_word(c.range);
-        Some(say(
-            WO,
-            &self
-                .messages
-                .line(template, fallback, &[&bearing_text(c.bearing), range]),
-        ))
+        Some(Report::Spotted {
+            kind,
+            bearing: whole_degrees(c.bearing),
+            range: self.messages.range_class(c.range),
+        })
     }
 
     /// Adds the lines for `events` (names and contacts from `snapshot`).
@@ -348,9 +278,13 @@ impl EventLog {
             return;
         };
         for e in events {
-            if let Some(text) = self.describe(e, snapshot) {
-                let voice = self.voice_of(e, snapshot);
-                self.report(e.tick, text, voice);
+            if let SimEventKind::OrderAcknowledged { unit, .. } = e.kind
+                && is_player(snapshot, unit)
+            {
+                self.acknowledged_orders = true;
+            }
+            for r in self.reports_of(e, snapshot) {
+                self.report(e.tick, r);
             }
         }
     }
@@ -360,9 +294,10 @@ impl EventLog {
         self.seen.is_none()
     }
 
-    /// Compares the player's orders in `snapshot` with the last seen: new orders are echoed
-    /// by the chief engineer, and an ordered depth reached is reported. Call it with every
-    /// snapshot (or at least once per second and right after orders).
+    /// Compares the player's orders in `snapshot` with the last seen: an ordered depth
+    /// reached is reported, and (until the simulation acknowledges orders with events)
+    /// new orders are echoed by the chief engineer. Call it with every snapshot (or at
+    /// least once per second and right after orders).
     pub fn observe(&mut self, snapshot: &Snapshot) {
         let Some(p) = snapshot.player.as_ref() else {
             return;
@@ -373,7 +308,7 @@ impl EventLog {
             depth: p.ordered_depth,
         };
         let keel = p.keel_depth;
-        let periscope = periscope_depth(p);
+        let periscope = crate::session::periscope_depth(p);
         let Some(before) = self.seen.replace(now) else {
             return;
         };
@@ -381,92 +316,66 @@ impl EventLog {
         // An ordered depth where the boat already is (the sim's initial "hold") is no order.
         let depth_changed = (now.depth - before.depth).abs() > ORDER_EPSILON
             && (keel - now.depth).abs() > DEPTH_TOLERANCE;
-        let telegraph_changed = now.telegraph != before.telegraph;
-        let crash = depth_changed
-            && telegraph_changed
-            && now.telegraph == EngineOrder::Flank
-            && now.depth > periscope + ORDER_EPSILON;
-        if crash {
-            let t = self.messages.text(id::CRASH_DIVE, "Crash dive").to_string();
-            self.report(tick, say(CE, &t), Some(Report::CrashDive));
-        } else if telegraph_changed {
-            let t = self.telegraph_text(now.telegraph);
-            self.report(tick, say(CE, &t), Some(Report::Telegraph(now.telegraph)));
-        }
-        if let Some(c) = now.course
-            && before.course.is_none_or(|b| {
-                let d = (degrees(c) - degrees(b) + 540.0).rem_euclid(360.0) - 180.0;
-                d.abs() > ORDER_EPSILON
-            })
-        {
-            let text = self.messages.line(
-                id::NEW_COURSE,
-                "New course %03.0f degrees!",
-                &[&bearing_text(c)],
-            );
-            let voice = Report::NewCourse(degrees(c).round() as u32 % 360);
-            self.report(tick, say(CE, &text), Some(voice));
+        if !self.acknowledged_orders {
+            let telegraph_changed = now.telegraph != before.telegraph;
+            let crash = depth_changed
+                && telegraph_changed
+                && now.telegraph == EngineOrder::Flank
+                && now.depth > periscope + ORDER_EPSILON;
+            if crash {
+                self.report(tick, Report::CrashDive);
+            } else if telegraph_changed {
+                self.report(tick, Report::Telegraph(now.telegraph));
+            }
+            if let Some(c) = now.course
+                && before.course.is_none_or(|b| {
+                    let d = (degrees(c) - degrees(b) + 540.0).rem_euclid(360.0) - 180.0;
+                    d.abs() > ORDER_EPSILON
+                })
+            {
+                self.report(tick, Report::NewCourse(whole_degrees(c)));
+            }
+            if depth_changed && !crash {
+                self.report(tick, depth_order(now.depth, p));
+            }
         }
         if depth_changed {
-            if !crash {
-                let text = self.depth_text(now.depth, periscope);
-                let voice = depth_report(now.depth, periscope);
-                self.report(tick, say(CE, &text), Some(voice));
-            }
             self.pending_depth = (now.depth > ORDER_EPSILON).then_some(now.depth);
         }
         if let Some(d) = self.pending_depth
             && (keel - d).abs() <= DEPTH_TOLERANCE
         {
             self.pending_depth = None;
-            let text = self.messages.line(
-                id::CURRENT_DEPTH,
-                "Current depth %.0f meters",
-                &[&format!("{keel:.0}")],
-            );
-            let voice = Report::CurrentDepth(keel.max(0.0).round() as u32);
-            self.report(tick, say(CE, &text), Some(voice));
+            self.report(tick, Report::CurrentDepth(keel.max(0.0).round() as u32));
         }
         self.observe_status(snapshot);
     }
 
     /// Reports from the boat's state rather than from events: tubes reloaded, silent
-    /// running rigged or secured, the worst flooding, nearing crush depth, a refused crew
-    /// order.
+    /// running rigged or secured, the worst flooding, nearing and passing crush depth, the
+    /// battery running down, a refused crew order.
     fn observe_status(&mut self, snapshot: &Snapshot) {
         let Some(p) = snapshot.player.as_ref() else {
             return;
         };
         let tick = snapshot.tick;
-        let m = &self.messages;
-        let mut lines = Vec::new();
+        let mut reports = Vec::new();
         let reloading: Vec<bool> = p.tubes.iter().map(|t| t.reload_seconds > 0.0).collect();
         for (t, now) in p.tubes.iter().zip(&reloading) {
             let before = self.reloading.get(usize::from(t.index)).copied();
             if before == Some(true) && !now && t.loaded.is_some() {
-                let n = (u32::from(t.index) + 1).to_string();
-                lines.push((
-                    say(WE, &m.line(id::TUBE_READY, "Tube %d ready, sir!", &[&n])),
-                    Some(Report::TubeReady(t.index)),
-                ));
+                reports.push(Report::TubeReady(t.index));
             }
         }
         self.reloading = reloading;
         if let Some(before) = self.silent.replace(p.silent_running)
             && before != p.silent_running
         {
-            let (text, voice) = if p.silent_running {
-                (
-                    m.text(id::RIG_SILENT, "Rig for silent running"),
-                    Some(Report::RigSilent),
-                )
+            reports.push(if p.silent_running {
+                Report::RigSilent
             } else {
-                (
-                    m.text(id::SECURE_SILENT, "Secure from silent running"),
-                    None,
-                )
-            };
-            lines.push((say(CE, text), voice));
+                Report::SecureSilent
+            });
         }
         let worst = p
             .compartments
@@ -475,32 +384,17 @@ impl EventLog {
             .max()
             .unwrap_or(FloodLevel::None);
         if worst > self.flooding && worst >= FloodLevel::Light {
-            let slot = match worst {
+            reports.push(Report::Flooding(match worst {
                 FloodLevel::Critical => 2,
                 FloodLevel::Serious => 1,
                 _ => 0,
-            };
-            let fallback = [
-                "We have flooding, sir!",
-                "We have heavy flooding, sir!",
-                "We have critical flooding, sir!",
-            ][slot];
-            lines.push((
-                say(CE, m.text(id::FLOODING + slot as u32, fallback)),
-                Some(Report::Flooding(slot as u8)),
-            ));
+            }));
         }
         self.flooding = worst;
         if let Some(crush) = p.crush_depth.filter(|c| *c > 0.0) {
             let deep = p.keel_depth >= crush * CRITICAL_DEPTH_SHARE;
             if deep && !self.deep_warned {
-                lines.push((
-                    say(
-                        CE,
-                        m.text(id::CRITICAL_DEPTH, "We are closing to critical depth, sir!"),
-                    ),
-                    Some(Report::CriticalDepth),
-                ));
+                reports.push(Report::CriticalDepth);
             }
             // Hysteresis: warn again only after coming 10 % shallower.
             if deep {
@@ -508,48 +402,51 @@ impl EventLog {
             } else if p.keel_depth < crush * (CRITICAL_DEPTH_SHARE - 0.1) {
                 self.deep_warned = false;
             }
+            let too_deep = p.keel_depth >= crush;
+            if too_deep && !self.too_deep_warned {
+                reports.push(Report::TooDeep);
+            }
+            if too_deep {
+                self.too_deep_warned = true;
+            } else if p.keel_depth < crush * 0.95 {
+                self.too_deep_warned = false;
+            }
         }
+        self.observe_battery(p.battery, &mut reports);
         let refusal = p.crew.as_ref().and_then(|c| c.refusal);
         if refusal != self.refusal
             && let Some(r) = refusal
         {
-            lines.push((m.refusal(r).to_string(), None));
+            reports.push(Report::Refusal(r));
         }
         self.refusal = refusal;
-        for (text, voice) in lines {
-            self.report(tick, text, voice);
+        for r in reports {
+            self.report(tick, r);
         }
     }
 
-    fn telegraph_text(&self, t: EngineOrder) -> String {
-        let (id, fallback) = match t {
-            EngineOrder::Stop => (id::ALL_STOP, "All stop"),
-            EngineOrder::Slow => (id::ALL_STOP + 1, "Ahead slow"),
-            EngineOrder::OneThird => (id::ALL_STOP + 2, "Ahead one third"),
-            EngineOrder::Standard => (id::ALL_STOP + 3, "Ahead standard"),
-            EngineOrder::Full => (id::ALL_STOP + 4, "Ahead full"),
-            EngineOrder::Flank => (id::ALL_STOP + 5, "Ahead flank"),
-            EngineOrder::SlowAstern => (id::BACK_SLOW, "Back slow"),
-            EngineOrder::HalfAstern => (id::BACK_SLOW + 1, "Back standard"),
-            EngineOrder::FullAstern => (id::BACK_SLOW + 2, "Back full"),
-        };
-        self.messages.text(id, fallback).to_string()
-    }
-
-    fn depth_text(&self, ordered: f64, periscope_depth: f64) -> String {
-        // Keep in step with `depth_report`.
-        if ordered <= ORDER_EPSILON {
-            self.messages.text(id::SURFACE, "Surface the boat").into()
-        } else if (ordered - periscope_depth).abs() <= ORDER_EPSILON {
-            self.messages
-                .text(id::PERISCOPE_DEPTH, "Periscope depth")
-                .into()
+    /// Battery steps passed downwards (and empty); a step is armed again 5 points above it.
+    fn observe_battery(&mut self, charge: f64, reports: &mut Vec<Report>) {
+        let percent = (charge.clamp(0.0, 1.0) * 100.0).round() as u32;
+        if let Some(w) = self.battery_warned
+            && percent >= w + 5
+        {
+            self.battery_warned = BATTERY_STEPS.iter().copied().find(|s| percent < s + 5);
+        }
+        let reached = if percent == 0 {
+            Some(0)
         } else {
-            self.messages.line(
-                id::NEW_DEPTH,
-                "New depth %.0f meters!",
-                &[&format!("{ordered:.0}")],
-            )
+            BATTERY_STEPS.iter().copied().rev().find(|s| percent <= *s)
+        };
+        if let Some(step) = reached
+            && self.battery_warned.is_none_or(|w| step < w)
+        {
+            self.battery_warned = Some(step);
+            reports.push(if step == 0 {
+                Report::BatteryEmpty
+            } else {
+                Report::BatteryLow(percent)
+            });
         }
     }
 
@@ -596,6 +493,7 @@ mod tests {
         units.push(UnitView {
             id: UnitId(1),
             kind: UnitKind::Ship,
+            side: opensh_sim::Side::Allies,
             name: "ship".into(),
             ..units[0].clone()
         });
@@ -616,8 +514,20 @@ mod tests {
             ordered_depth: depth,
             rudder: 0.0,
             tubes: Vec::new(),
+            battery: 1.0,
             ..PlayerView::default()
         }
+    }
+
+    fn event(tick: u64, kind: SimEventKind) -> SimEvent {
+        SimEvent {
+            tick: Tick(tick),
+            kind,
+        }
+    }
+
+    fn texts(log: &EventLog, n: usize) -> Vec<&str> {
+        log.recent(n).map(|(_, s)| s.as_str()).collect()
     }
 
     #[test]
@@ -627,8 +537,7 @@ mod tests {
             log.push(Tick(i as u64), format!("{i}"));
         }
         assert_eq!(log.len(), CAPACITY);
-        let last: Vec<_> = log.recent(2).map(|(_, s)| s.as_str()).collect();
-        assert_eq!(last, ["67", "68"]);
+        assert_eq!(texts(&log, 2), ["67", "68"]);
     }
 
     #[test]
@@ -638,9 +547,8 @@ mod tests {
         assert!(log.is_empty());
         let p = player(EngineOrder::Full, Some(90f64.to_radians()), 11.0);
         log.observe(&snap(1, p.clone(), 0.0, vec![]));
-        let lines: Vec<_> = log.recent(9).map(|(_, s)| s.as_str()).collect();
         assert_eq!(
-            lines,
+            texts(&log, 9),
             [
                 "CE: Ahead full",
                 "CE: New course 090 degrees!",
@@ -649,8 +557,10 @@ mod tests {
         );
         // Arrived.
         log.observe(&snap(2000, p.clone(), 10.2, vec![]));
-        let last = log.recent(1).next().unwrap();
-        assert_eq!(last.1, "CE: Current depth 10 meters");
+        assert_eq!(
+            log.recent(1).next().unwrap().1,
+            "CE: Current depth 10 meters"
+        );
         log.observe(&snap(2001, p.clone(), 10.4, vec![]));
         assert_eq!(log.len(), 4);
         let spoken: Vec<_> = log.take_spoken().into_iter().map(|(_, r)| r).collect();
@@ -667,6 +577,45 @@ mod tests {
     }
 
     #[test]
+    fn acknowledged_orders_replace_snapshot_echoes() {
+        let mut log = EventLog::default();
+        log.observe(&snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]));
+        let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+        let ack = |command| {
+            event(
+                1,
+                SimEventKind::OrderAcknowledged {
+                    unit: UnitId(0),
+                    command,
+                },
+            )
+        };
+        log.extend(
+            &[
+                ack(Command::Rudder(-15f64.to_radians())),
+                ack(Command::Speed(4.0)),
+                ack(Command::Depth(30.0)),
+                ack(Command::CrashDive),
+            ],
+            Some(&s),
+        );
+        assert_eq!(
+            texts(&log, 9),
+            [
+                "CE: Rudder 15 degrees to port!",
+                "CE: Set speed 8 knots!",
+                "CE: New depth 30 meters!",
+                "CE: Crash dive"
+            ]
+        );
+        // The snapshot shows the new orders now: no second echo.
+        let p = player(EngineOrder::Flank, Some(1.0), 120.0);
+        log.observe(&snap(2, p, 0.0, vec![]));
+        assert_eq!(log.len(), 4);
+        assert_eq!(log.take_spoken().len(), 4);
+    }
+
+    #[test]
     fn sighting_uses_bearing_and_range_class() {
         let mut log = EventLog::default();
         let c = ContactView {
@@ -675,24 +624,66 @@ mod tests {
             range: 2500.0,
         };
         let s = snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![c]);
-        let e = SimEvent {
-            tick: Tick(0),
-            kind: SimEventKind::ContactGained {
-                observer: UnitId(0),
-                target: UnitId(1),
-            },
-        };
-        log.extend(&[e], Some(&s));
+        let gained = |observer, target| event(0, SimEventKind::ContactGained { observer, target });
+        log.extend(&[gained(UnitId(0), UnitId(1))], Some(&s));
         assert_eq!(
             log.recent(1).next().unwrap().1,
             "WO: Ship spotted, sir! Bearing 005! Medium range!"
         );
         assert_eq!(
             log.take_spoken()[0].1,
-            Report::ShipSpotted {
+            Report::Spotted {
+                kind: Sighting::Ship,
                 bearing: 5,
                 range: opensh_sim::sensors::acoustic::RangeClass::Medium
             }
+        );
+        // The enemy sees us.
+        log.extend(&[gained(UnitId(1), UnitId(0))], Some(&s));
+        assert_eq!(
+            log.recent(1).next().unwrap().1,
+            "WE: We've been spotted, sir!"
+        );
+    }
+
+    #[test]
+    fn torpedo_fired_then_running_and_battery_steps() {
+        let mut log = EventLog::default();
+        let s = snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+        let fired = event(
+            0,
+            SimEventKind::TorpedoFired {
+                shooter: UnitId(0),
+                torpedo: UnitId(5),
+                tube: 1,
+            },
+        );
+        log.extend(&[fired], Some(&s));
+        assert_eq!(
+            texts(&log, 2),
+            ["WE: Firing tube 2, sir!", "WE: Torpedo in the water"]
+        );
+        let mut log = EventLog::default();
+        for (i, charge) in [0.5, 0.31, 0.29, 0.25, 0.19, 0.4, 0.28, 0.0]
+            .iter()
+            .enumerate()
+        {
+            let mut p = player(EngineOrder::Stop, None, 0.0);
+            p.battery = *charge;
+            log.observe(&snap(i as u64 * 1000, p, 0.0, vec![]));
+        }
+        assert_eq!(
+            texts(&log, 9),
+            [
+                "CE: Battery down to 29%, sir!",
+                "CE: Battery down to 19%, sir!",
+                "CE: Battery down to 28%, sir!",
+                "CE: Batteries empty, sir!"
+            ]
+        );
+        assert!(
+            log.take_spoken().is_empty(),
+            "no voice lines for the battery"
         );
     }
 }

@@ -507,6 +507,8 @@ pub(crate) struct Tdc {
     single: Option<ItemId>,
     salvo: Option<ItemId>,
     pattern_switches: Option<ItemId>,
+    /// The FaT/LuT buttons above the tube lamps (`Fat/Lut I`..), one per tube.
+    pattern_buttons: Vec<ItemId>,
     auto_update: Option<ItemId>,
 }
 
@@ -524,6 +526,17 @@ impl Tdc {
         if let Some(a) = auto_update {
             hot.insert(a, Hot::AutoUpdate);
         }
+        let pattern_switches = f("Fat and Lut");
+        let mut pattern_buttons = Vec::new();
+        if let Some(g) = pattern_switches.and_then(|id| tree.node(id)) {
+            for (i, r) in ROMAN.iter().enumerate() {
+                let Some(b) = find::id(tree, g, &format!("Fat/Lut {r}")) else {
+                    break;
+                };
+                hot.insert(b, Hot::PatternDials(i as u8));
+                pattern_buttons.push(b);
+            }
+        }
         Tdc {
             tubes: find::node(tree, page, "Tubes")
                 .map(|t| Tubes::bind(tree, t, hot))
@@ -532,22 +545,38 @@ impl Tdc {
             pattern_settings: f("FaT/LuT settings"),
             single: f("Tubes single sel"),
             salvo: f("Tubes salvo sel"),
-            pattern_switches: f("Fat and Lut"),
+            pattern_switches,
+            pattern_buttons,
             auto_update,
         }
     }
 
-    fn update(&self, state: &mut UiState, model: &HudModel) {
+    /// `pattern_dials`: the player swapped to the pattern dials (shown while the selected
+    /// tube holds a pattern torpedo).
+    fn update(&self, state: &mut UiState, model: &HudModel, pattern_dials: bool) {
         let tdc = model.tdc.clone().unwrap_or_default();
         let show = |state: &mut UiState, id: Option<ItemId>, on: bool| {
             if let Some(id) = id {
                 state.set_visible(id, on);
             }
         };
-        // Pattern-running torpedoes are not modelled yet: always the plain settings.
-        show(state, self.torp_settings, true);
-        show(state, self.pattern_settings, false);
-        show(state, self.pattern_switches, false);
+        // A tube with a FaT/LuT torpedo shows its green button above the lamp; pressing it
+        // swaps the torpedo dials for the pattern dials (manual p. 20).
+        let tubes = model
+            .attack
+            .as_ref()
+            .map(|a| a.pattern_tubes.clone())
+            .unwrap_or_default();
+        let any = tubes.iter().any(|&t| t);
+        let pattern = pattern_dials && tubes.get(model.selected_tube).copied().unwrap_or(false);
+        show(state, self.torp_settings, !pattern);
+        show(state, self.pattern_settings, pattern);
+        show(state, self.pattern_switches, any);
+        for (i, &b) in self.pattern_buttons.iter().enumerate() {
+            let on = tubes.get(i).copied().unwrap_or(false);
+            state.set_visible(b, on);
+            state.set_selected(b, on && pattern && model.selected_tube == i);
+        }
         show(state, self.single, !tdc.salvo);
         show(state, self.salvo, tdc.salvo);
         if let Some(a) = self.auto_update {
@@ -655,6 +684,8 @@ pub(crate) struct StationView {
     log: Option<CaptainLog>,
     pub radio: Option<Radio>,
     crew: Option<Crew>,
+    /// The damage overlays on the crew page.
+    pub(crate) damage: Option<super::damage::DamagePage>,
     /// Orders page: the briefing tab is shown (else the orders).
     pub briefing_tab: bool,
     pub briefing_button: Option<ItemId>,
@@ -725,7 +756,10 @@ impl StationView {
                 }
                 "page captain log" => v.log = Some(CaptainLog::bind(tree, p, hot)),
                 "page radio messages" => v.radio = Some(Radio::bind(tree, p, hot)),
-                "page barracks" => v.crew = Some(Crew::bind(ui, p)),
+                "page barracks" => {
+                    v.crew = Some(Crew::bind(ui, p));
+                    v.damage = Some(super::damage::DamagePage::bind(ui, p, hot));
+                }
                 "page mission order" => {
                     v.orders = Some(Orders {
                         briefing: find::id(tree, p, "Briefing text"),
@@ -757,8 +791,12 @@ impl StationView {
         if let Some(c) = &self.crew {
             c.update(ui, state, model);
         }
+        // After the crew page, which hides the overlays' templates.
+        if let Some(d) = &self.damage {
+            d.update(ui, state, model);
+        }
         if let Some(t) = &self.tdc {
-            t.update(state, model);
+            t.update(state, model, ps.pattern_dials);
         }
         if let Some(a) = &self.attack_map {
             a.update(state, model);

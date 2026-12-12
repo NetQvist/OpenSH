@@ -1,0 +1,82 @@
+# Diving, depth keeping and surfacing (as observed)
+
+| | |
+|-|-|
+| **Status** | Confirmed (observed) for what is visible; interpretation marked "(our note)" |
+| **Provenance** | Observed by an agent playing the original stock game (2026-12-12). Screenshots local only (not in git). |
+
+Stock data, default realism, 1024×768, time compression 1×. A stock single mission with a
+Type VIIC; destroyers were near (sonar contact reported). Readings are the numbers under the
+bottom-right gauges (speed kt, rudder, depth m: whole numbers) and the message lines. From the
+crash dive on the view is the external camera beside the own boat, side view (stern left).
+Shots about every 5.1 s; times are seconds after the key press. The readings below are our own
+from each shot (two lists in the observation's own summary are shifted by one shot).
+
+## Sequence
+
+| Step | Key | Times (s) | Depth (m) | Speed (kt) |
+|---|---|---|---|---|
+| Surface + ahead full from 12 m at 4 kt | S, then 4 | 0, 10.1, 20.3, 30.5, 40.5, 50.6, 60.7 | 12, 11, 8, 7, 6, 6, 6 | 4, 3, 6, 7, 9, 10, 10 |
+| Crash dive, surfaced at 10 kt | C | 0.1, 5.2, 10.3, 15.3, 20.6, 25.8, 30.9, 36.0, 41.2, 46.2, 51.3, 56.3, 61.4 | 6, 6, 7, 8, 13, 18, 24, 29, 35, 41, 47, 53, 58 | 10, 10, 10, 9, 7, 6, 6, 6, 7, 7, 7, 7, 7 |
+| Periscope depth from 58 m | P | 0.1, 5.2, 10.2, 15.3, 20.5, 25.6, 30.6, 35.7, 40.7, 45.8, 50.8, 56.2, 61.3, 66.5, 71.6, 76.8, 82.1, 87.2, 92.4 | 58, 62, 64, 65, 62, 58, 52, 46, 40, 34, 28, 22, 19, 16, 15, 14, 14, 13, 13 | 7, then 8 from 76.8 s |
+| Dive from 13 m | D | 0, 5.3, 10.4, 15.6, 21.0, 26.2, 31.5, 36.7, 41.8, 47.0, 52.1, 57.3, 62.3, 67.4, 72.5, 77.8, 82.8, 88.0, 93.1, 98.1, 103.2, 108.2, 113.3, 118.4, 123.6 | 13, 13, 12, 14, 17, 22, 28, 34, 40, 46, 53, 59, 65, 71, 77, 84, 90, 96, 102, 108, 114, 120, 127, 133, 139 | 8, 8, then 7 |
+| Maintain depth, 0.1 s after the last dive shot | A | 5.0 | 145 | 7 |
+| Surface, 5.1 s after A | S | 0, 5.1, 10.2, …, 121.7 (every 5.1 s) | 145, 151, 157, 160, 160, 157, 152, 146, 140, 134, 127, 121, 115, 109, 103, 96, 90, 84, 77, 71, 65, 59, 52, 46, 39 | 7 |
+
+Messages: "Ahead full", "Crash dive", "Periscope depth", "Dive" (each first seen in the
+shot about 5 s after its key, orange while new); while the depth changes the chief reports
+every 10 m ("Current depth 50 meters", …, "160 meters"). Maintain depth is answered with the
+depth at that moment ("Current depth 139 meters").
+
+## Hull angle in the side view
+
+Deck line measured on the full-size shots; the camera is near broadside, so near the true
+trim but not exact. Our measurement of crashdive 56.3 s: 11° bow down.
+
+| Shot | Depth (m) | Hull angle |
+|---|---|---|
+| crash dive 46.2 s | 41 | 11–12° bow down |
+| crash dive 56.3 s | 53 | 11–12° bow down |
+| periscope 5.2 s | 62 | about 6° bow down |
+| periscope 20.5 s | 62 | about 11° bow up |
+| periscope 30.6 s | 52 | 12–13° bow up |
+| periscope 40.7 s | 40 | 12–13° bow up |
+
+From periscope 50.8 s the camera is above the water. The surfaced boat at 10 kt (side view
+3 s before the crash dive) lies level.
+
+## What this shows (our note)
+- **Depth rate.** Steady 1.2 m/s down (dive, 7 kt shown) and up (from 145 m and from 58 m,
+  1.24 m/s), 1.0–1.2 m/s in the crash dive at 6–7 kt. With the boat at the submerged flank
+  (7.6 kt; the gauge shows 8 when level, 7 while steep) that is a path about 18° steep, while
+  the hull is pitched only 11–13°: the path is steeper than the hull.
+- **Response to depth orders.** The message comes within 5 s, but the depth rate does not
+  change for about 9–10 s: the dive from 13 m starts after about 9 s and reaches 1.2 m/s at
+  about 29 s; after "maintain depth" at 139 m the boat sank on at 1.2 m/s for at least 15 s
+  (the surface order came 5.1 s after it); it turned at 160 m about 18 s after the surface
+  order and rose at 1.2 m/s from about 30 s. The hull angle answers sooner (6° down 5.2 s
+  after the periscope-depth order, from 11–12°).
+- **Crash dive from 10 kt.** Barely deeper for 10 s (awash at about 10–15 s, the deck under
+  by 15 s), periscope depth (12–13 m) at about 20 s, then 1.0–1.2 m/s; the speed falls from
+  10 to 6 kt within about 10 s of going under, then recovers to 7.
+- The crash dive had slowed to 1.0 m/s by 58 m; after the periscope-depth order it went on
+  to 65 m. Where a crash dive left alone levels off (data `CrashDepth` 70 m) is not observed.
+- **Periscope depth** is held at 13 m on the gauge (the data's `PeriscopeDepth` is 12 m),
+  easing from about 22 m (0.6 m/s at 9 m to go).
+- **Dive (D)** does not stop by itself: still 1.2 m/s at 139 m (the data's `MaxDepth` is
+  300 m).
+- **Surface from 145 m** at 7 kt rises at the planes' rate (no early blow visible); still at
+  39 m after 2 min.
+
+## Not yet observed
+- A dive from the surface without the crash alarm (normal dive), and to a given depth (40 m).
+- Surfacing from 50 m and the final approach to the surface; the boat's posture surfacing.
+- Where a crash dive levels off; hull angles in a normal dive and near periscope depth.
+- Depth rate at other speeds (slow, standard) and stopped.
+
+## OpenSH use
+`src/crates/opensh-sim/src/physics/vertical.rs` (`PATH_CAP` 18°, hull caps 12° / 12° crash /
+12.5° up, `PITCH_RATE` 2°/s, `FLOOD_TIME` 10 s, `AIR_BLOW_TIME` 60 s),
+`physics/orders.rs` (`ACK_DEPTH`, `PLANES_DELAY` 6.5 s, `ACK_CRASH`), `physics/model.rs`
+(`SUBMERGED_DRAG`); regression tests `observed_*` in
+`src/crates/opensh-sim/tests/physics.rs`; `documentation/simulation.md`, "Physics".

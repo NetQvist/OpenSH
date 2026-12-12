@@ -377,20 +377,25 @@ fn reload_runs_at_the_torpedo_rooms_rate_and_reports_the_tube() {
         tubes[4]
     );
 
-    // Bow tubes at half health: twice the time.
+    // Bow tubes at half health: twice the time (1200 s) while damaged; the damage-control
+    // team repairs them meanwhile (`damage::repair`), so the reload ends between the two.
     let mut w = World::new(true, 0.0, 30_000.0);
     w.state
         .damage
         .set_system_health(w.boat, BoatSystem::BowTubes, 0.5);
     fire_tube(&mut w, 0);
-    w.run(1000.0);
-    let t = w.view().tubes[0].clone();
-    assert!(
-        t.loaded.is_none() && (t.reload_seconds - 199.95).abs() < 0.01,
-        "{t:?}"
-    );
-    w.run(400.0);
-    assert!(w.view().tubes[0].loaded.is_some());
+    let mut took = None;
+    for s in 1..=1300 {
+        w.run(1.0);
+        if w.view().tubes[0].loaded.is_some() {
+            took = Some(s);
+            break;
+        }
+    }
+    let took = took.expect("reloaded");
+    eprintln!("damaged bow tube reloaded after {took} s");
+    assert!((650..1200).contains(&took), "{took}");
+    assert!(w.state.damage.system_health(w.boat, BoatSystem::BowTubes) > 0.5);
 }
 
 fn detected_after(w: &mut World, seconds: f64) -> Option<f64> {

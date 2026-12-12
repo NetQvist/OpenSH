@@ -1,0 +1,419 @@
+//! A boat's repairable equipment (design: `documentation/simulation.md`, "Damage control";
+//! data: `notes/content/rules-boats.md`, `[SUBMARINEn]` equipment tables, and
+//! `notes/content/rules-damage-zones.md`).
+//!
+//! Each `[SUBMARINEn]` section of `Basic.cfg` lists its compartments (`Comp<k>=<id>`, the
+//! crew compartment ids) with their equipment slots (`Subs<kj>=<name>`, `<name>=<slot>`,
+//! `TimeRecovery<kj>` 1..3) and ends with `<zone id>=<slot>` lines tying the slots to the
+//! `Zones.cfg` zones, which carry `HitPoints` and `Destructible`. The menu string of a slot
+//! is `451 + slot` (`Attack Periscope` .. `Hydrophones Receivers`, 44 of 44).
+
+use opensh_formats::ini::{Comments, Ini};
+use opensh_vfs::Vfs;
+
+use super::BoatSystem;
+use crate::crew::{BoatLayout, Compartment};
+use crate::data::DataError;
+
+/// `Zones.cfg` (zone hit points and `Destructible`).
+pub const ZONES_CFG: &str = "data/Zones.cfg";
+/// Menu string of equipment slot 0 (`Attack Periscope`); slot `n` is `451 + n`.
+pub const SLOT_NAME_STRING: u32 = 451;
+/// Hit points of a slot whose zone the data does not give (the common equipment value of
+/// `Zones.cfg`, 100). *Guess.*
+const DEFAULT_HIT_POINTS: f64 = 100.0;
+
+/// One repairable piece of equipment of a boat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EquipmentDef {
+    /// Slot index of `[SUBMARINEn]` (0..43 in stock; the menu string is `451 + slot`).
+    pub slot: u16,
+    /// Slot name as in the data (`AttackPeriscope`, `StarboardDieselEngine`, ...).
+    pub name: String,
+    /// The location it is in (the crew compartment ids of the data).
+    pub location: Compartment,
+    /// `Zones.cfg` zone id (`<zone>=<slot>` lines), if mapped.
+    pub zone: Option<u32>,
+    /// The zone's `HitPoints` (*data*).
+    pub hit_points: f64,
+    /// The zone's `Destructible`: at zero health the item is destroyed and cannot be
+    /// repaired at sea (*data*; manual: destroyed systems are replaced in base).
+    pub destructible: bool,
+    /// `TimeRecovery` 1..3 (*data*; Likely its repair effort class: the time it takes is
+    /// [`super::repair`]'s).
+    pub recovery: u8,
+    /// The aggregate system the simulation's consumers read (`DamageState::system_health`).
+    pub system: Option<BoatSystem>,
+}
+
+impl EquipmentDef {
+    /// The menu string id of its name (`451 + slot`; *data*).
+    pub fn name_string(&self) -> u32 {
+        SLOT_NAME_STRING + u32::from(self.slot)
+    }
+}
+
+/// The equipment of one boat type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoatEquipment {
+    /// The `[SUBMARINEn]` index (0 II, 1 VII, 2 IX, 3 XXI).
+    pub type_index: usize,
+    /// Items in data order.
+    pub items: Vec<EquipmentDef>,
+}
+
+/// The aggregate system of a data slot name (`None`: the item has its own health only).
+pub fn system_of(name: &str) -> Option<BoatSystem> {
+    let n = name.to_ascii_lowercase();
+    Some(
+        if n == "hydrophone" || n.starts_with("hydrophones_receivers") {
+            BoatSystem::Hydrophone
+        } else if n == "sonar" || n == "activesonar" {
+            BoatSystem::Sonar
+        } else if n.ends_with("dieselengine") {
+            BoatSystem::Diesels
+        } else if n.ends_with("electricengine") && !n.contains("creep") {
+            BoatSystem::ElectricMotors
+        } else if n.ends_with("batteries") {
+            BoatSystem::Batteries
+        } else if n == "mainpump" {
+            BoatSystem::Pumps
+        } else if n == "bowdiveplanes" {
+            BoatSystem::BowPlanes
+        } else if n == "sterndiveplanes" {
+            BoatSystem::SternPlanes
+        } else if n.starts_with("rudder") {
+            BoatSystem::Rudder
+        } else if n.starts_with("propeller") {
+            BoatSystem::Propellers
+        } else if n.starts_with("bowtorpedotubes") {
+            BoatSystem::BowTubes
+        } else if n.starts_with("sterntorpedotubes") {
+            BoatSystem::SternTubes
+        } else {
+            return None;
+        },
+    )
+}
+
+/// Zone values the equipment needs: hit points and `Destructible` by zone id.
+fn zone_values(zones: &Ini, zone: u32) -> Option<(f64, bool)> {
+    let list = zones.section("Zones List")?;
+    let name = list.get(&zone.to_string())?;
+    let s = zones.section(name.trim())?;
+    let hp = s
+        .get_f64("HitPoints")
+        .filter(|v| v.is_finite() && *v > 0.0)?;
+    let destructible = s.get_bool("Destructible").unwrap_or(false);
+    Some((hp, destructible))
+}
+
+impl BoatEquipment {
+    /// Reads the equipment table of section `[SUBMARINE<type_index>]` of `Basic.cfg` with
+    /// the zone values of `Zones.cfg`. Entries are read in order: a `Subs` line names a
+    /// slot, the following `<name>=<slot>` and `TimeRecovery` lines belong to it (the
+    /// stock flak lines repeat the key `TimeRecovery90`; reading in order takes them as
+    /// written). Slots of a compartment id outside 0..10 are skipped.
+    pub fn from_ini(basic: &Ini, zones: &Ini, type_index: usize) -> Self {
+        let mut items: Vec<EquipmentDef> = Vec::new();
+        let Some(section) = basic.section(&format!("SUBMARINE{type_index}")) else {
+            return Self { type_index, items };
+        };
+        let mut location: Option<Compartment> = None;
+        let mut pending: Option<String> = None;
+        let mut zone_of_slot: Vec<(u16, u32)> = Vec::new();
+        let is = |key: &str, prefix: &str| {
+            key.len() > prefix.len()
+                && key[..prefix.len()].eq_ignore_ascii_case(prefix)
+                && key[prefix.len()..].bytes().all(|b| b.is_ascii_digit())
+        };
+        for e in &section.entries {
+            let key = e.key.trim();
+            let value = e.value.trim().trim_end_matches([';', ',']).trim();
+            if let Ok(zone) = key.parse::<u32>() {
+                if let Ok(slot) = value.parse::<u16>() {
+                    zone_of_slot.push((slot, zone));
+                }
+            } else if is(key, "Comp") {
+                location = value
+                    .parse::<i64>()
+                    .ok()
+                    .and_then(Compartment::from_id)
+                    .filter(|c| *c != Compartment::DamageControl);
+                pending = None;
+            } else if is(key, "Subs") {
+                pending = Some(value.to_string());
+            } else if is(key, "TimeRecovery") {
+                if let Some(last) = items.last_mut()
+                    && last.recovery == 0
+                {
+                    last.recovery = value.parse::<f64>().map_or(2, |v| v.clamp(1.0, 9.0) as u8);
+                }
+            } else if let (Some(name), Some(loc)) = (pending.as_ref(), location)
+                && key.eq_ignore_ascii_case(name)
+                && let Ok(slot) = value.parse::<u16>()
+            {
+                items.push(EquipmentDef {
+                    slot,
+                    name: name.clone(),
+                    location: loc,
+                    zone: None,
+                    hit_points: DEFAULT_HIT_POINTS,
+                    destructible: false,
+                    recovery: 0,
+                    system: system_of(name),
+                });
+                pending = None;
+            }
+        }
+        for item in &mut items {
+            if item.recovery == 0 {
+                item.recovery = 2;
+            }
+            item.zone = zone_of_slot
+                .iter()
+                .find(|(s, _)| *s == item.slot)
+                .map(|(_, z)| *z);
+            if let Some((hp, destructible)) = item.zone.and_then(|z| zone_values(zones, z)) {
+                item.hit_points = hp;
+                item.destructible = destructible;
+            }
+        }
+        Self { type_index, items }
+    }
+
+    /// The equipment of a submarine class: the `[SUBMARINEn]` section chosen as for the
+    /// crew (`BoatLayout::for_class`), with `Zones.cfg`.
+    pub fn load(vfs: &Vfs, class_name: &str) -> Result<Self, DataError> {
+        let read = |path: &str| {
+            vfs.read(path)
+                .map(|b| Ini::parse(&b, Comments::Inline))
+                .map_err(|e| DataError::NotFound(format!("{path}: {e}")))
+        };
+        let basic = read(crate::crew::data::BASIC_CFG)?;
+        let zones = read(ZONES_CFG)?;
+        let type_index = BoatLayout::for_class(&basic, class_name).type_index;
+        let eq = Self::from_ini(&basic, &zones, type_index);
+        if eq.items.is_empty() {
+            return Err(DataError::Invalid {
+                path: crate::crew::data::BASIC_CFG.into(),
+                message: format!("no equipment in [SUBMARINE{type_index}]"),
+            });
+        }
+        Ok(eq)
+    }
+
+    /// The stock Type VII table (`[SUBMARINE1]` of stock `Basic.cfg` with the stock zone
+    /// values; *data*), for boats whose data is not loaded.
+    pub fn type_vii() -> Self {
+        use Compartment as C;
+        // (slot, name, location, zone, hit points, destructible, TimeRecovery)
+        const TABLE: [(u16, &str, Compartment, u32, f64, bool, u8); 37] = [
+            (0, "AttackPeriscope", C::Bridge, 26, 40.0, false, 1),
+            (1, "ObservationPeriscope", C::Bridge, 27, 40.0, false, 1),
+            (2, "RadioAntenna", C::Bridge, 4, 60.0, false, 1),
+            (3, "RadarAntenna", C::Bridge, 3, 60.0, false, 1),
+            (40, "RadarWarningReceiver", C::Bridge, 140, 200.0, false, 1),
+            (4, "Hydrophone", C::RadioRoom, 49, 200.0, false, 1),
+            (5, "Radio", C::RadioRoom, 50, 150.0, false, 1),
+            (6, "Radar", C::RadioRoom, 52, 200.0, false, 1),
+            (41, "Sonar", C::RadioRoom, 51, 100.0, false, 1),
+            (7, "MainPump", C::CommandRoom, 53, 300.0, false, 1),
+            (8, "FuelTank", C::CommandRoom, 54, 200.0, false, 3),
+            (
+                9,
+                "StarboardDieselEngine",
+                C::DieselEngines,
+                21,
+                100.0,
+                false,
+                3,
+            ),
+            (
+                10,
+                "PortDieselEngine",
+                C::DieselEngines,
+                55,
+                100.0,
+                false,
+                3,
+            ),
+            (
+                11,
+                "StarboardElectricEngine",
+                C::ElectricEngines,
+                22,
+                100.0,
+                false,
+                3,
+            ),
+            (
+                12,
+                "PortElectricEngine",
+                C::ElectricEngines,
+                56,
+                100.0,
+                false,
+                3,
+            ),
+            (13, "Compressor", C::ElectricEngines, 57, 150.0, false, 3),
+            (15, "BowDivePlanes", C::BowTorpedo, 33, 100.0, false, 3),
+            (14, "BowTorpedoTubes", C::BowTorpedo, 58, 200.0, true, 2),
+            (35, "BowTorpedoTubes2", C::BowTorpedo, 131, 200.0, true, 2),
+            (36, "BowTorpedoTubes3", C::BowTorpedo, 132, 200.0, true, 2),
+            (37, "BowTorpedoTubes4", C::BowTorpedo, 133, 200.0, true, 2),
+            (
+                43,
+                "Hydrophones_Receivers",
+                C::BowTorpedo,
+                139,
+                100.0,
+                false,
+                1,
+            ),
+            (16, "ForwardBatteries", C::BowQuarters, 23, 150.0, false, 3),
+            (17, "AftBatteries", C::SternQuarters, 59, 150.0, false, 3),
+            (19, "SternDivePlanes", C::SternTorpedo, 60, 100.0, false, 3),
+            (20, "RudderFort", C::SternTorpedo, 73, 150.0, true, 3),
+            (21, "RudderStarboard", C::SternTorpedo, 67, 150.0, true, 3),
+            (22, "PropellerFort", C::SternTorpedo, 72, 200.0, false, 3),
+            (
+                23,
+                "PropellerStarboard",
+                C::SternTorpedo,
+                68,
+                200.0,
+                false,
+                3,
+            ),
+            (18, "SternTorpedoTubes", C::SternTorpedo, 61, 200.0, true, 2),
+            (42, "Decoy_Launcher", C::SternTorpedo, 138, 150.0, false, 1),
+            (24, "DeckGun", C::DeckGun, 62, 50.0, true, 2),
+            (25, "Snorkel", C::DeckGun, 28, 60.0, false, 3),
+            (26, "FlakGun1", C::Flak, 64, 100.0, false, 2),
+            // Slot 27 maps to zone 65, which has no section (data slip): the default.
+            (27, "FlakGun2", C::Flak, 65, DEFAULT_HIT_POINTS, false, 2),
+            (28, "FlakGun3", C::Flak, 66, 100.0, false, 2),
+            (29, "ActiveSonar", C::RadioRoom, 141, 100.0, false, 1),
+        ];
+        Self {
+            type_index: 1,
+            items: TABLE
+                .iter()
+                // The active sonar slot is mapped by a zone line but listed in no
+                // compartment of the Type VII table: not part of the boat.
+                .filter(|t| t.0 != 29)
+                .map(
+                    |&(slot, name, location, zone, hp, destructible, recovery)| EquipmentDef {
+                        slot,
+                        name: name.to_string(),
+                        location,
+                        zone: Some(zone),
+                        hit_points: hp,
+                        destructible,
+                        recovery,
+                        system: system_of(name),
+                    },
+                )
+                .collect(),
+        }
+    }
+
+    /// The locations that hold equipment, in id order.
+    pub fn locations(&self) -> Vec<Compartment> {
+        let mut v: Vec<Compartment> = self.items.iter().map(|i| i.location).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+}
+
+/// The boat compartment (index into `damage::BOAT_COMPARTMENTS`, stern first) of a crew
+/// compartment inside the pressure hull; `None` for the bridge, the guns and the team.
+pub fn hull_index(c: Compartment) -> Option<usize> {
+    Some(match c {
+        Compartment::SternTorpedo => 0,
+        Compartment::ElectricEngines => 1,
+        Compartment::DieselEngines => 2,
+        Compartment::SternQuarters => 3,
+        Compartment::CommandRoom => 4,
+        Compartment::RadioRoom => 5,
+        Compartment::BowQuarters => 6,
+        Compartment::BowTorpedo => 7,
+        Compartment::Bridge | Compartment::DeckGun | Compartment::Flak => return None,
+        Compartment::DamageControl => return None,
+    })
+}
+
+/// The crew compartment of a boat compartment index (stern first).
+pub fn location_of_hull(index: usize) -> Option<Compartment> {
+    Compartment::ALL
+        .into_iter()
+        .find(|c| hull_index(*c) == Some(index))
+}
+
+/// The boat compartment under a location, which takes its share of a hit: the hull
+/// compartments themselves; the bridge (tower) and the flak over the control room, the deck
+/// gun over the forward quarters (*history*: Type VII/IX layout,
+/// `notes/history/uboat-performance.md`; *guess* for the flak).
+pub fn host_index(c: Compartment) -> Option<usize> {
+    hull_index(c).or(match c {
+        Compartment::Bridge | Compartment::Flak => Some(4),
+        Compartment::DeckGun => Some(6),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASIC: &str = "[SUBMARINE1]\nName0=VIIB\nNbComp=3\nComp0=0;\t\tTower\nNb0=1\n\
+        Subs00=AttackPeriscope\nAttackPeriscope=0;\tE_AttackPeriscope\nTimeRecovery00=1\n\
+        Comp1=8; Stern\nNb1=2\nSubs10=RudderFort\nRudderFort=20; E_RudderFort,\n\
+        TimeRecovery10=3\nSubs11=FlakGun1\nFlakGun1=26; E\nTimeRecovery90=2\n\
+        26=0\n73=20\n";
+    const ZONES: &str = "[Zones List]\n0=Keel\n26=PeriscopeAttack\n73=URudders2\n\
+        [PeriscopeAttack]\nHitPoints=40\nDestructible=No\n[URudders2]\nHitPoints=150\n\
+        Destructible=Yes\n";
+
+    #[test]
+    fn reads_slots_in_order() {
+        let basic = Ini::parse_str(BASIC, Comments::Inline);
+        let zones = Ini::parse_str(ZONES, Comments::Inline);
+        let eq = BoatEquipment::from_ini(&basic, &zones, 1);
+        assert_eq!(eq.items.len(), 3);
+        let p = &eq.items[0];
+        assert_eq!(
+            (p.slot, p.location, p.zone, p.hit_points, p.recovery),
+            (0, Compartment::Bridge, Some(26), 40.0, 1)
+        );
+        assert_eq!(p.name_string(), 451);
+        let r = &eq.items[1];
+        assert_eq!(r.location, Compartment::SternTorpedo);
+        assert!(r.destructible);
+        assert_eq!((r.recovery, r.system), (3, Some(BoatSystem::Rudder)));
+        // The repeated `TimeRecovery90` key belongs to the slot it follows.
+        assert_eq!(eq.items[2].recovery, 2);
+        assert_eq!(eq.items[2].hit_points, DEFAULT_HIT_POINTS);
+    }
+
+    #[test]
+    fn built_in_table_covers_every_system() {
+        let eq = BoatEquipment::type_vii();
+        assert_eq!(eq.items.len(), 36);
+        for s in super::super::BoatSystem::ALL {
+            assert!(eq.items.iter().any(|i| i.system == Some(s)), "{s:?}");
+        }
+        for i in &eq.items {
+            assert!(host_index(i.location).is_some(), "{}", i.name);
+        }
+    }
+
+    #[test]
+    fn hull_indices_round_trip() {
+        for k in 0..8 {
+            assert_eq!(hull_index(location_of_hull(k).unwrap()), Some(k));
+        }
+    }
+}

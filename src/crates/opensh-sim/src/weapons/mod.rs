@@ -6,6 +6,10 @@
 //! - [`run`]: the motion of a running torpedo and the hull hit test (pure functions).
 //! - [`pattern`]: run programmes after the gyro turn: FaT ladder, LuT zig-zag, acoustic
 //!   homing (pure functions).
+//! - [`reliability`]: pistols, duds, prematures, depth errors and circular runners by date;
+//!   steam or electric drive (pure functions).
+//! - [`wake`]: which running torpedoes a ship's lookouts see by their wake, and the turn
+//!   that combs the track (for the AI).
 //! - This module: the weapons table ([`WeaponsState`]), fire orders and the per-tick update.
 //!
 //! Submarine fits are registered by class name ([`WeaponsState::register_fit`]) before the
@@ -14,7 +18,9 @@
 
 pub mod load;
 pub mod pattern;
+pub mod reliability;
 pub mod run;
+pub mod wake;
 
 use std::collections::HashMap;
 
@@ -29,6 +35,7 @@ use crate::time::{DT, TICKS_PER_SECOND};
 
 pub use load::{SubmarineFit, load_submarine_fit, load_torpedo_classes};
 pub use pattern::{Program, Steering};
+pub use reliability::{Faults, Pistol, Propulsion, Reliability};
 pub use run::{Hull, TorpedoRun};
 
 pub use crate::physics::KNOT;
@@ -131,6 +138,8 @@ pub struct TorpedoParams {
     pub turn_radius: f64,
     /// Arming distance in metres ([`ARMING_DISTANCE`], historical).
     pub arming_distance: f64,
+    /// Drive (from the designation: `G7a` steam, `G7e` electric); decides the wake.
+    pub propulsion: Propulsion,
 }
 
 impl Default for TorpedoParams {
@@ -145,6 +154,7 @@ impl Default for TorpedoParams {
             impulse: 0.0,
             turn_radius: TURN_RADIUS,
             arming_distance: ARMING_DISTANCE,
+            propulsion: Propulsion::Steam,
         }
     }
 }
@@ -203,12 +213,18 @@ pub struct LoadedTube<'a> {
     pub params: &'a TorpedoParams,
 }
 
-/// Rules that come from the difficulty settings rather than the unit data.
+/// Rules that come from the difficulty settings and the mission rather than the unit data.
+///
+/// Torpedo failures follow [`reliability::reliability`] for [`WeaponsConfig::date`] when
+/// the realism switch `DudTorpedoes` ([`crate::realism::Realism::dud_torpedoes`]) is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WeaponsConfig {
-    /// Chance that an armed torpedo fails to detonate on contact, 0..1. The data has a
-    /// `DudTorpedoes` switch but no rate: 0 until measured.
+    /// Extra chance that an armed contact fails, 0..1, on top of the dated rates and
+    /// regardless of the realism switch (tests, mods). Default 0.
     pub dud_chance: f64,
+    /// Mission date (`YYYYMMDD`) for the dated failure rates; `None` = no dated failures
+    /// (the game sets it from the mission, like `finish_scenario`'s date).
+    pub date: Option<u32>,
     /// Factor on reload times (1 = the data's times; `RealisticReload` off may shorten
     /// them, amount Unknown).
     pub reload_factor: f64,
@@ -218,6 +234,7 @@ impl Default for WeaponsConfig {
     fn default() -> Self {
         Self {
             dud_chance: 0.0,
+            date: None,
             reload_factor: 1.0,
         }
     }
@@ -553,10 +570,10 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
     else {
         return;
     };
-    let pattern = state
+    let (pattern, pistol) = state
         .tdc
         .get(order.unit)
-        .map(|t| t.pattern)
+        .map(|t| (t.pattern, t.pistol))
         .unwrap_or_default();
     let shot = Shot {
         tube,
@@ -565,6 +582,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         speed_setting,
         pattern,
         aim_run: None,
+        pistol,
     };
     fire(state, order.unit, &shot, events);
 }
@@ -584,10 +602,13 @@ pub struct Shot {
     pub pattern: PatternSettings,
     /// Solution run distance (automatic straight run), if known.
     pub aim_run: Option<f64>,
+    /// Pistol setting.
+    pub pistol: Pistol,
 }
 
 /// Launches a torpedo: if the tube is loaded and the boat is shallow enough, spawns a
-/// torpedo unit, emits [`SimEventKind::TorpedoFired`] and returns it.
+/// torpedo unit, decides its failures ([`launch_faults`]), emits
+/// [`SimEventKind::TorpedoFired`] and returns it.
 pub fn fire(
     state: &mut SimState,
     shooter: UnitId,
@@ -655,7 +676,7 @@ pub fn fire(
         launch_heading,
         range,
     );
-    let run = TorpedoRun {
+    let mut run = TorpedoRun {
         shooter,
         course: run::wrap_angle(launch_heading + gyro),
         depth: depth.clamp(MIN_RUNNING_DEPTH, MAX_RUNNING_DEPTH),
@@ -664,7 +685,10 @@ pub fn fire(
         travelled: 0.0,
         program,
         steering: Steering::start(&program),
+        pistol: shot.pistol,
+        faults: Faults::NONE,
     };
+    let planned = shot.aim_run.unwrap_or(range).min(range);
     let class_id = torpedo_class_id(state, &class);
     let side = state.units[shooter.index()].side;
     let id = state.spawn(
@@ -675,6 +699,8 @@ pub fn fire(
         false,
         torpedo_body,
     );
+    run.faults = launch_faults(state, id, params, shot.pistol, planned);
+    run.depth += run.faults.depth_error;
     state.weapons.runs[id.index()] = Some(run);
     events.push(SimEvent {
         tick: state.tick,
@@ -685,6 +711,40 @@ pub fn fire(
         },
     });
     Some(id)
+}
+
+/// The failures of a torpedo just spawned as `torpedo`: none with the realism switch
+/// `DudTorpedoes` off or without a mission date; else rolled (from the seed, the tick and
+/// the torpedo, ADR 0016) against [`reliability::reliability`] for the date and the
+/// torpedo's drive, the premature chance scaled by the sea and the latitude
+/// ([`reliability::premature_factor`]).
+pub fn launch_faults(
+    state: &SimState,
+    torpedo: UnitId,
+    params: &TorpedoParams,
+    pistol: Pistol,
+    planned: f64,
+) -> Faults {
+    let Some(date) = state
+        .weapons
+        .config
+        .date
+        .filter(|_| state.realism.dud_torpedoes)
+    else {
+        return Faults::NONE;
+    };
+    let r = reliability::reliability(date, params.propulsion);
+    let latitude = state.mission_origin.map(|o| o.to_geo().lat);
+    let premature = r.magnetic_premature
+        * reliability::premature_factor(state.sea.significant_height(), latitude);
+    let u: [f64; 6] = std::array::from_fn(|k| {
+        roll(
+            state.seed ^ (k as u64 + 1).wrapping_mul(0xA24B_AED4_963E_E407),
+            state.tick.0,
+            torpedo,
+        )
+    });
+    Faults::roll(&r, pistol, premature, params.arming_distance, planned, u)
 }
 
 /// The registered class id of a torpedo class, adding it at its first use.
@@ -740,8 +800,24 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let params = params.clone();
         let mut body = state.bodies[i];
         let targets = targets(state, id);
+        let was_circling = torpedo
+            .faults
+            .circular_at
+            .is_some_and(|d| torpedo.travelled >= d);
         let outcome = run::advance(&mut body, &mut torpedo, &params, &targets, DT, SUBSTEPS);
+        if !was_circling
+            && torpedo
+                .faults
+                .circular_at
+                .is_some_and(|d| torpedo.travelled >= d)
+        {
+            events.push(SimEvent {
+                tick: state.tick,
+                kind: SimEventKind::TorpedoCircling { torpedo: id },
+            });
+        }
         state.bodies[i] = body;
+        let impact_roll = torpedo.faults.impact_roll;
         state.weapons.runs[i] = Some(torpedo);
         let tick = state.tick;
         match outcome {
@@ -754,6 +830,50 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     kind: SimEventKind::TorpedoRanOut { torpedo: id },
                 });
             }
+            run::Outcome::Premature { position } => {
+                state.units[i].alive = false;
+                state.bodies[i].speed = 0.0;
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::TorpedoPremature {
+                        torpedo: id,
+                        position,
+                    },
+                });
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::Explosion {
+                        position,
+                        strength: params.impulse,
+                    },
+                });
+            }
+            run::Outcome::UnderKeel { target, position } => {
+                state.units[i].alive = false;
+                state.bodies[i].speed = 0.0;
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::TorpedoHit {
+                        torpedo: id,
+                        target,
+                        position,
+                    },
+                });
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::TorpedoUnderKeel {
+                        torpedo: id,
+                        target,
+                    },
+                });
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::Explosion {
+                        position,
+                        strength: params.impulse * reliability::UNDER_KEEL_FACTOR,
+                    },
+                });
+            }
             run::Outcome::Contact {
                 target,
                 position,
@@ -761,7 +881,17 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             } => {
                 state.units[i].alive = false;
                 state.bodies[i].speed = 0.0;
-                let dud = !armed || roll(state.seed, tick.0, id) < state.weapons.config.dud_chance;
+                let dated = match state.weapons.config.date {
+                    Some(date) if state.realism.dud_torpedoes => {
+                        let r = reliability::reliability(date, params.propulsion);
+                        let angle = body.heading - state.bodies[target.index()].heading;
+                        reliability::impact_dud_chance(r.impact_dud, angle)
+                    }
+                    _ => 0.0,
+                };
+                let dud = !armed
+                    || impact_roll < dated
+                    || roll(state.seed, tick.0, id) < state.weapons.config.dud_chance;
                 if dud {
                     events.push(SimEvent {
                         tick,

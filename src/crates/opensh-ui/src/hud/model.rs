@@ -416,6 +416,13 @@ pub struct HudModel {
     pub stadimeter: Option<StadimeterModel>,
     /// The crew and damage screen.
     pub crew: Option<CrewModel>,
+    /// The TDC page's pattern dials and FaT/LuT buttons, the attack map's target (beyond
+    /// [`TdcModel`]); `None` hides the pattern buttons.
+    pub attack: Option<AttackModel>,
+    /// The damage page over the crew screen (`Page barracks`): compartment states,
+    /// flooding, damaged equipment, the damage-control team; `None` leaves the overlays
+    /// hidden.
+    pub damage: Option<DamageModel>,
 }
 
 impl Default for HudModel {
@@ -459,6 +466,8 @@ impl Default for HudModel {
             recognition: None,
             stadimeter: None,
             crew: None,
+            attack: None,
+            damage: None,
         }
     }
 }
@@ -469,6 +478,52 @@ impl HudModel {
         self.crush_depth
             .is_some_and(|c| c > 0.0 && self.depth >= 0.9 * c)
     }
+}
+
+/// The pattern dials of a FaT or LuT torpedo (`Page TDC`, `FaT/LuT settings`; data dial
+/// types 20–23 of `cfg/Dials.cfg`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PatternModel {
+    /// Straight (first) run in metres (`None` = automatic: the dial shows `auto_run`).
+    pub straight_run: Option<f32>,
+    /// The automatic straight run (the solution's run distance), metres.
+    pub auto_run: f32,
+    /// Second gyro angle (degrees, −180..180; LuT).
+    pub second_gyro: f32,
+    /// Pattern leg (metres).
+    pub leg: f32,
+    /// Pattern angle (degrees, −180..180 on the dial; LuT).
+    pub angle: f32,
+}
+
+/// TDC and attack-map data beyond [`TdcModel`] (that struct is filled by the game field by
+/// field; new values go here).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AttackModel {
+    /// Per tube (bow tubes first): the loaded torpedo runs a pattern (FaT or LuT): its
+    /// green button shows above the tube lamp (manual p. 20).
+    pub pattern_tubes: Vec<bool>,
+    /// The pattern dials' values (for the selected tube's torpedo).
+    pub pattern: PatternModel,
+    /// The selected tube's solution is valid (gyro and range within limits); `None` = no
+    /// solution.
+    pub solution_valid: Option<bool>,
+}
+
+/// Orders of the TDC page's pattern dials and buttons, taken with
+/// [`crate::hud::Hud::take_attack_commands`] (a third list, so the game's matches over
+/// [`HudCommand`] and [`TdcSetting`] stay complete).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AttackCommand {
+    /// Straight run (metres; the game sends `TdcCommand::StraightRun(Some(m))`).
+    StraightRun(f32),
+    /// Second gyro angle (degrees; `TdcCommand::SecondGyro`).
+    SecondGyro(f32),
+    /// Pattern leg (metres; `TdcCommand::PatternLeg(Some(m))`).
+    PatternLeg(f32),
+    /// Pattern angle (degrees as on the dial, −180..180; `TdcCommand::PatternAngle` takes
+    /// its size, the side is Unknown).
+    PatternAngle(f32),
 }
 
 /// A TDC dial or switch the player set (values in the dial's units).
@@ -576,4 +631,78 @@ pub enum PageCommand {
     SendStatusReport,
     /// Radio messages: send a contact report.
     SendContactReport,
+}
+
+/// The damage page (the crew screen's cutaway overlays, `data/Menu/cfg/game/damage_<n>.cfg`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DamageModel {
+    /// The boat's type index (0 Type II, 1 VII, 2 IX, 3 XXI in stock; picks
+    /// `damage_<n>.cfg` and the small repair silhouette).
+    pub boat_type: usize,
+    /// Per location (crew compartment ids: 0 bridge .. 10 flak).
+    pub compartments: Vec<DamageCompartmentModel>,
+    /// Damaged equipment (by `Basic.cfg` slot).
+    pub systems: Vec<DamageSystemModel>,
+    /// Where the damage-control team works (crew compartment id).
+    pub team: Option<u8>,
+    /// Where the player sent it (`None`: automatic).
+    pub team_order: Option<u8>,
+    /// The boat has a damage-control team (else the panel shows "No repair team
+    /// available", string 504).
+    pub team_available: bool,
+    /// The team's working rate (its efficiency, 0..).
+    pub team_power: f32,
+}
+
+/// One location of the damage page.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DamageCompartmentModel {
+    /// Crew compartment id (1 radio room .. 8 stern torpedo room for the hull).
+    pub id: u8,
+    /// Colour of the overlay: 0 none, 1 yellow, 2 orange, 3 red.
+    pub level: u8,
+    /// Water in it, 0..1 of its volume.
+    pub flooding: f32,
+    /// Seconds until the damage is down to what the local crew handles (the "clock damage
+    /// till 30 %" position; `None`: no damage or nobody working).
+    pub repair_time: Option<f32>,
+    /// Seconds until it is full of water (the "clock floodingmax" position).
+    pub flood_time: Option<f32>,
+    /// Destroyed (red, not repairable).
+    pub destroyed: bool,
+}
+
+/// One damaged piece of equipment.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DamageSystemModel {
+    /// `Basic.cfg` slot (the `[SUBS<slot>]` sprite of the damage cfg; menu string
+    /// 451 + slot names it).
+    pub slot: u16,
+    /// 0 functional, 1 damaged, 2 not working, 3 destroyed (strings 556..559).
+    pub status: u8,
+    /// Health 0..1.
+    pub health: f32,
+    /// Fitted variant of a sensor with several (`Nb` in the cfg; 0 = the first).
+    pub variant: u8,
+}
+
+/// Orders of the damage page, taken with [`crate::hud::Hud::take_damage_commands`] (a
+/// separate list, so the game's matches over [`HudCommand`] stay complete).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DamageCommand {
+    /// Send the damage-control team to a location (crew compartment id; `None` =
+    /// automatic). The game sends `Command::Crew(CrewCommand::Repair(..))`.
+    AssignTeam(Option<u8>),
+}
+
+/// A countdown the damage page shows at a position of the damage cfg; the game draws the
+/// text (the layout has no text items for them).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DamageClock {
+    /// Screen rectangle.
+    pub rect: crate::tree::Rect,
+    /// `mm:ss` (or `h:mm:ss`).
+    pub text: String,
+    /// A flooding clock (else a repair clock).
+    pub flooding: bool,
 }

@@ -105,6 +105,38 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
   Message files; they follow the command names in `Cfg/Commands_*.cfg` (names such as
   `Ahead_Flank` exist as both a command and a phrase). No explicit table was found
   (Open question).
+- **Messages per set** (priority / timeout, from the bytes, Confirmed): stock `CH` 0-9 (crew
+  shortage 10, taking damage 5, critical flooding 1, heavy 2, flooding 3, hull damaged 2,
+  critical depth 2, too deep 2, current depth 10), `NA` 0 (collision course 3), `RA` 0-1 (radar
+  contact, new message: 4), `SO` 0-6 (depth charges 3, contact 4, pinging 3, enemy ship
+  engaging 3, destroyer attack run 3, two shorter contact forms 5), `WA` 0-1 (sighting 4,
+  aircraft engaging 3), `WE` 0-11 (impact 1, missed 2, tube loading/firing/empty/ready 2 with
+  5 s timeouts, men down and medic 1, under attack / detected / spotted 2, ramming 3). OAE and
+  GWX (identical to each other): `CH` 4 and 5 (heavy and light flooding) removed, `SO` 3
+  replaced by a sweep-direction message, `NA` 0 10, `WA` 1 8, `WE` priorities one lower
+  (impact 2, the rest 3, ramming 2) and 30 s timeouts for men down / medic / under attack /
+  detected / spotted.
+- In the tube messages slot 0's alternative `j` is tube `j` (alternative 0 is the unnumbered
+  line; `WE` 3 has an empty alternative 0): the alternatives are chosen by a value, not at
+  random (Likely).
+  OAE and GWX fill `WE` 3's alternative 0 with `Torpedo_in_the_water`: the unnumbered form of
+  "firing", which supports reading that line as our own torpedo running (Likely).
+- Phrases with no voice line anywhere in the data (all sets, both languages, from the
+  file names): a submarine sighting (`WaO` has only `Ship_spotted` / `Aircraft_spotted`), the
+  battery and oxygen/CO2 levels, fuel, a torpedo running other than `Torpedo_in_the_water`,
+  a speed order (only `Current_speed` + digits + `knots`), "rudder amidships", snorkel up/down
+  (only `Snorkel_depth`), the sound man's "medium speed" / "very fast" (only `Moving_slow` /
+  `Moving_fast`). An incoming torpedo has a mod-only line (`SoM_K_IncomingTorpedo` at the
+  speech root, OAE/GWX).
+- Every phrase the message files name has a recording for its officer in some voice set and
+  mood, with these holes (Confirmed, real-data test `real_audio_message_table_phrases`): the
+  German stock tree has "Enemy ship engaging us" only for `WeO` (message `SO` 3 names the
+  sound man; English has it for `SoM`, pressed mood only); GWX's English tree lacks three
+  phrases its own message table adds (`SoM` muffled whispers, two `WeO` panic lines).
+- How OpenSH maps reports to lines (our choices, `documentation/audio.md` "Crew speech"):
+  text and voice come from one report; priority and timeout from the message that offers
+  the line's first phrase in the officer's file, else orders 3 / 6 s and other reports 5 /
+  20 s; orders without a phrase are answered with `Yes_Sir`.
 - Mission and message text for the campaign radio is text (`Campaigns/.../messages_*.txt`), not
   voiced.
 - Menu strings for the sound settings page live in `Menu/<lang>_menu.txt` (id 954 = "Speech").
@@ -181,6 +213,11 @@ Per-boat engine sounds are the `Submarine.UB9.*` and (OAE) `7DD_Engine`/`9DD_Eng
 
 ## Open questions
 - Whether `K`/`P`/`S` really are calm/pressured/silent and what chooses them.
+- Which officer's `VoiceIdx` (crew configs: officers `Type=2` carry 1..5, ratings 0) speaks for
+  which role; the configs name no role per officer.
+- What `Torpedo_in_the_water` (`WeO`) announces: our own torpedo running (OpenSH's reading) or
+  an incoming one; the user's observation of the original would settle it.
+- How the original plays a message's `Priority`/`Timeout` (interrupting, queueing, dropping).
 - The table mapping order commands to speech files and the mapping from `Category` values and
   `Priority` to the mixer; how the engine picks among the three recordings of the same phrase.
 - Whether voice folders 7-9 are chosen by the random-name generator or only by mods.

@@ -33,6 +33,9 @@ Message topics: crew shortage in engine rooms, damage, flooding levels, hull dam
 depth/too deep, current depth, enemy on collision course, contacts (radar/sonar/visual), depth charges,
 enemy pinging/engaging/destroyer attack run, aircraft, new radio message, torpedo impact/missed, tube
 loading/firing/empty/ready (tubes 1-6), men down on deck, medic, "under attack", "detected", "spotted", ramming.
+The full per-set list (ids, priorities, timeouts, the OAE/GWX removals) and the phrases without a
+recording: `sound-and-voice.md`, "How messages map to lines". OpenSH parser:
+`opensh_audio::speech::MessageTable`.
 
 ## UboatAces.cfg: historical ace scoreboard
 `[INIT] Nb=<aces>` then `[ITEM<n>]` per ace: `Name` (a person's name), `NbVal` (number of dated

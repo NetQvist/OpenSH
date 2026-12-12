@@ -302,6 +302,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         bodies,
         ai,
         asw,
+        convoy,
         ..
     } = state;
     for (index, row) in ai.rows.iter_mut().enumerate() {
@@ -316,7 +317,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         if !classes.get(info.class.0 as usize).is_some_and(steerable) {
             continue;
         }
-        if asw.controls(id) {
+        if asw.controls(id) || convoy.steers(id) {
             h.suspended = true;
             continue;
         }

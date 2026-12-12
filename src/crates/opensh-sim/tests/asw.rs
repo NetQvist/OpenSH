@@ -158,6 +158,7 @@ fn hydrophone_only() -> AswFit {
         hydrophone: Some(AcousticSet::ai_hydrophone()),
         sonar: None,
         launchers: Vec::new(),
+        ..AswFit::default()
     }
 }
 
@@ -213,6 +214,7 @@ fn sonar_time(range: f64) -> Option<f64> {
             hydrophone: None,
             sonar: Some(AcousticSet::ai_sonar()),
             launchers: Vec::new(),
+            ..AswFit::default()
         },
     );
     w.state.sensors.acoustic.set_sonar_active(w.escort, true);
@@ -239,6 +241,8 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
     // hear it (≈ 1380 m).
     let mut w = World::new(at(0.0, 1000.0, 60.0), 90.0, 5.0 * KNOT, 0.0, Side::Allies);
     let escort = w.escort;
+    // 1942 doctrine: 10-charge patterns.
+    w.state.asw.date = 19420601;
     let ammo = w.state.asw.ammo(escort);
     assert_eq!(ammo, 160);
     let t = w.run_until(1800.0, |w| {

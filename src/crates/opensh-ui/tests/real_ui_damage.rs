@@ -1,0 +1,191 @@
+//! The damage page on real data: the four boat types' damage cfgs parse, the crew
+//! screen's overlay templates bind, a damaged Type VII draws its compartment, flooding and
+//! equipment overlays from the cfg, a click on the small silhouette sends the team, and the
+//! countdowns are placed. A screenshot per data set goes to
+//! `tools/local/ui-hud/<set>-damage-crew.png` (repository root). Ignored by default; run
+//! with `cargo test -p opensh-ui --release --test real_ui_damage -- --ignored --nocapture`.
+
+#[path = "common/data.rs"]
+#[allow(dead_code)]
+mod data;
+
+use opensh_ui::draw::DrawCmd;
+use opensh_ui::hud::damage::{BOAT_TYPES, DamageLayout, cfg_path};
+use opensh_ui::hud::{
+    CompartmentModel, CrewModel, DamageCommand, DamageCompartmentModel, DamageModel,
+    DamageSystemModel, Hud, HudModel, Station,
+};
+use opensh_ui::placement::Viewport;
+use opensh_ui::screens::Input;
+use opensh_ui::tree::CanvasPolicy;
+use opensh_ui::{Ui, raster};
+
+const W: u32 = 1920;
+const H: u32 = 1080;
+
+#[test]
+#[ignore]
+fn real_ui_damage_cfgs_parse() {
+    for (label, vfs) in data::data_sets() {
+        for t in 0..BOAT_TYPES {
+            let bytes = vfs.read(&cfg_path(t)).expect("damage cfg");
+            let l = DamageLayout::parse_bytes(&bytes);
+            println!(
+                "[{label}] damage_{t}: {} compartments, {} icons, {} flooding, {} equipment \
+                 sprites, clocks {}/{}",
+                l.compartments.len(),
+                l.icons.len(),
+                l.flooding.len(),
+                l.systems.len(),
+                l.repair_clocks.len(),
+                l.flood_clocks.len()
+            );
+            // Types II and XXI show seven locations (the II has no stern torpedo room).
+            let n = if t == 0 || t == 3 { 7 } else { 8 };
+            assert!(l.compartments.len() >= n, "[{label}] {t}");
+            assert!(l.icons.len() >= n && l.flooding.len() >= n, "[{label}] {t}");
+            assert!(l.systems.len() >= 20, "[{label}] {t}");
+            for s in l.compartments.values().chain(l.icons.values()) {
+                assert_eq!(s.pictures.len(), 11, "[{label}] {t}");
+            }
+            // The pictures exist (a few mod paths point at art the set lacks: reported).
+            let paths: Vec<&str> = l
+                .compartments
+                .values()
+                .chain(l.icons.values())
+                .chain(l.flooding.values())
+                .chain(
+                    l.systems
+                        .values()
+                        .flat_map(|s| s.variants.iter().map(|v| &v.1)),
+                )
+                .flat_map(|s| s.pictures.iter().map(|p| p.path.as_str()))
+                .collect();
+            let missing: Vec<&str> = paths.iter().copied().filter(|p| !vfs.exists(p)).collect();
+            if !missing.is_empty() {
+                println!("[{label}] damage_{t}: missing pictures {missing:?}");
+            }
+            assert!(
+                missing.len() * 10 <= paths.len(),
+                "[{label}] {t} {missing:?}"
+            );
+        }
+    }
+}
+
+fn model() -> HudModel {
+    let c = |name: &str| CompartmentModel {
+        name: name.into(),
+        efficiency: 1.0,
+        crew: vec![1, 1],
+    };
+    let d = |id: u8, level: u8, flooding: f32| DamageCompartmentModel {
+        id,
+        level,
+        flooding,
+        repair_time: (level > 0).then_some(754.0),
+        flood_time: (flooding > 0.0).then_some(1300.0),
+        destroyed: false,
+    };
+    HudModel {
+        station: Station::Crew,
+        crew: Some(CrewModel {
+            date: "May 1, 1941".into(),
+            boat: "U-99 TypeVIIB".into(),
+            hull_integrity: 0.8,
+            boat_type: 1,
+            compartments: vec![
+                c("command room"),
+                c("diesel engines"),
+                c("damage control team"),
+            ],
+        }),
+        damage: Some(DamageModel {
+            boat_type: 1,
+            compartments: vec![d(2, 1, 0.0), d(3, 3, 0.4), d(8, 2, 0.1)],
+            systems: vec![
+                DamageSystemModel {
+                    slot: 9,
+                    status: 2,
+                    health: 0.2,
+                    variant: 0,
+                },
+                DamageSystemModel {
+                    slot: 19,
+                    status: 1,
+                    health: 0.6,
+                    variant: 0,
+                },
+            ],
+            team: Some(3),
+            team_order: None,
+            team_available: true,
+            team_power: 1.0,
+        }),
+        ..HudModel::default()
+    }
+}
+
+#[test]
+#[ignore]
+fn real_ui_damage_page() {
+    for (label, vfs) in data::data_sets() {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let mut hud = Hud::new(&ui);
+        let m = model();
+        hud.update(&ui, &m);
+        let list = hud.draw(&mut ui, Viewport::new(W, H));
+        // The overlays draw the cfg's pictures (`comp-7`, `fludin-7`, `ssistem`).
+        let drawn: Vec<String> = list
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                DrawCmd::Image { texture, .. } => ui.textures.get(*texture).map(|t| t.path.clone()),
+                _ => None,
+            })
+            .map(|p| p.to_ascii_lowercase())
+            .collect();
+        for want in ["comp-7", "fludin-7", "repar7_1", "ssistem"] {
+            assert!(
+                drawn.iter().any(|p| p.contains(want)),
+                "[{label}] {want} not drawn"
+            );
+        }
+        let img = raster::rasterize(&list, &ui.textures, W, H, [40, 60, 72, 255]);
+        let dir = data::repo_root().join("tools/local/ui-hud");
+        std::fs::create_dir_all(&dir).expect("output folder");
+        opensh_app::image_io::save_image(&dir.join(format!("{label}-damage-crew.png")), &img)
+            .expect("screenshot");
+        // A click on the stern torpedo room of the small silhouette sends the team there.
+        let icon = opensh_formats::menu::ItemId(0x27A6_0009);
+        let r = hud.item_rect(&ui, icon).expect("repair icon drawn");
+        let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+        for i in [
+            Input::PointerMoved { x, y },
+            Input::PointerDown { x, y },
+            Input::PointerUp { x, y },
+        ] {
+            hud.handle(&ui, &i);
+        }
+        assert_eq!(
+            hud.take_damage_commands(),
+            vec![DamageCommand::AssignTeam(Some(8))],
+            "[{label}]"
+        );
+        let clocks = hud.damage_clocks(&ui, Viewport::new(W, H));
+        println!("[{label}] clocks: {clocks:?}");
+        assert!(clocks.iter().any(|c| c.text == "12:34" && !c.flooding));
+        assert!(clocks.iter().any(|c| c.flooding));
+        assert!(clocks.iter().all(|c| c.rect.x > 0.0 && c.rect.y > 0.0));
+        // Placed like the overlays: inside the drawn cutaway.
+        let cut = hud
+            .item_rect(&ui, opensh_formats::menu::ItemId(0x27A1_0001))
+            .expect("cutaway drawn");
+        assert!(
+            clocks
+                .iter()
+                .all(|c| c.rect.x >= cut.x && c.rect.right() <= cut.right() + 1.0),
+            "[{label}] {cut:?}"
+        );
+    }
+}

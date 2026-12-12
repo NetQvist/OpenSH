@@ -335,6 +335,8 @@ impl Spawner {
         let origin = self.origin;
         let leader = command.and_then(|i| units.get(i));
         let mut spawned = Vec::new();
+        // The command unit and the members that keep station on it (`convoy::form`).
+        let mut formation: (Option<UnitId>, Vec<UnitId>) = (None, Vec::new());
         for unit in units {
             let Some(type_kind) = kind_of_type(unit.type_code) else {
                 report.unsupported += 1;
@@ -400,6 +402,7 @@ impl Spawner {
             let id = state.spawn(name, kind, side_of(unit.side), class_id, player, body);
             state.units[id.index()].loadout = unit.loadout.clone();
             state.units[id.index()].cargo = unit.cargo_int;
+            crate::asw::set_crew_rating(state, id, unit.crew_rating);
             report.spawned += 1;
             spawned.push(id);
             if player {
@@ -421,11 +424,21 @@ impl Spawner {
                 ),
                 _ => (&unit.waypoints, DVec3::ZERO),
             };
+            if leader.is_some_and(|l| std::ptr::eq(l, unit)) {
+                formation.0 = Some(id);
+                formation.1.push(id);
+            } else if leader.is_some() && unit.waypoints.is_empty() {
+                formation.1.push(id);
+            }
             let mut route = route_from(path, origin, offset, unit.speed_kn * KNOT);
             if kind == UnitKind::Submarine && unit.height < 0.0 {
                 route.depth = Some(-unit.height);
             }
             state.ai.set_route(id, route);
+        }
+        if let (Some(l), ids) = formation {
+            let date = u32::try_from(self.date).unwrap_or(0);
+            crate::convoy::form(state, &ids, l, date);
         }
         spawned
     }

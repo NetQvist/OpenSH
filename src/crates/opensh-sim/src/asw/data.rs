@@ -6,6 +6,11 @@
 //! - Launchers: `wpn_DCRack` and `wpn_KGun` of `data/Library/DC_R_KG.sim` (ammunition
 //!   per launcher, throw `ranges`, `reload_time`); names from the paired `.dat` nodes,
 //!   which the units' `.eqp` `W` mounts link by name (`notes/formats/eqp.md`).
+//! - Hedgehog: `wpn_Hedgehog` of the library `.sim` holding it (stock `guns.sim`:
+//!   `ammo_storage.launches` salvos, `max_range`, `diameter` of the ring the bombs land in,
+//!   `reload_time`; `ammo_storage.bomb` links the contact-fused bomb of `DC_X_H.sim`).
+//! - Escort radars: `obj_Sensor` `Type` 1 of `AI_Sensors.dat` (`MaxRange`, `MinSurface`),
+//!   linked by a ship's dated `.sns` `R` nodes.
 //! - Acoustic sets: `obj_Sensor` of `data/Library/AI_Sensors.dat` (AI ships) and
 //!   `SensorData` of `data/Library/Sensors.dat` (the boats); a unit's `.sns` `H`/`N` nodes
 //!   link them by name with date windows (`notes/formats/sns.md`).
@@ -18,6 +23,7 @@ use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
+use crate::air::RadarSet;
 use crate::sensors::acoustic::{AcousticKind, AcousticSet};
 use crate::state::{ClassParams, UnitClass};
 
@@ -73,6 +79,9 @@ pub enum LauncherKind {
     Rack,
     /// Thrower (K-gun, Y-gun): throws one charge to the side.
     Thrower,
+    /// Forward-throwing mortar (hedgehog): a salvo of contact-fused bombs lands in a ring
+    /// ahead of the ship.
+    Hedgehog,
 }
 
 /// One depth-charge launcher of a ship.
@@ -86,10 +95,13 @@ pub struct Launcher {
     pub ranges: Vec<f64>,
     /// Reload time of a thrower (s; `reload_time`).
     pub reload: f64,
-    /// Charges carried (`ammo_storage[].amount`).
+    /// Charges carried (`ammo_storage[].amount`); salvos for a hedgehog
+    /// (`ammo_storage.launches`).
     pub ammo: u32,
-    /// The charge.
+    /// The charge (the hedgehog's bomb).
     pub charge: DepthChargeParams,
+    /// Diameter of the ring a hedgehog salvo lands in (m; `diameter`); 0 for others.
+    pub spread: f64,
 }
 
 impl Launcher {
@@ -102,6 +114,7 @@ impl Launcher {
             reload: 0.0,
             ammo: 40,
             charge: DepthChargeParams::default(),
+            spread: 0.0,
         }
     }
 
@@ -114,6 +127,28 @@ impl Launcher {
             reload: 15.0,
             ammo: 40,
             charge: DepthChargeParams::default(),
+            spread: 0.0,
+        }
+    }
+
+    /// The stock hedgehog (`guns.sim` `wpn_Hedgehog`: 10 salvos, 172 m, ring 61 m, 180 s
+    /// reload; bomb of `DC_X_H.sim`: 7.3 m/s, contact fused, range 30 m, impulse 1000).
+    pub fn stock_hedgehog() -> Self {
+        Self {
+            name: "Hhog".into(),
+            kind: LauncherKind::Hedgehog,
+            ranges: vec![172.0],
+            reload: 180.0,
+            ammo: 10,
+            charge: DepthChargeParams {
+                name: "DC_X_H".into(),
+                fall_speed: 7.3,
+                default_depth: 2500.0,
+                depth_precision: 0.0,
+                explosion_range: 30.0,
+                impulse: 1000.0,
+            },
+            spread: 61.0,
         }
     }
 
@@ -134,8 +169,11 @@ pub struct AswFit {
     pub hydrophone: Option<AcousticSet>,
     /// Active set.
     pub sonar: Option<AcousticSet>,
-    /// Depth-charge launchers (throwers alternate port, starboard in this order).
+    /// Depth-charge launchers (throwers alternate port, starboard in this order) and
+    /// hedgehogs.
     pub launchers: Vec<Launcher>,
+    /// Surface-search radar (ships; dated `.sns` `R` link).
+    pub radar: Option<RadarSet>,
 }
 
 impl AswFit {
@@ -157,6 +195,7 @@ impl AswFit {
             hydrophone,
             sonar,
             launchers,
+            radar: None,
         }
     }
 }
@@ -170,6 +209,8 @@ pub struct AswLibrary {
     pub launchers: BTreeMap<String, Launcher>,
     /// Depth charges by node id.
     pub charges: BTreeMap<u64, DepthChargeParams>,
+    /// Radars (`obj_Sensor` `Type` 1) by lower-case node name.
+    pub radars: BTreeMap<String, RadarSet>,
 }
 
 impl AswLibrary {
@@ -209,7 +250,8 @@ impl AswLibrary {
                 let text = String::from_utf8_lossy(&bytes);
                 if !(text.contains("amun_DepthCharge")
                     || text.contains("wpn_DCRack")
-                    || text.contains("wpn_KGun"))
+                    || text.contains("wpn_KGun")
+                    || text.contains("wpn_Hedgehog"))
                 {
                     return None;
                 }
@@ -248,12 +290,40 @@ impl AswLibrary {
                 let kind = match c.class.as_str() {
                     "wpn_DCRack" => LauncherKind::Rack,
                     "wpn_KGun" => LauncherKind::Thrower,
+                    "wpn_Hedgehog" => LauncherKind::Hedgehog,
                     _ => continue,
                 };
                 let Some(t) = tree(c) else { continue };
                 let Some(name) = dat.as_ref().unwrap_or(sim).name(c.target) else {
                     continue;
                 };
+                if kind == LauncherKind::Hedgehog {
+                    let h = Launcher::stock_hedgehog();
+                    let storage = t.get("ammo_storage");
+                    let field = |k: &str| {
+                        storage.and_then(|s| {
+                            s.get(k)
+                                .or_else(|| s.as_array()?.iter().find_map(|e| e.get(k)))
+                        })
+                    };
+                    lib.launchers
+                        .entry(name.to_ascii_lowercase())
+                        .or_insert(Launcher {
+                            name: name.to_string(),
+                            ranges: get_f(&t, "max_range").map_or(h.ranges.clone(), |r| vec![r]),
+                            reload: get_f(&t, "reload_time").unwrap_or(h.reload),
+                            ammo: field("launches")
+                                .and_then(Value::as_i32)
+                                .map_or(h.ammo, |a| a.max(0) as u32),
+                            charge: field("bomb")
+                                .and_then(Value::as_id)
+                                .and_then(|id: ObjectId| lib.charges.get(&id.0).cloned())
+                                .unwrap_or(h.charge.clone()),
+                            spread: get_f(&t, "diameter").unwrap_or(h.spread),
+                            ..h
+                        });
+                    continue;
+                }
                 let storage = t
                     .get("ammo_storage")
                     .and_then(Value::as_array)
@@ -294,15 +364,28 @@ impl AswLibrary {
                             .map_or(0.0, f64::from),
                         ammo,
                         charge,
+                        spread: 0.0,
                     });
             }
         }
         if let Some((dat, _)) = scenes(vfs, AI_SENSORS_DAT, AI_SENSORS_DAT) {
             for c in dat.controllers.iter().filter(|c| c.class == "obj_Sensor") {
-                if let (Some(t), Some(name)) = (tree(c), dat.name(c.target))
-                    && let Some(set) = ai_set(&t, name)
-                {
+                let (Some(t), Some(name)) = (tree(c), dat.name(c.target)) else {
+                    continue;
+                };
+                if let Some(set) = ai_set(&t, name) {
                     lib.sets.insert(name.to_ascii_lowercase(), set);
+                } else if t.get("Type").and_then(Value::as_i32) == Some(1)
+                    && let Some(max_range) = get_f(&t, "MaxRange").filter(|r| *r > 0.0)
+                {
+                    lib.radars.insert(
+                        name.to_ascii_lowercase(),
+                        RadarSet {
+                            name: name.to_string(),
+                            max_range,
+                            min_surface: get_f(&t, "MinSurface").unwrap_or(0.0),
+                        },
+                    );
                 }
             }
         }
@@ -335,7 +418,16 @@ impl AswLibrary {
             fit.hydrophone = None;
             fit.sonar = None;
             for e in select_equipment(&bytes, &options) {
-                let Some(set) = self.sets.get(&e.link.to_ascii_lowercase()) else {
+                let link = e.link.to_ascii_lowercase();
+                if e.node.to_ascii_uppercase().starts_with('R') {
+                    fit.radar = self
+                        .radars
+                        .get(&link)
+                        .cloned()
+                        .or_else(|| crate::air::data::stock_radar(&link));
+                    continue;
+                }
+                let Some(set) = self.sets.get(&link) else {
                     continue;
                 };
                 match set.kind {

@@ -48,6 +48,28 @@ pub enum SimEventKind {
         /// The torpedo.
         torpedo: UnitId,
     },
+    /// A magnetic pistol fired early, away from any hull (an `Explosion` at the same point
+    /// follows; it can still damage a ship close by).
+    TorpedoPremature {
+        /// The torpedo.
+        torpedo: UnitId,
+        /// Where (mission frame).
+        position: DVec3,
+    },
+    /// A magnetic pistol fired under a keel: sent with the `TorpedoHit` of the same
+    /// torpedo (whose `Explosion` carries the stronger under-keel charge).
+    TorpedoUnderKeel {
+        /// The torpedo.
+        torpedo: UnitId,
+        /// The unit above it.
+        target: UnitId,
+    },
+    /// A torpedo's gyro failed: it runs in circles until it hits something or its range
+    /// is spent (it can hit the boat that fired it once armed).
+    TorpedoCircling {
+        /// The torpedo.
+        torpedo: UnitId,
+    },
     /// An explosion (for effects and sound).
     Explosion {
         /// Where (mission frame).
@@ -131,6 +153,55 @@ pub enum SimEventKind {
         strength: f64,
         /// Radius of effect (`explosion_range`, m).
         range: f64,
+    },
+    /// An escort fired a forward-thrown salvo of contact-fused bombs (`asw`, hedgehog):
+    /// they enter the water `count` at a time round `position` a few seconds later.
+    HedgehogFired {
+        /// The escort.
+        escort: UnitId,
+        /// Centre of the ring where the bombs land (mission frame, sea level).
+        position: DVec3,
+        /// Bombs in the salvo.
+        count: u32,
+    },
+    /// An escort fired a star shell: the sea round `position` is lit for a while
+    /// (`asw::AswState::illumination`).
+    StarShell {
+        /// The escort.
+        escort: UnitId,
+        /// Where it burns (mission frame, sea level below the flare).
+        position: DVec3,
+    },
+    /// An escort asked another to join its hunt (`asw`, coordinated attack).
+    EscortCalled {
+        /// The escort that joins.
+        escort: UnitId,
+        /// The escort that holds the contact.
+        by: UnitId,
+    },
+    /// An escort gave up its hunt and returns to its station or route.
+    EscortGaveUp {
+        /// The escort.
+        escort: UnitId,
+    },
+    /// A convoy turned together away from a threat (`convoy`).
+    ConvoyEmergencyTurn {
+        /// The convoy.
+        convoy: crate::convoy::ConvoyId,
+        /// The turn (radians, + = starboard).
+        offset: f64,
+    },
+    /// A convoy was ordered to scatter: every merchant runs on its own course.
+    ConvoyScattered {
+        /// The convoy.
+        convoy: crate::convoy::ConvoyId,
+    },
+    /// A merchant fell out of its convoy and goes on alone.
+    ConvoyStraggler {
+        /// The convoy.
+        convoy: crate::convoy::ConvoyId,
+        /// The ship.
+        unit: UnitId,
     },
     /// A compartment of a boat leaks after a shock.
     Leak {
@@ -320,5 +391,56 @@ pub enum SimEventKind {
         reason: AttentionReason,
         /// Highest time compression the situation allows (1 = real time).
         max_compression: u32,
+    },
+    /// A piece of a boat's equipment got worse (`damage::repair::SystemStatus`; the
+    /// game's "%s damaged, sir!" / "%s destroyed, sir!", the name is menu string
+    /// `451 + slot`).
+    EquipmentDamaged {
+        /// The boat.
+        unit: UnitId,
+        /// Equipment slot (`damage::EquipmentDef::slot`).
+        slot: u16,
+        /// New status.
+        status: crate::damage::SystemStatus,
+        /// Health left 0..1.
+        health: f64,
+    },
+    /// A piece of equipment is whole again ("%s repaired, sir!").
+    EquipmentRepaired {
+        /// The boat.
+        unit: UnitId,
+        /// Equipment slot.
+        slot: u16,
+    },
+    /// A boat compartment's structure is fully repaired.
+    CompartmentRepaired {
+        /// The boat.
+        unit: UnitId,
+        /// Compartment index (`damage::BOAT_COMPARTMENTS`, stern first).
+        compartment: u8,
+    },
+    /// A compartment's flooding rose to a new level ("We have flooding / heavy flooding /
+    /// critical flooding, sir!" for light / serious / critical).
+    FloodingChanged {
+        /// The boat.
+        unit: UnitId,
+        /// Compartment index (stern first).
+        compartment: u8,
+        /// New level.
+        level: crate::damage::FloodLevel,
+    },
+    /// Water the crew cannot stop (breaches, destroyed compartments) comes in faster than
+    /// the pumps remove it ("We cannot stop the flooding!!!"); once until it is under
+    /// control again.
+    FloodingUncontrolled {
+        /// The boat.
+        unit: UnitId,
+    },
+    /// The damage-control team went to work somewhere else (`None`: nothing to repair).
+    RepairTeamMoved {
+        /// The boat.
+        unit: UnitId,
+        /// Where it works now.
+        location: Option<crate::crew::Compartment>,
     },
 }

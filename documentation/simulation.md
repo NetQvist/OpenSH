@@ -106,7 +106,8 @@ runs are equal bit for bit (test `deterministic_bit_for_bit`).
 `AheadStandard`, `Full` = `AheadFull`, `Flank` = `AheadFlank` (stock −0.53, −0.40, −0.26, 0,
 0.40, 0.57, 0.80, 0.94, 1.0; OAE ahead 0.2 / 0.4 / 0.6 / 0.85). `BackEmergency` (−0.66;
 the controls card's "back emergency" key) has no `EngineOrder` yet. Ships use the stock
-table. The engine throttle follows the telegraph at 0.2 of flank per second *(guess)*. Until the
+table. The engine throttle follows the telegraph at the machinery's rate (below; a
+submarine's stop to flank in 1 s, *observed 2026-12-12*, `notes/observed/orders.md`). Until the
 first telegraph order a unit keeps its spawn speed (the helm shows the nearest step).
 `Command::Speed(m/s)` holds an exact speed instead: the throttle fraction is speed / the
 current plant's maximum (diesels surfaced, electric submerged, recomputed when the plant
@@ -123,6 +124,12 @@ a = 0.1 added mass, both *(guess)*); without power data κ gives 90 s to 90 % sp
 *(guess)*. The low-speed term `u_f = 0.3 m/s` *(guess, `physics-review-ships.md`)* is
 proportional to κ, so it never outweighs the power drag at service speed but ends a coast in
 finite time (it replaced a fixed `λ = 1/150 s`, which stopped a heavy ship far too soon).
+Submarines' diesels and motors give **constant power** below the ordered speed: thrust
+`T(throttle)·|v_t|/max(|v|, u_b)` (`model::BOLLARD_SPEED` u_b = 1.7 m/s, *tuning*), the full
+`T` at and above it, so the steady speeds are unchanged (*observed 2026-12-12*: a VIIC
+surfaced gains about 1.7 kt/s from 1 to 10 kt, then 0.4 kt/s and less). Submerged their drag
+(and so the electric thrust) is × 6 (`model::SUBMERGED_DRAG`, *tuning* to the observed loss
+of way from 10 to 6-7 kt within 10 s of going under in a crash dive).
 Submarines use diesels/surfaced mass on the surface (reference point less than 0.5 m down)
 and the electric plant/submerged mass × 1.24 below (the free-flooding water moves with the
 boat, *historical*: VIIC about 1070 t against 865 t); a flat battery gives no thrust.
@@ -142,7 +149,7 @@ naval-architecture, `physics-review-ships.md`)*:
 | Geared turbines | destroyer (escort), cruisers, carriers, battleships, liners, auxiliary cruiser | 0.05 | 30 s | 0.5 |
 | Turbo-electric | tanker | 0.08 | 15 s | 0.7 |
 | Diesel | patrol craft | 0.08 | 20 s | 0.7 |
-| Submarine diesel-electric | all boats | 0.20 | 0 | 1.0 |
+| Submarine diesel-electric | all boats | 1.00 *(observed)* | 0 | 1.0 |
 
 A unit spawned under way keeps its engines running even when an order arrives before its
 first update. Crash stop from flank to dead in the water (test `crash_stop_by_machinery`):
@@ -151,13 +158,16 @@ first update. Crash stop from flank to dead in the water (test `crash_stop_by_ma
 
 **Steering.** Nomoto first order, `T·ṙ + r = r_s(δ)`, `T = T′·L/max(|u|, 0.5)`, with the
 steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`.
-- *Submarines*: rudder 32° at 4.4°/s *(historical: notes/history/uboat-performance.md)*.
-  Surfaced `K′(Fn) = K′₀/(1 + β·Fn)` (`Fn = u/√(gL)`), K′₀ = 1.17, β = 1.15, T′ = 1.0, turn
-  drag c = 3.0: one *historical calibration* to the 1940 VIIC trials (trim A, 32°): circle
-  270 m entering at full and 230 m at slow, reciprocal heading after 70 s and 143 s; the
-  model gives 267 m / 69 s and 229 m / 148 s (test `turning_matches_the_viic_trials`).
-  Submerged `K′ = 1.54/(1 + 0.098·u_kt)` *(historical calibration*: VIIC submerged, port,
-  280 m at 8 kt, 205 m at 3 kt, 180 m at 1.5 kt; the model 280 / 203 / 180 m).
+- *Submarines*: rudder hard over 40° at 9.7°/s both ways *(observed 2026-12-12,
+  `notes/observed/orders.md`; was 32° at 4.4°/s, historical)*. Surfaced `K′(Fn) =
+  K′₀/(1 + β·Fn)` (`Fn = u/√(gL)`), K′₀ = 1.17·32/40 = 0.936, β = 1.15, T′ = 1.0, turn
+  drag c = 3.0: one *historical calibration* to the 1940 VIIC trials (trim A, 32° then
+  their hard over; the gain is rescaled so the observed 40° hard over turns the same
+  circles): circle 270 m entering at full and 230 m at slow, reciprocal heading after 70 s
+  and 143 s; the model gives 274 m / 66 s and 232 m / 142 s (test
+  `turning_matches_the_viic_trials`). Submerged `K′ = 1.54·32/40/(1 + 0.098·u_kt)`
+  *(historical calibration*: VIIC submerged, port, 280 m at 8 kt, 205 m at 3 kt, 180 m at
+  1.5 kt, hard over).
 - *Ships*: per type `K′₀ = 2/((D_min/L)·δ_max)`, β = 0, δ_max 35°:
 
 | Type | D_min/L | r_cap °/s | Rudder °/s | T′ | Basis |
@@ -184,23 +194,28 @@ the reference point is at sea level when surfaced. Ordered depth is clamped to [
   (1.3 m − d)/1.3 m`, ≥ 0 (1.3 m to the deck, *historical*; above the trim the hull out of
   the water pushes down). Flooding the main tanks lets the boat settle; once under, a
   trimmed boat with flooded tanks is neutral.
-- *Planes set pitch* (`vertical::{helmsman_rate, pitch_limits, wanted_pitch,
-  pitch_step}`): the depth helmsman wants `w* = −error/16 s`, but no faster than he can
-  still check before the depth: `|w*| ≤ √(2·a·(|error| − w_closing·4 s))` with the
-  braking `a = 0.35·u·θ̇_max` *(tuning: no overshoot)*. He orders the pitch `θ* =
-  asin(clamp((w* − w_b)/u, −sin θ_down, sin θ_up))`: down at most 12° (crash dive 15°), up
-  at most 8°, and never more than the planes hold, `13°·(u/4 kt)²` × plane health × diving
-  crew (≤ 1). *Historical* (`notes/history/submarine-hydrodynamics.md` §4): 12–15° down
-  normally (the low end gives the 0.46 m/s at 4 kt), surfacing bow up 5–10°; the crash
-  dive's 15° is the top of the normal band (the note's "up to 30°" are extremes), after the
-  user's playtest found 25° down and 15° up far too steep. While the deck is not yet under
+- *Planes set the path* (`vertical::{helmsman_rate, path_limits, hull_pitch, wanted_pitch,
+  pitch_step}`): the depth helmsman wants `w* = −error/16 s`, no more than the steepest
+  path gives (`u·sin γ_max`: out-of-trim drift such as the negative tank comes off the
+  angle) and no faster than he can still check before the depth: `|w*| ≤ √(2·a·(|error| −
+  w_closing·4 s))` with the braking `a = 0.35·u·γ̇_max` *(tuning: no overshoot)*. He orders
+  the path angle `γ* = asin(clamp((w* − w_b)/u, −sin γ_max, sin γ_max))`, γ_max = 18° both
+  ways and in a crash dive (`PATH_CAP`), never more than the planes hold, `13°·(u/4 kt)²` ×
+  plane health × diving crew (≤ 1). *Observed 2026-12-12* (`notes/observed/diving.md`): a
+  VIIC at the submerged flank (7.6 kt) dives, crash-dives and rises at 1.2 m/s, a path
+  about 18° steep, while the hull in the side view is pitched only 11-13°. The **hull's
+  pitch** follows the path up to its own caps (`hull_pitch`): 12° down (*historical*
+  12-15°, the observed crash dive 11-12°), 12° in a crash dive and 12.5° up (*observed*:
+  11-12° down crash-diving, 11-13° up rising; were 15° and 8°, from history and the user's
+  playtest). 13° at 4 kt is *tuned* to history's 0.46 m/s. While the deck is not yet under
   the waterplane holds her nearly level: the angle grows from 2° to 10° as the tanks flood
-  *(historical: "2° rising to 10° as the bridge screen dips")*. The pitch follows `θ*` with a
-  3 s lag but at most 1.5°/s × plane authority (at least a quarter of it) *(guess: planes
-  hard over in seconds, the hull takes its angle over several)*. `w = u·sin θ + w_b`,
-  lagged 4 s. 13° at 4 kt is *tuned* to history's 0.46 m/s (the review's own "7° at 2 m/s"
-  contradicts its validation table; the table won). While the deck is not yet under, the
-  planes only add their lift `c_L·u²·m·sin θ/sin 10°` to the buoyancy.
+  *(historical: "2° rising to 10° as the bridge screen dips")*. The path follows `γ*` with
+  a 3 s lag but at most 2°/s × plane authority (at least a quarter of it) *(observed: a
+  1.2 m/s descent turns to a 1.2 m/s rise in about 20 s once the planes answer; was a
+  1.5°/s guess)*; the hull no faster. `w = u·sin γ + w_b`, lagged 4 s. While the deck is
+  not yet under, the planes only add their lift `c_L·u²·m·sin γ/sin 10°` to the buoyancy.
+  A depth order reaches the planes 6.5 s after the crew's answer (`orders::PLANES_DELAY`,
+  "Order execution"); until then they steer for the old depth.
 - *Drift*: `w_b = ±√(2g|F|/(ρ·C_D·L·B))`, C_D = 1 *(tuning)*: stopped 1 t heavy 0.21 m/s,
   5 t 0.48 m/s. Dynamic lift `c_L·u²·m_sub` (c_L = 0.0012 s²/m², *tuning*: 10 t at 6 kt)
   carries out-of-trim weight that works against the helmsman.
@@ -229,10 +244,14 @@ the reference point is at sea level when surfaced. Ordered depth is clamped to [
   stays open up to about 14 m/s wind (H_s 4.4 m) and shuts for a few seconds per crest at
   16 m/s; above about 17 m/s the sea's suction lifts the boat out of snorkel depth at 4 kt
   (keel 7.1 m; it stays on the snorkel there).
-- *Ballast*: vents flood the main tanks in 22 s *(tuned to the manual's 27 s crash dive
-  from the order, data, including the crew's 1 s delay and the gentler angles)*. Surfacing: the boat rises bow up on the planes and blows near the surface (above
-  6 m reference depth), or at once when the planes give less than 0.2 m/s or she sinks.
-  HP air blows to 30 % flooded in 20 s at the surface; each m³ of tank costs `1 + d/10` m³ of
+- *Ballast*: vents flood the main tanks in 10 s *(observed 2026-12-12: a VIIC
+  crash-diving from 10 kt is awash about 10 s after the order and at periscope depth after
+  about 20 s, the crew's 2.7 s included; was 22 s, tuned to the manual's 27 s)*. Surfacing:
+  the boat rises bow up on the planes and blows near the surface (above 6 m reference
+  depth), or at once when the planes give less than 0.2 m/s or her out-of-trim weight (not
+  the planes' own dive) sinks her faster than that. HP air blows to 30 % flooded in 60 s at
+  the surface *(observed: from periscope depth stopped she rises only about 3 m per 10 s;
+  was 20 s)*; each m³ of tank costs `1 + d/10` m³ of
   free air (Boyle); capacity 7.9 m³ free air per m³ of reserve *(historical: VIIC 800 m³)*,
   recharged on the surface at 2 m³/min per 800 *(historical)*. The diesel exhaust finishes
   from 30 % in 3 min *(tuning)*; the boat rides low meanwhile. A heavy boat deep down may
@@ -246,21 +265,31 @@ the reference point is at sea level when surfaced. Ordered depth is clamped to [
   attitude alone.
 
 **Order execution** (`physics::orders`). The player's helm, telegraph/speed, depth, crash
-dive and snorkel orders go to the crew: queued per station (engine room, helmsman, diving
-station, snorkel), carried out after a delay, each with a `SimEventKind::OrderAcknowledged
-{ unit, command }` for the crew's reply (sound, message). A newer order for a waiting
-station replaces it without restarting the delay (the crew is already on its way);
-`PhysicsState::pending_orders` lists the waiting ones, `Helm` shows what was carried out.
-Delays at a normal crew: helm 1.5 s, telegraph 3 s (rung and answered), depth 2 s, crash
-dive 1 s (the alarm, then the vents), snorkel 5 s; divided by the station's crew
-efficiency (`crew::efficiency`: Steering, Propulsion, Diving) clamped to 0.25–1.25 (an
-unmanned station answers four times slower). *Sources*: no delay or response key in the
-`.sim`/`.cfg`; the original's acknowledgement voice clips show orders are repeated back;
-the user's observation (orders are crew-executed, not instant); the values are *guesses*
-from the history's dive sequence. Once acknowledged, the machinery's own rates do the
-rest: the throttle follows at 0.2 of flank per second, the rudder at the steering rate ×
-crew × rudder health, the pitch at 1.5°/s × plane authority, the tanks at their flood and
-blow times × diving crew. AI units act at once; `set_crew_orders(false)` turns the delays
+dive and snorkel orders are registered and shown at once: `PhysicsState::helm` (ordered
+telegraph, speed, course, depth) and `PhysicsState::ordered_rudder` read the newest order
+from the tick it is given (the order indicators the player sets). The orders then go to the
+crew: queued per station (engine room, helmsman, diving station, snorkel), carried out after
+a delay, each with a `SimEventKind::OrderAcknowledged { unit, command }` for the crew's
+reply (sound, message) at the observed time. Until then the machinery and the answering
+telegraph needle follow the previous order (`PhysicsState::answered`; `Helm::rudder` is the
+rudder's actual angle). A newer order for a waiting station replaces it without restarting
+the delay (the crew is already on its way); `PhysicsState::pending_orders` lists the waiting
+ones (each with the indicator reading it shows, `orders::Shown`).
+Delays at a normal crew: helm 2.75 s, telegraph 2.7 s (rung and answered), depth 2.7 s,
+crash dive 2.7 s (the alarm, then the vents and the planes), snorkel at once (not
+observed; was a 5 s *guess*); divided
+by the station's crew efficiency (`crew::efficiency`: Steering, Propulsion, Diving) clamped
+to 0.25–1.25 (an unmanned station answers four times slower). A depth order then reaches
+the planes `PLANES_DELAY` = 6.5 s later (until then they steer for the old depth; a crash
+dive acts at once). *Sources*: no delay or response key in the `.sim`/`.cfg`; the
+original's acknowledgement voice clips show orders are repeated back; *observed 2026-12-12*
+(`notes/observed/orders.md`, `diving.md`): the message line and the first movement of the
+rudder 2.7-2.8 s and of the telegraph needle 2.2-3.2 s after the key; depth and crash-dive
+messages within 5 s; the depth rate changes only about 9-10 s after a depth order (were
+guesses of 1.5 / 3 / 2 / 1 s). Once acknowledged, the machinery's own rates do the rest:
+the throttle follows at 1.0 of flank per second (*observed*), the rudder at 9.7°/s
+(*observed*) × crew × rudder health, the path at 2°/s × plane authority, the tanks at
+their flood and blow times × diving crew. AI units act at once; `set_crew_orders(false)` turns the delays
 off (physics tests, tools). Tests: `crew_carries_out_orders_after_a_delay`,
 `physics::orders` unit tests.
 
@@ -283,27 +312,34 @@ No drain without `Realism::limited_batteries`. No fuel model yet.
 
 **Type VIIC (stock) in the model** (tests `tests/physics.rs`, `physics/vertical.rs`,
 `physics/handling.rs`): flank 17.0 kt surfaced, 7.6 kt submerged (steady within 2 %); 90 % of
-flank from rest in 68 s (140 m cargo ship: 369 s); flank to 0.5 kt with engines stopped in
-985 s; turning circle at flank, hard over, 267 m at 12.9 kt in the turn (2.8°/s, heel 1.9°;
-history 270 m), at slow 229 m (history 230 m); reciprocal heading 69 s from flank, 148 s
-from slow (history 70 s, 143 s); course change 90° at flank settles in 65 s; planes settled
-at 2 / 4 / 6 kt: 0.06 / 0.46 / 0.80 m/s at 3.2° / 13° / 15°, at rest 0; dive at standard to
-periscope depth 45 s, to 50 m 118 s (overshoot 0.2 m); surfacing from 50 m 102 s (bow up
-8°, rises 0.2 m out of the water, then floats at the trim); crash dive from 12 kt to
-periscope depth 28 s from the order (manual 27 s), to 69 m 82 s, pitch 15°. The user's
-playtest (test `crash_dive_and_periscope_return_angles`): crash dive from 17 kt surfaced,
-periscope depth after 27 s, 15° down, levelled at 60 m (0.3 m past), then 60 m to
-periscope depth in 100 s at 8° up, the angle easing from 19 m, 0.2 m above at most, no
-broach; the pitch never changes faster than 1.5°/s. Before (same run): 25° down in the
-crash dive, 15° down while still afloat, 15° up held for 35 s on the way up. Real data
-(`real_submarine_dive_angles`, stock/OAE/GWX IIA, VIIC, IXC, XXI): periscope depth after
-23–28 s, 15° down and 8° up at most, levelled at 60 m within 0.3 m (XXI 1.4 m: 2.3 m/s
-down at 17 kt), back to periscope depth in 98–112 s (XXI 53 s), never more than 0.2 m
-(XXI 0.4 m) above it. Crew and damage (tests
-`tests/wiring.rs`): from 10 m at rest, standard, 60 s: 16.0 m (the planes bite as the speed
-builds); control room empty or planes wrecked: 10.0 m (a trimmed boat without planes stays).
-10 % of the reserve flooded at 40 m: holds at standard (lift), sinks to 76 m in 5 min at
-slow; surfacing from 40 m stopped: dry 30 s, 40 % flooded 55 s.
+flank from rest in 30 s (140 m cargo ship: 369 s); flank to 0.5 kt with engines stopped in
+985 s; turning circle at flank, hard over (40°), 274 m at 14.2 kt in the turn (3.1°/s,
+heel 2.3°; history 270 m), at slow 232 m (history 230 m); reciprocal heading 66 s from
+flank, 142 s from slow (history 70 s, 143 s); course change 90° at flank settles in 52 s;
+planes settled at 2 / 4 / 6 kt: 0.06 / 0.46 / 0.95 m/s; dive at standard to periscope depth
+20 s, to 50 m 65 s (overshoot 0.3 m); surfacing from 50 m 53 s (bow up 12.5°); crash dive
+from 12 kt to periscope depth 19 s from the order, to 69 m 75 s, hull 12° down.
+**Observed curves** (tests `observed_*`, crew delays on, times from the key; the gauges
+show whole units): ahead flank from 1 kt surfaced within 1.5 kt of the observed series
+(3 kt at 4.3 s, 10 kt at 9.7 s, 13 kt at 16.5 s; the telegraph answered between 2.2 and
+3.2 s; in calm water 15.3 kt at 31.6 s and 16.4 kt at 46.7 s against the observed 14 and 15
+in a seaway); rudder hard to port and back within 1.2° (0 until 2.7 s, 40° at 7.3 s);
+surfacing from periscope depth stopped within 1.2 m; crash dive from 10 kt within 2.2 m
+(periscope depth after 19 s); periscope depth from 58 m after it within 4.7 m (the observed
+boat turns 3 m higher, below); dive from 13 m at flank within 2.0 m (139 m at 124 s); hold
+at 139 m (145 m 5 s later); surfacing from 145 m within 2.6 m (turns at 157-160 m, rises at
+1.2 m/s). The user's playtest (test `crash_dive_and_periscope_return_angles`): crash dive
+from 17 kt surfaced, periscope depth after 19 s, 12° down, caught at 60 m (61.5 m: the
+planes' delay), then 60 m to periscope depth in 64 s at 12.5° up, the angle eased to under
+4° 2 m from the depth, 0.4 m above at most, no broach; the hull never changes faster than
+2°/s. Real data (`real_submarine_dive_angles`, stock/OAE/GWX IIA, VIIC, IXC, XXI): periscope
+depth after 15–20 s, 12° down and 12.5° up at most, caught at 60 m within 1.6 m (XXI 5.7 m:
+2.3 m/s down at 17 kt and the planes' delay), back to periscope depth in 63–69 s (XXI 45 s),
+never more than 0.4 m (XXI 0.7 m) above it. Crew and damage (tests `tests/wiring.rs`): from
+10 m at rest, standard, 60 s: 48.9 m (constant-power motors and the steep path); control
+room empty or planes wrecked: 10.0 m (a trimmed boat without planes stays). 10 % of the
+reserve flooded at 40 m: holds at standard, sinks to 55 m in 5 min at slow; surfacing from
+40 m stopped: dry 50 s, 40 % flooded 117 s.
 
 **To measure black-box in the original** (each *tuning* constant in `model.rs` stands for
 one of these):
@@ -313,17 +349,23 @@ one of these):
    the step ↔ key mapping; is `BackEmergency` reachable?).
 3. Time from all stop to 90 % of flank, surfaced and submerged (VIIC; a large merchant).
 4. Coasting: time from flank to 1 kt after all stop; stopping time with full astern.
-5. Telegraph response delay (engine spool-up) after an order.
-6. Rudder: hard-over angle, time from amidships to hard over.
+5. Telegraph response delay (engine spool-up) after an order. *Observed 2026-12-12 (VIIC
+   surfaced, flank).*
+6. Rudder: hard-over angle, time from amidships to hard over. *Observed 2026-12-12 (40°,
+   9.7°/s, 2.7 s to the first movement).*
 7. Turning circle diameter and time for 360° at hard over at flank, standard and slow,
    surfaced and submerged (is the diameter speed-independent?); speed loss in the turn.
 8. Overshoot and time of the helmsman for 10°, 90°, 180° course changes.
 9. Normal dive: time from surfaced to periscope depth and to 50 m at standard; vertical
    speed at depth vs speed; max dive angle.
 10. Crash dive: time to periscope depth and to crash depth from surfaced at 12 kt and at
-    flank (manual dive time VIIC 27 s, II 25–35 s, IX 35–42 s, XXI 25 s).
+    flank (manual dive time VIIC 27 s, II 25–35 s, IX 35–42 s, XXI 25 s). *VIIC from 10 kt
+    observed 2026-12-12 (about 20 s to periscope depth); crash depth and other classes
+    open.*
 11. Surfacing time from 50 m and from periscope depth; emergency surface.
-12. Depth reading when surfaced (does the gauge show `SurfaceDepth`?).
+12. Depth reading when surfaced (does the gauge show `SurfaceDepth`?). *Observed
+    2026-12-12: 6 m (4-7 m in a seaway) for the data's 5.8 m; but periscope depth is held at
+    13 m on the gauge for the data's 12 m.*
 13. Battery: hours at 4 kt and at flank submerged; recharge time on the surface.
 14. Heel in a hard turn surfaced and submerged; pitch when diving, in a crash dive and
     coming up to periscope depth (largest angle, how it eases off near the depth).
@@ -336,8 +378,14 @@ model, not from them); merchants use the VIIC's turning calibration; speed
 with a flat battery; fuel; the snorkel's own noise and wake (it is as loud as a surfaced
 boat on diesels); depth keeping on the snorkel in a heavy sea; `MaxDepth` is a helmsman limit only
 (hull crushing belongs to damage); one main-tank flood time for every class (IX and the
-larger boats reach periscope depth in 24–28 s, history 35–45 s; the raw
-`Ballast.ManBT_flood_speed` is unused); the order delays are guesses (item 15).
+larger boats reach periscope depth in 15–20 s, history 35–45 s; the raw
+`Ballast.ManBT_flood_speed` is unused); the snorkel delay is a guess and the delays with a
+thin crew are not observed (item 15); the observed hull angle answers a depth order within
+5 s while the depth rate waits about 10 s (ours: the hull follows the path, so both wait);
+the observed crash dive slows earlier (1.0 m/s at 58 m, turning at 65 m after a periscope
+order; ours steers for the data's 70 m); the observed boat loses way faster going under
+(6 kt, then 7); the speed gauge may show the horizontal speed (8 kt level, 7 kt steep at
+the submerged flank), which the model does not split.
 
 ## Sea
 
@@ -557,13 +605,14 @@ heading; the last step is shortened so the run ends exactly at the setting's ran
 **Hits.** Each sub-step's swept segment is tested against every live ship and submarine
 as an oriented box around its reference point (waterline centre): ±length/2, ±beam/2,
 from `draught` below to `draught` above *(guess)*; target pitch and roll are ignored. A
-torpedo set deeper than the draught passes under (only the impact pistol is modelled).
+torpedo set deeper than the draught passes under the impact pistol (see "Pistols and
+failures" for the magnetic pistol).
 The earliest contact counts. Before 150 m of run *(historical: notes/history/torpedoes.md;
 arming impeller issued to U-boats; the data and manual give none)* the shooter cannot be hit and any other contact is a `TorpedoDud`. An armed
-contact is a `TorpedoDud` with probability `WeaponsConfig::dud_chance` (default 0: the data
-has the `DudTorpedoes` switch but no rate; history: 30–35 % of attacks failed in the 1940
-Norwegian campaign, about 2 % defects for British torpedoes, so no single default; roll from seed, tick and torpedo id), otherwise
-`TorpedoHit` plus `Explosion { strength: impulse }` at the contact point.
+contact is a `TorpedoDud` with the dated chance of "Pistols and failures" below (the data
+has the `DudTorpedoes` switch but no rate) or the flat `WeaponsConfig::dud_chance`
+(default 0), otherwise `TorpedoHit` plus `Explosion { strength: impulse }` at the contact
+point.
 
 **Programmes** (`weapons::pattern`, chosen at launch by `weapons::program` from the class's
 guidance and the shooter's TDC pattern dials, `PatternSettings`; also for plain
@@ -598,7 +647,10 @@ the gyro circle (`TURN_RADIUS`, guess) in the programmed direction.
   orders the class's `straight_run` (LuT data: 2500 m) or 1000 m *(guess)*. Clamped to the
   speed setting's range.
 
-**To measure black-box in the original:** torpedo speed and run time per setting (check
+**To measure black-box in the original:** dud and premature rates with `DudTorpedoes`
+per year and pistol, the magnetic sensing depth below the keel and the under-keel damage,
+whether torpedoes run deep, circular runners, how far away AI ships see a wake and how
+they evade; torpedo speed and run time per setting (check
 that range/speed holds), gyro turn radius, arming distance (shortest range that still
 detonates), tube reload time per boat (and with `RealisticReload` off), transfer time from
 external containers, dud rate with `DudTorpedoes` on, the minimum running depth, the depth
@@ -607,7 +659,50 @@ the keel hits with the impact pistol; pattern geometry (FaT turn size and leg le
 attack map, FaT II circle or ladder, what the LuT dials do); seeker range, cone, the speed
 a target must make to be heard, and whether the seeker can acquire the firing boat.
 
-**Open:** magnetic pistol and premature detonations; decoys and seeker search patterns;
+**Pistols and failures** (`weapons::reliability`; manual pp. 20, 41, 51; history
+`notes/history/torpedoes.md`). The TDC's pistol setting (`Pistol::Impact` / `Magnetic`,
+now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
+(`Shot::pistol`, `TorpedoRun::pistol`; plain `Command::Fire` takes the TDC's).
+- *Magnetic + impact*: once armed, a working magnetic pistol fires when the torpedo ends a
+  sub-step under a hull box, at most `MAGNETIC_RANGE` = 2.5 m below the keel *(guess;
+  manual: set draught + 1–2 m, too deep and the field is not sensed)*: `TorpedoHit` +
+  `TorpedoUnderKeel` + `Explosion { impulse × UNDER_KEEL_FACTOR }` (3 *(guess; manual: an
+  under-keel hit vents the whole blast and can sink a battleship)*; the damage model takes
+  the explosion's charge, so it breaks ships up to about 32 000 t). A contact still fires
+  the impact part.
+- *Failures* only with the realism switch `DudTorpedoes` on and a mission date
+  (`WeaponsConfig::date`, `YYYYMMDD`; `None` = no dated failures). Rolled at launch from
+  the seed, the tick and the torpedo (`launch_faults`, `Faults`), per period
+  (`reliability::reliability(date, propulsion)`):
+
+  | From | Impact dud | Magnetic premature | Magnetic fails to sense | Depth error | Source |
+  |---|---|---|---|---|---|
+  | war start | 30 % | 30 % | 15 % | +1.8 m (all) | history [C]: 30–35 % of attacks failed in Norway; 3/3 prematures, 3/3 contact failures |
+  | 1940-04-11 | 30 % | 30 % | 15 % | +1.8 m (all) | [C]: magnetic firing restricted, commission reported late July 1940 |
+  | 1940-08-01 | 10 % | 15 % | 10 % | electric +1.8 m | *guess*; [W]: crisis to the end of 1941, contact/depth "mostly solved" |
+  | 1942-01-01 | 5 % | 10 % | 8 % | electric +1.8 m to 1942-02-09 | *guess*; [C]: G7e depth fault found 1942-01-30 |
+  | 1942-12-01 | 3 % | 3 % | 5 % | none | [C]/[W]: new magnetic-and-contact pistol; [H]: British ~2.2 % |
+
+  The impact dud chance grows with the impact angle θ (track to hull axis):
+  `base · (2 − sin θ)`, always a dud below 16° *(history [W]; shape guess)*. The premature
+  chance × (1 + H_s / 4 m, at most 2) × 2 at or above 60° latitude *(guess; manual: worse
+  in bad weather and some regions; [C]/[W]: the fjords, high latitudes)*; a premature fires
+  uniformly between the arming distance and the solution's run (`TorpedoPremature` +
+  `Explosion` at the torpedo, which still damages a ship close by). The depth error adds to
+  the set depth (so a G7e set at draught + 1.5 m passes under the magnetic range until
+  1942: the historical "running deep"). A circular runner (0.5 % per shot *(guess)*) turns
+  at its full rate from 75 m of run (`TorpedoCircling`) and can hit the boat that fired it
+  once armed. `WeaponsConfig::dud_chance` adds a flat dud chance on top (tests, mods).
+- *Wakes* (`weapons::wake`): `TorpedoParams::propulsion` from the designation (`G7a` steam,
+  `G7e`/`G7es` electric, `G7ut` turbine; data names; manual: steam highly visible, electric
+  essentially wakeless). `wake::sighted_torpedoes(state, ship)` lists the running steam or
+  turbine torpedoes a live ship (or surfaced boat) sees within `wake_range` = 1500 m
+  *(guess)* × (0.2 + 0.8 daylight) × (1 − H_s / 4 m), capped by the visibility, with the
+  closest approach, its time and a `threat` flag (passes within half the hull length +
+  30 m); `wake::comb_course` is the turn that combs the track. The AI's evasion is to call
+  them (not wired yet).
+
+**Open:** decoys and seeker search patterns;
 external reserve transfer
 (surfaced only); torpedo model path is the
 whole library `.dat` (`UnitClass::model`), the torpedo's root node name is the class name
@@ -654,7 +749,8 @@ limit (`max_turn_angle`) and the speed setting's range. No solution if the torpe
 catch the target; firing then goes along the bearing.
 
 **Settings and fire.** Depth dial 0–25 m (default 4 m: the data's default running depth;
-the torpedo runs at ≥ 3 m), speed setting, pistol I/M (stored; magnetic not simulated),
+the torpedo runs at ≥ 3 m), speed setting, pistol I/M (see Weapons, "Pistols and
+failures"),
 single tube or salvo (tube bit mask), spread 0–20° *(observed dial,
 `notes/observed/stations.md`)*, pattern dials (`PatternSettings`: straight run, leg,
 first-turn side, second gyro angle, pattern angle; commands `StraightRun`, `PatternLeg`,
@@ -678,8 +774,38 @@ bearing, what the lock gives at each realism setting, the default depth, pistol 
 dials, the salvo interval, whether the solution accounts for the tube offset and the
 gyro turn, and how a refused or impossible solution is shown.
 
-**Open:** notepad tools (stadimeter range, AOB tool, timed speed) that feed the TDC; the
-attack map's solution line and pattern preview; the input switch's manual mode UI.
+**Notepad** (`tdc::notepad`, pure; manual pp. 39–40): `masthead_angle(mast, range)`,
+`stadimeter_range(mast, α)` = mast / tan α, the reticle graduations (`reticle::
+PERISCOPE_LOW` 1°/5°, `PERISCOPE_HIGH` 0.25°/1.25°, `UZO` 0.2°) and `read_reticle` (an
+angle to a fraction of a mark), `Fix` (time, true bearing, range, own position) and
+`track_from_fixes` (speed and course from two timed fixes, own motion removed), `aob` /
+`course_from_aob` (the TDC's convention), `aob_matching_course` (manual: AOB = 180° −
+bearing on a parallel course). The game's notepad and stadimeter tool should call these
+(they replace its own copies in `periscope.rs` / `tdc_panel.rs`).
+
+**Attack plot** (`tdc::plot::attack_plot(state, boat)`, pure): the boat (position,
+heading, speed), the TDC's bearing line to the believed range, the believed target
+(position, course, speed, position at the hit), per firing tube (single, or the salvo's
+tubes with their fan offsets, `tdc::fan_offset`) the solution, validity and the torpedo's
+whole path as the simulation would run it with nothing in the way (gyro turn, straight
+run, FaT ladder or LuT zig-zag with the TDC's pattern dials: `torpedo_path`, points
+`PATH_SPACING` = 50 m apart), and the boat's running torpedoes with their path ahead (as
+sound torpedoes). The game draws it on the attack map (red solution line, pattern
+preview, target track).
+
+**Tests** (real data, `tests/real_tdc.rs`): the manual attack on the slice merchant
+(periscope depth; lock with bearing only; stadimeter fixes at 60 s and 120 s from the
+data's mast height read to 0.025°; speed/course from the fixes; AOB rounded to 5°, speed
+to 0.5 kn; fire tube 0 at 4 m, impact) hits on all three sets (stock: 2658 m / AOB 55° P /
+7.5 kn measured vs 2674 m / 53° P / 8.0 kn true); with errors uniform within range ±10 %,
+AOB ±10°, speed ±1 kn *(our band)* single shots hit 33/40 (stock), 23/40 (OAE, GWX: the
+mods' armed merchant zig-zags between the fixes, so the estimate is off already); dated
+failure rates per year with the data's G7a and G7e (impact, 4 m, 200 shots each): 26 %
+(1939), 34 % (1940-04), 16 % (1940-10), 12 % (1941), 6 % (1942), inside the history
+bands; the magnetic pistol at 8.5 m under a 7 m draught fails 100 % while torpedoes run
+1.8 m deep, 10–14 % after.
+
+**Open:** the input switch's manual mode UI; the attack map's target symbol.
 
 ## Damage
 
@@ -755,20 +881,52 @@ water in about 80 s).
 
 | Step | Rule |
 |------|------|
-| Hull | Displaced volume V = mass / 1.025 t/m³. Reserve buoyancy R = 0.12 V *(guess)*. Hit points 12 × (tonnes)^(2/3) (VIIC ≈ 1100) *(guess; `notes/history/asw.md`: the hull failed only within 3–6 m of a charge)*. Height 4.7 m *(historical: VIIC tower top above the waterline)*. Breach inflow 6 m³/s per 2000 charge *(guess)* into the compartments the opening overlaps; loss when the flooded volume reaches R. Not posed while alive (physics owns them). |
+| Hull | Displaced volume V = mass / 1.025 t/m³. Reserve buoyancy R = 0.12 V *(guess)*. Hit points 12 × (tonnes)^(2/3) (VIIC ≈ 1100) *(guess; `notes/history/asw.md`: the hull failed only within 3–6 m of a charge)*. Height 4.7 m *(historical: VIIC tower top above the waterline)*. Breach inflow 6 m³/s per 2000 charge at the hit's depth *(guess)* into the compartments the opening overlaps, kept as a breach the crew cannot seal (it scales with depth like leaks, "Damage control"); loss when the flooded volume reaches R. Not posed while alive (physics owns them). |
 | Heavy boat | A dived submarine's depth rate loses 0.5 m/s × (flooded / R) × main-tank flood state *(guess)*: it settles below an ordered depth (40 % of R: 1.9 m deeper at slow) and surfaces later (blowing the tanks carries the water while R lasts: 99 s vs 87 s from 40 m). |
-| Scripting | `set_system_health`, `add_leak`, `add_water`, `reserve_buoyancy` for scenario scripts and tests. |
+| Scripting | `set_system_health`, `set_equipment_health`, `set_compartment_damage`, `add_leak`, `add_breach`, `add_water`, `reserve_buoyancy` for scenario scripts and tests. |
 | Boat compartments | Submarines get the 8 compartments of `Zones.cfg` (stern torpedo room, electric motors, diesels, aft quarters, control room, radio room, forward quarters, bow torpedo room; `damage::BOAT_COMPARTMENTS`), equal length, capacity weighted by each zone's `Flotability` *(data)*. |
-| Shock (depth charges) | An `Explosion` with a `DepthChargeDetonated` at the same point hits a submarine as shock: charge × (1 + 0.5 × keel / max depth) *(guess: deeper hulls are more stressed)* with the normal falloff (full within 5 m of the hull box, × (5 / d)², nothing beyond the charge's explosion range). Damage adds to the hull; the nearest compartment takes the charge, its neighbours half. |
-| Leaks | A compartment taking ≥ 50 starts a leak of 0.2 m³/s per 1000 × √(keel / 50 m) *(guess)*, `Leak` event; the crew stops leaks with a 600 s time constant at Normal damage-control efficiency (see "Crew": local crew half as fast, none while silent) *(guess)*, `LeakStopped` when the inflow is below 10⁻⁵ m³/s. Bilge pumps (× pump health) remove 0.05 m³/s from the fullest intact compartment *(guess)*, plus the damage water the trim pumps put overboard submerged ("Physics"); both stop while rigged for silent running unless the crew pumps anyway (`physics::PhysicsState::pumps_anyway`). `pumping(id)`. |
+| Shock (depth charges) | An `Explosion` with a `DepthChargeDetonated` at the same point hits a submarine as shock: charge × (1 + 0.5 × keel / max depth) *(guess: deeper hulls are more stressed)* with the normal falloff (full within 5 m of the hull box, × (5 / d)², nothing beyond the charge's explosion range). Damage adds to the hull; the nearest compartment takes the charge, its neighbours half; the equipment in and over them takes the same. |
+| Shells | A shell below the waterline hits the compartment (and its equipment) with its charge and the bridge and guns over it with 0.1 of it; above the waterline the casing takes 0.1 and the bridge, guns and snorkel over it the full charge *(guess)*. Fire damages the compartment and the equipment inside. |
+| Leaks | A compartment taking ≥ 50 starts a leak of 0.2 m³/s per 1000 × √(keel / 50 m) at the hit *(guess)*, `Leak` event; leaks are kept as their 50 m rate and come in × √(keel / 50 m) at the boat's current depth (Torricelli). Sealing, pumping: "Damage control". `pumping(id)`. |
 | Compartments | Compartment damage ≥ 2.5 × its `Zones.cfg` hit points (200 → 500) destroys it: it floods in its `FloodingTime` (120 s) *(data)*, `CompartmentDestroyed` *(manual: a destroyed pressure-hull compartment loses the boat)*; the flooding exceeds the reserve buoyancy and the boat is lost. |
-| Systems | 12 boat systems (`damage::BoatSystem`: hydrophone, sonar, diesels, electric motors, batteries, pumps, bow and stern planes, rudder, propellers, bow and stern tubes) live in a compartment with their `Zones.cfg` hit points × 2.5 *(data × guess)*; their compartment's share damages them, `SystemDamaged { health }`. `system_health(id, system)` 0..1; hydrophone and sonar health scale their ranges. |
+| Equipment | Each boat carries the equipment of its `Basic.cfg` `[SUBMARINEn]` section (`damage::equipment`: slot, location, zone, `TimeRecovery`), with `Zones.cfg` hit points × 2.5 and `Destructible` *(data × guess)*; until the game loads it (`damage::load_equipment`, from `crew::load_player_crew`) a boat has the stock Type VII table (`BoatEquipment::type_vii`). Items in the pressure hull sit in their compartment; the bridge's (periscopes, antennas) and the flak's over the control room, the deck gun's and the snorkel over the forward quarters *(guess)*. An item at its hit points is destroyed if `Destructible` (tubes, rudders, deck gun; not repairable at sea), else not working. `EquipmentDamaged { slot, status, health }` on each status change (functional, damaged, not working ≤ 30 % health, destroyed; strings 556–559). |
+| Systems | 12 aggregate systems (`damage::BoatSystem`: hydrophone, sonar, diesels, electric motors, batteries, pumps, bow and stern planes, rudder, propellers, bow and stern tubes) read the mean working health of their items (an item at ≤ 30 % or destroyed counts 0; `equipment::system_of`); `SystemDamaged { health }` once per system hit. `system_health(id, system)` 0..1; hydrophone and sonar health scale their ranges. |
 | Crush depth | `crush_depth` = the class's max depth × (1 − 0.3 × hull damage share) *(guess)*. Below it the hull takes hit points × (excess / 30 m) per minute, `CrushDepth` every 10 s *(guess)*. |
 
 Boat numbers (`tests/asw.rs`, VIIC-sized stand-in at 60 m, one stock charge at hull depth):
 a charge 8 m off the centreline (4.9 m from the hull) breaks the hull; 15 m leaves 80 %
 integrity, 30 m 96 %, 45 m (beyond the 40 m range) nothing. A charge 4 m off destroys a
 compartment and the boat is lost after 35 s.
+
+### Damage control
+
+Module `damage::repair` (`src/crates/opensh-sim/src/damage/repair.rs`). Each tick for a live
+boat: the damage-control team's place, leak sealing, repairs, pumping, and their reports.
+The page's data is `PlayerView.damage` (`BoatDamageView`).
+
+| Step | Rule |
+|------|------|
+| Who works | The local crew of every location works at 0.5 × its compartment factor (1 without a crew) *(guess)*; the damage-control team (crew compartment 11) at its efficiency (`crew::efficiency(Repair)`) where it is. Nobody works while rigged for silent running (manual) unless the crew pumps anyway (`physics::PhysicsState::pumps_anyway`), outside the pressure hull while submerged, in a destroyed compartment or one ≥ 90 % flooded *(guess)*. |
+| The team's place | The player's order (`CrewCommand::Repair(Some(location))`) while work waits there; else the most urgent reachable place: leaks first, then structure beyond 30 % damage, then equipment beyond 30 % (or not working), then the rest by damage. `RepairTeamMoved`. Refusals: `Submerged` for the bridge, deck gun and flak under water (string 109), `NoCrewAvailable` without a live team member (string 504), `NotAccessible` for a place the boat lacks. `CrewCommand::Repair(None)` returns to automatic. |
+| Leaks first | A location with a leak only seals it: the leak decays with time constant 600 s / the best worker's rate (team or local) *(guess; Normal team: 0.1 m³/s sealed in 5526 s)*, `LeakStopped` below 10⁻⁵ m³/s. Breaches (torpedo and shell openings) are not sealed at sea. |
+| Repairs | Then the structure, then the most damaged item: damage falls at rate / (class × 1200 s × realism) of the hit points per second, class = the item's `TimeRecovery` (1–3, *data*) or 2 for structure *(guess)*, rate = the team, or the local crew when it is better and the damage is within 30 % ("clock damage till 30 %" in the page data, manual: the local crew handles minor damage, *Likely*). Realistic repair time (realism option, strings 2315/2345) × 3 *(guess)*. `CompartmentRepaired`, `EquipmentRepaired { slot }`. Destroyed items and compartments are not repaired at sea. |
+| Pumps | The bilge pumps deliver 0.05 m³/s × pump health / (1 + keel / 150 m) *(guess; history: the VIIC main ballast pump 80 m³/h at the surface, 30 m³/h against 105 m head, which this curve gives with 63 m; the milder guess keeps `tests/asw.rs`' silent boat savable)*, from the fullest intact compartment, plus the trim pumps' share ("Physics"). Stopped while silent unless the boat must pump. Blowing the tanks is physics'. |
+| Reports | `FloodingChanged { level }` when a compartment's flooding level rises (leaking, light ≥ 5 %, serious ≥ 30 %, critical ≥ 70 % *(guess)*; strings 570–574); `FloodingUncontrolled` when the inflow the crew cannot stop (breaches, destroyed compartments) exceeds what the pumps could remove at this depth (string 4518), again after it fell under 90 % of it. |
+
+Numbers (`tests/damage_control.rs`, VIIC-sized stand-in, Normal team): a stock charge 22 m off a
+boat at 60 m opens one leak that the team seals in 4450 s (the local crew alone 8880 s); a
+breach of 0.03 m³/s (at 50 m) is held by the pumps down to 67 m, at 30 m nothing stays, at
+120 m it is reported uncontrolled and the boat fills; two diesels at half health take
+2 × 0.5 × 3 × 1200 s = 1 h (realistic 3 h), at 80 % 24 min. History has repairs at sea from
+hours (re-welding a seam, 3–4 h) to two days (tanks) and dock work for batteries and
+structure (`notes/history/uboat-damage-and-losses.md`); the original's times are still to be
+observed.
+
+Gaps: Type II and XXI keep the eight-compartment hull of `Zones.cfg` (the damage page has
+seven locations for Types II and XXI); the bridge, deck gun and flak are locations only for their
+equipment; blowing tanks and the compressor's health are not linked; the dead/wounded team
+refusals (strings 409/410) are not modelled; per-variant sensors (`Nb` in the page data) are
+not chosen.
 
 **Damage zones later:** `Hull` and the compartment vector are the seam. The `.zon` boxes
 (`Boxes[].Type` = `Zones.cfg` zone id, `notes/formats/zon.md`) become the compartments: each
@@ -1014,8 +1172,9 @@ the player and dead units.
 | End | `Hold` (default: keep course and speed), `Stop` (telegraph stop), `Loop` (back to waypoint 0). No waypoints = hold the spawn heading at the initial speed. |
 | Zig-zag | `Route::zigzag`: legs of (course offset, seconds) cycled from the route's first tick; `ZigZag::standard()` is ±30° for 4 minutes each. For merchant evasion later. |
 
-Escorts hunting a submarine are taken over by `asw` (next section): the helmsman is
-suspended while `asw.controls(id)` and resumes its route on return to patrol.
+Escorts hunting a submarine are taken over by `asw` ("Escorts and depth charges"), and
+members of a convoy by `convoy` ("Convoys"): the helmsman is suspended while
+`asw.controls(id)` or `convoy.steers(id)` and resumes its route afterwards.
 
 Tests: `tests/ai.rs` (stand-in kinematics for the helmsman alone, plus runs through the real
 tick including the slice merchant crossing the bow) and `tests/mission.rs` (synthetic
@@ -1167,18 +1326,44 @@ types the generic sets, 2 racks and 2 K-guns *(guess)*. `AswConfig::load(vfs)`: 
 
 | Step | Rule |
 |------|------|
-| Modes | `Patrol` (route, sonar off) → `Investigate` (run to a datum at 10 kt, slow to 5 kt within 800 m, sonar on) → `Search` (star legs through the datum to a circle of 800 m + 1 m/s, 135° apart, 5 kt) → `Attack`. Back to patrol after the lost contact time without a fix. Every step a *guess* unless marked. |
-| Triggers | A fresh fix (≤ 5 s): visual or sonar → Attack (if armed), hydrophone → Investigate; a torpedo hit on own side within 5 km → Investigate at the hit. |
-| Fixes | Best of sonar (exact), visual (exact), hydrophone (bearing exact, range × 0.6..1.4, redrawn every 30 s). |
-| Depth | Set from the range at which the sonar lost the boat under its beam (< 800 m): r × tan 10° + own keel; else the charges' default depth *(data: 25 m)*. |
-| Attack | Approach at 15 kt *(historical)* (≤ 0.8 × max) to the lead point (boat's velocity × time to go); release when the aim is half a pattern length astern; pattern = 10 charges *(historical: 9 or 10)*, racks alternate one every 3 s off the stern, each thrower fires once mid-pattern at its middle throw range (stock 75 m) to its side; every second charge 15 m deeper. `DepthChargesInWater { escort, count }` at release. Then open out to 800 m and re-attack if the fix is ≤ 120 s old, else search from the dead-reckoned datum. Out of charges → search. |
+| Modes | `Patrol` (route or convoy station; sonar off, or sweeping on a convoy screen) → `Investigate` (run to a datum at 10 kt; within 800 m hold off 1000 ± 300 m bow on at 5 kt for 300 s, then close it; sonar on) → `Search` (alone: star legs through the datum to a circle of 800 m + 1 m/s, 135° apart; with a partner: a box round the datum, the partner on the opposite corner; 5 kt) → `Attack`; `Direct` (holding the contact at 1000 m for a partner's creeping attack). Every step a *guess* unless marked. |
+| Triggers | A fresh fix (≤ 5 s), acted on after the crew's reaction delay: visual, radar or sonar → Attack (if armed), hydrophone → Investigate; a torpedo hit on own side within 5 km → Investigate at the hit; a partner's call → Investigate at its datum. |
+| Fixes | Best of sonar (exact), visual and radar (exact), hydrophone (bearing exact, range × 0.6..1.4, redrawn every 30 s); a partner's fix when better (voice radio). |
+| Radar | Ships with a dated `.sns` `R` link (`Type271`, `Type286`, `TypeSG` ...: `AI_Sensors.dat` `Type` 1 `MaxRange`, `MinSurface` *(data)*) sweep once a second: a surfaced boat (echo length × 2.5 m) or a periscope head (0.1 m²) within `air::radar_range` and the radar horizon 4120 m × (√aerial + √target), aerial 0.8 × mast *(guess)*; detection time 5 s × (1 + r / range), track dropped 30 s after the last echo *(guesses, as the aircraft's)*. |
+| Depth | Set from the range at which the sonar lost the boat under its beam (< 800 m): r × tan 10° + own keel; else the charges' default depth *(data: 25 m)*; ± the crew's depth error. |
+| Attack | Approach at 15 kt *(historical)* (≤ 0.8 × max) to the lead point (boat's velocity × time to go) plus the crew's aim error; release when the aim is half a pattern length astern; pattern = the doctrine's 6 or 10 charges, racks alternate one every 3 s off the stern, each thrower fires once mid-pattern at its middle throw range (stock 75 m) to its side; every second charge 15 m deeper. `DepthChargesInWater { escort, count }` at release. Then open out to 800 m and re-attack if the fix is ≤ 120 s old, else search from the dead-reckoned datum. An approach without a release for 600 s runs out and comes in again (no escort circles a datum). Out of charges → search. |
+| Creeping attack | Doctrine from June 1943, with a partner: the escort holding its own sonar fix becomes `Direct` (holds 1000 m off, slow, pinging); the partner attacks with its sonar off at 5 kt *(historical: [SON] about 5 kt)* on the director's fix, a pattern of 2 × the doctrine's charges spaced 25 m *(guesses)*. When the partner is done the director attacks itself. |
+| Hedgehog | Fits with `Hhog` (`guns.sim` `wpn_Hedgehog` *(data)*: 10 salvos, `max_range` 172 m, ring `diameter` 61 m, reload 180 s; bomb `DC_X_H`: 7.3 m/s, contact only, range 30 m, impulse 1000). Used instead of a pattern when loaded and the sonar fix is ≤ 20 s old *(guess)*: approach at ≤ 10 kt *(guess)*, fire when the lead point is at the throw range within 20° of the bow; 24 bombs *(historical [HH])* land on the ring; `HedgehogFired { escort, position, count }`. Bombs sink and explode only on a hull (box length × beam, −8..+3 m about the boat's reference *(guess)*), else vanish below 400 m without a sound (manual: no blind zone from misses). |
+| Coordination | From 1941 *(doctrine)* an escort that starts a hunt calls the nearest free escort of its side within 12 km *(guess)*: `EscortCalled { escort, by }`; in a convoy only while hunters ≤ the doctrine's share of its escorts (⅓, from 1943 ½; at least 1). Partners share their best fix. |
+| Give up | After `Lost contact time` *(data: 15 min)* × doctrine persistence (1 / 2 / 4) × crew (0.5 + 0.5 × skill) without a fix; a convoy escort also when farther than the doctrine's leash (6 / 12 / 25 km) from its station without a fresh contact. `EscortGaveUp { escort }`; the convoy (or the helmsman) brings it back. |
+| Star shells | At night (daylight < 0.3 *(guess)*) a hunting escort fires one star shell a minute *(guess)* over its datum within 6000 m (`Sim.cfg [AI Cannons] Max fire range` *(data)*) while its guns carry `SS` rounds *(data)*; under the Raspberry doctrine (Feb 1942 - May 1943, [WATU]) the escorts of a torpedoed ship's convoy on patrol fire one 1500 m outward. `StarShell { escort, position }`; `AswState::illumination` lights targets within 1500 m for 60 s, taking up to 70 % of the darkness away *(guesses)*; the visual sensors use it like a fire's glow. |
+| Crew | `CrewRating` 0..4 → skill 0.2 / 0.35 / 0.5 / 0.7 / 1 (the data's five-step rating table of `CrewAI.cfg`, there for air bases; *guess* of use): reaction delay 60 s × (1 − skill), aim error 20 m + 150 m × (1 − skill), depth error ± 30 m × (1 − skill), search time × (0.5 + 0.5 × skill) *(guesses)*. `asw::set_crew_rating` (the mission loader calls it). |
 | Charges | `launch` sets the depth ± the charge's precision *(data: ± 5 m)*, min 2 m; `DepthChargeLaunched`. They sink at the fall speed *(data: 3 m/s)* and detonate at their depth (or on the bottom later): `Explosion` (impulse *(data: 1000)*, `DepthChargeDetonated { position, strength, range }`), acoustic disturbance. Damage: see Damage, shock. |
 | Ramming | A surfaced boat with a fresh fix within 4 km *(guess)*: the escort steers for the boat's position one closing time ahead at its maximum speed, in every mode but patrol (`notes/manual/enemy-threats.md`: surfaced boats face ramming). Merchants do not ram yet. |
-| Hedgehog | Not modelled (contact-fused, `Hhog` fits are skipped with a debug log). |
 | Randomness | Precision and hydrophone range draws from `SimState::seed` (`damage::unit_random`). |
 
-Outputs: `asw.escort(id)` → `EscortView { mode, target, datum, depth, attacks, laying }`,
-`asw.ammo(id)`, `asw.views()` (charges for rendering, also `Snapshot::depth_charges`).
+Doctrine (`asw::Doctrine::for_date`, from `AswState::date` = the `equip` date; history in
+`notes/history/convoy-escort-practice.md`, `asw.md`):
+
+| | to 1940 | 1941 | 1942 | from Jan 1943 | from Jun 1943 |
+|-|-|-|-|-|-|
+| Pattern | 6 | 6 | 10 | 10 | 10 | 
+| Call a partner | no | yes | yes | yes | yes |
+| Creeping attack | no | no | no | no | yes |
+| Search persistence | 1 | 2 | 2 | 4 | 4 |
+| Leash from station | 6 km | 12 km | 12 km | 25 km | 25 km |
+| Raspberry | no | no | from 23 Feb | to 31 May | no |
+
+Pattern sizes *historical* ([DC] six to ten, K-guns standard from 1942; [D] 9 or 10); the
+other dates follow the history notes (escort groups 1940-41 [EG], support groups and long
+hunts from 1943 [BOA], Walker's group [FJW]), their values are *guesses*. The equipment
+(sets, radar, hedgehog) is dated by the data's fits.
+
+Outputs: `asw.escort(id)` → `EscortView { mode, target, datum, depth, attacks,
+hedgehog_salvos, laying, partner, creeping, radar, skill }`, `asw.ammo(id)`, `asw.views()`
+(charges for rendering with `contact` for hedgehog bombs, also `Snapshot::depth_charges`),
+`asw.flares()` and `asw.illumination(position, tick)` (star shells for rendering and the
+sensors), `asw.doctrine()`.
 
 `slice_escort_scenario(vfs, seed)` = the slice scenario plus a corvette (`COFlower`, stock
 fit on 1941-06-01: `Type123P`, `Type128A`, 2 K-guns, 2 racks; stand-in without data)
@@ -1194,7 +1379,60 @@ rams it after 301 s at 16 kt closing: the boat breaks (integrity 0), the escort 
 
 To measure in the original: escort reaction to a hydrophone contact, attack speed, pattern
 count and spacing, how depth settings follow the boat's depth, how long escorts search,
-whether and from which range escorts and merchants ram.
+whether and from which range escorts and merchants ram; whether escorts work in pairs,
+fire star shells or hedgehogs, and how crew ratings show. Not modelled: thermal layers (the
+stock data has none; OAE's extra tuning file describes them), HF/DF, escort carriers'
+aircraft working with the escorts.
+
+## Convoys
+
+Module `convoy` (`src/crates/opensh-sim/src/convoy.rs`), state `state.convoy`. Every
+mission or campaign group whose members follow the command unit (members without their
+own waypoints, ships only, at least two) is formed by the mission loader
+(`convoy::form(state, ids, leader, date)`): each member's station is its start offset
+from the command unit in that unit's heading frame (metres to starboard and ahead). The
+campaign lays the stations out from the data (`ColumnsNo`, `Spacing`; `documentation/
+campaign.md`, "Formation"). Constants `ConvoyConfig` (all *guesses* unless marked).
+
+| Step | Rule |
+|------|------|
+| Guide | A point that runs the command unit's route (waypoints, speeds, jumps rolled as the helmsman's, end) at the speed of advance: the leg speed, at most the slowest ship's flank speed at forming − 1 kt *(historical: convoys made good less than nominal)*, slowed while the merchants lag (× (1 − mean lag / 3 km), ≥ 0.3). |
+| Course changes | The formation axis wheels to the next leg at the rate that leaves the outermost merchant ≤ 1.5 kt extra speed. |
+| Zig-zag | Convoys of 12 kt or more *(historical: useless below about 12 kt, [ASW])* zig-zag together: ±25° legs of 10 min with 5 min on the base course between *(guess)*; the formation keeps its axis and the guide moves along the leg (speed of advance × cos of the leg). |
+| Station keeping | Every member steers the guide's velocity + its station error / 180 s (≤ 2 kt; escorts 4 kt); farther than 2.5 km it runs straight for the station's lead point at full speed (escorts 95 %). |
+| Screen | Escorts (members with launchers or a sonar) weave about their station course: legs of 210 s *(historical: 15-17 changes in a ~57 min plan, [ASW])* at ±θ with cos θ = wanted speed / weave speed; weave speed = wanted + 2 kt, at least 12 kt *(historical [ASW])*, at most 90 % of flank, legs never wider than 60°. Their sonar sweeps on station *(historical [CWA])*. A hunting escort is the escort AI's (`asw`); back on patrol it rejoins. |
+| Stragglers | A merchant more than 1.5 km behind its station that has not won back a tenth of it in 10 min leaves: `ConvoyStraggler { convoy, unit }`, its helmsman takes the rest of the route shifted by its station. |
+| Emergency turn | A torpedo hit on a member turns the convoy together 45° away from the side hit (starboard half → port) for 30 min: `ConvoyEmergencyTurn { convoy, offset }`; further hits extend it. |
+| Scatter | A hostile surface warship held by a member within 15 km *(historical: HX 84 1940, PQ 17 1942 scattered from surface raiders)*, or no escort left and 3 hits within an hour: `ConvoyScattered { convoy }`; merchants fan out −80..+80° about the base course by column at flank speed, escorts follow the route. |
+
+API: `convoy.steers(id)`, `convoy_of(id)`, `member_state(id)` (`OnStation`, `Straggling`,
+`Scattered`, `Lost`), `station_position(id)`, `members(convoy)`, `views()`/`view(convoy)` →
+`ConvoyView { position, course, heading, speed, reaction (Steady / EmergencyTurn /
+Scattered), zigzag, on_station (merchants, escorts), stragglers, hits }`.
+
+Tests `tests/convoy.rs`: a 9-ship convoy in 3 columns (900 m, rows 450 m) at 8 kt with 4
+escorts wheels 90° to the east over 2.5 h without a collision, worst merchant station
+error 184 m (escorts within their weave, < 500 m); a 13 kt convoy zig-zags ±25°; a hit on
+the starboard column turns the convoy to about 315° and back after 30 min; a merchant whose
+speed falls to 4 kt straggles; a surface raider at 9 km scatters the convoy (headings fan
+over more than 100°); a 1940 screen escort finds a boat ahead, hunts it, gives up when the
+boat goes deep and silent and is back on station; a 1943 escort calls a partner; a
+hedgehog salvo on a boat 30 m deep explodes only on its hull (2 of 24); star shells at night.
+`stress_convoy_40_ships` (`--ignored`, release): 32 merchants + 8 escorts, 1 h: 235 µs per
+tick (≈ 210 × real time) for the whole simulation, all on station, no collision.
+
+Real data (`opensh-campaign/tests/real_convoy.rs`, group `real_convoy`, `--ignored`,
+release, `OPENSH_CONVOY_SEEDS`, default 6): the largest North Atlantic campaign convoy of
+September 1940 (21 merchants, 4 escorts, 7 kt) and of May 1943 (21 + 7, 8.5 kt) with
+their dated fits, crew rating 3, against a Type VIIC waiting at periscope depth 5-9 km
+ahead and 0.6-2.4 km off the track; it fires a four-torpedo fan inside 1200 m, then goes
+to 120 m, silent, abeam; 3 h. Four seeds each: 1940 detected 25 %, attacked 0 %, sunk 0 %,
+escaped 100 %, 2.5 hits per run; 1943 detected 50 %, attacked 25 %, sunk 25 %, escaped
+75 %, 2.0 hits. No escort is left more than 40 km off its station. History: in 1940 boats
+attacking convoys were rarely caught (few escorts, no radar, short hunts); by spring 1943
+escorts held contacts for hours and losses per attack rose sharply ([BOA]). The model
+shows the direction; the escape rate against a deep, silent boat is high in both years
+because the stock sonar rarely regains a 120 m boat after it goes quiet.
 
 ## Collisions
 
@@ -1265,7 +1503,7 @@ a crew; a factor of 0 means the system does not work). Together with the boat sy
 | `BowReload` / `SternReload` | Reload work (the data's seconds) runs down at efficiency × bow/stern tube health per second; 0 stops the reload (`TubeView::reload_stopped`). `TubeReloaded` when done. |
 | `Lookouts` (bridge surfaced, command room submerged) | Effective visual range × efficiency. |
 | `Hydrophone` (radio room) | Hydrophone and sonar ranges × efficiency × set health (clamped to 1). |
-| `Repair` (damage-control team) | Leak stopping rate = max(team efficiency, `LOCAL_REPAIR` 0.5: the crew present repairs on its own, manual) / 600 s; 0 while rigged for silent running (manual). `LeakStopped` when a leak ends. While leaks run the team counts as working (fatigue). |
+| `Repair` (damage-control team) | The team's working rate where it is ("Damage control": sealing, repairs; the local crews at 0.5 × their factor on their own, manual); 0 while rigged for silent running (manual). `CrewCommand::Repair(Option<Compartment>)` sends it (handled by `damage::repair::assign`). While it seals or repairs the team counts as working (fatigue). |
 
 Start crews (`real_missions_slice_wired`, slice Type VIIC, tier 3): stock every system High
 (1.25) except the empty damage-control team; OAE torpedo rooms below Minimal (the roster keeps

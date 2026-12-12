@@ -32,6 +32,12 @@ Notes from observation go in `notes/` with provenance "observed in original (YYY
 "user observation (YYYY-MM-DD)". Screenshots used as references are stored outside the repo
 unless the user agrees to commit them.
 
+Observations by an agent playing the original stock game (cited only as "observed by an
+agent playing the original stock game (YYYY-MM-DD)") are the reference for timings and
+behaviour: fit the simulation to them, and never explain a measured time away (as screenshot
+spacing, say) or let a guess, a historical value or a recollection override it. Where they
+are silent, the usual precedence applies.
+
 Screenshot workflow: `cp` the screenshots out of `$OPENSH_GAME` into a temporary folder (the
 scratchpad or `tools/local/analysis/`; scripts may not read protected paths directly),
 convert them to **JPG** (~90, with the `tools/local/venv` Python) into the gitignored

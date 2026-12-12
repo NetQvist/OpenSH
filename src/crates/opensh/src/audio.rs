@@ -3,13 +3,14 @@
 //! at the camera, keeps looping voices on the units (engines, propellers, wakes, running
 //! torpedoes, sinking ships), plays one-shots for simulation events ([`crate::sound_map`]),
 //! the diving and surfacing sounds, hull creaks by depth (`opensh_audio::creaks`), ambience
-//! beds by place and weather, the officers' voice lines ([`crate::voice`]) and the music
+//! beds by place and weather, the crew's spoken reports ([`crate::speech`], queued by
+//! `opensh_audio::speaker`) and the music
 //! (`opensh_audio::music`, situation from [`crate::music`]).
 //!
 //! Timers run on simulation time (deterministic headless runs); voice lines on the audio
 //! clock. Randomness comes from one seeded generator.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,9 +19,10 @@ use glam::{DVec3, Vec3};
 use opensh_audio::creaks::{Creak, CreakConfig, CreakSounds, HullCreaks, HullState};
 use opensh_audio::music::{MusicPlayer, Situation};
 use opensh_audio::pcm::{PcmBuffer, encode_wav};
+use opensh_audio::speaker::{SpeechPlayer, SpeechSettings};
 use opensh_audio::{
-    Audio, Bus, Listener, Mixer, MixerSettings, PlayParams, SoundBank, SoundFiles, SpeechIndex,
-    VoiceId,
+    Audio, Bus, Listener, MessageTable, Mixer, MixerSettings, PlayParams, SoundBank, SoundFiles,
+    SpeechIndex, VoiceId,
 };
 use opensh_formats::music::MusicConfig;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, Tick, UnitId, UnitKind};
@@ -29,13 +31,11 @@ use opensh_vfs::Vfs;
 use crate::interp::UnitPose;
 use crate::music::MusicDirector;
 use crate::sound_map::{self, CueContext, DiveState};
+use crate::speech::{self, Mood, Report, VoiceCast};
 use crate::unit_sounds::{self, ChannelGains, Listening, LoopKind, UnitSounds};
-use crate::voice::{self, Mood, Report};
 
-/// Seconds a voice line may wait in the queue before it is dropped (audio clock).
-const VOICE_STALE: f64 = 12.0;
-/// Voice lines waiting at most.
-const VOICE_QUEUE: usize = 3;
+/// The speech folders by voice language: English, German (`Cfg/Localization.cfg`).
+const SPEECH_FOLDERS: [&str; 2] = ["data/Sound/Speech_En", "data/Sound/Speech"];
 /// An alarm (depth charges, damage) keeps the officers pressed for this long (sim seconds).
 const PRESSED_SECONDS: f64 = 60.0;
 /// Reference speed for ship engine and propeller curves (m/s; *our choice*, the snapshot has
@@ -254,8 +254,11 @@ pub struct GameAudio {
     director: MusicDirector,
     muted: bool,
     sinking: Vec<Sinking>,
-    voice_queue: VecDeque<(f64, Vec<String>)>,
-    voice_busy_until: f64,
+    /// The crew message table (priorities and timeouts of the reports).
+    speech_messages: MessageTable,
+    /// Voice set per officer.
+    cast: VoiceCast,
+    speaker: SpeechPlayer,
     last_alarm: Option<f64>,
     /// Simulation time of the last interior damage sound.
     last_damage: Option<f64>,
@@ -284,6 +287,23 @@ fn next_random(state: &mut u64) -> u64 {
     x ^= x >> 27;
     *state = x;
     x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+/// The voice lines of one language folder (German or English), the other if it is missing.
+fn speech_index(bank: &SoundBank, german: bool) -> SpeechIndex {
+    let order = if german {
+        [SPEECH_FOLDERS[1], SPEECH_FOLDERS[0]]
+    } else {
+        SPEECH_FOLDERS
+    };
+    order
+        .iter()
+        .map(|dir| {
+            let paths = bank.list_files(dir);
+            SpeechIndex::build(dir, paths.iter().map(String::as_str))
+        })
+        .find(|i| !i.is_empty())
+        .unwrap_or_default()
 }
 
 fn to_f32(v: DVec3) -> Vec3 {
@@ -345,14 +365,8 @@ impl GameAudio {
             }
         };
         audio.set_seed(seed ^ 0x5EED_A0D1);
-        let speech = ["data/Sound/Speech_En", "data/Sound/Speech"]
-            .iter()
-            .map(|dir| {
-                let paths = bank.list_files(dir);
-                SpeechIndex::build(dir, paths.iter().map(String::as_str))
-            })
-            .find(|i| !i.is_empty())
-            .unwrap_or_default();
+        let speech = speech_index(&bank, false);
+        let speech_messages = MessageTable::load(files.as_ref());
         let creak_sounds = CreakSounds::from_bank(&bank);
         // Music volume 0: no music at all (its streams decode on threads, so an offline
         // mix with music is not sample-exact between runs). A device keeps the player:
@@ -361,10 +375,11 @@ impl GameAudio {
             .then(|| load_music(&bank, seed))
             .flatten();
         tracing::info!(
-            "sound: {} table records, {} voice lines in {} sets, {} creak levels, {} music situations, opened in {:.0?}",
+            "sound: {} table records, {} voice lines in {} sets, {} crew messages, {} creak levels, {} music situations, opened in {:.0?}",
             bank.defs().len(),
             speech.len(),
             speech.sets().len(),
+            speech_messages.len(),
             creak_sounds.files.iter().flatten().count(),
             music.as_ref().map_or(0, |m| m.config().states.len()),
             start.elapsed()
@@ -399,8 +414,9 @@ impl GameAudio {
             director: MusicDirector::default(),
             muted: false,
             sinking: Vec::new(),
-            voice_queue: VecDeque::new(),
-            voice_busy_until: 0.0,
+            speech_messages,
+            cast: VoiceCast::default(),
+            speaker: SpeechPlayer::new(SpeechSettings::default()),
             last_alarm: None,
             last_damage: None,
             clock: 0.0,
@@ -624,13 +640,28 @@ impl GameAudio {
         }
     }
 
+    /// The voice language: German (`Speech`) or English (`Speech_En`, the default); falls
+    /// back to the other when the data lacks the folder (OAE has German only).
+    pub fn set_voice_language(&mut self, german: bool) {
+        self.speech = speech_index(self.audio.bank(), german);
+    }
+
+    /// The voice set of each officer.
+    pub fn set_voice_cast(&mut self, cast: VoiceCast) {
+        self.cast = cast;
+    }
+
     /// Queues the officers' voice lines for reports (from
-    /// [`crate::events::EventLog::take_spoken`]).
+    /// [`crate::events::EventLog::take_spoken`]): mood from the situation, priority and
+    /// timeout from the crew message table, the intercom for officers in another
+    /// compartment.
     pub fn speak(&mut self, reports: &[(Tick, Report)], snap: &Snapshot) {
         if self.paused || self.speech.is_empty() {
             return;
         }
         let silent = snap.player.as_ref().is_some_and(|p| p.silent_running);
+        let surfaced = snap.player.as_ref().is_none_or(|p| p.surfaced);
+        let listening = self.listening.unwrap_or(Listening::Interior);
         for (tick, r) in reports {
             let pressed = r.is_alarm()
                 || self
@@ -643,48 +674,21 @@ impl GameAudio {
             } else {
                 Mood::Calm
             };
-            let Some(files) =
-                voice::utterance(r).and_then(|u| voice::resolve(&self.speech, &u, mood))
-            else {
+            let Some(role) = r.role() else {
                 continue;
             };
-            if self.voice_queue.len() == VOICE_QUEUE {
-                self.voice_queue.pop_front();
-            }
-            self.voice_queue.push_back((self.clock, files));
-        }
-    }
-
-    /// Starts the next queued voice line when the officer has finished the last one; its
-    /// parts are scheduled back to back with start delays.
-    fn update_voice(&mut self) {
-        if self.clock < self.voice_busy_until {
-            return;
-        }
-        let quiet = self.compression > 8;
-        while let Some((queued, files)) = self.voice_queue.pop_front() {
-            if self.clock - queued > VOICE_STALE || (quiet && !self.voice_queue.is_empty()) {
+            let channel = speech::channel(role, listening, surfaced);
+            let Some(request) = r.request(
+                &self.speech,
+                &self.speech_messages,
+                &self.cast,
+                mood,
+                channel,
+            ) else {
                 continue;
-            }
-            tracing::debug!(t = self.time, "voice {files:?}");
-            let mut offset = 0.0f32;
-            for f in &files {
-                let Ok(buffer) = self.audio.bank().file_buffer(f) else {
-                    continue;
-                };
-                let params = PlayParams {
-                    delay: Some(offset),
-                    exterior: Some(false),
-                    ..PlayParams::default()
-                };
-                if let Err(e) = self.audio.play_file(f, Bus::Speech, params) {
-                    tracing::debug!("voice line {f}: {e}");
-                }
-                offset += buffer.duration() as f32;
-            }
-            // A short breath between lines.
-            self.voice_busy_until = self.clock + f64::from(offset) + 0.4;
-            return;
+            };
+            tracing::debug!(t = self.time, "voice {:?}", request.files);
+            self.speaker.say(request);
         }
     }
 
@@ -822,7 +826,7 @@ impl GameAudio {
         self.update_sinking(frame);
         self.update_beds(ears.listening);
         self.update_boat_state(frame);
-        self.update_voice();
+        self.speaker.update(&mut self.audio, f64::from(dt.max(0.0)));
         self.audio.update(dt);
         self.update_music(frame, dt);
     }
@@ -857,8 +861,7 @@ impl GameAudio {
         for s in &mut self.sinking {
             s.voice = None;
         }
-        self.voice_queue.clear();
-        self.voice_busy_until = 0.0;
+        self.speaker.stop_all(&mut self.audio, fade);
     }
 
     fn update_units(&mut self, frame: &AudioFrame) {

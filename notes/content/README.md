@@ -35,5 +35,6 @@ provenance and checks.
 | `rules-boats.md` | Boat types, prices, torpedoes, towers, guns, equipment upgrades. |
 | `rules-flotillas.md` | Flotillas, bases, start boats, patrol grids, torpedo supply. |
 | `rules-damage-zones.md` | Damage zone table. |
+| `damage-page.md` | Damage page cfgs, art states, layout items, strings, boat equipment table. |
 | `rules-commands.md` | Command table and default key bindings. |
 | `rules-misc.md` | Voice messages, ace scoreboard, localisation, mod tuning file, environment. |

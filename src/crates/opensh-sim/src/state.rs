@@ -220,6 +220,8 @@ pub struct SimState {
     pub guns: guns::GunState,
     /// Fires, cargo explosions and burning oil (`fire`).
     pub fire: fire::FireState,
+    /// Convoys and formations: stations, zig-zags, reactions (`convoy`).
+    pub convoy: crate::convoy::ConvoyState,
 }
 
 impl SimState {

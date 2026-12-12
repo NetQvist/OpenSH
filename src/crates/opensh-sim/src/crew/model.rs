@@ -300,6 +300,8 @@ impl Crew {
                 self.recompute();
                 Ok(())
             }
+            // Handled by `crew::apply_command` (damage control); nothing to do on the crew.
+            CrewCommand::Repair(_) => Ok(()),
         }
     }
 

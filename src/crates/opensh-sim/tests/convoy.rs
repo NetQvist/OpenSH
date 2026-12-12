@@ -1,0 +1,583 @@
+//! Convoys (`convoy`) and the escort AI against a boat (`asw`): formation keeping through
+//! a turn, zig-zag, emergency turn, straggler, scatter, an escort's hunt and return,
+//! hedgehog and star shells; synthetic classes, no data. The 40-ship timing is the
+//! `stress_convoy_*` test (`--ignored`).
+
+use glam::DVec3;
+use opensh_sim::ai::{Route, Waypoint};
+use opensh_sim::asw::{self, AswFit, EscortMode, Launcher};
+use opensh_sim::convoy::{self, ConvoyId, MemberState, Reaction};
+use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
+use opensh_sim::sensors::acoustic::AcousticSet;
+use opensh_sim::state::ClassParams;
+use opensh_sim::{
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
+};
+
+const HP: f64 = 745.7;
+
+fn cargo(max_kn: f64) -> UnitClass {
+    UnitClass {
+        name: format!("cargo{max_kn}"),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            unit_type: 102,
+            hull: HullDims {
+                length: 130.0,
+                beam: 17.0,
+                draught: 8.0,
+            },
+            mass: 12_000.0e3,
+            propulsion: Propulsion {
+                max_speed: max_kn * KNOT,
+                power: 3000.0 * HP,
+                rpm: 90.0,
+            },
+            ..ShipParams::default()
+        }),
+    }
+}
+
+fn raider() -> UnitClass {
+    let mut c = cargo(30.0);
+    c.name = "cruiser".into();
+    if let ClassParams::Ship(p) = &mut c.params {
+        p.unit_type = 7;
+        p.mast = Some(35.0);
+    }
+    c
+}
+
+fn boat_class() -> UnitClass {
+    UnitClass {
+        name: "boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(SubmarineParams {
+            ship: ShipParams {
+                hull: HullDims {
+                    length: 67.1,
+                    beam: 6.2,
+                    draught: 4.8,
+                },
+                mass: 761.0e3,
+                propulsion: Propulsion {
+                    max_speed: 17.0 * KNOT,
+                    ..Propulsion::default()
+                },
+                ..ShipParams::default()
+            },
+            electric: Propulsion {
+                max_speed: 7.6 * KNOT,
+                ..Propulsion::default()
+            },
+            submerged_mass: 865.0e3,
+            ..SubmarineParams::default()
+        }),
+    }
+}
+
+struct Convoy {
+    state: SimState,
+    id: ConvoyId,
+    merchants: Vec<UnitId>,
+    escorts: Vec<UnitId>,
+    events: Vec<SimEvent>,
+}
+
+/// `rows × cols` merchants (`spacing` between columns, half between rows) heading north
+/// at `speed_kn`, escorts on a ring 2.5 km outside, the route north 20 km, then east.
+fn convoy(cols: usize, rows: usize, escorts: usize, speed_kn: f64, date: u32, seed: u64) -> Convoy {
+    let mut state = SimState::new(seed);
+    let m = state.add_class(cargo(11.0));
+    let e = state.add_class(asw::stand_in_escort_class());
+    let spacing = 900.0;
+    let speed = speed_kn * KNOT;
+    let mut stations = Vec::new();
+    for r in 0..rows {
+        for c in 0..cols {
+            let x = (c as f64 - (cols - 1) as f64 / 2.0) * spacing;
+            let y = ((rows - 1) as f64 / 2.0 - r as f64) * spacing / 2.0;
+            stations.push((m, DVec3::new(x, 0.0, -y)));
+        }
+    }
+    let (hw, hl) = (
+        (cols - 1) as f64 * spacing / 2.0,
+        (rows - 1) as f64 * spacing / 4.0,
+    );
+    for k in 0..escorts {
+        let a = std::f64::consts::TAU * k as f64 / escorts as f64;
+        stations.push((
+            e,
+            DVec3::new((hw + 2500.0) * a.sin(), 0.0, -(hl + 2500.0) * a.cos()),
+        ));
+    }
+    let mut ids = Vec::new();
+    for (class, p) in stations {
+        ids.push(state.spawn(
+            "ship",
+            UnitKind::Ship,
+            Side::Allies,
+            class,
+            false,
+            Body {
+                position: p,
+                speed,
+                ..Body::default()
+            },
+        ));
+    }
+    let leader = ids[0];
+    let lp = state.bodies[leader.index()].position;
+    let route = Route::new(
+        vec![
+            Waypoint::new(lp + DVec3::new(0.0, 0.0, -20_000.0), speed),
+            Waypoint::new(lp + DVec3::new(60_000.0, 0.0, -20_000.0), speed),
+        ],
+        speed,
+    );
+    for &id in &ids {
+        state.ai.set_route(id, route.clone());
+    }
+    state.asw.date = date;
+    let cid = convoy::form(&mut state, &ids, leader, date).expect("formed");
+    let n = cols * rows;
+    Convoy {
+        state,
+        id: cid,
+        merchants: ids[..n].to_vec(),
+        escorts: ids[n..].to_vec(),
+        events: Vec::new(),
+    }
+}
+
+impl Convoy {
+    fn run(&mut self, seconds: f64, mut each: impl FnMut(&SimState)) {
+        for _ in 0..(seconds * 20.0).round() as u64 {
+            step(&mut self.state, &[], &mut self.events);
+            if self.state.tick.0.is_multiple_of(200) {
+                each(&self.state);
+            }
+        }
+    }
+
+    fn station_error(&self, id: UnitId) -> f64 {
+        let s = self.state.convoy.station_position(id).expect("on station");
+        let p = self.state.bodies[id.index()].position;
+        (s - p).with_y(0.0).length()
+    }
+
+    fn count(&self, f: impl Fn(&SimEventKind) -> bool) -> usize {
+        self.events.iter().filter(|e| f(&e.kind)).count()
+    }
+}
+
+#[test]
+fn convoy_keeps_formation_through_a_turn() {
+    let mut c = convoy(3, 3, 4, 8.0, 19_410_601, 5);
+    let mut worst = 0.0f64;
+    let merchants = c.merchants.clone();
+    let mut t = 0;
+    c.run(2.5 * 3600.0, |s| {
+        t += 1;
+        if t > 60 {
+            for &m in &merchants {
+                let st = s.convoy.station_position(m).unwrap();
+                let e = (st - s.bodies[m.index()].position).with_y(0.0).length();
+                worst = worst.max(e);
+            }
+        }
+    });
+    let v = c.state.convoy.view(c.id).unwrap();
+    eprintln!(
+        "after 2.5 h: course {:.0}°, speed {:.1} kt, worst merchant station error {worst:.0} m, collisions {}",
+        v.course.to_degrees(),
+        v.speed / KNOT,
+        c.count(|k| matches!(k, SimEventKind::Collision { .. }))
+    );
+    assert!((v.course.to_degrees() - 90.0).abs() < 2.0, "wheeled east");
+    assert!(!v.zigzag, "8 kt convoys do not zig-zag");
+    assert_eq!(v.on_station, (9, 4));
+    assert!(worst < 600.0, "worst station error {worst:.0} m");
+    assert_eq!(c.count(|k| matches!(k, SimEventKind::Collision { .. })), 0);
+    for &e in &c.escorts {
+        eprintln!(
+            "escort {e:?}: station error {:.0} m, mode {:?}, avoiding {}, speed {:.1} kt",
+            c.station_error(e),
+            c.state.asw.escort(e).unwrap().mode,
+            c.state.avoid.active(e),
+            c.state.bodies[e.index()].speed / KNOT
+        );
+    }
+    for &e in &c.escorts {
+        assert!(c.station_error(e) < 1500.0, "escort {e:?} near its station");
+    }
+}
+
+#[test]
+fn fast_convoy_zigzags() {
+    let mut c = convoy(2, 2, 0, 13.0, 19_420_601, 3);
+    // Make the merchants fast enough for a 13 kt convoy.
+    let fast = c.state.add_class(cargo(15.0));
+    for &m in &c.merchants {
+        c.state.units[m.index()].class = fast;
+    }
+    let c2 = convoy::form(
+        &mut c.state,
+        &c.merchants.clone(),
+        c.merchants[0],
+        19_420_601,
+    );
+    let id = c2.expect("re-formed");
+    let mut offsets = Vec::new();
+    c.run(3600.0, |s| {
+        let v = s.convoy.view(id).unwrap();
+        offsets.push(opensh_sim::physics::model::angle_diff(v.heading, v.course).to_degrees());
+    });
+    let v = c.state.convoy.view(id).unwrap();
+    assert!(v.zigzag);
+    let max = offsets.iter().copied().fold(f64::MIN, f64::max);
+    let min = offsets.iter().copied().fold(f64::MAX, f64::min);
+    assert!(max > 20.0 && min < -20.0, "legs {min:.0}..{max:.0}°");
+}
+
+#[test]
+fn torpedo_hit_turns_the_convoy_away_and_back() {
+    let mut c = convoy(3, 2, 2, 8.0, 19_410_601, 7);
+    c.run(60.0, |_| {});
+    // A hit on the starboard column.
+    let hit = c.merchants[2];
+    let tick = c.state.tick;
+    c.events.push(SimEvent {
+        tick,
+        kind: SimEventKind::TorpedoHit {
+            torpedo: hit,
+            target: hit,
+            position: c.state.bodies[hit.index()].position,
+        },
+    });
+    convoy::update(&mut c.state, &mut c.events);
+    let v = c.state.convoy.view(c.id).unwrap();
+    let Reaction::EmergencyTurn { offset, .. } = v.reaction else {
+        panic!("{:?}", v.reaction);
+    };
+    assert!(offset < 0.0, "hit to starboard: turn to port");
+    assert_eq!(
+        c.count(|k| matches!(k, SimEventKind::ConvoyEmergencyTurn { .. })),
+        1
+    );
+    c.run(600.0, |_| {});
+    let h = c.state.bodies[c.merchants[0].index()].heading.to_degrees();
+    assert!(
+        (h - 315.0).abs() < 15.0,
+        "merchants turned together to about 315°: {h:.0}"
+    );
+    c.run(1300.0, |_| {});
+    assert_eq!(
+        c.state.convoy.view(c.id).unwrap().reaction,
+        Reaction::Steady
+    );
+}
+
+#[test]
+fn a_ship_that_cannot_keep_up_straggles() {
+    let mut c = convoy(2, 2, 0, 8.0, 19_410_601, 9);
+    let slow = c.state.add_class(cargo(4.0));
+    let lame = c.merchants[3];
+    c.run(60.0, |_| {});
+    c.state.units[lame.index()].class = slow;
+    c.run(3600.0, |_| {});
+    assert_eq!(
+        c.state.convoy.member_state(lame),
+        Some(MemberState::Straggling)
+    );
+    assert_eq!(
+        c.count(|k| matches!(k, SimEventKind::ConvoyStraggler { unit, .. } if *unit == lame)),
+        1
+    );
+    assert!(!c.state.convoy.steers(lame));
+    assert!(c.state.ai.helmsman(lame).is_some(), "on its own route");
+    let v = c.state.convoy.view(c.id).unwrap();
+    assert_eq!((v.on_station, v.stragglers), ((3, 0), 1));
+}
+
+#[test]
+fn a_surface_raider_scatters_the_convoy() {
+    let mut c = convoy(3, 2, 1, 8.0, 19_400_601, 4);
+    let r = c.state.add_class(raider());
+    c.state.spawn(
+        "raider",
+        UnitKind::Ship,
+        Side::Axis,
+        r,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, -9000.0),
+            heading: std::f64::consts::PI,
+            ..Body::default()
+        },
+    );
+    c.run(600.0, |_| {});
+    assert_eq!(
+        c.count(|k| matches!(k, SimEventKind::ConvoyScattered { .. })),
+        1
+    );
+    assert_eq!(
+        c.state.convoy.view(c.id).unwrap().reaction,
+        Reaction::Scattered
+    );
+    c.run(900.0, |_| {});
+    let headings: Vec<f64> = c
+        .merchants
+        .iter()
+        .map(|m| c.state.bodies[m.index()].heading.to_degrees())
+        .collect();
+    let spread = headings
+        .iter()
+        .map(|h| opensh_sim::physics::model::angle_diff(h.to_radians(), 0.0).to_degrees())
+        .fold((f64::MAX, f64::MIN), |(a, b), h| (a.min(h), b.max(h)));
+    assert!(spread.1 - spread.0 > 100.0, "fanned out: {headings:?}");
+}
+
+fn add_boat(state: &mut SimState, at: DVec3, heading_deg: f64, speed_kn: f64) -> UnitId {
+    let b = state.add_class(boat_class());
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        b,
+        true,
+        Body {
+            position: at,
+            heading: heading_deg.to_radians(),
+            speed: speed_kn * KNOT,
+            ..Body::default()
+        },
+    );
+    let mut ev = Vec::new();
+    step(
+        state,
+        &[
+            Order {
+                unit: boat,
+                command: Command::Depth(-at.y + 4.8),
+            },
+            Order {
+                unit: boat,
+                command: Command::Speed(speed_kn * KNOT),
+            },
+        ],
+        &mut ev,
+    );
+    boat
+}
+
+#[test]
+fn escort_hunts_a_contact_then_rejoins_its_station() {
+    // 1940: no partner, 15 min search (× crew); the boat goes deep and slips away.
+    let mut c = convoy(2, 2, 3, 7.0, 19_400_601, 21);
+    let lead = c.escorts[0];
+    let lp = c.state.bodies[lead.index()].position;
+    let boat = add_boat(
+        &mut c.state,
+        lp + DVec3::new(300.0, -40.0, -1200.0),
+        90.0,
+        3.0,
+    );
+    let mut hunted = None;
+    let mut back = None;
+    for k in 0..(3 * 3600 / 10) {
+        c.run(10.0, |_| {});
+        let v = c.state.asw.escort(lead).unwrap();
+        if hunted.is_none() && v.mode != EscortMode::Patrol {
+            hunted = Some(k * 10);
+            // The boat goes deep and silent, crawling away east.
+            let o = [
+                Order {
+                    unit: boat,
+                    command: Command::Depth(150.0),
+                },
+                Order {
+                    unit: boat,
+                    command: Command::SilentRunning(true),
+                },
+            ];
+            step(&mut c.state, &o, &mut c.events);
+        }
+        if hunted.is_some() && back.is_none() && v.mode == EscortMode::Patrol {
+            back = Some(k * 10);
+        }
+        if back.is_some() && c.station_error(lead) < 800.0 {
+            break;
+        }
+    }
+    let hunted = hunted.expect("the screen found the boat");
+    let back = back.expect("the escort gave up");
+    eprintln!(
+        "escort hunted from {hunted} s, gave up at {back} s, station error {:.0} m, attacks {}",
+        c.station_error(lead),
+        c.state.asw.escort(lead).unwrap().attacks
+    );
+    assert!(c.station_error(lead) < 800.0, "back on station");
+    assert!(c.count(|k| matches!(k, SimEventKind::EscortGaveUp { .. })) >= 1);
+}
+
+#[test]
+fn a_1943_escort_calls_a_partner() {
+    let mut c = convoy(2, 2, 4, 7.0, 19_430_901, 22);
+    let lead = c.escorts[0];
+    let lp = c.state.bodies[lead.index()].position;
+    let _boat = add_boat(
+        &mut c.state,
+        lp + DVec3::new(200.0, -50.0, -1000.0),
+        90.0,
+        2.0,
+    );
+    c.run(1200.0, |_| {});
+    let called = c
+        .events
+        .iter()
+        .find_map(|e| match e.kind {
+            SimEventKind::EscortCalled { escort, by } => Some((escort, by)),
+            _ => None,
+        })
+        .expect("a partner was called");
+    eprintln!("{:?} called {:?}", called.1, called.0);
+    let p = c.state.asw.escort(called.0).unwrap();
+    assert_eq!(p.partner, Some(called.1));
+}
+
+fn single_escort(fit: AswFit, boat_at: DVec3, rating: i64) -> (SimState, UnitId, UnitId) {
+    let mut state = SimState::new(31);
+    let e = state.add_class(asw::stand_in_escort_class());
+    let escort = state.spawn(
+        "escort",
+        UnitKind::Ship,
+        Side::Allies,
+        e,
+        false,
+        Body::default(),
+    );
+    asw::set_fit(&mut state, escort, fit);
+    asw::set_crew_rating(&mut state, escort, rating);
+    state.asw.date = 19_440_101;
+    let boat = add_boat(&mut state, boat_at, 90.0, 0.0);
+    (state, escort, boat)
+}
+
+#[test]
+fn hedgehog_salvo_explodes_only_on_the_hull() {
+    let fit = AswFit {
+        hydrophone: Some(AcousticSet::ai_hydrophone()),
+        sonar: Some(AcousticSet::ai_sonar()),
+        launchers: vec![Launcher::stock_hedgehog()],
+        radar: None,
+    };
+    let (mut state, escort, _boat) = single_escort(fit, DVec3::new(0.0, -30.0, -900.0), 4);
+    state.sensors.acoustic.set_sonar_active(escort, true);
+    let mut events = Vec::new();
+    for _ in 0..(1200 * 20) {
+        step(&mut state, &[], &mut events);
+        if events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::HedgehogFired { .. }))
+            && state.asw.charges().is_empty()
+        {
+            break;
+        }
+    }
+    let fired = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::HedgehogFired { .. }))
+        .count();
+    let blasts = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::DepthChargeDetonated { .. }))
+        .count();
+    eprintln!("hedgehog salvos {fired}, bombs exploded {blasts}");
+    assert!(fired >= 1);
+    assert!(blasts <= 24);
+    assert_eq!(
+        state.asw.escort(escort).unwrap().hedgehog_salvos as usize,
+        fired
+    );
+}
+
+#[test]
+fn star_shells_light_the_datum_at_night() {
+    let fit = AswFit {
+        hydrophone: Some(AcousticSet::ai_hydrophone()),
+        sonar: Some(AcousticSet::ai_sonar()),
+        launchers: vec![Launcher::stock_rack()],
+        radar: None,
+    };
+    let (mut state, escort, _boat) = single_escort(fit, DVec3::new(0.0, -30.0, -2000.0), 3);
+    state.sensors.environment.daylight = 0.05;
+    // Give it guns with star shells.
+    let mut gun = opensh_sim::guns::data::GunParams::stand_in_ship_gun();
+    gun.ammo.push(opensh_sim::guns::data::AmmoSlot {
+        kind: opensh_sim::guns::data::AmmoKind::Star,
+        shell: None,
+        amount: 10,
+    });
+    state
+        .guns
+        .set_mounts(escort, vec![std::sync::Arc::new(gun)]);
+    // A ship of the escort's side torpedoed 2 km ahead.
+    let alarm = DVec3::new(0.0, 0.0, -2000.0);
+    let m = state.add_class(cargo(10.0));
+    let victim = state.spawn(
+        "victim",
+        UnitKind::Ship,
+        Side::Allies,
+        m,
+        false,
+        Body {
+            position: alarm + DVec3::new(300.0, 0.0, 0.0),
+            ..Body::default()
+        },
+    );
+    let mut events = Vec::new();
+    let hit = SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::TorpedoHit {
+            torpedo: victim,
+            target: victim,
+            position: alarm,
+        },
+    };
+    events.push(hit);
+    asw::update(&mut state, &mut events);
+    for _ in 0..(110 * 20) {
+        step(&mut state, &[], &mut events);
+    }
+    let shells: Vec<DVec3> = events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::StarShell { position, .. } => Some(position),
+            _ => None,
+        })
+        .collect();
+    eprintln!("{} star shells", shells.len());
+    // One a minute while it investigates, from the first tick on.
+    assert!((2..=3).contains(&shells.len()), "{}", shells.len());
+    let lit = state.asw.illumination(shells[shells.len() - 1], state.tick);
+    assert!(lit > 0.5, "{lit}");
+}
+
+#[test]
+#[ignore]
+fn stress_convoy_40_ships() {
+    let mut c = convoy(8, 4, 8, 8.0, 19_420_601, 40);
+    let t0 = std::time::Instant::now();
+    let ticks = 3600 * 20;
+    c.run(3600.0, |_| {});
+    let per_tick = t0.elapsed().as_secs_f64() / f64::from(ticks) * 1e6;
+    let v = c.state.convoy.view(c.id).unwrap();
+    eprintln!(
+        "40-ship convoy: {per_tick:.0} µs per tick ({:.0}× real time), on station {:?}, collisions {}",
+        50_000.0 / per_tick,
+        v.on_station,
+        c.count(|k| matches!(k, SimEventKind::Collision { .. }))
+    );
+    assert_eq!(v.on_station, (32, 8));
+}

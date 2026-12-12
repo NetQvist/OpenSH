@@ -4,6 +4,11 @@ Black-box observations of the original game (`instructions/original-install.md`)
 states which screenshots it is based on; the screenshots themselves are local only
 (`tools/local/observations/<date>/`, gitignored). Interpretations are marked "(our note)".
 
+## Observations of 2026-12-12
+`orders.md`, `diving.md` and the 2026-12-12 section of `stations.md` were observed by an agent
+playing the original stock game (2026-12-12): stock data, default realism, 1024×768, time
+compression 1×.
+
 ## Install state for the 2026-12-11 screenshots
 Stock data set, version shown in the main menu: **v 1.4**; runs with the compatibility fix
 at 1920×1440 (4:3), full screen. English text and keyboard, German voices. No mod-pack
@@ -15,7 +20,9 @@ branding or third-party overlays visible.
 | `loading-screens.md` | Loading screen layouts and progress bar. |
 | `career-menus.md` | Career setup, office, barracks, logs, U-boat screen, difficulty/realism screen. |
 | `hud.md` | In-patrol HUD: stations column, officer portraits, message log, dials, clock, scaling at 4:3. |
-| `stations.md` | Station screens: periscope, attack map (TDC), navigation map, crew management, officer menus. |
+| `stations.md` | Station screens: periscope, attack map (TDC), navigation map, crew management, officer menus; station keys in a mission started submerged (2026-12-12). |
+| `orders.md` | Order acknowledgement and response (2026-12-12): telegraph, flank acceleration, rudder hard over and back, surfacing from periscope depth. |
+| `diving.md` | Diving (2026-12-12): crash dive, periscope depth, deep dive, hold, surfacing from 145 m; depth curves and hull angles. |
 | `interior.md` | 3D interior rooms, crew models, lighting, camera. |
 | `museum.md` | Museum 3D unit viewer: layout, categories, unit stats. |
 | `exterior-rendering.md` | External view as a rendering reference: water, sky, wakes, underwater, models. |

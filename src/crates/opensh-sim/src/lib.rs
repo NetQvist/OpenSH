@@ -22,6 +22,7 @@
 //! | [`air`] | aircraft: flight, patrols, radar, attack runs, stores | air |
 //! | [`guns`] | deck guns, flak, ships' and aircraft guns; shells | guns |
 //! | [`asw`] | escort AI, depth-charge patterns and charges | asw |
+//! | [`convoy`] | convoys and formations: stations, zig-zag, emergency turns, scatter | asw |
 //! | [`weapons`] | torpedo tubes, torpedo runs, hits | weapons |
 //! | [`tdc`] | torpedo data computer: target data, firing solution, salvos | weapons |
 //! | [`crew`] | crew, compartments, efficiency, fatigue, crew orders | crew |
@@ -39,6 +40,7 @@ pub mod attention;
 pub mod avoid;
 pub mod collision;
 pub mod command;
+pub mod convoy;
 pub mod crew;
 pub mod damage;
 pub mod data;

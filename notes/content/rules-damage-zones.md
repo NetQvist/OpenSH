@@ -123,6 +123,8 @@ matching repairable system and the repair time comes from `TimeRecovery` there.
   `Crash Depth` appears on 86 / 80 zones (stock 52); a third and fourth `Effect` key appears in OAE.
 - `Destructible`/`Critical`/`Armor Level Factor`: same keys.
 
+Boat equipment (slots, repair classes) and the damage page's data: `damage-page.md`.
+
 ## Open questions
 - Exact damage resolution formula (multiplier, armor, penetration threshold).
 - Exact semantics of `Critic Flotation` and `Critical Chance` for sinking.

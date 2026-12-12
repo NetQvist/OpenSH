@@ -255,8 +255,10 @@ fn acceleration_time_is_plausible() {
             assert!(t < 3600.0);
         }
         println!("{name}: 90 % of flank after {t:.0} s");
+        // VIIC: observed (2026-12-12) 13 kt (76 %) 16.5 s after the order, 15 kt (88 %)
+        // after 47 s in a seaway (`notes/observed/orders.md`); in calm water sooner.
         let range = if name == "VIIC" {
-            30.0..150.0
+            20.0..47.0
         } else {
             120.0..900.0
         };
@@ -508,13 +510,17 @@ fn crash_dive() {
     s.physics.set_crew_orders(true);
     let mut events = Vec::new();
     step(&mut s, &[order(id, Command::CrashDive)], &mut events);
-    for _ in 0..TICKS_PER_SECOND {
+    // The indicators show the crash dive at once (flank, crash depth).
+    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Flank);
+    assert_eq!(s.physics.helm(id).ordered_depth, 70.0);
+    assert!(!s.physics.crash_diving(id));
+    for _ in 0..3 * TICKS_PER_SECOND {
         step(&mut s, &[], &mut events);
     }
     assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Flank);
     assert_eq!(s.physics.helm(id).ordered_depth, 70.0);
     let p = viic();
-    let mut t = 1.05;
+    let mut t = 3.05;
     let mut periscope = None;
     let mut min_pitch: f64 = 0.0;
     while p.keel_depth(&s.bodies[id.index()]) < 69.0 {
@@ -532,7 +538,9 @@ fn crash_dive() {
         periscope.unwrap(),
         min_pitch.to_degrees()
     );
-    assert!((24.0..30.0).contains(&periscope.unwrap()));
+    // Observed (2026-12-12): periscope depth about 20 s after the order from 10 kt
+    // (`notes/observed/diving.md`; the manual gives 27 s).
+    assert!((16.0..24.0).contains(&periscope.unwrap()));
     assert!(min_pitch < 0.0 && min_pitch > -vertical::CRASH_PITCH_CAP - 1e-9);
 }
 
@@ -957,12 +965,15 @@ fn crash_dive_and_periscope_return_angles() {
          deepest {deepest:.2} m; 60 m to periscope depth {at_depth:.0} s, up {steepest_rise:.1}°, highest keel \
          {highest:.2} m; fastest pitch change {rate:.2}°/s"
     );
-    // History: 25-35 s to periscope depth (the manual's 27 s), 10-15° down.
-    assert!((24.0..32.0).contains(&periscope), "{periscope}");
-    assert!(deepest < 61.0, "caught at {deepest:.2} m");
+    // Observed (2026-12-12): about 20 s to periscope depth, 11-12° down
+    // (`notes/observed/diving.md`; history 25-35 s, the manual's 27 s).
+    assert!((16.0..24.0).contains(&periscope), "{periscope}");
+    // The planes take the 60 m order 6.5 s after the crew's answer (observed, `orders::PLANES_DELAY`).
+    assert!(deepest < 62.0, "caught at {deepest:.2} m");
     assert!((-15.5..-10.0).contains(&deepest_dive), "{deepest_dive}");
-    // History: bow up 5-10° coming up, easing off near the depth; no broach.
-    assert!((5.0..10.0).contains(&steepest_rise), "{steepest_rise}");
+    // Observed (2026-12-12): bow up 11-13° coming up (history 5-10°), easing off near the
+    // depth; no broach.
+    assert!((10.0..13.0).contains(&steepest_rise), "{steepest_rise}");
     assert!(at_depth < 200.0, "{at_depth}");
     assert!(highest > p.depths.periscope - 1.0, "{highest}");
     let last = rise.last().unwrap();
@@ -971,7 +982,8 @@ fn crash_dive_and_periscope_return_angles() {
         .iter()
         .find(|x| x.1 < p.depths.periscope + 2.0)
         .unwrap();
-    assert!(near.3 < 3.0, "still {:.1}° up 2 m from the depth", near.3);
+    // Eased off from the observed 12.5° to under a third of it 2 m from the depth.
+    assert!(near.3 < 4.0, "still {:.1}° up 2 m from the depth", near.3);
     assert!(rate <= vertical::PITCH_RATE.to_degrees() + 1e-6, "{rate}");
 }
 
@@ -1032,8 +1044,9 @@ fn acknowledged(events: &[opensh_sim::SimEvent]) -> Vec<Command> {
         .collect()
 }
 
-/// The player's orders go to the crew: carried out after the station's delay with an
-/// acknowledgement event; a repeated order does not restart the crew; AI boats act at once.
+/// The player's orders show on the order indicators at once and go to the crew: carried
+/// out after the station's delay with an acknowledgement event; a repeated order does not
+/// restart the crew; AI boats act at once.
 #[test]
 fn crew_carries_out_orders_after_a_delay() {
     use opensh_sim::physics::orders;
@@ -1046,12 +1059,18 @@ fn crew_carries_out_orders_after_a_delay() {
         &[order(id, full), order(id, Command::Rudder(0.3))],
         &mut events,
     );
-    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Stop);
+    // The indicators show the orders at once; the answer and the machinery wait.
+    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Full);
+    assert_eq!(s.physics.ordered_rudder(id), Some(0.3));
+    assert!(acknowledged(&events).is_empty());
+    assert_eq!(s.physics.answered(id).telegraph, EngineOrder::Stop);
+    assert_eq!(s.physics.throttle(id), 0.0);
+    assert_eq!(s.physics.helm(id).rudder, 0.0);
     assert_eq!(s.physics.pending_orders(id).count(), 2);
     let mut helm_at = None;
     let mut engines_at = None;
     let mut t = 1.0 / TICKS_PER_SECOND as f64;
-    while engines_at.is_none() {
+    while engines_at.is_none() || helm_at.is_none() {
         let before = events.len();
         // The same telegraph order again half-way: the engine room is already answering.
         let again = if (t - 1.5).abs() < 1e-6 {
@@ -1074,7 +1093,7 @@ fn crew_carries_out_orders_after_a_delay() {
     let (h, e) = (helm_at.unwrap(), engines_at.unwrap());
     assert!((h - orders::ACK_HELM).abs() < 0.1, "{h}");
     assert!((e - orders::ACK_ENGINES).abs() < 0.1, "{e}");
-    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Full);
+    assert_eq!(s.physics.answered(id).telegraph, EngineOrder::Full);
     assert_eq!(s.physics.pending_orders(id).count(), 0);
     // The rudder then goes over at the steering rate, not at once.
     assert!(s.physics.helm(id).rudder < 0.3);
@@ -1089,4 +1108,336 @@ fn crew_carries_out_orders_after_a_delay() {
     );
     assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Slow);
     assert!(acknowledged(&events[before..]).is_empty());
+}
+
+// ---------------------------------------------------------------------------------------
+// Observed curves of the stock Type VIIC (observed by an agent playing the original stock
+// game (2026-12-12); `notes/observed/orders.md`, `notes/observed/diving.md`). Times are
+// from the key press, so the crew's delays count. The gauges show whole knots, metres and
+// degrees, hence the tolerances.
+
+/// Runs `s` with the crew's delays on, sampling `f` at each of `times` (s after the
+/// orders, which go in at t = 0).
+fn sample_at<T>(
+    s: &mut SimState,
+    orders: &[Order],
+    times: &[f64],
+    mut f: impl FnMut(&SimState) -> T,
+) -> Vec<T> {
+    let mut events = Vec::new();
+    let mut out = Vec::new();
+    let mut t = 0.0;
+    step(s, orders, &mut events);
+    t += 1.0 / TICKS_PER_SECOND as f64;
+    for &at in times {
+        while t + 1e-9 < at {
+            step(s, &[], &mut events);
+            t += 1.0 / TICKS_PER_SECOND as f64;
+        }
+        out.push(f(s));
+    }
+    out
+}
+
+/// Prints observed against modelled and checks each within `tol`.
+fn check_series(name: &str, times: &[f64], observed: &[f64], model: &[f64], tol: f64) {
+    let mut worst: f64 = 0.0;
+    for ((t, o), m) in times.iter().zip(observed).zip(model) {
+        println!("{name}: t {t:6.1} s observed {o:6.1} model {m:6.2}");
+        worst = worst.max((m - o).abs());
+    }
+    println!("{name}: worst difference {worst:.2} (tolerance {tol})");
+    for ((t, o), m) in times.iter().zip(observed).zip(model) {
+        assert!(
+            (m - o).abs() <= tol,
+            "{name} at {t} s: observed {o}, model {m:.2}"
+        );
+    }
+}
+
+/// Ahead flank from 1 kt surfaced (`orders.md`): nothing for 2.2 s, the telegraph answered
+/// by 3.2 s, 3 kt at 4.3 s, then about a knot a second to 10 kt and 13 kt at 16.5 s.
+/// Later the observed boat rode a seaway (14-16 kt from 47 s on, the data's flank is 17 kt);
+/// in calm water the model must be at least as fast and not above the data's flank.
+#[test]
+fn observed_flank_acceleration_surfaced() {
+    let (mut s, id) = sub_world(Body {
+        speed: 1.0 * KNOT,
+        ..Body::default()
+    });
+    s.physics.set_crew_orders(true);
+    run(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Stop))],
+        0.0,
+    );
+    // Drop the stop order's answer: the boat coasts at 1 kt with the engines stopped.
+    s.physics.set_crew_orders(false);
+    run(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Stop))],
+        0.0,
+    );
+    s.bodies[id.index()].speed = 1.0 * KNOT;
+    s.physics.set_crew_orders(true);
+    let times = [
+        1.1, 2.2, 3.2, 4.3, 5.3, 6.4, 7.5, 8.6, 9.7, 10.8, 11.9, 13.0, 14.1, 15.3, 16.5,
+    ];
+    let observed = [
+        1.0, 1.0, 1.0, 3.0, 5.0, 6.0, 8.0, 9.0, 10.0, 10.0, 11.0, 11.0, 12.0, 12.0, 13.0,
+    ];
+    let mut telegraph = Vec::new();
+    let model = sample_at(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Flank))],
+        &times,
+        |s| {
+            telegraph.push((
+                s.physics.helm(id).telegraph,
+                s.physics.answered(id).telegraph,
+            ));
+            s.bodies[id.index()].speed / KNOT
+        },
+    );
+    check_series("flank surfaced, kt", &times, &observed, &model, 1.5);
+    // The ordered telegraph shows flank from the key; the engine room answers between
+    // 2.2 and 3.2 s (observed).
+    assert!(telegraph.iter().all(|t| t.0 == EngineOrder::Flank));
+    assert_eq!(telegraph[1].1, EngineOrder::Stop, "answered before 2.2 s");
+    assert_eq!(telegraph[2].1, EngineOrder::Flank, "not answered by 3.2 s");
+    let later = sample_at(&mut s, &[], &[15.1, 30.2], |s| {
+        s.bodies[id.index()].speed / KNOT
+    });
+    println!(
+        "flank surfaced: 31.6 s {:.2} kt, 46.7 s {:.2} kt",
+        later[0], later[1]
+    );
+    assert!(later[0] >= 14.0 - 1.0 && later[1] >= 15.0 - 1.0 && later[1] <= 17.05);
+}
+
+/// Hard to port at flank, then amidships (`orders.md`): the readout still at the old angle
+/// at 2.6-2.7 s, then about 10°/s, hard over at 40°.
+#[test]
+fn observed_rudder_timing() {
+    let (mut s, id) = sub_world(Body {
+        speed: 15.0 * KNOT,
+        ..Body::default()
+    });
+    s.physics.set_crew_orders(true);
+    let deg = |s: &SimState| -s.physics.helm(id).rudder.to_degrees();
+    let times = [0.7, 1.4, 2.0, 2.7, 3.3, 4.0, 4.7, 5.3, 6.0, 6.6, 7.3, 7.9];
+    let observed = [
+        0.0, 0.0, 0.0, 0.0, 6.0, 12.0, 19.0, 25.0, 32.0, 38.0, 40.0, 40.0,
+    ];
+    let port = sample_at(
+        &mut s,
+        &[order(id, Command::Rudder(-model::MAX_RUDDER))],
+        &times,
+        deg,
+    );
+    check_series("hard to port, °", &times, &observed, &port, 2.0);
+    run(&mut s, &[], 8.0);
+    let times = [0.7, 1.4, 2.0, 2.6, 3.3, 4.0, 4.7, 5.4, 6.1, 6.8, 7.5];
+    let observed = [
+        40.0, 40.0, 40.0, 40.0, 35.0, 28.0, 21.0, 15.0, 8.0, 1.0, 0.0,
+    ];
+    let mid = sample_at(&mut s, &[order(id, Command::Rudder(0.0))], &times, deg);
+    check_series("amidships, °", &times, &observed, &mid, 2.0);
+}
+
+/// Surfacing from periscope depth at 4 kt with all stop (`orders.md`): 12, 12, 9, 6 m at
+/// 0-30 s, then riding at the surfaced reading (6 m, the data's `SurfaceDepth` 5.8 m).
+#[test]
+fn observed_surfacing_from_periscope_depth() {
+    let p = viic();
+    let (mut s, id) = sub_world(Body {
+        position: DVec3::new(0.0, -(12.0 - p.depths.surface), 0.0),
+        speed: 4.0 * KNOT,
+        ..Body::default()
+    });
+    s.physics.set_crew_orders(true);
+    let times = [10.2, 20.3, 30.4, 40.4, 50.5, 60.6];
+    let observed = [12.0, 9.0, 6.0, 6.0, 6.0, 6.0];
+    let model = sample_at(
+        &mut s,
+        &[
+            order(id, Command::Telegraph(EngineOrder::Stop)),
+            order(id, Command::Depth(0.0)),
+        ],
+        &times,
+        |s| p.keel_depth(&s.bodies[id.index()]),
+    );
+    check_series(
+        "surfacing from periscope depth, m",
+        &times,
+        &observed,
+        &model,
+        2.0,
+    );
+}
+
+/// Crash dive from 10 kt surfaced, then periscope depth from 58 m (`diving.md`).
+#[test]
+fn observed_crash_dive_and_periscope_depth() {
+    let p = viic();
+    let (mut s, id) = sub_world(Body {
+        speed: 10.0 * KNOT,
+        ..Body::default()
+    });
+    s.physics.set_crew_orders(true);
+    let keel = |s: &SimState| viic().keel_depth(&s.bodies[id.index()]);
+    let times = [
+        0.1, 5.2, 10.3, 15.3, 20.6, 25.8, 30.9, 36.0, 41.2, 46.2, 51.3, 56.3, 61.4,
+    ];
+    let observed = [
+        6.0, 6.0, 7.0, 8.0, 13.0, 18.0, 24.0, 29.0, 35.0, 41.0, 47.0, 53.0, 58.0,
+    ];
+    let mut speeds = Vec::new();
+    let mut pitch: f64 = 0.0;
+    let crash = sample_at(&mut s, &[order(id, Command::CrashDive)], &times, |s| {
+        speeds.push(s.bodies[id.index()].speed / KNOT);
+        pitch = pitch.min(s.bodies[id.index()].pitch);
+        keel(s)
+    });
+    check_series("crash dive from 10 kt, m", &times, &observed, &crash, 2.5);
+    let obs_speed = [
+        10.0, 10.0, 10.0, 9.0, 7.0, 6.0, 6.0, 6.0, 7.0, 7.0, 7.0, 7.0, 7.0,
+    ];
+    // The observed boat loses way faster as she goes under (6 kt at 25-36 s, open in
+    // `diving.md`); the model only checks that she slows to the submerged flank.
+    for (t, (o, m)) in times.iter().zip(obs_speed.iter().zip(&speeds)) {
+        println!("crash dive from 10 kt: t {t:5.1} s observed {o:4.1} kt model {m:5.2} kt");
+    }
+    let last = *speeds.last().unwrap();
+    assert!(speeds[0] >= 9.5 && (7.0..8.2).contains(&last), "{last}");
+    println!("crash dive: hull {:.1}°", pitch.to_degrees());
+    assert!(pitch >= -vertical::CRASH_PITCH_CAP - 1e-9);
+
+    let times = [
+        0.1, 5.2, 10.2, 15.3, 20.5, 25.6, 30.6, 35.7, 40.7, 45.8, 50.8, 56.2, 61.3, 66.5, 71.6,
+        76.8, 82.1, 87.2, 92.4,
+    ];
+    let observed = [
+        58.0, 62.0, 64.0, 65.0, 62.0, 58.0, 52.0, 46.0, 40.0, 34.0, 28.0, 22.0, 19.0, 16.0, 15.0,
+        14.0, 14.0, 13.0, 13.0,
+    ];
+    let mut up: f64 = 0.0;
+    let rise = sample_at(
+        &mut s,
+        &[order(id, Command::Depth(p.depths.periscope))],
+        &times,
+        |s| {
+            up = up.max(s.bodies[id.index()].pitch);
+            keel(s)
+        },
+    );
+    // The observed boat turns about 3 m higher: her crash dive was already levelling off
+    // at 58 m (1.0 m/s against 1.2), ours still steers for the data's 70 m until the planes
+    // take the new order (open in `diving.md`). The hold at 13 m against the data's 12 m is
+    // within the gauge's rounding of an unknown offset (also open).
+    check_series(
+        "crash dive, then periscope depth, m",
+        &times,
+        &observed,
+        &rise,
+        5.0,
+    );
+    assert!(up <= vertical::RISE_PITCH_CAP + 1e-9);
+}
+
+/// From periscope depth at flank (7.6 kt; the crash dive's flank still rung): dive deep,
+/// hold the depth at 139 m, 5.1 s later surface (`diving.md`). Steady 1.2 m/s down and up;
+/// the boat goes on down for about 10 s after the hold order and turns round in about 20 s.
+#[test]
+fn observed_dive_deep_and_surface() {
+    let p = viic();
+    let (mut s, id) = sub_world(Body {
+        position: DVec3::new(0.0, -(13.0 - p.depths.surface), 0.0),
+        speed: 7.6 * KNOT,
+        ..Body::default()
+    });
+    run(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Flank))],
+        1.0,
+    );
+    s.physics.set_crew_orders(true);
+    let keel = |s: &SimState| viic().keel_depth(&s.bodies[id.index()]);
+    let times = [
+        5.3, 10.4, 15.6, 21.0, 26.2, 31.5, 36.7, 41.8, 47.0, 52.1, 57.3, 62.3, 67.4, 72.5, 77.8,
+        82.8, 88.0, 93.1, 98.1, 103.2, 108.2, 113.3, 118.4, 123.6,
+    ];
+    let observed = [
+        13.0, 12.0, 14.0, 17.0, 22.0, 28.0, 34.0, 40.0, 46.0, 53.0, 59.0, 65.0, 71.0, 77.0, 84.0,
+        90.0, 96.0, 102.0, 108.0, 114.0, 120.0, 127.0, 133.0, 139.0,
+    ];
+    let dive = sample_at(
+        &mut s,
+        &[order(id, Command::Depth(p.depths.max))],
+        &times,
+        keel,
+    );
+    check_series(
+        "dive from periscope depth, m",
+        &times,
+        &observed,
+        &dive,
+        3.0,
+    );
+    // The hold order ("current depth 139 m") 0.1 s after the last sample.
+    run(&mut s, &[], 0.1);
+    let hold = sample_at(&mut s, &[order(id, Command::Depth(139.0))], &[5.0], keel);
+    check_series("hold at 139 m, m", &[5.0], &[145.0], &hold, 3.0);
+
+    let times = [
+        0.0, 5.1, 10.2, 15.4, 20.4, 25.5, 30.5, 35.6, 40.6, 45.7, 50.7, 55.8, 60.8, 65.9, 70.9,
+        76.0, 81.1, 86.1, 91.2, 96.3, 101.3, 106.4, 111.4, 116.5, 121.7,
+    ];
+    let observed = [
+        145.0, 151.0, 157.0, 160.0, 160.0, 157.0, 152.0, 146.0, 140.0, 134.0, 127.0, 121.0, 115.0,
+        109.0, 103.0, 96.0, 90.0, 84.0, 77.0, 71.0, 65.0, 59.0, 52.0, 46.0, 39.0,
+    ];
+    let mut up: f64 = 0.0;
+    let surface = sample_at(&mut s, &[order(id, Command::Depth(0.0))], &times, |s| {
+        up = up.max(s.bodies[id.index()].pitch);
+        keel(s)
+    });
+    check_series("surfacing from 145 m, m", &times, &observed, &surface, 3.0);
+    assert!(up <= vertical::RISE_PITCH_CAP + 1e-9);
+}
+
+/// An ordered speed is held (within 0.1 kt after 120 s), submerged and surfaced, at low
+/// speeds as well as high: the constant-power start and the throttle rate change only how
+/// fast the speed is reached, not where it settles.
+#[test]
+fn ordered_speed_is_held_at_low_and_high_speeds() {
+    for (kt, depth) in [
+        (1.0, 60.0),
+        (2.0, 60.0),
+        (4.0, 60.0),
+        (7.0, 60.0),
+        (2.0, 0.0),
+        (3.0, 0.0),
+        (10.0, 0.0),
+        (15.0, 0.0),
+    ] {
+        // From the ordered speed itself after 120 s; from rest the approach is slow at low
+        // speeds (quadratic drag: the thrust for 2 kt surfaced is small), so give it 15 min.
+        for (start, settle) in [(0.0, 900.0), (kt, 120.0)] {
+            let (mut s, id) = sub_world(Body {
+                position: DVec3::new(0.0, -depth, 0.0),
+                speed: start * KNOT,
+                ..Body::default()
+            });
+            run(&mut s, &[order(id, Command::Speed(kt * KNOT))], settle);
+            for _ in 0..6 {
+                run(&mut s, &[], 10.0);
+                let v = s.bodies[id.index()].speed / KNOT;
+                assert!(
+                    (v - kt).abs() < 0.1,
+                    "ordered {kt} kt at {depth} m from {start} kt: {v:.3} kt"
+                );
+            }
+        }
+    }
 }
