@@ -57,6 +57,10 @@ pub enum Command {
     /// A TDC order: target data, torpedo settings, tube selection, fire along the
     /// solution (`tdc`).
     Tdc(TdcCommand),
+    /// Raise the snorkel and run the diesels submerged (true), or lower it (false). Works
+    /// at most 1 m below the class's snorkel depth and at most 6 kt; the head valve shuts in
+    /// waves (`physics`, "Snorkel").
+    Snorkel(bool),
     /// Rig for silent running (true) or secure from it (false): less radiated noise;
     /// rigging also slows the engines to ahead slow if faster (`sensors::acoustic`).
     SilentRunning(bool),

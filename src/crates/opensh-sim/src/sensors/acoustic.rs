@@ -35,6 +35,31 @@ pub const CAVITATION_SPEED: f64 = 4.0 * KNOT;
 /// Noise multiplier of a boat rigged for silent running. *Guess*; the manual only says it
 /// lowers the noise (`notes/manual/enemy-threats.md`).
 pub const SILENT_RUNNING_NOISE: f64 = 0.25;
+/// Noise of a boat's pumps discharging overboard, added to its radiated noise (as loud as
+/// the boat on diesels at about a third of the reference speed). *Guess*
+/// (`physics-review-submarine.md` item 2: the pumps are slow and noisy).
+pub const PUMP_NOISE: f64 = 0.1;
+
+/// Radiated noise of unit `id` as the enemy hears it: [`radiated_noise`] with the diesels'
+/// noise while it snorkels, plus [`PUMP_NOISE`] while its pumps run.
+pub fn unit_noise(state: &SimState, id: UnitId, keel_depth: f64) -> f64 {
+    let info = &state.units[id.index()];
+    let body = &state.bodies[id.index()];
+    let submerged = is_submerged_boat(info.kind, body) && !state.physics.snorkelling(id);
+    let pumps = if state.physics.pumping(id) || state.damage.pumping(id) {
+        PUMP_NOISE
+    } else {
+        0.0
+    };
+    radiated_noise(
+        &state.sensors.acoustic.config,
+        body.speed,
+        submerged,
+        keel_depth,
+        state.sensors.acoustic.silent_running(id),
+    ) + pumps
+}
+
 /// Clamp of the sonar aspect term. *Guess.*
 const ASPECT_TERM: (f64, f64) = (0.3, 1.3);
 /// A pinging sonar is heard by a boat within this multiple of the set's maximum range.
@@ -929,6 +954,15 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .ids()
         .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Hydrophone))
         .collect();
+    // Radiated noise of every unit (snorkel diesels, pumps).
+    let noises: Vec<f64> = state
+        .ids()
+        .map(|id| {
+            let dims = state.damage.hull(id);
+            let keel = keel_depth(&state.bodies[id.index()], dims.as_ref());
+            unit_noise(state, id, keel)
+        })
+        .collect();
     let acoustic = &mut state.sensors.acoustic;
     acoustic
         .disturbances
@@ -945,14 +979,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             let dims = state.damage.hull(id)?;
             let body = state.bodies[t];
             let keel = keel_depth(&body, Some(&dims));
-            let noise = radiated_noise(
-                &cfg,
-                body.speed,
-                is_submerged_boat(info.kind, &body),
-                keel,
-                acoustic.silent[t],
-            );
-            Some((body, dims, keel, noise))
+            Some((body, dims, keel, noises[t]))
         })
         .collect();
     for o in 0..n {

@@ -575,3 +575,73 @@ fn escort_rams_a_surfaced_boat_in_sight() {
     assert!(speed > 5.0 * KNOT);
     assert!(w.state.damage.integrity(boat) < w.state.damage.integrity(escort));
 }
+
+#[test]
+fn pumps_are_heard_and_silent_running_stops_them() {
+    // After a near miss the pumps run (the damage water goes down) and the boat is louder;
+    // rigged for silent running they stop and the water stays.
+    let flood = |silent: bool| {
+        let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
+        w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
+        let boat = w.state.bodies[w.boat.index()].position;
+        let params = DepthChargeParams {
+            depth_precision: 0.0,
+            ..DepthChargeParams::default()
+        };
+        let mut ev = Vec::new();
+        asw::launch(
+            &mut w.state,
+            w.escort,
+            boat + DVec3::new(20.0, 0.0, 0.0),
+            62.0,
+            &params,
+            0,
+            &mut ev,
+        );
+        w.run(30.0);
+        if silent {
+            step(
+                &mut w.state,
+                &[Order {
+                    unit: w.boat,
+                    command: Command::SilentRunning(true),
+                }],
+                &mut w.events,
+            );
+        }
+        let quiet = opensh_sim::sensors::acoustic::radiated_noise(
+            &w.state.sensors.acoustic.config,
+            w.state.bodies[w.boat.index()].speed,
+            true,
+            65.0,
+            silent,
+        );
+        w.run(60.0);
+        let early = w.state.damage.flooding(w.boat);
+        let pumping = w.state.physics.pumping(w.boat) || w.state.damage.pumping(w.boat);
+        let noise = opensh_sim::sensors::acoustic::unit_noise(&w.state, w.boat, 65.0);
+        let mut peak: f64 = 0.0;
+        for _ in 0..600 {
+            w.run(1.0);
+            peak = peak.max(w.state.damage.flooding(w.boat));
+        }
+        assert!(w.state.units[w.boat.index()].alive);
+        (
+            peak.max(early),
+            w.state.damage.flooding(w.boat),
+            pumping,
+            noise,
+            quiet,
+        )
+    };
+    let (early, late, pumping, noise, quiet) = flood(false);
+    eprintln!("pumping: flooding {early:.4} -> {late:.4}, noise {noise:.3} vs {quiet:.3}");
+    assert!(pumping && noise > quiet + 0.05, "{noise} {quiet}");
+    assert!(late < early);
+    let (early, late, pumping, noise, quiet) = flood(true);
+    eprintln!("silent: flooding {early:.4} -> {late:.4}, noise {noise:.3} vs {quiet:.3}");
+    assert!(!pumping && noise <= quiet + 1e-9);
+    // The water rises while quiet until the boat sinks 20 m past the ordered depth; then
+    // the crew pumps anyway and she survives.
+    assert!(early > 0.02 && late < early, "{early} {late}");
+}

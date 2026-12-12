@@ -66,18 +66,25 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units.
 | `mast` | cfg `Mast` (`None` if absent: stock submarines) |
 | `unit_type` | cfg `UnitType` (`is_merchant()` 100–105, `is_warship()` 0–13) |
 | `mass` | `.sim` `obj_Hydro.mass` (tonnes; equals the displacement on stock ships), `Surfaced.displacement` (submarines), cfg `Displacement`, else 0.55·1.025·L·B·T t |
-| `propulsion.max_speed` | `.sim` `Propulsion.max_speed`, else cfg `MaxSpeed` (knots) |
+| `propulsion.max_speed` | `.sim` `Propulsion.max_speed`, else cfg `MaxSpeed` (knots); submarines: the cfg's when it differs by more than 0.5 kt (below) |
 | `propulsion.power` / `rpm` | `.sim` `Propulsion.eng_power` (horsepower: stock VIIC 3200, Fletcher 60000, matching historical shp; Likely) / `eng_rpm` |
 | `telegraph` | cfg `[EngineProperties]` (submarines); ships: the stock table |
-| `SubmarineParams.electric` | `.sim` `E_propulsion.max_speed` (else cfg `MaxSpeedSubmerged`), `eng_power`, `eng_rpm` |
+| `SubmarineParams.electric` | `.sim` `E_propulsion.max_speed` (else cfg `MaxSpeedSubmerged`; the cfg's on a mismatch, below), `eng_power`, `eng_rpm` |
+| `cfg_speeds` | cfg `MaxSpeed` / `MaxSpeedSubmerged` (both present) |
 | `submerged_mass` | `.sim` `Submerged.displacement`, else 1.14 × mass |
 | `depths` | cfg `[Properties]` `SurfaceDepth PeriscopeDepth SnorkelDepth CrashDepth MaxDepth TorpLaunchMaxDepth` (defaults = stock VIIC) |
 | `range_surfaced` / `range_submerged` | `.sim` `Ranges.Surfaced/Submerged` `miles`, `knots` |
 | raw, unused yet | `drag_surfaced/submerged` (`drag.LR/UD`), `rudder_drag`, `gc_height`, `dive_plane_drag`, `ballast_flood_speed` |
 
-- The `.sim` speed wins over the cfg because the mods retune it there: OAE and GWX keep the
-  VIIC cfg at 17.0 kt but the `.sim` says 17.7 / 18.2 kt (modders change what has an
-  effect; still to be confirmed in the original, see below).
+- Speeds: the `.sim` normally wins (it carries the power and drag the speed belongs to).
+  When a submarine's cfg `MaxSpeed` or `MaxSpeedSubmerged` differs from it by more than
+  0.5 kt (`SPEED_MISMATCH`, *tuning*), both cfg speeds replace the `.sim`'s and the `.sim`'s
+  power and drag stay. Only the stock IXD2 differs (`real_submarine_speeds`,
+  `tests/real_submarines.rs`, all three sets): its `.sim` holds the IXC's 18.3 / 7.3 kt, its
+  cfg 19.3 / 6.9 kt, which matches the manual (19.2 / 6.9) and what OAE and GWX put in
+  their own IXD2 `.sim` (19.3 / 7.0 and 19.3 / 6.9): a copied `.sim`, so the IXD2 runs at
+  19.3 / 6.9 kt. Every other boat of the three sets is within 0.3 kt. Some mod AI-only boats
+  have no submerged speed in either file (0 kt submerged).
 - Real-data group `real_units` (`tests/real_units.rs`): every unit loads — stock 64
   (56 ships, 8 submarines), OAE 222 (200 / 22), GWX 209 (186 / 23), 0 failures, all with a
   model; 7 / 7 / 10 without power data (default time constant). Stock VIIC: 17.0 / 7.6 kt,
@@ -186,9 +193,28 @@ the reference point is at sea level when surfaced. Ordered depth is clamped to [
 - *Out of trim*: damage water (`damage.flooding × R`), the negative tank (0.4 % of m_sub,
   *historical* 3.5 t; flooded in 5 s for a crash dive, blown in 10 s below periscope depth)
   and the crew's trim: trim tanks (± 1.5 % of m_sub, *guess*; flooded at 100 kg/s, *guess*)
-  and pumps (15 kg/s, *historical* 30–80 m³/h, × (1 − d/200 m), *tuning*) work against the
-  sea's suction and damage water, never while running silent. A boat spawns trimmed for the
-  sea. Pumped water does not leave the damage model's compartments (simplification).
+  and pumps (15 kg/s, *historical* 30–80 m³/h, × (1 − d/200 m) × pump health, *tuning*)
+  work against the sea's suction and damage water. A boat spawns trimmed for the sea. Damage
+  water the pumps put overboard leaves the damage model's compartments
+  (`take_pumped_out`, fullest first, together with the bilge pumps of "Damage"). Rigged for
+  silent running the pumps stop, unless the boat sinks more than 20 m past the ordered depth
+  (`SILENT_PUMP_SLIP`, *guess*) or loses a quarter of its reserve
+  (`damage::SILENT_PUMP_LIMIT`, *guess*): then the crew pumps anyway until back within 5 m
+  and under half the limit (`PhysicsState::pumps_anyway`). Running pumps are heard
+  ("Acoustic sensors"; `pumping`).
+- *Snorkel* (`Command::Snorkel(bool)`, review item 4): with the snorkel ordered up, the
+  boat submerged, the keel at most the class's `SnorkelDepth` + 1 m (*data + tuning*) and
+  at most 6 kt (*historical*: faster tore the mast), the diesels drive submerged: speed
+  capped at min(electric flank, 6 kt) on the submerged hull, the battery charges as on the
+  surface, the boat is as loud as on diesels. The head stands 1.5 m (*tuning*) above the
+  calm sea at the snorkel depth; while the sea at midship (wave surface less the hull's
+  heave) covers it the head valve is shut, and after 10 s shut (*tuning*) the diesels stop
+  (electric drive) until it opens. Queries `snorkel_ordered`, `snorkelling`,
+  `snorkel_valve_shut`. VIIC at 10 m keel, 4 kt (tests `tests/physics.rs`): a half-charged battery
+  gains charge over 10 min; 13 m keel or 7.5 kt: no snorkel; flank ordered: 6.0 kt; the head valve
+  stays open up to about 14 m/s wind (H_s 4.4 m) and shuts for a few seconds per crest at
+  16 m/s; above about 17 m/s the sea's suction lifts the boat out of snorkel depth at 4 kt
+  (keel 7.1 m; it stays on the snorkel there).
 - *Ballast*: vents flood the main tanks in 26 s *(tuned to the manual's 27 s crash dive,
   data)*. Surfacing: the boat rises bow up on the planes and blows near the surface (above
   6 m reference depth), or at once when the planes give less than 0.2 m/s or she sinks.
@@ -239,8 +265,8 @@ slow; surfacing from 40 m stopped: dry 30 s, 40 % flooded 55 s.
 
 **To measure black-box in the original** (each *tuning* constant in `model.rs` stands for
 one of these):
-1. Which max speed applies when cfg and `.sim` differ (mod VIIC: cfg 17.0, `.sim` 17.7 /
-   18.2 kt): steady flank speed of a mod VIIC.
+1. Which max speed applies when cfg and `.sim` differ (stock IXD2: cfg 19.3 / 6.9, `.sim`
+   18.3 / 7.3 kt): steady flank speed of the stock IXD2 surfaced and submerged.
 2. Steady speed at every telegraph step, ahead and astern (confirms the fraction table and
    the step ↔ key mapping; is `BackEmergency` reachable?).
 3. Time from all stop to 90 % of flank, surfaced and submerged (VIIC; a large merchant).
@@ -261,7 +287,8 @@ one of these):
 
 Open: rudder/plane drag and `drag.LR/UD` are unused (the turn drag is a calibrated
 model, not from them); merchants use the VIIC's turning calibration; speed
-with a flat battery; snorkel, silent running, fuel; `MaxDepth` is a helmsman limit only
+with a flat battery; fuel; the snorkel's own noise and wake (it is as loud as a surfaced
+boat on diesels); depth keeping on the snorkel in a heavy sea; `MaxDepth` is a helmsman limit only
 (hull crushing belongs to damage).
 
 ## Sea
@@ -685,7 +712,7 @@ water in about 80 s).
 | Scripting | `set_system_health`, `add_leak`, `add_water`, `reserve_buoyancy` for scenario scripts and tests. |
 | Boat compartments | Submarines get the 8 compartments of `Zones.cfg` (stern torpedo room, electric motors, diesels, aft quarters, control room, radio room, forward quarters, bow torpedo room; `damage::BOAT_COMPARTMENTS`), equal length, capacity weighted by each zone's `Flotability` *(data)*. |
 | Shock (depth charges) | An `Explosion` with a `DepthChargeDetonated` at the same point hits a submarine as shock: charge × (1 + 0.5 × keel / max depth) *(guess: deeper hulls are more stressed)* with the normal falloff (full within 5 m of the hull box, × (5 / d)², nothing beyond the charge's explosion range). Damage adds to the hull; the nearest compartment takes the charge, its neighbours half. |
-| Leaks | A compartment taking ≥ 50 starts a leak of 0.2 m³/s per 1000 × √(keel / 50 m) *(guess)*, `Leak` event; the crew stops leaks with a 600 s time constant at Normal damage-control efficiency (see "Crew": local crew half as fast, none while silent) *(guess)*, `LeakStopped` when the inflow is below 10⁻⁵ m³/s. Pumps (× pump health) remove 0.05 m³/s from the fullest intact compartment *(guess)*. |
+| Leaks | A compartment taking ≥ 50 starts a leak of 0.2 m³/s per 1000 × √(keel / 50 m) *(guess)*, `Leak` event; the crew stops leaks with a 600 s time constant at Normal damage-control efficiency (see "Crew": local crew half as fast, none while silent) *(guess)*, `LeakStopped` when the inflow is below 10⁻⁵ m³/s. Bilge pumps (× pump health) remove 0.05 m³/s from the fullest intact compartment *(guess)*, plus the damage water the trim pumps put overboard submerged ("Physics"); both stop while rigged for silent running unless the crew pumps anyway (`physics::PhysicsState::pumps_anyway`). `pumping(id)`. |
 | Compartments | Compartment damage ≥ 2.5 × its `Zones.cfg` hit points (200 → 500) destroys it: it floods in its `FloodingTime` (120 s) *(data)*, `CompartmentDestroyed` *(manual: a destroyed pressure-hull compartment loses the boat)*; the flooding exceeds the reserve buoyancy and the boat is lost. |
 | Systems | 12 boat systems (`damage::BoatSystem`: hydrophone, sonar, diesels, electric motors, batteries, pumps, bow and stern planes, rudder, propellers, bow and stern tubes) live in a compartment with their `Zones.cfg` hit points × 2.5 *(data × guess)*; their compartment's share damages them, `SystemDamaged { health }`. `system_health(id, system)` 0..1; hydrophone and sonar health scale their ranges. |
 | Crush depth | `crush_depth` = the class's max depth × (1 − 0.3 × hull damage share) *(guess)*. Below it the hull takes hit points × (excess / 30 m) per minute, `CrushDepth` every 10 s *(guess)*. |
@@ -759,7 +786,7 @@ unit fits in. Constants: `AcousticConfig::load(vfs)` (`Sim.cfg` `[Hydrophone]`, 
 
 | Step | Rule |
 |------|------|
-| Noise | `radiated_noise` = max((speed / 15 kt)², 0.001); × 0.5 submerged (electric) *(guess)*; × 2 above the cavitation speed 4 kt × √(1 + keel / 10 m) *(guess)*; × 0.25 rigged for silent running *(guess)*. |
+| Noise | `radiated_noise` = max((speed / 15 kt)², 0.001); × 0.5 submerged (electric) *(guess)*; × 2 above the cavitation speed 4 kt × √(1 + keel / 10 m) *(guess)*; × 0.25 rigged for silent running *(guess)*. `unit_noise` (what the enemy hears): a snorkelling boat counts as on diesels (not × 0.5), and running pumps add 0.1 *(guess; review item 2: slow and noisy)*. `PlayerView.noise` uses it. |
 | Hydrophone | Range = set range × `range factor` × min(1, noise)^(`noise factor` × family) × (1 − `speed` × min(own speed / 15 kt, 2)) × (1 − waves × sea state / 9) × hydrophone health. Bearing and elevation windows of the set; AI sets hear only targets 10 m or more below the sea. Time as visual (`Detection time` 1 s, `Sensitivity` 0.03). |
 | Sonar | Only while pinging (`set_sonar_active`; escorts ping when they hunt). Range = set range × (echo area / `surface` 200 m²)^(0.25 × `aspect`) (side area L × B, end area B²) × (1 − (own speed / 20 kt)⁴) × waves × sonar health, capped at the set range. Elevation window 90..100° → blind closer than ≈ 5.7 × depth difference *(data)*; time 20 s × (1 + r / (0.03 × range)). |
 | Keeping | A held track stays `Decay` 150 s (`Sensors.cfg`) after the last detection; an interrupted track's progress fades over one detection time *(guess)*. Fixes: `hydrophone_fix`, `sonar_fix` (`Fix { position, velocity, at }`); hydrophone fixes are bearing-only for the AI (range drawn 0.6..1.4 ×, `asw`). |
@@ -878,6 +905,23 @@ merchants in 5 columns (900 m × 550 m) at 9 kt with a 40° turn, 4 escorts weav
 every 5 min at 16 kt, 2 h: no collision (closest centres 203 m, 100 unit-minutes avoiding);
 the same run without avoidance: 11 collisions.
 
+### Ramming
+
+Module `ram` (`src/crates/opensh-sim/src/ram.rs`), on the tick's orders after `avoid`.
+Historical practice: a merchant master who sighted a surfaced enemy boat close by turned
+towards it at full speed to ram. An AI merchant (cfg `UnitType` 100–105) on a helmsman's
+route that holds (`sensors.holds`, visual) a hostile (not neutral) surfaced submarine within
+1500 m *(guess)* steers the intercept course (`intercept_course`: lead on the boat's
+present velocity; straight at it if it cannot be caught) at flank speed; it keeps the target
+while it stays surfaced, held and within 3000 m *(guess)*, re-evaluated once a second
+(staggered), and then gives the route's course and speed back (`AvoidState::wanted`). Ramming
+overrides avoidance; the impact is `collision`'s. Queries `state.ram.target(id)`,
+`UnitView::ramming`. Tests `tests/ram.rs`: an 8 kt, 11 kt-flank 140 m cargo ship with a
+stopped boat 900 m on its starboard bow turns and hits it after 252 s; a neutral merchant
+and a boat 3 km off are left alone; when the boat dives, the merchant gives up and comes
+back to its course. Open: escorts already ram through `asw`; whether the original's
+merchants ram at all and from what range is to be observed.
+
 ## Escorts and depth charges
 
 Module `asw` (`src/crates/opensh-sim/src/asw/`; data `notes/content/asw-library.md`, history
@@ -927,7 +971,9 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   draught above the waterline *(guess)*; a submarine from its keel to its tower top 4.7 m
   above the surfaced waterline *(historical, VIIC)*. So a deep boat passes under a keel and
   a boat at periscope depth (VIIC tower top 1.5 m down) is hit by a ship of more than 1.5 m
-  draught. The data's `.zon` damage boxes are not used yet.
+  draught. The data's `.zon` damage boxes are not used yet: they sit in the model's node
+  space (`notes/formats/zon.md`), so they need the `.dat` node transforms first (not cheap;
+  left for when the scene graph is available to the simulation).
 - *Detection*: broad phase by horizontal distance (sum of half-diagonals); separating axes
   on the two rectangles plus the vertical overlap.
 - *Response*: the bodies are pushed apart along the axis of least overlap, by inverse mass

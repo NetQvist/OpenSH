@@ -41,6 +41,7 @@ pub mod data;
 pub mod event;
 pub mod mission;
 pub mod physics;
+pub mod ram;
 pub mod realism;
 pub mod sea;
 pub mod sensors;

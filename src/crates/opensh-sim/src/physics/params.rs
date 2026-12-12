@@ -239,4 +239,8 @@ pub struct SubmarineParams {
     pub ballast_flood_speed: f64,
     /// Raw `Front_diveplane.drag` / `Rear_diveplane.drag` (meaning Unknown).
     pub dive_plane_drag: [f64; 2],
+    /// The cfg's `MaxSpeed` / `MaxSpeedSubmerged` (m/s). The physics uses the `.sim`'s
+    /// unless these differ by more than half a knot (`documentation/simulation.md`, "Unit
+    /// data": the stock IXD2).
+    pub cfg_speeds: Option<(f64, f64)>,
 }

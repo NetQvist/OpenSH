@@ -29,6 +29,9 @@ use crate::time::{DT, Tick};
 
 pub use ship::{CargoKind, LossMode, ShipModel};
 
+/// Flooded share of the reserve buoyancy above which a boat rigged for silent running
+/// pumps anyway (the crew would rather be heard than sink). *Guess.*
+pub const SILENT_PUMP_LIMIT: f64 = 0.25;
 /// Charge of the stock torpedo warhead (`amun_Torpedo.Detonating.impulse`, `.sim`); the
 /// reference for all damage constants below.
 pub const REFERENCE_CHARGE: f64 = 2000.0;
@@ -425,6 +428,8 @@ struct Row {
     flood: Option<ship::Flood>,
     /// How the unit was lost (surface ships).
     loss: Option<LossMode>,
+    /// The bilge pumps ran this tick (submarines).
+    pumping: bool,
 }
 
 impl Row {
@@ -531,6 +536,11 @@ impl DamageState {
             None => Some(ShipModel::new(&dims, -1, None)),
         };
         *row = Row::new(Some(Hull::new(dims, model)), row.depths);
+    }
+
+    /// The boat's bilge pumps are running (heard by the enemy; submarines).
+    pub fn pumping(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.pumping)
     }
 
     /// How a lost surface ship went down (`None` while afloat and for submarines).
@@ -1040,7 +1050,14 @@ fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
 /// crush depth the pressure damages the hull.
 fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
-    let pumps = state.damage.system_health(id, BoatSystem::Pumps);
+    let silent = state.sensors.acoustic.silent_running(id);
+    // The bilge pumps stop while running silent (they are loud), unless the boat is
+    // sinking or too heavy to stay quiet (`physics`).
+    let pumps = if silent && !state.physics.pumps_anyway(id) {
+        0.0
+    } else {
+        state.damage.system_health(id, BoatSystem::Pumps)
+    };
     // The local crew stops leaks on its own; a manned damage-control team works at its
     // efficiency (1.0 without a crew). Silent running stops repairs (manual).
     let repair = if state.sensors.acoustic.silent_running(id) {
@@ -1051,6 +1068,9 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let crush = state.damage.crush_depth(id);
     let body = state.bodies[i];
     let tick = state.tick;
+    // Water the boat's pumps put overboard submerged (`physics`, trimming against damage
+    // water) leaves the compartments.
+    let pumped_out = state.physics.take_pumped_out(id);
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull.filter(|h| h.submarine) else {
         return;
@@ -1073,9 +1093,13 @@ fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
         }
     }
     let leaking = row.leak.iter().any(|&l| l > 0.0);
-    // Pumps empty the fullest compartment first (not a destroyed one, nor a broken hull).
+    // The bilge pumps empty the fullest compartment first (not a destroyed one, nor a
+    // broken hull), together with the water the trim pump put overboard (`physics`).
+    row.pumping = false;
     if !row.broken {
-        let mut left = PUMP_RATE * pumps * DT;
+        let bilge = (PUMP_RATE * pumps * DT).min(row.flooded_total());
+        row.pumping = bilge > 0.0;
+        let mut left = pumped_out * hull.reserve + bilge;
         while left > 0.0 {
             let fullest = (0..hull.compartments)
                 .filter(|&c| !row.destroyed[c] && row.flooded[c] > 0.0)

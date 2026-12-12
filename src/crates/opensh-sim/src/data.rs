@@ -343,6 +343,11 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
     }
 }
 
+/// A submarine's cfg speeds replace its `.sim`'s when they differ by more than this (m/s):
+/// a copied `.sim` (stock IXD2). *Tuning* (the other stock boats differ by ≤ 0.3 kt, the
+/// XXI's submerged speed).
+const SPEED_MISMATCH: f64 = 0.5 * KNOT;
+
 fn submarine_params(ini: &Ini, unit: &Section, tree: Option<&PropertyTree>) -> SubmarineParams {
     // A `unit_Submarine` tree embeds `unit_Ship`; a few mod boats carry a bare `unit_Ship`.
     let ship_tree = tree.map(|t| UnitTree {
@@ -378,9 +383,34 @@ fn submarine_params(ini: &Ini, unit: &Section, tree: Option<&PropertyTree>) -> S
     };
     let submerged_tonnes =
         ship_f("obj_Hydro.Submerged.displacement").unwrap_or(ship.mass / 1000.0 * 1.14);
+    // Speeds: the `.sim`'s, unless the cfg differs by more than
+    // [`SPEED_MISMATCH`] in either: then the cfg's (both), keeping the `.sim`'s power and
+    // drag. Only the stock IXD2 differs: its `.sim` holds the IXC's 18.3 / 7.3 kt, its cfg
+    // 19.3 / 6.9 kt, which matches the manual (`documentation/simulation.md`, "Unit data").
+    let cfg_speeds = match (cfg_f(unit, "MaxSpeed"), cfg_f(unit, "MaxSpeedSubmerged")) {
+        (Some(s), Some(e)) => Some((s * KNOT, e * KNOT)),
+        _ => None,
+    };
+    let mut electric_speed = electric_speed * KNOT;
+    if let Some((s, e)) = cfg_speeds
+        && ((s - ship.max_speed()).abs() > SPEED_MISMATCH
+            || (e - electric_speed).abs() > SPEED_MISMATCH)
+    {
+        tracing::debug!(
+            "{}: cfg speeds {:.1} / {:.1} kt replace the .sim's {:.1} / {:.1} kt",
+            unit.get("ClassName").unwrap_or("?"),
+            s / KNOT,
+            e / KNOT,
+            ship.max_speed() / KNOT,
+            electric_speed / KNOT
+        );
+        ship.propulsion.max_speed = s;
+        electric_speed = e;
+    }
     SubmarineParams {
+        cfg_speeds,
         electric: Propulsion {
-            max_speed: electric_speed * KNOT,
+            max_speed: electric_speed,
             power: sub("E_propulsion.eng_power").unwrap_or(0.0) * HORSEPOWER,
             rpm: sub("E_propulsion.eng_rpm").unwrap_or(0.0),
         },

@@ -69,6 +69,8 @@ pub struct UnitView {
     /// `None` while afloat and for submarines. `pitch` and `roll` already show the
     /// flooding ship's trim and list and the wreck's motion.
     pub loss: Option<damage::LossMode>,
+    /// The unit (an AI merchant) is turning to ram a surfaced boat (`ram`).
+    pub ramming: bool,
 }
 
 impl Default for UnitView {
@@ -95,6 +97,7 @@ impl Default for UnitView {
             beam: 0.0,
             removed: false,
             loss: None,
+            ramming: false,
         }
     }
 }
@@ -139,6 +142,12 @@ pub struct PlayerView {
     pub crew: Option<crew::CrewView>,
     /// Rigged for silent running.
     pub silent_running: bool,
+    /// The snorkel is ordered up.
+    pub snorkel_ordered: bool,
+    /// The diesels run on the snorkel (submerged, head valve open; charging the battery).
+    pub snorkelling: bool,
+    /// The pumps are discharging water overboard (noisy).
+    pub pumping: bool,
     /// Radiated noise for the noise meter: √(noise relative to a ship at the reference
     /// speed), 0..1 (`sensors::acoustic::radiated_noise`).
     pub noise: f64,
@@ -180,6 +189,9 @@ impl Default for PlayerView {
             crash_diving: false,
             crew: None,
             silent_running: false,
+            snorkel_ordered: false,
+            snorkelling: false,
+            pumping: false,
             noise: 0.0,
             sound_contacts: Vec::new(),
             compartments: Vec::new(),
@@ -234,6 +246,7 @@ impl Snapshot {
                     beam,
                     removed: info.removed,
                     loss: state.damage.loss_mode(id),
+                    ramming: state.ram.target(id).is_some(),
                 }
             })
             .collect();
@@ -263,6 +276,9 @@ impl Snapshot {
                 crash_diving: state.physics.crash_diving(id),
                 crew: crew::view(state, id),
                 silent_running: state.sensors.acoustic.silent_running(id),
+                snorkel_ordered: state.physics.snorkel_ordered(id),
+                snorkelling: state.physics.snorkelling(id),
+                pumping: state.physics.pumping(id) || state.damage.pumping(id),
                 noise: player_noise(state, id),
                 sound_contacts: sensors::acoustic::sound_contacts(state, id),
                 compartments: state.damage.compartment_views(id),
@@ -300,16 +316,8 @@ fn player_tubes(state: &SimState, id: UnitId) -> Vec<weapons::TubeView> {
 /// The noise-meter value of a unit: √(radiated noise), 0..1.
 fn player_noise(state: &SimState, id: UnitId) -> f64 {
     let body = &state.bodies[id.index()];
-    let submerged = state.units[id.index()].kind == UnitKind::Submarine
-        && body.depth() > sensors::SURFACED_MAX_DEPTH;
     let keel = body.depth() + state.damage.hull(id).map_or(0.0, |h| h.draft);
-    sensors::acoustic::radiated_noise(
-        &state.sensors.acoustic.config,
-        body.speed,
-        submerged,
-        keel,
-        state.sensors.acoustic.silent_running(id),
-    )
-    .clamp(0.0, 1.0)
-    .sqrt()
+    sensors::acoustic::unit_noise(state, id, keel)
+        .clamp(0.0, 1.0)
+        .sqrt()
 }

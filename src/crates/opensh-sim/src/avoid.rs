@@ -56,6 +56,14 @@ impl AvoidState {
     pub fn active(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| r.active)
     }
+
+    /// The course and speed unit `id`'s helmsman last ordered (what avoidance and
+    /// ramming give back).
+    pub fn wanted(&self, id: UnitId) -> (Option<f64>, Option<f64>) {
+        self.rows
+            .get(id.index())
+            .map_or((None, None), |r| (r.want_course, r.want_speed))
+    }
 }
 
 /// A hull for the check.

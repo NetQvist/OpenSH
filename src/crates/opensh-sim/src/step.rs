@@ -16,6 +16,7 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
     asw::orders(state, &mut all, events);
     asw::expand_orders(state, &mut all);
     crate::avoid::update(state, &mut all);
+    crate::ram::update(state, &mut all);
     for order in &all {
         if !state.units.get(order.unit.index()).is_some_and(|u| u.alive) {
             continue;

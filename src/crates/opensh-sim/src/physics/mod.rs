@@ -97,6 +97,20 @@ struct Row {
     trimmed: bool,
     /// Time spent at stop waiting for the engines to reverse (s).
     reversing: f64,
+    /// The snorkel is ordered up.
+    snorkel_ordered: bool,
+    /// The diesels run on the snorkel this tick.
+    snorkelling: bool,
+    /// Time the snorkel head valve has been shut (s).
+    valve_shut: f64,
+    /// The pumps discharged water overboard this tick (noise).
+    pumping: bool,
+    /// Rigged for silent running but pumping anyway: the boat is sinking past the ordered
+    /// depth or too heavy (`pumps_anyway`).
+    pumps_anyway: bool,
+    /// Damage water pumped overboard since damage last took it, as a share of the boat's
+    /// reserve buoyancy (`damage` removes it from the compartments).
+    pumped_out: f64,
 }
 
 impl Default for Row {
@@ -119,6 +133,12 @@ impl Default for Row {
             pumped: 0.0,
             trimmed: false,
             reversing: 0.0,
+            snorkel_ordered: false,
+            snorkelling: false,
+            valve_shut: 0.0,
+            pumping: false,
+            pumps_anyway: false,
+            pumped_out: 0.0,
         }
     }
 }
@@ -159,6 +179,13 @@ impl PhysicsState {
         self.rows[id.index()].battery
     }
 
+    /// Sets the battery charge 0..1 (scenario scripts and tests).
+    pub fn set_battery(&mut self, id: UnitId, charge: f64) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.battery = charge.clamp(0.0, 1.0);
+        }
+    }
+
     /// True while a crash dive is in progress.
     pub fn crash_diving(&self, id: UnitId) -> bool {
         self.rows[id.index()].crash
@@ -167,6 +194,43 @@ impl PhysicsState {
     /// Engine output as a signed fraction of flank speed (follows the telegraph).
     pub fn throttle(&self, id: UnitId) -> f64 {
         self.rows[id.index()].throttle
+    }
+
+    /// The snorkel is ordered up (it may not be working: too deep, too fast, valve shut).
+    pub fn snorkel_ordered(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.snorkel_ordered)
+    }
+
+    /// The diesels run on the snorkel (submerged, head valve open).
+    pub fn snorkelling(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.snorkelling)
+    }
+
+    /// The snorkel head valve is shut by the sea (seconds so far; 0 when open or not
+    /// snorkelling). After [`vertical::SNORKEL_SHUT_TIME`] the diesels stop.
+    pub fn snorkel_valve_shut(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| r.valve_shut)
+    }
+
+    /// Rigged for silent running, the crew pumps anyway: the boat sank more than
+    /// [`vertical::SILENT_PUMP_SLIP`] past the ordered depth or lost
+    /// [`crate::damage::SILENT_PUMP_LIMIT`] of its reserve (until back within a quarter of
+    /// the slip and under half the limit).
+    pub fn pumps_anyway(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.pumps_anyway)
+    }
+
+    /// The pumps are discharging water overboard (heard by the enemy's hydrophones).
+    pub fn pumping(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.pumping)
+    }
+
+    /// Takes the damage water pumped overboard since the last call, as a share of the
+    /// boat's reserve buoyancy (`damage` empties the compartments by it).
+    pub(crate) fn take_pumped_out(&mut self, id: UnitId) -> f64 {
+        self.rows
+            .get_mut(id.index())
+            .map_or(0.0, |r| std::mem::take(&mut r.pumped_out))
     }
 }
 
@@ -233,6 +297,7 @@ pub fn apply_order(state: &mut SimState, order: Order) {
                 row.telegraph_ordered = true;
             }
         }
+        Command::Snorkel(up) => row.snorkel_ordered = up && sub.is_some(),
         Command::Fire { .. }
         | Command::Tdc(_)
         | Command::SilentRunning(_)
@@ -431,6 +496,8 @@ struct Hurt {
     battery_drain: bool,
     /// Silent running: no pumps.
     silent: bool,
+    /// Health of the pumps, 0..1.
+    pumps: f64,
     /// The sea's significant height (m) and peak wavenumber (1/m), for the suction near
     /// the surface.
     sea: (f64, f64),
@@ -442,7 +509,8 @@ impl Hurt {
     fn of(state: &SimState, id: UnitId) -> Self {
         let health = |s| state.damage.system_health(id, s);
         let eff = |s| crew::efficiency(state, id, s);
-        let surfaced = SubmarineParams::surfaced(&state.bodies[id.index()]);
+        let snorkel = state.physics.snorkelling(id);
+        let surfaced = SubmarineParams::surfaced(&state.bodies[id.index()]) || snorkel;
         let engines = if surfaced {
             health(BoatSystem::Diesels)
         } else {
@@ -465,6 +533,7 @@ impl Hurt {
             },
             battery_drain: state.realism.limited_batteries,
             silent: state.sensors.acoustic.silent_running(id),
+            pumps: health(BoatSystem::Pumps),
             sea: if state.sea.has_waves() {
                 (
                     state.sea.significant_height(),
@@ -524,14 +593,18 @@ fn step_ship_heel(body: &mut Body, hull: &HullResponse, draught: f64, steady_rat
 fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
     let ship = &p.ship;
     let surfaced = SubmarineParams::surfaced(body);
+    step_snorkel(p, row, body, surfaced);
     let max_speed = if surfaced {
         ship.max_speed()
+    } else if row.snorkelling {
+        p.electric.max_speed.min(vertical::SNORKEL_MAX_SPEED)
     } else {
         p.electric.max_speed
     };
     init_row(row, body, &ship.telegraph, max_speed, p.keel_depth(body));
 
-    // Engines: diesels on the surface, electric motors below (no thrust on a flat battery).
+    // Engines: diesels on the surface, electric motors below (no thrust on a flat battery);
+    // on the snorkel the diesels drive (the submerged hull's drag, at most 6 kt).
     let mut dynamics = if surfaced {
         SpeedDynamics::new(&ship.propulsion, ship.mass)
     } else {
@@ -540,7 +613,9 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
             p.submerged_mass.max(ship.mass) * model::FREE_FLOODING_MASS,
         )
     };
-    if !surfaced && row.battery <= 0.0 {
+    if row.snorkelling {
+        dynamics.max_speed = max_speed;
+    } else if !surfaced && row.battery <= 0.0 {
         dynamics.max_speed = 0.0;
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
@@ -553,7 +628,13 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         row,
         body,
     );
-    step_battery(p, row, body, surfaced, hurt.battery_drain);
+    step_battery(
+        p,
+        row,
+        body,
+        surfaced || row.snorkelling,
+        hurt.battery_drain,
+    );
     let handling = Handling {
         max_rudder: ship.max_rudder,
         ..Handling::SUBMARINE
@@ -574,6 +655,35 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
 
     step_vertical(p, row, body, hurt);
     step_heel(body, !SubmarineParams::surfaced(body));
+}
+
+/// The snorkel: up when ordered, the keel at most [`vertical::SNORKEL_DEPTH_MARGIN`] below
+/// the class's snorkel depth and at most [`vertical::SNORKEL_MAX_SPEED`]; the head valve
+/// shuts while the water at midship covers the head (its height above the calm sea at the
+/// snorkel depth is [`vertical::SNORKEL_HEAD`]), and after
+/// [`vertical::SNORKEL_SHUT_TIME`] shut the diesels stop until it opens.
+fn step_snorkel(p: &SubmarineParams, row: &mut Row, body: &Body, surfaced: bool) {
+    let usable = row.snorkel_ordered
+        && !surfaced
+        && p.keel_depth(body) <= p.depths.snorkel + vertical::SNORKEL_DEPTH_MARGIN
+        && body.speed.abs() <= vertical::SNORKEL_MAX_SPEED + 0.05;
+    if !usable {
+        row.snorkelling = false;
+        row.valve_shut = 0.0;
+        return;
+    }
+    let view = row.waves.view();
+    let head = body.position.y
+        + view.pose.heave
+        + (p.depths.snorkel - p.depths.surface)
+        + vertical::SNORKEL_HEAD;
+    let water = if view.active { view.surface } else { 0.0 };
+    if water > head {
+        row.valve_shut += DT;
+    } else {
+        row.valve_shut = 0.0;
+    }
+    row.snorkelling = row.valve_shut < vertical::SNORKEL_SHUT_TIME;
 }
 
 /// The vertical plane (`vertical`): ballast, negative tank and HP air, planes-set pitch and
@@ -638,9 +748,19 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         0.0
     };
     // The crew trims submerged: trim tanks against suction, bilge pumps against damage
-    // water (not while running silent; the pumps lose rate with depth).
+    // water (not while running silent; the pumps lose rate with depth and with their
+    // damage). Damage water pumped overboard leaves the damage model's compartments.
     let damage_water = hurt.heavy * vert.reserve;
-    if !surfacing && depth >= v::AWASH_DEPTH && !hurt.silent {
+    let limit = crate::damage::SILENT_PUMP_LIMIT;
+    let slip = depth - target;
+    row.pumps_anyway = hurt.silent
+        && if row.pumps_anyway {
+            slip > 0.25 * v::SILENT_PUMP_SLIP || hurt.heavy > 0.5 * limit
+        } else {
+            slip > v::SILENT_PUMP_SLIP || hurt.heavy > limit
+        };
+    row.pumping = false;
+    if !surfacing && depth >= v::AWASH_DEPTH && (!hurt.silent || row.pumps_anyway) {
         let tanks = v::TRIM_CAPACITY * vert.mass;
         let wanted = (suction - damage_water).clamp(-damage_water - tanks, tanks);
         row.pumped = if !row.trimmed {
@@ -650,7 +770,15 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
             // Taking water in is quick (flood valves); pumping out is slow.
             model::approach(row.pumped, wanted, v::TRIM_FLOOD_RATE * DT)
         } else {
-            model::approach(row.pumped, wanted, v::pump_rate(depth) * DT)
+            let before = row.pumped;
+            let after = model::approach(row.pumped, wanted, v::pump_rate(depth) * hurt.pumps * DT);
+            let out = before - after;
+            row.pumping = out > 0.0;
+            // What goes overboard of the damage water is taken from the compartments
+            // (`damage`), so the pumped account keeps only the trim-tank share.
+            let removed = out.min(damage_water).max(0.0);
+            row.pumped_out += removed / vert.reserve.max(1.0);
+            after + removed
         };
     }
     row.trimmed = true;

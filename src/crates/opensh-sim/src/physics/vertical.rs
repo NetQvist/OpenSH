@@ -87,6 +87,22 @@ pub const SUCTION_COEFF: f64 = 1.0;
 /// Below this speed (m/s) the planes do nothing.
 pub const PLANE_MIN_SPEED: f64 = 0.1;
 
+/// Fastest speed with the snorkel raised (m/s). *Historical* (`physics-review-submarine.md`
+/// item 4: faster tore the mast).
+pub const SNORKEL_MAX_SPEED: f64 = 6.0 * KNOT;
+/// Deepest keel depth for the snorkel: the class's `SnorkelDepth` plus this (m). *Data +
+/// tuning* (review item 4).
+pub const SNORKEL_DEPTH_MARGIN: f64 = 1.0;
+/// Height of the snorkel head above the calm sea when the keel is at the class's snorkel
+/// depth (m). *Tuning* (review item 4).
+pub const SNORKEL_HEAD: f64 = 1.5;
+/// The diesels stop after the head valve stayed shut this long (s). *Tuning* (review).
+pub const SNORKEL_SHUT_TIME: f64 = 10.0;
+
+/// Rigged for silent running, the crew pumps anyway once the boat sinks this far past the
+/// ordered depth (m). *Guess.*
+pub const SILENT_PUMP_SLIP: f64 = 20.0;
+
 /// The boat's vertical constants.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertical {

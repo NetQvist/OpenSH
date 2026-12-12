@@ -761,3 +761,107 @@ fn heel_in_a_hard_over_turn() {
     assert!(heels[0].1 > 0.0, "brief inward heel: {heels:?}");
     assert!(heels[1].0 < 3.0, "{heels:?}");
 }
+
+/// A boat at keel depth `keel` and `kt` knots with the snorkel ordered up, run `seconds`;
+/// returns the state and the share of the time the diesels ran on it (with `valve`, the
+/// share of the time the head valve was shut instead).
+fn snorkel_run(keel: f64, kt: f64, seconds: f64, sea: Option<f64>) -> (SimState, UnitId, f64) {
+    snorkel_share(keel, kt, seconds, sea, false)
+}
+
+fn snorkel_share(
+    keel: f64,
+    kt: f64,
+    seconds: f64,
+    sea: Option<f64>,
+    valve: bool,
+) -> (SimState, UnitId, f64) {
+    let (mut s, id) = sub_world(Body {
+        position: DVec3::new(0.0, -(keel - 5.8), 0.0),
+        speed: kt * KNOT,
+        ..Body::default()
+    });
+    if let Some(wind) = sea {
+        s.sea = opensh_sim::sea::Sea::new(
+            opensh_ocean::SeaState::wind(wind, opensh_sim::sea::wind_direction(90.0)),
+            7,
+            opensh_sim::sea::WaveConfig::default(),
+        );
+    }
+    s.realism.limited_batteries = true;
+    let mut events = Vec::new();
+    step(
+        &mut s,
+        &[
+            order(id, Command::Depth(keel)),
+            order(id, Command::Speed(kt * KNOT)),
+            order(id, Command::Snorkel(true)),
+        ],
+        &mut events,
+    );
+    let ticks = (seconds * TICKS_PER_SECOND as f64) as usize;
+    let mut on = 0;
+    for _ in 0..ticks {
+        step(&mut s, &[], &mut events);
+        let hit = if valve {
+            s.physics.snorkel_valve_shut(id) > 0.0
+        } else {
+            s.physics.snorkelling(id)
+        };
+        if hit {
+            on += 1;
+        }
+    }
+    (s, id, on as f64 / ticks as f64)
+}
+
+#[test]
+fn snorkel_needs_depth_and_low_speed_and_charges() {
+    // At the class's snorkel depth (10 m) and 4 kt: diesels on, the battery charges.
+    let (mut s, id, share) = snorkel_run(10.0, 4.0, 60.0, None);
+    assert!(share > 0.99, "{share}");
+    s.physics.set_battery(id, 0.5);
+    let mut events = Vec::new();
+    for _ in 0..(600 * 20) {
+        step(&mut s, &[], &mut events);
+    }
+    let soc = s.physics.battery(id);
+    assert!(soc > 0.5, "charging on the snorkel: {soc}");
+    let snap = opensh_sim::Snapshot::capture(&s);
+    assert!(
+        snap.player
+            .as_ref()
+            .is_some_and(|p| p.snorkelling && p.snorkel_ordered)
+    );
+    // Too deep (13 m) or too fast (7.5 kt): no.
+    assert_eq!(snorkel_run(13.0, 4.0, 30.0, None).2, 0.0);
+    assert_eq!(snorkel_run(10.0, 7.5, 5.0, None).2, 0.0);
+}
+
+#[test]
+fn snorkel_speed_is_capped_at_six_knots() {
+    let (mut s, id, _) = snorkel_run(10.0, 4.0, 5.0, None);
+    let mut events = Vec::new();
+    step(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Flank))],
+        &mut events,
+    );
+    for _ in 0..(300 * 20) {
+        step(&mut s, &[], &mut events);
+    }
+    let kt = s.bodies[id.index()].speed / KNOT;
+    assert!(s.physics.snorkelling(id), "still snorkelling at {kt:.2} kt");
+    assert!((5.5..=6.05).contains(&kt), "{kt}");
+}
+
+#[test]
+fn snorkel_head_valve_shuts_in_a_high_sea() {
+    let shut = |wind| snorkel_share(10.0, 4.0, 300.0, Some(wind), true).2;
+    // At 4 kt and the class's snorkel depth the head stays clear up to about 14 m/s wind
+    // (H_s 4.4 m); in 16 m/s crests wash over it for a few seconds at a time.
+    let (calm, rough) = (shut(8.0), shut(16.0));
+    println!("snorkel head valve shut: 8 m/s {calm:.4}, 16 m/s {rough:.4}");
+    assert_eq!(calm, 0.0);
+    assert!(rough > 0.0, "{rough}");
+}

@@ -198,6 +198,8 @@ pub struct SimState {
     pub mission_origin: Option<opensh_core::coords::WorldPos>,
     /// Collision avoidance memory of the AI units (`avoid`).
     pub avoid: crate::avoid::AvoidState,
+    /// Merchants ramming a surfaced boat (`ram`).
+    pub ram: crate::ram::RamState,
     /// Hull pairs in contact (`collision`).
     pub collisions: crate::collision::Contacts,
 }
