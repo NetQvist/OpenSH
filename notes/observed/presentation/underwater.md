@@ -1,0 +1,41 @@
+# Under the water beside a surfaced boat (through the day and in weather)
+
+| | |
+|-|-|
+| **Status** | Confirmed (observed) for what is visible; colour samples measured; readings marked Likely |
+| **Provenance** | Observed by an agent playing the original stock game (2026-12-13): the daylight test mission (`daylight.md`: 1 July 1941, open North Atlantic, Type VIIC surfaced and stopped, heading north), the free camera (F12) moved out a few tens of metres to port, turned to face the boat and lowered under the surface in steps, then moved under the boat to the starboard side. Port views look east, starboard views west. Seven clock times on a clear day (00, 05, 08, 12, 16, 20, 22) and overcast, wind 10 m/s and storm at noon; 1024×768. Colour samples: box means of the 3D view (sRGB), a band near the top (the surface seen from below) and a band near the bottom (the deep water), at the second step under the surface and at the starboard side. |
+
+## What every case shows
+
+- From just below the surface the whole underwater hull is seen from the side, the stern fittings at one end; above the waterline the picture is the underside of the surface.
+- The picture splits about at the keel's level: above, the underside of the surface, smeared broad streaks and swirls; below, plain even water fading into the distance, no floor, no objects.
+- The hull is soft-edged and hazy, its detail muted at a few tens of metres; light and dark patches run all over it (dappled), strongest with a bright high or low sun, weak under overcast, barely visible at night.
+- A band of small dark specks hangs along the waterline above the hull.
+
+## Colours
+
+| Case | Surface from below | Deep water |
+|---|---|---|
+| 00:00, 22:00 | 14,23,29 | 21,32,36 |
+| 05:00 (port, towards the sun) | 80,95,99, a bright patch high up where the sun is | 55,74,87 |
+| 08:00 (port, towards the sun) | 97,117,126, the brightest, white-grey streaks | 58,86,106 |
+| 12:00 | 56,80,93 | 58,87,107 |
+| 16:00 (starboard, towards the sun) | 82,105,117 | 55,83,103 |
+| 20:00 | 53,66,72 | 56,71,80 (dull grey-blue) |
+| Overcast, noon | 69,87,95 | 63,83,93 (grey-green, no blue) |
+| Storm, noon | 68,85,93 (90,108,117 with crests) | 63,83,93 |
+| Wind 10, noon | 59,83,98, long wave bands | 58,86,106 |
+
+Our reading (Likely): by day the deep water shows the data's `UnderwaterFogColor` at about its
+own display values (50,84,103 at high sun, stock Atlantic; `notes/formats/env.md`) whatever the
+sun's height and the weather; at dusk somewhat brighter than the table's low-sun entry; at night
+a dim blue near 21,32,36. The underside of the surface is about as bright as the deep water,
+brighter towards the sun.
+
+## OpenSH comparison
+
+`tools/local/underwater-compare/` (local): the same mission in OpenSH headless, the external
+camera 110 m out at the same sides and depths, sheets original | before | after. Fitted from
+these: the full exposure metering under water and its compensation, the albedo gain and hue
+exponent of the fog colour, the night light, the caustics
+(`documentation/rendering/under-water.md`).

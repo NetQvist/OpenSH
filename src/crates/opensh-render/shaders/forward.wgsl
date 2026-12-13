@@ -146,6 +146,71 @@ fn water_hemisphere(n_y: f32) -> vec3<f32> {
     return glow * (1.0 - share) + frame.sky_color.rgb * (share / (1.0 - SNELL_COS * SNELL_COS));
 }
 
+// ---- Sunlight under water: Fresnel and caustics ------------------------------------------
+// (documentation/rendering/under-water.md, "Caustics"). A procedural caustic network (two
+// drifting layers of ridged value noise, the common real-time stand-in for the focused
+// light of the waves; no texture), laid along the refracted sun from the point of the
+// surface the light came through. Mean 1, so the light's average stays.
+
+fn caustic_hash(i: vec2<i32>) -> f32 {
+    var x = u32(i.x) * 1664525u + u32(i.y) * 1013904223u;
+    x = (x ^ (x >> 16u)) * 0x7feb352du;
+    x = (x ^ (x >> 15u)) * 0x846ca68bu;
+    x = x ^ (x >> 16u);
+    return f32(x) * (1.0 / 4294967296.0);
+}
+
+fn caustic_noise(q: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(q));
+    let f = q - floor(q);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = caustic_hash(i);
+    let b = caustic_hash(i + vec2<i32>(1, 0));
+    let c = caustic_hash(i + vec2<i32>(0, 1));
+    let d = caustic_hash(i + vec2<i32>(1, 1));
+    return a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
+}
+
+// Caustic cell size (m) and drift (m/s); the second layer is turned and 1.3 times finer.
+const CAUSTIC_CELL: f32 = 1.6;
+const CAUSTIC_DRIFT: f32 = 0.25;
+// Mean of the two ridged layers to the 4th power (measured over 200 000 samples).
+const CAUSTIC_MEAN: f32 = 0.604;
+// Strength just under the surface, and the depth (m) over which it fades (the network
+// blurs as the light spreads).
+const CAUSTIC_STRENGTH: f32 = 0.85;
+const CAUSTIC_FADE: f32 = 14.0;
+// Share of the caustics' contrast in the diffuse light from the window.
+const CAUSTIC_AMBIENT: f32 = 0.5;
+
+// Caustic brightness (mean 1) at world point `p` under water, and its strength (0..1).
+fn caustics(p: vec3<f32>) -> vec2<f32> {
+    let up = -water_sun_dir();
+    let depth = water_depth(p.y);
+    let s = (p.xz + up.xz / max(up.y, 0.2) * depth) / CAUSTIC_CELL;
+    let t = frame.weather.precip.w * CAUSTIC_DRIFT / CAUSTIC_CELL;
+    let r1 = 1.0 - abs(2.0 * caustic_noise(s + vec2<f32>(t, 0.7 * t)) - 1.0);
+    let s2 = vec2<f32>(0.8 * s.x + 0.6 * s.y + 37.0, -0.6 * s.x + 0.8 * s.y + 11.0) * 1.3;
+    let r2 = 1.0 - abs(2.0 * caustic_noise(s2 - vec2<f32>(0.6 * t, t)) - 1.0);
+    let r1s = r1 * r1;
+    let r2s = r2 * r2;
+    let pattern = (r1s * r1s + r2s * r2s) / CAUSTIC_MEAN;
+    // Strongest under a clear sky with the sun up; gone under overcast and by night.
+    let sun_up = max(frame.sun_dir.y, 0.0);
+    let strength = CAUSTIC_STRENGTH * frame.weather.cloud_map2.z * smoothstep(0.0, 0.08, sun_up)
+        * exp(-depth / CAUSTIC_FADE);
+    return vec2<f32>(pattern, strength);
+}
+
+// The share of the direct sun reaching under-water point `p`: what the surface lets
+// through (Fresnel, Schlick on the air side: about a third at sunrise) times the caustics.
+// `c` is `caustics(p)`.
+fn water_sun(c: vec2<f32>) -> f32 {
+    let mu = max(frame.sun_dir.y, 0.0);
+    let through = 1.0 - (0.02 + 0.98 * pow(1.0 - mu, 5.0));
+    return through * mix(1.0, c.x, c.y);
+}
+
 // Damaged ships (src/sinking.rs, documentation/rendering/sinking.md "Sinking ships"): inside a
 // ship's hull box, wet below its intact waterline and within the wash band just above the
 // sea (darker, glossier); soot around fires; fires light surfaces (point lights, no
@@ -233,7 +298,15 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         n = -n;
     }
     let v = normalize(frame.camera_pos.xyz - in.world_pos);
-    let l = frame.sun_dir.xyz;
+    // Under water the sun shines along its refracted direction, weakened by the surface's
+    // reflection and broken into caustics (water_sun).
+    let under = underwater_weight(in.world_pos.y);
+    let l = normalize(mix(frame.sun_dir.xyz, -water_sun_dir(), under));
+    var caustic = vec2<f32>(1.0, 0.0);
+    if under > 0.0 {
+        caustic = caustics(in.world_pos);
+    }
+    let sun_in_water = mix(1.0, water_sun(caustic), under);
     let h = normalize(l + v);
     let n_dot_l = max(dot(n, l), 0.0);
     let n_dot_v = max(dot(n, v), 1e-4);
@@ -248,7 +321,6 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let a2 = a * a;
     // Under water a painted surface meets water (IOR 1.34), not air: its reflectance at
     // normal incidence drops from 4 % to about 0.3 % ((1.5 − 1.34)² / (1.5 + 1.34)²).
-    let under = underwater_weight(in.world_pos.y);
     let f0 = mix(vec3<f32>(mix(0.04, 0.003, under)), base.rgb, metallic);
     let soot = fire_soot(in.world_pos);
     let diffuse_color = base.rgb * (1.0 - metallic) * light_map * (1.0 - 0.45 * wet)
@@ -269,7 +341,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if n_dot_l > 0.0 {
         shadow = sun_shadow(in.world_pos, n, n_dot_l) * wx_cloud_shadow(in.world_pos, l);
     }
-    let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow
+    let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow * sun_in_water
         + diffuse_color / PI * wx_moon_irradiance(in.world_pos, n)
         + fire_light(in.world_pos, n, v, lamp_diffuse, f0, a2);
 
@@ -286,7 +358,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // Under water the surroundings are the water, not the sky and the sea: a hull
         // seen from below reflects the dark water at grazing angles, not a bright sky.
         env = mix(env, water_environment(env_y, r), under);
-        sky_fill = mix(sky_fill, water_hemisphere(n.y), under);
+        // The window's light is focused by the waves too: half the caustics' contrast.
+        let fill_caustic = mix(1.0, caustic.x, CAUSTIC_AMBIENT * caustic.y);
+        sky_fill = mix(sky_fill, water_hemisphere(n.y) * fill_caustic, under);
     }
     if frame.interior[0].w < 0.5 {
         // Outdoors: the art-directed fill light (src/weather.rs `object_fill`), greyer

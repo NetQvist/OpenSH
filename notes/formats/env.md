@@ -194,6 +194,11 @@ contrast gone at 57 m, 1 % left at 380 m). OpenSH uses the density as a grey ext
 navigation course, 16:50 in June, camera under water beside the surfaced boat) shows the far
 water at 15,24,29: the hue of `UnderwaterFogColor` 50,84,103 at about 0.3 of its
 brightness, the whole hull and the floor 10–20 m below the keel clearly visible.
+In the open Atlantic beside a surfaced boat (observed by an agent playing the original stock
+game, 2026-12-13, `notes/observed/presentation/underwater.md`) the deep water is the fog
+colour at about its own display values by day (58,87,107 against 50,84,103), in clear and
+overcast weather alike: so the academy's darker water is Likely another region's table or a
+deeper camera (Unknown).
 
 ## Open questions
 - Selection logic: which of the 3 weather sets, the altitude bracket and the sky tile.

@@ -758,10 +758,14 @@ fn fire_glint(pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, a2: f32, n_dot_v: f32)
 // inside Snell's window the sky and sun refracted through the waves (radiance gains n² on
 // entering the water), outside it total internal reflection of the water below; then the
 // water between the camera and the surface.
+const UNDERSIDE_FLATTEN: f32 = 0.5;
+
 fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresolved: f32) -> vec3<f32> {
     let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
     let t_z = vec3<f32>(disp.w, der.y, 1.0 + der.w);
-    let n_up = normalize(cross(t_z, t_x));
+    // The waves seen from below read broad and smooth (the original's long soft streaks):
+    // half their slope.
+    let n_up = normalize(mix(normalize(cross(t_z, t_x)), vec3<f32>(0.0, 1.0, 0.0), UNDERSIDE_FLATTEN));
     // Water-side normal, facing the incoming ray.
     var n = -n_up;
     let facing = dot(ray, n);

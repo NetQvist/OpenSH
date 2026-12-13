@@ -226,19 +226,31 @@ pub struct UnderwaterLook {
     pub light_falloff: glam::Vec3,
 }
 
-/// Scale from the data's under-water fog colour (relative to the haze) to the water's
-/// single-scattering albedo in [`UnderwaterLook::from_fog`] (fitted by rendering against the
-/// owner's side-by-side screenshot of the original stock game, 2026-12-12: the far water
-/// there is the fog colour at about 0.3 of its brightness).
-pub const UNDERWATER_FOG_GAIN: f32 = 0.3;
+/// Scale from the luminance of the data's under-water fog colour (linear light) to the
+/// water's single-scattering albedo in [`UnderwaterLook::from_fog`] (fitted with
+/// [`UNDERWATER_EXPOSURE_EV`]: the far water shows about the fog colour's display values,
+/// as in the original, `notes/observed/presentation/underwater.md`).
+pub const UNDERWATER_FOG_GAIN: f32 = 3.0;
 /// Exponent from the fog colour's display values to the albedo's hue in
 /// [`UnderwaterLook::from_fog`] (fitted like [`UNDERWATER_FOG_GAIN`]).
-pub const UNDERWATER_HUE_GAMMA: f32 = 1.0;
+pub const UNDERWATER_HUE_GAMMA: f32 = 1.25;
 /// Daylight falloff with depth of the clearest channel in [`UnderwaterLook::from_fog`]
 /// (1/m; fitted like [`UNDERWATER_FOG_GAIN`]: the floor 20 m down is dark grey-blue there).
 pub const UNDERWATER_KD_BASE: f32 = 0.1;
 /// Extra falloff per unit of `ln(max / channel)` of the fog colour (1/m; same fit).
 pub const UNDERWATER_KD_HUE: f32 = 0.02;
+/// Auto-exposure while the camera is under water: the frame is metered in full
+/// (adaptation strength 1, so the water shows its fog colour at every time of day and in
+/// every weather, as the original's does, instead of a fraction of the daylight's change)
+/// with this compensation (EV); night stays dark at the exposure's upper limit
+/// ([`UNDERWATER_MAX_EV_RAISE`]; fitted by
+/// rendering the views beside a surfaced boat against an agent's screenshots of the
+/// original stock game, `notes/observed/presentation/underwater.md`).
+pub const UNDERWATER_EXPOSURE_EV: f32 = 0.0;
+/// Raise of the auto exposure's upper limit (EV) while the camera is under water: the
+/// water at sunrise and dusk is shown in full like the day's; only night stays darker
+/// (fitted like [`UNDERWATER_EXPOSURE_EV`]).
+pub const UNDERWATER_MAX_EV_RAISE: f32 = 2.5;
 
 impl Default for UnderwaterLook {
     /// Clear oceanic water: absorption of pure water (history: Pope & Fry 1997) plus a
@@ -275,14 +287,14 @@ impl UnderwaterLook {
         }
     }
 
-    /// Water whose far colour has the hue of `fog` (the data's under-water fog colour,
-    /// sRGB `0..1`) and, relative to the surface haze `haze` (sRGB), its brightness;
-    /// `extinction` (1/m) is the same in every channel, so objects keep their own hue as
-    /// they fade, like the original's distance fog. The albedo is the fog colour in linear
-    /// light over the haze's luminance times [`UNDERWATER_FOG_GAIN`]. Daylight fades with
-    /// depth towards the fog's hue: `K_d = KD_BASE + KD_HUE · ln(max / channel)` of the
-    /// fog colour in linear light ([`UNDERWATER_KD_BASE`], [`UNDERWATER_KD_HUE`]).
-    pub fn from_fog(fog: glam::Vec3, haze: glam::Vec3, extinction: f32) -> Self {
+    /// Water whose far colour has the hue and brightness of `fog` (the data's under-water
+    /// fog colour, sRGB `0..1`); `extinction` (1/m) is the same in every channel, so objects
+    /// keep their own hue as they fade, like the original's distance fog. The albedo is the
+    /// fog colour's luminance in linear light times [`UNDERWATER_FOG_GAIN`], in the hue of
+    /// its display values raised to [`UNDERWATER_HUE_GAMMA`]. Daylight fades with depth
+    /// towards the fog's hue: `K_d = KD_BASE + KD_HUE · ln(max / channel)` of the fog
+    /// colour in linear light ([`UNDERWATER_KD_BASE`], [`UNDERWATER_KD_HUE`]).
+    pub fn from_fog(fog: glam::Vec3, extinction: f32) -> Self {
         let lin = |c: glam::Vec3| {
             glam::Vec3::new(
                 srgb_to_linear(c.x),
@@ -290,11 +302,9 @@ impl UnderwaterLook {
                 srgb_to_linear(c.z),
             )
         };
-        let haze = luminance(lin(haze)).max(0.02);
         // Brightness from the fog colour's luminance in linear light, hue from its display
-        // values raised to UNDERWATER_HUE_GAMMA: the original shows the fog colour's display
-        // hue at about a third of its brightness, and the linear values' hue came out far
-        // too saturated after tone mapping.
+        // values raised to UNDERWATER_HUE_GAMMA (the linear values' hue came out far too
+        // saturated after tone mapping, the display values' too grey).
         let top_srgb = fog.max_element();
         let tint = if top_srgb > 1e-4 {
             (fog / top_srgb).powf(UNDERWATER_HUE_GAMMA)
@@ -302,8 +312,7 @@ impl UnderwaterLook {
             glam::Vec3::ONE
         };
         let fog = lin(fog);
-        let albedo = (tint / luminance(tint).max(1e-4) * luminance(fog) / haze
-            * UNDERWATER_FOG_GAIN)
+        let albedo = (tint / luminance(tint).max(1e-4) * luminance(fog) * UNDERWATER_FOG_GAIN)
             .min(glam::Vec3::splat(0.95));
         // ln(max / channel), at most 3 (a channel at 5 % of the brightest); a black fog
         // colour is neutral.

@@ -148,6 +148,9 @@ fn water_kd() -> vec3<f32> {
 }
 // Refractive index of sea water.
 const WATER_IOR: f32 = 1.34;
+// Least downwelling irradiance the water's glow counts (the renderer's units, noon sun
+// about 3): keeps a moonless night's water a dim blue as in the original.
+const WATER_NIGHT_LIGHT: f32 = 0.009;
 
 fn water_extinction() -> vec3<f32> {
     return frame.water_optics[0].xyz;
@@ -194,14 +197,22 @@ fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
     let sun_up = max(frame.sun_dir.y, 0.0);
     // (Under a cloud deck: its mean transmittance.)
     let e_sun = frame.sun_color.rgb * sun_up * 0.97 * frame.weather.cloud_map2.z;
-    let e_sky = 3.14159265 * frame.sky_color.rgb * 0.93;
+    // The sky's light, with the night sky's glow and the moonlit sky, and the moon (the
+    // only light at night; without them the water was black after dusk).
+    let w = frame.weather;
+    let e_sky = 3.14159265 * (frame.sky_color.rgb + w.night_sky.rgb + w.moon_sky.rgb) * 0.93
+        + w.moon_light.rgb * max(w.moon_dir.y, 0.0) * step(0.0, w.moon_dir.w - 1e-6) * 0.97;
     // Strongly forward scattering: brighter looking up towards the refracted sun.
     let towards = max(dot(dir, -water_sun_dir()), 0.0);
-    let phase_sun = 0.6 + 6.0 * pow(towards, 12.0) + 1.2 * towards * towards;
+    // (A broad glow round it too: the original's bright patch high up towards the sun.)
+    let t2 = towards * towards;
+    let phase_sun = 0.6 + 6.0 * pow(towards, 12.0) + 1.2 * t2 + 3.0 * t2 * t2;
     // The light's colour is left to the water's albedo (the data's fog colour carries the
     // hue): the downwelling light counts by its luminance.
     let e = e_sun * phase_sun + e_sky;
-    let e_lum = dot(e, vec3<f32>(0.2126, 0.7152, 0.0722));
+    // At least the dark-adapted night's light (the original's water stays a dim blue at
+    // midnight; documentation/rendering/under-water.md, "Night").
+    let e_lum = max(dot(e, vec3<f32>(0.2126, 0.7152, 0.0722)), WATER_NIGHT_LIGHT);
     let source = water_scattering() / (4.0 * 3.14159265) * e_lum;
     // Depth along the ray: depth − s·dir.y; integrand exp(−K_d·depth(s) − c·s). The
     // water's own glow fades with depth by the falloff's luminance, so its hue stays the

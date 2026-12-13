@@ -114,6 +114,10 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   and −11.9 at night, so dusk and night stay darker than day. With the strength at 0.75 a
   scene 4 EV darker gets 3 EV more exposure (the GPU tests check the formula, not the
   numbers).
+- **Under water** the main view's meter uses adaptation strength 1, compensation
+  `UNDERWATER_EXPOSURE_EV` (0) and the upper limit raised by `UNDERWATER_MAX_EV_RAISE` (2.5)
+  while the camera is below the surface, so the water shows its fog colour at every time of
+  day (`under-water.md`, "Exposure").
 - **Not reported** in `FrameStats` (that would need a readback); `FrameStats::auto_exposure`
   only says the passes ran. `read_exposure()` reads the state (applied EV, metered log2
   luminance, target EV) for tests and tools.

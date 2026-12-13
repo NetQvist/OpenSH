@@ -23,18 +23,33 @@ from the data ("From the data").
     sets, **Low**, `notes/formats/env.md`), the same in every channel: half the contrast is
     gone at 57 m, 1 % is left at 380 m;
   - albedo: the colour set's `UnderwaterFogColor` (by sun altitude and weather) as the far
-    water's colour: its luminance in linear light over the haze's, times
-    `UNDERWATER_FOG_GAIN` 0.3, in the hue of its display values (`UNDERWATER_HUE_GAMMA`
-    1.0); the in-scattered light counts the downwelling light by its luminance, so the far
-    water shows the data's hue;
+    water's colour: its luminance in linear light times `UNDERWATER_FOG_GAIN` 3.0, in the
+    hue of its display values raised to `UNDERWATER_HUE_GAMMA` 1.25; the in-scattered light
+    counts the downwelling light by its luminance, so the far water shows the data's hue.
+    With the exposure below the gain no longer sets the water's displayed brightness, only
+    how bright lit surfaces are against it (at 0.4 the sunlit hull shone white-gold at dusk);
   - daylight falloff `K_d = 0.1 + 0.02 · ln(max/channel)` of the fog colour in linear light
     (`UNDERWATER_KD_BASE`, `UNDERWATER_KD_HUE`; stock noon: 0.13, 0.11, 0.10 /m): lit
     surfaces dim and take the fog's hue with depth; the water's own glow fades by the
     falloff's luminance;
-  - the gain, hue exponent and falloff are fitted by rendering the academy navigation start
-    (`tools/local/game/seafloor/`) against side-by-side screenshot of the
-    original stock game: far water 15,24,29, the floor 20 m down at about
-    32,40,43, the hull and the floor in view, dark and grey-blue (guesses, `open-values.md`).
+  - fitted by rendering the under-water views beside a surfaced Type VIIC (open Atlantic,
+    1 July, seven times of day and three weathers; `notes/observed/presentation/underwater.md`,
+    sheets in `tools/local/underwater-compare/`): the deep water shows about the fog colour's
+    own display values by day (noon 58,91,107 against the original's 58,87,107; overcast
+    79,92,99 against 63,83,93), dusk 72,93,101 against 56,71,80, midnight 11,24,28 against
+    21,32,36 (guesses, `open-values.md`). The falloff was fitted earlier to the academy
+    navigation start (`tools/local/game/seafloor/`).
+- **Exposure**: while the camera is under water (`Renderer::camera_under_water`, the camera
+  below the wavy surface above it) the auto exposure meters the frame in full (adaptation
+  strength 1 instead of 0.75) with `UNDERWATER_EXPOSURE_EV` 0 and its upper limit raised by
+  `UNDERWATER_MAX_EV_RAISE` 2.5 EV: the water shows its fog colour at every time of day and
+  in every weather, as the original's does, and only night, at the limit, stays darker.
+  With the above-water metering the water was half as bright as the original's by day,
+  dark grey at dusk and black at night.
+- **Night**: the downwelling light counts the night sky's glow, the moonlit sky and the moon
+  (`frame.wgsl`, `water_inscatter`), and at least `WATER_NIGHT_LIGHT` 0.009 (the renderer's
+  units, the noon sun about 3; a fitted floor): a moonless night's water is a dim blue, as
+  in the original, not black.
   - The sea floor (terrain below 1 m under sea level) fades to grey silt (`SEABED_GREY`
     0.8 of the ground colour replaced by its luminance over 5 m, `terrain.wgsl`; OpenSH
     choice: the land's sand and grass textures are all the data has).
@@ -75,10 +90,12 @@ from the data ("From the data").
   `exp(−K̄·depth)`: `L_in = b/4π · lum(E₀ · phase) · exp(−K̄·z_cam) · (1 − e^{−k·d}) / k`,
   `k = c − K̄·dir.y`, with `K̄` the luminance of `K_d` and the light counted by its
   luminance, so the water's glow keeps the albedo's hue. The phase is boosted towards the refracted sun (water scatters
-  strongly forwards). Applied to forward geometry, the ocean seen from below, and the sky
+  strongly forwards), with a broad lobe (`3 cos⁴`) for the original's bright patch high up
+  towards a low sun. Applied to forward geometry, the ocean seen from below, and the sky
   pass (rays that hit nothing: `d` → ∞).
 - **The surface from below** (`ocean.wgsl`, `underside`): the wave normal (from the same
-  filtered grids) turned to the water side; inside Snell's window (refraction from
+  filtered grids, half its slope, `UNDERSIDE_FLATTEN` 0.5: the original's underside shows
+  broad soft streaks, ours at full slope a fine dark ripple) turned to the water side; inside Snell's window (refraction from
   IOR 1.34) the sky along the refracted ray and the sun as a lobe of the pixel's slope
   variance, times `(1 − F)·n²` (radiance gains n² entering the denser medium); outside it
   total internal reflection of the water below (its in-scattered light); Fresnel by Schlick
@@ -86,17 +103,40 @@ from the data ("From the data").
   edge into the familiar bright patches.
 - Particles below the surface are dimmed by the water above them and, seen from below,
   fogged by the water between them and the eye (no weather fog there).
-- **Not yet**: sun shafts (god rays), caustics on hulls, wakes fogged under water, the
-  waterline meniscus, the underside of whitecaps and wake foam.
-- **Academy start** (`tools/local/game/seafloor/academy_start_after.png`, game headless,
+- **Sun under water** (`forward.wgsl`, `water_sun`): below the surface the direct sun
+  shines along its refracted direction, times the surface's transmission (`1 − F`, Schlick
+  on the air side: about a third at sunrise; before, the sunrise and dusk sun lit the hull
+  side gold at full strength).
+- **Caustics** (`forward.wgsl`, `caustics`): the original's hull is dappled with light and
+  dark patches. A procedural caustic network, the usual real-time stand-in for the light
+  the waves focus (as in many games' water shaders; no texture, no extra pass): two layers
+  of ridged value noise (`1 − |2n − 1|`, to the 4th power), the second turned and 1.3 times
+  finer, drifting at 0.25 m/s, cells 1.6 m (`CAUSTIC_CELL`), laid along the refracted sun
+  from the surface point the light came through, normalised to mean 1 (`CAUSTIC_MEAN`
+  0.604, measured over 200 000 samples). Strength 0.85 just under the surface fading over
+  14 m (`CAUSTIC_STRENGTH`, `CAUSTIC_FADE`), times the cloud deck's sun transmittance and
+  the sun's height (none at night or under overcast). They modulate the direct sun in full
+  and the window's diffuse light at half (`CAUSTIC_AMBIENT`), so they also show on the
+  sides the steep refracted sun barely reaches. The pattern is anchored to the frame's
+  origin (the focused unit), not to the world.
+- **Not yet**: sun shafts (god rays), wakes fogged under water, the waterline meniscus,
+  the underside of whitecaps and wake foam, the original's band of dark specks along the
+  waterline.
+- **Academy start** (`tools/local/underwater-compare/academy_after.png`, game headless,
   stock navigation course, `--ticks 2 --yaw 0 --pitch -8 --distance 70`): the whole hull and
-  the grey floor 20 m down in dark grey-blue water; far water 14,25,30 against the original's
-  15,24,29. Still brighter than the original: the hull's underside and the floor (auto
-  exposure +5.4 EV lifts the dark scene; the original's hull is near black).
+  the floor 20 m down; far water 63,87,97 against the owner's screenshot of the original,
+  15,24,29 (before the full under-water metering: 14,25,30). The open-Atlantic views and
+  this one disagree by about 2 stops; which table or depth makes the academy's water dark
+  is open (`open-values.md`), so the academy is now much too bright and its floor pale.
 - **Screenshots** (`tools/local/render/under/`, viewer `--ocean` with negative `--pitch`):
   5, 20 and 70 m below a Type VIIC and the camera crossing the surface; the game's external
   camera at the same depths.
-- **Cost**: the height probe copies the displacement grids once per `set_ocean` (12 bytes
+- **Cost** of the exposure, caustics and underside changes: a few dozen ALU and eight hashes
+  per under-water fragment of forward geometry, a mix per surface pixel seen from below; no
+  pass, target or texture. 1920×1080 under water beside the boat, best of eight runs on a
+  GPU shared with other work: 3.6 ms with the caustics, 3.2 ms without (within the run-to-run
+  spread of 1-20 ms).
+- **Cost** of the height probe: copies the displacement grids once per `set_ocean` (12 bytes
   per cell, ≈ 3 MB for 4 × 256²; the game's headless `set_ocean` measured 2.4 ms against
   2.3 ms before); the camera height search is 5 bilinear lookups per cascade; shading adds
   a few ALU per pixel; no new pass or target.

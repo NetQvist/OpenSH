@@ -111,8 +111,8 @@ impl WaterTables {
     ///   names; the band's own `FresnelCoef`, about half, gave far too bright a sea at
     ///   mid distance against the observations). Without the sea constants, the
     ///   renderer's default;
-    /// - under water: `UnderwaterFogColor` as the far water's colour relative to the haze,
-    ///   with the extinction of `EnvData.Underwater.Fog` ([`UnderwaterLook::from_fog`]).
+    /// - under water: `UnderwaterFogColor` as the far water's colour, with the extinction
+    ///   of `EnvData.Underwater.Fog` ([`UnderwaterLook::from_fog`]).
     pub fn look(&self, weather: usize, sun_elevation_deg: f32, wind_speed: f32) -> WaterLook {
         let set = self.colors.sample(weather, sun_elevation_deg);
         let mut look = WaterLook {
@@ -129,7 +129,7 @@ impl WaterTables {
             .map(|s| s.underwater.fog[2])
             .filter(|c| c.is_finite() && *c > 0.0)
             .unwrap_or(UNDERWATER_EXTINCTION);
-        look.underwater = UnderwaterLook::from_fog(set.underwater_fog, set.fog, extinction);
+        look.underwater = UnderwaterLook::from_fog(set.underwater_fog, extinction);
         if let Some(sea) = &self.sea {
             look.reflect_min = sea.refl_bias;
             look.reflect_max = sea.refl_intensity;

@@ -323,6 +323,9 @@ pub struct Renderer {
     scene_blur: f32,
     /// Sanitized; `Manual` when the adapter lacks compute shaders.
     exposure: ExposureSettings,
+    /// The camera of the last prepared frame is below the sea surface (its exposure takes
+    /// [`crate::ocean::UNDERWATER_EXPOSURE_EV`]).
+    camera_under_water: bool,
     /// Linear clamp sampler for the bloom passes and the tonemap's bloom lookup.
     linear_clamp: wgpu::Sampler,
     instance_buffer: wgpu::Buffer,
@@ -427,6 +430,7 @@ impl Renderer {
             shadow,
             bloom_pass,
             exposure_pass,
+            camera_under_water: false,
             tonemap,
             compose,
             graphics,

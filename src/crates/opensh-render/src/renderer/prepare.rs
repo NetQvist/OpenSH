@@ -305,6 +305,8 @@ impl Renderer {
             frame_uniforms.water[2] = level;
         }
         frame_uniforms.set_water_optics(&self.ocean.look().underwater);
+        self.camera_under_water =
+            frame_uniforms.water[1] > 0.5 && camera.position.y < frame_uniforms.water[0];
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
         self.shadow.write_cascades(queue, cascades);
     }
@@ -329,10 +331,16 @@ impl Renderer {
         let auto_exposure =
             fixed.is_none() && self.exposure.is_auto() && view.is_none_or(|v| v.metered);
         if auto_exposure && main {
-            self.exposure_pass.write_uniforms(
-                queue,
-                &ExposureUniforms::new(&self.exposure, frame.delta_time),
-            );
+            // Under water the water shows its fog colour whatever the daylight (the
+            // original's look; documentation/rendering/under-water.md, "Exposure").
+            let mut settings = self.exposure;
+            if self.camera_under_water {
+                settings.adaptation_strength = 1.0;
+                settings.compensation_ev = crate::ocean::UNDERWATER_EXPOSURE_EV;
+                settings.max_ev += crate::ocean::UNDERWATER_MAX_EV_RAISE;
+            }
+            self.exposure_pass
+                .write_uniforms(queue, &ExposureUniforms::new(&settings, frame.delta_time));
         }
         // The compose pass, when it runs, lays the interface and overlay at full size.
         let layers = main && !self.graphics.needs_compose();
