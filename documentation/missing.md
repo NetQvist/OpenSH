@@ -55,8 +55,6 @@ never from how the packs patch the original program.
 - Sensor factors (`simulation/sensor-factors.md`): the thermal layer's random spread and the
   interior sound attenuation keys (meaning open); the moon's light multipliers and night fog
   keys.
-- The gauge faults of silent-running depth creep (the gauge not set to the surface by a
-  blow, no shallower order a little above a deep one).
 - Career: Far East (Monsun) relies on the data only.
 - Interface: the pack's extra keys (UZO, radar, hydrophone, decoys, radio; Shift+N and
   Shift+M are fixed keys).

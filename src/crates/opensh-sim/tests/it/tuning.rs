@@ -206,3 +206,86 @@ fn silent_running_deep_seeps_water_with_the_tuning() {
     // She sinks until the crew pumps anyway (20 m past the ordered depth, `physics`).
     assert!(tuned_depth > stock_depth + 10.0);
 }
+
+/// A boat at 120 m keel rigged for silent running, under OAE's depth creep (`Some`) or
+/// stock (`None`), after a minute to settle.
+fn silent_at_120(creep: bool) -> (SimState, UnitId) {
+    use opensh_sim::tuning::SilentSeepage;
+    use opensh_sim::{Command, Order};
+    let tuning = creep.then(|| Tuning {
+        silent_seepage: Some(SilentSeepage {
+            depth: 100.0,
+            rate: opensh_sim::damage::SILENT_SEEPAGE_RATE,
+        }),
+        silent_depth_creep: true,
+        ..Tuning::default()
+    });
+    let (mut state, boat) = world(tuning);
+    state.bodies[boat.index()].position.y = -115.2;
+    let orders = [
+        Command::Depth(120.0),
+        Command::Speed(1.0),
+        Command::SilentRunning(true),
+    ]
+    .map(|command| Order {
+        unit: boat,
+        command,
+    });
+    step(&mut state, &orders, &mut Vec::new());
+    run(&mut state, 60.0);
+    (state, boat)
+}
+
+fn order(state: &mut SimState, boat: UnitId, command: opensh_sim::Command) {
+    let o = opensh_sim::Order {
+        unit: boat,
+        command,
+    };
+    step(state, &[o], &mut Vec::new());
+}
+
+#[test]
+fn silent_creep_blow_leaves_the_gauge_reading() {
+    use opensh_sim::Command;
+    for creep in [false, true] {
+        let (mut state, boat) = silent_at_120(creep);
+        let before = state.physics.helm(boat).ordered_depth;
+        let y0 = state.bodies[boat.index()].position.y;
+        order(&mut state, boat, Command::BlowBallast);
+        run(&mut state, 60.0);
+        let gauge = state.physics.helm(boat).ordered_depth;
+        let risen = state.bodies[boat.index()].position.y - y0;
+        eprintln!("creep {creep}: gauge {before:.1} -> {gauge:.1} m, risen {risen:.1} m");
+        // The blow works either way.
+        assert!(risen > 5.0);
+        if creep {
+            assert_eq!(gauge, before);
+            // The next depth order sets the gauge again.
+            order(&mut state, boat, Command::Depth(50.0));
+            assert_eq!(state.physics.helm(boat).ordered_depth, 50.0);
+        } else {
+            assert_eq!(gauge, 0.0);
+        }
+    }
+}
+
+#[test]
+fn silent_creep_refuses_a_slightly_shallower_order() {
+    use opensh_sim::Command;
+    for creep in [false, true] {
+        let (mut state, boat) = silent_at_120(creep);
+        let gauge = state.physics.helm(boat).ordered_depth;
+        order(&mut state, boat, Command::Depth(gauge - 2.0));
+        let after = state.physics.helm(boat).ordered_depth;
+        if creep {
+            assert_eq!(after, gauge);
+            // A bigger step up and a deeper order are taken.
+            order(&mut state, boat, Command::Depth(gauge - 20.0));
+            assert_eq!(state.physics.helm(boat).ordered_depth, gauge - 20.0);
+            order(&mut state, boat, Command::Depth(gauge + 5.0));
+            assert_eq!(state.physics.helm(boat).ordered_depth, gauge + 5.0);
+        } else {
+            assert_eq!(after, gauge - 2.0);
+        }
+    }
+}

@@ -57,6 +57,7 @@ pub fn step_probed<P: StepProbe>(
     crate::ram::update(state, &mut all);
     crate::crew::posts::refuse_orders(state, &mut all, events);
     crate::physics::refuse_dives(state, &mut all, events);
+    crate::physics::refuse_creep_orders(state, &mut all);
     guns::defer_dives(state, &mut all, events);
     for order in &all {
         if !state.units.get(order.unit.index()).is_some_and(|u| u.alive) {

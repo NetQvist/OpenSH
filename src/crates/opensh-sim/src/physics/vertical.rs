@@ -223,6 +223,12 @@ pub const SILENT_PUMP_SLIP: f64 = 20.0;
 /// depth-reached band (a fresh order further off stands). *Guess.*
 pub const CREEP_WINDOW: f64 = 2.0;
 
+/// The creep's gauge fault (the pack's add-on, a known defect): rigged for silent running
+/// with the gauge's ordered depth below the seepage depth, a depth order shallower than it
+/// by up to this many metres is not taken (the pack's example: 190 m after 200 m). *Our
+/// choice* (the example's 10 m).
+pub const CREEP_REFUSE_WINDOW: f64 = 10.0;
+
 /// The boat's vertical constants.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertical {

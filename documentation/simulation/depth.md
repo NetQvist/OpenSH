@@ -203,7 +203,15 @@ well as the crest.
   a boat sinking past her ordered depth takes the ordered depth down with her (the gauge
   creeps down), so the crew never starts the pumps for the slip; only a slip within
   `CREEP_WINDOW` *(guess 2 m)* beyond the depth-reached band is followed, so a fresh order
-  further off stands.
+  further off stands. The creep keeps the pack add-on's two known gauge faults
+  (`physics::orders`): a blow ordered with the keel below the seepage depth still blows,
+  but the gauge's ordered depth keeps its reading (`PhysicsState::helm`; `Row::gauge_held`,
+  saved) until the next depth order or crash dive; and with the gauge's ordered depth below
+  the seepage depth, a depth order shallower by up to `CREEP_REFUSE_WINDOW` *(our choice,
+  10 m: the pack's example of 190 m after 200 m)* is dropped without a reply
+  (`refuse_creep_orders`, before the orders are applied); a bigger step up, a deeper order,
+  a blow and a crash dive go through. Stock and GWX: no creep, no faults (tests
+  `tests/it/tuning.rs`, `silent_creep_*`).
 - *Snorkel* (`Command::Snorkel(bool)`, review item 4): with the snorkel ordered up, the
   boat submerged, the keel at most the class's `SnorkelDepth` + 1 m (*data + tuning*) and
   at most 6 kt (*historical*: faster tore the mast), the diesels drive submerged: speed

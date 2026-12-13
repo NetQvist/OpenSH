@@ -81,6 +81,7 @@ persist_struct!(Row {
     under_for,
     restart_wait,
     surface_dive,
+    gauge_held,
 });
 
 impl Default for PendingOrder {

@@ -42,7 +42,7 @@ use model::SpeedDynamics;
 pub use waves::{HullResponse, WavePose, WaveView};
 
 use engine::*;
-pub use orders::{apply_order, refuse_dives};
+pub use orders::{apply_order, refuse_creep_orders, refuse_dives};
 use orders::{carry_out_orders, indicate};
 pub use step::surfaced_motor_speed;
 use step::*;
@@ -165,6 +165,10 @@ struct Row {
     /// The last depth order was given on the surface: the dive tank may push her down
     /// all the way to the depth ([`dive::dive_tank_target`]).
     surface_dive: bool,
+    /// The ordered depth the depth gauge still shows after a blow under a data set's
+    /// silent-running creep (`Tuning::silent_depth_creep`, [`orders`]: the gauge is not set
+    /// to the surface); `None`: the gauge shows the ordered depth.
+    gauge_held: Option<f64>,
 }
 
 impl Default for Row {
@@ -206,6 +210,7 @@ impl Default for Row {
             under_for: 0.0,
             restart_wait: 0.0,
             surface_dive: false,
+            gauge_held: None,
         }
     }
 }
@@ -269,9 +274,15 @@ impl PhysicsState {
 
     /// The helm of a unit as ordered: the order indicators (ordered telegraph, speed,
     /// course and depth) show the player's newest orders at once, even while the crew has
-    /// not yet answered them; `rudder` is the rudder's actual angle.
+    /// not yet answered them; `rudder` is the rudder's actual angle. After a blow under a
+    /// data set's silent-running creep the ordered depth keeps its old reading until the
+    /// next depth order ([`orders`]).
     pub fn helm(&self, id: UnitId) -> Helm {
-        let mut helm = self.rows[id.index()].helm;
+        let row = &self.rows[id.index()];
+        let mut helm = row.helm;
+        if let Some(d) = row.gauge_held {
+            helm.ordered_depth = d;
+        }
         for p in self.pending_orders(id) {
             indicate(&mut helm, &p.shown, &p.command);
         }
@@ -279,7 +290,8 @@ impl PhysicsState {
     }
 
     /// The helm as the crew has answered it (the answering telegraph needle and what the
-    /// machinery follows; equal to [`Self::helm`] when no order waits).
+    /// machinery follows; equal to [`Self::helm`] when no order waits and the gauge is not
+    /// held after a blow).
     pub fn answered(&self, id: UnitId) -> Helm {
         self.rows[id.index()].helm
     }
@@ -700,13 +712,7 @@ impl Hurt {
                 w.limit(state.sea.sea_state().map_or(0.0, |s| s.wind.speed))
             }),
             silent: state.sensors.acoustic.silent_running(id),
-            creep_below: state
-                .tuning
-                .silent_seepage
-                .filter(|_| {
-                    state.tuning.silent_depth_creep && state.sensors.acoustic.silent_running(id)
-                })
-                .map(|s| s.depth),
+            creep_below: orders::creep_depth(state, id),
             pumps: health(BoatSystem::Pumps),
             sea: if state.sea.has_waves() {
                 (
