@@ -266,6 +266,10 @@ fn with_lifeboats(w: &mut World) {
             distance: 540.0,
             time: 7200.0,
         },
+        super::data::RaftDrift {
+            distance: 325.0,
+            time: 7200.0,
+        },
     ];
 }
 

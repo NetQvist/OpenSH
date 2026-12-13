@@ -22,6 +22,9 @@ use crate::time::{DT, TICKS_PER_SECOND, Tick};
 pub const LIFEBOAT_LIFE: f64 = 7200.0;
 /// A man in the water stays this long (s). *Guess* (the data's men have no track).
 pub const SWIMMER_LIFE: f64 = 1200.0;
+/// Lifeboat models: two rafts and the rowing boat (variants 0 to 2); men in the water have
+/// two (variants 0 and 1).
+pub const LIFEBOAT_MODELS: u8 = 3;
 /// Survivors kept at most (the oldest go first).
 pub const MAX_SURVIVORS: usize = 96;
 
@@ -55,7 +58,7 @@ pub struct Survivor {
     pub push: DVec3,
     /// Put out.
     pub since: Tick,
-    /// Which model (0 or 1).
+    /// Which model (a lifeboat 0 to 2, a man 0 or 1).
     pub variant: u8,
     /// Its number among its ship's survivors (with `ship`, a stable key).
     pub index: u8,
@@ -91,7 +94,7 @@ impl Survivor {
     fn life(&self, config: &super::HazardConfig) -> f64 {
         match self.kind {
             SurvivorKind::Lifeboat => {
-                let t = config.raft_drift[usize::from(self.variant % 2)].time;
+                let t = config.raft_drift[usize::from(self.variant % LIFEBOAT_MODELS)].time;
                 if t > 0.0 { t } else { LIFEBOAT_LIFE }
             }
             SurvivorKind::Swimmer => SWIMMER_LIFE,
@@ -167,7 +170,11 @@ fn launch(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             let off = beam / 2.0 + 5.0 + 15.0 * r(k + 1);
             let position = centre + fwd * along + right * (side * off);
             let away = (right * side + fwd * (r(k + 2) - 0.5) * 0.6).normalize_or_zero();
-            let variant = (r(k + 3) * 2.0) as u8 % 2;
+            let models = match kind {
+                SurvivorKind::Lifeboat => LIFEBOAT_MODELS,
+                SurvivorKind::Swimmer => 2,
+            };
+            let variant = ((r(k + 3) * f64::from(models)) as u8).min(models - 1);
             let push = match kind {
                 SurvivorKind::Lifeboat => away * drift[usize::from(variant)].speed(),
                 SurvivorKind::Swimmer => DVec3::ZERO,

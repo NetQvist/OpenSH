@@ -4,7 +4,7 @@
 //! lifeboats with their crews and men in the water riding the waves.
 //!
 //! Models (`data/Library`): the mine (`NavalMine`, with its mooring chain) and the net
-//! panel (`Col_AntiSubNet`) in every data set; the lifeboats (`Dmy_Raft01`/`02` with the
+//! panel (`Col_AntiSubNet`) in every data set; the lifeboats (`Dmy_Raft01`/`02` and `Dummy_Rowboat`, the rafts with the
 //! seated crews of the lifeboat crew files) and men in the water
 //! (`Dummy_Survivor`/`Survivor2`) in the mod packs only. A model that does not load is not
 //! drawn (logged once).
@@ -27,8 +27,9 @@ use crate::sea::SeaGrids;
 pub const MINE_NODE: &str = "NavalMine";
 /// Library root of a net panel.
 pub const NET_NODE: &str = "Col_AntiSubNet";
-/// Library roots of the two lifeboats.
-pub const LIFEBOAT_NODES: [&str; 2] = ["Dmy_Raft01", "Dmy_Raft02"];
+/// Library roots of the lifeboats: the two rafts and the rowing boat (a group's boats are
+/// two of the three; `opensh_sim::hazards::data`).
+pub const LIFEBOAT_NODES: [&str; 3] = ["Dmy_Raft01", "Dmy_Raft02", "Dummy_Rowboat"];
 /// The lifeboat crews' files (the second only in GWX; the first stands in).
 pub const LIFEBOAT_CREWS: [&str; 2] = [
     "data/Library/LifeBoat1_crew.dat",
@@ -253,7 +254,10 @@ impl HazardModels {
                 SurvivorKind::Lifeboat => {
                     if let Some(b) = pick(&self.lifeboats, s.variant) {
                         push(out, b, at, rot);
-                        if let Some(c) = pick(&self.crews, s.variant) {
+                        // The crew files seat men on the rafts, not in the rowing boat.
+                        if s.variant < 2
+                            && let Some(c) = pick(&self.crews, s.variant)
+                        {
                             push(out, c, at, rot);
                         }
                     }

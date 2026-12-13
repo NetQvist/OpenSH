@@ -46,8 +46,8 @@ never from how the packs patch the original program.
   land units that are not defences are neither drawn nor hit; no carriers as
   air bases, no parked vehicles; the end-of-patrol rule is our own.
 - **Hazards and aftermath:** an AI ship held at a net does not steer round it; men in the
-  water are not tied to the packs' debris pieces (a count by ship length); the lifeboat
-  groups' rowing boat is drawn as a raft (stock has no survivors, as in the original: `notes/observed/combat/hazards.md`);
+  water are not tied to the packs' debris pieces (a count by ship length; stock has no
+  survivors, as in the original: `notes/observed/combat/hazards.md`);
   hazards are not drawn in the event camera's second view.
 - **Stations:** TDC values cannot be typed (the dials drag and take the wheel). Interiors: the control room, conning
   tower and radio room are the original's only walk-around rooms;
@@ -57,8 +57,8 @@ never from how the packs patch the original program.
   (`PlayPhrase`) is silent; some reports text only (the data has no voice line); the crew
   page's seats show silhouettes, not the men's portraits.
 - **Modes:** multiplayer; the mission editor; video playback (intro, tutorials); the
-  museum's scene has no smoke, wakes or crew (a mod pack's scene takes 5–8 s to appear,
-  and each of its three unit models stalls a frame as it uploads).
+  museum's scene appears only after the mission's unit catalogue loads (5–8 s in the mod
+  packs).
 
 ## OAE (on top of the shared gaps)
 - Random weather at campaign start (the campaign layer's weather is used); the pack's random sonar, thermocline and weather options.

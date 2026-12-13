@@ -681,6 +681,36 @@ fn upload(renderer: &mut Renderer, m: BuiltModel) -> Result<LoadedModel> {
     })
 }
 
+/// A unit model built on a worker thread, waiting for its upload ([`World::add_prepared`]).
+pub struct PreparedModel {
+    path: String,
+    built: Result<BuiltModel>,
+}
+
+impl std::fmt::Debug for PreparedModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedModel")
+            .field("path", &self.path)
+            .field("ok", &self.built.is_ok())
+            .finish()
+    }
+}
+
+impl PreparedModel {
+    /// Builds the unit model at `path` with the equipment of `date` (`YYYYMMDD`) without
+    /// the GPU: the CPU half of [`World::prepare`], for a worker thread.
+    pub fn build(vfs: &Vfs, cache: &mut AssetCache, path: &str, date: u32) -> Self {
+        let options = UnitOptions {
+            date: Some(date),
+            ..UnitOptions::default()
+        };
+        PreparedModel {
+            path: path.to_string(),
+            built: load_model(vfs, cache, path, &options),
+        }
+    }
+}
+
 /// The weapon-model key of a torpedo unit (its library file and class).
 fn torpedo_key(unit: &UnitView) -> String {
     format!("torpedo:{}#{}", unit.model, unit.class)
@@ -924,6 +954,32 @@ impl World {
         let missing = self.cache.textures.missing();
         if !missing.is_empty() {
             tracing::debug!("missing textures: {missing:?}");
+        }
+    }
+
+    /// Uploads a model built on a worker ([`PreparedModel::build`]) unless the unit's model
+    /// is loaded already; a failure is logged and drawn as a placeholder.
+    pub fn add_prepared(&mut self, renderer: &mut Renderer, prepared: PreparedModel) {
+        let PreparedModel { path, built } = prepared;
+        if self.models.contains_key(&path) {
+            return;
+        }
+        let entry = match built.and_then(|m| upload(renderer, m)) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                tracing::warn!("{e:#}; drawing a placeholder");
+                None
+            }
+        };
+        self.models.insert(path, entry);
+    }
+
+    /// Hands the data's particle sprites (smoke, flames, bubbles; [`data_sprites`] on a
+    /// worker) to the renderer, once.
+    pub fn set_sprites(&mut self, renderer: &mut Renderer, sprites: Vec<DataSprite>) {
+        if self.sprites.is_empty() {
+            apply_sprites(renderer, &sprites);
+            self.sprites = sprites;
         }
     }
 

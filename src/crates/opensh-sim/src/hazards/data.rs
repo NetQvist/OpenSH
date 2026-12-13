@@ -20,8 +20,9 @@ use opensh_vfs::Vfs;
 pub const LIFEBOAT_GROUPS: &str = "data/Library/Main_dummyLB.dat";
 /// The lifeboat models' library.
 pub const LIFEBOAT_LIBRARY: &str = "data/Library/LifeBoat&Debris.dat";
-/// The rafts (variants 0 and 1) whose movers set their drift.
-pub const RAFTS: [&str; 2] = ["Dmy_Raft01", "Dmy_Raft02"];
+/// The lifeboat models (variants 0, 1 and 2: two rafts and the rowing boat) whose movers
+/// set their drift.
+pub const RAFTS: [&str; 3] = ["Dmy_Raft01", "Dmy_Raft02", "Dummy_Rowboat"];
 
 /// One raft's drift from its mover's track: distance (m) over `time` (s).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

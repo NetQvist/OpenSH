@@ -56,7 +56,7 @@ mission's own come with the mission loader.
 
 - *Models* (`HazardModels`, loaded the first time the snapshot's `HazardView` lists
   anything): the mine `NavalMine` and the net panel `Col_AntiSubNet` from the library (all
-  sets), the rafts `Dmy_Raft01/02`, the lifeboat crews (`LifeBoat1_crew.dat`, GWX also
+  sets), the rafts `Dmy_Raft01/02` and the rowing boat `Dummy_Rowboat`, the lifeboat crews (`LifeBoat1_crew.dat`, GWX also
   `LifeBoat2_crew.dat`, the whole file) and the men in the water `Dummy_Survivor/2`
   (OAE, GWX). A missing model is logged and left out.
 - *Drawing* (`World::prepare_hazards`, `draw_hazards`, in the window and headless after the

@@ -91,8 +91,8 @@ pub struct HazardConfig {
     /// Lifeboats per ship model (`(model path in lower case, boats)`, sorted;
     /// [`data::lifeboats_by_model`]): only these ships launch lifeboats.
     pub lifeboats: Vec<(String, u32)>,
-    /// The rafts' drift (variants 0 and 1; [`data::raft_drift`]).
-    pub raft_drift: [data::RaftDrift; 2],
+    /// The lifeboats' drift (variants 0 to 2, [`data::RAFTS`]; [`data::raft_drift`]).
+    pub raft_drift: [data::RaftDrift; 3],
 }
 
 impl Default for HazardConfig {
@@ -107,7 +107,7 @@ impl Default for HazardConfig {
             net_drop: 37.15,
             survivors: false,
             lifeboats: Vec::new(),
-            raft_drift: [data::RaftDrift::default(); 2],
+            raft_drift: [data::RaftDrift::default(); 3],
         }
     }
 }
@@ -176,9 +176,11 @@ impl HazardConfig {
             for (i, raft) in data::RAFTS.iter().enumerate() {
                 c.raft_drift[i] = data::raft_drift(vfs, raft).unwrap_or_default();
             }
-            // A raft without a mover drifts like the first.
-            if c.raft_drift[1].time <= 0.0 {
-                c.raft_drift[1] = c.raft_drift[0];
+            // A boat without a mover drifts like the first raft.
+            for i in 1..c.raft_drift.len() {
+                if c.raft_drift[i].time <= 0.0 {
+                    c.raft_drift[i] = c.raft_drift[0];
+                }
             }
         }
         c

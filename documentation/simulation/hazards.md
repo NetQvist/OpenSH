@@ -63,7 +63,9 @@ pickup). Values: `open-values.md` (Hazards).
 - *Survivors* (`survivors()`; `hazards::data`): only when the data has the lifeboat models
   (`HazardConfig::survivors`, OAE and GWX; stock has none, observed). A ship that sinks
   puts out the lifeboats its `.val` names (*data*: one `Lifeboat<size>` node creating a
-  group of `Main_dummyLB.dat` with 1-5 slots of two boats: 2-10 boats; 46 OAE and 91 GWX
+  group of `Main_dummyLB.dat` with 1-5 slots of two boats, each of the three models
+  `Dmy_Raft01`, `Dmy_Raft02`, `Dummy_Rowboat` (variants 0-2; the rowing boat drifts like
+  the first raft when it has no mover): 2-10 boats; 46 OAE and 91 GWX
   ship models; other ships none; `HazardConfig::lifeboats_of`) and `round(L/20)` (2-8) men
   in the water (*guess*: in the packs they come from debris pieces landing in the water,
   which the simulation does not model) beside its hull, alternating sides. A lifeboat moves
@@ -86,8 +88,10 @@ pickup). Values: `open-values.md` (Hazards).
   the config is rebuilt).
 - *Reports*: the mine and net reports (`opensh::speech`) are text only: no set's speech
   files have a mine or net line (searched).
-- *Not done*: the rowing boat of a lifeboat group is drawn as a raft; an AI ship held at a
-  net does not steer round it.
+- *Not done*: men in the water are not tied to the debris pieces (the packs' `debris.dat`
+  has `Over_Water_NN` nodes; the debris is drawn on the render side only); the lifeboat
+  crew files seat men on the rafts, so the rowing boat is drawn empty; an AI ship held at
+  a net does not steer round it.
 
 Tests: unit (`hazards/tests.rs`, `field.rs`): a dense field sets off mines and damages the
 boat; own fields and mines out of the depth band do nothing; a submerged boat into a net is

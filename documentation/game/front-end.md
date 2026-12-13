@@ -95,8 +95,11 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   (left button) or zooms (wheel, 0.3–3× the framing distance); the model carries the
   equipment of the chosen year (1 July, inside the class's dates). The mission (its unit
   catalogue: 1 s stock, 5–8 s in the mods) and the models load on threads of their own;
-  until the scene arrives the model shows on a plain background, and the scene's unit
-  models then load one per frame; no smoke, wakes or crew yet.
+  until the scene arrives the model shows on a plain background. The scene's unit models
+  and the particle sprites build on worker threads (one per model, started with the
+  mission, `PreparedModel`) and the main thread uploads one per frame; the sea's first
+  grids are not waited for. The units carry the mission's smoke, wakes and hull washes
+  (`EffectsTracker`) and the surfaced boat its bridge watch (`Crews`).
   Headless stills: `--menu-script "click:6; row:0x0C00000A:6; shot:<file>"` (the
   `shot:` step draws the museum's model, `modes::Modes::front_image`).
 - **Career** (`screens/career.rs`, `menu.rs` `career_patrol`; flow observed in the

@@ -163,7 +163,7 @@ struct HullTrack {
 }
 
 /// Deck height above the sea level (m) of a boat whose reference point is at `y`.
-fn deck_height(beam: f64, y: f64) -> f64 {
+pub(crate) fn deck_height(beam: f64, y: f64) -> f64 {
     FREEBOARD_PER_BEAM * beam + y
 }
 

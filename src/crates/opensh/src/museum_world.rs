@@ -7,20 +7,25 @@
 //! the render thread (three units); the sea comes from its own worker, the sky from the
 //! mission's sun and weather as in a mission (`crate::sky`).
 
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3};
+use opensh_app::sinking::DataSprite;
+use opensh_assets::AssetCache;
 use opensh_ocean::SeaState;
 use opensh_render::{DrawInstance, Lighting, Renderer};
-use opensh_sim::{SimEvent, SimState, Snapshot};
+use opensh_sim::{SimEvent, SimState, Snapshot, UnitKind};
 use opensh_vfs::Vfs;
 
+use crate::effects::{EffectsInput, EffectsTracker, deck_height};
 use crate::sea::{self, SeaGrids, SeaUpload, SeaWorker};
 use crate::session::MissionInfo;
 use crate::sky::{self, MissionSky};
 use crate::view::{ViewFrame, ViewMode};
-use crate::world::{DrawOptions, PropellerPhases, World};
+use crate::world::crew::{CrewInput, Crews};
+use crate::world::{DrawOptions, PreparedModel, PropellerPhases, World};
 
 /// The museum mission (all three data sets have it).
 pub const MUSEUM_MISSION: &str = "data/Museum/Museum.mis";
@@ -28,13 +33,24 @@ pub const MUSEUM_MISSION: &str = "data/Museum/Museum.mis";
 /// Simulated seconds stepped at most per frame (a long frame does not stall the menu).
 const MAX_STEP_S: f64 = 0.25;
 
+/// What the scene's worker threads build for the GPU, one piece at a time.
+#[derive(Debug)]
+enum Built {
+    /// A unit's model.
+    Model(Box<PreparedModel>),
+    /// The data's particle sprites (smoke, flames, bubbles).
+    Sprites(Vec<DataSprite>),
+}
+
 /// The museum mission loaded without the GPU (on a loader thread: the unit catalogue of a
-/// mod pack takes seconds): its simulation, weather started, and its sky.
+/// mod pack takes seconds): its simulation, weather started, and its sky; its units'
+/// models build on worker threads meanwhile and arrive through `built`.
 pub struct SceneStart {
     state: SimState,
     weather: opensh_sim::mission::Weather,
     sky: MissionSky,
     date: u32,
+    built: Receiver<Built>,
 }
 
 impl std::fmt::Debug for SceneStart {
@@ -62,14 +78,58 @@ impl SceneStart {
             "museum: {MUSEUM_MISSION} loaded in {:.2?}",
             start.elapsed()
         );
+        let date = info.date_yyyymmdd();
+        let built = spawn_builders(vfs, &scenario.state, date);
         Ok(SceneStart {
             state: scenario.state,
             weather,
             sky: MissionSky::new(info, sky::mission_weather(&weather, &info, sea_type))
                 .with_water(vfs, sea_type),
-            date: info.date_yyyymmdd(),
+            date,
+            built,
         })
     }
+}
+
+/// Starts the worker threads that build the scene's unit models (one thread per distinct
+/// model; the main thread only uploads them) and the particle sprites; the pieces arrive
+/// on the returned channel as they finish. Threads that cannot start are logged; their
+/// units are then never drawn.
+fn spawn_builders(vfs: &Vfs, state: &SimState, date: u32) -> Receiver<Built> {
+    let (out, built) = channel();
+    let mut models: Vec<String> = Snapshot::capture(state)
+        .units
+        .iter()
+        .filter(|u| u.kind != UnitKind::Torpedo && !u.model.is_empty())
+        .map(|u| u.model.clone())
+        .collect();
+    models.sort_unstable();
+    models.dedup();
+    let roots = vfs.roots().to_vec();
+    let mut jobs: Vec<(String, Option<String>)> =
+        models.into_iter().map(|m| (m.clone(), Some(m))).collect();
+    jobs.push(("sprites".into(), None));
+    for (name, model) in jobs {
+        let out = out.clone();
+        let roots = roots.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("museum-build {name}"))
+            .spawn(move || {
+                let Ok(vfs) = Vfs::new(roots) else { return };
+                let mut cache = AssetCache::new();
+                let piece = match model {
+                    Some(path) => Built::Model(Box::new(PreparedModel::build(
+                        &vfs, &mut cache, &path, date,
+                    ))),
+                    None => Built::Sprites(opensh_app::sinking::data_sprites(&vfs, &mut cache)),
+                };
+                let _ = out.send(piece);
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("museum: model thread: {e}");
+        }
+    }
+    built
 }
 
 /// The museum mission's world.
@@ -81,9 +141,17 @@ pub struct MuseumWorld {
     sea_state: SeaState,
     upload: SeaUpload,
     propellers: PropellerPhases,
+    /// Smoke, wakes and hull washes of the units ([`EffectsTracker`], as in a mission).
+    effects: EffectsTracker,
+    /// The surfaced boat's bridge watch ([`Crews`], as in a mission).
+    crews: Crews,
+    /// Models and sprites built on worker threads, not all uploaded yet.
+    built: Receiver<Built>,
     /// Simulated seconds not stepped yet (less than a tick).
     carry: f64,
     events: Vec<SimEvent>,
+    /// Wall seconds of the frame ([`MuseumWorld::advance`]; the crew's clips).
+    dt: f64,
 }
 
 impl std::fmt::Debug for MuseumWorld {
@@ -105,6 +173,7 @@ impl MuseumWorld {
             weather,
             sky,
             date,
+            built,
         } = start;
         let world = World::new(renderer, date)?;
         let mut sea = SeaWorker::spawn(state.seed)?;
@@ -112,8 +181,8 @@ impl MuseumWorld {
             .sea
             .sea_state()
             .unwrap_or_else(|| sea::sea_state(&weather));
+        // The sea's first grids arrive while the scene runs (no waiting for them here).
         sea.update(sea_state, state.tick.seconds());
-        sea.wait_first(Duration::from_secs(2));
         // The units under way from the first frame.
         let mut events = Vec::new();
         opensh_sim::step(&mut state, &[], &mut events);
@@ -126,19 +195,25 @@ impl MuseumWorld {
             sea_state,
             upload: SeaUpload::default(),
             propellers: PropellerPhases::default(),
+            effects: EffectsTracker::default(),
+            crews: Crews::default(),
+            built,
             carry: 0.0,
             events,
+            dt: 0.0,
         })
     }
 
     /// Runs the scene for `dt` wall seconds (real time).
     pub fn advance(&mut self, dt: f64) {
+        self.dt = dt;
         let tick = 1.0 / f64::from(opensh_sim::TICKS_PER_SECOND);
         self.carry = (self.carry + dt).min(MAX_STEP_S);
         while self.carry >= tick {
             self.carry -= tick;
             self.events.clear();
             opensh_sim::step(&mut self.state, &[], &mut self.events);
+            self.effects.on_events(&self.events);
         }
         if let Some(s) = self.state.sea.sea_state() {
             self.sea_state = s;
@@ -169,8 +244,11 @@ impl MuseumWorld {
     ) -> Lighting {
         let time = self.state.tick.seconds();
         let snap = Snapshot::capture(&self.state);
-        if let Some(u) = snap.units.iter().find(|u| !self.world.is_prepared(u)) {
-            self.world.prepare(renderer, vfs, std::slice::from_ref(u));
+        // One built piece per frame goes to the GPU (the building ran on worker threads).
+        match self.built.try_recv() {
+            Ok(Built::Model(m)) => self.world.add_prepared(renderer, *m),
+            Ok(Built::Sprites(s)) => self.world.set_sprites(renderer, s),
+            Err(_) => {}
         }
         self.propellers.advance(&snap.units, time);
         let poses: Vec<_> = crate::headless::snapshot_poses(&snap)
@@ -200,22 +278,78 @@ impl MuseumWorld {
             &mut units,
         );
         out.extend(units);
+        // Smoke, wakes and washes, and the surfaced boat's crew (the mission's paths).
+        self.effects.observe(&snap);
+        let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
+        let world = &self.world;
+        let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
+        let effects = self.effects.build(&EffectsInput {
+            time,
+            units: &snap.units,
+            poses: &poses,
+            origin: frame.origin,
+            sea: grids,
+            wind,
+            periscope: None,
+            periscope_head: None,
+            shape: &shape,
+        });
+        effects.with_frame(|f| renderer.set_effects(Some(f)));
+        renderer.set_hull_water(Some(&opensh_render::HullWaterFrame {
+            hulls: &effects.hulls,
+        }));
         if let Some(g) = grids
             && let Err(e) = self.upload.apply(renderer, g, frame.origin)
         {
             tracing::warn!("museum sea: {e:#}");
         }
+        self.draw_crew(renderer, vfs, &snap, &poses, frame, out);
         // No land in the museum (a game paused under the menu sets its own again).
         renderer.set_terrain(None);
-        renderer.set_effects(None);
         renderer.set_ships(None);
         renderer.set_combat(None);
         renderer.set_screws(None);
-        renderer.set_hull_water(None);
         if let Some(w) = &snap.weather {
             self.sky.set_weather(sky::view_weather(w));
         }
         self.sky.apply(renderer, time, frame.origin)
+    }
+
+    /// The first surfaced boat's bridge watch, posed on its deck.
+    fn draw_crew(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        snap: &Snapshot,
+        poses: &[crate::interp::UnitPose],
+        frame: &ViewFrame,
+        out: &mut Vec<DrawInstance>,
+    ) {
+        let boat = snap.units.iter().find(|u| {
+            u.kind == UnitKind::Submarine
+                && u.alive
+                && !u.removed
+                && self.world.is_prepared(u)
+                && !u.model.is_empty()
+        });
+        let pose = boat.and_then(|b| poses.iter().find(|p| p.id == b.id));
+        let (Some(boat), Some(pose)) = (boat, pose) else {
+            self.crews.release(renderer);
+            return;
+        };
+        self.crews.on_events(&self.events, snap);
+        self.crews.frame_cues(vfs, self.dt, snap, None);
+        self.crews.prepare(renderer, vfs, &self.world, Some(boat));
+        let input = CrewInput {
+            boat,
+            pose,
+            surfaced: deck_height(boat.beam, boat.position.y) > 0.0,
+            crew: None,
+            guns: None,
+            dt: self.dt,
+        };
+        self.crews.draw(renderer, &self.world, &input, frame, out);
+        self.dt = 0.0;
     }
 
     /// A view frame for a camera relative to `origin` (mission frame).
@@ -231,7 +365,10 @@ impl MuseumWorld {
     }
 
     /// Frees the scene's models and clears the renderer's sea and sky.
-    pub fn release(self, renderer: &mut Renderer) {
+    pub fn release(mut self, renderer: &mut Renderer) {
+        self.crews.release(renderer);
+        renderer.set_effects(None);
+        renderer.set_hull_water(None);
         self.world.release(renderer);
         renderer.set_weather(None);
         renderer.set_night_sky(None);
