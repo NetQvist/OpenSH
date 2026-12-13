@@ -115,8 +115,9 @@ from named fields, one section per subsystem, never from memory (ADR 0021 point 
                   .removed / .loadout / .cargo / .body.*: every unit ever spawned
 [sim realism]     the realism switches
 [sim <name>]      one section per simulation subsystem (physics, weapons, sensors, crew, ...)
-[game <name>]     one section per game-side part (map marks, message log, campaign
-                  streaming, career run, ...)
+[game <name>]     one section per game-side part (map, log, notepad, view, campaign
+                  streaming, career run)
+[career <name>]   a career patrol: the career save's own sections, renamed
 [end]             checksum
 ```
 
@@ -129,7 +130,8 @@ sunk ones included); classes are referred to by their data names.
 ### Restoring
 
 The game rebuilds the scenario from its source (`[patrol] Source`: the mission file, the
-built-in scenario or the campaign patrol start; with the save's seed), then
+built-in scenario, the campaign patrol start, or `career`: the patrol of the saved
+career's orders with its outfit; with the save's seed), then
 `opensh_sim::save::restore` reads the save into it: classes that came later are loaded by
 name (ships, boats and aircraft through the unit catalogue; torpedoes from the boats' loads
 or the torpedo library), units that joined later are spawned and fitted again, and every
@@ -202,12 +204,32 @@ the plotted course) and `[game campaign]` (a campaign patrol's streaming: the gr
 and their units, the next update; under `world.*` the living world: the air sessions'
 probability and last session, the aircraft in play, the contact reports' slots, the orders
 and their packs, the resupply state with the last U-tanker supply, its message log and
-counts, `campaign.md` "The living world"). Not saved yet: the message log, the attack notepad, the
-view and station (they start as at a mission start), the crew figures' reaction clocks
-(alarm, shake, the boat's torpedoes still running: a loaded patrol's crew starts calm; the
-men's fatigue, morale and places are the simulation's and saved), and a career patrol's run (saving one
-is refused for now). Groups that joined a campaign patrol later are fitted again with the
-patrol's start date.
+counts, `campaign.md` "The living world").
+
+A **career patrol** adds `[game career]` (the career run: the career file's name, never a
+path, found again in the careers folder; the language of the headquarters messages; the
+next check, the ships already counted, the men's health at the last check, the world's
+objectives; under `tracker.*` the patrol tracker: phase, grid reached, time on station,
+kills, the radio log, the radio messages still to come by table index, and the base the
+flotilla moved to) and the career itself as at the patrol's start, its career save
+sections renamed `[career career]`, `[career orders]`, `[career patrol <n>]`, ... Loading
+rebuilds the patrol from the career's orders and outfit, attaches a new run and reads the
+saved state into it; when the patrol ends, the career file is written as usual. A career
+patrol already back in base is not saved ("the patrol is over").
+
+The window adds `[game log]` (the message log's lines with their ticks, the radio
+messages page, the captain's log; the log's other state, the reports last seen, starts as
+at a mission start, and a career board's radio lines are not repeated), `[game notepad]`
+(the attack notepad's class, mast height, range, AOB and speed) and `[game view]` (the
+station shown, set again on load, then the camera: mode, orbit, look angles, zoom, gun
+and flak sight, free and ship cameras, focus; the model's eyes and the optic size are set
+again). A part that does not read is logged and left as at a mission start.
+
+Not saved yet: the notepad's running speed clock, the TDC panel's selection, the crew
+figures' reaction clocks (alarm, shake, the boat's torpedoes still running: a loaded
+patrol's crew starts calm; the men's fatigue, morale and places are the simulation's and
+saved). Groups that joined a campaign patrol later are fitted again with the patrol's
+start date.
 
 **Tests.** `opensh-sim` `save::tests` (a synthetic scenario with changing weather saved
 mid-run, restored, run on: identical) and every subsystem's own round trip;
@@ -218,9 +240,11 @@ patrol with its traffic, 20 min then 10 min; a single mission; the danger rule).
 compares every table after loading and again after running on. Saves measure 40 KB to
 2 MB (a campaign patrol with about 50 ships), written in milliseconds.
 
-**Game-side parts** (map marks, message log, campaign streaming, the career run) implement
-`Persist` the same way and are registered in the game's patrol save (`opensh/src/saves.rs`,
-sections `[game <name>]`).
+**Game-side parts** (map marks, message log, notepad, view, campaign streaming, the career
+run) implement `Persist` the same way and are written in the game's patrol save
+(`opensh/src/saves.rs`, sections `[game <name>]`; the window's parts through
+`Game::save_parts` / `load_parts` in `window.rs`, the simulation thread's in
+`saves::capture`).
 
 ### When saving is allowed
 

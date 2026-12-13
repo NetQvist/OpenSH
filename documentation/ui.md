@@ -683,6 +683,15 @@ button above the lamp (`Fat and Lut` group); pressing it selects the tube and sw
 `Torp settings` for `FaT/LuT settings` (straight run 0–12 500 m, second gyro angle,
 leg 0–1600 m, pattern angle: the data's dial ranges), pressing again swaps back.
 
+Gun pages: a click on a shell sheet (`AP_shell` ..) sends `PageCommand::GunShell`
+(`GunCommand::Ammo`); a press or drag in the deck gun page's `Range` box sets the laid range
+(`PageCommand::GunRange`, 0 at the bottom to 5 000 m at the top, 50 m steps;
+`GunCommand::Range`: the round falls where it is laid, whatever the target's range; the
+page's orange bar and number show `StationView::range`). TDC dials also take the mouse
+wheel over them (1 degree, 0.5 kn/m, 3 % of the range per line). The periscope views blur
+the 3D scene (not the interface) while the scope travels or the boat is above the blur
+speed (`Renderer::set_scene_blur`, a 17-tap blur in the tonemap pass).
+
 Tests: `tests/it/real_ui_hud.rs` (ignored, real data): `real_ui_hud_tdc_pattern_dials`
 (FaT/LuT button → pattern dials, straight-run click → `AttackCommand`, all sets); three
 example states (surfaced cruise,

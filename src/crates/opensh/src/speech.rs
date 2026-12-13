@@ -59,6 +59,17 @@ mod text {
     pub const RAISING_SNORKEL: u32 = 4415;
     /// "Battery down to %d%%, sir!", then "Batteries empty, sir!".
     pub const BATTERY_DOWN: u32 = 4420;
+    /// "Diesel fuel reserve down to %d%%, sir!", then "We're out of diesel fuel sir!".
+    pub const FUEL_DOWN: u32 = 4418;
+    /// "Oxygen down to %d%%, sir!", then "We're out of oxygen! We must surface, sir!" (OAE:
+    /// "Resource balance of breathing cartridges %d%%!", "The crew is choking !!!").
+    pub const OXYGEN_DOWN: u32 = 4422;
+    /// "Compressed air down to %d%%, sir!", then "We're out of compressed air, sir!".
+    pub const AIR_DOWN: u32 = 4424;
+    /// "Oxygen reserve %d%%, sir!", then "Compressed air reserve %d%%, sir!".
+    pub const OXYGEN_RESERVE: u32 = 4430;
+    /// "Range:" (the boat panel's label).
+    pub const RANGE: u32 = 113;
     /// "Set speed %.0f knots!"
     pub const SET_SPEED: u32 = 4426;
 }
@@ -440,6 +451,28 @@ pub enum Report {
     BatteryLow(u32),
     /// "Batteries empty, sir!"
     BatteryEmpty,
+    /// "Diesel fuel reserve down to NN%, sir!", with "Range: NNNN nm" at the current
+    /// speed when the captain asked (`range_nm`).
+    Fuel {
+        /// Fuel left, percent.
+        percent: u32,
+        /// Range left at the current speed (nautical miles), when asked.
+        range_nm: Option<u32>,
+    },
+    /// "We're out of diesel fuel sir!"
+    FuelEmpty,
+    /// "Oxygen down to NN%, sir!" (`supplies::Atmosphere::reserve`).
+    OxygenLow(u32),
+    /// "We're out of oxygen! We must surface, sir!"
+    OxygenOut,
+    /// "Oxygen reserve NN%, sir!" (asked).
+    OxygenReserve(u32),
+    /// "Compressed air down to NN%, sir!"
+    AirLow(u32),
+    /// "We're out of compressed air, sir!"
+    AirEmpty,
+    /// "Compressed air reserve NN%, sir!" (asked).
+    AirReserve(u32),
     // Not said by an officer.
     /// "U-Boat destroyed."
     BoatDestroyed,
@@ -865,7 +898,15 @@ impl Report {
             | Self::CriticalDepth
             | Self::TooDeep
             | Self::BatteryLow(_)
-            | Self::BatteryEmpty => ChiefEngineer,
+            | Self::BatteryEmpty
+            | Self::Fuel { .. }
+            | Self::FuelEmpty
+            | Self::OxygenLow(_)
+            | Self::OxygenOut
+            | Self::OxygenReserve(_)
+            | Self::AirLow(_)
+            | Self::AirEmpty
+            | Self::AirReserve(_) => ChiefEngineer,
             Self::Equipment { slot, destroyed } => {
                 let state = if *destroyed {
                     EquipmentState::Destroyed
@@ -1286,6 +1327,53 @@ impl Report {
             Self::BatteryEmpty => m
                 .text(text::BATTERY_DOWN + 1, "Batteries empty, sir!")
                 .into(),
+            Self::Fuel { percent, range_nm } => {
+                let mut line = m.line(
+                    text::FUEL_DOWN,
+                    "Diesel fuel reserve down to %d%%, sir!",
+                    &[&percent.to_string()],
+                );
+                if let Some(nm) = range_nm {
+                    line = format!(
+                        "{} {} {nm} nm",
+                        line.trim_end(),
+                        m.text(text::RANGE, "Range:").trim()
+                    );
+                }
+                line
+            }
+            Self::FuelEmpty => m
+                .text(text::FUEL_DOWN + 1, "We're out of diesel fuel sir!")
+                .into(),
+            Self::OxygenLow(p) => m.line(
+                text::OXYGEN_DOWN,
+                "Oxygen down to %d%%, sir!",
+                &[&p.to_string()],
+            ),
+            Self::OxygenOut => m
+                .text(
+                    text::OXYGEN_DOWN + 1,
+                    "We're out of oxygen! We must surface, sir!",
+                )
+                .into(),
+            Self::OxygenReserve(p) => m.line(
+                text::OXYGEN_RESERVE,
+                "Oxygen reserve %d%%, sir!",
+                &[&p.to_string()],
+            ),
+            Self::AirLow(p) => m.line(
+                text::AIR_DOWN,
+                "Compressed air down to %d%%, sir!",
+                &[&p.to_string()],
+            ),
+            Self::AirEmpty => m
+                .text(text::AIR_DOWN + 1, "We're out of compressed air, sir!")
+                .into(),
+            Self::AirReserve(p) => m.line(
+                text::OXYGEN_RESERVE + 1,
+                "Compressed air reserve %d%%, sir!",
+                &[&p.to_string()],
+            ),
             Self::BoatDestroyed => m.text(id::BOAT_DESTROYED, "U-Boat destroyed.").into(),
             Self::Refusal(r) => m.refusal(r),
         }
@@ -1436,6 +1524,14 @@ impl Report {
             | Self::CompartmentDestroyed(_)
             | Self::BatteryLow(_)
             | Self::BatteryEmpty
+            | Self::Fuel { .. }
+            | Self::FuelEmpty
+            | Self::OxygenLow(_)
+            | Self::OxygenOut
+            | Self::OxygenReserve(_)
+            | Self::AirLow(_)
+            | Self::AirEmpty
+            | Self::AirReserve(_)
             | Self::BoatDestroyed
             | Self::UnitDestroyed(_)
             | Self::TorpedoPremature
@@ -1676,6 +1772,17 @@ impl Report {
             Self::TooDeep,
             Self::BatteryLow(20),
             Self::BatteryEmpty,
+            Self::Fuel {
+                percent: 50,
+                range_nm: Some(3250),
+            },
+            Self::FuelEmpty,
+            Self::OxygenLow(25),
+            Self::OxygenOut,
+            Self::OxygenReserve(80),
+            Self::AirLow(25),
+            Self::AirEmpty,
+            Self::AirReserve(90),
             Self::BoatDestroyed,
             Self::Refusal(CrewRefusal::NoCrewAvailable),
             Self::Refusal(CrewRefusal::DeckGunRoughSea),
@@ -1954,6 +2061,14 @@ mod tests {
         assert_eq!(
             Report::BatteryLow(20).text(&m),
             "CE: Battery down to 20%, sir!"
+        );
+        assert_eq!(
+            Report::Fuel {
+                percent: 50,
+                range_nm: Some(3250)
+            }
+            .text(&m),
+            "CE: Diesel fuel reserve down to 50%, sir! Range: 3250 nm"
         );
         assert_eq!(
             Report::Spotted {

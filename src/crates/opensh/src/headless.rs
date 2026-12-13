@@ -1,7 +1,7 @@
 //! Headless runs: the simulation stepped directly (no thread, fully deterministic) with
 //! scripted orders, a final text dump and optionally a screenshot of the final state.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -982,6 +982,21 @@ fn time_frames(renderer: &mut Renderer, desc: &FrameDesc<'_>, n: u32, args: &Arg
         renderer.render_image(desc, args.width, args.height)?;
     }
     Ok(start.elapsed().as_secs_f64() * 1e3 / f64::from(n))
+}
+
+/// Where the next in-game screenshot goes: `$OPENSH_BUILD/screenshots/`, else
+/// `tools/local/screenshots/`, named by the time.
+pub fn screenshot_path() -> PathBuf {
+    let dir = std::env::var_os("OPENSH_BUILD")
+        .filter(|v| !v.is_empty())
+        .map_or_else(
+            || PathBuf::from("tools/local/screenshots"),
+            |b| PathBuf::from(b).join("screenshots"),
+        );
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    dir.join(format!("screenshot-{secs}.png"))
 }
 
 /// Writes an image as PNG or JPEG (by extension), creating the folder.

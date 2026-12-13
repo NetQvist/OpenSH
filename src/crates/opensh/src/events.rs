@@ -15,6 +15,7 @@ use opensh_sim::command::Command;
 use opensh_sim::damage::SystemStatus;
 use opensh_sim::sensors::acoustic::RangeClass;
 use opensh_sim::snapshot::UnitView;
+use opensh_sim::supplies::SuppliesView;
 use opensh_sim::{
     EngineOrder, Side, SimEvent, SimEventKind, Snapshot, TICKS_PER_SECOND, Tick, UnitId, UnitKind,
 };
@@ -35,6 +36,26 @@ const CRITICAL_DEPTH_SHARE: f64 = 0.9;
 /// Battery charge shares (percent) the chief engineer reports when passed downwards (our
 /// choice; the data has the "Battery down to %d%%" string but no thresholds).
 const BATTERY_STEPS: [u32; 3] = [30, 20, 10];
+/// Fuel, compressed-air and breathing-air shares (percent) the chief engineer reports when
+/// passed downwards (our choice; the data has the "... down to %d%%" strings but no
+/// thresholds; mod-pack documentation, clean-room rewrite, `oae/oae-edition-manual`: the
+/// engineer reports half fuel and critical fuel).
+const SUPPLY_STEPS: [u32; 3] = [50, 25, 10];
+/// Metres per nautical mile.
+const METRES_PER_NM: f64 = 1852.0;
+
+/// A supply the captain asks the chief engineer about ([`EventLog::engineer_report`]; the
+/// data's chief menu "Fuel Level", "CO2 Level" (OAE "Use of breathing cartridges"),
+/// "Compressed Air Level", strings 2819, 2821, 2822).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupplyReport {
+    /// Fuel left and the range at the current speed.
+    Fuel,
+    /// The breathing air left.
+    Oxygen,
+    /// The HP air left.
+    CompressedAir,
+}
 /// m/s to knots.
 const KNOTS_PER_MS: f64 = 1.943_844;
 
@@ -71,6 +92,10 @@ pub struct EventLog {
     equipment: std::collections::HashMap<u16, u8>,
     /// Lowest battery step reported (percent; reset when charged above it again).
     battery_warned: Option<u32>,
+    /// Lowest fuel, HP-air and breathing-air steps reported ([`SUPPLY_STEPS`]).
+    fuel_warned: Option<u32>,
+    air_warned: Option<u32>,
+    oxygen_warned: Option<u32>,
     /// Meteorological visibility (m), `None` when unknown (counts as good).
     visibility: Option<f64>,
     /// The crew order refusal last seen.
@@ -172,6 +197,26 @@ fn in_sight(snapshot: &Snapshot, position: glam::DVec3, range: f64) -> bool {
     };
     let looking = p.surfaced || p.keel_depth <= crate::session::periscope_depth(p) + 1.0;
     looking && near(snapshot, position, range)
+}
+
+/// The step of `steps` (percent, falling) that `share` has newly passed downwards, with
+/// the share in percent; step 0 is empty. `warned` keeps the lowest step reported; a step
+/// is armed again 5 points above it.
+fn passed_step(warned: &mut Option<u32>, share: f64, steps: &[u32]) -> Option<(u32, u32)> {
+    let percent = (share.clamp(0.0, 1.0) * 100.0).round() as u32;
+    if let Some(w) = *warned
+        && percent >= w + 5
+    {
+        *warned = steps.iter().copied().find(|s| percent < s + 5);
+    }
+    let reached = if percent == 0 {
+        Some(0)
+    } else {
+        steps.iter().copied().rev().find(|s| percent <= *s)
+    };
+    let step = reached.filter(|step| warned.is_none_or(|w| *step < w))?;
+    *warned = Some(step);
+    Some((step, percent))
 }
 
 impl EventLog {
@@ -724,6 +769,9 @@ impl EventLog {
             }
         }
         self.observe_battery(p.battery, &mut reports);
+        if let Some(s) = p.supplies {
+            self.observe_supplies(&s, &mut reports);
+        }
         let refusal = p.crew.as_ref().and_then(|c| c.refusal);
         if refusal != self.refusal
             && let Some(r) = refusal
@@ -736,29 +784,68 @@ impl EventLog {
         }
     }
 
-    /// Battery steps passed downwards (and empty); a step is armed again 5 points above it.
+    /// Battery steps passed downwards (and empty).
     fn observe_battery(&mut self, charge: f64, reports: &mut Vec<Report>) {
-        let percent = (charge.clamp(0.0, 1.0) * 100.0).round() as u32;
-        if let Some(w) = self.battery_warned
-            && percent >= w + 5
+        if let Some((step, percent)) = passed_step(&mut self.battery_warned, charge, &BATTERY_STEPS)
         {
-            self.battery_warned = BATTERY_STEPS.iter().copied().find(|s| percent < s + 5);
-        }
-        let reached = if percent == 0 {
-            Some(0)
-        } else {
-            BATTERY_STEPS.iter().copied().rev().find(|s| percent <= *s)
-        };
-        if let Some(step) = reached
-            && self.battery_warned.is_none_or(|w| step < w)
-        {
-            self.battery_warned = Some(step);
             reports.push(if step == 0 {
                 Report::BatteryEmpty
             } else {
                 Report::BatteryLow(percent)
             });
         }
+    }
+
+    /// Fuel, HP-air and breathing-air steps passed downwards (and empty).
+    fn observe_supplies(&mut self, s: &SuppliesView, reports: &mut Vec<Report>) {
+        if let Some((step, percent)) = passed_step(&mut self.fuel_warned, s.fuel, &SUPPLY_STEPS) {
+            reports.push(if step == 0 {
+                Report::FuelEmpty
+            } else {
+                Report::Fuel {
+                    percent,
+                    range_nm: None,
+                }
+            });
+        }
+        if let Some((step, percent)) =
+            passed_step(&mut self.air_warned, s.compressed_air, &SUPPLY_STEPS)
+        {
+            reports.push(if step == 0 {
+                Report::AirEmpty
+            } else {
+                Report::AirLow(percent)
+            });
+        }
+        if let Some((step, percent)) =
+            passed_step(&mut self.oxygen_warned, s.oxygen_reserve, &SUPPLY_STEPS)
+        {
+            reports.push(if step == 0 {
+                Report::OxygenOut
+            } else {
+                Report::OxygenLow(percent)
+            });
+        }
+    }
+
+    /// The chief engineer's answer when the captain asks about a supply (the chief's
+    /// "Reports" menu): fuel with the range at the current speed, the breathing air or the
+    /// HP air. Nothing without a player boat or supplies.
+    pub fn engineer_report(&mut self, snapshot: &Snapshot, ask: SupplyReport) {
+        let Some(s) = snapshot.player.as_ref().and_then(|p| p.supplies) else {
+            return;
+        };
+        let percent = |share: f64| (share.clamp(0.0, 1.0) * 100.0).round() as u32;
+        let report = match ask {
+            SupplyReport::Fuel if s.fuel <= 0.0 => Report::FuelEmpty,
+            SupplyReport::Fuel => Report::Fuel {
+                percent: percent(s.fuel),
+                range_nm: s.range.map(|r| (r / METRES_PER_NM).round() as u32),
+            },
+            SupplyReport::Oxygen => Report::OxygenReserve(percent(s.oxygen_reserve)),
+            SupplyReport::CompressedAir => Report::AirReserve(percent(s.compressed_air)),
+        };
+        self.report(snapshot.tick, report);
     }
 
     /// The newest `n` lines, oldest first.

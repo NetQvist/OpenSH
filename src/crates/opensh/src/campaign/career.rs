@@ -166,6 +166,9 @@ pub struct CareerRun {
     crew_health: Vec<(u32, opensh_sim::crew::Health)>,
     /// The living world's generated objectives (line, done).
     world_objectives: Vec<(String, bool)>,
+    /// The language of the headquarters messages (a mid-patrol save rebuilds the radio
+    /// schedule in it).
+    lang: String,
 }
 
 impl CareerRun {
@@ -207,7 +210,57 @@ impl CareerRun {
             had_player: false,
             crew_health: Vec::new(),
             world_objectives: Vec::new(),
+            lang: lang.to_string(),
         })
+    }
+
+    /// The language of the headquarters messages.
+    pub fn lang(&self) -> &str {
+        &self.lang
+    }
+
+    /// Writes the run's state into a patrol save's section (`crate::saves`, `[game
+    /// career]`): the career file's name (never a path), the language, the next check, the
+    /// ships counted, the men's health at the last check, the world's objectives and the
+    /// patrol tracker. The career itself is written by `crate::saves` from [`Self::career`].
+    pub fn save_state(&self, s: &mut opensh_save::DocSection) {
+        use opensh_save::Persist;
+        let file = self
+            .save
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        s.set("File", file).set("Lang", &self.lang);
+        self.next_check.save(s, "next_check");
+        let counted: Vec<u32> = self.counted.iter().map(|id| id.0).collect();
+        counted.save(s, "counted");
+        self.had_player.save(s, "had_player");
+        opensh_save::persist::save_slice(s, "crew_health", &self.crew_health);
+        self.world_objectives.save(s, "world_objectives");
+        self.tracker.save(s, "tracker");
+    }
+
+    /// Reads what [`Self::save_state`] wrote into the run rebuilt from the saved career
+    /// (same orders, radio table and seed), then posts the board.
+    pub fn load_state(
+        &mut self,
+        s: &opensh_save::DocSection,
+    ) -> Result<(), opensh_save::SaveError> {
+        use opensh_save::Persist;
+        use opensh_save::persist::parse_key;
+        self.next_check.load(s, "next_check")?;
+        let mut counted: Vec<u32> = Vec::new();
+        counted.load(s, "counted")?;
+        self.counted = counted.into_iter().map(UnitId).collect();
+        self.had_player.load(s, "had_player")?;
+        let n: usize = parse_key(s, "crew_health.n")?;
+        self.crew_health = vec![(0, opensh_sim::crew::Health::Healthy); n];
+        opensh_save::persist::load_slice(s, "crew_health", &mut self.crew_health)?;
+        self.world_objectives.load(s, "world_objectives")?;
+        self.tracker.load(s, "tracker")?;
+        self.post();
+        Ok(())
     }
 
     /// The board.
@@ -442,6 +495,14 @@ impl BoardReader {
             return opensh_ui::hud::OrdersModel::default();
         };
         orders_of(&b)
+    }
+
+    /// Counts the board's radio messages as shown already (a loaded save restored the
+    /// radio page and the message log with them).
+    pub fn mark_radio_seen(&mut self) {
+        if let Ok(b) = self.board.lock() {
+            self.radio_seen = b.radio.len();
+        }
     }
 
     /// The patrol grid square (marked on the navigation map).

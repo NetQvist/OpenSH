@@ -50,13 +50,30 @@ The type-7 command room's interior dials of the same types: fuel 1..0, compresse
 
 **Equipment** (`Basic.cfg` `[SUBMARINEn]`, all three sets, 8 lines): a `FuelTank` slot
 (command room) and a `Compressor` slot (electric engine room) in every boat type
-(`rules-boats.md`). OpenSH does not damage them yet.
+(`rules-boats.md`). No data gives what their damage does; OpenSH's guesses: a damaged tank
+leaks fuel, a damaged compressor recharges at its health's share and loses air
+(`documentation/simulation.md`, "Supplies"). The chief has voice lines for both
+("Fuel tanks damaged / heavily damaged / intact", "Compressor damaged / destroyed /
+intact"), none for supply levels.
 
 **Realism switches** (`GameplaySettings.cfg`, `rules-realism.md`): `LimitedCompressedAir`,
 `LimitedO2`, `LimitedFuel`; stock weights 1 / 6 / 6 %, OAE 4 / 5 / 5, GWX 2 / 5 / 6. The
 `[Normal]` preset limits O2 only; `[Hard]` and `[Realistic]` all three.
 
-**`hsie.ini`** (the packs): no air, oxygen or fuel key (`notes/formats/hsie-ini.md`).
+**`hsie.ini`** (the packs): no air, oxygen or fuel key (`notes/formats/hsie-ini.md`;
+checked again 2026-12-13, both packs).
+
+**The chief's report strings** (`en_menu.txt`, all three sets, read 2026-12-13): the chief's
+menu has "Fuel Level" (2819), "CO2 Level" (2821; OAE "Use of breathing cartridges") and
+"Compressed Air Level" (2822); his lines are "Diesel fuel reserve down to %d%%" and "We're
+out of diesel fuel" (4418–4419), "Oxygen down to %d%%" and "We're out of oxygen! We must
+surface" (4422–4423; OAE "Resource balance of breathing cartridges %d%%!" and "The crew is
+choking !!!"), "Compressed air down to %d%%" and "We're out of compressed air"
+(4424–4425), "Oxygen reserve %d%%" (4430) and "Compressed air reserve %d%%" (4431). No
+range sentence: the boat panel's "Range:" label (113). GWX names string 1821 (the stock
+"CO2" panel label) "Non-renewable Oxygen Supply". No `Message_CH.cfg` entry and no voice
+file for any of them: the reports are text only. OAE's wording confirms that its reserve
+lines count the breathing cartridges (bottles), which OpenSH's packs reserve is.
 
 ## What the documents state
 

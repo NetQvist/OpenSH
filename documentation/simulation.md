@@ -222,11 +222,13 @@ Submarines use diesels/surfaced mass on the surface (reference point less than 0
 and the electric plant/submerged mass × 1.24 below (the free-flooding water moves with the
 boat, *historical*: VIIC about 1070 t against 865 t); a flat battery gives no thrust.
 Flooding units get `v_max × damage.speed_factor`. Turning adds a drag `κ·c·(r·L)²` (r turn
-rate, L length; c = 4.0 for submarines *(historical calibration, below; was 3.0 before
+rate, L length; c = 8.0 for submarines *(fit, below; 4.0 historical calibration, 3.0 before
 the observed surfaced thrust law, which holds more speed in a turn)*, 5 for ships
 *(guess)*): a steady turn at drift ratio L/R runs at `1/√(1 + c·(L/R)²)` of the straight
-speed (VIIC hard over, test `turning_matches_the_viic_trials`: ×0.84 from flank, ×0.69
-from slow).
+speed. The VIIC's c = 8 and T′ = 0.5 are *fit* (2026-12-13) to an observed hard turn
+(`OpenSHData` wake/turn_flank, an agent playing the original stock game: 17 kn, 40° hard
+over, 14 kn after 10 s, 12 kn from 20 s on; model 14.9 / 12.4 / 12.1 kn, test
+`hard_turn_at_flank_loses_speed`); the turning circle itself not yet measured.
 
 **Machinery** (`physics/handling.rs`; type from the cfg `UnitType`, no data value).
 The throttle follows the telegraph at a per-machinery rate; reversing passes through stop
@@ -252,7 +254,7 @@ steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`.
 - *Submarines*: rudder hard over 40° at 9.7°/s both ways *(observed by an agent playing the original stock game (2026-12-12),
   `notes/observed/orders.md`; was 32° at 4.4°/s, historical; the owner's runs, 2026-12-12:
   about 10°/s, hard over about 8 s after the key, surfaced and submerged)*. Surfaced `K′(Fn) =
-  K′₀/(1 + β·Fn)` (`Fn = u/√(gL)`), K′₀ = 1.17·32/40 = 0.936, β = 1.15, T′ = 1.0, turn
+  K′₀/(1 + β·Fn)` (`Fn = u/√(gL)`), K′₀ = 1.17·32/40 = 0.936, β = 1.15, T′ = 1.0 (0.5 since 2026-12-13), turn
   drag c = 3.0: one *historical calibration* to the 1940 VIIC trials (trim A, 32° then
   their hard over; the gain is rescaled so the observed 40° hard over turns the same
   circles): circle 270 m entering at full and 230 m at slow, reciprocal heading after 70 s
@@ -456,7 +458,9 @@ well as the crest.
     P; from flank and slow): steepest 12°, the screws' hub never above the water.
   - *Diesels to motors*: an ordinary dive from the surface keeps the diesels until 5 s
     after she is fully submerged (keel ≥ datum + tower; `DIESEL_CHANGEOVER`, *the owner*),
-    then the motors take over; a crash dive changes over at the order.
+    then the motors take over; a crash dive too (*the owner*, 2026-12-13, engine sound).
+    Surfacing, the motors drive the surfaced hull until 8 s after she is up, then the
+    diesels (`DIESEL_RESTART`, *the owner*; test `diesels_through_a_crash_dive_and_surfacing`).
   - *Gun crews* leave the deck at the order (`guns::defer_dives`): an ordinary dive does
     not wait for them; a crash dive still waits ("Guns").
   - *The packs* (`Tuning::dive_waits_for_transfer`, profile `[TORPEDOES]
@@ -968,16 +972,23 @@ flank; OAE 7 830 / 10 237 nm; GWX 9 713 / 12 698 nm. A diesel charging the batte
 speed made good, sets the burn, a head sea shortens the range. Dry tanks: no diesels, the
 motors drive the surfaced hull on the battery (as when diving, `surfaced_motor_speed`), no
 snorkel, no charging. Classes without `Ranges` in their `.sim` (OAE and GWX IIB, VIIC/41,
-XIV, XXIII) never run dry.
+XIV, XXIII) never run dry. A damaged fuel tank (`Basic.cfg` slot `FuelTank`, equipment
+health from "Damage control") leaks (1 − health) × 5 % of the tanks per hour
+(`FUEL_LEAK_RATE`, *guess*).
 
 **Compressed air** (`Realism::limited_compressed_air`). The store is the physics row's share
 (`PhysicsState::air`; capacity: "Physics", vertical plane, *historical* 800 m³ free air on a
 VIIC). Used by blowing the main tanks (physics, Boyle: more at depth; a stopped VIIC blowing
-up from 50 m used 29 % of the bank in `tests/supplies.rs`), each torpedo launch 1 % and each diesel start 0.5 % of the
-capacity (*guesses*; the OAE manual names the three uses, no amounts). The compressors
-refill it at 2 m³/min free air (*historical*) surfaced and on the snorkel. Empty: the tanks
-cannot be blown (a stopped boat stays down; she can still rise on the planes under way, and
-the diesel exhaust finishes on the surface). Off: nothing is used.
+up from 50 m used 29 % of the bank in `tests/supplies.rs`), blowing the dive (negative)
+tank (physics: its volume, `NEGATIVE_SHARE` of the mass, at the depth's pressure, on the
+same free-air scale: about 1 % of a VIIC's bank at 20 m), each torpedo launch 1 % and each
+diesel start 0.5 % of the capacity (*guesses*; the OAE manual names the three uses, no
+amounts). The compressors refill it at 2 m³/min free air (*historical*) surfaced and on the
+snorkel, × the compressor's health (`Basic.cfg` slot `Compressor`;
+`supplies::compressor_health`); a damaged compressor also loses (1 − health) × 2 % of the
+capacity per hour (`AIR_LEAK_RATE`, *guess*). Empty: neither the main tanks nor the dive
+tank can be blown (a stopped boat stays down; she can still rise on the planes under way,
+and the diesel exhaust finishes on the surface). Off: nothing is used.
 
 **Breathing air** (`supplies::atmosphere`; `Realism::limited_o2`; `Tuning::air`, ADR 0019
 step 3, no data). Submerged and not snorkelling the crew fouls the air at a rate `load` =
@@ -1004,8 +1015,11 @@ the air).
   (efficiency falls with fatigue, "Crew"); from distress 1 each man collapses with 2 % ×
   distress per hour, a collapse costing a quarter of his hit points (four kill).
 
-Views: `PlayerView::supplies` (`SuppliesView`: fuel, HP air share, the air, the type-39
-dial value, distress, the range left at the current output). The HUD's fuel (type 34),
+Views: `PlayerView::supplies` (`SuppliesView`: fuel, HP air share, the air model and the
+air (CO2, oxygen percent, bottles left), the type-39 dial value, distress, the range left
+at the current output, the reported air reserve `oxygen_reserve` (stock 1 − CO2, the packs
+the bottles left), `on_bottles` (the packs' breathing apparatus in use), the fuel tank's and
+the compressor's health). The HUD's fuel (type 34),
 compressed-air (type 35, the share on the dial's own kg/cm² scale: stock and OAE 0–200,
 GWX 0–205) and type-39 dials and the command room's gauges show them
 (`opensh/src/game_hud.rs`, `interior.rs`).
@@ -1017,10 +1031,20 @@ packs' timelines, foul-air fatigue and losses); real data `real_supplies_viic_fu
 (opensh-sim) and `real_supplies_*` (opensh: each set's air model and timelines with the
 VIIC's roster crew).
 
-Open: no fuel or compressor damage (Basic.cfg lists a fuel tank and a compressor slot; no
-`BoatSystem` yet); no engineer's reports (half fuel, range at the current speed, oxygen
-level); no docking or U-tanker resupply (the packs' 30 % top-up); the negative tank's blow
-uses no air; the fuel range of a boat carrying the snorkel equals its surfaced law.
+**Engineer's reports** (`opensh/src/events.rs`, `speech.rs`; text only, the data has no
+voice lines for them). Unasked, the chief reports fuel, HP air and the air reserve passing
+50, 25 and 10 % downwards and empty (*our choice*; the OAE manual: half and critical
+fuel), with the data's strings 4418–4425 ("Diesel fuel reserve down to %d%%", "Oxygen down
+to %d%%", OAE "Resource balance of breathing cartridges %d%%", "Compressed air down to
+%d%%" and the "out of" lines). Asked (`EventLog::engineer_report` with `SupplyReport`, the
+chief's "Fuel Level", "CO2 Level" and "Compressed Air Level" menu entries 2819, 2821,
+2822): fuel with "Range:" (string 113) in nautical miles at the current speed, "Oxygen
+reserve %d%%" (4430) and "Compressed air reserve %d%%" (4431). Not yet bound to a key or a
+station page.
+
+Open: no docking or U-tanker resupply (the packs' 30 % top-up); the fuel range of a boat
+carrying the snorkel equals its surfaced law; the engineer's report commands are not bound
+to keys or the chief's station page.
 
 ## Weapons
 
@@ -1791,7 +1815,7 @@ seen size or a detection probability: those numbers below are guesses (`open-val
 |------|------|
 | State | Per boat and scope a `Mast { extension 0..1, ordered }`; boats spawn with both lowered. `Command::Periscope { scope, extension }` orders a share of the travel (a damaged scope, equipment health 0, stays down). Masts move over their `ext_time` / `RAISE_SPEED_FACTOR` (`MastSpec::full_time`, loaded per class by `periscope::load_masts` from the boat's assembled model, the last tower of its `.eqp`, into `SubmarineParams::masts`; a class without tower data, e.g. the synthetic test boats, uses the stock 5 m / 10 s). An order may stop a mast part way (`Command::Periscope` with the present share: the game's `periscope stop`, `Action::PeriscopeStop`). AI boats raise the attack periscope at periscope depth and lower it deeper. |
 | Head | Height above the reference point = the model's housed head (the tube's top at rest, `MastSpec::housed_head`) + extension × `max_height`, the same head the renderer draws (`World::mast_head`); above the local water = that − depth + heave − wave surface. A class without a model: 1 m above the water fully raised at the ordered periscope depth (`PERISCOPE_EYE_HEIGHT`, *guess*) less (1 − extension) × travel. With the data a stock VIIC at 12 m on the gauge (reference 7.47 m deep under the keel datum) holds its raised head 5.26 + 5 − 7.47 ≈ 2.8 m above the water: the owner's 2½-3 m (2026-12-13; "Depth datum"). |
-| Lowering | A raised periscope is lowered when its fully raised head would be more than 2 m under while the boat sinks faster than 0.15 m/s (`AUTO_LOWER_SINK_RATE`, *guess*: the boat dives; held at a depth the player can raise it with the head under water, which shows the water, owner's report 2026-12-12), when it stops working, the boat dies, or above `Tuning::periscope_max_speed` (OAE 7.5 kn, GWX 7.0 kn; stock none). Above `Tuning::periscope_blur_speed` (OAE 5.0 kn, GWX 4.5 kn; stock none) `PeriscopeView::blurred` is set: the game says the view is blurred (an image blur is a follow-up). Values: the pack's `hsie.ini` (data; `Val19`, `Val18`), read in `opensh::profile::load_tuning`; profile stand-ins `[SENSORS] PeriscopeMaxSpeed` / `PeriscopeBlurSpeed` only when the file is missing. A raise these rules refuse (the mast down) or a raised scope they lower is reported once per order for the player's boat (`SimEventKind::PeriscopeStopped { scope, reason: StopReason::{TooFast { limit }, Diving, Damaged}, refused }`); the game logs it (`game.md`, "Event log"). The owner's "can't raise the periscope on a XXI" (2026-12-13, OAE) was this speed limit: the XXI goes 17 kn submerged and coasts down slowly (from flank, still 9-10 kn a minute after Ahead Slow), and the raise was refused without a word. Real data (`real_periscopes_rise_on_every_boat`, stock/OAE/GWX, all 53 submarine classes held stopped at their periscope depth): both scopes rise in their `ext_time`; classes without tower data (OAE/GWX Type XIV and XXIII, GWX's AI VIIC/41, foreign boats) use the fallback; raised attack head out of the water: XXI stock 1.23 m, OAE 2.61 m, GWX 0.61 m. |
+| Lowering | A raised periscope is lowered when its fully raised head would be more than 2 m under while the boat sinks faster than 0.15 m/s (`AUTO_LOWER_SINK_RATE`, *guess*: the boat dives; held at a depth the player can raise it with the head under water, which shows the water, owner's report 2026-12-12), when it stops working, the boat dies, or above `Tuning::periscope_max_speed` (OAE 7.5 kn, GWX 7.0 kn; stock none). Above `Tuning::periscope_blur_speed` (OAE 5.0 kn, GWX 4.5 kn; stock none) `PeriscopeView::blurred` is set: the game says the view is blurred and blurs the scene (`opensh::periscope::scene_blur`, `Renderer::set_scene_blur`). Values: the pack's `hsie.ini` (data; `Val19`, `Val18`), read in `opensh::profile::load_tuning`; profile stand-ins `[SENSORS] PeriscopeMaxSpeed` / `PeriscopeBlurSpeed` only when the file is missing. A raise these rules refuse (the mast down) or a raised scope they lower is reported once per order for the player's boat (`SimEventKind::PeriscopeStopped { scope, reason: StopReason::{TooFast { limit }, Diving, Damaged}, refused }`); the game logs it (`game.md`, "Event log"). The owner's "can't raise the periscope on a XXI" (2026-12-13, OAE) was this speed limit: the XXI goes 17 kn submerged and coasts down slowly (from flank, still 9-10 kn a minute after Ahead Slow), and the raise was refused without a word. Real data (`real_periscopes_rise_on_every_boat`, stock/OAE/GWX, all 53 submarine classes held stopped at their periscope depth): both scopes rise in their `ext_time`; classes without tower data (OAE/GWX Type XIV and XXIII, GWX's AI VIIC/41, foreign boats) use the fallback; raised attack head out of the water: XXI stock 1.23 m, OAE 2.61 m, GWX 0.61 m. |
 | Own view | Through the higher raised working periscope with its head above the water (eye = head height, ≥ 0.1 m); blind while a wave covers it. `PlayerView::periscopes` (`PeriscopeView { extension, ordered, head_height, head_above_reference, sees, working, blurred }`). The station's picture agrees: its camera sits at `head_above_reference` (under the sea level when the head is under: the under-water look); black only while lowered or out of action (`game.md` Periscope and TDC). |
 | Exposure | What the enemy's eyes see: each raised head above the water, an equivalent area of 6 m² (attack) or 12 m² (observation) per metre of head out of the water (head, standard and swirl, not their geometric size), plus the feather of a moving boat, 2.5 m² × speed² (m/s), × (1 − sea state / 6) (lost among the white caps) *(guesses, set by the owner's rule of thumb below)*; top and visible height = the head. Merchants' lookouts see a periscope at half a warship's range (`MERCHANT_PERISCOPE_LOOKOUT` *(guess, same rule)*). It runs through the visual model above (area against `Enemy surface factor`, the speed weight, light, fog, waves and crest masking, horizon), so the data sets' factors apply: OAE's `Enemy surface factor` 100 m² (stock 400, GWX 350) doubles a periscope's range against stock. Detection accumulates over the exposure time (the detection time grows with range; progress fades while the scope is down). Radar: a periscope echo only while a head is above the water. |
 

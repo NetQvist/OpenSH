@@ -210,6 +210,25 @@ impl Atmosphere {
             AirModel::Oxygen { .. } => (1.0 - self.bottled).clamp(0.0, 1.0),
         }
     }
+
+    /// The air left as the chief reports it, 0..1 (the data's "Oxygen down to %d%%" and
+    /// "Oxygen reserve %d%%"; OAE words the first "Resource balance of breathing
+    /// cartridges"): stock 1 − the CO2 level, the packs the bottled oxygen left. *Our
+    /// reading.*
+    pub fn reserve(&self, model: AirModel) -> f64 {
+        match model {
+            AirModel::Co2 { .. } => (1.0 - self.co2).clamp(0.0, 1.0),
+            AirModel::Oxygen { .. } => self.bottled.clamp(0.0, 1.0),
+        }
+    }
+
+    /// The packs' breathing apparatus is in use: the oxygen is down to 17 % and bottles are
+    /// left (OAE: "the engineer asks for breathing apparatus"); never in the CO2 model.
+    pub fn on_bottles(&self, model: AirModel) -> bool {
+        matches!(model, AirModel::Oxygen { .. })
+            && self.oxygen <= O2_BOTTLED + 1e-9
+            && self.bottled > 0.0
+    }
 }
 
 /// What raises or lowers the breathing rate.

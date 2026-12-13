@@ -10,7 +10,7 @@ use opensh_sim::{Command, Snapshot, UnitId};
 use opensh_ui::hud::GunPanel;
 
 /// A gun order before it is resolved against the stations and contacts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GunAction {
     /// Man the station (`Some(true)`), send its crew below (`Some(false)`), or toggle.
     Man(GunStation, Option<bool>),
@@ -22,6 +22,9 @@ pub enum GunAction {
     Ammo(GunStation, AmmoKind),
     /// Cycle through the ammunition the station has.
     NextAmmo(GunStation),
+    /// Lay the guns at this range (m, the page's range dial), or back to the crew's own
+    /// estimate.
+    Range(GunStation, Option<f64>),
     /// Engage the TDC's locked contact (else the contact nearest the view bearing).
     Target(GunStation),
     /// Clear the ordered target.
@@ -37,6 +40,7 @@ impl GunAction {
             | Self::ToggleMode(s)
             | Self::Ammo(s, _)
             | Self::NextAmmo(s)
+            | Self::Range(s, _)
             | Self::Target(s)
             | Self::ClearTarget(s) => s,
         }
@@ -133,6 +137,7 @@ pub fn command(
                 ammo: next,
             }
         }
+        GunAction::Range(s, range) => GunCommand::Range { station: s, range },
         GunAction::Target(s) => GunCommand::Target {
             station: s,
             target: Some(pick_target(snap, view_bearing)?),
@@ -233,7 +238,7 @@ pub fn panel(station: Option<&StationView>, view: &crate::view::View) -> GunPane
         sight: view.deck_sight(),
         aim_mark: view.mode == crate::view::ViewMode::DeckGun,
         heavy: view.flak().is_some_and(|f| f.heavy),
-        range: None,
+        range: station.and_then(|v| v.range).map(|r| r as f32),
     }
 }
 
@@ -284,6 +289,7 @@ mod tests {
             mode,
             target: None,
             ammo: None,
+            range: None,
             rounds: vec![
                 (AmmoKind::ArmourPiercing, 120),
                 (AmmoKind::HighExplosive, 0),

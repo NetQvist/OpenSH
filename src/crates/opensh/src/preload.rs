@@ -230,6 +230,7 @@ mod tests {
             mode: opensh_sim::guns::FireMode::default(),
             target: None,
             ammo: None,
+            range: None,
             rounds: Vec::new(),
             firing: false,
             clip: 0,

@@ -1303,6 +1303,88 @@ impl Career {
     }
 }
 
+opensh_save::persist_enum!(PatrolPhase {
+    Outbound,
+    OnStation,
+    Returning,
+    InBase
+});
+opensh_save::persist_enum!(KillKind {
+    Merchant,
+    Warship,
+    Submarine,
+    Other
+});
+opensh_save::persist_enum!(KillSide {
+    Neutral,
+    Allied,
+    Axis
+});
+opensh_save::persist_struct!(Kill {
+    class,
+    name,
+    kind,
+    side,
+    tonnage,
+    renown_awarded,
+    time
+});
+
+/// A running patrol in a mid-patrol save (`documentation/saves.md`, "Patrol saves"): the
+/// progress, the kills, the radio log and the messages still to come (by table index), and
+/// the orders' base where the flotilla moved. The orders, the grid, the flotilla's bases
+/// and the radio table are rebuilt from the career.
+impl opensh_save::Persist for PatrolTracker {
+    fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
+        use opensh_save::persist::join;
+        let k = |f: &str| join(key, f);
+        self.phase.save(s, &k("phase"));
+        self.reached.save(s, &k("reached"));
+        self.station_minutes.save(s, &k("station_minutes"));
+        self.station_done.save(s, &k("station_done"));
+        self.left_base.save(s, &k("left_base"));
+        self.kills.save(s, &k("kills"));
+        self.radio_log.save(s, &k("radio_log"));
+        self.ended.save(s, &k("ended"));
+        self.last.save(s, &k("last"));
+        self.was_inside.save(s, &k("was_inside"));
+        let o = &self.orders;
+        o.base_name.save(s, &k("base.name"));
+        o.base_string.save(s, &k("base.string"));
+        o.departure.save(s, &k("base.departure"));
+        o.heading.save(s, &k("base.heading"));
+        self.radio.pending_indices().save(s, &k("radio_pending"));
+    }
+
+    fn load(
+        &mut self,
+        s: &opensh_save::DocSection,
+        key: &str,
+    ) -> Result<(), opensh_save::SaveError> {
+        use opensh_save::persist::join;
+        let k = |f: &str| join(key, f);
+        self.phase.load(s, &k("phase"))?;
+        self.reached.load(s, &k("reached"))?;
+        self.station_minutes.load(s, &k("station_minutes"))?;
+        self.station_done.load(s, &k("station_done"))?;
+        self.left_base.load(s, &k("left_base"))?;
+        self.kills.load(s, &k("kills"))?;
+        self.radio_log.load(s, &k("radio_log"))?;
+        self.ended.load(s, &k("ended"))?;
+        self.last.load(s, &k("last"))?;
+        self.was_inside.load(s, &k("was_inside"))?;
+        let o = &mut self.orders;
+        o.base_name.load(s, &k("base.name"))?;
+        o.base_string.load(s, &k("base.string"))?;
+        o.departure.load(s, &k("base.departure"))?;
+        o.heading.load(s, &k("base.heading"))?;
+        let mut pending: Vec<usize> = Vec::new();
+        pending.load(s, &k("radio_pending"))?;
+        self.radio.keep_indices(&pending);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1409,6 +1491,16 @@ pub(crate) mod tests {
             renown_awarded: 300.0,
             ..Kill::default()
         });
+        // A mid-patrol save brings the tracker back into one rebuilt from the orders.
+        {
+            use opensh_save::Persist;
+            let mut s = opensh_save::DocSection::new("game career");
+            t.save(&mut s, "tracker");
+            let mut back =
+                PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
+            back.load(&s, "tracker").unwrap();
+            assert_eq!(format!("{back:?}"), format!("{t:?}"));
+        }
         // Submerged at the base does not end the patrol; surfaced does.
         now = now.plus_minutes(30.0 * 60.0);
         assert!(t.update(now, base, false, true).is_empty());

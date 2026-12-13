@@ -121,6 +121,10 @@ struct Game {
     last_cursor: Option<PhysicalPosition<f64>>,
     shift: bool,
     ctrl: bool,
+    /// The data set's key bindings (and the user's overrides): `crate::keymap`.
+    keymap: crate::keymap::KeyMap,
+    /// A screenshot is wanted after this frame (the Print Screen key).
+    screenshot: bool,
     /// Navigation and attack maps (F5, F6), the plotted course and its navigator.
     map: MapState,
     /// Attack stations: notepad, stadimeter, recognition manual.
@@ -129,6 +133,8 @@ struct Game {
     buttons: Vec<Button>,
     /// Crew and damage screen (F7) and its buttons as last drawn.
     crew: CrewScreen,
+    /// The radar page (R) open, at this range scale (`Radar_toggle_range`).
+    radar_page: Option<usize>,
     crew_buttons: Vec<CrewButton>,
     /// Wakes, bursts and smoke.
     effects: EffectsTracker,
@@ -291,6 +297,15 @@ fn flak_seat_key(code: KeyCode) -> Option<crate::station_eye::FlakSeat> {
         KeyCode::KeyG => FlakSeat::A02,
         _ => return None,
     })
+}
+
+/// The gun station of a gun page (`flak`: the flak page).
+fn gun_station(flak: bool) -> opensh_sim::guns::GunStation {
+    if flak {
+        opensh_sim::guns::GunStation::Flak
+    } else {
+        opensh_sim::guns::GunStation::Deck
+    }
 }
 
 /// Why a gun order did nothing (for the log).
@@ -477,9 +492,16 @@ impl Game {
             last_cursor: None,
             shift: false,
             ctrl: false,
+            keymap: crate::keymap::KeyMap::load(
+                vfs,
+                "en",
+                crate::config::path(args.config.as_deref()).as_deref(),
+            ),
+            screenshot: false,
             map,
             attack: AttackUi::new(book),
             buttons: Vec::new(),
+            radar_page: None,
             crew: CrewScreen {
                 open: args.crew,
                 selected: None,
@@ -970,6 +992,61 @@ impl Game {
         }
     }
 
+    /// Writes the window's parts of a patrol save (`crate::saves`): the maps' drawings,
+    /// the message log, radio page and captain's log, the notepad, the station and camera.
+    fn save_parts(&self, doc: &mut opensh_save::SaveDoc) {
+        use crate::saves;
+        saves::save_map(&self.map, doc.section_mut(saves::MAP_SECTION));
+        saves::save_log(
+            &self.log,
+            &self.radio,
+            &self.captains_log,
+            doc.section_mut(saves::LOG_SECTION),
+        );
+        let notepad = doc.section_mut(saves::NOTEPAD_SECTION);
+        saves::save_notepad(&self.attack.notepad, notepad);
+        let view = doc.section_mut(saves::VIEW_SECTION);
+        saves::save_view(self.station(), &self.view, view);
+    }
+
+    /// Restores what [`Self::save_parts`] wrote into the game just made from a save (a
+    /// part that does not read is logged and left as at a mission start).
+    fn load_parts(&mut self, doc: &opensh_save::SaveDoc) {
+        use crate::saves;
+        if let Some(s) = doc.section(saves::MAP_SECTION)
+            && let Err(e) = saves::load_map(&mut self.map, s)
+        {
+            tracing::warn!("map drawings of the save not restored: {e}");
+        }
+        if let Some(s) = doc.section(saves::LOG_SECTION) {
+            match saves::load_log(&mut self.log, &mut self.radio, &mut self.captains_log, s) {
+                // The career board's radio lines are in the restored log already.
+                Ok(()) => {
+                    if let Some(b) = self.board.as_mut() {
+                        b.mark_radio_seen();
+                    }
+                }
+                Err(e) => tracing::warn!("message log of the save not restored: {e}"),
+            }
+        }
+        if let Some(s) = doc.section(saves::NOTEPAD_SECTION)
+            && let Err(e) = saves::load_notepad(&mut self.attack.notepad, s)
+        {
+            tracing::warn!("notepad of the save not restored: {e}");
+        }
+        if let Some(s) = doc.section(saves::VIEW_SECTION) {
+            if let Some(station) = saves::saved_station(s) {
+                self.set_station(station);
+            }
+            let mut view = self.view;
+            match saves::load_view(&mut view, s) {
+                Ok(()) => self.view = view,
+                Err(e) => tracing::warn!("view of the save not restored: {e}"),
+            }
+        }
+        self.hud_dirty = true;
+    }
+
     /// The station shown (from the open screen or the camera).
     fn station(&self) -> Station {
         if self.crew.open {
@@ -1226,6 +1303,15 @@ impl Game {
                         self.order(Action::Crew(opensh_sim::crew::CrewCommand::Station(c)));
                     }
                 }
+                P::GunShell { flak, shell } => {
+                    let station = gun_station(flak);
+                    if let Some(&ammo) = crate::guns_ui::PAGE_SHELLS.get(usize::from(shell)) {
+                        self.order(Action::Gun(crate::guns_ui::GunAction::Ammo(station, ammo)));
+                    }
+                }
+                P::GunRange { flak, range } => self.order(Action::Gun(
+                    crate::guns_ui::GunAction::Range(gun_station(flak), Some(f64::from(range))),
+                )),
                 P::LogEntry(text) => self.captains_log.push(text),
                 P::SendStatusReport | P::SendContactReport => {
                     let Some(snap) = self.latest() else { continue };
@@ -1614,6 +1700,31 @@ impl Game {
         if event.state != ElementState::Pressed || event.repeat {
             return GameSignal::None;
         }
+        // Screenshot (ours; the data has no command for it and binds Print Screen nowhere).
+        if code == KeyCode::PrintScreen {
+            self.screenshot = true;
+            return GameSignal::None;
+        }
+        // The data set's own keys: the key becomes the chord the handler below knows.
+        let (code, shift, ctrl) = match self.keymap.resolve(code, self.shift, self.ctrl) {
+            crate::keymap::Resolved::Key(c) => (c.code, c.shift, c.ctrl),
+            crate::keymap::Resolved::Orders(list) => {
+                for a in list {
+                    self.order(a);
+                }
+                return GameSignal::None;
+            }
+            crate::keymap::Resolved::Drop => return GameSignal::None,
+        };
+        let saved = (self.shift, self.ctrl);
+        (self.shift, self.ctrl) = (shift, ctrl);
+        let signal = self.key_pressed(code, sound);
+        (self.shift, self.ctrl) = saved;
+        signal
+    }
+
+    /// A key press after the key table: `code` with the modifiers in `self.shift`/`self.ctrl`.
+    fn key_pressed(&mut self, code: KeyCode, sound: Option<&mut GameAudio>) -> GameSignal {
         self.hud_dirty = true;
         // The contact dialog is modal: no key works until a line is clicked (observed).
         if self
@@ -1692,6 +1803,13 @@ impl Game {
             if code == KeyCode::KeyJ {
                 self.order(Action::LaunchDecoy);
             }
+            // The data's `Radar_toggle_range` (no set binds a key; ours).
+            if code == KeyCode::KeyR
+                && let Some(scale) = self.radar_page
+            {
+                self.radar_page = Some(crate::radar_page::next_scale(scale));
+                self.hud_dirty = true;
+            }
             // Ctrl+key belongs to the maps; never fall through to the plain-key orders.
             return GameSignal::None;
         }
@@ -1744,9 +1862,16 @@ impl Game {
             KeyCode::KeyH if self.shift => self.order(Action::SonarPing),
             // Radar on/off: the data binds no key (`Radar_toggle_on_off`); ours.
             KeyCode::KeyR if self.shift => self.order(Action::Radar(None)),
+            // The data's `Radar_view` / `Toggle_radar_view`: the radar page.
+            KeyCode::KeyR => {
+                self.radar_page = self.radar_page.is_none().then_some(0);
+                self.hud_dirty = true;
+            }
             KeyCode::Escape => {
                 if self.help {
                     self.help = false;
+                } else if self.radar_page.take().is_some() {
+                    self.hud_dirty = true;
                 } else if self.attack.weapons_screen {
                     self.attack.weapons_screen = false;
                 } else if self.page.is_some() {
@@ -2398,6 +2523,10 @@ impl Game {
             // Chart cells still loading: draw again on the next frame.
             self.hud_dirty = chart_loading;
         }
+        let blur = self.latest().map_or(0.0, |s| {
+            crate::periscope::scene_blur(&self.view, &s, size.height as f32)
+        });
+        renderer.set_scene_blur(blur);
         let mut lighting = self.sky.apply(renderer, time, frame.origin);
         crate::combat::light_by_flares(&mut lighting, &self.combat_view, frame.origin);
         self.night = self.sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
@@ -2474,6 +2603,19 @@ impl Game {
         match surface {
             Some(s) => renderer.render_to_surface(s, &desc)?,
             None => drop(renderer.render_image(&desc, w, h)?),
+        }
+        if std::mem::take(&mut self.screenshot) {
+            // The frame again, offscreen (one extra render), written as a PNG.
+            match renderer.render_image(&desc, w, h) {
+                Ok(img) => {
+                    let path = crate::headless::screenshot_path();
+                    match crate::headless::save_image(&path, &img) {
+                        Ok(()) => tracing::info!("screenshot: {}", path.display()),
+                        Err(e) => tracing::warn!("screenshot: {e:#}"),
+                    }
+                }
+                Err(e) => tracing::warn!("screenshot: {e}"),
+            }
         }
         self.frame_stats
             .times
@@ -2587,6 +2729,8 @@ impl Game {
                 );
                 self.crew_buttons = buttons;
                 Some(img)
+            } else if let Some(scale) = self.radar_page {
+                crate::radar_page::draw(snap, scale, w, h)
             } else {
                 None
             };
@@ -2799,12 +2943,11 @@ struct Shell {
     tuning: opensh_sim::tuning::Tuning,
     /// The performance overlay and log (`crate::perf`).
     perf: crate::perf::Perf,
-    /// What the running game is rebuilt from when saved (`None`: it cannot be saved, e.g.
-    /// a career patrol).
+    /// What the running game is rebuilt from when saved (`None`: it cannot be saved).
     source: Option<crate::saves::Source>,
-    /// The game parts of a patrol save being loaded (`[game map]`), put into the game
-    /// once it is made.
-    pending_map: Option<opensh_save::DocSection>,
+    /// The patrol save being loaded, whose window parts (`[game map]`, `[game log]`,
+    /// `[game notepad]`, `[game view]`) go into the game once it is made.
+    pending_game: Option<opensh_save::SaveDoc>,
     /// The academy exam running and the museum's 3D view (`crate::modes`).
     modes: crate::modes::Modes,
 }
@@ -2966,7 +3109,7 @@ impl Shell {
         let source = self
             .source
             .clone()
-            .ok_or_else(|| "this game cannot be saved (career patrols: not yet)".to_string())?;
+            .ok_or_else(|| "this game cannot be saved".to_string())?;
         let dir = crate::saves::saves_dir(self.config.as_deref())
             .ok_or_else(|| "no settings folder to keep saves in".to_string())?;
         let game = self
@@ -2982,7 +3125,7 @@ impl Shell {
             .recv_timeout(Duration::from_secs(10))
             .map_err(|_| "the simulation did not answer".to_string())?
             .map_err(|e| e.to_string())?;
-        crate::saves::save_map(&game.map, body.section_mut(crate::saves::MAP_SECTION));
+        game.save_parts(&mut body);
         let profile = crate::campaign::career::save_profile(&self.vfs);
         let text = crate::saves::compose(&source, "", &body, &profile);
         let path = crate::saves::save_path(&dir, name);
@@ -3021,7 +3164,12 @@ impl Shell {
                 return;
             }
         };
-        let map = file.doc.section(crate::saves::MAP_SECTION).cloned();
+        let mut parts = opensh_save::SaveDoc::new();
+        for s in file.doc.sections() {
+            if s.name.starts_with("game ") {
+                parts.push_section(s.clone());
+            }
+        }
         let launch = crate::menu::Launch::Saved(path.to_path_buf(), file.source);
         tracing::info!("loading {}", launch.describe());
         if let Err(e) = self.start_loading(Some(launch), None) {
@@ -3030,7 +3178,7 @@ impl Shell {
             let _ = self.open_menu();
             return;
         }
-        self.pending_map = map;
+        self.pending_game = Some(parts);
     }
 
     /// Back to the game from the menu.
@@ -3054,7 +3202,7 @@ impl Shell {
         ready: Option<Loaded>,
     ) -> Result<()> {
         self.leave_game();
-        self.pending_map = None;
+        self.pending_game = None;
         self.modes.exam = match &launch {
             Some(crate::menu::Launch::Mission(l)) => l.exam,
             _ => None,
@@ -3063,7 +3211,7 @@ impl Shell {
             Some(crate::menu::Launch::Mission(l)) => {
                 Some(crate::saves::Source::Mission(l.mission.path.clone()))
             }
-            Some(crate::menu::Launch::Career(_)) => None,
+            Some(crate::menu::Launch::Career(_)) => Some(crate::saves::Source::Career),
             Some(crate::menu::Launch::Saved(_, source)) => Some(source.clone()),
             None => self.args_source(),
         };
@@ -3167,10 +3315,8 @@ impl Shell {
                 let mut game = game;
                 game.set_limits(self.limits);
                 game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
-                if let Some(s) = self.pending_map.take()
-                    && let Err(e) = crate::saves::load_map(&mut game.map, &s)
-                {
-                    tracing::warn!("map drawings of the save not restored: {e}");
+                if let Some(parts) = self.pending_game.take() {
+                    game.load_parts(&parts);
                 }
                 game.event_cam_option = self.settings.video.event_camera;
                 self.game = Some(game);
@@ -3271,7 +3417,8 @@ impl Shell {
 
     /// New settings from the options pages: sound volumes, full screen, the menu texts;
     /// saved to the settings file. Realism applies at the next mission start (the
-    /// launch carries it); vertical sync and particle density are not applied yet.
+    /// launch carries it); vertical sync and particle density apply at once; the texture
+    /// quality has no hook yet.
     fn apply_settings(&mut self, s: Settings) {
         if let Some(sound) = self.sound.as_mut() {
             let mut o = crate::config::audio_options(&s);
@@ -3296,12 +3443,23 @@ impl Shell {
         if let Some(f) = self.front.as_mut() {
             f.apply_settings(&s);
         }
+        if let Some(run) = self.running.as_mut() {
+            run.surface.set_vsync(&self.renderer, s.video.vsync);
+        }
+        self.apply_effects_quality(&s);
         self.settings = s;
         if let Some(path) = &self.config
             && let Err(e) = crate::config::save(path, &self.settings)
         {
             tracing::warn!("{e:#}");
         }
+    }
+
+    /// The video options that scale the effects: particle density (0-100 %, at least 10 %).
+    fn apply_effects_quality(&mut self, s: &Settings) {
+        let mut fx = self.renderer.effects_settings();
+        fx.particle_density = s.video.particle_density as f32 / 100.0;
+        self.renderer.set_effects_settings(fx);
     }
 
     fn menu_input(&mut self, event_loop: &ActiveEventLoop, input: Input) {
@@ -3351,6 +3509,9 @@ impl Shell {
             .create_surface(window.clone(), size.width, size.height)?;
         self.size = size;
         window.request_redraw();
+        let mut surface = surface;
+        surface.set_vsync(&self.renderer, self.settings.video.vsync);
+        self.apply_effects_quality(&self.settings.clone());
         self.running = Some(Running { window, surface });
         if self.mode == Mode::Menu {
             self.open_menu()?;
@@ -3705,7 +3866,7 @@ pub fn run(args: &Args) -> Result<()> {
         tuning,
         perf: crate::perf::Perf::new(args.perf_overlay, args.perf_log.as_deref())?,
         source: None,
-        pending_map: None,
+        pending_game: None,
         modes: crate::modes::Modes::default(),
     };
     if let Some(loaded) = ready {
@@ -3866,7 +4027,7 @@ mod mission_reset_tests {
             tuning,
             perf: crate::perf::Perf::new(false, None).unwrap(),
             source: None,
-            pending_map: None,
+            pending_game: None,
             modes: crate::modes::Modes::default(),
         })
     }

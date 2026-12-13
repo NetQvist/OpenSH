@@ -814,6 +814,21 @@ pub enum PageCommand {
         /// Place dropped on.
         to: (super::weapons::WeaponGroup, u8),
     },
+    /// Gun page: a shell of the sheet was clicked (0 AP, 1 HE, 2 AA, 3 SS); `flak` for a
+    /// flak page.
+    GunShell {
+        /// A flak gun's page (else the deck gun's).
+        flak: bool,
+        /// The shell.
+        shell: u8,
+    },
+    /// Gun page: the range dial was set (metres).
+    GunRange {
+        /// A flak gun's page (else the deck gun's).
+        flak: bool,
+        /// The range laid.
+        range: f32,
+    },
     /// Crew page: a man dragged from his compartment and dropped on another one's box.
     MoveCrewman {
         /// The man ([`CompartmentModel::members`]).

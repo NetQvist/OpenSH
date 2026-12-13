@@ -149,6 +149,9 @@ struct Row {
     diesel_dive: bool,
     /// Seconds the boat has been fully submerged in that dive.
     under_for: f64,
+    /// Seconds until the diesels take over again after surfacing
+    /// ([`dive::DIESEL_RESTART`]); the motors drive meanwhile.
+    restart_wait: f64,
     /// The last depth order was given on the surface: the dive tank may push her down
     /// all the way to the depth ([`dive::dive_tank_target`]).
     surface_dive: bool,
@@ -191,6 +194,7 @@ impl Default for Row {
             bow_out: 0.0,
             diesel_dive: false,
             under_for: 0.0,
+            restart_wait: 0.0,
             surface_dive: false,
         }
     }
@@ -904,6 +908,8 @@ struct Hurt {
     battery_drain: bool,
     /// Blowing the tanks uses HP air (`Realism::limited_compressed_air`).
     air_limited: bool,
+    /// Health of the compressor, 0..1 (scales the HP-air recharge; `supplies`).
+    compressor: f64,
     /// The fuel is gone: no diesels (`supplies`).
     no_fuel: bool,
     /// What the wind allows on the snorkel (`Tuning::snorkel_wind`; stock: no limit).
@@ -947,6 +953,7 @@ impl Hurt {
             },
             battery_drain: state.realism.limited_batteries,
             air_limited: state.realism.limited_compressed_air,
+            compressor: crate::supplies::compressor_health(state, id),
             no_fuel: state.supplies.out_of_fuel(id),
             snorkel: state.tuning.snorkel_wind.map_or(SnorkelLimit::Free, |w| {
                 w.limit(state.sea.sea_state().map_or(0.0, |s| s.wind.speed))
@@ -1020,28 +1027,32 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
     let ship = &p.ship;
     let surfaced = SubmarineParams::surfaced(body);
     step_snorkel(p, row, body, surfaced, hurt.snorkel, hurt.no_fuel);
-    // Diving from the surface (vents open, or the crash-dive alarm). A crash dive stops the
-    // diesels at once and the motors drive the hull, which keeps the surfaced hull's drag
-    // until she is under ([`surfaced_motor_speed`]); an ordinary dive goes on on the
-    // diesels until [`dive::DIESEL_CHANGEOVER`] after she is fully submerged.
+    // Diving from the surface (vents open, or the crash-dive alarm), ordinary or crash, she
+    // goes on on the diesels until [`dive::DIESEL_CHANGEOVER`] after she is fully
+    // submerged (the owner, 2026-12-13, engine sound). Surfacing, the motors drive until
+    // [`dive::DIESEL_RESTART`] after the hull is up (the surfaced hull's drag,
+    // [`surfaced_motor_speed`]).
     let going_down =
         row.crash || (row.flood > 0.0 && row.helm.ordered_depth > p.depths.surface + 0.5);
-    let diesel_dive = going_down
-        && !row.crash
-        && !hurt.no_fuel
-        && (surfaced || row.diesel_dive)
-        && p.electric.max_speed > 0.0;
+    let diesel_dive =
+        going_down && !hurt.no_fuel && (surfaced || row.diesel_dive) && p.electric.max_speed > 0.0;
     if diesel_dive && p.keel_depth(body) >= p.depths.datum() + p.tower_height() {
         row.under_for += DT;
     } else {
         row.under_for = 0.0;
     }
     row.diesel_dive = diesel_dive && row.under_for < dive::DIESEL_CHANGEOVER;
-    // The diesels drive: surfaced, or still in an ordinary dive.
-    let on_diesels = surfaced || row.diesel_dive;
+    if surfaced {
+        row.restart_wait = (row.restart_wait - DT).max(0.0);
+    } else {
+        row.restart_wait = dive::DIESEL_RESTART;
+    }
+    let restarting = row.restart_wait > 0.0 && p.electric.max_speed > 0.0;
+    // The diesels drive: surfaced (once restarted), or still in a dive from the surface.
+    let on_diesels = (surfaced && !restarting) || row.diesel_dive;
     // Dry tanks: the motors drive the surfaced hull on the battery (`supplies`).
     let on_motors = surfaced
-        && ((going_down && !row.diesel_dive) || hurt.no_fuel)
+        && ((going_down && !row.diesel_dive) || hurt.no_fuel || restarting)
         && p.electric.max_speed > 0.0;
     let max_speed = if on_motors {
         surfaced_motor_speed(p)
@@ -1341,11 +1352,26 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     row.negative = if tank > row.negative {
         (row.negative + DT / v::NEGATIVE_FLOOD_TIME).min(tank)
     } else {
-        (row.negative - DT / v::NEGATIVE_BLOW_TIME).max(tank)
+        // Blown with HP air like the main tanks, by its volume (out of air it stays).
+        let step = (row.negative - tank).min(DT / v::NEGATIVE_BLOW_TIME);
+        let cost = if hurt.air_limited && vert.reserve > 0.0 {
+            step * vert.negative_weight() / vert.reserve * (1.0 + depth.max(0.0) / 10.0)
+                / v::AIR_PER_RESERVE
+        } else {
+            0.0
+        };
+        let share = if cost > 0.0 {
+            (row.air / cost).min(1.0)
+        } else {
+            1.0
+        };
+        row.air = (row.air - cost * share).max(0.0);
+        row.negative - step * share
     };
-    // The compressors run surfaced and on the snorkel (the diesels' air).
+    // The compressors run surfaced and on the snorkel (the diesels' air), a damaged one
+    // at its health's share.
     if SubmarineParams::surfaced(body) || row.snorkelling {
-        row.air = (row.air + DT * v::AIR_RECHARGE).min(1.0);
+        row.air = (row.air + DT * v::AIR_RECHARGE * hurt.compressor).min(1.0);
     }
 
     // Net force: buoyancy less out-of-trim weight (damage water, negative tank); under

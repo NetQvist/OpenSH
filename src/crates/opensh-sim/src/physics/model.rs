@@ -113,13 +113,16 @@ pub const TURN_FROUDE_SLOPE: f64 = 1.15;
 /// coefficient), so a steady turn at drift ratio `L/R` runs at `1/√(1 + c·(L/R)²)` of the
 /// straight speed. *Historical calibration*: the VIIC's 1 min 10 s from flank and 2 min 23 s
 /// from slow to the reciprocal heading, hard over (with [`NOMOTO_K`]; the source gives no
-/// speed in the turn, only that the rpm drops). Was 3.0; raised to 4.0 with the observed
-/// surfaced thrust law ([`SURFACED_THRUST_EXPONENT`], 2026-12-12), which holds more speed
-/// in a turn (flank 66 s and ×0.84 speed, slow 149 s).
-pub const TURN_SPEED_LOSS: f64 = 4.0;
-/// Nomoto time constant T′ (non-dimensional): T = T′·L/u. *Historical calibration* (time
-/// to the reciprocal heading, see [`TURN_SPEED_LOSS`]).
-pub const NOMOTO_T: f64 = 1.0;
+/// speed in the turn, only that the rpm drops). Was 3.0, then 4.0 with the observed
+/// surfaced thrust law ([`SURFACED_THRUST_EXPONENT`], 2026-12-12). Now 8.0, *fit* to the
+/// observed hard turn (`OpenSHData` wake/turn_flank, an agent playing the original stock
+/// game, 2026-12-13: a VIIC at 17 kn, 40° hard over, 14 kn after 10 s, 12 kn from 20 s on;
+/// model 14.9 / 12.4 / 12.1 kn at 10 / 20 / 60 s, test `hard_turn_at_flank_loses_speed`).
+pub const TURN_SPEED_LOSS: f64 = 8.0;
+/// Nomoto time constant T′ (non-dimensional): T = T′·L/u. *Fit* (2026-12-13) with
+/// [`TURN_SPEED_LOSS`] to the observed speed loss in the first 10 s of a hard turn; was
+/// 1.0 (*historical calibration*, time to the reciprocal heading).
+pub const NOMOTO_T: f64 = 0.5;
 /// Speed floor (m/s) for the turn time constant, so it stays finite at rest.
 pub const MIN_STEER_SPEED: f64 = 0.5;
 /// Helmsman: the swing is checked with an angular deceleration of the hard-over rate over

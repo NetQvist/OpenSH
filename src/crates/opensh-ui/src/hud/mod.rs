@@ -308,6 +308,8 @@ pub(crate) enum Hot {
     /// The periscope lever: held on its upper half it raises, on its lower half it lowers;
     /// a click does nothing ([`scope::lever_direction`]).
     ScopeLever,
+    /// A gun page's range dial: a press or drag sets the range laid (`true`: flak page).
+    GunRange(bool),
 }
 
 /// The HUD page's items.
@@ -1085,6 +1087,11 @@ impl Hud {
                 if slid && hovered.is_none() {
                     return true;
                 }
+                if let Some(h) = self.pressed
+                    && self.gun_range_set(ui, h, y)
+                {
+                    return true;
+                }
                 if let Some(mut drag) = self.drag {
                     drag.value = self.dial_value_at(ui, &drag, x, y);
                     self.drag = Some(drag);
@@ -1103,6 +1110,9 @@ impl Hud {
                 if let Some(h) = hit {
                     if self.hot.get(&h) == Some(&Hot::ScopeLever) {
                         self.lever_press(ui, h, y);
+                        return true;
+                    }
+                    if self.gun_range_set(ui, h, y) {
                         return true;
                     }
                     self.weapon_drag_start(ui, h, x, y);
@@ -1183,6 +1193,11 @@ impl Hud {
                 true
             }
             Input::Wheel { x, y, lines } => {
+                if let Some(dial) = self.dial_at(ui, x, y)
+                    && self.wheel_dial(dial, lines)
+                {
+                    return true;
+                }
                 let Some(m) = self.items.messages else {
                     return false;
                 };
@@ -1284,6 +1299,28 @@ impl Hud {
             .filter(|p| p.rect.contains(x, y))
             .map(|p| ui.tree.layout.items[p.node].id)
             .find(|id| self.hot.contains_key(id))
+    }
+
+    /// A press or drag on a gun page's range dial: sends the range under the pointer
+    /// ([`PageCommand::GunRange`]); false when `hit` is not a range dial.
+    fn gun_range_set(&mut self, ui: &Ui, hit: ItemId, y: f32) -> bool {
+        let Some(&Hot::GunRange(flak)) = self.hot.get(&hit) else {
+            return false;
+        };
+        let rect = self
+            .placed
+            .iter()
+            .rev()
+            .find(|p| ui.tree.layout.items[p.node].id == hit)
+            .map(|p| p.rect);
+        if let Some(r) = rect {
+            let range = stations::range_at(r, y);
+            if self.model.gun.as_ref().and_then(|g| g.range) != Some(range) {
+                self.page_commands
+                    .push(PageCommand::GunRange { flak, range });
+            }
+        }
+        true
     }
 
     /// A press on the periscope lever: held on the upper half of the item it raises the
@@ -1800,7 +1837,7 @@ impl Hud {
             Hot::Page(c) => self.page_commands.push(c),
             Hot::Spotting(h) => self.spotting.click(h, &mut self.state),
             // Held, not clicked (`Hud::lever_press`): a click does nothing.
-            Hot::ScopeLever => {}
+            Hot::ScopeLever | Hot::GunRange(_) => {}
             Hot::Weapon(g, i) => {
                 if let Some(w) = self.model.weapons.as_ref() {
                     let t = g.torpedo(w, usize::from(i));
@@ -1918,6 +1955,31 @@ impl Hud {
             .1
             .or(dial_values(&self.dials[dial], &self.model).0)
             .unwrap_or(self.dials[dial].def.values.0)
+    }
+
+    /// The wheel over a TDC dial nudges its value (a line = 1 degree, 0.5 kn or m, 3% of
+    /// the range), sent at once; false for the other dials.
+    fn wheel_dial(&mut self, dial: usize, lines: i32) -> bool {
+        let d = &self.dials[dial];
+        let up = -lines as f32;
+        let (lo, hi) = (
+            d.def.values.0.min(d.def.values.1),
+            d.def.values.0.max(d.def.values.1),
+        );
+        let now = self.dial_current(dial);
+        let next = match d.kind {
+            DialKind::Bearing | DialKind::AngleOnBow | DialKind::NotepadAob => now + up,
+            DialKind::TargetSpeed | DialKind::TorpDepth | DialKind::Spread => now + 0.5 * up,
+            DialKind::Range => (now * 1.03f32.powf(up) / 10.0).round() * 10.0,
+            _ => return false,
+        };
+        let v = if d.kind == DialKind::Bearing {
+            next
+        } else {
+            next.clamp(lo, hi)
+        };
+        self.dial_command(dial, v);
+        true
     }
 
     fn dial_value_at(&self, ui: &Ui, drag: &Drag, x: f32, y: f32) -> f32 {

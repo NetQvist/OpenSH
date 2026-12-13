@@ -126,6 +126,17 @@ impl RadioSchedule {
         self.pending.len()
     }
 
+    /// The table indices of the messages not received yet (a patrol save keeps these).
+    pub fn pending_indices(&self) -> Vec<usize> {
+        self.pending.iter().map(|(i, _)| *i).collect()
+    }
+
+    /// Keeps only the messages whose table index is in `indices` (a patrol save's
+    /// [`Self::pending_indices`] over the schedule rebuilt from the same table and seed).
+    pub fn keep_indices(&mut self, indices: &[usize]) {
+        self.pending.retain(|(i, _)| indices.contains(i));
+    }
+
     /// The messages received at `now` when the boat `can_listen`: those whose
     /// transmission has begun and not ended. A message sent once (type 0) is lost when the
     /// boat cannot listen at its begin time (within one retransmission interval); a message

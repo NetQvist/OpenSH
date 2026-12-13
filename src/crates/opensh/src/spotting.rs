@@ -562,6 +562,7 @@ mod tests {
             mode: FireMode::Hold,
             target: None,
             ammo: None,
+            range: None,
             rounds: Vec::new(),
             firing: false,
             clip: 0,

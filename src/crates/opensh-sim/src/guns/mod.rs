@@ -119,6 +119,14 @@ pub enum GunCommand {
         /// The discipline.
         mode: FireMode,
     },
+    /// Lay the station's guns at this range (m, the gun page's range dial), or back to
+    /// the crew's own estimate (`None`).
+    Range {
+        /// Which station.
+        station: GunStation,
+        /// The range set by hand.
+        range: Option<f64>,
+    },
     /// Choose the ammunition.
     Ammo {
         /// Which station.
@@ -269,6 +277,8 @@ struct Row {
     mode: [FireMode; 2],
     ordered: [Option<UnitId>; 2],
     ammo: [Option<AmmoKind>; 2],
+    /// The range the player set by hand per station (m; not saved).
+    laid: [Option<f64>; 2],
     /// Manned flags of a unit without a crew model (the player's boat in tests).
     manned: [bool; 2],
     /// A dive waiting for the gun crews to get below: when, and the orders.
@@ -590,6 +600,8 @@ pub struct StationView {
     pub target: Option<UnitId>,
     /// Ammunition chosen.
     pub ammo: Option<AmmoKind>,
+    /// The range set by hand (m).
+    pub range: Option<f64>,
     /// Rounds left per kind over the station's mounts.
     pub rounds: Vec<(AmmoKind, u32)>,
     /// Firing now.
@@ -651,6 +663,7 @@ pub fn station_views(state: &SimState, id: UnitId) -> Vec<StationView> {
                 mode: row.mode[s.index()],
                 target: row.ordered[s.index()],
                 ammo: row.ammo[s.index()],
+                range: row.laid[s.index()],
                 rounds,
                 firing: mounts
                     .iter()
@@ -761,6 +774,11 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         GunCommand::Mode { station, mode } => {
             if let Some(r) = state.guns.rows.get_mut(id.index()) {
                 r.mode[station.index()] = mode;
+            }
+        }
+        GunCommand::Range { station, range } => {
+            if let Some(r) = state.guns.rows.get_mut(id.index()) {
+                r.laid[station.index()] = range.map(|m| m.clamp(0.0, 20_000.0));
             }
         }
         GunCommand::Ammo { station, ammo } => {
@@ -1383,8 +1401,15 @@ fn fire_round(
             _ => None,
         };
         let lateral = lateral + boat_aim.map_or(0.0, |(a, _)| a * fwd.dot(perp));
+        // A range set by hand: the round falls where it is laid, whatever the target's range.
+        let by_hand = state.guns.rows[i].laid[GunStation::of(gun.role).index()]
+            .map_or(0.0, |l| l - target_range);
         let m = &mut state.guns.rows[i].mounts[mi];
-        let along = m.bias + normal(rnd(0), rnd(1)) * sigma.along;
+        let along = if by_hand != 0.0 {
+            by_hand + normal(rnd(0), rnd(1)) * sigma.along
+        } else {
+            m.bias + normal(rnd(0), rnd(1)) * sigma.along
+        };
         m.bias *= 0.5;
         // ... with an error in elevation.
         let z = match boat_aim {

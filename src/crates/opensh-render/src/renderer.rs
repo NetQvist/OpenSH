@@ -298,6 +298,8 @@ pub struct Renderer {
     frame_bind_group: wgpu::BindGroup,
     sky_luts: SkyLuts,
     bloom: BloomSettings,
+    /// Blur radius of the scene in pixels (0 = none; [`Renderer::set_scene_blur`]).
+    scene_blur: f32,
     /// Sanitized; `Manual` when the adapter lacks compute shaders.
     exposure: ExposureSettings,
     /// Linear clamp sampler for the bloom passes and the tonemap's bloom lookup.
@@ -430,6 +432,7 @@ impl Renderer {
             frame_bind_group,
             sky_luts,
             bloom: options.bloom,
+            scene_blur: 0.0,
             exposure: ExposureSettings::default(),
             linear_clamp: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("linear clamp"),
@@ -565,6 +568,12 @@ impl Renderer {
     /// changes.
     pub fn set_bloom_settings(&mut self, settings: BloomSettings) {
         self.bloom = settings;
+    }
+
+    /// Blurs the 3D scene (not the interface layer or overlay) by this radius in pixels
+    /// (0 = off): the periscope view in motion.
+    pub fn set_scene_blur(&mut self, radius: f32) {
+        self.scene_blur = radius.max(0.0);
     }
 
     /// Exposure settings in use (sanitized; `Manual` if auto-exposure is unsupported).
@@ -1695,6 +1704,7 @@ impl Renderer {
         let ui_size = if main { self.ui.layer_size() } else { (0, 0) };
         tonemap_uniforms.bloom[2] = ui_size.0 as f32;
         tonemap_uniforms.bloom[3] = ui_size.1 as f32;
+        tonemap_uniforms.post[0] = if main { self.scene_blur } else { 0.0 };
         self.tonemap.write_uniforms(queue, &tonemap_uniforms);
         let raw: Vec<InstanceRaw> = transforms.into_iter().map(InstanceRaw::new).collect();
         let needed = (raw.len() * std::mem::size_of::<InstanceRaw>()) as u64;

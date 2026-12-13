@@ -46,6 +46,21 @@ impl WindowSurface {
         Ok(Self { surface, config })
     }
 
+    /// Vertical synchronisation on (waits for the display) or off (presents at once where the
+    /// display allows).
+    pub fn set_vsync(&mut self, renderer: &crate::Renderer, on: bool) {
+        let mode = if on {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.surface
+                .configure(&renderer.context().device, &self.config);
+        }
+    }
+
     /// Reconfigures for a new size (ignored while either side is zero, e.g. minimised).
     pub fn resize(&mut self, renderer: &crate::Renderer, width: u32, height: u32) {
         if width == 0 || height == 0 {

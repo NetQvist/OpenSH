@@ -6,13 +6,12 @@ are behaviour from the packs' data, `hsie.ini` and their audited documentation (
 never from how the packs patch the original program.
 
 ## Shared by all three sets (most value first)
-- **Supplies, rest:** fuel-tank and compressor damage; the engineer's fuel, range and
-  oxygen reports; the negative
-  tank's blow using air. (Fuel, compressed air and breathing air themselves landed
-  2026-12-12, `notes/content/rules-supplies.md`.)
+- **Supplies, rest:** the engineer's supply reports bound to keys and the chief's station
+  page (`EventLog::engineer_report`, `simulation.md` "Supplies"); docking and U-tanker
+  resupply.
 - **Radar, warning receivers, decoys, partial** (`simulation.md` "Radar, warning
-  receivers and decoys"): missing a radar station page (the data's `Radar_view`, R) and a
-  range switch (`Radar_toggle_range`); the packs' snorkel-head receivers fitted by the
+  receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for it,
+  only the radio room's view); the packs' snorkel-head receivers fitted by the
   snorkel (they work by name only) and FuMB 37 (not in the sensor libraries); AI reaction
   to the boat's radar (no AI warning receiver in the data); weather clutter (the hook
   `RadarState::clutter` is not fed yet); the escorts do not plot a decoy apart (they hunt
@@ -30,11 +29,13 @@ never from how the packs patch the original program.
   and tower choices applied to the simulation's guns (the fit is carried, the guns are the
   class's), the systems' speed and energy factors (`SpeedBoost`, `Energy`), the captain's
   log in the data's wording (ours, English), the personnel files' layout and photos.
-- **Saves:** mid-patrol saves and quick save/load exist for missions and free campaign
-  patrols (`saves.md`); not yet for career patrols (the career run), and the message log,
-  notepad and view are not saved.
-- **Keys:** fixed; no remapping and no reading of the data's keyboard command files.
-- **Settings not applied:** VSync, texture quality, particles, resolution; no screenshot key.
+- **Saves:** the notepad's running speed clock, the TDC panel's selection and the crew
+  figures' reaction clocks are not saved (`saves.md`).
+- **Keys:** only commands OpenSH implements follow the data's table; the keyboard file is
+  always the English one; keys with `m`/`n` mouse-capture flags and the free camera's keys are
+  not table-driven; no in-game key remapping screen (`keys.ini` only).
+- **Settings not applied:** texture quality (no hook); resolution is `--width`/`--height`,
+  not in the settings file.
 - **Campaign world** (`campaign.md`, "The living world"; air patrols, shore batteries and
   flak, contact reports, intercept orders with packs, U-tanker and port resupply landed
   2026-12-13): the dock prompt's choice (always continues; no ending the patrol at a foreign
@@ -49,8 +50,7 @@ never from how the packs patch the original program.
   text only.
 - **Realism options doing nothing:** realistic sinking time, realistic sensors, the
   noise-meter and weapons-officer toggles (plus the limited O2/air/fuel above).
-- **Stations:** the deck gun page only partly connected (ammo, range dial); TDC manual input
-  unfinished; periscope blur is a flag, no image blur. Interiors: the control room, conning
+- **Stations:** TDC values cannot be typed (the dials drag and take the wheel). Interiors: the control room, conning
   tower and radio room are the original's only walk-around rooms (the owner, 2026-12-13);
   the torpedo rooms, engines and quarters are 2D (the crew page's boxes, the weapons page).
 - **Crew:** no walking between stations, no eyes following the player (`EyeBall`), the

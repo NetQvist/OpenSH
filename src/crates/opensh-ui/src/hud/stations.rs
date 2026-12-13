@@ -781,16 +781,43 @@ fn range_scale(r: Rect, range: Option<f32>, out: &mut Vec<DrawCmd>) {
     }
 }
 
+/// The range a press at screen height `y` sets on the range dial's box `r` (m, to 50 m;
+/// the scale of [`range_scale`]: 0 at the bottom).
+pub(crate) fn range_at(r: Rect, y: f32) -> f32 {
+    let k = ((r.bottom() - y) / r.h.max(1.0)).clamp(0.0, 1.0);
+    (k * RANGE_SCALE_MAX / 50.0).round() * 50.0
+}
+
 /// The deck gun's centre mark (observed: a thin translucent red cross).
 const AIM_COLOUR: [u8; 4] = [235, 60, 70, 180];
 
 impl GunPage {
-    fn bind(tree: &UiTree, page: NodeIndex, name: &str) -> GunPage {
+    fn bind(tree: &UiTree, page: NodeIndex, name: &str, hot: &mut HashMap<ItemId, Hot>) -> GunPage {
+        let flak = !name.contains("deckgun");
+        let page = GunPage::bind_items(tree, page, name, flak);
+        for (i, id) in page.shells.iter().enumerate() {
+            if let Some(id) = id {
+                hot.insert(
+                    *id,
+                    Hot::Page(PageCommand::GunShell {
+                        flak,
+                        shell: i as u8,
+                    }),
+                );
+            }
+        }
+        if let Some(id) = page.range {
+            hot.insert(id, Hot::GunRange(flak));
+        }
+        page
+    }
+
+    fn bind_items(tree: &UiTree, page: NodeIndex, name: &str, flak: bool) -> GunPage {
         let f = |n: &str| find::id(tree, page, n);
         GunPage {
             page: Some(tree.layout.items[page].id),
             heavy: name.contains("37mm"),
-            flak: !name.contains("deckgun"),
+            flak,
             shells: [f("AP_shell"), f("HE_shell"), f("AA_shell"), f("SS_shell")],
             frame: (!name.contains("37mm") && !name.contains("20mm"))
                 .then(|| f("Background"))
@@ -1226,7 +1253,7 @@ impl StationView {
                 }
                 "page tdc" => v.tdc = Some(Tdc::bind(tree, p, hot)),
                 "page deckgun" | "page 37mm gun" | "page 20mm gun" => {
-                    v.guns.push(GunPage::bind(tree, p, &name));
+                    v.guns.push(GunPage::bind(tree, p, &name, hot));
                 }
                 "page attack map" => v.attack_map = Some(AttackMap::bind(tree, p, hot)),
                 "page navigation map" => {

@@ -13,6 +13,8 @@ struct Params {
     // x: weight of the scene colour, y: weight of the bloom chain (0 = no bloom); z, w: 2D
     // interface layer width and height in pixels (0 = no layer).
     bloom: vec4<f32>,
+    // x: blur radius of the scene in pixels (0 = none).
+    post: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
@@ -65,6 +67,19 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var hdr_color = textureLoad(hdr, vec2<i32>(pos.xy), 0).rgb;
+    if params.post.x > 0.5 {
+        // A cheap blur: the pixel and a ring of eight and a ring of eight at half the radius.
+        let size = vec2<i32>(textureDimensions(hdr)) - vec2<i32>(1);
+        let r = params.post.x;
+        var sum = hdr_color;
+        for (var k = 0; k < 16; k++) {
+            let a = f32(k) * 0.3926991 + select(0.0, 0.19634955, k >= 8);
+            let ring = select(r, r * 0.5, k >= 8);
+            let o = vec2<i32>(round(vec2<f32>(cos(a), sin(a)) * ring));
+            sum += textureLoad(hdr, clamp(vec2<i32>(pos.xy) + o, vec2<i32>(0), size), 0).rgb;
+        }
+        hdr_color = sum / 17.0;
+    }
     if params.bloom.y > 0.0 {
         let uv = pos.xy / vec2<f32>(textureDimensions(hdr));
         let blur = textureSampleLevel(bloom_tex, bloom_samp, uv, 0.0).rgb;

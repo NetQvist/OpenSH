@@ -4,12 +4,15 @@
 //! - **Fuel** ([`fuel`]): burnt while the diesels run (surfaced, or on the snorkel), by the
 //!   boat's range table (`Ranges.Surfaced`, data) and while they charge the battery. An
 //!   empty tank stops the diesels: the boat runs on its battery (physics reads
-//!   [`SuppliesState::fuel`]). Realism `LimitedFuel` off: nothing is burnt.
+//!   [`SuppliesState::fuel`]). A damaged fuel tank (`Basic.cfg` slot `FuelTank`) leaks
+//!   ([`FUEL_LEAK_RATE`]). Realism `LimitedFuel` off: nothing is burnt or lost.
 //! - **Compressed air**: the store is the physics row's (`PhysicsState::air`, a share of
 //!   the capacity): physics blows the tanks with it and the compressors refill it surfaced
-//!   or on the snorkel; here each torpedo launch and each diesel start take their share.
-//!   Out of air the tanks cannot be blown. Realism `LimitedCompressedAir` off: nothing is
-//!   used.
+//!   or on the snorkel (a damaged compressor at its health's share, [`compressor_health`]);
+//!   here each torpedo launch and each diesel start take their share, and a damaged
+//!   compressor loses air ([`AIR_LEAK_RATE`]). Physics blows the main tanks and the dive
+//!   (negative) tank with it; out of air neither can be blown. Realism
+//!   `LimitedCompressedAir` off: nothing is used.
 //! - **Breathing air** ([`atmosphere`]): the data set's model (`Tuning::air`: stock CO2,
 //!   the packs' oxygen with bottles), foul while submerged, vented surfaced or on the
 //!   snorkel; foul air tires the crew and finally costs men. Realism `LimitedO2` off: the
@@ -37,6 +40,17 @@ pub const TORPEDO_AIR: f64 = 0.01;
 /// clean-room rewrite, `oae/oae-edition-manual`: the diesels are started with compressed
 /// air; no amount).
 pub const DIESEL_START_AIR: f64 = 0.005;
+/// Fuel a wrecked fuel tank loses per hour (share of the tanks), scaled by its damage
+/// (1 − health). *Guess* (the data has the `FuelTank` slot and the chief's "fuel tanks
+/// damaged / heavily damaged" voice lines, no amount).
+pub const FUEL_LEAK_RATE: f64 = 0.05;
+/// HP air a wrecked compressor loses per hour (share of the capacity; its air lines),
+/// scaled by its damage. *Guess* (no data).
+pub const AIR_LEAK_RATE: f64 = 0.02;
+/// The fuel tank's slot name in `Basic.cfg` `[SUBMARINEn]` (data, all three sets).
+pub const FUEL_TANK_SLOT: &str = "FuelTank";
+/// The compressor's slot name in `Basic.cfg` `[SUBMARINEn]` (data, all three sets).
+pub const COMPRESSOR_SLOT: &str = "Compressor";
 
 /// One boat's supplies.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,6 +139,16 @@ pub struct SuppliesView {
     pub distress: f64,
     /// Range left at the current engine output on the diesels (m), if known.
     pub range: Option<f64>,
+    /// The breathing air left, 0..1, as the chief reports it ([`Atmosphere::reserve`]:
+    /// stock 1 − the CO2 level, the packs the bottled oxygen left).
+    pub oxygen_reserve: f64,
+    /// The packs' breathing apparatus is in use: the oxygen is down to 17 % and the
+    /// bottles hold it ([`Atmosphere::on_bottles`]; always false in stock).
+    pub on_bottles: bool,
+    /// Health of the fuel tank, 0..1 (below 1 it leaks).
+    pub fuel_tank: f64,
+    /// Health of the compressor, 0..1 (scales the recharge; below 1 it loses air).
+    pub compressor: f64,
 }
 
 /// The view of unit `id`'s supplies (submarines; `None` for other units).
@@ -144,7 +168,27 @@ pub fn view(state: &SimState, id: UnitId) -> Option<SuppliesView> {
         air_gauge: row.air.gauge(model),
         distress: row.air.distress(model),
         range,
+        oxygen_reserve: row.air.reserve(model),
+        on_bottles: row.air.on_bottles(model),
+        fuel_tank: item_health(state, id, FUEL_TANK_SLOT),
+        compressor: compressor_health(state, id),
     })
+}
+
+/// Health 0..1 of the boat's equipment item named `slot` (`Basic.cfg` slot name, case
+/// ignored); 1 if the boat has none.
+pub fn item_health(state: &SimState, id: UnitId, slot: &str) -> f64 {
+    state
+        .damage
+        .equipment(id)
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case(slot))
+        .map_or(1.0, |e| state.damage.equipment_health(id, e.slot))
+}
+
+/// Health 0..1 of the compressor (physics scales the HP-air recharge by it).
+pub fn compressor_health(state: &SimState, id: UnitId) -> f64 {
+    item_health(state, id, COMPRESSOR_SLOT)
 }
 
 /// Fills fuel, HP air, the bottles and the battery and vents the boat (back in base, or a
@@ -158,8 +202,8 @@ pub fn replenish(state: &mut SimState, id: UnitId) {
 }
 
 /// One tick for every live submarine (after the crew moved; reads the tick's events from
-/// `first` on): fuel burnt, HP air for torpedo launches and diesel starts, the air
-/// breathed or vented and its effects on the crew.
+/// `first` on): fuel burnt and leaked, HP air for torpedo launches, diesel starts and a
+/// damaged compressor, the air breathed or vented and its effects on the crew.
 pub(crate) fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
     let tick_events = events.get(first..).unwrap_or(&[]);
     for id in state.ids() {
@@ -172,6 +216,7 @@ pub(crate) fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
         };
         let p = p.clone();
         burn_fuel(state, id, &p);
+        leak(state, id);
         use_air(state, id, tick_events);
         breathe(state, id, &p);
     }
@@ -198,6 +243,23 @@ fn burn_fuel(state: &mut SimState, id: UnitId, p: &SubmarineParams) {
     }
     let row = state.supplies.row_mut(id);
     row.fuel = (row.fuel - rate * DT).max(0.0);
+}
+
+/// Fuel from a damaged tank and HP air from a damaged compressor ([`FUEL_LEAK_RATE`],
+/// [`AIR_LEAK_RATE`]).
+fn leak(state: &mut SimState, id: UnitId) {
+    if state.realism.limited_fuel {
+        let lost = (1.0 - item_health(state, id, FUEL_TANK_SLOT)) * FUEL_LEAK_RATE * DT / 3600.0;
+        let row = state.supplies.row_mut(id);
+        row.fuel = (row.fuel - lost).max(0.0);
+    }
+    if state.realism.limited_compressed_air {
+        let lost = (1.0 - compressor_health(state, id)) * AIR_LEAK_RATE * DT / 3600.0;
+        if lost > 0.0 {
+            let air = state.physics.air(id);
+            state.physics.set_air(id, air - lost);
+        }
+    }
 }
 
 /// HP air for the tick's torpedo launches and a diesel start.
@@ -349,5 +411,14 @@ mod tests {
         assert!((s.physics.air(id) - (1.0 - 2.0 * TORPEDO_AIR)).abs() < 1e-12);
         replenish(&mut s, id);
         assert_eq!(s.physics.air(id), 1.0);
+        // A wrecked fuel tank and compressor leak fuel and HP air.
+        s.realism.limited_fuel = true;
+        s.damage
+            .set_equipment(id, crate::damage::equipment::BoatEquipment::type_vii());
+        s.damage.set_equipment_health(id, 8, 0.0);
+        s.damage.set_equipment_health(id, 13, 0.0);
+        assert_eq!(item_health(&s, id, FUEL_TANK_SLOT), 0.0);
+        update(&mut s, 0, &[]);
+        assert!(s.supplies.fuel(id) < 1.0 && s.physics.air(id) < 1.0);
     }
 }

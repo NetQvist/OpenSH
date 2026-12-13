@@ -277,6 +277,8 @@ pub(crate) struct TonemapUniforms {
     /// x: weight of the scene colour, y: weight of the bloom chain's sum (0 = no bloom);
     /// z, w: 2D interface layer size in pixels (0 = none; set by the renderer).
     pub bloom: [f32; 4],
+    /// x: blur radius of the scene in pixels (0 = none; the periscope in motion).
+    pub post: [f32; 4],
 }
 
 impl TonemapUniforms {
@@ -302,6 +304,7 @@ impl TonemapUniforms {
             )
             .to_array(),
             bloom: [scene, blur, 0.0, 0.0],
+            post: [0.0; 4],
         }
     }
 }
@@ -415,7 +418,7 @@ mod tests {
             CASCADE_STRIDE
         );
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 48);
-        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 32);
+        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 48);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 432);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);

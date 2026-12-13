@@ -78,6 +78,7 @@ persist_struct!(Row {
     bow_out,
     diesel_dive,
     under_for,
+    restart_wait,
     surface_dive,
 });
 

@@ -38,6 +38,10 @@ pub const BOW_FOLD_ANGLE: f64 = 1.0 * DEG;
 /// that: diesels stop, electric motors take over". A crash dive goes on the motors at once
 /// (`physics::surfaced_motor_speed`, observed 2026-12-12).
 pub const DIESEL_CHANGEOVER: f64 = 5.0;
+/// Surfacing, the diesels take over again this long after the hull is up (s); the motors
+/// drive until then. The owner, 2026-12-13 (engine sound): "only once she's fully up,
+/// about 8 s after the hull clears".
+pub const DIESEL_RESTART: f64 = 8.0;
 /// The dive tank's trim level: half full the boat is neutral; full she is heavy by the
 /// tank's weight ([`super::vertical::Vertical::negative_weight`]), empty light by as much.
 /// The owner, 2026-12-13: the dive tank "floods fully to push her down", at the depth "is

@@ -367,8 +367,8 @@ pub fn awash_note(view: &View, snap: &Snapshot) -> Option<&'static str> {
 }
 
 /// The periscope in use shakes: the boat is faster than the data set's blur speed (OAE
-/// profile, `Tuning::periscope_blur_speed`). The overlay says so; a real blur of the scene
-/// is a follow-up.
+/// profile, `Tuning::periscope_blur_speed`). The overlay says so and the scene is blurred
+/// ([`scene_blur`]).
 pub fn view_blurred(view: &View, snap: &Snapshot) -> bool {
     let Some(p) = snap.player.as_ref() else {
         return false;
@@ -378,6 +378,28 @@ pub fn view_blurred(view: &View, snap: &Snapshot) -> bool {
         ViewMode::ObsPeriscope => p.periscopes[1].blurred,
         _ => false,
     }
+}
+
+/// Blur radius of the periscope view in pixels at 768 lines: the view is blurred too fast
+/// ([`view_blurred`], *ours*) and while the scope travels (raising or lowering, a smaller
+/// blur; *guess*, the owner's request 2026-12-13). Scaled by `height / 768`.
+pub fn scene_blur(view: &View, snap: &Snapshot, height: f32) -> f32 {
+    let Some(p) = snap.player.as_ref() else {
+        return 0.0;
+    };
+    let scope = match view.mode {
+        ViewMode::Periscope => &p.periscopes[0],
+        ViewMode::ObsPeriscope => &p.periscopes[1],
+        _ => return 0.0,
+    };
+    let radius = if scope.blurred {
+        4.0
+    } else if (scope.extension - scope.ordered).abs() > 1e-3 {
+        2.0
+    } else {
+        0.0
+    };
+    radius * height / 768.0
 }
 
 /// What the optic overlay shows besides the reticle.

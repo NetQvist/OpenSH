@@ -192,7 +192,7 @@ install. Location, first match: `--config <file>`, `OPENSH_CONFIG` (a file path)
 `$HOME/.config/opensh/settings.ini`. Sections `[Languages]` (`Text`, `Voice`, `Keyboard`:
 `en`/`de`/`fr`; without a `Voice` entry the data profile's `[LANGUAGES] DefaultVoice`: German on
 OAE (German speech only) and GWX, English on stock), `[Video]` (`EventCamera`, `FullScreen`, `VSync`, `HighTextures` 0/1,
-`ParticleDensity` 0..100), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
+`ParticleDensity` 0..100: `VSync` and `ParticleDensity` apply at once, `FullScreen` too; `HighTextures` has no hook yet, and the window size is `--width`/`--height`), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
 `Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Profile]`
 (`Rank`, `Name`, `Names`: the profiles list, `|`-separated; default one profile "Player",
 observed by an agent playing the original stock game, 2026-12-12, `notes/observed/career.md`;
@@ -657,6 +657,22 @@ stock has no lifeboats; the packs' lifeboat sound is a looping table entry heard
 The original's default keys (`notes/manual/controls.md`, `notes/observed/stations.md`) are
 kept where the function exists. F1 shows the list in the window.
 
+**The data's own keys** (`keymap.rs`): the game reads the data set's keyboard command file
+(`Cfg/Commands_en.cfg`, `notes/content/rules-commands.md`) into one table, command to keys
+with Shift/Ctrl, so each set and pack binds its own keys (for example the packs' Ctrl+Enter for
+"fire torpedo", their radar sweep keys R / Shift+R / Ctrl+R and snorkel keys Shift+G / Ctrl+G).
+The table below lists the stock keys; the handler is written against them, and a pressed key is
+first turned into the stock chord of the command the set bound it to (a key the set moved away
+from an implemented command does nothing; Enter and Space always pass, the screens use them).
+Commands OpenSH does not implement are ignored, and keys the table does not claim keep our own
+meaning (quick save and load, Shift+R radar, mute, ...). **Overrides:** `keys.ini` in the folder
+of the settings file, lines `Command=Key, Key` (command names as in the data, any case; keys
+`F5`, `Shift+F9`, `Ctrl+PageUp`, `A`, `Numpad4`, `Comma`...; an empty list unbinds; a listed
+command's keys replace the set's; `;` comments). The keyboard file language follows `en`
+(the `Keyboard` setting is not used yet). **Print Screen** writes a PNG of the frame under
+`$OPENSH_BUILD/screenshots/` (else `tools/local/screenshots/`); the data has no screenshot
+command and binds no Print Screen.
+
 | Key | Action | Original key? |
 |-----|--------|---------------|
 | `` ` `` | all stop | yes |
@@ -691,6 +707,8 @@ kept where the function exists. F1 shows the list in the window.
 | `,` / `.` | previous / next unit (external camera) | yes |
 | `Z` | silent running on / off | yes |
 | Shift+`H` | active sonar ping along the view bearing (sent even if the boat has no sonar; the snapshot does not say) | new |
+| `R` | the radar page: a heading-up scope over the 3D view (the data's `Radar_view`; the data has no layout for it, only the radio room's view; `opensh::radar_page`): rings at quarters of the range, the beam, the echoes; `Esc` closes | new |
+| Ctrl+`R` | on the radar page, the next range scale (the data's `Radar_toggle_range`, no key in any set; the set's range, a half, a quarter: *guess*) | new |
 | Shift+`R` | radar on / off (the data binds no key to `Radar_toggle_on_off`; ours); the HUD line shows the set, its contacts, the warning receiver's state (no bearing) and the decoys left | new |
 | Ctrl+`J` | deploy a sonar decoy (the data's `Deploy_decoys`); "Deploying decoys!" (chief, voice), "Decoys not available!" when none is fitted or left | yes (`Commands_en.cfg`) |
 | F7 | crew and damage screen (below; again or Esc: close) | yes (crew management) |
@@ -1450,12 +1468,12 @@ ours; the data gives names, files, loop flags, volumes and radii.
 ## Saving and loading
 
 Patrol saves (`saves.rs`; format and rules in `saves.md`, "Patrol saves"). Escape over a
-running mission or free campaign patrol opens the original's pause page (`Page SaveInGame`,
+running mission, free campaign patrol or career patrol opens the original's pause page (`Page SaveInGame`,
 observed with Options, Save, Continue, Exit Patrol and Save and exit): **Save** opens the
 page's name box (the saves listed, a free name `Patrol <n>` proposed, OK; an existing name
 asks "Overwrite game save?"), **Save and exit** saves and leaves for the main menu,
 **Continue** (or Escape) resumes, **Exit Patrol** ends the game, **Options** opens the
-in-game options. A game that cannot be saved (career patrols, for now) keeps the main menu
+in-game options. A game that cannot be saved (none at present) keeps the main menu
 with GO TO GAME. **SAVED MISSIONS** (single mission sub-menu) lists the saves
 (`Page LoadInMission`: Load Save, Delete Save with "Delete game save?"). Shift+F5 saves to
 `quicksave`, Shift+F9 loads it.
@@ -1466,11 +1484,12 @@ with GO TO GAME. **SAVED MISSIONS** (single mission sub-menu) lists the saves
   successfully!", "Save failed!" plus the reason; a load error "Error while loading the
   saved game!").
 - Loading rebuilds the scenario from the save's source with its seed on the loader thread
-  (the loading screen of the mission), restores the simulation, the campaign traffic and
-  the maps' drawings and plotted course, and the game resumes paused-free at the saved
-  moment.
-- Not saved yet: the message log, the attack notepad and the TDC panel's selection, the
-  career patrol's run; the view and station come back as at a mission start.
+  (the loading screen of the mission), restores the simulation, the campaign traffic, a
+  career patrol's career and run, the maps' drawings and plotted course, the message log,
+  radio page and captain's log, the attack notepad and the station and camera, and the
+  game resumes paused-free at the saved moment. A career patrol that has ended (back in
+  base) is not saved.
+- Not saved yet: the notepad's running speed clock and the TDC panel's selection.
 
 ## Campaign patrol
 

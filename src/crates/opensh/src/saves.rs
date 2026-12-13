@@ -5,7 +5,9 @@
 //! A save is the `[save]` header (kind `patrol`), `[patrol]` (what the game rebuilds the
 //! scenario from: the [`Source`] and the seed), the simulation's sections
 //! (`opensh_sim::save`), the game's own parts (`[game campaign]`: the campaign traffic in
-//! play) and the end marker. Loading rebuilds the scenario from its source with the save's
+//! play; `[game career]` and the `[career ...]` sections: a career patrol's run and its
+//! career; `[game map]`, `[game log]`, `[game notepad]`, `[game view]`: the window's) and
+//! the end marker. Loading rebuilds the scenario from its source with the save's
 //! seed, then restores the simulation and the game parts into it, so the patrol runs on
 //! exactly from the saved moment.
 //!
@@ -50,6 +52,17 @@ pub const PATROL_SECTION: &str = "patrol";
 pub const CAMPAIGN_SECTION: &str = "game campaign";
 /// The section of the maps' drawings and the plotted course.
 pub const MAP_SECTION: &str = "game map";
+/// The section of a career patrol's run (tracker, kills, radio, the career file's name).
+pub const CAREER_SECTION: &str = "game career";
+/// Prefix of the career's own sections in a career patrol's save (`[career career]`,
+/// `[career orders]`, `[career patrol 1]`, ...: the career save's sections, renamed).
+pub const CAREER_PREFIX: &str = "career ";
+/// The section of the message log, the radio messages page and the captain's log.
+pub const LOG_SECTION: &str = "game log";
+/// The section of the attack notepad.
+pub const NOTEPAD_SECTION: &str = "game notepad";
+/// The section of the station and the camera.
+pub const VIEW_SECTION: &str = "game view";
 
 /// What the scenario of a save is rebuilt from.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +73,9 @@ pub enum Source {
     Builtin(String),
     /// A free campaign patrol (`--campaign`) from its start.
     Campaign(PatrolStart),
+    /// A career patrol: the career is in the save (`[career ...]`), the patrol starts
+    /// from its orders.
+    Career,
 }
 
 impl Source {
@@ -69,6 +85,7 @@ impl Source {
             Source::Mission(p) => p.clone(),
             Source::Builtin(n) => format!("{n} scenario"),
             Source::Campaign(s) => format!("campaign patrol from {}", s.time),
+            Source::Career => "career patrol".to_string(),
         }
     }
 
@@ -89,6 +106,9 @@ impl Source {
                     .set("RadiusM", start.radius_m)
                     .set("Heading", start.heading_deg);
             }
+            Source::Career => {
+                s.set("Source", "career");
+            }
         }
     }
 
@@ -107,6 +127,7 @@ impl Source {
                     heading_deg: s.parse("Heading")?,
                 })
             }
+            "career" => Source::Career,
             other => return Err(s.bad("Source", other)),
         })
     }
@@ -166,10 +187,11 @@ pub fn capture(
     patrol: Option<&PatrolStreamer>,
     anywhere: bool,
 ) -> Result<SaveDoc, Refused> {
-    if patrol.is_some_and(|p| p.career().is_some()) {
-        return Err(Refused::NotYet(
-            "career patrols cannot be saved mid-patrol yet",
-        ));
+    if patrol
+        .and_then(PatrolStreamer::career)
+        .is_some_and(|r| r.tracker.phase == opensh_campaign::career::PatrolPhase::InBase)
+    {
+        return Err(Refused::NotYet("the patrol is over"));
     }
     if !anywhere && let Some(b) = opensh_sim::save::save_block(state) {
         return Err(Refused::Danger(b));
@@ -178,8 +200,61 @@ pub fn capture(
     opensh_sim::save::save(state, &mut doc);
     if let Some(p) = patrol {
         p.save_state(doc.section_mut(CAMPAIGN_SECTION));
+        if let Some(run) = p.career() {
+            run.save_state(doc.section_mut(CAREER_SECTION));
+            for s in opensh_campaign::save::to_doc(&run.career).sections() {
+                let mut s = s.clone();
+                s.name = format!("{CAREER_PREFIX}{}", s.name);
+                doc.push_section(s);
+            }
+        }
     }
     Ok(doc)
+}
+
+/// The career of a career patrol's save (its `[career ...]` sections).
+fn saved_career(doc: &SaveDoc) -> Result<opensh_campaign::career::Career, SaveError> {
+    let mut career = SaveDoc::new();
+    for s in doc.sections() {
+        if let Some(name) = s.name.strip_prefix(CAREER_PREFIX) {
+            let mut s = s.clone();
+            s.name = name.to_string();
+            career.push_section(s);
+        }
+    }
+    opensh_campaign::save::from_doc(&career)
+}
+
+/// Rebuilds a career patrol from its save: the saved career's patrol from its orders,
+/// with its outfit, and the career run on it (its career file found by name in the
+/// careers folder).
+fn career_scenario(
+    vfs: &Vfs,
+    doc: &SaveDoc,
+    seed: u64,
+) -> Result<(opensh_sim::mission::Scenario, PatrolStreamer)> {
+    use opensh_campaign::career::CareerData;
+    let career = saved_career(doc)?;
+    let run = doc.require(CAREER_SECTION)?;
+    let data = std::sync::Arc::new(CareerData::load(vfs));
+    let start = crate::menu::patrol_of(&career, &data)?;
+    let outfit = crate::campaign::outfit::Outfit::of(&career);
+    let (scenario, mut patrol) =
+        crate::campaign::patrol_scenario_with(vfs, &start, seed, Some((&data, &outfit)))?;
+    let file = run.get("File").unwrap_or_default();
+    let path = (!file.is_empty())
+        .then(opensh_ui::screens::career::careers_dir)
+        .flatten()
+        .map(|d| d.join(file));
+    let lang = match run.get("Lang").unwrap_or_default() {
+        "" => "en",
+        l => l,
+    };
+    let profile = crate::campaign::career::save_profile(vfs);
+    let run = crate::campaign::career::CareerRun::new(vfs, data, career, path, profile, lang)
+        .ok_or_else(|| anyhow!("the saved career has no orders"))?;
+    patrol.attach_career(run);
+    Ok((scenario, patrol))
 }
 
 /// The text of a save: header, `[patrol]` (source, seed, title, campaign time), `body`.
@@ -255,6 +330,10 @@ pub fn rebuild(vfs: &Vfs, file: &PatrolFile) -> Result<Loaded> {
             let (s, p) = crate::campaign::patrol_scenario(vfs, start, file.seed)?;
             (s, Some(p), true)
         }
+        Source::Career => {
+            let (s, p) = career_scenario(vfs, &file.doc, file.seed)?;
+            (s, Some(p), true)
+        }
     };
     let catalog = UnitCatalog::build(vfs);
     let data = RestoreData {
@@ -270,6 +349,9 @@ pub fn rebuild(vfs: &Vfs, file: &PatrolFile) -> Result<Loaded> {
             key: String::new(),
         }),
         _ => {}
+    }
+    if let Some(run) = patrol.as_mut().and_then(PatrolStreamer::career_mut) {
+        run.load_state(file.doc.require(CAREER_SECTION)?)?;
     }
     if !file.title.is_empty() {
         scenario.title = file.title.clone();
@@ -402,6 +484,137 @@ pub fn load_map(
     Ok(())
 }
 
+opensh_save::persist_struct!(crate::tdc_panel::Notepad {
+    ship,
+    mast,
+    range,
+    aob,
+    speed,
+});
+opensh_save::persist_enum!(crate::view::ViewMode {
+    External,
+    Bridge,
+    Periscope,
+    ObsPeriscope,
+    Uzo,
+    DeckGun,
+    Flak,
+    Free,
+    Ship,
+});
+opensh_save::persist_struct!(crate::view::View {
+    mode,
+    yaw,
+    pitch,
+    distance,
+    look,
+    look_pitch,
+    zoomed,
+    gun_zoom,
+    flak_index,
+    free_eye,
+    free_yaw,
+    free_pitch,
+    ship_yaw,
+    ship_pitch,
+    ship_distance,
+});
+
+/// Writes the message log, the radio messages page and the captain's log (`[game log]`).
+pub fn save_log(
+    log: &crate::events::EventLog,
+    radio: &[opensh_ui::hud::LogLine],
+    captains_log: &[String],
+    s: &mut opensh_save::DocSection,
+) {
+    use opensh_save::Persist;
+    let lines: Vec<(opensh_sim::Tick, String)> = log.recent(usize::MAX).cloned().collect();
+    lines.save(s, "lines");
+    let radio: Vec<((u8, u8), String, String)> = radio
+        .iter()
+        .map(|l| (l.time, l.role.clone(), l.text.clone()))
+        .collect();
+    radio.save(s, "radio");
+    captains_log.to_vec().save(s, "captains_log");
+}
+
+/// Reads what [`save_log`] wrote: the log's lines replace those of the game just loaded
+/// (its other state, the reports last seen, starts as at a mission start).
+pub fn load_log(
+    log: &mut crate::events::EventLog,
+    radio: &mut Vec<opensh_ui::hud::LogLine>,
+    captains_log: &mut Vec<String>,
+    s: &opensh_save::DocSection,
+) -> Result<(), SaveError> {
+    use opensh_save::Persist;
+    let mut lines: Vec<(opensh_sim::Tick, String)> = Vec::new();
+    lines.load(s, "lines")?;
+    let mut fresh = crate::events::EventLog::new(log.messages().clone());
+    if let Some(v) = log.visibility() {
+        fresh.set_visibility(v);
+    }
+    for (tick, text) in lines {
+        fresh.push(tick, text);
+    }
+    *log = fresh;
+    let mut saved: Vec<((u8, u8), String, String)> = Vec::new();
+    saved.load(s, "radio")?;
+    *radio = saved
+        .into_iter()
+        .map(|(time, role, text)| opensh_ui::hud::LogLine { time, role, text })
+        .collect();
+    captains_log.load(s, "captains_log")?;
+    Ok(())
+}
+
+/// Writes the attack notepad's figures (`[game notepad]`; a running speed clock is not
+/// kept).
+pub fn save_notepad(notepad: &crate::tdc_panel::Notepad, s: &mut opensh_save::DocSection) {
+    opensh_save::Persist::save(notepad, s, "notepad");
+}
+
+/// Reads what [`save_notepad`] wrote.
+pub fn load_notepad(
+    notepad: &mut crate::tdc_panel::Notepad,
+    s: &opensh_save::DocSection,
+) -> Result<(), SaveError> {
+    opensh_save::Persist::load(notepad, s, "notepad")
+}
+
+/// Writes the station shown and the camera (`[game view]`; the eyes of the boat's model
+/// and the screen's optic size are set again on load).
+pub fn save_view(
+    station: opensh_ui::hud::Station,
+    view: &crate::view::View,
+    s: &mut opensh_save::DocSection,
+) {
+    use opensh_save::Persist;
+    s.set("station", format!("{station:?}"));
+    view.save(s, "view");
+    view.focus.map(|u| u.0).save(s, "view.focus");
+}
+
+/// The station of a [`save_view`] section (`None`: not saved or not known).
+pub fn saved_station(s: &opensh_save::DocSection) -> Option<opensh_ui::hud::Station> {
+    let name = s.get("station")?;
+    opensh_ui::hud::Station::ALL
+        .into_iter()
+        .find(|st| format!("{st:?}") == name)
+}
+
+/// Reads the camera of a [`save_view`] section into `view` (after the station is set).
+pub fn load_view(
+    view: &mut crate::view::View,
+    s: &opensh_save::DocSection,
+) -> Result<(), SaveError> {
+    use opensh_save::Persist;
+    view.load(s, "view")?;
+    let mut focus: Option<u32> = None;
+    focus.load(s, "view.focus")?;
+    view.focus = focus.map(opensh_sim::UnitId);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,6 +626,7 @@ mod tests {
             Source::Mission("data/SingleMissions/x.mis".into()),
             Source::Builtin("escort".into()),
             Source::Campaign(start),
+            Source::Career,
         ] {
             let mut s = opensh_save::DocSection::new(PATROL_SECTION);
             src.write(&mut s);

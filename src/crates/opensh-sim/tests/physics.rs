@@ -7,7 +7,7 @@ use glam::DVec3;
 
 use opensh_sim::physics::{
     Depths, Endurance, HullDims, KNOT, NAUTICAL_MILE, Propulsion, ShipParams, SubmarineParams,
-    model, vertical,
+    dive, model, vertical,
 };
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
@@ -1658,4 +1658,69 @@ fn stern_planes_answer_the_screws() {
          ({v_turning:.1} kt), stopped {stopped:.2}° ({v_stopped:.1} kt)"
     );
     assert!(turning > 3.0 && stopped < 0.5, "{turning} {stopped}");
+}
+
+/// The diesels in a crash dive and after surfacing (the owner, 2026-12-13, engine sound):
+/// a crash dive keeps them until `dive::DIESEL_CHANGEOVER` after she is fully under;
+/// surfacing, they take over only `dive::DIESEL_RESTART` after the hull is up.
+#[test]
+fn diesels_through_a_crash_dive_and_surfacing() {
+    let (mut s, id) = sub_world(Body::default());
+    run(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Flank))],
+        60.0,
+    );
+    run(&mut s, &[order(id, Command::CrashDive)], 5.0);
+    assert!(s.physics.diesels_running(id), "diesels at the crash order");
+    run(&mut s, &[], 120.0);
+    assert!(!s.physics.diesels_running(id), "motors once under");
+    let mut events = Vec::new();
+    step(&mut s, &[order(id, Command::Depth(0.0))], &mut events);
+    let mut up = None;
+    let mut restart = None;
+    for i in 0..400 * TICKS_PER_SECOND as usize {
+        step(&mut s, &[], &mut events);
+        let t = i as f64 / TICKS_PER_SECOND as f64;
+        if up.is_none() && SubmarineParams::surfaced(&s.bodies[id.index()]) {
+            up = Some(t);
+        }
+        if restart.is_none() && s.physics.diesels_running(id) {
+            restart = Some(t);
+            break;
+        }
+    }
+    let (up, restart) = (up.expect("surfaced"), restart.expect("diesels again"));
+    assert!(
+        (restart - up - dive::DIESEL_RESTART).abs() < 0.5,
+        "up {up:.1} s, diesels {restart:.1} s"
+    );
+}
+
+/// Speed lost in a hard turn at flank. Observed (`OpenSHData` wake/turn_flank, an agent
+/// playing the original stock game, 2026-12-13): a VIIC at 17 kn, rudder 40° hard over,
+/// reads 14 kn after 10 s and 12 kn from 20 s on.
+#[test]
+fn hard_turn_at_flank_loses_speed() {
+    let (mut s, id) = sub_world(Body::default());
+    run(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Flank))],
+        1200.0,
+    );
+    let kn = |s: &SimState| s.bodies[id.index()].speed / KNOT;
+    run(
+        &mut s,
+        &[order(id, Command::Rudder(-40f64.to_radians()))],
+        10.0,
+    );
+    let at10 = kn(&s);
+    run(&mut s, &[], 10.0);
+    let at20 = kn(&s);
+    run(&mut s, &[], 40.0);
+    let at60 = kn(&s);
+    println!("hard turn from flank: {at10:.1} / {at20:.1} / {at60:.1} kn at 10 / 20 / 60 s");
+    assert!((at10 - 14.0).abs() < 1.5, "{at10}");
+    assert!((at20 - 12.0).abs() < 1.5, "{at20}");
+    assert!((at60 - 12.0).abs() < 1.0, "{at60}");
 }
