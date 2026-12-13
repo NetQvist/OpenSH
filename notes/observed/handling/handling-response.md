@@ -51,7 +51,8 @@ Every depth order starts with a delay; holding a depth overshoots.
   1 m/s and is surfaced after about 65 s. From about 145 m it went on sinking another 15 m
   before it turned up.
 - **Crash dive (C):** a Type VIIC at 10 kn is awash after about 15 s, fully under after
-  about 25 s, and stops at about 58–61 m. Straight from flank it is much slower: a IXC and a
+  about 25 s, and was at about 58–61 m when the run ended (the owner, 2026-12-13: left
+  alone she goes on to `CrashDepth`, 70 m on the gauge, `dive-sequence.md`). Straight from flank it is much slower: a IXC and a
   IIA barely changed depth for 20–30 s while their speed fell, and were only at 45–46 m
   after 75 s.
 
@@ -61,8 +62,8 @@ Every depth order starts with a delay; holding a depth overshoots.
 - The all-stop coast is far quicker than the data's engine power and mass imply at a
   usual propulsive efficiency (`documentation/simulation/physics.md`, "Speed").
 - The periscope-depth run from 58 m (the agent's run, `diving.md`) found the boat still
-  going down at about 1 m/s at 58 m, while a crash dive left alone stops at 58–61 m: the
-  two runs differ in how far the crash dive had got.
+  going down at about 1 m/s at 58 m, as expected of a crash dive that settles at 70 m
+  (`dive-sequence.md`, "The crash dive's target").
 - Speeds were not given for the depth runs (D, A, P, S).
 - The depths are gauge readings, the keel (the owner, 2026-12-13, `periscope-exposure.md`:
   zero about 4½ m below the surfaced waterline on the VIIC); refit to that datum on
@@ -79,6 +80,6 @@ Every depth order starts with a delay; holding a depth overshoots.
 once), `physics/model.rs` (`SURFACED_DRAG`, `SURFACED_LOW_SPEED_DRAG`,
 `SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`, `MOTOR_POWER_RAMP`),
 `physics/handling.rs` (`SUBMARINE_ASTERN`), `physics/vertical.rs` (`FLOOD_TIME` 13 s,
-`CRASH_LEVEL_MARGIN`, `CRASH_BRAKE_SHARE`); test group `real_handling_response`
+`crash_level`, `CRASH_BRAKE_SHARE`); test group `real_handling_response`
 (`src/crates/opensh-sim/tests/real_handling_response.rs`); `documentation/simulation/physics.md`,
 "Physics".

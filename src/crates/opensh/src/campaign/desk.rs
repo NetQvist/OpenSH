@@ -5,15 +5,17 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use opensh_campaign::barracks::{Crewman, Group, Medal};
+use opensh_campaign::barracks::{CrewRefusal, Crewman, Group, Medal};
 use opensh_campaign::career::{Career, CareerData, LogEvent, torpedo_name};
 use opensh_campaign::refit::{
     GUN_CATEGORY_STRINGS, GunPos, Item, Offer, Refusal, describe, parse_item, ym_parts,
 };
 use opensh_campaign::save::SaveProfile;
+use opensh_sim::crew::data::BoatLayout;
+use opensh_sim::crew::{Compartment, Qualification};
 use opensh_ui::screens::career_desk::{
-    BarracksView, CareerDesk, CrewOrder, DockCategory, DockRow, DockyardView, FlotillaView,
-    LogsView, ManView, Said,
+    BarracksView, BerthView, CareerDesk, CrewOrder, DockCategory, DockRow, DockyardView,
+    FlotillaView, LogLine, LogsView, ManView, MedalView, Said, Word, WordArg,
 };
 use opensh_vfs::Vfs;
 
@@ -23,6 +25,21 @@ use super::career::{read_save, write_save};
 const TRANSFER_APPROVED: u32 = 91;
 /// First menu string of the qualifications (365 Watchman .. 373 Repair).
 const QUALIFICATION_STRING: u32 = 365;
+/// The officer faces of the data (`Off0<a><b>`: three faces, each with the peaked cap in
+/// two jackets).
+const PORTRAITS: u32 = 6;
+/// The awards mode's medal choices (`Page barracks` radios): the menu string of each crew
+/// medal's choice (330 Iron Cross Second Class .. 337 U-Boat War Badge).
+fn medal_choice(m: Medal) -> u32 {
+    match m {
+        Medal::IronCross2 => 330,
+        Medal::IronCross1 => 331,
+        Medal::GermanCross => 332,
+        Medal::KnightsCross => 333,
+        Medal::FrontClasp => 336,
+        Medal::Badge => 337,
+    }
+}
 /// The boat types' pictures in `Page Uboat` (II, VII, IX, XXI), by `[SUBMARINE]` type.
 const PICTURE_OF_TYPE: [usize; 4] = [0, 1, 2, 3];
 
@@ -222,6 +239,9 @@ fn man_view(m: &Crewman, aboard: bool, price: Option<f64>) -> ManView {
         aboard,
         wounded: m.wounded,
         price,
+        // Officers wear one of the data's officer faces, by career id (*ours*).
+        portrait: (m.group() == Group::Officer).then_some((m.id % PORTRAITS) as usize),
+        bonuses: [m.hp_bonus, m.morale_bonus, m.fatigue_bonus],
     }
 }
 
@@ -242,42 +262,144 @@ pub fn barracks(data: &CareerData, c: &Career) -> BarracksView {
             .collect(),
         counts,
         promotions: b.tokens.promotions,
-        medals: b
-            .tokens
-            .medals
-            .iter()
-            .map(|(m, n)| (m.string(), *n))
+        medals: Medal::ALL
+            .into_iter()
+            .map(|m| MedalView {
+                code: m.code(),
+                string: m.string(),
+                choice: medal_choice(m),
+                pending: b.tokens.medals_of(m),
+            })
             .collect(),
+        berths: berths(c),
+        boat_type: c.boat.0,
+        boat: c.boat_name.clone(),
+        date: {
+            let (y, m, d, ..) = c.date.ymd_hm();
+            (y, m, d)
+        },
     }
 }
 
-/// One line of the captain's log.
-pub fn log_line(at: opensh_campaign::CampaignTime, e: &LogEvent) -> String {
-    let (y, m, d, ..) = at.ymd_hm();
-    let what = match e {
-        LogEvent::Started => "career started".to_string(),
-        LogEvent::PatrolEnded { number, renown } => {
-            format!("patrol {number} ended, renown {renown:.0}")
+/// The boat's compartments with the men placed in each (the barracks' pictures): the
+/// boat type's full layout (`BoatLayout::full`).
+fn berths(c: &Career) -> Vec<BerthView> {
+    let layout = BoatLayout::full(c.boat.0);
+    Compartment::ALL
+        .into_iter()
+        .filter(|&k| layout.has(k))
+        .map(|k| BerthView {
+            compartment: k.id(),
+            capacity: layout.capacity(k) as usize,
+            men: c
+                .barracks
+                .men
+                .iter()
+                .filter(|m| m.compartment == k.id() as i64)
+                .map(|m| m.id)
+                .collect(),
+        })
+        .collect()
+}
+
+/// The name of a bought item in the data's words.
+fn item_word(data: &CareerData, key: &str) -> Word {
+    let cat = &data.catalogue;
+    let string = match parse_item(key) {
+        Some(Item::Tower(t)) => cat.tower(t).map(|o| o.name_string()),
+        Some(Item::Gun(_, g)) => cat.gun(g).map(|o| o.name_string()),
+        Some(Item::Equip(s)) => Some(s),
+        Some(Item::Boat(b)) => {
+            return Word::Text(
+                cat.boat(b)
+                    .map_or_else(|| key.to_string(), |o| o.name.clone()),
+            );
         }
-        LogEvent::Rank { level } => format!("rank {level}"),
-        LogEvent::Decorated { index } => format!("decorated ({index})"),
-        LogEvent::Bought { item, price } => format!("bought {item} for {price:.0}"),
-        LogEvent::Enlisted { name, price } => format!("enlisted {name} for {price:.0}"),
-        LogEvent::Dismissed { name } => format!("dismissed {name}"),
+        Some(Item::Torpedo(t)) => return Word::Text(torpedo_name(t)),
+        None => None,
+    };
+    string.map_or_else(|| Word::Text(key.to_string()), |s| Word::Str(s, Vec::new()))
+}
+
+/// One line of the captain's log in the data's words (menu strings; the names and
+/// numbers between them): patrols as string 98 (`Patrol: Start Date: ...`, the renown
+/// last), the captain's rank and decorations after 1954 / 1953, the crew's ranks,
+/// qualifications and medals by their names, enlisting and dismissing after 1983 / 1984,
+/// losses with 153 (`Deceased`), what the crew earned after 1955, a transfer and a new boat
+/// after 1606 / 1605 (*ours*: which strings; the data has no log format).
+pub fn log_line(
+    data: &CareerData,
+    c: &Career,
+    at: opensh_campaign::CampaignTime,
+    e: &LogEvent,
+) -> LogLine {
+    let s = |id: u32| Word::Str(id, Vec::new());
+    let t = |text: &str| Word::Text(text.to_string());
+    let words = match e {
+        LogEvent::Started => vec![s(1634), t(&c.captain)],
+        LogEvent::PatrolEnded { number, renown } => {
+            match c.patrols.iter().find(|p| p.number == *number) {
+                Some(p) => {
+                    let (sy, sm, sd, ..) = p.start.ymd_hm();
+                    let (ey, em, ed, ..) = p.end.ymd_hm();
+                    vec![Word::Str(
+                        98,
+                        vec![
+                            WordArg::Month(sm),
+                            WordArg::Int(i64::from(sd)),
+                            WordArg::Int(i64::from(sy)),
+                            WordArg::Month(em),
+                            WordArg::Int(i64::from(ed)),
+                            WordArg::Int(i64::from(ey)),
+                            WordArg::Text(format!("{renown:.0}")),
+                        ],
+                    )]
+                }
+                None => vec![
+                    Word::Str(95, vec![WordArg::Int(i64::from(*number))]),
+                    s(1633),
+                    t(&format!("{renown:.0}")),
+                ],
+            }
+        }
+        LogEvent::Rank { level } => vec![s(1954), s(170 + (*level).min(4) as u32)],
+        LogEvent::Decorated { index } => vec![
+            s(1953),
+            s(opensh_campaign::awards::DECORATION_STRINGS
+                .get(usize::from(*index))
+                .copied()
+                .unwrap_or(1991)),
+        ],
+        LogEvent::Bought { item, price } => {
+            vec![item_word(data, item), t(&format!("(-{price:.0})"))]
+        }
+        LogEvent::Enlisted { name, price } => vec![s(1983), t(name), t(&format!("(-{price:.0})"))],
+        LogEvent::Dismissed { name } => vec![s(1984), t(name)],
         LogEvent::Qualified {
             name,
             qualification,
-        } => format!("{name} qualified ({qualification})"),
-        LogEvent::Promoted { name, grade } => format!("{name} promoted ({grade})"),
-        LogEvent::Medal { name, medal } => format!("{name} decorated ({medal})"),
-        LogEvent::Lost { name } => format!("{name} lost"),
-        LogEvent::CrewEarned { promotions, medals } => {
-            format!("crew earned {promotions} promotions, {medals} medals")
-        }
-        LogEvent::Transferred { flotilla } => format!("transferred to flotilla {flotilla}"),
-        LogEvent::NewBoat { name } => format!("new boat {name}"),
+        } => vec![t(name), s(QUALIFICATION_STRING + u32::from(*qualification))],
+        LogEvent::Promoted { name, grade } => vec![t(name), s(160 + u32::from((*grade).min(8)))],
+        LogEvent::Medal { name, medal } => vec![
+            t(name),
+            s(Medal::from_code(*medal).map_or(1988, Medal::string)),
+        ],
+        LogEvent::Lost { name } => vec![t(name), s(153)],
+        LogEvent::CrewEarned { promotions, medals } => vec![
+            s(1955),
+            t(&promotions.to_string()),
+            s(1750),
+            t(&medals.to_string()),
+            s(1751),
+        ],
+        LogEvent::Transferred { flotilla } => vec![s(1606), s(*flotilla)],
+        LogEvent::NewBoat { name } => vec![s(1605), t(name)],
     };
-    format!("{d:02}.{m:02}.{y}  {what}")
+    let (y, m, d, ..) = at.ymd_hm();
+    LogLine {
+        date: (y, m, d),
+        words,
+    }
 }
 
 /// The log pages of a career.
@@ -292,12 +414,7 @@ pub fn logs(data: &CareerData, c: &Career) -> LogsView {
         .barracks
         .men
         .iter()
-        .map(|m| {
-            format!(
-                "{}|{}|{:.0} / {} patrols|{:?}|{:?}",
-                m.name, m.grade, m.experience, m.patrols, m.qualifications, m.medals
-            )
-        })
+        .map(|m| man_view(m, true, None))
         .collect();
     let mut flotillas = vec![];
     if let Some(f) = data.flotillas.flotillas.get(c.flotilla) {
@@ -323,7 +440,11 @@ pub fn logs(data: &CareerData, c: &Career) -> LogsView {
         });
     }
     LogsView {
-        history: c.log.iter().map(|e| log_line(e.at, &e.event)).collect(),
+        history: c
+            .log
+            .iter()
+            .map(|e| log_line(data, c, e.at, &e.event))
+            .collect(),
         decorations: (0..7).map(held).collect(),
         aces: data
             .aces
@@ -363,24 +484,24 @@ impl CareerDesk for GameDesk {
             CrewOrder::Enlist(id) => c.enlist(rules, id).map(|_| ()),
             CrewOrder::Dismiss(id) => c.dismiss(rules, id),
             CrewOrder::Promote(id) => c.promote(rules, id),
-            CrewOrder::Decorate(id) => {
-                let pending: Vec<Medal> = c
-                    .barracks
-                    .tokens
-                    .medals
-                    .iter()
-                    .filter(|(_, n)| *n > 0)
-                    .map(|(m, _)| *m)
-                    .collect();
-                let mut r = Err(opensh_campaign::barracks::CrewRefusal::NoneToAward);
-                for m in pending {
-                    r = c.award(rules, id, m);
-                    if r.is_ok() {
-                        break;
-                    }
+            CrewOrder::Award(id, code) => match Medal::from_code(code) {
+                Some(m) => c.award(rules, id, m),
+                None => Err(CrewRefusal::NoneToAward),
+            },
+            CrewOrder::Qualify(id, string) => {
+                let q = string
+                    .checked_sub(QUALIFICATION_STRING)
+                    .and_then(|q| Qualification::from_id(i64::from(q)));
+                match q {
+                    Some(q) => c.qualify(id, q),
+                    None => Err(CrewRefusal::NoMan),
                 }
-                r
             }
+            // The starting crew layout of the next patrol (`Crewman::compartment`).
+            CrewOrder::Assign(id, to) => match Compartment::ALL.get(to) {
+                Some(&k) => c.assign(id, k),
+                None => Err(CrewRefusal::CompartmentFull),
+            },
         };
         r.map_err(|e| said(e.string(), e))?;
         self.write(career, &c);

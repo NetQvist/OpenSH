@@ -63,8 +63,12 @@ Crew: `InteriorView::with_crew(room, crew)` (a `CrewSet` from
 `CrewKit::crew_for(vfs, cache, &room.model, &roster, |s| s.station.interior())`) puts a
 figure at every station socket of the room; after the upload `view.bind_crew(&uploaded)`.
 `set_crew_cues(cues)` gives what the crew reacts to (`CrewCues`: the boat's state, orders,
-shocks, who speaks); `prepare` advances the crew's state graphs by `dt` and hides the figures
+shocks, who speaks, the living men per compartment); `prepare` mans the seats the crew page
+fills (men walk between seats and to and from the middle of the room, `CrewSet::walk`), gives
+each figure the eye (`Camera on`, and where the eyes look), advances the crew's state graphs
+by `dt` and hides the figures away from their seats and those
 whose socket the current eye's camera lists in the room's `HideObj` (the player's own place);
+`take_crew_phrases()` hands over the lines the graphs said (`PlayPhrase`: the cheer);
 `flush_crew(renderer)` after `prepare` writes the posed bodies and faces. Instancing:
 `opensh-render::import::CrewInstances` adds each figure's parts as instances and gives every
 figure its own body mesh and face mesh (`SceneImporter::add_mesh_unshared`, meshes only);

@@ -512,8 +512,7 @@ fn crash_dive() {
     s.physics.set_crew_orders(true);
     let mut events = Vec::new();
     step(&mut s, &[order(id, Command::CrashDive)], &mut events);
-    // The indicators show the crash dive at once (flank, the level-off depth: the data's
-    // crash depth less `vertical::CRASH_LEVEL_MARGIN`).
+    // The indicators show the crash dive at once (flank, the data's crash depth).
     let level = vertical::crash_level(&viic().depths);
     assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Flank);
     assert_eq!(s.physics.helm(id).ordered_depth, level);
@@ -994,7 +993,9 @@ fn crash_dive_and_periscope_return_angles() {
     assert!(rate <= vertical::PITCH_RATE.to_degrees() + 1e-6, "{rate}");
 }
 
-/// The crash dive to the class's crash depth (70 m) is checked there, not far below.
+/// The crash dive goes all the way to the class's crash depth (70 m on the gauge) and
+/// settles there: the planes come back towards level from about 60 m while she keeps
+/// sinking (the owner, 2026-12-13).
 #[test]
 fn crash_dive_levels_off_at_crash_depth() {
     let (mut s, id) = sub_world(Body {
@@ -1004,19 +1005,34 @@ fn crash_dive_levels_off_at_crash_depth() {
     let p = viic();
     let mut events = Vec::new();
     step(&mut s, &[order(id, Command::CrashDive)], &mut events);
-    let samples = trace(&mut s, id, 400.0, |_| false);
-    let deepest = samples.iter().map(|x| x.1).fold(0.0, f64::max);
-    let steepest = samples.iter().map(|x| x.3).fold(0.0, f64::min);
+    // The bow planes (° dive) as the keel passes 41, 57 and 60 m.
+    let mut bow_at = [f64::NAN; 3];
+    let mut samples = Vec::new();
+    for _ in 0..400 * TICKS_PER_SECOND {
+        step(&mut s, &[], &mut events);
+        let b = s.bodies[id.index()];
+        let keel = p.keel_depth(&b);
+        for (at, depth) in bow_at.iter_mut().zip([41.0, 57.0, 60.0]) {
+            if at.is_nan() && keel >= depth {
+                *at = -s.physics.planes(id)[0].to_degrees();
+            }
+        }
+        samples.push((keel, b.pitch.to_degrees()));
+    }
+    let deepest = samples.iter().map(|x| x.0).fold(0.0, f64::max);
     let last = samples.last().unwrap();
     println!(
-        "crash dive to 70 m: deepest {deepest:.2} m, {steepest:.1}°, ends {:.2} m",
-        last.1
+        "crash dive to 70 m: bow planes at 41 / 57 / 60 m {bow_at:.1?}° dive, deepest \
+         {deepest:.2} m, ends {:.2} m",
+        last.0
     );
-    // It levels off at the data's crash depth less the margin (61 m: the owner's runs,
-    // 58-61 m, `notes/observed/handling/handling-response.md`).
-    let level = vertical::crash_level(&p.depths);
-    assert!(deepest < level + 1.5, "{deepest}");
-    assert!((last.1 - level).abs() < 0.5);
+    assert_eq!(vertical::crash_level(&p.depths), p.depths.crash);
+    assert!(
+        bow_at[0] > 25.0 && bow_at[1] < 15.0 && bow_at[2].abs() < 3.0,
+        "{bow_at:?}"
+    );
+    assert!(deepest < p.depths.crash + 1.5, "{deepest}");
+    assert!((last.0 - p.depths.crash).abs() < 0.5, "{}", last.0);
 }
 
 /// A normal dive from the surface stays within the normal angle, and the boat floats

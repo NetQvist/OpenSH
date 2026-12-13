@@ -5,7 +5,8 @@
 //!
 //! The boat's same-stem `.sim` lists the tubes in its `wpn_SubTorpedoSys` controller
 //! (`notes/formats/sim/README.md`): `Tubes[].ext_door` names the shutter node, `Tubes[].door` the
-//! cap node, in tube order (the bow tubes first). The model's `.dat` drives each of those
+//! cap node, in tube order (the bow tubes first; the VIIC's `…Door01_FRU` tube I, starboard
+//! upper, then `FLU`, `FRD`, `FLD`, `B`: `R` starboard, `L` port). The model's `.dat` drives each of those
 //! nodes with a transform track of its own (no `AnimationObject` binds them,
 //! [`crate::anim::node_tracks_from_scene`]): in every playable boat of the three sets the
 //! shutter turns from 0 to 3 s and the cap, held until 2.67 s, turns from there to 5 s.
@@ -204,8 +205,10 @@ fn centre_of(model: &Model, node: usize) -> Option<Vec3> {
 }
 
 /// Pairs the door nodes of a model without a `.sim` list by name: each cap with the
-/// nearest shutter within [`PAIR_DISTANCE`] (else none), bow tubes first, then by height
-/// and side.
+/// nearest shutter within [`PAIR_DISTANCE`] (else none), bow tubes first, then upper before
+/// lower, starboard (+X) before port: the order of the listed VIIC's `FRU`, `FLU`, `FRD`,
+/// `FLD`, `B` (tube I starboard upper; the owner, 2026-12-13,
+/// `notes/observed/combat/torpedo-camera.md`).
 fn tubes_by_name(model: &Model) -> Vec<TubeDoorNames> {
     let worlds = node_worlds(model);
     let at = |i: usize| worlds.get(i).map_or(Vec3::ZERO, |m| m.w_axis.truncate());
@@ -241,7 +244,7 @@ fn tubes_by_name(model: &Model) -> Vec<TubeDoorNames> {
         (a.0.z > 0.0)
             .cmp(&(b.0.z > 0.0))
             .then(b.0.y.total_cmp(&a.0.y))
-            .then(a.0.x.total_cmp(&b.0.x))
+            .then(b.0.x.total_cmp(&a.0.x))
     });
     tubes.into_iter().map(|(_, t)| t).collect()
 }

@@ -227,9 +227,22 @@ their 1/16 slots and the turned 16 × 64 px boards their 1/8 × 1/2 slot (Likely
   `P_happy_*` with `PlayPhrase Ono_Cheers04` and a happy face, or a sad clip; Likely the
   boat's torpedo hitting or missing), `UboatState ReadyForShakeSurface` 2 (the chief's
   graph `CH`: a crouched pose `CH_p4pz4`; Likely charges or shells near the surfaced boat),
-  `IsContactTarget` 22 (lookouts, UZO), `IsWatchActive` 6, `TimerElapsed` 32, `HullIntegrity`
+  `IsContactTarget` 22 (lookouts, UZO; the lookouts' graph `POSW`: on it `StopRotate`,
+  `RotateToTarget`, clips `PosW_p2p3`, `p3p4`, `idle4`, then state `Stalker_Target` with
+  `PlayPhrase WaO_K_Ship_spotted`, then `Stalker_Resume_Looking` turning back and sweeping
+  again), `IsWatchActive` 6, `TimerElapsed` 32, `HullIntegrity`
   10, `HasDamageOn`/`NoDamageOn` 4, `HasFlood…`/`NoFlood…` 6 (the last four in the rooms'
   effect graphs `Graph*`: steam, sparks, leaking flanges, not crew).
+- `PlayPhrase` and `EyeballSetTarget` actions (counted 2026-12-13 the same way, the same in
+  the three sets except the cheer): `PlayPhrase` in `CH`/`CH2` (`ChE_P_Blow_ballast`,
+  `ChE_P_Crash_dive`), `POSW`/`POSWR` (`WaO_K_Ship_spotted`), `PUMP` (stock
+  `Ono_Cheers04`, the packs `Ono_Cheers01`; the German speech folders have only
+  `Ono_Cheers01` and `02`). `EyeballSetTarget CrtCamera` in every officer and headset
+  graph (`CH` 13, `CH2` 10, `NAV` 3, `RA` 18, `SN`/`SN2` 9, `UZO`/`UZOR` 8, `WO` 9), and
+  `EyeballSetTarget` without a target in many more branches (Likely: look ahead again).
+- No room or conning tower model has walk-path nodes (searched 2026-12-13 for walk, path,
+  waypoint and route names in `data/Interior` and `data/Submarine` of the three sets): only
+  the `DMY_Soclu…` seats. The walking clips `88_mers1..3` belong to the deck-gun crew.
 
 | Socket code | Where | Station (OpenSH) | Idle clip(s) |
 |-------------|-------|------------------|--------------|
@@ -312,8 +325,9 @@ motion is stored as per-node tracks, and 5-39 clips per file also have a morph t
   `FuMO_30`, `UZO`, `ANIM_ROD_ANT`.
 
 ## Open questions
-- When the `POSR_*` / `UZOR` second set is used; the graphs' `IsContactTarget`,
-  `TimerElapsed` conditions in play; how close the eye must be for `Camera on`.
+- When the `POSR_*` / `UZOR` second set is used; which contacts make `IsContactTarget`
+  true and for which lookout; the `TimerElapsed` conditions in play; how close the eye must
+  be for `Camera on`.
 - Exact meaning of `K`/`P`/`S`-like pose codes (`h4`, `p4`, `pz4`, `s1`, `s2` ...) in clip names.
 - Whether the `HA`/`HF`/`PM` stations are helm and planes crew (their sockets are in the CR).
 - How the mod CR models choose between the radio/sonar sockets they now contain (no RR file for types 7/9).

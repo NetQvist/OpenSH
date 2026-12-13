@@ -360,7 +360,8 @@ pub enum Report {
     /// "Enemy is pinging us, sir!"
     Pinging,
     // Radar room (the radio man works the sets).
-    /// "Radar contact, sir! Bearing NNN! <range> range!" (string 814; no voice line).
+    /// "Radar contact, sir! Bearing NNN! <range> range!" (string 814; voiced as the radio
+    /// man's "Single contact", the bearing and the range word, `Message_RA.cfg` message 0).
     RadarContact {
         /// Bearing, whole degrees.
         bearing: u32,
@@ -1494,10 +1495,18 @@ impl Report {
             ],
             Self::Pinging => vec![P("Enemy_is_pinging_us_sir")],
             Self::DeployingDecoys => vec![P("Deploying_decoys")],
+            // The radio man's message 0 (`Message_RA.cfg`): `Single_contact`, the bearing,
+            // the range word (one contact per report here).
+            Self::RadarContact { bearing, range } => vec![
+                P("Single_contact"),
+                number(Some("Bearing"), bearing % 360, 3, None),
+                P(range_phrase(range)),
+            ],
             // No voice lines in the data.
-            Self::RadarContact { .. } | Self::RadarSignals { .. } | Self::DecoysNotAvailable => {
-                return None;
-            }
+            Self::RadarSignals { .. } | Self::DecoysNotAvailable => return None,
+            // "... We must surface, sir!": the chief's `We_have_to_surface_sir` (*Likely*
+            // the line for it; no message entry names it).
+            Self::OxygenOut => vec![P("We_have_to_surface_sir")],
             Self::DepthCharges => vec![P("Depth_charges_in_the_water_sir")],
             Self::EnemyEngaging => vec![P("Enemy_ship_engaging_us_sir")],
             Self::Ramming => vec![P("Enemy_ship_is_ramming_us_sir")],
@@ -1562,7 +1571,6 @@ impl Report {
             | Self::Fuel { .. }
             | Self::FuelEmpty
             | Self::OxygenLow(_)
-            | Self::OxygenOut
             | Self::OxygenReserve(_)
             | Self::AirLow(_)
             | Self::AirEmpty

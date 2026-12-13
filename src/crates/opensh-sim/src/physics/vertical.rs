@@ -74,10 +74,10 @@ pub const PITCH_RATE: f64 = 2.0 * DEG;
 /// checks the boat before the ordered depth. *Tuning* (no overshoot past the depth).
 pub const BRAKE_SHARE: f64 = 0.35;
 /// The same share when he levels off a crash dive at [`crash_level`]: later and harder.
-/// *Tuning* to the owner's runs on the stock game at 1×, default realism, Type VIIC,
-/// 2026-12-12 (`notes/observed/handling/handling-response.md`): the crash dive stops at 58-61 m, yet
-/// a periscope-depth order given at 58 m in the agent's run (`notes/observed/handling/diving.md`) found her still
-/// going down at about 1 m/s (7 m further down).
+/// *Tuning*. The stock VIIC's crash dive settles at 70 m on the gauge, slowing from
+/// about 58 m (1.0 m/s there in the agent's run, `notes/observed/handling/diving.md`; the
+/// owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`); the proportional approach
+/// ([`super::model::DEPTH_TAU`]) does most of the easing, so the share changes little.
 pub const CRASH_BRAKE_SHARE: f64 = 1.0;
 /// The pitch rate never drops below this share of [`PITCH_RATE`] (a damaged plane or a
 /// thin crew is slow, not frozen). *Guess.*
@@ -164,17 +164,6 @@ pub const SNORKEL_HEAD: f64 = 1.5;
 /// The diesels stop after the head valve stayed shut this long (s). *Tuning* (review).
 pub const SNORKEL_SHUT_TIME: f64 = 10.0;
 
-/// A crash dive levels off this far above the data's `CrashDepth` (m). *Tuning* to the
-/// owner's runs on the stock game at 1×, default realism, Type VIIC, 2026-12-12
-/// (`notes/observed/handling/handling-response.md`): a VIIC crash-diving from 10 kn stops at about
-/// 58-61 m on the gauge, the data's crash depth being 70 m (the agent's run,
-/// `notes/observed/handling/diving.md`, had slowed to 1.0 m/s by 58 m). Whether the original reads
-/// the crash depth at another point of the hull or ends the dive early is not known.
-/// 8.5 since the planes turn at their own rates (2026-12-13; model 61.5 m): the agent's
-/// periscope-depth order at 58 m found her still going down (`notes/observed/handling/diving.md`), the owner's
-/// run 7 m further (`notes/observed/handling/handling-response.md`); was 9.
-pub const CRASH_LEVEL_MARGIN: f64 = 8.5;
-
 /// Whether a crash dive may be ordered at keel depth `keel`: not from deeper than the
 /// data's `CrashDepth`, the crash dive's target (the owner, 2026-12-13: "the game won't
 /// start a crash dive if she's already deeper").
@@ -182,12 +171,28 @@ pub fn crash_allowed(depths: &super::params::Depths, keel: f64) -> bool {
     keel <= depths.crash
 }
 
-/// The keel depth a crash dive levels off at: the data's `CrashDepth` less
-/// [`CRASH_LEVEL_MARGIN`], no shallower than 10 m below periscope depth (odd data).
+/// The keel depth (the depth gauge's datum) a crash dive settles at: the data's
+/// `CrashDepth` itself (the owner, 2026-12-13: a stock crash dive goes all the way to the
+/// ordered 70 m on the gauge and settles there, slowing as she nears it), no shallower
+/// than 10 m below periscope depth (odd data).
 pub fn crash_level(depths: &super::params::Depths) -> f64 {
-    (depths.crash - CRASH_LEVEL_MARGIN)
-        .max(depths.periscope + 10.0)
-        .min(depths.max)
+    depths.crash.max(depths.periscope + 10.0).min(depths.max)
+}
+
+/// In a crash dive the planes are back to level this far above the ordered crash depth
+/// (m), while she keeps sinking to it. Observed (the owner, 2026-12-13, screenshots,
+/// `notes/observed/handling/dive-sequence.md`): a stock VIIC's bow planes hard over at 12
+/// and 41 m, nearly in line at 57 m, straight at 60 m of the 70 m crash depth.
+pub const CRASH_PLANES_LEVEL: f64 = 10.0;
+/// ... easing back from hard over across this many metres before that (m). *Tuning* to
+/// the same screenshots.
+pub const CRASH_PLANES_EASE: f64 = 10.0;
+
+/// Share of the planes' full dive in a crash dive to keel depth `target` at keel depth
+/// `keel`: 1 down to [`CRASH_PLANES_EASE`] + [`CRASH_PLANES_LEVEL`] above the target,
+/// falling linearly to 0 at [`CRASH_PLANES_LEVEL`] above it.
+pub fn crash_plane_share(target: f64, keel: f64) -> f64 {
+    ((target - CRASH_PLANES_LEVEL - keel) / CRASH_PLANES_EASE).clamp(0.0, 1.0)
 }
 
 /// Rigged for silent running, the crew pumps anyway once the boat sinks this far past the
@@ -458,6 +463,14 @@ mod tests {
             at(30.0) / 1e3
         );
         assert!(at(9.0) > 1.0e3 && at(30.0) < 0.1 * at(9.0));
+    }
+
+    #[test]
+    fn crash_planes_ease_to_level_ten_metres_short() {
+        assert_eq!(crash_plane_share(70.0, 41.0), 1.0);
+        assert!((crash_plane_share(70.0, 55.0) - 0.5).abs() < 1e-12);
+        assert_eq!(crash_plane_share(70.0, 60.0), 0.0);
+        assert_eq!(crash_plane_share(70.0, 68.0), 0.0);
     }
 
     #[test]

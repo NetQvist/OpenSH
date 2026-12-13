@@ -58,7 +58,10 @@ speed and does not slow the boat; 25 %/h to half, then the rate falls with
 the charge still missing (floor 0.47 of it): half after 2.0 h, 80 % after 3.8 h, full after
 5.5 h (observed: about 2, 4 and 5½ h). On the snorkel exactly as surfaced. The OAE and GWX
 classes have their own `Ranges.Submerged` (*data*; e.g. GWX VIIC 59 nm at 4 kt), so their
-table scales with it. No drain without `Realism::limited_batteries`. Fuel, HP air and the
+table scales with it. A career boat's fitted batteries divide the drain by their `Energy`
+and a diesel upgrade multiplies the diesels' top speed by its `SpeedBoost`
+(`SimState::boost`, `campaign/careers.md` "Speed and energy"). No drain without
+`Realism::limited_batteries`. Fuel, HP air and the
 air aboard: "Supplies". The
 career's battery upgrades (`Energy` 1.15 / 1.30, `notes/content/rules/boats.md`) are not applied yet.
 

@@ -29,7 +29,9 @@ state on `enter`, reacts to `UiEvent`s and returns a `Nav` (`Stay`, `Push`, `Pop
 `Replace`, `Ask(Dialog)`); actions for the game go out through `ScreenCtx::emit`.
 `ScreenStack` keeps the screens and one message box (`Page message`, centred on the
 viewport, Escape = last answer), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
-`Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws:
+`Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws. A screen that drags
+things gets each pointer event first (`Screen::pointer` with a `PointerEvent`: phase, the
+point and every item drawn under it with its scale; `Some(nav)` takes it from the items):
 `stack.handle(&mut ui, input) -> Vec<Action>`, `stack.draw(&mut ui, viewport) -> DrawList`.
 Scripted input: `item_by_text`, `item_named`, `item_rect`, `click_item`, `click_at`,
 `dialog_button`.
@@ -115,18 +117,35 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   price, available from, days in the yard, the refusal), renown in `Renown` (string 1911),
   the boat picture `Uboat` by type; Confirm (`Validate`) buys, a refusal opens a message
   box with its text (48 Not enough renown!, 1780, 1967, ...).
-- `BarracksPage` (`Page barracks`): the group radios (strings 82..84), the bottom list
-  (three scroll texts: names, ranks, values; recruits marked `+`, men ashore `-`; a click
-  moves to the next man, *ours*), the man's file in the six lines under it, renown, Enlist,
-  Dismiss and Awards (a pending promotion, else a pending medal). The awards-mode items
-  (strings 1750..1752, the medal and qualification choices) are hidden; the compartment
-  pictures are the layout's.
-- `LogPageScreen`: career history (`Page_CareerHist` `History`: the captain's log),
-  awards (`Page_Awards` `M1..M6` shown for the decorations held), aces (`Page_UboatAces`
-  `FirstScroll` names, `Values(Tones)` tonnage, the captain among them), personal files
-  (`Page_PersFiles` `Files`, one man per page, Prev/Next) and transfer (`Page_Transfer`:
-  the current and the active flotillas on `FT1..FT8`, the refusal in `Status<n>`,
-  Transfer asks, the answer in `Scroll`).
+- `BarracksPage` (`Page barracks`): the compartment pictures are the crew page's binding
+  (`hud::pages::Crew::show` in base: the base's items stay) over a crew model of the
+  career's men (`BarracksView::berths`: the boat type's compartments, their places and
+  men); officers in the portrait seats wear a face of the data (`Off0<a><b>_0` strips,
+  `portrait_strip`: cell 0, +1 lit, 2 wounded). A man is dragged to another compartment
+  (`Screen::pointer`: the screen takes the press on a figure or seat; dropped on a box:
+  `CrewOrder::Assign`, his compartment at the next patrol; refused with the data's string
+  when full); a click on him selects him. The group radios (strings 82..84), the bottom
+  list (three scroll texts: names, ranks, values; recruits marked `+`, men ashore `-`; a
+  click moves to the next man, *ours*), the man's file in the six lines under it (the
+  data's `Experience:` 1951, `Patrols:` 233, `Was wounded on last patrol` 1766), renown,
+  Enlist, Dismiss. Awards opens the awards mode (Escape or Awards again closes it): the
+  tabs Promotions / Medals / Qualifications (radios 1750..1752) over the list; the medal
+  choices (strings 330..337, the desk's `MedalView::choice`; the wound badge 338 is not
+  given) with the number to give beside each, the qualification choices (365..373), the
+  promotions to give beside the tabs; a click on a man (his figure, or the selected man's
+  file) gives the chosen one (`CrewOrder::Promote`, `Award`, `Qualify`; refusals with the
+  data's strings, 1761 when no medal is chosen).
+- `LogPageScreen`: career history (`Page_CareerHist` `History`: the captain's log as
+  `LogLine`s: the date in the data's style and `Word`s, menu strings with their
+  arguments), awards (`Page_Awards` `M1..M6` shown for the decorations held), aces
+  (`Page_UboatAces` `FirstScroll` names, `Values(Tones)` tonnage, the captain among them),
+  personnel files (`Page_PersFiles` `Files`, one man of the boat per page, Prev/Next:
+  CREWMAN DESCRIPTION 1977, NAME & RANK 1978, experience, patrols, Qualifications 230,
+  Medals 1751, Resilience / Morale / Endurance 1982 / 1980 / 1981 with his medals'
+  bonuses; an officer's photograph, `Off0<a><b>`'s face, at the file's top right on the
+  page's `Sel` item, the page having no picture item; *ours*) and transfer
+  (`Page_Transfer`: the current and the active flotillas on `FT1..FT8`, the refusal in
+  `Status<n>`, Transfer asks, the answer in `Scroll`).
 
 `screens::debrief::Debrief` (`Page final`, the end-of-mission page; `game/patrols.md`,
 "Debriefing"): filled from a `DebriefModel` (title, accomplished, ended, the shown

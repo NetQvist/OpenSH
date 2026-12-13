@@ -244,6 +244,9 @@ pub struct SimState {
     /// purchases); `None` in other scenarios, whose readers use the data's default for the
     /// year (`fit::BoatFit::year_default`).
     pub fit: Option<crate::fit::BoatFit>,
+    /// The fitted systems' speed and energy factors on the player's boat (`fit::Boost`;
+    /// set by the game with the career's fit, else none).
+    pub boost: crate::fit::Boost,
     /// The weather (`weather`): changes over the scenario and drives the sensors'
     /// visibility, the sky's cloud cover and the sea. `None`: fixed, set by the caller
     /// (the default). Set with [`SimState::set_weather`].

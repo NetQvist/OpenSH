@@ -387,12 +387,26 @@ pub struct CrewCues {
     pub outcome: Option<AttackOutcome>,
     /// How the men are per compartment (empty: rested, normal morale).
     pub moods: Vec<CompartmentMood>,
+    /// A contact was sighted since the previous update (an event): its bearing relative
+    /// to the bow (radians, clockwise), for the bridge watch's `IsContactTarget`.
+    pub contact: Option<f32>,
+    /// Living men per compartment (compartment id, count) from the crew page; a
+    /// compartment not listed, or an empty list, has every post manned.
+    pub men: Vec<(i64, usize)>,
 }
 
 impl CrewCues {
     /// The voice line of `station`, if its man speaks.
     pub fn speaking(&self, station: super::Station) -> Option<&Speaking> {
         self.speaking.iter().find(|s| s.station == station)
+    }
+
+    /// Living men in compartment `compartment`; `None`: every post manned.
+    pub fn men(&self, compartment: i64) -> Option<usize> {
+        self.men
+            .iter()
+            .find(|(c, _)| *c == compartment)
+            .map(|(_, n)| *n)
     }
 
     /// The mood of the men of compartment `compartment`, if given.
@@ -411,6 +425,8 @@ pub struct GraphOutput {
     pub interrupt: bool,
     /// Clips queued (after an interrupt: replacing the queue).
     pub clips: Vec<String>,
+    /// Voice lines the branches said (`PlayPhrase <file stem>`).
+    pub phrases: Vec<String>,
 }
 
 /// Look-at and sweep commands of the bridge watch (`StartRotate`, `StopRotate`,
@@ -425,6 +441,31 @@ pub enum Sweep {
     Sweep(f32),
     /// Turning back to the socket's heading.
     Rest,
+    /// Turning to a sighted contact (`RotateToTarget`): its bearing from the socket's own
+    /// heading (radians, clockwise).
+    Target(f32),
+}
+
+/// The part of the horizon a bridge figure watches (for `IsContactTarget`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Watch {
+    /// Bearing the socket faces, relative to the bow (radians, clockwise).
+    pub centre: f32,
+    /// Half-width of the sector the figure reacts to (radians).
+    pub half: f32,
+}
+
+impl Watch {
+    /// Whether a relative bearing (radians) lies in the sector.
+    pub fn covers(&self, bearing: f32) -> bool {
+        self.offset(bearing).abs() <= self.half
+    }
+
+    /// A relative bearing as seen from the socket's heading (radians, in `-π..π`).
+    pub fn offset(&self, bearing: f32) -> f32 {
+        use std::f32::consts::{PI, TAU};
+        (bearing - self.centre + PI).rem_euclid(TAU) - PI
+    }
 }
 
 /// Plays one figure's state graph: picks branches from the [`CrewCues`], queues their clips,
@@ -445,6 +486,13 @@ pub struct GraphRunner {
     /// The player's eye is on this man (`Camera on` / `off`: set by the renderer before
     /// each update from where the eye looks, *our reading*).
     pub camera: bool,
+    /// `EyeballSetTarget CrtCamera`: the eyes follow the player's eye (cleared by an
+    /// `EyeballSetTarget` without a target).
+    pub eyes_on_camera: bool,
+    /// The sector a bridge figure watches (`IsContactTarget`); `None`: not a lookout.
+    pub watch: Option<Watch>,
+    /// The contact the figure reacted to last (relative bearing, radians).
+    pub contact: Option<f32>,
     /// The graph has its own surfaced-shake states (else `UboatState Prey` stands in for
     /// `ReadyForShakeSurface`); found on the first update.
     surface_shake: Option<bool>,
@@ -462,6 +510,9 @@ impl GraphRunner {
             lips: "SpeechNormal".into(),
             sweep: Sweep::Hold,
             camera: false,
+            eyes_on_camera: false,
+            watch: None,
+            contact: None,
             surface_shake: None,
             rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
         }
@@ -499,6 +550,7 @@ impl GraphRunner {
                     | "HasExtMsg"
                     | "Camera"
                     | "TrueDebug"
+                    | "IsContactTarget"
             ),
         }
     }
@@ -556,9 +608,20 @@ impl GraphRunner {
             "IsTalking" => cues.speaking(station).is_some(),
             "IsNotTalking" => cues.speaking(station).is_none(),
             "HasExtMsg" => cues.speaking(station).is_some_and(|s| s.started),
-            // Not modelled: contacts the watch is told to look at (`IsContactTarget`),
-            // `IsWatchActive`, timers, flooding and damage of single systems (the rooms'
-            // effect graphs).
+            // A contact sighted in the figure's sector (*our reading*: the sighting the
+            // watch reports; each lookout covers his quarter).
+            "IsContactTarget" => {
+                let hit = match (cues.contact, self.watch) {
+                    (Some(b), Some(w)) => w.covers(b),
+                    _ => false,
+                };
+                if hit {
+                    self.contact = cues.contact;
+                }
+                hit
+            }
+            // Not modelled: `IsWatchActive`, timers, flooding and damage of single systems
+            // (the rooms' effect graphs).
             _ => false,
         }
     }
@@ -579,8 +642,20 @@ impl GraphRunner {
                         .unwrap_or(0.0);
                     self.sweep = Sweep::Sweep(rate);
                 }
-                "StopRotate" | "RotateToTarget" => self.sweep = Sweep::Hold,
+                "StopRotate" => self.sweep = Sweep::Hold,
+                "RotateToTarget" => {
+                    self.sweep = match (self.contact, self.watch) {
+                        (Some(b), Some(w)) => Sweep::Target(w.offset(b)),
+                        _ => Sweep::Hold,
+                    }
+                }
                 "RotateToRest" => self.sweep = Sweep::Rest,
+                // The only target in the data is the player's eye (`CrtCamera`); no
+                // argument looks ahead again.
+                "EyeballSetTarget" => {
+                    self.eyes_on_camera = a.arg().eq_ignore_ascii_case("CrtCamera");
+                }
+                "PlayPhrase" if !a.arg().is_empty() => out.phrases.push(a.arg().to_string()),
                 "PlayAnim" | "PlayAnimIntr" => {
                     if a.command == "PlayAnimIntr" && first {
                         out.interrupt = true;

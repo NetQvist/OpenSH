@@ -22,12 +22,10 @@ never from how the packs patch the original program.
   not built (unobserved).
 - **Career between patrols, partial** (`campaign/careers.md` "Between patrols"): the dockyard,
   barracks, awards, aces, transfer and captain's log work from the data with guessed rules
-  (`open-values.md`); missing: the barracks' compartment pictures filled with the career's
-  men and the drag-to-compartment assignment, choosing a qualification on the page (the
-  rule exists: `Career::qualify`), the awards mode of the barracks page, the career's gun
-  and tower choices applied to the simulation's guns (the fit is carried, the guns are the
-  class's), the systems' speed and energy factors (`SpeedBoost`, `Energy`), the captain's
-  log in the data's wording (ours, English), the personnel files' layout and photos.
+  (`open-values.md`); missing: the bought conning tower's model on the boat (its guns
+  apply), portraits of petty officers and seamen (the data has officer faces only), the
+  wound badge (no rule), the barracks and personnel pages not checked against the
+  original's.
 - **Saves:** the notepad's running speed clock, the TDC panel's selection and the crew
   figures' reaction clocks are not saved (`saves.md`).
 - **Keys:** only commands OpenSH implements follow the data's table; the keyboard file is
@@ -52,10 +50,8 @@ never from how the packs patch the original program.
 - **Stations:** TDC values cannot be typed (the dials drag and take the wheel). Interiors: the control room, conning
   tower and radio room are the original's only walk-around rooms;
   the torpedo rooms, engines and quarters are 2D (the crew page's boxes, the weapons page).
-- **Crew:** no walking between stations, no eyes following the player (`EyeBall`), the
-  lookouts do not turn to a contact (`IsContactTarget`), the cheer's own voice
-  (`PlayPhrase`) is silent; some reports text only (the data has no voice line); the crew
-  page's seats show silhouettes, not the men's portraits.
+- **Crew:** men moving between stations glide in their station pose (no walking clip,
+  not facing the way); some reports text only (the data has no voice line).
 - **Modes:** multiplayer; the mission editor; video playback (intro, tutorials); the
   museum's scene appears only after the mission's unit catalogue loads (5–8 s in the mod
   packs).

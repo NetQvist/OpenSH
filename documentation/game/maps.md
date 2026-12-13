@@ -96,7 +96,7 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   from the boat to the set's range) and its contacts not also in sight (green squares at
   the echo's bearing and range; `PlayerView::radar`, *ours*: the original's radar plot is
   not observed; the radio man reports new ones, "Radar contact, sir! Bearing NNN! <range>
-  range!", string 814, and the receiver "Detecting radar signals!", 817). Type and side as the lookouts see them; course and speed only
+  range!", string 814, spoken as "Single contact", the bearing and the range, and the receiver "Detecting radar signals!", 817). Type and side as the lookouts see them; course and speed only
   while in sight. A fix is current while the reported position is the unit's this tick;
   otherwise the symbol fades and shows its age (`12 min`); contacts the sensors dropped
   stay remembered for an hour (*ours*). Symbols: the data's `Gui/Units` art by

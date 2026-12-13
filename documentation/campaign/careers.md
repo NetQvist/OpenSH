@@ -143,6 +143,17 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `EquipmentTable::item(category, id).name_for(boat)` and applies it with
   `library::fit_unit` (`opensh/src/campaign/outfit.rs`). One API: purchases change
   `Career::fit`, the patrol puts it on `SimState::fit` and the sensors.
+- **Fitted guns** (`opensh_sim::guns::fitted`): at a career patrol the fit's guns replace
+  the class's (`fit_player`, after `guns::equip`): each position's `[AMMO_TYPE]` index is
+  looked up in the position's `Basic.cfg` section (`[M01]`, `[A01]`.., `Idx<k>` →
+  `Dummy<k>`; a position without a section uses the first of its kind), and the mount
+  name is the gun library's node (the `.eqp` links use the same names); deck mounts first,
+  stocked from their `[AMMO_TYPE]`s. A fit without guns keeps the class's. The tower's
+  choice reaches the guns through the positions it resets; its model is not swapped.
+- **Speed and energy** (`opensh_sim::fit::Boost`, `SimState::boost`, player only): the
+  supercharger slot's `SpeedBoost` multiplies the diesels' top speed (not on the snorkel),
+  the battery slots' `Energy` (fore and aft averaged) divides the battery drain
+  (`outfit::boost`, from the dockyard catalogue; *ours*, `open-values.md`).
 - **Dockyard** (`refit::Catalogue`, from `Basic.cfg`): boats (`[SUBMARINE<n>]` dates,
   `[SUBMARINE_AMMO<n>] Renown<y>` prices), towers (`[CONING_TYPE<i>]` dates, boats, gun
   positions and default guns, `Renown`), the mount choices of each gun position (`[M01]`,
@@ -159,13 +170,14 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   resets the guns to its defaults. A torpedo type replaces one torpedo of the most numerous
   other type (*ours*). Boats are offered only of the types the flotilla sails by the date
   (*ours*: its dated entries).
-- **Barracks** (`barracks`): the career's men (`Crewman`: name from the data's rosters
+- **Barracks** (`barracks`; the page in `ui/screens.md`, "Career pages"): the career's men (`Crewman`: name from the data's rosters
   `crew_config_<type>_<tier>.cfg`, grade, experience, patrols, qualifications 0..8, medals,
   compartment, wounded), the recruits (3 per group from the next tier's roster, *ours*) and
   the pending promotions and medals (`Tokens`). Group sizes are `[SUBMARINE<n>]
   NrMin/Max Off/PO/Seamen`; ranks and experience `[CREW_0..8]`; promotions
   `[PROMOTIONS] RenownStep0..3`; crew medals `[MEDALS_CREW]`. `Career::enlist`
-  (price = the man's experience, *ours*), `dismiss`, `assign`, `qualify` (once per patrol,
+  (price = the man's experience, *ours*), `dismiss`, `assign` (the compartment a man starts the next patrol in: the roster entry's
+  compartment for the simulation's crew), `qualify` (once per patrol,
   rank limits, refusals with the data's strings 1772..1776), `promote`, `award` (medal
   chains: badge before clasp; Iron Cross 2nd, 1st, German Cross, Knight's Cross).
   After a patrol (`crew_after_patrol`): every man aboard gains `5 + renown/100` experience
@@ -183,7 +195,10 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   (`disbanded_to`, string 57).
 - **Captain's log** (`Career::log`): dated `LogEvent`s (started, patrol ended, rank,
   decorated, bought, enlisted, dismissed, qualified, promoted, medal, lost, crew earned,
-  transferred, new boat), shown on the career history page.
+  transferred, new boat), shown on the career history page in the data's words
+  (`opensh/src/campaign/desk.rs` `log_line`: menu strings with their arguments, the
+  date as `September 1, 1939` with the month strings 691..702; which string for which
+  entry is *ours*, `open-values.md`).
 
 ### Career save file (`save`, format 1)
 

@@ -269,6 +269,37 @@ pub trait Screen: std::fmt::Debug {
     fn back(&mut self, _cx: &mut ScreenCtx<'_>) -> Nav {
         Nav::Pop
     }
+
+    /// A pointer event before the items get it, for screens that drag things (the
+    /// barracks' men). `Some`: the screen took it (the items do not see it).
+    fn pointer(&mut self, _cx: &mut ScreenCtx<'_>, _event: &PointerEvent) -> Option<Nav> {
+        None
+    }
+}
+
+/// What the pointer did, for [`Screen::pointer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerPhase {
+    /// Primary button down.
+    Down,
+    /// Moved.
+    Moved,
+    /// Primary button up.
+    Up,
+}
+
+/// A pointer event with the items under it ([`Screen::pointer`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PointerEvent {
+    /// What happened.
+    pub phase: PointerPhase,
+    /// Screen pixels.
+    pub x: f32,
+    /// Screen pixels.
+    pub y: f32,
+    /// The items drawn under the pointer, topmost first, each with its page's canvas →
+    /// screen scale (interactive or not).
+    pub under: Vec<(ItemId, f32)>,
 }
 
 /// The message box items of the layout (`Page message` group, stock ids).
@@ -479,6 +510,33 @@ impl ScreenStack {
         if self.dialog.is_some() {
             self.handle_dialog(ui, input, &mut actions);
             return actions;
+        }
+        let pointer = match input {
+            Input::PointerDown { x, y } => Some((PointerPhase::Down, x, y)),
+            Input::PointerMoved { x, y } => Some((PointerPhase::Moved, x, y)),
+            Input::PointerUp { x, y } => Some((PointerPhase::Up, x, y)),
+            _ => None,
+        };
+        if let Some((phase, x, y)) = pointer {
+            let event = PointerEvent {
+                phase,
+                x,
+                y,
+                under: self
+                    .placed
+                    .iter()
+                    .rev()
+                    .filter(|p| p.rect.contains(x, y))
+                    .map(|p| (ui.tree.layout.items[p.node].id, p.scale))
+                    .collect(),
+            };
+            let taken = self
+                .with_top(ui, &mut actions, |s, cx| s.pointer(cx, &event))
+                .flatten();
+            if let Some(nav) = taken {
+                self.apply(ui, nav, &mut actions);
+                return actions;
+            }
         }
         let placed = std::mem::take(&mut self.placed);
         let event = {

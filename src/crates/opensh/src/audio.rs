@@ -39,6 +39,11 @@ use crate::unit_sounds::{self, ChannelGains, Listening, LoopKind, UnitSounds};
 const SPEECH_FOLDERS: [&str; 2] = ["data/Sound/Speech_En", "data/Sound/Speech"];
 /// An alarm (depth charges, damage) keeps the officers pressed for this long (sim seconds).
 const PRESSED_SECONDS: f64 = 60.0;
+/// Speaker number of the crowd lines (not an officer's: no lip-sync; *our choice*).
+const CROWD_SPEAKER: u32 = 64;
+/// Priority and wait of a crowd line (*our choices*: below the reports, said soon or not).
+const CROWD_PRIORITY: u8 = 6;
+const CROWD_TIMEOUT: f32 = 4.0;
 /// Reference speed for ship engine and propeller curves (m/s; *our choice*, the snapshot has
 /// no class maximum for other ships).
 const SHIP_REFERENCE_SPEED: f64 = 9.0;
@@ -832,6 +837,45 @@ impl GameAudio {
             };
             tracing::debug!(t = self.time, "voice {:?}", request.files);
             self.speaker.say(request);
+        }
+    }
+
+    /// Says the crowd lines the crew's state graphs ask for (`PlayPhrase`, e.g. the
+    /// planesman's cheer `Ono_Cheers04` when the boat's torpedo hits). Lines of an officer
+    /// (`<Role>_<Mood>_<Line>`, such as the lookout's "Ship spotted") are left to the
+    /// reports, which say them with their numbers. A crowd line missing in the voice
+    /// language's sets is replaced by the first of its kind (`Ono_Cheers01`: the German
+    /// folders have only that one; *our choice*). Heard directly in the room, over the
+    /// intercom elsewhere.
+    pub fn say_crowd(&mut self, phrases: &[(opensh_assets::crew::Station, String)]) {
+        if self.paused || self.speech.is_empty() {
+            return;
+        }
+        for (_, stem) in phrases {
+            if opensh_audio::speech::parse_stem(stem).is_some() {
+                continue;
+            }
+            let first = format!("{}01", stem.trim_end_matches(|c: char| c.is_ascii_digit()));
+            let mut sets = self.speech.sets();
+            sets.push(opensh_audio::SHARED_SET);
+            let Some(file) = [stem.as_str(), first.as_str()].iter().find_map(|s| {
+                sets.iter()
+                    .find_map(|&set| self.speech.crowd(set, s).map(str::to_string))
+            }) else {
+                tracing::debug!("crowd line {stem}: no file");
+                continue;
+            };
+            let channel = match self.listening.unwrap_or(Listening::Interior) {
+                Listening::Interior => opensh_audio::speaker::Channel::Direct,
+                _ => opensh_audio::speaker::Channel::Intercom,
+            };
+            self.speaker.say(opensh_audio::speaker::SpeechRequest {
+                speaker: CROWD_SPEAKER,
+                priority: CROWD_PRIORITY,
+                timeout: CROWD_TIMEOUT,
+                channel,
+                files: vec![file],
+            });
         }
     }
 

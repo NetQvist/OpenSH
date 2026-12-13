@@ -69,7 +69,13 @@ dials name sounds from the sound table (`Menu.TDC.Speed_S/M/F`).
   `Typ<type>` silhouettes (types 2, 7, 9, 21; 1024x1024 or 1024x128 sheets, 29 MB in stock).
 - **Officer portraits** (`Data/ofaces`): `Off0<a><b>` (a = 1..3 portrait set, b = 1..4 face), each
   with a `_0` variant (probably highlighted/selected) plus `Off_sh` (a shared shadow/frame): 64x128
-  and 256x64, 24-bit in stock, 8-bit in GWX.
+  and 256x64, 24-bit in stock, 8-bit in GWX. Looked at 2026-12-13 (stock, converted to PNG):
+  `a` is the face (three faces, Likely the three `Head/OFF` heads), `b` 1 brown jacket
+  bare-headed, 2 brown with the peaked cap, 3 blue bare-headed, 4 blue with the cap. Each
+  `_0` strip holds seven 32 × 40 cells in a row: 0 the face, 1 with a light frame, 2 framed
+  red, 3 framed red with the light frame, 4 all red, 5 all red with the light frame, 6 a
+  blue frame (Likely: plain, under the pointer, wounded, dead, the blue one unknown), the
+  size of the crew page's 32 × 40 seats (`Off_sh` 32 × 64, a dark silhouette).
 - **Loading screens** (`Menu/Loading`): `Intro`, `Map`, `SingleMissions`, `museum` (1024x1024;
   stock 24/16-bit), `EndZone` (64x64) and `Point` (16x16) markers. The `Media.cfg` next to each
   mission (`Map=<file>.tga`, `Path=`, `EndZone=`) picks the map and the progress path/end marker

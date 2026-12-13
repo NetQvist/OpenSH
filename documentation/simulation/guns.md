@@ -7,7 +7,9 @@ Module `guns` (`src/crates/opensh-sim/src/guns/`; data notes `notes/formats/sim/
 `notes/manual/deck-and-flak-guns.md`). `GunState` (in `state.guns`) holds each unit's
 mounts and the shells in flight; `GunLibrary::load(vfs)` reads every library `wpn_Cannon`,
 `amun_Shell` and `AmmoDamageInfo` of `data/Library`; `guns::equip(vfs, state, date)` fits
-every unit from its `.eqp` links on the date plus its own `.sim` guns.
+every unit from its `.eqp` links on the date plus its own `.sim` guns. At a career patrol the
+player's guns are then the career fit's (`guns::fitted::fit_player`, `campaign/careers.md`
+"Fitted guns").
 
 | Item | Rule |
 |------|------|

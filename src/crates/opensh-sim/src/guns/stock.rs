@@ -58,7 +58,7 @@ pub struct GunStock {
 }
 
 /// The `[AMMO_TYPEn]` with `Idx` = `index` (else the section numbered so).
-fn ammo_type(basic: &Ini, index: i64) -> Option<AmmoType> {
+pub(crate) fn ammo_type(basic: &Ini, index: i64) -> Option<AmmoType> {
     let by_idx = basic
         .sections
         .iter()

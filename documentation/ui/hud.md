@@ -127,12 +127,16 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   `BmpState` material (slot 1: the sprite sheet's silvery first row; slot 0 crops a dark
   row). The event camera's own icons stay off while a page with this group shows.
 - Crew page (`Page barracks`, one flat page for the barracks in base and the crew screen
-  at sea): with `HudModel.crew` the compartments the model names show with their
+  at sea; `Crew::show` serves both, at sea hiding the base's items, in base used by the
+  barracks screen, `screens.md` "Career pages"): with `HudModel.crew` the compartments the model names show with their
   green bars (`ProgressBar` items are drawn from `UiState::slider`; the game fills them
   with the simulation's `CompartmentView::bar`, the men's effect against `Interval3`), the
   portrait seats (a box's leader seat, the command room's CE/NO/WP posts) take the
-  officers first (still the silhouette: no portrait per man yet; lit under the pointer, red
-  when dead), the layout's figure places the others in reading order (`crew` = figure look
+  officers first (at sea the man's portrait: a 32 × 40 cell of the data's strips
+  `Menu/Data/ofaces/Off0<a><b>_0`, the face by the man's number and the peaked cap for
+  officers (*our choice*: the simulation's men carry no looks), lit under the pointer, framed
+  red when wounded, all red when dead; an empty seat the silhouette; in base the barracks'
+  own portraits), the layout's figure places the others in reading order (`crew` = figure look
   per man: officer or sailor, wounded with a red outline, dead all red; the figure sheet's
   cells, `notes/content/rules/crew.md`), the places up to the box's `capacity` (less the
   seats) show the empty silhouette, the rest stay hidden. The layout lays the boxes out for

@@ -119,11 +119,16 @@ well as the crest.
     levels; the ordinary rise keeps `RISE_PITCH_CAP` 12.5° and eases off. Observed screenshots: blown from 60 m about 15° bow-up through 47 and 18 m (19 s
     apart), the bow breaking at 9 m 6 s later, nearly level 7 s after. Model (test
     `real_handling_response_crash_and_blow_angles`): 15.0°, 47 to 18 m in 16.2 s, 18 to
-    9 m in 4.4 s at 14°, level 5.7 s later, up 52 s after the order from 61.5 m.
-  - *Crash dive planes*: held at full dive from the order until the helmsman starts to take
-    the angle off before the depth (observed screenshots: hard over at 12 and 41 m,
-    straight at the target); the path still follows the helmsman's rate, so the descent
-    keeps the observed about 1.2 m/s (model: bow planes 30° at 12 and 41 m, 2.3° at 60 m).
+    9 m in 4.4 s at 14°, level 5.7 s later, up 52 s after the order from 61.5 m (blown on
+    the way down to 70 m).
+  - *Crash dive planes*: held at full dive from the order, eased linearly back to level
+    over 10 m and level 10 m above the ordered crash depth (`vertical::crash_plane_share`,
+    `CRASH_PLANES_LEVEL`, `CRASH_PLANES_EASE`; observed screenshots: hard over at 12 and
+    41 m, nearly in line at 57 m, straight at 60 m of 70 m); the path follows the
+    helmsman's rate throughout the crash dive, not the planes, so the descent keeps the
+    observed about 1.2 m/s and she goes on sinking to the crash depth with the planes level
+    (model, stock VIIC from 17 kt: bow planes 30° at 41 m, 9° at 57 m, 0° at 60 m; deepest
+    70.02 m, settled at 70.00 m).
     A crash dive is ignored below `CrashDepth` (`vertical::crash_allowed`).
   - *Crash dive in shallow water* (`Tuning::crash_dive_keel`; OAE, stock none): with a
     known floor the crash dive levels off at floor − `PeriscopeDepth` − the minimum when
@@ -231,10 +236,10 @@ well as the crest.
   attenuation`, `k_p = (2π/T_p)²/g` the sea's peak wavenumber, item 7). Near-surface suction
   `ρ·L·B·k_p·(H_s/4)²·exp(−2k_p·d_axis)` pulls the boat up (C_s = 1, *tuning*; VIIC in a
   10 m/s wind: 2.0 t at a 9 m axis depth, 0.06 t at 30 m).
-- `CrashDive` = ordered depth `CrashDepth` less 8.5 m (`vertical::crash_level`,
-  `CRASH_LEVEL_MARGIN`; stock VIIC 61.5 m) + telegraph flank, levelled off harder than a
-  normal depth (`CRASH_BRAKE_SHARE` 1.0 against 0.35), ends within 1 m of it *(tuning to
-  observed runs: a VIIC crash-diving from 10 kn stops at about 58-61 m for
-  the data's 70 m; model 61.5 m; whether the original reads the crash depth at another
-  point of the hull or ends the dive early is not known)*. While damage says a boat is sinking, physics leaves its depth and
+- `CrashDive` = ordered depth `CrashDepth` on the gauge's datum, the keel depth
+  (`vertical::crash_level`; stock 70 m in every boat, OAE and GWX 80 m; no shallower than
+  10 m below periscope depth, no deeper than `MaxDepth`) + telegraph flank. She slows as
+  she nears it and settles there, no early levelling (*observed*); the helmsman's
+  approach uses `CRASH_BRAKE_SHARE` 1.0 (0.35 for a normal depth), and the crash dive
+  ends within 1 m of it. Ordered from deeper than `CrashDepth` it does nothing. While damage says a boat is sinking, physics leaves its depth and
   attitude alone.

@@ -60,7 +60,8 @@ From periscope 50.8 s the camera is above the water. The surfaced boat at 10 kt 
   by 15 s), periscope depth (12–13 m) at about 20 s, then 1.0–1.2 m/s; the speed falls from
   10 to 6 kt within about 10 s of going under, then recovers to 7.
 - The crash dive had slowed to 1.0 m/s by 58 m; after the periscope-depth order it went on
-  to 65 m. Where a crash dive left alone levels off (data `CrashDepth` 70 m) is not observed.
+  to 65 m. A crash dive left alone settles at the data's `CrashDepth` (70 m) on the gauge
+  (the owner, 2026-12-13, `dive-sequence.md`).
 - **Periscope depth** is held at 13 m on the gauge (the data's `PeriscopeDepth` is 12 m),
   easing from about 22 m (0.6 m/s at 9 m to go).
 - **Dive (D)** does not stop by itself: still 1.2 m/s at 139 m (the data's `MaxDepth` is
@@ -74,7 +75,7 @@ From periscope 50.8 s the camera is above the water. The surfaced boat at 10 kt 
   view reads only 0–25 m, so a 40 m order cannot be clicked on it (try the large depth
   gauge, the map or a keyboard order).
 - Surfacing from 50 m and the final approach to the surface; the boat's posture surfacing.
-- Where a crash dive levels off; hull angles in a normal dive and near periscope depth.
+- Hull angles in a normal dive and near periscope depth.
 - Depth rate at other speeds (slow, standard) and stopped.
 
 ## OpenSH use

@@ -63,7 +63,10 @@ instances.
 Each tube's outer shutter and cap open and shut on the model with the simulation (game side,
 `opensh/src/world/doors.rs`; data: `notes/formats/dat/unit-assembly.md`, "Torpedo-tube doors").
 `opensh_assets::doors::tube_doors` finds each tube's two door nodes (the unit `.sim`'s
-`wpn_SubTorpedoSys.Tubes[]` names) and their keyframe tracks
+`wpn_SubTorpedoSys.Tubes[]` names, in the simulation's tube order: on the VIIC `…Door01_FRU`
+tube I starboard upper, `FLU` II port upper, `FRD` III starboard lower, `FLD` IV port lower,
+`B` V stern, `R` starboard and `L` port; a model without that list orders its door nodes bow
+first, upper before lower, starboard before port) and their keyframe tracks
 (`anim::node_tracks_from_scene`), the tube's mouth (the cap's middle) and axis (−Z bow, +Z
 stern). `DoorRig::of` takes each door's node subtree with its scene instances.
 

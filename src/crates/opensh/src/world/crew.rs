@@ -9,14 +9,17 @@
 //! simulation's men have no looks) with every socket filled, uploaded as their own scene,
 //! and each frame posed and appended to the world's draw list. They react to the cues
 //! [`cues`] derives from the simulation (the same cues drive the room's crew indoors); the
-//! loaders' firing cycle follows their gun's last shot.
+//! loaders' firing cycle follows their gun's last shot. Men the crew page sends up or down
+//! walk between the hatch area (the middle of the bridge seats) and their seats; lookouts
+//! turn to a contact the boat gains in their quarter; the eyes of a man the player looks
+//! at follow him.
 
 pub mod cues;
 
 use std::sync::Arc;
 
 use anyhow::Result;
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use opensh_assets::crew::{self, CrewCues, CrewFigure, CrewKit, CrewSet, CrewSocket, Station};
 use opensh_assets::{AssetCache, Model};
 use opensh_audio::speaker::SpeechPlayer;
@@ -24,7 +27,7 @@ use opensh_render::import::{CrewInstances, SceneImporter};
 use opensh_render::{DrawInstance, Renderer, UploadedScene};
 use opensh_sim::SimEvent;
 use opensh_sim::UnitId;
-use opensh_sim::crew::{Compartment, CrewView};
+use opensh_sim::crew::CrewView;
 use opensh_sim::snapshot::{Snapshot, UnitView};
 use opensh_vfs::Vfs;
 
@@ -107,7 +110,8 @@ pub struct CrewInput<'a> {
     pub pose: &'a UnitPose,
     /// Surfaced (bridge and guns manned only then).
     pub surfaced: bool,
-    /// The boat's crew (men per compartment); `None`: every post manned.
+    /// The boat's crew (men per compartment); `None`: the men of the cues
+    /// ([`CrewCues::men`]; none there: every post manned).
     pub crew: Option<&'a CrewView>,
     /// The gun mounts' lays.
     pub guns: Option<&'a GunAims>,
@@ -123,6 +127,30 @@ impl Crews {
             Some((p.id, u.position))
         });
         self.tracker.on_events(events, player);
+        // Contacts the boat gains, for the bridge watch: bearing from the bow.
+        let Some(p) = snap.player.as_ref() else {
+            return;
+        };
+        let Some(me) = snap.units.get(p.id.index()).filter(|u| u.id == p.id) else {
+            return;
+        };
+        for e in events {
+            if let opensh_sim::SimEventKind::ContactGained { observer, target } = e.kind
+                && observer == p.id
+                && let Some(t) = snap.units.get(target.index()).filter(|u| u.id == target)
+            {
+                let bearing = opensh_sim::ai::bearing_of(t.position - me.position);
+                self.tracker
+                    .on_contact(crate::periscope::relative_bearing(bearing, me.heading));
+            }
+        }
+    }
+
+    /// Takes the voice lines the figures' graphs said (`PlayPhrase`), with their stations.
+    pub fn take_phrases(&mut self) -> Vec<(Station, String)> {
+        self.boat
+            .as_mut()
+            .map_or_else(Vec::new, |b| b.crew.take_phrases())
     }
 
     /// The crew's cues for this frame (events since the last frame, the boat's state, who
@@ -299,59 +327,51 @@ impl Crews {
             }
             (Mat4::IDENTITY, None)
         };
+        let transform = pose_transform(input.pose, frame.origin);
+        let eye = frame.camera.position;
+        let rest = &b.sockets.rest;
+        // As many figures per compartment as it has men (in socket order); the bridge
+        // watch walks to and from its seats, gun crews turn with their gun and appear.
+        let manned = match input.crew {
+            Some(c) => b.crew.manned(&CrewCues {
+                men: cues::men(c),
+                ..CrewCues::default()
+            }),
+            None => b.crew.manned(&self.cues),
+        };
+        let seat = |f: &CrewFigure| -> Option<Vec3> {
+            (f.driver.is_none())
+                .then(|| rest.get(f.socket).map(|m| m.w_axis.truncate()))
+                .flatten()
+        };
+        b.crew.walk(input.dt, &manned, seat, None);
+        // A figure's socket now (boat → world, walking and the gun's turn).
+        let socket = |f: &CrewFigure| -> Option<Mat4> {
+            let r = *rest.get(f.socket)?;
+            let p = r.w_axis.truncate();
+            Some(transform * Mat4::from_translation(f.walk.position(p) - p) * turn(f).0 * r)
+        };
+        for f in &mut b.crew.figures {
+            let Some(m) = socket(f) else { continue };
+            let at = m.transform_point3(crew::figure_centre(f));
+            f.runner.camera = f.walk.shown() && opensh_render::interior::watched(&frame.camera, at);
+            f.eye_target = Some(m.inverse().transform_point3(eye));
+        }
         b.crew.update(self.time, &self.cues, |f| turn(f).1);
         // Events are seen by one update only.
         self.cues.orders.clear();
         self.cues.shock = None;
         self.cues.collision = false;
-        let transform = pose_transform(input.pose, frame.origin);
-        let eye = frame.camera.position;
-        let rest = &b.sockets.rest;
-        // As many figures per compartment as it has men (in socket order).
-        let shown = std::cell::Cell::new([0usize; 3]);
+        self.cues.contact = None;
         let place = |f: &CrewFigure| {
-            let k = match f.station {
-                Station::DeckGun => 1,
-                Station::Flak => 2,
-                _ => 0,
-            };
-            let mut counts = shown.get();
-            if counts[k] >= manned(input.crew, f.station) {
+            if !f.walk.shown() {
                 return None;
             }
-            counts[k] += 1;
-            shown.set(counts);
-            let world = transform * turn(f).0 * *rest.get(f.socket)?;
+            let world = socket(f)?;
             (world.w_axis.truncate().distance(eye) >= OWN_PLACE).then_some(world)
         };
         b.instances.update(&b.crew, place, &mut b.posed);
         b.instances.flush(&b.crew, renderer);
         out.extend_from_slice(&b.posed);
-    }
-}
-
-/// Men in the compartment of a station (all its posts when the crew is unknown).
-fn manned(crew: Option<&CrewView>, s: Station) -> usize {
-    let Some(crew) = crew else {
-        return usize::MAX;
-    };
-    let compartment = match s {
-        Station::DeckGun => Compartment::DeckGun,
-        Station::Flak => Compartment::Flak,
-        _ => Compartment::Bridge,
-    };
-    crew.compartments
-        .iter()
-        .find(|c| c.compartment == compartment)
-        .map_or(0, |c| c.crew.len())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unknown_crew_mans_every_post() {
-        assert_eq!(manned(None, Station::Lookout), usize::MAX);
     }
 }

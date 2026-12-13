@@ -22,6 +22,7 @@
 
 pub mod ballistics;
 pub mod data;
+pub mod fitted;
 pub mod manning;
 mod save;
 pub mod stock;

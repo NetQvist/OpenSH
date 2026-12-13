@@ -452,6 +452,12 @@ impl Interiors {
         }
     }
 
+    /// Takes the voice lines the shown room's crew said (`PlayPhrase`), with their stations.
+    pub fn take_crew_phrases(&mut self) -> Vec<(opensh_assets::crew::Station, String)> {
+        self.shown_mut()
+            .map_or_else(Vec::new, |l| l.view.take_crew_phrases())
+    }
+
     /// Prepares the frame: gauges, hull attitude, night; sets the renderer's interior mode
     /// and writes the crew's bodies and faces. `None` when no interior is shown.
     pub fn frame(

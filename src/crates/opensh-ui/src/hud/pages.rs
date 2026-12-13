@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use opensh_formats::menu::{ItemId, ItemKind};
 
-use super::model::{CrewModel, HudModel, LOOK_EMPTY, LOOK_HIGHLIGHT, PageCommand};
+use super::model::{CrewModel, HudModel, LOOK_EMPTY, LOOK_HIGHLIGHT, LOOK_WOUNDED, PageCommand};
 use super::{Hot, find};
 use crate::Ui;
 use crate::state::UiState;
@@ -360,6 +360,29 @@ const GUN_BOX_INSET: f32 = 8.0;
 /// colour, `CmdStatesColors`) and a dead man (ours).
 const SEAT_HIGHLIGHT: [u8; 4] = [0xFF, 0xEE, 0xAA, 0xFF];
 const SEAT_DEAD: [u8; 4] = [0xFF, 0x50, 0x50, 0xFF];
+
+/// The seat portraits (`Menu/Data/ofaces/Off0<a><b>_0`, 256 × 64): 32 × 40 cells, read from
+/// the pictures (Likely): 0 the man, +1 lit (light frame), 2 framed red (wounded), 4 all
+/// red (dead), 6 a blue frame (unused here).
+const SEAT_CELL_SIZE: (f32, f32) = (32.0 / 256.0, 40.0 / 64.0);
+const SEAT_CELL_WOUNDED: usize = 2;
+const SEAT_CELL_DEAD: usize = 4;
+
+/// The portrait strip of a man at sea: one of the data's twelve faces (`a` 1..3 the face,
+/// `b` 1..4: brown or blue jacket, without or with the peaked cap; read from the pictures).
+/// The simulation's men carry no looks, so the face follows the man's number and officers
+/// wear the cap (*our choice*).
+fn seat_portrait(man: usize, officer: bool) -> String {
+    let face = man % 3 + 1;
+    let kind = 1 + usize::from(officer) + 2 * ((man / 3) % 2);
+    format!("data/menu/data/ofaces/off0{face}{kind}_0.tga")
+}
+
+/// The crop of seat-portrait cell `cell` (fractions of the strip).
+fn seat_cell(cell: usize) -> [f32; 4] {
+    let (w, h) = SEAT_CELL_SIZE;
+    [cell as f32 * w, 0.0, w, h]
+}
 
 /// Whether a figure look is an officer's (the sheet's officer cells: 0, 1, 4, 5, 8, 9).
 fn is_officer(look: usize) -> bool {
@@ -1032,7 +1055,7 @@ impl Crew {
         }
     }
 
-    /// Shows the crew; `highlight` is the man under the pointer or being dragged
+    /// Shows the crew at sea; `highlight` is the man under the pointer or being dragged
     /// ((compartment, man) as [`Crew::man_at`] gives).
     pub fn update(
         &self,
@@ -1045,12 +1068,41 @@ impl Crew {
         let Some(crew) = model.crew.as_ref() else {
             return;
         };
-        for &h in self.hidden.iter().chain(&self.base_only) {
+        self.show(ui, state, crew, highlight, info, true);
+    }
+
+    /// The portrait seats shown for `crew`: (seat item, model compartment, man).
+    pub fn seats(&self, crew: &CrewModel) -> Vec<(ItemId, usize, usize)> {
+        self.slots(crew)
+            .into_iter()
+            .filter(|s| s.seat)
+            .filter_map(|s| Some((s.item, s.compartment, s.man?)))
+            .collect()
+    }
+
+    /// Shows `crew` on the page: at sea ([`Crew::update`]) the base's items are hidden and
+    /// the panel below the row describes compartment `info`; in base (the barracks,
+    /// `screens::career_desk`) the base's items stay and the panel is left alone.
+    pub fn show(
+        &self,
+        ui: &Ui,
+        state: &mut UiState,
+        crew: &CrewModel,
+        highlight: Option<(usize, usize)>,
+        info: Option<usize>,
+        at_sea: bool,
+    ) {
+        for &h in &self.hidden {
             state.set_visible(h, false);
+        }
+        if at_sea {
+            for &h in &self.base_only {
+                state.set_visible(h, false);
+            }
         }
         // The panel below the row: the title and description (strings 180.., in the
         // titles' order 245..) of the compartment last under the pointer.
-        if let Some((d, r)) = self.description {
+        if let Some((d, r)) = self.description.filter(|_| at_sea) {
             let shown = info.and_then(|k| {
                 self.compartments
                     .iter()
@@ -1089,12 +1141,33 @@ impl Crew {
         }
         for &s in self.compartments.iter().flat_map(|c| &c.seats) {
             state.set_tint(s, None);
+            if at_sea {
+                state.set_image(s, None);
+                state.set_image_crop(s, None);
+            }
         }
         for slot in self.slots(crew) {
             let m = &crew.compartments[slot.compartment];
+            if slot.seat && at_sea {
+                // At sea the man's portrait: a cell of the data's portrait strips, lit
+                // under the pointer, framed red when wounded, all red when dead.
+                let k = slot.man.unwrap_or(0);
+                let look = m.crew.get(k).copied().unwrap_or(LOOK_EMPTY);
+                let id = m.members.get(k).map_or(k, |&i| usize::from(i));
+                let cell = if m.dead.get(k).copied().unwrap_or(false) {
+                    SEAT_CELL_DEAD
+                } else if look < LOOK_EMPTY && look & LOOK_WOUNDED != 0 {
+                    SEAT_CELL_WOUNDED
+                } else {
+                    0
+                } + usize::from(highlight == Some((slot.compartment, k)));
+                state.set_image(slot.item, Some(seat_portrait(id, is_officer(look))));
+                state.set_image_crop(slot.item, Some(seat_cell(cell)));
+                continue;
+            }
             if slot.seat {
-                // The seat's silhouette stays (no portraits per man yet); the man under
-                // the pointer lights it, a dead one shows red.
+                // The seat's silhouette stays; the man under the pointer lights it, a dead
+                // one shows red.
                 let k = slot.man.unwrap_or(0);
                 let tint = if highlight == Some((slot.compartment, k)) {
                     Some(SEAT_HIGHLIGHT)

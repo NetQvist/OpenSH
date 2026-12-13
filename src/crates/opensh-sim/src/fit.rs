@@ -191,6 +191,41 @@ impl BoatFit {
     }
 }
 
+/// The fitted systems' factors on the player's boat ([`crate::SimState::boost`]): the
+/// diesel upgrade's `SpeedBoost` (`[EQUIP0]`) on the diesels' top speed and the batteries'
+/// `Energy` (`[EQUIP1]`) on the battery's capacity. The game reads them from the fit's items
+/// (`opensh_campaign::refit::Catalogue`); 1 = the class's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Boost {
+    /// Factor on the surfaced top speed on the diesels.
+    pub diesel_speed: f64,
+    /// Factor on the battery's capacity (the drain is divided by it).
+    pub battery: f64,
+}
+
+impl Boost {
+    /// No change.
+    pub const NONE: Boost = Boost {
+        diesel_speed: 1.0,
+        battery: 1.0,
+    };
+
+    /// A boost with both factors kept to positive finite values (else 1).
+    pub fn new(diesel_speed: f64, battery: f64) -> Boost {
+        let ok = |v: f64| if v.is_finite() && v > 0.0 { v } else { 1.0 };
+        Boost {
+            diesel_speed: ok(diesel_speed),
+            battery: ok(battery),
+        }
+    }
+}
+
+impl Default for Boost {
+    fn default() -> Self {
+        Boost::NONE
+    }
+}
+
 /// The `[SUBMARINE_AMMO<n>]` section of boat `(type, version)` (its `Type` and `Version`).
 pub fn ammo_section(basic: &Ini, boat: (usize, usize)) -> Option<&Section> {
     basic.sections.iter().find(|s| {

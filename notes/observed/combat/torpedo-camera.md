@@ -142,12 +142,13 @@ below and beside the bow on the port side:
 ### OpenSH (our note)
 
 Which side: the unit `.sim` lists the VIIC's bow tubes as `FRU`, `FLU`, `FRD`, `FLD` and
-the first door's node lies to starboard (+x) in the model, so tube I reads as the upper
-starboard tube (Likely). The agent's close camera saw nothing open beside the stem: if it
-was on the port side, tube I's doors were out of its view; the owner's screenshots show a
-door opening on "Opening tube 1!". Open: which side the owner's screenshots were taken
-from (the coordinator's brief says port), and so whether the original's tube I is the
-starboard tube as the data's list order reads.
+the first door's node lies to starboard (+x) in the model. Answered (the owner,
+2026-12-13): tube I is the bow starboard upper tube. The VIIC's `.sim` tube order maps to
+the door nodes `…Door01_FRU` (I, starboard upper), `FLU` (II, port upper), `FRD` (III,
+starboard lower), `FLD` (IV, port lower), `B` (V, stern); `R` is starboard (the same side
+as the `rudder_R` node), `L` port. Our doors follow the `.sim` order
+(`src/crates/opensh-assets/src/doors.rs`); a model without a `.sim` list orders its doors
+bow first, upper before lower, starboard before port, to match.
 
 The data's door motion (`notes/formats/dat/unit-assembly.md`, "Torpedo-tube doors") read against these:
 the bow shutter swings inward about a hinge at its forward edge by 16–20°, so its after

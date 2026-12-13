@@ -112,6 +112,8 @@ pub struct CueTracker {
     outcome: Option<AttackOutcome>,
     /// Time of each gun mount's last shot (the player's mounts).
     shots: HashMap<u8, f64>,
+    /// A contact sighted this frame (relative bearing, radians).
+    contact: Option<f32>,
 }
 
 impl CueTracker {
@@ -202,6 +204,14 @@ impl CueTracker {
         }
     }
 
+    /// A contact the boat gained, at `bearing` radians from the bow (clockwise), for the
+    /// bridge watch (`IsContactTarget`); the first of a frame counts.
+    pub fn on_contact(&mut self, bearing: f64) {
+        if bearing.is_finite() {
+            self.contact.get_or_insert(bearing as f32);
+        }
+    }
+
     /// Seconds since mount `mount`'s last shot (`None` before the first).
     pub fn since_shot(&self, mount: u8) -> Option<f32> {
         self.shots.get(&mount).map(|t| (self.time - t) as f32)
@@ -247,6 +257,12 @@ impl CueTracker {
                 .as_ref()
                 .and_then(|p| p.crew.as_ref())
                 .map_or_else(Vec::new, moods),
+            contact: self.contact.take(),
+            men: snap
+                .player
+                .as_ref()
+                .and_then(|p| p.crew.as_ref())
+                .map_or_else(Vec::new, men),
         }
     }
 
@@ -279,6 +295,24 @@ pub fn moods(crew: &opensh_sim::crew::CrewView) -> Vec<CompartmentMood> {
                 fatigue: (alive.iter().map(|m| m.fatigue).sum::<f64>() / n) as f32,
                 morale: (alive.iter().map(|m| m.morale).sum::<f64>() / n) as f32,
             })
+        })
+        .collect()
+}
+
+/// Living men per compartment (compartment id, count) from the simulation's crew view:
+/// how many posts of each compartment's figures are manned.
+pub fn men(crew: &opensh_sim::crew::CrewView) -> Vec<(i64, usize)> {
+    use opensh_sim::crew::Health;
+    crew.compartments
+        .iter()
+        .map(|c| {
+            let alive = c
+                .crew
+                .iter()
+                .filter_map(|&i| crew.members.get(usize::from(i)))
+                .filter(|m| m.health != Health::Dead)
+                .count();
+            (c.compartment.id() as i64, alive)
         })
         .collect()
 }
@@ -477,6 +511,7 @@ mod tests {
             away: Vec::new(),
         };
         let m = moods(&crew);
+        assert_eq!(men(&crew), [(2, 2), (1, 0)]);
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].compartment, 2);
         assert!((m[0].fatigue - 0.4).abs() < 1e-6);

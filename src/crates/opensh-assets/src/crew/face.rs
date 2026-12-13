@@ -166,6 +166,8 @@ pub struct FaceRig {
     speech: HashMap<String, BodyMorph>,
     /// Blink timing.
     pub blink: Blink,
+    /// The eyes (`EyeBall` controllers).
+    pub eyes: Vec<super::eyes::EyeBall>,
 }
 
 impl FaceRig {
@@ -231,6 +233,7 @@ impl FaceRig {
             expressions: HashMap::new(),
             speech: HashMap::new(),
             blink,
+            eyes: super::eyes::EyeBall::of_scene(&scene),
         };
         for name in &expressions_names {
             let Some(m) = rig.morph(vfs, cache, name) else {
@@ -587,6 +590,7 @@ mod tests {
             expressions: HashMap::new(),
             speech: HashMap::new(),
             blink: Blink::default(),
+            eyes: Vec::new(),
         };
         rig.expressions.insert(
             "expressionangry".into(),

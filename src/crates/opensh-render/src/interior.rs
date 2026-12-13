@@ -334,6 +334,12 @@ impl InteriorView {
         self.crew_instances.flush(&self.crew, renderer)
     }
 
+    /// Takes the voice lines the crew's graphs said (`PlayPhrase`: the planesman's cheer),
+    /// with their stations.
+    pub fn take_crew_phrases(&mut self) -> Vec<(opensh_assets::crew::Station, String)> {
+        self.crew.take_phrases()
+    }
+
     /// Sets the crew's running time (seconds; `prepare` advances it by `dt`).
     pub fn set_crew_time(&mut self, seconds: f64) {
         self.crew_time = seconds;
@@ -435,26 +441,41 @@ impl InteriorView {
         if input.dt.is_finite() {
             self.crew_time += f64::from(input.dt.max(0.0));
         }
-        // `Camera on`: the eye looks at the man from close by.
+        // The men the crew page has in the room walk to and from their seats.
         let nodes = self.pose.world();
+        let seat = |f: &CrewFigure| nodes.get(f.node).copied().unwrap_or(Mat4::IDENTITY);
+        let manned = self.crew.manned(&self.crew_cues);
+        self.crew.walk(
+            f64::from(input.dt),
+            &manned,
+            |f| Some(seat(f).w_axis.truncate()),
+            None,
+        );
+        // `Camera on`: the eye looks at the man from close by; his eyes follow it.
         for f in &mut self.crew.figures {
-            let socket = world * nodes.get(f.node).copied().unwrap_or(Mat4::IDENTITY);
+            let at_seat = seat(f);
+            let p = at_seat.w_axis.truncate();
+            let socket = world * Mat4::from_translation(f.walk.position(p) - p) * at_seat;
             let at = socket.transform_point3(opensh_assets::crew::figure_centre(f));
-            f.runner.camera = watched(eye, at);
+            f.runner.camera = f.walk.shown() && watched(eye, at);
+            f.eye_target = Some(socket.inverse().transform_point3(eye.position));
         }
         self.crew.update(self.crew_time, &self.crew_cues, |_| None);
-        // Orders and shocks are events: seen by one update only.
+        // Orders, shocks and sightings are events: seen by one update only.
         self.crew_cues.orders.clear();
         self.crew_cues.shock = None;
         self.crew_cues.collision = false;
+        self.crew_cues.contact = None;
         let camera = self.eye(input.camera).map(|e| e.camera);
         let hidden = &self.interior.hidden;
-        let nodes = self.pose.world();
         let place = |f: &CrewFigure| {
-            let hide = hidden
-                .iter()
-                .any(|(n, cams)| *n == f.node && camera.is_some_and(|c| cams.contains(&c)));
-            (!hide).then(|| world * nodes.get(f.node).copied().unwrap_or(Mat4::IDENTITY))
+            let hide = !f.walk.shown()
+                || hidden
+                    .iter()
+                    .any(|(n, cams)| *n == f.node && camera.is_some_and(|c| cams.contains(&c)));
+            let at_seat = seat(f);
+            let p = at_seat.w_axis.truncate();
+            (!hide).then(|| world * Mat4::from_translation(f.walk.position(p) - p) * at_seat)
         };
         self.crew_instances.update(&self.crew, place, instances);
     }

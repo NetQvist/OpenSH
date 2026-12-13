@@ -929,6 +929,8 @@ struct Hurt {
     /// The sea's significant height (m) and peak wavenumber (1/m), for the suction near
     /// the surface.
     sea: (f64, f64),
+    /// The fitted systems' factors (`fit::Boost`; the player's boat only).
+    boost: crate::fit::Boost,
 }
 
 impl Hurt {
@@ -982,6 +984,11 @@ impl Hurt {
                 )
             } else {
                 (0.0, 0.0)
+            },
+            boost: if state.units[id.index()].player {
+                state.boost
+            } else {
+                crate::fit::Boost::NONE
             },
         }
     }
@@ -1112,6 +1119,10 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         dynamics.max_speed = 0.0;
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
+    // A diesel upgrade (`SpeedBoost`) raises the diesels' top speed, not the snorkel's.
+    if on_diesels && !on_motors && !row.snorkelling {
+        dynamics.max_speed *= hurt.boost.diesel_speed;
+    }
     dynamics.astern = Machinery::Submarine.astern_factor();
     if on_diesels && !on_motors {
         dynamics.bollard = h.surfaced_bollard;
@@ -1151,7 +1162,7 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         (row.helm.telegraph, row.helm.ordered_speed) = ordered;
     }
     row.diesels = (on_diesels && !on_motors) || row.snorkelling;
-    step_battery(p, row, row.diesels, hurt.battery_drain);
+    step_battery(p, row, row.diesels, hurt.battery_drain, hurt.boost.battery);
     // The screws' wash over the rudder and the stern planes (the owner, 2026-12-12).
     let wash = model::wash_speed(row.throttle, dynamics.max_speed);
     let handling = h.turning(ship.max_rudder, body.speed, wash);
@@ -1513,15 +1524,16 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     // sets alike; the bow planes only once rigged out), held while the order waits; the
     // planes turn at their own rates and the path follows what they set.
     let share = |want: f64, limit: f64| if limit > 0.0 { want / limit } else { 0.0 };
-    // A crash dive holds the planes at full dive until the helmsman starts to take the
-    // angle off before the depth (the owner, 2026-12-13, screenshots: hard over at 12 and
-    // 41 m, straight only in the last few metres).
+    // A crash dive holds the planes at full dive, easing them back to level about 10 m
+    // above the target while she keeps sinking to it (the owner, 2026-12-13, screenshots:
+    // hard over at 12 and 41 m, nearly level at 57 m, straight at 60 m; she settles at
+    // `CrashDepth`, 70 m; [`v::crash_plane_share`]).
     let cruising = wanted <= 1e-6 - (body.speed.abs() * v::PATH_CAP.sin()).min(v::MAX_DEPTH_RATE);
     if row.crash && cruising {
         row.crash_hold = true;
     }
-    let command = if row.crash && cruising {
-        -MAX_PLANE_ANGLE
+    let command = if row.crash {
+        -MAX_PLANE_ANGLE * v::crash_plane_share(row.helm.ordered_depth, keel)
     } else {
         MAX_PLANE_ANGLE
             * if wanted_pitch >= 0.0 {
@@ -1548,13 +1560,14 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     if row.crash_hold {
         // Hard over, she still goes down no faster than the observed crash dives (about
         // 1.2 m/s; `vertical::MAX_DEPTH_RATE`): the flooded tanks already carry her; and
-        // as the planes come back after it she answers the helmsman at once.
+        // as the planes come back she answers the helmsman, easing in to the crash depth,
+        // until the crash dive ends there.
         path_target = if row.crash && cruising {
             path_target.max(wanted_pitch)
         } else {
             wanted_pitch
         };
-        if !(row.crash && cruising) && (row.planes[1] - command).abs() < 1f64.to_radians() {
+        if !row.crash && (row.planes[1] - command).abs() < 1f64.to_radians() {
             row.crash_hold = false;
         }
     }
@@ -1693,13 +1706,16 @@ fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder {
 /// (`Ranges.Submerged`) reproduced exactly; charges while the diesels run (surfaced or on
 /// the snorkel) with a tapering finish. One diesel charges while the other drives, so the
 /// charge does not depend on the speed and charging does not slow the boat (the owner,
-/// 2026-12-12; [`model::battery_drain`], [`model::battery_charge`]).
-fn step_battery(p: &SubmarineParams, row: &mut Row, diesels: bool, drain: bool) {
+/// 2026-12-12; [`model::battery_drain`], [`model::battery_charge`]). A larger battery
+/// (`capacity`, the fitted batteries' `Energy`) drains that much slower; its charge rate
+/// is the same fraction per second (*ours*: the data gives no charge rule for it).
+fn step_battery(p: &SubmarineParams, row: &mut Row, diesels: bool, drain: bool, capacity: f64) {
     if diesels {
         row.battery = (row.battery + DT * model::battery_charge(row.battery)).min(1.0);
     } else if drain {
         let motors = row.throttle.abs() * p.electric.max_speed;
-        let rate = model::battery_drain(&p.range_submerged, p.electric.max_speed, motors);
+        let rate = model::battery_drain(&p.range_submerged, p.electric.max_speed, motors)
+            / capacity.max(1e-3);
         row.battery = (row.battery - rate * DT).max(0.0);
     }
 }

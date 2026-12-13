@@ -27,15 +27,17 @@
 //! - **Faces** ([`face`]) and **lip-sync** ([`lips`]): expression and mouth morphs of the
 //!   head, blinking, the mouth from the voice line's lip-sync keys.
 
+pub mod eyes;
 pub mod face;
 pub mod graph;
 pub mod lips;
 pub mod ranks;
+pub mod walk;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use opensh_formats::controllers::{self, ControllerBody, MorphFrames, Value};
 use opensh_formats::ini::{Ini, Section};
 use opensh_formats::scene::{Controller, Mesh};
@@ -44,9 +46,10 @@ use opensh_vfs::Vfs;
 pub use face::{FaceRig, FaceState};
 pub use graph::{
     AttackOutcome, BoatState, CompartmentMood, CrewCues, CrewOrder, GraphRunner, Speaking,
-    StateGraph, Sweep,
+    StateGraph, Sweep, Watch,
 };
 pub use lips::MouthPose;
+pub use walk::Walk;
 
 use crate::AssetError;
 use crate::anim::{Clip, ClipBinding, Driver, Pose, Wrap, binding_key};
@@ -90,6 +93,13 @@ pub const SWEEP_HALF_DEGREES: f32 = 45.0;
 /// Turn rate back to the socket's heading (`RotateToRest`; degrees per second, *our
 /// choice*).
 pub const REST_TURN_DEGREES: f32 = 30.0;
+/// Most voice lines a figure keeps until they are taken ([`CrewFigure::take_said`]).
+const MAX_SAID: usize = 4;
+/// Turn rate to a sighted contact (`RotateToTarget`; degrees per second, *our choice*).
+pub const TARGET_TURN_DEGREES: f32 = 60.0;
+/// Half-width of a lookout's sector for `IsContactTarget` (degrees; *our reading*: the
+/// four lookouts each watch their quarter).
+pub const LOOKOUT_SECTOR_HALF_DEGREES: f32 = 45.0;
 /// How much slower a worn-out man plays his clips (fraction of the pace lost at full
 /// fatigue; *guess*, the owner 2026-12-13: the men show their fatigue).
 pub const TIRED_PACE: f64 = 0.2;
@@ -342,6 +352,34 @@ impl Station {
     /// `notes/observed/presentation/interior.md`).
     pub fn headset(self) -> bool {
         matches!(self, Station::Radio | Station::Sonar)
+    }
+
+    /// The sector a bridge figure watches (`IsContactTarget`): a lookout his quarter, named
+    /// by his socket (`POS_NE` …; *our reading*: N the bow, E starboard), the watch officer
+    /// all round from the bow.
+    pub fn watch(self, socket_name: &str) -> Option<Watch> {
+        use std::f32::consts::PI;
+        match self {
+            Station::WatchOfficer => Some(Watch {
+                centre: 0.0,
+                half: PI,
+            }),
+            Station::Lookout => {
+                let n = socket_name.trim().to_ascii_lowercase();
+                let centre = match n.rsplit('_').next()? {
+                    "ne" => 45f32,
+                    "se" => 135.0,
+                    "sw" => 225.0,
+                    "nw" => 315.0,
+                    _ => return None,
+                };
+                Some(Watch {
+                    centre: centre.to_radians(),
+                    half: LOOKOUT_SECTOR_HALF_DEGREES.to_radians(),
+                })
+            }
+            _ => None,
+        }
     }
 
     /// Order in which officers of a compartment take the stations (*our choice*: roster
@@ -914,6 +952,8 @@ pub struct FigureModel {
     pub head: Option<usize>,
     /// The head's face morphs.
     pub face: Option<Arc<FaceRig>>,
+    /// The eye nodes (index into `model.nodes`) and their limits.
+    pub eyes: Vec<(usize, eyes::EyeBall)>,
     /// Figure model space → socket space: the inverse of the root dummy's own transform,
     /// which the socket replaces when the figure is placed (as mounted equipment's root,
     /// `notes/formats/dat/unit-assembly.md`, "Assembling a unit").
@@ -979,6 +1019,15 @@ pub struct CrewFigure {
     current: Option<(usize, usize)>,
     /// Between baked frames: the next frame of the clip and its weight.
     between: Option<(usize, f32)>,
+    /// The player's eye in socket space, set by the host before each update (the eyes
+    /// follow it when the graph says `EyeballSetTarget CrtCamera`).
+    pub eye_target: Option<Vec3>,
+    /// The eyes' turn now (x: left, y: up; radians).
+    gaze: Vec2,
+    /// Voice lines the graph said since they were last taken (`PlayPhrase`).
+    said: Vec<String>,
+    /// Coming to or leaving the seat ([`walk`]).
+    pub walk: Walk,
 }
 
 impl CrewFigure {
@@ -1064,6 +1113,7 @@ impl CrewFigure {
         };
         self.sweep(dt as f32);
         self.pose_at(at);
+        self.aim_eyes(dt as f32);
         if let Some(face) = &self.figure.face {
             let speaking = cues.speaking(self.station);
             let mood = cues.mood(self.station.compartment());
@@ -1126,7 +1176,11 @@ impl CrewFigure {
     /// Runs the graph once; starts or queues the clips it asks for. True if a clip was
     /// started or queued.
     fn react(&mut self, graph: &StateGraph, cues: &CrewCues, idle: bool) -> bool {
-        let out = self.runner.update(graph, cues, self.station, idle);
+        let mut out = self.runner.update(graph, cues, self.station, idle);
+        self.said.append(&mut out.phrases);
+        // Nobody takes them in some hosts (the museum): keep the latest few.
+        let over = self.said.len().saturating_sub(MAX_SAID);
+        self.said.drain(..over);
         let found: Vec<usize> = out
             .clips
             .iter()
@@ -1186,6 +1240,13 @@ impl CrewFigure {
                 let step = REST_TURN_DEGREES.to_radians() * dt;
                 self.yaw -= self.yaw.clamp(-step, step);
             }
+            Sweep::Target(offset) => {
+                // Positive yaw turns to the left (port), the bearing runs clockwise (*our
+                // reading* of the socket frame).
+                let want = (-offset).clamp(-half, half);
+                let step = TARGET_TURN_DEGREES.to_radians() * dt;
+                self.yaw += (want - self.yaw).clamp(-step, step);
+            }
             Sweep::Hold => {}
         }
     }
@@ -1213,6 +1274,71 @@ impl CrewFigure {
             }
         }
         self.pose.compose(model);
+    }
+
+    /// Turns the eye nodes to [`CrewFigure::eye_target`] while the graph has the eyes on
+    /// the player (back to straight ahead otherwise), within the head's `EyeBall` limits
+    /// and at its speed. Straight ahead is the head's forward: from the eye's parent node
+    /// to the eye, level (*our reading*).
+    fn aim_eyes(&mut self, dt: f32) {
+        let Some((first, eye)) = self.figure.eyes.first() else {
+            return;
+        };
+        let model = &self.figure.model;
+        let world = self.pose.world();
+        let (Some(at), Some(parent)) = (
+            world.get(*first).copied(),
+            model.nodes[*first]
+                .parent
+                .and_then(|p| world.get(p).copied()),
+        ) else {
+            return;
+        };
+        // Socket space → figure model space (up is −Z in socket space).
+        let to_model = (Mat4::from_rotation_z(-self.yaw) * self.figure.base).inverse();
+        let Some(up) = to_model.transform_vector3(Vec3::NEG_Z).try_normalize() else {
+            return;
+        };
+        let p = at.w_axis.truncate();
+        let ahead = p - parent.w_axis.truncate();
+        let Some(forward) = (ahead - up * ahead.dot(up)).try_normalize() else {
+            return;
+        };
+        let want = match self.eye_target {
+            Some(t) if self.runner.eyes_on_camera => {
+                gaze_or_ahead(p, forward, up, to_model.transform_point3(t), eye)
+            }
+            _ => Vec2::ZERO,
+        };
+        let step = eye.rate() * dt.max(0.0);
+        let d = want - self.gaze;
+        self.gaze += if d.length() > step && step.is_finite() {
+            d.normalize_or_zero() * step
+        } else {
+            d
+        };
+        if self.gaze.length_squared() < 1e-8 {
+            return;
+        }
+        let eyes: Vec<usize> = self.figure.eyes.iter().map(|(n, _)| *n).collect();
+        for n in eyes {
+            let (Some(w), Some(pw)) = (
+                self.pose.world().get(n).copied(),
+                model.nodes[n]
+                    .parent
+                    .and_then(|q| self.pose.world().get(q).copied()),
+            ) else {
+                continue;
+            };
+            let turned = eyes::turned(w, forward, up, self.gaze);
+            self.pose.set_local(n, pw.inverse() * turned);
+        }
+        self.pose.compose(model);
+    }
+
+    /// Takes the voice lines the graph said since the last call (`PlayPhrase`).
+    pub fn take_said(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.said)
     }
 
     /// The body pose now: (clip, baked frame), and during a cross-fade the pose it
@@ -1256,6 +1382,14 @@ impl CrewFigure {
         self.pose
             .part_transforms(&self.figure.model)
             .map(move |m| base * m)
+    }
+}
+
+/// The gaze at a target within the eye's limits; ahead when the target is behind him.
+fn gaze_or_ahead(eye_at: Vec3, forward: Vec3, up: Vec3, target: Vec3, eye: &eyes::EyeBall) -> Vec2 {
+    match eyes::gaze_to(eye_at, forward, up, target) {
+        Some(g) if g.x.abs() < std::f32::consts::FRAC_PI_2 => eye.clamp(g),
+        _ => Vec2::ZERO,
     }
 }
 
@@ -1338,6 +1472,54 @@ impl CrewSet {
             let v = values(f);
             f.update(time, cues, v);
         }
+    }
+
+    /// Which figures are manned with the living men per compartment of `cues`
+    /// ([`CrewCues::men`]): in figure order, as many per compartment as it has men.
+    pub fn manned(&self, cues: &CrewCues) -> Vec<bool> {
+        let mut used: HashMap<i64, usize> = HashMap::new();
+        self.figures
+            .iter()
+            .map(|f| {
+                let c = f.station.compartment();
+                let n = used.entry(c).or_insert(0);
+                *n += 1;
+                cues.men(c).is_none_or(|men| *n <= men)
+            })
+            .collect()
+    }
+
+    /// Walks the figures to and from their seats ([`walk::step`]): `wanted` per figure
+    /// (e.g. [`CrewSet::manned`]), `seat` its seat in host space (`None`: no walking, e.g.
+    /// gun crews), `entry` where men come from (`None`: the middle of the seats).
+    pub fn walk(
+        &mut self,
+        dt: f64,
+        wanted: &[bool],
+        seat: impl Fn(&CrewFigure) -> Option<Vec3>,
+        entry: Option<Vec3>,
+    ) {
+        let seats: Vec<Option<Vec3>> = self.figures.iter().map(&seat).collect();
+        let entry = entry.unwrap_or_else(|| {
+            let placed: Vec<Vec3> = seats.iter().flatten().copied().collect();
+            placed.iter().sum::<Vec3>() / placed.len().max(1) as f32
+        });
+        let mut walks: Vec<Walk> = self.figures.iter().map(|f| f.walk).collect();
+        walk::step(&mut walks, wanted, &seats, entry, dt as f32);
+        for (f, w) in self.figures.iter_mut().zip(walks) {
+            f.walk = w;
+        }
+    }
+
+    /// Takes the voice lines the figures' graphs said (`PlayPhrase`), with their stations.
+    pub fn take_phrases(&mut self) -> Vec<(Station, String)> {
+        self.figures
+            .iter_mut()
+            .flat_map(|f| {
+                let s = f.station;
+                f.take_said().into_iter().map(move |p| (s, p))
+            })
+            .collect()
     }
 
     /// Distinct figure models (by identity).
@@ -1554,6 +1736,19 @@ impl CrewKit {
         if let Some(head) = parts.head(&look) {
             figure.0.face = self.faces.rig(vfs, cache, head);
         }
+        if let Some(face) = &figure.0.face {
+            let nodes = &figure.0.model.nodes;
+            figure.0.eyes = face
+                .eyes
+                .iter()
+                .filter_map(|e| {
+                    let n = nodes
+                        .iter()
+                        .position(|n| binding_key(&n.name).eq_ignore_ascii_case(&e.node))?;
+                    Some((n, e.clone()))
+                })
+                .collect();
+        }
         self.rank_patches(vfs, &parts, &mut figure.0, &look);
         let f = Arc::new(figure.0);
         self.figures.insert((look, gear), f.clone());
@@ -1751,6 +1946,8 @@ impl CrewKit {
             .as_ref()
             .is_some_and(|(c, _)| c.to_ascii_lowercase().ends_with("_fire"));
         let pose = Pose::new(&figure.model);
+        let mut runner = GraphRunner::new(index as u64 + 1);
+        runner.watch = socket.station.watch(&socket.name);
         Ok(CrewFigure {
             socket: index,
             node: socket.node,
@@ -1762,7 +1959,7 @@ impl CrewKit {
             fire,
             phase: index as f64 * 1.7,
             graph,
-            runner: GraphRunner::new(index as u64 + 1),
+            runner,
             idle,
             playing: None,
             clip_time: 0.0,
@@ -1775,6 +1972,10 @@ impl CrewKit {
             pose,
             current: None,
             between: None,
+            eye_target: None,
+            gaze: Vec2::ZERO,
+            said: Vec::new(),
+            walk: Walk::Unset,
         })
     }
 }
@@ -1902,6 +2103,7 @@ fn build_figure(
             body,
             head: head_part,
             face: None,
+            eyes: Vec::new(),
             base,
         },
         sources,
@@ -2069,6 +2271,7 @@ mod tests {
             body: None,
             head: None,
             face: None,
+            eyes: Vec::new(),
             base: Mat4::IDENTITY,
         });
         let clips: Vec<(Arc<BakedClip>, ClipBinding)> = [baked("idle", 1.0), baked("dive", 0.5)]
@@ -2118,6 +2321,10 @@ mod tests {
             pose,
             current: None,
             between: None,
+            eye_target: None,
+            gaze: Vec2::ZERO,
+            said: Vec::new(),
+            walk: Walk::Unset,
         }
     }
 

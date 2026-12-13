@@ -60,6 +60,12 @@ Camera definition: `AngularAngle` (50.75..95), `ClipDistance`, `FarDistance` (20
 | `RightLeftLimit` | f32 | 0,18 |
 | `TargetToTarget` | f32 | 0,0.4 |
 
+On the crew heads (read 2026-12-13 from the bytes of every `data/Crew/Head/*/*/*.dat`, stock /
+OAE / GWX alike): 16 controllers, one on each eye node (`<OFF_Eye01_L>`, `<OFF_Eye01_R>`,
+the same in the other heads), all with `UpLimit` 7, `DownLimit` 7, `RightLeftLimit` 18 and
+`TargetToTarget` 0.4. Our reading (Likely): degrees the eye turns from straight ahead, and
+the seconds it takes from one target to another. OpenSH: `opensh-assets::crew::eyes`.
+
 #### `Optical`
 
 `MinZoom`, `MaxZoom`, `ZoomLevels` (list of f32).

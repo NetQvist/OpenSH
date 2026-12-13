@@ -19,12 +19,13 @@ precedence, several tolerances were widened): ahead flank from rest surfaced in 
 from 41.5 s; the telegraph answered between 2.2 and 3.2 s); ahead flank from 1 kt in a seaway
 within 1.02 kt to 16.5 s and 1.20 kt to 243 s (tolerance 1.5; the test gives a head sea of
 11.2 m/s wind in which the guessed wave speed loss leaves 15.2 kt, the observed mean 15.1); rudder hard to port and back within 1.1° (the series shifted by the observed 4 s helm delay);
-surfacing from periscope depth stopped within 2.4 m (tolerance 2.5); crash dive from 10 kt within 3.2 m (3.5); periscope depth from 58 m after it 6.8 m off (5; *open*: ours turns at
-61 m and rises about 5 s early, the observed boat at 65 m; the observed crash dive stops at
-58-61 m); dive from periscope
+surfacing from periscope depth stopped within 2.4 m (tolerance 2.5); crash dive from 10 kt 3.9 m off (3.5; *open*: ours about 3-4 m ahead from 36 s on); periscope depth from 58 m after it 8.4 m off (5; *open*: ours
+reaches 58 m about 4 s later, turns at 65 m as the observed boat does, then rises about
+1.2 m/s faster); a crash dive left alone settles at `CrashDepth` (stock VIIC 70.00 m,
+deepest 70.02 m; test `crash_dive_levels_off_at_crash_depth`); dive from periscope
 depth within 3.7 m (4.5); dive from 13 m at flank and hold at 139 m within 0.04 m;
 surfacing from 145 m within 2.4 m (turns at 158-160 m, rises at 1.2 m/s). playtest of OpenSH (test `crash_dive_and_periscope_return_angles`): crash dive
-from 17 kt surfaced, periscope depth after 19 s, 12° down, caught at 60 m (61.5 m: the
+from 17 kt surfaced, periscope depth after 19 s, 12° down, caught at 60 m (60.4 m: the
 planes' delay), then 60 m to periscope depth in 64 s at 12.5° up, the angle eased to under
 4° 2 m from the depth, 0.4 m above at most, no broach; the hull never changes faster than
 2°/s. Real data (`real_submarine_dive_angles`, stock/OAE/GWX IIA, VIIC, IXC, XXI, from flank):

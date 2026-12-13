@@ -92,8 +92,15 @@ full dive the whole way down and ease to neutral only in the last few metres.
 ## The crash dive's target (the owner, 2026-12-13)
 `CrashDepth` in the boat's `.cfg` (stock 70 m, OAE and GWX 80 m) is the crash dive's
 target: she heads down to it and levels off there. The game does not start a crash dive
-when she is already deeper. (Against the earlier observations of a stock VIIC levelling at
-58–61 m on the gauge, `diving.md`, `handling-response.md`: open.)
+when she is already deeper.
+
+Answered (the owner, 2026-12-13): a stock crash dive goes all the way to the ordered
+`CrashDepth` (70 m in every stock boat's `.cfg`) and settles there on the depth gauge, which
+reads the keel depth. She slows as she nears it and does not stop short; the planes come
+back towards straight from about 60 m (the screenshots above) while she keeps sinking to
+70 m. A crash dive ordered from deeper than `CrashDepth` does nothing. The earlier readings
+of 58–61 m (`diving.md`, `handling-response.md`) were runs stopped or overridden before she
+got there.
 
 ## Periscope depth settle (an agent playing the original stock game, 2026-12-13)
 `periscope-raise.md`: after P a stock VIIC settled with the keel at about 11.3–11.6 m

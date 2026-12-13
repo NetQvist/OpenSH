@@ -165,6 +165,26 @@ pub fn career_crew(
     Crew::new(rules, layout, roster)
 }
 
+/// The fit's speed and energy factors: the supercharger slot's `SpeedBoost` and the mean
+/// `Energy` of the fitted battery slots (fore and aft; *ours*: the data gives each battery
+/// item one factor and does not say how two combine), from the dockyard catalogue.
+pub fn boost(data: &CareerData, fit: &BoatFit) -> opensh_sim::fit::Boost {
+    let item = |s: Slot| fit.get(s).and_then(|id| data.catalogue.equip(id));
+    let speed = item(Slot::SuperCharger)
+        .and_then(|o| o.speed_boost)
+        .unwrap_or(1.0);
+    let energies: Vec<f64> = [Slot::Batteries, Slot::AftBatteries]
+        .into_iter()
+        .filter_map(|s| item(s).and_then(|o| o.energy))
+        .collect();
+    let energy = if energies.is_empty() {
+        1.0
+    } else {
+        energies.iter().sum::<f64>() / energies.len() as f64
+    };
+    opensh_sim::fit::Boost::new(speed, energy)
+}
+
 /// The radar, warning receiver and decoys of a fit, by the sensors' set names.
 pub fn electronics(table: &EquipmentTable, boat: (usize, usize), fit: &BoatFit) -> ElectronicsFit {
     let name = |cat: Category, slot: Slot| {
@@ -205,6 +225,14 @@ pub fn equip_player(vfs: &Vfs, data: &CareerData, state: &mut SimState, outfit: 
         );
         library::fit_unit(state, player, &lib, &e);
     }
+    // The career's tower and guns replace the class's (`guns::fitted`); the diesel and
+    // battery upgrades' factors go on the boat.
+    let mounts = opensh_sim::guns::fitted::fit_player(state, player, &data.basic, &outfit.fit);
+    state.boost = boost(data, &outfit.fit);
+    tracing::info!(
+        "career: {mounts} gun mounts from the fit, boost {:?}",
+        state.boost
+    );
     if !outfit.men.is_empty() {
         let class = state.class_of(player).name.clone();
         let immunity = state.tuning.crew.fatigue_immunity;

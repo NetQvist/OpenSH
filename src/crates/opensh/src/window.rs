@@ -2338,6 +2338,14 @@ impl Game {
             sound.as_deref().map(GameAudio::speech_player),
         );
         self.interiors.set_crew_cues(crew_cues);
+        // The crowd lines the crew's graphs said last frame (`PlayPhrase`: the cheer).
+        let mut phrases = self.crews.take_phrases();
+        phrases.extend(self.interiors.take_crew_phrases());
+        if !phrases.is_empty()
+            && let Some(s) = sound.as_deref_mut()
+        {
+            s.say_crowd(&phrases);
+        }
         // The sea at the shown time: the worker's grids asked ahead, blended (`sea.rs`).
         if self
             .sea
