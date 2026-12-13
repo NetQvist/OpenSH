@@ -90,7 +90,7 @@ data; patch behaviour has no data and lives in the profile.
 |---|---|---|---|
 | Random weather at campaign start; no week-long storms or calms; wind at most 15 m/s | campaign files; the pack's `hsie.ini` (data) `Val22`/`Val23`: fog at most 1 weather interval, a storm at most 3 (the patch's defaults 3 / 5) | partial (`opensh_sim::weather`: the limits cut fog and storms, wind at most 15 m/s; the campaign start takes the campaign layer's weather, not a random one) | S, D |
 | Snorkel limits by wind: 0–5 m/s a third of speed, 6–10 slow, 11+ impossible | the pack's `hsie.ini` (data) `Val20`/`Val21`: above 10 m/s at most slow, above 13 m/s impossible (the patch's defaults 7 / 10) | done from the data: `Tuning::snorkel_wind` (above the first, at most Ahead Slow while snorkelling; above the second no snorkel); the documents' "a third of speed" below 6 m/s is not in the file and not modelled | S, D |
-| Deck gun only up to 7 m/s of wind and not in rain | boat `.cfg` `StormConditions` (OAE 7-13 m/s by boat) | partly (wind from the boat's `StormConditions`; rain not simulated) | S |
+| Deck gun only up to 7 m/s of wind and not in rain | boat `.cfg` `StormConditions` (OAE 7-13 m/s by boat) | yes (wind and rain from the boat's `StormConditions`; rain 0.1 stops the gun, the owner, 2026-12-13) | S |
 
 ## Campaign economy and renown
 | Behaviour | Data | OpenSH | Conf. |
