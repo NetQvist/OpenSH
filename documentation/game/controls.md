@@ -50,7 +50,7 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | F2 / F3 / F4 | command room (the boat's interior, camera 3) / attack periscope / bridge view (surfaced only, see "Deck stations" below) | yes |
 | Shift+F2 | the command room's second spot at the periscope column (camera 4; else the conning tower) | yes (observed in the original stock game) |
 | F9 | radio room (camera 8) | yes |
-| Mouse drag / wheel in a room | look round inside the eye point's limits / zoom | yes |
+| Mouse drag / wheel / Tab in a room | look round inside the eye point's limits / zoom (no move) / zoom steps 1, 1.75, 3× | yes (the owner, 2026-12-13) |
 | F12 | free camera (below) | yes |
 | `O` / `U` / `B` | observation periscope / UZO / bridge binoculars (UZO and binoculars surfaced only) | yes |
 | Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |

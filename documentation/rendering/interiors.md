@@ -33,8 +33,9 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
 - Hull: the room turns about the eye with roll (positive heels to starboard) and pitch
   (positive bow up); `InteriorCamera::hull_follow` (0.3) is how much the head follows, so
   the room sways on screen. Hanging items swing as damped pendulums towards gravity.
-- Eyes: `Interior::eyes` with the library camera's field of view (75° read as horizontal at
-  4:3, about 60° vertical), yaw and pitch limits and links; `switch_to(eye)` moves between
+- Eyes: `Interior::eyes` with the library camera's field of view (`AngularAngle` 75° read
+  as the vertical field at every aspect, Hor+: about 91° across at 4:3, 106° at 16:9,
+  127° at 21:9), yaw and pitch limits and links; `switch_to(eye)` moves between
   them (`eye_by_camera(3)` is the forward command room view). Near plane 0.05 m.
 - Light (the look matched to the original's command room, `notes/observed/presentation/interior-look.md`):
   - Walls and fittings: base texture × (light map + `InteriorLook::fill` 0.01) × ambient,
@@ -70,10 +71,14 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
   used indoors only when `InteriorLook::exposure` is `None`.
 - Night: the stock night colour is red; the whole room turns red and darker (the red
   channel stays as by day, the fixed exposure does not brighten it).
+- Zoom: the wheel (`Cam_wheel_zoom`, 1.1 per notch) and Tab (`Cam_zoom_cycle`, steps
+  1, 1.75, 3) narrow the view without moving the eye; zoom 1 (the eye's own field) is the
+  widest, 3 the narrowest, which brings a gauge across the room up readable and stays short
+  of the periscope's and binoculars' magnifications (`InteriorCamera::{MIN,MAX}_ZOOM`,
+  `ZOOM_STEPS`, our choice: the data gives the room cameras no zoom levels).
 - Matching the owner's screenshots: the original's views at the command room's main eye
   are camera 3 turned by about −12° (forward, the planesmen), +52° (the telegraph wall) and
-  168° (the chart table), all at about `--zoom 0.78`, which suggests the original's wheel
-  zoom was out or its field of view is wider than OpenSH's reading (open question).
+  168° (the chart table), unzoomed (`notes/observed/presentation/interior-look.md`).
 
 Cost (RTX 4090, 1024×768, 4× MSAA): stock type-7 command room 233 draw calls, 262k triangles,
 about 2–10 ms per frame with readback, CPU record 0.3–1 ms, `prepare` under 0.05 ms; the mods'

@@ -435,6 +435,10 @@ impl Game {
             KeyCode::F12 => self.enter_free_camera(),
             KeyCode::F3 => self.view.mode = ViewMode::Periscope,
             KeyCode::F4 => self.view.mode = ViewMode::Bridge,
+            // `Cam_zoom_cycle` in a room: its fixed zoom steps.
+            KeyCode::Tab if self.scene.interiors.place().is_some() => {
+                self.scene.interiors.cycle_zoom();
+            }
             KeyCode::Tab if self.view.mode.gun() => self.view.cycle_gun_zoom(),
             KeyCode::Tab => self.view.zoomed = !self.view.zoomed,
             // F12 then `,`: the ship camera, fixed on the boat (the owner, 2026-12-13).

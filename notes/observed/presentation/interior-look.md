@@ -6,14 +6,32 @@
 | **Provenance** | Observed by an agent playing the original stock game (2026-12-13), from the owner's screenshots (1920×1440, stock install, type VIIC command room, day, the room's main eye turned three ways): `tools/local/observations/2026-12-13/interior-look/` (21:02:09, 21:02:13, 21:02:15; local only). Measured with throw-away Python (mean colour, saturation, luminance percentiles of the 3D part above the HUD; region means) against OpenSH renders from the same views. Data values from `notes/formats/interior.md`. |
 
 ## Views
-| Shot | What | OpenSH view matching it |
-|------|------|-------------------------|
-| 21:02:09 | forward: periscope column, planesmen at the depth gauges, valve-wheel wall, a man standing right | camera 3, look yaw ≈ −12°, zoom ≈ 0.78 |
-| 21:02:13 | the officer before the telegraph and gauge wall | camera 3, yaw ≈ +52°, zoom ≈ 0.78 |
-| 21:02:15 | chart table with two men, torpedo-computer dials, the brass clock | camera 3, yaw ≈ 168°, pitch −4°, zoom ≈ 0.8 |
+| Shot | What | OpenSH view matching it (zoom 1) |
+|------|------|----------------------------------|
+| 21:02:09 | forward: periscope column, planesmen at the depth gauges, valve-wheel wall, a man standing right | camera 3, look yaw ≈ −12° |
+| 21:02:13 | the officer before the telegraph and gauge wall | camera 3, yaw ≈ +52° |
+| 21:02:15 | chart table with two men, torpedo-computer dials, the brass clock | camera 3, yaw ≈ 168°, pitch −4° |
 
-All three show more of the room than OpenSH's camera 3 at zoom 1 (75° read as horizontal):
-either the wheel zoom was out or the field of view is wider (Unknown).
+The shots are unzoomed (the owner, 2026-12-13: they did not zoom). With `AngularAngle` 75°
+read as the horizontal field at 4:3 they needed zoom 0.78 to match; read as the **vertical**
+field (91° across at 4:3) they match at zoom 1 (gauge sizes and room edges agree within about
+10 %), so the field of view is the vertical 75° (Likely).
+
+## Camera and zoom (the owner, 2026-12-13)
+- The command room (F2) is a fixed spot: no walking about. The mouse turns the head from
+  where one stands.
+- The mouse wheel narrows and widens the view without moving: in to read gauges across the
+  room, out to see the whole room. Tab does the same in fixed steps. The zoom has limits:
+  a gauge comes up to a readable size, never as far as the binoculars' or periscope's
+  magnifications.
+- Moving about the boat is the free camera inside it (Shift+F2), which also zooms with the
+  wheel. Clicking objects selects stations; it does not zoom.
+- The stock keyboard file binds this in context 1 (the 3D views' camera commands):
+  `Cam_wheel_zoom` to the mouse wheel (`Key0=0x05`, flag `R`), `Cam_zoom_cycle` to Tab,
+  `Cam_zoom_in` / `Cam_zoom_out` with no default key (`data/Cfg/Commands_en.cfg`, read
+  2026-12-13). The room cameras in `data/Library/Cameras.dat` carry no zoom levels
+  ([../../formats/interior.md](../../formats/interior.md), "Cameras"), so the steps and
+  limits are OpenSH's choice (1 to 3×).
 
 ## Measured (sRGB 0–1, 3D area only)
 | Shot | Mean RGB | Mean saturation | Luminance 5 / 25 / 50 / 75 / 95 % |
@@ -45,7 +63,6 @@ fog out leaves the corners black and the colours twice as saturated. The crew's 
 lighting is Unknown; four times the room's mean light-map level matches the shirts above.
 
 ## Open questions
-- The field of view (above).
 - How the lamp glow is drawn (the `Halo_*` glow effects; size and colour not read from the
   data).
 - Whether the gauge glass dims the faces (our faces are about 25 % brighter).

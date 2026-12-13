@@ -437,6 +437,13 @@ impl Interiors {
         }
     }
 
+    /// The next fixed zoom step (`Cam_zoom_cycle`, Tab).
+    pub fn cycle_zoom(&mut self) {
+        if let Some(l) = self.shown_mut() {
+            l.camera.cycle_zoom();
+        }
+    }
+
     /// Zoom by wheel notches (positive: in).
     pub fn wheel(&mut self, notches: f32) {
         if let Some(l) = self.shown_mut() {

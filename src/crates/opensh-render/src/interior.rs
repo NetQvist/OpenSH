@@ -111,7 +111,7 @@ pub struct InteriorCamera {
     pub yaw: f32,
     /// Look up (positive) or down from the rest direction, radians.
     pub pitch: f32,
-    /// Zoom factor (1 = the eye's field of view).
+    /// Zoom factor (1 = the eye's field of view, the widest).
     pub zoom: f32,
     /// How much of the hull's roll and pitch the view follows (0 = the head stays level and
     /// the room tilts on screen; 1 = the head moves with the room).
@@ -119,10 +119,14 @@ pub struct InteriorCamera {
 }
 
 impl InteriorCamera {
-    /// Narrowest zoom (our choice; the data has no zoom for interior cameras).
+    /// Narrowest zoom (*our choice*; the data gives the interior cameras no zoom levels):
+    /// a gauge across the room comes up readable, short of the periscope's and the
+    /// binoculars' magnifications (the owner, 2026-12-13).
     pub const MAX_ZOOM: f32 = 3.0;
-    /// Widest zoom.
-    pub const MIN_ZOOM: f32 = 0.8;
+    /// Widest zoom: the eye's own field, the whole room (the default view is the widest).
+    pub const MIN_ZOOM: f32 = 1.0;
+    /// The steps `Cam_zoom_cycle` (Tab) goes through (*our choice*).
+    pub const ZOOM_STEPS: [f32; 3] = [1.0, 1.75, 3.0];
     /// Pitch limit when the eye has none, degrees.
     pub const DEFAULT_PITCH_LIMIT: f32 = 89.0;
 
@@ -165,6 +169,15 @@ impl InteriorCamera {
                     - std::f32::consts::PI
             }
         };
+    }
+
+    /// The next of [`Self::ZOOM_STEPS`] above the current zoom, back to the widest after
+    /// the last (`Cam_zoom_cycle`, Tab).
+    pub fn cycle_zoom(&mut self) {
+        self.zoom = Self::ZOOM_STEPS
+            .into_iter()
+            .find(|&z| z > self.zoom + 1e-3)
+            .unwrap_or(Self::ZOOM_STEPS[0]);
     }
 
     /// Multiplies the zoom by `factor` (mouse wheel), within the limits.
@@ -773,6 +786,12 @@ mod tests {
         assert!((c.pitch + 89f32.to_radians()).abs() < 1e-6);
         c.zoom_by(10.0);
         assert_eq!(c.zoom, InteriorCamera::MAX_ZOOM);
+        c.cycle_zoom();
+        assert_eq!(c.zoom, 1.0);
+        c.cycle_zoom();
+        assert_eq!(c.zoom, InteriorCamera::ZOOM_STEPS[1]);
+        c.zoom_by(0.1);
+        assert_eq!(c.zoom, InteriorCamera::MIN_ZOOM);
     }
 
     #[test]

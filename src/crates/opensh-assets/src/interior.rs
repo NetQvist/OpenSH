@@ -347,8 +347,10 @@ pub struct Eye {
     /// Model-space eye transform at rest (the dummy chain of the library applied); the eye
     /// looks along its local −Z with +Y up.
     pub transform: Mat4,
-    /// `CameraParams.AngularAngle` in degrees (75 for every interior camera; read as the
-    /// horizontal field of view at 4:3, Likely).
+    /// `CameraParams.AngularAngle` in degrees (75 for every stock interior camera): the
+    /// vertical field of view, at every aspect ratio (Hor+: wider screens see more at the
+    /// sides). Fitted to the original's command room at 4:3, where it gives 90° across
+    /// (`notes/formats/interior.md`, "Cameras").
     pub fov_deg: f32,
     /// Near and far plane in metres (`ClipDistance`, `FarDistance`; unit Likely).
     pub clip: Vec2,
@@ -375,10 +377,9 @@ impl Eye {
         r.normalize()
     }
 
-    /// Vertical field of view in radians (the horizontal angle taken at 4:3).
+    /// Vertical field of view in radians ([`Self::fov_deg`]).
     pub fn fov_y(&self) -> f32 {
-        let half = (self.fov_deg.clamp(10.0, 150.0) * 0.5).to_radians();
-        2.0 * (half.tan() * 0.75).atan()
+        self.fov_deg.clamp(10.0, 150.0).to_radians()
     }
 }
 
@@ -1101,6 +1102,26 @@ fn rebase(model: &mut Model, origin: Vec3) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eye_angle_is_the_vertical_field() {
+        let eye = Eye {
+            camera: 3,
+            name: "InteriorFore".into(),
+            node: 0,
+            transform: Mat4::IDENTITY,
+            fov_deg: 75.0,
+            clip: Vec2::new(0.1, 20.0),
+            free: false,
+            yaw_limits: None,
+            pitch_limits: None,
+            links: Vec::new(),
+        };
+        assert!((eye.fov_y().to_degrees() - 75.0).abs() < 1e-4);
+        // About 90° across at 4:3 (Hor+: more at wider screens).
+        let across = 2.0 * ((eye.fov_y() * 0.5).tan() * 4.0 / 3.0).atan();
+        assert!((across.to_degrees() - 91.0).abs() < 1.0);
+    }
 
     fn dial(motion: DialMotion, display: [f32; 2], real: [f32; 2]) -> Dial {
         Dial {
