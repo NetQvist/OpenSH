@@ -125,6 +125,10 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
     let detonations = state.asw.detonations();
     for (i, (position, strength)) in explosions.iter().enumerate() {
         let dc = shock_record(state, detonations, *position);
+        // A depth charge (not a mine) damages ships by its record's taper too.
+        let charge_blast = detonations
+            .iter()
+            .any(|d| d.position.distance(*position) <= 0.5);
         for id in state.ids() {
             if !state.units[id.index()].alive || spared.contains(&(i, id)) {
                 continue;
@@ -136,6 +140,9 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
             let charge = match dc {
                 Some((effect, record, _)) if hull.submarine => {
                     boat_depth_charge_damage(effect, &record, distance)
+                }
+                Some((effect, record, _)) if charge_blast => {
+                    ship_depth_charge_damage(effect, &record, distance)
                 }
                 Some((effect, _, range)) => ship_depth_charge_effect(effect, distance, range),
                 None => explosion_effect(*strength, distance),

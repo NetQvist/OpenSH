@@ -550,6 +550,63 @@ fn leaks_are_pumped_and_stopped() {
     assert!(late < early);
 }
 
+/// An escort at attack speed (the stand-in corvette: 0.8 × 16 kt) lays a pattern at the
+/// shallowest depth the attack can set (10 m less the charge's ± 5 m: 5 m): racks off the
+/// stern every 3 s, throwers abeam. Her own charges go off behind and beside her, past the
+/// stock record's damage edge (11 m), and leave her untouched; a merchant stopped on her
+/// abeam close to the starboard thrower's charge is hit.
+#[test]
+fn an_escort_is_not_hurt_by_her_own_pattern_at_attack_speed() {
+    let speed = 0.8 * 16.0 * KNOT;
+    let mut w = World::new(at(0.0, 3000.0, 60.0), 0.0, 0.0, speed, Side::Allies);
+    let escort = w.escort;
+    let m = w.state.add_class(merchant_class());
+    let merchant = w.state.spawn(
+        "merchant",
+        UnitKind::Ship,
+        Side::Allies,
+        m,
+        false,
+        Body {
+            position: DVec3::new(88.0, 0.0, -100.0),
+            ..Body::default()
+        },
+    );
+    let params = DepthChargeParams {
+        depth_precision: 0.0,
+        ..DepthChargeParams::default()
+    };
+    let (length, _) = w.state.class_of(escort).length_beam();
+    let mut ev = Vec::new();
+    for k in 0..10u64 {
+        let body = w.state.bodies[escort.index()];
+        let stern = body.position - body.forward() * (length / 2.0);
+        asw::launch(&mut w.state, escort, stern, 5.0, &params, k, &mut ev);
+        if k == 5 {
+            let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+            for side in [-1.0, 1.0] {
+                let p = body.position + right * side * 75.0;
+                asw::launch(&mut w.state, escort, p, 5.0, &params, 100 + k, &mut ev);
+            }
+        }
+        w.run(3.0);
+    }
+    w.run(10.0);
+    let blasts = w
+        .events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::DepthChargeDetonated { .. }))
+        .count();
+    assert_eq!(blasts, 12);
+    assert_eq!(w.state.damage.integrity(escort), 1.0);
+    assert!(w.state.damage.integrity(merchant) < 1.0);
+    assert!(
+        !w.events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::Damaged { unit, .. } if unit == escort))
+    );
+}
+
 #[test]
 fn below_crush_depth_the_hull_fails() {
     let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);

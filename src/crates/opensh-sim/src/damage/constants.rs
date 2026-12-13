@@ -147,13 +147,31 @@ pub fn depth_charge_fall(damage: &crate::guns::data::AmmoDamage, distance: f64) 
     }
 }
 
-/// Charge (damage-model units) a depth charge of `effect` does to a ship `distance` m from
+/// Charge (damage-model units) a mine's blast of `effect` does to a ship `distance` m from
 /// its hull: the effect on the torpedo scale (`effect × REFERENCE_CHARGE /
-/// TORPEDO_EFFECT`, as shells) with the explosion falloff, nothing beyond `range`
-/// (`explosion_range`, *data*).
+/// TORPEDO_EFFECT`, as shells) with the explosion falloff, nothing beyond `range` (the
+/// record's `MaxRadius`, *data*). Depth charges use [`ship_depth_charge_damage`].
 pub fn ship_depth_charge_effect(effect: f64, distance: f64, range: f64) -> f64 {
     let charge = effect.max(0.0) * REFERENCE_CHARGE / crate::guns::data::TORPEDO_EFFECT;
     depth_charge_effect(charge, distance, range)
+}
+
+/// Charge (damage-model units) a depth charge of `effect` with the record `damage` does to
+/// a ship `distance` m from her hull: the effect on the torpedo scale (as
+/// [`ship_depth_charge_effect`]) × the record's taper [`depth_charge_fall`], the same law
+/// as on a boat (full within `MinRadius`, nothing past [`dc_damage_edge`]: 11.0 m on the
+/// stock charge). *Our reading*: the record is the charge's only damage data and names no
+/// kind of hull. The torpedo falloff out to `explosion_range` it replaced reached 40 m
+/// (a stock charge 12 m off did about 80 % of a corvette's hit points), so an escort
+/// running over her own shallow pattern broke herself; under the record she clears it at
+/// attack speed, as escorts do in the original.
+pub fn ship_depth_charge_damage(
+    effect: f64,
+    damage: &crate::guns::data::AmmoDamage,
+    distance: f64,
+) -> f64 {
+    effect.max(0.0) * REFERENCE_CHARGE / crate::guns::data::TORPEDO_EFFECT
+        * depth_charge_fall(damage, distance)
 }
 
 /// Share of the class's `MaxDepth` (*data*) at which the sea starts to hurt a healthy hull.
