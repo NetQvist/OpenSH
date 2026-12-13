@@ -46,8 +46,6 @@ pub const PLOT_APART_TIME: f64 = 45.0;
 /// ... and the boat lies at least this far (horizontal m) from the decoy, inside the
 /// escort's sonar coverage. *Our choice.*
 pub const PLOT_APART_DISTANCE: f64 = 200.0;
-/// Salt of the fooled draw.
-const FOOL_SALT: u64 = 0x4445_434f_5900_0000;
 
 /// Why a launch was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,7 +265,12 @@ pub fn fool_chance(decoy_surface: f64, boat_echo: f64) -> f64 {
 /// Whether `observer` takes decoy `decoy` for the boat (one deterministic draw per escort
 /// and decoy).
 pub fn fooled(seed: u64, observer: UnitId, decoy: &Decoy, boat_echo: f64) -> bool {
-    let draw = crate::damage::unit_random(seed, Tick(u64::from(decoy.id)), observer, FOOL_SALT);
+    let draw = crate::rng::unit_random(
+        seed,
+        Tick(u64::from(decoy.id)),
+        observer,
+        crate::rng::Stream::DecoyFool.salt(),
+    );
     draw < fool_chance(decoy.surface, boat_echo)
 }
 

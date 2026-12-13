@@ -22,6 +22,7 @@
 mod save;
 
 use glam::DVec3;
+use opensh_core::angle::angle_diff;
 
 use crate::command::{Command, EngineOrder, Order};
 use crate::event::{SimEvent, SimEventKind};
@@ -325,20 +326,7 @@ impl AiState {
     }
 }
 
-/// Compass bearing (radians, `[0, 2π)`) of the horizontal vector `d` (east = +X, north = −Z).
-pub fn bearing_of(d: DVec3) -> f64 {
-    d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU)
-}
-
-/// Signed smallest difference `a - b` of two angles, in `(-π, π]`.
-fn angle_diff(a: f64, b: f64) -> f64 {
-    let d = (a - b).rem_euclid(std::f64::consts::TAU);
-    if d > std::f64::consts::PI {
-        d - std::f64::consts::TAU
-    } else {
-        d
-    }
-}
+pub use opensh_core::angle::bearing_of;
 
 /// The ahead telegraph order whose nominal speed (`fraction × max_speed` from the class's
 /// table) is nearest `speed`; `Stop` for (near) zero or an unknown maximum.
@@ -364,13 +352,11 @@ fn steerable(class: &UnitClass) -> bool {
 
 /// A deterministic roll in `0..100` from the seed, tick, unit and waypoint (SplitMix64).
 fn roll_percent(seed: u64, tick: Tick, unit: UnitId, waypoint: usize) -> u8 {
-    let mut z = seed
-        ^ tick.0.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        ^ u64::from(unit.0).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
-        ^ (waypoint as u64).wrapping_mul(0x1656_67B1_9E37_79F9);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
+    let z = opensh_core::rng::finalize(
+        seed ^ tick.0.wrapping_mul(opensh_core::rng::GOLDEN)
+            ^ u64::from(unit.0).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ (waypoint as u64).wrapping_mul(0x1656_67B1_9E37_79F9),
+    );
     (z % 100) as u8
 }
 

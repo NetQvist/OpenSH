@@ -13,7 +13,7 @@
 //! children of the gun's body, so the eye rides with the gun; the view stays level).
 
 use std::collections::HashMap;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -72,11 +72,8 @@ fn bearing_elevation(dir: Vec3) -> (f64, f64) {
     (yaw, f64::from(d.y.clamp(-1.0, 1.0)).asin())
 }
 
-/// `a` in (−π, π].
-fn wrap(a: f64) -> f64 {
-    let a = a.rem_euclid(TAU);
-    if a > PI { a - TAU } else { a }
-}
+// `a` in (−π, π].
+use opensh_core::angle::wrap_pi as wrap;
 
 impl GunRig {
     /// The rigs of a model's turrets; `parts` are the scene instances of each model part
@@ -444,6 +441,7 @@ impl World {
 mod tests {
     use super::*;
     use opensh_assets::{ModelNode, Turret};
+    use std::f64::consts::PI;
 
     fn node(name: &str, parent: Option<usize>, local: Mat4) -> ModelNode {
         ModelNode {

@@ -125,7 +125,7 @@ pub(super) fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             run.target,
             run.position,
             charge,
-            0x40_0000 + k as u64,
+            crate::rng::Stream::HomingHit.salt() + k as u64,
             events,
         );
     }

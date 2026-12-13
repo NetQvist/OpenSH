@@ -12,6 +12,7 @@ default = ["device"]
 device = ["dep:cpal"]
 
 [dependencies]
+opensh-core.workspace = true
 opensh-memtrack.workspace = true
 opensh-formats.workspace = true
 opensh-vfs.workspace = true

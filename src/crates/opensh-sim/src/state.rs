@@ -165,7 +165,7 @@ pub struct Body {
 impl Body {
     /// Unit vector of the heading in the mission frame (north = −Z, east = +X).
     pub fn forward(&self) -> DVec3 {
-        DVec3::new(self.heading.sin(), 0.0, -self.heading.cos())
+        opensh_core::angle::heading_vector(self.heading)
     }
 
     /// Depth of the reference point below sea level in metres (negative above).

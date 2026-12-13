@@ -424,7 +424,7 @@ impl KeyMap {
             tracing::warn!("no keyboard command file; the default keys");
             return Self::default();
         };
-        let text = String::from_utf8_lossy(&bytes);
+        let text = opensh_formats::text::decode_cp1252(&bytes);
         let overrides = settings_file
             .and_then(Path::parent)
             .map(|d| d.join("keys.ini"))

@@ -5,8 +5,9 @@
 //! throttle, 0..1 of flank) and the number of diesels already damaged.
 
 use super::repair::SystemStatus;
-use super::{BoatSystem, ZONE_HP_SCALE, report_item, unit_random};
+use super::{BoatSystem, ZONE_HP_SCALE, report_item};
 use crate::event::{SimEvent, SimEventKind};
+use crate::rng::{Stream, unit_random};
 use crate::state::{SimState, UnitId};
 use crate::time::DT;
 
@@ -40,7 +41,9 @@ pub(crate) fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             .count();
         let speed = state.physics.throttle(id).abs();
         let chance = overload.chance(speed, damaged) * DT;
-        if chance <= 0.0 || unit_random(state.seed, state.tick, id, 0xD1E5_0001) >= chance {
+        if chance <= 0.0
+            || unit_random(state.seed, state.tick, id, Stream::DieselOverload.salt()) >= chance
+        {
             continue;
         }
         fail_one(state, id, &diesels, events);
@@ -50,7 +53,7 @@ pub(crate) fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 /// Damages one diesel: a whole one if any (picked at random), else the healthiest.
 fn fail_one(state: &mut SimState, id: UnitId, diesels: &[usize], events: &mut Vec<SimEvent>) {
     let tick = state.tick;
-    let pick = unit_random(state.seed, tick, id, 0xD1E5_0002);
+    let pick = unit_random(state.seed, tick, id, Stream::DieselOverloadPick.salt());
     let row = &mut state.damage.rows[id.index()];
     let whole: Vec<usize> = diesels
         .iter()

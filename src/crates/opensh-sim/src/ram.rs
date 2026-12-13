@@ -179,7 +179,7 @@ fn rammable(state: &SimState, me: UnitId, target: UnitId, limit: f64, arc: f64) 
     if d.x * d.x + d.z * d.z > limit * limit {
         return false;
     }
-    let bearing = d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU);
+    let bearing = opensh_core::angle::bearing_of(d);
     crate::physics::model::angle_diff(bearing, own.heading).abs() <= arc
 }
 

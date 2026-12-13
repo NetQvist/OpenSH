@@ -258,7 +258,7 @@ impl StateGraph {
 fn zstring(b: &[u8]) -> (String, usize) {
     let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
     (
-        String::from_utf8_lossy(&b[..n]).into_owned(),
+        opensh_formats::text::decode_cp1252(&b[..n]),
         (n + 1).min(b.len()),
     )
 }
@@ -268,7 +268,7 @@ fn zstring(b: &[u8]) -> (String, usize) {
 fn strings(b: &[u8]) -> Vec<String> {
     b.split(|&c| c == 0)
         .filter(|s| !s.is_empty() && s.iter().all(|&c| (0x20..0x7F).contains(&c)))
-        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .map(opensh_formats::text::decode_cp1252)
         .collect()
 }
 
@@ -514,18 +514,13 @@ impl GraphRunner {
             watch: None,
             contact: None,
             surface_shake: None,
-            rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+            rng: seed.wrapping_mul(opensh_core::rng::GOLDEN) | 1,
         }
     }
 
     /// A random number in 0..1.
     fn random(&mut self) -> f64 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.rng = x;
-        (x >> 11) as f64 / (1u64 << 53) as f64
+        opensh_core::rng::unit_f64(opensh_core::rng::xorshift64(&mut self.rng))
     }
 
     /// Whether the runner can ever take branch `b` (its condition is one it models).

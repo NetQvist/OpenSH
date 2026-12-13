@@ -88,6 +88,41 @@ impl Section {
     pub fn get_i64(&self, key: &str) -> Option<i64> {
         self.get(key).and_then(parse_i64)
     }
+
+    /// The value of `key` before any `;` (even inside quotes), trimmed; `None` if empty.
+    pub fn value(&self, key: &str) -> Option<&str> {
+        self.get(key)
+            .map(|v| v.split(';').next().unwrap_or(v).trim())
+            .filter(|v| !v.is_empty())
+    }
+
+    /// [`Section::value`] as a float.
+    pub fn num(&self, key: &str) -> Option<f64> {
+        self.value(key).and_then(parse_f64)
+    }
+
+    /// Integer value (or a finite float truncated toward zero), else `default`.
+    pub fn int_or(&self, key: &str, default: i64) -> i64 {
+        self.get_i64(key)
+            .or_else(|| {
+                self.get_f64(key)
+                    .filter(|v| v.is_finite())
+                    .map(|v| v as i64)
+            })
+            .unwrap_or(default)
+    }
+
+    /// Finite float value, else `default`.
+    pub fn float_or(&self, key: &str, default: f64) -> f64 {
+        self.get_f64(key)
+            .filter(|v| v.is_finite())
+            .unwrap_or(default)
+    }
+
+    /// The value of `key` as an owned string, empty if missing.
+    pub fn text(&self, key: &str) -> String {
+        self.get(key).unwrap_or_default().to_string()
+    }
 }
 
 /// Kinds of deviation from the strict grammar.
@@ -285,6 +320,12 @@ pub fn parse_f64(s: &str) -> Option<f64> {
     s.trim().parse::<f64>().ok()
 }
 
+/// A float that may be written with a decimal comma (`1,5`; seen in a mod's cfg): every
+/// `,` read as `.`.
+pub fn parse_f64_comma(s: &str) -> Option<f64> {
+    s.trim().replace(',', ".").parse::<f64>().ok()
+}
+
 /// An integer, decimal or `0x` hexadecimal (hex values up to 32 bits, as used for colours,
 /// are returned as their unsigned value).
 pub fn parse_i64(s: &str) -> Option<i64> {
@@ -391,5 +432,23 @@ mod tests {
         assert_eq!(parse_i64("0xFF"), Some(255));
         assert_eq!(split_list("1, 2,,3"), ["1", "2", "", "3"]);
         assert_eq!(Comments::for_extension("LOG"), Comments::LineOnly);
+        assert_eq!(parse_f64_comma(" 1,5 "), Some(1.5));
+    }
+
+    #[test]
+    fn section_helpers() {
+        let ini = Ini::parse_str(
+            "[S]\nA=\"x;y\"\nB=2.7\nC=0x10\nD=inf\nE=;\n",
+            Comments::Inline,
+        );
+        let s = ini.section("S").unwrap();
+        assert_eq!(s.value("A"), Some("\"x"));
+        assert_eq!(s.value("E"), None);
+        assert_eq!(s.num("B"), Some(2.7));
+        assert_eq!(s.int_or("B", 0), 2);
+        assert_eq!(s.int_or("C", 0), 16);
+        assert_eq!(s.int_or("Z", 7), 7);
+        assert_eq!(s.float_or("D", 1.0), 1.0);
+        assert_eq!(s.text("Z"), "");
     }
 }

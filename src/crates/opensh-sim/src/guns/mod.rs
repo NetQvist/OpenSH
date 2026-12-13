@@ -30,6 +30,7 @@ pub mod stock;
 use std::sync::Arc;
 
 use glam::DVec3;
+use opensh_core::angle::horizontal;
 use opensh_vfs::Vfs;
 
 pub use data::{AmmoDamage, AmmoKind, GunLibrary, GunParams, GunRole};
@@ -37,9 +38,10 @@ pub use manning::{StormLimit, deck_too_rough, guns_too_rough, storm_limit};
 
 use crate::command::{Command, Order};
 use crate::crew::{Compartment, CrewCommand, System};
-use crate::damage::{REFERENCE_CHARGE, unit_random};
+use crate::damage::REFERENCE_CHARGE;
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::SubmarineParams;
+use crate::rng::{Stream, unit_random};
 use crate::sensors::acoustic::hostile;
 use crate::state::{ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
@@ -880,10 +882,6 @@ fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool {
     }
 }
 
-fn horizontal(d: DVec3) -> f64 {
-    (d.x * d.x + d.z * d.z).sqrt()
-}
-
 /// How far an AI unit's surface guns reach a boat (m): `Sim.cfg [AI Cannons] Max fire
 /// range`, the AI's open-fire distance, whatever the guns' own rated range (the owner,
 /// 2026-12-13, `notes/observed/combat/flak.md`); `None` without a surface gun that fires
@@ -1186,8 +1184,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     / m.gun.traverse_speed.max(1.0);
                 m.laid_at = Tick(tick.0 + ((slew + LAY_TIME) / DT).round() as u64);
                 m.target = Some(t);
-                let u = unit_random(state.seed, tick, id, 0x6A_0000 + mi as u64);
-                let v = unit_random(state.seed, tick, id, 0x6B_0000 + mi as u64);
+                let u = unit_random(state.seed, tick, id, Stream::GunLayX.salt() + mi as u64);
+                let v = unit_random(state.seed, tick, id, Stream::GunLayY.salt() + mi as u64);
                 let range = horizontal(tb.position - body.position);
                 m.bias = normal(u, v) * RANGE_ESTIMATE_ERROR * range;
             }
@@ -1351,8 +1349,14 @@ fn fire_round(
         body.position + DVec3::Y * MUZZLE_HEIGHT
     };
     let salt = u64::from(m.fired) * 16 + mi as u64;
-    let draws: [f64; 8] =
-        std::array::from_fn(|k| unit_random(state.seed, tick, id, 0x6C_0000 + salt * 8 + k as u64));
+    let draws: [f64; 8] = std::array::from_fn(|k| {
+        unit_random(
+            state.seed,
+            tick,
+            id,
+            Stream::GunShot.salt() + salt * 8 + k as u64,
+        )
+    });
     let rnd = |k: usize| draws[k];
     // AI guns (ships; not the player's, not aircraft) lay by the data's AI gunnery.
     let row_player = state.guns.rows[i].player || state.units[i].player;
@@ -1360,8 +1364,14 @@ fn fire_round(
         .then(|| *state.guns.ai.class(gun.role));
     let ai_skill = crate::asw::crew_skill(state, id);
     let badly_damaged = mount_health(state, id, mi) <= MOUNT_DISABLED;
-    let ai_draws: [f64; 2] =
-        std::array::from_fn(|k| unit_random(state.seed, tick, id, 0x6F_0000 + salt * 4 + k as u64));
+    let ai_draws: [f64; 2] = std::array::from_fn(|k| {
+        unit_random(
+            state.seed,
+            tick,
+            id,
+            Stream::GunAi.salt() + salt * 4 + k as u64,
+        )
+    });
     let target_kind = state.units[t.index()].kind;
     let tv = if target_kind == UnitKind::Aircraft {
         tb.forward() * tb.speed + DVec3::Y * tb.vertical_speed
@@ -1451,7 +1461,7 @@ fn fire_round(
                         state.seed,
                         Tick(u64::from(volley)),
                         id,
-                        0x71_0000 + mi as u64 * 4 + k,
+                        Stream::BoatAimPoint.salt() + mi as u64 * 4 + k,
                     )
                 };
                 Some(silhouette_aim(l, tower_height, v(0), v(1), v(2)))
@@ -1645,8 +1655,8 @@ fn engage_site(
             / m.gun.traverse_speed.max(1.0);
         m.laid_at = Tick(tick.0 + ((slew + LAY_TIME) / DT).round() as u64);
         m.site = Some(si);
-        let u = unit_random(state.seed, tick, id, 0x6A_8000 + mi as u64);
-        let v = unit_random(state.seed, tick, id, 0x6B_8000 + mi as u64);
+        let u = unit_random(state.seed, tick, id, Stream::ShoreLayX.salt() + mi as u64);
+        let v = unit_random(state.seed, tick, id, Stream::ShoreLayY.salt() + mi as u64);
         m.bias = normal(u, v) * RANGE_ESTIMATE_ERROR * horizontal(at - body.position);
     }
     m.train = relative;
@@ -1706,8 +1716,14 @@ fn fire_at_site(
         return false;
     };
     let salt = u64::from(m.fired) * 16 + mi as u64;
-    let rnd: [f64; 7] =
-        std::array::from_fn(|k| unit_random(state.seed, tick, id, 0x72_0000 + salt * 8 + k as u64));
+    let rnd: [f64; 7] = std::array::from_fn(|k| {
+        unit_random(
+            state.seed,
+            tick,
+            id,
+            Stream::ShoreShot.salt() + salt * 8 + k as u64,
+        )
+    });
     let los = {
         let d = site - origin;
         DVec3::new(d.x, 0.0, d.z).normalize_or_zero()
@@ -1768,10 +1784,11 @@ fn hit_mount(state: &mut SimState, t: UnitId, charge: f64, salt: u64) {
     }
     let tick = state.tick;
     let seed = state.seed;
-    if unit_random(seed, tick, t, 0x70_0000 + salt) >= MOUNT_HIT_CHANCE {
+    if unit_random(seed, tick, t, Stream::MountHit.salt() + salt) >= MOUNT_HIT_CHANCE {
         return;
     }
-    let k = ((unit_random(seed, tick, t, 0x71_0000 + salt) * n as f64) as usize).min(n - 1);
+    let k = ((unit_random(seed, tick, t, Stream::MountHitPick.salt() + salt) * n as f64) as usize)
+        .min(n - 1);
     if let Some(row) = state.guns.rows.get_mut(t.index()) {
         let m = &mut row.mounts[k];
         m.health = (m.health - charge / MOUNT_HIT_POINTS).max(0.0);
@@ -1942,7 +1959,7 @@ fn wound_crew(
         return;
     };
     let chance = (WOUND_CHANCE * effect / 5.0).min(WOUND_CHANCE_MAX);
-    if unit_random(seed, tick, t, 0x6D_0000 + salt) >= chance {
+    if unit_random(seed, tick, t, Stream::Wound.salt() + salt) >= chance {
         return;
     }
     let men: Vec<u16> = places
@@ -1952,7 +1969,8 @@ fn wound_crew(
     if men.is_empty() {
         return;
     }
-    let pick = (unit_random(seed, tick, t, 0x6E_0000 + salt) * men.len() as f64) as usize;
+    let pick =
+        (unit_random(seed, tick, t, Stream::WoundPick.salt() + salt) * men.len() as f64) as usize;
     let _ = crew.wound(men[pick.min(men.len() - 1)], WOUND_DAMAGE);
 }
 

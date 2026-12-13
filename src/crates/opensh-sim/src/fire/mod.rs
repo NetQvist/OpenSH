@@ -24,8 +24,9 @@ use opensh_vfs::Vfs;
 
 pub use data::{BurnZone, FireSize, ZoneCargo, ZoneTable};
 
-use crate::damage::{self, CargoKind, unit_random};
+use crate::damage::{self, CargoKind};
 use crate::event::{SimEvent, SimEventKind};
+use crate::rng::{Stream, unit_random};
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
 
@@ -604,7 +605,7 @@ fn oil_burns_boats(state: &mut SimState, events: &mut Vec<SimEvent>) {
 fn oil_burn_crew(state: &mut SimState, id: UnitId, heat: f64) {
     use crate::crew::Compartment as C;
     let (seed, tick) = (state.seed, state.tick);
-    if unit_random(seed, tick, id, 0xF5_0000) >= OIL_CREW_BURN * heat {
+    if unit_random(seed, tick, id, Stream::OilBurn.salt()) >= OIL_CREW_BURN * heat {
         return;
     }
     let Some(crew) = state.crew.get_mut(id) else {
@@ -615,7 +616,8 @@ fn oil_burn_crew(state: &mut SimState, id: UnitId, heat: f64) {
     if men.is_empty() {
         return;
     }
-    let pick = (unit_random(seed, tick, id, 0xF5_0001) * men.len() as f64) as usize;
+    let pick =
+        (unit_random(seed, tick, id, Stream::OilBurnPick.salt()) * men.len() as f64) as usize;
     let _ = crew.wound(men[pick.min(men.len() - 1)], BURN_DAMAGE);
 }
 
@@ -645,9 +647,17 @@ fn check(
     };
     let what = holds(&z, state.units[i].cargo, kind);
     let (seed, tick) = (state.seed, state.tick);
-    let roll = |salt2: u64| unit_random(seed, tick, id, 0xF0_0000 + salt * 97 + salt2);
+    let roll = |salt2: u64| {
+        unit_random(
+            seed,
+            tick,
+            id,
+            Stream::FireSpread.salt() + salt * 97 + salt2,
+        )
+    };
     // One cargo roll per ship and tick: one torpedo either lights the cargo or not.
-    let cargo_roll = |what: Holds| unit_random(seed, tick, id, 0xF1_0000 + what as u64);
+    let cargo_roll =
+        |what: Holds| unit_random(seed, tick, id, Stream::CargoFire.salt() + what as u64);
     let share = dmg / z.hit_points.max(1e-9);
     let body = state.bodies[i];
     let at = world_position(&body, z.centre);
@@ -660,7 +670,8 @@ fn check(
         && matches!(what, Holds::Oil | Holds::Bunker)
         && share >= FUEL_START
         && *state.fire.rows[i].heat_catch[k].get_or_insert_with(|| {
-            unit_random(seed, tick, id, 0xF4_0000 + k as u64) < HEAT_FUEL_IGNITION
+            unit_random(seed, tick, id, Stream::FuelHeatIgnition.salt() + k as u64)
+                < HEAT_FUEL_IGNITION
         });
     let fuel_lights = |what: Holds| match hit {
         Some(_) => cargo_roll(what) < FUEL_IGNITION,
@@ -910,7 +921,15 @@ fn spread(state: &mut SimState, table: &ZoneTable, id: UnitId, events: &mut Vec<
         }
     }
     for b in checks {
-        check(state, table, id, b, None, 0x5EED, events);
+        check(
+            state,
+            table,
+            id,
+            b,
+            None,
+            Stream::FireHeatCheck.salt(),
+            events,
+        );
     }
     for (amount, along, compartment) in structure {
         damage::fire_damage(state, id, amount, along, compartment, events);
@@ -944,14 +963,17 @@ fn burn_crew(state: &mut SimState, id: UnitId, c: usize, intensity: f64) {
     let Some(crew) = state.crew.get_mut(id) else {
         return;
     };
-    if unit_random(seed, tick, id, 0xF2_0000 + c as u64) >= BURN_CHANCE * intensity {
+    if unit_random(seed, tick, id, Stream::FireCrewBurn.salt() + c as u64)
+        >= BURN_CHANCE * intensity
+    {
         return;
     }
     let men = crew.members_in(crew_compartment(c));
     if men.is_empty() {
         return;
     }
-    let pick = (unit_random(seed, tick, id, 0xF3_0000 + c as u64) * men.len() as f64) as usize;
+    let pick = (unit_random(seed, tick, id, Stream::FireCrewPick.salt() + c as u64)
+        * men.len() as f64) as usize;
     let _ = crew.wound(men[pick.min(men.len() - 1)], BURN_DAMAGE);
 }
 

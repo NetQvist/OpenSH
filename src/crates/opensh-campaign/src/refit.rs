@@ -278,18 +278,8 @@ pub struct Catalogue {
     pub days: Vec<(String, u32)>,
 }
 
-fn first<'a>(s: &'a Section, key: &str) -> Option<&'a str> {
-    s.get(key)
-        .map(|v| v.split(';').next().unwrap_or(v).trim())
-        .filter(|v| !v.is_empty())
-}
-
-fn num(s: &Section, key: &str) -> Option<f64> {
-    first(s, key)?.parse().ok()
-}
-
 fn int(s: &Section, key: &str) -> Option<i64> {
-    num(s, key).map(|v| v as i64)
+    s.num(key).map(|v| v as i64)
 }
 
 fn ym(s: &Section, year: &str, month: &str) -> i32 {
@@ -312,7 +302,7 @@ impl Catalogue {
                 break;
             };
             for v in 0..16 {
-                let Some(name) = first(s, &format!("Name{v}")) else {
+                let Some(name) = s.value(&format!("Name{v}")) else {
                     break;
                 };
                 let version = int(s, &format!("Version{v}")).unwrap_or(v as i64) as usize;
@@ -321,7 +311,7 @@ impl Catalogue {
                         (0..32)
                             .filter_map(|y| {
                                 let year = int(a, &format!("Year{y}"))? as i32;
-                                Some((year, num(a, &format!("Renown{y}")).unwrap_or(0.0)))
+                                Some((year, a.num(&format!("Renown{y}")).unwrap_or(0.0)))
                             })
                             .collect()
                     })
@@ -354,7 +344,7 @@ impl Catalogue {
                     .into_iter()
                     .filter_map(|p| Some((p, u32::try_from(int(s, p.key())?).ok()?)))
                     .collect(),
-                price: num(s, "Renown").unwrap_or(0.0),
+                price: s.num("Renown").unwrap_or(0.0),
             });
         }
         for i in 0..64 {
@@ -364,7 +354,7 @@ impl Catalogue {
             c.guns.push(GunOffer {
                 index: int(s, "Idx").map_or(i, |v| v.max(0) as u32),
                 from: ym(s, "Year", "Month"),
-                price: num(s, "Renown").unwrap_or(0.0),
+                price: s.num("Renown").unwrap_or(0.0),
                 rounds: ["AP", "HE", "AA", "SS"]
                     .into_iter()
                     .filter_map(|k| Some((k.to_string(), int(s, k)?.max(0) as u32)))
@@ -401,7 +391,7 @@ impl Catalogue {
                 index: int(s, "Idx").map_or(i, |v| v.max(0) as usize),
                 from: ym(s, "Year", "Month"),
                 prototype,
-                price: num(s, "Renown").unwrap_or(0.0),
+                price: s.num("Renown").unwrap_or(0.0),
             });
         }
         for (prefix, count) in [("EQUIP", 7), ("SPECIAL", 2)] {
@@ -742,11 +732,11 @@ fn equip_items(section: &str, s: &Section) -> Vec<EquipOffer> {
                 if !fits.contains(&(t, v)) {
                     fits.push((t, v));
                 }
-                if let Some(m) = first(s, &format!("Name{k}{j}")) {
+                if let Some(m) = s.value(&format!("Name{k}{j}")) {
                     models.push((Some(t), m.to_string()));
                 }
             }
-            if let Some(m) = first(s, &format!("Name{k}")) {
+            if let Some(m) = s.value(&format!("Name{k}")) {
                 models.push((None, m.to_string()));
             }
             let slots = slots_of(section, string, &models);
@@ -760,10 +750,10 @@ fn equip_items(section: &str, s: &Section) -> Vec<EquipOffer> {
                 slots,
                 from: ym(s, &format!("Year{k}"), &format!("Month{k}")),
                 fits,
-                price: num(s, &format!("Renown{k}")).unwrap_or(0.0),
+                price: s.num(&format!("Renown{k}")).unwrap_or(0.0),
                 models,
-                speed_boost: num(s, &format!("SpeedBoost{k}")),
-                energy: num(s, &format!("Energy{k}")),
+                speed_boost: s.num(&format!("SpeedBoost{k}")),
+                energy: s.num(&format!("Energy{k}")),
                 days,
             })
         })

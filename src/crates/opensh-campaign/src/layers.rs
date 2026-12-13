@@ -127,7 +127,7 @@ impl Window {
     }
 
     fn from_section(s: &Section) -> Self {
-        let code = |k: &str| int(s, k, -1);
+        let code = |k: &str| s.int_or(k, -1);
         Window {
             entry: CampaignTime::from_codes(code("GameEntryDate"), code("GameEntryTime").max(0))
                 .unwrap_or(DEFAULT_ENTRY),
@@ -331,34 +331,20 @@ pub struct LayerFile {
     pub report: LayerReport,
 }
 
-fn int(s: &Section, key: &str, default: i64) -> i64 {
-    s.get_i64(key)
-        .or_else(|| s.get_f64(key).filter(|v| v.is_finite()).map(|v| v as i64))
-        .unwrap_or(default)
-}
-
-fn float(s: &Section, key: &str, default: f64) -> f64 {
-    s.get_f64(key).filter(|v| v.is_finite()).unwrap_or(default)
-}
-
-fn text(s: &Section, key: &str) -> String {
-    s.get(key).unwrap_or_default().to_string()
-}
-
 fn opt_text(s: &Section, key: &str) -> Option<String> {
     s.get(key).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
 fn waypoint(s: &Section) -> MisWaypoint {
-    let loop_to = int(s, "Loop", -1);
+    let loop_to = s.int_or("Loop", -1);
     MisWaypoint {
-        speed_kn: float(s, "Speed", 0.0),
-        radius: float(s, "Radius", 0.0),
+        speed_kn: s.float_or("Speed", 0.0),
+        radius: s.float_or("Radius", 0.0),
         loop_to: (loop_to >= 0).then_some(loop_to),
-        loop_probability: int(s, "LoopProbability", 100),
-        long: float(s, "Long", f64::NAN),
-        lat: float(s, "Lat", f64::NAN),
-        height: float(s, "Height", 0.0),
+        loop_probability: s.int_or("LoopProbability", 100),
+        long: s.float_or("Long", f64::NAN),
+        lat: s.float_or("Lat", f64::NAN),
+        height: s.float_or("Height", 0.0),
     }
 }
 
@@ -376,12 +362,12 @@ fn extras(s: &Section) -> UnitExtras {
     UnitExtras {
         window: Window::from_section(s),
         docked: s.get_bool("DockedShip").unwrap_or(false),
-        start_radius: float(s, "RandStartRadius", 0.0).max(0.0),
-        cargo_ext: int(s, "CargoExt", -1),
-        cargo_int: int(s, "CargoInt", -1),
-        cfg_date: int(s, "CfgDate", 0),
-        report_pos_min: int(s, "ReportPosMin", -1),
-        report_pos_probability: int(s, "ReportPosProbability", 100),
+        start_radius: s.float_or("RandStartRadius", 0.0).max(0.0),
+        cargo_ext: s.int_or("CargoExt", -1),
+        cargo_int: s.int_or("CargoInt", -1),
+        cfg_date: s.int_or("CfgDate", 0),
+        report_pos_min: s.int_or("ReportPosMin", -1),
+        report_pos_probability: s.int_or("ReportPosProbability", 100),
         loadout: opt_text(s, "Loadout"),
     }
 }
@@ -492,7 +478,7 @@ pub fn parse_layer(bytes: &[u8], layer: Layer) -> Result<LayerFile, mis::MisErro
             .and_then(|u| u.section.split_once('.'))
             .and_then(|(head, _)| by_name.get(head));
         let category = group_section.map_or(GroupCategory::Sea, |s| {
-            GroupCategory::from_code(int(s, "Category", 0))
+            GroupCategory::from_code(s.int_or("Category", 0))
         });
         out.groups.push(ScriptedGroup {
             layer,
@@ -586,22 +572,22 @@ pub fn parse_layer(bytes: &[u8], layer: Layer) -> Result<LayerFile, mis::MisErro
 fn random_group(index: u32, s: &Section) -> RandomGroup {
     RandomGroup {
         index,
-        name: text(s, "GroupName"),
-        category: GroupCategory::from_code(int(s, "Category", 0)),
-        command_entry: usize::try_from(int(s, "CommandEntry", 0)).unwrap_or(0),
-        long: float(s, "Long", f64::NAN),
-        lat: float(s, "Lat", f64::NAN),
-        height: float(s, "Height", 0.0),
-        delay_min: int(s, "DelayMin", 60).max(0),
-        interval_min: int(s, "DelayMinInterv", 0),
-        spawn_probability: int(s, "SpawnProbability", 100),
-        start_radius: float(s, "RandStartRadius", 0.0).max(0.0),
-        report_pos_min: int(s, "ReportPosMin", -1),
-        report_pos_probability: int(s, "ReportPosProbability", 100),
-        heading_deg: float(s, "Heading", 0.0),
-        speed_kn: float(s, "Speed", 0.0),
-        columns: u32::try_from(int(s, "ColumnsNo", 1)).unwrap_or(1).max(1),
-        spacing_m: float(s, "Spacing", 500.0).max(0.0),
+        name: s.text("GroupName"),
+        category: GroupCategory::from_code(s.int_or("Category", 0)),
+        command_entry: usize::try_from(s.int_or("CommandEntry", 0)).unwrap_or(0),
+        long: s.float_or("Long", f64::NAN),
+        lat: s.float_or("Lat", f64::NAN),
+        height: s.float_or("Height", 0.0),
+        delay_min: s.int_or("DelayMin", 60).max(0),
+        interval_min: s.int_or("DelayMinInterv", 0),
+        spawn_probability: s.int_or("SpawnProbability", 100),
+        start_radius: s.float_or("RandStartRadius", 0.0).max(0.0),
+        report_pos_min: s.int_or("ReportPosMin", -1),
+        report_pos_probability: s.int_or("ReportPosProbability", 100),
+        heading_deg: s.float_or("Heading", 0.0),
+        speed_kn: s.float_or("Speed", 0.0),
+        columns: u32::try_from(s.int_or("ColumnsNo", 1)).unwrap_or(1).max(1),
+        spacing_m: s.float_or("Spacing", 500.0).max(0.0),
         delete_on_last_waypoint: s.get_bool("DeleteOnLastWaypoint").unwrap_or(true),
         window: Window::from_section(s),
         units: Vec::new(),
@@ -611,16 +597,16 @@ fn random_group(index: u32, s: &Section) -> RandomGroup {
 
 fn random_unit(s: &Section) -> RandomUnit {
     RandomUnit {
-        type_code: int(s, "Type", -1),
-        origin: text(s, "Origin"),
-        side: int(s, "Side", 0),
-        cargo_ext: int(s, "CargoExt", -1),
-        cargo_int: int(s, "CargoInt", -1),
-        cfg_date: int(s, "CfgDate", 0),
-        count: u32::try_from(int(s, "No", 1)).unwrap_or(0),
+        type_code: s.int_or("Type", -1),
+        origin: s.text("Origin"),
+        side: s.int_or("Side", 0),
+        cargo_ext: s.int_or("CargoExt", -1),
+        cargo_int: s.int_or("CargoInt", -1),
+        cfg_date: s.int_or("CfgDate", 0),
+        count: u32::try_from(s.int_or("No", 1)).unwrap_or(0),
         escort: s.get_bool("Escort").unwrap_or(false),
-        spawn_probability: int(s, "SpawnProbability", 100),
-        crew_rating: int(s, "CrewRating", mis::DEFAULT_CREW_RATING),
+        spawn_probability: s.int_or("SpawnProbability", 100),
+        crew_rating: s.int_or("CrewRating", mis::DEFAULT_CREW_RATING),
         class: opt_text(s, "Class"),
         loadout: opt_text(s, "Loadout"),
     }
@@ -628,18 +614,18 @@ fn random_unit(s: &Section) -> RandomUnit {
 
 fn ordnance_field(s: &Section) -> OrdnanceField {
     OrdnanceField {
-        name: text(s, "Name"),
-        class: text(s, "Class"),
-        type_code: int(s, "Type", -1),
-        origin: text(s, "Origin"),
-        side: int(s, "Side", 0),
+        name: s.text("Name"),
+        class: s.text("Class"),
+        type_code: s.int_or("Type", -1),
+        origin: s.text("Origin"),
+        side: s.int_or("Side", 0),
         window: Window::from_section(s),
-        long: float(s, "Long", f64::NAN),
-        lat: float(s, "Lat", f64::NAN),
-        height: float(s, "Height", 0.0),
-        density: float(s, "Density", 0.0),
-        depth_min: float(s, "HeightIntervalMin", 0.0),
-        depth_max: float(s, "HeightIntervalMax", 0.0),
+        long: s.float_or("Long", f64::NAN),
+        lat: s.float_or("Lat", f64::NAN),
+        height: s.float_or("Height", 0.0),
+        density: s.float_or("Density", 0.0),
+        depth_min: s.float_or("HeightIntervalMin", 0.0),
+        depth_max: s.float_or("HeightIntervalMax", 0.0),
         waypoints: Vec::new(),
     }
 }

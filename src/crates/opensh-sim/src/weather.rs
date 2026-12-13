@@ -850,16 +850,11 @@ fn patrol_step(cur: &Levels, c: Climate, r: &impl Fn(u64) -> f64) -> Levels {
 /// Uniform in `[0, 1)` for change `n` and `salt` under `seed` (SplitMix64's finaliser,
 /// public-domain constants).
 fn roll(seed: u64, n: u64, salt: u64) -> f64 {
-    fn mix(mut z: u64) -> u64 {
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
-    let h = mix(seed ^ 0x5745_4154_4845_5221);
-    let h = mix(h ^ n.wrapping_mul(GOLDEN));
-    let h = mix(h ^ salt.wrapping_add(GOLDEN));
-    (h >> 11) as f64 / (1u64 << 53) as f64
+    use opensh_core::rng::{GOLDEN, finalize, unit_f64};
+    let h = finalize(seed ^ 0x5745_4154_4845_5221);
+    let h = finalize(h ^ n.wrapping_mul(GOLDEN));
+    let h = finalize(h ^ salt.wrapping_add(GOLDEN));
+    unit_f64(h)
 }
 
 /// One tick of the weather: forced and scheduled changes, then (once per simulated second)

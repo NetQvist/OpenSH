@@ -133,11 +133,11 @@ pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
                     let k = 1.0
                         + RANGE_ERROR
                             * (2.0
-                                * crate::damage::unit_random(
+                                * crate::rng::unit_random(
                                     state.seed,
                                     Tick(tick.0 / (60 * u64::from(TICKS_PER_SECOND))),
                                     me,
-                                    0x494E_5445_5200_0000 ^ u64::from(e.0),
+                                    crate::rng::Stream::Intercept.salt() ^ u64::from(e.0),
                                 )
                                 - 1.0);
                     heard.push((e, from + DVec3::new(d.x, 0.0, d.z) * k));

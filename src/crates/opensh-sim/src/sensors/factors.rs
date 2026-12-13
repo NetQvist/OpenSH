@@ -106,11 +106,11 @@ impl ThermalLayers {
     pub fn layer_depth(&self, region: &ThermalRegion, seed: u64, seconds: f64, wind: f64) -> f64 {
         let period = self.move_days.max(0.01) * 86_400.0;
         let n = (seconds.max(0.0) / period) as u64;
-        let u = crate::damage::unit_random(
+        let u = crate::rng::unit_random(
             seed,
             crate::time::Tick(n),
             crate::state::UnitId(0),
-            0x5448_4552_4d00_0000,
+            crate::rng::Stream::ThermalLayer.salt(),
         );
         let mixed = self.wind_depth * (wind / crate::weather::MAX_WIND).clamp(0.0, 1.0);
         (region.offset + region.amplitude * u).max(mixed)

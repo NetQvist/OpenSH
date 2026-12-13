@@ -286,7 +286,7 @@ pub struct ViewFrame {
 
 /// The compass bearing of a direction in the engine frame (north = −Z, east = +X).
 pub fn bearing_of(dir: Vec3) -> f64 {
-    f64::from(dir.x).atan2(-f64::from(dir.z)).rem_euclid(TAU)
+    opensh_core::angle::bearing_of(dir.as_dvec3())
 }
 
 fn pose_of(poses: &[UnitPose], id: UnitId) -> Option<&UnitPose> {

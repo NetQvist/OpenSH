@@ -7,7 +7,7 @@
 //! All geometry is in mission-frame plane metres `(east, north)` and compass radians, as
 //! pure functions; the clicks come from [`crate::map`].
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 use glam::DVec2;
 
@@ -85,10 +85,7 @@ pub fn direction(bearing: f64) -> DVec2 {
 }
 
 /// An angle wrapped to (−π, π].
-pub fn wrap_signed(a: f64) -> f64 {
-    let a = a.rem_euclid(TAU);
-    if a > PI { a - TAU } else { a }
-}
+pub use opensh_core::angle::wrap_pi as wrap_signed;
 
 /// The angle on bow from the protractor: the target at `target`, a point `ahead` on its
 /// course, the observer at `observer`. Signed, (−π, π]: positive = the observer is on the
@@ -288,6 +285,7 @@ pub fn nearest(drawings: &[Drawing], p: DVec2, radius: f64) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::PI;
 
     fn v(x: f64, y: f64) -> DVec2 {
         DVec2::new(x, y)

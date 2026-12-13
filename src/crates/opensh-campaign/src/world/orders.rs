@@ -33,7 +33,7 @@ pub const JOIN_RANGE_M: f64 = 400_000.0;
 /// Speed of the pack's boats closing on the contact (knots). *Guess*: a Type VII's
 /// cruising speed surfaced.
 pub const PACK_SPEED_KN: f64 = 12.0;
-const KNOT_M_PER_MIN: f64 = 1852.0 / 60.0;
+const KNOT_M_PER_MIN: f64 = opensh_core::units::NAUTICAL_MILE / 60.0;
 
 /// A boat of the pack on its way.
 #[derive(Debug, Clone, PartialEq, Default)]

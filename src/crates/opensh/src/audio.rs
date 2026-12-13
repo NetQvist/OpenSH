@@ -303,12 +303,7 @@ impl std::fmt::Debug for GameAudio {
 
 /// Seconds of the next random draw (xorshift64*, deterministic).
 fn next_random(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    *state = x;
-    x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    opensh_core::rng::xorshift64_star(state)
 }
 
 /// The voice lines of one language folder (German `Speech`, English `Speech_En`). A
@@ -433,7 +428,7 @@ impl GameAudio {
             files,
             speech,
             options,
-            rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+            rng: seed.wrapping_mul(opensh_core::rng::GOLDEN) | 1,
             models: HashMap::new(),
             units: HashMap::new(),
             beds: Vec::new(),

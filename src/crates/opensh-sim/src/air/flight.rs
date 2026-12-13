@@ -48,13 +48,12 @@ pub struct Goal {
 
 /// Compass heading from `from` to `to` (rad, 0 = north = −Z).
 pub fn bearing(from: DVec3, to: DVec3) -> f64 {
-    let d = to - from;
-    d.x.atan2(-d.z).rem_euclid(TAU)
+    opensh_core::angle::bearing_of(to - from)
 }
 
 /// Signed smallest angle from `a` to `b` (rad, positive = to starboard).
 pub fn angle_to(a: f64, b: f64) -> f64 {
-    (b - a + PI).rem_euclid(TAU) - PI
+    opensh_core::angle::wrap_pi_shifted(b - a)
 }
 
 /// Turn radius at speed `v` and bank `bank` (m).

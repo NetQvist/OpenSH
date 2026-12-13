@@ -26,11 +26,11 @@ pub use doctrine::{Doctrine, Skill};
 pub use escort::{EscortMode, EscortView, HEDGEHOG_BOMBS};
 
 use crate::command::{Command, EngineOrder, Order};
-use crate::damage::unit_random;
 use crate::event::{SimEvent, SimEventKind};
 use crate::guns::data::AmmoDamage;
 use crate::mission::{MissionError, Scenario};
 use crate::physics::{KNOT, ShipParams, params::order_index};
+use crate::rng::{Stream, unit_random};
 use crate::state::{Body, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
@@ -472,7 +472,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let (strength, range) = (params.impulse, params.explosion_range);
         let d = params.damage;
         let effect = d.min_effect
-            + (d.max_effect - d.min_effect) * roll(state, tick, escort, 0xDC00 + k as u64);
+            + (d.max_effect - d.min_effect)
+                * roll(state, tick, escort, Stream::ChargeEffect.salt() + k as u64);
         state.asw.detonations.push(Detonation {
             position,
             effect,
@@ -648,7 +649,12 @@ pub fn launch(
     salt: u64,
     events: &mut Vec<SimEvent>,
 ) {
-    let r = unit_random(state.seed, state.tick, escort, 0xDC_0000 + salt);
+    let r = unit_random(
+        state.seed,
+        state.tick,
+        escort,
+        Stream::ChargeDepth.salt() + salt,
+    );
     let depth = (setting + params.depth_precision * (2.0 * r - 1.0)).max(2.0);
     let position = DVec3::new(position.x, 0.0, position.z);
     state.asw.charges.push(DepthCharge {
@@ -762,5 +768,5 @@ pub fn slice_escort_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionEr
 
 /// Deterministic number in [0, 1) for the ASW AI (seed, tick, unit, salt).
 pub(crate) fn roll(state: &SimState, tick: Tick, unit: UnitId, salt: u64) -> f64 {
-    unit_random(state.seed, tick, unit, 0xA5_0000_0000 + salt)
+    unit_random(state.seed, tick, unit, Stream::AswAi.salt() + salt)
 }

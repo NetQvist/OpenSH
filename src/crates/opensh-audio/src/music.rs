@@ -254,12 +254,7 @@ impl MusicPlayer {
     }
 
     fn rand(&mut self) -> u32 {
-        let mut x = self.rng;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.rng = x;
-        (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as u32
+        (opensh_core::rng::xorshift64_star(&mut self.rng) >> 32) as u32
     }
 
     /// Playable track indices of a state: resolved to a file, not a placeholder.

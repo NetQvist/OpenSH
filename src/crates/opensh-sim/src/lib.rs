@@ -40,6 +40,7 @@
 //! | [`fit`] | the player's boat fit: tower, guns, equipment (career purchases) | core |
 //! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
 //! | [`weather`] | dynamic weather: changes, conditions, the sea following the wind | weather |
+//! | `rng` | the shared deterministic draws (`unit_random`) and their named salt streams | core |
 //! | [`save`] | the simulation's part of a patrol save; each system's `save.rs` | core |
 
 pub mod ai;
@@ -63,6 +64,7 @@ pub mod mission;
 pub mod physics;
 pub mod ram;
 pub mod realism;
+mod rng;
 pub mod save;
 pub mod sea;
 pub mod seabed;

@@ -116,10 +116,7 @@ impl CareerStart {
     pub fn draw_grid(&mut self, seed: u64) {
         if !self.pool.is_empty() {
             // SplitMix64 step: an even pick from any seed.
-            let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
+            let z = opensh_core::rng::splitmix64(seed);
             self.grid = Some(self.pool[(z % self.pool.len() as u64) as usize].clone());
         }
     }
@@ -146,24 +143,13 @@ pub struct CareerLaunch {
     pub language: String,
 }
 
-/// The value before a `;` comment.
-fn value<'a>(s: &'a Section, key: &str) -> Option<&'a str> {
-    s.get(key)
-        .map(|v| v.split(';').next().unwrap_or(v).trim())
-        .filter(|v| !v.is_empty())
-}
-
-fn num(s: &Section, key: &str) -> Option<f64> {
-    value(s, key)?.parse().ok()
-}
-
 /// Boat version names by type and version (`Basic.cfg` `[SUBMARINE<t>] Name<v>`).
 pub fn boat_names(basic: &Ini) -> Vec<Vec<String>> {
     (0..8)
         .map_while(|t| basic.section(&format!("SUBMARINE{t}")))
         .map(|s| {
             (0..16)
-                .map_while(|v| value(s, &format!("Name{v}")).map(str::to_string))
+                .map_while(|v| s.value(&format!("Name{v}")).map(str::to_string))
                 .collect()
         })
         .collect()
@@ -182,18 +168,20 @@ pub fn career_starts(flotilla: &Ini, names: &[Vec<String>]) -> Vec<CareerStart> 
     let Some(s) = flotilla.section("Flotilla") else {
         return Vec::new();
     };
-    let n = num(s, "NbStartingFlotilla")
-        .or_else(|| num(s, "NbFlotilla"))
+    let n = s
+        .num("NbStartingFlotilla")
+        .or_else(|| s.num("NbFlotilla"))
         .unwrap_or(0.0) as usize;
     let mut out = Vec::new();
     for f in 0..n.min(64) {
-        let dates = num(s, &format!("NbDate{f}")).unwrap_or(0.0) as usize;
+        let dates = s.num(&format!("NbDate{f}")).unwrap_or(0.0) as usize;
         for d in 0..dates.min(64) {
-            let starting =
-                value(s, &format!("Starting{f}{d}")).is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+            let starting = s
+                .value(&format!("Starting{f}{d}"))
+                .is_some_and(|v| v.eq_ignore_ascii_case("yes"));
             let (Some(year), Some(month)) = (
-                num(s, &format!("Date{f}{d}")),
-                num(s, &format!("Month{f}{d}")),
+                s.num(&format!("Date{f}{d}")),
+                s.num(&format!("Month{f}{d}")),
             ) else {
                 continue;
             };
@@ -201,20 +189,20 @@ pub fn career_starts(flotilla: &Ini, names: &[Vec<String>]) -> Vec<CareerStart> 
                 continue;
             }
             let (year, month) = (year as i32, (month as u32).clamp(1, 12));
-            let t = num(s, &format!("TypeSub{f}{d}")).unwrap_or(0.0) as usize;
-            let v = num(s, &format!("VersionSub{f}{d}")).unwrap_or(0.0) as usize;
+            let t = s.num(&format!("TypeSub{f}{d}")).unwrap_or(0.0) as usize;
+            let v = s.num(&format!("VersionSub{f}{d}")).unwrap_or(0.0) as usize;
             let boat = names
                 .get(t)
                 .and_then(|vs| vs.get(v))
                 .cloned()
                 .unwrap_or_else(|| "VIIC".to_string());
             // The base in use in the start month (else the first).
-            let bases = num(s, &format!("NbBases{f}")).unwrap_or(1.0).max(1.0) as usize;
+            let bases = s.num(&format!("NbBases{f}")).unwrap_or(1.0).max(1.0) as usize;
             let in_use = |b: usize| {
                 let ym = |k: usize| {
                     Some(
-                        num(s, &format!("Date{f}_{b}_{k}"))? as i32 * 12
-                            + num(s, &format!("Month{f}_{b}_{k}"))? as i32,
+                        s.num(&format!("Date{f}_{b}_{k}"))? as i32 * 12
+                            + s.num(&format!("Month{f}_{b}_{k}"))? as i32,
                     )
                 };
                 let now = year * 12 + month as i32;
@@ -224,14 +212,14 @@ pub fn career_starts(flotilla: &Ini, names: &[Vec<String>]) -> Vec<CareerStart> 
             let base = s.get(&format!("Base{f}_{b}")).unwrap_or("");
             let (base_id, base_name) = base.split_once(';').unwrap_or(("0", base));
             let pool: Vec<String> = (0..8)
-                .filter_map(|i| value(s, &format!("{}{f}{d}0{i}", MONTH_KEYS[month as usize - 1])))
+                .filter_map(|i| s.value(&format!("{}{f}{d}0{i}", MONTH_KEYS[month as usize - 1])))
                 .filter(|g| *g != "0")
                 .map(str::to_string)
                 .collect();
             let grid = pool.first().cloned();
             out.push(CareerStart {
                 flotilla: f,
-                flotilla_string: num(s, &format!("Flotilla{f}")).unwrap_or(0.0) as u32,
+                flotilla_string: s.num(&format!("Flotilla{f}")).unwrap_or(0.0) as u32,
                 entry: d,
                 year,
                 month,
@@ -240,13 +228,13 @@ pub fn career_starts(flotilla: &Ini, names: &[Vec<String>]) -> Vec<CareerStart> 
                 base_string: base_id.trim().parse().unwrap_or(0),
                 base_name: base_name.trim().to_string(),
                 departure: (
-                    num(s, &format!("DeparturePointLong{f}_{b}")).unwrap_or(0.0),
-                    num(s, &format!("DeparturePointLat{f}_{b}")).unwrap_or(0.0),
+                    s.num(&format!("DeparturePointLong{f}_{b}")).unwrap_or(0.0),
+                    s.num(&format!("DeparturePointLat{f}_{b}")).unwrap_or(0.0),
                 ),
-                heading: num(s, &format!("Heading{f}_{b}")).unwrap_or(0.0),
+                heading: s.num(&format!("Heading{f}_{b}")).unwrap_or(0.0),
                 grid,
                 pool,
-                renown: num(s, &format!("PlayerStartRenown{f}{d}")).unwrap_or(0.0),
+                renown: s.num(&format!("PlayerStartRenown{f}{d}")).unwrap_or(0.0),
             });
         }
     }
@@ -278,7 +266,7 @@ fn fresh_seed() -> u64 {
         .map_or(0, |d| d.as_nanos() as u64);
     t ^ COUNT
         .fetch_add(1, Ordering::Relaxed)
-        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_mul(opensh_core::rng::GOLDEN)
 }
 
 /// A position in degrees and minutes: `8° 09' E`.

@@ -16,6 +16,8 @@
 
 use glam::{DVec3, Vec3};
 
+use crate::calendar::{civil_from_days, days_from_civil, days_in_month};
+
 /// Julian Day of the J2000.0 epoch (2000-01-01 12:00 TT; used here as the series origin).
 const J2000: f64 = 2_451_545.0;
 /// Julian Day of 1970-01-01 00:00 UT (day 0 of the integer civil-day count).
@@ -56,7 +58,7 @@ impl UtcDateTime {
     pub fn new(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: f64) -> Option<Self> {
         let valid = (1..=12).contains(&month)
             && day >= 1
-            && day <= days_in_month(year, month)
+            && u32::from(day) <= days_in_month(i64::from(year), u32::from(month))
             && hour < 24
             && minute < 60
             && (0.0..60.0).contains(&second);
@@ -77,7 +79,11 @@ impl UtcDateTime {
 
     /// The Julian Day (UT) of this instant.
     pub fn julian_day(&self) -> JulianDay {
-        let days = days_from_civil(self.year, self.month, self.day) as f64;
+        let days = days_from_civil(
+            i64::from(self.year),
+            u32::from(self.month),
+            u32::from(self.day),
+        ) as f64;
         let secs = f64::from(self.hour) * 3600.0 + f64::from(self.minute) * 60.0 + self.second;
         JulianDay(JD_1970 + days + secs / SECONDS_PER_DAY)
     }
@@ -119,6 +125,7 @@ impl JulianDay {
             millis -= 86_400_000;
         }
         let (year, month, d) = civil_from_days(day);
+        let (year, month, d) = (year as i32, month as u8, d as u8);
         let secs = millis / 1000;
         UtcDateTime {
             year,
@@ -896,45 +903,6 @@ pub fn sun_events(date: UtcDateTime, observer: &Observer, horizon: Horizon) -> S
         (None, None) => SunEvents::AlwaysBelow,
         (rise, set) => SunEvents::Crossings { rise, set },
     }
-}
-
-fn is_leap_year(year: i32) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-fn days_in_month(year: i32, month: u8) -> u8 {
-    match month {
-        4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        _ => 31,
-    }
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (exact integer arithmetic; the
-/// well-known era/day-of-era method).
-fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
-    let (m, d) = (i64::from(month), i64::from(day));
-    let y = i64::from(year) - i64::from(m <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// Inverse of [`days_from_civil`].
-fn civil_from_days(days: i64) -> (i32, u8, u8) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year as i32, month as u8, day as u8)
 }
 
 #[cfg(test)]

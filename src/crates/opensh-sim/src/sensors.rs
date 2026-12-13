@@ -26,6 +26,7 @@ mod save;
 pub mod warning;
 
 use glam::DVec3;
+use opensh_core::units::KNOT;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
@@ -34,8 +35,6 @@ use crate::physics::WaveView;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
-/// Metres per second in one knot.
-const KNOT: f64 = 1852.0 / 3600.0;
 /// Geometric horizon distance per square root of height (m per √m, standard refraction).
 const HORIZON_PER_SQRT_M: f64 = 3570.0;
 /// Eye height that the height factor is relative to (a submarine's bridge, m).
@@ -401,7 +400,7 @@ impl SensorState {
                 let d = t.last_position - from;
                 ContactView {
                     target: UnitId(j as u32),
-                    bearing: d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU),
+                    bearing: opensh_core::angle::bearing_of(d),
                     range: (d.x * d.x + d.z * d.z).sqrt(),
                 }
             })

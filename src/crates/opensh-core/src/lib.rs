@@ -3,9 +3,17 @@
 //! | Module | Content |
 //! |--------|---------|
 //! | [`coords`] | World positions and coordinate frames (ADR 0013) |
+//! | [`angle`] | Angle wrapping and differences, bearings, heading vectors, horizontal lengths |
+//! | [`units`] | Unit conversions (knots, nautical miles) |
+//! | [`rng`] | Deterministic random building blocks (SplitMix64, xorshift) |
+//! | [`calendar`] | Gregorian dates as day counts from 1970-01-01 |
 //! | [`astro`] | Sun and moon positions from date, time and place |
 //! | [`visibility`] | Visibility at sea level from the mission's fog, precipitation and wind |
 
+pub mod angle;
 pub mod astro;
+pub mod calendar;
 pub mod coords;
+pub mod rng;
+pub mod units;
 pub mod visibility;

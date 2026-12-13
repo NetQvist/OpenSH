@@ -601,7 +601,7 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
 }
 
 /// Metres per second to knots.
-pub const MS_TO_KNOTS: f64 = 3600.0 / 1852.0;
+pub use opensh_core::units::MS_TO_KNOTS;
 
 /// Seconds for `ticks` ticks.
 pub fn ticks_to_seconds(ticks: u64) -> f64 {

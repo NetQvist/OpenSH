@@ -27,9 +27,10 @@ pub use atmosphere::{AirModel, Atmosphere};
 
 mod save;
 
-use crate::damage::{BoatSystem, unit_random};
+use crate::damage::BoatSystem;
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::SubmarineParams;
+use crate::rng::{Stream, unit_random};
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::DT;
 
@@ -350,7 +351,9 @@ fn crew_distress(state: &mut SimState, id: UnitId, distress: f64) {
         let rank = crew.rules.rank(m.grade);
         let span = (rank.fatigue_max - rank.fatigue_min).max(0.0);
         m.fatigue = (m.fatigue + tire * span).min(rank.fatigue_max.max(rank.fatigue_min));
-        if collapse > 0.0 && unit_random(seed, tick, id, 0xA1F0_0000 ^ k as u64) < collapse {
+        if collapse > 0.0
+            && unit_random(seed, tick, id, Stream::Collapse.salt() ^ k as u64) < collapse
+        {
             losses.push((k, atmosphere::LOSS_DAMAGE * rank.hit_points));
         }
     }

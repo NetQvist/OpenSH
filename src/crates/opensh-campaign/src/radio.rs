@@ -38,11 +38,6 @@ pub struct RadioMessage {
     pub text: String,
 }
 
-/// Decodes Latin-1 bytes.
-fn latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| char::from(b)).collect()
-}
-
 /// The sender and text of a message cell.
 fn split_text(cell: &str) -> (Option<String>, String) {
     let cell = cell.trim().replace("\"\"", "\"");
@@ -60,7 +55,7 @@ fn split_text(cell: &str) -> (Option<String>, String) {
 
 /// Parses a message table (rows that do not parse are skipped).
 pub fn parse_messages(bytes: &[u8]) -> Vec<RadioMessage> {
-    let text = latin1(bytes);
+    let text = opensh_formats::text::decode_cp1252(bytes);
     text.lines()
         .filter(|l| !l.trim_start().starts_with('#') && !l.trim().is_empty())
         .filter_map(|l| {

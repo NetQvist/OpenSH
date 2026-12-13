@@ -173,7 +173,7 @@ impl Audio {
             backend,
             sample_rate: rate,
             next_id: 1,
-            rng: 0x9E37_79B9_7F4A_7C15,
+            rng: opensh_core::rng::GOLDEN,
             live: HashSet::new(),
             streams: HashMap::new(),
             finished: Vec::new(),
@@ -246,13 +246,7 @@ impl Audio {
     }
 
     fn random(&mut self) -> f32 {
-        // xorshift64*: deterministic, no dependency.
-        let mut x = self.rng;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.rng = x;
-        let v = x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40;
+        let v = opensh_core::rng::xorshift64_star(&mut self.rng) >> 40;
         v as f32 / (1u64 << 24) as f32 * 2.0 - 1.0 // -1..1
     }
 

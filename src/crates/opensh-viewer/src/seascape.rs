@@ -51,7 +51,7 @@ pub struct Sinking {
 }
 
 /// Metres per second in one knot.
-pub const KNOT: f64 = 1852.0 / 3600.0;
+pub use opensh_core::units::KNOT;
 /// Highest wind the keys reach (m/s).
 pub const MAX_WIND: f64 = 30.0;
 /// Highest speed the keys reach (knots).

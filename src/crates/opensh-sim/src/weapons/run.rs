@@ -1,7 +1,7 @@
 //! The run of a torpedo (pure functions): gyro turn, depth keeping, range, and the hit
 //! test against hull boxes. Model: `documentation/simulation/weapons.md`, "Weapons".
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 use glam::DVec3;
 
@@ -108,10 +108,7 @@ pub enum Outcome {
 }
 
 /// Wraps an angle to (−π, π].
-pub fn wrap_angle(a: f64) -> f64 {
-    let r = a.rem_euclid(TAU);
-    if r > PI { r - TAU } else { r }
-}
+pub use opensh_core::angle::wrap_pi as wrap_angle;
 
 /// Advances a torpedo by `dt` seconds in `substeps` equal steps: turn as its programme
 /// steers (toward the gyro course, pattern turns, homing; [`pattern::steer`]) at most at

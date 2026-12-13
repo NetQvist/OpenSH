@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 
 use glam::{DVec3, Mat4, Vec3};
+use opensh_core::angle::heading_vector;
 use opensh_render::sinking::{
     DebrisPiece, DebrisSetup, FireSpot, HullBox, ShipLoss, ShipVisual, ShipsFrame,
 };
@@ -332,7 +333,7 @@ impl SinkTracker {
                 BUNKER_OIL
             };
             let heading = pose.heading;
-            let velocity = DVec3::new(heading.sin(), 0.0, -heading.cos()) * u.speed;
+            let velocity = heading_vector(heading) * u.speed;
             out.ships.push(ShipEntry {
                 id: u.id,
                 pose: pose_transform(pose, input.origin),

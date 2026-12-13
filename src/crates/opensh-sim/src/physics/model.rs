@@ -6,7 +6,7 @@
 //! marked *tuning* are documented guesses. Each has a black-box measurement to be made in
 //! the original (list in `documentation/simulation/tuning.md`).
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 use super::params::Propulsion;
 
@@ -388,17 +388,10 @@ pub fn lag(value: f64, target: f64, tau: f64, dt: f64) -> f64 {
     value + (target - value) * (dt / tau).min(1.0)
 }
 
+/// Signed angle from `from` to `to` in (−π, π]: `angle_diff(to, from)`.
+pub use opensh_core::angle::angle_diff;
 /// Heading normalised to [0, 2π).
-pub fn wrap_heading(h: f64) -> f64 {
-    let w = h.rem_euclid(TAU);
-    if w >= TAU { 0.0 } else { w }
-}
-
-/// Signed angle from `from` to `to` in (−π, π].
-pub fn angle_diff(to: f64, from: f64) -> f64 {
-    let d = (to - from).rem_euclid(TAU);
-    if d > PI { d - TAU } else { d }
-}
+pub use opensh_core::angle::wrap_tau as wrap_heading;
 
 /// Froude number `|u|/√(g·L)`.
 pub fn froude(speed: f64, length: f64) -> f64 {

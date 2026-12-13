@@ -1648,6 +1648,7 @@ name = "opensh-assets"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "opensh-core",
  "opensh-formats",
  "opensh-memtrack",
  "opensh-testkit",
@@ -1665,6 +1666,7 @@ dependencies = [
  "cpal",
  "glam",
  "lewton",
+ "opensh-core",
  "opensh-formats",
  "opensh-memtrack",
  "opensh-testkit",
@@ -1732,6 +1734,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "image",
+ "opensh-core",
  "thiserror 2.0.21",
 ]
 
@@ -1756,6 +1759,7 @@ name = "opensh-save"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "opensh-core",
  "opensh-formats",
  "thiserror 2.0.21",
  "tracing",
@@ -1791,6 +1795,7 @@ dependencies = [
  "anyhow",
  "clap",
  "opensh-app",
+ "opensh-core",
  "opensh-formats",
  "opensh-render",
  "opensh-sim",

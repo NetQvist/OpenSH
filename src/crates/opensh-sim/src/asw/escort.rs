@@ -4,6 +4,7 @@
 //! numbers and sources: `documentation/simulation/escorts.md`, "Escorts and depth charges".
 
 use glam::DVec3;
+use opensh_core::angle::{angle_diff, bearing_of, heading_vector, horizontal_hypot};
 
 use super::doctrine::{Doctrine, Skill};
 use super::{Launcher, LauncherKind, launch, launch_contact, roll};
@@ -251,25 +252,8 @@ impl Escort {
     }
 }
 
-fn horizontal(d: DVec3) -> f64 {
-    d.x.hypot(d.z)
-}
-
 fn flat(p: DVec3) -> DVec3 {
     DVec3::new(p.x, 0.0, p.z)
-}
-
-fn bearing_of(d: DVec3) -> f64 {
-    d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU)
-}
-
-fn angle_diff(a: f64, b: f64) -> f64 {
-    let d = (a - b).rem_euclid(std::f64::consts::TAU);
-    if d > std::f64::consts::PI {
-        d - std::f64::consts::TAU
-    } else {
-        d
-    }
 }
 
 fn age(tick: Tick, at: Tick) -> f64 {
@@ -428,7 +412,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
             .and_then(|t| state.sensors.acoustic.sonar_fix(id, t));
         let echo = held.filter(|f| age(tick, f.at) <= 2.0 * DT);
         match (echo, row.sonar_range) {
-            (Some(f), _) => row.sonar_range = Some(horizontal(f.position - body.position)),
+            (Some(f), _) => row.sonar_range = Some(horizontal_hypot(f.position - body.position)),
             (None, Some(r)) if held.is_none_or(|f| age(tick, f.at) > FRESH) => {
                 if row.mode == EscortMode::Attack
                     && r < LOST_UNDER_BEAM
@@ -510,7 +494,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
                         calls.push(id);
                     }
                 } else if row.mode == EscortMode::Investigate
-                    && horizontal(row.datum - body.position) <= cfg.datum_radius
+                    && horizontal_hypot(row.datum - body.position) <= cfg.datum_radius
                 {
                     row.set_mode(EscortMode::Search, tick);
                 } else if row.mode == EscortMode::Search && fresh_quality == Some(0) {
@@ -546,7 +530,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         if row.mode != EscortMode::Patrol
             && row.run.is_none()
             && fresh_quality.is_none()
-            && station.is_some_and(|s| horizontal(s - body.position) > doctrine.leash)
+            && station.is_some_and(|s| horizontal_hypot(s - body.position) > doctrine.leash)
         {
             give_up = true;
         }
@@ -568,7 +552,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
             && row.mode != EscortMode::Patrol
             && stars > 0
             && tick >= row.next_star
-            && horizontal(row.datum - body.position) <= STAR_RANGE
+            && horizontal_hypot(row.datum - body.position) <= STAR_RANGE
         {
             row.stars_fired += 1;
             row.next_star = Tick(tick.0 + (STAR_INTERVAL / DT) as u64);
@@ -592,7 +576,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
             }
             EscortMode::Investigate => {
                 let to = row.datum - body.position;
-                if horizontal(to) > cfg.standoff {
+                if horizontal_hypot(to) > cfg.standoff {
                     row.dwell_since = None;
                     (bearing_of(to), cfg.search_speed.min(max_speed))
                 } else {
@@ -613,15 +597,14 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
                         // A box round the datum, the partner on the opposite corner.
                         let start = if p.0 < id.0 { 2 } else { 0 };
                         let a = (45.0 + 90.0 * f64::from(leg + start)).to_radians();
-                        row.datum
-                            + DVec3::new(a.sin(), 0.0, -a.cos()) * radius * std::f64::consts::SQRT_2
+                        row.datum + heading_vector(a) * radius * std::f64::consts::SQRT_2
                     } else {
                         // A star: legs through the datum to a growing circle, 135° apart.
                         let a = (f64::from(leg) * 135.0).to_radians();
-                        row.datum + DVec3::new(a.sin(), 0.0, -a.cos()) * radius
+                        row.datum + heading_vector(a) * radius
                     }
                 };
-                if horizontal(point(row.leg) - body.position) < cfg.datum_radius {
+                if horizontal_hypot(point(row.leg) - body.position) < cfg.datum_radius {
                     row.leg += 1;
                 }
                 (
@@ -639,7 +622,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
                 };
                 match row.phase {
                     Phase::Opening(aim, distance) => {
-                        if row.run.is_none() && horizontal(aim - body.position) >= distance {
+                        if row.run.is_none() && horizontal_hypot(aim - body.position) >= distance {
                             if fix_age <= cfg.attack_fix_age {
                                 row.phase = Phase::Approach;
                                 row.approach_since = tick;
@@ -733,7 +716,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
 /// Keeps [`DIRECT_RANGE`] from the datum, bow on, slowly.
 fn standoff(row: &mut Escort, body: &crate::state::Body, speed: f64) -> (f64, f64) {
     let to = row.datum - body.position;
-    let d = horizontal(to);
+    let d = horizontal_hypot(to);
     if d > DIRECT_RANGE + 300.0 {
         (bearing_of(to), speed)
     } else if d < DIRECT_RANGE - 300.0 {
@@ -767,14 +750,14 @@ fn charge_approach(
     let err = row.skill.depth_error() * (2.0 * aim_roll.2 - 1.0);
     let depth =
         (row.depth.unwrap_or(charge.default_depth) + err).max(charge.default_depth.min(10.0));
-    let to_datum = horizontal(row.datum - body.position);
+    let to_datum = horizontal_hypot(row.datum - body.position);
     let lead = fix_age + to_datum / speed + depth / charge.fall_speed.max(0.1);
     let miss = {
         let a = aim_roll.0 * std::f64::consts::TAU;
-        DVec3::new(a.sin(), 0.0, -a.cos()) * row.skill.aim_error() * aim_roll.1
+        heading_vector(a) * row.skill.aim_error() * aim_roll.1
     };
     let aim = flat(row.datum + row.velocity * lead + miss);
-    let dist = horizontal(aim - body.position);
+    let dist = horizontal_hypot(aim - body.position);
     let size = if row.creeping {
         doctrine.pattern_size * CREEP_FACTOR
     } else {
@@ -832,16 +815,16 @@ fn hedgehog_approach(
     let speed = speed.min(HEDGEHOG_SPEED);
     let range = h.throw_range().max(50.0);
     let depth = row.depth.unwrap_or(50.0);
-    let to_datum = horizontal(row.datum - body.position);
+    let to_datum = horizontal_hypot(row.datum - body.position);
     let run = (to_datum - range).max(0.0) / speed.max(0.5);
     let lead = fix_age + run + depth / h.charge.fall_speed.max(0.1);
     let miss = {
         let a = aim_roll.0 * std::f64::consts::TAU;
-        DVec3::new(a.sin(), 0.0, -a.cos()) * 0.5 * row.skill.aim_error() * aim_roll.1
+        heading_vector(a) * 0.5 * row.skill.aim_error() * aim_roll.1
     };
     let aim = flat(row.datum + row.velocity * lead + miss);
     let to = aim - body.position;
-    let dist = horizontal(to);
+    let dist = horizontal_hypot(to);
     let off = angle_diff(bearing_of(to), body.heading).abs();
     if dist <= range + 15.0 && dist >= range - 60.0 && off < 20f64.to_radians() {
         if let Some(l) = row
@@ -887,7 +870,7 @@ fn ram_course(
         return None;
     }
     let me = state.bodies[id.index()];
-    if horizontal(boat.position - me.position) > RAM_RANGE {
+    if horizontal_hypot(boat.position - me.position) > RAM_RANGE {
         return None;
     }
     let crate::state::ClassParams::Ship(p) = &state.class_of(id).params else {
@@ -952,7 +935,7 @@ fn call_help(
             let r = &state.asw.rows[u.index()];
             r.mode == EscortMode::Patrol && r.partner.is_none() && r.ammo() > 0
         })
-        .map(|u| (u, horizontal(state.bodies[u.index()].position - from)))
+        .map(|u| (u, horizontal_hypot(state.bodies[u.index()].position - from)))
         .filter(|(_, d)| *d <= CALL_RANGE)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(u, _)| u);
@@ -999,7 +982,7 @@ pub(crate) fn alarms(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 continue;
             }
             let p = state.bodies[i].position;
-            if horizontal(p - position) <= range {
+            if horizontal_hypot(p - position) <= range {
                 state.asw.rows[i].alarm = Some(position);
             }
             let id = UnitId(i as u32);
@@ -1130,7 +1113,7 @@ fn fire_hedgehog(
     });
     for k in 0..HEDGEHOG_BOMBS {
         let a = std::f64::consts::TAU * f64::from(k) / f64::from(HEDGEHOG_BOMBS);
-        let p = aim + DVec3::new(a.sin(), 0.0, -a.cos()) * r;
+        let p = aim + heading_vector(a) * r;
         launch_contact(state, escort, p, &h.charge);
     }
 }

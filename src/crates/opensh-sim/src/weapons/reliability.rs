@@ -306,10 +306,7 @@ mod tests {
         let mut x = seed;
         let mut hits = 0;
         for _ in 0..n {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            if ((x >> 11) as f64 / (1u64 << 53) as f64) < p {
+            if opensh_core::rng::unit_f64(opensh_core::rng::xorshift64(&mut x)) < p {
                 hits += 1;
             }
         }

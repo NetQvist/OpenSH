@@ -117,7 +117,7 @@ pub fn noise(seed: u64, p: DVec2) -> f64 {
 
 /// The lattice value −1..1 at corner (`i`, `j`).
 fn lattice(seed: u64, i: i64, j: i64) -> f64 {
-    let n = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    let n = (i as u64).wrapping_mul(opensh_core::rng::GOLDEN)
         ^ (j as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
     2.0 * super::roll(seed ^ 0x4649_454C_4400_0000, n, 0x51) - 1.0
 }

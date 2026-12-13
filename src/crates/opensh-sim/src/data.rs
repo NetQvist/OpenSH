@@ -440,8 +440,7 @@ fn model_tower_top(m: &opensh_assets::Model, length: f64) -> Option<f64> {
 
 /// A positive cfg float; tolerates a decimal comma (one mod cfg) and inline comments.
 fn cfg_f(section: &Section, key: &str) -> Option<f64> {
-    let raw = section.get(key)?;
-    let x = raw.trim().replace(',', ".").parse::<f64>().ok()?;
+    let x = opensh_formats::ini::parse_f64_comma(section.get(key)?)?;
     (x.is_finite() && x > 0.0).then_some(x)
 }
 

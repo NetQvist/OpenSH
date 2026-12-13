@@ -151,7 +151,8 @@ fn launch(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let drift = state.hazards.config.raft_drift;
     let seed = state.seed;
     let tick = state.tick;
-    let r = |salt: u64| crate::damage::unit_random(seed ^ 0x5355_5256, tick, id, salt);
+    let r =
+        |salt: u64| crate::rng::unit_random(seed ^ crate::rng::seed_key::SURVIVORS, tick, id, salt);
     let mut k = 0u64;
     let mut index = 0u8;
     for (kind, n) in [

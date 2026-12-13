@@ -207,10 +207,10 @@ pub fn parse_ordnance(bytes: &[u8]) -> Vec<Ordnance> {
                 ) else {
                     continue;
                 };
-                let long = float(s, "Long", f64::NAN);
-                let lat = float(s, "Lat", f64::NAN);
+                let long = s.float_or("Long", f64::NAN);
+                let lat = s.float_or("Lat", f64::NAN);
                 if long.is_finite() && lat.is_finite() {
-                    waypoints.push((n, k, (long, lat, float(s, "Radius", 0.0).max(0.0))));
+                    waypoints.push((n, k, (long, lat, s.float_or("Radius", 0.0).max(0.0))));
                 }
             }
         }
@@ -231,31 +231,21 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
         .then(|| &s[prefix.len()..])
 }
 
-fn float(s: &Section, key: &str, default: f64) -> f64 {
-    s.get_f64(key).filter(|v| v.is_finite()).unwrap_or(default)
-}
-
-fn int(s: &Section, key: &str, default: i64) -> i64 {
-    s.get_i64(key)
-        .or_else(|| s.get_f64(key).filter(|v| v.is_finite()).map(|v| v as i64))
-        .unwrap_or(default)
-}
-
 fn ordnance(s: &Section) -> Ordnance {
     Ordnance {
         name: s.get("Name").unwrap_or_default().to_string(),
         class: s.get("Class").unwrap_or_default().to_string(),
-        type_code: int(s, "Type", -1),
+        type_code: s.int_or("Type", -1),
         origin: s.get("Origin").unwrap_or_default().to_string(),
-        side: int(s, "Side", 0),
-        entry_date: int(s, "GameEntryDate", 0),
-        exit_date: int(s, "GameExitDate", 0),
-        long: float(s, "Long", f64::NAN),
-        lat: float(s, "Lat", f64::NAN),
-        height: float(s, "Height", 0.0),
-        density: float(s, "Density", 0.0).max(0.0),
-        depth_min: float(s, "HeightIntervalMin", 0.0),
-        depth_max: float(s, "HeightIntervalMax", 0.0),
+        side: s.int_or("Side", 0),
+        entry_date: s.int_or("GameEntryDate", 0),
+        exit_date: s.int_or("GameExitDate", 0),
+        long: s.float_or("Long", f64::NAN),
+        lat: s.float_or("Lat", f64::NAN),
+        height: s.float_or("Height", 0.0),
+        density: s.float_or("Density", 0.0).max(0.0),
+        depth_min: s.float_or("HeightIntervalMin", 0.0),
+        depth_max: s.float_or("HeightIntervalMax", 0.0),
         waypoints: Vec::new(),
     }
 }
@@ -370,8 +360,8 @@ pub struct Mine {
 /// A deterministic number in [0, 1) for field `field`, segment `segment`, cell `cell` and
 /// draw `k` of scenario seed `seed`.
 fn draw(seed: u64, field: u32, segment: u32, cell: u64, k: u64) -> f64 {
-    crate::damage::unit_random(
-        seed ^ 0x4D49_4E45_u64,
+    crate::rng::unit_random(
+        seed ^ crate::rng::seed_key::MINEFIELD,
         Tick(u64::from(field)),
         UnitId(segment),
         cell.wrapping_mul(64).wrapping_add(k),

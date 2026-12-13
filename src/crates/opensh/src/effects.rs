@@ -23,6 +23,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use glam::{DVec2, DVec3, Vec2, Vec3};
+use opensh_core::angle::heading_vector;
 use opensh_render::HullWater;
 use opensh_render::effects::{
     EffectsFrame, MAX_TRAIL_POINTS, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind,
@@ -374,7 +375,7 @@ pub fn torpedo_classes(state: &SimState) -> impl Iterator<Item = &UnitClass> {
 
 /// Compass heading → horizontal unit vector (mission frame `x` east, `z` south).
 fn forward(heading: f64) -> DVec3 {
-    DVec3::new(heading.sin(), 0.0, -heading.cos())
+    heading_vector(heading)
 }
 
 /// The sea's height above `p` (its `x, z`): the grids' reference point whose displaced

@@ -31,7 +31,9 @@ use opensh_campaign::world::{
 use opensh_campaign::{
     AirCover, AirPatrols, Area, Campaign, CampaignTime, GroupCategory, SpawnGroup,
 };
+use opensh_core::angle::{heading_vector, horizontal_hypot};
 use opensh_core::coords::{GeoPos, WorldPos};
+use opensh_core::units::KNOT;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::land::LandCatalog;
 use opensh_sim::mission;
@@ -47,8 +49,6 @@ const PLAYER_SIDE: i64 = 2;
 const PLAYER_ORIGIN: &str = "German";
 /// Radius of the search for ports and supply ships around the boat (map metres).
 const PORT_SCAN_M: f64 = 20_000.0;
-/// Knots to m/s.
-const KNOT: f64 = 1852.0 / 3600.0;
 /// An AI U-boat fires at a merchant this close (m). *Guess*: a close night attack.
 const AI_FIRE_RANGE_M: f64 = 3000.0;
 /// Seconds between two shots of one AI U-boat. *Guess*.
@@ -375,7 +375,7 @@ impl WorldRun {
                 .iter()
                 .enumerate()
                 .filter(|(_, u)| u.kind == UnitKind::Ship && !u.removed)
-                .map(|(i, _)| (i, horizontal(state.bodies[i].position - r.last)))
+                .map(|(i, _)| (i, horizontal_hypot(state.bodies[i].position - r.last)))
                 .filter(|(_, d)| *d <= STRIKE_RADIUS_M)
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             if let Some((i, _)) = hit {
@@ -460,7 +460,7 @@ impl WorldRun {
             self.pack_spawned.push(p.name.clone());
             let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
             let a = std::f64::consts::FRAC_PI_4 + n as f64 * std::f64::consts::FRAC_PI_2;
-            let start = origin.offset(at + DVec3::new(a.sin(), 0.0, -a.cos()) * PACK_SPAWN_M);
+            let start = origin.offset(at + heading_vector(a) * PACK_SPAWN_M);
             let goal = origin.offset(at);
             let [long, lat, _] = start.to_mission();
             let [glong, glat, _] = goal.to_mission();
@@ -736,11 +736,6 @@ impl WorldRun {
     }
 }
 
-/// Horizontal length of a mission-frame vector.
-fn horizontal(v: DVec3) -> f64 {
-    v.x.hypot(v.z)
-}
-
 /// The nearest enemy merchant within [`AI_FIRE_RANGE_M`] of AI boat `boat` and a shot at
 /// it from a loaded tube that can bear (lead for the target's course and speed).
 fn aim(state: &SimState, boat: UnitId) -> Option<(UnitId, opensh_sim::weapons::Shot)> {
@@ -760,7 +755,7 @@ fn aim(state: &SimState, boat: UnitId) -> Option<(UnitId, opensh_sim::weapons::S
         .map(|(i, _)| {
             (
                 UnitId(i as u32),
-                horizontal(state.bodies[i].position - b.position),
+                horizontal_hypot(state.bodies[i].position - b.position),
             )
         })
         .filter(|(_, d)| *d <= AI_FIRE_RANGE_M)
@@ -777,7 +772,7 @@ fn aim(state: &SimState, boat: UnitId) -> Option<(UnitId, opensh_sim::weapons::S
         };
         // Lead: the course that meets the target running straight on.
         let r = tb.position - b.position;
-        let v = DVec3::new(tb.heading.sin(), 0.0, -tb.heading.cos()) * tb.speed;
+        let v = heading_vector(tb.heading) * tb.speed;
         let (rx, rz, vx, vz) = (r.x, r.z, v.x, v.z);
         let qa = vx * vx + vz * vz - speed * speed;
         let qb = 2.0 * (rx * vx + rz * vz);

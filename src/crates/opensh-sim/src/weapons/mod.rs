@@ -26,7 +26,7 @@ pub mod wake;
 
 use std::collections::HashMap;
 
-use glam::DVec3;
+use opensh_core::angle::heading_vector;
 use opensh_vfs::Vfs;
 
 use crate::command::{Command, Order};
@@ -1142,7 +1142,7 @@ pub fn fire(
     let gyro = run::wrap_angle(course - launch_heading)
         .clamp(-params.max_gyro_angle, params.max_gyro_angle);
     let half_length = state.weapons.hulls[shooter.index()].map_or(0.0, |h| h.length / 2.0);
-    let dir = DVec3::new(launch_heading.sin(), 0.0, -launch_heading.cos());
+    let dir = heading_vector(launch_heading);
     let mut position = body.position + dir * half_length;
     position.y = -(body.depth().max(0.0) + TUBE_DEPTH);
     let torpedo_body = Body {
@@ -1481,13 +1481,10 @@ fn targets(state: &SimState, torpedo: UnitId) -> Vec<run::Target> {
 /// A uniform number in [0, 1) from the scenario seed, the tick and the unit (no call-order
 /// dependence; ADR 0016).
 fn roll(seed: u64, tick: u64, unit: UnitId) -> f64 {
-    let mut x = seed ^ tick.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (u64::from(unit.0) << 32);
-    // splitmix64 finaliser.
-    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^= x >> 31;
-    (x >> 11) as f64 / (1u64 << 53) as f64
+    use opensh_core::rng::{GOLDEN, splitmix64, unit_f64};
+    unit_f64(splitmix64(
+        seed ^ tick.wrapping_mul(GOLDEN) ^ (u64::from(unit.0) << 32),
+    ))
 }
 
 /// Loads a torpedo class by name (called through `data::load_torpedo_class`).

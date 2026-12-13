@@ -15,8 +15,9 @@ current**: add a row when a shared building block appears, change it when one mo
 | Need | Use | Crate |
 |------|-----|-------|
 | Bounds-checked little-endian reading, `FormatError` | `reader::Reader` (crate-private), `FormatError` | `opensh-formats` |
-| cp1252 text | `text::decode_cp1252` | `opensh-formats` |
-| INI dialect, value parsing (`parse_bool/f64/i64`, `split_list`) | `ini` | `opensh-formats` |
+| cp1252 text (every data text file; never `from_utf8_lossy` or a byte-to-`char` map) | `text::decode_cp1252` | `opensh-formats` |
+| INI dialect, value parsing (`parse_bool/f64/i64`, `parse_f64_comma` for a decimal comma, `split_list`) | `ini` | `opensh-formats` |
+| A section's value before any `;`, as a number, integer/float with a default, owned text | `ini::Section::{value, num, int_or, float_or, text}` | `opensh-formats` |
 | Images | `tga::decode` → RGBA8 top-left | `opensh-formats` |
 | 2D layout file, menu strings, colours `0xRRGGBBAA` | `menu::{MenuLayout, StringTable, Rgba}` | `opensh-formats` |
 | Original 2D screens: page lookup, canvas, ADR 0008 placement, bitmap fonts, draw list, CPU 2D raster, hit-testing | `Ui`, `tree::UiTree`, `placement::PagePlacement`, `draw::DrawList`, `raster::rasterize`, `state::UiState` | `opensh-ui` |
@@ -28,6 +29,11 @@ current**: add a row when a shared building block appears, change it when one mo
 | Container records, object ids | `container::{Container, Record, ObjectId}` | `opensh-formats` |
 | File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
 | World positions, lat/long, mission coordinates, origin rebasing, distance/bearing | `coords::{WorldPos, GeoPos, LocalFrame}` (ADR 0014) | `opensh-core` |
+| Angles: wrap to (−π, π] / [0, 2π), signed difference, bearing of a vector, heading → unit vector, horizontal length | `angle::{wrap_pi, wrap_pi_shifted, wrap_tau, angle_diff, bearing_of, heading_vector, horizontal, horizontal_hypot}` (`coords::bearing_vector` for degrees) | `opensh-core` |
+| Knots, nautical miles | `units::{KNOT, KNOT_F32, MS_TO_KNOTS, NAUTICAL_MILE}` | `opensh-core` |
+| Deterministic random building blocks (keep the exact mixing: results and saves depend on it) | `rng::{splitmix64, finalize, GOLDEN, unit_f64, xorshift64, xorshift64_star}` | `opensh-core` |
+| The simulation's random draws: seed, tick, unit and a salt from a named stream (add a `Stream` variant for a new kind of draw, never an inline hex salt) | `rng::{unit_random, Stream, seed_key}` (crate-private) | `opensh-sim` |
+| Gregorian dates ↔ day counts from 1970-01-01, days in a month | `calendar::{days_from_civil, civil_from_days, days_in_month, is_leap_year}` | `opensh-core` |
 | Sun/moon position, moon phase, twilight from UTC and place | `astro::{UtcDateTime, sky_state, sun_events}`; `Horizontal::direction()` gives the engine-frame vector | `opensh-core` |
 | Mission weather → render weather (fog visibility, clouds, rain/snow), effective visibility for sensors, moon and stars | `weather::{Weather::from_mission, Weather::effective_visibility_m, NightSky::new}`, `Renderer::{set_weather, set_night_sky}` | `opensh-render` |
 | Sea surface: height, normal, velocity at a point; GPU wave grids | `WaveField`, `SurfaceSampler`, `FieldGrids` (one field from `(SeaState, seed)`) | `opensh-ocean` |

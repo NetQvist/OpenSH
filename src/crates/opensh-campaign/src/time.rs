@@ -4,46 +4,14 @@
 
 use std::fmt;
 
+use opensh_core::calendar::{civil_from_days, days_from_civil, days_in_month};
+
 /// Minutes per day.
 pub const MINUTES_PER_DAY: i64 = 1440;
 
 /// A point in campaign time, in minutes since 1938-01-01 00:00 (negative before).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct CampaignTime(pub i64);
-
-/// Days from 1970-01-01 to a proleptic Gregorian date (the civil-from-days inverse).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// Date from days since 1970-01-01.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day)
-}
-
-fn days_in_month(year: i64, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        _ if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
-        _ => 28,
-    }
-}
 
 /// Days from 1970-01-01 to the campaign epoch 1938-01-01.
 const EPOCH_DAYS: i64 = -11_688;
@@ -59,7 +27,7 @@ impl CampaignTime {
         {
             return None;
         }
-        let days = days_from_civil(i64::from(year), i64::from(month), i64::from(day)) - EPOCH_DAYS;
+        let days = days_from_civil(i64::from(year), month, day) - EPOCH_DAYS;
         Some(CampaignTime(
             days * MINUTES_PER_DAY + i64::from(hour) * 60 + i64::from(minute),
         ))

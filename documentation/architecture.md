@@ -10,16 +10,16 @@ above the highest layer it depends on):
  layer 4   opensh  (bin + lib: the game, window loop, headless runner)     opensh-viewer (bin)
               |  depends on every crate below except opensh-inspect, opensh-testkit
  layer 3   opensh-campaign      opensh-ui        opensh-app
-              (sim, save,         (formats,        (assets, core, formats, memtrack,
+              (sim, save,         (core, formats,  (assets, core, formats, memtrack,
                core, formats,      render, vfs)     ocean, render, vfs, world)
                vfs)
  layer 2   opensh-sim                              opensh-render
               (assets, core, formats,                 (assets, core)
                ocean, save, vfs)
- layer 1   opensh-assets   opensh-audio   opensh-world   opensh-save   opensh-testkit
-              (formats,       (formats,       (core, formats,  (formats)    (vfs; dev-
-               memtrack, vfs)  memtrack, vfs)  memtrack, vfs)               dependency only)
- layer 0   opensh-core   opensh-vfs   opensh-formats   opensh-ocean   opensh-memtrack
+ layer 1   opensh-assets   opensh-audio   opensh-world   opensh-save   opensh-ocean   opensh-testkit
+              (core, formats, (core, formats, (core, formats,  (core,        (core)        (vfs; dev-
+               memtrack, vfs)  memtrack, vfs)  memtrack, vfs)   formats)                   dependency only)
+ layer 0   opensh-core   opensh-vfs   opensh-formats   opensh-memtrack
  tool      opensh-inspect (bin; formats, vfs)
 ```
 
@@ -33,8 +33,8 @@ do not know the simulation or the campaign.
 | Crate | Kind | Status |
 |-------|------|--------|
 | `opensh` | bin + lib | the game (`game/README.md`): the vertical slice — simulation thread with time compression and snapshot interpolation, unit models, external/bridge/periscope views, original-style keys, text HUD and event log, headless scripted runs with screenshots and state dumps |
-| `opensh-core` | lib, layer 0 | `coords`: world positions (ADR 0013/0014: `WorldPos` f64 map metres, `GeoPos`, `LocalFrame` origin rebasing, distance/bearing, visual curvature); `astro`: sun and moon positions, moon phase, twilight (`astronomy.md`) |
-| `opensh-ocean` | lib, layer 0 | wave model shared by simulation and rendering (ADR 0015, `ocean.md`): Pierson–Moskowitz/JONSWAP + Mitsuyasu spectrum with swell, seeded FFT cascades (2000/270/37.5 m × 256²) evaluated into GPU-ready displacement and derivative grids, direct point queries (height, normal, velocity, Jacobian) for the simulation; bit-identical across runs and thread counts |
+| `opensh-core` | lib, layer 0 | `coords`: world positions (ADR 0013/0014: `WorldPos` f64 map metres, `GeoPos`, `LocalFrame` origin rebasing, distance/bearing, visual curvature); `angle`: angle wrapping and differences, bearings, heading vectors, horizontal lengths; `units`: knots and nautical miles; `rng`: deterministic random building blocks (SplitMix64, xorshift64, xorshift64*); `calendar`: Gregorian dates as day counts; `astro`: sun and moon positions, moon phase, twilight (`astronomy.md`) |
+| `opensh-ocean` | lib, layer 1 | wave model shared by simulation and rendering (ADR 0015, `ocean.md`): Pierson–Moskowitz/JONSWAP + Mitsuyasu spectrum with swell, seeded FFT cascades (2000/270/37.5 m × 256²) evaluated into GPU-ready displacement and derivative grids, direct point queries (height, normal, velocity, Jacobian) for the simulation; bit-identical across runs and thread counts |
 | `opensh-vfs` | lib, layer 0 | data roots as layers in overlay order (later wins; ADR 0019), case-insensitive lookup with `/` or `\` separators, listing, provenance (which layer a file comes from, which lower layers it hides); read-only |
 | `opensh-formats` | lib, layer 0 | byte-slice parsers: `text` (cp1252), `ini`, `tga`, `container`, `scene`, `controllers` (typed property trees, tracks, lip-sync), `off`, `rl`, `raw`, `bfd` (terrain archive index and cells); never panic, `FormatError` with offsets; real-data tests over all three sets |
 | `opensh-save` | lib, layer 1 | save files as structured, versioned documents (ADR 0021, `saves.md`): `[save]` header (format, kind, data profile and layers, build, time), upgrade chain `N → N+1`, `[end]` marker with a checksum, atomic writes, `SaveDoc` with errors naming the missing field; knows no save kind (the career save and the patrol save types live in `opensh-campaign`). Layer 1 because it needs only the INI reader of `opensh-formats`, so any crate that saves can use it |

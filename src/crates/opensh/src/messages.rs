@@ -3,8 +3,8 @@
 //! Where the data has no string the callers pass an English fallback (marked at each use in
 //! `events.rs`).
 
-use std::collections::HashMap;
-
+use opensh_formats::menu::StringTable;
+use opensh_formats::text::decode_cp1252;
 use opensh_sim::crew::{Compartment, CrewRefusal};
 use opensh_sim::damage::BoatSystem;
 use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView, SpeedClass};
@@ -223,7 +223,8 @@ pub mod id {
 /// Loaded message text and range classes.
 #[derive(Debug, Clone)]
 pub struct Messages {
-    strings: HashMap<u32, String>,
+    /// `Menu/en_menu.txt`; values are read with their trailing blanks trimmed.
+    strings: StringTable,
     ranges: [f64; 3],
 }
 
@@ -231,32 +232,15 @@ impl Default for Messages {
     /// No data: every lookup returns its fallback; default range classes.
     fn default() -> Self {
         Self {
-            strings: HashMap::new(),
+            strings: StringTable::default(),
             ranges: DEFAULT_RANGES,
         }
     }
 }
 
-/// `id=text` lines of a `[STRINGS]` file (whole-line `;` comments, cp1252 text).
-fn parse_strings(bytes: &[u8]) -> HashMap<u32, String> {
-    let text: String = bytes.iter().map(|&b| char::from(b)).collect();
-    let mut map = HashMap::new();
-    for line in text.lines() {
-        if line.starts_with(';') {
-            continue;
-        }
-        if let Some((key, value)) = line.split_once('=')
-            && let Ok(id) = key.trim().parse::<u32>()
-        {
-            map.insert(id, value.trim_end().to_string());
-        }
-    }
-    map
-}
-
 /// `[ContactRange]` Short/Medium/Long of a `Contacts.cfg`.
 fn parse_ranges(bytes: &[u8]) -> Option<[f64; 3]> {
-    let text: String = bytes.iter().map(|&b| char::from(b)).collect();
+    let text = decode_cp1252(bytes);
     let mut in_section = false;
     let mut out = DEFAULT_RANGES;
     let mut found = false;
@@ -282,10 +266,10 @@ impl Messages {
     /// fallbacks and default ranges).
     pub fn load(vfs: &Vfs) -> Self {
         let strings = match vfs.read("data/Menu/en_menu.txt") {
-            Ok(b) => parse_strings(&b),
+            Ok(b) => StringTable::parse(&b),
             Err(e) => {
                 tracing::warn!("English string table not read: {e}");
-                HashMap::new()
+                StringTable::default()
             }
         };
         let ranges = vfs
@@ -298,12 +282,12 @@ impl Messages {
 
     /// The string `id`, or `fallback`.
     pub fn text<'a>(&'a self, id: u32, fallback: &'a str) -> &'a str {
-        self.strings.get(&id).map_or(fallback, String::as_str)
+        self.strings.get(id).map_or(fallback, str::trim_end)
     }
 
     /// The data set has string `id` (the packs' own lines are absent from stock).
     pub fn has(&self, id: u32) -> bool {
-        self.strings.contains_key(&id)
+        self.strings.get(id).is_some()
     }
 
     /// The string `id` (or `fallback`) with its format specifiers filled from `args`.
@@ -657,12 +641,18 @@ mod tests {
 
     #[test]
     fn parses_tables() {
-        let m = parse_strings(b"[STRINGS]\r\nMaxStrings=5\r\n;c\r\n7=Hi there \r\n8=\r\n");
-        assert_eq!(m.get(&7).map(String::as_str), Some("Hi there"));
+        let m = Messages {
+            strings: StringTable::parse(
+                b"[STRINGS]\r\nMaxStrings=5\r\n;c\r\n7=Hi there \r\n8=\r\n",
+            ),
+            ranges: DEFAULT_RANGES,
+        };
+        assert_eq!(m.text(7, "-"), "Hi there");
+        assert!(m.has(8));
         let r = parse_ranges(b"[ContactRange]\nShort=500 ;x\nMedium=2000\nLong=9000\n").unwrap();
         assert_eq!(r, [500.0, 2000.0, 9000.0]);
         let msgs = Messages {
-            strings: HashMap::new(),
+            strings: StringTable::default(),
             ranges: r,
         };
         assert_eq!(msgs.range_word(1500.0), "Medium");

@@ -32,6 +32,7 @@ mod save;
 pub mod survivors;
 
 use glam::{DVec2, DVec3};
+use opensh_core::angle::heading_vector;
 use opensh_vfs::Vfs;
 
 use crate::event::{SimEvent, SimEventKind};
@@ -611,7 +612,12 @@ fn mines(state: &mut SimState, id: UnitId, hull: &Hull, events: &mut Vec<SimEven
         }
         let tick = state.tick;
         let damage = state.hazards.config.mine_damage;
-        let roll = crate::damage::unit_random(state.seed ^ mine.key, tick, id, 0x4D_494E);
+        let roll = crate::rng::unit_random(
+            state.seed ^ mine.key,
+            tick,
+            id,
+            crate::rng::Stream::MineContact.salt(),
+        );
         let effect = damage.min_effect + (damage.max_effect - damage.min_effect) * roll;
         state.hazards.blasts.push(MineBlast {
             position: mine.position,
@@ -743,7 +749,14 @@ fn nets(
         let energy = 0.5 * hull.mass * closing * closing;
         if energy >= crate::collision::MIN_ENERGY {
             let charge = energy / crate::collision::ENERGY_PER_CHARGE * NET_DAMAGE_SHARE;
-            crate::damage::collision_hit(state, id, point, charge, 0x4E_4554 + fi as u64, events);
+            crate::damage::collision_hit(
+                state,
+                id,
+                point,
+                charge,
+                crate::rng::Stream::NetHit.salt() + fi as u64,
+                events,
+            );
         }
     }
 }
@@ -775,7 +788,7 @@ impl HazardView {
         for f in h.fields.iter().filter(|f| f.active_at(now)) {
             for (start, heading) in field::net_panels(f, cfg.net_stride, c, NET_VIEW_RANGE) {
                 // The panel's model origin: the net begins `net_start` after it.
-                let dir = DVec3::new(heading.sin(), 0.0, -heading.cos());
+                let dir = heading_vector(heading);
                 view.nets.push(NetPanelView {
                     position: start + dir * cfg.net_start + DVec3::Y * f.height,
                     heading,

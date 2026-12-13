@@ -449,6 +449,5 @@ fn excite(
 
 /// Distance in the horizontal plane.
 pub(crate) fn horizontal_distance(a: DVec3, b: DVec3) -> f64 {
-    let d = a - b;
-    (d.x * d.x + d.z * d.z).sqrt()
+    opensh_core::angle::horizontal(a - b)
 }

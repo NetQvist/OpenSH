@@ -18,6 +18,7 @@
 mod save;
 
 use glam::DVec3;
+use opensh_core::angle::horizontal;
 use opensh_vfs::Vfs;
 
 use crate::physics::SubmarineParams;
@@ -126,10 +127,6 @@ pub fn add_site(state: &mut SimState, site: usize) {
 /// The lights of the ships in `state` (for tests and tools).
 pub fn count(state: &SimState) -> usize {
     state.searchlights.lights.len()
-}
-
-fn horizontal(d: DVec3) -> f64 {
-    (d.x * d.x + d.z * d.z).sqrt()
 }
 
 /// Where a light stands now, if its owner is still there.

@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use glam::{DVec2, DVec3, Vec3};
+use opensh_core::angle::heading_vector;
 use opensh_render::combat::{CRASH_LIFE, FLAK_LIFE, FLASH_LIFE, HIT_LIFE, SPLASH_LIFE};
 use opensh_render::{
     Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, SearchBeam,
@@ -174,10 +175,7 @@ pub fn calibre_of(gun: &GunParams) -> f32 {
 }
 
 fn mix(a: u64, b: u64) -> u64 {
-    let mut z = a ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+    opensh_core::rng::finalize(a ^ b.wrapping_mul(opensh_core::rng::GOLDEN))
 }
 
 impl CombatView {
@@ -558,7 +556,7 @@ impl CombatTracker {
                             .map(|k| {
                                 let a =
                                     std::f64::consts::TAU * f64::from(k) / f64::from(count.max(1));
-                                position + DVec3::new(a.sin(), 0.0, -a.cos()) * HEDGEHOG_RING
+                                position + heading_vector(a) * HEDGEHOG_RING
                             })
                             .collect();
                     }

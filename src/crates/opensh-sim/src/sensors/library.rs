@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use opensh_formats::controllers::{self, PropertyTree, Value};
-use opensh_formats::ini::{Comments, Ini, Section};
+use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
@@ -569,22 +569,23 @@ impl EquipmentTable {
             let Some(s) = basic.section(cat.section()) else {
                 continue;
             };
-            let nb = num(s, "Nb").unwrap_or(0.0) as usize;
+            let nb = s.num("Nb").unwrap_or(0.0) as usize;
             for k in 0..nb.min(16) {
-                let Some(name_id) = num(s, &format!("NameIdx{k}")) else {
+                let Some(name_id) = s.num(&format!("NameIdx{k}")) else {
                     continue;
                 };
-                let year = num(s, &format!("Year{k}")).unwrap_or(1939.0) as i32;
-                let month = num(s, &format!("Month{k}")).unwrap_or(1.0) as u32;
-                let subs = num(s, &format!("NbSub{k}")).unwrap_or(0.0) as usize;
-                let common = value(s, &format!("Name{k}")).map(str::to_string);
+                let year = s.num(&format!("Year{k}")).unwrap_or(1939.0) as i32;
+                let month = s.num(&format!("Month{k}")).unwrap_or(1.0) as u32;
+                let subs = s.num(&format!("NbSub{k}")).unwrap_or(0.0) as usize;
+                let common = s.value(&format!("Name{k}")).map(str::to_string);
                 let mut boats = Vec::new();
                 for j in 0..subs.min(16) {
-                    let Some(ty) = num(s, &format!("Sub{k}{j}")) else {
+                    let Some(ty) = s.num(&format!("Sub{k}{j}")) else {
                         continue;
                     };
-                    let vers = num(s, &format!("Vers{k}{j}")).map(|v| v as usize);
-                    let name = value(s, &format!("Name{k}{j}"))
+                    let vers = s.num(&format!("Vers{k}{j}")).map(|v| v as usize);
+                    let name = s
+                        .value(&format!("Name{k}{j}"))
                         .map(str::to_string)
                         .or_else(|| common.clone());
                     if let Some(name) = name {
@@ -597,7 +598,7 @@ impl EquipmentTable {
                     available: (year, month),
                     boats,
                     fallback_name: common
-                        .or_else(|| value(s, &format!("Name{k}0")).map(str::to_string)),
+                        .or_else(|| s.value(&format!("Name{k}0")).map(str::to_string)),
                 });
             }
         }
@@ -605,7 +606,7 @@ impl EquipmentTable {
             .map_while(|n| basic.section(&format!("SUBMARINE{n}")))
             .map(|s| {
                 (0..16)
-                    .map_while(|v| value(s, &format!("Name{v}")).map(str::to_string))
+                    .map_while(|v| s.value(&format!("Name{v}")).map(str::to_string))
                     .collect()
             })
             .collect();
@@ -703,16 +704,6 @@ fn read_basic(vfs: &Vfs) -> Option<Ini> {
         .map(|b| Ini::parse(&b, Comments::Inline))
         .map_err(|e| tracing::warn!("{BASIC_CFG}: {e}; no equipment tables"))
         .ok()
-}
-
-fn value<'a>(s: &'a Section, key: &str) -> Option<&'a str> {
-    s.get(key)
-        .map(|v| v.split(';').next().unwrap_or(v).trim())
-        .filter(|v| !v.is_empty())
-}
-
-fn num(s: &Section, key: &str) -> Option<f64> {
-    value(s, key)?.parse().ok()
 }
 
 /// Loads the libraries and fits the player's boat for `date` (`YYYYMMDD`) from its boat

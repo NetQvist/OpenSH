@@ -53,13 +53,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::DVec3;
+use opensh_core::angle::horizontal;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use crate::damage::{REFERENCE_CHARGE, unit_random};
+use crate::damage::REFERENCE_CHARGE;
 use crate::event::{SimEvent, SimEventKind};
 use crate::guns::{AmmoKind, GunLibrary, GunParams, GunRole};
 use crate::physics::SubmarineParams;
+use crate::rng::{Stream, unit_random};
 use crate::state::{Side, SimState, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};
 
@@ -548,10 +550,6 @@ pub(crate) fn site_sees(state: &SimState, site: &LandSite, distance: f64) -> boo
     distance <= reach
 }
 
-fn horizontal(d: DVec3) -> f64 {
-    (d.x * d.x + d.z * d.z).sqrt()
-}
-
 /// The surfaced hostile boats (id, position).
 fn boats(state: &SimState) -> Vec<(UnitId, Side, DVec3)> {
     state
@@ -622,7 +620,8 @@ fn fire(
     let tick = state.tick;
     let site = &state.land.sites[si];
     let gun = &site.guns[gi];
-    let salt = 0x1A_0000_0000 + (si as u64) * 4096 + u64::from(site.fired) * 8 + gi as u64;
+    let salt =
+        Stream::BatteryShot.salt() + (si as u64) * 4096 + u64::from(site.fired) * 8 + gi as u64;
     let r = |k: u64| unit_random(state.seed, tick, t, salt * 8 + k);
     let tb = state.bodies[t.index()];
     let to = tb.position - site.position;
@@ -648,7 +647,7 @@ fn fire(
             state.seed,
             Tick(u64::from(volley)),
             t,
-            0x1B_0000_0000 + (si as u64) * 4096 + gi as u64 * 8 + k,
+            Stream::BatteryBoatAim.salt() + (si as u64) * 4096 + gi as u64 * 8 + k,
         )
     };
     let (aim_along, height) = crate::guns::silhouette_aim(length, tower_height, v(0), v(1), v(2));

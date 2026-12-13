@@ -4,10 +4,8 @@
 
 use crate::command::EngineOrder;
 
-/// One knot in m/s.
-pub const KNOT: f64 = 1852.0 / 3600.0;
-/// One nautical mile in metres.
-pub const NAUTICAL_MILE: f64 = 1852.0;
+/// One knot in m/s; one nautical mile in metres.
+pub use opensh_core::units::{KNOT, NAUTICAL_MILE};
 /// One (metric/shaft) horsepower in watts, for `eng_power` (data values match historical
 /// horsepower figures, e.g. 3200 for the Type VIIC diesels; Likely).
 pub const HORSEPOWER: f64 = 745.7;

@@ -40,8 +40,6 @@ const BATTERY_STEPS: [u32; 3] = [30, 20, 10];
 /// thresholds; mod-pack documentation, clean-room rewrite, `oae/oae-edition-manual`: the
 /// engineer reports half fuel and critical fuel).
 const SUPPLY_STEPS: [u32; 3] = [50, 25, 10];
-/// Metres per nautical mile.
-const METRES_PER_NM: f64 = 1852.0;
 /// Seconds of game time between two looks for smoke on the horizon (*our choice*).
 const SMOKE_CHECK_SECONDS: f64 = 30.0;
 
@@ -950,7 +948,9 @@ impl EventLog {
             SupplyReport::Fuel if s.fuel <= 0.0 => Report::FuelEmpty,
             SupplyReport::Fuel => Report::Fuel {
                 percent: percent(s.fuel),
-                range_nm: s.range.map(|r| (r / METRES_PER_NM).round() as u32),
+                range_nm: s
+                    .range
+                    .map(|r| (r / opensh_core::units::NAUTICAL_MILE).round() as u32),
             },
             SupplyReport::Oxygen => Report::OxygenReserve(percent(s.oxygen_reserve)),
             SupplyReport::CompressedAir => Report::AirReserve(percent(s.compressed_air)),

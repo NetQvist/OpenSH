@@ -167,10 +167,8 @@ fn smooth(x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// An angle wrapped into −π..π.
-fn wrap(a: f64) -> f64 {
-    (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
-}
+// An angle wrapped into −π..π.
+use opensh_core::angle::wrap_pi_shifted as wrap;
 
 #[cfg(test)]
 mod tests {

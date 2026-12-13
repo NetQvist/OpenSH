@@ -473,7 +473,14 @@ fn strike(
         for (j, &k) in touching.iter().enumerate() {
             let p = station(&body, h.length, k);
             let point = glam::DVec3::new(p.x, -keel_at(&body, h, k), p.y);
-            damage::collision_hit(state, id, point, charge / n, 0x5EA_000 + j as u64, events);
+            damage::collision_hit(
+                state,
+                id,
+                point,
+                charge / n,
+                crate::rng::Stream::GroundingHit.salt() + j as u64,
+                events,
+            );
         }
     }
 }

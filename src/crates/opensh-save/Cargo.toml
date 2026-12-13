@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+opensh-core.workspace = true
 glam.workspace = true
 opensh-formats.workspace = true
 thiserror.workspace = true

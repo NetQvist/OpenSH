@@ -417,8 +417,8 @@ pub fn parse(bytes: &[u8]) -> Result<MisFile, MisError> {
         match path.as_slice() {
             [("Group", g)] => {
                 let group = groups.entry(*g).or_default();
-                group.name = text(section, "GroupName");
-                group.command_unit_name = text(section, "CommandUnitName");
+                group.name = section.text("GroupName");
+                group.command_unit_name = section.text("CommandUnitName");
             }
             [("Group", g), ("Unit", u)] => {
                 units.insert(Owner::GroupUnit(*g, *u), parse_unit(section));
@@ -476,92 +476,78 @@ pub fn parse(bytes: &[u8]) -> Result<MisFile, MisError> {
     Ok(file)
 }
 
-fn text(s: &Section, key: &str) -> String {
-    s.get(key).unwrap_or_default().to_string()
-}
-
-fn int(s: &Section, key: &str, default: i64) -> i64 {
-    s.get_i64(key)
-        .or_else(|| s.get_f64(key).filter(|v| v.is_finite()).map(|v| v as i64))
-        .unwrap_or(default)
-}
-
-fn float(s: &Section, key: &str, default: f64) -> f64 {
-    s.get_f64(key).filter(|v| v.is_finite()).unwrap_or(default)
-}
-
 fn small(s: &Section, key: &str, default: u32, max: u32) -> u32 {
-    u32::try_from(int(s, key, i64::from(default)))
+    u32::try_from(s.int_or(key, i64::from(default)))
         .unwrap_or(default)
         .min(max)
 }
 
 fn parse_header(s: &Section) -> MisHeader {
     MisHeader {
-        title: text(s, "Title"),
-        mission_type: int(s, "MissionType", 0),
-        data_type: int(s, "MissionDataType", 0),
-        year: int(s, "Year", 1939).clamp(1, 9999) as i32,
+        title: s.text("Title"),
+        mission_type: s.int_or("MissionType", 0),
+        data_type: s.int_or("MissionDataType", 0),
+        year: s.int_or("Year", 1939).clamp(1, 9999) as i32,
         month: small(s, "Month", 1, 12).max(1),
         day: small(s, "Day", 1, 31).max(1),
         hour: small(s, "Hour", 12, 23),
         minute: small(s, "Minute", 0, 59),
-        fog: int(s, "Fog", 0),
-        clouds: int(s, "Clouds", 0),
-        precip: int(s, "Precip", 0),
-        wind_heading_deg: float(s, "WindHeading", 0.0),
-        wind_speed: float(s, "WindSpeed", 0.0),
-        sea_type: int(s, "SeaType", 0),
-        weather_rand: ["FogRand", "CloudsRand", "PrecipRand", "WindRand"].map(|k| int(s, k, 0)),
-        weather_interval_h: float(s, "WeatherRndInterval", 0.0),
+        fog: s.int_or("Fog", 0),
+        clouds: s.int_or("Clouds", 0),
+        precip: s.int_or("Precip", 0),
+        wind_heading_deg: s.float_or("WindHeading", 0.0),
+        wind_speed: s.float_or("WindSpeed", 0.0),
+        sea_type: s.int_or("SeaType", 0),
+        weather_rand: ["FogRand", "CloudsRand", "PrecipRand", "WindRand"].map(|k| s.int_or(k, 0)),
+        weather_interval_h: s.float_or("WeatherRndInterval", 0.0),
     }
 }
 
 fn parse_unit(s: &Section) -> MisUnit {
     MisUnit {
         section: s.name.clone(),
-        name: text(s, "Name"),
-        class: text(s, "Class"),
-        type_code: int(s, "Type", -1),
-        origin: text(s, "Origin"),
-        side: int(s, "Side", 0),
-        commander: int(s, "Commander", 0) == 1,
-        entry_date: int(s, "GameEntryDate", 0),
-        exit_date: int(s, "GameExitDate", 0),
-        long: float(s, "Long", f64::NAN),
-        lat: float(s, "Lat", f64::NAN),
-        height: float(s, "Height", 0.0),
-        heading_deg: float(s, "Heading", 0.0),
-        speed_kn: float(s, "Speed", 0.0),
-        delay_min: int(s, "DelayMin", 0),
+        name: s.text("Name"),
+        class: s.text("Class"),
+        type_code: s.int_or("Type", -1),
+        origin: s.text("Origin"),
+        side: s.int_or("Side", 0),
+        commander: s.int_or("Commander", 0) == 1,
+        entry_date: s.int_or("GameEntryDate", 0),
+        exit_date: s.int_or("GameExitDate", 0),
+        long: s.float_or("Long", f64::NAN),
+        lat: s.float_or("Lat", f64::NAN),
+        height: s.float_or("Height", 0.0),
+        heading_deg: s.float_or("Heading", 0.0),
+        speed_kn: s.float_or("Speed", 0.0),
+        delay_min: s.int_or("DelayMin", 0),
         delete_on_last_waypoint: s.get_bool("DeleteOnLastWaypoint").unwrap_or(false),
-        crew_rating: int(s, "CrewRating", DEFAULT_CREW_RATING),
+        crew_rating: s.int_or("CrewRating", DEFAULT_CREW_RATING),
         loadout: s
             .get("Loadout")
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .map(str::to_string),
-        cargo_int: Some(int(s, "CargoInt", -1)).filter(|c| *c >= 0),
-        cargo_ext: Some(int(s, "CargoExt", -1)).filter(|c| *c >= 0),
+        cargo_int: Some(s.int_or("CargoInt", -1)).filter(|c| *c >= 0),
+        cargo_ext: Some(s.int_or("CargoExt", -1)).filter(|c| *c >= 0),
         waypoints: Vec::new(),
     }
 }
 
 fn parse_waypoint(s: &Section) -> MisWaypoint {
-    let loop_to = int(s, "Loop", -1);
+    let loop_to = s.int_or("Loop", -1);
     MisWaypoint {
-        speed_kn: float(s, "Speed", 0.0),
-        radius: float(s, "Radius", 0.0),
+        speed_kn: s.float_or("Speed", 0.0),
+        radius: s.float_or("Radius", 0.0),
         loop_to: (loop_to >= 0).then_some(loop_to),
-        loop_probability: int(s, "LoopProbability", 100),
-        long: float(s, "Long", f64::NAN),
-        lat: float(s, "Lat", f64::NAN),
-        height: float(s, "Height", 0.0),
+        loop_probability: s.int_or("LoopProbability", 100),
+        long: s.float_or("Long", f64::NAN),
+        lat: s.float_or("Lat", f64::NAN),
+        height: s.float_or("Height", 0.0),
     }
 }
 
 fn parse_objective(s: &Section) -> MisObjective {
-    let kind = match int(s, "Obj", -1) {
+    let kind = match s.int_or("Obj", -1) {
         0 => ObjectiveKind::DestroyClass {
             // Three GWX files write `Class` instead of `ClassName`.
             class: s
@@ -569,22 +555,22 @@ fn parse_objective(s: &Section) -> MisObjective {
                 .or_else(|| s.get("Class"))
                 .unwrap_or_default()
                 .to_string(),
-            count: int(s, "No", 1),
+            count: s.int_or("No", 1),
         },
         1 => ObjectiveKind::ReachZone {
-            zone: text(s, "ZoneName"),
+            zone: s.text("ZoneName"),
         },
         2 => ObjectiveKind::SinkTonnage {
-            tonnage: float(s, "Tonnage", 0.0),
-            tonnage_type: TonnageType::from_code(int(s, "TonnageType", 0)),
+            tonnage: s.float_or("Tonnage", 0.0),
+            tonnage_type: TonnageType::from_code(s.int_or("TonnageType", 0)),
         },
         other => ObjectiveKind::Other(other),
     };
     MisObjective {
-        name: text(s, "ObjName"),
+        name: s.text("ObjName"),
         kind,
-        importance: int(s, "ObjType", 0),
-        renown: float(s, "RenownAwarded", 0.0),
+        importance: s.int_or("ObjType", 0),
+        renown: s.float_or("RenownAwarded", 0.0),
     }
 }
 
@@ -594,28 +580,28 @@ fn parse_zone(s: &Section) -> MisZone {
         _ => None,
     };
     MisZone {
-        name: text(s, "Name"),
-        radius_km: float(s, "Radius", 0.0),
+        name: s.text("Name"),
+        radius_km: s.float_or("Radius", 0.0),
         heights,
-        long: float(s, "Long", f64::NAN),
-        lat: float(s, "Lat", f64::NAN),
+        long: s.float_or("Long", f64::NAN),
+        lat: s.float_or("Lat", f64::NAN),
     }
 }
 
 fn parse_trigger(s: &Section) -> MisTrigger {
-    let kind = match int(s, "Type", -1) {
+    let kind = match s.int_or("Type", -1) {
         0 => TriggerKind::ReachZone {
-            zone: text(s, "ZoneName"),
+            zone: s.text("ZoneName"),
         },
         1 => TriggerKind::Time {
-            minutes: float(s, "Time", 0.0),
+            minutes: s.float_or("Time", 0.0),
         },
         2 => TriggerKind::Objective {
-            objective: text(s, "ObjName"),
-            state: int(s, "ObjState", 0),
+            objective: s.text("ObjName"),
+            state: s.int_or("ObjState", 0),
         },
         3 => TriggerKind::UnitDestroyed {
-            unit: text(s, "UnitName"),
+            unit: s.text("UnitName"),
         },
         4 => TriggerKind::ClassDestroyed {
             class: s
@@ -623,16 +609,16 @@ fn parse_trigger(s: &Section) -> MisTrigger {
                 .or_else(|| s.get("Class"))
                 .unwrap_or_default()
                 .to_string(),
-            count: int(s, "No", 1),
+            count: s.int_or("No", 1),
         },
         5 => TriggerKind::Tonnage {
-            tonnage: float(s, "Tonnage", 0.0),
-            tonnage_type: TonnageType::from_code(int(s, "TonnageType", 0)),
+            tonnage: s.float_or("Tonnage", 0.0),
+            tonnage_type: TonnageType::from_code(s.int_or("TonnageType", 0)),
         },
         other => TriggerKind::Other(other),
     };
     MisTrigger {
-        name: text(s, "TrigName"),
+        name: s.text("TrigName"),
         kind,
     }
 }
@@ -640,7 +626,7 @@ fn parse_trigger(s: &Section) -> MisTrigger {
 fn parse_event(s: &Section) -> MisEvent {
     // `TriggersNo` names how many `TriggerK` keys follow (equal in 268/268 events); read
     // every `TriggerK` present so that a wrong count loses nothing.
-    let declared = usize::try_from(int(s, "TriggersNo", 0)).unwrap_or(0);
+    let declared = usize::try_from(s.int_or("TriggersNo", 0)).unwrap_or(0);
     let mut triggers = Vec::new();
     for k in 1..=declared.max(16) {
         match s.get(&format!("Trigger{k}")) {
@@ -650,24 +636,24 @@ fn parse_event(s: &Section) -> MisEvent {
             None => {}
         }
     }
-    let action = match int(s, "Type", -1) {
+    let action = match s.int_or("Type", -1) {
         0 => EventAction::Message {
-            text: text(s, "Message"),
+            text: s.text("Message"),
             repeated: s.get_bool("RepeatedUntilReceived").unwrap_or(false),
             critical: s.get_bool("Critical").unwrap_or(false),
         },
         1 => EventAction::Objective {
-            objective: text(s, "Obj"),
-            command: int(s, "Cmd", 0),
+            objective: s.text("Obj"),
+            command: s.int_or("Cmd", 0),
         },
         2 => EventAction::Instance {
-            instance: text(s, "Inst"),
-            command: int(s, "Cmd", 0),
+            instance: s.text("Inst"),
+            command: s.int_or("Cmd", 0),
         },
         other => EventAction::Other(other),
     };
     MisEvent {
-        name: text(s, "EventName"),
+        name: s.text("EventName"),
         triggers,
         action,
     }

@@ -108,7 +108,7 @@ const ORANGE: [u8; 4] = [0xE2, 0x65, 0x22, 0xFF];
 
 /// Metres per second in a knot. The speed dial's `RealVal=0,10.3` is in m/s: its face
 /// reads 0–20 knots over the same sweep (Likely, rendered face).
-const MS_PER_KNOT: f32 = 1852.0 / 3600.0;
+const MS_PER_KNOT: f32 = opensh_core::units::KNOT_F32;
 
 /// What a dial shows (`Type` in `cfg/Dials.cfg`; names from the file's comments).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

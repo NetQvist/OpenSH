@@ -864,9 +864,6 @@ pub fn depth_order(ordered: f64, p: &PlayerView) -> Report {
     }
 }
 
-/// Knots per m/s.
-const KNOTS_PER_MS: f64 = 3600.0 / 1852.0;
-
 /// The log text of a cancelled periscope order (our own words: the data has no string for
 /// it). A speed limit is named in knots, so the player knows how slow to go.
 fn periscope_stopped(scope: Scope, reason: StopReason, refused: bool) -> String {
@@ -881,7 +878,7 @@ fn periscope_stopped(scope: Scope, reason: StopReason, refused: bool) -> String 
     };
     match reason {
         StopReason::TooFast { limit } => {
-            let knots = (limit * KNOTS_PER_MS * 10.0).round() / 10.0;
+            let knots = (limit * opensh_core::units::MS_TO_KNOTS * 10.0).round() / 10.0;
             format!("{action}, we are too fast, sir! Slow to {knots} knots or less.")
         }
         StopReason::Diving => format!("{action}, we are diving, sir!"),

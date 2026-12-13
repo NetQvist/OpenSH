@@ -12,6 +12,7 @@
 //!   [`Penetration::share`] of the round's `AP`). Past the hit points the site is destroyed.
 
 use glam::DVec3;
+use opensh_core::angle::horizontal;
 use opensh_vfs::Vfs;
 
 use super::LandSite;
@@ -119,10 +120,6 @@ pub fn site_at(state: &SimState, p: DVec3, margin: f64) -> Option<usize> {
 /// Footprint radius of a site (m).
 pub(crate) fn footprint(site: &LandSite) -> f64 {
     site.radius().max(MIN_FOOTPRINT_M)
-}
-
-fn horizontal(d: DVec3) -> f64 {
-    (d.x * d.x + d.z * d.z).sqrt()
 }
 
 /// A round from `shooter` of `effect` with record `damage` strikes site `si` at `point`:

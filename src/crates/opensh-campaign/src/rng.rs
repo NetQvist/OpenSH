@@ -2,13 +2,7 @@
 //! seed and the identity of what is rolled (group, spawn attempt, unit, waypoint, pass),
 //! so results do not depend on query order, area or thread count.
 
-/// SplitMix64 finaliser.
-fn mix(mut z: u64) -> u64 {
-    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+use opensh_core::rng::{splitmix64, unit_f64};
 
 /// What a roll decides (keeps rolls for different purposes independent).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,21 +53,21 @@ pub(crate) struct Roll(u64);
 impl Roll {
     /// The roll for `seed`, `purpose` and identity words `ids`.
     pub(crate) fn new(seed: u64, purpose: Purpose, ids: &[u64]) -> Self {
-        let mut h = mix(seed ^ (purpose as u64).wrapping_mul(0xA24B_AED4_963E_E407));
+        let mut h = splitmix64(seed ^ (purpose as u64).wrapping_mul(0xA24B_AED4_963E_E407));
         for &id in ids {
-            h = mix(h ^ id);
+            h = splitmix64(h ^ id);
         }
         Roll(h)
     }
 
     /// The `n`-th raw draw of this roll.
     pub(crate) fn u64(self, n: u64) -> u64 {
-        mix(self.0 ^ n.wrapping_mul(0x9FB2_1C65_1E98_DF25))
+        splitmix64(self.0 ^ n.wrapping_mul(0x9FB2_1C65_1E98_DF25))
     }
 
     /// The `n`-th draw as a float in `[0, 1)`.
     pub(crate) fn unit(self, n: u64) -> f64 {
-        (self.u64(n) >> 11) as f64 / (1u64 << 53) as f64
+        unit_f64(self.u64(n))
     }
 
     /// True with `percent` percent probability (draw `n`).

@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 use opensh_formats::controllers::Value;
 use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::scene::Scene;
+use opensh_formats::text::decode_cp1252;
 use opensh_vfs::Vfs;
 
 use crate::asw::DepthChargeParams;
@@ -173,7 +174,7 @@ pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams 
     let d = AircraftParams::stand_in_patrol();
     let cfg = |k: &str| {
         unit.get(k)
-            .and_then(|v| v.trim().replace(',', ".").parse::<f64>().ok())
+            .and_then(opensh_formats::ini::parse_f64_comma)
             .filter(|x| x.is_finite() && *x > 0.0)
     };
     let max_speed = cfg("MaxSpeed").map_or(d.max_speed, |v| v * KNOT);
@@ -347,7 +348,7 @@ impl AirLibrary {
             let Ok(bytes) = vfs.read(&e.path) else {
                 continue;
             };
-            if !String::from_utf8_lossy(&bytes).contains("amun_Bomb") {
+            if !decode_cp1252(&bytes).contains("amun_Bomb") {
                 continue;
             }
             let Ok(sim) = Scene::parse(&bytes) else {

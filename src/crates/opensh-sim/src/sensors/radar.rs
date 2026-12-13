@@ -7,6 +7,7 @@
 //! (`sensors::warning::emitters`).
 
 use glam::DVec3;
+use opensh_core::angle::{angle_diff, bearing_of};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
@@ -415,15 +416,6 @@ fn swept(a: f64, b: f64, rel: f64, half_beam: f64) -> bool {
     }
 }
 
-fn angle_diff(a: f64, b: f64) -> f64 {
-    let d = (a - b).rem_euclid(std::f64::consts::TAU);
-    if d > std::f64::consts::PI {
-        d - std::f64::consts::TAU
-    } else {
-        d
-    }
-}
-
 /// Applies a radar order.
 pub fn apply(state: &mut SimState, unit: UnitId, command: RadarCommand) {
     let Some(row) = state.sensors.radar.rows.get_mut(unit.index()) else {
@@ -567,7 +559,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                             observer: id,
                             contact: RadarContactView {
                                 target: t,
-                                bearing: d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU),
+                                bearing: bearing_of(d),
                                 range: d.x.hypot(d.z),
                                 kind: state.units[t.index()].kind,
                                 age: 0.0,
@@ -648,11 +640,11 @@ fn scan(
         if range > reach {
             continue;
         }
-        let draw = crate::damage::unit_random(
+        let draw = crate::rng::unit_random(
             state.seed,
             tick,
             t,
-            0x5241_4441_0000_0000 ^ u64::from(id.0),
+            crate::rng::Stream::RadarBeam.salt() ^ u64::from(id.0),
         );
         if draw < set.prob_in_beam.clamp(0.0, 1.0) {
             echoes.push((t, tb.position, tb.forward() * tb.speed));
@@ -683,7 +675,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<RadarView> {
                 let d = k.position - from;
                 RadarContactView {
                     target: k.target,
-                    bearing: d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU),
+                    bearing: bearing_of(d),
                     range: d.x.hypot(d.z),
                     kind: state.units[k.target.index()].kind,
                     age: (state.tick.0.saturating_sub(k.last_echo.0)) as f64 * DT,

@@ -198,8 +198,7 @@ impl WorldPos {
 /// The horizontal unit vector of a bearing in degrees (clockwise from north), in engine
 /// axes: 0 = north = `-Z`, 90 = east = `+X`.
 pub fn bearing_vector(bearing: f64) -> DVec3 {
-    let (s, c) = bearing.to_radians().sin_cos();
-    DVec3::new(s, 0.0, -c)
+    crate::angle::heading_vector(bearing.to_radians())
 }
 
 /// An `f32` engine frame anchored at a world origin (origin rebasing, ADR 0013): local

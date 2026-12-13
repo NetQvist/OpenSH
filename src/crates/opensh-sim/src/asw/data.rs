@@ -265,7 +265,7 @@ impl AswLibrary {
             .filter_map(|sim| {
                 let bytes = vfs.read(sim).ok()?;
                 // Only files that hold anti-submarine controllers.
-                let text = String::from_utf8_lossy(&bytes);
+                let text = opensh_formats::text::decode_cp1252(&bytes);
                 if !(text.contains("amun_DepthCharge")
                     || text.contains("wpn_DCRack")
                     || text.contains("wpn_KGun")

@@ -17,6 +17,7 @@
 mod save;
 
 use glam::{DVec2, DVec3};
+use opensh_core::angle::{angle_diff, heading_vector};
 
 use crate::ai::{PathEnd, Route, Waypoint, ZigLeg, ZigZag, bearing_of};
 use crate::command::{Command, Order};
@@ -288,7 +289,7 @@ impl ConvoyState {
 }
 
 fn forward(course: f64) -> DVec3 {
-    DVec3::new(course.sin(), 0.0, -course.cos())
+    heading_vector(course)
 }
 
 fn right(course: f64) -> DVec3 {
@@ -297,10 +298,6 @@ fn right(course: f64) -> DVec3 {
 
 fn flat(d: DVec3) -> DVec3 {
     DVec3::new(d.x, 0.0, d.z)
-}
-
-fn angle_diff(a: f64, b: f64) -> f64 {
-    crate::physics::model::angle_diff(a, b)
 }
 
 impl Convoy {
@@ -567,8 +564,12 @@ fn drive(state: &mut SimState, ci: usize, orders: &mut Vec<Order>, events: &mut 
         }
         let jump = wp.jump.filter(|j| {
             j.to < count
-                && crate::damage::unit_random(seed, tick, c.leader, 0xC0_0000 + c.next as u64)
-                    * 100.0
+                && crate::rng::unit_random(
+                    seed,
+                    tick,
+                    c.leader,
+                    crate::rng::Stream::ConvoyJump.salt() + c.next as u64,
+                ) * 100.0
                     < f64::from(j.probability)
         });
         c.next = jump.map_or(c.next + 1, |j| j.to);

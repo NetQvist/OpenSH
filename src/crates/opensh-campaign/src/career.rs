@@ -39,11 +39,8 @@ pub const BASE_RADIUS_M: f64 = 8_000.0;
 /// hour and minute, any time of day or night (the owner, 2026-12-12, from play; no other
 /// rule). Deterministic in the career seed and the patrol number.
 pub fn departure_minute(seed: u64, number: u32) -> i64 {
-    let mut z = seed ^ u64::from(number).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
+    use opensh_core::rng::{GOLDEN, splitmix64};
+    let z = splitmix64(seed ^ u64::from(number).wrapping_mul(GOLDEN));
     (z % MINUTES_PER_DAY as u64) as i64
 }
 /// The war ends in May 1945 whatever the start (`notes/manual/career.md`).
@@ -151,16 +148,6 @@ impl Default for CareerRules {
     }
 }
 
-fn first_value<'a>(s: &'a Section, key: &str) -> Option<&'a str> {
-    s.get(key)
-        .map(|v| v.split(';').next().unwrap_or(v).trim())
-        .filter(|v| !v.is_empty())
-}
-
-fn f(s: &Section, key: &str) -> Option<f64> {
-    first_value(s, key)?.parse().ok()
-}
-
 impl CareerRules {
     /// Reads `Basic.cfg` (stock defaults for what is missing).
     pub fn load(vfs: &Vfs) -> CareerRules {
@@ -177,34 +164,36 @@ impl CareerRules {
     pub fn parse(basic: &Ini) -> CareerRules {
         let mut r = CareerRules::default();
         if let Some(s) = basic.section("RENOWN") {
-            r.reach_grid = f(s, "RenownReachGridObjCompleted").unwrap_or(r.reach_grid);
-            r.patrol_grid = f(s, "RenownPatrolGridObjCompleted").unwrap_or(r.patrol_grid);
-            r.completed_patrol = f(s, "CompletedPatrol").unwrap_or(r.completed_patrol);
-            r.end_campaign = f(s, "EndCampaign").unwrap_or(r.end_campaign);
-            r.wrong_ship = f(s, "WrongShipSunk").unwrap_or(r.wrong_ship);
+            r.reach_grid = s.num("RenownReachGridObjCompleted").unwrap_or(r.reach_grid);
+            r.patrol_grid = s
+                .num("RenownPatrolGridObjCompleted")
+                .unwrap_or(r.patrol_grid);
+            r.completed_patrol = s.num("CompletedPatrol").unwrap_or(r.completed_patrol);
+            r.end_campaign = s.num("EndCampaign").unwrap_or(r.end_campaign);
+            r.wrong_ship = s.num("WrongShipSunk").unwrap_or(r.wrong_ship);
             for (i, k) in ["NEUTRAL", "ALLIED", "AXIS"].iter().enumerate() {
-                r.side_multiplier[i] = f(s, k).unwrap_or(r.side_multiplier[i]);
+                r.side_multiplier[i] = s.num(k).unwrap_or(r.side_multiplier[i]);
             }
         }
         if let Some(s) = basic.section("PLAYER_RENOWN") {
             let levels: Vec<f64> = (0..16)
-                .map_while(|k| f(s, &format!("RankLevel{k}")))
+                .map_while(|k| s.num(&format!("RankLevel{k}")))
                 .collect();
             if !levels.is_empty() {
                 r.rank_levels = levels;
             }
         }
         if let Some(s) = basic.section("TIME") {
-            if let Some(n) = f(s, "NbPatrolsInFlotilla") {
+            if let Some(n) = s.num("NbPatrolsInFlotilla") {
                 r.patrols_in_flotilla = n.max(0.0) as u32;
             }
-            if let Some(n) = f(s, "NbMonthsInFlotilla") {
+            if let Some(n) = s.num("NbMonthsInFlotilla") {
                 r.months_in_flotilla = n.max(0.0) as u32;
             }
         }
         if let Some(d) = basic
             .section("TIME")
-            .and_then(|s| f(s, "NbDaysInBase"))
+            .and_then(|s| s.num("NbDaysInBase"))
             .filter(|d| *d > 0.0)
         {
             r.days_in_base = d as u32;
@@ -213,14 +202,15 @@ impl CareerRules {
             .map_while(|t| basic.section(&format!("SUBMARINE{t}")))
             .map(|s| BoatType {
                 versions: (0..16)
-                    .map_while(|v| first_value(s, &format!("Name{v}")).map(str::to_string))
+                    .map_while(|v| s.value(&format!("Name{v}")).map(str::to_string))
                     .collect(),
                 crew_max: CrewCount {
-                    officers: f(s, "NrMaxOff").unwrap_or(0.0) as u32,
-                    petty: f(s, "NrMaxPO").unwrap_or(0.0) as u32,
-                    seamen: f(s, "NrMaxSeamen").unwrap_or(0.0) as u32,
+                    officers: s.num("NrMaxOff").unwrap_or(0.0) as u32,
+                    petty: s.num("NrMaxPO").unwrap_or(0.0) as u32,
+                    seamen: s.num("NrMaxSeamen").unwrap_or(0.0) as u32,
                 },
-                days_in_base: f(s, "DaysSpentInBase")
+                days_in_base: s
+                    .num("DaysSpentInBase")
                     .filter(|d| *d > 0.0)
                     .map(|d| d as u32),
             })
@@ -284,16 +274,16 @@ impl CareerRules {
 
 fn default_load(s: &Section) -> DefaultLoad {
     let boat = (
-        f(s, "Type").unwrap_or(0.0) as usize,
-        f(s, "Version").unwrap_or(0.0) as usize,
+        s.num("Type").unwrap_or(0.0) as usize,
+        s.num("Version").unwrap_or(0.0) as usize,
     );
     let years = (0..16)
         .filter_map(|y| {
-            let year = f(s, &format!("Year{y}"))? as i32;
+            let year = s.num(&format!("Year{y}"))? as i32;
             let mut types = Vec::new();
             for key in ["ForeTube", "AftTube", "ForeResIntern", "AftResIntern"] {
                 for i in 0..32 {
-                    match f(s, &format!("{key}{y}{i}")) {
+                    match s.num(&format!("{key}{y}{i}")) {
                         Some(t) if t >= 0.0 => types.push(t as usize),
                         Some(_) => {}
                         None => break,

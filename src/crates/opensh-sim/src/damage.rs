@@ -37,6 +37,7 @@ pub mod ship;
 use glam::DVec3;
 
 use crate::event::{SimEvent, SimEventKind};
+use crate::rng::{Stream, unit_random};
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId};
 use crate::time::{DT, Tick};
 
@@ -1146,22 +1147,6 @@ fn hull_relation(body: &Body, dims: &HullProfile, point: DVec3) -> (f64, f64, f6
     ((local - clamped).length(), clamped.x, clamped.z)
 }
 
-/// A deterministic 64-bit hash of the seed, tick, unit and a salt (SplitMix64 finaliser).
-pub(crate) fn mix(seed: u64, tick: Tick, unit: UnitId, salt: u64) -> u64 {
-    fn split(mut z: u64) -> u64 {
-        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    split(seed ^ split(tick.0 ^ split(u64::from(unit.0) ^ split(salt))))
-}
-
-/// A deterministic number in [0, 1) from [`mix`].
-pub(crate) fn unit_random(seed: u64, tick: Tick, unit: UnitId, salt: u64) -> f64 {
-    (mix(seed, tick, unit, salt) >> 11) as f64 / (1u64 << 53) as f64
-}
-
 /// One hit to apply: target, where, effective charge, contact or not, and whether it is a
 /// depth-charge shock.
 struct Hit {
@@ -1382,7 +1367,7 @@ pub(crate) fn collision_hit(
         contact: false,
         shock: false,
     };
-    apply_hit(state, &hit, 0xC0_0000 + salt);
+    apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
     events.push(SimEvent {
         tick: state.tick,
         kind: SimEventKind::Damaged {
@@ -1634,7 +1619,9 @@ pub(crate) fn shell_hit(
                 state.seed,
                 tick,
                 unit,
-                0x5E_0000 ^ position.x.to_bits() ^ position.z.to_bits().rotate_left(21),
+                Stream::BoatShellHit.salt()
+                    ^ position.x.to_bits()
+                    ^ position.z.to_bits().rotate_left(21),
             );
             let row = &mut state.damage.rows[i];
             boat_shell_hit(row, unit, c, position.y, charge, share, roll, tick, events);
@@ -1971,7 +1958,12 @@ pub(crate) fn explode(
     {
         let body = state.bodies[source.index()];
         let (_, along, _) = hull_relation(&body, &hull.dims, position);
-        let roll = unit_random(state.seed, state.tick, source, 0xF4_0000 + salt);
+        let roll = unit_random(
+            state.seed,
+            state.tick,
+            source,
+            Stream::KeelBreak.salt() + salt,
+        );
         // A ship with keel data breaks where the blast loads her keel past its hit points
         // (`keel`), not by the hull's hit points.
         let keel = keel_load(state, source, &body, position, strength);
@@ -2020,7 +2012,11 @@ pub(crate) fn explode(
         .collect();
     for (k, hit) in hits.iter().enumerate() {
         crate::fire::hit(state, hit.unit, hit.position, hit.charge);
-        apply_hit(state, hit, 0xF1_0000 + salt * 64 + k as u64);
+        apply_hit(
+            state,
+            hit,
+            Stream::ExplosionHits.salt() + salt * 64 + k as u64,
+        );
         events.push(SimEvent {
             tick,
             kind: SimEventKind::Damaged {
@@ -2040,7 +2036,12 @@ fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
         return;
     };
     let body = state.bodies[i];
-    let roll = unit_random(state.seed, state.tick, hit.unit, 0xDA_0000 + salt);
+    let roll = unit_random(
+        state.seed,
+        state.tick,
+        hit.unit,
+        Stream::HitKeel.salt() + salt,
+    );
     // A contact hit that loads a keel box of the data past its hit points breaks the keel
     // (`keel`): the ship is lost moments later. Such a ship breaks only so (or on the
     // critical roll), not by the hull's hit points or the short-hull rule.
@@ -2376,9 +2377,9 @@ impl Sinking {
         (mode, sections): (LossMode, bool),
         on_floor: Option<f64>,
     ) -> Self {
-        let r1 = unit_random(seed, tick, id, 0x51_0001);
-        let r2 = unit_random(seed, tick, id, 0x51_0002);
-        let r3 = unit_random(seed, tick, id, 0x51_0003);
+        let r1 = unit_random(seed, tick, id, Stream::Loss.salt() + 1);
+        let r2 = unit_random(seed, tick, id, Stream::Loss.salt() + 2);
+        let r3 = unit_random(seed, tick, id, Stream::Loss.salt() + 3);
         let coin = |r: f64| if r < 0.5 { -1.0 } else { 1.0 };
         let trim_sign = if body.pitch.abs() > 1e-4 {
             body.pitch.signum()
@@ -2578,13 +2579,5 @@ mod tests {
         assert_eq!(state.integrity(id), 1.0);
         // An unknown unit is left alone.
         state.repair_hull(UnitId(9), 1.0);
-    }
-
-    #[test]
-    fn random_is_deterministic() {
-        let a = unit_random(7, Tick(10), UnitId(3), 1);
-        assert_eq!(a, unit_random(7, Tick(10), UnitId(3), 1));
-        assert_ne!(a, unit_random(7, Tick(11), UnitId(3), 1));
-        assert!((0.0..1.0).contains(&a));
     }
 }

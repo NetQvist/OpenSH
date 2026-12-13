@@ -158,17 +158,6 @@ impl Flotilla {
     }
 }
 
-/// The value before a `;` comment, trimmed, non-empty.
-fn value<'a>(s: &'a Section, key: &str) -> Option<&'a str> {
-    s.get(key)
-        .map(|v| v.split(';').next().unwrap_or(v).trim())
-        .filter(|v| !v.is_empty())
-}
-
-fn num(s: &Section, key: &str) -> Option<f64> {
-    value(s, key)?.parse().ok()
-}
-
 /// The flotilla table.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FlotillaTable {
@@ -195,8 +184,10 @@ impl FlotillaTable {
         let Some(s) = ini.section("Flotilla") else {
             return FlotillaTable::default();
         };
-        let n = num(s, "NbFlotilla").unwrap_or(0.0).clamp(0.0, 64.0) as usize;
-        let starting = num(s, "NbStartingFlotilla").map_or(n, |v| v.max(0.0) as usize);
+        let n = s.num("NbFlotilla").unwrap_or(0.0).clamp(0.0, 64.0) as usize;
+        let starting = s
+            .num("NbStartingFlotilla")
+            .map_or(n, |v| v.max(0.0) as usize);
         let flotillas = (0..n).map(|f| flotilla(s, f)).collect();
         FlotillaTable {
             flotillas,
@@ -211,7 +202,8 @@ impl FlotillaTable {
 }
 
 fn flotilla(s: &Section, f: usize) -> Flotilla {
-    let nb_bases = num(s, &format!("NbBases{f}"))
+    let nb_bases = s
+        .num(&format!("NbBases{f}"))
         .unwrap_or(0.0)
         .clamp(0.0, 16.0) as usize;
     let bases = (0..nb_bases)
@@ -220,8 +212,8 @@ fn flotilla(s: &Section, f: usize) -> Flotilla {
             let (id, name) = raw.split_once(';').unwrap_or(("0", raw));
             let ym = |k: usize| {
                 Some(year_month(
-                    num(s, &format!("Date{f}_{b}_{k}"))? as i32,
-                    num(s, &format!("Month{f}_{b}_{k}"))? as u32,
+                    s.num(&format!("Date{f}_{b}_{k}"))? as i32,
+                    s.num(&format!("Month{f}_{b}_{k}"))? as u32,
                 ))
             };
             Some(Base {
@@ -230,25 +222,23 @@ fn flotilla(s: &Section, f: usize) -> Flotilla {
                 from: ym(0).unwrap_or(i32::MIN),
                 to: ym(1).unwrap_or(i32::MAX),
                 departure: (
-                    num(s, &format!("DeparturePointLong{f}_{b}")).unwrap_or(0.0),
-                    num(s, &format!("DeparturePointLat{f}_{b}")).unwrap_or(0.0),
+                    s.num(&format!("DeparturePointLong{f}_{b}")).unwrap_or(0.0),
+                    s.num(&format!("DeparturePointLat{f}_{b}")).unwrap_or(0.0),
                 ),
-                heading: num(s, &format!("Heading{f}_{b}")).unwrap_or(0.0),
+                heading: s.num(&format!("Heading{f}_{b}")).unwrap_or(0.0),
             })
         })
         .collect();
-    let dates = num(s, &format!("NbDate{f}"))
-        .unwrap_or(0.0)
-        .clamp(0.0, 64.0) as usize;
+    let dates = s.num(&format!("NbDate{f}")).unwrap_or(0.0).clamp(0.0, 64.0) as usize;
     let entries = (0..dates)
         .filter_map(|d| {
-            let year = num(s, &format!("Date{f}{d}"))? as i32;
-            let month = num(s, &format!("Month{f}{d}"))? as u32;
+            let year = s.num(&format!("Date{f}{d}"))? as i32;
+            let month = s.num(&format!("Month{f}{d}"))? as u32;
             let mut pools: [Vec<Vec<String>>; 12] = Default::default();
             for (m, key) in MONTH_KEYS.iter().enumerate() {
                 for y in 0..8 {
                     let row: Vec<String> = (0..8)
-                        .filter_map(|i| value(s, &format!("{key}{f}{d}{y}{i}")))
+                        .filter_map(|i| s.value(&format!("{key}{f}{d}{y}{i}")))
                         .filter(|g| *g != "0")
                         .map(str::to_string)
                         .collect();
@@ -259,20 +249,21 @@ fn flotilla(s: &Section, f: usize) -> Flotilla {
             }
             let torpedoes = (0..16)
                 .filter_map(|t| {
-                    let min = num(s, &format!("T{t}_{f}{d}0"))?;
-                    let max = num(s, &format!("T{t}_{f}{d}1")).unwrap_or(min);
+                    let min = s.num(&format!("T{t}_{f}{d}0"))?;
+                    let max = s.num(&format!("T{t}_{f}{d}1")).unwrap_or(min);
                     Some((t, min.max(0.0) as u32, max.max(min).max(0.0) as u32))
                 })
                 .collect();
             Some(DateEntry {
                 from: year_month(year, month),
-                starting: value(s, &format!("Starting{f}{d}"))
+                starting: s
+                    .value(&format!("Starting{f}{d}"))
                     .is_some_and(|v| v.eq_ignore_ascii_case("yes")),
                 boat: (
-                    num(s, &format!("TypeSub{f}{d}")).unwrap_or(0.0).max(0.0) as usize,
-                    num(s, &format!("VersionSub{f}{d}")).unwrap_or(0.0).max(0.0) as usize,
+                    s.num(&format!("TypeSub{f}{d}")).unwrap_or(0.0).max(0.0) as usize,
+                    s.num(&format!("VersionSub{f}{d}")).unwrap_or(0.0).max(0.0) as usize,
                 ),
-                renown: num(s, &format!("PlayerStartRenown{f}{d}")).unwrap_or(0.0),
+                renown: s.num(&format!("PlayerStartRenown{f}{d}")).unwrap_or(0.0),
                 pools,
                 torpedoes,
             })
@@ -280,8 +271,8 @@ fn flotilla(s: &Section, f: usize) -> Flotilla {
         .collect();
     Flotilla {
         index: f,
-        string: num(s, &format!("Flotilla{f}")).unwrap_or(0.0) as u32,
-        theatre: num(s, &format!("TO{f}")).unwrap_or(0.0) as u32,
+        string: s.num(&format!("Flotilla{f}")).unwrap_or(0.0) as u32,
+        theatre: s.num(&format!("TO{f}")).unwrap_or(0.0) as u32,
         bases,
         entries,
     }

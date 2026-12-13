@@ -19,15 +19,16 @@ mod save;
 use std::sync::Arc;
 
 use glam::DVec3;
+use opensh_core::angle::{heading_vector, horizontal};
 use opensh_vfs::Vfs;
 
 pub use data::{AirLibrary, AircraftParams, Loadout, RadarSet, StoreParams};
 use flight::{ATTACK_BANK, Goal, PATROL_BANK};
 
 use crate::ai::Jump;
-use crate::damage::unit_random;
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::SubmarineParams;
+use crate::rng::{Stream, unit_random};
 use crate::sensors::acoustic::hostile;
 use crate::state::{Body, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
@@ -605,10 +606,6 @@ fn start(state: &mut SimState, id: UnitId) {
     }
 }
 
-fn horizontal(d: DVec3) -> f64 {
-    (d.x * d.x + d.z * d.z).sqrt()
-}
-
 /// One radar sweep a second: build, hold and drop tracks on hostile boats.
 fn radar_sweep(state: &mut SimState, id: UnitId) {
     let i = id.index();
@@ -886,7 +883,8 @@ fn patrol_goal(state: &mut SimState, id: UnitId) -> Goal {
             r.height = wp.position.y.max(20.0);
             let jump = wp.jump.filter(|j| {
                 j.to < r.route.waypoints.len()
-                    && ((unit_random(seed, tick, id, 0xA1_0000 + r.next as u64) * 100.0) as u8)
+                    && ((unit_random(seed, tick, id, Stream::AircraftJump.salt() + r.next as u64)
+                        * 100.0) as u8)
                         < j.probability
             });
             r.next = jump.map_or(r.next + 1, |j| j.to);
@@ -921,7 +919,7 @@ fn patrol_goal(state: &mut SimState, id: UnitId) -> Goal {
         let h = first + k as f64 * std::f64::consts::FRAC_PI_2;
         let len = SEARCH_LEG * (k / 2 + 1) as f64;
         corner = point;
-        point = corner + DVec3::new(h.sin(), 0.0, -h.cos()) * len;
+        point = corner + heading_vector(h) * len;
     }
     let _ = corner;
     if horizontal(point - body.position) <= ARRIVAL {
@@ -945,7 +943,7 @@ fn start_run(state: &mut SimState, id: UnitId) {
     let h = state.bodies[i].position.y.max(1.0);
     let seed = state.seed;
     let tick = state.tick;
-    let u = |salt: u64| unit_random(seed, tick, id, 0xA2_0000 + salt);
+    let u = |salt: u64| unit_random(seed, tick, id, Stream::BombRun.salt() + salt);
     let along = crate::guns::ballistics::normal(u(1), u(2)) * (ALONG_ERROR + ALONG_ERROR_PER_M * h);
     let cross = crate::guns::ballistics::normal(u(3), u(4)) * CROSS_ERROR;
     let r = &mut state.air.rows[i];
@@ -1088,7 +1086,7 @@ fn drop_stores(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 point,
                 s.params.charge.default_depth,
                 &s.params.charge,
-                0xA3_0000 + k as u64,
+                Stream::AircraftCharge.salt() + k as u64,
                 events,
             );
         }

@@ -13,6 +13,7 @@ mod save;
 use std::collections::BTreeMap;
 
 use glam::DVec3;
+use opensh_core::angle::{angle_diff, bearing_of, horizontal_hypot};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
@@ -629,7 +630,7 @@ impl AcousticState {
     fn disturbed(&self, p: DVec3, tick: Tick, time: f64) -> bool {
         self.disturbances.iter().any(|(d, t)| {
             (tick.0.saturating_sub(t.0)) as f64 * DT <= time
-                && horizontal(*d - p) <= DISTURBANCE_RADIUS
+                && horizontal_hypot(*d - p) <= DISTURBANCE_RADIUS
         })
     }
 }
@@ -655,23 +656,6 @@ pub fn default_sets(class: &UnitClass) -> (Option<AcousticSet>, Option<AcousticS
             Some(AcousticSet::ai_sonar()),
         ),
         _ => (None, None),
-    }
-}
-
-fn horizontal(d: DVec3) -> f64 {
-    d.x.hypot(d.z)
-}
-
-fn bearing_of(d: DVec3) -> f64 {
-    d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU)
-}
-
-fn angle_diff(a: f64, b: f64) -> f64 {
-    let d = (a - b).rem_euclid(std::f64::consts::TAU);
-    if d > std::f64::consts::PI {
-        d - std::f64::consts::TAU
-    } else {
-        d
     }
 }
 
@@ -778,7 +762,7 @@ struct Geometry {
 
 fn geometry(listener: &Body, listener_keel: f64, target: &Body, target_keel: f64) -> Geometry {
     let d = target.position - listener.position;
-    let range = horizontal(d);
+    let range = horizontal_hypot(d);
     let bearing = bearing_of(d);
     let rel = angle_diff(bearing, listener.heading).abs();
     let elevation = std::f64::consts::FRAC_PI_2 + (target_keel - listener_keel).atan2(range);
@@ -859,7 +843,7 @@ fn describe(
     t: &Track,
 ) -> SoundContactView {
     let d = t.last_position - from.position;
-    let range = horizontal(d);
+    let range = horizontal_hypot(d);
     let rel_v = t.last_velocity - from.forward() * from.speed;
     let closing = range > 0.0 && rel_v.dot(d) / range < -0.05;
     SoundContactView {
@@ -935,11 +919,11 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
                 .or_insert(0);
             *n += 1;
             let err = PING_RANGE_ERROR / f64::from(*n);
-            let roll = crate::damage::unit_random(
+            let roll = crate::rng::unit_random(
                 state.seed,
                 tick,
                 target,
-                0x5_0A12 + u64::from(pinger.0),
+                crate::rng::Stream::PingRange.salt() + u64::from(pinger.0),
             );
             events.push(SimEvent {
                 tick,
@@ -958,7 +942,7 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
             continue;
         }
         let ob = state.bodies[o];
-        if horizontal(ob.position - body.position) > set.max_range * PING_HEARD_FACTOR
+        if horizontal_hypot(ob.position - body.position) > set.max_range * PING_HEARD_FACTOR
             || state.sensors.acoustic.hydrophones[o].is_none()
         {
             continue;
@@ -1280,7 +1264,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             && p != observer
             && hostile(state.units[o].side, state.units[p.index()].side)
             && let Some((pb, ..)) = targets[p.index()]
-            && horizontal(pb.position - ob.position) <= set.max_range * PING_HEARD_FACTOR
+            && horizontal_hypot(pb.position - ob.position) <= set.max_range * PING_HEARD_FACTOR
             && acoustic.last_pinged[p.index()]
                 .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= PING_REPORT_INTERVAL)
         {

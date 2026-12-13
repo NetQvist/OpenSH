@@ -17,6 +17,7 @@ pub mod script;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use glam::DVec3;
+use opensh_core::angle::heading_vector;
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_vfs::{Vfs, VfsError};
 
@@ -222,7 +223,7 @@ pub fn class_cfg_number(vfs: &Vfs, catalog: &UnitCatalog, class: &str, key: &str
     let bytes = vfs.read(&entry.cfg).ok()?;
     let ini = opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
     ini.get("Unit", key)
-        .and_then(|v| v.trim().replace(',', ".").parse::<f64>().ok())
+        .and_then(opensh_formats::ini::parse_f64_comma)
         .filter(|t| t.is_finite())
 }
 
@@ -900,7 +901,7 @@ pub(crate) fn slice_units(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError
     );
 
     let bearing = 45.0_f64.to_radians();
-    let start = DVec3::new(bearing.sin(), 0.0, -bearing.cos()) * 3000.0;
+    let start = heading_vector(bearing) * 3000.0;
     let speed = SLICE_MERCHANT_SPEED_KN * KNOT;
     let heading = 270.0_f64.to_radians();
     let merchant = state.spawn(
@@ -916,7 +917,7 @@ pub(crate) fn slice_units(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError
             ..Body::default()
         },
     );
-    let far = start + DVec3::new(heading.sin(), 0.0, -heading.cos()) * 60_000.0;
+    let far = start + heading_vector(heading) * 60_000.0;
     state
         .ai
         .set_route(merchant, Route::new(vec![Waypoint::new(far, speed)], speed));

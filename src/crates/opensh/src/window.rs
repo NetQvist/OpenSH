@@ -958,7 +958,7 @@ impl Game {
         let find = |id| poses.iter().find(|q| q.id == id);
         if let (Some(own), Some(t)) = (find(p.id), find(target)) {
             let d = t.position - own.position;
-            let bearing = d.x.atan2(-d.z).rem_euclid(TAU);
+            let bearing = opensh_core::angle::bearing_of(d);
             let pitch = self.view.look_pitch;
             self.view.look_towards(bearing, own.heading);
             self.view.look_pitch = pitch;

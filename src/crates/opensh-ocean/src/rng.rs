@@ -5,13 +5,7 @@
 //! thread count (ADR 0010) and a cell keeps its numbers when the sea state changes.
 //! The mixer is SplitMix64's finaliser (Steele, Lea, Flood 2014, public domain constants).
 
-const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
-
-fn mix(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+use opensh_core::rng::{GOLDEN, finalize as mix};
 
 /// 64 random bits for the counter `(a, b, c)` under `seed`.
 pub fn hash(seed: u64, a: u64, b: u64, c: u64) -> u64 {
