@@ -86,10 +86,10 @@ impl Game {
                     self.attack_action(AttackAction::Send);
                 }
             }
-            GameOp::MapTool(name) => match self.map.tool_named(&name) {
-                Some(out) => self.apply_map(out),
-                None => self.unavailable(&name),
-            },
+            GameOp::MapTool(tool) => {
+                let out = self.map.press_tool(tool);
+                self.apply_map(out);
+            }
             GameOp::SpeedSetting(i) => {
                 self.fire.speed = i;
                 self.sync_tdc();

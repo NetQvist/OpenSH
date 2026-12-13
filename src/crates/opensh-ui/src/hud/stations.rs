@@ -686,7 +686,8 @@ impl AttackMap {
     }
 }
 
-/// Tool buttons of a map page (`Buttons` group) → [`HudCommand::MapTool`].
+/// Tool buttons of a map page (`Buttons` group) → [`HudCommand::MapTool`], each tool
+/// resolved from its layout name here, once ([`super::MapTool::from_layout_name`]).
 fn map_buttons(tree: &UiTree, page: NodeIndex, hot: &mut HashMap<ItemId, Hot>) {
     if let Some(b) = find::node(tree, page, "Buttons") {
         for (n, id, _) in find::children(tree, b) {
@@ -695,10 +696,12 @@ fn map_buttons(tree: &UiTree, page: NodeIndex, hot: &mut HashMap<ItemId, Hot>) {
                 kind,
                 opensh_formats::menu::ItemKind::Button | opensh_formats::menu::ItemKind::CheckBox
             ) {
-                hot.insert(
-                    id,
-                    Hot::Cmd(HudCommand::MapTool(find::name(tree, n).to_string())),
-                );
+                let name = find::name(tree, n);
+                let cmd = match super::MapTool::from_layout_name(name) {
+                    Some(tool) => HudCommand::MapTool(tool),
+                    None => HudCommand::UnknownMapButton(name.to_string()),
+                };
+                hot.insert(id, Hot::Cmd(cmd));
             }
         }
     }

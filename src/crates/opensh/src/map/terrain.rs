@@ -27,8 +27,8 @@ use opensh_vfs::Vfs;
 use opensh_world::terrain::{MASK_PER_DEGREE, TerrainCell, TerrainDatabase};
 use opensh_world::{CellId, LandBits, ReliefOverview, WorldError};
 
-use crate::map_style::TerrainSource;
-use crate::map_view::{MapCamera, MapFrame};
+use crate::map::style::TerrainSource;
+use crate::map::view::{MapCamera, MapFrame};
 
 /// Most cells drawn from the terrain database; more uses the rasters.
 pub const MAX_CELLS: usize = 150;

@@ -10,16 +10,23 @@ shows); the 3D view keeps running underneath. Sources: `notes/manual/sensors-and
 
 | Module | Content |
 |--------|---------|
-| `map.rs` | `MapState`: the open map, cameras, input, drawing both screens, tracks; `compose`, `hud_size` |
-| `map_course.rs` | `PlottedCourse`: waypoints and the navigator |
-| `map_tools.rs` | Tools and their geometry (range/bearing, AOB, timed speed), drawings, eraser picking |
-| `map_view.rs` | `MapFrame` (mission frame ↔ latitude/longitude), `MapCamera` (centre, metres per pixel), scale bar, grid steps, labels |
-| `map_terrain.rs` | `Chart`: land coverage, coast ink and relief from `opensh_world` (`Map1`, `Map2`, cells by zoom), in 256-pixel tiles cached per scale |
-| `map_style.rs` | `MapSettings` (`Maps.cfg` `[Map0]`/`[Map1]`, `TerMaps.cfg`), `MapArt` (paper, unit symbols, city dot, wreck and selection marks, fonts, the tools' mouse pictures) |
-| `map_font.rs` | `ChartFont`: the original's bitmap fonts (`FPCond12` labels, `FPPencil12` tools) drawn scaled on the canvas |
-| `map_grid.rs` | Naval grid (`opensh_campaign::grid`): lines in three strengths, labels by zoom; the fine net of the close zooms; prime meridian and equator |
-| `map_contacts.rs` | `ContactBook`: the crew's contacts with the time of their last fix; grouping |
-| `map_draw.rs` | `Canvas`: anti-aliased lines, circles, discs, convex polygons, text over an RGBA image |
+| `map/mod.rs` | `MapState` (both maps: cameras, course, drawings, tracks, chart), `MapScreen`, `MapOutput`; `compose`, `hud_size` |
+| `map/state.rs` | Opening and closing, the snapshot update (tracks, torpedo tracks, contacts, the navigator), cameras and zoom levels |
+| `map/input.rs` | Keys, mouse (press, drag, click, wheel), OpenSH's tool strip, the original page's tool buttons (`press_tool`), send to TDC |
+| `map/render.rs` | `render`/`draw`: the layers in order; title, tool cursor, scale bar, tool helper, info panel, compass rose |
+| `map/chart.rs` | The navigation map's chart: tinted paper, sea and land, the cached marks layer (grid, patrol area, places) |
+| `map/overlays.rs` | Sound bearings, radar, contacts (both maps), range rings, tracks, plotted course, the TDC's solution, the own boat |
+| `map/drawings.rs` | The tools' drawings, finished and in progress: marks, ruler (`ruler_dots`), dividers, protractor, timed speed |
+| `map/symbols.rs`, `map/text.rs`, `map/palette.rs`, `map/places.rs` | Unit symbols, hulls and art blits; number formats and scale-bar labels; colours; the ports shown |
+| `map/course.rs` | `PlottedCourse`: waypoints and the navigator |
+| `map/tools.rs` | Tools and their geometry (range/bearing, AOB, timed speed), drawings, eraser picking |
+| `map/view.rs` | `MapFrame` (mission frame ↔ latitude/longitude), `MapCamera` (centre, metres per pixel), scale bar, grid steps, labels |
+| `map/terrain.rs` | `Chart`: land coverage, coast ink and relief from `opensh_world` (`Map1`, `Map2`, cells by zoom), in 256-pixel tiles cached per scale |
+| `map/style.rs` | `MapSettings` (`Maps.cfg` `[Map0]`/`[Map1]`, `TerMaps.cfg`), `MapArt` (paper, unit symbols, city dot, wreck and selection marks, fonts, the tools' mouse pictures) |
+| `map/font.rs` | `ChartFont`: the original's bitmap fonts (`FPCond12` labels, `FPPencil12` tools) drawn scaled on the canvas |
+| `map/grid.rs` | Naval grid (`opensh_campaign::grid`): lines in three strengths, labels by zoom; the fine net of the close zooms; prime meridian and equator |
+| `map/contacts.rs` | `ContactBook`: the crew's contacts with the time of their last fix; grouping |
+| `map/draw.rs` | `Canvas`: anti-aliased lines, circles, discs, convex polygons, text over an RGBA image |
 
 **Geometry.** Map positions are mission-frame plane points (east, north) in metres; the
 chart is the data's flat map space (ADR 0014), so map distances are the simulation's metres
@@ -33,13 +40,13 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   screen's), the first time at `InitialZoom`; while the player has not moved the view, a
   change of the chart rectangle centres it again. `NAVIGATION MAP` (string 2153) shows at
   the top left for 3 s (*ours*: "a moment").
-- **Zoom** follows `Maps.cfg` `[Map0]` (`map_style.rs`): levels in metres per *layout*
+- **Zoom** follows `Maps.cfg` `[Map0]` (`map/style.rs`): levels in metres per *layout*
   pixel (stock 1 … 40 000, OAE/GWX to 20 000), the chart `Resolution` (stock 1024 × 656,
   OAE 1920 × 1057, GWX 1920 × 950) mapped onto the page's chart rectangle, so a level
   shows the same ground at any window size; start at `InitialZoom` (500). Zoom in/out
   buttons, the wheel (one level per notch, at the cursor) and Tab/Shift+Tab (wrapping)
   step through the levels; with no tool in hand a left drag pans.
-- **Second pass**: no coast ink; grid lines pixel-snapped; grid squares AA..AC, AP..AS, CL, CM not drawn, BG/BH outline only (`map_grid::NOT_DRAWN`, `OUTLINE_ONLY`), PB/PC added; two-digit numbers only in the boat's and the patrol area's large square; equator and meridian from the plane's zero lines; ports are the land layer's naval bases by name (Locations only as fallback), shown below `CityZoom`; a contact gets a fading tail astern instead of a vector; no hull for the own boat on this map; with a tool in hand a drag never pans (ruler: the far end follows the cursor after the release, a marker lands where the button comes up); ruler labels right-aligned, with a small labelled dot every scale-bar length along the line (observed at four zooms: 125, 25, 5 and 500 km, about 250 px apart; none on a line shorter than one step, none right at the end; `map::ruler_dots`).
+- **Second pass**: no coast ink; grid lines pixel-snapped; grid squares AA..AC, AP..AS, CL, CM not drawn, BG/BH outline only (`map::grid::NOT_DRAWN`, `OUTLINE_ONLY`), PB/PC added; two-digit numbers only in the boat's and the patrol area's large square; equator and meridian from the plane's zero lines; ports are the land layer's naval bases by name (Locations only as fallback), shown below `CityZoom`; a contact gets a fading tail astern instead of a vector; no hull for the own boat on this map; with a tool in hand a drag never pans (ruler: the far end follows the cursor after the release, a marker lands where the button comes up); ruler labels right-aligned, with a small labelled dot every scale-bar length along the line (observed at four zooms: 125, 25, 5 and 500 km, about 250 px apart; none on a line shorter than one step, none right at the end; `ruler_dots` in `map/drawings.rs`).
 - **Chart**: the paper `Gui/StrTactMap.tga` stretched over the chart rectangle (it carries
   the printed header and the compass rose of the observed chart), times a tint per
   channel by the relief byte under the pixel (`Map2`, else `Map1`; 46 = sea level): sea
@@ -59,11 +66,17 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   it by whole pixels and is redrawn at most every 250 ms (`MARKS_REFRESH`) and once the
   drag ends; meanwhile the map reports itself incomplete, so the window draws it again.
   The grid's three line layers are kept while the map is open and cleared only where
-  lines lay (`map_grid::GridScratch`). The overlays (tracks, contacts, course, drawings,
-  tools, frame) are drawn over a copy of the cached chart at each redraw. The layered
+  lines lay (`map::grid::GridScratch`). The overlays (tracks, contacts, course, drawings,
+  tools, frame) are drawn over a copy of the cached chart at each redraw, into the map's
+  own image buffer, which is reused from redraw to redraw (`MapState::render`; the window
+  borrows it and the HUD writes it into the same texture). A mouse move redraws the map
+  only when something drawn moves: a drag that pans or moves a waypoint, or what follows
+  the pointer (the tool's picture, a drawing in progress, the tool helper, OpenSH's info
+  panel with the pointer's position); with the original page's tools and no tool in hand a
+  bare move redraws nothing. The layered
   chart differs from the earlier single-pass one by at most one level in about 0.2–6 %
   of the pixels (rounding of the marks layer). Costs: `architecture.md`, "Memory" (map redraws).
-- **Naval grid** (`map_grid.rs`, `opensh_campaign::grid`, `cells_in`/`squares_in`; AN
+- **Naval grid** (`map/grid.rs`, `opensh_campaign::grid`, `cells_in`/`squares_in`; AN
   irregular as seen in game): one-pixel dark green lines (40/108/80) at 25 % between the
   two-digit squares, 48 % between blocks, solid on the large squares' outlines (each edge
   classed by the names on both sides). From `KriegZoom` (2000) up the letters once per
@@ -89,7 +102,7 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
 - **Own boat**: a black ring with a short fading line astern, inside a blue ring from
   `HarborZoom` (50) up (the switch zoom is *ours*); a hull outline once 67 m is over 14 px;
   its track dashed.
-- **Contacts** (`map_contacts.rs`): only the crew's knowledge — held contacts
+- **Contacts** (`map/contacts.rs`): only the crew's knowledge — held contacts
   (`Snapshot::contacts`, at their last known position) and the sound man's bearings
   (`PlayerView::sound_contacts`, a dashed line from the boat as long as the range word's
   band: 1/3/8 km, *ours*) and, while the radar is on and working, its beam (a green line
@@ -121,7 +134,7 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   drag pans, waypoints and all (observed).
 - **Marks**: a small black X with a red `Mark <n>` (string 2254), no time.
 
-**Navigator** (`map_course.rs`; our model, the manual only describes plotting and
+**Navigator** (`map/course.rs`; our model, the manual only describes plotting and
 following). Ending the plotting (right click, another tool, closing the map) starts the
 following (NA "Following plotted course!", observed) and, with the engines stopped, orders
 ahead standard (observed: the CE's "Ahead standard" follows). For each new snapshot (window: the newest every frame, map open or not) the
@@ -149,7 +162,8 @@ show the path still ahead of them dashed green. Without a plot (no tube) the sol
 red line from the boat to the hit point.
 
 **Tools** (both maps). The original page's buttons (`Buttons` group of the page; tooltips
-2242-2256) map through `MapState::tool_named`: Zoom in, Zoom out, Waypoints (plot course),
+2242-2256) are resolved once when the page binds (`opensh_ui::hud::MapTool::from_layout_name`)
+and come as `HudCommand::MapTool` to `MapState::press_tool`: Zoom in, Zoom out, Waypoints (plot course),
 Ruler, Range (compass), Marks, Angle (protractor), Eraser, Clear map (removes the drawings
 and finished torpedo tracks; the plotted course stays, as observed), Help (the tool helper: the
 tool's next step beside the cursor). Without the page: OpenSH's strip at the top right

@@ -50,11 +50,11 @@ current**: add a row when a shared building block appears, change it when one mo
 | sRGB-correct mip chains | `mipmap::generate` | `opensh-render` |
 | Test meshes | `primitives::{quad, cuboid, uv_sphere}` | `opensh-render` |
 | Debug/tool text and panels over a frame | `overlay::OverlayCanvas` + `Renderer::set_overlay` | `opensh-render` |
-| 2D interface on the GPU (textured quads, fills, side extension over the tonemapped frame) | `ui2d::{UiCommand, UiFrame}` + `Renderer::{add_ui_texture, set_ui}`; from a `DrawList` via `opensh_ui::gpu::GpuUi` | `opensh-render`, `opensh-ui` |
+| 2D interface on the GPU (textured quads, fills, side extension over the tonemapped frame) | `ui2d::{UiCommand, UiFrame}` + `Renderer::{add_ui_texture, write_ui_texture, set_ui}`; from a `DrawList` via `opensh_ui::gpu::GpuUi` | `opensh-render`, `opensh-ui` |
 | Interface textures decoded ahead on all cores (a worker thread may decode, the store adds): the paths pages and fonts need, decode, add | `Ui::{preload_paths, add_preloaded}`, `Hud::preload_paths`, `assets::decode_textures`, `TextureStore::{missing, add_decoded, load_many}` (`documentation/ui/gpu-backend.md`, "Preloading the stations") | `opensh-ui` |
 | Everything a mission's stations show loaded behind the loading screen (HUD pages, rooms, deck crews, pipeline variants) | `opensh::preload::{Preload, boat_stations}`, `Interiors::{prepare, add_prepared}`, `GameHud::{preload_paths, finish_preload}`, `Renderer::prepare_secondary_view` | `opensh`, `opensh-render` |
-| CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `map_draw::Canvas` (the game's chart canvas; `opensh-render` `overlay::OverlayCanvas` and `opensh-ui` `raster` are separate CPU blenders, to merge into one) | `opensh` |
-| Map plane ↔ latitude/longitude, map camera, scale bars, grid steps | `map_view::{MapFrame, MapCamera}` | `opensh` |
+| CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `map::draw::Canvas` (the game's chart canvas; `opensh-render` `overlay::OverlayCanvas` and `opensh-ui` `raster` are separate CPU blenders, to merge into one) | `opensh` |
+| Map plane ↔ latitude/longitude, map camera, scale bars, grid steps | `map::view::{MapFrame, MapCamera}` | `opensh` |
 | First-person camera | `camera::FlyCamera` (`from_orbit`/`to_orbit`) | `opensh-render` |
 | Engine-neutral render input, screenshot image | `scene::SceneDesc`, `RgbaImage` | `opensh-render` |
 | Sun/sky lighting, sky radiance, sun direction from degrees | `Lighting::daylight`, `sky::{radiance, sun_at, sun_direction}` (one atmosphere model; `atmosphere.wgsl` mirrors it) | `opensh-render` |

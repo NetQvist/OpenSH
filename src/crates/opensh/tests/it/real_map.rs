@@ -16,9 +16,9 @@ use opensh::controls::FireControl;
 use opensh::events::EventLog;
 use opensh::headless::save_image;
 use opensh::hud::{self, HudInput};
+use opensh::map::tools::{Drawing, Fix, Tool};
+use opensh::map::view::MapFrame;
 use opensh::map::{MapOutput, MapScreen, MapState, compose, hud_size};
-use opensh::map_tools::{Drawing, Fix, Tool};
-use opensh::map_view::MapFrame;
 use opensh::messages::Messages;
 use opensh::session::{Session, load_scenario, open_vfs};
 use opensh::view::View;
@@ -361,7 +361,7 @@ fn real_map_chart_coast() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_map_observed_bight() {
-    use opensh::map_grid::{GridDetail, LabelKind, naval_grid};
+    use opensh::map::grid::{GridDetail, LabelKind, naval_grid};
     use winit::event::MouseButton::{Left, Right};
     let Some((_vfs, mut session, mut map)) = setup() else {
         return;

@@ -1,0 +1,430 @@
+//! [`MapState`]'s life cycle: construction, opening and closing, the snapshot update
+//! (tracks, contacts, the navigator), cameras and zoom.
+
+use std::time::Instant;
+
+use glam::DVec2;
+use opensh_sim::{Command, Snapshot, UnitKind};
+use opensh_vfs::Vfs;
+
+use super::contacts::ContactBook;
+use super::course::{NavReport, PlottedCourse};
+use super::grid::GridScratch;
+use super::places::{Place, location_places, naval_bases};
+use super::style::{MapArt, MapSettings};
+use super::terrain::Chart;
+use super::tools::{Tool, ToolState};
+use super::view::{MapCamera, MapFrame};
+use super::{
+    ATTACK_LIMITS, ATTACK_ZOOMS, MapOutput, MapRealism, MapScreen, MapState, OWN_TORPEDO_RADIUS,
+    OWN_TRACK, OwnBoat, TORPEDO_TRACK, TorpedoTrack, id, plane,
+};
+use crate::messages::Messages;
+use crate::session::MissionInfo;
+
+impl MapState {
+    /// Map state for a mission whose frame origin is `info.origin_lat_lon`, with the chart
+    /// of `vfs` (`None`: no terrain, open sea) and the navigator's message text.
+    pub fn new(info: &MissionInfo, vfs: Option<&Vfs>, messages: Messages) -> Self {
+        let settings = vfs.map(MapSettings::load).unwrap_or_default();
+        let nav_level = settings.nav.nearest_level(settings.nav.initial_zoom);
+        let bases = vfs.map(|v| naval_bases(v, info.start)).unwrap_or_default();
+        let places = if bases.is_empty() {
+            vfs.map(|v| location_places(v, &[])).unwrap_or_default()
+        } else {
+            // One dot per name (a base may have several units).
+            let mut seen = std::collections::HashSet::new();
+            bases
+                .into_iter()
+                .filter(|(name, ..)| !name.is_empty() && seen.insert(name.to_ascii_lowercase()))
+                .map(|(name, pos, enemy)| Place { name, pos, enemy })
+                .collect()
+        };
+        Self {
+            screen: None,
+            nav: MapCamera {
+                centre: DVec2::ZERO,
+                mpp: settings
+                    .nav
+                    .zoom_levels
+                    .get(nav_level)
+                    .copied()
+                    .unwrap_or(500.0),
+            },
+            chart_rect: None,
+            goal: None,
+            tool_help: false,
+            nav_level,
+            art: vfs.map(MapArt::load).unwrap_or_default(),
+            settings,
+            places,
+            contacts: ContactBook::default(),
+            no_map_update: false,
+            paper: None,
+            drag_waypoint: None,
+            attack_mpp: ATTACK_ZOOMS[2],
+            attack_offset: DVec2::ZERO,
+            course: PlottedCourse::default(),
+            tools: ToolState::default(),
+            drawings: Vec::new(),
+            last_measurement: None,
+            realism: MapRealism::default(),
+            original_tools: false,
+            frame: MapFrame::new(info.origin_lat_lon),
+            chart: vfs.map(Chart::open).unwrap_or_default(),
+            messages,
+            background: None,
+            marks: None,
+            grid_scratch: GridScratch::default(),
+            own: None,
+            own_track: Vec::new(),
+            torpedoes: Vec::new(),
+            last_tick: None,
+            time: 0.0,
+            tdc_bearing: None,
+            centred_once: false,
+            fresh_open: false,
+            opened_at: None,
+            cursor_hidden: false,
+            cursor: None,
+            press: None,
+            size: DVec2::new(1280.0, 720.0),
+            plot: None,
+            out: None,
+        }
+    }
+
+    /// True while a map is shown.
+    pub fn is_open(&self) -> bool {
+        self.screen.is_some()
+    }
+
+    /// Opens a map. As observed, the navigation map opens centred on the boat in the
+    /// chart's middle; the first time at the data's `InitialZoom` (the 125 km scale; *ours*:
+    /// later openings keep the player's zoom).
+    pub fn open(&mut self, screen: MapScreen) {
+        if self.screen != Some(screen) {
+            self.tools.cancel();
+            if screen == MapScreen::Attack && self.tools.tool == Tool::Course {
+                self.select_tool(Tool::Pan);
+            }
+            if screen == MapScreen::Navigation {
+                self.fresh_open = true;
+                self.opened_at = Some(Instant::now());
+                if !self.centred_once {
+                    self.nav_level = self
+                        .settings
+                        .nav
+                        .nearest_level(self.settings.nav.initial_zoom);
+                    self.nav.mpp = self.nav_zoom() / self.layout_scale();
+                }
+                self.centre_on_chart();
+            }
+        }
+        self.screen = Some(screen);
+    }
+
+    /// Closes the map (ending a plot in progress: the navigator then follows it).
+    pub fn close(&mut self) -> MapOutput {
+        let out = self.finish_plot();
+        self.screen = None;
+        self.press = None;
+        self.tools.cancel();
+        // The grid's full-screen layers are only needed while the map is open.
+        self.grid_scratch = GridScratch::default();
+        self.out = None;
+        out
+    }
+
+    /// Puts the boat at the chart's centre (the page's chart rectangle, not the screen's).
+    pub(super) fn centre_on_chart(&mut self) {
+        let Some(own) = self.own else {
+            return;
+        };
+        let r = self.chart_rect_now();
+        let off = DVec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5) - self.size * 0.5;
+        self.nav.centre = own.pos - DVec2::new(off.x, -off.y) * self.nav.mpp;
+        self.centred_once = true;
+    }
+
+    /// Takes the tool `tool` in hand; laying a course ends when another tool is taken.
+    pub(super) fn select_tool(&mut self, tool: Tool) -> MapOutput {
+        let out = if tool != Tool::Course {
+            self.finish_plot()
+        } else {
+            MapOutput::default()
+        };
+        self.tools.select(tool);
+        out
+    }
+
+    /// Ends laying a course: "Following plotted course!", and with the engines stopped the
+    /// order for ahead standard (observed: the navigator's line, then the CE's "Ahead
+    /// standard").
+    pub(super) fn finish_plot(&mut self) -> MapOutput {
+        let Some(report) = self.course.finish() else {
+            return MapOutput::default();
+        };
+        let mut out = MapOutput::report(self.say(report));
+        if self
+            .own
+            .is_some_and(|o| o.telegraph == opensh_sim::EngineOrder::Stop)
+        {
+            out.commands
+                .push(Command::Telegraph(opensh_sim::EngineOrder::Standard));
+        }
+        out
+    }
+
+    /// The plane position of the player's boat, if known.
+    pub fn own_position(&self) -> Option<DVec2> {
+        self.own.map(|o| o.pos)
+    }
+
+    pub(super) fn say(&self, report: NavReport) -> String {
+        let (id, fallback) = match report {
+            NavReport::Following => (id::FOLLOWING, "Following plotted course!"),
+            NavReport::Returning => (id::RETURNING, "Returning to course, sir!"),
+            NavReport::NoCourse => (id::NO_COURSE, "No course plotted, sir!"),
+            NavReport::LastWaypoint => (id::LAST_WAYPOINT, "Last waypoint reached!"),
+        };
+        format!("NA: {}", self.messages.text(id, fallback))
+    }
+
+    /// Takes a new snapshot: records the tracks and runs the navigator. Call it for every
+    /// published snapshot (or at least regularly), map open or not.
+    pub fn update(&mut self, snap: &Snapshot) -> MapOutput {
+        let mut out = MapOutput::default();
+        if self.last_tick == Some(snap.tick) {
+            return out;
+        }
+        self.last_tick = Some(snap.tick);
+        self.time = snap.tick.seconds();
+        let player = snap
+            .player
+            .as_ref()
+            .and_then(|p| Some((p, snap.units.get(p.id.index())?)));
+        self.tdc_bearing = player
+            .and_then(|(p, _)| p.tdc.as_ref())
+            .map(|t| t.tdc.bearing);
+        self.own = player.map(|(p, u)| OwnBoat {
+            pos: plane(u.position),
+            heading: u.heading,
+            speed: u.speed,
+            telegraph: p.telegraph,
+        });
+        if let Some(own) = self.own {
+            if self
+                .own_track
+                .last()
+                .is_none_or(|l| (*l - own.pos).length() >= OWN_TRACK.0)
+            {
+                if self.own_track.len() >= OWN_TRACK.1 {
+                    self.own_track.drain(..OWN_TRACK.1 / 10);
+                }
+                self.own_track.push(own.pos);
+            }
+            if !self.centred_once {
+                self.nav.centre = own.pos;
+                self.centred_once = true;
+            }
+        }
+        self.record_torpedoes(snap);
+        self.no_map_update = player.is_some_and(|(p, _)| p.realism.no_map_update);
+        if let Some(own) = self.own {
+            self.contacts.update(snap, own.pos, self.time, plane);
+        }
+        if let Some((p, u)) = player.filter(|(_, u)| u.alive) {
+            let (command, report) =
+                self.course
+                    .update(plane(u.position), u.heading, p.ordered_course);
+            out.commands.extend(command);
+            if let Some(r) = report {
+                out.reports.push(self.say(r));
+            }
+        }
+        out
+    }
+
+    pub(super) fn record_torpedoes(&mut self, snap: &Snapshot) {
+        for t in &mut self.torpedoes {
+            t.alive = false;
+        }
+        for u in snap.units.iter().filter(|u| u.kind == UnitKind::Torpedo) {
+            let pos = plane(u.position);
+            match self.torpedoes.iter_mut().find(|t| t.id == u.id) {
+                Some(t) => {
+                    t.alive = u.alive;
+                    if u.alive {
+                        t.last_time = self.time;
+                    }
+                    if u.alive
+                        && t.points.len() < TORPEDO_TRACK.1
+                        && t.points
+                            .last()
+                            .is_none_or(|l| (*l - pos).length() >= TORPEDO_TRACK.0)
+                    {
+                        t.points.push(pos);
+                    }
+                }
+                None if u.alive => {
+                    // Only the player's own torpedoes: by the snapshot's launcher, else
+                    // (older snapshots) launched next to the boat.
+                    let ours = match (u.launcher, snap.player.as_ref()) {
+                        (Some(l), Some(p)) => l == p.id,
+                        _ => self
+                            .own
+                            .is_some_and(|o| (o.pos - pos).length() <= OWN_TORPEDO_RADIUS),
+                    };
+                    if ours {
+                        if self.torpedoes.len() >= TORPEDO_TRACK.2
+                            && let Some(i) = self.torpedoes.iter().position(|t| !t.alive)
+                        {
+                            self.torpedoes.remove(i);
+                        }
+                        self.torpedoes.push(TorpedoTrack {
+                            id: u.id,
+                            points: vec![pos],
+                            launched: self.time,
+                            last_time: self.time,
+                            alive: true,
+                        });
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// The camera of `screen`.
+    pub(super) fn camera(&self, screen: MapScreen) -> MapCamera {
+        match screen {
+            MapScreen::Navigation => self.nav,
+            MapScreen::Attack => MapCamera {
+                centre: self.own.map_or(DVec2::ZERO, |o| o.pos) + self.attack_offset,
+                mpp: self.attack_mpp,
+            },
+        }
+    }
+
+    /// The chart rectangle (x, y, w, h) on the current screen.
+    pub(super) fn chart_rect_now(&self) -> [f64; 4] {
+        self.chart_rect
+            .filter(|r| r[2] > 1.0 && r[3] > 1.0)
+            .unwrap_or([0.0, 0.0, self.size.x, self.size.y])
+    }
+
+    /// Screen pixels per layout pixel of the navigation map (`Maps.cfg` `Resolution`).
+    pub(super) fn layout_scale(&self) -> f64 {
+        (self.chart_rect_now()[2] / self.settings.nav.resolution.0).max(1e-3)
+    }
+
+    /// The navigation map's zoom now, in metres per layout pixel (`Maps.cfg` levels).
+    /// The ruler's dot spacing (m): the navigation map's scale bar, five parts of
+    /// `nav_zoom() × 250 / 5` (`draw_scale`), so its full length.
+    pub(super) fn ruler_step(&self) -> f64 {
+        self.nav_zoom() * 250.0
+    }
+
+    pub fn nav_zoom(&self) -> f64 {
+        let levels = &self.settings.nav.zoom_levels;
+        levels
+            .get(self.nav_level.min(levels.len().saturating_sub(1)))
+            .copied()
+            .unwrap_or(500.0)
+    }
+
+    /// Sets the navigation map's zoom level, keeping the plane point under `at` (screen;
+    /// default the centre) in place.
+    pub fn set_nav_level(&mut self, level: usize, at: Option<DVec2>) {
+        let max = self.settings.nav.zoom_levels.len().saturating_sub(1);
+        self.nav_level = level.min(max);
+        let mpp = self.nav_zoom() / self.layout_scale();
+        let at = at.unwrap_or(self.size * 0.5);
+        let factor = self.nav.mpp / mpp;
+        self.nav.zoom_at(factor, at, self.size, (1e-6, 1e9));
+        self.nav.mpp = mpp;
+    }
+
+    /// Sets the navigation map to the level nearest `zoom` metres per layout pixel.
+    pub fn set_nav_zoom(&mut self, zoom: f64) {
+        let level = self.settings.nav.nearest_level(zoom);
+        self.set_nav_level(level, None);
+    }
+
+    /// The navigation map's settings from the data (`Maps.cfg`, `TerMaps.cfg`).
+    pub fn settings(&self) -> &MapSettings {
+        &self.settings
+    }
+
+    /// One zoom step of the navigation map (`closer`: a smaller level).
+    pub(super) fn nav_step(&mut self, closer: bool, at: Option<DVec2>) {
+        let level = if closer {
+            self.nav_level.saturating_sub(1)
+        } else {
+            self.nav_level + 1
+        };
+        self.set_nav_level(level, at);
+    }
+
+    pub(super) fn zoom(&mut self, factor: f64, at: Option<DVec2>) {
+        let Some(screen) = self.screen else {
+            return;
+        };
+        let size = self.size;
+        let at = at.unwrap_or(size * 0.5);
+        match screen {
+            MapScreen::Navigation => {
+                if (factor - 1.0).abs() > 1e-9 {
+                    self.nav_step(factor > 1.0, Some(at));
+                }
+            }
+            MapScreen::Attack => {
+                let mut cam = self.camera(screen);
+                cam.zoom_at(factor, at, size, ATTACK_LIMITS);
+                self.attack_mpp = cam.mpp;
+                self.attack_offset = cam.centre - self.own.map_or(DVec2::ZERO, |o| o.pos);
+            }
+        }
+    }
+
+    /// Steps through the zoom presets (Tab; `out` = Shift+Tab).
+    pub(super) fn zoom_step(&mut self, out: bool) {
+        let (steps, current) = match self.screen {
+            Some(MapScreen::Navigation) => {
+                // Through the data's levels, wrapping round at the ends.
+                let last = self.settings.nav.zoom_levels.len().saturating_sub(1);
+                let level = match (out, self.nav_level) {
+                    (true, l) if l >= last => 0,
+                    (true, l) => l + 1,
+                    (false, 0) => last,
+                    (false, l) => l - 1,
+                };
+                self.set_nav_level(level, None);
+                return;
+            }
+            Some(MapScreen::Attack) => (&ATTACK_ZOOMS, self.attack_mpp),
+            None => return,
+        };
+        let next = if out {
+            steps.iter().copied().find(|&s| s > current * 1.01)
+        } else {
+            steps.iter().rev().copied().find(|&s| s < current * 0.99)
+        };
+        // Wrap round at the ends.
+        let next = next.unwrap_or(if out {
+            steps[0]
+        } else {
+            steps[steps.len() - 1]
+        });
+        self.zoom(current / next, None);
+    }
+
+    pub(super) fn centre_on_boat(&mut self) {
+        match self.screen {
+            Some(MapScreen::Navigation) => self.centre_on_chart(),
+            Some(MapScreen::Attack) => self.attack_offset = DVec2::ZERO,
+            None => {}
+        }
+    }
+}

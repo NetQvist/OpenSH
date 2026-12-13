@@ -97,12 +97,15 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 - `map_view` (after `draw`, navigation and attack map): `chart`, the screen rectangle for
   the game's chart (the page's night-filter area above the table art), and `tools`, the
   original's tool buttons with their drawn rectangles (`None` = slid out); clicks on them
-  come as `HudCommand::MapTool`. The game (`MapState::set_page`) drops its own toolbar,
-  fits its chart paper, scale bar and zoom (`Maps.cfg` layout pixels) to `chart`, and maps
-  the stock names (Zoom in/out, Waypoints, Ruler, Range, Marks, Angle, Eraser, Clear map,
-  Help) to its tools (`documentation/game/maps.md`, "Maps"). The chart itself is the game's CPU
+  come as `HudCommand::MapTool(MapTool)`, the tool resolved once from the button's layout
+  name when the page binds (`MapTool::from_layout_name`: the stock names Zoom in/out,
+  Waypoints, Ruler, Range, Marks, Angle, Eraser, Clear map, Help; a name without a tool
+  comes as `HudCommand::UnknownMapButton(name)`). The game (`MapState::set_page`) drops its
+  own toolbar, fits its chart paper, scale bar and zoom (`Maps.cfg` layout pixels) to
+  `chart`, and maps each `MapTool` to its tools (`MapState::press_tool`) (`documentation/game/maps.md`, "Maps"). The chart itself is the game's CPU
   image (its layers cached, a drag moves the marks layer), set under the page with
-  `GameHud::set_under_image` (handed over, not copied) at each redraw.
+  `GameHud::set_under` (borrowed, written into the same texture while the size stays) at
+  each redraw.
 - Chart sheets and map tools (`Hud::sheet_drag_*`): a press on a `Drag=true` picture that
   nothing clickable lies over (the packs' chart sheets, protractor and nomograph on the map
   pages and the periscope pages; not the weapons and crew pages, which drag their own)
@@ -277,7 +280,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 | `Tdc(TdcSetting::…)` | `Tdc(TdcCommand::…)` (bearing, range, AOB, speed, depth, speed setting, pistol, spread, auto-update) |
 | `Fire` / `ToggleLock` / `SelectTube(i)` | `Tdc(Fire)` / `Tdc(Lock)` / `Tdc(Tube(i))` |
 | `PeriscopeLever(1 / -1 / 0)` | `Periscope{scope, extension: 1 / 0}` while held, `Periscope{scope, extension: current}` when let go (the station's scope) |
-| `Station(s)`, `TimeCompression(±1)`, `TogglePause`, `TogglePeriscope`, `ToggleRecognitionManual`, `OpenPage`, `MapTool`, `Shortcut` | game / camera, not the simulation |
+| `Station(s)`, `TimeCompression(±1)`, `TogglePause`, `TogglePeriscope`, `ToggleRecognitionManual`, `OpenPage`, `MapTool`, `UnknownMapButton`, `Shortcut` | game / camera, not the simulation |
 | `OfficerOrder{officer, order}` | the remaining officer orders by their layout name (`&Report ...` etc.); the chief's report dials with tooltip 2819 / 2821 / 2822 are bound as the orders "Fuel Level", "CO2 Level", "Compressed Air Level" (`bind_supply_report`) |
 | `DamageCommand::AssignTeam(id)` (from `take_damage_commands`) | `Crew(CrewCommand::Repair(id.and_then(\|k\| Compartment::from_id(k.into()))))` |
 | `PageCommand::MoveCrewman{member, to}` / `BuryDead` / `ManStation(name)` (from `take_page_commands`) | `Crew(CrewCommand::MoveMember{member, to})` (`to` by `game_hud::compartment_named`) / `Crew(CrewCommand::BuryDead)` / `Crew(CrewCommand::Station(c))` |

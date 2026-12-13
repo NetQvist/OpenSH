@@ -7,7 +7,7 @@
 //! at a quarter of the range, the beam, and the echoes as squares. The range scales are
 //! the set's range, a half and a quarter of it (*guess*, `documentation/open-values.md`).
 
-use crate::map_draw::{Canvas, Rgba};
+use crate::map::draw::{Canvas, Rgba};
 use glam::DVec2;
 use opensh_render::RgbaImage;
 use opensh_sim::Snapshot;

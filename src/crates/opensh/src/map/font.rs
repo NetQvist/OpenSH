@@ -10,7 +10,7 @@ use opensh_formats::off;
 use opensh_ui::assets::{BitmapFont, TextureId};
 use opensh_vfs::Vfs;
 
-use crate::map_draw::{Canvas, Rgba};
+use crate::map::draw::{Canvas, Rgba};
 
 /// Condensed face of the chart labels.
 pub const CHART_FONT: &str = "data/Menu/Fonts/FPCond12";

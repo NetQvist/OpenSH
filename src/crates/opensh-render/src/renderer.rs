@@ -1378,6 +1378,19 @@ impl Renderer {
             .add_texture(&self.ctx.device, &self.ctx.queue, levels)
     }
 
+    /// Writes new pixels (`width`×`height` RGBA8 sRGB, straight alpha) into a 2D interface
+    /// texture uploaded with one level, of the same size, and redraws the interface layer with it on the next frame (even when the
+    /// interface set is unchanged). `false` (nothing written) for a stale handle, a mip
+    /// chain or another size: free it and add a new one then.
+    pub fn write_ui_texture(
+        &mut self,
+        handle: UiTextureHandle,
+        size: (u32, u32),
+        pixels: &[u8],
+    ) -> bool {
+        self.ui.write_texture(&self.ctx.queue, handle, size, pixels)
+    }
+
     /// Frees a 2D interface texture; `false` if the handle was stale.
     pub fn remove_ui_texture(&mut self, handle: UiTextureHandle) -> bool {
         self.ui.remove_texture(handle)

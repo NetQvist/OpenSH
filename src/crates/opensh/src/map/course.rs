@@ -13,7 +13,7 @@
 use glam::DVec2;
 use opensh_sim::Command;
 
-use crate::map_tools::{range_bearing, wrap_signed};
+use crate::map::tools::{range_bearing, wrap_signed};
 
 /// Arrival radius of a waypoint in metres (the AI's default).
 pub const ARRIVAL_RADIUS: f64 = 250.0;

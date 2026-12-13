@@ -39,6 +39,28 @@ impl Canvas {
         }
     }
 
+    /// Refills the canvas with `fill` at `width` × `height`, reusing its buffer.
+    pub fn reset(&mut self, width: u32, height: u32, fill: Rgba) {
+        let n = width as usize * height as usize;
+        let pixels = &mut self.image.pixels;
+        pixels.resize(n * 4, 0);
+        if fill.iter().all(|&b| b == fill[0]) {
+            pixels.fill(fill[0]);
+        } else {
+            for px in pixels.chunks_exact_mut(4) {
+                px.copy_from_slice(&fill);
+            }
+        }
+        (self.image.width, self.image.height) = (width, height);
+    }
+
+    /// Makes the canvas a copy of `image`, reusing its buffer.
+    pub fn copy_from(&mut self, image: &RgbaImage) {
+        self.image.pixels.clear();
+        self.image.pixels.extend_from_slice(&image.pixels);
+        (self.image.width, self.image.height) = (image.width, image.height);
+    }
+
     /// A canvas over an existing image.
     pub fn from_image(image: RgbaImage) -> Self {
         Self { image }

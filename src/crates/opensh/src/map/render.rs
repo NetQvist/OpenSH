@@ -1,0 +1,417 @@
+//! Drawing the open map: the layers in order, the title, the tool cursor, the scale bar,
+//! the tool helper, OpenSH's tool strip and info panel, the compass rose.
+
+use std::time::Duration;
+
+use glam::DVec2;
+use opensh_render::RgbaImage;
+use opensh_sim::Snapshot;
+
+use super::draw::Canvas;
+use super::font::{chart_text, chart_text_height, chart_text_width};
+use super::input::Button;
+use super::palette::{
+    LABEL_BACK, PANEL, PANEL_SELECTED, PANEL_TEXT, PAPER, SCALE_INK, TEXT, TITLE_SECONDS,
+};
+use super::style::Art;
+use super::symbols::blit_tinted;
+use super::text::{angle_minutes, aob_text, deg, measurement_text, scale_labels};
+use super::tools::{Tool, direction, range_bearing};
+use super::view::{MapCamera, distance_text, duration_text, scale_bar};
+use super::{MapScreen, MapState, STRIP_PAD, STRIP_SCALE, menu_id};
+use crate::session::{MS_TO_KNOTS, MissionInfo};
+
+impl MapState {
+    /// [`Self::render`] handing over the image (stills and tests; the next render then
+    /// allocates its buffer afresh).
+    pub fn draw(
+        &mut self,
+        snap: &Snapshot,
+        info: &MissionInfo,
+        width: u32,
+        height: u32,
+        budget: Option<Duration>,
+    ) -> Option<(RgbaImage, bool)> {
+        let complete = self.render(snap, info, width, height, budget)?.1;
+        self.out.take().map(|c| (c.into_image(), complete))
+    }
+
+    /// Renders the open map for `snap` at `width` × `height` into the map's own buffer
+    /// (reused from draw to draw: no full-screen allocation or copy for the caller). Loads
+    /// chart cells for at most `budget` (`None`: everything). Returns the image and whether
+    /// the chart is complete (if not, draw again soon). `None` if no map is open.
+    pub fn render(
+        &mut self,
+        snap: &Snapshot,
+        info: &MissionInfo,
+        width: u32,
+        height: u32,
+        budget: Option<Duration>,
+    ) -> Option<(&RgbaImage, bool)> {
+        let screen = self.screen?;
+        self.size = DVec2::new(f64::from(width), f64::from(height));
+        if screen == MapScreen::Navigation {
+            // Follow a resize (the level's metres per layout pixel stay).
+            let mpp = self.nav_zoom() / self.layout_scale();
+            if (self.nav.mpp - mpp).abs() > 1e-9 * mpp {
+                self.nav.mpp = mpp;
+            }
+        }
+        let cam = self.camera(screen);
+        let mut c = self
+            .out
+            .take()
+            .unwrap_or_else(|| Canvas::new(0, 0, [0, 0, 0, 0]));
+        let complete = match screen {
+            MapScreen::Navigation => self.nav_background(&mut c, width, height, budget),
+            MapScreen::Attack => {
+                c.reset(width, height, PAPER);
+                true
+            }
+        };
+        let p = Plot {
+            cam,
+            size: self.size,
+            scale: ui_scale(self.size),
+        };
+        if screen == MapScreen::Attack {
+            self.draw_rings(&mut c, &p);
+        }
+        self.draw_tracks(&mut c, &p, screen);
+        if screen == MapScreen::Navigation {
+            self.draw_course(&mut c, &p);
+            self.draw_sound_bearings(&mut c, &p, snap);
+            self.draw_radar(&mut c, &p, snap);
+            self.draw_nav_contacts(&mut c, &p, snap);
+        } else {
+            self.draw_contacts(&mut c, &p, snap, screen);
+            self.draw_tdc(&mut c, &p, snap);
+        }
+        self.draw_own(&mut c, &p, screen);
+        self.draw_drawings(&mut c, &p, info);
+        self.draw_pending(&mut c, &p);
+        if screen == MapScreen::Navigation {
+            self.draw_scale(&mut c);
+            self.draw_title(&mut c);
+            self.draw_tool_help(&mut c);
+        }
+        self.draw_frame(&mut c, &p, screen, snap);
+        self.draw_tool_cursor(&mut c);
+        Some((self.out.insert(c).image(), complete))
+    }
+
+    /// "NAVIGATION MAP" at the chart's top left for a moment after opening (observed).
+    pub(super) fn draw_title(&self, c: &mut Canvas) {
+        if self
+            .opened_at
+            .is_none_or(|t| t.elapsed().as_secs_f64() > TITLE_SECONDS)
+        {
+            return;
+        }
+        let r = self.chart_rect_now();
+        let ls = self.layout_scale();
+        let text = self.messages.text(menu_id::TITLE, "NAVIGATION MAP");
+        let text = text.split(';').next().unwrap_or(text).trim();
+        let font = self.art.font.as_ref();
+        let at = DVec2::new(r[0] + 24.0 * ls, r[1] + 18.0 * ls);
+        chart_text(c, font, at, text, SCALE_INK, self.text_scale() * 1.5);
+    }
+
+    /// The picture of the tool in hand (`Menu/MouseCurs`), drawn at the cursor with its
+    /// hot spot; the window's own cursor is hidden meanwhile ([`MapState::take_cursor_change`]).
+    pub(super) fn draw_tool_cursor(&self, c: &mut Canvas) {
+        let (Some(cursor), Some((art, (xo, yo)))) = (self.cursor, self.tool_cursor()) else {
+            return;
+        };
+        let centre = cursor - DVec2::new(*xo, *yo)
+            + DVec2::new(f64::from(art.width), f64::from(art.height)) * 0.5;
+        blit_tinted(c, art, centre, 1.0, [255, 255, 255, 255]);
+    }
+
+    /// The tool picture in hand, if any (no tool: the window's cursor).
+    pub(super) fn tool_cursor(&self) -> Option<&(Art, (f64, f64))> {
+        self.screen?;
+        let name = match self.tools.tool {
+            Tool::Pan => return None,
+            Tool::Mark => "Pencil",
+            Tool::Ruler => "Line",
+            Tool::Compass => "Compass",
+            Tool::Course => "Course",
+            Tool::Protractor => "Protractor",
+            Tool::Speed => "Square",
+            Tool::Delete => "Eraser",
+        };
+        self.art.cursors.get(name)
+    }
+
+    /// Whether the window's cursor should now be shown, if that changed since the last
+    /// call (hidden while a tool picture stands in for it).
+    pub fn take_cursor_change(&mut self) -> Option<bool> {
+        let hide = self.tool_cursor().is_some();
+        (hide != self.cursor_hidden).then(|| {
+            self.cursor_hidden = hide;
+            !hide
+        })
+    }
+
+    /// The window's cursor was shown again from outside (the menu).
+    pub fn reset_cursor(&mut self) {
+        self.cursor_hidden = false;
+    }
+
+    /// Text scale of the navigation map: the layout's font size on screen.
+    pub(super) fn text_scale(&self) -> f64 {
+        self.layout_scale().clamp(0.75, 4.0)
+    }
+
+    /// The scale bar at the chart's lower left: 250 layout pixels (one large square of the
+    /// fine net) in five parts, labelled in whole units: metres up to 10 km, else km
+    /// (observed: `0 25 50 75 100 125 KM` at 500 m per layout pixel, `0 3 5 8 10 13 KM` at
+    /// 50, `0 1000 2000 3000 4000 5000 M` at 20).
+    pub(super) fn draw_scale(&self, c: &mut Canvas) {
+        let r = self.chart_rect_now();
+        let ls = self.layout_scale();
+        let ts = self.text_scale();
+        let font = self.art.font.as_ref();
+        let part = self.nav_zoom() * 250.0 / 5.0;
+        let part_px = 50.0 * ls;
+        let x0 = r[0] + 27.0 * ls;
+        // Observed at 1024 × 768: the bar from x 27, y 605 (51 layout pixels above the
+        // chart's bottom).
+        // The chart's height by `Maps.cfg` `Resolution` when the page's area is taller
+        // (GWX: 1920 × 950 over a full-height page).
+        let (res_w, res_h) = self.settings.nav.resolution;
+        let bottom = r[1] + r[3].min(r[2] * res_h / res_w);
+        let y0 = bottom - 51.0 * ls;
+        let thick = (2.0 * ls).max(2.0);
+        c.fill_rect(
+            x0 as i32,
+            y0 as i32,
+            (5.0 * part_px) as i32,
+            thick as i32,
+            SCALE_INK,
+        );
+        let (labels, unit) = scale_labels(part);
+        let unit = if unit == "KM" {
+            // The entry carries a comment after `;` ("KM;kilometers").
+            let t = self.messages.text(menu_id::KM, "KM");
+            t.split(';').next().unwrap_or(t).trim().to_string()
+        } else {
+            unit.to_string()
+        };
+        for (k, text) in labels.iter().enumerate() {
+            let x = x0 + part_px * k as f64;
+            let w = if k == 0 {
+                0.0
+            } else {
+                chart_text_width(font, text, ts) * 0.5
+            };
+            let text = if k == 5 {
+                format!("{text} {unit}")
+            } else {
+                text.clone()
+            };
+            chart_text(
+                c,
+                font,
+                DVec2::new(x - w, y0 + thick + 2.0 * ls),
+                &text,
+                SCALE_INK,
+                ts,
+            );
+        }
+        if self.art.paper.is_none() {
+            // The paper art carries the compass rose; without it, ours.
+            let p = Plot {
+                cam: self.nav,
+                size: self.size,
+                scale: ui_scale(self.size),
+            };
+            self.draw_rose(c, &p);
+        }
+    }
+
+    /// The tool helper: what the selected tool does next, beside the cursor.
+    pub(super) fn draw_tool_help(&self, c: &mut Canvas) {
+        let (true, Some(cursor)) = (self.tool_help, self.cursor) else {
+            return;
+        };
+        let text = self.tools.tool.hint(self.tools.pending.len());
+        let ts = self.text_scale();
+        let font = self.art.font.as_ref();
+        let w = chart_text_width(font, text, ts);
+        let h = chart_text_height(font, ts);
+        let at = cursor + DVec2::new(18.0, 18.0);
+        c.fill_rect(
+            at.x as i32 - 3,
+            at.y as i32 - 2,
+            (w + 6.0) as i32,
+            (h + 4.0) as i32,
+            LABEL_BACK,
+        );
+        chart_text(c, font, at, text, TEXT, ts);
+    }
+
+    /// Title, tool strip, info panel, scale bar and compass rose.
+    pub(super) fn draw_frame(&self, c: &mut Canvas, p: &Plot, screen: MapScreen, snap: &Snapshot) {
+        let s = p.scale;
+        let th = Canvas::text_height(s);
+        // The original page brings its own tool buttons (and, on the attack map, its
+        // scale); the navigation map's scale bar is drawn by `draw_scale`.
+        if self.original_tools {
+            return;
+        }
+        // Tool strip.
+        let strip = self.strip(screen, p.size.x, STRIP_SCALE);
+        let strip_bottom = strip.first().map_or(0, |(_, r)| r[1] + r[3]);
+        for (b, [x, y, w, h]) in strip {
+            let selected = matches!(b, Button::Tool(t) if t == self.tools.tool);
+            c.fill_rect(x, y, w, h, PANEL);
+            if selected {
+                c.rect_outline(x, y, w, h, PANEL_SELECTED);
+            }
+            let color = if selected { PANEL_SELECTED } else { PANEL_TEXT };
+            c.text(x + STRIP_PAD, y + STRIP_PAD, b.label(), color, STRIP_SCALE);
+        }
+        // Info panel under the strip, right-aligned.
+        let mut lines = vec![format!("{}  ({})", screen.title(), self.tools.tool.name())];
+        lines.push(self.tools.tool.hint(self.tools.pending.len()).to_string());
+        if let Some(cursor) = self.cursor {
+            let q = p.cam.to_plane(cursor, p.size);
+            let g = self.frame.geo(q);
+            let mut line = format!(
+                "{} {}",
+                angle_minutes(g.lat, ['N', 'S']),
+                angle_minutes(opensh_core::coords::wrap_lon(g.lon), ['E', 'W'])
+            );
+            if let Some(own) = self.own {
+                let (r, b) = range_bearing(own.pos, q);
+                line.push_str(&format!("  brg {:03.0} rng {}", deg(b), distance_text(r)));
+            }
+            lines.push(line);
+        }
+        if screen == MapScreen::Navigation && !self.course.remaining().is_empty() {
+            let own = self.own.map_or(DVec2::ZERO, |o| o.pos);
+            let dist = self.course.distance_to_end(own);
+            let speed = self.own.map_or(0.0, |o| o.speed);
+            lines.push(format!(
+                "Course: {} waypoints, {} to the end{}{}",
+                self.course.remaining().len(),
+                distance_text(dist),
+                if speed > 0.3 {
+                    format!(", {}", duration_text(dist / speed))
+                } else {
+                    String::new()
+                },
+                if self.course.following {
+                    ", following"
+                } else {
+                    ", not following (Ctrl+R)"
+                }
+            ));
+        }
+        if screen == MapScreen::Attack
+            && let Some(t) = snap.player.as_ref().and_then(|pl| pl.tdc.as_ref())
+        {
+            lines.push(format!(
+                "TDC brg {:03.0} rng {} AOB {} spd {:.1} kn",
+                deg(t.tdc.bearing),
+                distance_text(t.tdc.range),
+                aob_text(t.aob),
+                t.tdc.target_speed * MS_TO_KNOTS
+            ));
+        }
+        if let Some(m) = self.last_measurement {
+            lines.push(format!(
+                "Measured: {}  (Ctrl+S: to TDC)",
+                measurement_text(m)
+            ));
+        }
+        let width = lines
+            .iter()
+            .map(|l| Canvas::text_width(l, 1))
+            .max()
+            .unwrap_or(0)
+            + 12;
+        let x = p.size.x as i32 - width - 4;
+        let y = strip_bottom + 6;
+        let lh = Canvas::text_height(1) + 4;
+        c.fill_rect(x, y, width, lines.len() as i32 * lh + 8, PANEL);
+        for (i, l) in lines.iter().enumerate() {
+            let color = if i == 0 { PANEL_SELECTED } else { PANEL_TEXT };
+            c.text(x + 6, y + 4 + i as i32 * lh, l, color, 1);
+        }
+        if screen == MapScreen::Navigation {
+            // The navigation map's scale bar and rose: `draw_scale`.
+            return;
+        }
+        // Scale bar, bottom centre (the HUD's log takes the bottom left).
+        let (_, px, label) = scale_bar(p.cam.mpp, 0.2 * p.size.x);
+        let bx = (p.size.x * 0.42) as i32;
+        let by = p.size.y as i32 - 3 * th - 10;
+        let bar = px.round() as i32;
+        c.fill_rect(
+            bx - 6,
+            by - th - 8,
+            bar + 12 + Canvas::text_width(&label, s),
+            2 * th + 14,
+            LABEL_BACK,
+        );
+        c.fill_rect(bx, by, bar, 3, TEXT);
+        for k in 0..=4 {
+            c.fill_rect(bx + bar * k / 4, by - 4, 1, 7, TEXT);
+        }
+        c.text(bx, by - th - 8, "0", TEXT, s);
+        c.text(bx + bar + 6, by - th / 2, &label, TEXT, s);
+        self.draw_rose(c, p);
+    }
+
+    /// The compass rose, bottom right.
+    pub(super) fn draw_rose(&self, c: &mut Canvas, p: &Plot) {
+        let s = p.scale;
+        let th = Canvas::text_height(s);
+        let r = 22.0 * f64::from(s);
+        let centre = DVec2::new(
+            p.size.x - r - 16.0,
+            p.size.y - r - 3.0 * f64::from(th) - 10.0,
+        );
+        c.circle(centre, r, 1.0, [60, 70, 90, 160]);
+        for k in 0..4 {
+            let d = direction(f64::from(k) * std::f64::consts::FRAC_PI_2);
+            let d = DVec2::new(d.x, -d.y);
+            c.line(centre - d * r * 0.3, centre + d * r, 1.0, [60, 70, 90, 200]);
+        }
+        c.fill_convex(
+            &[
+                centre + DVec2::new(0.0, -r),
+                centre + DVec2::new(4.0, -r * 0.3),
+                centre + DVec2::new(-4.0, -r * 0.3),
+            ],
+            [60, 70, 90, 230],
+        );
+        c.text(
+            centre.x as i32 - 4 * s as i32,
+            (centre.y - r) as i32 - th - 3,
+            "N",
+            TEXT,
+            s,
+        );
+    }
+}
+
+/// Screen mapping of one draw call.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Plot {
+    pub(super) cam: MapCamera,
+    pub(super) size: DVec2,
+    pub(super) scale: u32,
+}
+
+/// Text scale for a screen size (as the HUD: 2 from 1100 × 700).
+pub(super) fn ui_scale(size: DVec2) -> u32 {
+    if size.y >= 700.0 && size.x >= 1100.0 {
+        2
+    } else {
+        1
+    }
+}

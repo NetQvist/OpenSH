@@ -154,7 +154,7 @@ with star shells and fires was not measured (no data mission with a big night co
 was found among the 19 mission files; the AI escorts do fire star shells in the simulation).
 
 Map redraws ("the map screen is extremely laggy"): the navigation map is
-rasterised on the CPU (`map.rs`, `game/maps.md`, "Maps") and every redraw after a mouse move
+rasterised on the CPU (`map/`, `game/maps.md`, "Maps") and every redraw after a mouse move
 rebuilt the whole chart: the paper times the relief tints (a `powf` per pixel), the naval
 grid through three newly allocated full-screen layers merged pixel by pixel, places and
 patrol area, then a full-screen copy and an upload that copied the image again. Now the
@@ -163,7 +163,10 @@ on several threads) and the marks (grid, labels, patrol area, places) on a trans
 layer that a drag moves by whole pixels, redrawn every 250 ms while dragging and once the
 drag ends; the grid's line layers are kept while the map is open and cleared only where
 lines lay; missing chart tiles render on several threads; the window hands the image to
-the renderer without a copy (`GameHud::set_under_image`). A settled chart differs from
+the renderer without a copy: the map draws into its own reused buffer
+(`MapState::render`) and `GameHud::set_under` writes it into the same texture while the
+size stays (`Renderer::write_ui_texture`); a bare mouse move redraws only when something
+drawn follows the pointer. A settled chart differs from
 the old one by at most one level in 0.2-6 % of the pixels (rounding of the marks layer;
 compared on 28 stills, stock and OAE). The 3D frame still renders under the map: measured headless it adds only
 about 1 ms at 2560 × 1440 (6.6 ms blank vs 7.6 ms with the scene, incl. readback).

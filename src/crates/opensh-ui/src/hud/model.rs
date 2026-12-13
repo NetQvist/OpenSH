@@ -783,8 +783,10 @@ pub enum HudCommand {
     NotepadAccept,
     /// Notepad: reject (clear) the data.
     NotepadReject,
-    /// A map tool button (`Zoom in`, `Zoom out`, `Ruler`, ...; layout name).
-    MapTool(String),
+    /// A map tool button (resolved from its layout name when the page binds).
+    MapTool(super::MapTool),
+    /// A map page button without a tool in OpenSH (layout name), for the log.
+    UnknownMapButton(String),
 }
 
 /// Orders of the 2D pages that the game handles besides [`HudCommand`] (taken with

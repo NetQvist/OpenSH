@@ -684,8 +684,8 @@ pub enum GameOp {
     /// The weapons officer picks a target and sends his solution to the TDC (refused with
     /// the realism switch `NoWeaponOfficerAssist`).
     OfficerSolution,
-    /// A map tool button (layout name).
-    MapTool(String),
+    /// A map tool button.
+    MapTool(opensh_ui::hud::MapTool),
     /// The torpedo speed setting (index).
     SpeedSetting(u8),
     /// Something OpenSH does not do yet (an order or a button), for the log.
@@ -813,7 +813,8 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
         HudCommand::ToggleRecognitionManual => attack(AttackAction::BookToggle),
         HudCommand::NotepadAccept => attack(AttackAction::Send),
         HudCommand::NotepadReject => attack(AttackAction::Reset),
-        HudCommand::MapTool(name) => game(GameOp::MapTool(name.clone())),
+        HudCommand::MapTool(tool) => game(GameOp::MapTool(*tool)),
+        HudCommand::UnknownMapButton(name) => game(GameOp::Unavailable(name.clone())),
         HudCommand::Tdc(s) => match *s {
             TdcSetting::Bearing(deg) => order(Action::TdcRelativeBearing(f64::from(deg))),
             TdcSetting::Range(m) => tdc(TdcCommand::Range(f64::from(m).max(0.0))),
@@ -1393,23 +1394,30 @@ impl GameHud {
         )
     }
 
-    /// Sets (or clears) the image drawn under the HUD for [`Under::Image`].
+    /// Sets (or clears) the image drawn under the HUD for [`Under::Image`]. An image of the
+    /// size already shown is written into the same texture (no new texture or bind group;
+    /// the 2D layer re-records with it); another size replaces the texture.
     pub fn set_under(&mut self, renderer: &mut Renderer, image: Option<&RgbaImage>) {
-        self.set_under_image(renderer, image.cloned());
-    }
-
-    /// [`Self::set_under`] with the image handed over (no copy of a full-screen image).
-    pub fn set_under_image(&mut self, renderer: &mut Renderer, image: Option<RgbaImage>) {
+        let Some(img) = image else {
+            if let Some((old, ..)) = self.under.take() {
+                renderer.remove_ui_texture(old);
+            }
+            return;
+        };
+        let size = (img.width, img.height);
+        if let Some((h, w, hh)) = self.under
+            && (w, hh) == size
+            && renderer.write_ui_texture(h, size, &img.pixels)
+        {
+            return;
+        }
         if let Some((old, ..)) = self.under.take() {
             renderer.remove_ui_texture(old);
         }
-        let Some(img) = image else {
-            return;
-        };
         let level = MipLevel {
             width: img.width,
             height: img.height,
-            pixels: img.pixels,
+            pixels: img.pixels.clone(),
         };
         match renderer.add_ui_texture(std::slice::from_ref(&level)) {
             Ok(h) => self.under = Some((h, img.width, img.height)),

@@ -1,0 +1,293 @@
+//! The navigation map (F5) and the attack map (F6): 2D plots of the player's boat, its
+//! contacts, the plotted course, torpedo tracks and the TDC's solution, with the plotting
+//! tools (`documentation/game/maps.md`, "Maps").
+//!
+//! Sources: `notes/manual/sensors-and-radio.md` (navigation map, its tools),
+//! `notes/manual/attack-stations.md` (attack map: contacts, the solution as a red line,
+//! pan by drag, zoom by Tab or wheel), `notes/observed/ui/stations.md` (chart look: pale sea,
+//! cream land, blocky coasts, scale bar lower left, compass rose lower right, a tool strip
+//! along the top right; the attack map as pale blue paper without a grid, a red solution
+//! line and a green time-stamped line). Layout and symbols are ours (ADR 0008's styled UI
+//! comes later).
+//!
+//! - [`MapState::update`] runs for every new snapshot, map open or not: it records the
+//!   tracks and lets the navigator follow the plotted course ([`course`]).
+//! - [`MapState::render`] renders the open map as a full-screen image into the map's own
+//!   buffer (reused from draw to draw); [`MapState::draw`] hands the image over (stills).
+//!   The window draws the HUD over it.
+//! - Input: [`MapState::key`], [`MapState::mouse_down`] / [`MapState::mouse_up`] /
+//!   [`MapState::mouse_move`] (true only when something drawn moved) / [`MapState::wheel`],
+//!   and the original page's tool buttons ([`MapState::press_tool`]).
+//!
+//! Layout: `state` (life cycle, snapshot update, cameras, zoom), `input` (keys, mouse,
+//! tool strip), `render` (the layers in order, title, scale bar, strip and info panel),
+//! `chart` (the navigation map's tinted paper and cached marks layer), `overlays` (contacts,
+//! tracks, course, TDC, own boat), `drawings` (the tools' drawings), `symbols`, `text`,
+//! `palette` (colours), `places` (ports). The public submodules: [`course`] the navigator,
+//! [`tools`] the plotting tools, [`view`] map geometry, [`terrain`] the chart's land and
+//! relief, [`grid`] the naval grid, [`contacts`] the crew's contacts, [`style`] `Maps.cfg`
+//! and the map art, [`font`] the bitmap fonts, [`draw`] the 2D raster.
+
+mod chart;
+pub mod contacts;
+pub mod course;
+pub mod draw;
+mod drawings;
+pub mod font;
+pub mod grid;
+mod input;
+mod overlays;
+mod palette;
+mod places;
+mod render;
+mod state;
+pub mod style;
+mod symbols;
+pub mod terrain;
+mod text;
+pub mod tools;
+pub mod view;
+
+use std::time::Instant;
+
+use glam::DVec2;
+use opensh_campaign::grid::GridSquare;
+use opensh_render::RgbaImage;
+use opensh_sim::{Command, Tick, UnitId};
+
+use self::chart::{Background, Marks, ScaledPaper};
+use self::contacts::ContactBook;
+use self::course::PlottedCourse;
+use self::draw::Canvas;
+use self::grid::GridScratch;
+use self::places::Place;
+use self::style::{MapArt, MapSettings};
+use self::terrain::Chart;
+use self::tools::{Drawing, Measurement, ToolState};
+use self::view::{MapCamera, MapFrame};
+use crate::messages::Messages;
+
+/// Which map is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapScreen {
+    /// The navigation map (F5).
+    Navigation,
+    /// The attack map (F6, the TDC station's chart).
+    Attack,
+}
+
+impl MapScreen {
+    /// Title as the original's screen label (`notes/observed/ui/hud.md`).
+    pub fn title(self) -> &'static str {
+        match self {
+            MapScreen::Navigation => "NAVIGATION MAP",
+            MapScreen::Attack => "ATTACK MAP",
+        }
+    }
+}
+
+/// What the realism settings allow the maps to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapRealism {
+    /// Contacts carry their true heading and speed as a vector (the manual: realism
+    /// changes how information is presented on the map; details unknown). Off with manual
+    /// targeting. The game sets it until the simulation publishes its realism settings.
+    pub contact_vectors: bool,
+}
+
+impl Default for MapRealism {
+    fn default() -> Self {
+        Self {
+            contact_vectors: true,
+        }
+    }
+}
+
+/// Orders and log lines a map action produced (for the player's boat).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MapOutput {
+    /// Commands for the player's boat.
+    pub commands: Vec<Command>,
+    /// Lines for the event log (with their role prefix).
+    pub reports: Vec<String>,
+}
+
+impl MapOutput {
+    fn report(text: String) -> Self {
+        Self {
+            commands: Vec::new(),
+            reports: vec![text],
+        }
+    }
+}
+
+/// Navigation map scale limits (metres per pixel).
+pub const NAV_LIMITS: (f64, f64) = (5.0, 20_000.0);
+/// Attack map scale limits (metres per pixel).
+pub const ATTACK_LIMITS: (f64, f64) = (0.25, 200.0);
+/// Attack map zoom steps for Tab.
+const ATTACK_ZOOMS: [f64; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
+/// Zoom factor of one wheel notch.
+const WHEEL_ZOOM: f64 = 1.25;
+/// Text scale of the tool strip and the info panel (kept small so the chart shows).
+const STRIP_SCALE: u32 = 1;
+/// Padding around a tool strip label (pixels).
+const STRIP_PAD: i32 = 6;
+/// Widest HUD drawn over a map: the HUD picks its large text from 1100 px on, which would
+/// cover the chart.
+const HUD_WIDTH_ON_MAP: u32 = 1099;
+/// Mouse movement (pixels) that turns a click into a drag.
+const DRAG_THRESHOLD: f64 = 4.0;
+/// Pick radius for the eraser (pixels).
+const PICK_PX: f64 = 8.0;
+/// Contact vector length on the attack map / navigation map (seconds of travel).
+const VECTOR_SECONDS: (f64, f64) = (60.0, 600.0);
+/// Hull length drawn for the player's boat (metres; the class's length is not in the
+/// snapshot, a medium boat's).
+const OWN_LENGTH: f64 = 67.0;
+/// Own track: minimum spacing (metres) and most points kept.
+const OWN_TRACK: (f64, usize) = (100.0, 20_000);
+/// Torpedo tracks: minimum spacing (metres), most points per track, most tracks kept.
+const TORPEDO_TRACK: (f64, usize, usize) = (5.0, 4_000, 64);
+/// A torpedo first seen this close to the player's boat is the player's (metres).
+const OWN_TORPEDO_RADIUS: f64 = 300.0;
+/// Measurements starting this close to the boat count as taken from it (metres).
+const FROM_BOAT: f64 = 150.0;
+
+/// String ids of the navigator's reports in the English string table.
+mod id {
+    pub const RETURNING: u32 = 4712;
+    pub const NO_COURSE: u32 = 4713;
+    pub const FOLLOWING: u32 = 4722;
+    pub const LAST_WAYPOINT: u32 = 4723;
+}
+
+/// Menu string ids of the map (`data/Menu/en_menu.txt`).
+mod menu_id {
+    /// `Mark %d`.
+    pub const MARK: u32 = 2254;
+    /// `KM`.
+    pub const KM: u32 = 2698;
+    /// `N/A` (the course's time at a standstill).
+    pub const NOT_AVAILABLE: u32 = 2046;
+    /// `NAVIGATION MAP` (the title shown on opening).
+    pub const TITLE: u32 = 2153;
+}
+
+/// A running or finished torpedo's track.
+#[derive(Debug, Clone, PartialEq)]
+struct TorpedoTrack {
+    id: UnitId,
+    points: Vec<DVec2>,
+    launched: f64,
+    last_time: f64,
+    alive: bool,
+}
+
+/// A mouse press being tracked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Press {
+    start: DVec2,
+    last: DVec2,
+    travelled: f64,
+}
+
+/// The player's boat as the maps see it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OwnBoat {
+    pos: DVec2,
+    heading: f64,
+    speed: f64,
+    telegraph: opensh_sim::EngineOrder,
+}
+
+/// Both maps: cameras, plotted course, drawings, tracks and the chart.
+#[derive(Debug)]
+pub struct MapState {
+    /// The open map, if any.
+    pub screen: Option<MapScreen>,
+    /// Navigation map camera.
+    pub nav: MapCamera,
+    /// Attack map scale (metres per pixel); it is centred on the boat plus `attack_offset`.
+    pub attack_mpp: f64,
+    /// Attack map pan from the boat (metres).
+    pub attack_offset: DVec2,
+    /// The plotted course.
+    pub course: PlottedCourse,
+    /// Tool selection and the drawing in progress.
+    pub tools: ToolState,
+    /// Finished drawings (shared by both maps).
+    pub drawings: Vec<Drawing>,
+    /// The newest measurement, for "send to TDC".
+    pub last_measurement: Option<Measurement>,
+    /// What the realism settings allow.
+    pub realism: MapRealism,
+    /// The original HUD's map page shows its own tool buttons (`Hud::map_view`): the
+    /// chart then leaves out OpenSH's tool strip and info panel.
+    pub original_tools: bool,
+    /// Where the original page shows the chart (screen x, y, w, h; `None`: the whole
+    /// screen): the paper, scale bar and zoom scale follow it.
+    pub chart_rect: Option<[f64; 4]>,
+    /// The career patrol's grid square, marked on the navigation map.
+    pub goal: Option<GridSquare>,
+    /// The original's "tool helper" (the Help check box): hints beside the cursor.
+    pub tool_help: bool,
+    /// Index into the navigation map's zoom levels (`Maps.cfg` `[Map0]`).
+    pub nav_level: usize,
+    settings: MapSettings,
+    art: MapArt,
+    places: Vec<Place>,
+    contacts: ContactBook,
+    no_map_update: bool,
+    paper: Option<ScaledPaper>,
+    drag_waypoint: Option<usize>,
+    frame: MapFrame,
+    chart: Chart,
+    messages: Messages,
+    background: Option<Background>,
+    marks: Option<Marks>,
+    grid_scratch: GridScratch,
+    own: Option<OwnBoat>,
+    own_track: Vec<DVec2>,
+    torpedoes: Vec<TorpedoTrack>,
+    last_tick: Option<Tick>,
+    time: f64,
+    tdc_bearing: Option<f64>,
+    centred_once: bool,
+    /// Opened and not moved by the player yet: keep the boat at the chart's centre when the
+    /// page's chart rectangle arrives or changes.
+    fresh_open: bool,
+    /// When the navigation map was opened (its title shows for [`TITLE_SECONDS`]).
+    opened_at: Option<Instant>,
+    /// Whether the window's own cursor was last asked hidden (a tool picture instead).
+    cursor_hidden: bool,
+    cursor: Option<DVec2>,
+    press: Option<Press>,
+    size: DVec2,
+    /// The simulation's attack plot (shot paths, running torpedoes), set with each
+    /// snapshot ([`MapState::set_attack_plot`]).
+    plot: Option<opensh_sim::tdc::plot::AttackPlot>,
+    /// The last rendered map, its buffer reused by the next render ([`MapState::render`]).
+    out: Option<Canvas>,
+}
+
+/// A mission-frame position as a plane point.
+fn plane(p: glam::DVec3) -> DVec2 {
+    opensh_sim::tdc::solve::plane(p)
+}
+
+/// The size to draw the HUD at over a map of `width` × `height` (small text; its event
+/// log still at the bottom left).
+pub fn hud_size(width: u32, height: u32) -> (u32, u32) {
+    (width.min(HUD_WIDTH_ON_MAP), height)
+}
+
+/// Blends `top` (the HUD) over `base` (the map).
+pub fn compose(base: RgbaImage, top: &RgbaImage) -> RgbaImage {
+    let mut c = Canvas::from_image(base);
+    c.composite_at(top, 0, 0);
+    c.into_image()
+}
+
+#[cfg(test)]
+mod tests;

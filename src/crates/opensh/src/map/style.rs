@@ -13,7 +13,7 @@
 //!   `Gui/Units` named by `Maps.cfg` `MatSymb<type><size>` (white outlines: warship
 //!   diamond, merchant square, submarine circle, aircraft triangle, land unit; sizes for
 //!   groups), the city dot, the destroyed-ship and destroyed-aircraft marks, the selection
-//!   ring, and the fonts (`map_font`).
+//!   ring, and the fonts (`super::font`).
 //!
 //! Everything is optional: without data the map uses built-in defaults and plain shapes.
 
@@ -23,7 +23,7 @@ use opensh_formats::ini::{Comments, Ini, parse_f64, split_list};
 use opensh_render::RgbaImage;
 use opensh_vfs::Vfs;
 
-use crate::map_font::{CHART_FONT, ChartFont, PENCIL_FONT};
+use crate::map::font::{CHART_FONT, ChartFont, PENCIL_FONT};
 
 /// `Maps.cfg` path.
 pub const MAPS_CFG: &str = "data/Menu/cfg/Maps.cfg";

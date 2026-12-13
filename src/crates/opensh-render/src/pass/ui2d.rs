@@ -77,6 +77,15 @@ struct Layer {
     edge_groups: Option<[wgpu::BindGroup; 3]>,
 }
 
+/// An interface texture: its bind group, and for an uploaded one the texture itself (to
+/// write new pixels into, [`Ui2dPass::write_texture`]).
+#[derive(Debug)]
+struct UiTexture {
+    group: wgpu::BindGroup,
+    /// The uploaded texture with one mip level; `None` for a rendered view or a mip chain.
+    single: Option<wgpu::Texture>,
+}
+
 /// The pass: pipelines, uploaded textures, the layer and the prepared frame.
 #[derive(Debug)]
 pub(crate) struct Ui2dPass {
@@ -88,7 +97,7 @@ pub(crate) struct Ui2dPass {
     band_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     sides_pipeline: wgpu::RenderPipeline,
-    textures: Slots<UiTextureKind, wgpu::BindGroup>,
+    textures: Slots<UiTextureKind, UiTexture>,
     /// Bound for draws of fills only.
     blank: wgpu::BindGroup,
     /// Stands in for the layer in the tonemap pass when no interface is set.
@@ -401,7 +410,7 @@ impl Ui2dPass {
                 },
             );
         }
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ui2d texture"),
             layout: &self.texture_layout,
             entries: &[wgpu::BindGroupEntry {
@@ -411,13 +420,53 @@ impl Ui2dPass {
                 ),
             }],
         });
-        Ok(self.textures.insert(bind_group))
+        let single = (levels.len() == 1).then_some(texture);
+        Ok(self.textures.insert(UiTexture { group, single }))
+    }
+
+    /// Writes new pixels into an uploaded single-level texture of the same size (no new
+    /// texture or bind group) and redraws the layer on the next recording ([`Self::touch`]).
+    /// `false` (nothing written) for a stale handle, a rendered view, a mip chain or another
+    /// size: upload a new texture then.
+    pub fn write_texture(
+        &mut self,
+        queue: &wgpu::Queue,
+        handle: UiTextureHandle,
+        (width, height): (u32, u32),
+        pixels: &[u8],
+    ) -> bool {
+        let Some(texture) = self.textures.get(handle).and_then(|t| t.single.as_ref()) else {
+            return false;
+        };
+        let size = texture.size();
+        if (size.width, size.height) != (width, height)
+            || pixels.len() != width as usize * height as usize * 4
+        {
+            return false;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            size,
+        );
+        self.touch();
+        true
     }
 
     /// Registers a texture the renderer draws into itself (the secondary view's picture:
     /// RGBA8 sRGB, one level) so interface commands can show it.
     pub fn add_view(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) -> UiTextureHandle {
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ui2d rendered texture"),
             layout: &self.texture_layout,
             entries: &[wgpu::BindGroupEntry {
@@ -425,7 +474,10 @@ impl Ui2dPass {
                 resource: wgpu::BindingResource::TextureView(view),
             }],
         });
-        self.textures.insert(bind_group)
+        self.textures.insert(UiTexture {
+            group,
+            single: None,
+        })
     }
 
     /// Redraws the layer on the next recording even without a new [`Self::set`] (a
@@ -720,7 +772,7 @@ impl Ui2dPass {
                     };
                     let group = match texture {
                         Some(h) => match self.textures.get(*h) {
-                            Some(g) => g,
+                            Some(t) => &t.group,
                             None => continue,
                         },
                         None => &self.blank,

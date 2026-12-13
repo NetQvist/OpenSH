@@ -395,10 +395,13 @@ impl Game {
         let screen = self.map.is_open() || (self.crew.open && !crew_bound);
         if self.hud.due(now) {
             let mut chart_loading = false;
+            // The crew screen and the radar page draw a new image; the map draws into its
+            // own buffer, borrowed here (no full-screen copy).
+            let drawn;
             let under = if self.map.is_open() {
                 let _perf = crate::perf::scope(crate::perf::Stage::Map);
                 self.map
-                    .draw(snap, &self.info, w, h, Some(MAP_LOAD_BUDGET))
+                    .render(snap, &self.info, w, h, Some(MAP_LOAD_BUDGET))
                     .map(|(img, complete)| {
                         chart_loading = !complete;
                         img
@@ -417,14 +420,18 @@ impl Game {
                     h,
                 );
                 self.hud.crew_buttons = buttons;
-                Some(img)
-            } else if let Some(scale) = self.hud.radar_page {
-                crate::radar_page::draw(snap, scale, w, h)
+                drawn = img;
+                Some(&drawn)
+            } else if let Some(scale) = self.hud.radar_page
+                && let Some(img) = crate::radar_page::draw(snap, scale, w, h)
+            {
+                drawn = img;
+                Some(&drawn)
             } else {
                 None
             };
             if let Some(g) = self.hud.ghud.as_mut() {
-                g.set_under_image(renderer, under);
+                g.set_under(renderer, under);
             }
             // On top: the recognition manual (OpenSH's pages; the original's manual page
             // is not bound beyond its frame) and the F1 list.

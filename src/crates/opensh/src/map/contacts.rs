@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use glam::DVec2;
 use opensh_sim::{ShipCategory, Side, Snapshot, UnitId, UnitKind};
 
-use crate::map_style::SymbolKind;
+use crate::map::style::SymbolKind;
 
 /// Remembered contacts the sensors dropped are forgotten after this long (seconds; *ours*).
 pub const FORGET_AFTER: f64 = 3600.0;
@@ -103,7 +103,7 @@ impl ContactBook {
             if u.removed {
                 continue;
             }
-            let pos = own + crate::map_tools::direction(c.bearing) * c.range;
+            let pos = own + crate::map::tools::direction(c.bearing) * c.range;
             let fresh = (plane(u.position) - pos).length() <= FRESH_TOLERANCE + 0.002 * c.range;
             let entry = self.known.entry(c.target).or_insert_with(|| KnownContact {
                 id: c.target,
@@ -218,7 +218,7 @@ mod tests {
         s.player = Some(PlayerView::default());
         s.contacts = vec![ContactView {
             target: UnitId(1),
-            bearing: crate::map_tools::compass(reported),
+            bearing: crate::map::tools::compass(reported),
             range: reported.length(),
         }];
         s

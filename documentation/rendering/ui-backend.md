@@ -8,7 +8,10 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
 
 - **Input** (`ui2d.rs`, renderer-neutral): `Renderer::add_ui_texture(&[MipLevel])` uploads
   an RGBA8 sRGB texture with the caller's mip chain (`mipmap::generate` rules) and returns a
-  `UiTextureHandle`; `Renderer::set_ui(Some(&UiFrame { width, height, commands }))` takes
+  `UiTextureHandle`; `Renderer::write_ui_texture(handle, size, pixels)` writes new pixels
+  into a one-level texture of the same size (no new texture or bind group) and redraws the
+  layer on the next frame even when the frame set is unchanged (the game's map and crew
+  screen under the HUD); `Renderer::set_ui(Some(&UiFrame { width, height, commands }))` takes
   `UiCommand::{Image, Rotated, Fill, ExtendEdges}` in screen pixels (sRGB straight-alpha colours);
   `None` stops compositing. `Renderer::set_ui_top(width, height, &commands)` sets
   commands drawn after every following frame's own (and alone, on a layer of that size,

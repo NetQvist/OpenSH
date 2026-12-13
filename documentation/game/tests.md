@@ -45,8 +45,9 @@
   500 and 2000, the ruler, dividers, protractor and marker by mouse, a course plotted and
   ended (ahead standard ordered); writes JPGs to `tools/local/game/map_*.jpg`,
   `tools/local/game/map/` and `tools/local/game/map2/` (the side-by-sides are made from
-  these). Unit tests of `map_style`,
-  `map_grid`, `map_contacts`, `map_font` and the tiles in `map_terrain`.
+  these). Unit tests of `map::style`,
+  `map::grid`, `map::contacts`, `map::font` and the tiles in `map::terrain`; the map's own in
+  `map/tests.rs`.
 - Sound unit tests (`sound_map`, `speech`, `unit_sounds`, `audio`, `events`): event →
   sound mapping (depth charges by distance, depth and place; torpedo, damage, ping cues),
   listening places, curves and creak bands, dive/surface cues, utterances and their file

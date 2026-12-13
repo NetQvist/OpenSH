@@ -44,7 +44,7 @@
 //! | [`sea`] | Sea state from the weather, wave grids (worker thread), cosmetic wave motion |
 //! | [`seabed`] | The world relief as the simulation's sea floor; the officers' line for a contact |
 //! | [`sky`] | Sun and sky from the mission date, time and place |
-//! | [`map`] | Navigation map (F5) and attack map (F6); [`map_course`] the navigator, [`map_tools`] the plotting tools, [`map_view`] map geometry, [`map_terrain`] the chart, [`map_grid`] the naval grid and graticule, [`map_contacts`] the crew's contacts, [`map_style`] `Maps.cfg` and the map art, [`map_font`] the bitmap fonts, [`map_draw`] the 2D raster |
+//! | [`map`] | Navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music; [`sound_map`] what plays when, [`unit_sounds`] a model's sound sources, [`speech`] the crew's reports as text and voice, [`music`] the music situation |
 //! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
@@ -75,15 +75,6 @@ pub mod land;
 pub mod launch;
 pub mod loading;
 pub mod map;
-pub mod map_contacts;
-pub mod map_course;
-pub mod map_draw;
-pub mod map_font;
-pub mod map_grid;
-pub mod map_style;
-pub mod map_terrain;
-pub mod map_tools;
-pub mod map_view;
 pub mod memory;
 pub mod menu;
 pub mod messages;

@@ -36,6 +36,7 @@ pub mod find;
 mod input;
 mod layout;
 mod log;
+mod map_tool;
 mod modal;
 pub mod model;
 pub(crate) mod pages;
@@ -49,6 +50,7 @@ use std::collections::HashMap;
 
 use opensh_formats::menu::ItemId;
 
+pub use map_tool::MapTool;
 pub use model::{
     AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageClock, DamageCommand,
     DamageCompartmentModel, DamageModel, DamageSystemModel, GunPanel, HudCommand, HudModel,

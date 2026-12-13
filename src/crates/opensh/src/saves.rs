@@ -376,8 +376,8 @@ pub fn load(vfs: &Vfs, path: &Path) -> Result<Loaded> {
     rebuild(vfs, &file).map_err(|e| anyhow!("{e:#}"))
 }
 
-opensh_save::persist_struct!(crate::map_tools::Fix { pos, time });
-opensh_save::persist_struct!(crate::map_course::PlottedCourse {
+opensh_save::persist_struct!(crate::map::tools::Fix { pos, time });
+opensh_save::persist_struct!(crate::map::course::PlottedCourse {
     waypoints,
     next,
     following,
@@ -386,11 +386,11 @@ opensh_save::persist_struct!(crate::map_course::PlottedCourse {
 
 /// A map drawing: its kind under `key`, its points under `key.a`, `key.b`, `key.c`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct SavedDrawing(crate::map_tools::Drawing);
+struct SavedDrawing(crate::map::tools::Drawing);
 
 impl Default for SavedDrawing {
     fn default() -> Self {
-        SavedDrawing(crate::map_tools::Drawing::Ruler(
+        SavedDrawing(crate::map::tools::Drawing::Ruler(
             glam::DVec2::ZERO,
             glam::DVec2::ZERO,
         ))
@@ -399,7 +399,7 @@ impl Default for SavedDrawing {
 
 impl opensh_save::Persist for SavedDrawing {
     fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
-        use crate::map_tools::Drawing;
+        use crate::map::tools::Drawing;
         use opensh_save::persist::join;
         let k = |f: &str| join(key, f);
         match self.0 {
@@ -428,7 +428,7 @@ impl opensh_save::Persist for SavedDrawing {
     }
 
     fn load(&mut self, s: &opensh_save::DocSection, key: &str) -> Result<(), SaveError> {
-        use crate::map_tools::{Drawing, Fix};
+        use crate::map::tools::{Drawing, Fix};
         use glam::DVec2;
         use opensh_save::persist::{join, raw};
         let k = |f: &str| join(key, f);
@@ -636,7 +636,7 @@ mod tests {
 
     #[test]
     fn map_drawings_round_trip() {
-        use crate::map_tools::{Drawing, Fix};
+        use crate::map::tools::{Drawing, Fix};
         use glam::DVec2;
         let info = crate::session::MissionInfo {
             start: opensh_core::astro::UtcDateTime::new(1941, 6, 1, 12, 0, 0.0).unwrap(),

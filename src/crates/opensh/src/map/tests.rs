@@ -1,0 +1,258 @@
+//! Unit tests of the maps without data.
+
+use glam::DVec2;
+use opensh_sim::tdc::TdcCommand;
+use opensh_sim::{Command, Snapshot, Tick, UnitId, UnitKind};
+use winit::event::MouseButton;
+use winit::keyboard::KeyCode;
+
+use super::chart::relief_tints;
+use super::drawings::ruler_dots;
+use super::palette::{DEEP_TINT, HILL_TINT, LAND_TINT, SEA_TINT};
+use super::text::scale_labels;
+use super::tools::Tool;
+use super::*;
+use crate::messages::Messages;
+use crate::session::MissionInfo;
+use opensh_core::astro::UtcDateTime;
+use opensh_sim::snapshot::{PlayerView, UnitView};
+use opensh_sim::{EngineOrder, Side};
+
+fn info() -> MissionInfo {
+    MissionInfo {
+        start: UtcDateTime::new(1941, 6, 1, 12, 0, 0.0).unwrap(),
+        origin_lat_lon: (50.0, -20.0),
+    }
+}
+
+fn unit(id: u32, kind: UnitKind, pos: glam::DVec3, heading: f64) -> UnitView {
+    UnitView {
+        id: UnitId(id),
+        kind,
+        side: Side::Allies,
+        name: format!("u{id}"),
+        class: String::new(),
+        model: String::new(),
+        position: pos,
+        heading,
+        pitch: 0.0,
+        roll: 0.0,
+        speed: 4.0,
+        alive: true,
+        integrity: 1.0,
+        ..UnitView::default()
+    }
+}
+
+fn snapshot(tick: u64) -> Snapshot {
+    let t = tick as f64 / 20.0;
+    // From an empty state, so fields added to the snapshot later keep their defaults.
+    let mut snap = Snapshot::capture(&opensh_sim::SimState::new(1));
+    snap.tick = Tick(tick);
+    snap.units = vec![
+        unit(
+            0,
+            UnitKind::Submarine,
+            glam::DVec3::new(0.0, 0.0, -4.0 * t),
+            0.0,
+        ),
+        unit(
+            1,
+            UnitKind::Ship,
+            glam::DVec3::new(2000.0, 0.0, -3000.0),
+            4.7,
+        ),
+    ];
+    snap.player = Some(PlayerView {
+        telegraph: EngineOrder::Standard,
+        ..PlayerView::default()
+    });
+    snap.contacts = vec![opensh_sim::sensors::ContactView {
+        target: UnitId(1),
+        bearing: 2000f64.atan2(3000.0),
+        range: 2000f64.hypot(3000.0),
+    }];
+    snap
+}
+
+#[test]
+fn plotted_course_is_followed_with_course_orders() {
+    let mut m = MapState::new(&info(), None, Messages::default());
+    m.update(&snapshot(0));
+    m.open(MapScreen::Navigation);
+    m.tools.select(Tool::Course);
+    let out = m.click(MapScreen::Navigation, DVec2::new(1000.0, 1000.0));
+    assert_eq!(out, MapOutput::default(), "laying does not report yet");
+    assert!(m.update(&snapshot(10)).commands.is_empty(), "nor steer");
+    // The right click ends the plotting.
+    let out = m.mouse_down(MouseButton::Right, DVec2::new(10.0, 10.0));
+    assert_eq!(
+        out.reports,
+        vec!["NA: Following plotted course!".to_string()]
+    );
+    assert_eq!(m.tools.tool, Tool::Pan);
+    let out = m.update(&snapshot(20));
+    assert!(
+        matches!(out.commands.as_slice(), [Command::Course(b)] if (b.to_degrees() - 45.0).abs() < 1.0)
+    );
+    // A repeated snapshot does nothing.
+    assert_eq!(m.update(&snapshot(20)), MapOutput::default());
+}
+
+#[test]
+fn both_maps_draw_without_data() {
+    let mut m = MapState::new(&info(), None, Messages::default());
+    let snap = snapshot(40);
+    m.update(&snap);
+    assert!(m.draw(&snap, &info(), 320, 200, None).is_none(), "closed");
+    for screen in [MapScreen::Navigation, MapScreen::Attack] {
+        m.open(screen);
+        m.tools.select(Tool::Ruler);
+        m.click(screen, DVec2::ZERO);
+        m.cursor = Some(DVec2::new(10.0, 10.0));
+        let (img, complete) = m.draw(&snap, &info(), 640, 400, None).unwrap();
+        assert!(complete);
+        assert_eq!((img.width, img.height), (640, 400));
+    }
+}
+
+#[test]
+fn a_drag_moves_the_chart_marks_and_redraws_them_when_it_ends() {
+    let mut m = MapState::new(&info(), None, Messages::default());
+    let snap = snapshot(40);
+    m.update(&snap);
+    m.open(MapScreen::Navigation);
+    let (w, h) = (640, 400);
+    assert!(m.draw(&snap, &info(), w, h, None).unwrap().1);
+    let drawn = m.marks.as_ref().map(|k| k.drawn).unwrap();
+    let start = DVec2::new(300.0, 200.0);
+    let end = start + DVec2::new(40.0, 25.0);
+    m.mouse_down(MouseButton::Left, start);
+    m.mouse_move(start + DVec2::new(20.0, 10.0));
+    m.mouse_move(end);
+    let (_, complete) = m.draw(&snap, &info(), w, h, None).unwrap();
+    assert!(!complete, "the moved layer stands in: draw again soon");
+    assert_eq!(
+        m.marks.as_ref().map(|k| k.drawn),
+        Some(drawn),
+        "not redrawn"
+    );
+    m.mouse_up(MouseButton::Left, end);
+    let (img, complete) = m.draw(&snap, &info(), w, h, None).unwrap();
+    assert!(complete);
+    assert!(m.marks.as_ref().is_some_and(|k| k.drawn > drawn), "redrawn");
+    // The settled chart is the one drawn afresh at that camera.
+    let mut fresh = MapState::new(&info(), None, Messages::default());
+    fresh.update(&snap);
+    fresh.open(MapScreen::Navigation);
+    fresh.nav = m.nav;
+    fresh.cursor = m.cursor;
+    let (again, _) = fresh.draw(&snap, &info(), w, h, None).unwrap();
+    assert!(img == again, "the settled chart matches a fresh one");
+}
+
+#[test]
+fn ruler_dots_every_scale_bar_length() {
+    // Observed: a 452.8 km line at the 125 km scale has dots at 125, 250 and 375 km; a
+    // 43.5 km line at the same scale has none.
+    assert_eq!(
+        ruler_dots(452_800.0, 125_000.0),
+        vec![125_000.0, 250_000.0, 375_000.0]
+    );
+    assert!(ruler_dots(43_500.0, 125_000.0).is_empty());
+    assert_eq!(
+        ruler_dots(18_100.0, 5_000.0),
+        vec![5_000.0, 10_000.0, 15_000.0]
+    );
+    // None right at the end.
+    assert_eq!(ruler_dots(250_000.0, 125_000.0), vec![125_000.0]);
+    assert!(ruler_dots(1000.0, 0.0).is_empty());
+}
+
+#[test]
+fn scale_bar_labels_follow_the_observed_rule() {
+    let labels = |zoom: f64| {
+        let (l, unit) = scale_labels(zoom * 250.0 / 5.0);
+        format!("{} {unit}", l.join(" "))
+    };
+    assert_eq!(labels(500.0), "0 25 50 75 100 125 KM");
+    assert_eq!(labels(50.0), "0 3 5 8 10 13 KM");
+    assert_eq!(labels(40.0), "0 2 4 6 8 10 KM");
+    assert_eq!(labels(20.0), "0 1000 2000 3000 4000 5000 M");
+    assert_eq!(labels(5.0), "0 250 500 750 1000 1250 M");
+    assert_eq!(labels(1.0), "0 50 100 150 200 250 M");
+    assert_eq!(labels(40000.0), "0 2000 4000 6000 8000 10000 KM");
+}
+
+#[test]
+fn relief_shades_the_sea_by_depth_and_the_land_by_height() {
+    let (shallow, low) = relief_tints(46);
+    let (deep, _) = relief_tints(0);
+    let (_, high) = relief_tints(200);
+    assert_eq!(shallow, SEA_TINT);
+    assert_eq!(low, LAND_TINT);
+    assert_eq!(deep, DEEP_TINT);
+    assert_eq!(high, HILL_TINT);
+}
+
+#[test]
+fn keys_open_switch_and_close() {
+    let mut m = MapState::new(&info(), None, Messages::default());
+    assert!(
+        m.key(KeyCode::Tab, false, false).is_none(),
+        "closed: not ours"
+    );
+    m.key(KeyCode::F5, false, false);
+    assert_eq!(m.screen, Some(MapScreen::Navigation));
+    m.key(KeyCode::F6, false, false);
+    assert_eq!(m.screen, Some(MapScreen::Attack));
+    let before = m.attack_mpp;
+    m.key(KeyCode::Tab, false, false);
+    assert!(m.attack_mpp < before);
+    m.key(KeyCode::KeyL, true, false);
+    assert_eq!(m.tools.tool, Tool::Ruler);
+    m.key(KeyCode::Escape, false, false);
+    assert_eq!(m.tools.tool, Tool::Pan);
+    m.key(KeyCode::Escape, false, false);
+    assert!(!m.is_open());
+}
+
+#[test]
+fn measurements_go_to_the_tdc() {
+    let mut m = MapState::new(&info(), None, Messages::default());
+    m.update(&snapshot(0));
+    m.open(MapScreen::Attack);
+    m.tools.select(Tool::Ruler);
+    m.click(MapScreen::Attack, DVec2::ZERO);
+    m.click(MapScreen::Attack, DVec2::new(0.0, 1500.0));
+    let out = m.key(KeyCode::KeyS, true, false).unwrap();
+    assert_eq!(
+        out.commands,
+        vec![
+            Command::Tdc(TdcCommand::Bearing(0.0)),
+            Command::Tdc(TdcCommand::Range(1500.0))
+        ]
+    );
+}
+
+#[test]
+fn a_bare_pointer_move_redraws_only_what_follows_the_pointer() {
+    let mut m = MapState::new(&info(), None, Messages::default());
+    m.update(&snapshot(0));
+    m.open(MapScreen::Navigation);
+    // OpenSH's info panel shows the pointer's position.
+    assert!(m.mouse_move(DVec2::new(100.0, 100.0)));
+    assert!(!m.mouse_move(DVec2::new(100.0, 100.0)), "not moved");
+    // The original page's tools: no panel, no tool in hand, nothing at the pointer.
+    m.original_tools = true;
+    assert!(!m.mouse_move(DVec2::new(120.0, 110.0)));
+    // A drawing in progress follows the pointer.
+    m.tools.select(Tool::Ruler);
+    m.click(MapScreen::Navigation, DVec2::ZERO);
+    assert!(m.mouse_move(DVec2::new(130.0, 110.0)));
+    m.tools.cancel();
+    m.tools.select(Tool::Pan);
+    // A drag pans the chart.
+    m.mouse_down(MouseButton::Left, DVec2::new(130.0, 110.0));
+    assert!(m.mouse_move(DVec2::new(160.0, 130.0)));
+}

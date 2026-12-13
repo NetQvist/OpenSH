@@ -47,6 +47,8 @@ Existing oversized files are split by the structure refactor; do not add to them
 - Every public item has a doc comment; confidence from the notes ("Likely") is repeated in
   docs where semantics are inferred.
 - Pure functions for logic (easy unit tests); I/O and GPU at the edges.
+- Layout names (buttons, pages, items) are matched once, when the page binds, into an enum
+  (`opensh_ui::hud::MapTool::from_layout_name`); clicks and frames never match strings.
 - Delete dead code instead of commenting it out; no speculative abstractions — generalise on
   the second real use.
 - When sharing meshes or other data across models, key the cache on everything the shared

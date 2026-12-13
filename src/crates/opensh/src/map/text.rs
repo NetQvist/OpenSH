@@ -1,0 +1,61 @@
+//! Numbers as the maps write them: degrees, angle on bow, latitude and longitude,
+//! measurements, ages, scale bar labels.
+
+use super::tools::{Measurement, wrap_signed};
+use super::view::distance_text;
+use crate::session::MS_TO_KNOTS;
+
+pub(super) fn deg(radians: f64) -> f64 {
+    radians.to_degrees().rem_euclid(360.0)
+}
+
+/// Signed AOB as the TDC dial shows it: `60 S` / `60 P`.
+pub(super) fn aob_text(aob: f64) -> String {
+    let a = wrap_signed(aob);
+    format!(
+        "{:.0} {}",
+        a.abs().to_degrees(),
+        if a >= 0.0 { "S" } else { "P" }
+    )
+}
+
+/// Degrees and decimal minutes: `47o30.2'N`.
+pub(super) fn angle_minutes(deg: f64, ns: [char; 2]) -> String {
+    let hemi = if deg < 0.0 { ns[1] } else { ns[0] };
+    let m = deg.abs() * 60.0;
+    format!("{}o{:04.1}'{hemi}", (m / 60.0).floor(), m % 60.0)
+}
+
+pub(super) fn measurement_text(m: Measurement) -> String {
+    match m {
+        Measurement::RangeBearing { range, bearing, .. } => {
+            format!("{} at {:03.0}", distance_text(range), deg(bearing))
+        }
+        Measurement::Radius(r) => format!("radius {}", distance_text(r)),
+        Measurement::AngleOnBow(a) => format!("AOB {}", aob_text(a)),
+        Measurement::Speed { speed, course } => {
+            format!("{:.1} kn on {:03.0}", speed * MS_TO_KNOTS, deg(course))
+        }
+    }
+}
+
+/// The scale bar's six labels for parts of `part` metres and their unit (`M` below a
+/// 10 km bar, else `KM`; whole numbers, halves rounded up as observed).
+pub(super) fn scale_labels(part: f64) -> ([String; 6], &'static str) {
+    let metres = part * 5.0 < 10_000.0 - 1e-6;
+    let (div, unit) = if metres { (1.0, "M") } else { (1000.0, "KM") };
+    let labels = std::array::from_fn(|k| format!("{:.0}", (part * k as f64 / div).round()));
+    (labels, unit)
+}
+
+/// Age of a fix as `40 s`, `12 min` or `2 h 05`.
+pub(super) fn age_text(seconds: f64) -> String {
+    let s = seconds.max(0.0).round() as u64;
+    if s < 60 {
+        format!("{s} s")
+    } else if s < 3600 {
+        format!("{} min", s / 60)
+    } else {
+        format!("{} h {:02}", s / 3600, (s / 60) % 60)
+    }
+}
