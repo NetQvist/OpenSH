@@ -619,7 +619,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 let mode = if hurt.sinking {
                     waves::Mode::Off
                 } else {
-                    sea.mode(body, player)
+                    sea.mode_submarine(p, body, player)
                 };
                 row.waves.step(i as u32, state.tick, body, mode, &clock);
                 if row.depth_pending && depth_reached(p, row, body) {
@@ -671,8 +671,38 @@ impl WaveSea {
         model::wave_speed_factor(self.hs, p.hull.length, body.heading, self.direction)
     }
 
-    /// Whether the unit at `body` is sampled, and with which gain.
+    /// Whether the floating hull at `body` is sampled, and how it rides.
     fn mode(&self, body: &Body, player: bool) -> waves::Mode {
+        let gain = self.amplitude * self.config.depth_factor_in(body.depth(), self.peak_period);
+        self.sampled(body, player, gain, waves::Ride::surface(gain))
+    }
+
+    /// [`WaveSea::mode`] of a boat: the surface ride by the share of its waterplane out of
+    /// the water, the orbital motion at its hull's centre (half the surfaced draught below
+    /// the reference point) for the rest.
+    fn mode_submarine(&self, p: &SubmarineParams, body: &Body, player: bool) -> waves::Mode {
+        let depth = body.depth();
+        let waterplane =
+            waves::waterplane_share(depth, model::SURFACED_TOLERANCE, p.tower_height());
+        if waterplane >= 1.0 {
+            return self.mode(body, player);
+        }
+        let centre = (depth + 0.5 * p.depths.keel).max(0.0);
+        let surface = self.amplitude * self.config.depth_factor_in(depth, self.peak_period);
+        let orbital = self.amplitude * self.config.depth_factor_in(centre, self.peak_period);
+        let ride = waves::Ride {
+            surface_gain: surface * waterplane,
+            orbital_gain: self.amplitude * (1.0 - waterplane),
+            waterplane,
+            depth: centre,
+            floor: self.config.attenuation,
+        };
+        let estimate = surface * waterplane + orbital * (1.0 - waterplane);
+        self.sampled(body, player, estimate, ride)
+    }
+
+    /// Sampled with `ride` when near enough and the motion (`estimate` × `H_s`) is visible.
+    fn sampled(&self, body: &Body, player: bool, estimate: f64, ride: waves::Ride) -> waves::Mode {
         if !self.waves {
             return waves::Mode::Free;
         }
@@ -680,9 +710,8 @@ impl WaveSea {
             || self.player.is_none_or(|p| {
                 waves::horizontal_distance(p, body.position) <= waves::DETAIL_RANGE
             });
-        let gain = self.amplitude * self.config.depth_factor_in(body.depth(), self.peak_period);
-        if near && gain * self.hs >= waves::MIN_MOTION {
-            waves::Mode::Sampled(gain)
+        if near && estimate * self.hs >= waves::MIN_MOTION {
+            waves::Mode::Sampled(ride)
         } else {
             waves::Mode::Free
         }

@@ -109,6 +109,10 @@ Reference values, all tested:
   - `height_slope4([x₀; 4])` returns height and slope at four points in one pass, one SIMD
     lane per point (`trig::sincos_turns4`), bit-identical to `sample_reference` per point
     (the simulation's hull stations).
+  - `height_slope4_below([x₀; 4], depth, floor)`: the same for the wave motion `depth`
+    metres down, each component × `exp(−max(k, floor)·depth)` (linear deep-water orbital
+    decay; components decayed below `DEPTH_CUTOFF` = 1e-4 skipped); `depth` ≤ 0 is exactly
+    `height_slope4` (a dived boat's motion, `simulation.md` "Sea").
 - `SurfaceSample` holds `reference`, `displacement`, `height`, `slope`, `normal`,
   `velocity` (surface particle `(∂Dx/∂t, ∂h/∂t, ∂Dz/∂t)`) and `jacobian`.
 - Accuracy:

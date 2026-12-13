@@ -1,12 +1,16 @@
 //! Wave motion of hulls: heave, pitch and roll from the sea surface (model, values and
 //! sources in `documentation/simulation.md`, "Sea").
 //!
-//! Per unit: the surface height at six hull points (bow, midship and stern stations at
-//! ±0.4 L and 0, each on the port and starboard waterline) gives three excitations: the
-//! mean height (heave), the bow-minus-stern slope (pitch) and the port-minus-starboard
-//! slope (roll). Each drives a second-order hull response (natural period from the class's
-//! mass, dimensions and centre of gravity; damping ratio per motion), scaled by the data's
-//! `Waves amplitude` and attenuated with depth by `Waves attenuation`. The points are
+//! Per unit: the surface height and slope at three hull stations (bow, midship and stern
+//! at ±0.4 L and 0) give three excitations: the mean height (heave), the bow-minus-stern
+//! slope (pitch) and the mean slope across (roll). Each drives a second-order hull response
+//! (natural period from the class's mass, dimensions and centre of gravity; damping ratio
+//! per motion), scaled by the data's `Waves amplitude`. A floating hull follows the surface
+//! through its waterplane; a dived boat has none and moves with the water's orbital motion
+//! at its depth, each wave component decayed by `exp(−k·d)` (the data's
+//! `Waves attenuation` as the smallest `k`), roll reduced and the response damped more;
+//! awash, the two blend by the share of the waterplane still out of the water
+//! (`Ride`, [`waterplane_share`]). The points are
 //! sampled at 4 Hz ([`SAMPLE_TICKS`]) for the time of the next sample (the three stations
 //! in one SIMD pass, `SurfaceAt::height_slope4`) and interpolated linearly between samples; the response integrates every tick. Units far from the player
 //! ([`DETAIL_RANGE`]) and boats too deep for visible motion ([`MIN_MOTION`]) are not
@@ -61,6 +65,38 @@ pub const MIN_GM_RATIO: f64 = 0.02;
 pub const MIN_PERIOD: f64 = 1.5;
 /// Largest wave pitch and roll (rad).
 pub const MAX_ANGLE: [f64; 2] = [20.0 * PI / 180.0, 40.0 * PI / 180.0];
+/// Damping ratios of heave, pitch and roll of a dived boat. *Guess*: with no waterplane
+/// there is no wave-making to damp it, but the hull's viscous drag, the planes and the
+/// depth keeping hold it (heavily damped, no resonance).
+pub const SUBMERGED_DAMPING: [f64; 3] = [0.7, 0.7, 0.5];
+/// Share of the orbital slope across the hull that rolls a dived boat. *Guess*: the
+/// pressure on a round hull acts through its axis; only the tower and casing take a moment.
+pub const SUBMERGED_ROLL_SHARE: f64 = 0.2;
+/// Height of a boat's deck above the surfaced waterline (m): below this reference depth
+/// most of the waterplane is under. *Historical*: Type VIIC about 1.3 m
+/// (`physics-review-submarine.md` item 1).
+pub const DECK_HEIGHT: f64 = 1.3;
+/// Share of the surfaced waterplane the tower keeps once the deck is under. *Guess*
+/// (a VIIC's tower is about 3 × 8 m against a waterplane of some 250 m²).
+pub const TOWER_WATERPLANE: f64 = 0.1;
+
+/// Share of a boat's surfaced waterplane still out of the water at reference-point depth
+/// `depth` (m): 1 surfaced (to `surfaced`, the surfaced tolerance), falling linearly to
+/// [`TOWER_WATERPLANE`] as the deck goes under ([`DECK_HEIGHT`]), then to 0 as the tower
+/// top (`tower` above the reference point) goes under.
+pub fn waterplane_share(depth: f64, surfaced: f64, tower: f64) -> f64 {
+    let deck = DECK_HEIGHT.max(surfaced + 0.1);
+    let tower = tower.max(deck + 0.1);
+    if depth <= surfaced {
+        1.0
+    } else if depth <= deck {
+        1.0 - (1.0 - TOWER_WATERPLANE) * (depth - surfaced) / (deck - surfaced)
+    } else if depth < tower {
+        TOWER_WATERPLANE * (tower - depth) / (tower - deck)
+    } else {
+        0.0
+    }
+}
 
 /// A hull's wave response: natural periods of heave, pitch and roll.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -169,15 +205,14 @@ pub struct WaveView {
     pub surface: f64,
 }
 
-/// What six hull points give.
+/// What the three hull stations give.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct Excitation {
-    /// Mean surface height (m).
-    heave: f64,
-    /// Bow-up slope angle (rad).
-    pitch: f64,
-    /// Starboard-down slope angle (rad).
-    roll: f64,
+    /// At the surface: mean height (m), bow-up slope angle and starboard-down slope angle
+    /// (rad).
+    surface_motion: [f64; 3],
+    /// The same of the orbital motion at the hull's depth (zero while it is not needed).
+    orbital_motion: [f64; 3],
     /// Midship surface height (m).
     surface: f64,
 }
@@ -185,11 +220,52 @@ struct Excitation {
 impl Excitation {
     fn lerp(self, other: Self, k: f64) -> Self {
         let f = |a: f64, b: f64| a + (b - a) * k;
+        let g = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|i| f(a[i], b[i]));
         Self {
-            heave: f(self.heave, other.heave),
-            pitch: f(self.pitch, other.pitch),
-            roll: f(self.roll, other.roll),
+            surface_motion: g(self.surface_motion, other.surface_motion),
+            orbital_motion: g(self.orbital_motion, other.orbital_motion),
             surface: f(self.surface, other.surface),
+        }
+    }
+}
+
+/// How a sampled hull rides the waves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Ride {
+    /// Gain on the surface excitation: `Waves amplitude` × the depth factor × the
+    /// waterplane share.
+    pub surface_gain: f64,
+    /// Gain on the orbital excitation: `Waves amplitude` × (1 − the waterplane share).
+    pub orbital_gain: f64,
+    /// Share of the surfaced waterplane out of the water (1 surfaced, 0 dived).
+    pub waterplane: f64,
+    /// Depth of the hull's centre below mean sea level for the orbital motion (m).
+    pub depth: f64,
+    /// Smallest decay rate of a component with depth (1/m; `Waves attenuation`).
+    pub floor: f64,
+}
+
+impl Ride {
+    /// A floating hull: the surface excitation with `gain`.
+    pub fn surface(gain: f64) -> Self {
+        Self {
+            surface_gain: gain,
+            orbital_gain: 0.0,
+            waterplane: 1.0,
+            depth: 0.0,
+            floor: 0.0,
+        }
+    }
+
+    fn orbital(&self) -> bool {
+        self.waterplane < 1.0 && self.orbital_gain > 0.0
+    }
+
+    fn damping(&self, i: usize) -> f64 {
+        if self.waterplane >= 1.0 {
+            DAMPING[i]
+        } else {
+            SUBMERGED_DAMPING[i] + (DAMPING[i] - SUBMERGED_DAMPING[i]) * self.waterplane
         }
     }
 }
@@ -211,8 +287,8 @@ pub(crate) struct WaveRow {
 /// How a unit is treated this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
-    /// Sampled, with the given input gain (amplitude × depth attenuation).
-    Sampled(f64),
+    /// Sampled, riding as given.
+    Sampled(Ride),
     /// Not sampled: the motion dies out.
     Free,
     /// Damage owns the pose (sinking, flooding ship): no wave offset.
@@ -238,7 +314,7 @@ impl WaveRow {
         let Some(hull) = self.response else {
             return;
         };
-        let gain = match mode {
+        let ride = match mode {
             Mode::Off => {
                 *self = Self {
                     response: self.response,
@@ -249,18 +325,18 @@ impl WaveRow {
             Mode::Free => {
                 self.sampled = None;
                 self.surface = 0.0;
-                0.0
+                Ride::surface(0.0)
             }
-            Mode::Sampled(g) => g,
+            Mode::Sampled(r) => r,
         };
-        let input = if gain > 0.0 {
+        let input = if ride.surface_gain > 0.0 || ride.orbital() {
             let due = match self.sampled {
                 None => true,
                 Some(_) => (tick.0 + u64::from(id)).is_multiple_of(SAMPLE_TICKS),
             };
             if due && let Some(at) = sea.get() {
                 let ahead = SAMPLE_TICKS as f64 * DT;
-                let e = excite(at, &hull, body, ahead);
+                let e = excite(at, &hull, body, ahead, &ride);
                 self.prev = if self.sampled.is_some() { self.next } else { e };
                 self.next = e;
                 self.sampled = Some(tick);
@@ -277,11 +353,17 @@ impl WaveRow {
             Excitation::default()
         };
         self.surface = input.surface;
-        let u = [input.heave, input.pitch, input.roll].map(|x| x * gain);
+        let mut u = input.surface_motion.map(|x| x * ride.surface_gain);
+        if ride.orbital() {
+            let share = [1.0, 1.0, SUBMERGED_ROLL_SHARE];
+            for (i, u) in u.iter_mut().enumerate() {
+                *u += input.orbital_motion[i] * ride.orbital_gain * share[i];
+            }
+        }
         let mut still = true;
         for (i, (x, v)) in self.motion.iter_mut().enumerate() {
             let w = TAU / hull.periods[i];
-            let a = w * w * (u[i] - *x) - 2.0 * DAMPING[i] * w * *v;
+            let a = w * w * (u[i] - *x) - 2.0 * ride.damping(i) * w * *v;
             *v += a * DT;
             *x += *v * DT;
             still &= x.abs() < 1.0e-6 && v.abs() < 1.0e-6 && u[i] == 0.0;
@@ -319,8 +401,15 @@ impl<'a> SeaClock<'a> {
     }
 }
 
-/// The excitation at the hull's six points, at its position `ahead` seconds on.
-fn excite(at: &SurfaceAt<'_>, hull: &HullResponse, body: &Body, ahead: f64) -> Excitation {
+/// The excitation at the hull's stations, at its position `ahead` seconds on: at the
+/// surface, and of the orbital motion at the ride's depth when the hull is (partly) dived.
+fn excite(
+    at: &SurfaceAt<'_>,
+    hull: &HullResponse,
+    body: &Body,
+    ahead: f64,
+    ride: &Ride,
+) -> Excitation {
     let heading = body.heading + body.turn_rate * ahead;
     let centre = body.position + body.forward() * (body.speed * ahead);
     let fwd = DVec2::new(heading.sin(), -heading.cos());
@@ -330,17 +419,29 @@ fn excite(at: &SurfaceAt<'_>, hull: &HullResponse, body: &Body, ahead: f64) -> E
     // Height and the surface's downward slope to starboard at [aft, mid, fore], the three
     // points in one pass over the components (bit-identical to three full samples).
     let [aft, mid, fore] = [-1.0, 0.0, 1.0].map(|s| c + fwd * (s * half_station));
-    let [aft, mid, fore, _] = at
-        .height_slope4([aft, mid, fore, mid])
-        .map(|(height, slope)| {
+    let points = [aft, mid, fore, mid];
+    let motion = |stations: [(f32, glam::Vec2); 4]| {
+        let [aft, mid, fore, _] = stations.map(|(height, slope)| {
             let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y));
             (f64::from(height), -slope.dot(stbd))
         });
+        let m = [
+            (aft.0 + 2.0 * mid.0 + fore.0) / 4.0,
+            ((fore.0 - aft.0) / (2.0 * half_station)).atan(),
+            ((aft.1 + mid.1 + fore.1) / 3.0).atan(),
+        ];
+        (m, mid.0)
+    };
+    let (surface_motion, surface) = motion(at.height_slope4(points));
+    let orbital_motion = if ride.orbital() {
+        motion(at.height_slope4_below(points, ride.depth, ride.floor)).0
+    } else {
+        [0.0; 3]
+    };
     Excitation {
-        heave: (aft.0 + 2.0 * mid.0 + fore.0) / 4.0,
-        pitch: ((fore.0 - aft.0) / (2.0 * half_station)).atan(),
-        roll: ((aft.1 + mid.1 + fore.1) / 3.0).atan(),
-        surface: mid.0,
+        surface_motion,
+        orbital_motion,
+        surface,
     }
 }
 

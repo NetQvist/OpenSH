@@ -644,7 +644,7 @@ different seed, wind direction mapping or cascade set makes the hulls ride invis
 | Key | Stock / OAE / GWX | Reading in OpenSH |
 |-----|-------------------|-------------------|
 | `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Gain of the hull response: the motion is that fraction of the filtered surface motion (1 = the hull follows the filtered waves fully). Scales heave, pitch and roll, not the sea (ADR 0015). *Data; the reading is an assumption.* |
-| `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | Decay with depth, per metre of reference-point depth: motion × `exp(−0.03·d)` (0.83 at periscope depth, 0.22 at 50 m, 0.05 at 100 m). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. Physics uses `max(a, k_p)` with the sea's peak wavenumber, so shorter (moderate) seas decay faster; storms keep the data value. |
+| `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | The smallest decay rate with depth (1/m): a dived boat's orbital motion takes each wave component × `exp(−max(k, a)·d)` (see Submerged below), so waves longer than 210 m (`k` < 0.03) decay as if they were 210 m long. A surface ship's (and an awash boat's surface share) motion × `exp(−max(a, k_p)·d)` of the reference-point depth (≈ 1 afloat). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. Until 2026-12-13 it decayed the whole surface motion with the reference-point depth (0.83 at periscope depth): the owner found a dived boat moving far too much. |
 
 **Hull response** (`HullResponse::for_ship`, per class at spawn). From the data: cfg
 `Length`, `Width`, `Draft`, the mass (`obj_Hydro.mass` / surfaced displacement) and
@@ -672,11 +672,47 @@ surface height and slope (`SurfaceAt::sample_reference`; the horizontal displace
 ignored, a second-order height error). Excitations: heave = `(h_a + 2h_m + h_f)/4`; pitch =
 `atan((h_f − h_a)/0.8L)`; roll = `atan` of the mean downward slope to starboard at the three
 stations. Each drives `ẍ + 2ζωẋ + ω²x = ω²·g·e(t)` with the gain `g = Waves amplitude ×
-exp(−max(attenuation, k_p)·depth)` (semi-implicit Euler at the 1/20 s tick). The stations are sampled
+exp(−max(attenuation, k_p)·depth)` afloat (semi-implicit Euler at the 1/20 s tick; a dived
+boat: below). The stations are sampled
 at 4 Hz (`SAMPLE_TICKS` = 5, phase spread by unit id) at the position and time of the next
 sample (dead reckoning 0.25 s ahead) and interpolated linearly in between, so the input is
 never late. Pitch ±20° and roll ±40° at most. The long hull's stations average out waves
 shorter than itself: the C2 pitches about 0.4 times as much as the VIIC.
+
+**Submerged and awash** (`WaveSea::mode_submarine`, `waves::Ride`; 2026-12-13, the owner:
+"affected by waves even when fully submerged way too much"). A floating hull follows the
+surface through its waterplane; a dived boat has none and moves with the water around it:
+linear deep-water waves move a particle at depth `d` by `η·e^{−kd}` per component, so the
+short sea dies within metres and only the long swell reaches periscope depth. Model:
+- *Waterplane share* `w(d_ref)` (`waterplane_share`): 1 up to the surfaced tolerance
+  (0.5 m), linearly to 0.1 when the deck is under (reference depth 1.3 m, `DECK_HEIGHT`,
+  *historical* VIIC), then to 0 when the tower top goes under (the model's tower top, stock
+  VIIC 5.72 m). `TOWER_WATERPLANE` 0.1 is a *guess* (tower about 3 × 8 m).
+- *Excitation* `e = w·g_s·e_surface + (1 − w)·A·e_orbital`, `g_s` the afloat gain at the
+  reference depth, `A` = `Waves amplitude`. `e_orbital`: the same three stations and
+  formulas on the orbital displacement at the hull's centre (`d_c` = reference depth + half
+  the surfaced draught; VIIC at periscope depth 9.8 m, at 50 m on the gauge 47.8 m),
+  each component × `exp(−max(k, Waves attenuation)·d_c)` (`SurfaceAt::height_slope4_below`,
+  components below 1e-4 skipped). Roll takes 0.2 of the orbital slope across
+  (`SUBMERGED_ROLL_SHARE`, *guess*: the pressure on a round hull acts through its axis).
+- *Damping* `ζ = w·ζ_surface + (1 − w)·(0.7, 0.7, 0.5)` (`SUBMERGED_DAMPING`, *guess*: no
+  resonance once the waterplane is gone); periods as afloat.
+- A surfaced boat (`w` = 1) and every surface ship ride exactly as before (bit-identical).
+- Not sampled when `A·(w·f(d_ref) + (1 − w)·f(d_c))·H_s` < 1 cm, `f` = `exp(−max(a, k_p)·d)`.
+
+Stock-like VIIC (tests `submerged_motion_decays_with_depth`, seed 11, 60 s + 300 s; heave
+and pitch head to sea, roll beam on; RMS heave m / pitch ° / roll °), before → after:
+
+| Wind (`H_s`) | Surfaced | Periscope depth (12 m) | 25 m | 50 m |
+|--------------|----------|------------------------|------|------|
+| 5 m/s (0.56 m) | 0.036 / 0.07 / 1.24 (unchanged) | 0.004 / 0.008 / 0.15 → 0.002 / 0.004 / 0.006 | 0 → 0 | 0 → 0 |
+| 10 m/s (2.25 m) | 0.154 / 0.70 / 3.12 (unchanged) | 0.090 / 0.41 / 1.82 → 0.047 / 0.17 / 0.08 | 0.035 / 0.16 / 0.72 → 0.024 / 0.08 / 0.03 | 0.006 / 0.03 / 0.12 → 0.007 / 0.02 / 0.006 |
+| 15 m/s (5.05 m) | 0.489 / 1.40 / 3.05 (unchanged) | 0.385 / 1.10 / 2.40 → 0.249 / 0.52 / 0.19 | 0.254 / 0.73 / 1.59 → 0.156 / 0.29 / 0.11 | 0.115 / 0.33 / 0.72 → 0.068 / 0.11 / 0.04 |
+
+In the heavy sea the peak waves are about 180 m long (`k_p` 0.034): their orbital motion is
+still 19 % at the hull's 48 m, so the heave at 50 m keeps 14 % of the surfaced heave (7 cm
+RMS); pitch keeps 8 %, roll 1 %. The periscope at periscope depth dips more often in a storm
+(the boat no longer rises with the crests): 13 % of the time at 15 m/s (was 8 %).
 
 The result is an **offset on the calm-water pose**: `Body` keeps the pose physics and damage
 integrate (depth, surfaced/submerged, hit boxes, sensors read it), `PhysicsState::waves(id)`
@@ -731,8 +767,10 @@ policy depends on the state only:
 - Sampled: the player's boat, and every unit within 15 km of it (`DETAIL_RANGE`; all units
   when there is no player). Beyond, the motion dies out with the hull damping (cosmetic,
   out of sight).
-- Not sampled: boats deep enough that `Waves amplitude × exp(−a·d) × H_s` < 1 cm (about
-  110 m at 5 m/s, 185 m at 15 m/s), calm or unmodelled seas, torpedoes.
+- Not sampled: boats deep enough that the estimate above × `H_s` < 1 cm (about 110 m at
+  5 m/s, 185 m at 15 m/s), calm or unmodelled seas, torpedoes. A boat below the surfaced
+  tolerance costs a second, decayed station query per sample (components decayed below
+  1e-4 skipped, so it is cheaper the deeper).
 - At ×1024 (20 480 ticks/s) the player alone costs about 0.1 s of CPU per wall second. 50
   units within 15 km cost about 5 s/s on top of the rest of the tick (sensors alone are
   2–4 s/s then): the effective compression drops, as ADR 0010 asks (budget, not
@@ -748,8 +786,10 @@ good head to sea in a storm; whether sea state shortens sighting ranges of a sur
 **Open:** the sim sampler's pruning keeps the strongest components, not the ones a hull
 responds to (a response-weighted selection or a cheaper multi-point query belongs in
 `opensh-ocean`); swell and the wind's from/to; roll damping that grows with amplitude
-(bilge keels); deck wetness; hydrophone and radar waves factors; motion of submerged boats
-from orbital velocities instead of the attenuated surface.
+(bilge keels); deck wetness; hydrophone and radar waves factors; the dived boat's motion is the
+orbital displacement through the afloat response filter (no forces: added mass, the
+planes and depth keeping are not modelled); the depth gauge reads the calm keel depth, so
+it does not swing in a seaway (the original's swings 4–6 m surfaced, `notes/observed/orders.md`).
 
 ## Attention (time-compression slow-down)
 

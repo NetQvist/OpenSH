@@ -231,6 +231,10 @@ pub struct SurfaceAt<'a> {
     amps: Vec<Complex>,
 }
 
+/// Smallest orbital decay [`SurfaceAt::height_slope4_below`] still sums (a component
+/// decayed further contributes less than this share of its surface amplitude).
+pub const DEPTH_CUTOFF: f64 = 1.0e-4;
+
 /// Fixed-point iterations used to find the reference point under a world position.
 pub const INVERSION_ITERATIONS: usize = 4;
 
@@ -243,6 +247,21 @@ impl SurfaceAt<'_> {
             *o = (r.x as f32, r.y as f32);
         }
         out
+    }
+
+    /// [`SurfaceAt::turns`] of four points, one per SIMD lane: `(u, v)` per cascade.
+    fn turns4(&self, points: [DVec2; 4]) -> ([Vec4; MAX_CASCADES], [Vec4; MAX_CASCADES]) {
+        let uv = points.map(|p| self.turns(p));
+        let lanes = |ci: usize, f: fn((f32, f32)) -> f32| {
+            Vec4::new(f(uv[0][ci]), f(uv[1][ci]), f(uv[2][ci]), f(uv[3][ci]))
+        };
+        let mut u = [Vec4::ZERO; MAX_CASCADES];
+        let mut v = [Vec4::ZERO; MAX_CASCADES];
+        for ci in 0..MAX_CASCADES {
+            u[ci] = lanes(ci, |p| p.0);
+            v[ci] = lanes(ci, |p| p.1);
+        }
+        (u, v)
     }
 
     /// Horizontal displacement only (cheap; used by the inversion).
@@ -270,22 +289,49 @@ impl SurfaceAt<'_> {
     /// in the same order per lane), at a fraction of the cost of four full samples: what the
     /// simulation's hull motion needs.
     pub fn height_slope4(&self, points: [DVec2; 4]) -> [(f32, Vec2); 4] {
-        let uv = points.map(|p| self.turns(p));
-        let lanes = |ci: usize, f: fn((f32, f32)) -> f32| {
-            Vec4::new(f(uv[0][ci]), f(uv[1][ci]), f(uv[2][ci]), f(uv[3][ci]))
-        };
-        let mut u = [Vec4::ZERO; MAX_CASCADES];
-        let mut v = [Vec4::ZERO; MAX_CASCADES];
-        for ci in 0..MAX_CASCADES {
-            u[ci] = lanes(ci, |p| p.0);
-            v[ci] = lanes(ci, |p| p.1);
-        }
+        let (u, v) = self.turns4(points);
         let (mut h, mut gx, mut gz) = (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO);
         for (c, a) in self.sampler.components.iter().zip(&self.amps) {
             let ci = usize::from(c.cascade);
             let (s, co) = sincos_turns4(u[ci] * c.mx + v[ci] * c.mz);
             let wr = co * a.re - s * a.im;
             let wi = s * a.re + co * a.im;
+            h += wr;
+            gx -= wi * c.kx;
+            gz -= wi * c.kz;
+        }
+        let (h, gx, gz) = (h.to_array(), gx.to_array(), gz.to_array());
+        [0, 1, 2, 3].map(|k| (h[k], Vec2::new(gx[k], gz[k])))
+    }
+
+    /// [`SurfaceAt::height_slope4`] of the wave motion `depth` metres below mean sea level:
+    /// each component scaled by its orbital decay `exp(−max(k, floor)·depth)` (linear deep
+    /// water waves; `floor` (1/m) is a smallest decay rate, 0 for the physical one). The
+    /// height is the vertical particle displacement at that depth, the slope its gradient
+    /// along `(x₀, z₀)`. Components decayed below [`DEPTH_CUTOFF`] are skipped. `depth` ≤ 0
+    /// gives exactly [`SurfaceAt::height_slope4`].
+    pub fn height_slope4_below(
+        &self,
+        points: [DVec2; 4],
+        depth: f64,
+        floor: f64,
+    ) -> [(f32, Vec2); 4] {
+        if depth.is_nan() || depth <= 0.0 {
+            return self.height_slope4(points);
+        }
+        let (u, v) = self.turns4(points);
+        let floor = floor.max(0.0);
+        let (mut h, mut gx, mut gz) = (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO);
+        for (c, a) in self.sampler.components.iter().zip(&self.amps) {
+            let decay = (-f64::from(c.k).max(floor) * depth).exp();
+            if decay < DEPTH_CUTOFF {
+                continue;
+            }
+            let decay = decay as f32;
+            let ci = usize::from(c.cascade);
+            let (s, co) = sincos_turns4(u[ci] * c.mx + v[ci] * c.mz);
+            let wr = (co * a.re - s * a.im) * decay;
+            let wi = (s * a.re + co * a.im) * decay;
             h += wr;
             gx -= wi * c.kx;
             gz -= wi * c.kz;
@@ -360,5 +406,54 @@ mod tests {
             }
             assert_eq!(at.amps.len(), sampler.len());
         }
+    }
+
+    #[test]
+    fn motion_below_the_surface_decays_per_component() {
+        let field = WaveField::new(OceanParams::new(SeaState::wind(12.0, DVec2::X)), 5).unwrap();
+        let sampler = SurfaceSampler::new(&field, SamplerBudget::default());
+        let at = sampler.at(41.5);
+        let points = [0.0, 13.0, 77.0, 300.0].map(|x| DVec2::new(x, 0.5 * x - 20.0));
+        let surface = at.height_slope4(points);
+        // At the surface: exactly the surface query.
+        for (a, b) in at
+            .height_slope4_below(points, 0.0, 0.0)
+            .iter()
+            .zip(&surface)
+        {
+            assert_eq!(a.0.to_bits(), b.0.to_bits());
+            assert_eq!(a.1, b.1);
+        }
+        // A floor above every wavenumber decays every component alike.
+        let k_max = sampler
+            .components
+            .iter()
+            .map(|c| c.k)
+            .fold(0.0f32, f32::max);
+        let floor = f64::from(k_max) * 2.0;
+        let scale = (-floor * 3.0).exp() as f32;
+        for (a, b) in at
+            .height_slope4_below(points, 3.0, floor)
+            .iter()
+            .zip(&surface)
+        {
+            assert!(
+                (a.0 - b.0 * scale).abs() < 1e-4 * b.0.abs().max(1e-3),
+                "{a:?} {b:?}"
+            );
+        }
+        // The physical decay: short waves go first, so the slope falls faster than the
+        // height; at 300 m nothing is left.
+        let rms = |d: f64| {
+            let v = at.height_slope4_below(points, d, 0.0);
+            let h: f32 = v.iter().map(|x| x.0 * x.0).sum();
+            let g: f32 = v.iter().map(|x| x.1.length_squared()).sum();
+            (h.sqrt(), g.sqrt())
+        };
+        let (h0, g0) = rms(0.0);
+        let (h10, g10) = rms(10.0);
+        let (h300, g300) = rms(300.0);
+        assert!(h10 < h0 && g10 / g0 < h10 / h0, "{h0} {h10} {g0} {g10}");
+        assert!(h300 < 1e-3 * h0 && g300 < 1e-3 * g0, "{h300} {g300}");
     }
 }
