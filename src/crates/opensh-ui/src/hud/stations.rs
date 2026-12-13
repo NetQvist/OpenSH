@@ -83,7 +83,8 @@ pub(crate) struct Optic {
     speed: Option<ItemId>,
     expert: Option<ItemId>,
     digits: Vec<ItemId>,
-    launched: Vec<ItemId>,
+    /// Launched-torpedo icons top first, with their material slot.
+    launched: Vec<(ItemId, usize)>,
     sub_level: Option<(ItemId, Rect)>,
     scope_level: Option<(ItemId, Rect)>,
     glass: Option<ItemId>,
@@ -298,8 +299,24 @@ impl Optic {
                 }
             }
         }
+        // Launched-torpedo icons, top first (the file lists `Torp6` first, at the bottom):
+        // the first torpedo shows `Torp1` at the group's top, where the original showed it
+        // (stock canvas 52,7; observed x 60-175, y 10-20 at 1024x768). Each shows its
+        // `BmpState` material: slot 1, the whole sprite sheet 1:1 from its corner, i.e. the
+        // silvery first row as observed (slot 0 crops a dark row).
         if let Some(l) = find::node(tree, page, "Launched torp") {
-            o.launched = find::children(tree, l).into_iter().map(|c| c.1).collect();
+            let mut icons: Vec<_> = find::children(tree, l)
+                .into_iter()
+                .map(|(n, id, _)| {
+                    let item = &tree.layout.items[n];
+                    let slot = item.bmp_state.and_then(|s| usize::try_from(s).ok());
+                    let slot = slot.filter(|&s| item.materials.get(s).is_some_and(Option::is_some));
+                    let top = tree.nodes[n].rect.map_or(f32::MAX, |r| r.y);
+                    (top, id, slot.unwrap_or(0))
+                })
+                .collect();
+            icons.sort_by(|a, b| a.0.total_cmp(&b.0));
+            o.launched = icons.into_iter().map(|(_, id, slot)| (id, slot)).collect();
         }
         if let Some(w) = find::node(tree, page, "Water level") {
             for (n, id, name) in find::children(tree, w) {
@@ -400,8 +417,9 @@ impl Optic {
         for (id, c) in self.digits.iter().zip(digits.chars()) {
             state.set_text(*id, c.to_string());
         }
-        for (i, &t) in self.launched.iter().enumerate() {
+        for (i, &(t, slot)) in self.launched.iter().enumerate() {
             state.set_visible(t, i < model.torpedoes_running);
+            state.set_value(t, slot);
         }
         // Depth scale: the yellow column rises to the keel depth, the red marker sits at
         // the periscope depth (Likely, observed: the column followed the depth readout).

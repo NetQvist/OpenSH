@@ -260,6 +260,25 @@ impl UiTree {
         self.canvases.get(&root).copied().unwrap_or(Canvas::STOCK)
     }
 
+    /// Puts the page (root) of `node` on `canvas`: its items keep their y-up positions, so
+    /// their top-down rectangles move by the change in canvas height. For pages the
+    /// [`CanvasPolicy::Auto`] rule cannot tell, e.g. a small HUD window a mod rebuilt for
+    /// its 1920x1080 HUD without any wide item (`event_cam`).
+    pub fn set_canvas(&mut self, node: NodeIndex, canvas: Canvas) {
+        let root = self.nodes.get(node).map_or(node, |n| n.root);
+        let old = self.canvas(root);
+        if old == canvas {
+            return;
+        }
+        let dy = canvas.height - old.height;
+        for n in self.nodes.iter_mut().filter(|n| n.root == root) {
+            if let Some(r) = n.rect.as_mut() {
+                r.y += dy;
+            }
+        }
+        self.canvases.insert(root, canvas);
+    }
+
     /// Finds a page by id (`63`, `0x63`) or by name, case-insensitively: the full name
     /// (`Page main`), the name without the `Page` prefix (`main`, `attack periscope`), or
     /// a unique substring of a name.
@@ -375,5 +394,20 @@ mod tests {
         assert_eq!(t.nodes[full].rect, Some(Canvas::WIDE.rect()));
         let forced = UiTree::new(t.layout.clone(), CanvasPolicy::Wide);
         assert_eq!(forced.canvas(a), Canvas::WIDE);
+    }
+
+    #[test]
+    fn a_page_moved_to_another_canvas_keeps_its_y_up_positions() {
+        let mut t = tree();
+        let a = t.find_page("alpha").unwrap();
+        let c = t.node(ItemId(0x0A01_0001)).unwrap();
+        t.set_canvas(c, Canvas::WIDE);
+        assert_eq!(t.canvas(a), Canvas::WIDE);
+        // y-up top 680 on the 1080-high canvas.
+        assert_eq!(t.nodes[c].rect, Some(Rect::new(110.0, 400.0, 30.0, 40.0)));
+        let b = t.find_page("beta").unwrap();
+        assert_eq!(t.canvas(b), Canvas::WIDE, "other pages untouched");
+        let full = t.node(ItemId(0x0B00_0001)).unwrap();
+        assert_eq!(t.nodes[full].rect, Some(Canvas::WIDE.rect()));
     }
 }

@@ -28,6 +28,11 @@ pub const PAGE: &str = "event camera";
 pub const GROUP: &str = "Event cam";
 /// The close button in the group.
 pub const CLOSE: &str = "Close";
+/// The window's frame in the group: the picture fills the area its art covers (stock:
+/// the group's rectangle; the mods: a larger frame reaching above the group).
+pub const BORDER: &str = "Border";
+/// The HUD's page, whose canvas the window's page shares.
+pub const HUD_PAGE: &str = "Page layout";
 /// The torpedo icons: the weapon screen's torpedo sprite sheet (128x256, 13 rows of
 /// 0.0742 of its height, nose left; the layout's torpedo items crop it by rows). *Likely*:
 /// the observed icon of a steam torpedo is its first row (silvery body, blue-green
@@ -347,7 +352,7 @@ impl EventCam {
 pub struct WindowLayout {
     /// Border and close button.
     pub list: DrawList,
-    /// Where the picture goes (the group's rectangle).
+    /// Where the picture goes (the frame's rectangle, [`BORDER`]; the group's without one).
     pub picture: Rect,
     /// The close button.
     pub close: Option<Rect>,
@@ -357,8 +362,17 @@ impl WindowLayout {
     /// Draws the layout's event camera page for a `width`×`height` screen.
     pub fn draw(ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
         let page = ui.tree.find_page(PAGE)?;
+        // The window is a piece of the HUD: its page is authored on the HUD's canvas. The
+        // mods rebuilt it next to their 1920x1080 HUD without a wide item, so the per-page
+        // rule leaves it on the stock canvas, where OAE's frame and button run off the top
+        // (y-up tops 883 and 872 on a 768-high canvas).
+        if let Some(hud) = ui.tree.find_page(HUD_PAGE) {
+            let canvas = ui.tree.canvas(hud);
+            ui.tree.set_canvas(page, canvas);
+        }
         let group = opensh_ui::hud::find::node(&ui.tree, page, GROUP)?;
         let close = opensh_ui::hud::find::node(&ui.tree, group, CLOSE);
+        let border = opensh_ui::hud::find::node(&ui.tree, group, BORDER);
         let list = ui.draw(
             &[page],
             Viewport::new(width, height),
@@ -372,7 +386,10 @@ impl WindowLayout {
                 .find(|p| p.node == n)
                 .map(|p| p.rect)
         };
-        let picture = rect_of(group)?;
+        let group_rect = rect_of(group)?;
+        let picture = border
+            .and_then(|b| frame_rect(ui, b, rect_of(b)?, group_rect, group))
+            .unwrap_or(group_rect);
         let close = close.and_then(rect_of);
         Some(WindowLayout {
             list,
@@ -389,6 +406,66 @@ impl WindowLayout {
         )
     }
 }
+
+/// Where the frame art of the `Border` item (`node`, placed at `placed`) is drawn: the
+/// picture fills it and the frame's opaque edge covers the picture's rim. Stock stretches
+/// its 240×180-texel crop over the item (= the group, 228×150); the mods draw a larger
+/// frame 1:1 (`No stretch`) from the crop origin: OAE's crop is 340×255 texels in a
+/// 363×258 item (the rest of the item is transparent), GWX's 356×265 fills its item.
+/// The frame's transparent opening lies 8–9 texels inside the crop on every side in all
+/// three sets (read from the texture's alpha). `None` without a usable item.
+fn frame_rect(
+    ui: &mut Ui,
+    node: opensh_ui::tree::NodeIndex,
+    placed: Rect,
+    group_placed: Rect,
+    group: opensh_ui::tree::NodeIndex,
+) -> Option<Rect> {
+    let item = &ui.tree.layout.items[node];
+    if placed.w <= 0.0 || placed.h <= 0.0 {
+        return None;
+    }
+    if opensh_ui::widgets::Display::of(item) != opensh_ui::widgets::Display::NoStretch {
+        return Some(placed);
+    }
+    let mat = item.materials.first()?.as_ref()?;
+    let crop = mat.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let path = mat.path.clone();
+    let texture = ui.textures.load(&ui.vfs, &path)?;
+    let (tw, th) = ui
+        .textures
+        .get(texture)
+        .map(|t| (t.width() as f32, t.height() as f32))?;
+    // Canvas pixels to screen pixels for this page.
+    let canvas_w = ui.tree.nodes[group].rect?.w;
+    let s = if canvas_w > 0.0 {
+        group_placed.w / canvas_w
+    } else {
+        1.0
+    };
+    let w = placed.w.min(crop[2] * tw * s);
+    let h = placed.h.min(crop[3] * th * s);
+    Some(Rect::new(placed.x, placed.y, w, h))
+}
+
+/// The layout's own launched-torpedo icons (the optics pages' `Launched torp` group) are
+/// among the drawn items of `list`: the event camera's icons then stay off. On stock the
+/// group's first icon is where the original showed the icon (canvas 52,7; observed x
+/// 60–175, y 10–20), and the mods move it (OAE to canvas 285,18), so drawing both shows
+/// two icons per torpedo.
+pub fn layout_shows_icons(ui: &Ui, list: &DrawList) -> bool {
+    list.placed.iter().any(|p| {
+        ui.tree
+            .layout
+            .items
+            .get(p.node)
+            .and_then(|i| i.name.as_deref())
+            .is_some_and(|n| n.trim().eq_ignore_ascii_case(LAYOUT_ICONS))
+    })
+}
+
+/// The optics pages' group of launched-torpedo icons (`Torp1`..`Torp6`).
+pub const LAYOUT_ICONS: &str = "Launched torp";
 
 /// Torpedo icons at the top left of a screen `height` lines high, one per entry of
 /// `steam` (true: a steam torpedo's row, false: an electric one's).

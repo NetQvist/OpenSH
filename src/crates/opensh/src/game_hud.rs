@@ -1366,7 +1366,7 @@ impl GameHud {
                 });
                 out.extend(self.gpu.commands(&layout.list));
             }
-            if !cam.icons.is_empty() {
+            if !cam.icons.is_empty() && !crate::event_cam::layout_shows_icons(&self.ui, list) {
                 out.extend(self.gpu.commands(&DrawList {
                     cmds: cam.icons.clone(),
                     placed: Vec::new(),

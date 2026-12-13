@@ -58,7 +58,10 @@ pointer events to `UiState::pointer_moved/pressed/released` with `DrawList::plac
 `CanvasPolicy::Auto`: a page is on the 1920x1080 canvas when any item reaches right of
 x 1180 or is wider than 1100, else on 1024x768. Stock: all 4:3. OAE: 63 page-list entries
 wide; GWX: 59 (the rest are the pages the mods left at stock positions). `Stock`/`Wide`
-force one canvas.
+force one canvas. `UiTree::set_canvas` moves one page to another canvas (its items keep
+their y-up positions) for pages the rule cannot tell: the event camera's page follows the
+HUD page's canvas (`documentation/game.md`, "Event camera"; the mods rebuilt it next to
+their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the top).
 
 ## Placement on modern screens (ADR 0008)
 - Scale `s = min(screen_h / canvas_h, screen_w / canvas_w)`, uniform. On screens at least
@@ -380,6 +383,11 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   strings 2027–2029, the select check; Prev/Next unit); notepad sheets on the optics
   (range: ship, mast, angle, range, measure button; angle on bow needle; speed: ship,
   chronometer time, speed); crew page at sea (see below).
+- Launched-torpedo icons on the optics pages (`Launched torp`, `Torp1`..`Torp6`): one per
+  torpedo running (`HudModel.torpedoes_running`), top first (`Torp1`, at stock canvas
+  52,7 where the original showed the icon; the file lists `Torp6` first), each with its
+  `BmpState` material (slot 1: the sprite sheet's silvery first row; slot 0 crops a dark
+  row). The event camera's own icons stay off while a page with this group shows.
 - Crew page (`Page barracks`, one flat page for the barracks in base and the crew screen
   at sea): with `HudModel.crew` the compartments the model names show with their
   efficiency bars (`ProgressBar` items are drawn from `UiState::slider`), the layout's

@@ -123,6 +123,14 @@ the page id used in item ids (see below).
   How the mods show the last two kinds on a 1920x1080 screen (top-left at pixel scale,
     offset, or scaled) is not in the layout data: needs observation of the original with
     the mod installed (open question below).
+- **The event camera page** (`Page event camera`, 0x23; read 2026-12-13) is rebuilt in both
+  mods but has no wide item, so the rule below leaves it at 1024x768. Its items fit only
+  the 1920x1080 reading: OAE's `Border` (y-up top 883) and `Close` (872) lie above a
+  768-high canvas; on 1080 lines they frame the window at canvas 2,197 with the button
+  in the frame's top right, GWX's at 9,748 likewise. Both mods' frames are the same
+  size (363x363 `EvCamB.tga`, frame crop 340x255 / 356x265 drawn `No stretch`), the
+  stock-sized group (228x150) stays as a leftover, and a material-less `Cam Area`
+  (180x175) is added. Likely. OpenSH puts the page on the HUD page's canvas.
 - OpenSH's per-page canvas rule (a page is 1920x1080 when an item reaches right of x 1180 or
   is wider than 1100, `opensh-ui::tree`) gives: stock 0 of 87 page-list entries wide; OAE 63
   wide, 24 at 1024x768; GWX 59 wide, 28 at 1024x768 (the 1024 counts include the five

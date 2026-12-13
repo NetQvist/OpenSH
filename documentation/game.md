@@ -775,11 +775,22 @@ original stock game (2026-12-12; `notes/observed/torpedo-camera.md`, `sinking.md
   wave height while the torpedo runs submerged; the hit from 28 m back, 14 m off and 5 m
   above the sea, looking 6 m above the impact. Vertical field 55°.
 - **Window.** `Page event camera` drawn from the layout with OpenSH's HUD placement (group
-  `Event cam`, its `Border` and `Close`); the picture is the renderer's secondary view
-  (`documentation/rendering.md`, "Secondary view") at the group's pixel size, drawn under
-  the border and over the HUD. Indoors, or with the own boat hidden in a first-person view,
+  `Event cam`, its `Border` and `Close`) on the HUD page's canvas (`UiTree::set_canvas`:
+  the mods rebuilt the page for their 1920x1080 HUD without a wide item; on 768 lines
+  OAE's frame and button would run off the top). The picture fills the frame art's
+  rectangle: stock stretches `EvCamB.tga` over the `Border` = the group (228x150); the
+  mods draw a larger frame 1:1 from the crop (OAE 340x255 texels of a 363x258 item, GWX
+  356x265, both above the stock-sized group, which keeps 228x150; a `Cam Area` item of
+  180x175 has no material and is not used). The frame's transparent opening is 8–9
+  texels inside the crop in all three sets, so its edge covers the picture's rim. The
+  picture is the renderer's secondary view (`documentation/rendering.md`, "Secondary
+  view") at that rectangle's pixel size (so its aspect), drawn under the border and over
+  the HUD. Indoors, or with the own boat hidden in a first-person view,
   the view gets the outdoor world's draw list and lighting.
-- **Icons.** A row of the weapons screen's torpedo sprite sheet (`Gui/Layout/tmstor00.tga`,
+- **Icons.** On the optics pages (periscopes, UZO) the layout's own `Launched torp` icons
+  show (`documentation/ui.md`; on stock where the original showed the icon, OAE moves
+  them to canvas 285,18); the event camera's icons are drawn only on other stations. They
+  are a row of the weapons screen's torpedo sprite sheet (`Gui/Layout/tmstor00.tga`,
   rows of 0.0742 of its height as the layout's torpedo items crop it): the first row (silvery,
   blue-green warhead) for steam torpedoes — the observed icon — and the yellowish third row
   for electric ones (*guess*), drawn 1:1 at 768 lines with the row's corner at 54,5, the
@@ -794,7 +805,9 @@ original stock game (2026-12-12; `notes/observed/torpedo-camera.md`, `sinking.md
   `EventCamera.cfg` impact shake and blur, the trail's look under water.
 - Tests: `event_cam.rs` (open on launch, close at the end, a hit lingers, newest and
   fallback, close button and option, others' launches ignored, shots around the torpedo
-  under water); `tests/it/real_hud.rs`-style layout check `real_eventcam_layout`.
+  under water); `real_eventcam::real_eventcam_layout` (`tests/it`): the picture's rectangle
+  per set at its canvas size, on screen with the button in its top right and the frame's
+  aspect at 4:3, 16:9 and an ultra-wide screen.
 
 ### The original HUD (`game_hud.rs`)
 - **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
