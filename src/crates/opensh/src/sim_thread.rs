@@ -226,6 +226,8 @@ impl Runner {
             }
             SimControl::Quit => self.quit = true,
         }
+        // The data set's fatigue rule follows the compression (GWX: none above ×32).
+        self.state.crew.fatigue_held = self.limits.fatigue_held(self.compression);
         if before != (self.compression, self.paused) {
             let now = Instant::now();
             self.pacer = Pacer::new(now, self.state.tick.0, self.compression);
@@ -287,14 +289,20 @@ impl Runner {
                 let orders = std::mem::take(&mut self.orders);
                 let first = self.events.len();
                 step(&mut self.state, &orders, &mut self.events);
-                if let Some(p) = self.patrol.as_mut() {
-                    p.after_tick(&mut self.state);
-                }
+                let radio = self
+                    .patrol
+                    .as_mut()
+                    .is_some_and(|p| p.after_tick(&mut self.state));
+                // A headquarters message slows time where the data set says so.
+                let radio_cap = self.limits.radio_message.filter(|_| radio);
                 // Something needs attention: drop to the compression it allows and end the
                 // batch (the change re-anchors the pacing and publishes at once).
                 if let Some(m) = self
                     .limits
-                    .limit(&self.events[first..], &self.state)
+                    .limit(&self.events[first..], &self.state, self.compression)
+                    .into_iter()
+                    .chain(radio_cap)
+                    .min()
                     .filter(|&m| m < self.compression)
                 {
                     self.handle(SimControl::Compression(m));

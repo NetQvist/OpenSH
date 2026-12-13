@@ -1,7 +1,8 @@
 //! Save of the air table (`[sim air]`): per unit the aircraft row (mode, attack phase,
 //! route and the waypoint flown for, search square, height, speed, fuel, damage, the
 //! stores still aboard, radar and its tracks, base, target and datum, the run in
-//! progress, attack count) and the stores falling through the air.
+//! progress, attack count), the stores falling through the air and the homing torpedoes
+//! in the water.
 //!
 //! Left out: the aircraft's parameter record (`Row::params`, shared data made by the
 //! rebuild), the scenario date, the libraries and the air bases (set from the data when
@@ -12,6 +13,7 @@ use opensh_save::persist::{join, load_option_with, load_slice, save_option, save
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
 
 use super::data::{RadarSet, StoreParams};
+use super::homing::HomingRun;
 use super::{
     AirMode, AirRoute, AirState, AirWaypoint, AttackPhase, FallingStore, RadarTrack, Row, Run,
 };
@@ -241,15 +243,28 @@ impl Persist for Row {
     }
 }
 
+persist_struct!(HomingRun {
+    aircraft,
+    target,
+    position,
+    until,
+});
+
 impl Persist for AirState {
     fn save(&self, s: &mut DocSection, key: &str) {
         save_slice(s, &join(key, "rows"), &self.rows);
         self.stores.save(s, &join(key, "stores"));
+        self.homing.save(s, &join(key, "homing"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
         load_slice(s, &join(key, "rows"), &mut self.rows)?;
-        self.stores.load(s, &join(key, "stores"))
+        self.stores.load(s, &join(key, "stores"))?;
+        // Saves before the homing torpedoes have none.
+        if s.get(&join(&join(key, "homing"), "n")).is_some() {
+            self.homing.load(s, &join(key, "homing"))?;
+        }
+        Ok(())
     }
 }
 

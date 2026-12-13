@@ -127,7 +127,15 @@ well as the crest.
     the angle off before the depth (*the owner*, screenshots: hard over at 12 and 41 m,
     straight at the target); the path still follows the helmsman's rate, so the descent
     keeps the observed about 1.2 m/s (model: bow planes 30° at 12 and 41 m, 2.3° at 60 m).
-    A crash dive is ignored below `CrashDepth` (`vertical::crash_allowed`; the owner).
+    A crash dive is ignored below `CrashDepth` (`vertical::crash_allowed`).
+  - *Crash dive in shallow water* (`Tuning::crash_dive_keel`; OAE, stock none): with a
+    known floor the crash dive levels off at floor − `PeriscopeDepth` − the minimum when
+    that is shallower than its own level (`physics::crash_target`; the data's own example:
+    50 m of sea, periscope depth 13 m, minimum 7 m: 30 m); when that is no deeper than
+    periscope depth the order is refused with the depth under the keel ("Depth under keel
+    is %.0f meters!", `CrewRefusal::ShallowCrashDive`). The minimum is OAE's global tuning
+    file's `Minimum depth under keel crash dive` (*data*: 4 m) while its switch `Switch
+    crash depth correction on or off` is on.
   - *Stern pitch cap*: near the surface the bow goes down no further than keeps the screws'
     hub 0.5 m under (`vertical::stern_pitch_cap`, `SCREW_COVER` *guess*; the screws'
     position from the model, `SubmarineParams::screws`, `data::model_screws`: the mean of
@@ -148,7 +156,10 @@ well as the crest.
     torpedoes in from the deck canisters refuses a dive or crash dive
     (`physics::refuse_dives`, `SimEventKind::DiveRefused { unit, seconds, crash }`; the
     watch officer says the packs' "We must wait %2.0f minutes to dive.", the alarm line for
-    a crash dive). Stock dives and pauses the transfer.
+    a crash dive). Stock dives and pauses the transfer. With the packs' deck rules
+    (`Tuning::external_reload`) a crash dive is an alarm that breaks the transfer off and
+    waits the crew's securing time instead (`weapons.md`, "Deck containers under the packs'
+    rules").
   - *Crew lines*: P (exactly the boat's `PeriscopeDepth`) is repeated as "Periscope
     depth", any other depth as "New depth N meters!" (`opensh` `speech::depth_order`).
   Measured (test `real_handling_response_dive_sequence`, all three sets; P from the
@@ -179,7 +190,12 @@ well as the crest.
   (`SILENT_PUMP_SLIP`, *guess*) or loses a quarter of its reserve
   (`damage::SILENT_PUMP_LIMIT`, *guess*): then the crew pumps anyway until back within 5 m
   and under half the limit (`PhysicsState::pumps_anyway`). Running pumps are heard
-  ("Acoustic sensors"; `pumping`).
+  ("Acoustic sensors"; `pumping`). *Depth creep* (`Tuning::silent_depth_creep`; OAE, with
+  its seepage, `Tuning::silent_seepage`): rigged for silent running below the seepage depth,
+  a boat sinking past her ordered depth takes the ordered depth down with her (the gauge
+  creeps down), so the crew never starts the pumps for the slip; only a slip within
+  `CREEP_WINDOW` *(guess 2 m)* beyond the depth-reached band is followed, so a fresh order
+  further off stands.
 - *Snorkel* (`Command::Snorkel(bool)`, review item 4): with the snorkel ordered up, the
   boat submerged, the keel at most the class's `SnorkelDepth` + 1 m (*data + tuning*) and
   at most 6 kt (*historical*: faster tore the mast), the diesels drive submerged: speed

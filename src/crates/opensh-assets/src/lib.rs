@@ -21,8 +21,8 @@ pub mod unit;
 pub use anim::{Clip, ClipBinding, Pose};
 pub use crew::{CrewFigure, CrewKit, CrewLook, CrewSet, CrewSocket, FigureModel, Station};
 pub use doors::{
-    DoorLeaf, DoorPart, TorpedoSystem, TubeDoor, TubeDoorNames, door_part_of_name, torpedo_system,
-    tube_doors,
+    DoorLeaf, DoorPart, TorpedoSystem, TubeDoor, TubeDoorNames, door_part_of_name,
+    shade_shutters_as_hull, torpedo_system, tube_doors,
 };
 pub use interior::{
     Dial, DialMotion, DialRole, Eye, HullAttitude, Interior, InteriorPose, InteriorState, Room,

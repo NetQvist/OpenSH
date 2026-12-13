@@ -21,7 +21,7 @@ that edition (all on except the torpedo failure model); the GWX profile follows 
 |---|---|---|---|---|
 | Optional mods off by default (16 km atmosphere, light harbour traffic, open hatch, damage effects, integrated orders, regional campaigns) | L | layers a user adds | data (`--mod` layers, ADR 0019) | S |
 | Presets: `[Hard]` gains realistic sinking time; `[Realistic]` without map-update and noise-meter switches | – | `GameplaySettings.cfg` | data | D |
-| Hull integrity hidden at full realism (L); a coloured ring grey 90–100 %, yellow 60–89 %, red below (KC) | L, KC | layout | partial (the ring artwork is data; its colour rule: no) | S |
+| Hull integrity hidden at full realism (L); a coloured ring grey 90–100 %, yellow 60–89 %, red below (KC) | L, KC | layout: a paper mask with a ring cut out over the hull text (item `0x…0406`, GWX only) (D) | done: with the mask the hull text takes the band's colour (`documentation/game/hud.md`); hidden at full realism (L): no | S, D |
 | AI lookouts without "night vision"; detection by speed, size, aspect, range, platform stability, crew rating and light | L | `Sensors.cfg`, unit sensors | done in form (the sensor model has these terms) | S |
 | Periscope view blurred above 4.5 kn, periscopes lowered above 7.0 kn, visibility at night × 0.5 | – | the pack's `hsie.ini` at the data root (data): `Val18`, `Val19`, `Val2` | tuning `periscope_blur_speed`, `periscope_max_speed`, `night_visibility`; **data** (`hsie.ini`, read in `load_tuning`), stand-ins in `gwx.ini` `[SENSORS]` when the file is missing (`documentation/simulation/sensors.md` Periscopes) | D |
 
@@ -29,16 +29,16 @@ that edition (all on except the torpedo failure model); the GWX profile follows 
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | Per-situation caps | L, KC | `Main.cfg [TIME COMPRESSION]` | data | D |
-| Fatigue builds and recovers only at or below the 3D-view cap (×32 by default); none above | L, KC | `Main.cfg 3DRender` | no (follow-up: the simulation does not know the compression; needs a rule for runs above ×32) | S |
-| Fog starting or ending cuts compression above ×16 to ×16; radio messages and the first convoy sighting no longer force ×1; optional Shift+N ×128 minimum | KC | – | no (follow-up) | S |
+| Fatigue builds and recovers only at or below the 3D-view cap (×32 by default); none above | L, KC | `Main.cfg 3DRender` | **profile** `[COMPRESSION RULES] FatigueUpTo3DRender=true`: above the data's `3DRender` the game holds fatigue (`CrewState::fatigue_held`) | S, D |
+| Fog starting or ending cuts compression above ×16 to ×16; radio messages and the first convoy sighting no longer force ×1; optional Shift+N ×128 minimum | KC | – | **profile** `FogChange=16` (any depth), `MinimumKey=128` (Shift+N); radio messages never forced ×1 in OpenSH; the first-convoy-sighting rule: the contact dialog drops to ×1 as in stock | S |
 
 ## Crew and fatigue
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | An "8-hour" fatigue model: about one shift change a day instead of about 16 (stock reaches minimum efficiency about 80 minutes after going on duty) | L, KC | `Basic.cfg [FATIGUE_COEF]` | data | S, D |
 | Rates per compartment surfaced / submerged: torpedo rooms 0.045 / 0.045, quarters −0.0000003, radio and control room 0.01 / 0.01, bridge 0.01, diesels 0.01 / 0.00075, motors 0.00075 / 0.01, guns 0.05, damage control 0.02 / 0.02 | L, KC | the same values in `[FATIGUE_COEF]` | data | S, D |
-| Awards raise resilience; the German Cross in Gold makes a man immune to fatigue; the Knight's Cross raises his compartment's efficiency | KC | – | no (follow-up) | S |
-| The idle engine room serves as rest space | L, KC | – | no | S |
+| Awards raise resilience; the German Cross in Gold makes a man immune to fatigue; the Knight's Cross raises his compartment's efficiency | KC | – | partial: **profile** `[CREW] FatigueImmune=all` (German Cross holders no longer tire); every medal lowers the fatigue ceiling by the data's `DecreaseFatigueMax` 0.1 (data); the Knight's Cross efficiency not modelled | S, D |
+| The idle engine room serves as rest space | L, KC | – | **profile** `[CREW] IdleEnginesRest=true`: men in an engine room not working recover as in the quarters | S |
 
 The stock statement (minimum efficiency after about 80 minutes on duty) bears on OpenSH's guessed
 time unit of the fatigue rates (per hour, `documentation/simulation/crew.md` Crew); it is about stock, so observation
@@ -57,16 +57,16 @@ of the original decides (`documentation/open-values.md`).
 | Equipment repair times × 60; flooding and compartment work unchanged; estimates in 1 h steps | KC | – | done: the pack's `hsie.ini` `Val1` = 60 (data) as `Tuning::equipment_repair_factor` on equipment repairs only, over OpenSH's stock pace (the owner, 2026-12-12: 15 s at 10 %, 45 s at 30 %, 1¾ min at 70 %, 2½ min at 95 %, so 15 min / 45 min / 1¾ h / 2½ h here, twice that with realistic repair); the 1 h steps: `[REPAIR] EstimateStep=3600` rounds the page's estimates up to whole hours (`documentation/simulation/damage.md` Damage control) | S |
 | Ships ramming the player's boat do 8× hull damage | KC | `hsie.ini` `Val17` = 8 | done: `Tuning::boat_collision_factor` from `hsie.ini` (profile stand-in `[REPAIR] BoatCollisionFactor=8` when the file is missing), on the boat's hull damage in any collision with a ship (`collision.rs`) | D |
 | Deck-gun hits do about half the damage; only hits at or below the waterline flood | L | zone and gun data | data in part | S |
-| Near depth charges move the boat up or down; heavy seas slow the boat | L | – | partial (wave drag) | S |
+| Near depth charges move the boat up or down; heavy seas slow the boat | L | – | **profile** `[DIVING] ChargePush=3` (m at full jolt, a guess; `documentation/simulation/damage.md` Jolt); heavy seas: wave drag | S |
 | Player silent running at 2 kt; VIIC snorkel depth 12 m | L | unit cfgs | data | S |
 
 ## Detection
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
-| Officers' range reports rounded (as OAE) | KC | – | no (follow-up) | S |
+| Officers' range reports rounded (as OAE) | KC | – | **profile** `[REPORTS] RangeSteps`, OAE's steps | S |
 | Visibility report instead of the stealth meter, hidden below about 13 m | KC | layout | no | S |
 | Radar comes back on after high waves; off after loading | KC | – | **profile** `[SENSORS] RadarResumesAfterWaves=true` | S |
-| Radar warning receivers on the snorkel (from October 1944 about 7.5 km; Type XXI from January 1945 about 9.5 km) | L, KC | equipment data | data (equipment dates) | S |
+| Radar warning receivers on the snorkel (from October 1944 about 7.5 km; Type XXI from January 1945 about 9.5 km) | L, KC | equipment data: `[EQUIP5]` FuMB 37 from October 1944; the set in the snorkel's equipment file (D) | data: fitted with the snorkel by the table's date (`EquipmentTable::snorkel_receiver`), listening while snorkelling (not yet checked on the real data); the Type XXI's January 1945 set: no | S, D |
 | Leigh lights on patrol aircraft from the start of the war; aircraft drop depth charges | L | aircraft data | data | S |
 
 ## Torpedoes
@@ -74,7 +74,7 @@ of the original decides (`documentation/open-values.md`).
 |---|---|---|---|---|
 | Failure model as OAE (wind/4 and 0.4 × wind depths, 98 %, period rates 25/15, 10/10, 3/2 %, failed runs at 25 m), **optional and off by default** | KC | – | profile keys exist, off in `gwx.ini` (commented values for a user override) | S |
 | Internal reloads stop in a storm unless below 16 m | KC | – | **profile** `StormReloadWind=15`, `StormReloadDepth=16` | S |
-| External reloads barred in bad weather, slow speed, no diving, 4–13 min interruption | KC | – | no | S |
+| External reloads barred in bad weather, slow speed, no diving, 4–13 min interruption | KC | menu strings 4819–4824 (D) | **profile** `[TORPEDOES] ExternalReloadSlowOnly=true`, `ExternalReloadSecure=240,780`, as OAE (`documentation/simulation/weapons.md`) | S, D |
 | Pistol change applies to the whole salvo | KC | – | done | S |
 | Loadouts (Type II 5, IXB 22, external reserves G7a) and availability dates | L | `Basic.cfg`, upgrade data | data | S |
 | Torpedo ranges and speeds | L, KC | torpedo data | data (the documents disagree with each other; the data decides) | S |
@@ -92,7 +92,7 @@ of the original decides (`documentation/open-values.md`).
 | Career start 1 August 1939; new flotillas and bases by date | L | `Flotilla.cfg`, campaign files | data | S |
 | Longer boat ranges (+25 %, Type II +33 %) | L, KC | unit cfgs | data | S |
 | Engine upgrades give no speed | L | upgrade data | data | S |
-| Wolfpack contact reports, headquarters replies, patrol-grid change, abandon / surrender, U-tanker resupply, "smoke on the horizon" | KC | menu strings 2919–2925, 2905, 4809, 4838–4850, 4863–4892 (D) | done but "smoke on the horizon" (`documentation/campaign/living-world.md`, `careers.md` "Requests and outcomes at sea") | S |
+| Wolfpack contact reports, headquarters replies, patrol-grid change, abandon / surrender, U-tanker resupply, "smoke on the horizon" | KC | menu strings 2919–2925, 2905, 4809, 4838–4850, 4863–4892 (D) | done; "smoke on the horizon" by **profile** `[REPORTS] SmokeRange` with the pack's voice file (`documentation/campaign/living-world.md`, `careers.md` "Requests and outcomes at sea") | S |
 
 ## Interface and keys
 | Behaviour | Ed. | Data | OpenSH | Conf. |

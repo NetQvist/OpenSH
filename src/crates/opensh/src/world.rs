@@ -550,10 +550,15 @@ fn load_model(
     options: &UnitOptions,
 ) -> Result<BuiltModel> {
     let start = Instant::now();
-    let model = load_unit(vfs, cache, path, options).with_context(|| format!("loading {path}"))?;
+    let mut model =
+        load_unit(vfs, cache, path, options).with_context(|| format!("loading {path}"))?;
     if model.parts.is_empty() {
         bail!("{path} has no visible geometry");
     }
+    // The tube doors, their shutters shaded like the hull round them.
+    let system = opensh_assets::torpedo_system(vfs, cache, path);
+    let tube_doors = opensh_assets::tube_doors(vfs, cache, path, &model, &system);
+    opensh_assets::shade_shutters_as_hull(&mut model, &tube_doors);
     let mut importer = SceneImporter::new();
     let placed = importer.add_model(&model, Mat4::IDENTITY);
     let shape = HullShape::of(&model);
@@ -562,8 +567,6 @@ fn load_model(
     let mast_rigs = masts::MastRig::of(&model, &placed.parts);
     let names = opensh_assets::surface_names(vfs, cache, path);
     let surface_rigs = surfaces::SurfaceRig::of(&model, &names, &placed.parts);
-    let system = opensh_assets::torpedo_system(vfs, cache, path);
-    let tube_doors = opensh_assets::tube_doors(vfs, cache, path, &model, &system);
     let door_rigs = doors::DoorRig::of(&model, tube_doors, &placed.parts);
     let mut roles = Vec::new();
     let mut sink = SinkModel {

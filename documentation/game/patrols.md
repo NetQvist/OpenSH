@@ -65,7 +65,8 @@ the message log. When the patrol ends it goes back to the menus with the report.
 Requests from the interface go on the board (`BoardReader::request`, `PatrolRequest`: a new
 grid, abandon ship, surrender, ending the patrol at the port docked at, a contact report);
 the streamer hands them to the run or the world at the next tick (`campaign/careers.md`,
-"Requests and outcomes at sea"; no buttons yet).
+"Requests and outcomes at sea"; the radio man's menu and the dock prompt post them,
+`game/hud.md`; surrender has no button).
 
 ## Debriefing
 

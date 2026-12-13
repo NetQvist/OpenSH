@@ -486,6 +486,13 @@ impl Messages {
             CrewRefusal::TooDeepToLaunch => {
                 (id::TOO_DEEP_TO_LAUNCH, "Too deep to launch torpedoes, sir!")
             }
+            CrewRefusal::ShallowCrashDive { under_keel } => {
+                return self.line(
+                    id::DEPTH_UNDER_KEEL,
+                    "Depth under keel is %.0f meters!",
+                    &[&under_keel.to_string()],
+                );
+            }
             // The gun rooms' reports (the owner, 2026-12-13, screenshot).
             CrewRefusal::DeckGunNotCrewed => {
                 let room = self.text(id::FORWARD_DECK, "Forward Deck");

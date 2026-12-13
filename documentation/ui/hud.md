@@ -33,7 +33,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   `fuel` (0..1), `co2` (the type-39 dial, 0..1: stock the CO₂ level, the packs the bottled
   oxygen used), `compressed_air` (share 0..1, drawn on the dial's own kg/cm² `RealVal` scale),
   `silent_running`, `noise` (0..1, stealth
-  meter), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
+  meter), `noise_meter_hidden` (realism `NoNoiseMeter`: the meter's levels stay hidden), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
   `torpedoes_running`, `tdc` (`TdcModel`: bearing, range, AOB, target speed, gyro,
   torpedo depth/speed, magnetic, salvo/spread, auto-update, lock, target name, run time),
   `periscope_raised`, `periscope_cover` (the periscope cover's share slid off the view,
@@ -261,7 +261,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 | `Fire` / `ToggleLock` / `SelectTube(i)` | `Tdc(Fire)` / `Tdc(Lock)` / `Tdc(Tube(i))` |
 | `PeriscopeLever(1 / -1 / 0)` | `Periscope{scope, extension: 1 / 0}` while held, `Periscope{scope, extension: current}` when let go (the station's scope) |
 | `Station(s)`, `TimeCompression(±1)`, `TogglePause`, `TogglePeriscope`, `ToggleRecognitionManual`, `OpenPage`, `MapTool`, `Shortcut` | game / camera, not the simulation |
-| `OfficerOrder{officer, order}` | the remaining officer orders by their layout name (`&Report ...` etc.) |
+| `OfficerOrder{officer, order}` | the remaining officer orders by their layout name (`&Report ...` etc.); the chief's report dials with tooltip 2819 / 2821 / 2822 are bound as the orders "Fuel Level", "CO2 Level", "Compressed Air Level" (`bind_supply_report`) |
 | `DamageCommand::AssignTeam(id)` (from `take_damage_commands`) | `Crew(CrewCommand::Repair(id.and_then(\|k\| Compartment::from_id(k.into()))))` |
 | `PageCommand::MoveCrewman{member, to}` / `BuryDead` / `ManStation(name)` (from `take_page_commands`) | `Crew(CrewCommand::MoveMember{member, to})` (`to` by `game_hud::compartment_named`) / `Crew(CrewCommand::BuryDead)` / `Crew(CrewCommand::Station(c))` |
 

@@ -961,8 +961,9 @@ fn run_events(s: &mut MissionScript, state: &mut SimState, events: &mut Vec<SimE
 }
 
 /// Whether the player can receive radio messages: surfaced or at periscope depth (the
-/// career's rule, *ours*). Without a boat, always.
-fn can_listen(state: &SimState, player: Option<UnitId>) -> bool {
+/// career's rule, *ours*). Without a boat, always. Also the packs' "near the surface" for
+/// fog slowing time compression (`attention`).
+pub(crate) fn can_listen(state: &SimState, player: Option<UnitId>) -> bool {
     let Some(p) = player else {
         return true;
     };

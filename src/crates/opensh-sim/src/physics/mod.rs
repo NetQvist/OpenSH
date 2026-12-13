@@ -467,8 +467,10 @@ fn shown_order(state: &SimState, order: Order) -> orders::Shown {
             (
                 &p.ship.telegraph,
                 max,
-                vertical::crash_allowed(&p.depths, p.keel_depth(body))
-                    .then(|| vertical::crash_level(&p.depths)),
+                match crash_target(state, order.unit) {
+                    Some(CrashTarget::Level(d)) => Some(d),
+                    _ => None,
+                },
             )
         }
         ClassParams::Ship(p) => (&p.telegraph, p.max_speed(), None),
@@ -605,6 +607,10 @@ fn execute_order(state: &mut SimState, order: Order) {
     };
     let body = state.bodies[order.unit.index()];
     let snorkel_fitted = state.snorkel_fitted(order.unit);
+    let crash_level = match crash_target(state, order.unit) {
+        Some(CrashTarget::Level(d)) => Some(d),
+        _ => None,
+    };
     // A depth order is "pending" (reported when reached) if it moves the boat.
     let moves = |depth: f64| {
         sub.as_ref().is_some_and(|p| {
@@ -656,11 +662,9 @@ fn execute_order(state: &mut SimState, order: Order) {
             row.planes_wait = 0.0;
             // No crash dive from deeper than `CrashDepth` (the owner, 2026-12-13; the data
             // has no line for it, the order is ignored).
-            if let Some(depth) = sub
-                .as_ref()
-                .filter(|p| vertical::crash_allowed(&p.depths, p.keel_depth(&body)))
-                .map(|p| vertical::crash_level(&p.depths))
-            {
+            // In shallow water a data set may level it off higher or refuse it
+            // (`crash_target`).
+            if let Some(depth) = crash_level {
                 row.helm.ordered_depth = depth;
                 row.helm.telegraph = EngineOrder::Flank;
                 row.helm.ordered_speed = None;
@@ -916,6 +920,10 @@ struct Hurt {
     snorkel: SnorkelLimit,
     /// Silent running: no pumps.
     silent: bool,
+    /// Rigged for silent running under a data set's depth creep
+    /// (`Tuning::silent_depth_creep`): the keel depth below which the ordered depth
+    /// follows the sinking boat (the seepage depth).
+    creep_below: Option<f64>,
     /// Health of the pumps, 0..1.
     pumps: f64,
     /// The sea's significant height (m) and peak wavenumber (1/m), for the suction near
@@ -959,6 +967,13 @@ impl Hurt {
                 w.limit(state.sea.sea_state().map_or(0.0, |s| s.wind.speed))
             }),
             silent: state.sensors.acoustic.silent_running(id),
+            creep_below: state
+                .tuning
+                .silent_seepage
+                .filter(|_| {
+                    state.tuning.silent_depth_creep && state.sensors.acoustic.silent_running(id)
+                })
+                .map(|s| s.depth),
             pumps: health(BoatSystem::Pumps),
             sea: if state.sea.has_waves() {
                 (
@@ -1242,6 +1257,24 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     }
     if row.blow_wait > 0.0 {
         row.blow_wait -= DT;
+    }
+    // A data set's silent-running creep: sinking slowly past the ordered depth below the
+    // seepage depth, the ordered depth on the gauge follows her down, so the crew does not
+    // start the pumps (a fresh order further off is left alone).
+    if let Some(below) = hurt.creep_below
+        && !holding
+        && !row.crash
+        && !row.blowing
+        && body.vertical_speed < 0.0
+    {
+        let keel = p.keel_depth(body);
+        let past = keel - row.helm.ordered_depth;
+        if keel > below
+            && past > model::DEPTH_REACHED
+            && past < model::DEPTH_REACHED + v::CREEP_WINDOW
+        {
+            row.helm.ordered_depth = keel;
+        }
     }
     let ordered = if holding && SubmarineParams::surfaced(body) {
         row.planes_target
@@ -1727,32 +1760,106 @@ fn step_heel(body: &mut Body, submerged: bool) {
 /// ([`SimEventKind::DiveRefused`]) and stays up until the transfer is done (the owner,
 /// 2026-12-13, `notes/observed/handling/dive-sequence.md`: "We must wait … minutes to dive"; the
 /// order does nothing). Runs before the orders are applied.
+///
+/// Under a data set's deck-reload rule (`Tuning::external_reload`) a crash dive is an
+/// alarm: it breaks the transfer off and the boat waits the crew's securing time
+/// (`weapons::interrupt_transfer`); any dive waits while the deck is being secured. A
+/// crash dive with too little water under the keel (`Tuning::crash_dive_keel`) is refused
+/// with the depth under the keel ([`crate::crew::CrewRefusal::ShallowCrashDive`]).
 pub fn refuse_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
-    if !state.tuning.dive_waits_for_transfer {
+    if !state.tuning.dive_waits_for_transfer && state.tuning.crash_dive_keel.is_none() {
         return;
     }
     let tick = state.tick;
-    orders.retain(|o| {
+    let mut kept = Vec::with_capacity(orders.len());
+    for o in orders.drain(..) {
         let i = o.unit.index();
         let ClassParams::Submarine(p) = &state.class_of(o.unit).params else {
-            return true;
+            kept.push(o);
+            continue;
         };
         let crash = matches!(o.command, Command::CrashDive);
         let dive = crash || matches!(o.command, Command::Depth(d) if d > p.depths.surface);
-        if !dive || !SubmarineParams::surfaced(&state.bodies[i]) {
-            return true;
+        if crash && let Some(CrashTarget::TooShallow(under_keel)) = crash_target(state, o.unit) {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::OrderRefused {
+                    unit: o.unit,
+                    reason: crate::crew::CrewRefusal::ShallowCrashDive {
+                        under_keel: under_keel.max(0.0).round() as u32,
+                    },
+                },
+            });
+            continue;
         }
-        let Some(transfer) = state.weapons.stores(o.unit).transfer else {
-            return true;
+        if !state.tuning.dive_waits_for_transfer
+            || !dive
+            || !SubmarineParams::surfaced(&state.bodies[i])
+        {
+            kept.push(o);
+            continue;
+        }
+        let stores = state.weapons.stores(o.unit);
+        let wait = if stores.securing > 0.0 {
+            Some(stores.securing)
+        } else if let Some(transfer) = stores.transfer {
+            let alarm = crash
+                .then(|| crate::weapons::interrupt_transfer(state, o.unit))
+                .flatten();
+            Some(alarm.unwrap_or(transfer.seconds_left))
+        } else {
+            None
+        };
+        let Some(seconds) = wait else {
+            kept.push(o);
+            continue;
         };
         events.push(SimEvent {
             tick,
             kind: SimEventKind::DiveRefused {
                 unit: o.unit,
-                seconds: transfer.seconds_left.max(0.0),
+                seconds: seconds.max(0.0),
                 crash,
             },
         });
-        false
-    });
+    }
+    *orders = kept;
+}
+
+/// Where a crash dive of a boat would level off.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CrashTarget {
+    /// The keel depth (m).
+    Level(f64),
+    /// Too little water: the depth under the keel now (m).
+    TooShallow(f64),
+}
+
+/// The crash dive of `unit` now: `None` if not a boat or deeper than its `CrashDepth`.
+/// With a data set's least water under the keel (`Tuning::crash_dive_keel`, OAE's tuning
+/// file) and a known floor, the dive levels off at floor − periscope depth − that minimum
+/// when that is shallower than the class's own level (the file's own example: 50 m of
+/// sea, periscope depth 13 m, minimum 7 m: 30 m); not deeper than periscope depth at all:
+/// refused.
+fn crash_target(state: &SimState, unit: UnitId) -> Option<CrashTarget> {
+    let ClassParams::Submarine(p) = &state.class_of(unit).params else {
+        return None;
+    };
+    let body = &state.bodies[unit.index()];
+    let keel = p.keel_depth(body);
+    if !vertical::crash_allowed(&p.depths, keel) {
+        return None;
+    }
+    let level = vertical::crash_level(&p.depths);
+    let Some(min) = state.tuning.crash_dive_keel else {
+        return Some(CrashTarget::Level(level));
+    };
+    let Some(floor) = state.seabed.depth_at(body.position.x, body.position.z) else {
+        return Some(CrashTarget::Level(level));
+    };
+    let corrected = floor - p.depths.periscope - min;
+    if corrected <= p.depths.periscope {
+        return Some(CrashTarget::TooShallow(floor - keel));
+    }
+    Some(CrashTarget::Level(level.min(corrected)))
 }

@@ -68,6 +68,12 @@ pub const PLUNGE_DECK_SHARE: f64 = 0.4;
 /// bulkheads) of an armoured hull. *Guess* (history: battleships capsized 4–15 min after
 /// three or four hits, `documentation/simulation/physics-review-ships.md`).
 pub const PROTECTION: f64 = 0.2;
+/// Sinking time × this with the realism switch `RealisticShipSinkingTime` (string 2346:
+/// "The time it takes for a ship to sink is increased"): the water comes in, moves and is
+/// pumped this many times slower ([`Flood::step_at`]). Off, the pace is the one tuned to
+/// the sinkings observed at the Normal preset, where the switch is off. *Guess*
+/// (`documentation/open-values.md`).
+pub const REALISTIC_SINKING_FACTOR: f64 = 3.0;
 /// Largest list the equilibrium solver returns.
 const MAX_LIST: f64 = 75.0 * DEG;
 /// A hull broken amidships by a contact hit: within this share of the length of midships, on
@@ -434,6 +440,13 @@ impl Flood {
     /// One tick of flooding: hole, deck and bulkhead flows, pumps, then the posture.
     /// `water` holds each compartment's water (m³), filled up to [`ShipModel::capacity`].
     pub fn step(&mut self, m: &ShipModel, water: &mut [f64]) {
+        self.step_at(m, water, 1.0);
+    }
+
+    /// [`Self::step`] with every flow (holes, decks, bulkheads, pumps) × `pace`: 1 the
+    /// quick pace, 1 / [`REALISTIC_SINKING_FACTOR`] the realistic one. The posture follows
+    /// the water at its own time constants either way.
+    pub fn step_at(&mut self, m: &ShipModel, water: &mut [f64], pace: f64) {
         let n = m.compartments.min(water.len());
         if n == 0 {
             return;
@@ -445,7 +458,7 @@ impl Flood {
             m.draft + self.sinkage - self.trim.sin() * m.centre(i)
                 + self.list.sin() * side * m.beam / 2.0
         };
-        let flow = |area: f64, head: f64| DISCHARGE * area * (2.0 * G * head).sqrt() * DT;
+        let flow = |area: f64, head: f64| DISCHARGE * area * (2.0 * G * head).sqrt() * DT * pace;
         let opening = DECK_OPENINGS * m.compartment_length() * m.beam;
         let mut dv = vec![0.0; n];
         for h in &self.holes {
@@ -517,7 +530,7 @@ impl Flood {
                 .filter(|&i| !holed(i) && water[i] > 0.0)
                 .max_by(|&a, &b| water[a].total_cmp(&water[b]))
             {
-                water[i] = (water[i] - m.pump * DT).max(0.0);
+                water[i] = (water[i] - m.pump * DT * pace).max(0.0);
             }
         }
         for i in 0..n {

@@ -185,6 +185,8 @@ pub struct Spotting {
     defaults: SpottingDefaults,
     /// The defaults changed (the shell saves them).
     changed: bool,
+    /// Game time (s) of the first dialog under a data set's dialog rule.
+    first_dialog: Option<f64>,
 }
 
 impl Spotting {
@@ -275,6 +277,31 @@ impl Spotting {
         out
     }
 
+    /// The compression cap of opening the dialog for `kind` at game time `now` (s): ×1
+    /// without a data set's `rule` (stock) and, under it, for the first dialog and every
+    /// aircraft dialog; a later one within the rule's reset time is capped at its
+    /// `later_cap` only (the situation's own cap already applies).
+    pub fn dialog_cap(
+        &mut self,
+        kind: SpottedKind,
+        now: f64,
+        rule: Option<crate::profile::DialogRule>,
+    ) -> u32 {
+        let Some(rule) = rule else {
+            return 1;
+        };
+        if kind == SpottedKind::Aircraft {
+            return 1;
+        }
+        match self.first_dialog {
+            Some(t) if now - t < f64::from(rule.reset_seconds) => rule.later_cap.max(1),
+            _ => {
+                self.first_dialog = Some(now);
+                1
+            }
+        }
+    }
+
     /// The contact the open dialog is about.
     pub fn open(&self) -> Option<(UnitId, SpottedKind)> {
         self.open
@@ -312,6 +339,20 @@ impl Spotting {
 mod tests {
     use super::*;
     use opensh_sim::Tick;
+
+    #[test]
+    fn later_dialogs_keep_compression_under_the_rule() {
+        let rule = Some(crate::profile::DialogRule {
+            later_cap: 128,
+            reset_seconds: 6 * 3600,
+        });
+        let mut s = Spotting::default();
+        assert_eq!(s.dialog_cap(SpottedKind::Merchant, 0.0, None), 1);
+        assert_eq!(s.dialog_cap(SpottedKind::Merchant, 0.0, rule), 1);
+        assert_eq!(s.dialog_cap(SpottedKind::Warship, 600.0, rule), 128);
+        assert_eq!(s.dialog_cap(SpottedKind::Aircraft, 700.0, rule), 1);
+        assert_eq!(s.dialog_cap(SpottedKind::Warship, 7.0 * 3600.0, rule), 1);
+    }
 
     /// Unit 0 the player (Axis); 1 an Allied merchant, 2 an Allied warship, 3 a neutral
     /// merchant, 4 an Allied aircraft, 5 an Allied ground unit, 6 another Allied merchant.

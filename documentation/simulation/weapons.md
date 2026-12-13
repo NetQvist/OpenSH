@@ -87,8 +87,23 @@ Rules (the owner, 2026-12-12, from play, and the observation above):
   allowed. Containers never go straight into a tube or among
   themselves (`NotAllowed`). `weapons::start_transfer(state, unit, stern)` moves the first
   container torpedo of a group (API kept for tests).
+- **Deck containers under the packs' rules** (`Tuning::external_reload`; OAE and GWX, stock
+  none): deck work runs only at Ahead Slow or slower (`TooFast`: the telegraph, or the step
+  nearest an ordered speed, above Ahead Slow, ahead or astern). With
+  `Tuning::dive_waits_for_transfer` a dive order while a transfer runs is refused with the
+  time left ("We must wait N minutes to dive", `DiveRefused`). An alarm breaks the transfer
+  off (`weapons::interrupt_transfer`): an enemy coming within `DECK_WORK_ENEMY_RANGE`, or a
+  crash dive ordered during the transfer. The torpedo goes back where it came from and the
+  crew secures the deck for a time drawn uniformly between the two values of
+  `ExternalReloadSecure` (packs 4–13 min, mod-pack documentation; our reading of their
+  "4–13 minute interruption" as the securing time); every dive order meanwhile is refused
+  with the time left (the crash dive's with the alarm line, "Alaaaarm! We must wait …"), and
+  no new transfer starts (`Busy`). The bad-weather limit is the boat's own deck-work limit
+  above. Not yet: the packs' lines "Reloading external torpedoes." / "External torpedoes
+  reloaded." / "Bad weather. Cannot reload external torpedoes." / "We can dive now" (menu
+  strings 4819–4821, 4824).
 Snapshot: `StoresView` (places as `Option<type index>`, `fore_extra`, `auto_loading`,
-`transfer`). Tests: `tests/weapons.rs` `deck_transfer_*`, `auto_loading_*`, `moves_*`,
+`transfer`, `securing`: seconds left to secure the deck). Tests: `tests/weapons.rs` `deck_transfer_*`, `auto_loading_*`, `moves_*`,
 `a_refused_move_is_reported`, `deck_containers_*`; real data `tests/real_weapons_page.rs`.
 
 **Fire.** `Command::Fire` succeeds if the tube is loaded and the boat's keel depth ≤
@@ -159,7 +174,7 @@ the gyro circle (`TURN_RADIUS`, 35 m, observed) in the programmed direction.
 saved with the tube): `travel` 0 shut .. 1 open moves at 1 / `DOOR_SECONDS` (5 s, *data*:
 the model's door clip, `notes/formats/dat/README.md`) towards open while the door is ordered open
 or held. `WeaponsCommand::TubeDoor { tube, open }` (the attack panel's `Q` / `W`, every tube
-of the salvo selection at once: the owner, 2026-12-13, screenshots) orders it; an open order
+of the salvo selection at once; `notes/observed/combat/torpedo-camera.md`) orders it; an open order
 for a tube being reloaded is ignored. A shot does not wait for the door (`auto_open` is true
 in every set's data; the launch is not delayed): it orders the door open and holds it for
 `EJECT_SECONDS` (1.2 s, *data* `eject_time`). A reload shuts it (`open` cleared); the
@@ -170,7 +185,7 @@ the shares (`Launcher::doors`) for the model's doors.
 (`depths.torpedo_launch`, *data*: II 16 m, VII and IX 20 m, XXI 50 m) a shot and an order to
 open a door are refused: `SimEventKind::OrderRefused { reason: CrewRefusal::TooDeepToLaunch }`,
 the weapons officer's "Too deep to launch torpedoes, sir!" (`en_menu.txt` 4527) with his
-voiced clip (the owner, 2026-12-13, screenshot). Shutting is always allowed; a torpedo's
+voiced clip. Shutting is always allowed; a torpedo's
 running depth is its own setting.
 
 **To measure black-box in the original:** dud and premature rates with `DudTorpedoes`

@@ -3,7 +3,9 @@
 //! gun page's ammunition shows the station's state.
 //!
 //! A target order takes the TDC's locked contact, else the contact nearest the view
-//! bearing; without either the station is left to fire at will at what it sees.
+//! bearing, else the land site nearest the view bearing (`GunCommand::TargetSite`: aim the
+//! gun view at a battery or harbour and give the order); without any the station is left to
+//! fire at will at what it sees.
 
 use opensh_sim::guns::{AmmoKind, FireMode, GunCommand, GunStation, StationView};
 use opensh_sim::{Command, Snapshot, UnitId};
@@ -95,6 +97,32 @@ pub fn pick_target(snap: &Snapshot, view_bearing: f64) -> Option<UnitId> {
         .map(|c| c.target)
 }
 
+/// Farthest land site a target order picks (m): the simulation's longest laid range
+/// (`opensh_sim::guns`, the range dial's clamp).
+pub const SITE_PICK_RANGE: f64 = 20_000.0;
+
+/// The land site to engage: not destroyed, within [`SITE_PICK_RANGE`] and 15° of
+/// `view_bearing` (compass radians), the one nearest that bearing.
+pub fn pick_site(snap: &Snapshot, view_bearing: f64) -> Option<u32> {
+    let p = snap.player.as_ref()?;
+    let own = snap.units.iter().find(|u| u.id == p.id)?.position;
+    let off = |b: f64| {
+        let d = (b - view_bearing).rem_euclid(std::f64::consts::TAU);
+        d.min(std::f64::consts::TAU - d)
+    };
+    snap.land
+        .iter()
+        .filter(|l| !l.destroyed)
+        .map(|l| {
+            let d = l.position - own;
+            let flat = glam::DVec3::new(d.x, 0.0, d.z);
+            (l.site, off(opensh_sim::ai::bearing_of(flat)), flat.length())
+        })
+        .filter(|(_, o, r)| *o < 15f64.to_radians() && *r <= SITE_PICK_RANGE)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(site, _, _)| site)
+}
+
 /// The simulation command of a gun order (`None` when the boat has no such station or
 /// nothing would change).
 pub fn command(
@@ -138,9 +166,15 @@ pub fn command(
             }
         }
         GunAction::Range(s, range) => GunCommand::Range { station: s, range },
-        GunAction::Target(s) => GunCommand::Target {
-            station: s,
-            target: Some(pick_target(snap, view_bearing)?),
+        GunAction::Target(s) => match pick_target(snap, view_bearing) {
+            Some(t) => GunCommand::Target {
+                station: s,
+                target: Some(t),
+            },
+            None => GunCommand::TargetSite {
+                station: s,
+                site: Some(pick_site(snap, view_bearing)?),
+            },
         },
         GunAction::ClearTarget(s) => GunCommand::Target {
             station: s,

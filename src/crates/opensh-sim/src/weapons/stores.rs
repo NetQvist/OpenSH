@@ -265,7 +265,8 @@ impl Launcher {
 
 /// Whether deck work may run now: the boat surfaced, the sea within the boat's storm
 /// limit (`guns::deck_too_rough`; without the data a significant wave height ≤
-/// [`TRANSFER_MAX_WAVE_HEIGHT`]) and no enemy near ([`DECK_WORK_ENEMY_RANGE`]).
+/// [`TRANSFER_MAX_WAVE_HEIGHT`]) and no enemy near ([`DECK_WORK_ENEMY_RANGE`]); under a
+/// data set's deck-reload rule (`tuning::ExternalReload`) also no faster than Ahead Slow.
 pub fn deck_work_allowed(state: &SimState, unit: UnitId) -> Result<(), TransferRefusal> {
     if !SubmarineParams::surfaced(&state.bodies[unit.index()]) {
         return Err(TransferRefusal::NotSurfaced);
@@ -278,7 +279,20 @@ pub fn deck_work_allowed(state: &SimState, unit: UnitId) -> Result<(), TransferR
     if enemy_near(state, unit) {
         return Err(TransferRefusal::EnemyNear);
     }
+    if state.tuning.external_reload.is_some_and(|r| r.slow_only) && faster_than_slow(state, unit) {
+        return Err(TransferRefusal::TooFast);
+    }
     Ok(())
+}
+
+/// The telegraph (or the step nearest an ordered speed) stands above Ahead Slow, ahead or
+/// astern.
+fn faster_than_slow(state: &SimState, unit: UnitId) -> bool {
+    use crate::command::EngineOrder as E;
+    !matches!(
+        state.physics.helm(unit).telegraph,
+        E::Stop | E::Slow | E::SlowAstern
+    )
 }
 
 /// A hostile ship, aircraft or surfaced boat the unit holds within

@@ -17,7 +17,8 @@ use opensh_sim::sensors::factors::{
 };
 use opensh_sim::supplies::AirModel;
 use opensh_sim::tuning::{
-    BadWeatherLimit, DieselOverload, FailurePeriod, SilentSeepage, SnorkelWind, StormReload, Tuning,
+    BadWeatherLimit, DieselOverload, FailurePeriod, FatigueImmunity, SilentSeepage, SnorkelWind,
+    StormReload, Tuning,
 };
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};
@@ -60,6 +61,32 @@ pub struct CompressionLimits {
     pub render_3d: u32,
     /// `Maximum`: the highest compression at all.
     pub maximum: u32,
+    /// A headquarters radio message drops compression to this (`None`: it does not, stock;
+    /// OAE ×16). Profile `[COMPRESSION RULES] RadioMessage`.
+    pub radio_message: Option<u32>,
+    /// Fatigue builds and recovers only at or below this compression (`None`: always,
+    /// stock; GWX: the data's `3DRender`). Profile `FatigueUpTo3DRender`.
+    pub fatigue_max: Option<u32>,
+    /// The minimum the player can switch on (the packs' Shift+N, ×128): contacts (ships and
+    /// aircraft) and the contact dialog do not drop compression below it while it runs at
+    /// or above it (so only on the navigation map). `None`: no such key, stock.
+    pub minimum: Option<u32>,
+    /// The minimum is switched on (the player's toggle, not a data value).
+    pub minimum_on: bool,
+    /// The contact dialog's compression rules (`None`: every dialog drops to ×1, stock).
+    pub dialog: Option<DialogRule>,
+}
+
+/// OAE's contact-dialog rule: the first dialog drops compression to ×1; the following
+/// ones only cap it at [`DialogRule::later_cap`], except the aircraft dialog (always ×1),
+/// until [`DialogRule::reset_seconds`] after the first. Profile `[COMPRESSION RULES]`
+/// `DialogLaterCap`, `DialogResetHours` (mod-pack documentation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DialogRule {
+    /// The cap of a later dialog (×128).
+    pub later_cap: u32,
+    /// Game seconds after the first dialog when the next drops to ×1 again (6 h).
+    pub reset_seconds: u32,
 }
 
 impl Default for CompressionLimits {
@@ -71,6 +98,11 @@ impl Default for CompressionLimits {
             critical_damage: opensh_sim::attention::DAMAGED,
             render_3d: 32,
             maximum: 1024,
+            radio_message: None,
+            fatigue_max: None,
+            minimum: None,
+            minimum_on: false,
+            dialog: None,
         }
     }
 }
@@ -98,30 +130,74 @@ impl CompressionLimits {
             critical_damage: get("CriticalDamage", d.critical_damage),
             render_3d: get("3DRender", d.render_3d),
             maximum: get("Maximum", d.maximum),
+            ..d
+        };
+        let rule = |key: &str| {
+            settings
+                .get_i64(RULES, key)
+                .filter(|r| r.value >= 1)
+                .inspect(|r| log_value(key, r))
+                .and_then(|r| u32::try_from(r.value).ok())
+        };
+        let limits = CompressionLimits {
+            radio_message: rule("RadioMessage"),
+            minimum: rule("MinimumKey"),
+            fatigue_max: settings
+                .get_bool(RULES, "FatigueUpTo3DRender")
+                .inspect(|r| log_value("FatigueUpTo3DRender", r))
+                .is_some_and(|r| r.value)
+                .then_some(limits.render_3d),
+            dialog: rule("DialogLaterCap").map(|later_cap| DialogRule {
+                later_cap,
+                reset_seconds: (settings
+                    .get_f64(RULES, "DialogResetHours")
+                    .map_or(6.0, |r| r.value.max(0.0))
+                    * 3600.0)
+                    .round() as u32,
+            }),
+            ..limits
         };
         tracing::info!("time compression limits: {limits:?}");
         limits
     }
 
-    /// The largest compression `events` allow (`None`: no attention event): the
-    /// simulation's value for each attention event, with the data's limit where it names
-    /// the situation (an enemy contact, an aircraft contact, damage).
-    pub fn limit(&self, events: &[SimEvent], state: &SimState) -> Option<u32> {
+    /// The largest compression `events` allow at compression `now` (`None`: no attention
+    /// event): the simulation's value for each attention event, with the data's limit where
+    /// it names the situation (an enemy contact, an aircraft contact, damage); a contact
+    /// not below the player's [`Self::minimum`] when it is on and `now` is at it or above.
+    pub fn limit(&self, events: &[SimEvent], state: &SimState, now: u32) -> Option<u32> {
+        let floor = self.active_minimum(now);
         events
             .iter()
             .filter_map(|e| match e.kind {
                 SimEventKind::Attention {
                     reason,
                     max_compression,
-                } => Some(self.attention(&reason, max_compression, |id| {
-                    state
-                        .units
-                        .get(id.index())
-                        .is_some_and(|u| u.kind == UnitKind::Aircraft)
-                })),
+                } => {
+                    let cap = self.attention(&reason, max_compression, |id| {
+                        state
+                            .units
+                            .get(id.index())
+                            .is_some_and(|u| u.kind == UnitKind::Aircraft)
+                    });
+                    Some(match (reason, floor) {
+                        (AttentionReason::EnemyContact { .. }, Some(f)) => cap.max(f),
+                        _ => cap,
+                    })
+                }
                 _ => None,
             })
             .min()
+    }
+
+    /// The player's minimum, if switched on and `now` is at it or above.
+    pub fn active_minimum(&self, now: u32) -> Option<u32> {
+        self.minimum.filter(|&m| self.minimum_on && now >= m)
+    }
+
+    /// Fatigue is held at compression `now` ([`Self::fatigue_max`]).
+    pub fn fatigue_held(&self, now: u32) -> bool {
+        self.fatigue_max.is_some_and(|m| now > m)
     }
 
     /// The cap of one attention event (`sim`: the simulation's own).
@@ -142,6 +218,45 @@ impl CompressionLimits {
         .max(1)
     }
 }
+
+/// The officers' report rules of a data set (`crate::events::ReportRules`): profile
+/// `[REPORTS]` `RangeSteps` ("bound:step" pairs in metres, ascending, then the step beyond
+/// the last bound), `SmokeRange` (m) and `SmokeGroup` (ships). The data has no answer;
+/// stock: none.
+pub fn report_rules(settings: &ProfileSettings) -> crate::events::ReportRules {
+    let mut rules = crate::events::ReportRules::default();
+    if let Some(r) = settings.get_list("REPORTS", "RangeSteps") {
+        log_value("RangeSteps", &r);
+        for item in &r.value {
+            match item.split_once(':') {
+                Some((bound, step)) => {
+                    if let (Ok(b), Ok(s)) = (bound.trim().parse(), step.trim().parse()) {
+                        rules.range_steps.push((b, s));
+                    }
+                }
+                None => rules.range_step_beyond = item.trim().parse().unwrap_or(0.0),
+            }
+        }
+    }
+    let range = settings
+        .get_f64("REPORTS", "SmokeRange")
+        .filter(|r| r.value > 0.0);
+    if let Some(r) = range {
+        log_value("SmokeRange", &r);
+        let group = settings
+            .get_i64("REPORTS", "SmokeGroup")
+            .map_or(2, |g| g.value.max(1) as usize);
+        rules.smoke = Some(crate::events::SmokeRule {
+            range: r.value,
+            group,
+        });
+    }
+    rules
+}
+
+/// The profile section of OpenSH's compression rules the data cannot express (radio, fog,
+/// the minimum key, the contact dialog, fatigue).
+const RULES: &str = "COMPRESSION RULES";
 
 /// Key of the depth-charge disturbance time in a data set's global tuning file
 /// (`opensh_app::profile::GlobalTuning`; the OAE data, `notes/content/rules/misc.md`).
@@ -187,6 +302,32 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         log_value("RadioReport", &r);
         t.attention.order_completed = r.value;
         t.attention.radio_report = r.value;
+    }
+    if let Some(r) = settings
+        .get_i64(RULES, "FogChange")
+        .filter(|r| r.value >= 1)
+    {
+        log_value("FogChange", &r);
+        t.attention.fog_change = u32::try_from(r.value).ok();
+        t.attention.fog_change_near_surface = settings
+            .get_bool(RULES, "FogChangeNearSurface")
+            .is_some_and(|r| r.value);
+    }
+    if let Some(r) = settings.get_bool("CREW", "IdleEnginesRest") {
+        log_value("IdleEnginesRest", &r);
+        t.crew.idle_engines_rest = r.value;
+    }
+    if let Some(r) = settings.get("CREW", "FatigueImmune") {
+        log_value("FatigueImmune", &r);
+        t.crew.fatigue_immunity = match r.value.trim() {
+            "officers" => Some(FatigueImmunity {
+                officers_only: true,
+            }),
+            "all" => Some(FatigueImmunity {
+                officers_only: false,
+            }),
+            _ => None,
+        };
     }
     let global = GlobalTuning::find(vfs);
     // The pack's `hsie.ini` (data) comes before the profile's stand-ins.
@@ -374,8 +515,96 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         t.sensor_factors = sensor_factors(g);
     }
     t.air = air_model(settings);
+    load_combat_rules(&mut t, global.as_ref(), settings);
     tracing::info!("simulation tuning: {t:?}");
     t
+}
+
+/// Key of the least water under the keel a crash dive leaves, in a data set's global
+/// tuning file (OAE: 4 m; `notes/content/rules/misc.md`).
+const DATA_CRASH_DIVE_KEEL: &str = "Minimum depth under keel crash dive";
+/// Its on/off switch in the same file.
+const DATA_CRASH_DIVE_SWITCH: &str = "Switch crash depth correction on or off";
+
+/// The packs' combat rules (`documentation/simulation/tuning.md`): deck-container
+/// reloads (`[TORPEDOES] ExternalReloadSlowOnly`, `ExternalReloadSecure` = shortest,
+/// longest seconds), the crash dive's least water under the keel (the data's global
+/// tuning file first, then `[DIVING] CrashDiveKeel`), the silent-running depth creep
+/// (`[DIVING] SilentDepthCreep`), the push of near charges (`[DIVING] ChargePush`, m),
+/// the aircraft's homing torpedoes (`[AIRCRAFT] HomingTorpedoFrom` = `YYYYMMDD`,
+/// `HomingTorpedoSearch` s, `HomingTorpedoHullShare`) and the fixed forward radar beside
+/// a rotating one (`[SENSORS] FixedFrontRadar`). Stock: none of them.
+fn load_combat_rules(t: &mut Tuning, global: Option<&GlobalTuning>, settings: &ProfileSettings) {
+    let slow = settings.get_bool("TORPEDOES", "ExternalReloadSlowOnly");
+    let secure = settings
+        .get_list("TORPEDOES", "ExternalReloadSecure")
+        .filter(|r| !r.value.is_empty());
+    if slow.is_some() || secure.is_some() {
+        let secs: Vec<f64> = secure
+            .as_ref()
+            .map(|r| {
+                r.value
+                    .iter()
+                    .filter_map(|v| v.trim().parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let lo = secs.first().copied().unwrap_or(0.0).max(0.0);
+        let hi = secs.get(1).copied().unwrap_or(lo).max(lo);
+        if let Some(r) = &slow {
+            log_value("ExternalReloadSlowOnly", r);
+        }
+        if let Some(r) = &secure {
+            log_value("ExternalReloadSecure", r);
+        }
+        t.external_reload = Some(opensh_sim::tuning::ExternalReload {
+            slow_only: slow.is_some_and(|r| r.value),
+            secure: (lo, hi),
+        });
+    }
+    let data_keel = global.and_then(|g| {
+        let on = g.get_switch(DATA_CRASH_DIVE_SWITCH).is_none_or(|r| r.value);
+        g.get_f64(DATA_CRASH_DIVE_KEEL).filter(|_| on)
+    });
+    if let Some(r) = data_keel
+        .or_else(|| settings.get_f64("DIVING", "CrashDiveKeel"))
+        .filter(|r| r.value >= 0.0)
+    {
+        log_value("CrashDiveKeel", &r);
+        t.crash_dive_keel = Some(r.value);
+    }
+    if let Some(r) = settings.get_bool("DIVING", "SilentDepthCreep") {
+        log_value("SilentDepthCreep", &r);
+        t.silent_depth_creep = r.value;
+    }
+    if let Some(r) = settings
+        .get_f64("DIVING", "ChargePush")
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("ChargePush", &r);
+        t.charge_push = r.value;
+    }
+    if let Some(from) = settings
+        .get_i64("AIRCRAFT", "HomingTorpedoFrom")
+        .filter(|r| r.value > 0)
+    {
+        log_value("HomingTorpedoFrom", &from);
+        let num = |key: &str, default: f64| {
+            settings
+                .get_f64("AIRCRAFT", key)
+                .inspect(|r| log_value(key, r))
+                .map_or(default, |r| r.value)
+        };
+        t.air_homing = Some(opensh_sim::tuning::AirHoming {
+            from: u32::try_from(from.value).unwrap_or(u32::MAX),
+            search: num("HomingTorpedoSearch", 600.0).max(0.0),
+            hull_share: num("HomingTorpedoHullShare", 0.75).clamp(0.0, 1.0),
+        });
+    }
+    if let Some(r) = settings.get_bool("SENSORS", "FixedFrontRadar") {
+        log_value("FixedFrontRadar", &r);
+        t.fixed_front_radar = r.value;
+    }
 }
 
 /// The data set's sensor factors from its global tuning file (OAE's; `notes/content/rules/misc.md`,
@@ -655,6 +884,7 @@ mod tests {
             critical_damage: 4,
             render_3d: 32,
             maximum: 1024,
+            ..CompressionLimits::default()
         };
         let ship = AttentionReason::EnemyContact { target: UnitId(1) };
         assert_eq!(l.attention(&ship, 8, |_| false), 16);

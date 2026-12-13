@@ -40,10 +40,16 @@ of action, sir!"; text only.
 Mod-pack lines (the two files at the root of OAE's and GWX's speech folder; no data file
 names them, so the situations are *our reading*): SO "Incoming torpedo, sir!" when an
 enemy's torpedo is fired from within 6 km running within 15 degrees of the bearing to the
-boat (`IncomingTorpedo`), WO "Smoke on the horizon, sir!" when a ship at long range range
-class is sighted with at least two others of its side within 4 km and the visibility is at
-least 10 km (`SmokeOnHorizon`, said before the sighting); neither has a data string, and
-stock has no voice file for them (silent text-only lines there). The docking and "follow
+boat (`IncomingTorpedo`); WO "Smoke on the horizon, sir!" (`SmokeOnHorizon`; the packs
+only, `ReportRules::smoke`, profile `[REPORTS] SmokeRange=25000`, `SmokeGroup=2`): looked
+for every 30 s of game time (`EventLog::observe`), the surfaced boat in visibility of at
+least 10 km, a group of two or more non-Axis ships within 4 km of each other, one of them
+within 25 km and none of them a contact yet, reported once per group *(range, interval and
+group radius our choice)*; neither line has a data string, and stock has no voice file for
+the torpedo line (text only there). Ranges the officers report in metres (the sound man's
+sonar echo) are rounded by the data set's `ReportRules::range_steps` (profile `[REPORTS]
+RangeSteps`; both packs 50 m to 500 m, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km,
+1000 m to 12 km, 2000 m beyond; stock to the metre; `set_report_rules` at data opening). The docking and "follow
 the escort" lines (WO; texts 4612-4615 of the menu strings; no trigger is defined in data) await the harbour flow
 (follow-up). The escorts' and convoys' own decisions (an escort called in or giving up, a convoy's
 emergency turn, scatter, stragglers) are nobody aboard's knowledge: debug log only; CE "Hull damaged, sir!" for the player's boat. Order echoes come from

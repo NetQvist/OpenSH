@@ -24,6 +24,7 @@ such file; the keys read as the highest compression per situation, Likely;
 | `DepthReached { depth }` | a depth order (or crash dive) that moved the boat more than 1 m is reached (0 = surfaced) | 8 *(guess, at the data's report level `RadioReport=8`)* |
 | `MissionMessage { critical }` | a mission message reaches the player (`SimEventKind::MissionMessage`) | 8 *(data: `RadioReport=8`, a radio message)*; 1 when marked critical *(guess)* |
 | `MissionStatus { status }` | the mission is accomplished or failed (`MissionStatusChanged`; the boat's loss is `Sunk`) | 8 *(data: `RadioReport=8`)* |
+| `FogChanged { fog }` | fog sets in or lifts at a weather change (`SimEventKind::FogChanged`, `weather`); only with a data set's `AttentionCaps::fog_change`, and with `fog_change_near_surface` only at periscope depth or shallower | none in stock; OAE and GWX 16 (profile `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` OAE) |
 
 Not raised: reaching an ordered course (it completes within about a minute and would undo a
 compression the player just chose for a long leg); proximity of units the player has not
@@ -34,5 +35,17 @@ The caps come from `SimState::tuning.attention` (`tuning::AttentionCaps`; defaul
 constants above), which the game fills from the data set (`EnemyDetected`, `CriticalDamage`,
 `RadioReport` for a reached depth and for mission messages and status changes,
 `AttentionCaps::radio_report`; "Tuning").
+
+The game adds rules of its own on top (`opensh::profile::CompressionLimits`, applied by the
+simulation thread and the window; profile `[COMPRESSION RULES]`, empty in stock):
+a headquarters radio message of a career patrol drops compression to `RadioMessage` (OAE
+16; `PatrolStreamer::after_tick` reports it); the player's minimum (`MinimumKey`, both
+packs 128, toggled by Shift+N, "Controls") keeps contacts (ships and aircraft) and the
+contact dialog from dropping compression below it while compression is at it or above,
+which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`,
+`DialogResetHours`, OAE: `game/hud.md` "Contact dialog"); and the GWX fatigue rule
+(`FatigueUpTo3DRender`: above the data's `3DRender`, ×32, the thread sets
+`CrewState::fatigue_held` and fatigue neither builds nor recovers, "Crew"). That last rule
+makes a run depend on its compression, by the data set's design.
 To measure in the original: which events drop compression, to which level, and whether the
 level is held while the situation lasts. Tests: `tests/attention.rs`.

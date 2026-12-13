@@ -29,6 +29,20 @@ renderer; `UnitView` of an aircraft carries `integrity` = its health. Events:
 `AircraftCrashed`, `AircraftLanded`, plus `asw`'s `DepthChargeLaunched`/`Detonated`. An
 aircraft's attack on the player raises attention (`EnemyContact`).
 
+Homing torpedoes (`air::homing`; `Tuning::air_homing`, OAE: from 1 July 1943, 600 s,
+0.75 of the hull; mod-pack documentation; stock none). From the rule's first day the first
+stick of depth charges an aircraft releases on a boat brings one homing torpedo along: it
+enters the water at the stick's point of impact, `ENTRY_DEPTH` *(guess 10 m)* down
+(`HomingTorpedoDropped`; the player's boat's attention as for an attacking aircraft). It
+searches until the rule's time runs out, closing on the boat at `HOMING_SPEED`
+*(historical: about 12 kn)* × its hearing: the boat's speed through the water /
+`HEAR_FULL_SPEED` *(guess 3 m/s)*, at most 1, so a stopped boat is never found and a slow
+one later. Within `HIT_RANGE` *(guess 5 m)* of the hull it hits (`HomingTorpedoHit`) for the
+rule's share of the hull's hit points (`damage::collision_hit`: no critical roll, a breach
+as for a charge). Saved with the air table. Not yet: a dedicated warning line and the
+aircraft's own torpedo loadouts (GWX's data has a homing torpedo loadout and store library
+on one torpedo bomber; it is not read as a homing weapon).
+
 Setup: `mission::finish_scenario` and `spawn_group` call `guns::equip`, `asw::equip`,
 `air::equip` (stores and radars for the date). Tests may set `air.set_route`, `set_base`,
 `set_stores`, `set_radar`.

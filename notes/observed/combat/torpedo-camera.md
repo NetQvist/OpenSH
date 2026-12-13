@@ -122,6 +122,10 @@ below and beside the bow on the port side:
   plating aft of the opening, uncovering the tube's mouth. Inside, the round cap is seen
   first with its domed nose filling the opening, then swung open, showing the dark bore
   with the cap's hinge fittings at the forward edge.
+- **Shut, close up** (the owner, 2026-12-13, screenshots; stock VIIC at 4–5 m, 4 kn, the
+  camera under water below the bow, bow-on from below and from the side): the shut shutters
+  are flush, only a slightly darker rectangular panel in the hull's texture; no step, lip,
+  recess or raised edge, the hull's outline smooth.
 - **Salvo**: with the tube selection set to the four-tube salvo I–IV (spread 5°), one `Q`
   opened all four bow tubes at once: "WE: Opening tube 1!" to "… tube 4!" in tube order in
   the same game minute; seen bow-on under water, all four openings (two a side, one above

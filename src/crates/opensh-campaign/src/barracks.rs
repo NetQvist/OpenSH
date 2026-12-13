@@ -221,6 +221,7 @@ impl Crewman {
             Health::Healthy
         };
         m.roster_slot = self.id;
+        m.fatigue_ceiling_cut = self.fatigue_bonus.max(0.0);
         RosterEntry {
             member: m,
             compartment: self.compartment,

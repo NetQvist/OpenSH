@@ -143,10 +143,13 @@ Escape does Continue while the mission runs, else Exit. The main menu over a run
 mission with a script (`FrontEndData::mission_summary`, the game's current
 `DebriefModel`) opens the page from EXIT GAME instead of the quit question (*ours*: the
 page observed on leaving a mission); without a summary EXIT GAME asks to quit as before.
+`Debrief::dock_prompt(model, line)` is the same page as a career patrol's dock prompt: the
+title line "Dock at: <port>" (string 151), Continue shown, the 576 button keeps its label
+"Return to base" and emits `Action::EndPatrolAtPort` and `Pop`.
 
 `Action`s: `StartMission(MissionLaunch{mission, boat, realism})`,
 `StartCareer(CareerLaunch)`, `ResumeGame`, `SettingsChanged(Settings)`, `Quit`,
-`Entered(name)`, `NotAvailable(name)`.
+`Entered(name)`, `EndPatrolAtPort`, `NotAvailable(name)`.
 
 The game creates `FrontEndData { settings, realism, missions, game_running }`
 (`settings::RealismModel` from `opensh_sim::realism::RealismSettings` presets and

@@ -142,8 +142,9 @@ impl PatrolStreamer {
     }
 
     /// Call after every tick: follows the other boats' torpedoes, runs a streaming update
-    /// when one is due, takes the interface's requests, then the career check.
-    pub fn after_tick(&mut self, state: &mut SimState) {
+    /// when one is due, takes the interface's requests, then the career check. True when a
+    /// headquarters radio message came in.
+    pub fn after_tick(&mut self, state: &mut SimState) -> bool {
         self.world.track_torpedoes(state);
         if state.tick.seconds() >= self.next_update {
             self.update(state);
@@ -161,15 +162,20 @@ impl PatrolStreamer {
             }
         }
         let struck = self.world.take_struck();
+        let mut radio = false;
         if let Some(run) = self.career.as_mut() {
             run.not_ours(&struck);
             run.set_port(self.world.port());
-            run.after_tick(state, self.start.time, &self.vfs, &self.catalog);
+            radio = run
+                .after_tick(state, self.start.time, &self.vfs, &self.catalog)
+                .iter()
+                .any(|e| matches!(e, opensh_campaign::career::PatrolEvent::Radio(_)));
             if self.world_seen < self.world.log.len() {
                 run.world_news(&self.world.log[self.world_seen..], self.world.objectives());
                 self.world_seen = self.world.log.len();
             }
         }
+        radio
     }
 
     /// The world's messages since the last call (for the message log).

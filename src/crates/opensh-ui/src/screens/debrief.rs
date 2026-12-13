@@ -17,6 +17,11 @@
 //! ends the mission ([`Action::EndMission`]) and returns to the main menu with no mission
 //! running. The game opens the page when the boat is lost, and the main menu's EXIT GAME
 //! opens it over a running mission (`FrontEndData::mission_summary`).
+//!
+//! The same page is the dock prompt of a career patrol ([`Debrief::dock_prompt`]): docked
+//! at a port where the patrol may end, the title line reads "Dock at: <port>" (string 151),
+//! "Continue mission" resumes and "Return to base" keeps its own label and ends the patrol
+//! there ([`Action::EndPatrolAtPort`]).
 
 use opensh_formats::menu::ItemKind;
 
@@ -137,12 +142,26 @@ impl DebriefModel {
 #[derive(Debug)]
 pub struct Debrief {
     model: DebriefModel,
+    /// The dock prompt's line ("Dock at: <port>"): the page is the dock prompt.
+    dock: Option<String>,
 }
 
 impl Debrief {
     /// The screen for `model`.
     pub fn new(model: DebriefModel) -> Self {
-        Debrief { model }
+        Debrief { model, dock: None }
+    }
+
+    /// The dock prompt: `model` as the patrol stands, `line` the "Dock at: <port>" line.
+    pub fn dock_prompt(model: DebriefModel, line: String) -> Self {
+        let model = DebriefModel {
+            ended: false,
+            ..model
+        };
+        Debrief {
+            model,
+            dock: Some(line),
+        }
     }
 }
 
@@ -160,7 +179,7 @@ impl Screen for Debrief {
             return;
         }
         let title = cx.item(ids::TITLE);
-        cx.set_text(title, self.model.title.clone());
+        cx.set_text(title, self.dock.clone().unwrap_or(self.model.title.clone()));
         let summary = cx.item(ids::SUMMARY);
         let labels = cx.string(strings::SUMMARY);
         cx.set_text(summary, labels);
@@ -186,9 +205,11 @@ impl Screen for Debrief {
             String::new()
         };
         cx.set_text(outcome, text);
-        let exit = cx.item_by_text(strings::RETURN_TO_BASE, Some(ItemKind::Button));
-        let label = cx.string(strings::EXIT_TO_MENU).trim().to_string();
-        cx.set_text(exit, label);
+        if self.dock.is_none() {
+            let exit = cx.item_by_text(strings::RETURN_TO_BASE, Some(ItemKind::Button));
+            let label = cx.string(strings::EXIT_TO_MENU).trim().to_string();
+            cx.set_text(exit, label);
+        }
         let resume = cx.item_by_text(strings::CONTINUE, Some(ItemKind::Button));
         cx.show(resume, !self.model.ended);
     }
@@ -200,6 +221,10 @@ impl Screen for Debrief {
         match text_of(cx, *id) {
             Some(strings::CONTINUE) if !self.model.ended => {
                 cx.emit(Action::ResumeGame);
+                Nav::Pop
+            }
+            Some(strings::RETURN_TO_BASE) if self.dock.is_some() => {
+                cx.emit(Action::EndPatrolAtPort);
                 Nav::Pop
             }
             Some(strings::RETURN_TO_BASE) => self.exit(cx),

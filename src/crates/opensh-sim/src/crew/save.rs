@@ -45,24 +45,55 @@ persist_enum!(EfficiencyLevel {
     Normal,
     High,
 });
-persist_enum!(CrewRefusal {
-    CompartmentFull,
-    QuartersFull,
-    NoCrewAvailable,
-    SameCompartment,
-    AlreadyInQuarters,
-    Submerged,
-    RoughWater,
-    DeckGunRoughSea,
-    FlakRoughSea,
-    WatchAndGuns,
-    BuryWhileSubmerged,
-    NotAccessible,
-    NoHelmsman,
-    DeckGunNotCrewed,
-    FlakNotActive,
-    TooDeepToLaunch,
-});
+/// The refusals without a value, saved by name.
+const UNIT_REFUSALS: [CrewRefusal; 16] = [
+    CrewRefusal::CompartmentFull,
+    CrewRefusal::QuartersFull,
+    CrewRefusal::NoCrewAvailable,
+    CrewRefusal::SameCompartment,
+    CrewRefusal::AlreadyInQuarters,
+    CrewRefusal::Submerged,
+    CrewRefusal::RoughWater,
+    CrewRefusal::DeckGunRoughSea,
+    CrewRefusal::FlakRoughSea,
+    CrewRefusal::WatchAndGuns,
+    CrewRefusal::BuryWhileSubmerged,
+    CrewRefusal::NotAccessible,
+    CrewRefusal::NoHelmsman,
+    CrewRefusal::DeckGunNotCrewed,
+    CrewRefusal::FlakNotActive,
+    CrewRefusal::TooDeepToLaunch,
+];
+/// Name prefix of [`CrewRefusal::ShallowCrashDive`] (`ShallowCrashDive:<metres>`).
+const SHALLOW_CRASH_DIVE: &str = "ShallowCrashDive:";
+
+impl Persist for CrewRefusal {
+    const LEAF: bool = true;
+    fn save(&self, s: &mut DocSection, key: &str) {
+        match self {
+            CrewRefusal::ShallowCrashDive { under_keel } => {
+                s.set(key, format!("{SHALLOW_CRASH_DIVE}{under_keel}"));
+            }
+            other => {
+                s.set(key, format!("{other:?}"));
+            }
+        }
+    }
+
+    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
+        let v = opensh_save::persist::raw(s, key)?.trim();
+        if let Some(n) = v.strip_prefix(SHALLOW_CRASH_DIVE) {
+            let under_keel = n.parse().map_err(|_| s.bad(key, v))?;
+            *self = CrewRefusal::ShallowCrashDive { under_keel };
+            return Ok(());
+        }
+        *self = UNIT_REFUSALS
+            .into_iter()
+            .find(|r| format!("{r:?}") == v)
+            .ok_or_else(|| s.bad(key, v))?;
+        Ok(())
+    }
+}
 persist_struct!(CompartmentStatus { men, effect, level });
 
 /// Saves a list of units (`UnitId` has no `Default`, so not a `Vec` impl).
@@ -102,6 +133,8 @@ impl CrewMember {
             compartment: None,
             post: 0,
             roster_slot: 0,
+            fatigue_ceiling_cut: 0.0,
+            fatigue_immune: false,
         }
     }
 }
@@ -123,6 +156,8 @@ impl Persist for CrewMember {
         save_option(s, &k("compartment"), &self.compartment);
         self.post.save(s, &k("post"));
         self.roster_slot.save(s, &k("roster_slot"));
+        self.fatigue_ceiling_cut.save(s, &k("fatigue_ceiling_cut"));
+        self.fatigue_immune.save(s, &k("fatigue_immune"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -142,7 +177,14 @@ impl Persist for CrewMember {
             Compartment::Bridge
         })?;
         self.post.load(s, &k("post"))?;
-        self.roster_slot.load(s, &k("roster_slot"))
+        self.roster_slot.load(s, &k("roster_slot"))?;
+        // Saves before the decoration rules lack these (none then).
+        if s.get(&k("fatigue_ceiling_cut")).is_some() {
+            self.fatigue_ceiling_cut
+                .load(s, &k("fatigue_ceiling_cut"))?;
+            self.fatigue_immune.load(s, &k("fatigue_immune"))?;
+        }
+        Ok(())
     }
 }
 

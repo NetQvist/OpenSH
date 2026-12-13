@@ -43,8 +43,9 @@ impl Preset {
 /// The 17 realism switches (keys of the preset sections, in file order). `true` = the
 /// realistic, harder behaviour. Effects are *Likely* (from the key names and the manual);
 /// the simulation applies `manual_targeting` (TDC), `limited_batteries` (battery drain),
-/// the three supplies (`supplies`: compressed air, O2, fuel) and `realistic_sensors`
-/// (`sensors`), the game the view options.
+/// the three supplies (`supplies`: compressed air, O2, fuel), `realistic_sensors`
+/// (`sensors`), `realistic_repair_time` and `realistic_ship_sinking_time` (`damage`), the
+/// game the view options, the noise meter and the weapons officer's assistance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Realism {
     /// `LimitedBatteries`: the battery drains submerged (off: it never runs flat).
@@ -60,7 +61,9 @@ pub struct Realism {
     pub realistic_vulnerability: bool,
     /// `RealisticRepairTime`.
     pub realistic_repair_time: bool,
-    /// `RealisticShipSinkingTime`.
+    /// `RealisticShipSinkingTime` (string 2346: "The time it takes for a ship to sink is
+    /// increased"): ships flood [`REALISTIC_SINKING_FACTOR`](crate::damage::ship::REALISTIC_SINKING_FACTOR)
+    /// times slower (off: the pace observed at the Normal preset; `damage::ship::Flood::step_at`).
     pub realistic_ship_sinking_time: bool,
     /// `ManualTargetingSystem`: range, AOB and speed are entered by the player (the
     /// crew's estimate, `TdcCommand::Estimate`, is refused; manual: each step manual on
@@ -85,9 +88,12 @@ pub struct Realism {
     pub no_external_view: bool,
     /// `NoStabilizeView`.
     pub no_stabilize_view: bool,
-    /// `NoNoiseMeter`.
+    /// `NoNoiseMeter` (string 2355: the noise meter "provides a simple visual gauge of how
+    /// detectable the uboat is"): the HUD's noise (stealth) meter is hidden (the game).
     pub no_noise_meter: bool,
-    /// `NoWeaponOfficerAssist`.
+    /// `NoWeaponOfficerAssist` (string 2356: "Disable target identification and torpedo
+    /// solution made by weapon officer"): the weapons officer's menu orders that pick a
+    /// target and send his solution are refused (the game).
     pub no_weapon_officer_assist: bool,
 }
 

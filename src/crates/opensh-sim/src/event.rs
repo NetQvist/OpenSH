@@ -439,14 +439,30 @@ pub enum SimEventKind {
         seconds: f64,
     },
     /// A dive was refused: torpedoes are coming in from the deck containers
-    /// (`Tuning::dive_waits_for_transfer`, the packs); the order is dropped.
+    /// (`Tuning::dive_waits_for_transfer`, the packs), or the crew is securing the deck
+    /// after an alarm broke the work off (`Tuning::external_reload`); the order is dropped.
     DiveRefused {
         /// The boat.
         unit: UnitId,
-        /// Seconds until the transfer is done.
+        /// Seconds until the transfer is done or the deck secured.
         seconds: f64,
         /// The refused order was a crash dive.
         crash: bool,
+    },
+    /// An aircraft dropped a homing torpedo on a boat (`air::homing`; a data set's
+    /// `Tuning::air_homing`).
+    HomingTorpedoDropped {
+        /// The aircraft.
+        aircraft: UnitId,
+        /// The boat.
+        target: UnitId,
+    },
+    /// An aircraft's homing torpedo hit a boat (`air::homing`); `Damaged` follows.
+    HomingTorpedoHit {
+        /// The boat.
+        target: UnitId,
+        /// Where (mission frame).
+        position: glam::DVec3,
     },
     /// A fire started on a unit (`fire`).
     FireStarted {
@@ -633,5 +649,11 @@ pub enum SimEventKind {
         worse: bool,
         /// The levels it is turning to.
         levels: crate::mission::Weather,
+    },
+    /// Fog set in or lifted at a weather change (`weather`; the packs slow time
+    /// compression for it, `attention`).
+    FogChanged {
+        /// Fog now (else it lifted).
+        fog: bool,
     },
 }

@@ -275,21 +275,38 @@ impl ElectronicsLibrary {
     }
 
     fn add_sets(&mut self, dat: &Scene) {
+        self.add_sets_named(dat, &[]);
+    }
+
+    /// [`Self::add_sets`]; a controller whose node chain (its node up to the root) holds
+    /// one of `wanted` is also filed under that name (the packs' FuMB 37 sets hang below
+    /// another root in their files).
+    fn add_sets_named(&mut self, dat: &Scene, wanted: &[String]) {
         for c in dat.controllers.iter().filter(|c| c.class == "SensorData") {
             let Some(t) = tree(c) else { continue };
             // The set's name is its root node's.
             let mut id = c.target;
             let mut name = dat.name(id).map(str::to_string);
+            let mut chain: Vec<String> = name.iter().cloned().collect();
             while let Some(n) = dat.node(id) {
                 if dat.node(n.parent).is_none() {
                     break;
                 }
                 id = n.parent;
                 name = dat.name(id).map(str::to_string);
+                chain.extend(name.iter().cloned());
             }
             let Some(name) = name.map(|n| n.trim().to_string()) else {
                 continue;
             };
+            let alias = chain.iter().map(|n| n.trim()).find(|n| {
+                !n.eq_ignore_ascii_case(&name) && wanted.iter().any(|w| w.eq_ignore_ascii_case(n))
+            });
+            if let Some(alias) = alias
+                && let Some(set) = parse_set(&t, alias)
+            {
+                self.sets.entry(alias.to_ascii_lowercase()).or_insert(set);
+            }
             if let Some(set) = parse_set(&t, &name) {
                 self.sets.entry(name.to_ascii_lowercase()).or_insert(set);
             }
@@ -328,7 +345,8 @@ impl ElectronicsLibrary {
             match Scene::parse(&bytes) {
                 Ok(dat) => {
                     let before = self.sets.len();
-                    self.add_sets(&dat);
+                    let wanted: Vec<String> = missing.iter().map(|n| n.to_string()).collect();
+                    self.add_sets_named(&dat, &wanted);
                     tracing::debug!(path, added = self.sets.len() - before, "sets read");
                 }
                 Err(e) => tracing::debug!("{path}: {e}"),
@@ -618,6 +636,35 @@ impl EquipmentTable {
         }
     }
 
+    /// The snorkel head's warning receiver a boat gets with its snorkel on `date`
+    /// (`YYYYMMDD`): the latest `[EQUIP5]` item available by then whose set for this boat
+    /// works on the snorkel (`warning::on_snorkel`: the packs' FuMB 37 sets, from October
+    /// 1944). Stock's tables have none.
+    pub fn snorkel_receiver(&self, boat: Boat, date: u32) -> Option<&str> {
+        let now = ((date / 10_000) as i32, date / 100 % 100);
+        self.items
+            .iter()
+            .filter(|i| i.category == Category::Warning && date > 0 && i.available <= now)
+            .filter_map(|i| Some((i.available, i.name_for(boat)?)))
+            .filter(|(_, n)| super::warning::on_snorkel(n))
+            .max_by_key(|(when, _)| *when)
+            .map(|(_, n)| n)
+    }
+
+    /// The fixed forward radars a boat could carry on `date`: `[EQUIP4]` items available
+    /// by then, newest first, as set names for this boat.
+    pub fn radars_by_date(&self, boat: Boat, date: u32) -> Vec<&str> {
+        let now = ((date / 10_000) as i32, date / 100 % 100);
+        let mut v: Vec<((i32, u32), &str)> = self
+            .items
+            .iter()
+            .filter(|i| i.category == Category::Radar && (date == 0 || i.available <= now))
+            .filter_map(|i| Some((i.available, i.name_for(boat)?)))
+            .collect();
+        v.sort_by_key(|(when, _)| std::cmp::Reverse(*when));
+        v.into_iter().map(|(_, n)| n).collect()
+    }
+
     /// The boat of a unit class name (`SSTypeVIIC`): the first version whose name, up to
     /// a `/`, the class names (`VIIC/41` shares the VIIC's class: the first wins).
     pub fn boat_of_class(&self, class: &str) -> Option<Boat> {
@@ -679,6 +726,7 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     let table = EquipmentTable::parse(&basic);
     let mut lib = ElectronicsLibrary::load(vfs);
     lib.resolve_missing(vfs, &table.names());
+    state.sensors.warning.date = date;
     state.sensors.radar.family = super::radar::RadarFamily::load(vfs);
     state.sensors.warning.family = super::warning::WarningFamily::load(vfs, &lib);
     let year = (date / 10_000) as i32;
@@ -700,6 +748,7 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
         };
         let names = table.resolve(&fit, boat);
         fit_unit(state, id, &lib, &names);
+        fit_with_tower(state, id, &lib, &table, boat);
     }
     state.sensors.electronics = Some(std::sync::Arc::new(lib));
     state.sensors.equipment = Some(std::sync::Arc::new(table));
@@ -724,7 +773,43 @@ pub fn refit(state: &mut SimState) {
         };
         let names = table.resolve(&fit, boat);
         fit_unit(state, id, &lib, &names);
+        fit_with_tower(state, id, &lib, &table, boat);
     }
+}
+
+/// What comes with the boat's tower and snorkel beside the bought sets: the snorkel
+/// head's warning receiver when the boat has a snorkel and its table offers one by the
+/// date ([`EquipmentTable::snorkel_receiver`]), and, where the data set keeps a fixed
+/// forward radar beside a rotating one (`Tuning::fixed_front_radar`), the newest fixed
+/// forward set of the boat's table by the date (not revolving, not all round).
+pub fn fit_with_tower(
+    state: &mut SimState,
+    id: UnitId,
+    lib: &ElectronicsLibrary,
+    table: &EquipmentTable,
+    boat: Boat,
+) {
+    let date = state.sensors.warning.date;
+    let snorkel = state
+        .snorkel_fitted(id)
+        .then(|| table.snorkel_receiver(boat, date))
+        .flatten()
+        .and_then(|n| lib.set(n))
+        .filter(|s| s.kind == SetKind::Warning)
+        .cloned();
+    state.sensors.warning.set_snorkel_receiver(id, snorkel);
+    let rotating = state.sensors.radar.radar(id).is_some_and(|s| s.revolving);
+    let front = (state.tuning.fixed_front_radar && rotating)
+        .then(|| {
+            table
+                .radars_by_date(boat, date)
+                .into_iter()
+                .filter_map(|n| lib.set(n))
+                .find(|s| s.kind == SetKind::Radar && !s.revolving && !s.all_round())
+                .cloned()
+        })
+        .flatten();
+    state.sensors.radar.set_front_radar(id, front);
 }
 
 /// Fits a unit with the named sets (unknown names fit nothing, logged); the radar is

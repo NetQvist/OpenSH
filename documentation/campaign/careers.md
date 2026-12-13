@@ -86,7 +86,7 @@ One mechanism for all three sets; each set offers what its data carries
 switch for these (`notes/formats/hsie-ini.md`: only `Val1`..`Val24`), so the strings decide:
 the grid-change answers 2920–2925 and the abandon lines 2905 / 4809 are in OAE and GWX, not
 stock; "U-Boat surrenders." (568) in all three; the tonnage replies 4838.. in the packs. The
-interface posts `PatrolRequest`s on the board (`BoardReader::request`; no buttons yet); the
+interface posts `PatrolRequest`s on the board (`BoardReader::request`: the radio man's menu and the dock prompt, `game/hud.md`; surrender has no button); the
 game's `CareerRun::request` carries them out. Rules from the register's OAE description
 (ADR 0020, `notes/content/mods/oae-behaviour.md`, S); shares *guesses* (`open-values.md`).
 

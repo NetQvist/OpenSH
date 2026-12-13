@@ -37,8 +37,12 @@ with Maintain turns the pop-up off for that kind); unticked, answering clears th
 saved answer (it asks again). "Reset default action" in the in-game options dialog (the
 main menu's OPTIONS while a mission runs, `GameOptions`; the layout's
 `Page Ingame Options`) wipes the saved answers of every kind at once and reaches the
-running game (`Spotting::set_defaults`). Not done: the OAE add-on's rule that repeat
-warship dialogs no longer drop compression (`notes/content/mods/oae-behaviour.md`); whether
+running game (`Spotting::set_defaults`). OAE's dialog rule (`Spotting::dialog_cap`,
+profile `[COMPRESSION RULES] DialogLaterCap=128`, `DialogResetHours=6`): only the first
+dialog drops compression to ×1; later ones within 6 game hours of it only cap it at ×128
+(the situation's own cap, `EnemyDetected`, already applied); an aircraft dialog always
+drops to ×1. The player's minimum (Shift+N in the packs, `simulation/attention.md`) keeps
+any dialog from dropping compression below it on the navigation map. Whether
 the original's dialog also opens for sound contacts or only for sightings, and whether it
 opens while submerged, is not known (OpenSH asks whenever the rules above allow it).
 Headless stills: `--spotting <kind>[:hover|:ticked]`. Tests: `spotting.rs` (gate, one box
@@ -54,7 +58,8 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   the answering needle at the crew's answer: `PlayerView.answered_telegraph`), rudder and
   the ordered rudder (`PlayerView.ordered_rudder`, the rudder dial's second needle), keel and ordered
   depth, periscope depth, crush depth (readout red at 90 %), battery (submarines), silent
-  running, the noise meter (`PlayerView.noise`), contacts, tubes (lamp: reloading → loading,
+  running, the noise meter (`PlayerView.noise`; hidden, also in the text overlay, under
+  the realism switch `NoNoiseMeter`, string 2355: `HudModel::noise_meter_hidden`), contacts, tubes (lamp: reloading → loading,
   loaded → ready, else empty; the torpedo name), the selected tube, own torpedoes running,
   the TDC (bearing relative to the bow, range, AOB, target speed, gyro and run time of the
   solution, depth, speed setting and speed, pistol, salvo, spread, auto-update, lock, the
@@ -106,8 +111,29 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   raise/lower snorkel (`Command::Snorkel`), knuckles (hard rudder), return to course,
   fire torpedo, the target-nearest orders (lock), the sound man's sweeps (a ping), the
   radio man's "Send weather report" (`GameOp::WeatherReport`: the radio log's line and the
-  weather here in the data's summary, `simulation/sensors.md` Weather); the others log
-  "Not available in OpenSH yet".
+  weather here in the data's summary, `simulation/sensors.md` Weather); the chief's report
+  dials (stock and OAE `CE Report dials`, a click on the dial carrying string 2819, 2821
+  or 2822: `GameOp::EngineerReport`, `EventLog::engineer_report`: fuel with the range, the
+  breathing air, the HP air); the radio man's requests (`GameOp::Request`, "Requests
+  from the radio room" below); the weapons officer's target and solution orders
+  (`GameOp::OfficerSolution`: lock and send his estimate; refused with a log line under
+  the realism switch `NoWeaponOfficerAssist`, string 2356); the others log "Not available
+  in OpenSH yet".
+- **Requests from the radio room** (`Game::patrol_request`): "Send contact report" (2906)
+  writes the radio page's line and, on a career patrol, posts
+  `PatrolRequest::ContactReport`; the button the packs label "Abandon U-boat!" / "Abandon
+  the boat!" (2905; stock's "Report contacts", OAE `&Report contacts`, GWX `&Abandon`)
+  posts `AbandonShip`; GWX's `&Request_New_grid` (2919) posts `NewGrid`. Each is posted
+  only where the set's `CareerSwitches` offers it (`campaign/careers.md`, "Requests and
+  outcomes at sea"); elsewhere the button logs "Not available" (stock's "Report contacts"
+  is the radio man's nearest-radio-contact report, not built). OAE has the grid strings
+  but no button or key for the request in its layout or keyboard file. Surrender has no
+  button in any set's layout (strings 566/568 are end-of-mission lines): not offered.
+- **Dock prompt**: docked at a port where a career patrol may end (`BoardReader::
+  take_dock_prompt`, once per docking), the game pauses under `Page final` with "Dock at:
+  <port>" (string 151): Continue mission (575) back to the game, Return to base (576)
+  posts `PatrolRequest::EndAtPort` (`Action::EndPatrolAtPort`) and resumes until the
+  patrol ends there.
 - **Stations and keys** (original defaults): F2 command room, F3 attack periscope, F4
   bridge, F5 navigation map, F6 attack map, F7 crew, F8 mission orders, F9 radio room, F10
   deck gun, F11 flak gun, F12 free camera, U UZO, O observation periscope, B binoculars, M
@@ -149,7 +175,10 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
 - **Pages** (`ui/hud.md` follow-ups): log lines without a role pass an empty role; the crew
   page (`Page barracks`) shows the crew model (`HudModel::crew`: compartments by the menu
   strings 245–256 with efficiency and one figure per man by grade, the boat line, date,
-  hull integrity and the cutaway by class: Type II/VII/IX/XXI), drawn with
+  hull integrity and the cutaway by class: Type II/VII/IX/XXI; where the layout has the
+  hull-integrity ring, GWX's paper mask item `0x…0406` with a ring cut out over the hull
+  text, the text takes the ring's colour: grey from 90 %, yellow from 60 %, red below,
+  mod-pack documentation, the shades *our choice*, `hud::pages::hull_ring_colour`), drawn with
   `Hud::draw_except` only for a boat without a crew model (then OpenSH's crew screen shows
   under it); `GameHud::tick` runs the slide-out panels every frame; the recognition page
   shows the original book (`recognition::load_book`) for the open class of our manual

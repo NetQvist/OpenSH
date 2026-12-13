@@ -907,7 +907,7 @@ impl Hud {
         if n > 0 {
             let level = ((1.0 - model.noise.clamp(0.0, 1.0)) * (n - 1) as f32).round() as usize;
             for (i, &s) in it.stealth.iter().enumerate() {
-                st.set_visible(s, i == level);
+                st.set_visible(s, i == level && !model.noise_meter_hidden);
             }
         }
         // Message log.
@@ -2304,6 +2304,7 @@ fn bind_layout(
             it.popups.push(id);
             for (c, cid, _) in find::children(tree, n) {
                 bind_menu_button(tree, page, c, cid, hot, &mut it.hidden);
+                bind_supply_report(tree, c, cid, hot);
             }
         }
     }
@@ -2529,6 +2530,29 @@ fn is_under(tree: &crate::tree::UiTree, mut n: NodeIndex, ancestor: NodeIndex) -
         n = p;
     }
     false
+}
+
+/// The chief engineer's supply questions (*data*: his menu strings 2819 "Fuel Level", 2821
+/// "CO2 Level", 2822 "Compressed Air Level"): the report row's dials carry them as
+/// tooltips (stock and OAE `CE Report dials`); a click on one is the order of that name.
+const SUPPLY_REPORTS: [(u32, &str); 3] = [
+    (2819, "Fuel Level"),
+    (2821, "CO2 Level"),
+    (2822, "Compressed Air Level"),
+];
+
+/// Binds an order row's item with a [`SUPPLY_REPORTS`] tooltip as that order.
+fn bind_supply_report(
+    tree: &crate::tree::UiTree,
+    n: NodeIndex,
+    id: ItemId,
+    hot: &mut HashMap<ItemId, Hot>,
+) {
+    let tip = tree.layout.items[n].tooltip_text;
+    if let Some((_, order)) = SUPPLY_REPORTS.iter().find(|(t, _)| Some(*t) == tip) {
+        hot.entry(id)
+            .or_insert_with(|| Hot::Order((*order).to_string()));
+    }
 }
 
 /// A button of an officer's category row or of an order row: `&>X` opens the order row

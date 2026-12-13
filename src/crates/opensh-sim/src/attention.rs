@@ -71,6 +71,11 @@ pub enum AttentionReason {
         /// The new status.
         status: crate::mission::script::MissionStatus,
     },
+    /// Fog set in or lifted (only with a data set's [`AttentionCaps::fog_change`]).
+    FogChanged {
+        /// Fog now (else it lifted).
+        fog: bool,
+    },
 }
 
 /// Largest compression while an enemy is detected. *Data* (Likely): OAE/GWX `Main.cfg`
@@ -128,6 +133,7 @@ impl AttentionReason {
             Self::MissionMessage { critical: false } | Self::MissionStatus { .. } => {
                 caps.radio_report
             }
+            Self::FogChanged { .. } => caps.fog_change.unwrap_or(u32::MAX),
         }
         .max(1)
     }
@@ -179,7 +185,10 @@ pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
             {
                 Some(AttentionReason::EnemyContact { target })
             }
-            SimEventKind::AircraftAttacking { aircraft, target } if target == player => {
+            SimEventKind::AircraftAttacking { aircraft, target }
+            | SimEventKind::HomingTorpedoDropped { aircraft, target }
+                if target == player =>
+            {
                 Some(AttentionReason::EnemyContact { target: aircraft })
             }
             SimEventKind::Damaged { unit, .. } if unit == player => Some(AttentionReason::Damaged),
@@ -222,6 +231,13 @@ pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
             }
             SimEventKind::MissionStatusChanged { status } if status != MissionStatus::BoatLost => {
                 Some(AttentionReason::MissionStatus { status })
+            }
+            SimEventKind::FogChanged { fog }
+                if state.tuning.attention.fog_change.is_some()
+                    && (!state.tuning.attention.fog_change_near_surface
+                        || crate::mission::script::can_listen(state, Some(player))) =>
+            {
+                Some(AttentionReason::FogChanged { fog })
             }
             _ => None,
         };

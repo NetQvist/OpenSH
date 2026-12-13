@@ -224,10 +224,14 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
         let crush = p
             .crush_depth
             .map_or(String::new(), |c| format!("  crush {c:.0} m"));
+        // The realism switch `NoNoiseMeter` hides the meter here too.
+        let noise = if p.realism.no_noise_meter {
+            String::new()
+        } else {
+            format!("Noise {} {:.0}%", noise_meter(p.noise), p.noise * 100.0)
+        };
         lines.push(format!(
-            "Noise {} {:.0}%{}  Battery {:.0}%{crush}",
-            noise_meter(p.noise),
-            p.noise * 100.0,
+            "{noise}{}  Battery {:.0}%{crush}",
             if p.silent_running {
                 "  SILENT RUNNING"
             } else {

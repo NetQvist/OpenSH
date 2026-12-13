@@ -511,6 +511,8 @@ pub struct HudModel {
     pub silent_running: bool,
     /// Radiated noise / detectability 0..1 (stealth meter; 1 = loudest).
     pub noise: f32,
+    /// The noise meter is hidden (the realism switch `NoNoiseMeter`).
+    pub noise_meter_hidden: bool,
     /// Visibility in metres for the mods' visibility report (`Fog_*` levels in the stealth
     /// meter's place); `None` shows "no fog".
     pub visibility: Option<f32>,
@@ -607,6 +609,7 @@ impl Default for HudModel {
             co2: None,
             silent_running: false,
             noise: 0.0,
+            noise_meter_hidden: false,
             visibility: None,
             contacts: 0,
             tubes: Vec::new(),

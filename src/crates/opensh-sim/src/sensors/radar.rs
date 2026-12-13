@@ -187,6 +187,11 @@ pub struct RadarView {
 #[derive(Debug, Clone, Default)]
 struct Row {
     set: Option<ElectronicSet>,
+    /// A fixed forward set kept beside a rotating one (`Tuning::fixed_front_radar`); it
+    /// shares the switch and the contacts, sweeping its own window.
+    front: Option<ElectronicSet>,
+    front_phase: f64,
+    front_beam: f64,
     on: bool,
     working: bool,
     mode: RadarMode,
@@ -220,6 +225,20 @@ impl RadarState {
                 ..Row::default()
             };
         }
+    }
+
+    /// Fits (or removes) the fixed forward set kept beside a unit's rotating radar
+    /// (`Tuning::fixed_front_radar`).
+    pub fn set_front_radar(&mut self, id: UnitId, set: Option<ElectronicSet>) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.front = set;
+            r.front_phase = 0.0;
+        }
+    }
+
+    /// The fixed forward set beside a unit's rotating radar, if any.
+    pub fn front_radar(&self, id: UnitId) -> Option<&ElectronicSet> {
+        self.rows.get(id.index())?.front.as_ref()
     }
 
     /// A unit's radar set.
@@ -498,51 +517,31 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         };
         row.beam = beam;
         let focus = matches!(row.mode, RadarMode::Focus { .. });
-        let half_beam = 0.5 * set.beam.max(1e-3);
-        let body = state.bodies[i];
-        let mut echoes: Vec<(UnitId, DVec3, DVec3)> = Vec::new();
-        for t in state.ids() {
-            if t == id {
-                continue;
-            }
-            let ti = &state.units[t.index()];
-            if !ti.alive || ti.kind == UnitKind::Torpedo {
-                continue;
-            }
-            let tb = &state.bodies[t.index()];
-            let d = tb.position - body.position;
-            let range = d.x.hypot(d.z);
-            if range > set.max_range * family.range_factor {
-                continue;
-            }
-            let rel = angle_diff(d.x.atan2(-d.z), body.heading).rem_euclid(std::f64::consts::TAU);
-            if !set.covers(rel) {
-                continue;
-            }
-            let in_beam = if focus {
-                dwell && angle_diff(rel, beam).abs() <= half_beam
+        // A fixed forward set beside it sweeps its own window at its own period.
+        let front = row.front.clone().map(|f| {
+            let period = if f.sweep_period > 0.0 {
+                f.sweep_period
             } else {
-                swept(previous, beam, rel, half_beam)
+                DEFAULT_SWEEP
             };
-            if !in_beam {
-                continue;
-            }
-            let Some((area, height)) = echo(state, t, body.position, family.aspect) else {
-                continue;
-            };
-            let reach = (radar_range(&set, &family, area, clutter, hp) * waves)
-                .min(radar_horizon(aerial, height));
-            if range > reach {
-                continue;
-            }
-            let draw = crate::damage::unit_random(
-                state.seed,
-                tick,
-                t,
-                0x5241_4441_0000_0000 ^ u64::from(id.0),
-            );
-            if draw < set.prob_in_beam.clamp(0.0, 1.0) {
-                echoes.push((t, tb.position, tb.forward() * tb.speed));
+            let before = row.front_beam;
+            row.front_phase = (row.front_phase + DT / period).rem_euclid(1.0);
+            row.front_beam = beam_at(&f, row.front_phase);
+            (f, before, row.front_beam)
+        });
+        let body = state.bodies[i];
+        let look = Look {
+            aerial,
+            hp,
+            clutter,
+            waves,
+        };
+        let mut echoes = scan(state, id, &set, (previous, beam), dwell, focus, &look);
+        if let Some((f, before, now)) = front {
+            for e in scan(state, id, &f, (before, now), false, false, &look) {
+                if !echoes.iter().any(|x| x.0 == e.0) {
+                    echoes.push(e);
+                }
             }
         }
         let row = &mut state.sensors.radar.rows[i];
@@ -587,6 +586,79 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 && (tick.0.saturating_sub(k.last_echo.0)) as f64 * DT <= decay
         });
     }
+}
+
+/// What a radar scan needs of its boat this tick.
+struct Look {
+    aerial: f64,
+    hp: f64,
+    clutter: f64,
+    waves: f64,
+}
+
+/// The echoes one set of `id` gets this tick: targets in its window, passed by the beam
+/// (`beams`: before and now; in focus mode only on a `dwell` tick, when it looks) and
+/// in reach, each seen with the set's chance (target, position, velocity).
+fn scan(
+    state: &SimState,
+    id: UnitId,
+    set: &ElectronicSet,
+    beams: (f64, f64),
+    dwell: bool,
+    focus: bool,
+    look: &Look,
+) -> Vec<(UnitId, DVec3, DVec3)> {
+    let family = state.sensors.radar.family;
+    let tick = state.tick;
+    let (previous, beam) = beams;
+    let half_beam = 0.5 * set.beam.max(1e-3);
+    let body = state.bodies[id.index()];
+    let mut echoes: Vec<(UnitId, DVec3, DVec3)> = Vec::new();
+    for t in state.ids() {
+        if t == id {
+            continue;
+        }
+        let ti = &state.units[t.index()];
+        if !ti.alive || ti.kind == UnitKind::Torpedo {
+            continue;
+        }
+        let tb = &state.bodies[t.index()];
+        let d = tb.position - body.position;
+        let range = d.x.hypot(d.z);
+        if range > set.max_range * family.range_factor {
+            continue;
+        }
+        let rel = angle_diff(d.x.atan2(-d.z), body.heading).rem_euclid(std::f64::consts::TAU);
+        if !set.covers(rel) {
+            continue;
+        }
+        let in_beam = if focus {
+            dwell && angle_diff(rel, beam).abs() <= half_beam
+        } else {
+            swept(previous, beam, rel, half_beam)
+        };
+        if !in_beam {
+            continue;
+        }
+        let Some((area, height)) = echo(state, t, body.position, family.aspect) else {
+            continue;
+        };
+        let reach = (radar_range(set, &family, area, look.clutter, look.hp) * look.waves)
+            .min(radar_horizon(look.aerial, height));
+        if range > reach {
+            continue;
+        }
+        let draw = crate::damage::unit_random(
+            state.seed,
+            tick,
+            t,
+            0x5241_4441_0000_0000 ^ u64::from(id.0),
+        );
+        if draw < set.prob_in_beam.clamp(0.0, 1.0) {
+            echoes.push((t, tb.position, tb.forward() * tb.speed));
+        }
+    }
+    echoes
 }
 
 /// The radar of a unit for the HUD and the map.

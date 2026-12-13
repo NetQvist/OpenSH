@@ -246,6 +246,71 @@ fn tubes_by_name(model: &Model) -> Vec<TubeDoorNames> {
     tubes.into_iter().map(|(_, t)| t).collect()
 }
 
+/// How far from a shutter vertex the hull's skin is looked for (m), and how closely its
+/// normal must face the same way (cosine): the opening's side walls face across.
+const SKIN_REACH: f32 = 0.5;
+const SKIN_FACING: f32 = 0.7;
+
+/// Gives every shutter vertex the normal of the hull's skin where it lies, so a shut door
+/// shades like the hull round it instead of as a flat plate. The data's shutter is a flat
+/// panel whose normals differ from the curved skin's by up to about 10°, which reads as a
+/// raised plate under a low light. Vertices with no skin near keep theirs. Returns how many
+/// vertices changed.
+pub fn shade_shutters_as_hull(model: &mut Model, doors: &[TubeDoor]) -> usize {
+    let shutters: Vec<usize> = doors
+        .iter()
+        .flat_map(|d| d.leaves.iter())
+        .filter(|l| l.part == DoorPart::Shutter)
+        .map(|l| l.node)
+        .collect();
+    let doorish: Vec<usize> = doors
+        .iter()
+        .flat_map(|d| d.leaves.iter().map(|l| l.node))
+        .collect();
+    let under = |model: &Model, node: usize, of: &[usize]| {
+        of.iter()
+            .any(|&n| node == n || model.is_descendant(node, n))
+    };
+    // The skin: every vertex of the parts that are not doors, in model space.
+    let mut skin: Vec<(Vec3, Vec3)> = Vec::new();
+    for p in model
+        .parts
+        .iter()
+        .filter(|p| !under(model, p.node, &doorish))
+    {
+        let m = p.transform;
+        for (v, n) in p.mesh.positions.iter().zip(&p.mesh.normals) {
+            skin.push((
+                m.transform_point3(*v),
+                m.transform_vector3(*n).normalize_or_zero(),
+            ));
+        }
+    }
+    let mut changed = 0;
+    let targets: Vec<usize> = (0..model.parts.len())
+        .filter(|&i| under(model, model.parts[i].node, &shutters))
+        .collect();
+    for i in targets {
+        let part = &mut model.parts[i];
+        let m = part.transform;
+        let inverse = m.inverse();
+        let mesh = std::sync::Arc::make_mut(&mut part.mesh);
+        for (v, n) in mesh.positions.iter().zip(mesh.normals.iter_mut()) {
+            let at = m.transform_point3(*v);
+            let own = m.transform_vector3(*n).normalize_or_zero();
+            let near = skin
+                .iter()
+                .filter(|(p, sn)| sn.dot(own) > SKIN_FACING && p.distance(at) < SKIN_REACH)
+                .min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)));
+            if let Some((_, sn)) = near {
+                *n = inverse.transform_vector3(*sn).normalize_or(*n);
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
 /// The tube doors of `model` (built from `dat_path`) with their tracks: from the `.sim`
 /// list `system`, else from the node names. A tube whose door nodes are missing or have no
 /// track is left out (logged).

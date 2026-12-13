@@ -746,6 +746,8 @@ pub struct BoardReader {
     revision: u64,
     radio_seen: usize,
     end_seen: bool,
+    /// The port the dock prompt was last shown for.
+    port_seen: Option<String>,
 }
 
 impl BoardReader {
@@ -756,6 +758,7 @@ impl BoardReader {
             revision: u64::MAX,
             radio_seen: 0,
             end_seen: false,
+            port_seen: None,
         }
     }
 
@@ -787,6 +790,22 @@ impl BoardReader {
     /// The port the boat is docked at, where the patrol may end.
     pub fn port(&self) -> Option<String> {
         self.board.lock().ok().and_then(|b| b.port.clone())
+    }
+
+    /// The port to show the dock prompt for: once each time the boat docks at a port where
+    /// the patrol may end.
+    pub fn take_dock_prompt(&mut self) -> Option<String> {
+        let port = self.port();
+        if port == self.port_seen {
+            return None;
+        }
+        self.port_seen = port.clone();
+        port
+    }
+
+    /// The requests and outcomes this data set offers.
+    pub fn switches(&self) -> CareerSwitches {
+        self.board.lock().map(|b| b.switches).unwrap_or_default()
     }
 
     /// The patrol grid square (marked on the navigation map).

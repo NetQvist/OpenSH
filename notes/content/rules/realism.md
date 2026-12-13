@@ -23,7 +23,7 @@ targets"; five 0/1 flags in that order). Booleans are lower-case `true`/`false`.
 | 4 | `LimitedFuel` | 6 | - | - | x | x | fuel is finite (OpenSH: the diesels burn by the boat's range table) |
 | 5 | `RealisticVulnerability` | 5 | - | - | x | x | damage model at full severity |
 | 6 | `RealisticRepairTime` | 8 | - | x | x | x | repair times at historical length; the owner (2026-12-12): it halves the repair speed (OpenSH: `Tuning::realistic_repair_factor` 2) |
-| 7 | `RealisticShipSinkingTime` | 2 | - | - | - | x | ships take realistic time to sink |
+| 7 | `RealisticShipSinkingTime` | 2 | - | - | - | x | ships take realistic time to sink (string 2346: the sinking time "is increased"; OpenSH: ship flooding 3 times slower, *guess*, `documentation/simulation/damage.md`) |
 | 8 | `ManualTargetingSystem` | 15 | - | - | x | x | the player enters every target-data value (manual: "each step manual" on the highest difficulty) |
 | 9 | `NoMapUpdate` (No map contact update) | 12 | - | - | - | x | map shows no automatic contact updates |
 | 10 | `RealisticSensors` | 6 | - | x | x | x | detection with weather/noise effects (`sensors.md`); OpenSH: off, the player's own sensors ignore weather, sea and own speed (`documentation/simulation/sensor-factors.md`, our reading) |
@@ -32,8 +32,8 @@ targets"; five 0/1 flags in that order). Booleans are lower-case `true`/`false`.
 | 13 | `NoEventCamera` | 3 | - | - | x | x | event camera disabled |
 | 14 | `NoExternalView` | 8 | - | - | - | x | no free/external camera |
 | 15 | `NoStabilizeView` | 5 | - | - | - | x | no view stabilisation |
-| 16 | `NoNoiseMeter` | 2 | - | - | - | x | noise meter hidden |
-| 17 | `NoWeaponOfficerAssist` | 6 | - | - | x | x | weapon officer does not help |
+| 16 | `NoNoiseMeter` | 2 | - | - | - | x | noise meter hidden (string 2355; OpenSH: the HUD's stealth meter hidden) |
+| 17 | `NoWeaponOfficerAssist` | 6 | - | - | x | x | weapon officer does not help (string 2356: no target identification or torpedo solution by him; OpenSH: his target and solution orders refused) |
 
 Counts: Easy 0 options (0 %), Normal 5 (29 %), Hard 12 (71 %), Realistic 17 (100 %). The 17
 weights sum to exactly 100 in all three sets.

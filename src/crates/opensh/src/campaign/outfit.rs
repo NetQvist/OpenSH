@@ -8,7 +8,7 @@
 //! default load in the boat's torpedo fit before the boat is built ([`apply_load`]), and
 //! the crew is the career's men ([`career_crew`]: fresh, the wounded back at work).
 
-use opensh_campaign::barracks::Crewman;
+use opensh_campaign::barracks::{Crewman, Group, Medal};
 use opensh_campaign::career::{Career, CareerData};
 use opensh_campaign::refit::{BoatFit, Slot};
 use opensh_sim::crew::Crew;
@@ -16,6 +16,7 @@ use opensh_sim::crew::data::{BoatLayout, CrewRules};
 use opensh_sim::sensors::acoustic::AcousticSet;
 use opensh_sim::sensors::library::{self, Category, ElectronicsFit, EquipmentTable};
 use opensh_sim::state::ClassParams;
+use opensh_sim::tuning::FatigueImmunity;
 use opensh_sim::weapons::load::SubmarineFit;
 use opensh_sim::{SimState, UnitClass, UnitId};
 use opensh_vfs::Vfs;
@@ -139,8 +140,14 @@ pub fn apply_load(fit: &mut SubmarineFit, classes: &[UnitClass], load: &[(usize,
 
 /// The career's men as the boat's crew: the data's rank rules and the boat type's layout;
 /// every man rested (fatigue at his rank's floor; the owner, 2026-12-13: fatigue resets in
-/// port), the wounded back at work.
-pub fn career_crew(basic: &opensh_formats::ini::Ini, class: &str, men: &[Crewman]) -> Crew {
+/// port), the wounded back at work; holders of the German Cross immune to fatigue where the
+/// data set's `immunity` says so.
+pub fn career_crew(
+    basic: &opensh_formats::ini::Ini,
+    class: &str,
+    men: &[Crewman],
+    immunity: Option<FatigueImmunity>,
+) -> Crew {
     let rules = CrewRules::from_ini(basic);
     let layout = BoatLayout::for_class(basic, class);
     let roster = men
@@ -148,6 +155,10 @@ pub fn career_crew(basic: &opensh_formats::ini::Ini, class: &str, men: &[Crewman
         .map(|m| {
             let mut e = m.roster_entry(&rules);
             e.member.health = opensh_sim::crew::Health::Healthy;
+            e.member.fatigue_immune = immunity.is_some_and(|i| {
+                m.medals.contains(&Medal::GermanCross)
+                    && (!i.officers_only || m.group() == Group::Officer)
+            });
             e
         })
         .collect();
@@ -196,7 +207,8 @@ pub fn equip_player(vfs: &Vfs, data: &CareerData, state: &mut SimState, outfit: 
     }
     if !outfit.men.is_empty() {
         let class = state.class_of(player).name.clone();
-        let crew = career_crew(&data.basic, &class, &outfit.men);
+        let immunity = state.tuning.crew.fatigue_immunity;
+        let crew = career_crew(&data.basic, &class, &outfit.men, immunity);
         state.crew.assign(player, crew);
     }
     let _ = vfs;

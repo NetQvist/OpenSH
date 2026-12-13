@@ -29,6 +29,10 @@ pub struct AttentionCaps {
     /// A mission message arrives or the mission is accomplished or failed (`Main.cfg`
     /// `RadioReport`).
     pub radio_report: u32,
+    /// Fog starting or ending (`None`: no attention, stock; the packs: ×16).
+    pub fog_change: Option<u32>,
+    /// [`Self::fog_change`] only at periscope depth or shallower (OAE).
+    pub fog_change_near_surface: bool,
 }
 
 impl Default for AttentionCaps {
@@ -41,6 +45,8 @@ impl Default for AttentionCaps {
             sunk: attention::SUNK,
             order_completed: attention::ORDER_COMPLETED,
             radio_report: attention::RADIO_REPORT,
+            fog_change: None,
+            fog_change_near_surface: false,
         }
     }
 }
@@ -114,6 +120,41 @@ pub struct StormReload {
     pub wind: f64,
     /// Keel depth (m) below which the reload goes on in that wind.
     pub depth: f64,
+}
+
+/// Torpedoes moved in from the deck containers under the packs' rules (both packs' manuals:
+/// not in bad weather, only at slow speed, no diving while the work runs, and an alarm
+/// costs 4–13 minutes to secure the deck). The weather limit is the boat's own deck-work
+/// limit (`weapons::stores::deck_work_allowed`). Stock: none of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExternalReload {
+    /// The work runs only at Ahead Slow or slower (telegraph).
+    pub slow_only: bool,
+    /// Seconds the crew needs to secure the deck after an alarm interrupts the work
+    /// (shortest, longest; drawn uniformly).
+    pub secure: (f64, f64),
+}
+
+impl ExternalReload {
+    /// The securing time for a draw `u` in 0..1.
+    pub fn secure_time(&self, u: f64) -> f64 {
+        let (lo, hi) = self.secure;
+        (lo + u.clamp(0.0, 1.0) * (hi - lo).max(0.0)).max(0.0)
+    }
+}
+
+/// Homing torpedoes dropped by aircraft (OAE's executable patch: from 1 July 1943 an
+/// aircraft that drops charges on a dived boat also drops one; it searches about 10 game
+/// minutes, finds slow boats less often, and a hit costs 75 % of the boat's hit points).
+/// Stock: none (`air`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AirHoming {
+    /// First day (`YYYYMMDD`).
+    pub from: u32,
+    /// How long it searches (s).
+    pub search: f64,
+    /// Share of the boat's hull hit points a hit costs.
+    pub hull_share: f64,
 }
 
 /// Water seeping into a boat rigged for silent running deep down, while its pumps are off
@@ -213,6 +254,23 @@ pub struct BadWeatherLimit {
     pub storm_intervals: u32,
 }
 
+/// Who stops tiring once decorated (the packs: holders of the German Cross; stock: none).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FatigueImmunity {
+    /// Only officers (OAE); else every man (GWX).
+    pub officers_only: bool,
+}
+
+/// Crew rules a data set may tune (`crew`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CrewTuning {
+    /// Men in an idle engine room rest as in the quarters (GWX; stock: false).
+    pub idle_engines_rest: bool,
+    /// Men immune to fatigue by decoration, applied when a career crew is built
+    /// (`crew::CrewMember::fatigue_immune`; `None`: nobody, stock).
+    pub fatigue_immunity: Option<FatigueImmunity>,
+}
+
 /// Everything a data set may tune (module docs). `Default` is stock.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tuning {
@@ -260,12 +318,34 @@ pub struct Tuning {
     /// A surfaced boat refuses to dive while a torpedo comes in from a deck container
     /// (`physics::refuse_dives`; the packs, the owner 2026-12-13; stock: false).
     pub dive_waits_for_transfer: bool,
+    /// Deck-container reloads limited by speed and interrupted by an alarm (`None`:
+    /// stock, `weapons`).
+    pub external_reload: Option<ExternalReload>,
+    /// Least water under the keel a crash dive leaves (m; OAE's tuning file, `Minimum
+    /// depth under keel crash dive`): in shallow water the crash dive levels off at the
+    /// floor − periscope depth − this, and with less water than that it is refused
+    /// (`physics`; `None`: stock, no correction).
+    pub crash_dive_keel: Option<f64>,
+    /// Rigged for silent running below the seepage depth, the ordered depth follows the
+    /// boat down as she grows heavier (OAE; stock false: the crew pumps once she sinks
+    /// past it, `physics`).
+    pub silent_depth_creep: bool,
+    /// A near depth charge pushes the boat this many metres off her depth at full jolt
+    /// (`asw::jolt_boats`; GWX; 0: stock, the lurch only).
+    pub charge_push: f64,
+    /// Aircraft drop homing torpedoes (`None`: stock, `air`).
+    pub air_homing: Option<AirHoming>,
+    /// A tower fitted with a rotating radar keeps the fixed forward set of the boat's
+    /// table beside it (OAE; stock false, `sensors::library::fit_unit`).
+    pub fixed_front_radar: bool,
     /// The data set's extra sensor factors: the enemy's sensors by year, near the surface,
     /// shallow water, thermal layers, moonlight (`sensors::factors`; stock: none).
     pub sensor_factors: crate::sensors::factors::SensorFactors,
     /// A radar switched off by high waves comes back on when they pass (the packs; stock:
     /// it stays off until ordered on again, `sensors::radar`).
     pub radar_resumes_after_waves: bool,
+    /// Crew rules (fatigue).
+    pub crew: CrewTuning,
 }
 
 impl Default for Tuning {
@@ -289,8 +369,15 @@ impl Default for Tuning {
             boat_collision_factor: 1.0,
             air: crate::supplies::AirModel::default(),
             dive_waits_for_transfer: false,
+            external_reload: None,
+            crash_dive_keel: None,
+            silent_depth_creep: false,
+            charge_push: 0.0,
+            air_homing: None,
+            fixed_front_radar: false,
             sensor_factors: crate::sensors::factors::SensorFactors::default(),
             radar_resumes_after_waves: false,
+            crew: CrewTuning::default(),
         }
     }
 }

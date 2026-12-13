@@ -234,6 +234,7 @@ impl Persist for Launcher {
         self.aft_reload_seconds.save(s, &k("aft_reload_seconds"));
         self.transfer_seconds.save(s, &k("transfer_seconds"));
         save_option(s, &k("transfer"), &self.transfer);
+        self.securing.save(s, &k("securing"));
         self.next_order.save(s, &k("next_order"));
         self.slots.save(s, &k("slots"));
         self.auto_loading.save(s, &k("auto_loading"));
@@ -257,6 +258,10 @@ impl Persist for Launcher {
             left: 0.0,
             outward: false,
         })?;
+        // Saves before the deck-securing rule have no key: nothing to secure.
+        if s.get(&k("securing")).is_some() {
+            self.securing.load(s, &k("securing"))?;
+        }
         self.next_order.load(s, &k("next_order"))?;
         self.slots.load(s, &k("slots"))?;
         self.auto_loading.load(s, &k("auto_loading"))?;

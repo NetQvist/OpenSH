@@ -13,6 +13,7 @@
 
 pub mod data;
 pub mod flight;
+pub mod homing;
 mod save;
 
 use std::sync::Arc;
@@ -241,6 +242,8 @@ pub struct AirState {
     pub date: u32,
     /// Air bases of the scenario (side, position), set by the mission loader.
     pub bases: Vec<(Side, DVec3)>,
+    /// Homing torpedoes in the water (`homing`).
+    homing: Vec<homing::HomingRun>,
 }
 
 impl AirState {
@@ -297,6 +300,11 @@ impl AirState {
             .get(id.index())
             .filter(|r| r.aircraft)
             .map_or(1.0, |r| (1.0 - r.damage / r.hit_points).clamp(0.0, 1.0))
+    }
+
+    /// The homing torpedoes in the water (`homing`).
+    pub fn homing_runs(&self) -> &[homing::HomingRun] {
+        &self.homing
     }
 
     /// The stores falling through the air.
@@ -561,6 +569,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
     }
     drop_stores(state, events);
+    homing::update(state, events);
 }
 
 /// Base and fuel at the first tick.
@@ -1010,6 +1019,11 @@ fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let r = &mut state.air.rows[i];
     let position = body.position + right * r.run.cross_error;
     let velocity = fwd * body.speed + DVec3::Y * body.vertical_speed;
+    // The first stick of depth charges of an aircraft brings a homing torpedo along
+    // where the data set has them (`homing`).
+    let homing = (r.run.released == 1 && r.attacks == 0 && !store.contact_fuse)
+        .then_some(r.target)
+        .flatten();
     if r.run.released >= r.run.stick || r.stores.is_empty() {
         r.phase = AttackPhase::Breakaway;
         r.attacks += 1;
@@ -1027,6 +1041,9 @@ fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
         velocity,
         params: store,
     });
+    if let Some(t) = homing {
+        homing::drop(state, id, t, impact, events);
+    }
 }
 
 /// Moves the falling stores; on the water they strike a hull or enter the sea.

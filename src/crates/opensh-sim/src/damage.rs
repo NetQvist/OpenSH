@@ -2295,6 +2295,11 @@ fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let keel = keel_of(&state.damage.rows[i], &state.bodies[i]);
     let keel_loss = state.damage.keel.loss_due(id, state.tick);
     let sections = state.damage.keel.has_sections(id);
+    let pace = if state.realism.realistic_ship_sinking_time {
+        1.0 / ship::REALISTIC_SINKING_FACTOR
+    } else {
+        1.0
+    };
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
     let mode = match (hull.ship, row.flood.as_mut()) {
@@ -2302,7 +2307,7 @@ fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             if flood.holes.is_empty() && row.flooded.iter().all(|w| *w <= 0.0) {
                 return;
             }
-            flood.step(&m, &mut row.flooded);
+            flood.step_at(&m, &mut row.flooded, pace);
             let body = &mut state.bodies[i];
             body.position.y = -flood.sinkage;
             body.pitch = flood.trim;

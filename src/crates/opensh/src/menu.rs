@@ -458,6 +458,27 @@ impl FrontEnd {
         self.loading = None;
     }
 
+    /// The dock prompt of a career patrol (`Page final` with the "Dock at: <port>" line):
+    /// Continue back to the game, Return to base ends the patrol at the port
+    /// ([`Action::EndPatrolAtPort`](opensh_ui::screens::Action::EndPatrolAtPort)).
+    pub fn dock_prompt(&mut self, model: DebriefModel, port: &str) {
+        let line = self
+            .ui
+            .strings
+            .get(opensh_campaign::world::text_ids::DOCK_AT)
+            .unwrap_or("Dock at: %s")
+            .replacen("%s", port, 1);
+        let mut data = std::mem::take(&mut self.stack.data);
+        data.game_running = true;
+        data.mission_summary = None;
+        self.stack = ScreenStack::new(
+            &mut self.ui,
+            data,
+            Box::new(Debrief::dock_prompt(model, line)),
+        );
+        self.loading = None;
+    }
+
     /// After a career patrol: the patrol report (`Page_patrolHist`, the last patrol
     /// selected), whose Back opens the office (`Page career menu`, Back to the main menu).
     /// Without a save (no careers folder) the main menu.

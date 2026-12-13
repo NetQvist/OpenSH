@@ -1327,6 +1327,11 @@ impl Game {
                         text: text.clone(),
                     });
                     self.log.push(snap.tick, text);
+                    if c == P::SendContactReport
+                        && let Some(b) = self.board.as_ref()
+                    {
+                        b.request(crate::campaign::career::PatrolRequest::ContactReport);
+                    }
                 }
             }
             self.hud_dirty = true;
@@ -1407,6 +1412,31 @@ impl Game {
                     self.hud_dirty = true;
                 }
             }
+            GameOp::EngineerReport(ask) => {
+                if let Some(snap) = self.latest() {
+                    self.log.engineer_report(&snap, ask);
+                    self.hud_dirty = true;
+                }
+            }
+            GameOp::Request { request, order } => self.patrol_request(request, &order),
+            GameOp::OfficerSolution => {
+                let refused = self.latest().is_some_and(|s| {
+                    s.player
+                        .as_ref()
+                        .is_some_and(|p| p.realism.no_weapon_officer_assist)
+                });
+                if refused {
+                    if let Some(snap) = self.latest() {
+                        self.log.push(
+                            snap.tick,
+                            "Weapons officer: no assistance at this realism setting.".into(),
+                        );
+                    }
+                } else {
+                    self.attack_action(AttackAction::Lock);
+                    self.attack_action(AttackAction::Send);
+                }
+            }
             GameOp::MapTool(name) => match self.map.tool_named(&name) {
                 Some(out) => self.apply_map(out),
                 None => self.unavailable(&name),
@@ -1417,6 +1447,32 @@ impl Game {
             }
             GameOp::Unavailable(name) => self.unavailable(&name),
         }
+    }
+
+    /// A request from the radio man's menu: posted on the career board where the data set
+    /// offers it (`CareerSwitches`), else the menu entry is done as itself.
+    fn patrol_request(&mut self, request: crate::campaign::career::PatrolRequest, order: &str) {
+        use crate::campaign::career::PatrolRequest as R;
+        if request == R::ContactReport {
+            // The radio page's line, and the board's request on a career patrol.
+            self.apply_pages(vec![opensh_ui::hud::PageCommand::SendContactReport]);
+            return;
+        }
+        let offered = self.board.as_ref().is_some_and(|b| {
+            let s = b.switches();
+            match request {
+                R::NewGrid => s.grid_change,
+                R::AbandonShip => s.abandon_ship,
+                R::Surrender => s.surrender,
+                R::EndAtPort => b.port().is_some(),
+                R::ContactReport => true,
+            }
+        });
+        match self.board.as_ref() {
+            Some(b) if offered => b.request(request),
+            _ => self.unavailable(order),
+        }
+        self.hud_dirty = true;
     }
 
     /// Logs an order or button OpenSH does not carry out yet.
@@ -1473,9 +1529,16 @@ impl Game {
                 };
                 h.hud.show_spotting(&h.ui, kind);
                 self.dragging = false;
-                if self.compression > 1 {
-                    self.compression = 1;
-                    self.sim.send(SimControl::Compression(1));
+                // ×1, or the data set's dialog rule and the player's minimum.
+                let now = self.latest().map_or(0.0, |s| s.tick.seconds());
+                let rule = self.limits.dialog;
+                let mut cap = self.spotting.dialog_cap(kind, now, rule);
+                if let Some(m) = self.limits.active_minimum(self.compression) {
+                    cap = cap.max(m);
+                }
+                if self.compression > cap {
+                    self.compression = cap;
+                    self.sim.send(SimControl::Compression(cap));
                 }
                 self.hud_dirty = true;
             }
@@ -1679,6 +1742,22 @@ impl Game {
         }
         self.compression = next;
         self.sim.send(SimControl::Compression(self.compression));
+    }
+
+    /// The packs' minimum key (Shift+N): contacts no longer drop compression below the
+    /// data set's minimum (×128) while it runs at it or above (`CompressionLimits::minimum`).
+    fn toggle_minimum(&mut self) {
+        let Some(m) = self.limits.minimum else {
+            return;
+        };
+        let mut limits = self.limits;
+        limits.minimum_on = !limits.minimum_on;
+        self.set_limits(limits);
+        if let Some(snap) = self.latest() {
+            let state = if limits.minimum_on { "on" } else { "off" };
+            self.log
+                .push(snap.tick, format!("Time compression minimum x{m} {state}"));
+        }
     }
 
     /// Leaving the navigation map drops a compression above the 3D limit (×32) to it.
@@ -1967,6 +2046,7 @@ impl Game {
                 self.fire.next_speed(SPEED_SETTINGS);
                 self.sync_tdc();
             }
+            KeyCode::KeyN if self.shift && self.limits.minimum.is_some() => self.toggle_minimum(),
             KeyCode::NumpadAdd | KeyCode::Equal => self.set_compression(true),
             KeyCode::NumpadSubtract | KeyCode::Minus => self.set_compression(false),
             KeyCode::Backspace | KeyCode::Pause => {
@@ -3434,6 +3514,13 @@ impl Shell {
                     self.load_saved(&path);
                     Ok(())
                 }
+                UiAction::EndPatrolAtPort => {
+                    if let Some(b) = self.game.as_ref().and_then(|g| g.board.as_ref()) {
+                        b.request(crate::campaign::career::PatrolRequest::EndAtPort);
+                    }
+                    self.resume_game();
+                    Ok(())
+                }
                 UiAction::NotAvailable(name) => {
                     tracing::info!("menu: {name} is not available in OpenSH yet");
                     Ok(())
@@ -3664,6 +3751,18 @@ impl Shell {
                 // A mission whose boat was lost: its debriefing (Exit To Menu only).
                 if let Some(model) = game.lost_debrief() {
                     self.open_debrief(model)?;
+                    return Ok(());
+                }
+                // Docked at a port where a career patrol may end: the dock prompt.
+                if let Some(port) = game.board.as_mut().and_then(|b| b.take_dock_prompt()) {
+                    let model = game.mission_summary().unwrap_or_default();
+                    game.pause_for_menu();
+                    self.front()?.dock_prompt(model, &port);
+                    if let Some(s) = self.sound.as_mut() {
+                        s.enter_menu();
+                    }
+                    self.renderer.set_overlay(None);
+                    self.mode = Mode::Menu;
                     return Ok(());
                 }
                 // A career patrol back in base: the report, then the office.

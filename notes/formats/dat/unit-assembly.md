@@ -205,6 +205,9 @@ stem, "Frame and units" in [rendering.md](rendering.md)).
   caps), so the motion is the track's pose relative to its first key. The stock VIIC bow
   shutter's middle moves 0.41 m inward and 0.02 m forward; its cap's middle 0.30 m inward
   and 0.32 m forward.
+- **Shading.** The VIIC's shutter is a six-vertex panel with the hull's own material; its
+  stored normals differ from the hull skin's normals at the same points by up to about 10°
+  (the skin curves, the panel is near flat), so lit on its own it reads as a separate plate.
 - **Counts** (`opensh-assets` real-data test `real_doors`): every boat with a
   `wpn_SubTorpedoSys` has both nodes and both tracks for every listed tube, stock 8 boats,
   OAE 11, GWX 11 (XXI 6 bow tubes; II A/B/D 3; VIIB, VIIC, VIIF 4 + 1; IXB, IXB/4, IXC,

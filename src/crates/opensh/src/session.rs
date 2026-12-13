@@ -104,6 +104,7 @@ pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GamePr
     );
     crate::campaign::career::set_running_profile(profile.profile.id);
     crate::periscope::set_optics(crate::profile::read_optics(&vfs));
+    crate::events::set_report_rules(crate::profile::report_rules(&profile.settings));
     crate::station_eye::set_cameras(crate::station_eye::read_cameras(&vfs));
     Ok((vfs, profile))
 }

@@ -255,6 +255,9 @@ pub struct StoresView {
     pub auto_loading: bool,
     /// A torpedo moving between a deck container group and its room.
     pub transfer: Option<TransferView>,
+    /// Seconds the crew still needs to secure the deck after an alarm broke off a
+    /// transfer (the packs; 0: nothing to secure). The boat cannot dive meanwhile.
+    pub securing: f64,
 }
 
 impl TubeView {
@@ -389,6 +392,9 @@ struct Launcher {
     transfer_seconds: f64,
     /// Torpedo being moved between a deck container group and its room's reserve.
     transfer: Option<stores::Transfer>,
+    /// Seconds the crew still needs to secure the deck after an alarm broke off a
+    /// transfer (`tuning::ExternalReload`); the boat cannot dive meanwhile.
+    securing: f64,
     /// Next value of [`Tube::reload_order`].
     next_order: u64,
     /// Places of the stores (at least as many as loaded at the start).
@@ -518,6 +524,7 @@ impl WeaponsState {
             fore_extra: l.slots.fore_extra,
             auto_loading: l.auto_loading,
             transfer: l.transfer.as_ref().map(stores::Transfer::view),
+            securing: l.securing,
         }
     }
 
@@ -643,6 +650,7 @@ impl Launcher {
             aft_reload_seconds: seconds(fit.aft_reload_seconds),
             transfer_seconds: seconds(fit.transfer_seconds),
             transfer: None,
+            securing: 0.0,
             next_order: 0,
             slots,
             auto_loading: true,
@@ -773,6 +781,9 @@ pub enum TransferRefusal {
     Busy,
     /// An enemy is near ([`DECK_WORK_ENEMY_RANGE`]): nobody works on deck.
     EnemyNear,
+    /// Faster than Ahead Slow while the data set allows deck work only at slow speed
+    /// (`tuning::ExternalReload::slow_only`).
+    TooFast,
     /// No torpedo at the place dragged from.
     Empty,
     /// The tube dragged to is loaded or at work.
@@ -808,7 +819,7 @@ pub fn start_transfer(
     let Some(Some(l)) = state.weapons.launchers.get_mut(unit.index()) else {
         return Err(TransferRefusal::NoLauncher);
     };
-    if l.transfer.is_some() {
+    if l.transfer.is_some() || l.securing > 0.0 {
         return Err(TransferRefusal::Busy);
     }
     if l.deck(stern).iter().all(Option::is_none) {
@@ -833,6 +844,30 @@ pub fn start_transfer(
 
 /// Reload work (s) treated as finished (rounding of the per-tick steps).
 const RELOAD_EPSILON: f64 = 1e-9;
+
+/// An alarm breaks off a deck transfer under a data set's rules
+/// (`tuning::ExternalReload`): the torpedo goes back where it came from and the crew needs
+/// the drawn securing time before the boat may dive. Returns the seconds left to secure
+/// (`None`: no such rule, or nothing on deck to secure).
+pub(crate) fn interrupt_transfer(state: &mut SimState, unit: UnitId) -> Option<f64> {
+    let rule = state.tuning.external_reload?;
+    let draw = roll(state.seed ^ 0x5EC0_0000, state.tick.0, unit);
+    let l = state.weapons.launchers.get_mut(unit.index())?.as_mut()?;
+    if l.securing > 0.0 {
+        return Some(l.securing);
+    }
+    let tr = l.transfer.take()?;
+    let back = if tr.outward {
+        l.room(tr.stern)
+    } else {
+        l.deck(tr.stern)
+    };
+    if !stores::put_first_free(back, tr.kind) {
+        stores::put_first_free(l.room(tr.stern), tr.kind);
+    }
+    l.securing = rule.secure_time(draw).max(DT);
+    Some(l.securing)
+}
 
 /// Reload rate of a unit's bow and stern room: crew efficiency of the room
 /// (`crew::System::BowReload` / `SternReload`, 1.0 without a crew; 0 = no reload) × the
@@ -1253,10 +1288,23 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             [0.0; 2]
         };
         state.weapons.reload_rates[i] = rates;
-        let running = transfer_allowed(state, unit).is_ok() && state.units[i].alive;
+        let allowed = transfer_allowed(state, unit);
+        let running = allowed.is_ok() && state.units[i].alive;
+        // Under the packs' rules an enemy coming near is an alarm: the transfer is broken
+        // off and the deck secured (`interrupt_transfer`).
+        if allowed == Err(TransferRefusal::EnemyNear)
+            && state.weapons.launchers[i]
+                .as_ref()
+                .is_some_and(|l| l.transfer.is_some())
+        {
+            interrupt_transfer(state, unit);
+        }
         let Some(l) = state.weapons.launchers[i].as_mut() else {
             continue;
         };
+        if l.securing > 0.0 {
+            l.securing = (l.securing - DT).max(0.0);
+        }
         if running && let Some(tr) = l.transfer.as_mut() {
             tr.left -= DT;
             if tr.left <= RELOAD_EPSILON

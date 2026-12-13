@@ -12,6 +12,11 @@ Four knowledge stores — do not mix them:
 - Format knowledge lives only in `notes/formats/` (`format-analysis.md`); `documentation/`
   links to the note instead of repeating layouts.
 - Every note states provenance and confidence (`provenance.md`).
+- **`documentation/` describes the engine as it is now**: no dates, no "confirmed by",
+  no "the owner said", no history of how a value was reached. Who observed or confirmed
+  what, and when, belongs in `notes/` (cite the note's file if the reader needs the
+  evidence). Value-status tags that describe the engine today stay (*data*, *guess*,
+  *our choice*, *fitted*), and open values are tracked in `documentation/open-values.md`.
 - **Document everything important as you go**, not at the end: each finding (a format
   detail, a data quirk, a count that confirms or contradicts a note), decision, workaround
   or changed behaviour is written into the matching note/doc/instruction as soon as it is

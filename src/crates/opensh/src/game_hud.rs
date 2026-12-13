@@ -29,8 +29,9 @@ use opensh_ui::screens::Input;
 use opensh_ui::tree::{CanvasPolicy, Rect};
 use opensh_vfs::Vfs;
 
+use crate::campaign::career::PatrolRequest;
 use crate::controls::{Action, FireControl, FireSpec, HARD_RUDDER_DEG};
-use crate::events::EventLog;
+use crate::events::{EventLog, SupplyReport};
 use crate::session::{MS_TO_KNOTS, MissionInfo};
 use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick};
 use crate::view::{View, ViewMode};
@@ -399,6 +400,7 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     }
     m.silent_running = p.silent_running;
     m.noise = p.noise as f32;
+    m.noise_meter_hidden = p.realism.no_noise_meter;
     // The mods' visibility report (`Fog_*` levels): the mission's sea-level visibility, the
     // number the sensors and the renderer use (`opensh_core::visibility`, via the log).
     m.visibility = c.log.visibility().map(|v| v as f32);
@@ -667,6 +669,21 @@ pub enum GameOp {
     DepthUnderKeel,
     /// The radio man sends a weather report (string 2907, "Send weather report").
     WeatherReport,
+    /// The chief engineer reports a supply (his menu's "Fuel Level", "CO2 Level",
+    /// "Compressed Air Level", strings 2819, 2821, 2822).
+    EngineerReport(crate::events::SupplyReport),
+    /// A request to headquarters or an outcome of a career patrol (the radio man's menu);
+    /// `order` is the menu entry, done as itself where the set's switch does not offer
+    /// the request (stock's "Report contacts" on the button the packs relabel "Abandon").
+    Request {
+        /// What is asked.
+        request: crate::campaign::career::PatrolRequest,
+        /// The menu entry (layout name).
+        order: String,
+    },
+    /// The weapons officer picks a target and sends his solution to the TDC (refused with
+    /// the realism switch `NoWeaponOfficerAssist`).
+    OfficerSolution,
     /// A map tool button (layout name).
     MapTool(String),
     /// The torpedo speed setting (index).
@@ -709,6 +726,13 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
     let n = order.to_ascii_lowercase();
     let n = n.as_str();
     let order_op = |a| vec![HudOp::Order(a)];
+    let engineer = |r| vec![HudOp::Game(GameOp::EngineerReport(r))];
+    let request = |request| {
+        vec![HudOp::Game(GameOp::Request {
+            request,
+            order: order.to_string(),
+        })]
+    };
     let guns = crate::guns_ui::officer_order(n);
     if !guns.is_empty() {
         return guns
@@ -726,7 +750,22 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
         "no return to course" => vec![HudOp::Game(GameOp::ReturnToCourse)],
         _ if n.contains("keel") => vec![HudOp::Game(GameOp::DepthUnderKeel)],
         "send weather report" => vec![HudOp::Game(GameOp::WeatherReport)],
+        "fuel level" => engineer(SupplyReport::Fuel),
+        "co2 level" => engineer(SupplyReport::Oxygen),
+        "compressed air level" => engineer(SupplyReport::CompressedAir),
+        "send contact report" => request(PatrolRequest::ContactReport),
+        // The packs relabel stock's "Report contacts" (2905) "Abandon U-boat!".
+        "report contacts" | "abandon" => request(PatrolRequest::AbandonShip),
+        "request_new_grid" | "request new grid" => request(PatrolRequest::NewGrid),
         "wp fire torpedo" => order_op(Action::Fire(FireSpec::default())),
+        // The weapons officer's own target and solution (realism may refuse it).
+        _ if officer == Officer::Weapons
+            && (n.contains("target nearest")
+                || n.contains("target recommended")
+                || n.contains("solution to target")) =>
+        {
+            vec![HudOp::Game(GameOp::OfficerSolution)]
+        }
         // The weapons officer locks and gives his estimate (the card's tick).
         _ if n.contains("target nearest") || n.contains("target recommended") => vec![
             HudOp::Order(Action::Attack(AttackAction::Lock)),
@@ -1643,6 +1682,31 @@ mod tests {
             panic!("target speed");
         };
         assert!((v - 10.0 / MS_TO_KNOTS).abs() < 1e-9);
+    }
+
+    #[test]
+    fn supply_and_request_orders() {
+        let op = |officer, order: &str| {
+            ops(&HudCommand::OfficerOrder {
+                officer,
+                order: order.into(),
+            })
+        };
+        assert_eq!(
+            op(Officer::ChiefEngineer, "Fuel Level"),
+            vec![HudOp::Game(GameOp::EngineerReport(SupplyReport::Fuel))]
+        );
+        assert_eq!(
+            op(Officer::Radio, "Abandon"),
+            vec![HudOp::Game(GameOp::Request {
+                request: PatrolRequest::AbandonShip,
+                order: "Abandon".into()
+            })]
+        );
+        assert_eq!(
+            op(Officer::Weapons, "WP Target nearest ship"),
+            vec![HudOp::Game(GameOp::OfficerSolution)]
+        );
     }
 
     #[test]

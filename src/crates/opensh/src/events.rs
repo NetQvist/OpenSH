@@ -13,7 +13,6 @@ use std::collections::VecDeque;
 
 use opensh_sim::command::Command;
 use opensh_sim::damage::SystemStatus;
-use opensh_sim::sensors::acoustic::RangeClass;
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::supplies::SuppliesView;
 use opensh_sim::{
@@ -43,6 +42,71 @@ const BATTERY_STEPS: [u32; 3] = [30, 20, 10];
 const SUPPLY_STEPS: [u32; 3] = [50, 25, 10];
 /// Metres per nautical mile.
 const METRES_PER_NM: f64 = 1852.0;
+/// Seconds of game time between two looks for smoke on the horizon (*our choice*).
+const SMOKE_CHECK_SECONDS: f64 = 30.0;
+
+/// The officers' report rules a data set brings (the profile's `[REPORTS]`,
+/// [`set_report_rules`]); `Default` is stock: ranges as measured, no smoke report.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ReportRules {
+    /// Ranges reported in metres are rounded to the step of the first row whose bound
+    /// (m) they do not exceed; beyond the last bound to [`Self::range_step_beyond`].
+    /// Empty: rounded to the metre (stock).
+    pub range_steps: Vec<(f64, f64)>,
+    /// The step beyond the last bound.
+    pub range_step_beyond: f64,
+    /// The watch officer reports a group's smoke before its ships are in sight (`None`:
+    /// never, stock).
+    pub smoke: Option<SmokeRule>,
+}
+
+/// The "smoke on the horizon" report: a group of at least [`SmokeRule::group`] non-Axis
+/// ships within [`CONVOY_RADIUS`] of each other, one of them within
+/// [`SmokeRule::range`] of the surfaced boat but none of them a contact yet, in good
+/// visibility ([`SMOKE_VISIBILITY`]); once per group.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SmokeRule {
+    /// How far the smoke is seen (m; *our choice*, the packs give no distance).
+    pub range: f64,
+    /// Ships that make a group (the packs: two).
+    pub group: usize,
+}
+
+impl ReportRules {
+    /// A range in metres as an officer reports it.
+    pub fn round_range(&self, metres: f64) -> u32 {
+        let m = metres.max(0.0);
+        let step = self
+            .range_steps
+            .iter()
+            .find(|(bound, _)| m <= *bound)
+            .map_or(self.range_step_beyond, |(_, step)| *step);
+        if step > 0.0 && !self.range_steps.is_empty() {
+            ((m / step).round() * step) as u32
+        } else {
+            m.round() as u32
+        }
+    }
+}
+
+/// The report rules every new [`EventLog`] takes (the data set's, once
+/// [`set_report_rules`] ran; stock before).
+static REPORT_RULES: std::sync::RwLock<Option<ReportRules>> = std::sync::RwLock::new(None);
+
+/// Uses `rules` for every event log made from now on (once per data set opened).
+pub fn set_report_rules(rules: ReportRules) {
+    if let Ok(mut r) = REPORT_RULES.write() {
+        *r = Some(rules);
+    }
+}
+
+fn report_rules() -> ReportRules {
+    REPORT_RULES
+        .read()
+        .ok()
+        .and_then(|r| r.clone())
+        .unwrap_or_default()
+}
 
 /// A supply the captain asks the chief engineer about ([`EventLog::engineer_report`]; the
 /// data's chief menu "Fuel Level", "CO2 Level" (OAE "Use of breathing cartridges"),
@@ -102,6 +166,12 @@ pub struct EventLog {
     refusal: Option<opensh_sim::crew::CrewRefusal>,
     /// Reports added since the last [`EventLog::take_spoken`] that have a voice form.
     spoken: VecDeque<(Tick, Report)>,
+    /// The data set's report rules.
+    rules: ReportRules,
+    /// Ships whose group's smoke was reported.
+    smoke_seen: std::collections::HashSet<UnitId>,
+    /// Game time (s) of the next look for smoke.
+    smoke_next: f64,
 }
 
 fn is_player(snapshot: &Snapshot, id: UnitId) -> bool {
@@ -148,10 +218,9 @@ const INCOMING_ANGLE: f64 = 0.262;
 const INCOMING_HEARD: f64 = 6_000.0;
 /// Visibility (m) from which a far convoy shows as smoke on the horizon (*our choice*).
 const SMOKE_VISIBILITY: f64 = 10_000.0;
-/// Ships of the sighted one's side within this range make it a convoy (m; *our choice*) ...
+/// Ships within this range of each other make a group for the smoke report (m; *our
+/// choice*).
 const CONVOY_RADIUS: f64 = 4_000.0;
-/// ... when at least this many others are there.
-const CONVOY_OTHERS: usize = 2;
 
 /// True if `torpedo` starts within [`INCOMING_HEARD`] of the player's boat, heading for it.
 fn torpedo_incoming(snapshot: &Snapshot, torpedo: UnitId) -> bool {
@@ -224,8 +293,14 @@ impl EventLog {
     pub fn new(messages: Messages) -> Self {
         Self {
             messages,
+            rules: report_rules(),
             ..Self::default()
         }
+    }
+
+    /// Replaces the report rules (tests; the game sets them with [`set_report_rules`]).
+    pub fn set_rules(&mut self, rules: ReportRules) {
+        self.rules = rules;
     }
 
     /// Sets the visibility the watch officer sees by (m; fog and rain reduce it).
@@ -306,12 +381,7 @@ impl EventLog {
             SimEventKind::Sunk { unit } if player(*unit) => one(Report::BoatDestroyed),
             SimEventKind::Sunk { unit } => one(Report::UnitDestroyed(allegiance(snapshot, *unit))),
             SimEventKind::ContactGained { observer, target } if player(*observer) => {
-                let mut v = Vec::new();
-                if self.smoke_on_horizon(snapshot, *target) {
-                    v.push(Report::SmokeOnHorizon);
-                }
-                v.extend(self.sighting(snapshot, *target));
-                v
+                self.sighting(snapshot, *target).into_iter().collect()
             }
             SimEventKind::TorpedoFired {
                 shooter, torpedo, ..
@@ -365,7 +435,7 @@ impl EventLog {
                 ..
             } if player(*observer) => one(Report::SonarEcho {
                 bearing: whole_degrees(*bearing),
-                range: range.max(0.0).round() as u32,
+                range: self.rules.round_range(*range),
             }),
             SimEventKind::Leak { unit, compartment } if player(*unit) => {
                 one(Report::FloodingIn(*compartment))
@@ -522,34 +592,49 @@ impl EventLog {
             .map(|r| r.text(&self.messages))
     }
 
-    /// A ship sighted at long range in good visibility with others of its side near: the
-    /// smoke of a convoy (the watch officer's mod-added line).
-    fn smoke_on_horizon(&self, snapshot: &Snapshot, target: UnitId) -> bool {
-        let Some(t) = unit(snapshot, target).filter(|t| t.kind == UnitKind::Ship) else {
-            return false;
+    /// The smoke of a group of ships beyond sight ([`SmokeRule`]): reported once per
+    /// group, looked for every [`SMOKE_CHECK_SECONDS`].
+    fn observe_smoke(&mut self, snapshot: &Snapshot) {
+        let Some(rule) = self.rules.smoke else {
+            return;
         };
-        let Some(c) = snapshot.contacts.iter().find(|c| c.target == target) else {
-            return false;
-        };
-        if self.messages.range_class(c.range) != RangeClass::Long
-            || self.visibility.is_some_and(|v| v < SMOKE_VISIBILITY)
-        {
-            return false;
+        let now = snapshot.tick.seconds();
+        if now < self.smoke_next {
+            return;
         }
-        let others = snapshot
+        self.smoke_next = now + SMOKE_CHECK_SECONDS;
+        let Some(p) = snapshot.player.as_ref() else {
+            return;
+        };
+        if !p.surfaced || self.visibility.is_some_and(|v| v < SMOKE_VISIBILITY) {
+            return;
+        }
+        let ships: Vec<&UnitView> = snapshot
             .units
             .iter()
-            .filter(|u| {
-                u.id != target
-                    && u.alive
-                    && !u.removed
-                    && u.kind == UnitKind::Ship
-                    && u.side == t.side
-                    && (u.position.x - t.position.x).hypot(u.position.z - t.position.z)
+            .filter(|u| u.alive && !u.removed && u.kind == UnitKind::Ship && u.side != Side::Axis)
+            .collect();
+        let seen = |u: &UnitView| snapshot.contacts.iter().any(|c| c.target == u.id);
+        for t in &ships {
+            if self.smoke_seen.contains(&t.id)
+                || player_distance(snapshot, t.position).is_none_or(|d| d > rule.range)
+            {
+                continue;
+            }
+            let group: Vec<&&UnitView> = ships
+                .iter()
+                .filter(|u| {
+                    (u.position.x - t.position.x).hypot(u.position.z - t.position.z)
                         <= CONVOY_RADIUS
-            })
-            .count();
-        others >= CONVOY_OTHERS
+                })
+                .collect();
+            if group.len() < rule.group.max(1) || group.iter().any(|u| seen(u)) {
+                continue;
+            }
+            self.smoke_seen.extend(group.iter().map(|u| u.id));
+            self.report(snapshot.tick, Report::SmokeOnHorizon);
+            return;
+        }
     }
 
     /// The watch officer's report of a newly gained contact.
@@ -669,6 +754,7 @@ impl EventLog {
         if let Some(w) = &snapshot.weather {
             self.visibility = Some(w.visibility_m);
         }
+        self.observe_smoke(snapshot);
         let Some(p) = snapshot.player.as_ref() else {
             return;
         };
@@ -1008,43 +1094,52 @@ mod tests {
         };
         assert_eq!(log.reports_of(&fired(2), &s), vec![Report::IncomingTorpedo]);
         assert!(log.reports_of(&fired(3), &s).is_empty());
-        // A far ship with two others near it: a convoy's smoke; alone it is a ship.
-        let mut far = snap(
-            2,
-            player(EngineOrder::Stop, None, 0.0),
-            0.0,
-            vec![ContactView {
-                target: UnitId(1),
-                bearing: 0.0,
-                range: 30_000.0,
-            }],
-        );
-        far.units[1].position = glam::DVec3::new(0.0, 0.0, -30_000.0);
-        let gained = event(
-            2,
-            SimEventKind::ContactGained {
-                observer: UnitId(0),
-                target: UnitId(1),
-            },
-        );
-        let alone = log.reports_of(&gained, &far);
-        assert!(!alone.contains(&Report::SmokeOnHorizon));
-        for id in [5, 6] {
-            far.units.push(UnitView {
-                id: UnitId(id),
-                position: glam::DVec3::new(500.0 * f64::from(id), 0.0, -30_000.0),
-                ..far.units[1].clone()
-            });
+        // Smoke (the packs' rule): a group of ships beyond sight is reported once; a lone
+        // ship or a hazy day gives none; stock reports none.
+        let mut far = snap(2, player(EngineOrder::Stop, None, 0.0), 0.0, Vec::new());
+        if let Some(p) = far.player.as_mut() {
+            p.surfaced = true;
         }
-        let convoy = log.reports_of(&gained, &far);
-        assert_eq!(convoy.first(), Some(&Report::SmokeOnHorizon));
-        let mut hazy = log.clone();
+        far.units[1].position = glam::DVec3::new(0.0, 0.0, -20_000.0);
+        let rules = ReportRules {
+            smoke: Some(SmokeRule {
+                range: 25_000.0,
+                group: 2,
+            }),
+            ..ReportRules::default()
+        };
+        let smoke = |log: &mut EventLog, s: &Snapshot| {
+            log.smoke_next = 0.0;
+            log.observe(s);
+            log.take_spoken()
+                .iter()
+                .filter(|(_, r)| *r == Report::SmokeOnHorizon)
+                .count()
+        };
+        let mut packs = log.clone();
+        packs.set_rules(rules);
+        assert_eq!(smoke(&mut packs, &far), 0);
+        far.units.push(UnitView {
+            id: UnitId(5),
+            position: glam::DVec3::new(1_000.0, 0.0, -20_000.0),
+            ..far.units[1].clone()
+        });
+        let mut hazy = packs.clone();
         hazy.set_visibility(3_000.0);
-        assert!(
-            !hazy
-                .reports_of(&gained, &far)
-                .contains(&Report::SmokeOnHorizon)
-        );
+        far.weather = None;
+        assert_eq!(smoke(&mut hazy, &far), 0);
+        assert_eq!(smoke(&mut log.clone(), &far), 0);
+        assert_eq!(smoke(&mut packs, &far), 1);
+        assert_eq!(smoke(&mut packs, &far), 0);
+        assert_eq!(rules_rounding().round_range(1_234.0), 1_200);
+    }
+
+    fn rules_rounding() -> ReportRules {
+        ReportRules {
+            range_steps: vec![(1_000.0, 50.0), (2_000.0, 100.0)],
+            range_step_beyond: 2_000.0,
+            smoke: None,
+        }
     }
 
     #[test]

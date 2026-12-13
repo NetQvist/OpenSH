@@ -179,6 +179,9 @@ pub struct AswState {
     kicks: Vec<Kick>,
     /// The last kick each boat felt: unit, when, strength (0..1; for the view).
     felt: Vec<(UnitId, Tick, f64)>,
+    /// Pushes off the depth still to come (unit, metres left; + up), a data set's
+    /// `Tuning::charge_push`.
+    pushes: Vec<(UnitId, f64)>,
 }
 
 /// A charge that went off this tick: where, its rolled damage effect and its record, its
@@ -206,6 +209,8 @@ struct Kick {
     roll: f64,
     pitch: f64,
     heave: f64,
+    /// Push off the depth (m, + up; `Tuning::charge_push`).
+    push: f64,
     strength: f64,
 }
 
@@ -221,6 +226,9 @@ pub const JOLT_HEAVE: f64 = 0.6;
 pub const JOLT_AFTER: [(f64, f64); 2] = [(0.6, 0.4), (1.5, 0.2)];
 /// Seconds over which a kick fades in [`AswState::jolt`]. *Guess.*
 pub const JOLT_FADE: f64 = 1.0;
+/// Speed at which a near charge's push (`Tuning::charge_push`) carries the boat off her
+/// depth (m/s). *Guess.*
+pub const PUSH_SPEED: f64 = 1.5;
 
 /// Strength (0..1+) of a charge's jolt on a boat `distance` m from its hull: impulse /
 /// 1000 (stock 1, OAE 0.5, GWX 0.75–1; *data*) × (1 − distance / range)², nothing beyond
@@ -519,12 +527,19 @@ fn jolt_boats(state: &mut SimState, position: DVec3, impulse: f64, range: f64) {
         let roll = JOLT_ROLL * s * sign(away.dot(right));
         let pitch = -JOLT_PITCH * s * sign(away.dot(b.forward()));
         let heave = JOLT_HEAVE * s * sign(away.y);
+        // A data set may have the blast push her off her depth (GWX).
+        let push = if crate::physics::SubmarineParams::surfaced(&b) {
+            0.0
+        } else {
+            state.tuning.charge_push.max(0.0) * s * sign(away.y)
+        };
         state.asw.kicks.push(Kick {
             at: tick,
             unit,
             roll,
             pitch,
             heave,
+            push,
             strength: s,
         });
         for (delay, share) in JOLT_AFTER {
@@ -534,6 +549,7 @@ fn jolt_boats(state: &mut SimState, position: DVec3, impulse: f64, range: f64) {
                 roll: roll * share,
                 pitch: pitch * share,
                 heave: heave * share,
+                push: push * share,
                 strength: s * share,
             });
         }
@@ -541,8 +557,19 @@ fn jolt_boats(state: &mut SimState, position: DVec3, impulse: f64, range: f64) {
     apply_kicks(state);
 }
 
-/// Applies the kicks that are due.
+/// Applies the kicks that are due and carries on the pushes ([`PUSH_SPEED`]).
 fn apply_kicks(state: &mut SimState) {
+    let mut pushes = std::mem::take(&mut state.asw.pushes);
+    pushes.retain_mut(|(unit, left)| {
+        if !state.units[unit.index()].alive {
+            return false;
+        }
+        let step = left.abs().min(PUSH_SPEED * DT).copysign(*left);
+        state.bodies[unit.index()].position.y += step;
+        *left -= step;
+        left.abs() > 1e-6
+    });
+    state.asw.pushes = pushes;
     let tick = state.tick;
     let (due, later): (Vec<Kick>, Vec<Kick>) =
         state.asw.kicks.drain(..).partition(|k| k.at <= tick);
@@ -555,6 +582,9 @@ fn apply_kicks(state: &mut SimState) {
         b.roll += k.roll;
         b.pitch += k.pitch;
         b.vertical_speed += k.heave;
+        if k.push != 0.0 {
+            state.asw.pushes.push((k.unit, k.push));
+        }
         state.asw.felt.retain(|(u, ..)| *u != k.unit);
         state.asw.felt.push((k.unit, tick, k.strength));
     }

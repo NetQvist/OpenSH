@@ -229,6 +229,11 @@ pub struct CrewMember {
     pub post: u8,
     /// Roster slot number (`[CREW_MEMBER_n]`).
     pub roster_slot: u32,
+    /// His fatigue ceiling lies this far below the rank's `FatigueMax` (decorations:
+    /// `Basic.cfg [MEDALS_CREW] DecreaseFatigueMax` per medal, *data*).
+    pub fatigue_ceiling_cut: f64,
+    /// He no longer tires (the packs' decoration rule, `tuning::CrewTuning`).
+    pub fatigue_immune: bool,
 }
 
 impl CrewMember {
@@ -249,6 +254,8 @@ impl CrewMember {
             compartment: None,
             post: 0,
             roster_slot: 0,
+            fatigue_ceiling_cut: 0.0,
+            fatigue_immune: false,
         }
     }
 
@@ -448,6 +455,12 @@ pub enum CrewRefusal {
     /// below the boat's `TorpLaunchMaxDepth` (`weapons`; the owner, 2026-12-13,
     /// screenshot).
     TooDeepToLaunch,
+    /// "Depth under keel is %.0f meters!": a crash dive refused for too little water under
+    /// the keel (`physics::refuse_dives`, `Tuning::crash_dive_keel`; the packs' text).
+    ShallowCrashDive {
+        /// Water under the keel (whole metres).
+        under_keel: u32,
+    },
 }
 
 /// Cached state of one compartment.
@@ -684,6 +697,9 @@ pub const WOUNDED_EFFECT: f64 = 0.5;
 #[derive(Debug, Clone, Default)]
 pub struct CrewState {
     rows: Vec<Option<Box<Crew>>>,
+    /// Fatigue neither builds nor recovers (set by the game above a data set's time
+    /// compression, the GWX rule; not saved: the game sets it again).
+    pub fatigue_held: bool,
 }
 
 impl CrewState {

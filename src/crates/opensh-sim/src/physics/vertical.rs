@@ -194,6 +194,11 @@ pub fn crash_level(depths: &super::params::Depths) -> f64 {
 /// ordered depth (m). *Guess.*
 pub const SILENT_PUMP_SLIP: f64 = 20.0;
 
+/// Silent-running depth creep (`Tuning::silent_depth_creep`): the ordered depth follows a
+/// boat sinking past it only while she is within this many metres beyond the
+/// depth-reached band (a fresh order further off stands). *Guess.*
+pub const CREEP_WINDOW: f64 = 2.0;
+
 /// The boat's vertical constants.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertical {

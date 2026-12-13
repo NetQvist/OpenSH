@@ -64,6 +64,7 @@ command and binds no Print Screen.
 | Shift+F5 / Shift+F9 | quick save / quick load (`saves/quicksave.patrol`; "Saving and loading") | new (the original has no quick keys; Shift+F5 and Shift+F9 are unbound in the command tables of all three sets) |
 | Ctrl+Shift+F12 | performance overlay on / off (also in the menus) | new (F12, Ctrl+F12 and Shift+F12 are bound in the command tables of all three sets, Ctrl+Shift+F12 in none) |
 | Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
+| Shift+`N` | OAE and GWX: the time-compression minimum (×128) on / off: contacts and the contact dialog no longer drop compression below it on the navigation map (`simulation/attention.md`); not in the data's command file (fixed key) | the packs' patch key |
 | Backspace or Pause | pause | yes (Backspace) |
 | `\` or Numpad `*` | sound off / on (message in the log) | new (both keys are unbound in the stock command table, `notes/content/rules/commands.md`) |
 | PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope one step (a quarter of its travel, *guess*); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation/sensors.md` Periscopes) | yes (the original's Insert/Delete for the observation periscope: Insert is the torpedo speed here, Delete stops the periscope) |
@@ -73,7 +74,8 @@ command and binds no Print Screen.
 | Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
 
 **Guns** (`guns_ui.rs`; at the deck gun F10 or the flak gun F11 station): Space targets the
-locked contact (else the one nearest the view bearing) and fires at will, again holds fire
+locked contact (else the one nearest the view bearing, else the land site within 15° of
+the view bearing and 20 km: `guns_ui::pick_site`, `GunCommand::TargetSite`) and fires at will, again holds fire
 (the original's Space locks the target and fires by hand; OpenSH's crews aim and fire
 themselves), `Shift+G` man the gun / crew below, `V` next ammunition (AP, HE, AA, SS), `Tab`
 or the wheel zoom; F11 again the next flak gun, `F`/`T`/`G` the main, `A01`, `A02` flak gun

@@ -401,6 +401,10 @@ pub(crate) struct Crew {
     base_only: Vec<ItemId>,
     info: Option<ItemId>,
     hull: Option<ItemId>,
+    /// A layout's hull-integrity ring (GWX: a paper mask over the hull text with a ring cut
+    /// out of it, item `0x…0406`); with it the hull text shows the ring's colour band
+    /// ([`hull_ring_colour`]).
+    ring: Option<ItemId>,
     cutaway: Option<ItemId>,
     /// The page's dark panels (`bb00` swatches: boxes, the team's panel, the panels
     /// below the row) with their picture, stretched over the item.
@@ -410,6 +414,19 @@ pub(crate) struct Crew {
     /// moved in by [`DESCRIPTION_INSET`] (*guess*, fitted to the owner's screenshots,
     /// 2026-12-13: the text starts 10 px in and wraps as there).
     description: Option<(ItemId, Rect)>,
+}
+
+/// The hull-integrity ring's colour (GWX's later edition, mod-pack documentation): grey
+/// from 90 %, yellow from 60 %, red below. The shades are our choice.
+pub fn hull_ring_colour(integrity: f32) -> [u8; 4] {
+    let pct = (integrity.clamp(0.0, 1.0) * 100.0).round();
+    if pct >= 90.0 {
+        [170, 170, 170, 255]
+    } else if pct >= 60.0 {
+        [230, 200, 40, 255]
+    } else {
+        [210, 40, 30, 255]
+    }
 }
 
 impl Crew {
@@ -683,6 +700,7 @@ impl Crew {
             // unnamed text below it (Likely).
             info: find::id(tree, page, "Info"),
             hull: by_id(0x0000_0404),
+            ring: by_id(0x0000_0406),
             swatches: of_kind(tree, page, ItemKind::StaticBitmap)
                 .into_iter()
                 .filter_map(|(n, id)| {
@@ -1106,6 +1124,10 @@ impl Crew {
             let pct = format!("{:.0}", crew.hull_integrity.clamp(0.0, 1.0) * 100.0);
             let s = string(ui, 589);
             state.set_text(h, s.replacen("%s", &pct, 1));
+            let band = self
+                .ring
+                .map(|_| (0, hull_ring_colour(crew.hull_integrity)));
+            state.set_text_highlight(h, band);
         }
         if let Some(c) = self.cutaway {
             state.set_value(c, crew.boat_type);

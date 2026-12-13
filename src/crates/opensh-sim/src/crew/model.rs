@@ -47,6 +47,10 @@ pub struct Env {
     pub guns_rough: bool,
     /// A bow / stern tube is being reloaded.
     pub reloading: [bool; 2],
+    /// Men in an idle engine room rest (`tuning::CrewTuning::idle_engines_rest`).
+    pub idle_engines_rest: bool,
+    /// Fatigue is held (`CrewState::fatigue_held`).
+    pub fatigue_held: bool,
 }
 
 impl Env {
@@ -71,6 +75,8 @@ impl Env {
                 .is_some_and(|s| s >= ROUGH_SEA_STATE),
             guns_rough: crate::guns::guns_too_rough(state, unit),
             reloading,
+            idle_engines_rest: state.tuning.crew.idle_engines_rest,
+            fatigue_held: state.crew.fatigue_held,
         }
     }
 }
@@ -584,10 +590,26 @@ impl Crew {
         };
         let working: [bool; COMPARTMENTS] = Compartment::ALL.map(working);
         let rules = &self.rules;
+        let engines =
+            |c: Compartment| matches!(c, Compartment::DieselEngines | Compartment::ElectricEngines);
         for m in &mut self.members {
             let (Some(c), true) = (m.compartment, m.alive()) else {
                 continue;
             };
+            let rank = rules.rank(m.grade);
+            if m.health == Health::Wounded && c.is_quarters() {
+                m.hit_points += WOUND_RECOVERY_HP_PER_HOUR * DT / 3600.0;
+                if m.hit_points >= rank.hit_points {
+                    m.hit_points = rank.hit_points;
+                    m.health = Health::Healthy;
+                }
+            }
+            if env.fatigue_held {
+                continue;
+            }
+            // An idle engine room is rest space where the data set says so.
+            let resting =
+                c.is_quarters() || (env.idle_engines_rest && engines(c) && !working[c.id()]);
             let rates = rules.fatigue[c.id()];
             let mut rate = rates.regular(k);
             if working[c.id()] {
@@ -596,21 +618,20 @@ impl Crew {
             if env.rough && env.surfaced && !c.is_quarters() {
                 rate += rates.bad_weather;
             }
-            let rank = rules.rank(m.grade);
-            if c.is_quarters() && rank.fatigue_step > 0.0 {
+            if resting && rank.fatigue_step > 0.0 {
                 // Resting recovers one `FatigueStep` per unit (the owner, 2026-12-12: seaman
                 // ~30 min, petty officer ~50 min, officer ~2 h).
                 rate = -rank.fatigue_step;
+            } else if resting && !c.is_quarters() {
+                // The engine room as rest space: the quarters' rates.
+                let q = rules.fatigue[Compartment::BowQuarters.id()];
+                rate = q.regular(k) + q.specific(k);
             }
-            m.fatigue = (m.fatigue + rate * units)
-                .clamp(rank.fatigue_min, rank.fatigue_max.max(rank.fatigue_min));
-            if m.health == Health::Wounded && c.is_quarters() {
-                m.hit_points += WOUND_RECOVERY_HP_PER_HOUR * DT / 3600.0;
-                if m.hit_points >= rank.hit_points {
-                    m.hit_points = rank.hit_points;
-                    m.health = Health::Healthy;
-                }
+            if m.fatigue_immune {
+                rate = rate.min(0.0);
             }
+            let ceiling = (rank.fatigue_max - m.fatigue_ceiling_cut).max(rank.fatigue_min);
+            m.fatigue = (m.fatigue + rate * units).clamp(rank.fatigue_min, ceiling);
         }
     }
 

@@ -147,6 +147,7 @@ impl Default for Kick {
             roll: 0.0,
             pitch: 0.0,
             heave: 0.0,
+            push: 0.0,
             strength: 0.0,
         }
     }
@@ -157,6 +158,7 @@ persist_struct!(Kick {
     roll,
     pitch,
     heave,
+    push,
     strength,
 });
 

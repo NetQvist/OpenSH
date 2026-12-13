@@ -67,6 +67,9 @@ Each tube's outer shutter and cap open and shut on the model with the simulation
 (`anim::node_tracks_from_scene`), the tube's mouth (the cap's middle) and axis (−Z bow, +Z
 stern). `DoorRig::of` takes each door's node subtree with its scene instances.
 
+- **Shading**: at load `shade_shutters_as_hull` gives each shutter vertex the normal of the
+  hull's skin where it lies (the nearest hull vertex within 0.5 m facing within about 45°),
+  so a shut shutter shades as part of the hull rather than as a flat plate.
 - **Source**: `UnitView::tube_doors` (tube order, 0 shut .. 1 open; `weapons::Launcher::doors`).
 - **Pose**: the open share is a time on the door's clip (`TubeDoor::time_at`: open × the
   clip's 5 s), each leaf posed by its track relative to its first key
@@ -76,14 +79,15 @@ stern). `DoorRig::of` takes each door's node subtree with its scene instances.
 - **Checked**: `real_doors` (every tube of every boat of the three sets has both doors; the
   shut pose is the rest pose, the open pose differs); headless stills of the stock VIIC's
   bow beside and ahead, shut, open and a four-tube salvo open, and of the stern tube
-  (`tools/local/game/doors/`, local), against the owner's screenshots
-  (`notes/observed/combat/torpedo-camera.md`, "The doors").
+  (`tools/local/game/doors/`, local), against the observations
+  (`notes/observed/combat/torpedo-camera.md`, "The doors"). A shut door (share at or below
+  `SHUT_BELOW`, 1e-4) is never posed: it is drawn exactly as modelled.
 
 ## Torpedo launches
 
 A torpedo leaving its tube: a bright patch at the mouth, a puff growing into a burst of
 bubbles, the torpedo coming out slightly upward and a stream of bubbles from its tail back
-to the mouth (`opensh_render::launch`; observed: `notes/observed/combat/torpedo-camera.md`,
+to the mouth (`opensh_render::launch`; reference: `notes/observed/combat/torpedo-camera.md`,
 "Opening a tube and firing").
 
 ```rust

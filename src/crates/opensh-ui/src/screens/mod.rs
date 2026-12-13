@@ -111,6 +111,9 @@ pub enum Action {
     },
     /// Load a patrol save (SAVED MISSIONS' Load Save).
     LoadGame(std::path::PathBuf),
+    /// "Return to base" at the dock prompt (`debrief::Debrief::dock_prompt`): end the
+    /// career patrol at the port docked at; the game resumes until the patrol ends.
+    EndPatrolAtPort,
     /// Something chosen that OpenSH does not have yet (saved careers, multiplayer, ...).
     NotAvailable(&'static str),
 }

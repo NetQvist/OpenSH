@@ -212,6 +212,9 @@ pub struct WarningView {
 struct Row {
     set: Option<ElectronicSet>,
     bands: Vec<Band>,
+    /// The snorkel head's receiver fitted with the snorkel ([`WarningState::set_snorkel_receiver`]);
+    /// it listens in place of a set that does not work on the snorkel.
+    snorkel: Option<ElectronicSet>,
     on: bool,
     working: bool,
     signals: Vec<Signal>,
@@ -229,6 +232,9 @@ pub struct WarningState {
     rows: Vec<Row>,
     /// Constants (`Sensors.cfg`); set by `sensors::library::equip`.
     pub family: WarningFamily,
+    /// Scenario date `YYYYMMDD` the snorkel receivers are fitted for (set by
+    /// `sensors::library::equip`; 0: none fitted).
+    pub date: u32,
 }
 
 impl WarningState {
@@ -252,6 +258,24 @@ impl WarningState {
         }
     }
 
+    /// Fits (or removes) the snorkel head's receiver that comes with the snorkel
+    /// (`library::fit_snorkel_receiver`); it shares the switch with the main set and
+    /// listens while the boat snorkels when the main set does not work there. A boat with
+    /// no main set gets the switch on.
+    pub fn set_snorkel_receiver(&mut self, id: UnitId, set: Option<ElectronicSet>) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            if r.set.is_none() && set.is_some() {
+                r.on = true;
+            }
+            r.snorkel = set;
+        }
+    }
+
+    /// A unit's snorkel-head receiver, if any.
+    pub fn snorkel_receiver(&self, id: UnitId) -> Option<&ElectronicSet> {
+        self.rows.get(id.index())?.snorkel.as_ref()
+    }
+
     /// A unit's receiver.
     pub fn receiver(&self, id: UnitId) -> Option<&ElectronicSet> {
         self.rows.get(id.index())?.set.as_ref()
@@ -259,7 +283,11 @@ impl WarningState {
 
     /// Switches a receiver on or off.
     pub fn set_on(&mut self, id: UnitId, on: bool) {
-        if let Some(r) = self.rows.get_mut(id.index()).filter(|r| r.set.is_some()) {
+        if let Some(r) = self
+            .rows
+            .get_mut(id.index())
+            .filter(|r| r.set.is_some() || r.snorkel.is_some())
+        {
             r.on = on;
             if !on {
                 r.working = false;
@@ -385,13 +413,24 @@ pub fn apply(state: &mut SimState, unit: UnitId, on: bool) {
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let family = state.sensors.warning.family;
-    if !state.sensors.warning.rows.iter().any(|r| r.set.is_some()) {
+    if !state
+        .sensors
+        .warning
+        .rows
+        .iter()
+        .any(|r| r.set.is_some() || r.snorkel.is_some())
+    {
         return;
     }
     let all = emitters(state);
     for i in 0..state.sensors.warning.rows.len().min(state.units.len()) {
         let id = UnitId(i as u32);
-        let Some(set) = state.sensors.warning.rows[i].set.clone() else {
+        // On the snorkel the snorkel head's set listens when the main one cannot.
+        let row = &state.sensors.warning.rows[i];
+        let snorkel_set = row.snorkel.clone().filter(|_| {
+            state.physics.snorkelling(id) && row.set.as_ref().is_none_or(|m| !on_snorkel(&m.name))
+        });
+        let Some(set) = snorkel_set.clone().or_else(|| row.set.clone()) else {
             continue;
         };
         let alive = state.units[i].alive;
@@ -403,6 +442,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let side = state.units[i].side;
         let from = state.bodies[i].position;
         let row = &mut state.sensors.warning.rows[i];
+        let bands = if snorkel_set.is_some() {
+            receiver_bands(&set.name)
+        } else {
+            row.bands.clone()
+        };
         row.working = row.on && alive && aerial.is_some() && health > 0.0;
         let period = if set.sweep_period > 0.0 {
             set.sweep_period
@@ -419,7 +463,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 }
                 let d = e.position - from;
                 let range = d.x.hypot(d.z);
-                let reach = hearing_range(&set, &row.bands, &family, e.band, health)
+                let reach = hearing_range(&set, &bands, &family, e.band, health)
                     .min(super::radar::radar_horizon(aerial, e.height));
                 if range > reach {
                     continue;
