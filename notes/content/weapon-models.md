@@ -22,6 +22,20 @@ Each root has the body mesh and children: two screws `…_propeller01` / `…_pr
 (meshes), a pistol `…_detonator` (mesh; not in the mods' G7es/G7ut models) and a mesh-less
 `…_trail` node (its role Unknown; by name the bubble trail's anchor).
 
+Wake data (read with the controller reader, 2026-12-13, all three sets; Confirmed values,
+roles Likely): every `…_trail` node (11 per set) carries the same `ParticleGenerator` (the
+bubble sprites `$bubble01`, `$bubble01_alpha`, `$bubble02_alpha`, particle sizes 0.04-0.06,
+opacity 0.5, the same for steam and electric types): the underwater bubble stream. Only the
+three steam (`G7a`) models (straight, FaT, LuT) carry a `ShipWake` strip, the white line on
+the surface: start half width 0.15 m 2 m behind the origin (`StartParameters`), full opacity
+from `FullOpacitySpeed` 5, `TotalWakeTime` 5 s (stock), 7 s (OAE), 30 s (GWX), the foam
+frames `foam01..12`. The electric types have no surface strip. OpenSH reads the strip's
+half width and time per class (`opensh_sim::weapons::load_torpedo_classes`,
+`TorpedoParams::surface_wake`; real-data test `real_torpedoes_classes`: on the three steam
+models only, in every set) and draws it as a thin white line over the bubble track
+(`WakeKind::Bubbles { strip }`, `documentation/rendering.md`); the bubble track's own width
+and times are *open values* fitted to `notes/observed/torpedo-camera.md`.
+
 | Set | Body length (m) | Diameter (m) | Triangles per model |
 |-----|-----------------|--------------|---------------------|
 | stock | 7.14 / 7.17 (`G7e` / `G7a`) | 0.56 | 3,436 / 3,536 |
@@ -38,6 +52,16 @@ Each root has the body mesh and children: two screws `…_propeller01` / `…_pr
 - The mods re-author the meshes (more triangles, textures in GWX); names and layout stay.
 - OAE also has an aircraft torpedo root with the same screw/detonator/trail layout in its
   bomb library.
+
+### The boats' tubes (2026-12-13)
+
+The torpedo tubes are not separate models: each boat's model has, per tube, an outer
+shutter in the hull's skin and the tube's round cap behind it, moved by the model's own
+keyframe tracks over 5 s (shutter 0–3 s, cap 2.7–5 s; [dat.md](../formats/dat.md),
+"Torpedo-tube doors"; names from the unit `.sim`, [sim.md](../formats/sim.md),
+`wpn_SubTorpedoSys`). The launch's bubbles are a library particle generator named by
+`eject_effect` (not read by OpenSH yet). OpenSH draws the torpedo leaving from the cap's
+middle (`documentation/rendering.md`, "Torpedo launches").
 
 ## Depth charges
 

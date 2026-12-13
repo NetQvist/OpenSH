@@ -292,6 +292,9 @@ pub enum BoatState {
     Prey,
     /// Depth charges coming (`ReadyForShake`).
     ReadyForShake,
+    /// Under fire while surfaced: bombs, shells or charges close by
+    /// (`ReadyForShakeSurface`; *our reading* of the name).
+    ReadyForShakeSurface,
     /// Being hit (`TakingDamage`).
     TakingDamage,
     /// In port (`InHarbor`).
@@ -306,6 +309,7 @@ impl BoatState {
             BoatState::Hunter => "Hunter",
             BoatState::Prey => "Prey",
             BoatState::ReadyForShake => "ReadyForShake",
+            BoatState::ReadyForShakeSurface => "ReadyForShakeSurface",
             BoatState::TakingDamage => "TakingDamage",
             BoatState::InHarbor => "InHarbor",
         }
@@ -322,6 +326,28 @@ pub struct CrewOrder {
     pub group: &'static str,
     /// Its value (rudder angle: positive to port, as the graphs read it), if any.
     pub value: Option<f64>,
+}
+
+/// How the boat's own torpedo did (`UboatState Hunter_Success` / `Hunter_Failed`, *our
+/// reading*: a hit, or a miss, dud or run-out of a torpedo the boat fired).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AttackOutcome {
+    /// A torpedo of the boat hit (`Hunter_Success`).
+    Success,
+    /// A torpedo of the boat missed, ran out or was a dud (`Hunter_Failed`).
+    Failed,
+}
+
+/// How the men of one compartment are (the simulation's crew model: means over the men
+/// there), for their faces and pace.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CompartmentMood {
+    /// The compartment id (`Station::compartment`, the rosters' numbering).
+    pub compartment: i64,
+    /// Mean fatigue as a fraction of the maximum (0 rested .. 1 worn out).
+    pub fatigue: f32,
+    /// Mean morale as a fraction of the maximum (0 .. 1).
+    pub morale: f32,
 }
 
 /// A crew member's voice line playing now (for `IsTalking` and the lip-sync).
@@ -357,12 +383,24 @@ pub struct CrewCues {
     pub collision: bool,
     /// Voice lines playing.
     pub speaking: Vec<Speaking>,
+    /// The boat's torpedo hit or missed since the previous update (an event).
+    pub outcome: Option<AttackOutcome>,
+    /// How the men are per compartment (empty: rested, normal morale).
+    pub moods: Vec<CompartmentMood>,
 }
 
 impl CrewCues {
     /// The voice line of `station`, if its man speaks.
     pub fn speaking(&self, station: super::Station) -> Option<&Speaking> {
         self.speaking.iter().find(|s| s.station == station)
+    }
+
+    /// The mood of the men of compartment `compartment`, if given.
+    pub fn mood(&self, compartment: i64) -> Option<CompartmentMood> {
+        self.moods
+            .iter()
+            .find(|m| m.compartment == compartment)
+            .copied()
     }
 }
 
@@ -404,6 +442,12 @@ pub struct GraphRunner {
     pub lips: String,
     /// The bridge sweep.
     pub sweep: Sweep,
+    /// The player's eye is on this man (`Camera on` / `off`: set by the renderer before
+    /// each update from where the eye looks, *our reading*).
+    pub camera: bool,
+    /// The graph has its own surfaced-shake states (else `UboatState Prey` stands in for
+    /// `ReadyForShakeSurface`); found on the first update.
+    surface_shake: Option<bool>,
     /// Random state (xorshift; seeded per figure so runs are reproducible).
     rng: u64,
 }
@@ -417,6 +461,8 @@ impl GraphRunner {
             expression: "ExpressionNormal".into(),
             lips: "SpeechNormal".into(),
             sweep: Sweep::Hold,
+            camera: false,
+            surface_shake: None,
             rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
         }
     }
@@ -451,6 +497,8 @@ impl GraphRunner {
                     | "IsTalking"
                     | "IsNotTalking"
                     | "HasExtMsg"
+                    | "Camera"
+                    | "TrueDebug"
             ),
         }
     }
@@ -460,7 +508,10 @@ impl GraphRunner {
         let arg = b.condition_arg();
         let order = |pred: &dyn Fn(&CrewOrder) -> bool| cues.orders.iter().any(pred);
         match b.condition_name() {
-            "true" => true,
+            // `TrueDebug`: the only way out of the talk states (`…_TalkToMega`), read as
+            // `true` (Likely: a debug-marked copy of it).
+            "true" | "TrueDebug" => true,
+            "Camera" => self.camera != arg.eq_ignore_ascii_case("off"),
             "random" => {
                 let p = arg.parse::<f64>().unwrap_or(0.0);
                 self.random() < p
@@ -475,8 +526,19 @@ impl GraphRunner {
                         && o.value.is_some_and(|v| (v > 0.0) == positive && v != 0.0)
                 })
             }
+            "UboatState" if arg.eq_ignore_ascii_case("Hunter_Success") => {
+                cues.outcome == Some(AttackOutcome::Success)
+            }
+            "UboatState" if arg.eq_ignore_ascii_case("Hunter_Failed") => {
+                cues.outcome == Some(AttackOutcome::Failed)
+            }
             "UboatState" => {
+                // A graph without surfaced-shake states takes it as being hunted.
+                let stand_in = cues.state == BoatState::ReadyForShakeSurface
+                    && self.surface_shake == Some(false)
+                    && arg.eq_ignore_ascii_case("Prey");
                 let fires = cues.state.name().eq_ignore_ascii_case(arg)
+                    || stand_in
                     || (arg.eq_ignore_ascii_case("InHarborNeutral")
                         && cues.state == BoatState::InHarbor);
                 if fires && cues.state != self.seen {
@@ -494,8 +556,9 @@ impl GraphRunner {
             "IsTalking" => cues.speaking(station).is_some(),
             "IsNotTalking" => cues.speaking(station).is_none(),
             "HasExtMsg" => cues.speaking(station).is_some_and(|s| s.started),
-            // Not modelled: the camera at the officer, contacts the watch is told to look
-            // at, timers, flooding and damage of single systems.
+            // Not modelled: contacts the watch is told to look at (`IsContactTarget`),
+            // `IsWatchActive`, timers, flooding and damage of single systems (the rooms'
+            // effect graphs).
             _ => false,
         }
     }
@@ -545,6 +608,15 @@ impl GraphRunner {
     ) -> GraphOutput {
         let mut out = GraphOutput::default();
         let mut idle = idle;
+        if self.surface_shake.is_none() {
+            self.surface_shake = Some(graph.states.iter().any(|s| {
+                s.branches.iter().any(|b| {
+                    b.condition_name() == "UboatState"
+                        && b.condition_arg()
+                            .eq_ignore_ascii_case("ReadyForShakeSurface")
+                })
+            }));
+        }
         for _ in 0..MAX_STEPS {
             let Some(state) = graph.states.get(self.state) else {
                 self.state = 0;
@@ -734,6 +806,96 @@ mod tests {
             r.update(&g, &CrewCues::default(), st, true).clips,
             ["X_turn_r"]
         );
+    }
+
+    /// Idle (0) → camera (1) → back; a cheer on a hit; Prey (2) with a talk state (3)
+    /// left by `TrueDebug`.
+    fn reaction_graph() -> StateGraph {
+        let mut b = b"\x00\x00\x00\x0fA;Bpump_x\x00".to_vec();
+        b.extend(rec(STATE_TAG, &[0], &["Stalker_Idle"]));
+        b.extend(rec(BRANCH_TAG, &[0, 1, 2], &["Camera", "on"]));
+        b.extend(rec(ACTION_TAG, &[0, 0], &["PlayAnimIntr", "X_look"]));
+        b.extend(rec(
+            BRANCH_TAG,
+            &[0, 0, 2],
+            &["UboatState", "Hunter_Success"],
+        ));
+        b.extend(rec(
+            ACTION_TAG,
+            &[0, 1],
+            &["FacialChangeSet", "ExpressionHappy"],
+        ));
+        b.extend(rec(ACTION_TAG, &[0, 1], &["PlayAnimIntr", "X_happy"]));
+        b.extend(rec(
+            BRANCH_TAG,
+            &[0, 0, 2],
+            &["UboatState", "Hunter_Failed"],
+        ));
+        b.extend(rec(ACTION_TAG, &[0, 2], &["PlayAnimIntr", "X_sad"]));
+        b.extend(rec(BRANCH_TAG, &[0, 2, 2], &["UboatState", "Prey"]));
+        b.extend(rec(ACTION_TAG, &[0, 3], &["PlayAnimIntr", "X_alarm"]));
+        b.extend(rec(BRANCH_TAG, &[0, 0, 1000], &["true"]));
+        b.extend(rec(ACTION_TAG, &[0, 4], &["PlayAnim", "X_idle"]));
+        b.extend(rec(STATE_TAG, &[1], &["Stalker_WaitOrder"]));
+        b.extend(rec(BRANCH_TAG, &[1, 0, 2], &["Camera", "off"]));
+        b.extend(rec(ACTION_TAG, &[1, 0], &["PlayAnimIntr", "X_back"]));
+        b.extend(rec(STATE_TAG, &[2], &["Prey_Idle"]));
+        b.extend(rec(BRANCH_TAG, &[2, 3, 1000], &["true"]));
+        b.extend(rec(ACTION_TAG, &[2, 0], &["PlayAnim", "X_talk"]));
+        b.extend(rec(STATE_TAG, &[3], &["Prey_TalkToMega"]));
+        b.extend(rec(BRANCH_TAG, &[3, 2, 1000], &["TrueDebug"]));
+        b.extend(rec(ACTION_TAG, &[3, 0], &["PlayAnim", "X_done"]));
+        StateGraph::decode(&b).expect("graph")
+    }
+
+    #[test]
+    fn camera_outcomes_and_surface_shake() {
+        let g = reaction_graph();
+        let st = Station::Pump;
+        let calm = CrewCues::default();
+        let mut r = GraphRunner::new(5);
+        assert_eq!(r.update(&g, &calm, st, true).clips, ["X_idle"]);
+        // The eye turns on him, then away.
+        r.camera = true;
+        assert_eq!(r.update(&g, &calm, st, false).clips, ["X_look"]);
+        assert_eq!(g.states[r.state].name, "Stalker_WaitOrder");
+        assert!(r.update(&g, &calm, st, false).clips.is_empty());
+        r.camera = false;
+        assert_eq!(r.update(&g, &calm, st, false).clips, ["X_back"]);
+        // A hit cheers, a miss saddens: one update each.
+        let hit = CrewCues {
+            outcome: Some(AttackOutcome::Success),
+            ..CrewCues::default()
+        };
+        assert_eq!(r.update(&g, &hit, st, false).clips, ["X_happy"]);
+        assert_eq!(r.expression, "ExpressionHappy");
+        let miss = CrewCues {
+            outcome: Some(AttackOutcome::Failed),
+            ..CrewCues::default()
+        };
+        assert_eq!(r.update(&g, &miss, st, false).clips, ["X_sad"]);
+        // Shaken surfaced: a graph without its own states takes it as Prey.
+        let surface = CrewCues {
+            state: BoatState::ReadyForShakeSurface,
+            ..CrewCues::default()
+        };
+        assert_eq!(r.update(&g, &surface, st, false).clips, ["X_alarm"]);
+        assert_eq!(g.states[r.state].name, "Prey_Idle");
+        // `TrueDebug` leaves the talk state.
+        assert_eq!(r.update(&g, &surface, st, true).clips, ["X_talk"]);
+        assert_eq!(r.update(&g, &surface, st, true).clips, ["X_done"]);
+        assert_eq!(g.states[r.state].name, "Prey_Idle");
+        // Moods by compartment.
+        let moody = CrewCues {
+            moods: vec![CompartmentMood {
+                compartment: 2,
+                fatigue: 0.9,
+                morale: 0.2,
+            }],
+            ..CrewCues::default()
+        };
+        assert_eq!(moody.mood(2).map(|m| m.fatigue), Some(0.9));
+        assert!(moody.mood(1).is_none());
     }
 
     #[test]

@@ -142,6 +142,14 @@ impl Renderer {
         Ok(Some(handle))
     }
 
+    /// Creates ahead the pipeline variant the secondary view draws its picture with (the
+    /// tonemap pass for the picture's format; the window's own format has its variant from
+    /// the first frame), so the first view set later builds no pipeline. Call it behind a
+    /// loading screen.
+    pub fn prepare_secondary_view(&mut self) {
+        self.tonemap.prepare(&self.ctx.device, OFFSCREEN_FORMAT);
+    }
+
     /// The secondary view's picture as a 2D interface texture (`None` without a view).
     pub fn secondary_view_texture(&self) -> Option<UiTextureHandle> {
         self.secondary.as_ref().map(|s| s.handle)

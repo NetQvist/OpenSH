@@ -58,6 +58,10 @@ persist_enum!(CrewRefusal {
     WatchAndGuns,
     BuryWhileSubmerged,
     NotAccessible,
+    NoHelmsman,
+    DeckGunNotCrewed,
+    FlakNotActive,
+    TooDeepToLaunch,
 });
 persist_struct!(CompartmentStatus { men, effect, level });
 

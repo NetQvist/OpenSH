@@ -427,6 +427,7 @@ mod tests {
             std::mem::size_of::<crate::effects::wake::WakeUniforms>(),
             16 + 16 * 4 * crate::effects::wake::MAX_WAKES
                 + 16 * crate::effects::wake::MAX_WAKE_POINTS
+                + 4 * crate::effects::wake::MAX_WAKE_POINTS
                 + 32 * crate::sinking::MAX_PATCHES
         );
     }

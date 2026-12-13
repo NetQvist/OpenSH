@@ -630,3 +630,207 @@ fn real_missions_spawn_event_enters_air_groups() {
         );
     }
 }
+
+/// The English course mission of academy course `folder` (`Navigation`, ...), if the set
+/// has it.
+fn academy_course(vfs: &Vfs, folder: &str) -> Option<String> {
+    vfs.files_in(&format!("data/NavalAcademy/{folder}/English"))
+        .into_iter()
+        .find(|e| e.extension() == "mis")
+        .map(|e| e.path.clone())
+}
+
+/// The navigation course of every set played headless: the boat is put into each
+/// objective's zone in turn; every objective completes in order, the course is
+/// accomplished and its objectives' renown is the course's top `Basic.cfg` level (500);
+/// the course's messages arrive. A second run loses the boat.
+#[test]
+#[ignore]
+fn real_missions_academy_navigation_win_and_loss() {
+    use opensh_sim::mission::debrief::Debriefing;
+    use opensh_sim::mission::mis::ObjectiveKind;
+    use opensh_sim::mission::script::{EndReason, MissionStatus, ObjectiveStatus};
+    let mut played = 0;
+    for (label, vfs) in data_sets() {
+        let Some(path) = academy_course(&vfs, "Navigation") else {
+            println!("{label}: no navigation course");
+            continue;
+        };
+        let mut s = mission::load_mission(&vfs, &path, 1).unwrap();
+        let player = s.state.player().expect("the course's boat");
+        let zones: Vec<(usize, String)> = s
+            .state
+            .mission
+            .as_deref()
+            .unwrap()
+            .objectives
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| match &o.kind {
+                ObjectiveKind::ReachZone { zone } => Some((i, zone.clone())),
+                _ => None,
+            })
+            .collect();
+        assert!(!zones.is_empty(), "{label}: zone objectives");
+        let mut events = Vec::new();
+        for (i, zone) in &zones {
+            let (centre, radius, heights) = s.state.mission.as_deref().unwrap().zone(zone).unwrap();
+            assert!(radius > 0.0, "{label}: zone {zone}");
+            // Inside the zone's height band (the submerged legs: -22..-6 m and deeper).
+            let y = heights.map(|(lo, hi)| (lo.max(-100.0) + hi.min(100.0)) * 0.5);
+            for _ in 0..40 {
+                let body = &mut s.state.bodies[player.index()];
+                body.position.x = centre.x;
+                body.position.z = centre.z;
+                if let Some(y) = y {
+                    body.position.y = y;
+                }
+                events.clear();
+                opensh_sim::step(&mut s.state, &[], &mut events);
+            }
+            let o = &s.state.mission.as_deref().unwrap().objectives[*i];
+            assert_eq!(o.status, ObjectiveStatus::Complete, "{label}: {}", o.name);
+        }
+        // Let waiting messages arrive (surfaced: the boat can listen).
+        for _ in 0..200 {
+            events.clear();
+            opensh_sim::step(&mut s.state, &[], &mut events);
+        }
+        let script = s.state.mission.as_deref().unwrap();
+        let d = Debriefing::of(&s.state, Some(EndReason::Quit)).unwrap();
+        println!(
+            "{label} {path}: {} messages, events {:?}\n{}",
+            script.messages.len(),
+            script.events_run(),
+            d.to_text()
+        );
+        assert_eq!(d.status, MissionStatus::Accomplished, "{label}");
+        assert_eq!(d.renown, 500.0, "{label}: the course's top level");
+        assert!(!script.messages.is_empty(), "{label}: the course talks");
+
+        // Loss: the boat sunk by explosions on it.
+        let mut s = mission::load_mission(&vfs, &path, 1).unwrap();
+        let mut n: u32 = 0;
+        while s.state.units[player.index()].alive && n < 20 * 600 {
+            events.clear();
+            if n.is_multiple_of(200) {
+                let position = s.state.bodies[player.index()].position;
+                events.push(opensh_sim::SimEvent {
+                    tick: s.state.tick,
+                    kind: opensh_sim::SimEventKind::Explosion {
+                        position,
+                        strength: 4000.0,
+                    },
+                });
+            }
+            opensh_sim::step(&mut s.state, &[], &mut events);
+            n += 1;
+        }
+        events.clear();
+        opensh_sim::step(&mut s.state, &[], &mut events);
+        let d = Debriefing::of(&s.state, None).unwrap();
+        assert_eq!(d.status, MissionStatus::BoatLost, "{label}");
+        assert_eq!(d.end, Some(EndReason::BoatLost), "{label}");
+        played += 1;
+    }
+    if played == 0 {
+        eprintln!("skipped: no data set with the course");
+    }
+}
+
+/// The convoy course of every set: every ship of the convoy sunk by scripted torpedo hits.
+/// The objectives complete, every kill is the player's and carries its class renown;
+/// in stock the objectives' renown and the kills' add up to the course's top
+/// `Basic.cfg` level, 1645 (the evidence for the exam score,
+/// `notes/content/rules-career.md`).
+#[test]
+#[ignore]
+fn real_missions_academy_convoy_sunk() {
+    use opensh_sim::mission::debrief::Debriefing;
+    use opensh_sim::mission::script::{EndReason, ObjectiveStatus};
+    use opensh_sim::state::{Side, UnitKind};
+    for (label, vfs) in data_sets() {
+        let Some(path) = academy_course(&vfs, "Convoy Attack") else {
+            continue;
+        };
+        let mut s = mission::load_mission(&vfs, &path, 1).unwrap();
+        let targets: Vec<opensh_sim::UnitId> = s
+            .state
+            .ids()
+            .filter(|&id| {
+                let u = &s.state.units[id.index()];
+                u.kind == UnitKind::Ship && u.side == Side::Allies && !u.player
+            })
+            .collect();
+        // Every ship hit at once, every 20 s, until all are down or 30 minutes pass.
+        let t0 = Instant::now();
+        let player = s.state.player().unwrap();
+        let mut events: Vec<opensh_sim::SimEvent> = Vec::new();
+        let end = s.state.tick.seconds() + 1800.0;
+        while s.state.tick.seconds() < end && targets.iter().any(|t| s.state.units[t.index()].alive)
+        {
+            events.clear();
+            if s.state.tick.0.is_multiple_of(20 * 20) {
+                let tick = s.state.tick;
+                for &target in &targets {
+                    if !s.state.units[target.index()].alive {
+                        continue;
+                    }
+                    let position =
+                        s.state.bodies[target.index()].position + glam::DVec3::new(0.0, -4.0, 0.0);
+                    for kind in [
+                        opensh_sim::SimEventKind::TorpedoFired {
+                            shooter: player,
+                            torpedo: player,
+                            tube: 0,
+                        },
+                        opensh_sim::SimEventKind::TorpedoHit {
+                            torpedo: player,
+                            target,
+                            position,
+                        },
+                        opensh_sim::SimEventKind::Explosion {
+                            position,
+                            strength: 2000.0,
+                        },
+                    ] {
+                        events.push(opensh_sim::SimEvent { tick, kind });
+                    }
+                }
+            }
+            opensh_sim::step(&mut s.state, &[], &mut events);
+        }
+        for _ in 0..20 {
+            events.clear();
+            opensh_sim::step(&mut s.state, &[], &mut events);
+        }
+        let d = Debriefing::of(&s.state, Some(EndReason::Quit)).unwrap();
+        let awards: f64 = d.kill_awards.iter().sum();
+        println!(
+            "{label} {path}: {} ships, {} sunk by the player in {:.1?}; objectives {:.0} + kills {:.0} = {:.0}\n{}",
+            targets.len(),
+            d.kills.len(),
+            t0.elapsed(),
+            d.renown,
+            awards,
+            d.renown + awards,
+            d.to_text()
+        );
+        assert!(!d.kills.is_empty(), "{label}");
+        assert_eq!(d.kills.len(), d.kill_awards.len());
+        assert!(
+            d.kill_awards.iter().all(|a| *a > 0.0),
+            "{label}: class renown"
+        );
+        assert!(
+            d.objectives
+                .iter()
+                .filter(|o| o.primary)
+                .all(|o| o.status == ObjectiveStatus::Complete),
+            "{label}: primaries"
+        );
+        if label == "stock" && d.kills.len() == targets.len() {
+            assert_eq!(d.renown + awards, 1645.0, "{label}: the course's top level");
+        }
+    }
+}

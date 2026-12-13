@@ -102,8 +102,19 @@ pub fn pressure_factor(keel: f64) -> f64 {
     (keel.max(1.0) / REFERENCE_DEPTH).sqrt()
 }
 
-/// Bilge pump output at a keel depth for pumps at `health` (m³/s).
+/// Keel depth below which the bilge pumps put nothing overboard (m): a flooded boat must
+/// come shallower to recover (the owner, 2026-12-13: the pumps have a depth limit). No
+/// value is in any set's data (searched 2026-12-13: `Basic.cfg` names the pump slot only);
+/// *estimate*: twice the 105 m head the history's main pump is rated against
+/// (`notes/history/submarine-hydrodynamics.md`).
+pub const PUMP_LIMIT_DEPTH: f64 = 210.0;
+
+/// Bilge pump output at a keel depth for pumps at `health` (m³/s): falling with the head
+/// ([`PUMP_HALF_DEPTH`]), none below [`PUMP_LIMIT_DEPTH`].
 pub fn pump_capacity(keel: f64, health: f64) -> f64 {
+    if keel >= PUMP_LIMIT_DEPTH {
+        return 0.0;
+    }
     PUMP_RATE * health.clamp(0.0, 1.0) / (1.0 + keel.max(0.0) / PUMP_HALF_DEPTH)
 }
 
@@ -463,6 +474,12 @@ fn urgency(row: &Row, at: Compartment) -> f64 {
     {
         return 3.0e6 + row.leak[c];
     }
+    // A holed compartment letting water in: its structure first (repairs close the hole).
+    if let Some(c) = hull
+        && row.hole_inflow(c) > 0.0
+    {
+        return 2.5e6 + row.hole_inflow(c);
+    }
     let structure = hull
         .filter(|&c| !row.destroyed[c])
         .map_or(0.0, |c| structure_share(row, c));
@@ -593,7 +610,20 @@ pub(super) fn upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent
             if share > 0.0 {
                 let cap = row.zone(c).hit_points * ZONE_HP_SCALE;
                 let step = speed * DT / env.pace(share, false);
+                let flooding = row.hole_inflow(c) > 0.0;
                 row.zone_damage[c] = (row.zone_damage[c] - step * cap).max(0.0);
+                // The hole closes with the structure; below `Critic Flotation` the water
+                // stops (`LeakStopped`).
+                row.hole[c] = row.hole[c].min(row.zone_damage[c]);
+                if flooding && row.hole_inflow(c) <= 0.0 {
+                    events.push(SimEvent {
+                        tick,
+                        kind: SimEventKind::LeakStopped {
+                            unit: id,
+                            compartment: c as u8,
+                        },
+                    });
+                }
                 team_working |= team_helps;
                 if row.zone_damage[c] <= 0.0 {
                     events.push(SimEvent {
@@ -652,7 +682,7 @@ pub(super) fn report_flooding(state: &mut SimState, id: UnitId, events: &mut Vec
         pump_capacity(keel, health)
     };
     for c in 0..row.flooded.len() {
-        let inflow = row.inflow[c] + (row.leak[c] + row.breach[c]) * pf > 0.0;
+        let inflow = row.sea_inflow(c, pf) > 0.0;
         let level = FloodLevel::of(row.flooded[c] / row.capacity[c], inflow);
         let last = row.flood_level.get(c).copied().unwrap_or(FloodLevel::None);
         if level != last {
@@ -718,7 +748,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 Some(c) => (
                     structure_share(row, c).max(items_share),
                     (row.flooded[c] / row.capacity[c]).clamp(0.0, 1.0),
-                    row.inflow[c] + (row.leak[c] + row.breach[c]) * pf,
+                    row.sea_inflow(c, pf),
                     row.leak[c],
                     row.destroyed[c],
                 ),
@@ -791,7 +821,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
         .collect();
     let inflow = (0..row.flooded.len())
         .filter(|&c| row.flooded[c] < row.capacity[c])
-        .map(|c| row.inflow[c] + (row.leak[c] + row.breach[c]) * pf)
+        .map(|c| row.sea_inflow(c, pf))
         .sum();
     Some(BoatDamageView {
         hull: (1.0 - row.damage / hull.hit_points).clamp(0.0, 1.0),
@@ -903,6 +933,7 @@ mod tests {
         assert!((pump_capacity(0.0, 1.0) - PUMP_RATE).abs() < 1e-12);
         assert!((pump_capacity(PUMP_HALF_DEPTH, 1.0) - PUMP_RATE / 2.0).abs() < 1e-12);
         assert!(pump_capacity(200.0, 1.0) < pump_capacity(100.0, 1.0));
+        assert_eq!(pump_capacity(PUMP_LIMIT_DEPTH, 1.0), 0.0);
         assert!((pressure_factor(200.0) - 2.0).abs() < 1e-12);
     }
 }

@@ -24,6 +24,16 @@ pub const WOUND_RECOVERY_HP_PER_HOUR: f64 = 1.0;
 /// significant height 2.5 m and more.)*
 pub const ROUGH_SEA_STATE: f64 = 4.0;
 
+/// Share of the bridge officer's effect the deck stations (deck gun, flak) gain from him:
+/// he leads all three top stations (the owner, 2026-12-13: the bridge officer's bonus fills
+/// the empty flak's bar about three-quarters and the casing's about a third, and with him
+/// one man works the deck gun, confirmed in play). *(Fitted, 0.84: the owner's screenshots
+/// of a stock VIIC give 0.76 of the flak's `Interval3` 1.1 and 0.36 of the casing's 4.65,
+/// i.e. 0.84 × 1 and 0.84 × 2 — the officer's effect for the casing counted with his
+/// `QualEffect` 2, read as a gunnery qualification; the factor's source is not in the data,
+/// it may be his morale or fatigue.)*
+pub const BRIDGE_OFFICER_SHARE: f64 = 0.84;
+
 /// What the crew needs to know about its boat this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Env {
@@ -110,9 +120,33 @@ impl Crew {
                 s.effect += self.effect(m, c);
             }
         }
+        // The bridge officer leads the deck stations too: his effect (for each station, with
+        // its qualification) adds his share there.
+        let officer = |c: Compartment| {
+            self.members
+                .iter()
+                .filter(|m| {
+                    m.compartment == Some(Compartment::Bridge)
+                        && m.crew_type == super::CrewType::Officer
+                })
+                .map(|m| self.effect(m, c))
+                .fold(0.0, f64::max)
+        };
+        for c in [Compartment::DeckGun, Compartment::Flak] {
+            if self.layout.has(c) {
+                status[c.id()].effect += BRIDGE_OFFICER_SHARE * officer(c);
+            }
+        }
         for c in Compartment::ALL {
+            let living = self.living_in(c);
             let s = &mut status[c.id()];
-            s.level = level(s.effect, self.row(c));
+            // A gun works only with a man at its own places (the owner, 2026-12-13,
+            // confirmed in play: the officer's share alone fills the bar, not the gun).
+            s.level = if c.is_gun() && living == 0 {
+                EfficiencyLevel::None
+            } else {
+                level(s.effect, self.row(c))
+            };
         }
         self.status = status;
     }
@@ -153,6 +187,77 @@ impl Crew {
                     .then(b.0.cmp(&a.0))
             })
             .map(|(i, ..)| i as u16)
+    }
+
+    /// The best healthy man below the officers in the quarters for `to` (as [`Self::best_for`]).
+    fn best_rating_for(&self, to: Compartment) -> Option<u16> {
+        self.members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                m.health == Health::Healthy
+                    && m.crew_type != super::CrewType::Officer
+                    && m.compartment.is_some_and(Compartment::is_quarters)
+            })
+            .map(|(i, m)| (i, m.has(to.qualification()), self.effect(m, to), m.fatigue))
+            .max_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then(a.2.total_cmp(&b.2))
+                    .then(b.3.total_cmp(&a.3))
+                    .then(b.0.cmp(&a.0))
+            })
+            .map(|(i, ..)| i as u16)
+    }
+
+    /// Mans the damage-control team: every place (an officer and ten men, the owner,
+    /// 2026-12-13), the best men first from the quarters, then from the bridge watch (its
+    /// officer stays) and the gun crews: surfaced and dived alike (dived the deck men are
+    /// in the quarters already). Filling only to Normal left the surfaced team at 3-4 men
+    /// in stock and GWX (the deck crews held the rest).
+    fn fill_team(&mut self) -> Result<(), CrewRefusal> {
+        let to = Compartment::DamageControl;
+        let mut moved = 0;
+        while self.free(to) > 0 {
+            let next = self.best_for(to, Compartment::is_quarters).or_else(|| {
+                self.members
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| {
+                        m.health == Health::Healthy
+                            && m.compartment.is_some_and(Compartment::is_outside)
+                            && !(m.compartment == Some(Compartment::Bridge)
+                                && m.crew_type == super::CrewType::Officer)
+                    })
+                    .max_by(|a, b| {
+                        let e = |m| self.effect(m, to);
+                        e(a.1).total_cmp(&e(b.1)).then(b.0.cmp(&a.0))
+                    })
+                    .map(|(i, _)| i as u16)
+            });
+            let Some(i) = next else {
+                break;
+            };
+            self.put(i, to);
+            moved += 1;
+        }
+        if moved == 0 && self.status(to).men == 0 {
+            return Err(CrewRefusal::NoCrewAvailable);
+        }
+        Ok(())
+    }
+
+    /// A deck station can be manned: the boat has it, surfaced, a gun not in rough water.
+    fn check_station(&self, c: Compartment, env: &Env) -> Result<(), CrewRefusal> {
+        if !self.layout.has(c) {
+            return Err(CrewRefusal::NotAccessible);
+        }
+        if !env.surfaced {
+            return Err(CrewRefusal::Submerged);
+        }
+        if c.is_gun() && env.guns_rough {
+            return Err(CrewRefusal::RoughWater);
+        }
+        Ok(())
     }
 
     /// Moves men from the sources into `to` until it works at Normal or is full; returns
@@ -235,6 +340,9 @@ impl Crew {
                     });
                 }
                 self.check_destination(c, env)?;
+                if c == Compartment::DamageControl {
+                    return self.fill_team();
+                }
                 if self.fill(c, Compartment::is_quarters) == 0
                     && self.status(c).level < EfficiencyLevel::Normal
                 {
@@ -242,6 +350,40 @@ impl Crew {
                 }
                 Ok(())
             }
+            CrewCommand::Station(c) if c.is_outside() => {
+                self.check_station(c, env)?;
+                // The other deck stations' men go below: the watch for a gun (its officer
+                // stays and leads), the gun crews for the bridge.
+                let others: Vec<u16> = if c == Compartment::Bridge {
+                    [Compartment::DeckGun, Compartment::Flak]
+                        .into_iter()
+                        .flat_map(|g| self.members_in(g))
+                        .filter(|&i| self.members[usize::from(i)].alive())
+                        .collect()
+                } else {
+                    self.members_in(Compartment::Bridge)
+                        .into_iter()
+                        .filter(|&i| {
+                            let m = &self.members[usize::from(i)];
+                            m.alive() && m.crew_type != super::CrewType::Officer
+                        })
+                        .collect()
+                };
+                self.send_below(&others, true)?;
+                let mut moved = 0;
+                while self.free(c) > 0 {
+                    let Some(i) = self.best_rating_for(c) else {
+                        break;
+                    };
+                    self.put(i, c);
+                    moved += 1;
+                }
+                if moved == 0 && self.living_in(c) == 0 {
+                    return Err(CrewRefusal::NoCrewAvailable);
+                }
+                Ok(())
+            }
+            CrewCommand::Station(c) => self.command(CrewCommand::Man(c), env),
             CrewCommand::ToQuarters(c) => {
                 if c.is_quarters() {
                     return Err(CrewRefusal::AlreadyInQuarters);
@@ -378,11 +520,16 @@ impl Crew {
 
         let guns = self.living_in(Compartment::DeckGun) + self.living_in(Compartment::Flak) > 0;
         if env.surfaced && guns && !self.guns_manned {
-            // Manual: when the guns are used the watch goes to the quarters.
+            // Manual: when the guns are used the watch goes to the quarters; the officer
+            // stays and leads the guns (observed: the bridge with only its officer while
+            // the casing is manned; the owner, 2026-12-13).
             let watch: Vec<u16> = self
                 .members_in(Compartment::Bridge)
                 .into_iter()
-                .filter(|&i| self.members[usize::from(i)].alive())
+                .filter(|&i| {
+                    let m = &self.members[usize::from(i)];
+                    m.alive() && m.crew_type != super::CrewType::Officer
+                })
                 .collect();
             let mut below = Vec::new();
             for i in watch {

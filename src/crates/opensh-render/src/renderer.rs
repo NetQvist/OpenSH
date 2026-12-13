@@ -26,6 +26,7 @@ use crate::gpu::{
 use crate::handle::{Handle, Slots};
 use crate::hullwater::{self, HullWaterFrame, HullWaterState};
 use crate::interior::{InteriorFrame, InteriorMode};
+use crate::launch::{self, LaunchFrame, LaunchState};
 use crate::mipmap;
 use crate::ocean::{OceanFrame, OceanSettings, WaterLook};
 use crate::pass::bloom::BloomPass;
@@ -276,6 +277,8 @@ pub struct Renderer {
     combat: CombatState,
     /// Propeller wash of the following frames ([`Self::set_screws`]).
     screws: ScrewsState,
+    /// Torpedo launches of the following frames ([`Self::set_launches`]).
+    launches: LaunchState,
     /// Hulls in the water of the following frames ([`Self::set_hull_water`]).
     hull_water: HullWaterState,
     /// Interior mode of the following frames ([`Self::set_interior`]).
@@ -405,6 +408,7 @@ impl Renderer {
             ships: ShipsState::default(),
             combat: CombatState::default(),
             screws: ScrewsState::default(),
+            launches: LaunchState::default(),
             hull_water: HullWaterState::default(),
             meshes: Slots::default(),
             textures: Slots::default(),
@@ -731,6 +735,14 @@ impl Renderer {
     /// the foam.
     pub fn set_screws(&mut self, frame: Option<&ScrewsFrame<'_>>) {
         self.screws = frame.map(ScrewsState::from_frame).unwrap_or_default();
+    }
+
+    /// Sets (or with `None` clears) the torpedo launches of every following frame (call
+    /// every frame; `documentation/rendering.md`, "Torpedo launches"): the puff and burst
+    /// of bubbles at the tube mouth and the stream back to it from the leaving torpedo.
+    /// [`EffectsSettings::particles`] switches them.
+    pub fn set_launches(&mut self, frame: Option<&LaunchFrame<'_>>) {
+        self.launches = frame.map(LaunchState::from_frame).unwrap_or_default();
     }
 
     /// Sets (or with `None` clears) the hulls in the water of every following frame (call
@@ -1486,7 +1498,12 @@ impl Renderer {
             fx.wakes = false;
         }
         let (mut wake_uniforms, wakes) = if ocean && fx.wakes && !self.effects.wakes.is_empty() {
-            wake::pack(&self.effects.wakes, camera.position, fx.kelvin_waves)
+            wake::pack(
+                &self.effects.wakes,
+                camera.position,
+                self.effects.time,
+                fx.kelvin_waves,
+            )
         } else {
             (WakeUniforms::default(), 0)
         };
@@ -1540,6 +1557,12 @@ impl Renderer {
         };
         if fx.particles {
             combat.groups.extend(screws.groups);
+            if !indoor && !self.launches.is_empty() {
+                let density = fx.particle_density;
+                combat
+                    .groups
+                    .extend(launch::particles(&self.launches, density));
+            }
         }
         // Water pouring off the decks of hulls that have just surfaced.
         if ocean && fx.wakes && fx.particles && !self.hull_water.is_empty() {

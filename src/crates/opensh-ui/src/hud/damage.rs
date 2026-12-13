@@ -252,6 +252,26 @@ pub(crate) struct DamagePage {
 }
 
 impl DamagePage {
+    /// Every picture path of boat type `boat_type`'s damage cfg (for preloading).
+    pub fn picture_paths(&self, boat_type: usize) -> Vec<&str> {
+        let Some(l) = self.layouts.get(boat_type) else {
+            return Vec::new();
+        };
+        let sprites = l
+            .compartments
+            .values()
+            .chain(l.icons.values())
+            .chain(l.flooding.values())
+            .chain(
+                l.systems
+                    .values()
+                    .flat_map(|s| s.variants.iter().map(|v| &v.1)),
+            );
+        sprites
+            .flat_map(|s| s.pictures.iter().map(|p| p.path.as_str()))
+            .collect()
+    }
+
     /// Binds the templates of `page` (`Page barracks`) and reads the damage cfgs.
     pub fn bind(ui: &Ui, page: NodeIndex, hot: &mut HashMap<ItemId, Hot>) -> DamagePage {
         let tree = &ui.tree;

@@ -65,6 +65,11 @@ fn is_shared_line(r: &Report) -> bool {
     matches!(r, Report::IncomingTorpedo | Report::SmokeOnHorizon)
 }
 
+/// Lines only the German folder voices (every set's English folder lacks them: silent there).
+fn german_only(r: &Report) -> bool {
+    matches!(r, Report::FloodingUncontrolled)
+}
+
 /// Phrases a fully resolved utterance plays (digits included).
 fn expected_files(u: &speech::Utterance) -> usize {
     u.parts
@@ -154,6 +159,9 @@ fn real_speech_reports_resolve() {
                         .path(SHARED_SET, "SoM", 'K', "IncomingTorpedo")
                         .is_none()
                 {
+                    continue;
+                }
+                if german_only(r) && dir == SPEECH_FOLDERS[0] {
                     continue;
                 }
                 let u = r.utterance().unwrap();
@@ -267,7 +275,8 @@ fn real_speech_voice_languages() {
             let mut files = 0;
             for r in Report::samples() {
                 let Some(u) = r.utterance() else { continue };
-                if is_shared_line(&r) && !shared {
+                if (is_shared_line(&r) && !shared) || (german_only(&r) && dir == SPEECH_FOLDERS[0])
+                {
                     continue;
                 }
                 for mood in [Mood::Calm, Mood::Pressed, Mood::Silent] {

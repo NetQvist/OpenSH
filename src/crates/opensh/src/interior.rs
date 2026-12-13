@@ -1,7 +1,7 @@
 //! The boat's interior rooms in the game (`documentation/game.md`, "Interiors";
 //! renderer side `documentation/rendering.md`, "Interiors"; data
-//! `notes/formats/interior.md`): which room and eye point a station shows, the room loaded
-//! and uploaded once per visit, mouse look inside the eye's limits, and the gauges from the
+//! `notes/formats/interior.md`): which room and eye point a station shows, the boat's rooms
+//! loaded and uploaded behind the loading screen and kept, mouse look inside the eye's limits, and the gauges from the
 //! player's boat.
 //!
 //! - F2: the command room from camera 3 (forward past the periscope column), F9: the radio
@@ -20,7 +20,7 @@ use opensh_assets::crew::{self, CrewKit, CrewSet};
 use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room};
 use opensh_render::{
     Camera, DrawInstance, InteriorCamera, InteriorInput, InteriorView, Lighting, Renderer,
-    UploadedScene,
+    SceneDesc, UploadedScene,
 };
 use opensh_sim::EngineOrder;
 use opensh_sim::snapshot::{PlayerView, UnitView};
@@ -94,7 +94,121 @@ fn room_for(place: Place, rooms: &[Room]) -> Vec<(Room, Option<i32>)> {
     .collect()
 }
 
-/// A room on screen.
+/// The eye point `camera` (the room's default eye for `None`) of a room.
+fn eye_of(view: &InteriorView, camera: Option<i32>) -> Option<usize> {
+    match camera {
+        Some(c) => view.interior().eye_by_camera(c),
+        None => view.interior().default_eye(),
+    }
+}
+
+/// A room read and built on the CPU, not on the GPU yet.
+struct Built {
+    boat: String,
+    room: Room,
+    view: InteriorView,
+    scene: SceneDesc,
+}
+
+/// Room `room` of boat type `boat` read and built with its crew (the CPU half of a room
+/// load; any thread).
+fn build_room(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    kit: &mut CrewKit,
+    boat: &str,
+    room: Room,
+) -> Result<Built> {
+    let data = Interior::load(vfs, cache, boat, room)
+        .with_context(|| format!("loading the type {boat} {room:?} room"))?;
+    let crew = crew_of(vfs, cache, kit, boat, &data);
+    let (view, scene) = InteriorView::with_crew(data, crew);
+    Ok(Built {
+        boat: boat.to_string(),
+        room,
+        view,
+        scene,
+    })
+}
+
+/// The crew figures of a room: every station manned, the men from the type's first
+/// roster (`documentation/animation.md`, "Crew figures"; the simulation's crew has no
+/// looks, so the roster's are used).
+fn crew_of(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    kit: &mut CrewKit,
+    boat: &str,
+    room: &Interior,
+) -> CrewSet {
+    let roster = crew::roster_label(boat)
+        .map(|l| crew::read_roster(vfs, &crew::roster_path(l, 1)))
+        .unwrap_or_default();
+    let set = kit.crew_for(vfs, cache, &room.model, &roster, |s| s.station.interior());
+    tracing::info!(
+        "interior crew: {} figures, crew assets {:.1} MB",
+        set.figures.len(),
+        kit.bytes() as f64 / 1e6
+    );
+    set
+}
+
+/// The boat's rooms built on a worker thread ([`Interiors::prepare`]), for
+/// [`Interiors::add_prepared`].
+pub struct PreparedRooms {
+    cache: AssetCache,
+    kit: CrewKit,
+    rooms: Vec<Built>,
+}
+
+impl std::fmt::Debug for PreparedRooms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedRooms")
+            .field(
+                "rooms",
+                &self.rooms.iter().map(|b| b.room).collect::<Vec<_>>(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+/// Builds every room the stations of boat type `boat` show (the first choice of each
+/// place that has its eye point), reusing rooms built for an earlier place.
+fn build_station_rooms(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    kit: &mut CrewKit,
+    boat: &str,
+) -> Vec<Built> {
+    let mut built: Vec<Built> = Vec::new();
+    if !interior::boat_types(vfs).iter().any(|b| b == boat) {
+        return built;
+    }
+    let rooms = interior::rooms_of(vfs, boat);
+    for place in PLACES {
+        for (room, camera) in room_for(place, &rooms) {
+            let i = match built.iter().position(|b| b.room == room) {
+                Some(i) => i,
+                None => match build_room(vfs, cache, kit, boat, room) {
+                    Ok(b) => {
+                        built.push(b);
+                        built.len() - 1
+                    }
+                    Err(e) => {
+                        tracing::warn!("interior: {e:#}");
+                        break;
+                    }
+                },
+            };
+            if eye_of(&built[i].view, camera).is_some() {
+                break;
+            }
+        }
+    }
+    built
+}
+
+/// A loaded room.
 struct Loaded {
     boat: String,
     room: Room,
@@ -104,24 +218,37 @@ struct Loaded {
     camera: InteriorCamera,
 }
 
-/// The interior shown (at most one room loaded at a time).
+/// The interior shown. The boat's rooms load behind the loading screen
+/// ([`Interiors::prepare`]) and stay on the GPU until [`Interiors::unload`], so a switch
+/// between them loads nothing.
 #[derive(Default)]
 pub struct Interiors {
     cache: AssetCache,
     /// Crew parts, figures and baked clips (kept between rooms).
     kit: CrewKit,
-    loaded: Option<Loaded>,
+    /// The rooms loaded.
+    rooms: Vec<Loaded>,
+    /// The room shown (index into `rooms`).
+    shown: Option<usize>,
     place: Option<Place>,
 }
+
+/// The places of the stations, for [`Interiors::prepare`].
+const PLACES: [Place; 3] = [Place::CommandRoom, Place::CommandAft, Place::RadioRoom];
 
 impl std::fmt::Debug for Interiors {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Interiors")
             .field("place", &self.place)
             .field(
-                "room",
-                &self.loaded.as_ref().map(|l| (l.boat.clone(), l.room)),
+                "rooms",
+                &self
+                    .rooms
+                    .iter()
+                    .map(|l| (l.boat.as_str(), l.room))
+                    .collect::<Vec<_>>(),
             )
+            .field("shown", &self.shown)
             .finish_non_exhaustive()
     }
 }
@@ -144,7 +271,7 @@ impl Interiors {
     }
 
     /// Shows `place` of the boat of class `class` (loads and uploads the room when it is
-    /// not the one loaded). An error (no interior for the boat, a broken file) leaves the
+    /// not loaded yet). An error (no interior for the boat, a broken file) leaves the
     /// interior closed.
     pub fn enter(
         &mut self,
@@ -165,44 +292,13 @@ impl Interiors {
             bail!("type {boat} has no room for {place:?} (rooms: {rooms:?})");
         }
         for (room, camera) in choices {
-            let same = self
-                .loaded
-                .as_ref()
-                .is_some_and(|l| l.boat == boat && l.room == room);
-            if !same {
-                self.unload(renderer);
-                let start = std::time::Instant::now();
-                let data = Interior::load(vfs, &mut self.cache, boat, room)
-                    .with_context(|| format!("loading the type {boat} {room:?} room"))?;
-                let crew = self.crew(vfs, boat, &data);
-                let (mut view, scene) = InteriorView::with_crew(data, crew);
-                let uploaded = renderer.upload_scene(&scene)?;
-                view.bind_crew(&uploaded);
-                let instances = uploaded.instances.clone();
-                tracing::info!(
-                    "interior: type {boat} {room:?} loaded in {:.2?}",
-                    start.elapsed()
-                );
-                self.loaded = Some(Loaded {
-                    boat: boat.to_string(),
-                    room,
-                    view,
-                    uploaded,
-                    instances,
-                    camera: InteriorCamera::new(0),
-                });
-            }
-            let Some(l) = self.loaded.as_mut() else {
-                continue;
-            };
-            let eye = match camera {
-                Some(c) => l.view.interior().eye_by_camera(c),
-                None => l.view.interior().default_eye(),
-            };
-            if let Some(eye) = eye {
-                if l.camera.eye != eye || self.place != Some(place) {
+            let i = self.load_room(renderer, vfs, boat, room)?;
+            let l = &mut self.rooms[i];
+            if let Some(eye) = eye_of(&l.view, camera) {
+                if self.shown != Some(i) || l.camera.eye != eye || self.place != Some(place) {
                     l.camera = InteriorCamera::new(eye);
                 }
+                self.shown = Some(i);
                 self.place = Some(place);
                 return Ok(());
             }
@@ -211,24 +307,110 @@ impl Interiors {
         bail!("type {boat}: no eye point for {place:?}")
     }
 
-    /// The crew figures of a room: every station manned, the men from the type's first
-    /// roster (`documentation/animation.md`, "Crew figures"; the simulation's crew has no
-    /// looks, so the roster's are used).
-    fn crew(&mut self, vfs: &Vfs, boat: &str, room: &Interior) -> CrewSet {
-        let roster = crew::roster_label(boat)
-            .map(|l| crew::read_roster(vfs, &crew::roster_path(l, 1)))
-            .unwrap_or_default();
-        let set = self
-            .kit
-            .crew_for(vfs, &mut self.cache, &room.model, &roster, |s| {
-                s.station.interior()
-            });
+    /// The CPU half of loading every room the stations of the boat of class `class` show,
+    /// as a job for a worker thread (behind the loading screen; `documentation/ui.md`,
+    /// "Preloading"): it reads the data under `roots` and builds the rooms with their
+    /// crews. The asset caches go with the job: hand its result to
+    /// [`Self::add_prepared`] before loading anything else here.
+    pub fn prepare(
+        &mut self,
+        roots: Vec<std::path::PathBuf>,
+        class: &str,
+    ) -> impl FnOnce() -> PreparedRooms + Send + 'static {
+        let mut cache = std::mem::take(&mut self.cache);
+        let mut kit = std::mem::take(&mut self.kit);
+        let boat = boat_folder(class);
+        move || {
+            let rooms = match Vfs::new(roots) {
+                Ok(vfs) => build_station_rooms(&vfs, &mut cache, &mut kit, boat),
+                Err(e) => {
+                    tracing::warn!("interior: opening the data: {e}");
+                    Vec::new()
+                }
+            };
+            PreparedRooms { cache, kit, rooms }
+        }
+    }
+
+    /// Puts the rooms a [`Self::prepare`] job built on the GPU (shows nothing) and takes
+    /// the asset caches back; the first switch to one of them then loads nothing. Returns
+    /// the number of rooms loaded.
+    pub fn add_prepared(&mut self, renderer: &mut Renderer, prepared: PreparedRooms) -> usize {
+        self.cache = prepared.cache;
+        self.kit = prepared.kit;
+        for b in prepared.rooms {
+            if let Err(e) = self.upload(renderer, b) {
+                tracing::warn!("interior: {e:#}");
+            }
+        }
+        self.rooms.len()
+    }
+
+    /// The index of `room` of boat type `boat` in the loaded rooms, loading and uploading
+    /// it if it is not there.
+    fn load_room(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        boat: &str,
+        room: Room,
+    ) -> Result<usize> {
+        if let Some(i) = self.index_of(boat, room) {
+            return Ok(i);
+        }
+        let start = std::time::Instant::now();
+        let built = build_room(vfs, &mut self.cache, &mut self.kit, boat, room)?;
+        let i = self.upload(renderer, built)?;
         tracing::info!(
-            "interior crew: {} figures, crew assets {:.1} MB",
-            set.figures.len(),
-            self.kit.bytes() as f64 / 1e6
+            "interior: type {boat} {room:?} loaded in {:.2?}",
+            start.elapsed()
         );
-        set
+        Ok(i)
+    }
+
+    fn index_of(&self, boat: &str, room: Room) -> Option<usize> {
+        self.rooms
+            .iter()
+            .position(|l| l.boat == boat && l.room == room)
+    }
+
+    /// Uploads a built room (once); its index in the loaded rooms.
+    fn upload(&mut self, renderer: &mut Renderer, b: Built) -> Result<usize> {
+        if let Some(i) = self.index_of(&b.boat, b.room) {
+            return Ok(i);
+        }
+        let Built {
+            boat,
+            room,
+            mut view,
+            scene,
+        } = b;
+        let uploaded = renderer.upload_scene(&scene)?;
+        view.bind_crew(&uploaded);
+        let instances = uploaded.instances.clone();
+        self.rooms.push(Loaded {
+            boat,
+            room,
+            view,
+            uploaded,
+            instances,
+            camera: InteriorCamera::new(0),
+        });
+        Ok(self.rooms.len() - 1)
+    }
+
+    /// The rooms loaded: `(boat type, room)`.
+    pub fn loaded_rooms(&self) -> Vec<(&str, Room)> {
+        self.rooms
+            .iter()
+            .map(|l| (l.boat.as_str(), l.room))
+            .collect()
+    }
+
+    /// The room shown, if a place is.
+    fn shown_mut(&mut self) -> Option<&mut Loaded> {
+        self.place?;
+        self.rooms.get_mut(self.shown?)
     }
 
     /// Leaves the interior (the room stays loaded for a quick return).
@@ -238,16 +420,17 @@ impl Interiors {
         }
     }
 
-    /// Frees the loaded room's GPU resources.
+    /// Frees the loaded rooms' GPU resources.
     pub fn unload(&mut self, renderer: &mut Renderer) {
-        if let Some(l) = self.loaded.take() {
+        self.shown = None;
+        for l in self.rooms.drain(..) {
             renderer.release_scene(l.uploaded);
         }
     }
 
     /// Mouse look by a drag of `dx`, `dy` pixels (inside the eye's limits).
     pub fn drag(&mut self, dx: f32, dy: f32) {
-        if let Some(l) = self.loaded.as_mut().filter(|_| self.place.is_some()) {
+        if let Some(l) = self.shown_mut() {
             let eye = &l.view.interior().eyes[l.camera.eye];
             l.camera
                 .look(-dx * LOOK_PER_PIXEL, -dy * LOOK_PER_PIXEL, eye);
@@ -256,7 +439,7 @@ impl Interiors {
 
     /// Zoom by wheel notches (positive: in).
     pub fn wheel(&mut self, notches: f32) {
-        if let Some(l) = self.loaded.as_mut().filter(|_| self.place.is_some()) {
+        if let Some(l) = self.shown_mut() {
             l.camera.zoom_by(ZOOM_PER_NOTCH.powf(notches));
         }
     }
@@ -264,7 +447,7 @@ impl Interiors {
     /// What the room's crew reacts to from the next frame on
     /// (`crate::world::crew::Crews::frame_cues`).
     pub fn set_crew_cues(&mut self, cues: opensh_assets::crew::CrewCues) {
-        if let Some(l) = self.loaded.as_mut() {
+        if let Some(l) = self.shown.and_then(|i| self.rooms.get_mut(i)) {
             l.view.set_crew_cues(cues);
         }
     }
@@ -279,8 +462,7 @@ impl Interiors {
         night: bool,
         dt: f32,
     ) -> Option<(InteriorFrame, &[DrawInstance])> {
-        self.place?;
-        let l = self.loaded.as_mut()?;
+        let l = self.shown_mut()?;
         let p = l.view.prepare(
             &InteriorInput {
                 state,

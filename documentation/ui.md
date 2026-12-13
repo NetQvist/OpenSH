@@ -148,8 +148,8 @@ hide GO TO GAME without a mission, and the game's menu has no overlap
   edit boxes, word wrap and scrolling, the main-menu ticker, `|` line breaks, printf
   placeholders, modal groups hidden at start, the message box.
 - Not yet: movies (blank), boat-type sheets on the crew/damage cutaway, the
-  logarithmic dial, credits text (`credits.crd` not decoded), museum/multiplayer logic
-  (pages shown as stubs), the office's crew, boat and awards screens, academy exams.
+  logarithmic dial, credits text (`credits.crd` not decoded), multiplayer logic
+  (page shown as a stub), the office's crew, boat and awards screens.
 
 ## Runtime state (`state`)
 `UiState` holds everything the data does not: `set_visible`, `set_enabled`,
@@ -193,14 +193,39 @@ class from its configuration year to the mission year (ours), "Realism N%", Star
 `Realism` (17 switches, presets after "Are you sure?", percentage, descriptions on
 hover, Accept), `Options` (three language selectors) → `Video` (check boxes, particle
 slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB), `Credits` (blank),
-`Stub` pages for museum and multiplayer.
+`Stub` page for multiplayer.
 
 `screens::academy`: `AcademyMenu` (`Page NavalAcademy`: the player's name, the five
-course buttons, strings 1350–1354) → `AcademyCourse` (`Page Academy`: course title,
+course buttons, strings 1350–1354, and the certificate's five result lines, items
+`0x0B000016`..`0x0B00001A` in course order, each the profile's best grade, strings
+1411–1414, or "No exam yet", 1410) → `AcademyCourse` (`Page Academy`: course title,
 Training/Exam radio pair, the course manual `NavalAcademyManual_<en|ge|fr>.log` in pages
-of a heading and up to two paragraphs with Prev/Next, "Results: No exam yet", Start →
-`StartMission` with the course's `.mis` from
-`data/NavalAcademy/<course>/<language>/<title>/`; View Tutorial → `NotAvailable`).
+of a heading and up to two paragraphs with Prev/Next, "Results: %s" with the course's
+grade, Start → `StartMission` with the course's `.mis` from
+`data/NavalAcademy/<course>/<language>/<title>/` and `exam: Some(course)` when Exam is
+checked; View Tutorial → `NotAvailable`). The rules (`AcademyRules`: levels, bonus, side
+multipliers from `Basic.cfg`), grades, results and the per-profile certificates
+(`AcademyRecords` in `Settings::academy`) live there too; the game scores the exam
+(`game.md`, "Naval academy"); `academy::career_bonus` adds `AcademyBonus` to a new
+career's renown when every course is passed.
+
+`screens::museum` (`Page Museum`, `notes/observed/museum.md`): `MuseumCatalog::load` joins
+the roster's class files of `Sea`, `Submarine` and `Air` per country with the unit folders
+that have a model and the `<root>/<Language>Names.cfg` display names; five columns:
+Nationality (`ListNat`, the roster's folder names in their listing order, case-insensitive:
+"RedCross", "Romania", "RSI"; the owner, 2026-12-13), Category (`ListCategory`: Warships,
+Merchants, U-Boats, Aircraft, strings 1437/1436/1435/1438, in that order), Class
+(`ListClass`: warships from battleships down, the auxiliary cruiser after the light
+cruisers, as observed; then by name; `museum::type_rank`), Versions (Year) (`ListVersions`, 1939–1945 inside
+the class's dates) and Info (`InfoScroll`, the unit's museum log in the text language,
+else English). Choosing a row resets the columns to its right. The screen publishes the
+chosen model, equipment date and category (`museum::view()`); the game draws it under the
+page in the `Capture mouse` area (`museum::view_item()`; `museum::cut_hole` opens the
+page's opaque backdrop there and drops that item's translucent quad). Opens on the first
+row of each column (observed: American, Warships, Bogue Escort Carrier; the mods: Albania).
+Classes are grouped by roster folder and listed when their unit folder has a museum log
+(the props without one are not: stock's icebergs; the mods' logged `Environmental` dock,
+tug, barrier and buoys are); `Sea` types below 100 are warships, 100 and up merchants.
 `screens::career` (flow observed by an agent playing the original stock game (2026-12-12), `notes/observed/career.md`): CAREER → `Profiles` (`Page
 SetPlayerName`: the profiles list from `Settings.profile.names`, a row puts its name in the
 box, Delete profile asks then removes it, Accept or Enter makes the typed name the current
@@ -316,6 +341,67 @@ main menu (9 draw calls incl. the side extension's 3 passes) and 0.6–1.0 ms fo
 (composite only). The CPU raster takes 130–230 ms for the same frames. First use uploads
 the textures (main menu: 5, under 1 s with the TGA decode and mips on the CPU).
 
+## Preloading the stations
+
+The first switch to a station used to load what it shows on the spot: its pages' bitmaps
+decoded one by one on the main thread (TGA, mip chain) and uploaded, its room read and
+uploaded, the deck crew built; with the mod packs' large art that took up to a second per
+station page set and 2–10 s for the command room. The game now loads all of it behind the
+mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
+
+- **When.** `Preload::start` runs at the first loading step that has the first snapshot:
+  the boat's stations are known (`preload::boat_stations`: every `Station` but the deck gun
+  and flak pages on a boat without such guns), and two worker threads start while the main
+  thread loads the unit models. `Preload::step`, after the models, puts each finished
+  part on the GPU, one part per loading step, so the loading screen keeps redrawing.
+- **HUD.** `GameHud::preload_paths` lists the textures not loaded yet that the boat's
+  station pages, the HUD page, the recognition manual, the weapons page and the event
+  camera's window can show: every material slot of every item under those pages (all
+  button states, check marks, needles; videos are not decoded), the damage page's sprites
+  for the boat type and every font atlas (`Hud::preload_paths`, `Ui::preload_paths`). The
+  worker decodes them on all cores (`assets::decode_textures`, each thread takes the next
+  file; ids in path order, independent of the thread count); `GameHud::finish_preload`
+  adds them (`TextureStore::add_decoded`), loads the fonts, uploads every texture
+  (`GpuUi::upload`), frees their CPU pixels and makes the optics' mask. A HUD kept from an
+  earlier mission has them already. Run-time pictures outside the layout (the recognition
+  manual's silhouettes) still load when shown.
+- **Rooms.** `Interiors::prepare` hands the room cache and crew kit to the other worker,
+  which reads and builds every room the boat's stations show (command room, its second
+  spot, radio room; `game.md`, "Interiors"); `Interiors::add_prepared` uploads them. They
+  stay loaded for the mission, so a switch between rooms loads nothing either (before, the
+  command room was read again after every visit to the radio room).
+- **Deck crew and pipelines.** The last step builds the bridge watch and gun crews
+  (`world::crew::Crews::prepare`) and the tonemap variant of the event camera's picture
+  format (`Renderer::prepare_secondary_view`). The other render pipelines are made when the
+  renderer starts.
+- **Tests.** `real_stations_preloaded` (`opensh/src/window/station_tests.rs`): after the
+  load every HUD texture is on the GPU and the rooms are in, and a switch to each of the
+  boat's stations adds no texture and no room (stock, OAE, GWX).
+  `stress_stations_first_open` prints the first and second open of every station.
+
+Measured (`stress_stations_first_open`, mission `slice`, 1920×1080, release, RTX 4090
+Vulkan, 2026-12-13; the machine was shared with other builds, so single values vary by
+±20 ms): the first frame at a station, before → after. A later visit costs 11–20 ms (the
+navigation map 40–50 ms: its chart is drawn on the CPU).
+
+| Station (first open) | stock | OAE | GWX |
+|---|---|---|---|
+| Command room | 632 → 14 ms | 9840 → 15 ms | 2100 → 16 ms |
+| Radio room | 169 → 13 | 34 → 14 | 15 → 15 |
+| Attack / observation periscope | 40 / 19 → 12 / 14 | 652 / 160 → 9 / 11 | 228 / 130 → 14 / 14 |
+| UZO / binoculars | 57 / 17 → 15 / 13 | 144 / 178 → 12 / 12 | 579 / 253 → 20 / 15 |
+| Navigation map | 138 → 63 | 1060 → 36 | 459 → 52 |
+| Attack map (TDC) | 36 → 25 | 127 → 20 | 67 → 28 |
+| Crew / orders / log / radio messages | 25–33 → 14–17 | 80–108 → 10–14 | 64–79 → 15–18 |
+| First frame after loading | 533 → 78 | 3530 → 198 | 1230 → 210 |
+
+The navigation map's first open still scales its paper to the screen (now on several
+threads, about 10 ms; it was 70 ms) and draws its chart cells. Loading takes longer by
+what the main thread does (uploads; the decoding overlaps the models): about 0.4–0.8 s on
+stock, about 1 s on OAE and GWX (2–4 s while the machine was busy) (330 textures, 414 MB on the GPU; GWX 219 textures, 388 MB;
+stock 150, 68 MB). The HUD's GPU textures were already kept for the whole session, so this
+is what visiting every station used to leave loaded, now loaded at once.
+
 ## In-game HUD and stations (`hud`)
 `hud::Hud` binds the HUD page (`Page layout`) and the station pages to a renderer-neutral
 `HudModel` and turns clicks and drags into `HudCommand`s. It does not depend on the game
@@ -343,20 +429,25 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   `ordered_speed` (knots), `telegraph` (the order), `answered_telegraph` (the engine room's
   answer), `rudder` (degrees, + = starboard), `ordered_rudder` (`None` while steering a
   course), `depth`,
-  `ordered_depth`, `periscope_depth`, `crush_depth` (readout red at 90 %), `battery`,
+  `ordered_depth`, `periscope_depth` (the height scale's red marker: at a periscope station
+  the keel depth at which its head would stand at the water, else the class's periscope
+  depth), `crush_depth` (readout red at 90 %), `battery`,
   `fuel` (0..1), `co2` (the type-39 dial, 0..1: stock the CO₂ level, the packs the bottled
   oxygen used), `compressed_air` (share 0..1, drawn on the dial's own kg/cm² `RealVal` scale),
   `silent_running`, `noise` (0..1, stealth
   meter), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
   `torpedoes_running`, `tdc` (`TdcModel`: bearing, range, AOB, target speed, gyro,
   torpedo depth/speed, magnetic, salvo/spread, auto-update, lock, target name, run time),
-  `periscope_raised`, `zoom`, `night`, `chronometer`, `recognition_manual`, `log`
+  `periscope_raised`, `periscope_cover` (the periscope cover's share slid off the view,
+  `None`: shown or hidden by `periscope_raised`), `zoom`, `night`, `chronometer`,
+  `recognition_manual`, `log`
   (`LogLine{time, role, text}`, newest last; an empty `role` drops the role column),
   `orders` (mission orders text), `captains_log` (entries, `|` = line break),
   `radio_messages` (`LogLine`s, newest last), `recognition` (`RecognitionModel{entry,
   selected}`, the manual's open page), `stadimeter` (`StadimeterModel{mast, angle, range,
   measuring}`, the notepad's range sheet), `crew` (`CrewModel{date, boat, hull_integrity,
-  boat_type, compartments: [CompartmentModel{name, efficiency, crew: [look]}]}`; names are
+  boat_type, compartments: [CompartmentModel{name, efficiency, crew: [look], members,
+  dead, capacity}]}`, looks by `crew_look(officer, wounded, dead)`; names are
   the layout's compartment strings, e.g. `bow torpedo`; `None` leaves the page as drawn),
   `attack` (`AttackModel{pattern_tubes, pattern: PatternModel{straight_run, auto_run,
   second_gyro, leg, angle}, solution_valid}`: TDC data beyond `TdcModel`, which the game
@@ -435,9 +526,49 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   row). The event camera's own icons stay off while a page with this group shows.
 - Crew page (`Page barracks`, one flat page for the barracks in base and the crew screen
   at sea): with `HudModel.crew` the compartments the model names show with their
-  efficiency bars (`ProgressBar` items are drawn from `UiState::slider`), the layout's
-  figure places fill in reading order (`crew` = figure look per man), the rest stay
-  hidden; the base-only items (buttons, radio rows, crewman details, the title), place
+  green bars (`ProgressBar` items are drawn from `UiState::slider`; the game fills them
+  with the simulation's `CompartmentView::bar`, the men's effect against `Interval3`), the
+  portrait seats (a box's leader seat, the command room's CE/NO/WP posts) take the
+  officers first (still the silhouette: no portrait per man yet; lit under the pointer, red
+  when dead), the layout's figure places the others in reading order (`crew` = figure look
+  per man: officer or sailor, wounded with a red outline, dead all red; the figure sheet's
+  cells, `notes/content/rules-crew.md`), the places up to the box's `capacity` (less the
+  seats) show the empty silhouette, the rest stay hidden. The layout lays the boxes out for
+  a boat without a stern torpedo room and parks the boxes the engine sizes at zero width
+  (`Crew::boxes`, `place_box`): with a stern torpedo room it opens the lower row and the
+  stern torpedo, electric, diesel and stern quarters boxes share the row up to the command
+  room in equal widths (its leader seat is the one the layout parks off the page); the
+  flak and deck casing boxes are 20 + 20 px per place wide with their bar over the box (as
+  observed by an agent playing the original stock game, Type VIIC: flak 40 px, casing
+  80 px, `notes/observed/crew-screen.md`); boxes moved so get their figures in rows (step
+  20 px) from their own places, then the parked pool, then places other boxes leave
+  unused. The page's dark `bb00` swatches (2x2 texels, `No stretch`) are stretched over
+  their items (`UiState::set_image`): the boxes, the team's panel and the panels below the
+  row show dark as observed. A man is dragged to another box
+  (his figure follows the pointer with the sheet's light outline; a drop on the box's title,
+  bar, frame or a figure in it sends `PageCommand::MoveCrewman{member, to}`, the game's
+  `CrewCommand::MoveMember`, the simulation checking slots, depth and sea); a click on a
+  dead man asks "Bury dead crew?" (string 400) with Yes / No (10, 11) in the layout's
+  message box (`Page message`, centred over the HUD as in the front end; modal, Escape is
+  No; the owner, 2026-12-13: the crew page asks it; the click is our trigger, the layout
+  has no button), Yes sends `PageCommand::BuryDead` (the simulation refuses it submerged,
+  405; the dead keep their places until buried or in port). `Hud::bury_question` gives the
+  buttons (tests). The bar shows the effect also in the "None" state (an empty gun box
+  shows the bridge officer's share; the owner, 2026-12-13). A compartment title under the
+  pointer is drawn in its check box's highlighted colour (`StatesColors`, orange) and the
+  panel below the row (the first scroll text, widened over the second) shows its title
+  and description (strings 180-191) until another title is pointed at; a double click on
+  a title (two presses within 0.5 s) sends `PageCommand::ManStation(name)`, the game's
+  `CrewCommand::Station` (the owner, 2026-12-13, screenshots). `Hud::crew_titles` /
+  `crew_description` (tests). `Hud::crew_figures` / `crew_drag`
+  give the men's screen rectangles and the drag, `crew_boxes` the boxes' (tests,
+  headless). Dropping a man on the flak, deck casing, bridge or damage-control team box
+  (its frame, bar, title or a place) moves him there: the simulation mans the gun with the
+  men in its compartment (`opensh_sim::guns`, crew efficiency above 0 with a man of its
+  own: one man and the bridge officer work the casing, one man alone does not), refuses it
+  dived (715) or in rough water (404), and a man dragged back below leaves the gun. The
+  base-only items (buttons, radio rows, crewman details, the title, the crew counts
+  `TOTAL CREW` and their header `Min Max Crt`), place
   markers, badges and compartment overlays are hidden. Matches the stock IIA
   screen observed in the owner's screenshots of the original (2026-12-11, `notes/observed/stations.md`) except the items listed under gaps.
 - Damage page (`hud::damage`, over the crew page; `notes/content/damage-page.md`): with
@@ -457,7 +588,11 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   flooding clocks keep `mm:ss`.
 - `handle` returns whether the HUD consumed the input (then the camera must not see it).
   Hover shows the `Highlight` frame and tooltips; the selected officer gets the
-  `Selection` frame; officer → category → order rows open as in the original.
+  `Selection` frame; officer → category → order rows open as in the original. An officer
+  off his post (`HudModel.officers_away`, from the crew view's posts not held) has his
+  portrait disabled, the button's disabled picture (`OfficerB`, a silhouette), and it opens
+  nothing (the owner, 2026-12-13, screenshot; his orders are refused by the simulation,
+  "No officer at helms station!" for the helm).
 - `view_area` (after `draw`): the opening of the periscope / UZO / binocular page in
   screen pixels, `circular` for the periscope lens. Stock: between the surround pieces
   (`Black`, `Filter`, `Viewport`); mods: the see-through hole of the page's `Background`
@@ -479,6 +614,35 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   orange bar and the metres above it (the original's scale is not observed). Fitted to the views observed by an agent playing the original stock game (2026-12-12, `notes/observed/stations.md`, the 2026-12-12 sections).
 - Tube lamps: the lamp sheet's cells are grey (slot 0), red (1) and green (2): loaded
   green, reloading red, nothing to load grey; the "sel" twin is the selected tube's ring.
+- Periscope lever, height scale and cover (`hud::scope`; observed by an agent playing the
+  original stock game, 2026-12-13, `notes/observed/periscope-raise.md`):
+  - The lever (`Periscope move`, the tooltip area, and `Periscope btn`, the handle) is held,
+    not clicked: a press on the upper half of the item sends `PeriscopeLever(1)` (raise
+    while held), on the lower half `PeriscopeLever(-1)`; letting go anywhere sends
+    `PeriscopeLever(0)` (stop where it is), and so does leaving the station while it is
+    held. The handle shows its frame for the state (`BmpState` slot 0 level, 1 tipped up,
+    2 tipped down; the same order in all three sets). A click raises nothing (before,
+    2026-12-13, a click toggled the scope fully up or down).
+  - The height scale (`Water level`): the yellow `Sub level` column rises to the keel depth,
+    the red `Periscope level` marker stands at `periscope_depth`, both through the
+    `Gradation (4,33)(10,228)(20,412)` points (piecewise linear: the scale's numbers 6–20 are
+    wider apart below 10). The game gives the marker as the keel depth plus the head's height
+    above the water (`eyepiece::scale_mark`), so the scope breaks the surface when the marker
+    passes the column, as observed; it climbs with the mast (stock 0.65 m/s as observed,
+    the data's `ext_time` sped up, `simulation.md` Periscopes).
+  - The cover (`Cover`: `Top cover`, black fading out upwards, over `Bottom cover`, black over
+    the view) slides down off the view by `periscope_cover` (its pieces cut to the view and
+    their crops with them): the view opens from the top with the soft edge while the scope
+    leaves its well and darkens from the bottom up when it goes down. The game opens it
+    linearly between 0.3 m and 0.8 m of raised travel (`eyepiece::cover_open`, fitted to the
+    observed times) and keeps it shut while the scope is out of action.
+  - The stock reticle (pages on `Periscope.tga` with the `DegHL` labels and no `Reticule`
+    picture): cross-hair through (362, 340), a ruler at y 122 with ticks down every 14.3 px
+    (long 10 px at ±10, short 6 px, −11..11) and one at x 144 with ticks to the right
+    (−10..10), 1 px dark ink at 70 %, cut at the lens circle (radius 290), in layout pixels
+    fitted to the observation and drawn after the cover, so it shows over the glow and
+    vanishes over black like the original's. Before (2026-12-13) the stock pages drew only
+    the `10` labels.
 - Instrument pairs: telegraph/speed, compass/rudder, fine/coarse depth switch with the
   original's toggle buttons inside the HUD (state kept by `Hud`).
 
@@ -497,9 +661,11 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 | `SilentRunning(b)` | `SilentRunning(b)` |
 | `Tdc(TdcSetting::…)` | `Tdc(TdcCommand::…)` (bearing, range, AOB, speed, depth, speed setting, pistol, spread, auto-update) |
 | `Fire` / `ToggleLock` / `SelectTube(i)` | `Tdc(Fire)` / `Tdc(Lock)` / `Tdc(Tube(i))` |
+| `PeriscopeLever(1 / -1 / 0)` | `Periscope{scope, extension: 1 / 0}` while held, `Periscope{scope, extension: current}` when let go (the station's scope) |
 | `Station(s)`, `TimeCompression(±1)`, `TogglePause`, `TogglePeriscope`, `ToggleRecognitionManual`, `OpenPage`, `MapTool`, `Shortcut` | game / camera, not the simulation |
 | `OfficerOrder{officer, order}` | the remaining officer orders by their layout name (`&Report ...` etc.) |
 | `DamageCommand::AssignTeam(id)` (from `take_damage_commands`) | `Crew(CrewCommand::Repair(id.and_then(\|k\| Compartment::from_id(k.into()))))` |
+| `PageCommand::MoveCrewman{member, to}` / `BuryDead` / `ManStation(name)` (from `take_page_commands`) | `Crew(CrewCommand::MoveMember{member, to})` (`to` by `game_hud::compartment_named`) / `Crew(CrewCommand::BuryDead)` / `Crew(CrewCommand::Station(c))` |
 
 Dials (`cfg/Dials.cfg`, bound by `Type`, so the mods' extra dials bind too):
 throttle (type 4) values 0..10 over 45°..345° clockwise, one 30° segment per telegraph
@@ -528,6 +694,18 @@ slid-out stations column and map tools, `map_view` print).
 `tests/it/real_ui_damage.rs` (ignored): the four damage cfgs parse on all sets and their
 pictures exist; a damaged Type VII draws its overlays, a click on the stern torpedo room
 of the silhouette sends the team, the clocks are placed.
+`tests/it/real_ui_crew.rs` (ignored, all three sets): a crew model of four compartments
+places its 10 men, the empty places and the wounded and dead looks; a man dragged onto
+another box sends `MoveCrewman`, dropped on his own box nothing, a click on a living man
+nothing and on the dead one the question: the page takes no clicks while it is open, No
+closes it, Yes sends `BuryDead`; `real_ui_crew_top_row`: a Type VII's whole page in
+the sets' own compartment names: 12 boxes, flak half the casing's width below the bridge,
+the stern torpedo room opening the lower row with the stern boxes in equal widths, all 44
+men placed (seats included), a man dragged to the flak, casing, bridge, team and an empty
+casing place, and the gunner back below (stills in `tools/local/game/crewlife/`, with
+`stock-crew-page-vs-observed.jpg`). `opensh-sim` `tests/crew.rs`
+`a_man_moved_to_the_casing_crews_the_deck_gun`: one man no crew, two man the deck gun,
+back below unmanned, refused dived.
 Screenshots in `tools/local/ui-hud/`.
 
 Gaps (2026-12-12): the slide-out reading (collapsed by default, open on hover) is from

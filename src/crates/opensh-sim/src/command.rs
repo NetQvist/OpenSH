@@ -44,6 +44,9 @@ pub enum Command {
     Depth(f64),
     /// Emergency dive to the class's crash depth.
     CrashDive,
+    /// Blow ballast: surface at once on HP air, coming up at the full angle (an emergency
+    /// surfacing; an ordinary one is `Depth(0.0)`).
+    BlowBallast,
     /// Fire a torpedo tube.
     Fire {
         /// Tube index (0-based, bow tubes first).

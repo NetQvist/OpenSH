@@ -516,20 +516,57 @@ fn real_handling_response_depth() {
         );
     }
 
-    // P from the surface: under after about 20 s, about 1 m per 10 s, holding 12 m after
-    // about 2 min. The speed is not given: ahead slow (3 kn once under), where the planes
-    // are weakest.
+    // P from the surface at ahead slow (6.8 kn surfaced). The owner's run of 2026-12-12
+    // ("under after about 20 s, about 1 m per 10 s, 12 m after about 2 min") was not a timed
+    // run (the owner, 2026-12-13, `notes/observed/dive-sequence.md`), so it is judged by its
+    // effect: at slow the planes do almost nothing and she goes down mostly on her tanks;
+    // she gets under slowly (about 25-40 s), sinks faster as the tanks fill faster with
+    // depth, eases off near periscope depth as the crew trims her back, and never sinks a
+    // steady 3 m per 10 s; 12 m after about 2 min.
     let mut r = Run::new(&class, &p, p.depths.surface, 6.8);
     r.order(Command::Depth(p.depths.periscope));
     let under = r.until(120.0, |r| r.body().depth() >= vertical::AWASH_DEPTH);
-    t.add("P from the surface: under (s)", 20.0, under, 5.0);
-    let a = r.keel();
-    let b = r.to(under + 10.0).keel();
+    t.add("P at slow: under (s)", 32.5, under, 7.5);
+    // Sinking per 10 s from the order to periscope depth.
+    let mut r = Run::new(&class, &p, p.depths.surface, 6.8);
+    r.order(Command::Depth(p.depths.periscope));
+    let mut keels = vec![r.keel()];
+    while r.t < 120.0 && r.keel() < p.depths.periscope - 0.5 {
+        keels.push(r.to(r.t + 10.0).keel());
+    }
+    let rates: Vec<f64> = keels.windows(2).map(|w| w[1] - w[0]).collect();
+    println!("P at slow: under after {under:.1} s, then m per 10 s {rates:.2?}");
+    assert!(!rates.is_empty(), "P at slow: at periscope depth at once");
+    let fastest = rates.iter().copied().fold(0.0, f64::max);
+    let at = rates.iter().position(|&x| x == fastest).unwrap_or(0);
+    // "No steady 3 m per 10 s" (the owner, 2026-12-13): never two 10 s windows running
+    // at 3 m or more.
+    let steady = rates
+        .windows(2)
+        .filter(|w| w[0] >= 3.0 && w[1] >= 3.0)
+        .count();
     t.add(
-        "P from the surface: sinking after (m per 10 s)",
+        "P at slow: 10 s pairs both sinking 3 m or more",
+        0.0,
+        steady as f64,
+        0.5,
+    );
+    t.add(
+        "P at slow: sinking grows after the order (m per 10 s, 1 = by a metre or more)",
         1.0,
-        b - a,
-        1.0,
+        (fastest - rates[0]).clamp(0.0, 1.0),
+        0.5,
+    );
+    let last = *rates.last().unwrap_or(&0.0);
+    t.add(
+        "P at slow: eases before the depth (share of the fastest)",
+        0.4,
+        if at + 1 < rates.len() {
+            last / fastest
+        } else {
+            1.0
+        },
+        0.4,
     );
     let first = r.until(400.0, |r| (r.keel() - p.depths.periscope).abs() < 0.5);
     println!("P from the surface: first within 0.5 m of 12 m after {first:.0} s");
@@ -688,4 +725,438 @@ fn real_handling_response_sets() {
             );
         }
     }
+}
+
+/// One periscope-depth (or other depth) order followed tick by tick: what the owner's
+/// account of the dive sequence names (`notes/observed/dive-sequence.md`).
+#[derive(Debug, Default)]
+struct Timeline {
+    /// The deck under (the reference point past [`vertical::AWASH_DEPTH`]) (s).
+    deck_under: f64,
+    /// Fully submerged: the tower top under (s).
+    submerged: f64,
+    /// The diesels stopped, the motors driving (s).
+    motors: f64,
+    /// First within 0.5 m of the ordered depth (s).
+    reached: f64,
+    /// Furthest past the ordered depth after reaching it (m).
+    overshoot: f64,
+    /// Settled: within 0.3 m of the ordered depth from then on (s).
+    settled: f64,
+    /// Keel depth at the end (m).
+    end_keel: f64,
+    /// Speed when the depth is reached (kn).
+    kt_at_depth: f64,
+    /// The dive tank's fill at 10 s and at the end.
+    dive_tank: (f64, f64),
+    /// The stern planes at 10 s and the bow planes' rigging at 4 s and 8.5 s.
+    planes: (f64, f64, f64),
+    /// Both planes' largest angle in the last 10 s (rad).
+    planes_end: f64,
+    /// Least main-tank fill seen (a blow empties them) and HP air used (share).
+    least_flooded: f64,
+    air_used: f64,
+}
+
+impl std::fmt::Display for Timeline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "deck under {:.1} s, submerged {:.1} s, motors {:.1} s, reached {:.1} s at {:.1} \
+             kn, overshoot {:.2} m, settled {:.0} s; stern planes at 10 s {:.0}°, bow planes \
+             out at 4/8.5 s {:.2}/{:.2}; dive tank at 10 s / end {:.2}/{:.2}",
+            self.deck_under,
+            self.submerged,
+            self.motors,
+            self.reached,
+            self.kt_at_depth,
+            self.overshoot,
+            self.settled,
+            self.planes.0.to_degrees(),
+            self.planes.1,
+            self.planes.2,
+            self.dive_tank.0,
+            self.dive_tank.1,
+        )
+    }
+}
+
+/// Gives `Depth(to)` and follows the boat for `limit` seconds.
+fn timeline(r: &mut Run, to: f64, limit: f64) -> Timeline {
+    let id = r.id;
+    let down = to > r.keel();
+    let tower = r.p.depths.datum() + r.p.tower_height();
+    let mut tl = Timeline {
+        deck_under: f64::NAN,
+        submerged: f64::NAN,
+        motors: f64::NAN,
+        reached: f64::NAN,
+        settled: f64::NAN,
+        kt_at_depth: f64::NAN,
+        least_flooded: 1.0,
+        ..Timeline::default()
+    };
+    r.order(Command::Depth(to));
+    let air0 = r.s.physics.air(id);
+    let mut past = 0.0f64;
+    while r.t < limit {
+        r.tick();
+        let (k, t, ph) = (r.keel(), r.t, &r.s.physics);
+        let at = |s: f64| (t - s).abs() < DT / 2.0;
+        if tl.deck_under.is_nan() && r.body().depth() >= vertical::AWASH_DEPTH {
+            tl.deck_under = t;
+        }
+        if tl.submerged.is_nan() && k >= tower {
+            tl.submerged = t;
+        }
+        if tl.motors.is_nan() && !ph.diesels_running(id) {
+            tl.motors = t;
+        }
+        if tl.reached.is_nan() && (k - to).abs() < 0.5 {
+            tl.reached = t;
+            tl.kt_at_depth = r.kt();
+        }
+        if !tl.reached.is_nan() {
+            past = past.max(if down { k - to } else { to - k });
+        }
+        if (k - to).abs() > 0.3 {
+            tl.settled = f64::NAN;
+        } else if tl.settled.is_nan() {
+            tl.settled = t;
+        }
+        if at(10.0) {
+            tl.dive_tank.0 = ph.dive_tank(id);
+            tl.planes.0 = ph.planes(id)[1];
+        }
+        if at(4.0) {
+            tl.planes.1 = ph.bow_planes_out(id);
+        }
+        if at(8.5) {
+            tl.planes.2 = ph.bow_planes_out(id);
+        }
+        if t > limit - 10.0 {
+            let [b, s] = ph.planes(id);
+            tl.planes_end = tl.planes_end.max(b.abs()).max(s.abs());
+        }
+        tl.least_flooded = tl.least_flooded.min(ph.main_flooded(id));
+        tl.air_used = tl.air_used.max(air0 - ph.air(id));
+    }
+    tl.overshoot = past;
+    tl.end_keel = r.keel();
+    tl.dive_tank.1 = r.s.physics.dive_tank(id);
+    tl
+}
+
+/// A surfaced boat at the telegraph `order` given P.
+fn periscope_from_surface(class: &UnitClass, p: &SubmarineParams, order: EngineOrder) -> Timeline {
+    let kt = p.ship.telegraph.fraction(order) * p.ship.max_speed() / KNOT;
+    let mut r = Run::new(class, p, p.depths.surface, kt);
+    r.order(Command::Telegraph(order));
+    r.to(1.0);
+    timeline(&mut r, p.depths.periscope, 240.0)
+}
+
+/// The make-depth sequence of a periscope-depth order (the owner's account, 2026-12-13,
+/// `notes/observed/dive-sequence.md`), on every set: the VIIC from the surface at standard
+/// reaches periscope depth in 40-60 s, faster at flank, much slower stopped; IID, IIA,
+/// VIIC and IXC in that order; overshoot at most 1.5 m; the stern planes at
+/// their 30° stop by about 10 s and the bow planes rigged out in about 8 s; the dive tank
+/// full early and back at half at the depth; the diesels stop about 5 s after she is fully
+/// submerged; from 50 m up in 1-2 min without blowing; the exact `PeriscopeDepth` of each
+/// boat's data.
+#[test]
+#[ignore]
+fn real_handling_response_dive_sequence() {
+    use opensh_sim::physics::{MAX_PLANE_ANGLE, dive};
+    // The owner's reading of `PeriscopeDepth` (IID, IIA, VIIC, IXC), checked against the
+    // data.
+    let expected = [
+        ("stock", [10.5, 10.5, 12.0, 12.0]),
+        ("oae", [10.5, 10.5, 13.0, 12.0]),
+        ("gwx", [10.5, 11.0, 11.0, 13.0]),
+    ];
+    let sets = sets();
+    if sets.is_empty() {
+        eprintln!("skipped: set OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX");
+    }
+    for (label, vfs) in sets {
+        let want = expected.iter().find(|(l, _)| *l == label).expect("set").1;
+        let mut reach = Vec::new();
+        for (name, depth) in ["SSTypeIID", "SSTypeIIA", "SSTypeVIIC", "SSTypeIXC"]
+            .into_iter()
+            .zip(want)
+        {
+            let (class, p) = boat(&vfs, name).expect("boat");
+            assert_eq!(p.depths.periscope, depth, "{label} {name} PeriscopeDepth");
+            let tl = periscope_from_surface(&class, &p, EngineOrder::Standard);
+            println!("{label} {name} P from the surface at Standard: {tl}");
+            assert!(
+                tl.overshoot <= 1.5,
+                "{label} {name}: overshoot {:.2}",
+                tl.overshoot
+            );
+            assert!((tl.end_keel - depth).abs() < 0.3, "{label} {name}: {tl}");
+            assert!(
+                (tl.motors - tl.submerged - dive::DIESEL_CHANGEOVER).abs() < 0.2,
+                "{label} {name}: motors {:.1} s, submerged {:.1} s",
+                tl.motors,
+                tl.submerged
+            );
+            assert!(
+                (tl.planes.0 + MAX_PLANE_ANGLE).abs() < 1e-6,
+                "{label} {name}: stern planes at 10 s {:.1}°",
+                tl.planes.0.to_degrees()
+            );
+            assert!(tl.planes.1 > 0.4 && tl.planes.1 < 0.6 && tl.planes.2 == 1.0);
+            assert!(
+                tl.dive_tank.0 > 0.95,
+                "{label} {name}: dive tank {:?}",
+                tl.dive_tank
+            );
+            assert!((tl.dive_tank.1 - dive::DIVE_TANK_TRIM).abs() < 0.05);
+            assert!(
+                tl.planes_end < 3f64.to_radians(),
+                "{label} {name}: planes eased"
+            );
+            reach.push(tl.reached);
+            if name == "SSTypeVIIC" {
+                // The account's 40-60 s is the stock boat's; the packs' VIIC is printed.
+                assert!(
+                    label != "stock" || (40.0..=60.0).contains(&tl.reached),
+                    "{label} VIIC at Standard: periscope depth after {:.1} s",
+                    tl.reached
+                );
+                // The account's 20-30 s is the stock boat's; the packs' VIIC is printed
+                // (OAE: a smaller flood rate and a slower Standard).
+                assert!(
+                    label != "stock" || (20.0..=30.0).contains(&tl.deck_under),
+                    "{label} VIIC: deck under after {:.1} s",
+                    tl.deck_under
+                );
+                let flank = periscope_from_surface(&class, &p, EngineOrder::Flank);
+                let stop = periscope_from_surface(&class, &p, EngineOrder::Stop);
+                println!("{label} VIIC P from the surface at Flank: {flank}");
+                println!("{label} VIIC P from the surface stopped: {stop}");
+                assert!(flank.reached < tl.reached - 2.0 && flank.overshoot <= 1.5);
+                assert!(stop.reached > 1.3 * tl.reached && stop.overshoot <= 1.5);
+                // From 50 m at standard: up on the planes and the dive tank, no blow.
+                let kt =
+                    p.ship.telegraph.fraction(EngineOrder::Standard) * p.electric.max_speed / KNOT;
+                let mut r = Run::new(&class, &p, 50.0, kt);
+                r.order(Command::Telegraph(EngineOrder::Standard));
+                r.to(1.0);
+                let up = timeline(&mut r, depth, 240.0);
+                println!("{label} VIIC P from 50 m at Standard: {up}");
+                assert!(
+                    (60.0..=120.0).contains(&up.reached),
+                    "{label} VIIC from 50 m: {:.1} s",
+                    up.reached
+                );
+                assert!(
+                    up.least_flooded == 1.0 && up.air_used == 0.0,
+                    "{label}: blew"
+                );
+                assert!(up.overshoot <= 1.5);
+            }
+        }
+        // The order at the helm (the owner, 2026-12-13): IID, IIA, VIIC, the IXs; in OAE
+        // the VIIC (96 t / 8 000) and the IXC (112 t / 9 000) about even.
+        let ordered = if label == "oae" {
+            reach[0] < reach[1]
+                && reach[1] < reach[2].min(reach[3])
+                && (reach[2] - reach[3]).abs() <= 6.0
+        } else {
+            reach.windows(2).all(|w| w[0] < w[1])
+        };
+        assert!(
+            ordered,
+            "{label}: IID / IIA / VIIC / IXC reach periscope depth after {reach:?} s"
+        );
+        for name in ["SSTypeXXI"] {
+            if let Some((class, p)) = boat(&vfs, name) {
+                let tl = periscope_from_surface(&class, &p, EngineOrder::Standard);
+                println!("{label} {name} P from the surface at Standard (printed): {tl}");
+            }
+        }
+    }
+}
+
+/// The hull's attitude going down (the owner, 2026-12-13, `notes/observed/dive-sequence.md`):
+/// a crash dive puts her at most about 14° bow down while she sinks bodily, the angle
+/// building as the bow planes unfold (about 8 s) and the stern planes reach full (about
+/// 10 s). From flank a quick nose-down may lift the screw tips out for a moment; from slow
+/// she goes down level on her tanks and the screws stay under; never the screws in the air
+/// for seconds. On every set, VIIC, IIA, IXC and XXI, crash dive and periscope depth from
+/// flank and from slow: at most 15° bow down; the screws' hub (from the model) above the
+/// calm surface at most 1 s at a time from flank, never from slow.
+#[test]
+#[ignore]
+fn real_handling_response_dive_attitude() {
+    for (label, vfs) in sets() {
+        for name in ["SSTypeVIIC", "SSTypeIIA", "SSTypeIXC", "SSTypeXXI"] {
+            let Some((class, p)) = boat(&vfs, name) else {
+                continue;
+            };
+            let [aft, height] = p.screws.expect("screws in the model");
+            for (speed, order) in [("flank", EngineOrder::Flank), ("slow", EngineOrder::Slow)] {
+                for (what, command) in [
+                    ("crash dive", Command::CrashDive),
+                    ("periscope depth", Command::Depth(p.depths.periscope)),
+                ] {
+                    let kt = p.ship.telegraph.fraction(order) * p.ship.max_speed() / KNOT;
+                    let mut r = Run::new(&class, &p, p.depths.surface, kt);
+                    r.order(Command::Telegraph(order));
+                    r.to(1.0);
+                    r.order(command);
+                    let (mut steepest, mut out, mut longest, mut highest) =
+                        (0.0f64, 0.0f64, 0.0f64, f64::MIN);
+                    while r.t < 120.0 {
+                        r.to(r.t + DT);
+                        let b = r.body();
+                        let up = b.position.y + height * b.pitch.cos() - aft * b.pitch.sin();
+                        highest = highest.max(up);
+                        steepest = steepest.max(-b.pitch);
+                        out = if up > 0.0 { out + DT } else { 0.0 };
+                        longest = longest.max(out);
+                    }
+                    println!(
+                        "{label:5} {name:11} {what:15} from {speed:5}: steepest {:.1}° bow \
+                         down, screws highest {highest:+.2} m, out of the water {longest:.2} s",
+                        steepest.to_degrees()
+                    );
+                    assert!(
+                        steepest <= 15f64.to_radians(),
+                        "{label} {name} {what} from {speed}: {:.1}° bow down",
+                        steepest.to_degrees()
+                    );
+                    let allowed = if order == EngineOrder::Flank {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    assert!(
+                        longest <= allowed + 1e-9,
+                        "{label} {name} {what} from {speed}: screws out {longest:.2} s"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The largest pitch angles and the blow (the owner, 2026-12-13, screenshots of the stock
+/// game, `notes/observed/dive-sequence.md`): a VIIC crash-diving from flank about 13°
+/// bow-down at 51 m; ballast blown at 60 m, about 15° bow-up rising through 47 m and 18 m;
+/// the bow breaks the surface first, steeply, and she is about level some 7 s later; up
+/// within about a minute.
+#[test]
+#[ignore = "needs real data"]
+fn real_handling_response_crash_and_blow_angles() {
+    let Some(vfs) = stock() else {
+        return;
+    };
+    let (class, p) = boat(&vfs, "SSTypeVIIC").expect("VIIC");
+    let kt = p.ship.max_speed() / KNOT;
+    let mut r = Run::new(&class, &p, p.depths.surface, kt);
+    r.order(Command::CrashDive);
+    let mut down: f64 = 0.0;
+    // The bow planes as the keel passes 12, 41 and 60 m (the owner, 2026-12-13,
+    // screenshots: hard over at 12 and 41 m, much flatter at 57 m, straight at 60 m).
+    let mut bow_at = [f64::NAN; 3];
+    r.until(240.0, |r| {
+        down = down.max(-r.body().pitch);
+        for (at, depth) in bow_at.iter_mut().zip([12.0, 41.0, 60.0]) {
+            if at.is_nan() && r.keel() >= depth {
+                *at = -r.s.physics.planes(r.id)[0].to_degrees();
+            }
+        }
+        r.keel() >= 61.3
+    });
+    let (deep, kt_deep) = (r.keel(), r.kt());
+    r.order(Command::BlowBallast);
+    let start = r.t;
+    let mut up: f64 = 0.0;
+    // The screenshots' gauge: 47 m, 18 m 19 s later, 9 m (the bow breaking, about 15°
+    // up) 6 s after that, nearly level 7 s later. The gauge read against our keel depth.
+    let mut broke = (f64::NAN, 0.0);
+    let mut level = f64::NAN;
+    let mut passed = [f64::NAN; 2];
+    r.until(start + 240.0, |r| {
+        let b = r.body();
+        up = up.max(b.pitch);
+        for (at, depth) in passed.iter_mut().zip([47.0, 18.0]) {
+            if at.is_nan() && r.keel() <= depth {
+                *at = r.t - start;
+            }
+        }
+        if broke.0.is_nan() && r.keel() <= 9.0 {
+            broke = (r.t - start, b.pitch);
+        }
+        if !broke.0.is_nan() && level.is_nan() && b.pitch.abs() < 3f64.to_radians() {
+            level = r.t - start - broke.0;
+        }
+        !level.is_nan() && r.keel() <= p.depths.surface + 0.5
+    });
+    let surfaced = r.t - start;
+    println!(
+        "crash dive from flank: steepest {:.1}° bow down; blown from {deep:.0} m at {kt_deep:.1} kn: \
+         steepest {:.1}° bow up, 9 m after {:.1} s at {:.1}°, level {level:.1} s later, up \
+         after {surfaced:.1} s",
+        down.to_degrees(),
+        up.to_degrees(),
+        broke.0,
+        broke.1.to_degrees()
+    );
+    println!("crash dive: bow planes at 12 / 41 / 60 m {bow_at:.1?}° dive");
+    // No crash dive from below `CrashDepth` (the owner, 2026-12-13): the order is ignored.
+    let below = p.depths.crash + 10.0;
+    let mut deep_run = Run::new(&class, &p, below, 5.0);
+    deep_run.order(Command::CrashDive);
+    deep_run.to(30.0);
+    assert!(
+        (deep_run.keel() - below).abs() < 2.0 && !deep_run.s.physics.crash_diving(deep_run.id),
+        "a crash dive from {below} m: keel {:.1} m",
+        deep_run.keel()
+    );
+    let mut t = Table::default();
+    t.add(
+        "crash dive: bow planes at 12 m (° dive)",
+        27.5,
+        bow_at[0],
+        2.5,
+    );
+    t.add(
+        "crash dive: bow planes at 41 m (° dive)",
+        27.5,
+        bow_at[1],
+        2.5,
+    );
+    t.add(
+        "crash dive: bow planes at 60 m (° dive)",
+        0.0,
+        bow_at[2],
+        3.0,
+    );
+    t.add(
+        "crash dive from flank: steepest bow down (°)",
+        14.0,
+        down.to_degrees(),
+        2.0,
+    );
+    t.add(
+        "blow from 60 m: steepest bow up (°)",
+        15.0,
+        up.to_degrees(),
+        2.0,
+    );
+    t.add(
+        "blow from 60 m: the bow breaks first (pitch at 9 m, °)",
+        15.0,
+        broke.1.to_degrees(),
+        7.0,
+    );
+    t.add("blow from 60 m: level after 9 m (s)", 5.0, level, 5.0);
+    t.add("blow: 47 m to 18 m (s)", 19.0, passed[1] - passed[0], 4.0);
+    t.add("blow: 18 m to 9 m (s)", 6.0, broke.0 - passed[1], 3.0);
+    t.check("crash and blow");
 }

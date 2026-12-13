@@ -285,7 +285,8 @@ pub struct SubmarineParams {
     /// with no propeller wash, 0 = no wash term; *Likely*).
     pub dive_plane_prop_fact: [f64; 2],
     /// The museum's `Dive time` (s; the unit's English museum log, `notes/formats/log.md`):
-    /// game data the flood time scales with (stock VIIC 27 s).
+    /// description text only (stock VIIC 27 s); the game does not use it and neither does
+    /// the handling (the owner, 2026-12-13, `notes/observed/dive-sequence.md`).
     pub museum_dive_time: Option<f64>,
     /// Handling terms derived from the values above at load
     /// ([`SubmarineHandling::derive`](super::handling::SubmarineHandling::derive); the
@@ -303,6 +304,11 @@ pub struct SubmarineParams {
     /// model (`data::load_unit_class`; stock VIIC 5.72); `None`: [`TOWER_HEIGHT`]. Use
     /// [`SubmarineParams::tower_height`].
     pub tower_top: Option<f64>,
+    /// The screws' hub from the boat's model (`data::load_unit_class`): metres aft of the
+    /// model's origin (midships at the surfaced waterline) and height above the surfaced
+    /// waterline (negative: below), the mean of the screws; `None` without propeller nodes.
+    /// For checks of the hull's attitude (whether the screws leave the water in a dive).
+    pub screws: Option<[f64; 2]>,
 }
 
 /// Height of a submarine's tower top above its surfaced waterline (m) for a class whose

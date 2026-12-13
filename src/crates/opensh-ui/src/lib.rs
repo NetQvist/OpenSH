@@ -93,4 +93,46 @@ impl Ui {
             fonts: FontStore::default(),
         })
     }
+
+    /// The bitmaps not loaded yet that the items under `pages` can show (each material
+    /// slot: every button state, check mark and dial needle; videos are not decoded), the
+    /// `extra` images (run-time pictures such as the damage page's sprites) and the atlases
+    /// of every font of the layout: normalised paths for [`assets::decode_textures`], which
+    /// can run on a worker; [`Self::add_preloaded`] takes the result. Drawing those pages
+    /// then loads nothing (`documentation/ui.md`, "Preloading").
+    pub fn preload_paths<'a>(
+        &self,
+        pages: &[tree::NodeIndex],
+        extra: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<String> {
+        let items = &self.tree.layout.items;
+        let mut paths: Vec<&str> = pages
+            .iter()
+            .flat_map(|&p| self.tree.subtree(p))
+            .filter_map(|n| items.get(n))
+            .filter(|item| item.kind != opensh_formats::menu::ItemKind::Movie)
+            .flat_map(|item| item.materials.iter().flatten())
+            .map(|m| m.path.as_str())
+            .filter(|p| !p.to_ascii_lowercase().ends_with(".bik"))
+            .collect();
+        for p in extra {
+            paths.push(p);
+        }
+        paths.extend(self.tree.layout.fonts.iter().map(|f| f.path.as_str()));
+        self.textures.missing(paths)
+    }
+
+    /// Adds the textures [`assets::decode_textures`] decoded for `keys` (from
+    /// [`Self::preload_paths`]) and loads every font of the layout (their atlases among
+    /// them). Returns the number of textures added.
+    pub fn add_preloaded(
+        &mut self,
+        keys: Vec<String>,
+        decoded: Vec<Result<assets::Texture, String>>,
+    ) -> usize {
+        let added = self.textures.add_decoded(keys, decoded);
+        self.fonts
+            .load_all(&self.vfs, &self.tree.layout, &mut self.textures);
+        added
+    }
 }

@@ -39,6 +39,8 @@ pub const MAX_PROPS: usize = 32;
 pub const MAX_TRAILS: usize = 16;
 /// Most crashes drawn.
 pub const MAX_CRASHES: usize = 8;
+/// Most searchlight beams drawn (the nearest).
+pub const MAX_BEAMS: usize = 16;
 
 /// Seconds a muzzle flash's smoke is drawn.
 pub const FLASH_LIFE: f32 = 7.0;
@@ -182,6 +184,18 @@ pub struct SmokeTrail {
     pub seed: u32,
 }
 
+/// A searchlight burning (the simulation's `searchlight::beams`): a pale cone from the lamp,
+/// swept by the simulation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SearchBeam {
+    /// The lamp (render frame).
+    pub origin: Vec3,
+    /// Where it points (render frame, any length).
+    pub direction: Vec3,
+    /// How far it reaches (m).
+    pub reach: f32,
+}
+
 /// An aircraft that struck the sea (the simulation's `AircraftCrashed`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Crash {
@@ -217,6 +231,8 @@ pub struct CombatFrame<'a> {
     pub trails: &'a [SmokeTrail],
     /// Aircraft that struck the sea (keep each for [`CRASH_LIFE`] seconds).
     pub crashes: &'a [Crash],
+    /// Searchlights burning.
+    pub beams: &'a [SearchBeam],
 }
 
 /// An owned, sanitised copy of a [`CombatFrame`].
@@ -231,6 +247,7 @@ pub(crate) struct CombatState {
     pub props: Vec<PropDisc>,
     pub trails: Vec<SmokeTrail>,
     pub crashes: Vec<Crash>,
+    pub beams: Vec<SearchBeam>,
 }
 
 fn fin(vs: &[Vec3]) -> bool {
@@ -316,6 +333,16 @@ impl CombatState {
                 .filter(|c| fin(&[c.position]) && c.time.is_finite() && pos_f(&[c.size]))
                 .copied()
                 .collect(),
+            beams: f
+                .beams
+                .iter()
+                .filter(|b| {
+                    fin(&[b.origin, b.direction])
+                        && b.direction.length_squared() > 0.0
+                        && pos_f(&[b.reach])
+                })
+                .copied()
+                .collect(),
         }
     }
 
@@ -327,6 +354,7 @@ impl CombatState {
             && self.props.is_empty()
             && self.trails.is_empty()
             && self.crashes.is_empty()
+            && self.beams.is_empty()
     }
 }
 
@@ -921,13 +949,86 @@ pub(crate) fn derive(state: &CombatState, density: f32, view: &View) -> Derived 
     for c in nearest(&state.crashes, |c| c.position, MAX_CRASHES, cam) {
         crash(c, now, density, wind, &mut d);
     }
+    for b in nearest(&state.beams, |b| b.origin, MAX_BEAMS, cam) {
+        beam(b, view, &mut d);
+    }
     d.groups.retain(|g| !g.is_empty());
     d
+}
+
+/// Searchlight colour (a cold blue-white arc lamp, *guess*).
+const BEAM_COLOR: Vec3 = Vec3::new(0.85, 0.92, 1.0);
+/// Half-angle of the beam's cone (radians, about 0.3°, *guess*).
+const BEAM_SPREAD: f32 = 0.005;
+/// Glow pieces along a beam.
+const BEAM_PIECES: usize = 48;
+
+/// A searchlight: the lamp's glare, the cone lit in the haze and fading with distance, and
+/// a light where it falls on the sea or reaches its end.
+fn beam(b: &SearchBeam, v: &View, d: &mut Derived) {
+    let dir = b.direction.normalize();
+    // Where the beam meets the sea, if it points down before its reach.
+    let length = if dir.y < -1e-4 {
+        (b.origin.y / -dir.y).min(b.reach)
+    } else {
+        b.reach
+    };
+    if length < 1.0 {
+        return;
+    }
+    let step = length / BEAM_PIECES as f32;
+    let mut g = vec![glow(
+        b.origin,
+        1.2f32.max(v.px(b.origin, 3.0)),
+        BEAM_COLOR * 30.0,
+    )];
+    for k in 0..BEAM_PIECES {
+        let mid = (k as f32 + 0.5) * step;
+        let centre = b.origin + dir * mid;
+        let width = (0.8 + 2.0 * BEAM_SPREAD * mid).max(v.px(centre, 1.5));
+        // The haze glows less the farther along (the cone spreads its light).
+        let fade = 1.0 / (1.0 + mid / 300.0);
+        g.push(streak(
+            centre,
+            dir * 0.8 * step,
+            width,
+            BEAM_COLOR * 0.12 * fade,
+        ));
+    }
+    d.groups.push(g);
+    let end = b.origin + dir * length;
+    d.lights.push(light(end + Vec3::Y * 2.0, BEAM_COLOR, 60.0));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_beam_ends_on_the_sea_and_lights_it() {
+        let st = CombatState::from_frame(&CombatFrame {
+            beams: &[
+                SearchBeam {
+                    origin: Vec3::new(0.0, 10.0, 0.0),
+                    direction: Vec3::new(1.0, -0.01, 0.0),
+                    reach: 2000.0,
+                },
+                SearchBeam {
+                    origin: Vec3::ZERO,
+                    direction: Vec3::ZERO,
+                    reach: 2000.0,
+                },
+            ],
+            ..CombatFrame::default()
+        });
+        assert_eq!(st.beams.len(), 1, "the beam without a direction is dropped");
+        let d = derive(&st, 1.0, &view());
+        assert_eq!(d.groups.len(), 1);
+        assert_eq!(d.groups[0].len(), 1 + BEAM_PIECES);
+        assert_eq!(d.lights.len(), 1);
+        // 10 m up, 1 % down: on the sea at 1000 m.
+        assert!((d.lights[0].position.x - 1000.0).abs() < 1.0);
+    }
 
     fn view() -> View {
         View {

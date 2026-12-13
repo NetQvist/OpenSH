@@ -1589,13 +1589,30 @@ impl MapState {
         };
         let (w, h) = (size.0 as usize, size.1 as usize);
         let mut rgb = vec![0u8; w * h * 3];
-        for y in 0..h {
-            let v = ((y as f64 + 0.5 - rect[1]) / rect[3]).clamp(0.0, 1.0);
-            for x in 0..w {
-                let u = ((x as f64 + 0.5 - rect[0]) / rect[2]).clamp(0.0, 1.0);
-                let px = sample_bilinear(art, u, v);
-                rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&px[..3]);
+        // Rows from `y0` into `out`; bands on up to 8 threads (the first open of the
+        // chart at a desktop size took 70 ms on one).
+        let band = |y0: usize, out: &mut [u8]| {
+            for (dy, row) in out.chunks_exact_mut((w * 3).max(1)).enumerate() {
+                let v = (((y0 + dy) as f64 + 0.5 - rect[1]) / rect[3]).clamp(0.0, 1.0);
+                for (x, px) in row.chunks_exact_mut(3).enumerate() {
+                    let u = ((x as f64 + 0.5 - rect[0]) / rect[2]).clamp(0.0, 1.0);
+                    px.copy_from_slice(&sample_bilinear(art, u, v)[..3]);
+                }
             }
+        };
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(8);
+        if threads < 2 || w * h < 256 * 1024 {
+            band(0, &mut rgb);
+        } else {
+            let rows = h.div_ceil(threads);
+            std::thread::scope(|scope| {
+                for (n, out) in rgb.chunks_mut(rows * w * 3).enumerate() {
+                    let band = &band;
+                    scope.spawn(move || band(n * rows, out));
+                }
+            });
         }
         self.paper = Some(ScaledPaper { rect, size, rgb });
     }

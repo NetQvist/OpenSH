@@ -314,7 +314,7 @@ fn boil(s: &ScrewVisual, k: &Strength) -> Patch {
     };
     let half_length = 2.2 * s.radius + 0.5 * speed;
     Patch {
-        kind: PatchKind::Boil,
+        kind: PatchKind::ScrewWash,
         centre: Vec2::new(s.hub.x, s.hub.z) + dir * 0.7 * half_length,
         axis: dir,
         half_length,

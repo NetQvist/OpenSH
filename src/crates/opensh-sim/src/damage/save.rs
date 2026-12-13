@@ -121,6 +121,7 @@ impl Persist for Row {
         self.leak.save(s, &k("leak"));
         self.breach.save(s, &k("breach"));
         self.zone_damage.save(s, &k("zone_damage"));
+        self.hole.save(s, &k("hole"));
         self.destroyed.save(s, &k("destroyed"));
         self.item_damage.save(s, &k("item_damage"));
         self.item_destroyed.save(s, &k("item_destroyed"));
@@ -148,6 +149,7 @@ impl Persist for Row {
         self.leak.load(s, &k("leak"))?;
         self.breach.load(s, &k("breach"))?;
         self.zone_damage.load(s, &k("zone_damage"))?;
+        self.hole.load(s, &k("hole"))?;
         self.destroyed.load(s, &k("destroyed"))?;
         self.item_damage.load(s, &k("item_damage"))?;
         self.item_destroyed.load(s, &k("item_destroyed"))?;

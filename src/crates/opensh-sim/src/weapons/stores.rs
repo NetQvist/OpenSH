@@ -82,6 +82,13 @@ pub enum WeaponsCommand {
         /// Place dropped on.
         to: StorePlace,
     },
+    /// Open (`Q`) or close (`W`) a tube's outer door ([`super::DOOR_SECONDS`]).
+    TubeDoor {
+        /// Tube index.
+        tube: u8,
+        /// Open it (else close it).
+        open: bool,
+    },
 }
 
 /// A torpedo moving between a deck group and its room's store.
@@ -432,6 +439,9 @@ pub fn apply_command(
 ) {
     match command {
         WeaponsCommand::AutoLoading(on) => set_auto_loading(state, unit, on),
+        WeaponsCommand::TubeDoor { tube, open } => {
+            super::order_door(state, unit, tube, open, events)
+        }
         WeaponsCommand::Move { from, to } => {
             if let Err(reason) = move_torpedo(state, unit, from, to) {
                 tracing::debug!(?unit, ?from, ?to, ?reason, "torpedo move refused");

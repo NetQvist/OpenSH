@@ -64,6 +64,8 @@ pub struct Debriefing {
     pub objectives: Vec<DebriefObjective>,
     /// Ships, boats and aircraft the player destroyed, in order.
     pub kills: Vec<KillRecord>,
+    /// The class cfg's `RenownAwarded` of each of [`Self::kills`] (same order).
+    pub kill_awards: Vec<f64>,
     /// Tons sunk per side (every ship and boat lost, whoever sank it).
     pub tonnage_sunk: SideTotals,
     /// Units lost per side (ships, boats and aircraft).
@@ -104,6 +106,11 @@ impl Debriefing {
                 tonnage_sunk.add(k.side, k.tonnage);
             }
         }
+        let kills: Vec<KillRecord> = s.kills.iter().filter(|k| k.by_player).cloned().collect();
+        let kill_awards = kills
+            .iter()
+            .map(|k| s.renown_awarded(state, k.unit))
+            .collect();
         let ended = s.ended;
         let end = end.or(ended.map(|(r, _)| r));
         let until = ended.map_or(state.tick, |(_, t)| t);
@@ -113,7 +120,8 @@ impl Debriefing {
             end,
             elapsed: until.seconds(),
             objectives,
-            kills: s.kills.iter().filter(|k| k.by_player).cloned().collect(),
+            kills,
+            kill_awards,
             tonnage_sunk,
             units_lost,
             crew_start: s.crew_start.unwrap_or_default(),

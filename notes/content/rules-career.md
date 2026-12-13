@@ -106,7 +106,40 @@ minimum; the data's 28 days is the default for the base time (the way they combi
 | 4 Convoy Attack | 200 / 550 / 700 / 1645 |
 
 Likely: points needed to reach each of four grades per course; graduating all five gives the
-`AcademyBonus`. The numbers resemble per-lesson score ceilings; the exact scoring is Unknown.
+`AcademyBonus`. The four grades are the menu strings 1411..1414 (Not satisfactory,
+Satisfactory, Average, Excellent; the French table's third is "Bien", so the order rises).
+
+The points are renown (Likely, strong; checked 2026-12-13 against the English course
+missions, `NavalAcademy/<course>/English/<title>/<title>.mis`, and the unit cfgs'
+`RenownAwarded`):
+
+| Course | Objectives' `RenownAwarded` (cumulative) | Units' `RenownAwarded`, every unit of the course (stock / OAE / GWX) | Levels (stock) |
+|--------|------------------------------------------|---------------------------------------------------------------------|----------------|
+| Navigation | 100, 200, 350, 500 (four zone objectives, all sets) | 225 / 90 / 225 (own-side boats) | 100 / 200 / 350 / 500 |
+| Naval Artillery | 600 total (stock, GWX); OAE 100 | 495 / 100 / 620 | 300 / 500 / 600 / 1000 |
+| Flak Artillery | 500 (stock); OAE, GWX 100 | 200 / 100 / 1620 | 160 / 200 / 300 / 600 |
+| Torpedoes | 600 (stock, GWX); OAE 1000 | 495 / 920 / 620 | 300 / 500 / 600 / 1000 |
+| Convoy Attack | 1000 (300 primary + 700 secondary, all sets) | 645 / 7345 / 780 | 200 / 550 / 700 / 1645 |
+
+The navigation course's objectives step exactly through its four levels, and the stock
+convoy course's objectives plus every ship of the convoy (1000 + 645) equal its top level
+1645. So OpenSH scores an exam as the renown of the objectives completed plus the
+`RenownAwarded` of each unit the player destroyed (times the `[RENOWN]` side multiplier, as
+in a career), and grades it by the levels reached (`opensh-ui`
+`screens::academy::AcademyRules`).
+
+Level 0 is the pass mark and level 3 the top grade (Likely; checked 2026-12-13 against the
+course missions' event messages):
+
+| Record | What it shows |
+|--------|---------------|
+| OAE `NavalAcademy/Torpedoes/English/Torpedoes/Torpedoes.mis`, `[Objective 1]` RenownAwarded=300 (= Torpedoes `Nivel3_0`), `[Event 1]` on its completion | Message "This was the minimum required to pass this exam." |
+| Same file, `[Objective 2]` RenownAwarded=700 (with objective 1: 1000 = `Nivel3_3`), `[Event 2]` | Message "Excellent job, Lieutenant! You proved you are a very promising U-Boat commander." |
+| Stock `NavalAcademy/Navigation/English/Navigation/Navigation.mis`, four legs summing to 500 (= `Nivel0_3`), event on the last leg | Message "...you have successfully completed the mission. Congratulations" |
+
+So OpenSH grades: below level 0 Not satisfactory, level 0 Satisfactory, levels 1 and 2
+Average, level 3 Excellent. Which of levels 1 and 2 starts Average (four levels for three
+passing grades) is not shown by any record; ours.
 
 ## Main.cfg and progress.cfg
 - `progress.cfg`: `[Intro] DataSize=210054515` and two mission sections (`data/SingleMissions/...`)
@@ -132,4 +165,6 @@ moderately and shortens the stay in base to 20 days.
 - Meaning of `FirstRankRenown`/`SecondRankRenown`, `WrongShipSunk`, `MedalSettings`, `TransferFlotilla`.
 - Mapping of rank levels (0..3) to the player's rank names; `Rank=10` in `Main.cfg`.
 - Which 20 medals `medals.cfg` indexes and how the seven player decorations relate to them.
-- Exact scoring of Naval Academy levels.
+- Naval Academy: which of levels 1 and 2 starts Average (see above); whether the realism
+  percentage scales the exam's renown as it does a career's (GWX string 5018); whether a lost boat or an unfinished
+  course fails the exam whatever the score (OpenSH: a lost boat fails).

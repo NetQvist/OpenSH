@@ -14,6 +14,7 @@
 
 pub mod data;
 pub mod model;
+pub mod posts;
 mod save;
 
 use opensh_vfs::Vfs;
@@ -22,6 +23,8 @@ use crate::data::DataError;
 use crate::event::SimEvent;
 use crate::physics::SubmarineParams;
 use crate::state::{ClassParams, SimState, UnitClass, UnitId};
+
+pub use posts::Post;
 
 pub use data::{
     BoatLayout, CrewRules, EfficiencyRow, FatigueRates, RankParams, load_crew, tier_for_crew_rating,
@@ -375,6 +378,11 @@ pub enum CrewCommand {
     /// Take enough men from the quarters to make the compartment work (double-click its
     /// name; also "man the deck gun / flak", "watch crew").
     Man(Compartment),
+    /// Man a deck station from the quarters, every place, qualified men first (a
+    /// double-click on the bridge, deck casing or flak title of the crew page; the owner,
+    /// 2026-12-13, screenshots): the bridge sends the gun crews below, a gun the watch
+    /// (its officer stays). Officers are not taken. Other compartments: as [`Self::Man`].
+    Station(Compartment),
     /// Send the compartment's crew to the quarters (right-click its name).
     ToQuarters(Compartment),
     /// Move men from one compartment to another: as many as needed to make `to` work, or
@@ -428,6 +436,18 @@ pub enum CrewRefusal {
     BuryWhileSubmerged,
     /// "Location not accessible!" (the boat has no such compartment, or no such man).
     NotAccessible,
+    /// "No officer at helms station!": a helm order while the chief engineer is off his
+    /// post ([`posts`]).
+    NoHelmsman,
+    /// "Not enough crew on Forward Deck room, sir!": fire at will with the deck gun not
+    /// crewed ([`posts`]).
+    DeckGunNotCrewed,
+    /// "Flak Gun not active, sir!": fire at will with the flak not crewed ([`posts`]).
+    FlakNotActive,
+    /// "Too deep to launch torpedoes, sir!": a shot or a tube door opened with the keel
+    /// below the boat's `TorpLaunchMaxDepth` (`weapons`; the owner, 2026-12-13,
+    /// screenshot).
+    TooDeepToLaunch,
 }
 
 /// Cached state of one compartment.
@@ -803,6 +823,8 @@ pub struct CrewView {
     pub ashore: u32,
     /// The reason the last crew order was refused.
     pub refusal: Option<CrewRefusal>,
+    /// Officers' posts not held (the officer moved elsewhere or dead; [`Crew::at_post`]).
+    pub away: Vec<Post>,
 }
 
 /// One compartment on the F7 screen.
@@ -905,5 +927,9 @@ pub fn view(state: &SimState, unit: UnitId) -> Option<CrewView> {
         members,
         ashore: crew.ashore,
         refusal: crew.last_refusal,
+        away: Post::ALL
+            .into_iter()
+            .filter(|p| !crew.at_post(*p))
+            .collect(),
     })
 }

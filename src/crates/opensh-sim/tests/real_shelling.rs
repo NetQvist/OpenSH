@@ -301,9 +301,15 @@ fn shelled(
         for e in &events[from..] {
             match e.kind {
                 SimEventKind::GunFired { unit, .. } if unit == ship => t.fired += 1,
-                SimEventKind::ShellHit { target, .. } if target == boat => {
+                SimEventKind::ShellHit {
+                    target, position, ..
+                } if target == boat => {
                     t.hits += 1;
                     t.first_hit.get_or_insert(now);
+                    if verbose {
+                        let y = position.y - s.bodies[boat.index()].position.y;
+                        println!("  {now:>5.1} s hit {y:+.2} m");
+                    }
                 }
                 SimEventKind::Leak { unit, .. } if unit == boat => {
                     t.first_leak.get_or_insert(now);
@@ -324,6 +330,28 @@ fn shelled(
                 }
                 _ => {}
             }
+        }
+        if verbose && k % 200 == 0 {
+            let rooms: Vec<String> = s
+                .damage
+                .compartment_views(boat)
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{} d{:.2} f{:.2}{}",
+                        &c.name[..4],
+                        c.damage,
+                        c.flooding,
+                        if c.leaking { " L" } else { "" }
+                    )
+                })
+                .collect();
+            println!(
+                "  {now:>5.0} s integrity {:.2} flooding {:.2}: {}",
+                s.damage.integrity(boat),
+                s.damage.flooding(boat),
+                rooms.join(", ")
+            );
         }
         if s.damage.flooding(boat) >= WATER {
             t.first_flooding.get_or_insert(now);
@@ -348,12 +376,12 @@ fn shelled(
 
 /// Ten minutes of shelling at 900 m, for each of [`SEEDS`], on every set (each boat with
 /// its set's compartment hit points, hull armour and hull points, and its set's merchant
-/// guns). A shell counts against the hull only if its effect reaches the armour level ×
-/// the armour factor (the owner, 2026-12-12; *data*: stock VIIC 25 × 4 = 100, the packs'
-/// 10 × 4 = 40). Stock (its unarmed C2 armed with the Liberty's 4.7-inch, effect 12–30):
-/// no round reaches the hull, so the boat stays afloat and level with the hull whole; the
-/// observed stock run (an agent playing the original stock game) lost 7–17 % of the hull,
-/// an open conflict. The packs (5-inch 38, 3-inch 50, 20 mm): the owner, 2026-12-12, from
+/// guns). A shell's penetration (`AP`) is held against the hull's armour level × the
+/// armour factor with the `Penetration Threshold` share (2026-12-13; *data*: stock VIIC
+/// 25 × 4 = 100, the packs' 10 × 4 = 40). Stock (its unarmed C2 armed with the Liberty's
+/// 4.7-inch, AP 25: a quarter gets through): the observed stock run (an agent playing the
+/// original stock game) lost 7–17 % of the hull, so the bar is 0.75 at ten minutes; the
+/// penetration rule gives 0.51–0.62 (open: `documentation/open-values.md`). The packs (5-inch 38, 3-inch 50, 20 mm): the owner, 2026-12-12, from
 /// play, is a ceiling — hits within a minute or two, men down, badly hurt in 3–5 minutes,
 /// in mortal danger by 10. OAE is held to it by the shell-wear stopgap
 /// (`damage::SHELL_WEAR_STOPGAP`); GWX, whose 20 mm and most 5-inch rounds stay below the

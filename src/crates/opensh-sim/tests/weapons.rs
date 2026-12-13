@@ -190,13 +190,10 @@ fn gyro_turn_to_course() {
     }
     let b = state.bodies[t.index()];
     assert!((b.heading - PI / 2.0).abs() < 1e-9, "{}", b.heading);
-    // A quarter circle of the 100 m turn radius, then straight east.
-    assert!(
-        (b.position.z - (-33.5 - 100.0)).abs() < 1.0,
-        "{}",
-        b.position
-    );
-    assert!(b.position.x > 100.0);
+    // A quarter circle of the gyro turn radius, then straight east.
+    let r = opensh_sim::weapons::TURN_RADIUS;
+    assert!((b.position.z - (-33.5 - r)).abs() < 1.0, "{}", b.position);
+    assert!(b.position.x > r);
     assert!((b.depth() - 4.0).abs() < 1e-9);
 }
 
@@ -487,7 +484,8 @@ fn heading_deg(b: &Body) -> f64 {
 #[test]
 fn fat_ladder_follows_its_dials() {
     use opensh_sim::TdcCommand::{PatternLeg, PatternStarboard, StraightRun};
-    let turn = PI * 100.0; // a 180° turn on the 100 m gyro circle
+    let radius = opensh_sim::weapons::TURN_RADIUS;
+    let turn = PI * radius; // a 180° turn on the gyro circle
     for starboard in [true, false] {
         let (mut state, boat, _) = scenario_with(fit_of(fat()), None);
         let t = launch(
@@ -517,7 +515,7 @@ fn fat_ladder_follows_its_dials() {
             heading_deg(&b)
         );
         assert!(
-            (b.position.x - side * 200.0).abs() < 1.0,
+            (b.position.x - side * 2.0 * radius).abs() < 1.0,
             "{}",
             b.position.x
         );
@@ -528,7 +526,7 @@ fn fat_ladder_follows_its_dials() {
         let b = body_at(&mut state, t, 1000.0 + 2.0 * turn + 1200.0);
         assert!(heading_deg(&b) < 1e-6 || heading_deg(&b) > 360.0 - 1e-6);
         assert!(
-            (b.position.x - side * 400.0).abs() < 1.0,
+            (b.position.x - side * 4.0 * radius).abs() < 1.0,
             "{}",
             b.position.x
         );
@@ -577,8 +575,9 @@ fn lut_zigzags_along_the_second_gyro_course() {
         ],
         0.0,
     );
-    let first = 135f64.to_radians() * 100.0; // turn from north onto 135°
-    let second = 90f64.to_radians() * 100.0; // 135° → 45°
+    let r = opensh_sim::weapons::TURN_RADIUS;
+    let first = 135f64.to_radians() * r; // turn from north onto 135°
+    let second = 90f64.to_radians() * r; // 135° → 45°
     let b1 = body_at(&mut state, t, 300.0 + first + 250.0);
     assert!(
         (heading_deg(&b1) - 135.0).abs() < 1e-6,
@@ -1048,6 +1047,53 @@ fn deck_transfer_needs_surface_and_calm_water() {
     );
 }
 
+/// In the packs (`Tuning::dive_waits_for_transfer`) the boat will not dive while a deck
+/// transfer runs: the order is dropped with `DiveRefused` and the time left (the owner,
+/// 2026-12-13, `notes/observed/dive-sequence.md`). Stock dives and pauses the work.
+#[test]
+fn dive_is_refused_during_a_deck_transfer_in_the_packs() {
+    let dive = |boat: UnitId, command: Command| Order {
+        unit: boat,
+        command,
+    };
+    for waits in [true, false] {
+        let (mut state, boat, _) = scenario_with(deck_fit(), None);
+        state.tuning.dive_waits_for_transfer = waits;
+        opensh_sim::weapons::start_transfer(&mut state, boat, false).unwrap();
+        let mut events = Vec::new();
+        step(
+            &mut state,
+            &[
+                dive(boat, Command::Depth(12.0)),
+                dive(boat, Command::CrashDive),
+            ],
+            &mut events,
+        );
+        let refused: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e.kind {
+                SimEventKind::DiveRefused {
+                    unit,
+                    seconds,
+                    crash,
+                } => Some((unit, seconds, crash)),
+                _ => None,
+            })
+            .collect();
+        if waits {
+            assert_eq!(refused.len(), 2, "{refused:?}");
+            assert!(refused.iter().all(|r| r.0 == boat && r.1 > 300.0));
+            assert_eq!((refused[0].2, refused[1].2), (false, true));
+            for _ in 0..20 * 30 {
+                step(&mut state, &[], &mut events);
+            }
+            assert!(state.bodies[boat.index()].depth() < 1.0, "stays up");
+        } else {
+            assert!(refused.is_empty());
+        }
+    }
+}
+
 // --- The weapons page: auto loading and moves (`weapons::stores`) ---
 
 fn g7e_class() -> UnitClass {
@@ -1440,4 +1486,104 @@ fn deck_containers_refill_red_places() {
     .unwrap();
     run_seconds(&mut state, 410);
     assert_eq!(state.weapons.stores(boat).fore_reserve[5], Some(0));
+}
+
+#[test]
+fn tube_doors_open_on_order_and_on_a_shot_and_shut_for_the_reload() {
+    use opensh_sim::weapons::{DOOR_SECONDS, EJECT_SECONDS, WeaponsCommand};
+    let (mut state, boat, _) = scenario_with(page_fit(), None);
+    let door = |s: &SimState, t: usize| s.weapons.tubes(boat)[t].door;
+    let mut events = Vec::new();
+    assert_eq!(door(&state, 1), 0.0, "shut at the start");
+    // `Q`: open in the data's 5 s, the view and the snapshot agree.
+    let open = |t: u8, open: bool| page_order(boat, WeaponsCommand::TubeDoor { tube: t, open });
+    step(&mut state, &[open(1, true)], &mut events);
+    assert!(state.weapons.tubes(boat)[1].door_open);
+    run_seconds(&mut state, (DOOR_SECONDS / 2.0) as u32);
+    let half = door(&state, 1);
+    assert!((0.4..0.6).contains(&half), "{half}");
+    run_seconds(&mut state, DOOR_SECONDS as u32);
+    assert_eq!(door(&state, 1), 1.0);
+    assert_eq!(
+        opensh_sim::Snapshot::capture(&state).units[boat.index()].tube_doors[1],
+        1.0
+    );
+    // `W`: shut again.
+    step(&mut state, &[open(1, false)], &mut events);
+    run_seconds(&mut state, DOOR_SECONDS as u32 + 1);
+    assert_eq!(door(&state, 1), 0.0);
+    // A shot from a shut tube opens it at once (the launch is not delayed) and holds it
+    // open while the torpedo leaves; the reload then shuts it.
+    step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::TorpedoFired { tube: 0, .. })),
+        "fired at once"
+    );
+    run_seconds(&mut state, 1);
+    assert!(door(&state, 0) > 0.0, "opening after the shot");
+    let peak = EJECT_SECONDS / DOOR_SECONDS;
+    run_seconds(&mut state, DOOR_SECONDS as u32 + 1);
+    assert_eq!(door(&state, 0), 0.0, "shut for the reload (peak {peak:.2})");
+    // An open order while reloading is refused.
+    step(&mut state, &[open(0, true)], &mut events);
+    assert!(!state.weapons.tubes(boat)[0].door_open);
+}
+
+#[test]
+fn below_the_launch_depth_shots_and_door_orders_are_refused() {
+    // The owner, 2026-12-13, screenshot: "WE: Too deep to launch torpedoes, sir!" below
+    // the boat's `TorpLaunchMaxDepth` (keel depth): II 16 m, XXI 50 m.
+    use opensh_sim::crew::CrewRefusal;
+    use opensh_sim::weapons::WeaponsCommand;
+    for limit in [16.0, 50.0] {
+        for (keel, refused) in [(limit - 0.5, false), (limit + 0.5, true)] {
+            let (mut state, boat, _) = scenario_with(page_fit(), None);
+            let class = state.units[boat.index()].class.0 as usize;
+            let ClassParams::Submarine(sub) = &mut state.classes[class].params else {
+                unreachable!()
+            };
+            sub.depths.torpedo_launch = limit;
+            let reference = sub.depths.reference_depth(keel);
+            state.bodies[boat.index()].position.y = -reference;
+            let refusals = |events: &[SimEvent]| {
+                events
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e.kind,
+                            SimEventKind::OrderRefused {
+                                reason: CrewRefusal::TooDeepToLaunch,
+                                ..
+                            }
+                        )
+                    })
+                    .count()
+            };
+            let mut events = Vec::new();
+            let door = page_order(
+                boat,
+                WeaponsCommand::TubeDoor {
+                    tube: 1,
+                    open: true,
+                },
+            );
+            step(&mut state, &[door], &mut events);
+            assert_eq!(
+                refusals(&events),
+                usize::from(refused),
+                "{limit} m, door at {keel}"
+            );
+            assert_eq!(state.weapons.tubes(boat)[1].door_open, !refused);
+            events.clear();
+            step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
+            let fired = events
+                .iter()
+                .any(|e| matches!(e.kind, SimEventKind::TorpedoFired { .. }));
+            assert_eq!(fired, !refused, "{limit} m, shot at {keel}");
+            assert_eq!(refusals(&events), usize::from(refused));
+            // The running depth is a setting of its own: unaffected.
+        }
+    }
 }

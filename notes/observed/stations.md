@@ -234,6 +234,22 @@ See `hud.md` for the officer/category/order menus (19:24:39 to 19:24:51) and the
 (19:24:47). The command room acts as the chief engineer's station: the clickable officer is the
 crewman in the peaked cap, speaking to the camera at 19:24:37.
 
+### Every mission opens in the command room (the owner, 2026-12-13)
+Every mission opens in the command room (F2), with the crew around the player, who picks a
+station from there:
+- **Career patrols:** in harbour or the pens. The player usually goes up to the bridge (F4)
+  or the navigation map (F5) to take her out.
+- **Single missions:** the same, surfaced or submerged, even when a mission placed at depth
+  has a target close by. The player goes to the attack periscope (F3).
+- **Academy exercises, gunnery and torpedo courses included:** the same as far as the
+  owner remembers.
+- **Multiplayer:** the same.
+
+Nothing in the mission files sets a starting station (the `.mis` files hold the date,
+weather and units); the game itself fixes the command-room start. Ours does the same
+(`documentation/game.md`, "the command room" at a mission start; `--station` is a
+development flag).
+
 ## Differences and confirmations summary
 - Confirms: station names/order; periscope panel contents (notepad, chronometer, gyro angle, tube lamps, lever, LOCK, FIRE, recognition book, depth scale); TDC dial set; crew screen layout; hydrophone dial.
 - Differs: three fore tubes and no stern tube on this boat (manual: four bow plus one stern); recognition book buttons are arrows; astern key list (see overlay); gyro angle appears as a 3-digit counter in the periscope view, two dials in the TDC view.
@@ -276,7 +292,7 @@ realism, 1024×768, a stock single mission with a Type VIIC that starts **submer
 | F8 | mission orders paper with Briefing and Orders (full screen: the bottom bar is hidden) |
 | F9 | radio room (wooden cabinets, a bunk) |
 | F10, F11 | still the radio room: deck gun and flak are not available submerged |
-| F12 | external free camera at the surface; the submerged boat not in sight. `<` puts the camera beside the own boat, `>` on the next ship; the arrow keys orbit while held |
+| F12 | external free camera at the surface; the submerged boat not in sight. `<` puts the camera beside the own boat, `>` on the next ship; the arrow keys orbit while held. **Superseded by the owner's account** (2026-12-13, `external-cameras.md`): F12 alone is the free camera over the fore deck and `,` then gives the ship camera on the boat; where this row differs, the account wins |
 
 In every view but F8 the bottom bar stays: crew portraits, message lines, boat silhouette,
 telegraph, rudder and depth gauges and the time-compression box. The surfaced views follow.

@@ -54,12 +54,27 @@ pub const MAX_RUNNING_DEPTH: f64 = 25.0;
 /// impeller issued to U-boats (`notes/history/torpedoes.md`; the data and the manual give
 /// no figure). To be measured in the original.
 pub const ARMING_DISTANCE: f64 = 150.0;
-/// GUESS: radius of the gyro turn in metres (not in the data; no historical figure found).
-/// To be measured.
-pub const TURN_RADIUS: f64 = 100.0;
+/// OBSERVED: radius of the gyro turn in metres (not in the data, which has no torpedo turn
+/// rate). Observed by an agent playing the original stock game (2026-12-13,
+/// `notes/observed/torpedo-camera.md`): a 74–75° gyro angle turned within about 3 s of the
+/// shot on a small arc close to the boat, then a straight run; at the 30-knot setting
+/// (15.4 m/s) that is a radius of at most 15.4 m/s · 3 s / 1.3 rad ≈ 35 m (was a 100 m
+/// guess: 8.5 s for the same turn).
+pub const TURN_RADIUS: f64 = 35.0;
 /// GUESS: depth of the tubes below the boat's reference point in metres (no historical
 /// figure found).
 pub const TUBE_DEPTH: f64 = 3.0;
+
+/// DATA: seconds a tube's outer door takes to open or close: the door clips of every
+/// playable boat's model in the three sets run 5 s (the shutter in the hull turns from 0
+/// to 3 s, the tube's cap from 2.67 to 5 s; `notes/formats/dat.md`, "Torpedo-tube doors").
+/// Closing plays the clip backwards in the same time (*our choice*; the data has no
+/// closing clip).
+pub const DOOR_SECONDS: f64 = 5.0;
+/// DATA: seconds a tube's door stays open after a shot whatever the orders: the
+/// `eject_time` of the boats' `wpn_SubTorpedoSys` (1.2 s in stock, 1.2 or 1.271 in the
+/// mods, `notes/formats/sim.md`), read as the time the torpedo takes to leave the tube.
+pub const EJECT_SECONDS: f64 = 1.2;
 
 /// Motion sub-steps per tick for running torpedoes (ADR 0016: a fixed count).
 pub const SUBSTEPS: u32 = 4;
@@ -140,12 +155,25 @@ pub struct TorpedoParams {
     pub max_gyro_angle: f64,
     /// `Detonating.impulse`: warhead strength in data units (passed on in `Explosion`).
     pub impulse: f64,
-    /// Turn radius in metres ([`TURN_RADIUS`], a guess).
+    /// Turn radius in metres ([`TURN_RADIUS`], observed).
     pub turn_radius: f64,
     /// Arming distance in metres ([`ARMING_DISTANCE`], historical).
     pub arming_distance: f64,
     /// Drive (from the designation: `G7a` steam, `G7e` electric); decides the wake.
     pub propulsion: Propulsion,
+    /// The white strip the torpedo leaves on the surface, from its model's `ShipWake`
+    /// controller (`notes/content/weapon-models.md`): only the steam models have one.
+    /// `None` = none (the electric types: only their bubble stream shows).
+    pub surface_wake: Option<SurfaceWake>,
+}
+
+/// A torpedo's surface wake strip from the data (`ShipWake` of its library model).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceWake {
+    /// Half width at its start (m; `StartParameters.RightVertex.StartPosition[0]`).
+    pub half_width: f64,
+    /// Seconds the strip lasts (`TotalWakeTime`).
+    pub time: f64,
 }
 
 impl Default for TorpedoParams {
@@ -161,6 +189,7 @@ impl Default for TorpedoParams {
             turn_radius: TURN_RADIUS,
             arming_distance: ARMING_DISTANCE,
             propulsion: Propulsion::Steam,
+            surface_wake: None,
         }
     }
 }
@@ -201,6 +230,10 @@ pub struct TubeView {
     /// `[TORPEDO_TYPEn]` index of the loaded torpedo (the weapons screen's picture and
     /// card), `None` when empty.
     pub type_index: Option<i32>,
+    /// The outer door: 0 closed ..= 1 open (moves at [`DOOR_SECONDS`]).
+    pub door: f64,
+    /// The door is ordered open (`Q`, or a shot: every boat's `auto_open` is set).
+    pub door_open: bool,
 }
 
 /// The torpedoes stowed outside the tubes, place by place, by `[TORPEDO_TYPEn]` index
@@ -292,6 +325,47 @@ struct Tube {
     unloading: bool,
     /// Order in which the reloads were started (the room works on the oldest first).
     reload_order: u64,
+    /// The outer door ([`DOOR_SECONDS`]).
+    door: Door,
+}
+
+/// A tube's outer door: ordered open or shut, how far it is open, and how long it must
+/// stay open after a shot ([`EJECT_SECONDS`]).
+///
+/// Rules (*our choice*, the data gives only the times): `Q` / `W` order it open or shut;
+/// a shot opens a shut tube (the data's `auto_open`; the launch is not delayed: observed,
+/// the torpedo leaves at once on Enter, `notes/observed/torpedo-camera.md`) and holds the
+/// door open for [`EJECT_SECONDS`]; a tube being reloaded or unloaded is shut (its open
+/// order is dropped). The door moves at a steady 1 / [`DOOR_SECONDS`] per second.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Door {
+    /// Ordered open.
+    pub(crate) open: bool,
+    /// 0 shut ..= 1 open.
+    pub(crate) travel: f64,
+    /// Seconds it must still stay open after a shot.
+    pub(crate) hold: f64,
+}
+
+impl Door {
+    /// One tick; `busy`: the tube is being reloaded or unloaded.
+    fn tick(&mut self, busy: bool) {
+        if busy {
+            self.open = false;
+        }
+        self.hold = (self.hold - DT).max(0.0);
+        let target = if self.open || self.hold > 0.0 {
+            1.0
+        } else {
+            0.0
+        };
+        let step = DT / DOOR_SECONDS;
+        self.travel = if target > self.travel {
+            (self.travel + step).min(target)
+        } else {
+            (self.travel - step).max(target)
+        };
+    }
 }
 
 /// The torpedo system of one boat.
@@ -410,9 +484,20 @@ impl WeaponsState {
                     torpedo_speed: None,
                     solution: None,
                     type_index: t.loaded.and_then(|k| type_index(&l.kinds[k])),
+                    door: t.door.travel,
+                    door_open: t.door.open,
                 }
             })
             .collect()
+    }
+
+    /// How far each tube's outer door of a unit is open (0 shut ..= 1 open, tube order;
+    /// empty for units without tubes): the model's doors follow it.
+    pub fn doors(&self, id: UnitId) -> Vec<f32> {
+        match self.launchers.get(id.index()) {
+            Some(Some(l)) => l.tubes.iter().map(|t| t.door.travel as f32).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The torpedoes of a unit outside its tubes (empty for units without tubes).
@@ -448,6 +533,47 @@ impl WeaponsState {
             offset: self.hulls[id.index()].map_or(0.0, |h| h.length / 2.0),
             params,
         })
+    }
+
+    /// Puts up to `n` torpedoes into the empty places of a boat's internal stores (the bow
+    /// room first, then the stern room), of the kind most common aboard (a supply boat or a
+    /// port alongside: `opensh_campaign::world`, resupply). Returns how many went in.
+    pub fn restock(&mut self, id: UnitId, n: usize) -> usize {
+        let Some(Some(l)) = self.launchers.get_mut(id.index()) else {
+            return 0;
+        };
+        if l.kinds.is_empty() {
+            return 0;
+        }
+        let mut count = vec![0usize; l.kinds.len()];
+        let aboard = l.tubes.iter().filter_map(|t| t.loaded).chain(
+            l.fore_reserve
+                .iter()
+                .chain(&l.aft_reserve)
+                .chain(&l.fore_external)
+                .chain(&l.aft_external)
+                .flatten()
+                .copied(),
+        );
+        for k in aboard {
+            if let Some(c) = count.get_mut(k) {
+                *c += 1;
+            }
+        }
+        let kind = (0..count.len())
+            .max_by_key(|&k| (count[k], usize::MAX - k))
+            .unwrap_or(0);
+        let mut put = 0;
+        for place in l.fore_reserve.iter_mut().chain(l.aft_reserve.iter_mut()) {
+            if put == n {
+                break;
+            }
+            if place.is_none() {
+                *place = Some(kind);
+                put += 1;
+            }
+        }
+        put
     }
 
     /// Torpedoes left in the internal reserves of a unit (bow room, stern room).
@@ -493,6 +619,7 @@ impl Launcher {
                 reloading: None,
                 unloading: false,
                 reload_order: 0,
+                door: Door::default(),
             })
             .collect();
         let s = fit.slots;
@@ -859,6 +986,48 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
     fire(state, order.unit, &shot, events);
 }
 
+/// The boat's keel is below its `TorpLaunchMaxDepth` (`SubmarineParams::depths`): no
+/// torpedo leaves and no tube door opens.
+fn too_deep_to_launch(state: &SimState, unit: UnitId) -> bool {
+    let body = state.bodies[unit.index()];
+    matches!(
+        &state.classes[state.units[unit.index()].class.0 as usize].params,
+        ClassParams::Submarine(sub) if sub.keel_depth(&body) > sub.depths.torpedo_launch
+    )
+}
+
+/// The refusal of a shot or a door order below the launch depth: "Too deep to launch
+/// torpedoes, sir!" (the owner, 2026-12-13, screenshot).
+fn refuse_too_deep(state: &SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::OrderRefused {
+            unit,
+            reason: crate::crew::CrewRefusal::TooDeepToLaunch,
+        },
+    });
+}
+
+/// Orders a tube's outer door open or shut ([`Door`]); a tube being reloaded stays shut,
+/// and below the launch depth an open order is refused ([`refuse_too_deep`]).
+pub(crate) fn order_door(
+    state: &mut SimState,
+    unit: UnitId,
+    tube: u8,
+    open: bool,
+    events: &mut Vec<SimEvent>,
+) {
+    if open && too_deep_to_launch(state, unit) {
+        refuse_too_deep(state, unit, events);
+        return;
+    }
+    if let Some(Some(l)) = state.weapons.launchers.get_mut(unit.index())
+        && let Some(t) = l.tubes.get_mut(usize::from(tube))
+    {
+        t.door.open = open && t.reloading.is_none();
+    }
+}
+
 /// One torpedo launch ([`fire`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shot {
@@ -878,8 +1047,9 @@ pub struct Shot {
     pub pistol: Pistol,
 }
 
-/// Launches a torpedo: if the tube is loaded and the boat is shallow enough, spawns a
-/// torpedo unit, decides its failures ([`launch_faults`]), emits
+/// Launches a torpedo: if the tube is loaded and the boat is shallow enough (else the
+/// refusal "Too deep to launch torpedoes, sir!", [`refuse_too_deep`]), spawns a torpedo
+/// unit, decides its failures ([`launch_faults`]), emits
 /// [`SimEventKind::TorpedoFired`] and returns it.
 pub fn fire(
     state: &mut SimState,
@@ -894,6 +1064,17 @@ pub fn fire(
         speed_setting,
         ..
     } = *shot;
+    if state
+        .weapons
+        .launchers
+        .get(shooter.index())
+        .is_some_and(Option::is_some)
+        && too_deep_to_launch(state, shooter)
+    {
+        tracing::debug!(?shooter, tube = shot.tube, "too deep to fire");
+        refuse_too_deep(state, shooter, events);
+        return None;
+    }
     let body = state.bodies[shooter.index()];
     let realistic_reload = state.realism.realistic_reload;
     let Some(Some(launcher)) = state.weapons.launchers.get_mut(shooter.index()) else {
@@ -904,18 +1085,6 @@ pub fn fire(
         tracing::debug!(?shooter, tube, "fire order ignored: tube not loaded");
         return None;
     };
-    if let ClassParams::Submarine(sub) =
-        &state.classes[state.units[shooter.index()].class.0 as usize].params
-        && sub.keel_depth(&body) > sub.depths.torpedo_launch
-    {
-        tracing::debug!(
-            ?shooter,
-            tube,
-            keel = sub.keel_depth(&body),
-            "too deep to fire"
-        );
-        return None;
-    }
     let class = launcher.kinds[kind].clone();
     let ClassParams::Torpedo(params) = &class.params else {
         return None;
@@ -923,6 +1092,9 @@ pub fn fire(
     let (speed, range) = params.setting(speed_setting)?;
     let stern = t.stern;
     launcher.tubes[tube as usize].loaded = None;
+    let door = &mut launcher.tubes[tube as usize].door;
+    door.open = true;
+    door.hold = EJECT_SECONDS;
     if launcher.auto_loading {
         launcher.start_reload(tube as usize, realistic_reload);
     }
@@ -1092,6 +1264,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             {
                 l.finish_transfer(tr);
             }
+        }
+        for t in &mut l.tubes {
+            t.door.tick(t.reloading.is_some());
         }
         for tube in l.tick_reloads(rates) {
             events.push(SimEvent {
@@ -1295,6 +1470,56 @@ mod tests {
         assert_ne!(a, roll(7, 101, UnitId(3)));
         let mean: f64 = (0..10_000).map(|t| roll(1, t, UnitId(2))).sum::<f64>() / 10_000.0;
         assert!((mean - 0.5).abs() < 0.02, "{mean}");
+    }
+
+    #[test]
+    fn restock_fills_empty_places_with_the_common_kind() {
+        let torpedo = |name: &str| UnitClass {
+            name: name.into(),
+            model: "torpedo.dat".into(),
+            params: ClassParams::Torpedo(TorpedoParams::default()),
+        };
+        let fit = SubmarineFit {
+            unit: "boat".into(),
+            class_name: "TestBoat".into(),
+            fore_tubes: 2,
+            aft_tubes: 0,
+            kinds: vec![torpedo("A"), torpedo("B")],
+            tubes: vec![Some(1), Some(1)],
+            fore_reserve: vec![1, 0],
+            aft_reserve: vec![],
+            fore_external: vec![],
+            aft_external: vec![],
+            fore_reload_seconds: 600.0,
+            aft_reload_seconds: 600.0,
+            transfer_seconds: 396.0,
+            slots: load::StoreSlots {
+                fore_intern: 4,
+                aft_intern: 2,
+                ..Default::default()
+            },
+        };
+        let boat = UnitClass {
+            name: "TestBoat".into(),
+            model: "boat.dat".into(),
+            params: ClassParams::Submarine(crate::physics::SubmarineParams::default()),
+        };
+        let mut w = WeaponsState::default();
+        w.register_fit("TestBoat", fit);
+        w.on_spawn(UnitId(0), &boat);
+        w.on_spawn(UnitId(1), &torpedo("A"));
+        assert_eq!(w.reserves(UnitId(0)), (2, 0));
+        // Bow room first, then the stern room; the kind most common aboard (B: 3 of 4).
+        assert_eq!(w.restock(UnitId(0), 3), 3);
+        assert_eq!(w.reserves(UnitId(0)), (4, 1));
+        let l = w.launchers[0].as_ref().unwrap();
+        assert_eq!(l.fore_reserve[2..], [Some(1), Some(1)]);
+        assert_eq!(l.aft_reserve[0], Some(1));
+        // Only empty places: one left.
+        assert_eq!(w.restock(UnitId(0), usize::MAX), 1);
+        assert_eq!(w.restock(UnitId(0), usize::MAX), 0);
+        // A unit without tubes takes nothing.
+        assert_eq!(w.restock(UnitId(1), 4), 0);
     }
 
     #[test]

@@ -30,6 +30,14 @@ parent, local }>` (parents before children; roots' `local` is model space), `Par
 point's node (`ModelBuilder::mount_file/mount_node` take the mount point index), so it follows
 an animated parent.
 
+**Tracks on nodes** (no `AnimationObject`): `node_tracks_from_scene(scene, source)` returns a
+`NodeTrack` per transform track whose target is a scene node (named after the node), with
+its key tracks. The boats' torpedo-tube doors move this way; `opensh_assets::doors` builds
+`TubeDoor { tube, stern, leaves, duration, mouth, axis }` with a `DoorLeaf { part, node,
+parent, track }` per door (shutter, cap) and poses a leaf relative to its first key
+(`DoorLeaf::transform(t)`), the game driving the time from the simulation's door share
+(`documentation/rendering.md`, "Torpedo-tube doors").
+
 ## Sampling
 
 - Position keys: linear. Rotation keys: spherical-linear on the short arc (glam `slerp`). Before
@@ -108,7 +116,9 @@ file's T-pose sockets.
 | `assign(sockets, roster, fill)` | Which man stands where: officers by rank first, then men of the socket's compartment; `fill` sockets nobody is rostered for get a default look. |
 | `BodyMorph`, `BodyRest`, `BodyFrame`, `BakedClip` | The body's vertex morph decoded (`notes/formats/anm.md`, "Vertex morph data": dense or masked frames, i16 × scale + offset) and baked at 12 frames/s (at most 64 frames) as the stored positions quantised to 16 bits over the clip's bounds; `BodyRest` maps them onto the built body mesh and recomputes the normals (`mesh_for`). |
 | `graph::StateGraph`, `GraphRunner` | A station's `StateMachineClass` decoded (`notes/formats/controllers.md`) and run: event branches every update, polled branches when the queued clips have played, branches without clips followed at once (at most 16 a step). `reachable_clips` gives the clips of branches the runner can take (harbour states and unmodelled conditions left out): those are baked. |
-| `CrewCues { state, orders, shock, collision, speaking }` | What the crew reacts to: `UboatState` (`BoatState`), acknowledged orders under the graphs' names (`Order X`, groups `AnyManeuver`, …, rudder value for `OrderPositiveVal/NegativeVal`), a shock strength for `OnHitGreaterThan`, a collision, who speaks (`IsTalking`, `HasExtMsg`, the mouth). Orders, shock and collision are events: one update. |
+| `CrewCues { state, orders, shock, collision, speaking, outcome, moods }` | What the crew reacts to: `UboatState` (`BoatState`, with `ReadyForShakeSurface`), acknowledged orders under the graphs' names (`Order X`, groups `AnyManeuver`, …, rudder value for `OrderPositiveVal/NegativeVal`), a shock strength for `OnHitGreaterThan`, a collision, who speaks (`IsTalking`, `HasExtMsg`, the mouth), the boat's torpedo hitting or missing (`AttackOutcome`: `UboatState Hunter_Success` / `Hunter_Failed`), the men's fatigue and morale per compartment (`CompartmentMood`). Orders, shock, collision and outcome are events: one update. |
+| `GraphRunner::camera` | `Camera on` / `off`: set by the renderer each frame (`opensh_render::interior::watched`: the eye within 3.5 m and 15° of the man's centre, *guess*); the graphs then turn the man to the player and back. |
+| `face::mood_expression`, `face::tired_lids` | The face from the men's mood: the graph's calm expression turns scared below morale 0.35; the lids hang from fatigue 0.3 up to 0.45 closed at full fatigue (*guesses*). |
 | `face::FaceRig`, `FaceState` | A head's face morphs (`notes/formats/anm.md`, "Face clips"): expression with open/closed eyes (blinks at the head's `FacialExpression` timing), mouth shapes of the speech set; `mesh(state)` the posed face. |
 | `lips::LipTable`, `mouth_at`, `envelope` | The lip-sync tables (`Phrases_Voice_<n>.dat`, folder from `Cfg/Localization.cfg`) as (time, shape) keys per phrase stem; the mouth between two shapes at a time. Without a phrase: a level from the voice line's loudness (`envelope`, `MouthPose::from_level`). |
 | `ranks::RankTable` | `Ranks.ini`: the rank and qualification cells cut from the rank atlas into the patch texture the `Rank_Deco` material shows (officer, petty officer, seaman insignia by grade; the qualification; decorations are not given in the rosters). |
@@ -119,7 +129,13 @@ State graphs: a station's graph starts in its calm idle state and moves on the c
 command room's men turn to the speaker on an order and answer it, switch to their alarmed
 idle when the boat is hunted (`Prey`), brace and stumble under depth charges
 (`ReadyForShake`, `OnHitGreaterThan`), the planesmen and helmsman turn their wheels with the
-rudder order's sign. Chat (`PlayMsg`, `PlayExtMsg`) and harbour states are not played; the
+rudder order's sign; a man turns to the player's eye when it is on him (`Camera on`, back on
+`off`), the planesman cheers when the boat's torpedo hits and sags when it misses
+(`Hunter_Success` / `Hunter_Failed`), the chief crouches under fire while surfaced
+(`ReadyForShakeSurface`; graphs without those states take it as `Prey`), and the talk states
+are left by `TrueDebug` (read as `true`). Tired men play their clips up to 20 % slower
+(`TIRED_PACE`, *guess*); their faces show fatigue and low morale (above). The owner's account of
+the original: `notes/observed/crew-life.md`. Chat (`PlayMsg`, `PlayExtMsg`) and harbour states are not played; the
 game's own speech system says the reports. Faces follow the graph's `FacialChangeSet` /
 `LipsChangeSet`; a speaking man's mouth follows the lip-sync keys of the voice line, or its
 loudness. Gun crews have no graph: their `ExtAnimCtl` clip on the socket (`POS_88_vert`,
@@ -139,7 +155,8 @@ one body and one face mesh per figure.
 
 Viewer: `--interior 7 --crew` (every station of the room), `--unit <boat> --crew` (bridge
 and gun crews), `--crew-time <s>` (the crew runs that long), `--crew-cue calm|alarm|shake|
-order|speak|fire`.
+order|speak|fire|surface|hit|tired` (`surface`: shaken surfaced; `hit`: the boat's torpedo hit;
+`tired`: every compartment worn out with low morale).
 
 ## Tests
 
@@ -151,17 +168,22 @@ order|speak|fire`.
   waits, reproducible random branches), playback with cross-fades into an order, transform
   and body blending, quantised poses and the rest remap, the loader's firing cycle, the
   bridge sweep, masked morph frames, blinks and mouth shapes on a face, lip-sync keys and
-  the loudness envelope, rank cells and patch composition, socket → station mapping,
+  the loudness envelope, `Camera on/off`, torpedo outcomes, the surfaced shake standing in
+  for `Prey`, `TrueDebug`, compartment moods, mood faces and hanging lids, rank cells and patch composition, socket → station mapping,
   roster reading, assignment, morph decoding (with offset), baked-frame lookup.
-  `opensh` (`world::crew::cues`): order names, shocks and the boat-state decay.
+  `opensh` (`world::crew::cues`): order names, shocks and the boat-state decay (surfaced:
+  `ReadyForShakeSurface`), the boat's own torpedoes' hits and misses, moods averaged over
+  the living men. `opensh-render` (`interior`): the eye on a man.
 - Real data (`real_crew`, `#[ignore]`): every roster's looks assemble on stock/OAE/GWX
   (623 / 619 / 619 men, 14 / 40 / 70 distinct looks), every boat's rooms and conning towers
   have manned sockets with clips binding the figure, body morphs decode to a man-sized,
   smooth shape, heads stay on the morphed necks over the idle loops of every command room;
   every graph decodes and its reachable clips bind and carry bodies; every command-room
-  crew reacts to an alarm and a depth-charge shake; every head's face decodes (4
-  expressions, 4 speech sets, blinks and mouths of millimetres to centimetres) and the
-  lip-sync tables load (stock 12 tables, 12784 phrases).
+  crew reacts to an alarm, a depth-charge shake, a surfaced shake, a hit, a miss and the eye on
+  them (all 4 boat types of each set); every head's face decodes (4 expressions, 4 speech
+  sets, blinks and mouths of millimetres to centimetres; the scared face and the tired lids
+  move it, the lids less than a blink) and the lip-sync tables load (stock 12 tables, 12784
+  phrases; OAE 12766), with keys for the newly voiced equipment and rough-sea lines.
 - Real data (`real_anim`, `#[ignore]`): every clip of stock/OAE/GWX loads and samples finite
   (427 / 576 / 504 clips), pivot rule and first keys vs rest, every unit's bindings pose
   finitely and start at rest, the VIIC deck gun turns 180° about the vertical at half its
@@ -171,5 +193,6 @@ order|speak|fire`.
 
 - Kind-0 scalar tracks on lights (bound by no `AnimationObject`).
 - Walking between stations, `MngExtAnim` semantics; crews of other boats; the graphs'
-  camera, contact, timer and harbour conditions; eyeball targets (`EyeBall`).
+  contact (`IsContactTarget`), `IsWatchActive`, timer and harbour conditions; eyeball
+  targets (`EyeBall`, `EyeballSetTarget`); `PlayPhrase` (the cheer's voice).
 - Decorations on the rank patches (the rosters give none).

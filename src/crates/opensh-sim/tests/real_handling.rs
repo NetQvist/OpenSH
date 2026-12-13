@@ -271,10 +271,10 @@ fn real_handling_table() {
                     if a.2 >= b.2 {
                         failures.push(format!("{label} {small} circle not tighter than {big}"));
                     }
-                    // To periscope depth from 10 kt (the IIA and the IXB share the museum's
-                    // 35 s: no slower by more than 1.5 s; under the keel datum the IIA's
-                    // periscope depth lies only 0.4 m above the IXB's, was 0.7 m).
-                    if a.4 >= b.4 + 1.5 {
+                    // To periscope depth from 10 kt: the IIs first (the owner, 2026-12-13:
+                    // their smaller ballast over its flood rate; was a 1.5 s margin from the
+                    // museum's shared 35 s, which the game does not use).
+                    if a.4 >= b.4 {
                         failures.push(format!("{label} {small} not under before {big}"));
                     }
                 }
@@ -287,23 +287,6 @@ fn real_handling_table() {
                 .fold(0.0, f64::max);
             if x.1.electric.max_speed < fastest {
                 failures.push(format!("{label} XXI not the fastest submerged"));
-            }
-        }
-        // The museum's dive-time order, crash-diving from 10 kt: a boat with a longer
-        // museum time has its deck under no sooner than one with a shorter time, less 1.5 s
-        // (periscope depths differ by boat and set; the speed kept going under counts too:
-        // OAE's IX boats drag less submerged).
-        for a in &rows {
-            for b in &rows {
-                if let (Some(ta), Some(tb)) = (a.1.museum_dive_time, b.1.museum_dive_time)
-                    && ta > tb
-                    && a.5 + 1.5 < b.5
-                {
-                    failures.push(format!(
-                        "{label} {} ({ta} s) deck under before {} ({tb} s): {:.1} vs {:.1} s",
-                        a.0, b.0, a.5, b.5
-                    ));
-                }
             }
         }
     }

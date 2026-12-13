@@ -15,9 +15,10 @@
 //! flooding time) with their repairable systems. Depth-charge explosions (an `Explosion`
 //! matched by a `DepthChargeDetonated` of the same tick) act on them as a shock that depends
 //! on the charge's damage record and the distance alone ([`boat_depth_charge_damage`]): it damages the hull, the nearest
-//! compartments and their systems, opens
-//! leaks (pumped out and slowly stopped by the crew), and destroys a compartment past its
-//! hit points (it floods in its flooding time: the boat is lost). Below the crush depth,
+//! compartments and their systems, holes them (water comes in past the zone's `Critic
+//! Flotation` at the holed share of its `FloodingTime` rate, the original's rule; the
+//! structure repair closes the hole), and destroys a compartment past its hit points (it
+//! floods in its flooding time: the boat is lost). Below the crush depth,
 //! which falls as the hull is damaged, the pressure breaks the hull.
 //!
 //! A boat's equipment ([`equipment`]: the `[SUBMARINEn]` slots of `Basic.cfg` with their
@@ -110,13 +111,13 @@ const WRECK_SPEED_DECAY: f64 = 30.0;
 /// system. *Guess*: a compartment (200) is destroyed by 500, one depth charge within about
 /// 7 m of it.
 pub const ZONE_HP_SCALE: f64 = 2.5;
-/// Share of a shock that reaches the compartments next to the nearest one. *Guess.*
-const NEIGHBOUR_SHOCK: f64 = 0.5;
-/// Shock below which no leak opens (charge units; a depth charge at about 20 m). *Guess.*
-pub const LEAK_THRESHOLD: f64 = 50.0;
-/// Leak inflow per 1000 charge units at 50 m keel depth (m³/s); it grows with
-/// √(depth / 50 m) (pressure) as the boat's depth changes. *Guess.*
-pub const LEAK_RATE: f64 = 0.05;
+/// Share of a shock's effect (the record's `MinEF`..`MaxEF` × falloff) a compartment takes
+/// against its `Zones.cfg` `HitPoints`. *Guess*, fitted to the owner's stock rule
+/// (2026-12-12/13: one charge within 4–5 m survivable, two lose the boat, three at 8 m
+/// finish it, a dozen at 20 m do nothing): `tests/damage_control.rs`
+/// `depth_charges_by_distance` holds for 0.4–0.6 and fails at 0.8 (a 200-point stock
+/// compartment then goes with one close charge); no data key relates the two scales.
+pub const SHOCK_ZONE_SHARE: f64 = 0.5;
 /// Time constant in which the crew stops a leak (s), at Normal damage-control efficiency
 /// (divided by the repair rate: the team's `crew::efficiency(.., Repair)`, at least
 /// [`LOCAL_REPAIR`]; 0 while rigged for silent running). *Guess.*
@@ -164,16 +165,22 @@ pub fn boat_depth_charge_damage(
     damage: &crate::guns::data::AmmoDamage,
     distance: f64,
 ) -> f64 {
+    effect.max(0.0) * HULL_POINT_HIT_POINTS * depth_charge_fall(damage, distance)
+}
+
+/// Share of a depth charge's (or mine's) effect at `distance` m: 1 within `MinRadius`,
+/// falling linearly to nothing at [`dc_damage_edge`] (the same taper for the hull and each
+/// compartment).
+pub fn depth_charge_fall(damage: &crate::guns::data::AmmoDamage, distance: f64) -> f64 {
     let r0 = damage.min_radius.max(0.0);
     let edge = dc_damage_edge(damage);
-    let fall = if distance <= r0 {
+    if distance <= r0 {
         1.0
     } else if edge > r0 {
         ((edge - distance) / (edge - r0)).clamp(0.0, 1.0)
     } else {
         0.0
-    };
-    effect.max(0.0) * HULL_POINT_HIT_POINTS * fall
+    }
 }
 
 /// Charge (damage-model units) a depth charge of `effect` does to a ship `distance` m from
@@ -216,8 +223,12 @@ pub struct CompartmentZone {
     pub flotability: f64,
     /// `HitPoints`.
     pub hit_points: f64,
-    /// `FloodingTime` (s): a destroyed compartment fills in this time.
+    /// `FloodingTime` (s): a destroyed compartment fills in this time; one holed to share
+    /// `h` of its strength fills at `h` × that rate ([`compartment_hole_inflow`]).
     pub flooding_time: f64,
+    /// `Critic Flotation`: the share of its strength a compartment's hole must pass
+    /// before water comes in (stock 0.1–0.3, the packs 0.01–0.03).
+    pub critic_flotation: f64,
 }
 
 /// The pressure-hull compartments of a Type VII/IX boat, stern first (*data*: stock
@@ -231,6 +242,7 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
         flotability: 20.0,
         hit_points: 200.0,
         flooding_time: 120.0,
+        critic_flotation: 0.1,
     },
     CompartmentZone {
         name: "ElectricEngineRoom",
@@ -238,6 +250,7 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
         flotability: 12.0,
         hit_points: 200.0,
         flooding_time: 120.0,
+        critic_flotation: 0.15,
     },
     CompartmentZone {
         name: "DieselEngineRoom",
@@ -245,6 +258,7 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
         flotability: 20.0,
         hit_points: 200.0,
         flooding_time: 120.0,
+        critic_flotation: 0.15,
     },
     CompartmentZone {
         name: "Quarters2",
@@ -252,6 +266,7 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
         flotability: 10.0,
         hit_points: 200.0,
         flooding_time: 120.0,
+        critic_flotation: 0.2,
     },
     CompartmentZone {
         name: "CommandRoom",
@@ -259,6 +274,7 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
         flotability: 30.0,
         hit_points: 200.0,
         flooding_time: 120.0,
+        critic_flotation: 0.25,
     },
     CompartmentZone {
         name: "CommunicationsRoom",
@@ -266,6 +282,7 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
         flotability: 12.0,
         hit_points: 200.0,
         flooding_time: 120.0,
+        critic_flotation: 0.3,
     },
     CompartmentZone {
         name: "Quarters1",
@@ -273,6 +290,7 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
         flotability: 30.0,
         hit_points: 200.0,
         flooding_time: 120.0,
+        critic_flotation: 0.2,
     },
     CompartmentZone {
         name: "TorpedoRoomFront",
@@ -280,6 +298,7 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
         flotability: 30.0,
         hit_points: 200.0,
         flooding_time: 120.0,
+        critic_flotation: 0.1,
     },
 ];
 
@@ -500,6 +519,9 @@ struct Row {
     breach: Vec<f64>,
     /// Shock damage per compartment (charge units; submarines).
     zone_damage: Vec<f64>,
+    /// The part of `zone_damage` that opened the compartment to the sea (charge units;
+    /// hits at or below the waterline, any hit submerged: [`Row::open_to_sea`]).
+    hole: Vec<f64>,
     /// Compartments destroyed (submarines).
     destroyed: Vec<bool>,
     /// The boat's equipment (submarines).
@@ -529,8 +551,8 @@ struct Row {
     loss: Option<LossMode>,
     /// The bilge pumps ran this tick (submarines).
     pumping: bool,
-    /// Least damage effect of a shell that counts against the hull (boats with their
-    /// data loaded; 0 = every hit, [`equipment::HullArmour::threshold`]).
+    /// The hull's armour × the armour factor, held against a shell's penetration (`AP`;
+    /// boats with their data loaded; 0 = every hit, [`equipment::HullArmour::threshold`]).
     armour: f64,
     /// The data's armour rule for the boat's equipment ([`equipment::Penetration`]).
     penetration: equipment::Penetration,
@@ -558,6 +580,7 @@ impl Row {
             leak: vec![0.0; n],
             breach: vec![0.0; n],
             zone_damage: vec![0.0; n],
+            hole: vec![0.0; n],
             destroyed: vec![false; n],
             flood_level: vec![FloodLevel::None; n],
             zones: if submarine_hull(hull) {
@@ -605,6 +628,53 @@ impl Row {
         self.zones
             .get(c)
             .unwrap_or(&BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)])
+    }
+
+    /// Damage `charge` (charge units, already added to `zone_damage`) to compartment `c`
+    /// that holes it to the sea (shared by the shock and shell paths).
+    pub(crate) fn open_to_sea(&mut self, c: usize, charge: f64) {
+        if let Some(h) = self.hole.get_mut(c) {
+            *h += charge.max(0.0);
+        }
+    }
+
+    /// Share of compartment `c`'s strength that is holed (0..1): its hole, at most its
+    /// damage (repairs close it with the structure), 1 once the compartment is wrecked.
+    pub(crate) fn hole_share(&self, c: usize) -> f64 {
+        let cap = self.zone(c).hit_points * ZONE_HP_SCALE;
+        let damage = self.zone_damage.get(c).copied().unwrap_or(0.0);
+        if cap <= 0.0 {
+            return 0.0;
+        }
+        if damage >= cap {
+            return 1.0;
+        }
+        let hole = self.hole.get(c).copied().unwrap_or(0.0);
+        (hole.min(damage) / cap).clamp(0.0, 1.0)
+    }
+
+    /// Inflow through compartment `c`'s hole, the same at any depth (m³/s; the owner,
+    /// 2026-12-13, the original's rule): none until the holed share passes the zone's
+    /// `Critic Flotation`, nor into a compartment of `Flotability` 0; then the
+    /// compartment fills at the holed share × its volume / `FloodingTime`. A destroyed
+    /// compartment floods through its own `inflow` instead.
+    pub(crate) fn hole_inflow(&self, c: usize) -> f64 {
+        let zone = self.zone(c);
+        let share = self.hole_share(c);
+        if self.destroyed.get(c).copied().unwrap_or(true)
+            || zone.flotability <= 0.0
+            || share <= zone.critic_flotation
+        {
+            return 0.0;
+        }
+        self.capacity[c] * share / zone.flooding_time.max(1.0)
+    }
+
+    /// All sea water coming into compartment `c` (m³/s): its hole's at any depth (the owner,
+    /// 2026-12-13: flooding does not get faster with depth), leaks and breaches at pressure
+    /// factor `pf` ([`repair::pressure_factor`] of the keel depth).
+    pub(crate) fn sea_inflow(&self, c: usize, pf: f64) -> f64 {
+        self.inflow[c] + self.hole_inflow(c) + (self.leak[c] + self.breach[c]) * pf
     }
 
     /// Working health of item `k`: 0 when destroyed or not working.
@@ -700,6 +770,32 @@ impl DamageState {
         self.keel.on_spawn();
     }
 
+    /// Repairs a share (0..1) of a unit's hull damage, flooding, leaks and equipment damage
+    /// (a supply boat's quick repair, a port's full one; `opensh_campaign::world`). A share of
+    /// 1 also restores destroyed equipment and compartments.
+    pub fn repair_hull(&mut self, id: UnitId, share: f64) {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return;
+        };
+        let keep = 1.0 - share.clamp(0.0, 1.0);
+        row.damage *= keep;
+        for v in row
+            .flooded
+            .iter_mut()
+            .chain(row.inflow.iter_mut())
+            .chain(row.leak.iter_mut())
+            .chain(row.breach.iter_mut())
+            .chain(row.zone_damage.iter_mut())
+            .chain(row.item_damage.iter_mut())
+        {
+            *v *= keep;
+        }
+        if keep == 0.0 {
+            row.item_destroyed.iter_mut().for_each(|d| *d = false);
+            row.destroyed.iter_mut().for_each(|d| *d = false);
+        }
+    }
+
     /// Hull integrity 0..1: the lower of structural strength left and reserve buoyancy left.
     pub fn integrity(&self, id: UnitId) -> f64 {
         self.rows[id.index()].integrity()
@@ -759,10 +855,23 @@ impl DamageState {
             .map_or(0.0, |h| h.hit_points)
     }
 
-    /// The least damage effect of a shell that counts against a boat's hull (0: every
-    /// hit; [`set_hull_armour`](Self::set_hull_armour)).
+    /// A boat hull's armour × the armour factor, held against a shell's penetration (`AP`)
+    /// (0: every hit; [`set_hull_armour`](Self::set_hull_armour)).
     pub fn hull_armour(&self, id: UnitId) -> f64 {
         self.rows.get(id.index()).map_or(0.0, |r| r.armour)
+    }
+
+    /// Share of a shell of penetration `penetration` (`AP`) that gets through a boat's
+    /// hull (1 for ships and boats without hull data; [`equipment::Penetration::share`]).
+    pub fn hull_share(&self, id: UnitId, penetration: f64) -> f64 {
+        let Some(row) = self.rows.get(id.index()) else {
+            return 1.0;
+        };
+        if !row.hull.as_ref().is_some_and(|h| h.submarine) {
+            return 1.0;
+        }
+        row.penetration
+            .share(Some(row.armour / row.penetration.factor), penetration)
     }
 
     /// A boat's compartment zones, stern first (empty for ships).
@@ -963,7 +1072,10 @@ impl DamageState {
                 name: z.name,
                 flooding: (row.flooded[c] / row.capacity[c]).clamp(0.0, 1.0),
                 damage: (row.zone_damage[c] / (z.hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0),
-                leaking: row.leak[c] > 1e-4 || row.inflow[c] > 0.0 || row.breach[c] > 0.0,
+                leaking: row.leak[c] > 1e-4
+                    || row.inflow[c] > 0.0
+                    || row.breach[c] > 0.0
+                    || row.hole_inflow(c) > 0.0,
                 destroyed: row.destroyed[c],
             })
             .collect()
@@ -1176,9 +1288,7 @@ fn collect_hits(state: &SimState, events: &[SimEvent]) -> Vec<Hit> {
     // effect (`asw::Detonation`), never from the impulse of the `Explosion`.
     let detonations = state.asw.detonations().to_vec();
     for (i, (position, strength)) in explosions.iter().enumerate() {
-        let dc = detonations
-            .iter()
-            .find(|d| d.position.distance(*position) <= 0.5);
+        let dc = shock_record(state, &detonations, *position);
         for id in state.ids() {
             if !state.units[id.index()].alive || spared.contains(&(i, id)) {
                 continue;
@@ -1188,10 +1298,10 @@ fn collect_hits(state: &SimState, events: &[SimEvent]) -> Vec<Hit> {
             };
             let (distance, ..) = hull_relation(&state.bodies[id.index()], &hull.dims, *position);
             let charge = match dc {
-                Some(d) if hull.submarine => {
-                    boat_depth_charge_damage(d.effect, &d.damage, distance)
+                Some((effect, record, _)) if hull.submarine => {
+                    boat_depth_charge_damage(effect, &record, distance)
                 }
-                Some(d) => ship_depth_charge_effect(d.effect, distance, d.range),
+                Some((effect, _, range)) => ship_depth_charge_effect(effect, distance, range),
                 None => explosion_effect(*strength, distance),
             };
             if charge > 0.0 {
@@ -1206,6 +1316,49 @@ fn collect_hits(state: &SimState, events: &[SimEvent]) -> Vec<Hit> {
         }
     }
     hits
+}
+
+/// The rolled effect, damage record and range of this tick's depth charge (or mine,
+/// `hazards`, which carries a record like a depth charge's) going off at `position`.
+fn shock_record(
+    state: &SimState,
+    detonations: &[crate::asw::Detonation],
+    position: DVec3,
+) -> Option<(f64, crate::guns::data::AmmoDamage, f64)> {
+    detonations
+        .iter()
+        .find(|d| d.position.distance(position) <= 0.5)
+        .map(|d| (d.effect, d.damage, d.range))
+        .or_else(|| {
+            state
+                .hazards
+                .blasts()
+                .iter()
+                .find(|b| b.position.distance(position) <= 0.5)
+                .map(|b| (b.effect, b.damage, b.damage.max_radius))
+        })
+}
+
+/// Distance (m) from `point` to the nearest part of each of a hull's `n` compartments:
+/// equal lengths along the hull, stern first, the hull's beam and height (the compartment
+/// boxes of [`hull_relation`]).
+fn compartment_distances(body: &Body, dims: &HullProfile, n: usize, point: DVec3) -> Vec<f64> {
+    let fwd = body.forward();
+    let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let rel = point - body.position;
+    let local = DVec3::new(rel.dot(fwd), rel.y, rel.dot(right));
+    let seg = dims.length / n.max(1) as f64;
+    (0..n)
+        .map(|c| {
+            let x0 = -dims.length / 2.0 + seg * c as f64;
+            let clamped = DVec3::new(
+                local.x.clamp(x0, x0 + seg),
+                local.y.clamp(-dims.draft, dims.freeboard()),
+                local.z.clamp(-dims.beam / 2.0, dims.beam / 2.0),
+            );
+            (local - clamped).length()
+        })
+        .collect()
 }
 
 /// Damage from a collision (`collision`): a non-explosive contact hit of `charge` at
@@ -1361,21 +1514,23 @@ pub const SHELL_STRUCTURE: f64 = 0.1;
 /// agent playing the original stock game, 2026-12-12) of a boat shelled for ten minutes
 /// at 900 m: the deck gun and the bridge items were damaged, not destroyed, and repaired.
 pub const SHELL_EXPOSED_ITEM: f64 = 0.25;
-/// Share of a shell's charge a boat's compartment (and one item in it) takes from a round
-/// that strikes below the water line: only solid shot gets there, and it punches a hole
-/// (the leak does the rest) rather than bursting inside. *Guess* (was 0.5, which let one
-/// of the packs' 5-inch AP rounds, effect up to 400, destroy a compartment).
+/// Share of a shell's charge the one item inside a boat's compartment takes from a round
+/// that strikes it at or below the water line. *Guess* (the compartment itself takes the
+/// round's effect, [`shell_compartment_damage`]).
 pub const SHELL_BELOW_WATER: f64 = 0.1;
-/// Share of a shell hole below a boat's water line that opens the pressure hull (the rest
-/// holes the saddle tanks and the free-flooding casing around it). *Guess*; *history*:
-/// the Type VII's saddle tanks flank the pressure hull at the water line.
-pub const SHELL_PRESSURE_HULL: f64 = 0.15;
-/// Largest opening one shell tears in a boat's pressure hull (m²; a hand's breadth by a
-/// foot or so, which the crew can plug). *Guess.*
-pub const SHELL_OPENING_MAX: f64 = 0.04;
-/// Charge of a shell that the saddle tank and the casing take before the pressure hull
-/// behind them is opened (charge units; about a 3-inch round on stock's scale). *Guess.*
-pub const SHELL_CASING_CHARGE: f64 = 100.0;
+
+/// The damage (charge units) a shell that passes the hull's armour by `share` does to the
+/// boat compartment it strikes (the strip at the waterline or below): its effect on the
+/// zone's `HitPoints` scale (*data*: the zones' `Multiplier` is 1 for every boat
+/// compartment in all three sets and no other hole or flooding factor exists), so an
+/// effect of 40 takes a fifth of a stock compartment (200 points).
+fn shell_compartment_damage(charge: f64, share: f64) -> f64 {
+    share * charge * crate::guns::data::TORPEDO_EFFECT / REFERENCE_CHARGE * ZONE_HP_SCALE
+}
+/// Height above a boat's waterline (m) under which a shell hit counts as at the waterline
+/// (it can open the compartment to the sea, [`shell_hole`]). *Guess* (the plating at the
+/// waterline, the swell's few decimetres).
+pub const SHELL_WATERLINE_HOLE: f64 = 0.2;
 /// **Stopgap, not a value**: shells wear a boat's hull by at most this share of its hit
 /// points per minute since the first hit (plus one minute). With the armour rule and the
 /// data's effects OAE's merchant guns still sank the boat in 4–9 min on three seeds of four
@@ -1383,21 +1538,13 @@ pub const SHELL_CASING_CHARGE: f64 = 100.0;
 /// this holds the hull to about 0.6 at 3 min and 0.4 at 5 min. To be replaced once an OAE
 /// shelling run is observed (`open-values.md`).
 pub const SHELL_WEAR_STOPGAP: f64 = 0.1;
-/// Share of a shell's hull wear that a hit on a boat's tower (above the casing) takes
-/// from the hull's hit points: the tower is a light fairing round a small pressure
-/// cylinder. *Guess.*
-pub const SHELL_TOWER_STRUCTURE: f64 = 0.5;
 /// Height above a boat's water line (m) below which a round reaches the pressure hull
 /// (holes it and its compartment, as below the water). *Guess.*
 pub const SHELL_WATERLINE_BAND: f64 = 0.5;
-/// Share of a boat compartment's hit points that rounds bursting above the water (on the
-/// casing or the tower, outside the pressure hull) can take at most. *Guess* (was 0.99:
-/// the packs' hundreds of 5-inch bursts then left every compartment one hit from
-/// destruction).
-pub const SHELL_CASING_LIMIT: f64 = 0.5;
 
-/// A shell hit (`guns`): `charge` on the damage model's scale (the `AmmoDamageInfo`
-/// effect × `REFERENCE_CHARGE / guns::data::TORPEDO_EFFECT`), a hole of `hole_area` m² at
+/// A shell hit (`guns`, `land`): `charge` on the damage model's scale (the `AmmoDamageInfo`
+/// effect × `REFERENCE_CHARGE / guns::data::TORPEDO_EFFECT`), `penetration` its `AP`
+/// (a boat's hull counts it only when that reaches the hull's armour), a hole of `hole_area` m² at
 /// `position` if it is within [`BREACH_MAX_HEIGHT`] of the sea, no critical roll and no
 /// girder rule. Ships take [`SHELL_STRUCTURE`] of the charge as structural damage; so do
 /// submarines. A boat's round strikes one place ([`boat_shell_hit`]): below the water line
@@ -1414,6 +1561,7 @@ pub(crate) fn shell_hit(
     unit: UnitId,
     position: DVec3,
     charge: f64,
+    penetration: f64,
     hole_area: f64,
     events: &mut Vec<SimEvent>,
 ) {
@@ -1447,28 +1595,37 @@ pub(crate) fn shell_hit(
         }
     } else {
         // A boat's hull worn to its hit points by shells is holed beyond saving: every
-        // compartment floods (below, as a broken hull). The tower is mostly fairing: its
-        // hits wear the hull less.
-        let tower = hull.submarine && position.y > crate::guns::BOAT_DECK;
-        // A shell counts against a boat's hull only if its damage effect reaches the
-        // hull's armour level × the armour factor (the owner, 2026-12-12; *data*:
-        // `ColisionableObject` `ArmorLevel`, `Zones.cfg` `Armor Level Factor`): lighter
-        // rounds only hurt what stands outside the pressure hull.
-        let pierced = !hull.submarine
-            || charge * crate::guns::data::TORPEDO_EFFECT / REFERENCE_CHARGE >= row.armour;
-        if pierced && hull.submarine {
+        // compartment floods (below, as a broken hull).
+        // How much of a shell gets through a boat's hull: its penetration against the
+        // hull's armour × the factor, the equipment rule (`equipment::Penetration::share`;
+        // *data*: the round's `AmmoDamageInfo` `AP`, the hull's `ColisionableObject`
+        // `ArmorLevel`, `Zones.cfg` "armour compared with the projectile's penetration",
+        // `Armor Level Factor` 4, `Penetration Threshold` 0.2). Stock VIIC 25 × 4 = 100:
+        // 20 mm (AP 9) nothing, the 4.7-inch (25) a quarter, the 8-inch (50) half; the
+        // packs' 10 × 4 = 40. Short of the threshold only what stands outside the pressure
+        // hull is hurt (the owner, 2026-12-12; 2026-12-13: stock shore batteries hurt the
+        // hull, which the damage effect against 100 never allowed).
+        let share = state.damage.hull_share(unit, penetration);
+        let row = &mut state.damage.rows[i];
+        let pierced = share > 0.0;
+        // A hit on the tower or the deck casing hurts the gear and the men there, not the
+        // hull: only a round in the strip of upper hull at the waterline
+        // (`SHELL_WATERLINE_BAND`) or below lands in a hull compartment (the owner,
+        // 2026-12-13: hull integrity falls only when a round that passes the armour lands
+        // in a hull compartment).
+        let in_hull = position.y < SHELL_WATERLINE_BAND;
+        if pierced && hull.submarine && in_hull {
             // On the data's scale: the round's effect against the hull's points
             // (`HULL_POINT_HIT_POINTS`), held to the stopgap wear rate.
             let effect = charge * crate::guns::data::TORPEDO_EFFECT / REFERENCE_CHARGE;
-            let wear =
-                effect * HULL_POINT_HIT_POINTS * if tower { SHELL_TOWER_STRUCTURE } else { 1.0 };
+            let wear = share * effect * HULL_POINT_HIT_POINTS;
             let start = *row.shell_start.get_or_insert(tick);
             let minutes = (tick.0 - start.0) as f64 * DT / 60.0 + 1.0;
             let allowed = SHELL_WEAR_STOPGAP * hull.hit_points * minutes - row.shell_wear;
             let wear = wear.min(allowed.max(0.0));
             row.shell_wear += wear;
             row.damage += wear;
-        } else if pierced {
+        } else if pierced && !hull.submarine {
             row.damage += charge * SHELL_STRUCTURE;
         }
         let c = compartment_along(&hull, along);
@@ -1480,25 +1637,24 @@ pub(crate) fn shell_hit(
                 0x5E_0000 ^ position.x.to_bits() ^ position.z.to_bits().rotate_left(21),
             );
             let row = &mut state.damage.rows[i];
-            boat_shell_hit(
-                row, unit, c, position.y, charge, pierced, roll, tick, events,
-            );
+            boat_shell_hit(row, unit, c, position.y, charge, share, roll, tick, events);
         }
         let row = &mut state.damage.rows[i];
-        let reaches = if hull.submarine {
-            position.y < SHELL_WATERLINE_BAND
-        } else {
-            position.y < 0.0
-        };
-        if reaches && pierced && hole_area > 0.0 {
+        // A boat: a hole by the zones' flooding rule ([`shell_hole`]); otherwise a plain
+        // leak under the water.
+        let opened = if hull.submarine {
+            pierced
+                && position.y < SHELL_WATERLINE_HOLE
+                && shell_hole(row, c, shell_compartment_damage(charge, share))
+        } else if position.y < 0.0 && pierced && hole_area > 0.0 {
             let head = (-position.y).max(1.0);
             let pf = repair::pressure_factor(keel_of(row, &body));
-            let area = if hull.submarine {
-                pressure_hull_opening(charge, hole_area)
-            } else {
-                hole_area
-            };
-            row.leak[c] += ship::DISCHARGE * area * (2.0 * 9.81 * head).sqrt() / pf;
+            row.leak[c] += ship::DISCHARGE * hole_area * (2.0 * 9.81 * head).sqrt() / pf;
+            true
+        } else {
+            false
+        };
+        if opened {
             events.push(SimEvent {
                 tick,
                 kind: SimEventKind::Leak {
@@ -1542,14 +1698,20 @@ pub(crate) fn boat_compartment(state: &SimState, unit: UnitId, position: DVec3) 
     Some(compartment_along(&hull, along))
 }
 
-/// Opening (m²) a shell of `charge` with a hole of `hole_area` m² tears in a boat's
-/// pressure hull: [`SHELL_PRESSURE_HULL`] × the charge in reference charges, at most the
-/// hole itself (a heavier burst tears the saddle tank and the pressure hull behind it, a
-/// light one mostly the outer plating).
-pub fn pressure_hull_opening(charge: f64, hole_area: f64) -> f64 {
-    (SHELL_PRESSURE_HULL * (charge - SHELL_CASING_CHARGE).max(0.0) / REFERENCE_CHARGE)
-        .min(hole_area.max(0.0))
-        .min(SHELL_OPENING_MAX)
+/// A shell hit at the waterline on boat compartment `c` (the owner, 2026-12-13): the
+/// compartment damage it did (`structure`, charge units) adds to the compartment's
+/// waterline damage, its hole ([`Row::open_to_sea`], shared with the depth-charge shock;
+/// hits higher up never add to it); water comes in by the zones' rule
+/// ([`Row::hole_inflow`]: once the waterline damage's share passes `Critic Flotation`, at
+/// that share × the volume / `FloodingTime`; a wrecked compartment floods anyway). True
+/// when water starts coming in.
+fn shell_hole(row: &mut Row, c: usize, structure: f64) -> bool {
+    if c >= row.zone_damage.len() {
+        return false;
+    }
+    let before = row.hole_inflow(c) > 0.0;
+    row.open_to_sea(c, structure);
+    !before && row.hole_inflow(c) > 0.0
 }
 
 /// Damage `inside` (charge units) to boat compartment `c` and the equipment in it, and
@@ -1632,12 +1794,14 @@ fn boat_shell_hit(
     c: usize,
     height: f64,
     charge: f64,
-    pierced: bool,
+    share: f64,
     roll: f64,
     tick: Tick,
     events: &mut Vec<SimEvent>,
 ) {
     use crate::crew::Compartment;
+    // `share`: what gets through the hull's armour (0: nothing).
+    let pierced = share > 0.0;
     if c >= row.zone_damage.len() {
         return;
     }
@@ -1667,17 +1831,15 @@ fn boat_shell_hit(
             }
         })
         .collect();
-    // Structure: the pressure hull under the burst (the tower stands over its host).
+    // Structure: the pressure hull under the burst; a tower hit leaves it whole (the
+    // owner, 2026-12-13).
     let zone = *row.zone(c);
     let limit = zone.hit_points * ZONE_HP_SCALE;
-    if !pierced {
-        // The pressure hull holds: no structure damage.
-    } else if below {
-        row.zone_damage[c] += charge * SHELL_BELOW_WATER;
-    } else if row.zone_damage[c] < SHELL_CASING_LIMIT * limit {
-        row.zone_damage[c] =
-            (row.zone_damage[c] + charge * SHELL_STRUCTURE).min(SHELL_CASING_LIMIT * limit);
+    if pierced && below {
+        row.zone_damage[c] += shell_compartment_damage(charge, share);
     }
+    // Otherwise the pressure hull holds, or the round burst on the tower or the casing:
+    // no structure damage (the owner, 2026-12-13).
     if !row.destroyed[c] && row.zone_damage[c] >= limit {
         row.destroyed[c] = true;
         row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
@@ -1965,10 +2127,9 @@ fn keel_of(row: &Row, body: &Body) -> f64 {
 }
 
 /// A depth-charge shock on a submarine (`hit.charge` = [`boat_depth_charge_damage`], hull hit
-/// points): damages the hull, the nearest
-/// compartment (the same share of its strength) and its neighbours ([`NEIGHBOUR_SHOCK`])
-/// with their systems; opens leaks; destroys compartments past their hit points. Close
-/// charges add up: nothing is restored at sea.
+/// points): damages the hull and every compartment by the charge's record at the distance
+/// to its nearest part, with their systems; holes them; destroys compartments past their
+/// hit points. Close charges add up: the hull is not restored at sea.
 fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
     let i = hit.unit.index();
     if !state.units.get(i).is_some_and(|u| u.alive) {
@@ -1977,25 +2138,47 @@ fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
     crate::fire::hit(state, hit.unit, hit.position, hit.charge);
     let tick = state.tick;
     let body = state.bodies[i];
+    let record = shock_record(state, state.asw.detonations(), hit.position);
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
-    let keel = keel_of(row, &body);
     // The hull's share from the distance alone (the same at any depth; `hit.charge`).
     let share_of_hull = hit.charge / hull.hit_points;
     let charge = hit.charge;
     row.damage += charge;
-    let (_, along, _) = hull_relation(&body, &hull.dims, hit.position);
-    let seg = hull.dims.length / hull.compartments as f64;
-    let nearest = (((along + hull.dims.length / 2.0) / seg).floor() as isize)
-        .clamp(0, hull.compartments as isize - 1) as usize;
-    // Leaks open at this depth's pressure (√(max(depth, 10 m) / 50 m)) and are kept as
-    // their 50 m rate, scaling with the boat's depth from then on.
-    let pressure = (keel.max(10.0) / 50.0).sqrt() / repair::pressure_factor(keel);
-    for c in nearest.saturating_sub(1)..=(nearest + 1).min(hull.compartments - 1) {
-        let share = if c == nearest { 1.0 } else { NEIGHBOUR_SHOCK };
-        let e = charge * share;
-        if e >= LEAK_THRESHOLD && !row.destroyed[c] {
-            row.leak[c] += LEAK_RATE * e / 1000.0 * pressure;
+    // Every compartment takes the record's effect at the distance to its nearest part (the
+    // owner, 2026-12-13: a close charge abeam hits one or two hard, the neighbours
+    // noticeably, the far ends lightly), against its own `HitPoints`: share effect × fall /
+    // `HitPoints` × [`SHOCK_ZONE_SHARE`] of its strength. Without a record (none known) the
+    // nearest takes the hull's share.
+    let distances = compartment_distances(&body, &hull.dims, hull.compartments, hit.position);
+    let nearest = (0..hull.compartments)
+        .min_by(|&a, &b| distances[a].total_cmp(&distances[b]))
+        .unwrap_or(0);
+    // An under-water blast holes what it damages (any hit counts as at the waterline when
+    // the boat is dived, and a charge or mine goes off below the surfaced boat's
+    // waterline); water comes in once a hole passes the zone's `Critic Flotation`
+    // ([`Row::hole_inflow`]).
+    let holes = hit.position.y <= BREACH_MAX_HEIGHT;
+    for (c, &distance) in distances.iter().enumerate() {
+        let z = match record {
+            Some((effect, damage, _)) => {
+                effect.max(0.0)
+                    * depth_charge_fall(&damage, distance)
+                    * ZONE_HP_SCALE
+                    * SHOCK_ZONE_SHARE
+            }
+            None if c == nearest => share_of_hull * row.zone(c).hit_points * ZONE_HP_SCALE,
+            None => 0.0,
+        };
+        if z <= 0.0 {
+            continue;
+        }
+        let flooding = row.hole_inflow(c) > 0.0;
+        compartment_hit(row, hit.unit, c, z, z, tick, events);
+        if holes {
+            row.open_to_sea(c, z);
+        }
+        if !flooding && !row.destroyed[c] && row.hole_inflow(c) > 0.0 {
             events.push(SimEvent {
                 tick,
                 kind: SimEventKind::Leak {
@@ -2004,9 +2187,6 @@ fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
                 },
             });
         }
-        // The compartment loses the same share of its own strength.
-        let z = share_of_hull * share * row.zone(c).hit_points * ZONE_HP_SCALE;
-        compartment_hit(row, hit.unit, c, z, z, tick, events);
     }
     if row.damage >= hull.hit_points && !row.broken {
         row.broken = true;
@@ -2137,7 +2317,7 @@ fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             // Leaks and breaches come in faster the deeper the boat (Torricelli).
             let pf = repair::pressure_factor(keel);
             for c in 0..hull.compartments {
-                let q = row.inflow[c] + (row.leak[c] + row.breach[c]) * pf;
+                let q = row.sea_inflow(c, pf);
                 row.flooded[c] = (row.flooded[c] + q * DT).min(row.capacity[c]);
             }
             if row.flooded_total() < hull.reserve {
@@ -2356,6 +2536,43 @@ mod tests {
             "{hold} {}",
             h.reserve
         );
+    }
+
+    #[test]
+    fn hull_repairs_by_share() {
+        let dims = HullProfile {
+            length: 67.0,
+            beam: 6.2,
+            draft: 4.8,
+            height: 9.6,
+            displacement: 760.0,
+        };
+        let mut row = Row::new(Some(Hull::new(dims, None)), None);
+        let n = row.flooded.len();
+        assert!(n > 0);
+        row.damage = 0.4 * row.hull.unwrap().hit_points;
+        row.flooded[0] = 10.0;
+        row.leak[0] = 0.2;
+        row.zone_damage[0] = 3.0;
+        row.destroyed[0] = true;
+        let mut state = DamageState::default();
+        state.rows.push(row);
+        let id = UnitId(0);
+        let before = state.integrity(id);
+        // A U-tanker's share: a quarter of the damage goes, destroyed rooms stay.
+        state.repair_hull(id, 0.25);
+        let r = &state.rows[0];
+        assert!((r.flooded[0] - 7.5).abs() < 1e-9 && (r.leak[0] - 0.15).abs() < 1e-9);
+        assert!(r.destroyed[0]);
+        assert!(state.integrity(id) > before);
+        // A port's full repair: all of it, destroyed rooms included.
+        state.repair_hull(id, 1.0);
+        let r = &state.rows[0];
+        assert_eq!((r.damage, r.flooded[0], r.zone_damage[0]), (0.0, 0.0, 0.0));
+        assert!(!r.destroyed[0]);
+        assert_eq!(state.integrity(id), 1.0);
+        // An unknown unit is left alone.
+        state.repair_hull(UnitId(9), 1.0);
     }
 
     #[test]

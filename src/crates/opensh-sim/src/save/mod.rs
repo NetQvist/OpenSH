@@ -132,9 +132,12 @@ subsystems! {
     "convoy" => convoy,
     "air" => air,
     "fire" => fire,
+    "hazards" => hazards,
     "mission" => mission,
     "damage" => damage,
     "guns" => guns,
+    "land" => land,
+    "searchlights" => searchlights,
     "asw" => asw,
 }
 

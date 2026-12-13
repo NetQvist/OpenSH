@@ -13,6 +13,8 @@
 //! | [`config`] | The user settings file |
 //! | [`menu`] | The front end: the original's menus, mission launch, `--menu-script` |
 //! | [`loading`] | The loading screen |
+//! | [`modes`] | The academy's exam scoring and the museum's 3D view |
+//! | [`museum_world`] | The museum mission's live scene under the museum's model |
 //! | [`session`] | Data roots and mod layers, scenario loading, mission info, the scripted tick loop |
 //! | [`profile`] | The data set's profile: time-compression limits, the optics from the camera library |
 //! | [`sim_thread`] | The simulation thread: pacing, time compression, snapshots |
@@ -27,6 +29,7 @@
 //! | [`interior`] | The boat's rooms: the station's room and eye point, mouse look, the gauges from the boat |
 //! | [`view`] | External, bridge, gun, periscope and UZO cameras (camera-relative `f64` origin) |
 //! | [`station_eye`] | The bridge, deck gun and flak eyes from the boat model and the camera library |
+//! | [`preload`] | What the stations show, loaded behind the mission's loading screen |
 //! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |
 //! | [`tdc_panel`] | Attack-station notepad, actions → TDC commands, the TDC panel with per-tube solutions |
 //! | [`recognition_ui`] | Recognition manual: ship pages with silhouettes from the data |
@@ -34,6 +37,7 @@
 //! | [`land`] | Terrain tiles streamed around the eye, harbour areas built on a worker |
 //! | [`effects`] | Wakes, torpedo tracks, bursts and funnel smoke from the simulation |
 //! | [`sinking`] | Damaged, burning and sinking ships for the renderer (broken hulls, debris, oil) |
+//! | [`hazards`] | The campaign's minefields and nets in a patrol; mines, nets, lifeboats and men in the water drawn |
 //! | [`combat`] | Guns and aircraft: the sim's gun and air tables per publish, flashes, tracers, bursts, stores, crashes |
 //! | [`guns_ui`] | The gun stations: orders, the gun page, gun messages |
 //! | [`crew_ui`] | Crew and damage screen (F7) |
@@ -58,13 +62,16 @@ pub mod crew_ui;
 pub mod effects;
 pub mod event_cam;
 pub mod events;
+pub mod eyepiece;
 pub mod game_hud;
 pub mod guns_ui;
+pub mod hazards;
 pub mod headless;
 pub mod hud;
 pub mod interior;
 pub mod interp;
 pub mod land;
+pub mod launch;
 pub mod loading;
 pub mod map;
 pub mod map_contacts;
@@ -79,9 +86,12 @@ pub mod map_view;
 pub mod memory;
 pub mod menu;
 pub mod messages;
+pub mod modes;
+pub mod museum_world;
 pub mod music;
 pub mod perf;
 pub mod periscope;
+pub mod preload;
 pub mod profile;
 pub mod recognition_ui;
 pub mod saves;

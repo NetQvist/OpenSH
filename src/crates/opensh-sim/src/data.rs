@@ -267,6 +267,7 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                     params.depths.keel = keel;
                 }
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
+                params.screws = model_screws(&m);
             }
             ClassParams::Submarine(params)
         }
@@ -383,6 +384,28 @@ fn model_keel(m: &opensh_assets::Model, length: f64) -> Option<f64> {
         .max_by(|x, y| x.0.total_cmp(&y.0))?;
     let keel = -f64::from(low);
     (keel >= MODEL_KEEL_SHARE.0 * length && keel <= MODEL_KEEL_SHARE.1 * length).then_some(keel)
+}
+
+/// The screws' hub of a boat's model: metres aft of the origin and height above the
+/// surfaced waterline, the mean over its propeller nodes (names containing `propeller`;
+/// `aud_…` sound anchors and shaft brackets holding a propeller node left out), aft being
+/// the side of the origin the screws lie on.
+fn model_screws(m: &opensh_assets::Model) -> Option<[f64; 2]> {
+    let name = |i: usize| m.nodes[i].name.trim().to_ascii_lowercase();
+    let screw = |i: usize| name(i).contains("propeller") && !name(i).starts_with("aud_");
+    let hubs: Vec<_> = (0..m.nodes.len())
+        .filter(|&i| screw(i))
+        .filter(|&i| !(0..m.nodes.len()).any(|j| j != i && screw(j) && m.is_descendant(j, i)))
+        .filter_map(|i| m.subtree_bounds(i))
+        .map(|(lo, hi)| 0.5 * (lo + hi))
+        .collect();
+    if hubs.is_empty() {
+        return None;
+    }
+    let n = hubs.len() as f64;
+    let along = hubs.iter().map(|h| f64::from(h.z)).sum::<f64>() / n;
+    let height = hubs.iter().map(|h| f64::from(h.y)).sum::<f64>() / n;
+    Some([along.abs(), height])
 }
 
 /// Tower heights above the waterline as a share of the boat's length that are believed
@@ -609,6 +632,7 @@ fn submarine_params(
         handling: Box::default(),
         masts: Box::default(),
         tower_top: None,
+        screws: None,
     };
     params.handling = Box::new(SubmarineHandling::derive(&params));
     params

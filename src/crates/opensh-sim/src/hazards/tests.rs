@@ -1,0 +1,435 @@
+//! Synthetic scenarios: a boat into a minefield, a boat into a net (and over it on the
+//! surface), a sinking that puts out lifeboats; the save round trip.
+
+use std::f64::consts::FRAC_PI_2;
+
+use glam::DVec3;
+
+use super::*;
+use crate::command::{Command, Order};
+use crate::physics::{Depths, HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
+use crate::state::{Body, UnitClass};
+
+const HP: f64 = 745.7;
+
+fn boat() -> SubmarineParams {
+    SubmarineParams {
+        ship: ShipParams {
+            hull: HullDims {
+                length: 67.4,
+                beam: 6.2,
+                draught: 4.8,
+            },
+            mass: 769.0e3,
+            propulsion: Propulsion {
+                max_speed: 17.0 * KNOT,
+                power: 3200.0 * HP,
+                rpm: 480.0,
+            },
+            ..ShipParams::default()
+        },
+        electric: Propulsion {
+            max_speed: 7.6 * KNOT,
+            power: 750.0 * HP,
+            rpm: 290.0,
+        },
+        submerged_mass: 873.0e3,
+        depths: Depths {
+            surface: 5.8,
+            keel: 5.8,
+            periscope: 12.0,
+            snorkel: 10.0,
+            crash: 70.0,
+            max: 220.0,
+            torpedo_launch: 20.0,
+        },
+        ..SubmarineParams::default()
+    }
+}
+
+fn cargo() -> ShipParams {
+    ShipParams {
+        unit_type: 102,
+        hull: HullDims {
+            length: 120.0,
+            beam: 17.0,
+            draught: 8.0,
+        },
+        mass: 10_000.0e3,
+        propulsion: Propulsion {
+            max_speed: 12.0 * KNOT,
+            power: 4000.0 * HP,
+            rpm: 100.0,
+        },
+        ..ShipParams::default()
+    }
+}
+
+struct World {
+    state: SimState,
+    events: Vec<SimEvent>,
+}
+
+impl World {
+    fn new() -> Self {
+        Self {
+            state: SimState::new(5),
+            events: Vec::new(),
+        }
+    }
+
+    /// A boat heading east at `speed` m/s with its reference point `depth` deep,
+    /// holding course, speed and depth.
+    fn boat(&mut self, x: f64, speed: f64, depth: f64) -> UnitId {
+        let class = self.state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(boat()),
+        });
+        let body = Body {
+            position: DVec3::new(x, -depth, 0.0),
+            heading: FRAC_PI_2,
+            speed,
+            ..Body::default()
+        };
+        let id = self
+            .state
+            .spawn("boat", UnitKind::Submarine, Side::Axis, class, true, body);
+        let orders = [
+            Order {
+                unit: id,
+                command: Command::Speed(speed),
+            },
+            Order {
+                unit: id,
+                command: Command::Course(FRAC_PI_2),
+            },
+            Order {
+                unit: id,
+                command: Command::Depth(depth + 5.8),
+            },
+        ];
+        crate::step(&mut self.state, &orders, &mut self.events);
+        id
+    }
+
+    fn run(&mut self, seconds: f64) {
+        for _ in 0..(seconds * 20.0) as usize {
+            crate::step(&mut self.state, &[], &mut self.events);
+        }
+    }
+
+    fn count(&self, f: impl Fn(&SimEventKind) -> bool) -> usize {
+        self.events.iter().filter(|e| f(&e.kind)).count()
+    }
+}
+
+/// A one-point minefield round `(x, 0)`: `half` metres across, mines at `depth`.
+fn minefield(x: f64, half: f64, density: f64, depth: f64, owner: FieldOwner) -> Field {
+    Field {
+        name: "test field".into(),
+        kind: FieldKind::Mines,
+        owner,
+        points: vec![FieldPoint {
+            position: DVec3::new(x, 0.0, 0.0),
+            half_width: half,
+        }],
+        density,
+        depth_top: depth,
+        depth_bottom: depth,
+        height: 0.0,
+    }
+}
+
+/// A net across the boat's path at `x`, north to south, hanging from `height`.
+fn net(x: f64, height: f64) -> Field {
+    Field {
+        name: "test net".into(),
+        kind: FieldKind::Net,
+        owner: FieldOwner::Allies,
+        points: vec![
+            FieldPoint {
+                position: DVec3::new(x, 0.0, -500.0),
+                half_width: 0.0,
+            },
+            FieldPoint {
+                position: DVec3::new(x, 0.0, 500.0),
+                half_width: 0.0,
+            },
+        ],
+        height,
+        ..Field::default()
+    }
+}
+
+#[test]
+fn a_boat_into_a_dense_minefield_sets_off_mines_and_is_damaged() {
+    let mut w = World::new();
+    let id = w.boat(0.0, 3.0, 20.0);
+    // 400 m of dense mines at the boat's depth across its path.
+    w.state
+        .hazards
+        .add_field(minefield(300.0, 200.0, 80.0, 20.0, FieldOwner::Allies));
+    w.run(200.0);
+    let blasts = w.count(|k| matches!(k, SimEventKind::MineDetonated { unit, .. } if *unit == id));
+    assert!(blasts >= 1, "no mine set off");
+    assert_eq!(w.state.hazards.detonations(), blasts);
+    assert!(
+        w.state.damage.integrity(id) < 0.9,
+        "{}",
+        w.state.damage.integrity(id)
+    );
+    // Every mine set off came with an explosion at the same point.
+    let explosions = w.count(|k| matches!(k, SimEventKind::Explosion { .. }));
+    assert!(explosions >= blasts);
+}
+
+#[test]
+fn own_and_out_of_depth_mines_do_nothing() {
+    for (owner, depth) in [(FieldOwner::Axis, 20.0), (FieldOwner::Allies, 60.0)] {
+        let mut w = World::new();
+        let id = w.boat(0.0, 3.0, 20.0);
+        w.state
+            .hazards
+            .add_field(minefield(300.0, 200.0, 80.0, depth, owner));
+        w.run(200.0);
+        assert_eq!(w.state.hazards.detonations(), 0, "{owner:?} at {depth} m");
+        assert_eq!(w.state.damage.integrity(id), 1.0);
+    }
+}
+
+#[test]
+fn a_submerged_boat_is_stopped_by_a_net_and_a_surfaced_one_passes_over() {
+    let mut w = World::new();
+    let id = w.boat(0.0, 3.5, 20.0);
+    w.state.hazards.add_field(net(100.0, -3.0));
+    // At the net after about 20 s; held there (a boat stopped long enough sinks out of
+    // it if it cannot hold its depth without way).
+    w.run(45.0);
+    let contacts: Vec<f64> = w
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::NetContact { unit, speed, .. } if unit == id => Some(speed),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(contacts.len(), 1, "one contact while held");
+    assert!(contacts[0] > 1.0);
+    let b = w.state.bodies[id.index()];
+    // Held with its bow at the net, still pressing on.
+    assert!(
+        b.position.x < 100.0 - 30.0,
+        "{} depth {} integrity {}",
+        b.position.x,
+        b.depth(),
+        w.state.damage.integrity(id)
+    );
+    assert!(b.position.x > 100.0 - 40.0, "{}", b.position.x);
+    assert!(w.state.hazards.in_net(id));
+    assert!(w.state.damage.integrity(id) < 1.0);
+
+    let mut s = World::new();
+    let id = s.boat(0.0, 3.5, 0.0);
+    s.state.hazards.add_field(net(100.0, -3.0));
+    s.run(120.0);
+    assert!(s.state.bodies[id.index()].position.x > 140.0);
+    assert_eq!(s.count(|k| matches!(k, SimEventKind::NetContact { .. })), 0);
+}
+
+#[test]
+fn a_boat_under_a_net_hanging_in_shallow_water_is_not_caught() {
+    let mut w = World::new();
+    // The net hangs about 37 m from 3 m: a boat at 60 m passes under it.
+    let id = w.boat(0.0, 3.5, 60.0);
+    w.state.hazards.add_field(net(100.0, -3.0));
+    w.run(120.0);
+    assert!(w.state.bodies[id.index()].position.x > 200.0);
+}
+
+/// A ship model with lifeboats in [`with_lifeboats`].
+const CARGO_MODEL: &str = "data/Sea/Cargo/Cargo.dat";
+
+/// The packs' lifeboat data: a ship of [`CARGO_MODEL`] launches 4 boats; the rafts drift
+/// 325 and 540 m in 2 h.
+fn with_lifeboats(w: &mut World) {
+    let c = &mut w.state.hazards.config;
+    c.survivors = true;
+    c.lifeboats = vec![(CARGO_MODEL.to_ascii_lowercase(), 4)];
+    c.raft_drift = [
+        super::data::RaftDrift {
+            distance: 325.0,
+            time: 7200.0,
+        },
+        super::data::RaftDrift {
+            distance: 540.0,
+            time: 7200.0,
+        },
+    ];
+}
+
+#[test]
+fn a_ship_without_lifeboats_puts_out_only_men() {
+    let mut w = World::new();
+    with_lifeboats(&mut w);
+    let class = w.state.add_class(UnitClass {
+        name: "other".into(),
+        model: "data/Sea/Other/Other.dat".into(),
+        params: ClassParams::Ship(cargo()),
+    });
+    let ship = w.state.spawn(
+        "other",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        Body::default(),
+    );
+    w.state.units[ship.index()].alive = false;
+    w.run(1.0);
+    let s = w.state.hazards.survivors();
+    assert_eq!(s.len(), 6);
+    assert!(s.iter().all(|s| s.kind == SurvivorKind::Swimmer));
+}
+
+#[test]
+fn a_sinking_ship_puts_out_lifeboats_that_drift_and_go() {
+    let mut w = World::new();
+    with_lifeboats(&mut w);
+    let class = w.state.add_class(UnitClass {
+        name: "cargo".into(),
+        model: CARGO_MODEL.into(),
+        params: ClassParams::Ship(cargo()),
+    });
+    let ship = w.state.spawn(
+        "cargo",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        Body::default(),
+    );
+    w.run(1.0);
+    assert!(w.state.hazards.survivors().is_empty());
+    w.state.units[ship.index()].alive = false;
+    w.run(1.0);
+    let launched: Vec<(u32, u32)> = w
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::SurvivorsLaunched {
+                lifeboats,
+                swimmers,
+                ..
+            } => Some((lifeboats, swimmers)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(launched, vec![(4, 6)]);
+    let s = w.state.hazards.survivors();
+    assert_eq!(s.len(), 10);
+    let start: Vec<DVec3> = s.iter().map(|s| s.position).collect();
+    for p in &start {
+        // Beside the 17 m wide hull.
+        assert!(p.x.abs() >= 8.5 + 4.9, "{p}");
+    }
+    w.run(300.0);
+    for (s, p0) in w.state.hazards.survivors().iter().zip(&start) {
+        // Boats at their raft's speed (325 or 540 m in 2 h: 13.5 or 22.5 m in 5 min).
+        let d = s.position.distance(*p0);
+        match s.kind {
+            SurvivorKind::Lifeboat => assert!((13.0..23.0).contains(&d), "{d}"),
+            SurvivorKind::Swimmer => assert!(d < 1e-9, "{d}"),
+        }
+    }
+    // Once only.
+    w.run(10.0);
+    assert_eq!(
+        w.count(|k| matches!(k, SimEventKind::SurvivorsLaunched { .. })),
+        1
+    );
+    // The men in the water go first, the boats later.
+    w.run(survivors::SWIMMER_LIFE);
+    assert!(
+        w.state
+            .hazards
+            .survivors()
+            .iter()
+            .all(|s| s.kind == SurvivorKind::Lifeboat)
+    );
+    w.run(7200.0);
+    assert!(w.state.hazards.survivors().is_empty());
+    assert_eq!(HazardView::capture(&w.state).survivors.len(), 0);
+}
+
+#[test]
+fn without_lifeboat_models_nobody_is_put_out() {
+    let mut w = World::new();
+    let class = w.state.add_class(UnitClass {
+        name: "cargo".into(),
+        model: String::new(),
+        params: ClassParams::Ship(cargo()),
+    });
+    let ship = w.state.spawn(
+        "cargo",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        Body::default(),
+    );
+    w.state.units[ship.index()].alive = false;
+    w.run(1.0);
+    assert!(w.state.hazards.survivors().is_empty());
+}
+
+#[test]
+fn the_view_lists_mines_and_net_panels_near_the_boat() {
+    let mut w = World::new();
+    w.boat(0.0, 0.0, 20.0);
+    w.state
+        .hazards
+        .add_field(minefield(150.0, 200.0, 20.0, 25.0, FieldOwner::Allies));
+    w.state.hazards.add_field(net(500.0, -4.0));
+    let v = HazardView::capture(&w.state);
+    assert!(!v.mines.is_empty());
+    assert!(v.mines.iter().all(|m| (m.position.y + 25.0).abs() < 1e-9));
+    // 1 km of net in 87.4 m panels, hung from 4 m, heading south.
+    assert_eq!(v.nets.len(), 12);
+    assert!(v.nets.iter().all(|n| n.position.y == -4.0));
+    assert!((v.nets[0].heading - std::f64::consts::PI).abs() < 1e-9);
+}
+
+#[test]
+fn the_hazards_come_back_from_a_save() {
+    let mut w = World::new();
+    w.state.hazards.config.survivors = true;
+    w.boat(0.0, 3.0, 20.0);
+    w.state
+        .hazards
+        .add_field(minefield(300.0, 200.0, 80.0, 20.0, FieldOwner::Allies));
+    w.state.hazards.add_field(net(900.0, -3.0));
+    let class = w.state.add_class(UnitClass {
+        name: "cargo".into(),
+        model: String::new(),
+        params: ClassParams::Ship(cargo()),
+    });
+    let ship = w.state.spawn(
+        "cargo",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        Body::default(),
+    );
+    w.state.units[ship.index()].alive = false;
+    w.run(200.0);
+    assert!(w.state.hazards.detonations() > 0);
+    // The sizes are the rebuild's (not saved).
+    let mut fresh = HazardState {
+        config: w.state.hazards.config.clone(),
+        ..HazardState::default()
+    };
+    let diff = crate::save::round_trip(&w.state.hazards, &mut fresh).unwrap();
+    assert_eq!(diff, None);
+}

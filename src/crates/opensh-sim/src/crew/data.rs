@@ -209,18 +209,20 @@ impl CrewRules {
 /// of a Type IIA 1939, VIIB 1939, IXC 1943 and XXI; `notes/observed/crew-screen.md`). Each
 /// working compartment has one large seat for its leader (officer or petty officer) plus
 /// small places; the command room has the three officers' posts (CE, NO, WP) plus three
-/// places; radio/sonar has two operators; 0 = the screen shows no box. *(guess: the
-/// damage-control team (1 + 8, observed elsewhere on the crew screen, not on these shots);
+/// places; radio/sonar has two operators; 0 = the screen shows no box. The damage-control
+/// team: 1 + 10 (11), observed on a Type VIIC's crew page by an agent playing the original
+/// stock game, 2026-12-13 (the owner, 2026-12-13: that screenshot is the reference); the
+/// other types *(guess)* the same. *(guess:
 /// flak follows the boat's fit (VIIB 1939: 1, IXC 1943: 2), the per-date rule is not known;
 /// variants (VIIC vs VIIB, IXB vs IXC) may differ.)* The menu layout's crew page holds the
 /// largest arrangement as a template (`notes/content/rules-crew.md`).
 const CAPACITY: [[u32; COMPARTMENTS]; 4] = [
     // bridge, radio, command, diesel, electric, bow torp, bow qtrs, stern qtrs, stern torp,
     // deck gun, flak, damage control
-    [5, 2, 6, 7, 7, 11, 15, 7, 0, 0, 0, 9],
-    [5, 2, 6, 9, 9, 15, 17, 9, 7, 3, 1, 9],
-    [5, 2, 6, 9, 9, 15, 17, 13, 9, 3, 2, 9],
-    [5, 2, 6, 11, 11, 13, 17, 17, 0, 0, 0, 9],
+    [5, 2, 6, 7, 7, 11, 15, 7, 0, 0, 0, 11],
+    [5, 2, 6, 9, 9, 15, 17, 9, 7, 3, 1, 11],
+    [5, 2, 6, 9, 9, 15, 17, 13, 9, 3, 2, 11],
+    [5, 2, 6, 11, 11, 13, 17, 17, 0, 0, 0, 11],
 ];
 
 /// Roster type labels of the four `[SUBMARINEn]` sections when the data gives no version

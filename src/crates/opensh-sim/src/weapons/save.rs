@@ -1,7 +1,8 @@
 //! Patrol-save of the weapons table (ADR 0021; `crate::save`).
 //!
 //! Saved: the config; per boat the launcher (every tube with its load, reload under way
-//! and its work left, unloading flag and reload order; the bow and stern reserves and the
+//! and its work left, unloading flag and reload order, its outer door (a save without it
+//! loads the door shut); the bow and stern reserves and the
 //! deck containers place by place; reload and transfer times; the transfer in progress;
 //! the next reload order; the store slots; the auto-loading and in-port switches); the
 //! reload rates of the tick; and every torpedo run in flight (course, depth, speed,
@@ -55,7 +56,26 @@ persist_struct!(Tube {
     reloading,
     unloading,
     reload_order,
+    door,
 });
+
+/// The door's fields; a save written before doors were kept has none: shut.
+impl Persist for Door {
+    fn save(&self, s: &mut DocSection, key: &str) {
+        self.open.save(s, &join(key, "open"));
+        self.travel.save(s, &join(key, "travel"));
+        self.hold.save(s, &join(key, "hold"));
+    }
+    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
+        if s.get(&join(key, "travel")).is_none() {
+            *self = Door::default();
+            return Ok(());
+        }
+        self.open.load(s, &join(key, "open"))?;
+        self.travel.load(s, &join(key, "travel"))?;
+        self.hold.load(s, &join(key, "hold"))
+    }
+}
 persist_struct!(Transfer {
     stern,
     kind,

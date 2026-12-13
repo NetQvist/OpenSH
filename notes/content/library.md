@@ -67,6 +67,39 @@ Library files total: stock 98 `.dat` + 33 other (11 `.sim`, 14 `.zon`, 5 `.dsd`,
 - Rough role counts by file name (approximate, regexp over names): stock / OAE / GWX: weapons 4 / 27 / 18, ordnance 11 / 22 / 19, sensors 8 / 17 / 14, crews and people 10 / 24 / 25, props/harbour kits 5 / 24 / 24, effects 3 / 19 / 8, flags 2 / 6 / 6, lights 2 / 5 / 6 (plus the fixed set of 19 graph/gauge files and 29 voice files in all three).
 - Most-referenced Library files per set (eqp/sns entries): OAE: `guns` 566, `Bombs` 527, `AI_Sensors` 518, a crew library 257, two British gun libraries 324, ... ; GWX: `Bombs` 1561, `AI_Sensors` 689, `guns` 598, a further gun library 429, `DepthCharges_ALL` 177, `Search_Lights2` 139, ... ; OAE references 53 Library files by name, GWX 54 (stock 8).
 
+### Hazard models (measured by OpenSH)
+Bounds of the rendered geometry, read with OpenSH's model loader (2026-12-13), the same in
+the sets that have them:
+- `NavalMine.dat`, root `NavalMine`: the mine body 3.81 m across (radius 1.91 m) with its
+  mooring chain, 119.4 m tall in all; all three sets.
+- `AntiSubNet.dat`, root `Col_AntiSubNet`: one net panel 87.39 m long along +X, starting
+  1.09 m before the root, top 0.69 m above the root, hanging 37.15 m below it, 8.3 m deep
+  (floats and stays); all three sets. `MineFieldDummy` and `AntiSubNetDummy` have no mesh.
+- Lifeboats and men in the water: OAE and GWX only, in a lifeboat-and-debris library (roots
+  `Dmy_Raft01`, `Dmy_Raft02`: 4.5 × 5.6 m rafts, OAE's second 3 × 8.8 m; `Dummy_Survivor`,
+  `Dummy_Survivor2`: a man of 1.6-1.7 m lying in the water; crates, barrels, a rowing boat, a
+  life belt) and lifeboat crew figures (`LifeBoat1_crew.dat`, GWX also `LifeBoat2_crew.dat`:
+  seated, waving and weeping men). Stock has none.
+- The mine's damage record: `NavalMine.zon` `Explossive` / `AmmoDamageInfo` (stock and GWX
+  `MinEF` 200, `MaxEF` 320, `MinRadius` 2, `MaxRadius` 40; OAE 150, 200, 10, 40).
+  `MineFieldDummy.dat`: `StaticObject` `SquareLength` 20 (`AntiSubNetDummy.dat` 200).
+  `VisibleUnderWater` `Under=true` on `NavalMine` and on the net's `SteelNet`.
+- How the packs launch lifeboats (read 2026-12-13): 46 OAE and 91 GWX ship `.val` files
+  have one `Lifeboat<size>_01` node (`S`, `M`, `MM`, `L`, `VL`) whose `WaterInteraction`
+  (`Depth` −0.4 or −0.5) creates a group root of `Main_dummyLB.dat`: `Small`, `Medium`,
+  `MMedium`, `Large`, `Vlarge` `_Main_Local_Dummy` with 1, 2, 3, 4, 5 `deep_NN` slots
+  (each its own `WaterInteraction`, `Depth` −0.42..−0.6). Each slot's world dummy has a
+  `reference` node with two `WaterInteraction`s creating two of `Dmy_Raft01`, `Dmy_Raft02`
+  and `Dummy_Rowboat`: 2, 4, 6, 8 or 10 boats a ship.
+- The rafts drift by a position track on their `LB_Mover` node (no animation object binds
+  it): `Dmy_Raft01` 325 m (x 60, z 320) over 7200 s in OAE and GWX; GWX's `Dmy_Raft02`
+  (`LB_Mover1`) 540 m over 7200 s; OAE's has no mover.
+- Men in the water (`Dummy_Survivor`, `Dummy_Survivor2`) are created by the packs'
+  `debris.dat` pieces when they land in the water (`Over_Water_NN` nodes'
+  `WaterInteraction`, `Depth` 0.1), not by the lifeboat groups.
+- The lifeboat sound: `LifeBoat&Debris.dsd` links `Particles.P33_#LifeBoat1` (a looping 3D
+  sound, `LifeBoatM.wav`, volume 95, radii 5 / 30 m; `CameraInterior` 0, under water 0.95).
+
 ## Objects (conning towers)
 
 `Objects/` holds **conning-tower models** of the player boats: `Turm<type>_<n>_hd.{dat,sim,zon,val,cam}` (5 files each; the root node is `Turm..._High`). Stock 12 models for 4 type families:

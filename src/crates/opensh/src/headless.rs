@@ -298,7 +298,7 @@ fn set_camera(view: &mut View, mode: crate::view::ViewMode, zoomed: bool, snap: 
     if mode == crate::view::ViewMode::Free {
         if view.mode != mode {
             view.mode = crate::view::ViewMode::External;
-            view.enter_free(&snapshot_poses(snap), snap.player.as_ref().map(|p| p.id));
+            view.enter_free_here(&snapshot_poses(snap), snap.player.as_ref().map(|p| p.id));
         }
         return;
     }
@@ -316,20 +316,14 @@ pub fn menu_launch(args: &Args, vfs: &opensh_vfs::Vfs, script: &str) -> Result<O
     let mut front = FrontEnd::open(vfs.roots(), settings, realism, false)?;
     let size = (args.width, args.height);
     let mut gpu: Option<(Renderer, GpuUi)> = None;
+    let mut modes = crate::modes::Modes::default();
     let outcome = crate::menu::run_script(&mut front, &steps, size, |front, path| {
         let (renderer, gpu) = match &mut gpu {
             Some(g) => g,
             None => gpu.insert((Renderer::new(renderer_options(args))?, GpuUi::default())),
         };
-        let list = front.draw(size.0, size.1);
-        let image = opensh_ui::gpu::render_image(
-            renderer,
-            gpu,
-            &list,
-            &front.ui.textures,
-            size,
-            [0, 0, 0],
-        )?;
+        // The menus, with the museum's model on its page.
+        let image = modes.front_image(renderer, gpu, front, size)?;
         save_image(path, &image)?;
         println!("wrote {}", path.display());
         Ok(())
@@ -406,7 +400,10 @@ fn screenshot(
     if let Some(a) = &optic {
         view.optic_radius = crate::game_hud::optic_radius_of(a, h);
     }
-    let poses = snapshot_poses(&snap);
+    let mut poses = snapshot_poses(&snap);
+    // Torpedoes leaving their tubes are drawn coming out of the mouth (`launch`).
+    let (launches, at) = (session.effects.launches(), snap.tick.seconds());
+    crate::launch::adjust_poses(launches, at, &snap.units, &mut poses, &world);
     // The guns laid at once (a still): the one looked from on the view, the others on
     // their targets; the gun cameras ride with them.
     let combat_view = CombatView::capture(&session.state, &[]);
@@ -463,6 +460,11 @@ fn screenshot(
         time: snap.tick.seconds(),
         screws: &screws,
     }));
+    let launches = crate::launch::visuals(launches, at, &snap.units, &poses, frame.origin, &world);
+    tracing::info!("launches: {} under way", launches.len());
+    renderer.set_launches(Some(&opensh_render::LaunchFrame {
+        launches: &launches,
+    }));
     // Charges and stores with their models (bombs without one stay combat streaks).
     let weapons = crate::world::weapon_poses(&snap.depth_charges, &combat_view.stores);
     world.prepare_weapons(&mut renderer, vfs, &weapons);
@@ -488,14 +490,15 @@ fn screenshot(
         modelled: &|name| world.weapon_modelled(name),
     });
     tracing::info!(
-        "combat: {} flashes, {} shells, {} bursts, {} stores, {} propellers, {} trails, {} crashes",
+        "combat: {} flashes, {} shells, {} bursts, {} stores, {} propellers, {} trails, {} crashes, {} searchlights",
         combat.flashes.len(),
         combat.shells.len(),
         combat.bursts.len(),
         combat.stores.len(),
         combat.props.len(),
         combat.trails.len(),
-        combat.crashes.len()
+        combat.crashes.len(),
+        combat.beams.len()
     );
     combat.with_frame(|f| renderer.set_combat(Some(f)));
     let mut instances = Vec::new();
@@ -514,6 +517,9 @@ fn screenshot(
         },
         &mut instances,
     );
+    // Mines, nets and survivors (`hazards`).
+    world.prepare_hazards(&mut renderer, vfs, &snap.hazards);
+    world.draw_hazards(&snap.hazards, &frame, Some(sea), &mut instances);
     // The player's bridge watch and gun crews (`world::crew`).
     let mut crews = crate::world::crew::Crews::default();
     crews.draw_player(
@@ -887,6 +893,9 @@ impl HudShot {
             radio: &[],
             guns: &guns,
         });
+        let time = snap.tick.seconds();
+        let eyepiece = crate::eyepiece::EyepieceInput::of(self.station, snap.player.as_ref(), time);
+        self.ghud.eyepiece.observe(eyepiece);
         self.list = self
             .ghud
             .frame(&model, args.width.max(1), args.height.max(1));

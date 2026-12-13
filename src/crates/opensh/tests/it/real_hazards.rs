@@ -1,0 +1,95 @@
+//! Hazard models from the data (`#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
+//! `OPENSH_DATA_GWX`, each skipped when unset): every set has the mine and the net panel;
+//! the sets with lifeboats have both rafts, their crews and both men in the water
+//! (`opensh::hazards`; the sizes are printed).
+
+use std::path::PathBuf;
+
+use opensh::hazards::{
+    LIFEBOAT_CREWS, LIFEBOAT_NODES, MINE_NODE, NET_NODE, SWIMMER_NODES, file_model,
+};
+use opensh::world::weapons::library_model;
+use opensh_assets::{AssetCache, Model};
+use opensh_vfs::Vfs;
+
+fn root(var: &str) -> Option<PathBuf> {
+    let root = PathBuf::from(std::env::var_os(var)?);
+    Some(if root.is_relative() {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(root)
+    } else {
+        root
+    })
+}
+
+fn size(label: &str, m: &Model) -> glam::Vec3 {
+    let (lo, hi) = m.bounds().unwrap_or_else(|| panic!("{label}: no bounds"));
+    let s = hi - lo;
+    println!("  {label}: {:.2} x {:.2} x {:.2} m", s.x, s.y, s.z);
+    s
+}
+
+fn check_set(var: &str) {
+    let Some(root) = root(var) else {
+        eprintln!("{var} not set; skipped");
+        return;
+    };
+    let vfs = Vfs::new([root]).expect("data root");
+    let mut cache = AssetCache::new();
+    println!("{var}:");
+    let mine = library_model(&vfs, &mut cache, MINE_NODE).expect("mine model");
+    let s = size(MINE_NODE, &mine);
+    assert!(s.x > 1.0 && s.x < 6.0, "{var}: mine {s}");
+    let net = library_model(&vfs, &mut cache, NET_NODE).expect("net model");
+    let s = size(NET_NODE, &net);
+    assert!(s.x > 50.0 && s.y > 20.0, "{var}: net panel {s}");
+    let sets_lifeboats = vfs.exists(opensh_sim::hazards::LIFEBOAT_MODEL.0);
+    if !sets_lifeboats {
+        println!("  no lifeboat models");
+        return;
+    }
+    for n in LIFEBOAT_NODES {
+        let m = library_model(&vfs, &mut cache, n).unwrap_or_else(|e| panic!("{var} {n}: {e:#}"));
+        let s = size(n, &m);
+        assert!(s.x.max(s.z) > 3.0 && s.x.max(s.z) < 15.0, "{var}: {n} {s}");
+    }
+    for n in SWIMMER_NODES {
+        let m = library_model(&vfs, &mut cache, n).unwrap_or_else(|e| panic!("{var} {n}: {e:#}"));
+        let s = size(n, &m);
+        assert!(s.max_element() < 3.0, "{var}: {n} {s}");
+    }
+    let crews = LIFEBOAT_CREWS
+        .iter()
+        .filter(|p| vfs.exists(p))
+        .map(|p| file_model(&vfs, &mut cache, p).unwrap_or_else(|e| panic!("{var} {p}: {e:#}")))
+        .count();
+    println!("  {crews} lifeboat crew files");
+    assert!(crews >= 1, "{var}: no lifeboat crew");
+    // The lifeboats' own loop: in the sound table, looping, and its file decodes.
+    let files: std::sync::Arc<dyn opensh_audio::SoundFiles> = std::sync::Arc::new(vfs);
+    let bank = opensh_audio::SoundBank::open(files.clone()).expect("sound table");
+    let def = bank
+        .get(opensh::audio::LIFEBOAT_SOUND)
+        .unwrap_or_else(|| panic!("{var}: no lifeboat sound"));
+    let path = def.path.clone().expect("lifeboat sound file");
+    let mut source = opensh_audio::stream::open_source(files.read(&path).expect("file"), &path)
+        .expect("lifeboat sound decodes");
+    let mut pcm = Vec::new();
+    while source.next_chunk(&mut pcm).expect("decodes") {}
+    println!(
+        "  lifeboat sound: looping {}, heard within {} m, {:.1} s",
+        def.looping,
+        def.max_radius,
+        pcm.len() as f64 / 2.0 / f64::from(source.sample_rate())
+    );
+    assert!(def.looping && !pcm.is_empty(), "{var}");
+}
+
+#[test]
+#[ignore = "needs OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX"]
+fn real_hazards_models_load() {
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        check_set(var);
+    }
+}

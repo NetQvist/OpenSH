@@ -705,6 +705,9 @@ used in `documentation/simulation.md`, "Per-boat handling"; per-boat values in
   VIIC's reserve buoyancy of about 104 t gives 10.4 s against the observed 10 s); for the
   other boats it does not match the dives observed by an agent playing the original stock
   game (2026-12-12), see `boat-handling.md`.
+- `Rudders.Objects`, `Front_diveplane.Objects` and `Rear_diveplane.Objects` name the
+  nodes of the unit's `.dat` that turn (all three sets; OpenSH `opensh_assets::surfaces`;
+  names and hinges: [dat.md](dat.md), "Control surfaces").
 - Many mod AI-only boats carry a bare `unit_Ship` tree without planes, `E_propulsion` or
   `Ballast`.
 
@@ -894,6 +897,14 @@ Embedded `obj_Turret` plus `beam` (node name).
 #### `wpn_SubTorpedoSys`
 
 `auto_open`, `eject_time`, `eject_effect`, `Tubes[]` (`door`, `ext_door` animation node names, `torpedo`), `Rooms` and `External` blocks (`Fore`/`Aft` with `Storage` lists and `load_time`/`xfer_time`).
+
+(2026-12-13) `door` names the tube's cap node and `ext_door` the outer shutter's node in the
+unit's model, one entry per tube in tube order (bow tubes first); both are moved by
+free-standing keyframe tracks in the model ([dat.md](dat.md), "Torpedo-tube doors").
+`auto_open` is true in every set. `eject_time` 1.2 in stock (1.2 or 1.271 in the mods; read
+by OpenSH as how long the door is held open after a shot). `eject_effect` links the
+library's torpedo-eject particle generator (root `torpedo_eject`, a ParticleGenerator with
+the VisibleUnderWater flag); OpenSH does not read it yet and draws its own launch bubbles.
 
 32 bodies.
 

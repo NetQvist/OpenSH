@@ -26,6 +26,7 @@ pub mod damage;
 pub mod find;
 pub mod model;
 pub(crate) mod pages;
+pub(crate) mod scope;
 pub mod slides;
 pub mod spotting;
 pub mod stations;
@@ -42,6 +43,9 @@ pub use model::{
     StadimeterModel, Station, TargetCard, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel,
     WeaponsModel, WeaponsTube,
 };
+pub use model::{
+    LOOK_DEAD, LOOK_EMPTY, LOOK_HIGHLIGHT, LOOK_OFFICER, LOOK_SAILOR, LOOK_WOUNDED, crew_look,
+};
 pub use spotting::{SpottedKind, SpottingAnswer, SpottingChoice};
 pub use stations::ViewArea;
 
@@ -53,6 +57,10 @@ use crate::placement::Viewport;
 use crate::screens::Input;
 use crate::state::{Placed, UiState};
 use crate::tree::{NodeIndex, Rect};
+
+/// Menu strings of the burial question (`Bury dead crew?`) and its answers (Yes, No).
+const BURY_QUESTION: u32 = 400;
+const ANSWERS: [u32; 2] = [10, 11];
 use slides::Slides;
 use stations::StationView;
 
@@ -79,6 +87,14 @@ pub(crate) struct PageState {
     pub radio_open: Option<usize>,
     /// The TDC page shows the pattern dials (a FaT/LuT button was pressed).
     pub pattern_dials: bool,
+    /// Crew page: the man being dragged ((compartment, man) of the crew model), drawn
+    /// with the sheet's light outline.
+    pub crew_highlight: Option<(usize, usize)>,
+    /// Crew page: the compartment (of the crew model) whose title and description the
+    /// panel below the row shows (the last title under the pointer).
+    pub crew_info: Option<usize>,
+    /// The periscope lever held up (1) or down (-1), or at rest (0).
+    pub scope_lever: i8,
 }
 
 /// The HUD page.
@@ -289,6 +305,9 @@ pub(crate) enum Hot {
     Spotting(spotting::SpottingHot),
     /// Weapons screen: a torpedo slot (opens its card).
     Weapon(weapons::WeaponGroup, u8),
+    /// The periscope lever: held on its upper half it raises, on its lower half it lowers;
+    /// a click does nothing ([`scope::lever_direction`]).
+    ScopeLever,
 }
 
 /// The HUD page's items.
@@ -341,6 +360,24 @@ struct WeaponDrag {
     moved: bool,
 }
 
+/// A man being dragged on the crew page.
+#[derive(Debug, Clone, Copy)]
+struct CrewDrag {
+    /// (compartment, man) of the crew model.
+    man: (usize, usize),
+    /// His figure (it follows the pointer).
+    item: ItemId,
+    /// Pointer at the press (screen pixels) and the page's canvas → screen scale.
+    start: (f32, f32),
+    scale: f32,
+    /// Moved far enough to be a drag rather than a click.
+    moved: bool,
+}
+
+/// Longest time between two presses on a crew page title that makes a double click
+/// (seconds; *guess*: the desktop's usual 0.5 s).
+const DOUBLE_CLICK_SECONDS: f64 = 0.5;
+
 /// Pointer travel (screen pixels) that turns a press on a torpedo into a drag.
 const WEAPON_DRAG_START: f32 = 4.0;
 
@@ -389,6 +426,14 @@ pub struct Hud {
     weapons_view: weapons::WeaponsPage,
     /// A torpedo being dragged on it.
     weapon_drag: Option<WeaponDrag>,
+    /// A man being dragged on the crew page.
+    crew_drag: Option<CrewDrag>,
+    /// The last press on a crew page title: (model compartment, [`Self::clock`]).
+    crew_title_click: Option<(usize, f64)>,
+    /// Seconds of [`Hud::tick`]s (double clicks).
+    clock: f64,
+    /// The crew page's "Bury dead crew?" question is open (the message box over the HUD).
+    bury_question: bool,
     /// Captain's log: first line shown (`None` = the last page) and (total, visible) lines.
     captains_first: Option<usize>,
     captains_lines: (usize, usize),
@@ -487,6 +532,10 @@ impl Hud {
             alternative: [false; 3],
             drag: None,
             weapon_drag: None,
+            crew_drag: None,
+            crew_title_click: None,
+            clock: 0.0,
+            bury_question: false,
             pressed: None,
             log_first: None,
             log_lines: (0, 0),
@@ -560,6 +609,41 @@ impl Hud {
         pages
     }
 
+    /// Every page the HUD can draw at `stations`: their pages, the HUD itself, the
+    /// recognition manual and the weapons page (no duplicates).
+    pub fn pages_of(&self, stations: &[Station]) -> Vec<NodeIndex> {
+        let mut out: Vec<NodeIndex> = Vec::new();
+        let station_pages = stations
+            .iter()
+            .filter_map(|s| self.stations.get(s))
+            .flat_map(|v| v.pages.iter().copied());
+        let rest = self
+            .layout
+            .into_iter()
+            .chain(self.manual)
+            .chain(self.weapons_view.page);
+        for p in station_pages.chain(rest) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// The textures not loaded yet that the pages of `stations` show ([`Self::pages_of`],
+    /// [`Ui::preload_paths`]), with the damage sprites of boat type `boat_type` when the
+    /// crew page is among them: once they are added ([`Ui::add_preloaded`]), drawing those
+    /// stations loads nothing.
+    pub fn preload_paths(&self, ui: &Ui, stations: &[Station], boat_type: usize) -> Vec<String> {
+        let pages = self.pages_of(stations);
+        let damage = stations
+            .iter()
+            .filter_map(|s| self.stations.get(s))
+            .filter_map(|v| v.damage.as_ref())
+            .flat_map(|d| d.picture_paths(boat_type));
+        ui.preload_paths(&pages, damage)
+    }
+
     /// Takes the player's orders since the last call.
     pub fn take_commands(&mut self) -> Vec<HudCommand> {
         std::mem::take(&mut self.commands)
@@ -596,6 +680,7 @@ impl Hud {
     /// Without calls they open and close at once.
     /// Also ages the station title ([`TITLE_SECONDS`]).
     pub fn tick(&mut self, dt: f32) {
+        self.clock += f64::from(dt.max(0.0));
         self.slides.tick(dt);
         self.slides.apply(&mut self.state);
         self.title_age += dt.max(0.0);
@@ -676,6 +761,9 @@ impl Hud {
         self.model = model.clone();
         if station_changed {
             self.popup = None;
+            if self.page_state.scope_lever != 0 {
+                self.commands.push(HudCommand::PeriscopeLever(0));
+            }
             self.page_state = PageState::default();
             self.captains_first = None;
         }
@@ -697,7 +785,17 @@ impl Hud {
         for &(id, s) in &it.station_buttons {
             st.set_enabled(id, !model.unavailable.contains(&s));
         }
-        // Officers, their category rows and the open order row.
+        // Officers, their category rows and the open order row; an officer off his post
+        // is disabled and his row closed.
+        if self
+            .officer
+            .is_some_and(|o| model.officers_away.contains(&o))
+        {
+            self.officer = None;
+        }
+        for &(o, button, _) in &it.officers {
+            st.set_enabled(button, !model.officers_away.contains(&o));
+        }
         for &(o, button, menu) in &it.officers {
             let on = self.officer == Some(o);
             st.set_selected(button, on);
@@ -865,6 +963,15 @@ impl Hud {
             .collect();
         self.viewport = Some(viewport);
         let mut list = ui.draw(&self.pages, viewport, &self.state, &Default::default());
+        // The burial question's message box on top, centred (as the front end's).
+        if self.bury_question
+            && let Some(n) = ui.tree.node(ItemId(crate::screens::message::GROUP))
+        {
+            let mut d = ui.draw(&[n], viewport, &self.state, &Default::default());
+            crate::screens::centre_dialog(ui, &mut d, viewport);
+            list.cmds.append(&mut d.cmds);
+            list.placed.append(&mut d.placed);
+        }
         self.placed = list.placed.clone();
         // The gun pages' bar, counts and aim mark and the UZO reticle (drawn by the engine).
         if let Some(view) = self.stations.get(&self.model.station) {
@@ -958,6 +1065,9 @@ impl Hud {
     /// Feeds one pointer input (screen pixels of the last draw). Returns true when the
     /// HUD used it (the game then does not pass it to the 3D view).
     pub fn handle(&mut self, ui: &Ui, input: &Input) -> bool {
+        if self.bury_question {
+            return self.handle_bury_question(ui, input);
+        }
         if self.spotting.open().is_some() {
             return self.handle_modal(ui, input);
         }
@@ -968,7 +1078,9 @@ impl Hud {
                     .slides
                     .pointer(&ui.tree, &self.pages, &self.placed, screen, (x, y));
                 self.slides.apply(&mut self.state);
-                let hovered = self.hit(ui, x, y);
+                let hovered = self
+                    .hit(ui, x, y)
+                    .or_else(|| self.crew_title_hover(ui, x, y));
                 self.hover(ui, hovered);
                 if slid && hovered.is_none() {
                     return true;
@@ -979,7 +1091,7 @@ impl Hud {
                     self.drag_moved();
                     return true;
                 }
-                if self.weapon_drag_moved(x, y) {
+                if self.weapon_drag_moved(x, y) || self.crew_drag_moved(x, y) {
                     return true;
                 }
                 hovered.is_some()
@@ -989,7 +1101,14 @@ impl Hud {
                 self.pressed = hit;
                 self.state.pressed = hit;
                 if let Some(h) = hit {
+                    if self.hot.get(&h) == Some(&Hot::ScopeLever) {
+                        self.lever_press(ui, h, y);
+                        return true;
+                    }
                     self.weapon_drag_start(ui, h, x, y);
+                    return true;
+                }
+                if self.crew_drag_start(ui, x, y) || self.crew_title_press(ui, x, y) {
                     return true;
                 }
                 if let Some(dial) = self.dial_at(ui, x, y) {
@@ -1016,7 +1135,13 @@ impl Hud {
             Input::PointerUp { x, y } => {
                 let pressed = self.pressed.take();
                 self.state.pressed = None;
-                if self.weapon_drag_end(ui, x, y) {
+                if self.page_state.scope_lever != 0 {
+                    // Let go anywhere: the handle springs back, the periscope stops.
+                    self.page_state.scope_lever = 0;
+                    self.commands.push(HudCommand::PeriscopeLever(0));
+                    return true;
+                }
+                if self.weapon_drag_end(ui, x, y) || self.crew_drag_end(ui, x, y) {
                     return true;
                 }
                 if let Some(drag) = self.drag.take() {
@@ -1161,6 +1286,22 @@ impl Hud {
             .find(|id| self.hot.contains_key(id))
     }
 
+    /// A press on the periscope lever: held on the upper half of the item it raises the
+    /// periscope until let go, on the lower half it lowers it.
+    fn lever_press(&mut self, ui: &Ui, hit: ItemId, y: f32) {
+        let rect = self
+            .placed
+            .iter()
+            .rev()
+            .find(|p| ui.tree.layout.items[p.node].id == hit)
+            .map(|p| p.rect);
+        let dir = rect.map_or(0, |r| scope::lever_direction(r, y));
+        self.page_state.scope_lever = dir;
+        if dir != 0 {
+            self.commands.push(HudCommand::PeriscopeLever(dir));
+        }
+    }
+
     /// A press on a torpedo of the weapons page may start a drag.
     fn weapon_drag_start(&mut self, ui: &Ui, hit: ItemId, x: f32, y: f32) {
         self.weapon_drag = None;
@@ -1244,6 +1385,311 @@ impl Hud {
         true
     }
 
+    /// The crew page when it shows the crew model.
+    fn crew_page(&self) -> Option<&pages::Crew> {
+        if self.model.station != Station::Crew {
+            return None;
+        }
+        self.stations.get(&Station::Crew)?.crew.as_ref()
+    }
+
+    /// A press on a man of the crew page starts a drag (or, without moving, a click).
+    fn crew_drag_start(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        self.crew_drag = None;
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return false;
+        };
+        let found = self
+            .placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .find_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                page.man_at(crew, id).map(|man| (man, id, p.scale))
+            });
+        let Some((man, item, scale)) = found else {
+            return false;
+        };
+        let look = crew.compartments[man.0].crew[man.1];
+        self.crew_drag = Some(CrewDrag {
+            man,
+            item,
+            start: (x, y),
+            scale: scale.max(1e-3),
+            moved: false,
+        });
+        self.page_state.crew_highlight = Some(man);
+        self.state.set_value(item, look + model::LOOK_HIGHLIGHT);
+        true
+    }
+
+    /// Moves the dragged man's figure with the pointer; true while a drag runs.
+    fn crew_drag_moved(&mut self, x: f32, y: f32) -> bool {
+        let Some(mut d) = self.crew_drag else {
+            return false;
+        };
+        let (dx, dy) = (x - d.start.0, y - d.start.1);
+        d.moved |= dx.hypot(dy) >= WEAPON_DRAG_START;
+        if d.moved {
+            self.state
+                .set_offset(d.item, Some((dx / d.scale, dy / d.scale)));
+        }
+        self.crew_drag = Some(d);
+        true
+    }
+
+    /// Drops a dragged man: on another compartment's box [`PageCommand::MoveCrewman`]
+    /// (the simulation checks the move: free slot, surfaced for the deck, …); a click
+    /// without a drag on a dead man [`PageCommand::BuryDead`]. The figure springs back
+    /// either way. False when no drag ran.
+    fn crew_drag_end(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        let Some(d) = self.crew_drag.take() else {
+            return false;
+        };
+        self.page_state.crew_highlight = None;
+        self.state.set_offset(d.item, None);
+        let Some(crew) = self.model.crew.as_ref() else {
+            return true;
+        };
+        let Some(from) = crew.compartments.get(d.man.0) else {
+            return true;
+        };
+        if let Some(&look) = from.crew.get(d.man.1) {
+            self.state.set_value(d.item, look);
+        }
+        if !d.moved {
+            if from.dead.get(d.man.1).copied().unwrap_or(false) {
+                self.ask_bury(ui);
+            }
+            return true;
+        }
+        let Some(page) = self.crew_page() else {
+            return true;
+        };
+        let target = self
+            .placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .map(|p| ui.tree.layout.items[p.node].id)
+            .filter(|&id| id != d.item)
+            .find_map(|id| page.compartment_at(crew, id));
+        if let (Some(t), Some(&member)) = (target, from.members.get(d.man.1))
+            && t != d.man.0
+        {
+            self.page_commands.push(PageCommand::MoveCrewman {
+                member,
+                to: crew.compartments[t].name.clone(),
+            });
+        }
+        true
+    }
+
+    /// The crew page's compartment title under the pointer: (model compartment, title).
+    fn crew_title_at(&self, ui: &Ui, x: f32, y: f32) -> Option<(usize, ItemId)> {
+        let (crew, page) = (self.model.crew.as_ref()?, self.crew_page()?);
+        self.placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .find_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                page.title_at(crew, id).map(|k| (k, id))
+            })
+    }
+
+    /// A compartment title under the pointer lights up (the check box's highlighted
+    /// colour, orange) and the panel below shows its description (the owner, 2026-12-13,
+    /// screenshots); the panel keeps the last one *(guess)*.
+    fn crew_title_hover(&mut self, ui: &Ui, x: f32, y: f32) -> Option<ItemId> {
+        let (k, id) = self.crew_title_at(ui, x, y)?;
+        self.page_state.crew_info = Some(k);
+        Some(id)
+    }
+
+    /// A press on a compartment title: the second within [`DOUBLE_CLICK_SECONDS`] mans
+    /// the station from the quarters ([`PageCommand::ManStation`]).
+    fn crew_title_press(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        let Some((k, _)) = self.crew_title_at(ui, x, y) else {
+            self.crew_title_click = None;
+            return false;
+        };
+        self.page_state.crew_info = Some(k);
+        let double = self
+            .crew_title_click
+            .is_some_and(|(last, at)| last == k && self.clock - at <= DOUBLE_CLICK_SECONDS);
+        if double {
+            self.crew_title_click = None;
+            if let Some(c) = self.model.crew.as_ref().and_then(|c| c.compartments.get(k)) {
+                self.page_commands
+                    .push(PageCommand::ManStation(c.name.clone()));
+            }
+        } else {
+            self.crew_title_click = Some((k, self.clock));
+        }
+        true
+    }
+
+    /// The men shown on the crew page: (compartment, man) of the crew model and the
+    /// figure's screen rectangle (after [`Hud::draw`]).
+    pub fn crew_figures(&self, ui: &Ui) -> Vec<((usize, usize), Rect)> {
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return Vec::new();
+        };
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                page.man_at(crew, id).map(|man| (man, p.rect))
+            })
+            .collect()
+    }
+
+    /// Opens "Bury dead crew?" (string 400) with Yes / No (strings 10, 11) in the layout's
+    /// message box over the HUD (the owner, 2026-12-13: the crew page asks it; surfaced
+    /// only, the simulation refusing submerged with string 405). Without the message box
+    /// in the layout the order goes at once.
+    fn ask_bury(&mut self, ui: &Ui) {
+        use crate::screens::message;
+        if ui.tree.node(ItemId(message::GROUP)).is_none() {
+            self.page_commands.push(PageCommand::BuryDead);
+            return;
+        }
+        let text = |id: u32| {
+            let s = ui.strings.get(id).unwrap_or("");
+            s.split(';').next().unwrap_or(s).trim_end().to_string()
+        };
+        self.state.set_text(ItemId(message::TITLE), String::new());
+        self.state
+            .set_text(ItemId(message::TEXT), text(BURY_QUESTION));
+        let slots = crate::screens::dialog_slots(ui, 2);
+        for (i, &b) in message::BUTTONS.iter().enumerate() {
+            match slots.iter().position(|&s| s == i) {
+                Some(k) => {
+                    self.state.set_visible(ItemId(b), true);
+                    self.state.set_text(ItemId(b), text(ANSWERS[k]));
+                }
+                None => self.state.set_visible(ItemId(b), false),
+            }
+        }
+        self.bury_question = true;
+    }
+
+    /// Input while the burial question is open: Yes sends the order, No or Escape closes
+    /// it; nothing else reaches the HUD.
+    fn handle_bury_question(&mut self, ui: &Ui, input: &Input) -> bool {
+        match *input {
+            Input::PointerUp { x, y } => {
+                if let Some(yes) = self.bury_answer_at(ui, x, y) {
+                    if yes {
+                        self.page_commands.push(PageCommand::BuryDead);
+                    }
+                    self.bury_question = false;
+                }
+            }
+            Input::Key(crate::state::Key::Escape) => self.bury_question = false,
+            Input::Tick(dt) => {
+                self.tick(dt);
+                return false;
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Whether the point is on the question's Yes (`true`) or No (`false`) button.
+    fn bury_answer_at(&self, ui: &Ui, x: f32, y: f32) -> Option<bool> {
+        let slots = crate::screens::dialog_slots(ui, 2);
+        let buttons: Vec<ItemId> = slots
+            .iter()
+            .map(|&s| ItemId(crate::screens::message::BUTTONS[s]))
+            .collect();
+        let id = self
+            .placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .map(|p| ui.tree.layout.items[p.node].id)
+            .find(|id| buttons.contains(id))?;
+        Some(Some(&id) == buttons.first())
+    }
+
+    /// The burial question's Yes and No buttons on screen (after [`Hud::draw`]); empty
+    /// when it is not open.
+    pub fn bury_question(&self, ui: &Ui) -> Vec<Rect> {
+        if !self.bury_question {
+            return Vec::new();
+        }
+        crate::screens::dialog_slots(ui, 2)
+            .iter()
+            .filter_map(|&s| {
+                let id = ItemId(crate::screens::message::BUTTONS[s]);
+                self.placed
+                    .iter()
+                    .rev()
+                    .find(|p| ui.tree.layout.items[p.node].id == id)
+                    .map(|p| p.rect)
+            })
+            .collect()
+    }
+
+    /// The crew page's boxes: model compartment and the frame's screen rectangle (after
+    /// [`Hud::draw`]).
+    pub fn crew_boxes(&self, ui: &Ui) -> Vec<(usize, Rect)> {
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return Vec::new();
+        };
+        let frames = page.frames(crew);
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                frames.iter().find(|f| f.1 == id).map(|f| (f.0, p.rect))
+            })
+            .collect()
+    }
+
+    /// An officer's portrait button in the bottom bar.
+    pub fn officer_button(&self, officer: Officer) -> Option<ItemId> {
+        self.items
+            .officers
+            .iter()
+            .find(|e| e.0 == officer)
+            .map(|e| e.1)
+    }
+
+    /// The crew page's compartment titles: (model compartment, screen rect, lit: under the
+    /// pointer, drawn in the check box's highlighted colour), after [`Hud::draw`].
+    pub fn crew_titles(&self, ui: &Ui) -> Vec<(usize, Rect, bool)> {
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return Vec::new();
+        };
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                let k = page.title_at(crew, id)?;
+                let lit = self.state.interaction(id) == crate::state::Interaction::Highlighted;
+                Some((k, p.rect, lit))
+            })
+            .collect()
+    }
+
+    /// The crew page's description panel text, if shown.
+    pub fn crew_description(&self) -> Option<String> {
+        let id = self.crew_page()?.description()?;
+        self.state
+            .is_visible(id)
+            .then(|| self.state.text(id).unwrap_or("").to_string())
+    }
+
+    /// The man being dragged on the crew page ((compartment, man) of the crew model) and
+    /// where the pointer went down, for tests and headless renders.
+    pub fn crew_drag(&self) -> Option<((usize, usize), (f32, f32))> {
+        self.crew_drag.map(|d| (d.man, d.start))
+    }
+
     /// The torpedo being dragged on the weapons page: (group, screen slot) and where the
     /// pointer went down (screen pixels), for tests and headless renders.
     pub fn weapon_drag(&self) -> Option<(weapons::WeaponGroup, u8, (f32, f32))> {
@@ -1316,6 +1762,8 @@ impl Hud {
         match hot {
             Hot::Station(s) => out(HudCommand::Station(s)),
             Hot::Shortcut(s) => out(HudCommand::Shortcut(s)),
+            // Off his post: the button is disabled, nothing opens.
+            Hot::Officer(o) if self.model.officers_away.contains(&o) => {}
             Hot::Officer(o) => {
                 self.popup = None;
                 self.officer = (self.officer != Some(o)).then_some(o);
@@ -1351,6 +1799,8 @@ impl Hud {
             }
             Hot::Page(c) => self.page_commands.push(c),
             Hot::Spotting(h) => self.spotting.click(h, &mut self.state),
+            // Held, not clicked (`Hud::lever_press`): a click does nothing.
+            Hot::ScopeLever => {}
             Hot::Weapon(g, i) => {
                 if let Some(w) = self.model.weapons.as_ref() {
                     let t = g.torpedo(w, usize::from(i));

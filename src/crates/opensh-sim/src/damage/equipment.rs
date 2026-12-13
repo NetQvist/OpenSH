@@ -140,8 +140,11 @@ pub struct HullArmour {
 }
 
 impl HullArmour {
-    /// The least damage effect a hit must have to count against the hull: armour level ×
-    /// factor (the owner, 2026-12-12; stock VIIC 25 × 4 = 100, the packs' 10 × 4 = 40).
+    /// The armour a round's penetration (`AP`) is held against: level × factor (stock
+    /// VIIC 25 × 4 = 100, the packs' 10 × 4 = 40), with the share rule of
+    /// [`Penetration::share`]. Before 2026-12-13 the round's damage effect was held against
+    /// it, which kept every stock round but the 14- and 15-inch off the hull (the owner:
+    /// stock shore batteries hurt it).
     pub fn threshold(&self) -> f64 {
         (self.level * self.factor).max(0.0)
     }
@@ -189,7 +192,7 @@ impl HullArmour {
 }
 
 /// The boat compartments ([`BOAT_COMPARTMENTS`] by name) with the `HitPoints`,
-/// `Flotability` and `FloodingTime` of their `Zones.cfg` sections (*data*; stock 200 hit
+/// `Flotability`, `FloodingTime` and `Critic Flotation` of their `Zones.cfg` sections (*data*; stock 200 hit
 /// points each, OAE and GWX 400–450); a value the file lacks (or gives as zero or less;
 /// `Flotability` may be zero) keeps the stock one. The compartments' `Armor Level` is -1
 /// (none) in all three sets, so no armour is read.
@@ -206,6 +209,10 @@ pub fn compartment_zones(zones: &Ini) -> [CompartmentZone; 8] {
                 .filter(|v| v.is_finite() && *v >= 0.0)
                 .unwrap_or(stock.flotability),
             flooding_time: positive("FloodingTime").unwrap_or(stock.flooding_time),
+            critic_flotation: s
+                .get_f64("Critic Flotation")
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(stock.critic_flotation),
             ..stock
         }
     })

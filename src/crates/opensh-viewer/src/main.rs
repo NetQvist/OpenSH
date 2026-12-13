@@ -309,7 +309,8 @@ pub struct Args {
     /// With `--crew`: seconds the crew runs (from the start of the cue).
     #[arg(long, default_value_t = 0.0)]
     crew_time: f64,
-    /// With `--crew`: what the crew reacts to: calm, alarm, shake, order, speak or fire.
+    /// With `--crew`: what the crew reacts to: calm, alarm, shake, order, speak, fire,
+    /// surface (shaken surfaced), hit (own torpedo hit) or tired (worn out, low morale).
     #[arg(long)]
     crew_cue: Option<String>,
 }

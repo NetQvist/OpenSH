@@ -6,10 +6,8 @@ are behaviour from the packs' data, `hsie.ini` and their audited documentation (
 never from how the packs patch the original program.
 
 ## Shared by all three sets (most value first)
-- **Mission objectives, triggers, events:** read but not evaluated; no win, loss or
-  debriefing. *(agent working, 2026-12-12)*
 - **Supplies, rest:** fuel-tank and compressor damage; the engineer's fuel, range and
-  oxygen reports; resupply (docking, U-tanker) calling `supplies::replenish`; the negative
+  oxygen reports; the negative
   tank's blow using air. (Fuel, compressed air and breathing air themselves landed
   2026-12-12, `notes/content/rules-supplies.md`.)
 - **Radar, warning receivers, decoys, partial** (`simulation.md` "Radar, warning
@@ -37,20 +35,31 @@ never from how the packs patch the original program.
   notepad and view are not saved.
 - **Keys:** fixed; no remapping and no reading of the data's keyboard command files.
 - **Settings not applied:** VSync, texture quality, particles, resolution; no screenshot key.
-- **Campaign world:** no wolfpacks, no land units, no air traffic; no resupply at milk cows
-  or neutral ports; no generated objectives beyond the patrol orders; the end-of-patrol
-  rule is our own.
-- **Hazards and aftermath:** no survivors or lifeboats; mines and harbour nets do not act.
+- **Campaign world** (`campaign.md`, "The living world"; air patrols, shore batteries and
+  flak, contact reports, intercept orders with packs, U-tanker and port resupply landed
+  2026-12-13): the dock prompt's choice (always continues; no ending the patrol at a foreign
+  port); AI boats do not attack; land sites cannot be hit and are not drawn; no carriers as
+  air bases, no parked vehicles; radio orders other than intercepts; the patrol grid's
+  one-day rule; the end-of-patrol rule is our own.
+- **Hazards and aftermath:** ships are not affected by mines or nets; a campaign patrol
+  has the minefields and nets of its start date only; men in the water are not tied to
+  the packs' debris pieces (a count by ship length); the lifeboat groups' rowing boat is
+  drawn as a raft (stock has no survivors, as in the original: `notes/observed/hazards.md`);
+  hazards are not drawn in the event camera's second view; the mine and net reports are
+  text only.
 - **Realism options doing nothing:** realistic sinking time, realistic sensors, the
   noise-meter and weapons-officer toggles (plus the limited O2/air/fuel above).
 - **Stations:** the deck gun page only partly connected (ammo, range dial); TDC manual input
-  unfinished; periscope blur is a flag, no image blur; only the control room, conning tower
-  and radio room interiors.
-- **Crew:** figures shown (step 1); reactions, faces and lip-sync in progress (step 2);
-  some reports text only without speech; no moving single crew members or burying the dead
-  from the screen.
-- **Modes:** academy exam scoring, certificate and renown; multiplayer; the museum screen;
-  the mission editor; video playback (intro, tutorials).
+  unfinished; periscope blur is a flag, no image blur. Interiors: the control room, conning
+  tower and radio room are the original's only walk-around rooms (the owner, 2026-12-13);
+  the torpedo rooms, engines and quarters are 2D (the crew page's boxes, the weapons page).
+- **Crew:** no walking between stations, no eyes following the player (`EyeBall`), the
+  lookouts do not turn to a contact (`IsContactTarget`), the cheer's own voice
+  (`PlayPhrase`) is silent; some reports text only (the data has no voice line); the crew
+  page's seats show silhouettes, not the men's portraits.
+- **Modes:** multiplayer; the mission editor; video playback (intro, tutorials); the
+  museum's scene has no smoke, wakes or crew (a mod pack's scene takes 5–8 s to appear,
+  and each of its three unit models stalls a frame as it uploads).
 
 ## OAE (on top of the shared gaps)
 - Time compression: radio messages and fog starting or ending drop it to ×16; the ×128
@@ -64,7 +73,7 @@ never from how the packs patch the original program.
 - Officers' range reports rounded; radar back on after high waves; aircraft acoustic
   torpedoes from July 1943; fixed front radar plus rotating side radar and their keys;
   external reloads limited by speed and interrupted; the "smoke on the horizon" report.
-- Career: abandon ship and surrender, U-tanker resupply, asking HQ for a grid change (may be
+- Career: abandon ship and surrender, asking HQ for a grid change (may be
   refused), HQ replies graded by tonnage, a replacement grid after a base change, convoy lane
   spacing; Far East (Monsun) relies on the data only.
 - Interface: the pack's extra keys (UZO, radar, hydrophone, decoys, radio, ×128 minimum); the
@@ -79,8 +88,8 @@ never from how the packs patch the original program.
   down; hull-integrity ring colours.
 - Fatigue changes only at ×32 or below; fog cut to ×16; the compression minimum key; awards
   affecting fatigue; the idle engine room counting as rest space.
-- Wolfpack contact reports, grid changes, "smoke on the horizon", abandon ship, surrender,
-  U-tanker.
+- Grid changes, "smoke on the horizon", abandon ship, surrender; wolfpack boats that attack
+  (the reports and packs landed, `campaign.md` "The living world").
 - Interface and content: notepad, nomograph, zoomed-map tools; the pack's launcher and
   options selector (optional mods need layers added by hand); some naval-grid squares guessed.
 

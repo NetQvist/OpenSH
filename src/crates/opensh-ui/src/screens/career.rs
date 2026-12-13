@@ -643,6 +643,7 @@ impl Screen for NewCareer {
                     Some(s) => {
                         let mut start = s.clone();
                         start.draw_grid(fresh_seed());
+                        start.renown += super::academy::career_bonus(cx);
                         let captain = cx.data.settings.profile.name.clone();
                         Nav::Replace(Box::new(CareerOffice::new(
                             SavedCareer::new_career(start, captain),

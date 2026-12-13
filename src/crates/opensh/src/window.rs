@@ -157,6 +157,8 @@ struct Game {
     interior_notice: u8,
     /// The boat's rooms (`crate::interior`).
     interiors: crate::interior::Interiors,
+    /// What the stations show, loaded behind the loading screen ([`Game::load_step`]).
+    preload: crate::preload::Preload,
     /// A room to show (`Some(None)`: leave the interior), applied at the next frame (it
     /// needs the renderer).
     want_interior: Option<Option<crate::interior::Place>>,
@@ -342,7 +344,9 @@ fn key_action(code: KeyCode, shift: bool) -> Option<Action> {
         KeyCode::Quote => Action::Rudder(0.0),
         KeyCode::ArrowLeft => Action::CourseStep(-course_step),
         KeyCode::ArrowRight => Action::CourseStep(course_step),
-        KeyCode::KeyS | KeyCode::KeyE => Action::Surface,
+        KeyCode::KeyS => Action::Surface,
+        // E: "Emergency Surface" in the game's key help (blow ballast).
+        KeyCode::KeyE => Action::BlowBallast,
         KeyCode::KeyP => Action::PeriscopeDepth,
         KeyCode::KeyD if shift => Action::DepthStep(-DEPTH_STEP),
         KeyCode::KeyD => Action::DepthStep(DEPTH_STEP),
@@ -351,6 +355,25 @@ fn key_action(code: KeyCode, shift: bool) -> Option<Action> {
         KeyCode::Enter | KeyCode::NumpadEnter => Action::Fire(FireSpec::default()),
         _ => return None,
     })
+}
+
+/// The game's parts the preload works on (`crate::preload::Parts`).
+macro_rules! preload_parts {
+    ($game:ident, $renderer:ident, $vfs:ident, $snap:ident) => {
+        crate::preload::Parts {
+            renderer: $renderer,
+            vfs: $vfs,
+            hud: $game.ghud.as_mut(),
+            interiors: &mut $game.interiors,
+            world: &$game.world,
+            crews: &mut $game.crews,
+            boat: $snap
+                .player
+                .as_ref()
+                .and_then(|p| $snap.units.get(p.id.index()).filter(|u| u.id == p.id)),
+            guns: &$game.combat_view.stations,
+        }
+    };
 }
 
 impl Game {
@@ -406,6 +429,8 @@ impl Game {
             .map(crate::campaign::career::BoardReader::new);
         let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
         crate::seabed::install(&mut scenario.state, land.as_ref());
+        let mut effects = EffectsTracker::default();
+        effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
         let hud_tag = crate::memory::scope(crate::memory::Tag::HUD);
         let messages = Messages::load(vfs);
@@ -460,7 +485,7 @@ impl Game {
                 selected: None,
             },
             crew_buttons: Vec::new(),
-            effects: EffectsTracker::default(),
+            effects,
             ships: crate::sinking::SinkTracker::default(),
             combat: crate::combat::CombatTracker::default(),
             combat_view: Arc::default(),
@@ -476,6 +501,7 @@ impl Game {
             held: std::collections::HashSet::new(),
             interior_notice: 0,
             interiors: crate::interior::Interiors::default(),
+            preload: crate::preload::Preload::default(),
             want_interior: None,
             outdoor_exposure: None,
             instances: Vec::new(),
@@ -530,6 +556,9 @@ impl Game {
             snap.player.as_ref().map(|p| p.id),
         );
         self.world.set_focus(Some(frame.origin));
+        // What the stations show decodes and builds on workers meanwhile.
+        self.preload
+            .start(preload_parts!(self, renderer, vfs, snap));
         let total = *self
             .load_total
             .get_or_insert_with(|| self.world.models_to_load(&snap.units));
@@ -545,6 +574,10 @@ impl Game {
         let left = self.world.models_to_load(&snap.units);
         if left > 0 {
             return Some((1.0 - left as f32 / total.max(1) as f32) * (1.0 - LAND_SHARE));
+        }
+        // Then the stations' pages and rooms from the workers (`crate::preload`).
+        if self.preload.step(preload_parts!(self, renderer, vfs, snap)) {
+            return Some(1.0 - LAND_SHARE);
         }
         // Then the land around the start: tiles build on the workers meanwhile.
         let since = *self.land_wait.get_or_insert(start);
@@ -643,6 +676,7 @@ impl Game {
         renderer.set_ships(None);
         renderer.set_combat(None);
         renderer.set_screws(None);
+        renderer.set_launches(None);
         renderer.set_hull_water(None);
         renderer.set_terrain(None);
         renderer.reset_exposure();
@@ -739,7 +773,7 @@ impl Game {
         if let Action::Gun(g) = action {
             match crate::guns_ui::command(g, &self.combat_view.stations, &snap, at.view_bearing) {
                 Some(command) => {
-                    if let Some(r) = crate::guns_ui::reply(&command) {
+                    if let Some(r) = crate::guns_ui::reply(&command, &self.combat_view.stations) {
                         self.log.report(snap.tick, r);
                     }
                     self.sim.send(SimControl::Order(Order {
@@ -818,6 +852,9 @@ impl Game {
             }));
         }
         if let Some(text) = out.message {
+            self.log.push(snap.tick, text);
+        }
+        for text in out.more {
             self.log.push(snap.tick, text);
         }
         if let Some(target) = out.locked
@@ -1055,8 +1092,8 @@ impl Game {
     }
 
     /// Raises (`Some(true)`) or lowers the current station's periscope one step, or all
-    /// the way with Ctrl; `None` (the HUD lever) raises it fully when it is down, else
-    /// lowers it.
+    /// the way with Ctrl; `None` (`GameOp::TogglePeriscope`) raises it fully when it is
+    /// down, else lowers it.
     fn move_periscope(&mut self, up: Option<bool>) {
         let scope = crate::game_hud::station_scope(self.station());
         let step = match up {
@@ -1169,6 +1206,26 @@ impl Game {
                         self.order(Action::Weapons(c));
                     }
                 }
+                P::MoveCrewman { member, to } => {
+                    match crate::game_hud::compartment_named(self.log.messages(), &to) {
+                        Some(to) => {
+                            self.order(Action::Crew(opensh_sim::crew::CrewCommand::MoveMember {
+                                member,
+                                to,
+                            }))
+                        }
+                        None => tracing::debug!("crew page: no compartment {to:?}"),
+                    }
+                }
+                P::BuryDead => {
+                    self.order(Action::Crew(opensh_sim::crew::CrewCommand::BuryDead));
+                }
+                P::ManStation(name) => {
+                    if let Some(c) = crate::game_hud::compartment_named(self.log.messages(), &name)
+                    {
+                        self.order(Action::Crew(opensh_sim::crew::CrewCommand::Station(c)));
+                    }
+                }
                 P::LogEntry(text) => self.captains_log.push(text),
                 P::SendStatusReport | P::SendContactReport => {
                     let Some(snap) = self.latest() else { continue };
@@ -1214,6 +1271,16 @@ impl Game {
                 self.sim.send(SimControl::Pause(self.paused));
             }
             GameOp::TogglePeriscope => self.move_periscope(None),
+            GameOp::PeriscopeLever(dir) => {
+                let scope = crate::game_hud::station_scope(self.station());
+                self.order(match dir.signum() {
+                    0 => Action::PeriscopeStop(scope),
+                    d => Action::Periscope {
+                        scope,
+                        step: f64::from(d),
+                    },
+                });
+            }
             GameOp::ReturnToCourse => {
                 let out = self.map.resume_course();
                 self.apply_map(out);
@@ -1591,6 +1658,23 @@ impl Game {
         if self.crew_key(code) {
             return GameSignal::None;
         }
+        // The ship camera takes Home and End (away / closer) and ignores the keys the
+        // original does nothing with there (the owner, 2026-12-13).
+        if self.view.mode == ViewMode::Ship
+            && !self.map.is_open()
+            && !self.shift
+            && matches!(
+                code,
+                KeyCode::Home
+                    | KeyCode::End
+                    | KeyCode::PageUp
+                    | KeyCode::PageDown
+                    | KeyCode::Insert
+                    | KeyCode::Delete
+            )
+        {
+            return GameSignal::None;
+        }
         // The free camera takes its movement keys (moved every frame while held).
         if self.view.mode == ViewMode::Free
             && !self.map.is_open()
@@ -1679,6 +1763,8 @@ impl Game {
             KeyCode::F4 => self.view.mode = ViewMode::Bridge,
             KeyCode::Tab if self.view.mode.gun() => self.view.cycle_gun_zoom(),
             KeyCode::Tab => self.view.zoomed = !self.view.zoomed,
+            // F12 then `,`: the ship camera, fixed on the boat (the owner, 2026-12-13).
+            KeyCode::Comma if self.view.mode == ViewMode::Free => self.view.enter_ship(),
             KeyCode::Comma | KeyCode::Period => {
                 if let Some(snap) = self.latest() {
                     // Own boat and ships; torpedoes are not picked (observed: `>` cycles
@@ -1952,12 +2038,12 @@ impl Game {
         g.set_event_cam(Some(crate::game_hud::EventCamHud { window, icons }));
     }
 
-    /// Draws a frame of the game into `surface`.
+    /// Draws a frame of the game into `surface` (`None`: offscreen, for tests).
     fn redraw(
         &mut self,
         renderer: &mut Renderer,
         vfs: &Vfs,
-        surface: &mut WindowSurface,
+        surface: Option<&mut WindowSurface>,
         mut sound: Option<&mut GameAudio>,
     ) -> Result<()> {
         let perf = crate::perf::scope(crate::perf::Stage::Sim);
@@ -1972,9 +2058,12 @@ impl Game {
         self.last_frame = Some(now);
         if self.view.mode == ViewMode::Free && !self.map.is_open() {
             let m = crate::game_hud::free_camera_move(&self.held, self.shift, self.ctrl);
-            if m != crate::view::FreeMove::default() {
-                self.view.fly(m, f64::from(dt.unwrap_or(0.0)));
-            }
+            // Every frame: an idle frame resets the held-key ramps.
+            self.view.fly(m, f64::from(dt.unwrap_or(0.0)).max(1e-6));
+        }
+        if self.view.mode == ViewMode::Ship && !self.map.is_open() {
+            let m = crate::game_hud::free_camera_move(&self.held, self.shift, self.ctrl);
+            self.view.ship_move(m.rise, f64::from(dt.unwrap_or(0.0)));
         }
         let Some(snap) = self.latest() else {
             return Ok(());
@@ -1992,7 +2081,11 @@ impl Game {
         }
         // The display clock: smooth simulation time for poses, sea and effects.
         self.interp.advance(now);
-        let poses = self.interp.poses();
+        let mut poses = self.interp.poses();
+        // Torpedoes leaving their tubes are drawn coming out of the mouth (`launch`).
+        let launches = self.effects.launches();
+        let at = self.shown_time();
+        crate::launch::adjust_poses(launches, at, &snap.units, &mut poses, &self.world);
         // What the crew reacts to this frame, outside and in the room (`world::crew::cues`).
         let crew_cues = self.crews.frame_cues(
             vfs,
@@ -2022,7 +2115,10 @@ impl Game {
         // The original HUD first: its optic opening sets the camera's field and aim.
         let hud_frame = if self.ghud.is_some() {
             let model = self.hud_model(&snap, time);
+            let eyepiece =
+                crate::eyepiece::EyepieceInput::of(self.station(), snap.player.as_ref(), time);
             self.ghud.as_mut().map(|g| {
+                g.eyepiece.observe(eyepiece);
                 g.tick(dt.unwrap_or(0.0));
                 let _perf = crate::perf::scope(crate::perf::Stage::HudBuild);
                 let list =
@@ -2108,6 +2204,12 @@ impl Game {
             time,
             screws: &screws,
         }));
+        let launches = self.effects.launches();
+        let launches =
+            crate::launch::visuals(launches, time, &snap.units, &poses, frame.origin, world);
+        renderer.set_launches(Some(&opensh_render::LaunchFrame {
+            launches: &launches,
+        }));
         let props = self.world.prop_discs(&snap.units, &poses, frame.origin);
         let combat = self.combat.build(&crate::combat::CombatInput {
             time,
@@ -2135,6 +2237,16 @@ impl Game {
                 debris: &debris,
                 guns: Some(&self.gun_aims),
             },
+            &mut self.instances,
+        );
+        // Mines, nets and survivors (`hazards`).
+        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+            self.world.prepare_hazards(renderer, vfs, &snap.hazards)
+        });
+        self.world.draw_hazards(
+            &snap.hazards,
+            &frame,
+            self.sea.latest(),
             &mut self.instances,
         );
         // The player's bridge watch and gun crews (`world::crew`).
@@ -2359,7 +2471,10 @@ impl Game {
             }
         };
         let _perf = crate::perf::scope(crate::perf::Stage::Render);
-        renderer.render_to_surface(surface, &desc)?;
+        match surface {
+            Some(s) => renderer.render_to_surface(s, &desc)?,
+            None => drop(renderer.render_image(&desc, w, h)?),
+        }
         self.frame_stats
             .times
             .push(now.elapsed().as_secs_f32() * 1e3);
@@ -2690,6 +2805,8 @@ struct Shell {
     /// The game parts of a patrol save being loaded (`[game map]`), put into the game
     /// once it is made.
     pending_map: Option<opensh_save::DocSection>,
+    /// The academy exam running and the museum's 3D view (`crate::modes`).
+    modes: crate::modes::Modes,
 }
 
 impl Shell {
@@ -2767,6 +2884,12 @@ impl Shell {
             let mut d = d.clone();
             d.end = d.end.or(Some(opensh_sim::mission::script::EndReason::Quit));
             tracing::info!("mission ended:\n{}", d.to_text());
+            // An academy exam: scored and kept on the profile's certificate.
+            if let Some(course) = self.modes.exam.take() {
+                let mut s = self.settings.clone();
+                crate::modes::record_exam(&self.vfs, &mut s, course, &d);
+                self.apply_settings(s);
+            }
         }
         self.leave_game();
     }
@@ -2932,6 +3055,10 @@ impl Shell {
     ) -> Result<()> {
         self.leave_game();
         self.pending_map = None;
+        self.modes.exam = match &launch {
+            Some(crate::menu::Launch::Mission(l)) => l.exam,
+            _ => None,
+        };
         self.source = match &launch {
             Some(crate::menu::Launch::Mission(l)) => {
                 Some(crate::saves::Source::Mission(l.mission.path.clone()))
@@ -3194,6 +3321,18 @@ impl Shell {
             self.resume_game();
             return;
         }
+        // The museum's 3D view takes drags and the wheel over its area.
+        if front.stack.current() == "museum"
+            && let (Some(view), Some(rect)) = (
+                self.modes.museum.as_mut(),
+                front
+                    .stack
+                    .item_rect(opensh_ui::screens::museum::view_item(), &front.ui),
+            )
+            && view.input(&input, rect)
+        {
+            return;
+        }
         let actions = front.handle(input);
         self.menu_actions(event_loop, actions);
     }
@@ -3227,20 +3366,52 @@ impl Shell {
             return Ok(());
         };
         let _ = front.handle(Input::Tick(dt));
-        let list = front.draw(w, h);
+        let mut list = front.draw(w, h);
+        // The museum's model under its page (`crate::modes`).
+        let museum = (front.stack.current() == "museum" && front.loading.is_none())
+            .then(|| {
+                front
+                    .stack
+                    .item_rect(opensh_ui::screens::museum::view_item(), &front.ui)
+            })
+            .flatten();
+        match museum {
+            Some(rect) => opensh_ui::screens::museum::cut_hole(&mut list, rect),
+            None if self.modes.museum.is_some() => {
+                self.modes.close_museum(&mut self.renderer);
+                // A game paused under the menu uploads its sea again.
+                if let Some(g) = self.game.as_mut() {
+                    g.sea_upload.reset();
+                }
+            }
+            None => {}
+        }
         self.gpu.set_over(
             &mut self.renderer,
             &list,
             &front.ui.textures,
             w,
             h,
-            Some([0, 0, 0]),
+            museum.is_none().then_some([0, 0, 0]),
         )?;
         let Some(run) = self.running.as_mut() else {
             return Ok(());
         };
-        self.renderer
-            .render_to_surface(&mut run.surface, &opensh_render::ui2d::blank_frame())?;
+        let view = museum.and_then(|rect| {
+            let aspect = rect.w / rect.h.max(1.0);
+            self.modes
+                .museum_view(&mut self.renderer, &self.vfs, aspect, None)
+                .map(|v| (v, rect))
+        });
+        match view {
+            Some((v, rect)) => {
+                let frame = v.frame(&mut self.renderer, &self.vfs, rect, (w, h), dt);
+                self.renderer.render_to_surface(&mut run.surface, &frame)?;
+            }
+            None => self
+                .renderer
+                .render_to_surface(&mut run.surface, &opensh_render::ui2d::blank_frame())?,
+        }
         Ok(())
     }
 
@@ -3293,7 +3464,7 @@ impl Shell {
                 game.redraw(
                     &mut self.renderer,
                     &self.vfs,
-                    &mut run.surface,
+                    Some(&mut run.surface),
                     self.sound.as_mut(),
                 )?;
                 // A mission whose boat was lost: its debriefing (Exit To Menu only).
@@ -3535,6 +3706,7 @@ pub fn run(args: &Args) -> Result<()> {
         perf: crate::perf::Perf::new(args.perf_overlay, args.perf_log.as_deref())?,
         source: None,
         pending_map: None,
+        modes: crate::modes::Modes::default(),
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;
@@ -3607,6 +3779,10 @@ mod voice_tests {
     }
 }
 
+/// First and later opens of every station (`documentation/ui.md`, "Preloading").
+#[cfg(test)]
+mod station_tests;
+
 /// Leaving a mission for the menu and starting another (`documentation/game.md`, "Leaving
 /// a mission"): the second mission must start as from a fresh program start.
 #[cfg(test)]
@@ -3618,7 +3794,7 @@ mod mission_reset_tests {
     use opensh_ui::hud::{Officer, SpottedKind};
 
     /// The data root from `OPENSH_DATA` (relative roots against `src/`).
-    fn data_root() -> Option<String> {
+    pub(super) fn data_root() -> Option<String> {
         let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
         let root = if root.is_relative() {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -3632,7 +3808,7 @@ mod mission_reset_tests {
 
     /// The window's shell without a window: offline sound with music, a headless
     /// renderer, no land. `None` (skipped) without a GPU.
-    fn shell(root: &str) -> Option<Shell> {
+    pub(super) fn shell(root: &str) -> Option<Shell> {
         let args = Args::parse_from([
             "opensh",
             "--data",
@@ -3691,11 +3867,12 @@ mod mission_reset_tests {
             perf: crate::perf::Perf::new(false, None).unwrap(),
             source: None,
             pending_map: None,
+            modes: crate::modes::Modes::default(),
         })
     }
 
     /// Starts a built-in scenario as the menu does and loads it to the game.
-    fn start(shell: &mut Shell, scenario: &str) {
+    pub(super) fn start(shell: &mut Shell, scenario: &str) {
         let mut args = shell.args.clone();
         args.scenario = Some(scenario.into());
         let loaded = load_from_args(&shell.vfs, &args).unwrap();

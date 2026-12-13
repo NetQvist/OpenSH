@@ -26,9 +26,10 @@ use glam::{DVec2, DVec3, Vec2, Vec3};
 use opensh_render::HullWater;
 use opensh_render::effects::{
     EffectsFrame, MAX_TRAIL_POINTS, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind,
-    TrailPoint, Wake, WakeKind,
+    TrailPoint, Wake, WakeKind, WakeStrip,
 };
 use opensh_sim::snapshot::UnitView;
+use opensh_sim::state::{ClassParams, SimState, UnitClass};
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
 use crate::interp::UnitPose;
@@ -59,6 +60,10 @@ const PIERCE_SAMPLES: usize = 64;
 /// Seconds of simulation time between two trail samples of a unit (the renderer derives
 /// each point's speed from the history, so a speed change shows as lag along the wake).
 pub const TRAIL_INTERVAL: f64 = 5.0;
+/// A unit turning samples its trail whenever its heading has changed this much (rad, 6°)
+/// since the last sample, at most every [`TRAIL_TURN_MIN_INTERVAL`] seconds.
+const TRAIL_TURN_STEP: f64 = 0.105;
+const TRAIL_TURN_MIN_INTERVAL: f64 = 0.25;
 /// A unit that moved more than this beyond twice its speed since its last trail sample
 /// starts a new trail (m).
 const TRAIL_JUMP_M: f64 = 30.0;
@@ -75,11 +80,14 @@ pub const SUBMERGED_WAKE_DEPTH: f64 = 25.0;
 /// trail (hit, ran out, sank) stays on the sea until its newest point is this old, then it
 /// is freed. *Open value* (no observed time; `documentation/open-values.md`).
 pub const TORPEDO_TRAIL_LIFETIME: f64 = 90.0;
-/// Bubble track strength of an electric torpedo (only its screw wash). Observed in the
-/// original (`notes/observed/torpedo-camera.md`): a short, faint white streak, fainter than
-/// a steam torpedo's wake but visible (historically "no wake",
-/// `notes/history/torpedoes.md`); the value is a *guess* fitted to that.
-pub const ELECTRIC_TRACK: f32 = 0.2;
+/// Bubble track strength of every torpedo: the data gives all types the same bubble
+/// emitter (`notes/content/weapon-models.md`); a steam torpedo's thin white line is its
+/// surface strip on top ([`EffectsTracker::set_torpedo_classes`]). Observed in the original
+/// (`notes/observed/torpedo-camera.md`): the electric torpedo, which has only the bubbles,
+/// leaves a short, faint white streak, fainter than a steam torpedo's wake but visible
+/// (historically "no wake", `notes/history/torpedoes.md`); the value is a *guess* fitted to
+/// that.
+pub const BUBBLE_TRACK: f32 = 0.2;
 /// Below this depth a depth charge makes a low boil instead of a column (metres).
 /// *Guess* from period accounts of shallow and deep settings.
 pub const COLUMN_DEPTH: f64 = 40.0;
@@ -199,6 +207,11 @@ pub struct EffectsTracker {
     /// How much of each boat stands out of the sea, smoothed in time ([`Exposure`]; behind
     /// a lock: [`EffectsTracker::build`] takes `&self`).
     exposure: ExposureMemory,
+    /// Surface strips of the torpedo classes that leave one, by lower-case class name
+    /// ([`EffectsTracker::set_torpedo_classes`]).
+    strips: HashMap<String, WakeStrip>,
+    /// Torpedo launches of the last seconds, oldest first (`crate::launch`).
+    launches: Vec<crate::launch::Launch>,
 }
 
 /// A boat's exposed part, smoothed in time: a trough passing over a boat at periscope
@@ -243,7 +256,7 @@ struct SpentTrail {
     end: f64,
     position: DVec3,
     heading: f64,
-    visibility: f32,
+    kind: WakeKind,
     samples: VecDeque<(f64, DVec3, f64)>,
 }
 
@@ -353,13 +366,10 @@ pub fn steam_torpedo(class: &str) -> bool {
     class.to_ascii_lowercase().contains("g7a")
 }
 
-/// Bubble track strength of a torpedo class (steam visible, electric faint).
-fn torpedo_track(class: &str) -> f32 {
-    if steam_torpedo(class) {
-        1.0
-    } else {
-        ELECTRIC_TRACK
-    }
+/// Every torpedo class of `state`: the registered ones and those the boats carry (a class
+/// is registered at its first shot).
+pub fn torpedo_classes(state: &SimState) -> impl Iterator<Item = &UnitClass> {
+    state.classes.iter().chain(state.weapons.torpedo_kinds())
 }
 
 /// Compass heading → horizontal unit vector (mission frame `x` east, `z` south).
@@ -534,6 +544,36 @@ fn smooth_exposure(
 }
 
 impl EffectsTracker {
+    /// Takes the torpedo classes' surface strips from the data (`TorpedoParams`
+    /// `surface_wake`: the steam models' wake strip); call once with the scenario's
+    /// classes ([`torpedo_classes`]). Without it no torpedo lays a strip.
+    pub fn set_torpedo_classes<'a>(&mut self, classes: impl IntoIterator<Item = &'a UnitClass>) {
+        self.strips = classes
+            .into_iter()
+            .filter_map(|c| match &c.params {
+                ClassParams::Torpedo(p) => p.surface_wake.map(|w| {
+                    (
+                        c.name.to_ascii_lowercase(),
+                        WakeStrip {
+                            half_width: w.half_width as f32,
+                            time: w.time as f32,
+                        },
+                    )
+                }),
+                _ => None,
+            })
+            .collect();
+    }
+
+    /// The wake of a torpedo of class `class`: the bubble track, with the class's surface
+    /// strip if it has one.
+    fn torpedo_wake(&self, class: &str) -> WakeKind {
+        WakeKind::Bubbles {
+            visibility: BUBBLE_TRACK,
+            strip: self.strips.get(&class.to_ascii_lowercase()).copied(),
+        }
+    }
+
     /// Samples the trails from a snapshot (call with every published snapshot, or at least
     /// every [`TRAIL_INTERVAL`]); forgets units that are gone and old samples.
     pub fn observe(&mut self, snap: &Snapshot) {
@@ -595,11 +635,12 @@ impl EffectsTracker {
         for u in &snap.units {
             let spent = u.kind == UnitKind::Torpedo && (!u.alive || u.removed);
             if spent && let Some(samples) = self.trails.remove(&u.id).filter(|t| !t.is_empty()) {
+                let kind = self.torpedo_wake(&u.class);
                 self.spent.entry(u.id).or_insert(SpentTrail {
                     end: now,
                     position: u.position,
                     heading: u.heading,
-                    visibility: torpedo_track(&u.class),
+                    kind,
                     samples,
                 });
             }
@@ -630,10 +671,17 @@ impl EffectsTracker {
             if jumped {
                 trail.clear();
             }
-            if trail
-                .front()
-                .is_none_or(|(t, _, _)| now - t >= TRAIL_INTERVAL)
-            {
+            // Every TRAIL_INTERVAL, and more often while the unit turns (a hard-over boat,
+            // a torpedo's gyro turn), so the renderer's curve keeps the arc.
+            if trail.front().is_none_or(|(t, _, h)| {
+                now - t >= TRAIL_INTERVAL
+                    || (now - t >= TRAIL_TURN_MIN_INTERVAL
+                        && ((u.heading - h + std::f64::consts::PI)
+                            .rem_euclid(std::f64::consts::TAU)
+                            - std::f64::consts::PI)
+                            .abs()
+                            >= TRAIL_TURN_STEP)
+            }) {
                 trail.push_front((now, u.position, u.heading));
             }
             while trail
@@ -671,6 +719,7 @@ impl EffectsTracker {
 
     /// Starts the bursts of `events`.
     pub fn on_events(&mut self, events: &[SimEvent]) {
+        crate::launch::record(&mut self.launches, events);
         for e in events {
             let t = e.tick.seconds();
             match e.kind {
@@ -713,8 +762,10 @@ impl EffectsTracker {
                         }
                     }
                 }
-                SimEventKind::DepthChargeDetonated { position, .. } => {
-                    // At its depth under water, then the sea's answer above it.
+                SimEventKind::DepthChargeDetonated { position, .. }
+                | SimEventKind::MineDetonated { position, .. } => {
+                    // At its depth under water, then the sea's answer above it (a mine
+                    // goes off like a charge at its depth).
                     for b in depth_charge_bursts(-position.y) {
                         self.burst(b.kind, position, b.on_surface, t + b.delay, b.strength);
                     }
@@ -734,6 +785,11 @@ impl EffectsTracker {
                 _ => {}
             }
         }
+    }
+
+    /// The torpedo launches of the last seconds (`crate::launch`).
+    pub fn launches(&self) -> &[crate::launch::Launch] {
+        &self.launches
     }
 
     /// The effects of a frame.
@@ -852,9 +908,7 @@ impl EffectsTracker {
             match u.kind {
                 UnitKind::Torpedo if u.alive => {
                     wake(
-                        WakeKind::Bubbles {
-                            visibility: torpedo_track(&u.class),
-                        },
+                        self.torpedo_wake(&u.class),
                         pose.position,
                         2.0 * TORPEDO_HALF.x,
                         2.0 * TORPEDO_HALF.z,
@@ -1007,9 +1061,7 @@ impl EffectsTracker {
                     speed: 0.0,
                     beam: 2.0 * TORPEDO_HALF.x,
                     length: 2.0 * TORPEDO_HALF.z,
-                    kind: WakeKind::Bubbles {
-                        visibility: s.visibility,
-                    },
+                    kind: s.kind,
                 },
                 out.trails.len() - 1,
             ));
@@ -1171,6 +1223,55 @@ mod tests {
         }
     }
 
+    /// A steam class with the stock data's surface strip and an electric one without.
+    fn steam_and_electric() -> Vec<UnitClass> {
+        use opensh_sim::weapons::{SurfaceWake, TorpedoParams};
+        let class = |name: &str, surface_wake| UnitClass {
+            name: name.into(),
+            model: String::new(),
+            params: ClassParams::Torpedo(TorpedoParams {
+                surface_wake,
+                ..TorpedoParams::default()
+            }),
+        };
+        vec![
+            class(
+                "G7a_TI",
+                Some(SurfaceWake {
+                    half_width: 0.15,
+                    time: 5.0,
+                }),
+            ),
+            class("G7e_TII", None),
+        ]
+    }
+
+    #[test]
+    fn only_torpedo_classes_with_a_strip_in_the_data_lay_one() {
+        let mut t = EffectsTracker::default();
+        let steam = WakeKind::Bubbles {
+            visibility: BUBBLE_TRACK,
+            strip: Some(WakeStrip {
+                half_width: 0.15,
+                time: 5.0,
+            }),
+        };
+        let plain = WakeKind::Bubbles {
+            visibility: BUBBLE_TRACK,
+            strip: None,
+        };
+        // Before the classes are known: bubbles only.
+        assert_eq!(t.torpedo_wake("G7a_TI"), plain);
+        t.set_torpedo_classes(&steam_and_electric());
+        assert_eq!(t.torpedo_wake("g7a_ti"), steam);
+        assert_eq!(t.torpedo_wake("G7e_TII"), plain);
+        // A running steam torpedo's wake carries it.
+        let mut u = unit(0, UnitKind::Torpedo, 15.0, -3.0);
+        u.class = "G7a_TI".into();
+        let b = build(&t, std::slice::from_ref(&u), 0.0);
+        assert_eq!(b.wakes[0].0.kind, steam);
+    }
+
     fn snap(t: u64, units: Vec<UnitView>) -> Snapshot {
         Snapshot {
             tick: Tick(t),
@@ -1179,6 +1280,7 @@ mod tests {
             contacts: Vec::new(),
             depth_charges: Vec::new(),
             weather: None,
+            hazards: Default::default(),
         }
     }
 
@@ -1436,7 +1538,8 @@ mod tests {
         assert_eq!(
             kinds[3],
             WakeKind::Bubbles {
-                visibility: ELECTRIC_TRACK
+                visibility: BUBBLE_TRACK,
+                strip: None,
             }
         );
         // The ship smokes; nothing burns.
@@ -1487,6 +1590,27 @@ mod tests {
         // Samples at 0 and 5 s, newest first.
         let ages: Vec<f32> = trail.iter().map(|p| p.age).collect();
         assert_eq!(ages, [5.0, 10.0]);
+    }
+
+    #[test]
+    fn a_turning_unit_samples_its_trail_more_often() {
+        // A torpedo's gyro turn, 25°/s, seen every 0.25 s: a sample for every 6° of it, so
+        // the renderer's curve keeps the short arc; straight again, every 5 s.
+        let mut t = EffectsTracker::default();
+        let mut u = unit(0, UnitKind::Torpedo, 15.0, -3.0);
+        let mut times = 0;
+        for k in 0..12u64 {
+            u.heading = (25.0 * 0.25 * k as f64).to_radians();
+            t.observe(&snap(k * 5, vec![u.clone()]));
+            times += 1;
+        }
+        let turning = t.trails[&u.id].len();
+        assert!(turning >= times / 2, "{turning} samples in {times} looks");
+        for k in 12..72u64 {
+            t.observe(&snap(k * 5, vec![u.clone()]));
+        }
+        // 15 s straight on: three more.
+        assert_eq!(t.trails[&u.id].len(), turning + 3);
     }
 
     #[test]
@@ -1689,6 +1813,7 @@ mod tests {
     #[test]
     fn a_spent_torpedo_trail_fades_and_is_freed() {
         let mut t = EffectsTracker::default();
+        t.set_torpedo_classes(&steam_and_electric());
         let mut u = unit(3, UnitKind::Torpedo, 15.0, -3.0);
         u.class = "G7a_TI".into();
         for s in 0..=12u64 {
@@ -1704,7 +1829,16 @@ mod tests {
         let b = build(&t, std::slice::from_ref(&u), 20.0);
         assert_eq!(b.wakes.len(), 1);
         let (w, i) = b.wakes[0];
-        assert_eq!(w.kind, WakeKind::Bubbles { visibility: 1.0 });
+        assert_eq!(
+            w.kind,
+            WakeKind::Bubbles {
+                visibility: BUBBLE_TRACK,
+                strip: Some(WakeStrip {
+                    half_width: 0.15,
+                    time: 5.0
+                }),
+            }
+        );
         assert_eq!(w.speed, 0.0);
         assert!(
             b.trails[i].iter().all(|p| p.age >= 8.0),

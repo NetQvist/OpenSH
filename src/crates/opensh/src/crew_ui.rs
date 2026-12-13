@@ -384,6 +384,7 @@ mod tests {
             members: Vec::new(),
             ashore: 0,
             refusal: None,
+            away: Vec::new(),
         }
     }
 

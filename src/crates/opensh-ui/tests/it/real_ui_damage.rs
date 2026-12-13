@@ -76,6 +76,7 @@ fn model() -> HudModel {
         name: name.into(),
         efficiency: 1.0,
         crew: vec![1, 1],
+        ..CompartmentModel::default()
     };
     let d = |id: u8, level: u8, flooding: f32| DamageCompartmentModel {
         id,

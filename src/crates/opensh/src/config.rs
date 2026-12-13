@@ -161,6 +161,13 @@ pub fn to_text(s: &Settings) -> String {
         out += "\n[Spotting]\n";
         out += &defaults.concat();
     }
+    // Academy certificates: `<profile>=<per course grade:score or ->`.
+    if !s.academy.0.is_empty() {
+        out += "\n[Academy]\n";
+        for (name, c) in &s.academy.0 {
+            out += &format!("{name}={}\n", c.to_value());
+        }
+    }
     out
 }
 
@@ -243,6 +250,17 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
             s.profile.names.push(s.profile.name.clone());
         }
     }
+    if let Some(a) = ini.section("Academy") {
+        for (name, v) in a.pairs() {
+            let name = name.trim();
+            if !name.is_empty() {
+                s.academy.0.insert(
+                    name.to_string(),
+                    opensh_ui::screens::academy::Certificate::from_value(v),
+                );
+            }
+        }
+    }
     for k in SpottedKind::ALL {
         if let Some(v) = ini.get("Spotting", kind_key(k)).map(str::trim) {
             let c = SpottingChoice::ALL
@@ -287,6 +305,22 @@ mod tests {
         assert_eq!(back.spotting, s.spotting);
         let odd = from_text(b"[Spotting]\nWarship=sideways\n", back.clone());
         assert_eq!(odd.spotting.get(SpottedKind::Warship), None);
+    }
+
+    #[test]
+    fn academy_certificates_round_trip() {
+        use opensh_ui::screens::academy::{ExamResult, Grade};
+        let mut s = Settings::default();
+        assert!(!to_text(&s).contains("[Academy]"));
+        let r = ExamResult {
+            grade: Grade::Average,
+            score: 420.0,
+        };
+        s.academy.record("Player Two", 2, r);
+        let back = from_text(to_text(&s).as_bytes(), Settings::default());
+        assert_eq!(back.academy, s.academy);
+        assert_eq!(back.academy.of("Player Two").0[2], Some(r));
+        assert_eq!(back.academy.of("Nobody").0, [None; 5]);
     }
 
     #[test]

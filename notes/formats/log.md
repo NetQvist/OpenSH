@@ -5,7 +5,7 @@
 | **Status** | Confirmed (every file parsed); Likely for the role (museum info panel, matching the museum observed in the owner's screenshots of the original, 2026-12-11, `notes/observed/museum.md`) |
 | **Provenance** | All 1195 `.log` files of stock/OAE/GWX read as bytes and parsed with the shared INI dialect (`cfg.md`); structure/statistics only - text content is not copied. Role from the file placement next to unit files and from the museum description in `notes/observed/museum.md` and `notes/manual/game-modes-and-menus.md`. |
 | **Files** | stock 150 / OAE 257 / GWX 788. By folder: `Sea` 98/185/517, `Air` 26/30/194, `Submarine` 16/37/62, `NavalAcademy` 10/5/15 (stock 150 = 140 museum + 10 academy). No `Land` logs. |
-| **OpenSH parser** | not yet (shared `opensh-formats::ini`; value text needs `\|` splitting) |
+| **OpenSH parser** | `opensh-ui::screens::museum::museum_text` (the museum's Info: `[MUSEUM] Text`, lenient about a value continued on the next line, cp1252) and `info_text` (language file, else English); `opensh-sim::data` reads the boats' dive time; the academy manual logs: `opensh-ui::screens::academy::manual_pages` |
 
 ## Two kinds of .log
 ### 1. Museum info: `<Unit>/<Base>_<lang>.log`

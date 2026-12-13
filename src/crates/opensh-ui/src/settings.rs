@@ -190,6 +190,8 @@ pub struct Settings {
     pub profile: Profile,
     /// The contact dialog's default answers ("Set as default action").
     pub spotting: SpottingDefaults,
+    /// The academy certificates by profile.
+    pub academy: crate::screens::academy::AcademyRecords,
 }
 
 /// The contact dialog's default answer per kind (`None`: ask;

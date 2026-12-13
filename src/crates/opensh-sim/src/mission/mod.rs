@@ -185,11 +185,18 @@ pub fn load_mission_with(
             .iter()
             .map(|c| class_displacement(vfs, catalog, &c.name))
             .collect();
+        script.class_renown = scenario
+            .state
+            .classes
+            .iter()
+            .map(|c| class_cfg_number(vfs, catalog, &c.name, "RenownAwarded").unwrap_or(0.0))
+            .collect();
     }
     let (guns, air) = catalog.combat_libraries(vfs);
     scenario.state.guns.library = Some(guns);
     scenario.state.air.library = Some(air);
     finish_scenario(vfs, &mut scenario.state, date, crew_rating);
+    crate::hazards::add_mission_fields(&mut scenario.state, &bytes, i64::from(date));
     let r = &scenario.report;
     tracing::info!(
         path,
@@ -205,12 +212,18 @@ pub fn load_mission_with(
 /// The cfg `Displacement` (tons) of a unit class, as the career counts it; `None` if the
 /// class file or the key is missing.
 pub fn class_displacement(vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> Option<f64> {
+    class_cfg_number(vfs, catalog, class, "Displacement").filter(|t| *t > 0.0)
+}
+
+/// A number of a unit class's cfg `[Unit]` section (`Displacement`, `RenownAwarded`);
+/// `None` if the class file or the key is missing or not a finite number.
+pub fn class_cfg_number(vfs: &Vfs, catalog: &UnitCatalog, class: &str, key: &str) -> Option<f64> {
     let entry = catalog.find(class)?;
     let bytes = vfs.read(&entry.cfg).ok()?;
     let ini = opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
-    ini.get("Unit", "Displacement")
+    ini.get("Unit", key)
         .and_then(|v| v.trim().replace(',', ".").parse::<f64>().ok())
-        .filter(|t| t.is_finite() && *t > 0.0)
+        .filter(|t| t.is_finite())
 }
 
 /// The loading steps after spawning, shared by every scenario: the realism switches of
@@ -230,6 +243,7 @@ pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: 
     crate::air::equip(vfs, state, date);
     crate::fire::equip(vfs, state);
     crate::damage::keel::equip(vfs, state);
+    crate::hazards::equip(vfs, state);
     if let Err(e) = crate::crew::load_player_crew(vfs, state, crew_rating) {
         tracing::warn!(error = %e, "player crew not loaded; the boat sails without a crew");
     }

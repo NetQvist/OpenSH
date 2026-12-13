@@ -143,6 +143,30 @@ from the observed crew screens. Confidence: counts Confirmed from the bytes; the
 reading Likely (agrees with the four observed boats). What is compared with the intervals stays inferred
 (OpenSH: `QualEffect` for a man holding the compartment's qualification, else 1).
 
+### The crew page's figure sheet (2026-12-13)
+`Menu/Data/PetSea01.tga` (stock; 256 × 64, read as an image with `opensh-inspect tga`): 13
+cells of 16 × 40 px in a row, the rest transparent. Cells 0–3: a man in a light jacket with
+a peaked cap, the same with a light outline, a man in grey with a side cap, the same
+outlined; 4–7 the same four with a red outline; 8–11 the same four all red; 12 a dark
+silhouette. Our reading (Likely): 0 officer, 2 sailor, +1 the man under the pointer, +4
+wounded, +8 dead, 12 the empty place (the observed crew screens show empty places as dark
+silhouettes, `notes/observed/crew-screen.md`). The bitmap arrays' `Value` picks the cell.
+Strings for the page's orders (`en_menu.txt`, Confirmed as text): 400 "Bury dead crew?",
+405 "Cannot bury crew while submerged!", 407 "Move crew to rest?", 409 / 410 the repair team
+refusing dead / wounded men, 1952 "Drag it over a free slot, or double click on it."
+(career pages). The layout has no button for burial: what asks the question is not in the
+data.
+
+The crew page's boxes the engine sizes (layout file, read 2026-12-13, the same in the three
+sets): the flak (string 255) and deck casing (254) frames are `bb00` items 0 px wide and 52
+high at their icons' left edge, their bars parked at `-100` with zero size; the stern
+torpedo room's (253) frame is 0 px wide and 103 high below the page, its title, icon and bar
+at the page's bottom; two 32x40 portrait seats (`off_sh`) are parked off the page (one is
+the radio room's, which has no leader). The layout's lower row (electric 133 px, diesel 133,
+stern quarters 184, command room from x 514) is the arrangement without a stern torpedo
+room. The frames are 2x2 black texels at alpha 0x7F with `Display=0`, shown as dark boxes
+(observed).
+
 **Compartment numbering (one numbering for rosters, `[SUBMARINEn]` and `[FATIGUE_COEF]`).**
 Ids: 0 bridge (tower watch), 1 radio/sonar, 2 command room, 3 diesel engines, 4 electric engines,
 5 bow torpedo room, 6 bow quarters, 7 stern quarters, 8 stern torpedo room, 9 deck gun, 10 flak,
@@ -176,6 +200,17 @@ position (0-12 officers, 13-16 bridge, 17-19 deck gun, 20-23 flak, 28-29 radio, 
 diesel, 53-66 bow torpedo/electric, 67-98 quarters, 99-120 stern torpedo; Likely), not a
 compartment. `Index` is non-zero only for officers: 5 (bridge), 3, 13, 8 (command room), 4
 (one file): Likely the officer's post (watch officer, and the three command-room posts).
+OpenSH reads 3 / 13 / 8 as CE / NO / WP in that (file) order (guess). The owner's
+screenshots (2026-12-13, `notes/observed/crew-screen.md`) show what a post means: an officer
+moved away greys out his bottom-bar portrait and his orders are refused (strings 4970-4975:
+"No officer at helms station!", "No officer at charts!", "No weapon officer at station!",
+"No radioman at station!", "No crew at sound station!", "No watch officer on bridge!").
+
+The bridge officer's bonus at the guns (the owner, 2026-12-13): fitted to the observed bars
+against the `[COMPARTMENT]` rows, the deck stations gain 0.84 of the officer's effect there
+(flak 0.84 of 1.1, casing 1.67 of 4.65, bridge 2.0 of 7.3); nothing in `Basic.cfg` or the
+crew files names such a factor (searched: no officer, leader or bonus key besides
+`AcademyBonus`), so the 0.84 stays a fit.
 
 Game messages bearing on crew rules (menu strings, Confirmed as text): nobody on the bridge or
 guns when submerged; bridge and guns cannot be manned together; guns cannot be manned in rough

@@ -48,3 +48,83 @@ XXI 6 / 24 / 34.
 - Flak places follow the boat's fit (1 in a VIIB of 1939, 2 in an IXC of 1943); the IIA and XXI
   show the flak icon without a box.
 - Small Roman type variants (VIIC vs VIIB, IXB vs IXC, IID vs IIA) were not observed and may differ.
+
+## Type VIIC crew page at sea (an agent playing the original stock game)
+One screenshot of the F7 crew and damage page of a Type VIIC (stock, 1024×768), observed by
+an agent playing the original stock game; counted from the image (2026-12-13).
+
+- Top row: the damage-control team box (title, bar, a leader seat and 10 small places, all
+  empty) over a dark panel with "assigned to" and the boat silhouette on a white ground; the
+  flak box (icon, title, bar, one small place, 40 px wide); the bridge (leader portrait and
+  four small places, one man with a star badge); the deck casing (icon, title, bar, three
+  small places, 80 px wide). The flak and casing places stand 20 px apart, the first 8 px
+  from the box's left edge; both boxes 52 px high under their bars.
+- Bars: bridge full; the empty flak box's bar about three-quarters, the empty casing's about
+  a third; the empty electric engines' and stern quarters' bars empty.
+- Lower row, stern to bow: stern torpedo, electric engines, diesel engines, stern quarters
+  in four equal boxes (about 112 px) from the left edge to the command room, then command
+  room (CE, NO, WP portraits and three places), sonar/radio, bow quarters, bow torpedo
+  (taller boxes, three rows). Each box a dark translucent panel.
+- Not shown at sea: the crew count table (`TOTAL CREW`, `Min Max Crt`). Below the row two
+  dark panels; the right one with six small icons.
+
+(our note) The layout file parks the flak, deck casing and stern torpedo boxes at zero width
+(their bars at zero size): the engine sizes them per boat, as the layout's largest
+arrangement suggested (Interpretation above).
+
+## The owner's answers (the owner, 2026-12-13)
+- **Gun crews:** each station's efficiency has a "None" state (no crew or too few). The
+  first estimate (two men for the deck gun) is superseded by the officer's bonus below.
+- **Damage-control team:** the Type VIIC screenshot above is the reference: a leader seat
+  and 10 places (11).
+- **Burying the dead:** possible at sea, surfaced only. The crew page asks "Bury dead crew?"
+  (string 400) as a confirmation; submerged it refuses "Cannot bury crew while submerged!"
+  (405). Unburied dead keep their places until port.
+
+## The top stations: double click, the officer's bonus (the owner, 2026-12-13)
+Screenshots of a stock Type VIIC at the surface (keel depth 5 m, 0 kts; our note: about the
+VIIC's surfaced draught, so not evidence that the page mans the deck stations dived), three
+taken seconds apart, the owner double-clicking the top titles:
+- Before: the deck casing manned (three: the man with the gun badge and two more), the
+  bridge only its officer (star), the flak empty.
+- Double click on "bridge" (the title turns orange under the pointer): the bridge fills
+  every place, officer and four men (one with the star badge), from the bow quarters; the
+  casing's three go to the bow quarters. The panel below the compartment row shows the
+  title and its description in two parts: "bridge", a blank line, "When surfaced, the
+  watch crew represents the u-boats eyes. ..." (string 180; strings 180-191 are the twelve
+  descriptions in the titles' order 245-256).
+- Double click on "flak": one man to the flak's single place; the bridge's four men to the
+  bow quarters (the officer stays); the casing stays empty. The panel shows "flak" and
+  string 190.
+- Bars (measured on the screenshots as a share of the bar): casing full 1.0, empty 0.36;
+  bridge with only its officer 0.27, full 1.0; flak empty 0.76, one man 1.0.
+- **The officer's bonus** (the owner, 2026-12-13): the bridge officer (the star seat) gives a
+  bonus to all three top stations, flak, bridge and deck casing; that is why the empty flak
+  shows about three-quarters and the empty casing a stub. **Confirmed in play** (the owner,
+  2026-12-13): the bridge officer plus one man of the deck gun's own works the gun; the
+  officer alone (the flak empty, its bar about three-quarters) does not make the flak
+  fireable; a gun needs at least one man at its own places.
+- (our note) Fitted against the data's thresholds (`[COMPARTMENT]`, one place 0.5/0.7/1.1,
+  three 1.6/2.3/4.65, five 2.7/3.5/7.3): the bars give effects 0.84 (flak), 1.67 (casing)
+  and 2.0 (the officer on the bridge): the officer's own effect, 2 (a `QualEffect` of 2),
+  counts in full on the bridge and at 0.84 of 1 (flak) and of 2 (casing) at the guns. With
+  it one sailor passes the casing's 1.6 (0.84 x 2 + 1 = 2.7); without the officer one sailor
+  (1.0) does not, two do; one sailor passes the flak's 0.5 without him. Which factor makes
+  0.84 is not in the data (Unknown).
+
+## Officers off their posts (the owner, 2026-12-13, screenshots)
+- The CE, NO and WP moved from their command-room posts (CE to the diesel engines, NO to the
+  bow quarters, WP to the bow torpedo room: each shown in that box's leader seat); their
+  post seats show empty silhouettes.
+- The bottom bar's six officer portraits (CE, NO, WP, sonar, radio, watch officer): the
+  three moved officers' portraits turn to dark silhouettes (the layout's first button
+  picture, `OfficerB`, a silhouette: the disabled state); sonar, radio and watch stay.
+- A speed order is refused: the message log shows "No officer at helms station!" (string
+  4970, no speaker; the newest line orange, the older white) and the telegraph stays at
+  0 kts. Sibling strings: 4971 "No officer at charts!", 4972 "No weapon officer at
+  station!", 4973 "No radioman at station!", 4974 "No crew at sound station!", 4975 "No
+  watch officer on bridge!" (GWX's 4970: "The required station is unmanned!").
+- The log also shows "WE: Gun loading!" (658), "WE: Not enough crew on Forward Deck room,
+  sir!" (647 with 645 "Forward Deck"; the casing empty) and "WE: Flak Gun not active, sir!"
+  (655 with 646 "Flak Gun"; the flak empty). **Confirmed in play** (the owner, 2026-12-13):
+  fire orders to a gun without its crew are refused with these lines and nothing fires.

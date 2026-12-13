@@ -298,6 +298,8 @@ pub struct AttackOutcome {
     pub commands: Vec<Command>,
     /// A line for the event log.
     pub message: Option<String>,
+    /// More lines for the event log after `message`, in order.
+    pub more: Vec<String>,
     /// The contact a lock was requested on.
     pub locked: Option<UnitId>,
 }
@@ -516,12 +518,33 @@ impl AttackUi {
                 }
             }
             AttackAction::TubeDoor(open) => {
-                let n = tdc.map_or(fire.tube, |t| t.tdc.tube) + 1;
-                out.message = Some(if open {
-                    format!("WE: Opening tube {n}!")
-                } else {
-                    format!("WE: Closing tube {n}!")
-                });
+                // Every tube of the salvo selection at once, each with its line (the owner,
+                // 2026-12-13, screenshots); the doors move in the simulation
+                // (`weapons::DOOR_SECONDS`) and the model's doors follow them. Below the
+                // launch depth the simulation refuses an opening and says so itself.
+                let selected = tdc.map_or(fire.tube, |t| t.tdc.tube);
+                let tubes = door_tubes(tdc.map(|t| (t.tdc.salvo, t.tdc.salvo_tubes)), selected);
+                let limit = player.depths.torpedo_launch;
+                let refused = open && limit > 0.0 && player.keel_depth > limit;
+                let mut lines = Vec::new();
+                for tube in tubes
+                    .into_iter()
+                    .filter(|&t| player.tubes.is_empty() || usize::from(t) < player.tubes.len())
+                {
+                    out.commands.push(Command::Weapons(
+                        opensh_sim::weapons::WeaponsCommand::TubeDoor { tube, open },
+                    ));
+                    let n = tube + 1;
+                    lines.push(if open {
+                        format!("WE: Opening tube {n}!")
+                    } else {
+                        format!("WE: Closing tube {n}!")
+                    });
+                }
+                if !refused && !lines.is_empty() {
+                    out.message = Some(lines.remove(0));
+                    out.more = lines;
+                }
             }
             AttackAction::WeaponsScreen(show) => {
                 self.weapons_screen = show.unwrap_or(!self.weapons_screen);
@@ -1154,6 +1177,16 @@ pub fn draw_panel(
     wr.buttons
 }
 
+/// The tubes a door order (`Q` / `W`) works: every tube of the salvo selection in tube
+/// order when salvo mode is on with tubes picked (`salvo`: the TDC's switch and mask), else
+/// the selected tube.
+fn door_tubes(salvo: Option<(bool, u16)>, selected: u8) -> Vec<u8> {
+    match salvo {
+        Some((true, mask)) if mask != 0 => (0..16).filter(|t| mask & (1 << t) != 0).collect(),
+        _ => vec![selected],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1195,6 +1228,64 @@ mod tests {
             }),
             torpedo_speed: Some(20.0),
         }
+    }
+
+    #[test]
+    fn a_door_order_works_every_tube_of_the_salvo() {
+        use opensh_sim::weapons::WeaponsCommand;
+        let doors = |out: &AttackOutcome| -> Vec<(u8, bool)> {
+            out.commands
+                .iter()
+                .filter_map(|c| match c {
+                    Command::Weapons(WeaponsCommand::TubeDoor { tube, open }) => {
+                        Some((*tube, *open))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut v = view();
+        v.tdc.tube = 2;
+        // One tube: the selected one.
+        let snap = snapshot(Some(v));
+        let ctx = AttackContext {
+            snap: &snap,
+            view_bearing: 0.0,
+            pick: TargetPick::Crosshair(None),
+        };
+        let mut fire = FireControl::default();
+        let out = AttackUi::default().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
+        assert_eq!(doors(&out), [(2, true)]);
+        assert_eq!(out.message.as_deref(), Some("WE: Opening tube 3!"));
+        // The 4-tube salvo I–IV: all four at once, a line each in tube order.
+        v.tdc.salvo = true;
+        v.tdc.salvo_tubes = 0b1111;
+        let snap = snapshot(Some(v));
+        let ctx = AttackContext { snap: &snap, ..ctx };
+        let out = AttackUi::default().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
+        assert_eq!(doors(&out), [(0, true), (1, true), (2, true), (3, true)]);
+        assert_eq!(out.message.as_deref(), Some("WE: Opening tube 1!"));
+        assert_eq!(
+            out.more,
+            [
+                "WE: Opening tube 2!",
+                "WE: Opening tube 3!",
+                "WE: Opening tube 4!"
+            ]
+        );
+        let out = AttackUi::default().apply(AttackAction::TubeDoor(false), &ctx, &mut fire);
+        assert_eq!(doors(&out).len(), 4);
+        assert_eq!(out.message.as_deref(), Some("WE: Closing tube 1!"));
+        // Below the launch depth: the orders go (the simulation refuses and reports), no
+        // "Opening" lines.
+        let mut deep = snap.clone();
+        let p = deep.player.as_mut().unwrap();
+        p.depths.torpedo_launch = 20.0;
+        p.keel_depth = 21.0;
+        let ctx = AttackContext { snap: &deep, ..ctx };
+        let out = AttackUi::default().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
+        assert_eq!(doors(&out).len(), 4);
+        assert!(out.message.is_none() && out.more.is_empty());
     }
 
     #[test]

@@ -25,6 +25,9 @@ pub struct Snapshot {
     /// The weather (`weather`; `None` when the scenario sets none): what the picture,
     /// the sound and the reports follow.
     pub weather: Option<crate::weather::WeatherView>,
+    /// Mines and net panels near the player's boat, lifeboats and men in the water
+    /// (`hazards`).
+    pub hazards: crate::hazards::HazardView,
 }
 
 /// One unit's pose and status.
@@ -84,6 +87,16 @@ pub struct UnitView {
     /// raised; `sensors::periscope::Scope::index` order; 0 without periscopes): the model's
     /// masts rise with it.
     pub periscopes: [f64; 2],
+    /// Rudder angle (radians, + = starboard; `physics::Helm::rudder`): the model's rudders
+    /// turn with it.
+    pub rudder: f64,
+    /// Diving planes `[bow, stern]` (radians, + = rise; `PhysicsState::planes`).
+    pub planes: [f64; 2],
+    /// Bow planes rigged out, 0 folded ..= 1 out (`PhysicsState::bow_planes_out`).
+    pub bow_planes_out: f64,
+    /// How far each torpedo tube's outer door is open, 0 shut ..= 1 open, in tube order
+    /// (`weapons::WeaponsState::doors`; empty without tubes): the model's doors follow it.
+    pub tube_doors: Vec<f32>,
 }
 
 impl Default for UnitView {
@@ -114,6 +127,10 @@ impl Default for UnitView {
             fires: Vec::new(),
             burning_oil: Vec::new(),
             periscopes: [0.0; 2],
+            rudder: 0.0,
+            planes: [0.0; 2],
+            bow_planes_out: 0.0,
+            tube_doors: Vec::new(),
         }
     }
 }
@@ -181,6 +198,20 @@ pub struct PlayerView {
     pub periscopes: [sensors::periscope::PeriscopeView; 2],
     /// The diesels run on the snorkel (submerged, head valve open; charging the battery).
     pub snorkelling: bool,
+    /// The diesels drive the boat (surfaced, the first seconds of an ordinary dive, or on
+    /// the snorkel; `PhysicsState::diesels_running`); false: the electric motors (or a
+    /// ship).
+    pub on_diesels: bool,
+    /// Propeller revolutions now as a share of the driving plant's rated revolutions,
+    /// 0..1 (the engine throttle's magnitude; for the engine sounds).
+    pub shaft_share: f64,
+    /// Rated revolutions per minute of the plant driving now (`.sim` `eng_rpm` of the
+    /// diesels, or `E_propulsion.eng_rpm` of the motors; 0 where the data has none).
+    /// Shaft revolutions now: `shaft_share × rated_rpm`.
+    pub rated_rpm: f64,
+    /// Keel depth (m) at which the whole hull, conning tower included, is under: the
+    /// surfaced keel depth plus the tower's height (0 for a ship).
+    pub hull_under_depth: f64,
     /// The pumps are discharging water overboard (noisy).
     pub pumping: bool,
     /// Radiated noise for the noise meter: √(noise relative to a ship at the reference
@@ -243,6 +274,10 @@ impl Default for PlayerView {
             snorkel_ordered: false,
             periscopes: Default::default(),
             snorkelling: false,
+            on_diesels: false,
+            shaft_share: 0.0,
+            rated_rpm: 0.0,
+            hull_under_depth: 0.0,
             pumping: false,
             noise: 0.0,
             sound_contacts: Vec::new(),
@@ -313,6 +348,10 @@ impl Snapshot {
                             .mast(id, s)
                             .map_or(0.0, |m| m.extension)
                     }),
+                    rudder: state.physics.helm(id).rudder,
+                    planes: state.physics.planes(id),
+                    bow_planes_out: state.physics.bow_planes_out(id),
+                    tube_doors: state.weapons.doors(id),
                 }
             })
             .collect();
@@ -323,6 +362,20 @@ impl Snapshot {
                 ClassParams::Submarine(p) => (p.depths, p.ship.max_speed(), p.electric.max_speed),
                 ClassParams::Ship(p) => (NO_DEPTHS, p.max_speed(), 0.0),
                 ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => (NO_DEPTHS, 0.0, 0.0),
+            };
+            let on_diesels = state.physics.diesels_running(id);
+            // The plant driving now: its rated revolutions; the hull's top under at.
+            let (rated_rpm, hull_under_depth) = match &state.class_of(id).params {
+                ClassParams::Submarine(p) => (
+                    if on_diesels {
+                        p.ship.propulsion.rpm
+                    } else {
+                        p.electric.rpm
+                    },
+                    p.depths.datum() + p.tower_height(),
+                ),
+                ClassParams::Ship(p) => (p.propulsion.rpm, 0.0),
+                ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => (0.0, 0.0),
             };
             PlayerView {
                 id,
@@ -353,6 +406,10 @@ impl Snapshot {
                 snorkel_ordered: state.physics.snorkel_ordered(id),
                 periscopes: sensors::periscope::views(state, id),
                 snorkelling: state.physics.snorkelling(id),
+                on_diesels,
+                shaft_share: state.physics.throttle(id).abs().min(1.0),
+                rated_rpm: rated_rpm.max(0.0),
+                hull_under_depth,
                 pumping: state.physics.pumping(id) || state.damage.pumping(id),
                 noise: player_noise(state, id),
                 sound_contacts: sensors::acoustic::sound_contacts(state, id),
@@ -382,6 +439,7 @@ impl Snapshot {
                 .weather
                 .as_ref()
                 .map(|w| w.view(state.sea.sea_state())),
+            hazards: crate::hazards::HazardView::capture(state),
         }
     }
 }

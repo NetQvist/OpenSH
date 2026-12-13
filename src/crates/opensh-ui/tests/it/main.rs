@@ -6,8 +6,10 @@
 mod common;
 mod gpu_ui;
 mod real_ui;
+mod real_ui_crew;
 mod real_ui_damage;
 mod real_ui_flow;
 mod real_ui_gpu;
 mod real_ui_hud;
+mod real_ui_modes;
 mod real_ui_weapons;

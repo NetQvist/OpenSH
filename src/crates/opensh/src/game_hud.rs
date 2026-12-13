@@ -186,10 +186,33 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
+/// The crew compartment a crew page box name stands for (`compartment_key` reversed).
+pub fn compartment_named(
+    m: &crate::messages::Messages,
+    name: &str,
+) -> Option<opensh_sim::crew::Compartment> {
+    opensh_sim::crew::Compartment::ALL.into_iter().find(|&c| {
+        compartment_key(m, c)
+            .trim()
+            .eq_ignore_ascii_case(name.trim())
+    })
+}
+
+/// A crew page box's green bar: the effect against the box's need
+/// (`CompartmentView::bar`), the bridge officer's share included, also when the station
+/// does not work (the owner, 2026-12-13, screenshots: the empty flak's bar about 3/4
+/// green, the empty casing's a stub; the bar rule is still being investigated).
+pub fn crew_bar(v: &opensh_sim::crew::CompartmentView) -> f32 {
+    v.bar.clamp(0.0, 1.0) as f32
+}
+
 /// The crew page's model from the crew model (`None` without one): compartments with
-/// their efficiency and one figure per man (the figure by grade, *our choice*), hull
-/// integrity, the boat line and the date.
+/// their efficiency, places and one figure per man (officer or sailor, wounded or dead:
+/// `opensh_ui::hud::crew_look`; the dead keep their place until buried), hull integrity,
+/// the boat line and the date.
 fn crew_model(c: &HudContext<'_>, p: &opensh_sim::snapshot::PlayerView) -> Option<CrewModel> {
+    use opensh_sim::crew::{CrewType, Health};
+    use opensh_ui::hud::{LOOK_SAILOR, crew_look};
     let crew = p.crew.as_ref()?;
     let m = c.log.messages();
     let boat = c.snapshot.units.get(p.id.index());
@@ -209,16 +232,31 @@ fn crew_model(c: &HudContext<'_>, p: &opensh_sim::snapshot::PlayerView) -> Optio
             .iter()
             .map(|v| CompartmentModel {
                 name: compartment_key(m, v.compartment),
-                efficiency: v.efficiency.clamp(0.0, 1.0) as f32,
+                efficiency: crew_bar(v),
                 crew: v
+                    .crew
+                    .iter()
+                    .map(|&i| {
+                        crew.members.get(usize::from(i)).map_or(LOOK_SAILOR, |mm| {
+                            crew_look(
+                                mm.crew_type == CrewType::Officer,
+                                mm.health == Health::Wounded,
+                                mm.health == Health::Dead,
+                            )
+                        })
+                    })
+                    .collect(),
+                members: v.crew.clone(),
+                dead: v
                     .crew
                     .iter()
                     .map(|&i| {
                         crew.members
                             .get(usize::from(i))
-                            .map_or(0, |mm| usize::from(mm.grade).min(12))
+                            .is_some_and(|mm| mm.health == Health::Dead)
                     })
                     .collect(),
+                capacity: v.capacity as usize,
             })
             .collect(),
     })
@@ -261,6 +299,7 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
             .into_iter()
             .filter(|&s| !station_available(s, c.snapshot.player.as_ref()))
             .collect(),
+        officers_away: officers_away(c.snapshot.player.as_ref()),
         ..HudModel::default()
     };
     // The gun pages: the station's shells and counts; the flak gun's position names the
@@ -291,6 +330,14 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
         if gs == opensh_sim::guns::GunStation::Flak {
             m.title = c.view.flak().map(|f| f.seat.title());
         }
+    }
+    // The ship camera's own title (SHIP CAMERA) over the free camera's station title.
+    if let Some(t) = c
+        .view
+        .title_string()
+        .filter(|_| c.view.mode == ViewMode::Ship)
+    {
+        m.title = Some(t);
     }
     // The optic's aim for the UZO's bearing strip (relative to the bow; our reading: the
     // observed boat headed north, so true and relative bearings were the same).
@@ -334,6 +381,15 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     m.depth = p.keel_depth as f32;
     m.ordered_depth = p.ordered_depth as f32;
     m.periscope_depth = crate::session::periscope_depth(p) as f32;
+    // At a periscope: the height scale's marker and the cover (`eyepiece`).
+    if matches!(c.station, Station::AttackPeriscope | Station::ObsPeriscope) {
+        let v = &p.periscopes[station_scope(c.station).index()];
+        m.periscope_depth = crate::eyepiece::scale_mark(p.keel_depth, v.head_height) as f32;
+        m.periscope_cover = Some(crate::eyepiece::cover_open(
+            v.extension * v.travel,
+            v.working,
+        ));
+    }
     m.crush_depth = p.crush_depth.map(|d| d as f32);
     m.battery = (p.max_speed_submerged > 0.0).then_some(p.battery as f32);
     if let Some(s) = &p.supplies {
@@ -602,6 +658,9 @@ pub enum GameOp {
     TogglePause,
     /// Raise or lower the periscope.
     TogglePeriscope,
+    /// The periscope lever held up (1), down (-1) or let go (0): raise or lower the
+    /// station's periscope while held, stop it where it is when let go.
+    PeriscopeLever(i8),
     /// The navigator returns to the plotted course.
     ReturnToCourse,
     /// The navigator reports the water under the keel.
@@ -622,6 +681,24 @@ pub enum HudOp {
     Order(Action),
     /// The game's own.
     Game(GameOp),
+}
+
+/// The officers off their posts (the bottom bar's portraits disabled; the owner,
+/// 2026-12-13, screenshot: CE, NO and WP moved off the command room).
+fn officers_away(player: Option<&PlayerView>) -> Vec<Officer> {
+    use opensh_sim::crew::Post;
+    let Some(crew) = player.and_then(|p| p.crew.as_ref()) else {
+        return Vec::new();
+    };
+    crew.away
+        .iter()
+        .map(|p| match p {
+            Post::Watch => Officer::Watch,
+            Post::Helm => Officer::ChiefEngineer,
+            Post::Navigation => Officer::Navigator,
+            Post::Weapons => Officer::Weapons,
+        })
+        .collect()
 }
 
 /// An officer order without a command of its own in the HUD, by layout name (without
@@ -672,7 +749,8 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
         HudCommand::Rudder(deg) => order(Action::Rudder(f64::from(*deg))),
         HudCommand::Depth(m) => order(Action::Depth(f64::from(*m))),
         // The simulation has no ballast blowing yet: surface (`documentation/ui.md`).
-        HudCommand::Surface | HudCommand::EmergencySurface => order(Action::Surface),
+        HudCommand::Surface => order(Action::Surface),
+        HudCommand::EmergencySurface => order(Action::BlowBallast),
         HudCommand::PeriscopeDepth => order(Action::PeriscopeDepth),
         HudCommand::CrashDive => order(Action::CrashDive),
         HudCommand::SilentRunning(on) => order(Action::SilentRunning(Some(*on))),
@@ -689,6 +767,7 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
         HudCommand::Fire => order(Action::Fire(FireSpec::default())),
         HudCommand::ToggleLock => attack(AttackAction::ToggleLock),
         HudCommand::TogglePeriscope => game(GameOp::TogglePeriscope),
+        HudCommand::PeriscopeLever(d) => game(GameOp::PeriscopeLever(*d)),
         HudCommand::ToggleRecognitionManual => attack(AttackAction::BookToggle),
         HudCommand::NotepadAccept => attack(AttackAction::Send),
         HudCommand::NotepadReject => attack(AttackAction::Reset),
@@ -926,7 +1005,7 @@ pub fn station_of_view(view: &View, chosen: Station) -> Station {
         ViewMode::DeckGun => Station::DeckGun,
         ViewMode::Flak => Station::FlakGun,
         ViewMode::External => Station::CommandRoom,
-        ViewMode::Free => Station::FreeCamera,
+        ViewMode::Free | ViewMode::Ship => Station::FreeCamera,
     }
 }
 
@@ -1109,6 +1188,8 @@ pub struct GameHud {
     commands: Vec<UiCommand>,
     /// The event camera's window and icons over the HUD ([`Self::set_event_cam`]).
     event_cam: Option<EventCamHud>,
+    /// The periscope eyepiece's bubbles and lens water (set each frame by the game).
+    pub eyepiece: crate::eyepiece::Eyepiece,
 }
 
 /// The event camera as the HUD shows it ([`GameHud::set_event_cam`]).
@@ -1137,7 +1218,55 @@ impl GameHud {
             under: None,
             commands: Vec::new(),
             event_cam: None,
+            eyepiece: Default::default(),
         })
+    }
+
+    /// The textures not loaded yet that the HUD shows at `stations`: the pages' bitmaps
+    /// and font atlases, the damage sprites of boat type `boat_type` ([`boat_type`]), the
+    /// event camera's window and torpedo icons. Decode them anywhere
+    /// ([`opensh_ui::assets::decode_textures`], a worker thread behind the loading screen)
+    /// and hand them to [`Self::finish_preload`] (`documentation/ui.md`, "Preloading"). A
+    /// HUD kept from an earlier mission has most of them already.
+    pub fn preload_paths(&self, stations: &[Station], boat_type: usize) -> Vec<String> {
+        let mut keys = self.hud.preload_paths(&self.ui, stations, boat_type);
+        if let Some(page) = self.ui.tree.find_page(crate::event_cam::PAGE) {
+            for k in self.ui.preload_paths(&[page], [crate::event_cam::ICON]) {
+                if !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+        }
+        keys
+    }
+
+    /// Adds the textures decoded for `keys` ([`Self::preload_paths`]), loads the fonts and
+    /// puts every interface texture on the GPU, with the optics' mask: a first switch to
+    /// a station then loads and uploads nothing. Returns the number of textures added.
+    pub fn finish_preload(
+        &mut self,
+        renderer: &mut Renderer,
+        keys: Vec<String>,
+        decoded: Vec<Result<opensh_ui::assets::Texture, String>>,
+    ) -> usize {
+        let added = self.ui.add_preloaded(keys, decoded);
+        self.gpu.upload(renderer, &self.ui.textures);
+        let gpu = &self.gpu;
+        self.ui.textures.release_pixels(|id| gpu.is_uploaded(id));
+        if self.mask.is_none() {
+            self.mask = renderer
+                .add_ui_texture(&[circle_mask(MASK_SIZE)])
+                .inspect_err(|e| tracing::warn!("hud: optic mask: {e}"))
+                .ok();
+        }
+        added
+    }
+
+    /// Whether every texture of the HUD's interface is on the GPU (after [`Self::finish_preload`]
+    /// a station switch uploads nothing).
+    pub fn all_uploaded(&self) -> bool {
+        (0..self.ui.textures.len())
+            .all(|i| self.gpu.is_uploaded(opensh_ui::assets::TextureId(i as u32)))
     }
 
     /// Fills the HUD from `model` and draws it at `width` × `height` (hit tests use this
@@ -1332,6 +1461,9 @@ impl GameHud {
                         out.push(UiCommand::Fill { dst, color: black });
                     }
                 }
+                // Bubbles and lens water, under the page (its cover and reticle on top).
+                let lens = UiRect::new(r.x, r.y, r.w, r.h);
+                out.extend(self.eyepiece.commands(renderer, lens));
                 if area.circular {
                     if self.mask.is_none() {
                         self.mask = renderer
@@ -1394,6 +1526,7 @@ impl GameHud {
         if let Some(m) = self.mask.take() {
             renderer.remove_ui_texture(m);
         }
+        self.eyepiece.release(renderer);
         // The next mission gets the HUD as loaded: no page, dialog, scroll position, dial
         // or slide of this one (the interface's textures and fonts stay loaded).
         self.hud = Hud::new(&self.ui);
@@ -1406,6 +1539,24 @@ impl GameHud {
 mod tests {
     use super::*;
     use glam::Vec3;
+
+    #[test]
+    fn an_unworked_station_still_shows_the_officers_share() {
+        use opensh_sim::crew::{Compartment, CompartmentView, EfficiencyLevel};
+        let v = CompartmentView {
+            compartment: Compartment::Flak,
+            capacity: 1,
+            crew: Vec::new(),
+            level: EfficiencyLevel::None,
+            efficiency: 0.0,
+            bar: 0.76,
+            fatigue: 0.0,
+        };
+        assert!(
+            (crew_bar(&v) - 0.76).abs() < 1e-6,
+            "the empty flak: the officer's share"
+        );
+    }
 
     #[test]
     fn periscope_cover_only_when_lowered_or_broken() {

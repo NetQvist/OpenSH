@@ -101,6 +101,33 @@ fn hash(mut x: u64) -> u64 {
     x ^ (x >> 33)
 }
 
+/// Morale (fraction of the maximum) below which a calm face looks scared (*guess*; the
+/// owner, 2026-12-13: faces show morale).
+pub const LOW_MORALE: f32 = 0.35;
+/// Fatigue (fraction of the maximum) from which the eyelids hang (*guess*; the owner,
+/// 2026-12-13: faces show fatigue).
+pub const TIRED_FROM: f32 = 0.3;
+/// How far the lids hang at full fatigue (0 open .. 1 closed; *guess*).
+pub const TIRED_LIDS: f32 = 0.45;
+
+/// The expression a face shows: the graph's (`expression`, lower case) unless it is the
+/// calm one, which low morale turns scared (*our choice*: no happy face from morale alone,
+/// a fresh crew starts at its maximum; the graphs cheer on a hit).
+pub fn mood_expression(expression: &str, morale: Option<f32>) -> &str {
+    match morale {
+        Some(m) if expression == "expressionnormal" && m < LOW_MORALE => "expressionscared",
+        _ => expression,
+    }
+}
+
+/// How far a tired man's eyelids hang (0..[`TIRED_LIDS`]).
+pub fn tired_lids(fatigue: f32) -> f32 {
+    if !fatigue.is_finite() {
+        return 0.0;
+    }
+    ((fatigue - TIRED_FROM) / (1.0 - TIRED_FROM)).clamp(0.0, 1.0) * TIRED_LIDS
+}
+
 /// What a face shows (default: calm, eyes open, mouth closed).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaceState {
@@ -437,6 +464,35 @@ impl FaceKit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mood_turns_a_calm_face() {
+        assert_eq!(
+            mood_expression("expressionnormal", None),
+            "expressionnormal"
+        );
+        assert_eq!(
+            mood_expression("expressionnormal", Some(0.1)),
+            "expressionscared"
+        );
+        assert_eq!(
+            mood_expression("expressionnormal", Some(1.0)),
+            "expressionnormal"
+        );
+        assert_eq!(
+            mood_expression("expressionnormal", Some(0.6)),
+            "expressionnormal"
+        );
+        // The graph's own expression stays.
+        assert_eq!(
+            mood_expression("expressionangry", Some(0.1)),
+            "expressionangry"
+        );
+        assert_eq!(tired_lids(0.0), 0.0);
+        assert_eq!(tired_lids(TIRED_FROM), 0.0);
+        assert!((tired_lids(1.0) - TIRED_LIDS).abs() < 1e-6);
+        assert_eq!(tired_lids(f32::NAN), 0.0);
+    }
     use opensh_formats::controllers::MorphKey;
 
     fn masked(rest: &[[f32; 3]], frames: &[(f32, f32, Vec<i16>)], set: &[usize]) -> Vec<u8> {

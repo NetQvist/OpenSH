@@ -62,6 +62,7 @@ pub mod handle;
 pub mod hullwater;
 pub mod import;
 pub mod interior;
+pub mod launch;
 pub mod mipmap;
 pub mod ocean;
 pub mod overlay;
@@ -79,13 +80,13 @@ pub use bloom::BloomSettings;
 pub use bounds::Aabb;
 pub use camera::{Camera, FlyCamera, Orbit};
 pub use combat::{
-    Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, ShellVisual,
-    SmokeTrail, StoreKind,
+    Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, SearchBeam,
+    ShellVisual, SmokeTrail, StoreKind,
 };
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
 pub use effects::{
     EffectSprite, EffectsFrame, EffectsSettings, PointEffect, PointEffectKind, SmokeEmitter,
-    SmokeKind, SpriteAlpha, TrailPoint, Wake, WakeKind,
+    SmokeKind, SpriteAlpha, TrailPoint, Wake, WakeKind, WakeStrip,
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
@@ -95,6 +96,7 @@ pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
     InteriorView, PreparedInterior,
 };
+pub use launch::{LaunchFrame, LaunchVisual};
 pub use ocean::{
     OceanCascade, OceanFrame, OceanInputError, OceanSettings, UnderwaterLook, WaterLook,
 };

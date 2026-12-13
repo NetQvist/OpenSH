@@ -190,14 +190,22 @@ fields it leaves to the rebuild):
 | `weather` | the weather now, the change under way, its timer and the forced changes still to come (the weather does not jump on reload) |
 | `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, fires and burning oil, the mission script's triggers, objectives and dormant groups |
 | `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding; guns, reloads and shells; escorts' hunts, depth charges in the water |
+| `land` | the land defence sites near the boat (batteries, flak, searchlights; their guns' next round, target, rounds and hits) and their shells in flight |
+| `searchlights` | every ship's and shore searchlight (owner, mount node) and the contact it lights since when |
+| `hazards` | minefields and nets, the mines set off, the boats held in a net, survivors in the water and the ships that put them out (the measured models are rebuilt) |
 
 An `Option` that is a whole section (the weather, the mission script) writes `present=1`
 or `present=` (none).
 
 The game adds `[game map]` (the maps' marks, rulers, circles, protractor and speed tools and
 the plotted course) and `[game campaign]` (a campaign patrol's streaming: the groups present
-and their units, the next update). Not saved yet: the message log, the attack notepad, the
-view and station (they start as at a mission start), and a career patrol's run (saving one
+and their units, the next update; under `world.*` the living world: the air sessions'
+probability and last session, the aircraft in play, the contact reports' slots, the orders
+and their packs, the resupply state with the last U-tanker supply, its message log and
+counts, `campaign.md` "The living world"). Not saved yet: the message log, the attack notepad, the
+view and station (they start as at a mission start), the crew figures' reaction clocks
+(alarm, shake, the boat's torpedoes still running: a loaded patrol's crew starts calm; the
+men's fatigue, morale and places are the simulation's and saved), and a career patrol's run (saving one
 is refused for now). Groups that joined a campaign patrol later are fitted again with the
 patrol's start date.
 

@@ -506,7 +506,7 @@ fn close_charge_damages_systems_and_opens_leaks() {
 }
 
 #[test]
-fn two_charges_at_the_hull_destroy_a_compartment_and_sink_the_boat() {
+fn two_charges_at_the_hull_sink_the_boat() {
     let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
     w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
     let params = DepthChargeParams {
@@ -516,7 +516,9 @@ fn two_charges_at_the_hull_destroy_a_compartment_and_sink_the_boat() {
     let boat = w.state.bodies[w.boat.index()].position;
     let mut ev = Vec::new();
     // One charge within 4–5 m takes most of the hull; two lose the boat (the owner,
-    // 2026-12-12).
+    // 2026-12-12). Under the zones' flooding rule (the owner, 2026-12-13) the holed
+    // compartments flood and the boat goes down before any one is wrecked outright, so the
+    // loss is read from the `Sunk` event.
     for side in [4.0, -4.0] {
         asw::launch(
             &mut w.state,
@@ -534,7 +536,7 @@ fn two_charges_at_the_hull_destroy_a_compartment_and_sink_the_boat() {
     assert!(
         w.events
             .iter()
-            .any(|e| matches!(e.kind, SimEventKind::CompartmentDestroyed { .. }))
+            .any(|e| matches!(e.kind, SimEventKind::Sunk { unit } if unit == boat_id))
     );
     let t = t.expect("lost");
     eprintln!("two charges at 1 m: boat lost after {t:.0} s");
@@ -543,8 +545,10 @@ fn two_charges_at_the_hull_destroy_a_compartment_and_sink_the_boat() {
 
 #[test]
 fn leaks_are_pumped_and_stopped() {
-    // A charge about 9 m from the hull opens a small leak; the boat survives and the water
-    // goes down.
+    // A charge about 8 m from the hull holes the nearest compartment just past its
+    // `Critic Flotation` (the owner, 2026-12-13): a small inflow the crew closes and the pumps
+    // clear; the boat, left at its depth, survives and the water goes down. (Closer, the hole
+    // is big enough that a boat holding its depth without orders goes down.)
     let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
     w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
     let params = DepthChargeParams {
@@ -556,7 +560,7 @@ fn leaks_are_pumped_and_stopped() {
     asw::launch(
         &mut w.state,
         w.escort,
-        boat + DVec3::new(12.0, 0.0, 0.0),
+        boat + DVec3::new(10.9, 0.0, 0.0),
         62.0,
         &params,
         0,
@@ -568,7 +572,7 @@ fn leaks_are_pumped_and_stopped() {
     w.run(3600.0);
     assert!(w.state.units[w.boat.index()].alive);
     let late = w.state.damage.flooding(w.boat);
-    eprintln!("flooding 1 min after a 9 m miss: {early:.4}, after 1 h: {late:.4}");
+    eprintln!("flooding 1 min after an 8 m miss: {early:.4}, after 1 h: {late:.4}");
     assert!(late < early);
 }
 
@@ -739,26 +743,15 @@ fn escort_rams_a_surfaced_boat_in_sight() {
 
 #[test]
 fn pumps_are_heard_and_silent_running_stops_them() {
+    const LEAK: f64 = 0.02;
     // After a near miss the pumps run (the damage water goes down) and the boat is louder;
     // rigged for silent running they stop and the water stays.
     let flood = |silent: bool| {
         let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
         w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
-        let boat = w.state.bodies[w.boat.index()].position;
-        let params = DepthChargeParams {
-            depth_precision: 0.0,
-            ..DepthChargeParams::default()
-        };
-        let mut ev = Vec::new();
-        asw::launch(
-            &mut w.state,
-            w.escort,
-            boat + DVec3::new(13.0, 0.0, 0.0),
-            62.0,
-            &params,
-            0,
-            &mut ev,
-        );
+        // A leak such as a near miss leaves (since 2026-12-13 a charge's hole follows the
+        // zones' flooding rule, `damage`; this test is about the pumps).
+        w.state.damage.add_leak(w.boat, 4, LEAK);
         w.run(30.0);
         if silent {
             step(

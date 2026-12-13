@@ -181,7 +181,7 @@ fn patrol_aircraft_attacks_a_surfaced_boat_with_depth_charges() {
 fn deep_boat_is_not_attacked() {
     let mut w = World::new(7, 7000.0, 300.0, 1_000_000.0);
     w.order(Command::Depth(80.0));
-    w.run_until(60.0, |_| false);
+    w.run_until(120.0, |_| false);
     w.events.clear();
     w.run_until(300.0, |_| false);
     assert_eq!(

@@ -10,7 +10,8 @@
 use std::collections::BTreeMap;
 
 use opensh_assets::crew::{
-    self, BoatState, CrewCues, CrewKit, CrewOrder, FaceState, Gear, MouthPose, Station, face, lips,
+    self, AttackOutcome, BoatState, CrewCues, CrewKit, CrewOrder, FaceState, Gear, MouthPose,
+    Station, face, lips,
 };
 use opensh_assets::interior::{self, Interior};
 use opensh_assets::{AssetCache, Model, Pose, UnitOptions, load_unit};
@@ -465,17 +466,46 @@ fn real_crew_graphs_react() {
                         ..CrewCues::default()
                     },
                 ),
+                (
+                    "surface shake",
+                    CrewCues {
+                        state: BoatState::ReadyForShakeSurface,
+                        shock: Some(60.0),
+                        ..CrewCues::default()
+                    },
+                ),
+                (
+                    "hit",
+                    CrewCues {
+                        outcome: Some(AttackOutcome::Success),
+                        ..CrewCues::default()
+                    },
+                ),
+                (
+                    "miss",
+                    CrewCues {
+                        outcome: Some(AttackOutcome::Failed),
+                        ..CrewCues::default()
+                    },
+                ),
+                ("camera", CrewCues::default()),
             ];
             for (name, cues) in &cases {
                 let mut changed = false;
+                // `Camera on`: the eye on every man.
+                for f in &mut crew.figures {
+                    f.runner.camera = *name == "camera";
+                }
                 for k in 0..90 {
                     // Events are one update long; states hold.
-                    let c = if k == 0 || cues.orders.is_empty() {
+                    let event = !cues.orders.is_empty() || cues.outcome.is_some();
+                    let c = if k == 0 || !event {
                         cues.clone()
                     } else {
                         CrewCues {
                             orders: vec![],
                             shock: None,
+                            outcome: None,
                             ..cues.clone()
                         }
                     };
@@ -496,6 +526,9 @@ fn real_crew_graphs_react() {
                 if changed {
                     *reacted.entry(name).or_default() += 1;
                 }
+                for f in &mut crew.figures {
+                    f.runner.camera = false;
+                }
                 step(&mut crew, &calm, 10.0);
             }
         }
@@ -504,7 +537,7 @@ fn real_crew_graphs_react() {
             kit.bytes() as f64 / 1e6,
             kit.clip_count()
         );
-        for name in ["alarm", "shake"] {
+        for name in ["alarm", "shake", "surface shake", "hit", "miss", "camera"] {
             assert!(reacted.contains_key(name), "{set}: nobody reacts to {name}");
         }
     });
@@ -557,6 +590,19 @@ fn real_crew_faces_and_lips() {
                 (0.0003..0.05).contains(&blink) && (0.002..0.08).contains(&open),
                 "{set}: {head}: blink {blink} m, mouth {open} m"
             );
+            // Low morale and fatigue show: the scared face, the hanging lids.
+            let scared = moved(&FaceState {
+                expression: face::mood_expression("expressionnormal", Some(0.1)).to_string(),
+                ..calm.clone()
+            });
+            let tired = moved(&FaceState {
+                closed: face::tired_lids(1.0),
+                ..calm.clone()
+            });
+            assert!(
+                scared > 1e-4 && tired > 1e-4 && tired < blink,
+                "{set}: {head}: scared {scared} m, tired lids {tired} m"
+            );
             heads += 1;
         }
         let mut tables = 0;
@@ -575,6 +621,26 @@ fn real_crew_faces_and_lips() {
             }
         }
         assert!(tables >= 6, "{set}: {tables} lip-sync tables");
+        // The voice lines the reports gained (equipment, rough sea) have lip-sync keys (the
+        // weapons officer's flooding line has none in the tables: its loudness moves the
+        // mouth).
+        let folder = lips::lips_folder(vfs, "Speech_En")
+            .or_else(|| lips::lips_folder(vfs, "Speech"))
+            .expect("lip-sync folder");
+        let table = lips::LipTable::load(vfs, &lips::table_path(&folder, 1));
+        for stem in [
+            "Hydrophones_destroyed",
+            "Diesel_engines_ready",
+            "Cannot_man_the_deck_gun_Sea_is_too_rough_sir",
+        ] {
+            assert!(
+                table.iter().any(|(name, keys)| name
+                    .to_ascii_lowercase()
+                    .ends_with(&stem.to_ascii_lowercase())
+                    && !keys.is_empty()),
+                "{set}: no lip-sync keys for {stem}"
+            );
+        }
         println!(
             "{set}: {heads} faces decode ({:.1} MB); {tables} lip-sync tables with {phrases} phrases",
             faces.bytes() as f64 / 1e6

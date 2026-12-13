@@ -157,6 +157,8 @@ pub struct Mount {
     bias: f64,
     /// Rounds fired in total.
     pub fired: u32,
+    /// Volleys finished (a new aim point on a surfaced boat each, [`silhouette_aim`]).
+    volleys: u32,
     /// The kind of round in the breech (or the clip): a round of another kind first costs
     /// one reload cycle ([`Mount::change_ammo`]). `None` before the first round.
     loaded_kind: Option<AmmoKind>,
@@ -176,6 +178,7 @@ impl Mount {
             train: 0.0,
             bias: 0.0,
             fired: 0,
+            volleys: 0,
             loaded_kind: None,
             gun,
         }
@@ -443,9 +446,6 @@ pub const LAY_TIME: f64 = 5.0;
 pub const RANGE_ESTIMATE_ERROR: f64 = 0.05;
 /// Height above the waterline aimed at (m; gunners aimed at the waterline). *Guess.*
 pub const AIM_HEIGHT: f64 = 0.5;
-/// Height above the waterline at which AI guns lay on a surfaced boat (m): the tower,
-/// most of what a boat shows above the sea. *Guess.*
-pub const BOAT_AIM_HEIGHT: f64 = 1.5;
 /// Error in elevation of an AI gun's laying (σ, radians, × the crew factor
 /// [`skill_error_factor`]): the vertical spread at the target is this × the range (about
 /// 1.4 m at 900 m). *Guess* (a layer's error of about a mil); the range error alone gives
@@ -456,13 +456,41 @@ pub const AI_ELEVATION_ERROR: f64 = 0.0015;
 /// [`AI_ELEVATION_ERROR`] is for (the rating scales it in proportion to
 /// [`skill_error_factor`]: green 4 ×, elite none).
 pub const DEFAULT_SKILL: f64 = 0.8;
-/// Hits down to this depth below the waterline count (m; a round short by a little
-/// strikes the hull under water). *Guess.*
-pub const UNDERWATER_HIT: f64 = 1.0;
+/// Hits down to this depth below the waterline count (m): the low end of the spread
+/// strikes at or just below the waterline, a round falling well short splashes (the
+/// owner, 2026-12-13). *Guess* (was 1 m, unsupported).
+pub const UNDERWATER_HIT: f64 = 0.2;
 /// Height of a boat's casing above the waterline (m; *historical*: VIIC deck 1.3 m).
 pub const BOAT_DECK: f64 = 1.3;
 /// Half length of the tower seen from the side (m). *Guess.*
 pub const TOWER_HALF: f64 = 4.0;
+/// Half the tower's width seen from ahead (m). *Guess.*
+pub const TOWER_BEAM_HALF: f64 = 1.0;
+
+/// Where a gunner lays on a surfaced boat for one volley (the owner, 2026-12-13): a
+/// random point on the part of her above the water, the conning tower with its platforms
+/// (2 × [`TOWER_HALF`] long, from the casing at [`BOAT_DECK`] to `tower_height`) or the
+/// deck casing and the strip of upper hull (her `length`, from the waterline to the
+/// casing), each by its area seen from the side. `u`, `v`, `w` uniform in 0..1. Returns
+/// the point's place along the hull (m forward of midships) and its height above the
+/// waterline (m).
+pub fn silhouette_aim(length: f64, tower_height: f64, u: f64, v: f64, w: f64) -> (f64, f64) {
+    let rise = (tower_height - BOAT_DECK).max(0.0);
+    let hull = length * BOAT_DECK;
+    let tower = 2.0 * TOWER_HALF * rise;
+    if u * (hull + tower) < tower {
+        ((2.0 * v - 1.0) * TOWER_HALF, BOAT_DECK + w * rise)
+    } else {
+        ((2.0 * v - 1.0) * 0.5 * length, w * BOAT_DECK)
+    }
+}
+
+/// Half the span across the line of fire that the tower covers (m); `k` is the boat's
+/// heading vector dotted with the unit vector across the line of fire (1 broadside, 0
+/// bow-on).
+pub fn tower_half_span(k: f64) -> f64 {
+    TOWER_HALF * k.abs() + TOWER_BEAM_HALF
+}
 /// Visible share of a ship's highest point that shells can hit (as `sensors`' silhouette).
 pub const SHIP_TARGET_HEIGHT: f64 = 0.4;
 /// Muzzle height of a boat's or ship's gun above the sea (m). *Guess.*
@@ -679,6 +707,8 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
                 r.storm = storm;
             }
         }
+        // Ships' searchlights come from the same `.eqp` (`L` mounts).
+        crate::searchlight::fit_unit(vfs, state, id, model, date, loadout.as_deref());
         // The player's guns are stocked from `Basic.cfg` ([`stock`]).
         if state.units[id.index()].player && state.units[id.index()].kind == UnitKind::Submarine {
             stock::stock_player(vfs, state, id, date);
@@ -919,9 +949,10 @@ fn nearest(state: &SimState, me: DVec3, ids: impl Iterator<Item = UnitId>) -> Op
         .map(|(t, _)| t)
 }
 
-/// Defers dive orders of boats with gun crews on deck: the order waits [`DECK_CLEAR`] /
-/// [`FLAK_CLEAR`] / [`BOTH_CLEAR`] seconds (guns stop at once, the crews go below), then is
-/// given. Runs before the orders are applied.
+/// Clears the deck for dive orders of boats with gun crews on deck: the guns stop at once
+/// and the crews go below. A crash dive waits [`DECK_CLEAR`] / [`FLAK_CLEAR`] /
+/// [`BOTH_CLEAR`] seconds for them, then is given; an ordinary depth order goes on at once
+/// (the owner, 2026-12-13). Runs before the orders are applied.
 pub fn defer_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     // Release dives whose deck is clear (after the loop below: men who cannot get below,
@@ -976,14 +1007,21 @@ pub fn defer_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut V
                 continue;
             }
         };
+        // An ordinary dive does not wait: the crews leave their posts as the vents open (the
+        // owner, 2026-12-13, `notes/observed/dive-sequence.md`); a crash dive waits for them.
+        let ordinary = !matches!(o.command, Command::CrashDive);
         let until = Tick(tick.0 + (wait / DT).round() as u64);
         let row = &mut state.guns.rows[i];
-        row.clearing = Some((until, vec![o.command]));
+        if !ordinary {
+            row.clearing = Some((until, vec![o.command]));
+        }
         row.manned = [false; 2];
         for m in &mut row.mounts {
             m.target = None;
         }
-        orders.remove(k);
+        if !ordinary {
+            orders.remove(k);
+        }
         if state.crew.get(o.unit).is_some() {
             for s in [GunStation::Deck, GunStation::Flak] {
                 let _ = crate::crew::apply_command(
@@ -992,6 +1030,10 @@ pub fn defer_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut V
                     CrewCommand::ToQuarters(s.compartment()),
                 );
             }
+        }
+        if ordinary {
+            k += 1;
+            continue;
         }
         events.push(SimEvent {
             tick,
@@ -1317,14 +1359,38 @@ fn fire_round(
             }
             None => normal(rnd(2), rnd(3)) * sigma.lateral,
         };
+        let (l, b) = state.class_of(t).length_beam();
+        let fwd = tb.forward();
+        let tower_height = match &state.class_of(t).params {
+            ClassParams::Submarine(p) => p.tower_height(),
+            _ => crate::physics::params::TOWER_HEIGHT,
+        };
+        // AI guns on a surfaced boat lay on a random point of what she shows above the
+        // water, a new one each volley (the owner, 2026-12-13); the rounds scatter round it.
+        let boat_aim = match ai_class {
+            Some(_) if target_kind == UnitKind::Submarine => {
+                let volley = state.guns.rows[i].mounts[mi].volleys;
+                let v = |k: u64| {
+                    unit_random(
+                        state.seed,
+                        Tick(u64::from(volley)),
+                        id,
+                        0x71_0000 + mi as u64 * 4 + k,
+                    )
+                };
+                Some(silhouette_aim(l, tower_height, v(0), v(1), v(2)))
+            }
+            _ => None,
+        };
+        let lateral = lateral + boat_aim.map_or(0.0, |(a, _)| a * fwd.dot(perp));
         let m = &mut state.guns.rows[i].mounts[mi];
         let along = m.bias + normal(rnd(0), rnd(1)) * sigma.along;
         m.bias *= 0.5;
-        // AI guns on a surfaced boat lay on its tower with an error in elevation.
-        let z = match ai_class {
-            Some(_) if target_kind == UnitKind::Submarine => {
+        // ... with an error in elevation.
+        let z = match boat_aim {
+            Some((_, height)) => {
                 let skill = crate::asw::crew_skill(state, id);
-                BOAT_AIM_HEIGHT
+                height
                     + along * traj.descent.tan()
                     + normal(rnd(4), rnd(5)) * AI_ELEVATION_ERROR * skill_error_factor(skill)
                         / skill_error_factor(DEFAULT_SKILL)
@@ -1333,19 +1399,15 @@ fn fire_round(
             _ => AIM_HEIGHT + along * traj.descent.tan(),
         };
         let hull = state.damage.hull(t);
-        let (l, b) = state.class_of(t).length_beam();
         let aspect = (crate::air::flight::bearing(origin, future) - tb.heading)
             .sin()
             .abs();
         let half_width = 0.5 * (l * aspect + b * (1.0 - aspect));
         let top = match target_kind {
             UnitKind::Submarine => {
-                if lateral.abs() <= TOWER_HALF.min(half_width) {
+                if lateral.abs() <= tower_half_span(fwd.dot(perp)).min(half_width) {
                     // The tower's top, from the boat's model (`SubmarineParams::tower_height`).
-                    match &state.class_of(t).params {
-                        ClassParams::Submarine(p) => p.tower_height(),
-                        _ => crate::physics::params::TOWER_HEIGHT,
-                    }
+                    tower_height
                 } else {
                     BOAT_DECK
                 }
@@ -1364,7 +1426,6 @@ fn fire_round(
             -UNDERWATER_HIT
         };
         if beyond <= 0.0 && lateral.abs() <= half_width && z >= lowest && z <= top {
-            let fwd = tb.forward();
             let right = DVec3::new(tb.heading.cos(), 0.0, tb.heading.sin());
             let tower = target_kind == UnitKind::Submarine && z > BOAT_DECK;
             let along_hull = first_struck(fwd, right, los, perp, lateral, l, b, tower);
@@ -1451,6 +1512,9 @@ fn hit_mount(state: &mut SimState, t: UnitId, charge: f64, salt: u64) {
 fn after_round(m: &mut Mount, pause: f64, disabled: bool) {
     m.in_clip = m.in_clip.saturating_sub(1);
     m.volley_left = m.volley_left.saturating_sub(1);
+    if m.in_clip == 0 || m.volley_left == 0 {
+        m.volleys = m.volleys.wrapping_add(1);
+    }
     if m.in_clip == 0 {
         reload_mount(m, disabled, pause);
     } else if m.volley_left == 0 {
@@ -1511,8 +1575,16 @@ fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     .and_then(|m| m.gun.calibre());
                 let d = hole_diameter(calibre, s.ammo, &s.damage);
                 let area = std::f64::consts::PI * d * d / 4.0;
-                crate::damage::shell_hit(state, t, point, charge, area, events);
-                wound_crew(state, t, point, s.effect, k as u64);
+                crate::damage::shell_hit(
+                    state,
+                    t,
+                    point,
+                    charge,
+                    s.damage.penetration,
+                    area,
+                    events,
+                );
+                wound_crew(state, t, point, s.effect, s.damage.penetration, k as u64);
                 hit_mount(state, t, charge, k as u64);
             }
             (ShellOutcome::Aircraft, Some(t)) if state.units[t.index()].alive => {
@@ -1548,7 +1620,14 @@ fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
 /// A hit on a surfaced boat may wound a man where it strikes: on the tower the bridge
 /// watch and the flak crews, on the casing the deck-gun crew, through the pressure hull
 /// (below [`crate::damage::SHELL_WATERLINE_BAND`]) the men in that compartment.
-fn wound_crew(state: &mut SimState, t: UnitId, point: DVec3, effect: f64, salt: u64) {
+fn wound_crew(
+    state: &mut SimState,
+    t: UnitId,
+    point: DVec3,
+    effect: f64,
+    penetration: f64,
+    salt: u64,
+) {
     if state.units[t.index()].kind != UnitKind::Submarine
         || !SubmarineParams::surfaced(&state.bodies[t.index()])
     {
@@ -1558,7 +1637,7 @@ fn wound_crew(state: &mut SimState, t: UnitId, point: DVec3, effect: f64, salt: 
         vec![Compartment::Bridge, Compartment::Flak]
     } else if point.y >= crate::damage::SHELL_WATERLINE_BAND {
         vec![Compartment::DeckGun]
-    } else if effect < state.damage.hull_armour(t) {
+    } else if state.damage.hull_share(t, penetration) <= 0.0 {
         // Short of the hull's armour: nobody inside is hurt.
         Vec::new()
     } else {
@@ -1884,6 +1963,28 @@ mod tests {
         assert!((crate::asw::crew_skill(&state, escort) - 0.8).abs() < 1e-9);
         crate::asw::set_crew_rating(&mut state, escort, 0);
         assert!((crate::asw::crew_skill(&state, escort) - 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn aim_points_cover_the_silhouette_by_area() {
+        // A VIIC-sized boat: 67 m × 1.3 m of hull and casing, 8 m × 3.5 m of tower.
+        let (mut tower, mut n) = (0, 0);
+        for a in 0..20 {
+            for b in 0..5 {
+                let (u, v, w) = (f64::from(a) / 20.0 + 0.025, f64::from(b) / 5.0, 0.5);
+                let (along, height) = silhouette_aim(67.0, 4.8, u, v, w);
+                n += 1;
+                if height > BOAT_DECK {
+                    tower += 1;
+                    assert!(along.abs() <= TOWER_HALF && height <= 4.8);
+                } else {
+                    assert!(along.abs() <= 33.5 && height >= 0.0);
+                }
+            }
+        }
+        // The tower is 28 of 115 m² seen from the side: about a quarter of the points.
+        let share = f64::from(tower) / f64::from(n);
+        assert!((0.2..=0.3).contains(&share), "{share}");
     }
 
     #[test]

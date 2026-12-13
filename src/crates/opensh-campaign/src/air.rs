@@ -483,6 +483,18 @@ pub struct AirPatrols {
     increase: [f64; 3],
 }
 
+opensh_save::persist_struct!(AirPatrols {
+    seed,
+    last,
+    increase
+});
+
+impl Default for AirPatrols {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
 impl AirPatrols {
     /// A new session clock with a seed.
     pub fn new(seed: u64) -> Self {

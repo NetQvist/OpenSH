@@ -749,6 +749,7 @@ mod tests {
                 objective("Spare", false, ObjectiveStatus::Failed),
             ],
             kills: Vec::new(),
+            kill_awards: Vec::new(),
             tonnage_sunk: SideTotals {
                 allied: 29_149.6,
                 axis: 0.0,

@@ -299,6 +299,10 @@ impl EventLog {
             SimEventKind::DecoyLaunched { unit, .. } if player(*unit) => {
                 one(Report::DeployingDecoys)
             }
+            // An order the crew cannot carry out (`opensh_sim::crew::posts`).
+            SimEventKind::OrderRefused { unit, reason } if player(*unit) => {
+                one(Report::Refusal(*reason))
+            }
             SimEventKind::DecoyRefused { unit, reason } if player(*unit) => match reason {
                 DecoyRefusal::NotFitted | DecoyRefusal::NoneLeft | DecoyRefusal::Damaged => {
                     one(Report::DecoysNotAvailable)
@@ -327,6 +331,11 @@ impl EventLog {
             } if player(*unit) => one(Report::FloodingIn(*compartment)),
             // The boat touched the sea floor (`crate::seabed`).
             SimEventKind::SeabedContact { unit, .. } if player(*unit) => one(Report::ShallowWaters),
+            SimEventKind::MineDetonated { unit, .. } if player(*unit) => one(Report::MineHit),
+            SimEventKind::NetContact { unit, .. } if player(*unit) => one(Report::NetCaught),
+            SimEventKind::SurvivorsLaunched { seen: true, .. } if snapshot.player.is_some() => {
+                one(Report::Survivors)
+            }
             SimEventKind::WeatherChanged { worse, levels } if snapshot.player.is_some() => {
                 let lv = |v: i64| v.clamp(0, 3) as u8;
                 vec![
@@ -390,6 +399,14 @@ impl EventLog {
             SimEventKind::DeckClearing { unit, seconds } if player(*unit) => {
                 one(Report::DeckClearing(seconds.max(0.0).round() as u32))
             }
+            SimEventKind::DiveRefused {
+                unit,
+                seconds,
+                crash,
+            } if player(*unit) => one(Report::DiveWait {
+                minutes: (seconds.max(0.0) / 60.0).ceil() as u32,
+                alarm: *crash,
+            }),
             // A drop on a loaded tube just springs back (observed by an agent playing the
             // original stock game, 2026-12-12); other refusals: "Transfer not possible!".
             SimEventKind::TorpedoMoveRefused { unit, reason }
@@ -447,6 +464,7 @@ impl EventLog {
             Command::Rudder(r) => Report::Rudder(r.to_degrees().round() as i32),
             Command::Depth(d) => depth_order(d, snapshot.player.as_ref()?),
             Command::CrashDive => Report::CrashDive,
+            Command::BlowBallast => Report::BlowBallast,
             Command::Snorkel(up) => Report::Snorkel(up),
             _ => return None,
         })
@@ -797,6 +815,7 @@ mod tests {
             contacts,
             depth_charges: Vec::new(),
             weather: None,
+            hazards: Default::default(),
         }
     }
 
@@ -1044,6 +1063,42 @@ mod tests {
         log.observe(&snap(2, p, 0.0, vec![]));
         assert_eq!(log.len(), 4);
         assert_eq!(log.take_spoken().len(), 4);
+    }
+
+    #[test]
+    fn periscope_depth_echo_only_for_the_exact_order() {
+        let mut log = EventLog::default();
+        let mut p = player(EngineOrder::Stop, None, 0.0);
+        p.depths.periscope = 12.0;
+        log.observe(&snap(0, p.clone(), 0.0, vec![]));
+        let s = snap(1, p, 0.0, vec![]);
+        let ack = |command| {
+            event(
+                1,
+                SimEventKind::OrderAcknowledged {
+                    unit: UnitId(0),
+                    command,
+                },
+            )
+        };
+        // The key orders the data's depth; dial clicks beside it are depths in metres (12.4 m
+        // reads "12 meters", not "Periscope depth").
+        log.extend(
+            &[
+                ack(Command::Depth(12.0)),
+                ack(Command::Depth(11.0)),
+                ack(Command::Depth(12.4)),
+            ],
+            Some(&s),
+        );
+        assert_eq!(
+            texts(&log, 9),
+            [
+                "CE: Periscope depth",
+                "CE: New depth 11 meters!",
+                "CE: New depth 12 meters!"
+            ]
+        );
     }
 
     #[test]

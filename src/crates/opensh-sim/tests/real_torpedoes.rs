@@ -43,6 +43,7 @@ fn real_torpedoes_classes() {
         // Stock and both mods: 11 torpedo controllers, type indices 0..=10, each once.
         assert_eq!(classes.len(), 11, "{label}");
         let mut types = Vec::new();
+        let mut strips = 0;
         for c in &classes {
             let ClassParams::Torpedo(p) = &c.params else {
                 panic!("not a torpedo class");
@@ -68,7 +69,25 @@ fn real_torpedoes_classes() {
             );
             let again = load_torpedo_class(&vfs, &c.name).expect("by name");
             assert_eq!(again.name, c.name);
+            // The surface strip: on the steam (`G7a`) models only, 0.15 m half width, the
+            // set's strip time (stock 5 s, OAE 7 s, GWX 30 s).
+            let steam = c.name.to_ascii_lowercase().contains("g7a");
+            match p.surface_wake {
+                Some(w) => {
+                    assert!(steam, "{label} {}: a strip on a non-steam model", c.name);
+                    assert!((w.half_width - 0.15).abs() < 1e-6, "{label} {w:?}");
+                    let time = match label {
+                        "stock" => 5.0,
+                        "oae" => 7.0,
+                        _ => 30.0,
+                    };
+                    assert!((w.time - time).abs() < 1e-6, "{label} {w:?}");
+                    strips += 1;
+                }
+                None => assert!(!steam, "{label} {}: no strip on a steam model", c.name),
+            }
         }
+        assert_eq!(strips, 3, "{label}: the straight, FaT and LuT steam models");
         types.sort();
         assert_eq!(types, (0..=10).collect::<Vec<_>>(), "{label}");
         // The slice's torpedoes: steam (type 0) with three settings, electric (type 2).

@@ -17,6 +17,7 @@
 pub mod career;
 pub mod desk;
 pub mod outfit;
+pub mod world;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -102,6 +103,13 @@ pub struct PatrolStreamer {
     groups: BTreeMap<GroupKey, (String, Vec<UnitId>)>,
     stats: StreamStats,
     career: Option<career::CareerRun>,
+    /// Air patrols, land defences, reports and orders, resupply (`world`).
+    world: world::WorldRun,
+    /// World messages already passed to the career run.
+    world_seen: usize,
+    /// World messages already taken by [`Self::take_news`].
+    news_seen: usize,
+    seed: u64,
 }
 
 impl std::fmt::Debug for PatrolStreamer {
@@ -141,7 +149,26 @@ impl PatrolStreamer {
         }
         if let Some(run) = self.career.as_mut() {
             run.after_tick(state, self.start.time, &self.vfs, &self.catalog);
+            if self.world_seen < self.world.log.len() {
+                run.world_news(&self.world.log[self.world_seen..], self.world.objectives());
+                self.world_seen = self.world.log.len();
+            }
         }
+    }
+
+    /// The world's messages since the last call (for the message log).
+    pub fn take_news(&mut self) -> Vec<String> {
+        let new = self.world.log[self.news_seen.min(self.world.log.len())..]
+            .iter()
+            .map(|(_, s)| s.clone())
+            .collect();
+        self.news_seen = self.world.log.len();
+        new
+    }
+
+    /// The living world (air patrols, land defences, reports, orders, resupply).
+    pub fn world(&self) -> &world::WorldRun {
+        &self.world
     }
 
     /// Attaches the career of a career patrol.
@@ -185,6 +212,7 @@ impl PatrolStreamer {
             st.units_skipped,
         ];
         counts.save(s, "stats");
+        self.world.save(s, "world");
         s.set("groups.n", self.groups.len());
         for (i, (key, (name, ids))) in self.groups.iter().enumerate() {
             let k = join("groups", &i.to_string());
@@ -217,6 +245,9 @@ impl PatrolStreamer {
             units_removed: c[4],
             units_skipped: c[5],
         };
+        self.world.load(s, "world")?;
+        self.world_seen = self.world.log.len();
+        self.news_seen = self.world.log.len();
         let n: usize = parse_key(s, "groups.n")?;
         self.groups.clear();
         for i in 0..n {
@@ -260,6 +291,9 @@ impl PatrolStreamer {
         self.stats.updates += 1;
         let date = t.date_code();
         for key in &update.left {
+            self.world.group_left(state, *key);
+        }
+        for key in &update.left {
             if let Some((name, ids)) = self.groups.remove(key).filter(|(_, ids)| !ids.is_empty()) {
                 mission::remove_units(state, &ids);
                 self.stats.groups_left += 1;
@@ -272,6 +306,7 @@ impl PatrolStreamer {
                 mission::spawn_group(state, &self.vfs, &self.catalog, &g.to_mis_group(), date);
             self.stats.units_skipped += report.skipped();
             if ids.is_empty() {
+                self.world.land_entered(state, &self.vfs, g, date);
                 // Nothing the sim runs (land units, aircraft): kept as active without units
                 // so the streamer does not offer it again while it stays near.
                 self.groups.insert(g.key, (g.name.clone(), Vec::new()));
@@ -288,6 +323,47 @@ impl PatrolStreamer {
             self.stats.units_spawned += ids.len();
             self.groups.insert(g.key, (g.name.clone(), ids));
         }
+        let radius = self.start.radius_m;
+        self.world.update(
+            state,
+            &self.campaign,
+            &self.vfs,
+            &self.catalog,
+            t,
+            centre,
+            radius,
+        );
+        let groups = &self.groups;
+        let campaign = &self.campaign;
+        let seed = self.seed;
+        let group_at = |key: u64| -> Option<WorldPos> {
+            let key = opensh_campaign::world::unpack_key(key)?;
+            if let Some((_, ids)) = groups.get(&key) {
+                let alive: Vec<_> = ids
+                    .iter()
+                    .filter(|id| state.units[id.index()].alive)
+                    .map(|id| state.bodies[id.index()].position)
+                    .collect();
+                if alive.is_empty() {
+                    return None;
+                }
+                let mean = alive.iter().copied().sum::<glam::DVec3>() / alive.len() as f64;
+                return Some(origin.offset(mean));
+            }
+            campaign
+                .spawns_in(t, &opensh_campaign::Area::around(centre, 700_000.0), seed)
+                .into_iter()
+                .find(|g| g.key == key)
+                .map(|g| g.position)
+        };
+        // The open order's group now (the only one the orders ask for).
+        let open = self.world.orders.open().map(|o| o.group);
+        let open_at = open.and_then(&group_at);
+        self.world.update_orders(
+            t,
+            centre,
+            move |key| if Some(key) == open { open_at } else { None },
+        );
     }
 }
 fn coordinate(text: &str, pos: char, neg: char) -> Option<f64> {
@@ -437,6 +513,7 @@ pub fn patrol_scenario_with(
         .set_config(opensh_sim::sea::WaveConfig::load(vfs));
     let date = u32::try_from(file.header.date_code()).unwrap_or(0);
     mission::finish_scenario(vfs, &mut scenario.state, date, DEFAULT_CREW_RATING);
+    crate::hazards::add_campaign_fields(&mut scenario.state, &campaign, start.time);
     if let Some((data, o)) = career {
         outfit::equip_player(vfs, data, &mut scenario.state, o);
     }
@@ -450,8 +527,9 @@ pub fn patrol_scenario_with(
     if scenario.state.player().is_none() {
         anyhow::bail!("campaign boat class `{}` did not load", start.boat);
     }
+    let campaign_arc = Arc::new(campaign);
     let mut streamer = PatrolStreamer {
-        campaign: Arc::new(campaign),
+        campaign: Arc::clone(&campaign_arc),
         streamer: Streamer::new(start.radius_m, seed),
         vfs: Vfs::new(vfs.roots().iter().cloned()).context("opening data roots")?,
         catalog,
@@ -460,6 +538,10 @@ pub fn patrol_scenario_with(
         groups: BTreeMap::new(),
         stats: StreamStats::default(),
         career: None,
+        world: world::WorldRun::new(vfs, &campaign_arc, seed, "en"),
+        world_seen: 0,
+        news_seen: 0,
+        seed,
     };
     streamer.update(&mut scenario.state);
     scenario.report.spawned += streamer.stats.units_spawned;

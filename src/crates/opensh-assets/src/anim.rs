@@ -448,6 +448,52 @@ pub fn clips_from_scene(scene: &Scene, source: &str) -> Vec<Clip> {
         .collect()
 }
 
+/// The node tracks of a `.dat` that no `AnimationObject` binds: a transform track whose
+/// target is a node of the scene itself, with its position/rotation key tracks (the
+/// torpedo-tube doors, `notes/formats/anm.md`, "Tracks on nodes"). Each is named after the
+/// node it targets; in file order. Undecodable bodies are logged and skipped.
+pub fn node_tracks_from_scene(scene: &Scene, source: &str) -> Vec<NodeTrack> {
+    let names: HashMap<ObjectId, &str> = scene
+        .nodes
+        .iter()
+        .filter_map(|n| scene.names.get(&n.id).map(|s| (n.id, s.as_str())))
+        .collect();
+    let mut transforms: Vec<(ObjectId, &str, Track)> = Vec::new();
+    let mut keys: HashMap<ObjectId, Vec<Track>> = HashMap::new();
+    for c in &scene.controllers {
+        if !(c.class.is_empty() || controllers::TRACK_SUBTYPES.contains(&c.sub))
+            || c.class == controllers::ANIMATION_OBJECT_CLASS
+        {
+            continue;
+        }
+        match controllers::decode(c) {
+            Ok(ControllerBody::Track(t)) => match t.keys {
+                TrackKeys::Transform(_) => {
+                    if let Some(name) = names.get(&c.target) {
+                        transforms.push((c.id, name, t));
+                    }
+                }
+                TrackKeys::Position(_) | TrackKeys::Rotation(_) => {
+                    keys.entry(c.target).or_default().push(t);
+                }
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(e) => tracing::debug!("{source}: controller {:?}: {e}", c.id),
+        }
+    }
+    transforms
+        .into_iter()
+        .filter_map(|(id, name, t)| {
+            let TrackKeys::Transform(x) = &t.keys else {
+                return None;
+            };
+            let k = keys.get(&id).map_or(&[][..], Vec::as_slice);
+            Some(node_track(name.to_string(), t.flags, x, k.iter()))
+        })
+        .collect()
+}
+
 /// Builds a node track from a transform track and its key tracks (engine frame).
 fn node_track<'a>(
     node: String,

@@ -23,6 +23,8 @@
 //! | [`ai`] | AI helmsmen: waypoints, later evasion | mission |
 //! | [`air`] | aircraft: flight, patrols, radar, attack runs, stores | air |
 //! | [`guns`] | deck guns, flak, ships' and aircraft guns; shells | guns |
+//! | [`land`] | land defences: coastal batteries, flak, searchlights firing on a surfaced boat | guns |
+//! | [`searchlight`] | ships' and shore searchlights: on at night on a spotted contact within 2 km, sweeping | sensors, land |
 //! | [`asw`] | escort AI, depth-charge patterns and charges | asw |
 //! | [`convoy`] | convoys and formations: stations, zig-zag, emergency turns, scatter | asw |
 //! | [`weapons`] | torpedo tubes, torpedo runs, hits | weapons |
@@ -34,6 +36,7 @@
 //! | [`tuning`] | per-data-set values the data cannot express (ADR 0019) | core |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
 //! | [`fire`] | fires, cargo explosions, burning oil on the sea | damage |
+//! | [`hazards`] | minefields, anti-submarine nets, survivors after a sinking | damage |
 //! | [`fit`] | the player's boat fit: tower, guns, equipment (career purchases) | core |
 //! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
 //! | [`weather`] | dynamic weather: changes, conditions, the sea following the wind | weather |
@@ -54,6 +57,8 @@ pub mod event;
 pub mod fire;
 pub mod fit;
 pub mod guns;
+pub mod hazards;
+pub mod land;
 pub mod mission;
 pub mod physics;
 pub mod ram;
@@ -61,6 +66,7 @@ pub mod realism;
 pub mod save;
 pub mod sea;
 pub mod seabed;
+pub mod searchlight;
 pub mod sensors;
 pub mod snapshot;
 pub mod state;

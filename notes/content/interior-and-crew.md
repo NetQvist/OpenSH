@@ -219,6 +219,17 @@ their 1/16 slots and the turned 16 × 64 px boards their 1/8 × 1/2 slot (Likely
   stumbles), the rudder orders' sign (the planesmen's and helmsman's wheel clips
   `…_turn_l/_r`), `IsTalking` waits. The lookouts' graph sweeps the binoculars
   (`StartRotate`).
+- More branch conditions (counted 2026-12-13 over every `StateMachineClass` of
+  `data/Library`, stock / OAE / GWX the same counts for these): `Camera on`/`off` 69 (with
+  `EyeballSetTarget CrtCamera` on `on`: the man looks at the player's eye; Likely),
+  `TrueDebug` 49 (the only exit of the `…_TalkToMega` states: read as `true`, Likely),
+  `UboatState Hunter_Success` 3 / `Hunter_Failed` 1 (the planesman's graph `PUMP`: a cheer
+  `P_happy_*` with `PlayPhrase Ono_Cheers04` and a happy face, or a sad clip; Likely the
+  boat's torpedo hitting or missing), `UboatState ReadyForShakeSurface` 2 (the chief's
+  graph `CH`: a crouched pose `CH_p4pz4`; Likely charges or shells near the surfaced boat),
+  `IsContactTarget` 22 (lookouts, UZO), `IsWatchActive` 6, `TimerElapsed` 32, `HullIntegrity`
+  10, `HasDamageOn`/`NoDamageOn` 4, `HasFlood…`/`NoFlood…` 6 (the last four in the rooms'
+  effect graphs `Graph*`: steam, sparks, leaking flanges, not crew).
 
 | Socket code | Where | Station (OpenSH) | Idle clip(s) |
 |-------------|-------|------------------|--------------|
@@ -301,8 +312,8 @@ motion is stored as per-node tracks, and 5-39 clips per file also have a morph t
   `FuMO_30`, `UZO`, `ANIM_ROD_ANT`.
 
 ## Open questions
-- When the `POSR_*` / `UZOR` second set is used; the graphs' `Camera`, `IsContactTarget`,
-  `TimerElapsed` conditions in play.
+- When the `POSR_*` / `UZOR` second set is used; the graphs' `IsContactTarget`,
+  `TimerElapsed` conditions in play; how close the eye must be for `Camera on`.
 - Exact meaning of `K`/`P`/`S`-like pose codes (`h4`, `p4`, `pz4`, `s1`, `s2` ...) in clip names.
 - Whether the `HA`/`HF`/`PM` stations are helm and planes crew (their sockets are in the CR).
 - How the mod CR models choose between the radio/sonar sockets they now contain (no RR file for types 7/9).

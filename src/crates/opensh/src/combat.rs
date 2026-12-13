@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 use glam::{DVec2, DVec3, Vec3};
 use opensh_render::combat::{CRASH_LIFE, FLAK_LIFE, FLASH_LIFE, HIT_LIFE, SPLASH_LIFE};
 use opensh_render::{
-    Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, ShellVisual,
-    SmokeTrail, StoreKind,
+    Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, SearchBeam,
+    ShellVisual, SmokeTrail, StoreKind,
 };
 use opensh_sim::air::{AirMode, AircraftView};
 use opensh_sim::guns::{self, GunParams, GunRole, StationView};
@@ -125,6 +125,8 @@ pub struct CombatView {
     pub flares: Vec<FlareView>,
     /// Every unit's gun mounts and their targets (the models' guns train on them).
     pub mount_targets: Vec<crate::world::guns::MountTarget>,
+    /// Searchlights burning, ships' and shore (`opensh_sim::searchlight::beams`).
+    pub searchlights: Vec<opensh_sim::searchlight::BeamView>,
 }
 
 /// A star shell burning over the sea.
@@ -248,6 +250,7 @@ impl CombatView {
             stores,
             aircraft: state.air.views(),
             mount_targets: crate::world::guns::mount_targets(state),
+            searchlights: opensh_sim::searchlight::beams(state),
             calibres,
             gun_reports,
             attack: player.and_then(|p| opensh_sim::tdc::plot::attack_plot(state, p)),
@@ -371,6 +374,8 @@ pub struct CombatBuffers {
     pub trails: Vec<SmokeTrail>,
     /// Crashes.
     pub crashes: Vec<Crash>,
+    /// Searchlight beams.
+    pub beams: Vec<SearchBeam>,
 }
 
 impl CombatBuffers {
@@ -386,6 +391,7 @@ impl CombatBuffers {
             props: &self.props,
             trails: &self.trails,
             crashes: &self.crashes,
+            beams: &self.beams,
         })
     }
 
@@ -398,6 +404,7 @@ impl CombatBuffers {
             && self.props.is_empty()
             && self.trails.is_empty()
             && self.crashes.is_empty()
+            && self.beams.is_empty()
     }
 }
 
@@ -623,6 +630,16 @@ impl CombatTracker {
                 seed: seed ^ (k as u32),
             });
         }
+        out.beams = input
+            .view
+            .searchlights
+            .iter()
+            .map(|b| SearchBeam {
+                origin: rel(b.origin),
+                direction: b.direction.as_vec3(),
+                reach: b.reach as f32,
+            })
+            .collect();
         out.shells = input
             .view
             .shells
@@ -805,6 +822,7 @@ mod tests {
             contacts: Vec::new(),
             depth_charges: Vec::new(),
             weather: None,
+            hazards: Default::default(),
         };
         let mut t = CombatTracker::default();
         let ev = |tick: u64, kind| SimEvent {

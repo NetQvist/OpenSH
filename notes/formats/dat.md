@@ -590,6 +590,71 @@ two dates (`real_masts`, 120 masts): every boat has both, except the OAE/GWX VII
 only, modelled raised: its head 4.6 m above the rest of the tower) and the GWX VIIC/41 tower
 (`F` only); the XIV and XXIII models have none.
 
+#### Control surfaces (Likely, 2026-12-13)
+The unit's `.sim` names the nodes of its rudders and diving planes ([sim.md](sim.md),
+`unit_Ship.Rudders.Objects`, `Front_diveplane.Objects`, `Rear_diveplane.Objects`; the
+`<marker>` entry is a placeholder). Inspected every `data/Submarine` and `data/Sea` unit
+model of the three sets (`opensh-assets` real-data group `real_surfaces`; stock 8 boats /
+56 ships, OAE 22 / 200, GWX 23 / 186):
+- **Names.** Rudders `…_rudder_L` / `_R` (twin: VII, IX, mod XIV, VIIC/41, VIIF), `…_RUDER`
+  (II, XXI, XXIII), `…_ruder` (mod midget boats), `…_Rudderr`; bow planes `…_plane_F`,
+  `…_PLANE F`, `…_PLANE_F`, `…_FW_L PLANE` / `…_FW_R PLANE` (XXI: one node per side),
+  `…_FPlane_axis` holding `…_Fplane_L`, `…_bowplanes`; stern planes `…_plane_B`,
+  `…_PLANE B`, `…_BK PLANES`. Shadow volumes `SHD_…` with the same words are separate
+  hidden nodes. Every stock boat's `.sim` lists all three kinds; the mods' AI-only boats
+  (XIV, IXB/4, VIIC/41, IIB, VIIF in part, Gato, S, T, Shchuka, 600 class) list only their
+  rudders although their models have plane nodes, and one mod boat lists none.
+- **One node for both sides.** The stock and mod VII, IX and II bow and stern planes are a
+  single node spanning both sides; only the XXI's bow planes are split (L/R).
+- **Hinges.** The node's axes are the model's (the II's rudder node is turned 180° about Z,
+  the XXI's bow-plane nodes about 80° about Y) and its origin lies on the surface: 15–40 %
+  of the chord aft of the leading edge on the stock boats (VIIC rudders 29 %, bow planes
+  30 %, stern planes 37 %), 50 % on the II's rudder (a balanced rudder), 0–4 % on some mod
+  boats. Read as the hinge (Likely: a pivot at the leading part, as the propellers' hubs).
+  Some mod ships put the origin far aft of the geometry or nowhere near the hull; the XXI's
+  whole model lies 1.7 m to port of x = 0 and its rudder node origin on x = 0.
+- **Counts.** Rudders found on every submarine but two mod midget boats (their rudder
+  nodes have no geometry); planes on every stock boat type in every set; none on five mod
+  boats (two midgets, two small coastal boats, one with a rudder node only). Ships: 49/56
+  stock, 185/200 OAE, 170/186 GWX with a rudder.
+
+OpenSH (`opensh_assets::surfaces`): the `.sim` lists first, the node names for a kind the
+`.sim` lists none of; the hinge is vertical (rudder) or transverse (planes) through the node
+origin when it lies within the surface's forward half, else a quarter chord aft of the
+leading edge (*our choice*).
+
+#### Torpedo-tube doors (Confirmed nodes and tracks, 2026-12-13)
+Each boat's unit `.sim` lists its tubes in `wpn_SubTorpedoSys.Tubes[]` ([sim.md](sim.md)):
+`ext_door` the node of the outer **shutter** (the flush plate in the hull's skin) and `door`
+the node of the tube's round **cap** behind it. Names: `…_Door01_<tube>_anim` (shutter) /
+`…_Door02_<tube>_anim` (cap) on the VII and IX, `…_EDoor…` / `…_IDoor…` and `…_DoorD…` /
+`…_DoorD_B…` on others; `<tube>` reads `F`/`B` (bow/stern), `L`/`R`, `U`/`D`. `SHD_…`
+nodes with the same words are their hidden shadow copies. The VIIC's bow shutters lie just
+aft of the stem's forward edge, below the waterline, two a side (the `…F…` nodes near the
+stem, "Frame and units" above).
+- **Motion.** No AnimationObject drives them: free-standing keyframe tracks do ([anm.md](anm.md),
+  "Tracks on nodes"), a transform track (kind 4) whose target is the door node with its
+  rotation and position key tracks. Every tube's clip lasts 5.0 s. The shutter turns over
+  0–3.0 s: about the node's vertical axis by 16–20° on the bow tubes (the plate swinging
+  in at its after edge about a hinge at its forward edge, opening a dark recess in the hull
+  side), about its transverse axis on the stern tubes (VIIC 109°, IX 100°); the IX's
+  shutters also slide 0.55 m. The cap holds still until 2.667 s and turns by 5.0 s: bow
+  caps 90–96° about the vertical axis (IX lower caps 75°), stern caps 89–105° about the
+  transverse axis. Some tracks start from a rotated rest pose (the II's by 180°, the IXD2's
+  caps), so the motion is the track's pose relative to its first key. The stock VIIC bow
+  shutter's middle moves 0.41 m inward and 0.02 m forward; its cap's middle 0.30 m inward
+  and 0.32 m forward.
+- **Counts** (`opensh-assets` real-data test `real_doors`): every boat with a
+  `wpn_SubTorpedoSys` has both nodes and both tracks for every listed tube, stock 8 boats,
+  OAE 11, GWX 11 (XXI 6 bow tubes; II A/B/D 3; VIIB, VIIC, VIIF 4 + 1; IXB, IXB/4, IXC,
+  IXD2 4 + 2). The GWX VIIF's `.sim` names its doors with another type's prefix: its
+  model's nodes match from the word `door` on.
+
+OpenSH (`opensh_assets::doors`): `tube_doors` pairs the `.sim`'s names with the model's
+nodes (exact, else from `door` on; with no `.sim` list each cap is paired with the nearest
+shutter within 6 m by name), the tube's mouth is the cap's geometry centre and stern
+tubes lie aft of the model's middle.
+
 #### Funnels
 `obj_Funnel` controllers in the unit's `.sim` target the funnel node of the `.dat`; their
 `smoke` link names a particle effect root (`#funnel_smoke` in stock) in a `Library/` file;

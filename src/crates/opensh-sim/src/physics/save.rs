@@ -53,6 +53,9 @@ persist_struct!(Row {
     path,
     planes_target,
     planes_wait,
+    blow_wait,
+    blowing,
+    crash_hold,
     ready,
     telegraph_ordered,
     depth_ordered,
@@ -71,6 +74,11 @@ persist_struct!(Row {
     pumping,
     pumps_anyway,
     pumped_out,
+    planes,
+    bow_out,
+    diesel_dive,
+    under_for,
+    surface_dive,
 });
 
 impl Default for PendingOrder {
@@ -115,6 +123,9 @@ impl Persist for PendingOrder {
             Command::CrashDive => {
                 s.set(&c, "crash_dive");
             }
+            Command::BlowBallast => {
+                s.set(&c, "blow_ballast");
+            }
             Command::Snorkel(on) => {
                 s.set(&c, "snorkel");
                 on.save(s, &value);
@@ -151,6 +162,7 @@ impl Persist for PendingOrder {
                 }
             }
             "crash_dive" => Command::CrashDive,
+            "blow_ballast" => Command::BlowBallast,
             "snorkel" => {
                 let mut on = false;
                 on.load(s, &value)?;
@@ -196,6 +208,10 @@ mod tests {
         a.rows[1].helm.ordered_course = Some(1.25);
         a.rows[1].helm.telegraph = EngineOrder::HalfAstern;
         a.rows[0].snorkel_ordered = true;
+        a.rows[1].planes = [0.25, -0.5];
+        a.rows[1].bow_out = 0.375;
+        a.rows[1].diesel_dive = true;
+        a.rows[1].under_for = 2.5;
         a.crew_orders = false;
         a.pending.push(PendingOrder {
             unit: UnitId(1),

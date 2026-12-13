@@ -184,6 +184,7 @@ mod tests {
             contacts: Vec::new(),
             depth_charges: Vec::new(),
             weather: None,
+            hazards: Default::default(),
         }
     }
 

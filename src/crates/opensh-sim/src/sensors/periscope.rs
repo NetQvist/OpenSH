@@ -5,7 +5,8 @@
 //! Every boat of the data has both periscopes (`Basic.cfg` equipment slots 0
 //! `AttackPeriscope` and 1 `ObservationPeriscope`, `.sns` nodes `O02`/`O03` linking the
 //! `Periscope` set; `notes/content/submarines.md`). A periscope moves between lowered (0)
-//! and fully raised (1) over its tower's `ext_time` and rises its `max_height` (the
+//! and fully raised (1) over its tower's `ext_time` (sped up to the observed rate,
+//! [`RAISE_SPEED_FACTOR`]) and rises its `max_height` (the
 //! `obj_Extensible` controllers of the conning tower's `.sim`, [`MastSpec`], [`load_masts`];
 //! `notes/formats/dat.md`, "Periscope masts"); the original raises one step or the whole way
 //! and can stop it (`Commands_en.cfg` `Rise_periscope`, `Rise_whole_periscope`,
@@ -70,13 +71,16 @@ impl MastSpec {
         }
     }
 
+    /// Time (s) the full travel takes in OpenSH: the data's `ext_time` over
+    /// [`RAISE_SPEED_FACTOR`] (stock 10 s → 7.7 s, 0.65 m/s over the 5 m travel).
+    pub fn full_time(&self) -> f64 {
+        self.ext_time / RAISE_SPEED_FACTOR
+    }
+
     /// Share of the travel moved per second.
     pub fn rate(&self) -> f64 {
-        if self.ext_time > 0.0 {
-            1.0 / self.ext_time
-        } else {
-            f64::INFINITY
-        }
+        let t = self.full_time();
+        if t > 0.0 { 1.0 / t } else { f64::INFINITY }
     }
 }
 
@@ -102,6 +106,16 @@ pub fn masts_of(m: &opensh_assets::Model) -> [Option<MastSpec>; 2] {
 pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
     crate::data::boat_model(vfs, model).map_or([None; 2], |m| masts_of(&m))
 }
+
+/// How much faster the masts move than the data's `ext_time` says. Observed by an agent
+/// playing the original stock game (2026-12-13, `notes/observed/periscope-raise.md`): the
+/// stock attack periscope's head rose about 0.65 m/s (the height scale's marker 2.6 m in
+/// 4 s, the view breaking the surface as the marker passed the keel depth), where the
+/// data's mast gives 5 m in 10 s (0.5 m/s). No reading of the data gives the observed rate
+/// (the mast has no other time or travel key; the scale reads metres of keel depth, its
+/// column the depth gauge's figure), so the observation sets the rate; the packs' masts
+/// keep their times relative to stock (GWX 16.7 s → 12.8 s). *Fitted.*
+pub const RAISE_SPEED_FACTOR: f64 = 1.3;
 
 /// Seen area of the attack periscope per metre of head out of the water (m²/m): the visual
 /// model's equivalent silhouette of the head, its standard and the swirl round it, not its
@@ -203,6 +217,10 @@ pub struct PeriscopeView {
     /// The boat is faster than the data set's blur speed (`Tuning::periscope_blur_speed`):
     /// the view shakes and blurs.
     pub blurred: bool,
+    /// The mast's full travel (m, [`MastSpec::travel`]).
+    pub travel: f64,
+    /// Time the full travel takes (s, [`MastSpec::full_time`]).
+    pub ext_time: f64,
 }
 
 /// Every unit's periscope pair (`None` for anything but a submarine).
@@ -444,7 +462,8 @@ pub fn views(state: &SimState, id: UnitId) -> [PeriscopeView; 2] {
     Scope::ALL.map(|s| {
         let m = p.mast(id, s).unwrap_or_default();
         let working = working(state, id, s);
-        let head_height = head_clearance(body, limit, &p.spec(id, s), m.extension, &calm);
+        let spec = p.spec(id, s);
+        let head_height = head_clearance(body, limit, &spec, m.extension, &calm);
         PeriscopeView {
             extension: m.extension,
             ordered: m.ordered,
@@ -453,6 +472,8 @@ pub fn views(state: &SimState, id: UnitId) -> [PeriscopeView; 2] {
             sees: working && m.extension > 0.0 && head_height > 0.0,
             working,
             blurred,
+            travel: spec.travel,
+            ext_time: spec.full_time(),
         }
     })
 }

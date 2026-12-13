@@ -272,11 +272,17 @@ impl VisualConfig {
 /// The boats' sensor library.
 const BOAT_SENSORS: &str = "data/Library/Sensors.dat";
 /// The AI units' sensor library.
-const AI_SENSORS: &str = "data/Library/AI_Sensors.dat";
+pub(crate) const AI_SENSORS: &str = "data/Library/AI_Sensors.dat";
 
 /// One value of the sensor set `name` (controller class `class`) in the library `path`;
 /// `None` (logged) when the file, the set or the value is missing.
-fn sensor_set_value(vfs: &Vfs, path: &str, class: &str, name: &str, key: &str) -> Option<f64> {
+pub(crate) fn sensor_set_value(
+    vfs: &Vfs,
+    path: &str,
+    class: &str,
+    name: &str,
+    key: &str,
+) -> Option<f64> {
     use opensh_formats::controllers::{self, Value};
     let bytes = vfs
         .read(path)
@@ -414,6 +420,16 @@ impl SensorState {
             .get(observer.index())
             .and_then(|r| r.get(target.index()))
             .is_some_and(|t| t.held)
+    }
+
+    /// Marks `target` held by `observer` (tests of the systems that read contacts).
+    #[cfg(test)]
+    pub(crate) fn force_hold(&mut self, observer: UnitId, target: UnitId) {
+        let row = &mut self.tracks[observer.index()];
+        if row.len() <= target.index() {
+            row.resize(target.index() + 1, Track::default());
+        }
+        row[target.index()].held = true;
     }
 }
 

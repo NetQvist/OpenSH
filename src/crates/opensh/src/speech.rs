@@ -228,6 +228,8 @@ pub enum Report {
     SetSpeed(u32),
     /// "Crash dive".
     CrashDive,
+    /// "Blow ballast".
+    BlowBallast,
     /// "New course NNN degrees!"
     NewCourse(u32),
     /// Rudder order, whole degrees, positive to starboard: "Hard to port", "Rudder NN
@@ -266,6 +268,13 @@ pub enum Report {
     TorpedoUnderKeel,
     /// One of our torpedoes is running in circles (no data string).
     TorpedoCircling,
+    /// The boat touched a mine (`hazards`; no data string).
+    MineHit,
+    /// The boat ran into an anti-submarine net (`hazards`; no data string).
+    NetCaught,
+    /// Lifeboats and men in the water after a sinking the boat saw (`hazards`; no data
+    /// string).
+    Survivors,
     /// "Tube N ready, sir!" (tube index from 0).
     TubeReady(u8),
     // Watch.
@@ -286,6 +295,14 @@ pub enum Report {
     DeckClearing(u32),
     /// "Transfer not possible!" (string 721): a refused move on the weapons page.
     TransferNotPossible,
+    /// "We must wait N minutes to dive." (strings 4823, with the alarm 4822; the packs): a
+    /// dive refused while torpedoes come in from the deck containers.
+    DiveWait {
+        /// Whole minutes until the transfer is done.
+        minutes: u32,
+        /// A crash dive ("Alaaaarm! …").
+        alarm: bool,
+    },
     /// A periscope order cancelled by a rule (`SimEventKind::PeriscopeStopped`; no data
     /// string): a raise refused (`refused`) or the scope lowered, and why.
     PeriscopeStopped {
@@ -532,6 +549,223 @@ fn system_phrase(system: BoatSystem, destroyed: bool) -> Option<(Role, &'static 
     })
 }
 
+/// What became of a piece of equipment, for its voice line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EquipmentState {
+    Damaged,
+    Destroyed,
+    Repaired,
+}
+
+/// The officer and voice line for a piece of equipment by damage slot (named `451 + slot`
+/// in the menu strings): the data's lines for the system (`…_damaged`, `…_destroyed`, and
+/// `…_repaired`, `…_ready` or `…_intact` when it works again). `None` where the data has
+/// none (the radio antenna's own, the active sonar, unnamed tubes).
+fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role, &'static str)> {
+    use EquipmentState::{Damaged as D, Destroyed as X, Repaired as R};
+    use Role::{ChiefEngineer as Ce, RadioMan as Ra, SoundMan as So, WeaponsOfficer as We};
+    let pick = |d, x, r| match state {
+        D => d,
+        X => x,
+        R => r,
+    };
+    Some(match slot {
+        0 => (
+            We,
+            pick(
+                "Attack_periscope_damaged_sir",
+                "Attack_periscope_destroyed_sir",
+                "Attack_periscope_ready_sir",
+            ),
+        ),
+        1 => (
+            We,
+            pick(
+                "Observation_periscope_damaged_sir",
+                "Observation_periscope_destroyed_sir",
+                "Observation_periscope_ready_sir",
+            ),
+        ),
+        2 | 5 => (
+            Ra,
+            pick(
+                "Radio_damaged_sir",
+                "Radio_destroyed_sir",
+                "Radio_repaired_sir",
+            ),
+        ),
+        3 | 6 => (
+            Ra,
+            pick(
+                "Radar_damaged_sir",
+                "Radar_destroyed_sir",
+                "Radar_repaired_sir",
+            ),
+        ),
+        4 => (
+            So,
+            pick(
+                "Hydrophones_damaged",
+                "Hydrophones_destroyed",
+                "Hydrophones_repaired",
+            ),
+        ),
+        7 => (Ce, pick("Pumps_damaged", "Pumps_destroyed", "Pumps_intact")),
+        8 => (
+            Ce,
+            pick(
+                "Fuel_Tanks_damaged",
+                "Fuel_Tanks_heavily_damaged",
+                "Fuel_Tanks_intact",
+            ),
+        ),
+        9 => (
+            Ce,
+            pick(
+                "Starboard_Diesel_engine_damaged",
+                "Starboard_Diesel_engine_destroyed",
+                "Diesel_engines_ready",
+            ),
+        ),
+        10 => (
+            Ce,
+            pick(
+                "Port_Diesel_engine_damaged",
+                "Port_Diesel_engine_destroyed",
+                "Diesel_engines_ready",
+            ),
+        ),
+        11 | 30 => (
+            Ce,
+            pick(
+                "Starboard_Electric_engine_damaged",
+                "Starboard_Electric_engine_destroyed",
+                "Electric_engines_ready",
+            ),
+        ),
+        12 | 31 => (
+            Ce,
+            pick(
+                "Port_Electric_engine_damaged",
+                "Port_Electric_engine_destroyed",
+                "Electric_engines_ready",
+            ),
+        ),
+        13 => (
+            Ce,
+            pick(
+                "Compressor_damaged",
+                "Compressor_destroyed",
+                "Compressor_intact",
+            ),
+        ),
+        14 | 35..=38 => (
+            We,
+            pick(
+                "Bow_tubes_damaged_sir",
+                "Bow_tubes_destroyed_sir",
+                "Bow_tubes_ready_sir",
+            ),
+        ),
+        15 => (
+            Ce,
+            pick(
+                "Bow_planes_damaged",
+                "Dive_planes_destroyed",
+                "Dive_planes_intact",
+            ),
+        ),
+        16 | 17 => (
+            Ce,
+            pick(
+                "Batteries_damaged",
+                "Batteries_destroyed",
+                "Batteries_intact",
+            ),
+        ),
+        18 => (
+            We,
+            pick(
+                "Stern_tube_damaged_sir",
+                "Stern_tube_destroyed_sir",
+                "Stern_tube_ready_sir",
+            ),
+        ),
+        19 => (
+            Ce,
+            pick(
+                "Stern_planes_damaged",
+                "Dive_planes_destroyed",
+                "Dive_planes_intact",
+            ),
+        ),
+        20 | 21 => (
+            Ce,
+            pick("Rudder_damaged", "Rudder_destroyed", "Rudder_intact"),
+        ),
+        22 | 23 => (
+            Ce,
+            pick(
+                "Propeller_damaged",
+                "Propeller_destroyed",
+                "Propeller_ready",
+            ),
+        ),
+        24 => (
+            We,
+            pick(
+                "Deck_gun_damaged_sir",
+                "Deck_gun_destroyed_sir",
+                "Deck_gun_ready_sir",
+            ),
+        ),
+        25 => (
+            Ce,
+            pick("Snorkel_damaged", "Snorkel_destroyed", "Snorkel_intact"),
+        ),
+        26..=28 => (
+            We,
+            pick(
+                "Flak_gun_damaged_sir",
+                "Flak_gun_destroyed_sir",
+                "Flak_gun_ready_sir",
+            ),
+        ),
+        _ => return None,
+    })
+}
+
+/// The voice line of a crew refusal the data has one for (the watch officer's rough-sea
+/// lines).
+fn refusal_phrase(r: CrewRefusal) -> Option<(Role, &'static str)> {
+    match r {
+        CrewRefusal::DeckGunRoughSea => Some((
+            Role::WatchOfficer,
+            "Cannot_man_the_deck_gun_Sea_is_too_rough_sir",
+        )),
+        CrewRefusal::FlakRoughSea => Some((
+            Role::WatchOfficer,
+            "Cannot_man_the_flak_gun_Sea_is_too_rough_sir",
+        )),
+        // The weapons officer's clip of the line (its text is 4510; 4527 is shown, the
+        // owner, 2026-12-13, screenshot).
+        CrewRefusal::TooDeepToLaunch => {
+            Some((Role::WeaponsOfficer, "We_are_too_deep_to_launch_sir"))
+        }
+        _ => None,
+    }
+}
+
+/// Who reports a refusal: the voiced ones' speaker; the guns' crew reports by the weapons
+/// officer (the owner, 2026-12-13, screenshot: "WE: Flak Gun not active, sir!"); the helm
+/// refusal has no speaker (observed: "No officer at helms station!" without a prefix).
+fn refusal_role(r: CrewRefusal) -> Option<Role> {
+    match r {
+        CrewRefusal::DeckGunNotCrewed | CrewRefusal::FlakNotActive => Some(Role::WeaponsOfficer),
+        _ => refusal_phrase(r).map(|(role, _)| role),
+    }
+}
+
 /// The rudder angle (degrees) at or beyond which an order is "hard over".
 fn is_hard_over(degrees: i32) -> bool {
     f64::from(degrees.unsigned_abs()) >= crate::controls::HARD_RUDDER_DEG - 0.5
@@ -559,12 +793,18 @@ pub fn whole_degrees(radians: f64) -> u32 {
 }
 
 /// The report for a depth order: surface, periscope depth, snorkel depth or a new depth.
+///
+/// "Periscope depth" only for the periscope-depth order itself, which orders exactly the
+/// boat's `PeriscopeDepth`; a depth clicked on the dial near it (11.6, 12.4 m) is repeated
+/// as a depth in metres (the owner, 2026-12-13, `notes/observed/dive-sequence.md`).
 pub fn depth_order(ordered: f64, p: &PlayerView) -> Report {
     const EPSILON: f64 = 0.5;
+    /// The periscope-depth key orders the data's value exactly (`controls`).
+    const EXACT: f64 = 1e-6;
     let periscope = crate::session::periscope_depth(p);
     if ordered <= EPSILON {
         Report::Surface
-    } else if (ordered - periscope).abs() <= EPSILON {
+    } else if (ordered - periscope).abs() <= EXACT {
         Report::PeriscopeDepth
     } else if p.depths.snorkel > 0.0 && (ordered - p.depths.snorkel).abs() <= EPSILON {
         Report::SnorkelDepth
@@ -606,6 +846,7 @@ impl Report {
             Self::Telegraph(_)
             | Self::SetSpeed(_)
             | Self::CrashDive
+            | Self::BlowBallast
             | Self::NewCourse(_)
             | Self::Rudder(_)
             | Self::NewDepth(_)
@@ -624,10 +865,23 @@ impl Report {
             | Self::CriticalDepth
             | Self::TooDeep
             | Self::BatteryLow(_)
-            | Self::BatteryEmpty
-            | Self::Equipment { .. }
-            | Self::EquipmentRepaired(_)
-            | Self::FloodingUncontrolled => ChiefEngineer,
+            | Self::BatteryEmpty => ChiefEngineer,
+            Self::Equipment { slot, destroyed } => {
+                let state = if *destroyed {
+                    EquipmentState::Destroyed
+                } else {
+                    EquipmentState::Damaged
+                };
+                return Some(equipment_phrase(*slot, state).map_or(ChiefEngineer, |(r, _)| r));
+            }
+            Self::EquipmentRepaired(slot) => {
+                return Some(
+                    equipment_phrase(*slot, EquipmentState::Repaired)
+                        .map_or(ChiefEngineer, |(r, _)| r),
+                );
+            }
+            // The data gives the line to the weapons officer.
+            Self::FloodingUncontrolled => WeaponsOfficer,
             Self::FiringTube(_)
             | Self::TorpedoRunning
             | Self::TorpedoImpact
@@ -637,6 +891,8 @@ impl Report {
             | Self::TorpedoUnderKeel
             | Self::TorpedoCircling
             | Self::TubeReady(_)
+            | Self::MineHit
+            | Self::NetCaught
             | Self::Ramming
             | Self::SpottedUs
             | Self::TransferNotPossible
@@ -645,9 +901,11 @@ impl Report {
             | Self::AircraftAttacking
             | Self::AircraftShotDown
             | Self::DeckClearing(_)
+            | Self::DiveWait { .. }
             | Self::PeriscopeStopped { .. }
             | Self::StarShell
             | Self::GunMode { .. }
+            | Self::Survivors
             | Self::SmokeOnHorizon => WatchOfficer,
             Self::ShallowWaters
             | Self::DepthUnderKeel(_)
@@ -667,7 +925,8 @@ impl Report {
             }
             Self::RadarContact { .. } | Self::RadarSignals { .. } => RadioMan,
             Self::DeployingDecoys | Self::DecoysNotAvailable => ChiefEngineer,
-            Self::BoatDestroyed | Self::Refusal(_) => return None,
+            Self::Refusal(r) => return refusal_role(*r),
+            Self::BoatDestroyed => return None,
         })
     }
 
@@ -678,6 +937,7 @@ impl Report {
             Self::Telegraph(_)
                 | Self::SetSpeed(_)
                 | Self::CrashDive
+                | Self::BlowBallast
                 | Self::NewCourse(_)
                 | Self::Rudder(_)
                 | Self::NewDepth(_)
@@ -702,8 +962,11 @@ impl Report {
                 | Self::CriticalDepth
                 | Self::TooDeep
                 | Self::CrashDive
+                | Self::BlowBallast
                 | Self::System { .. }
                 | Self::Ramming
+                | Self::MineHit
+                | Self::NetCaught
                 | Self::UnderAttack
                 | Self::IncomingTorpedo
                 | Self::EnemyEngaging
@@ -758,6 +1021,7 @@ impl Report {
                 m.line(text::SET_SPEED, "Set speed %.0f knots!", &[&kn.to_string()])
             }
             Self::CrashDive => m.text(id::CRASH_DIVE, "Crash dive").into(),
+            Self::BlowBallast => m.text(id::BLOW_BALLAST, "Blow ballast").into(),
             Self::NewCourse(c) => {
                 m.line(id::NEW_COURSE, "New course %03.0f degrees!", &[&bearing(c)])
             }
@@ -813,6 +1077,9 @@ impl Report {
             Self::TorpedoPremature => "Torpedo detonated prematurely, sir!".into(),
             Self::TorpedoUnderKeel => "Detonation under the keel!".into(),
             Self::TorpedoCircling => "Torpedo running in circles, sir!".into(),
+            Self::MineHit => "We've hit a mine, sir!".into(),
+            Self::NetCaught => "We're caught in an anti-submarine net, sir!".into(),
+            Self::Survivors => "Survivors in the water, sir!".into(),
             Self::StarShell => "Star shell, sir!".into(),
             Self::GunMode { deck, fire } => {
                 use crate::messages::id as mid;
@@ -906,6 +1173,17 @@ impl Report {
             Self::TransferNotPossible => m
                 .text(id::TRANSFER_NOT_POSSIBLE, "Transfer not possible!")
                 .into(),
+            Self::DiveWait { minutes, alarm } => {
+                let (line, fallback) = if alarm {
+                    (
+                        id::DIVE_WAIT_ALARM,
+                        "Alaaaarm! We must wait %2.0f minutes to dive.",
+                    )
+                } else {
+                    (id::DIVE_WAIT, "We must wait %2.0f minutes to dive.")
+                };
+                m.line(line, fallback, &[&minutes.to_string()])
+            }
             Self::PeriscopeStopped {
                 scope,
                 reason,
@@ -1009,7 +1287,7 @@ impl Report {
                 .text(text::BATTERY_DOWN + 1, "Batteries empty, sir!")
                 .into(),
             Self::BoatDestroyed => m.text(id::BOAT_DESTROYED, "U-Boat destroyed.").into(),
-            Self::Refusal(r) => m.refusal(r).into(),
+            Self::Refusal(r) => m.refusal(r),
         }
     }
 
@@ -1034,6 +1312,7 @@ impl Report {
                 vec![P("Yes_Sir")]
             }
             Self::CrashDive => vec![P("Crash_dive")],
+            Self::BlowBallast => vec![P("Blow_ballast")],
             Self::NewCourse(deg) => {
                 vec![P("New_course"), number(None, deg % 360, 3, Some("degrees"))]
             }
@@ -1114,6 +1393,20 @@ impl Report {
                 _ => "We_have_critical_flooding_sir",
             })],
             Self::System { system, destroyed } => vec![P(system_phrase(system, destroyed)?.1)],
+            Self::Equipment { slot, destroyed } => vec![P(equipment_phrase(
+                slot,
+                if destroyed {
+                    EquipmentState::Destroyed
+                } else {
+                    EquipmentState::Damaged
+                },
+            )?
+            .1)],
+            Self::EquipmentRepaired(slot) => {
+                vec![P(equipment_phrase(slot, EquipmentState::Repaired)?.1)]
+            }
+            Self::FloodingUncontrolled => vec![P("We_cannot_stop_the_flooding")],
+            Self::Refusal(r) => vec![P(refusal_phrase(r)?.1)],
             Self::CriticalDepth => vec![P("We_are_closing_to_critical_depth_sir")],
             Self::TooDeep => vec![P("We_are_diving_too_deep_sir")],
             Self::GunMode { fire: true, .. } => vec![P("Firing_at_will")],
@@ -1136,6 +1429,7 @@ impl Report {
             | Self::WeatherSummary { .. }
             | Self::DeckClearing(_)
             | Self::TransferNotPossible
+            | Self::DiveWait { .. }
             | Self::PeriscopeStopped { .. }
             | Self::SonarEcho { .. }
             | Self::FloodingIn(_)
@@ -1147,12 +1441,11 @@ impl Report {
             | Self::TorpedoPremature
             | Self::TorpedoUnderKeel
             | Self::TorpedoCircling
+            | Self::MineHit
+            | Self::NetCaught
+            | Self::Survivors
             | Self::StarShell
-            | Self::Hedgehog
-            | Self::Equipment { .. }
-            | Self::EquipmentRepaired(_)
-            | Self::FloodingUncontrolled
-            | Self::Refusal(_) => return None,
+            | Self::Hedgehog => return None,
         };
         Some(Utterance { role, parts })
     }
@@ -1213,6 +1506,7 @@ impl Report {
         v.extend([
             Self::SetSpeed(7),
             Self::CrashDive,
+            Self::BlowBallast,
             Self::NewCourse(275),
             Self::Rudder(-40),
             Self::Rudder(40),
@@ -1241,6 +1535,9 @@ impl Report {
             Self::TorpedoPremature,
             Self::TorpedoUnderKeel,
             Self::TorpedoCircling,
+            Self::MineHit,
+            Self::NetCaught,
+            Self::Survivors,
             Self::StarShell,
             Self::Hedgehog,
             Self::Equipment {
@@ -1300,6 +1597,14 @@ impl Report {
             Self::AircraftShotDown,
             Self::DeckClearing(25),
             Self::TransferNotPossible,
+            Self::DiveWait {
+                minutes: 7,
+                alarm: false,
+            },
+            Self::DiveWait {
+                minutes: 3,
+                alarm: true,
+            },
             Self::PeriscopeStopped {
                 scope: Scope::Attack,
                 reason: StopReason::TooFast { limit: 3.858 },
@@ -1373,6 +1678,17 @@ impl Report {
             Self::BatteryEmpty,
             Self::BoatDestroyed,
             Self::Refusal(CrewRefusal::NoCrewAvailable),
+            Self::Refusal(CrewRefusal::DeckGunRoughSea),
+            Self::Equipment {
+                slot: 4,
+                destroyed: false,
+            },
+            Self::Equipment {
+                slot: 29,
+                destroyed: true,
+            },
+            Self::EquipmentRepaired(9),
+            Self::FloodingUncontrolled,
         ]);
         v
     }
@@ -1561,6 +1877,46 @@ mod tests {
             vec![Part::Phrase("Hard_to_starboard")]
         );
         assert_eq!(digit_phrases("045"), vec!["0", "4", "5_end"]);
+    }
+
+    #[test]
+    fn equipment_and_refusals_speak_the_data_lines() {
+        let u = Report::Equipment {
+            slot: 4,
+            destroyed: true,
+        }
+        .utterance()
+        .unwrap();
+        assert_eq!(u.role, Role::SoundMan);
+        assert_eq!(u.first_phrase(), Some("Hydrophones_destroyed"));
+        let u = Report::EquipmentRepaired(10).utterance().unwrap();
+        assert_eq!(
+            (u.role, u.first_phrase()),
+            (Role::ChiefEngineer, Some("Diesel_engines_ready"))
+        );
+        // No line for the active sonar: text only, the chief's.
+        let sonar = Report::Equipment {
+            slot: 29,
+            destroyed: false,
+        };
+        assert!(sonar.utterance().is_none());
+        assert_eq!(sonar.role(), Some(Role::ChiefEngineer));
+        let u = Report::Refusal(CrewRefusal::FlakRoughSea)
+            .utterance()
+            .unwrap();
+        assert_eq!(u.role, Role::WatchOfficer);
+        assert!(
+            Report::Refusal(CrewRefusal::QuartersFull)
+                .utterance()
+                .is_none()
+        );
+        assert_eq!(
+            Report::FloodingUncontrolled
+                .utterance()
+                .unwrap()
+                .first_phrase(),
+            Some("We_cannot_stop_the_flooding")
+        );
     }
 
     #[test]

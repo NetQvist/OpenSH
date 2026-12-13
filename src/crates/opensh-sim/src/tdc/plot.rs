@@ -247,13 +247,11 @@ mod tests {
         let p = TorpedoParams::default();
         let path = torpedo_path(&p, &launch(), FRAC_PI_2, &Default::default(), None);
         let end = *path.last().unwrap();
-        // Quarter turn of radius 100 m (157 m), then east for the rest (a few metres go
-        // into the dive to running depth and the stepped turn).
-        assert!((end.y - 100.0).abs() < 5.0, "{end}");
-        assert!(
-            (end.x - (100.0 + 3000.0 - 100.0 * FRAC_PI_2)).abs() < 5.0,
-            "{end}"
-        );
+        // Quarter turn of the torpedo's turn radius, then east for the rest (a few metres
+        // go into the dive to running depth and the stepped turn).
+        let r = p.turn_radius;
+        assert!((end.y - r).abs() < 5.0, "{end}");
+        assert!((end.x - (r + 3000.0 - r * FRAC_PI_2)).abs() < 5.0, "{end}");
         assert!(
             path.windows(2)
                 .all(|w| w[0].distance(w[1]) <= PATH_SPACING + 16.0)
@@ -273,7 +271,7 @@ mod tests {
         let end = *path.last().unwrap();
         // The 180° turn after the straight run reaches one turn radius further.
         assert!(
-            (far - 1100.0).abs() < 10.0,
+            (far - (1000.0 + p.turn_radius)).abs() < 10.0,
             "first turn after the straight run: {far}"
         );
         assert!(

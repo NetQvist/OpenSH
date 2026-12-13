@@ -92,6 +92,7 @@ impl Script {
             props: &self.props,
             trails: &self.trails,
             crashes: &self.crashes,
+            beams: &[],
         }
     }
 

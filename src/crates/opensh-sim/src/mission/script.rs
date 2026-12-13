@@ -52,6 +52,14 @@ pub const CMD_DELETE: i64 = 2;
 pub const OBJ_STATE_COMPLETE: i64 = 0;
 /// `Trigger` `ObjState` of a failed objective (*guess*; never in the data).
 pub const OBJ_STATE_FAILED: i64 = 1;
+/// `Trigger` `ObjState` left unset (*Likely*: the only -1 in the data, one GWX multiplayer
+/// mission, sits on a trigger whose objective name is the mission's title, not an
+/// objective: an editor default never filled in). Such a trigger never fires.
+pub const OBJ_STATE_UNSET: i64 = -1;
+
+/// A map zone's centre (mission frame, sea level), radius in metres and optional height
+/// band (`MinHeight`, `MaxHeight`), as [`MissionScript::zone`] gives it.
+pub type ZoneShape = (DVec3, f64, Option<(f64, f64)>);
 
 /// How much an objective matters (`ObjType`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -314,6 +322,8 @@ pub struct MissionScript {
     pub dormant: Vec<Dormant>,
     /// Tons per class id from the class cfg (`None`: the hull mass is used).
     pub class_tonnage: Vec<Option<f64>>,
+    /// The class cfg's `RenownAwarded` per class id (missing: 0).
+    pub class_renown: Vec<f64>,
     /// Deaths in order.
     pub kills: Vec<KillRecord>,
     /// Messages received, in order.
@@ -406,7 +416,8 @@ impl MissionScript {
                         Condition::Time(ticks as u64)
                     }
                     TriggerKind::Objective { objective, state } => {
-                        if *state != OBJ_STATE_COMPLETE && *state != OBJ_STATE_FAILED {
+                        if ![OBJ_STATE_COMPLETE, OBJ_STATE_FAILED, OBJ_STATE_UNSET].contains(state)
+                        {
                             unknown(format!("Trigger ObjState={state}"));
                         }
                         match objective_index(objective) {
@@ -537,6 +548,25 @@ impl MissionScript {
             .iter()
             .filter(|k| k.by_player && tonnage_counts(kind, k))
             .fold(0.0, |sum, k| sum + k.tonnage)
+    }
+
+    /// The class cfg's `RenownAwarded` of `unit`'s class (0 when unknown).
+    pub fn renown_awarded(&self, state: &SimState, unit: UnitId) -> f64 {
+        state
+            .units
+            .get(unit.index())
+            .and_then(|u| self.class_renown.get(u.class.0 as usize))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// The centre (mission frame, sea level), radius in metres and height band (`MinHeight`,
+    /// `MaxHeight`) of map zone `name`.
+    pub fn zone(&self, name: &str) -> Option<ZoneShape> {
+        self.zones
+            .iter()
+            .find(|z| z.name == name)
+            .map(|z| (z.centre, z.radius, z.heights))
     }
 
     /// Names of the triggers fired so far, with the tick (for logs and tests).

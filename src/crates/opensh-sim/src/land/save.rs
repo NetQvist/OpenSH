@@ -1,0 +1,108 @@
+//! Save of the land sites (`[sim land]`): every site added so far (removed ones too, so
+//! indices stay stable) with its guns' next-round times, counts and target, and the rounds
+//! in flight. Nothing is left out: the sites come from the campaign's streaming, not from
+//! the rebuild.
+
+use opensh_save::{persist_enum, persist_struct};
+
+use super::{LandShell, LandSite, LandState, SiteGun, SiteKind};
+
+persist_enum!(SiteKind {
+    Battery as "battery",
+    Flak as "flak",
+    Searchlight as "searchlight",
+});
+persist_struct!(SiteGun {
+    name,
+    anti_aircraft,
+    max_range,
+    interval,
+    muzzle_speed,
+    calibre,
+    damage,
+    volley,
+    next,
+    fired,
+});
+persist_struct!(LandSite {
+    name,
+    class,
+    kind,
+    side,
+    position,
+    skill,
+    guns,
+    group,
+    active,
+    fired,
+    hits,
+    target,
+    sight,
+});
+persist_struct!(LandShell {
+    site,
+    target,
+    penetration,
+    local,
+    impact,
+    hit,
+    end,
+    effect,
+    area,
+});
+persist_struct!(LandState { sites, shells });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Side;
+    use crate::time::Tick;
+    use glam::DVec3;
+
+    #[test]
+    fn land_round_trip() {
+        let a = LandState {
+            sites: vec![LandSite {
+                name: "BR Medium Coastal Defense#1".into(),
+                class: "CDBunkerMedium".into(),
+                kind: SiteKind::Flak,
+                side: Side::Allies,
+                position: DVec3::new(1.5, 15.0, -2.25),
+                skill: 0.8,
+                guns: vec![SiteGun {
+                    name: "8InchDoubleT".into(),
+                    anti_aircraft: true,
+                    max_range: 15_000.0,
+                    interval: 3.3,
+                    muzzle_speed: 800.0,
+                    calibre: Some(0.203),
+                    damage: [0.5, 2.0, 9.0, 0.3, 0.5],
+                    volley: 2,
+                    next: Tick(77),
+                    fired: 13,
+                }],
+                group: 9,
+                active: false,
+                fired: 4,
+                hits: 1,
+                target: Some(3),
+                sight: 8000.0,
+            }],
+            shells: vec![LandShell {
+                site: 0,
+                target: Some(3),
+                impact: Tick(99),
+                hit: true,
+                end: DVec3::new(3.0, 0.0, 4.0),
+                effect: 120.5,
+                area: 0.05,
+                penetration: 50.0,
+                local: DVec3::new(-3.5, 2.75, 0.0),
+            }],
+        };
+        let mut b = LandState::default();
+        assert_eq!(crate::save::round_trip(&a, &mut b).unwrap(), None);
+        assert_eq!(b.sites, a.sites);
+        assert_eq!(b.shells, a.shells);
+    }
+}

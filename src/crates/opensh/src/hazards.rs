@@ -1,0 +1,272 @@
+//! Minefields, nets and survivors in the game (`documentation/game.md`, "Hazards"; the
+//! simulation's side: `opensh_sim::hazards`): the campaign's fields put into a patrol, and
+//! the data's models drawn where the snapshot lists them: mines near the boat, net panels,
+//! lifeboats with their crews and men in the water riding the waves.
+//!
+//! Models (`data/Library`): the mine (`NavalMine`, with its mooring chain) and the net
+//! panel (`Col_AntiSubNet`) in every data set; the lifeboats (`Dmy_Raft01`/`02` with the
+//! seated crews of the lifeboat crew files) and men in the water
+//! (`Dummy_Survivor`/`Survivor2`) in the mod packs only. A model that does not load is not
+//! drawn (logged once).
+
+use std::f64::consts::FRAC_PI_2;
+
+use anyhow::{Context, Result};
+use glam::{DVec2, DVec3, Mat4, Quat, Vec3};
+use opensh_assets::{AssetCache, Model, ModelBuilder};
+use opensh_campaign::{Area, Campaign, CampaignTime};
+use opensh_render::import::SceneImporter;
+use opensh_render::{DrawInstance, Renderer, UploadedScene};
+use opensh_sim::hazards::{self, HazardView, Ordnance, SurvivorKind};
+use opensh_sim::{Side, SimState};
+use opensh_vfs::Vfs;
+
+use crate::sea::SeaGrids;
+
+/// Library node of the mine.
+pub const MINE_NODE: &str = "NavalMine";
+/// Library root of a net panel.
+pub const NET_NODE: &str = "Col_AntiSubNet";
+/// Library roots of the two lifeboats.
+pub const LIFEBOAT_NODES: [&str; 2] = ["Dmy_Raft01", "Dmy_Raft02"];
+/// The lifeboat crews' files (the second only in GWX; the first stands in).
+pub const LIFEBOAT_CREWS: [&str; 2] = [
+    "data/Library/LifeBoat1_crew.dat",
+    "data/Library/LifeBoat2_crew.dat",
+];
+/// Library roots of the two men in the water.
+pub const SWIMMER_NODES: [&str; 2] = ["Dummy_Survivor", "Dummy_Survivor2"];
+/// A man in the water floats with the middle of his model this far above the surface
+/// (m). *Guess* (half under water).
+pub const SWIMMER_FLOAT: f32 = 0.0;
+
+/// The campaign's minefields and nets in service at `time` (the whole map: the mines
+/// are drawn only where a boat is) into the patrol's state; a field's side is its `Side`,
+/// else its country's side on the date (`DefSide.cfg`). Returns how many were added.
+pub fn add_campaign_fields(state: &mut SimState, campaign: &Campaign, time: CampaignTime) -> usize {
+    let date = time.date_code();
+    let ordnance: Vec<Ordnance> = campaign
+        .ordnance_in(time, &Area::World)
+        .into_iter()
+        .map(|f| Ordnance {
+            name: f.name.clone(),
+            class: f.class.clone(),
+            type_code: f.type_code,
+            origin: f.origin.clone(),
+            side: f.side,
+            entry_date: 0,
+            exit_date: 0,
+            long: f.long,
+            lat: f.lat,
+            height: f.height,
+            density: f.density,
+            depth_min: f.depth_min,
+            depth_max: f.depth_max,
+            waypoints: f
+                .waypoints
+                .iter()
+                .map(|w| (w.long, w.lat, w.radius))
+                .collect(),
+        })
+        .collect();
+    let roster = campaign.roster();
+    let n = hazards::add_fields(state, &ordnance, i64::from(date), |country| {
+        match roster.side_of(country, date) {
+            Some(1) => Some(Side::Allies),
+            Some(2) => Some(Side::Axis),
+            Some(_) => Some(Side::Neutral),
+            None => None,
+        }
+    });
+    tracing::info!(
+        "campaign minefields and nets: {n} of {} in service",
+        ordnance.len()
+    );
+    n
+}
+
+/// An uploaded hazard model and where its origin sits relative to the point it is drawn
+/// at (`lift`, metres up).
+#[derive(Debug)]
+struct Piece {
+    scene: UploadedScene,
+    lift: f32,
+    /// Drawn when under water (the data's `VisibleUnderWater` `Under`; true without it).
+    under: bool,
+}
+
+/// The hazard models, loaded on first need.
+#[derive(Debug, Default)]
+pub struct HazardModels {
+    loaded: bool,
+    mine: Option<Piece>,
+    net: Option<Piece>,
+    lifeboats: Vec<Piece>,
+    crews: Vec<Piece>,
+    swimmers: Vec<Piece>,
+}
+
+/// Model `variant` of `v`, else the first.
+fn pick(v: &[Piece], variant: u8) -> Option<&Piece> {
+    v.get(usize::from(variant)).or_else(|| v.first())
+}
+
+/// Uploads `model` as a scene.
+fn upload(renderer: &mut Renderer, model: &Model) -> Result<UploadedScene> {
+    let mut importer = SceneImporter::new();
+    importer.add_model(model, Mat4::IDENTITY);
+    Ok(renderer.upload_scene(&importer.finish())?)
+}
+
+/// A whole library file as one model (the lifeboat crews).
+pub fn file_model(vfs: &Vfs, cache: &mut AssetCache, path: &str) -> Result<Model> {
+    let mut b = ModelBuilder::new(vfs, cache);
+    b.add_file(path, Mat4::IDENTITY)
+        .with_context(|| format!("loading {path}"))?;
+    let m = b.finish();
+    anyhow::ensure!(!m.parts.is_empty(), "{path} has no geometry");
+    Ok(m)
+}
+
+impl HazardModels {
+    /// Loads the models the view needs (all at once, the first time anything is listed).
+    pub fn prepare(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        view: &HazardView,
+    ) {
+        if self.loaded
+            || (view.mines.is_empty() && view.nets.is_empty() && view.survivors.is_empty())
+        {
+            return;
+        }
+        self.loaded = true;
+        // The data's `VisibleUnderWater` flag of a library node (true without one).
+        let under =
+            |file: &str, node: &str| hazards::visible_under_water(vfs, file, node).unwrap_or(true);
+        let mut piece =
+            |label: &str, model: Result<Model>, lift: &dyn Fn(&Model) -> f32, under: bool| {
+                match model.and_then(|m| Ok((lift(&m), upload(renderer, &m)?))) {
+                    Ok((lift, scene)) => Some(Piece { scene, lift, under }),
+                    Err(e) => {
+                        tracing::info!("hazards: no {label} model: {e:#}");
+                        None
+                    }
+                }
+            };
+        let lib =
+            |cache: &mut AssetCache, n: &str| crate::world::weapons::library_model(vfs, cache, n);
+        let zero = |_: &Model| 0.0;
+        // A man in the water: the middle of his model at `SWIMMER_FLOAT`.
+        let swim = |m: &Model| {
+            m.bounds()
+                .map_or(0.0, |(lo, hi)| SWIMMER_FLOAT - 0.5 * (lo.y + hi.y))
+        };
+        let (mine_file, net_file) = (hazards::MINE_MODEL.0, hazards::NET_MODEL.0);
+        let boat_file = hazards::LIFEBOAT_MODEL.0;
+        self.mine = piece(
+            "mine",
+            lib(cache, MINE_NODE),
+            &zero,
+            under(mine_file, MINE_NODE),
+        );
+        self.net = piece(
+            "net",
+            lib(cache, NET_NODE),
+            &zero,
+            under(net_file, NET_NODE),
+        );
+        self.lifeboats = LIFEBOAT_NODES
+            .iter()
+            .filter_map(|n| piece(n, lib(cache, n), &zero, under(boat_file, n)))
+            .collect();
+        self.crews = LIFEBOAT_CREWS
+            .iter()
+            .filter(|p| vfs.exists(p))
+            .filter_map(|p| piece(p, file_model(vfs, cache, p), &zero, true))
+            .collect();
+        self.swimmers = SWIMMER_NODES
+            .iter()
+            .filter_map(|n| piece(n, lib(cache, n), &swim, under(boat_file, n)))
+            .collect();
+        tracing::info!(
+            "hazard models: mine {}, net {}, {} lifeboats, {} crews, {} men in the water",
+            self.mine.is_some(),
+            self.net.is_some(),
+            self.lifeboats.len(),
+            self.crews.len(),
+            self.swimmers.len()
+        );
+    }
+
+    /// The draw instances of the view's mines, nets and survivors for a frame with
+    /// `origin`; survivors ride the waves of `sea` (sea level without).
+    pub fn draw(
+        &self,
+        view: &HazardView,
+        origin: DVec3,
+        sea: Option<&SeaGrids>,
+        out: &mut Vec<DrawInstance>,
+    ) {
+        let push = |out: &mut Vec<DrawInstance>, p: &Piece, at: DVec3, rot: Quat| {
+            // A model the data does not show under water is left out below the surface.
+            if !p.under && at.y + f64::from(p.lift) < -1.0 {
+                return;
+            }
+            let t =
+                Mat4::from_rotation_translation(rot, (at - origin).as_vec3() + Vec3::Y * p.lift);
+            out.extend(p.scene.instances.iter().map(|i| DrawInstance {
+                transform: t * i.transform,
+                ..*i
+            }));
+        };
+        if let Some(m) = &self.mine {
+            for mine in &view.mines {
+                push(out, m, mine.position, Quat::IDENTITY);
+            }
+        }
+        if let Some(n) = &self.net {
+            for panel in &view.nets {
+                // The model's +X along the line.
+                let rot = Quat::from_rotation_y(-(panel.heading - FRAC_PI_2) as f32);
+                push(out, n, panel.position, rot);
+            }
+        }
+        for s in &view.survivors {
+            let wave = sea.map_or(0.0, |g| g.height(DVec2::new(s.position.x, s.position.z)));
+            let at = DVec3::new(s.position.x, wave, s.position.z);
+            let rot = Quat::from_rotation_y(-s.heading as f32);
+            match s.kind {
+                SurvivorKind::Lifeboat => {
+                    if let Some(b) = pick(&self.lifeboats, s.variant) {
+                        push(out, b, at, rot);
+                        if let Some(c) = pick(&self.crews, s.variant) {
+                            push(out, c, at, rot);
+                        }
+                    }
+                }
+                SurvivorKind::Swimmer => {
+                    if let Some(m) = pick(&self.swimmers, s.variant) {
+                        push(out, m, at, rot);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Frees the uploaded models.
+    pub fn release(self, renderer: &mut Renderer) {
+        let all = self
+            .mine
+            .into_iter()
+            .chain(self.net)
+            .chain(self.lifeboats)
+            .chain(self.crews)
+            .chain(self.swimmers);
+        for p in all {
+            renderer.release_scene(p.scene);
+        }
+    }
+}

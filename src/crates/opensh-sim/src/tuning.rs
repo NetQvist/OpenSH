@@ -257,6 +257,9 @@ pub struct Tuning {
     /// The air the crew breathes (`supplies::AirModel`: stock CO2; the packs' oxygen with
     /// bottles).
     pub air: crate::supplies::AirModel,
+    /// A surfaced boat refuses to dive while a torpedo comes in from a deck container
+    /// (`physics::refuse_dives`; the packs, the owner 2026-12-13; stock: false).
+    pub dive_waits_for_transfer: bool,
 }
 
 impl Default for Tuning {
@@ -279,6 +282,7 @@ impl Default for Tuning {
             bad_weather: None,
             boat_collision_factor: 1.0,
             air: crate::supplies::AirModel::default(),
+            dive_waits_for_transfer: false,
         }
     }
 }
@@ -308,6 +312,7 @@ mod tests {
         assert!(t.periscope_max_speed.is_none() && t.periscope_blur_speed.is_none());
         assert_eq!(t.night_visibility, 1.0);
         assert_eq!(t.boat_collision_factor, 1.0);
+        assert!(!t.dive_waits_for_transfer);
     }
 
     #[test]

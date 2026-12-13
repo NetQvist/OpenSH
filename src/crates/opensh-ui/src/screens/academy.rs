@@ -5,9 +5,14 @@
 //! The courses are the data's `data/NavalAcademy/<Course>/<Language>/<Title>/<Title>.mis`
 //! (`notes/content/missions-and-misc.md`, "Naval Academy"), in the order of `Basic.cfg`
 //! `[NAVAL_ACADEMY]` and the menu (strings 1350..1354). Start launches the course mission
-//! like a single mission. Training and exam start the same mission; exam scoring and the
-//! certificate results are not implemented (the certificate keeps "No exam yet"). The
-//! tutorial videos are not played (no movie playback).
+//! like a single mission. Training and exam start the same mission; an exam is scored when
+//! it ends ([`AcademyRules::result`], `documentation/campaign.md`, "Naval Academy"): the
+//! renown of the objectives completed plus the `RenownAwarded` of the units the player
+//! destroyed, graded against the course's four `Basic.cfg` `[NAVAL_ACADEMY]` levels
+//! (strings 1411..1414). The best result per course and profile is kept
+//! ([`AcademyRecords`], in the settings file) and shown on the certificate and the course
+//! page; passing all five courses adds `[PLAYER_RENOWN] AcademyBonus` to a new career's
+//! renown ([`career_bonus`]). The tutorial videos are not played (no movie playback).
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -35,6 +40,8 @@ pub const COURSE_STRING: u32 = 1350;
 mod strings {
     /// No exam yet.
     pub const NO_EXAM: u32 = 1410;
+    /// Not satisfactory (Satisfactory, Average, Excellent follow).
+    pub const GRADES: u32 = 1411;
     /// Results: %s.
     pub const RESULTS: u32 = 1425;
     /// Training.
@@ -63,6 +70,9 @@ mod ids {
     pub const MISSIONS: u32 = 0x1900_0005;
     /// The player's name on the certificate.
     pub const PLAYER: u32 = 0x0B00_000C;
+    /// The certificate's result line of the first course (Navigation; the others follow,
+    /// up to Convoy Attack at `0x0B00_001A`).
+    pub const RESULT_LINES: u32 = 0x0B00_0016;
 }
 
 /// One course of the academy.
@@ -74,6 +84,299 @@ pub struct Course {
     pub mission: Option<MissionEntry>,
     /// Manual pages: a heading and its text (`|` line breaks).
     pub manual: Vec<String>,
+}
+
+/// An exam's grade (menu strings 1411..1414, in rising order: the French table's third is
+/// "Bien", good).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Grade {
+    /// Not satisfactory: failed.
+    NotSatisfactory,
+    /// Satisfactory: passed.
+    Satisfactory,
+    /// Average (good).
+    Average,
+    /// Excellent.
+    Excellent,
+}
+
+impl Grade {
+    /// Every grade, lowest first.
+    pub const ALL: [Grade; 4] = [
+        Grade::NotSatisfactory,
+        Grade::Satisfactory,
+        Grade::Average,
+        Grade::Excellent,
+    ];
+
+    /// 0..3, lowest first.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The grade of index `i` (0..3).
+    pub fn from_index(i: usize) -> Option<Grade> {
+        Grade::ALL.get(i).copied()
+    }
+
+    /// Its menu string.
+    pub fn string(self) -> u32 {
+        strings::GRADES + self.index() as u32
+    }
+
+    /// A pass: Satisfactory or better (*ours*: the manual's pass or fail, the lowest
+    /// grade's name).
+    pub fn passed(self) -> bool {
+        self >= Grade::Satisfactory
+    }
+}
+
+/// One exam's result.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExamResult {
+    /// The grade.
+    pub grade: Grade,
+    /// The score (renown points).
+    pub score: f64,
+}
+
+/// The side of a unit the player destroyed (the career's kill multipliers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KillSide {
+    /// Neutral.
+    Neutral,
+    /// Allied (the enemy).
+    Allied,
+    /// Axis (own side).
+    Axis,
+}
+
+/// What an exam's mission ended with (the game fills it from the debriefing).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExamOutcome {
+    /// `RenownAwarded` summed over the objectives completed.
+    pub objective_renown: f64,
+    /// Each unit the player destroyed: its class's `RenownAwarded` and its side.
+    pub kills: Vec<(f64, KillSide)>,
+    /// The boat was lost.
+    pub boat_lost: bool,
+}
+
+/// The academy's rules from `data/Cfg/Basic.cfg` (`notes/content/rules-career.md`,
+/// "[NAVAL_ACADEMY]").
+#[derive(Debug, Clone, PartialEq)]
+pub struct AcademyRules {
+    /// Per course (menu order), the scores of the four grades (`Nivel<c>_<0..3>`).
+    pub levels: Vec<[f64; 4]>,
+    /// `[PLAYER_RENOWN] AcademyBonus`: renown added to a new career when every course
+    /// is passed.
+    pub bonus: f64,
+    /// `[RENOWN] NEUTRAL`, `ALLIED`, `AXIS`: kill multipliers.
+    pub side_multiplier: [f64; 3],
+}
+
+impl Default for AcademyRules {
+    /// The stock values (for data without `Basic.cfg`).
+    fn default() -> Self {
+        AcademyRules {
+            levels: vec![
+                [100.0, 200.0, 350.0, 500.0],
+                [300.0, 500.0, 600.0, 1000.0],
+                [160.0, 200.0, 300.0, 600.0],
+                [300.0, 500.0, 600.0, 1000.0],
+                [200.0, 550.0, 700.0, 1645.0],
+            ],
+            bonus: 1000.0,
+            side_multiplier: [-1.0, 1.0, -10.0],
+        }
+    }
+}
+
+impl AcademyRules {
+    /// From `Basic.cfg` text; missing keys keep the stock values.
+    pub fn parse(bytes: &[u8]) -> AcademyRules {
+        let ini = Ini::parse(bytes, Comments::Inline);
+        let mut r = AcademyRules::default();
+        let num = |sec: &str, key: &str| {
+            ini.section(sec)
+                .and_then(|s| s.get_f64(key))
+                .filter(|v| v.is_finite())
+        };
+        let n = num("NAVAL_ACADEMY", "Nb").map_or(COURSES.len(), |n| n.max(0.0) as usize);
+        r.levels.resize(n.max(r.levels.len()), [0.0; 4]);
+        r.levels.truncate(n);
+        for (c, levels) in r.levels.iter_mut().enumerate() {
+            for (l, v) in levels.iter_mut().enumerate() {
+                if let Some(x) = num("NAVAL_ACADEMY", &format!("Nivel{c}_{l}")) {
+                    *v = x;
+                }
+            }
+        }
+        if let Some(b) = num("PLAYER_RENOWN", "AcademyBonus") {
+            r.bonus = b;
+        }
+        for (i, k) in ["NEUTRAL", "ALLIED", "AXIS"].into_iter().enumerate() {
+            if let Some(m) = num("RENOWN", k) {
+                r.side_multiplier[i] = m;
+            }
+        }
+        r
+    }
+
+    /// The data set's rules (stock values when `Basic.cfg` is missing).
+    pub fn load(vfs: &Vfs) -> AcademyRules {
+        match vfs.read("data/Cfg/Basic.cfg") {
+            Ok(b) => AcademyRules::parse(&b),
+            Err(e) => {
+                tracing::warn!(%e, "academy: Basic.cfg not read; stock rules");
+                AcademyRules::default()
+            }
+        }
+    }
+
+    /// An exam's score: the completed objectives' renown plus each destroyed unit's
+    /// `RenownAwarded` times its side's multiplier (Likely: the stock convoy course's
+    /// objectives, 1000, and every unit it holds, 645, add up to its top level 1645; the
+    /// navigation course's objectives, 100 + 100 + 150 + 150, step through its four levels).
+    pub fn score(&self, outcome: &ExamOutcome) -> f64 {
+        outcome
+            .kills
+            .iter()
+            .fold(outcome.objective_renown, |sum, &(award, side)| {
+                let m = match side {
+                    KillSide::Neutral => self.side_multiplier[0],
+                    KillSide::Allied => self.side_multiplier[1],
+                    KillSide::Axis => self.side_multiplier[2],
+                };
+                sum + award * m
+            })
+    }
+
+    /// The grade of `score` in course `course`. Level 0 is the pass mark and level 3
+    /// Excellent: OAE's torpedo course awards 300 (`Nivel3_0`) for the objective whose
+    /// message reads "the minimum required to pass this exam" and 1000 (`Nivel3_3`) for
+    /// both, "Excellent job"; stock's navigation legs sum to `Nivel0_3` (500) for "you have
+    /// successfully completed the mission". Below level 0: Not satisfactory; level 0:
+    /// Satisfactory; levels 1 and 2: Average (*ours*: no record says which of the two
+    /// starts it); level 3: Excellent.
+    pub fn grade(&self, course: usize, score: f64) -> Grade {
+        let Some(levels) = self.levels.get(course) else {
+            return Grade::NotSatisfactory;
+        };
+        match levels.iter().rposition(|&l| score >= l) {
+            None => Grade::NotSatisfactory,
+            Some(0) => Grade::Satisfactory,
+            Some(1 | 2) => Grade::Average,
+            Some(_) => Grade::Excellent,
+        }
+    }
+
+    /// An exam's result; a lost boat fails it (*ours*).
+    pub fn result(&self, course: usize, outcome: &ExamOutcome) -> ExamResult {
+        let score = self.score(outcome);
+        let grade = if outcome.boat_lost {
+            Grade::NotSatisfactory
+        } else {
+            self.grade(course, score)
+        };
+        ExamResult { grade, score }
+    }
+}
+
+/// The best exam result per course of one profile (the certificate).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Certificate(pub [Option<ExamResult>; 5]);
+
+impl Certificate {
+    /// Keeps `result` for `course` if it is better than the one kept (manual: only the
+    /// best result per course is stored); true if it was kept.
+    pub fn record(&mut self, course: usize, result: ExamResult) -> bool {
+        let Some(slot) = self.0.get_mut(course) else {
+            return false;
+        };
+        let better = slot.is_none_or(|old| (result.grade, result.score) > (old.grade, old.score));
+        if better {
+            *slot = Some(result);
+        }
+        better
+    }
+
+    /// Every course passed (graduated).
+    pub fn graduated(&self) -> bool {
+        self.0.iter().all(|r| r.is_some_and(|r| r.grade.passed()))
+    }
+
+    /// The settings-file value: per course `<grade 0..3>:<score>` or `-`, comma-separated.
+    pub fn to_value(&self) -> String {
+        self.0
+            .iter()
+            .map(|r| match r {
+                Some(r) => format!("{}:{:.0}", r.grade.index(), r.score),
+                None => "-".to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// From [`Self::to_value`] text; malformed entries are empty.
+    pub fn from_value(v: &str) -> Certificate {
+        let mut c = Certificate::default();
+        for (slot, part) in c.0.iter_mut().zip(v.split(',')) {
+            *slot = part.trim().split_once(':').and_then(|(g, s)| {
+                Some(ExamResult {
+                    grade: Grade::from_index(g.trim().parse().ok()?)?,
+                    score: s.trim().parse().ok().filter(|x: &f64| x.is_finite())?,
+                })
+            });
+        }
+        c
+    }
+}
+
+/// Certificates by profile name (kept in the settings file, `[Academy]`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AcademyRecords(pub std::collections::BTreeMap<String, Certificate>);
+
+impl AcademyRecords {
+    /// The certificate of `profile` (empty if none).
+    pub fn of(&self, profile: &str) -> Certificate {
+        self.0.get(profile).copied().unwrap_or_default()
+    }
+
+    /// Records an exam of `profile`; true if it is the course's new best.
+    pub fn record(&mut self, profile: &str, course: usize, result: ExamResult) -> bool {
+        self.0
+            .entry(profile.to_string())
+            .or_default()
+            .record(course, result)
+    }
+}
+
+/// The renown a new career of the current profile starts with on top of the flotilla's:
+/// `AcademyBonus` when the profile passed every course, else 0.
+pub fn career_bonus(cx: &ScreenCtx<'_>) -> f64 {
+    let s = &cx.data.settings;
+    if s.academy.of(&s.profile.name).graduated() {
+        AcademyRules::load(&cx.ui.vfs).bonus
+    } else {
+        0.0
+    }
+}
+
+/// The text of a course's result: the grade, or "No exam yet".
+fn result_text(cx: &ScreenCtx<'_>, result: Option<ExamResult>) -> String {
+    cx.string(result.map_or(strings::NO_EXAM, |r| r.grade.string()))
+}
+
+/// The profile's result of `course`.
+fn profile_result(cx: &ScreenCtx<'_>, course: usize) -> Option<ExamResult> {
+    let s = &cx.data.settings;
+    s.academy
+        .of(&s.profile.name)
+        .0
+        .get(course)
+        .copied()
+        .flatten()
 }
 
 /// The manual log's language suffix of a menu language code.
@@ -176,6 +479,11 @@ impl Screen for AcademyMenu {
         };
         let player = cx.item(ids::PLAYER);
         cx.set_text(player, line);
+        for course in 0..COURSES.len() {
+            let text = result_text(cx, profile_result(cx, course));
+            let id = cx.item(ids::RESULT_LINES + course as u32);
+            cx.set_text(id, text);
+        }
     }
 
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
@@ -259,8 +567,8 @@ impl Screen for AcademyCourse {
         cx.set_text(title, name);
         let results = cx.items_named("Results").first().copied();
         let template = cx.string(strings::RESULTS);
-        let none = cx.string(strings::NO_EXAM);
-        cx.set_text(results, format(&template, &[Arg::from(&none)]));
+        let result = result_text(cx, profile_result(cx, self.index));
+        cx.set_text(results, format(&template, &[Arg::from(&result)]));
         // The mission list and its label are not used by the observed course page.
         let list = cx.item(ids::MISSIONS);
         cx.show(list, false);
@@ -307,12 +615,13 @@ impl Screen for AcademyCourse {
                     tracing::info!(
                         course = self.course.folder,
                         exam = self.exam,
-                        "academy: start (exam scoring not implemented)"
+                        "academy: start"
                     );
                     cx.emit(Action::StartMission(MissionLaunch {
                         mission,
                         boat: None,
                         realism: cx.data.settings.realism,
+                        exam: self.exam.then_some(self.index),
                     }));
                 }
                 None => cx.emit(Action::NotAvailable("academy course without a mission")),
@@ -346,5 +655,78 @@ mod tests {
         );
         assert_eq!(manual_suffix("de"), "ge");
         assert_eq!(manual_suffix("xx"), "en");
+    }
+
+    #[test]
+    fn rules_from_basic_cfg() {
+        let cfg = b"[RENOWN]\r\nNEUTRAL=-2\r\nALLIED=1\r\nAXIS=-10\r\n\
+            [PLAYER_RENOWN]\r\nAcademyBonus=750\r\n\
+            [NAVAL_ACADEMY]\r\nNb=2\r\nNivel0_0=10;First\r\nNivel0_1=20\r\n\
+            Nivel0_2=30\r\nNivel0_3=40\r\nNivel1_0=1\r\n";
+        let r = AcademyRules::parse(cfg);
+        assert_eq!(r.levels.len(), 2);
+        assert_eq!(r.levels[0], [10.0, 20.0, 30.0, 40.0]);
+        // Missing keys keep the stock values.
+        assert_eq!(r.levels[1], [1.0, 500.0, 600.0, 1000.0]);
+        assert_eq!(r.bonus, 750.0);
+        assert_eq!(r.side_multiplier, [-2.0, 1.0, -10.0]);
+        assert_eq!(AcademyRules::parse(b""), AcademyRules::default());
+    }
+
+    #[test]
+    fn scores_and_grades() {
+        let r = AcademyRules::default();
+        let o = ExamOutcome {
+            objective_renown: 1000.0,
+            kills: vec![(645.0, KillSide::Allied)],
+            boat_lost: false,
+        };
+        assert_eq!(r.score(&o), 1645.0);
+        assert_eq!(r.result(4, &o).grade, Grade::Excellent);
+        let own = ExamOutcome {
+            kills: vec![(20.0, KillSide::Axis), (10.0, KillSide::Neutral)],
+            ..o.clone()
+        };
+        assert_eq!(r.score(&own), 1000.0 - 200.0 - 10.0);
+        assert_eq!(r.grade(4, 700.0), Grade::Average);
+        assert_eq!(r.grade(4, 550.0), Grade::Average);
+        assert_eq!(r.grade(4, 549.0), Grade::Satisfactory);
+        assert_eq!(r.grade(4, 199.0), Grade::NotSatisfactory);
+        assert_eq!(r.grade(9, 1e9), Grade::NotSatisfactory, "no such course");
+        let lost = ExamOutcome {
+            boat_lost: true,
+            ..o
+        };
+        assert_eq!(r.result(4, &lost).grade, Grade::NotSatisfactory);
+        assert!(Grade::Satisfactory.passed() && !Grade::NotSatisfactory.passed());
+        assert_eq!(Grade::Excellent.string(), 1414);
+    }
+
+    #[test]
+    fn certificate_keeps_the_best_and_round_trips() {
+        let r = |grade, score| ExamResult { grade, score };
+        let mut c = Certificate::default();
+        assert!(c.record(1, r(Grade::Satisfactory, 520.0)));
+        assert!(!c.record(1, r(Grade::Satisfactory, 510.0)));
+        assert!(c.record(1, r(Grade::Satisfactory, 530.0)));
+        assert!(!c.record(7, r(Grade::Excellent, 1.0)));
+        assert!(!c.graduated());
+        for i in [0, 2, 3, 4] {
+            c.record(i, r(Grade::Average, 600.0));
+        }
+        assert!(c.graduated());
+        let v = c.to_value();
+        assert_eq!(v, "2:600,1:530,2:600,2:600,2:600");
+        assert_eq!(Certificate::from_value(&v), c);
+        let partial = Certificate::from_value("3:500,-,x:1,9:2");
+        assert_eq!(partial.0[0], Some(r(Grade::Excellent, 500.0)));
+        assert_eq!(partial.0[1..], [None; 4]);
+        let mut records = AcademyRecords::default();
+        assert!(records.record("A", 0, r(Grade::Excellent, 500.0)));
+        assert_eq!(
+            records.of("A").0[0].map(|x| x.grade),
+            Some(Grade::Excellent)
+        );
+        assert_eq!(records.of("B"), Certificate::default());
     }
 }

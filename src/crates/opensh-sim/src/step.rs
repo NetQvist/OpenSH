@@ -1,5 +1,5 @@
 //! One simulation tick in the fixed system order of ADR 0016:
-//! weather → daylight → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → aircraft → weapons → guns → ASW (depth
+//! weather → daylight → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → collisions → hazards (mines, nets, survivors) → aircraft → weapons → guns → land → searchlights → ASW (depth
 //! charges, aircraft stores in the water) → convoys' reactions → damage → AI alarm → fire → sensors → TDC → supplies (fuel,
 //! air) → crew → mission
 //! script (objectives, triggers, events), then attention (reads the tick's events, changes no state).
@@ -29,7 +29,7 @@ impl StepProbe for () {
 }
 
 /// [`step`] with a probe called after each system (in the order of the module docs; names:
-/// `weather`, `daylight`, `orders`, `physics`, `seabed`, `collision`, `air`, `weapons`, `guns`, `asw`,
+/// `weather`, `daylight`, `orders`, `physics`, `seabed`, `collision`, `hazards`, `air`, `weapons`, `guns`, `land`, `searchlights`, `asw`,
 /// `convoy`, `damage`, `alarm`, `fire`, `sensors`, `tdc`, `supplies`, `crew`, `mission`,
 /// `attention`). Same results as [`step`].
 pub fn step_probed<P: StepProbe>(
@@ -52,6 +52,8 @@ pub fn step_probed<P: StepProbe>(
     asw::expand_orders(state, &mut all);
     crate::avoid::update(state, &mut all);
     crate::ram::update(state, &mut all);
+    crate::crew::posts::refuse_orders(state, &mut all, events);
+    crate::physics::refuse_dives(state, &mut all, events);
     guns::defer_dives(state, &mut all, events);
     for order in &all {
         if !state.units.get(order.unit.index()).is_some_and(|u| u.alive) {
@@ -76,12 +78,18 @@ pub fn step_probed<P: StepProbe>(
     probe.after("seabed");
     crate::collision::update(state, events);
     probe.after("collision");
+    crate::hazards::update(state, events);
+    probe.after("hazards");
     air::update(state, events);
     probe.after("air");
     weapons::update(state, events);
     probe.after("weapons");
     guns::update(state, events);
     probe.after("guns");
+    crate::land::update(state, events);
+    probe.after("land");
+    crate::searchlight::update(state);
+    probe.after("searchlights");
     asw::update(state, events);
     probe.after("asw");
     crate::convoy::update(state, events);

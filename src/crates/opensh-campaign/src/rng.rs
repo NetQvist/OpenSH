@@ -38,6 +38,12 @@ pub(crate) enum Purpose {
     Radio = 11,
     /// The order of the men in base offered as recruits.
     Recruits = 12,
+    /// Whether a group's position is reported by radio in a report slot.
+    ContactReport = 13,
+    /// What a U-tanker hands over (torpedoes).
+    Tanker = 14,
+    /// Which of the data's headquarters lines a message uses.
+    Line = 15,
 }
 
 /// A stream of draws keyed by a seed and identity words.

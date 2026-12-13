@@ -16,7 +16,7 @@ use opensh_render::sky::sun_direction;
 use opensh_render::{
     DrawInstance, EffectsFrame, EffectsSettings, FrameDesc, Lighting, MaterialDesc, OceanCascade,
     OceanFrame, PointEffect, PointEffectKind, Renderer, RendererOptions, SceneDesc, SkyDesc,
-    SmokeEmitter, SmokeKind, TrailPoint, UploadedScene, Wake, WakeKind,
+    SmokeEmitter, SmokeKind, TrailPoint, UploadedScene, Wake, WakeKind, WakeStrip,
 };
 
 #[path = "support/png.rs"]
@@ -265,8 +265,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         length: 7.2,
     };
     let tracks = [
-        g7a.wake(WakeKind::Bubbles { visibility: 1.0 }, &[]),
-        g7e.wake(WakeKind::Bubbles { visibility: 0.05 }, &[]),
+        g7a.wake(
+            WakeKind::Bubbles {
+                visibility: 0.2,
+                strip: Some(WakeStrip {
+                    half_width: 0.15,
+                    time: 5.0,
+                }),
+            },
+            &[],
+        ),
+        g7e.wake(
+            WakeKind::Bubbles {
+                visibility: 0.2,
+                strip: None,
+            },
+            &[],
+        ),
     ];
     // A torpedo run lasts at most a few minutes: limit the synthesised straight track by
     // giving a short trail (launched 25 s ago from near the camera).

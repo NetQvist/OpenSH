@@ -56,11 +56,14 @@ struct Wakes {
     // count (sinking ships: waterline foam, boils, oil slicks; src/sinking.rs).
     params: vec4<f32>,
     // Per wake: [0] bow (x, z), forward (x, z); [1] speed, length, beam, kind (0 hull,
-    // 1 submerged, 2 bubbles); [2] Kelvin amplitude, Kelvin range, bow foam, point count;
-    // [3] first point, bounding circle centre (x, z) and radius.
+    // 1 submerged, 2 bubbles, 3 a torpedo's surface strip); [2] Kelvin amplitude, Kelvin
+    // range, bow foam, point count; [3] first point, bounding circle centre (x, z) and radius.
     wakes: array<vec4<f32>, 128>,
-    // Trail: (x, z), half width, intensity.
-    points: array<vec4<f32>, 512>,
+    // Trail: (x, z), half width, intensity (a smooth curve resampled by arc length and
+    // turning, src/effects/wake.rs `curve_trail`).
+    points: array<vec4<f32>, 1024>,
+    // Per trail point its world-fixed coordinate along the trail (m), four per vec4.
+    along: array<vec4<f32>, 256>,
     // Per patch: [0] centre (x, z), unit long axis (x, z); [1] half length, half width,
     // kind (0 waterline, 1 boil, 2 oil), strength.
     patches: array<vec4<f32>, 48>,
@@ -292,6 +295,9 @@ struct WakeSample {
     aerated: f32,
     // Smoothed band (ripples damped by the turbulence) (0 … 1).
     slick: f32,
+    // Share of the foam laid as soft streaks rather than broken by the foam pattern into
+    // lace (a hull's trail) (0 … 1).
+    streaky: f32,
 };
 
 // Kelvin ship waves at (x behind the bow, y across) for a hull at wavenumber k0 = g / U²:
@@ -354,9 +360,18 @@ fn wake_value_noise(q: vec2<f32>) -> f32 {
 // with the water. 0 … 1, mean 0.5.
 fn wake_streaks(w: vec2<f32>, fwd: vec2<f32>) -> f32 {
     let side = vec2<f32>(-fwd.y, fwd.x);
-    let q = vec2<f32>(dot(w, fwd), dot(w, side));
+    return wake_streaks_at(vec2<f32>(dot(w, fwd), dot(w, side)));
+}
+
+// The streak noise at `q` = (along, across) in metres.
+fn wake_streaks_at(q: vec2<f32>) -> f32 {
     return 0.65 * wake_value_noise(q * vec2<f32>(1.0 / 7.0, 1.0 / 1.6))
         + 0.35 * wake_value_noise(q * vec2<f32>(1.0 / 2.5, 1.0 / 0.6) + vec2<f32>(17.3, 5.1));
+}
+
+// The world-fixed coordinate along the trail of point `i`.
+fn wake_along(i: u32) -> f32 {
+    return wakes.along[i / 4u][i % 4u];
 }
 
 // Every wake at the surface point `p` (camera-relative x, z; undisplaced, so trail foam
@@ -367,7 +382,7 @@ fn wake_streaks(w: vec2<f32>, fwd: vec2<f32>) -> f32 {
 // `pattern` is the foam texture value there (0 … 1).
 fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> WakeSample {
     // `footprint`: the longer axis of the pixel on the surface (grazing views alias first).
-    var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0);
+    var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0);
     let count = u32(wakes.params.x);
     for (var w = 0u; w < count; w++) {
         let a = wakes.wakes[4u * w];
@@ -411,10 +426,14 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // Width of the foam band beside the hull (m): about half a beam each side
             // amidships at standard speed, more aft and at speed; on big hulls a smaller
             // share of the beam (notes/observed/wake.md). Narrow at the stem.
-            let entry = 0.25 + 0.75 * smoothstep(0.0, 0.15 * hull_len, xp);
+            // At flank the band hugs the whole outline from the stem (the owner's
+            // screenshots, 2026-12-13): the narrow start shortens with speed.
+            let flank = smoothstep(1.1, 1.25, c.z);
+            let entry = mix(0.25, 0.7, flank)
+                + mix(0.75, 0.3, flank) * smoothstep(0.0, mix(0.15, 0.06, flank) * hull_len, xp);
             // (The extra 0.3 m grows in with the entry too: a short hull, a periscope's
             // feather, starts as a V at its stem, not a square-fronted strip.)
-            let margin = min(beam, 9.0) * (0.45 + 0.4 * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.3 * entry;
+            let margin = min(beam, 9.0) * (0.45 + mix(0.4, 0.15, flank) * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.3 * entry;
             // From the centre line out (the hull hides the inside): no strip of open water
             // between the hull and its foam whatever the hull's exact waterline.
             let off = max(ay - hb, 0.0);
@@ -429,7 +448,8 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // foam pattern break the sheet into patches and lace.
             let rim = 1.0 - smoothstep(0.0, 0.3, edge);
             let broken = smoothstep(0.2, 0.65, 0.6 * pattern + 0.6 * streak + 0.3 * patches - 0.25);
-            bow *= mix(0.15 + 0.95 * broken, 1.6, rim);
+            // At flank a smooth collar of white round the outline, hardly broken.
+            bow *= mix(mix(0.15 + 0.95 * broken, 0.6 + 0.5 * broken, flank), 1.6, rim);
             // The curl at the stem.
             let stem = exp(-xp / (0.05 * hull_len))
                 * (1.0 - smoothstep(0.4 + 0.1 * xp, 1.2 + 0.15 * xp, off));
@@ -444,6 +464,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             bow *= smoothstep(-0.01 * hull_len, max(0.02 * hull_len, 0.8), xh)
                 * (1.0 - smoothstep(1.0 * hull_len, 1.3 * hull_len, xh));
             out.foam = max(out.foam, 1.15 * c.z * bow);
+            out.streaky = max(out.streaky, flank * smoothstep(0.05, 0.3, bow));
             out.aerated = max(out.aerated, 0.6 * c.z * bow);
         }
         // Foam trail along the stern positions.
@@ -451,10 +472,33 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         let n = u32(c.w);
         var best = 0.0;
         var core = 0.0;
+        // The trail's own frame at this point: the nearest segment's world-fixed coordinate
+        // along the curve and the signed distance across it, so the streaks follow the
+        // curve (laid along the hull's heading they ran across an arc, and swam as the
+        // hull turned) and stay with the water as the hull runs on.
+        var near = 1e9;
+        var uv = vec2<f32>(0.0);
+        for (var i = first; i + 1u < first + n; i++) {
+            let p0 = wakes.points[i];
+            let p1 = wakes.points[i + 1u];
+            let ab = p1.xy - p0.xy;
+            let t = clamp(dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+            let off = p - (p0.xy + ab * t);
+            let dist = length(off);
+            if dist < near {
+                near = dist;
+                uv = vec2<f32>(
+                    mix(wake_along(i), wake_along(i + 1u), t),
+                    sign(ab.x * off.y - ab.y * off.x) * dist,
+                );
+            }
+        }
+        // (Stretched along the trail: long streaks, as observed behind a hull at speed.)
+        let trail_streak = wake_streaks_at(uv * vec2<f32>(0.45, 1.0));
         // Ragged, meandering edges from the streaks, the foam pattern and the large patches.
         var ragged = 1.0 + 0.4 * (pattern - 0.5) + 0.7 * (patches - 0.5);
         if kind == 0u {
-            ragged = 1.0 + 0.8 * (streak - 0.5) + 0.3 * (pattern - 0.5) + 0.6 * (patches - 0.5);
+            ragged = 1.0 + 0.6 * (trail_streak - 0.5) + 0.1 * (pattern - 0.5) + 0.5 * (patches - 0.5);
         }
         // The trail starts at the stern: nothing ahead of the bow on the track (a track
         // given in the wrong order or direction must not draw a band there).
@@ -466,19 +510,42 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             let p0 = wakes.points[i];
             let p1 = wakes.points[i + 1u];
             let ab = p1.xy - p0.xy;
-            let t = clamp(dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+            let t_raw = dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6);
+            let t = clamp(t_raw, 0.0, 1.0);
             let dist = distance(p, p0.xy + ab * t);
-            let hw = mix(p0.z, p1.z, t);
+            var hw = mix(p0.z, p1.z, t);
+            // No round cap past the ends of the strip (the distance to a polyline is a
+            // capsule there): beyond its first and last points it ends within a third of
+            // its half width.
+            var over = 0.0;
+            if i == first {
+                over = max(-t_raw, 0.0);
+            }
+            if i + 2u == first + n {
+                over = max(over, t_raw - 1.0);
+            }
+            let end_cap = 1.0 - smoothstep(0.0, 0.33 * hw, over * length(ab));
+            var cover = 1.0;
+            if kind == 3u {
+                // A torpedo's surface strip: a line thinner than a pixel is widened to
+                // about a pixel and dimmed by as much (no flicker, no gaps).
+                let wide = max(hw, 0.6 * footprint);
+                cover = hw / wide;
+                hw = wide;
+                ragged = 1.0;
+            }
             let rel = dist * ragged / hw;
             if rel < 2.0 {
-                let intensity = mix(p0.w, p1.w, t) * gate;
-                if kind == 0u {
-                    // A band with soft, broken edges and a thinner middle (the propeller
+                let intensity = mix(p0.w, p1.w, t) * gate * end_cap;
+                if kind == 3u {
+                    best = max(best, intensity * cover * (1.0 - smoothstep(0.5, 1.0, rel)));
+                } else if kind == 0u {
+                    // A band with soft edges and a slightly thinner middle (the propeller
                     // wash between the two rims of hull foam).
                     best = max(
                         best,
-                        intensity * (1.0 - smoothstep(0.3, 1.2, rel))
-                            * (0.75 + 0.25 * smoothstep(0.0, 0.7, rel)),
+                        intensity * (1.0 - smoothstep(0.15, 1.25, rel))
+                            * (0.85 + 0.15 * smoothstep(0.0, 0.7, rel)),
                     );
                 } else {
                     best = max(best, intensity * exp(-2.5 * rel * rel));
@@ -486,17 +553,24 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 }
             }
         }
-        if kind == 2u {
+        if kind == 3u {
+            // A torpedo's surface strip: a thin white line.
+            out.foam = max(out.foam, best);
+            out.aerated = max(out.aerated, 0.3 * best);
+            out.slick = max(out.slick, min(best * 2.0, 1.0));
+        } else if kind == 2u {
             // Bubble track: a white line, little aerated water around it.
             out.foam = max(out.foam, best + 0.5 * core);
             out.aerated = max(out.aerated, 0.4 * best);
             out.slick = max(out.slick, min(best * 2.0, 1.0));
         } else if kind == 0u {
-            // A surface hull's white strip, fading over its time and breaking up into lace at
-            // its end, then a faint smoother band.
-            // Broken by the streaks and the foam pattern (patches of white, not a sheet).
-            let lace = smoothstep(0.15, 0.6, 0.6 * pattern + 0.6 * streak + 0.3 * patches - 0.25);
-            out.foam = max(out.foam, min(0.8 * best * (0.35 + 0.9 * lace), 1.1));
+            // A surface hull's white strip, fading over its time, then a broad pale band.
+            // Soft white with long streaks along the trail (observed: smooth, streaky, not
+            // patches of white); the pale band's streaks fainter.
+            let streaks = smoothstep(0.25, 0.8, trail_streak);
+            let laced = mix(0.55 + 0.5 * streaks, 0.45 + 0.65 * streaks, smoothstep(0.35, 0.8, best));
+            out.foam = max(out.foam, min(0.85 * best * laced, 1.1));
+            out.streaky = max(out.streaky, smoothstep(0.02, 0.2, best));
             out.aerated = max(out.aerated, 0.5 * min(best, 1.0));
             out.slick = max(out.slick, min(best * 4.0, 1.0));
         } else {
@@ -536,6 +610,17 @@ fn sample_patches(p: vec2<f32>, pattern: f32, patches: f32) -> PatchSample {
             let edge = e + 0.35 * (patches - 0.5) + 0.1 * (pattern - 0.5);
             let thick = 1.0 - smoothstep(0.6, 1.0, edge);
             out.oil = max(out.oil, strength * thick * (0.75 + 0.25 * patches));
+        } else if kind == 3u {
+            // A screw's boil: narrow turbulent water right behind the screw, stretched along
+            // the way the ship goes (an ellipse of half length `b.x`, half width `b.y`),
+            // filled, its edge soft and ragged; a little pale water just round it. (A disc
+            // of the half length with a wide haze drew a pale cap, wider than the hull's
+            // foam band, round the stern.)
+            let e = length(local / max(b.xy, vec2<f32>(0.3)));
+            let edge = e + 0.3 * (patches - 0.5) + 0.2 * (pattern - 0.5);
+            let fill = strength * (1.0 - smoothstep(0.55, 1.0, edge));
+            out.foam = max(out.foam, fill * (0.7 + 0.5 * pattern));
+            out.aerated = max(out.aerated, strength * (1.0 - smoothstep(0.8, 1.5, edge)));
         } else {
             // Signed distance to the footprint (a box), or to the boil's disc.
             var d: f32;
@@ -681,7 +766,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Wake foam pattern, tiling with the smallest cascade's patch (world-anchored).
     let foam_repeats = max(1.0, round(1.0 / (ocean.cascades[small].x * WAKE_FOAM_TILE)));
     let foam_texel = textureSample(foam_tex, ocean_samp, cascade_uv(small, in.ref_xz) * foam_repeats);
-    var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0);
+    var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0);
     let footprint_max = max(length(dpdx(in.ref_xz)), length(dpdy(in.ref_xz)));
     let wake_pattern = dot(foam_texel.rgb, vec3<f32>(1.0 / 3.0)) * foam_texel.a;
     var wake_patches = 0.5;
@@ -851,7 +936,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // Thin foam is also fainter, not only lacier: the end of a trail fades out.
         let lacy = clamp((pattern + 0.25 - (1.0 - amount)) * 2.5, 0.0, 1.0)
             * smoothstep(0.0, 0.3, amount) * mix(0.35, 1.0, smoothstep(0.0, 0.7, amount));
-        let cover = clamp(max(lacy, amount * amount * amount), 0.0, 1.0) * min(ocean.surface.z, 1.0);
+        // A trail's foam: a soft sheet as dense as the foam is strong, the pattern and the
+        // large patches only shading it.
+        let soft = min(wake.foam * (0.7 + 0.3 * wake_patches) * (0.8 + 0.3 * pattern), 0.9);
+        let cover = mix(max(lacy, amount * amount * amount), soft, wake.streaky)
+            * min(ocean.surface.z, 1.0);
         // A thick, multiply-scattering layer, lit through the bright water round it: a hull's
         // shadow only greys it (fully shadowed, it read as a band of dark water beside the
         // hull; observed, the foam along the hull stays white).

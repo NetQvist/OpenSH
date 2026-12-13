@@ -503,3 +503,284 @@ fn crew_orders_go_through_the_order_stream() {
     step(&mut w.state, &[bridge], &mut Vec::new());
     assert_eq!(c(&w).last_refusal(), Some(CrewRefusal::WatchAndGuns));
 }
+
+/// A world with the data's thresholds for the top stations (bridge 5, casing 3, flak 1
+/// places, as on a stock VIIC: `[COMPARTMENT]` rows 7 / 8 / 12) and a watch officer.
+fn top_world(officer: bool) -> World {
+    top_world_with(officer, &[])
+}
+
+/// [`top_world`] with extra men in the bow quarters (grade, qualification).
+fn top_world_with(officer: bool, extra: &[(u8, Qualification)]) -> World {
+    let mut r = rules();
+    for (n, intervals) in [
+        (1, [0.5, 0.7, 1.1]),
+        (3, [1.6, 2.3, 4.65]),
+        (5, [2.7, 3.5, 7.3]),
+    ] {
+        r.efficiency[n - 1] = EfficiencyRow {
+            crew: n as u32,
+            intervals,
+        };
+    }
+    let mut roster = Vec::new();
+    if officer {
+        let rank = r.rank(2);
+        roster.push(RosterEntry {
+            member: CrewMember::new("o", CrewType::Officer, 2, &rank),
+            compartment: Compartment::Bridge.id() as i64,
+        });
+    }
+    for _ in 0..8 {
+        roster.push(man(&r, 0, None, Compartment::BowQuarters.id() as i64));
+    }
+    for &(grade, q) in extra {
+        roster.push(man(
+            &r,
+            grade,
+            Some(q),
+            Compartment::BowQuarters.id() as i64,
+        ));
+    }
+    let mut w = world();
+    let layout = BoatLayout {
+        capacity: [5, 2, 6, 10, 10, 15, 14, 7, 6, 3, 1, 11],
+        ..layout()
+    };
+    w.state.crew.assign(w.boat, Crew::new(r, layout, roster));
+    w.state.guns.set_mounts(
+        w.boat,
+        vec![
+            std::sync::Arc::new(opensh_sim::guns::GunParams::stand_in_deck_gun()),
+            std::sync::Arc::new(opensh_sim::guns::GunParams::stand_in_flak()),
+        ],
+    );
+    run(&mut w, 1);
+    w
+}
+
+fn drag(w: &mut World, member: u16, to: Compartment) -> Result<(), CrewRefusal> {
+    let r = crew::apply_command(&mut w.state, w.boat, CrewCommand::MoveMember { member, to });
+    run(w, 1);
+    r
+}
+
+fn station(w: &World, s: opensh_sim::guns::GunStation) -> opensh_sim::guns::StationView {
+    opensh_sim::guns::station_views(&w.state, w.boat)
+        .into_iter()
+        .find(|v| v.station == s)
+        .expect("gun station")
+}
+
+#[test]
+fn a_man_moved_to_the_casing_crews_the_deck_gun() {
+    use opensh_sim::guns::GunStation::{Deck, Flak};
+    // The owner, 2026-12-13, confirmed in play: the bridge officer plus one man of the
+    // gun's own works the deck gun; the officer alone (the flak's bar ~3/4 green) works
+    // no gun.
+    let mut w = top_world(true);
+    let men = c(&w).members_in(Compartment::BowQuarters);
+    assert!(
+        !station(&w, Deck).manned && !station(&w, Flak).manned,
+        "the officer alone"
+    );
+    assert!(
+        c(&w).status(Compartment::Flak).effect > 0.5,
+        "his share fills the flak's bar"
+    );
+    drag(&mut w, men[0], Compartment::DeckGun).unwrap();
+    assert!(station(&w, Deck).manned, "one man + the bridge officer");
+    assert!(
+        station(&w, Deck).ready,
+        "surfaced, calm sea: the gun can fire"
+    );
+    assert_eq!(
+        c(&w).members_in(Compartment::Bridge).len(),
+        1,
+        "the officer stays on the bridge"
+    );
+    drag(&mut w, men[1], Compartment::Flak).unwrap();
+    assert!(station(&w, Flak).manned, "flak: one man + the officer");
+    drag(&mut w, men[0], Compartment::BowQuarters).unwrap();
+    assert!(!station(&w, Deck).manned, "back below: unmanned");
+
+    // Without the officer: one man alone is no deck-gun crew (1 < 1.6), two are (per the
+    // data); the flak's single place passes with one man (1 > 0.5, per the data).
+    let mut w = top_world(false);
+    let men = c(&w).members_in(Compartment::BowQuarters);
+    drag(&mut w, men[0], Compartment::DeckGun).unwrap();
+    assert!(!station(&w, Deck).manned, "one man without the officer");
+    drag(&mut w, men[1], Compartment::DeckGun).unwrap();
+    assert!(station(&w, Deck).manned, "two men without the officer");
+    drag(&mut w, men[2], Compartment::Flak).unwrap();
+    assert!(
+        station(&w, Flak).manned,
+        "flak: one man without the officer"
+    );
+    // Not when dived.
+    set_depth(&mut w, 30.0);
+    assert_eq!(
+        drag(&mut w, men[3], Compartment::DeckGun),
+        Err(CrewRefusal::Submerged)
+    );
+}
+
+/// Steps with orders and returns the refusals the crew reported.
+fn order(w: &mut World, command: Command) -> Vec<CrewRefusal> {
+    let mut events = Vec::new();
+    let order = Order {
+        unit: w.boat,
+        command,
+    };
+    step(&mut w.state, &[order], &mut events);
+    events
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            opensh_sim::SimEventKind::OrderRefused { reason, .. } => Some(reason),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn helm_orders_need_the_chief_engineer_at_his_post() {
+    use opensh_sim::command::EngineOrder;
+    use opensh_sim::crew::Post;
+    // The owner, 2026-12-13, screenshots: CE, NO and WP moved off their command-room
+    // posts; a speed order is answered "No officer at helms station!" and the telegraph
+    // stays at stop.
+    let r = rules();
+    let mut roster = Vec::new();
+    for post in [Post::Helm, Post::Navigation, Post::Weapons] {
+        let mut member = CrewMember::new("o", CrewType::Officer, 2, &r.rank(2));
+        member.post = post.index();
+        roster.push(RosterEntry {
+            member,
+            compartment: Compartment::CommandRoom.id() as i64,
+        });
+    }
+    let mut w = world();
+    w.state.crew.assign(w.boat, Crew::new(r, layout(), roster));
+    run(&mut w, 1);
+    let ce = (0..3u16)
+        .find(|&i| c(&w).members[usize::from(i)].post == Post::Helm.index())
+        .unwrap();
+    assert!(c(&w).at_post(Post::Helm));
+    drag(&mut w, ce, Compartment::DieselEngines).unwrap();
+    assert!(!c(&w).at_post(Post::Helm) && c(&w).at_post(Post::Navigation));
+    let telegraph = |w: &World| w.state.physics.helm(w.boat).telegraph;
+    let before = telegraph(&w);
+    for command in [
+        Command::Telegraph(EngineOrder::Full),
+        Command::Rudder(0.3),
+        Command::Depth(20.0),
+    ] {
+        assert_eq!(order(&mut w, command), [CrewRefusal::NoHelmsman]);
+    }
+    assert_eq!(telegraph(&w), before, "a refused order changes nothing");
+    // Back at his post: obeyed.
+    drag(&mut w, ce, Compartment::CommandRoom).unwrap();
+    assert!(order(&mut w, Command::Telegraph(EngineOrder::Full)).is_empty());
+    assert_eq!(telegraph(&w), EngineOrder::Full);
+}
+
+#[test]
+fn guns_fire_only_when_crewed() {
+    use opensh_sim::guns::{FireMode, GunCommand, GunStation};
+    // The owner, 2026-12-13, confirmed in play: fire orders to an uncrewed gun are
+    // refused ("Not enough crew on Forward Deck room, sir!", "Flak Gun not active, sir!").
+    let mut w = top_world(true);
+    let fire = |station| {
+        Command::Guns(GunCommand::Mode {
+            station,
+            mode: FireMode::FireAtWill,
+        })
+    };
+    assert_eq!(
+        order(&mut w, fire(GunStation::Deck)),
+        [CrewRefusal::DeckGunNotCrewed]
+    );
+    assert_eq!(
+        order(&mut w, fire(GunStation::Flak)),
+        [CrewRefusal::FlakNotActive],
+        "the officer's share alone does not work the flak"
+    );
+    assert_eq!(
+        station(&w, GunStation::Deck).mode,
+        FireMode::Hold,
+        "unchanged"
+    );
+    assert_eq!(station(&w, GunStation::Flak).mode, FireMode::Hold);
+    let men = c(&w).members_in(Compartment::BowQuarters);
+    drag(&mut w, men[0], Compartment::Flak).unwrap();
+    assert!(order(&mut w, fire(GunStation::Flak)).is_empty());
+    assert_eq!(station(&w, GunStation::Flak).mode, FireMode::FireAtWill);
+}
+
+#[test]
+fn a_double_click_mans_a_deck_station_from_the_quarters() {
+    // The owner, 2026-12-13, screenshots: a double-click on "bridge" fills the bridge
+    // (officer + every place, the watch-qualified man first) and sends the casing's crew
+    // below; on "flak" one man goes to the flak and the watch goes below, the officer
+    // staying.
+    let mut w = top_world_with(
+        true,
+        &[(1, Qualification::Watch), (1, Qualification::Gunner)],
+    );
+    let quals = |w: &World, at: Compartment, q: Qualification| {
+        c(w).members_in(at)
+            .into_iter()
+            .filter(|&i| c(w).members[usize::from(i)].has(q))
+            .count()
+    };
+    let station = |w: &mut World, at: Compartment| {
+        let r = crew::apply_command(&mut w.state, w.boat, CrewCommand::Station(at));
+        run(w, 1);
+        r
+    };
+    station(&mut w, Compartment::DeckGun).unwrap();
+    assert_eq!(c(&w).status(Compartment::DeckGun).men, 3, "every place");
+    assert_eq!(
+        quals(&w, Compartment::DeckGun, Qualification::Gunner),
+        1,
+        "the gunner first"
+    );
+    assert_eq!(
+        c(&w).members_in(Compartment::Bridge).len(),
+        1,
+        "the officer stays"
+    );
+
+    station(&mut w, Compartment::Bridge).unwrap();
+    assert_eq!(c(&w).status(Compartment::Bridge).men, 5, "officer + four");
+    assert_eq!(quals(&w, Compartment::Bridge, Qualification::Watch), 1);
+    assert_eq!(
+        c(&w).status(Compartment::DeckGun).men,
+        0,
+        "the casing's crew went below"
+    );
+
+    station(&mut w, Compartment::Flak).unwrap();
+    assert_eq!(c(&w).status(Compartment::Flak).men, 1);
+    assert_eq!(
+        c(&w).members_in(Compartment::Bridge).len(),
+        1,
+        "the watch went below"
+    );
+    let officer = c(&w).members_in(Compartment::Bridge)[0];
+    assert_eq!(
+        c(&w).members[usize::from(officer)].crew_type,
+        CrewType::Officer
+    );
+
+    // Not when dived.
+    set_depth(&mut w, 30.0);
+    assert_eq!(
+        crew::apply_command(
+            &mut w.state,
+            w.boat,
+            CrewCommand::Station(Compartment::Bridge)
+        ),
+        Err(CrewRefusal::Submerged)
+    );
+}

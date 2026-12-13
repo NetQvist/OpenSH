@@ -53,6 +53,8 @@ pub mod id {
     pub const SURFACE: u32 = 1031;
     /// "Periscope depth"
     pub const PERISCOPE_DEPTH: u32 = 1032;
+    /// "Blow ballast"
+    pub const BLOW_BALLAST: u32 = 1034;
     /// "Crash dive"
     pub const CRASH_DIVE: u32 = 1035;
     /// "New depth %.0f meters!"
@@ -161,6 +163,17 @@ pub mod id {
     pub const WATCH_AND_GUNS: u32 = 507;
     /// "Cannot assign crew to tower deck or guns compartments when submerged."
     pub const OUTSIDE_SUBMERGED: u32 = 715;
+    /// "No officer at helms station!" (GWX: "The required station is unmanned!")
+    pub const NO_HELMSMAN: u32 = 4970;
+    /// "Too deep to launch torpedoes, sir!" (4510 "We are too deep to launch, sir!" is the
+    /// voiced line's text, not shown).
+    pub const TOO_DEEP_TO_LAUNCH: u32 = 4527;
+    /// "Not enough crew on %s room, sir!"
+    pub const NOT_ENOUGH_CREW_ON: u32 = 647;
+    /// "%s not active, sir!"
+    pub const NOT_ACTIVE: u32 = 655;
+    /// "Forward Deck", "Flak Gun": the gun rooms' names in the reports (+0, +1).
+    pub const FORWARD_DECK: u32 = 645;
     /// "Enemy aircraft engaging us, sir!"
     pub const AIRCRAFT_ATTACKING: u32 = 600;
     /// "Aircraft spotted, sir! Bearing %03d! %s range!"
@@ -183,6 +196,11 @@ pub mod id {
     pub const FLAK_ROUGH: u32 = 713;
     /// "Transfer not possible!" (a refused move on the weapons page).
     pub const TRANSFER_NOT_POSSIBLE: u32 = 721;
+    /// "Alaaaarm! We must wait %2.0f minutes to dive." (the packs only: a crash dive
+    /// refused while torpedoes come in from the deck containers).
+    pub const DIVE_WAIT_ALARM: u32 = 4822;
+    /// "We must wait %2.0f minutes to dive." (the packs only).
+    pub const DIVE_WAIT: u32 = 4823;
     /// "Radio Message Received" (the radio man's log line, observed as
     /// `RA: Radio Message Received`).
     pub const RADIO_MESSAGE_RECEIVED: u32 = 4191;
@@ -431,7 +449,7 @@ impl Messages {
     }
 
     /// The message of a refused crew order.
-    pub fn refusal(&self, r: CrewRefusal) -> &str {
+    pub fn refusal(&self, r: CrewRefusal) -> String {
         let (id, fallback) = match r {
             CrewRefusal::CompartmentFull => (id::COMPARTMENT_FULL, "Compartment full!"),
             CrewRefusal::QuartersFull => (id::QUARTERS_FULL, "Quarters full!"),
@@ -464,8 +482,25 @@ impl Messages {
                 (id::BURY_SUBMERGED, "Cannot bury crew while submerged!")
             }
             CrewRefusal::NotAccessible => (id::NOT_ACCESSIBLE, "Location not accessible!"),
+            CrewRefusal::NoHelmsman => (id::NO_HELMSMAN, "No officer at helms station!"),
+            CrewRefusal::TooDeepToLaunch => {
+                (id::TOO_DEEP_TO_LAUNCH, "Too deep to launch torpedoes, sir!")
+            }
+            // The gun rooms' reports (the owner, 2026-12-13, screenshot).
+            CrewRefusal::DeckGunNotCrewed => {
+                let room = self.text(id::FORWARD_DECK, "Forward Deck");
+                return self.line(
+                    id::NOT_ENOUGH_CREW_ON,
+                    "Not enough crew on %s room, sir!",
+                    &[room],
+                );
+            }
+            CrewRefusal::FlakNotActive => {
+                let gun = self.text(id::FORWARD_DECK + 1, "Flak Gun");
+                return self.line(id::NOT_ACTIVE, "%s not active, sir!", &[gun]);
+            }
         };
-        self.text(id, fallback)
+        self.text(id, fallback).to_string()
     }
 
     /// The flooding state word of a compartment ("Light Flooding").

@@ -2,8 +2,9 @@
 //! `career-menus.md`): main menu → single mission sub-menu → single missions (list,
 //! briefing, boat, realism) → start; options with language, video and sound pages; the
 //! difficulty (realism) page; credits; quit confirmation. The Naval Academy is in
-//! [`super::academy`], the career set-up in [`super::career`]; museum and multiplayer
-//! show their first page as a stub with a working back button.
+//! [`super::academy`], the career set-up in [`super::career`], the museum in
+//! [`super::museum`]; multiplayer shows its first page as a stub with a working back
+//! button.
 //!
 //! Items are found by their string id (`Text=`) where they have one, else by name or stock
 //! item id: the mods move and renumber some items but keep the string ids.
@@ -200,7 +201,7 @@ impl Screen for MainMenu {
             // CAREER opens the profiles page first (observed).
             Some(strings::CAREER) => Nav::Push(Box::new(super::career::Profiles::default())),
             Some(strings::MULTIPLAYER) => stub(cx, "multiplayer", &["Net Main"]),
-            Some(strings::MUSEUM) => stub(cx, "museum", &["Museum"]),
+            Some(strings::MUSEUM) => Nav::Push(Box::new(super::museum::Museum::default())),
             // Over a running mission with a script, leaving goes through its summary first
             // (the observed page shown on leaving a mission; *ours*: reached by EXIT GAME).
             Some(strings::EXIT) if cx.data.game_running && cx.data.mission_summary.is_some() => {
@@ -425,6 +426,7 @@ impl Screen for SingleMissions {
                     mission,
                     boat,
                     realism: cx.data.settings.realism,
+                    exam: None,
                 }));
                 Nav::Stay
             }

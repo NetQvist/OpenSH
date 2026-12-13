@@ -249,6 +249,12 @@ fn named_model(vfs: &Vfs, cache: &mut AssetCache, name: &str, centre: bool) -> R
     bail!("no library node {name} with geometry")
 }
 
+/// The model of the first library root named `name` that has geometry, its origin at the
+/// root (mines, net panels, lifeboats: `crate::hazards`).
+pub fn library_model(vfs: &Vfs, cache: &mut AssetCache, name: &str) -> Result<Model> {
+    named_model(vfs, cache, name, false)
+}
+
 /// The model of a charge or store named `name`; a drum ([`DRUM_NODE`]) for a depth charge
 /// whose own node has no geometry.
 pub fn weapon_model(

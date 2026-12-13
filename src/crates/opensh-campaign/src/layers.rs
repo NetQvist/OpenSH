@@ -295,6 +295,8 @@ pub struct OrdnanceField {
     pub long: f64,
     /// Map metres north.
     pub lat: f64,
+    /// `Height` (metres, ≤ 0): where a net's top hangs (`opensh_sim::hazards`).
+    pub height: f64,
     /// `Density` (mines per area, Likely; 0 for nets).
     pub density: f64,
     /// `HeightIntervalMin` (metres, negative = depth).
@@ -634,6 +636,7 @@ fn ordnance_field(s: &Section) -> OrdnanceField {
         window: Window::from_section(s),
         long: float(s, "Long", f64::NAN),
         lat: float(s, "Lat", f64::NAN),
+        height: float(s, "Height", 0.0),
         density: float(s, "Density", 0.0),
         depth_min: float(s, "HeightIntervalMin", 0.0),
         depth_max: float(s, "HeightIntervalMax", 0.0),

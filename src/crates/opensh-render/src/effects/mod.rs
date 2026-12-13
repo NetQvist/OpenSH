@@ -112,11 +112,25 @@ pub enum WakeKind {
     },
     /// A bubble track (a torpedo): a narrow white line that appears a few seconds behind
     /// the source (the bubbles rise first) and widens with age. `visibility` 1 = a
-    /// steam torpedo's exhaust track, about 0.05 = an electric one (only its screw wash).
+    /// strong track; the data gives every torpedo the same faint bubble emitter. A steam
+    /// torpedo also leaves a thin white `strip` on the surface from its tail (its model's
+    /// wake strip in the data; `notes/content/weapon-models.md`).
     Bubbles {
         /// Strength of the track (0 … 1).
         visibility: f32,
+        /// The surface strip, if the torpedo leaves one.
+        strip: Option<WakeStrip>,
     },
+}
+
+/// A torpedo's thin white surface strip (the data's wake strip of its model): a line of
+/// `half_width` metres each side from its tail, gone after `time` seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WakeStrip {
+    /// Half width (m).
+    pub half_width: f32,
+    /// Seconds the strip lasts.
+    pub time: f32,
 }
 
 /// A short-lived event at a point.
@@ -246,7 +260,7 @@ impl EffectsSettings {
 }
 
 /// Most trail points used per wake (older ones are dropped).
-pub const MAX_TRAIL_POINTS: usize = wake::MAX_POINTS_PER_WAKE - 2;
+pub const MAX_TRAIL_POINTS: usize = wake::MAX_TRACK_POINTS - 2;
 
 /// An owned copy of an [`EffectsFrame`], kept until the next `set_effects`.
 #[derive(Debug, Clone, Default)]
@@ -288,7 +302,10 @@ impl EffectsState {
                 && match w.kind {
                     WakeKind::Hull => true,
                     WakeKind::Submerged { depth } => depth.is_finite(),
-                    WakeKind::Bubbles { visibility } => visibility.is_finite(),
+                    WakeKind::Bubbles { visibility, strip } => {
+                        visibility.is_finite()
+                            && strip.is_none_or(|s| s.half_width.is_finite() && s.time.is_finite())
+                    }
                 }
         };
         Self {

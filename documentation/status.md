@@ -44,16 +44,24 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
   (patrols, radar, bombs, guns); crew (rosters, efficiency, fatigue, orders).
 - Every unit class and single mission of the three data sets loads; scripted attacks sink
   the merchant on real data.
+- Hazards: the data's minefields (contact mines) and anti-submarine nets act on the boat in
+  missions and campaign patrols, drawn from the data's models; sunk ships put out drifting
+  lifeboats and men in the water in OAE and GWX (no models in stock); crew reports.
 
 ### Campaign (`campaign.md`)
 - `opensh-campaign` places traffic in time and space; convoy patrols and air patrols;
-  mission loadouts.
+  mission loadouts; the living world in a patrol: air sessions flown, shore batteries, flak
+  firing (`opensh-sim` `land`), ships' and shore searchlights sweeping on a boat spotted at
+  night (`searchlight`), contact reports by HQ and shadowing boats,
+  intercept orders with wolfpacks, docking at U-tankers, supply ships and ports.
 
 ### UI, front end and game (`ui.md`, `game.md`)
 - `opensh-ui` draws the original 2D screens from the layout file; the original HUD and
   every station page bound to game state; slide-out panels; recognition book.
 - `opensh` starts in the original main menu: loading screen, in-game menu, settings file,
-  naval academy, career start; free camera on F12; periscope, UZO, binoculars, TDC and
+  naval academy with exam scoring and the certificate (bonus renown at career start),
+  museum with the units' models and texts, career start; mission objectives, triggers and
+  events evaluated with win, loss and the debriefing; free camera on F12; periscope, UZO, binoculars, TDC and
   maps; crew screen; playable escorts.
 
 ### Audio (`audio.md`, ADR 0018)
@@ -68,6 +76,15 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
 - Game wiring: interiors on F2/Shift+F2/F9, the attack plot, pattern dials and damage page in
   the HUD, the new crew reports and voice lines, star shells and hedgehogs, AI torpedo
   evasion, `--mod`/`--profile` with the data's compression limits and optics.
+- The crew aboard (`animation.md` "Crew figures", `ui.md` "Crew page"): the figures react
+  to alarms, charges (submerged and surfaced), hits and misses of the boat's torpedoes and
+  the player's eye on them; faces show fatigue and low morale; officers' mouths follow
+  their lines, and the equipment, flooding and rough-sea reports now speak; men are dragged
+  between compartments on the crew page, the dead stay marked until buried (a click on one asks "Bury dead crew?"); a double click on the bridge, deck casing or flak title mans it from the quarters,
+  the title lights under the pointer and the panel shows its description; the bridge
+  officer's bonus counts at the guns (officer + one man work the deck gun); officers moved
+  off their posts grey out their portraits and their orders are refused ("No officer at
+  helms station!"), as are fire orders to uncrewed guns.
 - Mod-pack behaviour (ADR 0020 documents): surveys `notes/content/oae-behaviour.md` and
   `gwx-behaviour.md`; simulation tuning per data set (`opensh_sim::tuning`, profile keys in
   ADR 0019): attention caps, depth-charge disturbance (OAE from its data), equipment repair
@@ -88,7 +105,7 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
   career's men, who sail as the boat's crew and come back wounded or rested; awards, aces,
   transfer and the captain's log pages; all in the career save. Left: see `missing.md`.
 - Open items in the docs: input switch manual mode,
-  response-weighted wave sampling, vertex morphs and crew animation.
+  response-weighted wave sampling, vertex morphs; the crew's walking and eyes.
 - Physics pass from `physics-review-*.md` (remaining ranked items).
 - Observe the original for the constants in `open-values.md` (top priority first).
 - Later phases (`roadmap.md`): video playback, multiplayer, mission editor.

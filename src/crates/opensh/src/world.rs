@@ -1,5 +1,6 @@
 //! What is drawn: one uploaded model per distinct unit model (loaded once, with equipment
-//! for the mission date), one instance per unit at its pose with its propellers turning,
+//! for the mission date), one instance per unit at its pose with its propellers turning
+//! and its rudders and diving planes at their simulated angles ([`surfaces`]),
 //! the weapons' own models from the library ([`weapons`]: running torpedoes with their
 //! screws turning, sinking depth charges and hedgehog bombs, falling aircraft stores; a
 //! placeholder only where a model fails to load), and (debug only) surface markers over
@@ -42,8 +43,10 @@ use crate::sinking::{ShipsBuffers, SinkModel};
 use crate::view::ViewFrame;
 
 pub mod crew;
+pub mod doors;
 pub mod guns;
 pub mod masts;
+pub mod surfaces;
 pub mod weapons;
 
 pub use weapons::{WeaponKind, WeaponPose, weapon_poses};
@@ -367,6 +370,10 @@ struct LoadedModel {
     guns: Vec<guns::GunRig>,
     /// Periscope masts that rise and lower.
     masts: Vec<masts::MastRig>,
+    /// Rudders and diving planes that turn.
+    surfaces: Vec<surfaces::SurfaceRig>,
+    /// Torpedo-tube doors that open ([`doors`]).
+    doors: Vec<doors::DoorRig>,
     /// Per scene instance (empty: every instance is drawn as is).
     roles: Vec<Role>,
     sink: SinkModel,
@@ -381,6 +388,8 @@ struct BuiltModel {
     propellers: Vec<Propeller>,
     guns: Vec<guns::GunRig>,
     masts: Vec<masts::MastRig>,
+    surfaces: Vec<surfaces::SurfaceRig>,
+    doors: Vec<doors::DoorRig>,
     roles: Vec<Role>,
     sink: SinkModel,
     crew: Arc<crew::CrewSockets>,
@@ -509,6 +518,8 @@ pub struct World {
     /// Hull shape and sinking setup of models released for distance (kept: small, and the
     /// effects of far units still use them).
     released: HashMap<String, (HullShape, SinkModel)>,
+    /// Mines, net panels and survivors (`crate::hazards`).
+    hazards: crate::hazards::HazardModels,
 }
 
 fn placeholder(label: &str, half: Vec3, color: Vec4) -> SceneDesc {
@@ -547,6 +558,11 @@ fn load_model(
     let props = propellers(&model, &placed.parts, false);
     let gun_rigs = guns::GunRig::of(&model, &placed.parts);
     let mast_rigs = masts::MastRig::of(&model, &placed.parts);
+    let names = opensh_assets::surface_names(vfs, cache, path);
+    let surface_rigs = surfaces::SurfaceRig::of(&model, &names, &placed.parts);
+    let system = opensh_assets::torpedo_system(vfs, cache, path);
+    let tube_doors = opensh_assets::tube_doors(vfs, cache, path, &model, &system);
+    let door_rigs = doors::DoorRig::of(&model, tube_doors, &placed.parts);
     let mut roles = Vec::new();
     let mut sink = SinkModel {
         break_z: shape.centre.z,
@@ -604,6 +620,8 @@ fn load_model(
         propellers: props,
         guns: gun_rigs,
         masts: mast_rigs,
+        surfaces: surface_rigs,
+        doors: door_rigs,
         roles,
         sink,
         crew: Arc::new(crew::CrewSockets::of(&model)),
@@ -635,6 +653,8 @@ fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltModel {
         propellers: props,
         guns: Vec::new(),
         masts: Vec::new(),
+        surfaces: Vec::new(),
+        doors: Vec::new(),
         roles: Vec::new(),
         crew: Arc::default(),
     }
@@ -648,6 +668,8 @@ fn upload(renderer: &mut Renderer, m: BuiltModel) -> Result<LoadedModel> {
         propellers: m.propellers,
         guns: m.guns,
         masts: m.masts,
+        surfaces: m.surfaces,
+        doors: m.doors,
         roles: m.roles,
         sink: m.sink,
         crew: m.crew,
@@ -772,7 +794,29 @@ impl World {
             },
             focus: None,
             released: HashMap::new(),
+            hazards: crate::hazards::HazardModels::default(),
         })
+    }
+
+    /// Loads the hazard models once anything of `view` is to be drawn.
+    pub fn prepare_hazards(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        view: &opensh_sim::hazards::HazardView,
+    ) {
+        self.hazards.prepare(renderer, vfs, &mut self.cache, view);
+    }
+
+    /// Appends the mines, net panels and survivors of `view` to `out`.
+    pub fn draw_hazards(
+        &self,
+        view: &opensh_sim::hazards::HazardView,
+        frame: &ViewFrame,
+        sea: Option<&SeaGrids>,
+        out: &mut Vec<DrawInstance>,
+    ) {
+        self.hazards.draw(view, frame.origin, sea, out);
     }
 
     /// Streams unit models around `focus` (mission frame, usually the camera): only units
@@ -961,6 +1005,7 @@ impl World {
         for d in self.debris.into_iter().flatten() {
             renderer.release_scene(d);
         }
+        self.hazards.release(renderer);
         for s in [
             self.torpedo,
             self.fallback,
@@ -1145,6 +1190,14 @@ impl World {
                         if whole && !m.masts.is_empty() {
                             let ext = unit.periscopes;
                             masts::pose_instances(out, first, rest, &m.masts, ext, transform);
+                        }
+                        if whole && !m.surfaces.is_empty() {
+                            let s = &m.surfaces;
+                            surfaces::pose_instances(out, first, rest, s, unit, transform);
+                        }
+                        if whole && !m.doors.is_empty() {
+                            let (d, open) = (&m.doors, &unit.tube_doors);
+                            doors::pose_instances(out, first, rest, d, open, transform);
                         }
                     }
                     // Not loaded because it is far from the focus: not drawn.

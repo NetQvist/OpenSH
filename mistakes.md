@@ -18,4 +18,11 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
-_None._
+### 2026-12-13 — Python edits turned LF files into CRLF
+- What happened: scripted edits (`open(p).read()` / `open(p, 'w').write(...)`) rewrote
+  seven LF source and note files with CRLF line endings.
+- Cause: on Windows Python's text mode writes `\n` as `\r\n` unless `newline=''` is given.
+- Fix: converted the files back to LF (`sed -i 's/\r$//'`); later edits open files with
+  `newline=''` for both reading and writing.
+- Prevention / migrated to: candidate rule for `instructions/tools.md` (encodings): read and
+  write with `newline=''` in Python edit scripts.

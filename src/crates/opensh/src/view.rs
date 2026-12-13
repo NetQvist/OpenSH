@@ -42,12 +42,52 @@ const ORBIT_DISTANCE: (f32, f32) = (5.0, 20_000.0);
 /// Free camera height limits (metres above sea level): the original's manual gives 50 m
 /// above and 300 m below the sea (`notes/manual/player-interface.md`).
 pub const FREE_HEIGHT: (f64, f64) = (-300.0, 50.0);
-/// Free camera speed (m/s; Shift ×5, Ctrl ×0.2). *Our choice*.
-pub const FREE_SPEED: f64 = 15.0;
-/// Free camera turn rate (radians per second). *Our choice*.
-pub const FREE_TURN: f64 = 0.9;
+/// Free camera: acceleration of the forward / back movement while the key is held
+/// (m/s², so the distance is `78 t²`; Shift ×5, Ctrl ×0.2). Fitted to the owner's account
+/// (2026-12-13, `notes/observed/external-cameras.md`): 0.2 s still over the fore deck, 0.6 s
+/// just short of the stem, 0.7 s about a boat's width ahead of it (3 / 28 / 38 m).
+pub const FREE_ACCEL: f64 = 156.0;
+/// Free camera: top speed of the held movement (m/s). *Our choice* (the account has no
+/// limit; the ramp reaches it after about one second).
+pub const FREE_MAX_SPEED: f64 = 150.0;
+/// Free camera turn rate (radians per second): 55 °/s, fitted to the owner's account
+/// (180° in about 3.3 s, 2.75 s fell short).
+pub const FREE_TURN: f64 = 0.96;
 /// Free camera: metres per wheel line (forward). *Our choice*.
 const FREE_WHEEL_STEP: f64 = 10.0;
+/// Free camera start: metres ahead of the boat's reference point (the fore deck, about
+/// 30 m short of the stem of a Type VIIC, so that 0.25 s of back brings it to about the
+/// tower). Fitted to the owner's account.
+pub const FREE_START_AHEAD: f64 = 5.0;
+/// Free camera start height above the sea (metres): low over the fore deck. Fitted.
+pub const FREE_START_HEIGHT: f64 = 3.0;
+/// Free camera: height of one End / Home step (metres): from the start, one step is near
+/// the water, two the waterline, three under it. Fitted to the account.
+pub const FREE_STEP_HEIGHT: f64 = 1.5;
+/// Free camera: seconds of End / Home held per step (the first step comes after one interval).
+/// Fitted to the account ("about one per 0.1 s of key").
+pub const FREE_STEP_SECONDS: f64 = 0.1;
+/// Ship camera: distance from the boat at the start (metres). *Our choice*.
+pub const SHIP_DISTANCE: f32 = 90.0;
+/// Ship camera: Home / End speed (metres per second, away / closer). Home is the owner's
+/// account; End as the way back is *our choice*.
+const SHIP_ZOOM_SPEED: f32 = 30.0;
+/// The menu string of the free camera's title (`EXTERNAL VIEW`), as the station's.
+pub const FREE_TITLE: u32 = 3701;
+/// The menu string of the ship camera's title (`SHIP CAMERA`).
+pub const SHIP_TITLE: u32 = 3714;
+
+/// Distance covered after holding the free camera's forward key for `t` seconds (metres
+/// at speed factor 1): constant acceleration up to [`FREE_MAX_SPEED`].
+pub fn free_ramp_distance(t: f64) -> f64 {
+    let t = t.max(0.0);
+    let tc = FREE_MAX_SPEED / FREE_ACCEL;
+    if t <= tc {
+        0.5 * FREE_ACCEL * t * t
+    } else {
+        0.5 * FREE_ACCEL * tc * tc + FREE_MAX_SPEED * (t - tc)
+    }
+}
 
 /// Which camera is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,11 +108,14 @@ pub enum ViewMode {
     Flak,
     /// The free camera: flies through the scene (arrows, Home/End, mouse look).
     Free,
+    /// The ship camera (F12, then `,`): fixed on the player's boat, moving with it;
+    /// a drag swings it round and over the boat, Home moves it away.
+    Ship,
 }
 
 impl ViewMode {
     /// Parses `external`, `bridge`, `periscope` (or `attack`), `observation` (or
-    /// `obs-periscope`), `uzo`, `deck-gun`, `flak` or `free`.
+    /// `obs-periscope`), `uzo`, `deck-gun`, `flak`, `free` or `ship`.
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "external" => Some(Self::External),
@@ -83,6 +126,7 @@ impl ViewMode {
             "deck-gun" | "deckgun" => Some(Self::DeckGun),
             "flak" | "flak-gun" => Some(Self::Flak),
             "free" | "free-camera" => Some(Self::Free),
+            "ship" | "ship-camera" => Some(Self::Ship),
             _ => None,
         }
     }
@@ -98,12 +142,13 @@ impl ViewMode {
             Self::DeckGun => "deck gun",
             Self::Flak => "flak gun",
             Self::Free => "free camera",
+            Self::Ship => "ship camera",
         }
     }
 
     /// A first-person view from the player's boat.
     pub fn first_person(self) -> bool {
-        !matches!(self, Self::External | Self::Free)
+        !matches!(self, Self::External | Self::Free | Self::Ship)
     }
 
     /// Looks through a periscope (eye at the periscope head; the own boat is drawn).
@@ -164,6 +209,16 @@ pub struct View {
     pub free_yaw: f64,
     /// Free camera elevation (radians, positive = up).
     pub free_pitch: f64,
+    /// Free camera: direction (−1, 0, 1) and seconds the forward / back key has been held.
+    pub free_fwd: (f64, f64),
+    /// Free camera: direction and seconds Home / End has been held, and the steps taken.
+    pub free_rise: (f64, f64, u32),
+    /// Ship camera azimuth relative to the boat's heading (radians, 0 = astern).
+    pub ship_yaw: f32,
+    /// Ship camera elevation (radians, positive = above).
+    pub ship_pitch: f32,
+    /// Ship camera distance from the boat (metres).
+    pub ship_distance: f32,
 }
 
 /// Free camera movement held this frame (each −1, 0 or 1) and the speed factor.
@@ -205,6 +260,11 @@ impl Default for View {
             free_eye: DVec3::new(0.0, 10.0, 0.0),
             free_yaw: 0.0,
             free_pitch: 0.0,
+            free_fwd: (0.0, 0.0),
+            free_rise: (0.0, 0.0, 0),
+            ship_yaw: 0.0,
+            ship_pitch: 0.15,
+            ship_distance: SHIP_DISTANCE,
         }
     }
 }
@@ -330,14 +390,36 @@ impl View {
         self.zoomed = false;
     }
 
-    /// Switches to the free camera, starting where the current camera is and looking the
-    /// same way (from a first-person view: behind and above the boat as the orbit would).
+    /// Switches to the free camera (F12): low over the fore deck of the player's boat,
+    /// looking forward past the bow (the owner's account); without a boat, where the
+    /// current camera is ([`View::enter_free_here`]). It then keeps its place in the water.
     pub fn enter_free(&mut self, poses: &[UnitPose], player: Option<UnitId>) {
         if self.mode == ViewMode::Free {
             return;
         }
+        let Some(boat) = player.and_then(|p| pose_of(poses, p)) else {
+            self.enter_free_here(poses, player);
+            return;
+        };
+        let (s, c) = boat.heading.sin_cos();
+        self.free_eye = DVec3::new(
+            boat.position.x + s * FREE_START_AHEAD,
+            FREE_START_HEIGHT,
+            boat.position.z - c * FREE_START_AHEAD,
+        );
+        self.free_yaw = boat.heading.rem_euclid(TAU);
+        self.free_pitch = 0.0;
+        self.start_free();
+    }
+
+    /// Switches to the free camera, starting where the current camera is and looking the
+    /// same way (from a first-person view: behind and above the boat as the orbit would).
+    pub fn enter_free_here(&mut self, poses: &[UnitPose], player: Option<UnitId>) {
+        if self.mode == ViewMode::Free {
+            return;
+        }
         let mut from = *self;
-        if from.mode.first_person() {
+        if from.mode.first_person() || from.mode == ViewMode::Ship {
             from.mode = ViewMode::External;
         }
         let f = from.frame(poses, player);
@@ -346,25 +428,87 @@ impl View {
         self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
         self.free_yaw = bearing_of(fwd);
         self.free_pitch = f64::from(fwd.y.clamp(-1.0, 1.0)).asin();
+        self.start_free();
+    }
+
+    fn start_free(&mut self) {
         self.mode = ViewMode::Free;
+        self.zoomed = false;
+        self.free_fwd = (0.0, 0.0);
+        self.free_rise = (0.0, 0.0, 0);
+    }
+
+    /// Switches to the ship camera (F12, then `,`): behind the player's boat, riding with
+    /// it. Without a boat the frame falls back to the external orbit.
+    pub fn enter_ship(&mut self) {
+        self.mode = ViewMode::Ship;
         self.zoomed = false;
     }
 
-    /// Moves the free camera by `m` over `seconds` (wall time).
+    /// Moves the free camera by `m` over `seconds` (wall time). The forward / back key
+    /// accelerates with the time held ([`free_ramp_distance`]), along the view direction
+    /// (observed: `notes/observed/external-cameras.md`);
+    /// Home / End step the height ([`FREE_STEP_HEIGHT`] per [`FREE_STEP_SECONDS`]). A key
+    /// released (a call with no movement) resets its ramp.
     pub fn fly(&mut self, m: FreeMove, seconds: f64) {
         if self.mode != ViewMode::Free || !(seconds.is_finite() && seconds > 0.0) {
             return;
         }
-        let speed = FREE_SPEED * if m.speed > 0.0 { m.speed } else { 1.0 };
+        let speed = if m.speed > 0.0 { m.speed } else { 1.0 };
         self.free_yaw = (self.free_yaw + m.turn * FREE_TURN * seconds).rem_euclid(TAU);
         self.free_pitch = (self.free_pitch + m.tilt * FREE_TURN * seconds).clamp(-1.5, 1.5);
         let (s, c) = self.free_yaw.sin_cos();
         // North = −Z, east = +X.
-        let ahead = DVec3::new(s, 0.0, -c);
         let right = DVec3::new(c, 0.0, s);
-        self.free_eye +=
-            (ahead * m.forward + right * m.strafe + DVec3::Y * m.rise) * speed * seconds;
+        let (sp, cp) = self.free_pitch.sin_cos();
+        let view = DVec3::new(s * cp, sp, -c * cp);
+        // Forward / back: the ramp of the time held in one direction.
+        if m.forward == 0.0 {
+            self.free_fwd = (0.0, 0.0);
+        } else {
+            let dir = m.forward.signum();
+            let held = if self.free_fwd.0 == dir {
+                self.free_fwd.1
+            } else {
+                0.0
+            };
+            let d = free_ramp_distance(held + seconds) - free_ramp_distance(held);
+            self.free_eye += view * dir * d * speed;
+            self.free_fwd = (dir, held + seconds);
+        }
+        self.free_eye += right * m.strafe * FREE_MAX_SPEED * 0.1 * speed * seconds;
+        // Home / End: a step per 0.1 s of key.
+        if m.rise == 0.0 {
+            self.free_rise = (0.0, 0.0, 0);
+        } else {
+            let dir = m.rise.signum();
+            let (d0, h0, n0) = self.free_rise;
+            let (held, done) = if d0 == dir { (h0, n0) } else { (0.0, 0) };
+            let held = held + seconds;
+            let due = (held / FREE_STEP_SECONDS + 1e-6).floor() as u32;
+            self.free_eye.y += dir * FREE_STEP_HEIGHT * f64::from(due - done);
+            self.free_rise = (dir, held, due);
+        }
         self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
+    }
+
+    /// Home (`+1`) moves the ship camera away from the boat, End (`−1`) back (*our choice*)
+    /// for `seconds`.
+    pub fn ship_move(&mut self, away: f64, seconds: f64) {
+        if self.mode == ViewMode::Ship && seconds.is_finite() && seconds > 0.0 {
+            let d = self.ship_distance + away as f32 * SHIP_ZOOM_SPEED * seconds as f32;
+            self.ship_distance = d.clamp(ORBIT_DISTANCE.0, ORBIT_DISTANCE.1);
+        }
+    }
+
+    /// The menu string of the camera's title label, for the cameras that have their own
+    /// (`EXTERNAL VIEW`, `SHIP CAMERA`).
+    pub fn title_string(&self) -> Option<u32> {
+        match self.mode {
+            ViewMode::Free => Some(FREE_TITLE),
+            ViewMode::Ship => Some(SHIP_TITLE),
+            _ => None,
+        }
     }
 
     /// The viewpoint for the given poses.
@@ -388,6 +532,31 @@ impl View {
             };
         }
         match (self.mode, own) {
+            (ViewMode::Ship, Some(boat)) => {
+                // Orbit round the boat, the azimuth counted from its heading: it rides
+                // with the hull.
+                let orbit = Orbit {
+                    target: Vec3::ZERO,
+                    yaw: boat.heading as f32 + self.ship_yaw,
+                    pitch: self.ship_pitch,
+                    distance: self.ship_distance,
+                    fov_y: DEFAULT_FOV_Y,
+                };
+                let eye = orbit.eye();
+                ViewFrame {
+                    camera: Camera::look_at(
+                        eye,
+                        Vec3::ZERO,
+                        DEFAULT_FOV_Y,
+                        (self.ship_distance * 0.002).max(0.1),
+                        FAR,
+                    ),
+                    origin: boat.position + DVec3::Y * 2.0,
+                    bearing: bearing_of(-eye),
+                    hidden: None,
+                    mode: ViewMode::Ship,
+                }
+            }
             (mode, Some(boat)) if mode.first_person() => {
                 // Eye in the boat's model space: the drawn head of the periscope looked
                 // through, the model's UZO / watch position, a gun's sight; else a fixed
@@ -496,8 +665,21 @@ impl View {
                 self.yaw = o.yaw;
                 self.pitch = o.pitch;
             }
+            ViewMode::Ship => {
+                // Up swings it over the boat (an upward drag is a negative `dy`).
+                let mut o = Orbit {
+                    target: Vec3::ZERO,
+                    yaw: self.ship_yaw,
+                    pitch: self.ship_pitch,
+                    distance: self.ship_distance,
+                    fov_y: DEFAULT_FOV_Y,
+                };
+                o.rotate(-dx * DRAG_SPEED, -dy * DRAG_SPEED);
+                self.ship_yaw = o.yaw;
+                self.ship_pitch = o.pitch;
+            }
             ViewMode::Free => {
-                self.free_yaw = (self.free_yaw - f64::from(dx) * LOOK_SPEED).rem_euclid(TAU);
+                // The drag tilts the view up and down (the owner's account).
                 self.free_pitch = (self.free_pitch + f64::from(dy) * LOOK_SPEED).clamp(-1.5, 1.5);
             }
             _ => {
@@ -520,14 +702,13 @@ impl View {
                 self.distance =
                     (self.distance * 0.9f32.powf(lines)).clamp(ORBIT_DISTANCE.0, ORBIT_DISTANCE.1);
             }
-            ViewMode::Free => self.fly(
-                FreeMove {
-                    forward: f64::from(lines),
-                    speed: FREE_WHEEL_STEP / FREE_SPEED,
-                    ..FreeMove::default()
-                },
-                1.0,
-            ),
+            ViewMode::Free => {
+                let (s, c) = self.free_yaw.sin_cos();
+                let ahead = DVec3::new(s, 0.0, -c);
+                self.free_eye += ahead * f64::from(lines) * FREE_WHEEL_STEP;
+            }
+            // The wheel does nothing on the ship camera (the owner's account).
+            ViewMode::Ship => {}
             ViewMode::DeckGun | ViewMode::Flak => {
                 let top = self.gun_zoom_steps().saturating_sub(1);
                 if lines > 0.0 {
@@ -677,53 +858,215 @@ mod tests {
         assert!((bearing_of(f.camera.forward()) - f.bearing).abs() < 1e-5);
     }
 
+    fn hold(view: &mut View, m: FreeMove, seconds: f64) {
+        // Frames of 10 ms.
+        let n = (seconds / 0.01).round() as usize;
+        for _ in 0..n {
+            view.fly(m, 0.01);
+        }
+    }
+
+    fn free_at_start(heading: f64) -> (View, UnitPose) {
+        let b = UnitPose {
+            position: DVec3::new(1000.0, -11.0, -2000.0),
+            ..boat(heading)
+        };
+        let mut view = View::default();
+        view.enter_free(&[b], Some(UnitId(0)));
+        (view, b)
+    }
+
     #[test]
-    fn free_camera_starts_at_the_orbit_eye_and_flies() {
-        let mut view = View {
+    fn free_camera_starts_low_over_the_fore_deck_looking_forward() {
+        let (view, b) = free_at_start(90f64.to_radians());
+        assert_eq!(view.mode, ViewMode::Free);
+        assert!((view.free_eye.x - (b.position.x + FREE_START_AHEAD)).abs() < 1e-9);
+        assert!((view.free_eye.z - b.position.z).abs() < 1e-9);
+        assert_eq!(view.free_eye.y, FREE_START_HEIGHT);
+        assert!((view.free_yaw - 90f64.to_radians()).abs() < 1e-9);
+        assert_eq!(view.free_pitch, 0.0);
+        assert!(!ViewMode::Free.first_person() && !ViewMode::Ship.first_person());
+        // Without a boat: where the orbit camera is.
+        let mut v = View {
             mode: ViewMode::Periscope,
             ..View::default()
         };
         let poses = [boat(0.0)];
-        let orbit = View::default().frame(&poses, Some(UnitId(0)));
-        view.enter_free(&poses, Some(UnitId(0)));
-        assert_eq!(view.mode, ViewMode::Free);
-        let f = view.frame(&poses, Some(UnitId(0)));
-        let eye = orbit.origin + orbit.camera.position.as_dvec3();
-        assert!((f.origin - eye).length() < 1e-3, "{} {}", f.origin, eye);
-        assert!((f.camera.forward() - orbit.camera.forward()).length() < 1e-3);
-        assert!(!ViewMode::Free.first_person());
-        // Face east, fly 2 s forward at Shift speed: +X by 150 m.
-        view.free_yaw = std::f64::consts::FRAC_PI_2;
-        let before = view.free_eye;
-        view.fly(
+        let orbit = View::default().frame(&poses, None);
+        v.enter_free(&poses, None);
+        let f = v.frame(&poses, None);
+        assert!(
+            (f.origin + f.camera.position.as_dvec3()
+                - (orbit.origin + orbit.camera.position.as_dvec3()))
+            .length()
+                < 1e-3
+        );
+    }
+
+    #[test]
+    fn free_camera_stays_put_while_the_boat_moves_and_the_ship_camera_follows() {
+        let (free, b) = free_at_start(0.0);
+        let mut ship = View::default();
+        ship.enter_ship();
+        let moved = UnitPose {
+            position: b.position + DVec3::new(0.0, 0.0, -500.0),
+            ..b
+        };
+        let f0 = free.frame(&[b], Some(UnitId(0)));
+        let f1 = free.frame(&[moved], Some(UnitId(0)));
+        assert_eq!(f0.origin, f1.origin);
+        assert_eq!(f0.camera, f1.camera);
+        let s0 = ship.frame(&[b], Some(UnitId(0)));
+        let s1 = ship.frame(&[moved], Some(UnitId(0)));
+        assert_eq!(s1.mode, ViewMode::Ship);
+        let d = (s1.origin + s1.camera.position.as_dvec3())
+            - (s0.origin + s0.camera.position.as_dvec3());
+        assert!((d - DVec3::new(0.0, 0.0, -500.0)).length() < 1e-3, "{d}");
+        // Turning the boat swings the ship camera round with it.
+        let turned = UnitPose {
+            heading: std::f64::consts::PI,
+            ..b
+        };
+        let s2 = ship.frame(&[turned], Some(UnitId(0)));
+        let (fa, fb) = (s2.camera.forward(), s0.camera.forward());
+        assert!(
+            (fa.x + fb.x).abs() < 1e-3 && (fa.z + fb.z).abs() < 1e-3 && (fa.y - fb.y).abs() < 1e-3
+        );
+        // Without a boat the ship camera falls back to the orbit.
+        assert_eq!(ship.frame(&[b], None).mode, ViewMode::External);
+    }
+
+    #[test]
+    fn forward_ramp_hits_the_owners_marks() {
+        let fwd = FreeMove {
+            forward: 1.0,
+            ..FreeMove::default()
+        };
+        // Stem about 30-35 m ahead of the start: 0.2 s still over the deck, 0.6 s just short
+        // of the stem, 0.7 s a boat's width past it.
+        let ahead = |t: f64| {
+            let (mut v, _) = free_at_start(0.0);
+            let z0 = v.free_eye.z;
+            hold(&mut v, fwd, t);
+            z0 - v.free_eye.z
+        };
+        let (a, b, c) = (ahead(0.2), ahead(0.6), ahead(0.7));
+        assert!((1.0..8.0).contains(&a), "{a}");
+        assert!((24.0..33.0).contains(&b), "{b}");
+        assert!((35.0..45.0).contains(&c), "{c}");
+        // Faster than proportional.
+        assert!(c - b > b - a || c - b > 2.0 * a);
+        // Back for 0.25 s: about the tower (a few metres behind the start).
+        let (mut v, _) = free_at_start(0.0);
+        let z0 = v.free_eye.z;
+        hold(
+            &mut v,
             FreeMove {
-                forward: 1.0,
-                speed: 5.0,
+                forward: -1.0,
                 ..FreeMove::default()
             },
-            2.0,
+            0.25,
         );
-        let d = view.free_eye - before;
-        assert!((d.x - 150.0).abs() < 1e-6 && d.z.abs() < 1e-6, "{d}");
-        // Height limits.
-        view.fly(
+        assert!((3.0..8.0).contains(&(v.free_eye.z - z0)));
+        // Releasing the key resets the ramp.
+        v.fly(FreeMove::default(), 0.01);
+        assert_eq!(v.free_fwd, (0.0, 0.0));
+    }
+
+    #[test]
+    fn free_camera_turns_half_a_circle_in_3_3_seconds() {
+        let right = FreeMove {
+            turn: 1.0,
+            ..FreeMove::default()
+        };
+        let turned = |t: f64| {
+            let (mut v, _) = free_at_start(0.0);
+            hold(&mut v, right, t);
+            v.free_yaw.to_degrees()
+        };
+        assert!((turned(3.3) - 180.0).abs() < 5.0, "{}", turned(3.3));
+        assert!(turned(2.75) < 160.0 && turned(2.75) > 140.0);
+        // Left is the other way; the position does not change.
+        let (mut v, _) = free_at_start(0.0);
+        let eye = v.free_eye;
+        hold(
+            &mut v,
             FreeMove {
-                rise: -1.0,
-                speed: 5.0,
+                turn: -1.0,
                 ..FreeMove::default()
             },
-            100.0,
+            1.0,
         );
-        assert_eq!(view.free_eye.y, FREE_HEIGHT.0);
-        view.fly(
+        assert!(v.free_yaw > std::f64::consts::PI && v.free_eye == eye);
+    }
+
+    #[test]
+    fn end_steps_down_to_under_the_water_in_three_steps() {
+        let end = FreeMove {
+            rise: -1.0,
+            ..FreeMove::default()
+        };
+        let (mut v, _) = free_at_start(0.0);
+        let mut heights = vec![v.free_eye.y];
+        // One step per 0.1 s of key.
+        for _ in 0..3 {
+            hold(&mut v, end, 0.1);
+            heights.push(v.free_eye.y);
+        }
+        assert_eq!(heights[0], 3.0);
+        assert!(heights[1] > 0.0 && heights[1] <= 1.6, "{heights:?}");
+        assert!((heights[2]).abs() < 1e-9, "{heights:?}");
+        assert!(heights[3] < 0.0, "{heights:?}");
+        // Home raises it again; the height limits hold.
+        hold(
+            &mut v,
             FreeMove {
                 rise: 1.0,
-                speed: 5.0,
                 ..FreeMove::default()
             },
             100.0,
         );
-        assert_eq!(view.free_eye.y, FREE_HEIGHT.1);
+        assert_eq!(v.free_eye.y, FREE_HEIGHT.1);
+        hold(&mut v, end, 100.0);
+        assert_eq!(v.free_eye.y, FREE_HEIGHT.0);
+    }
+
+    #[test]
+    fn drag_tilts_the_free_view_and_swings_the_ship_camera() {
+        let (mut v, _) = free_at_start(0.5);
+        let yaw = v.free_yaw;
+        v.drag(30.0, -40.0);
+        assert_eq!(v.free_yaw, yaw);
+        assert!(v.free_pitch < 0.0);
+        v.wheel(3.0);
+        let mut ship = View::default();
+        ship.enter_ship();
+        let (d, y) = (ship.ship_distance, ship.ship_yaw);
+        ship.wheel(5.0);
+        assert_eq!(ship.ship_distance, d);
+        // A short upward drag gives a high view looking down about 45 degrees.
+        ship.drag(0.0, -150.0);
+        assert!((ship.ship_pitch.to_degrees() - 45.0).abs() < 15.0 && ship.ship_yaw == y);
+        // Home moves it away.
+        ship.ship_move(1.0, 1.0);
+        assert!(ship.ship_distance > d);
+    }
+
+    #[test]
+    fn camera_labels() {
+        let free = View {
+            mode: ViewMode::Free,
+            ..View::default()
+        };
+        let ship = View {
+            mode: ViewMode::Ship,
+            ..View::default()
+        };
+        assert_eq!(free.title_string(), Some(3701));
+        assert_eq!(ship.title_string(), Some(3714));
+        assert_eq!(View::default().title_string(), None);
+        assert_eq!(ViewMode::parse("ship"), Some(ViewMode::Ship));
+        assert_eq!(ViewMode::Ship.name(), "ship camera");
     }
 
     #[test]

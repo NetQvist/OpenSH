@@ -15,6 +15,7 @@ pub mod career;
 pub mod career_desk;
 pub mod debrief;
 pub mod frontend;
+pub mod museum;
 pub mod saves;
 
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -77,6 +78,9 @@ pub struct MissionLaunch {
     pub boat: Option<(String, i32)>,
     /// Realism switches in effect.
     pub realism: [bool; crate::settings::REALISM_OPTIONS],
+    /// An academy exam of this course (menu order; `academy::COURSES`): the game scores
+    /// it when the mission ends (`academy::AcademyRules::result`).
+    pub exam: Option<usize>,
 }
 
 /// What the game should do.
@@ -265,7 +269,7 @@ pub trait Screen: std::fmt::Debug {
 }
 
 /// The message box items of the layout (`Page message` group, stock ids).
-mod message {
+pub(crate) mod message {
     /// The group.
     pub const GROUP: u32 = 0x1000_0000;
     /// Title line.
@@ -677,7 +681,7 @@ impl ScreenStack {
 
 /// The message-box button slots used for `n` answers: two answers take the middle
 /// buttons, otherwise from the left (ours).
-fn dialog_slots(ui: &Ui, n: usize) -> Vec<usize> {
+pub(crate) fn dialog_slots(ui: &Ui, n: usize) -> Vec<usize> {
     // Buttons the layout places (the mods position only the first two).
     let usable: Vec<usize> = (0..message::BUTTONS.len())
         .filter(|&i| {
@@ -712,7 +716,7 @@ fn is_back_button(ui: &Ui, id: ItemId) -> bool {
 /// Moves a drawn message box to the centre of the viewport. The box's layout position is
 /// near the centre of the stock canvas; the mods' larger canvases leave it off centre or
 /// partly off screen, so OpenSH centres it (ours).
-fn centre_dialog(ui: &Ui, list: &mut DrawList, viewport: Viewport) {
+pub(crate) fn centre_dialog(ui: &Ui, list: &mut DrawList, viewport: Viewport) {
     let items = &ui.tree.layout.items;
     let mut bounds: Option<(f32, f32, f32, f32)> = None;
     for p in &list.placed {

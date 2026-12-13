@@ -6,7 +6,7 @@
 //! tower's `obj_Extensible` controllers, `type` 0 attack and 1 observation, with the travel
 //! `max_height`). A mast rises along its node's up axis by its travel times the raised share
 //! (`UnitView::periscopes`, the share the periscope view and the sensors use; the
-//! simulation moves it over the data's `ext_time`): 0 = housed (the model's rest pose), 1 =
+//! simulation moves it over `MastSpec::full_time`): 0 = housed (the model's rest pose), 1 =
 //! fully raised. Everything under the node (the tube, its head, the OAE/GWX rotating sleeve
 //! and pennant line) moves with it. [`World::draw_list`] moves the scene instances (the
 //! per-node draw path of the propellers and gun mounts).

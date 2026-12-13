@@ -222,6 +222,10 @@ pub struct SimState {
     pub air: air::AirState,
     /// Guns on every unit and the shells in flight (`guns`).
     pub guns: guns::GunState,
+    /// Land defences in play: coastal batteries, flak, searchlights (`land`).
+    pub land: crate::land::LandState,
+    /// Ships' and shore searchlights (`searchlight`).
+    pub searchlights: crate::searchlight::SearchlightState,
     /// Fires, cargo explosions and burning oil (`fire`).
     pub fire: fire::FireState,
     /// Convoys and formations: stations, zig-zags, reactions (`convoy`).
@@ -244,6 +248,8 @@ pub struct SimState {
     /// visibility, the sky's cloud cover and the sea. `None`: fixed, set by the caller
     /// (the default). Set with [`SimState::set_weather`].
     pub weather: Option<crate::weather::DynamicWeather>,
+    /// Minefields, nets and the survivors of sinkings (`hazards`).
+    pub hazards: crate::hazards::HazardState,
 }
 
 impl SimState {

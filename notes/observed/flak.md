@@ -76,6 +76,54 @@ instead of 4; heavy turrets 30–34 s) and enlarge the flak magazines.
 - A boat beaten by flak alone that dives survives, unless heavy shells holed it.
 - One crew rating gives one skill, (rating + 1) / 5, for everything the crew does: gun aim
   and pause, an escort's reaction, its depth-charge placement and its search persistence.
+- Where shells land (the owner, 2026-12-13): a gunner picks, per volley, a random point on
+  the part of the target above the water (on a surfaced boat: the conning tower, the gun
+  and flak platforms, the deck casing, the thin strip of upper hull above the waterline);
+  the crew's aim spread (the `Sim.cfg` error angle × the crew rating) scatters the rounds
+  round that point. So most hits land on the tower and the deck gear and only some reach
+  the hull compartments: a merchant duel shows wrecked flak, a damaged deck gun and killed
+  gun crews long before the hull is in trouble. Tower, deck gun and flak hits hurt that
+  equipment and its crew, not the hull; hull integrity falls only when a round that passes
+  the armour lands in a hull compartment. The `AP` armour rule stays and per-hit damage is
+  not scaled down. The crew rating is the mission unit's.
+- Waterline hits and flooding (the owner, 2026-12-13), from each set's `Zones.cfg`:
+  a compartment hit opens it to the sea only if it lands at or below the waterline; hits
+  above damage the compartment and its gear without opening it (a compartment taken to
+  100 % floods whatever height it was hit at). Water comes in only once the compartment's
+  waterline damage passes its `Critic Flotation` (stock: torpedo rooms 0.1, engine rooms
+  0.15, quarters 0.2, control room 0.25, radio room 0.3; OAE and GWX 0.01–0.03; zones with
+  `Flotability=0` never flood). A compartment takes water only if part of it is below the
+  surface (the pressure hull always is when surfaced); the bigger the hole, the faster:
+  holed through it fills in its `FloodingTime` (stock 120 s, the packs 80–140 s), a fifth
+  holed in five times that. So in stock one waterline hit rarely floods and boats come
+  out of duels with smashed gear and a lower hull figure, seldom flooding; in the packs
+  almost any pierced waterline round starts a slow flood, and a boat under fire can end
+  up low in the water with an acceptable hull figure. Most rounds land above the
+  waterline: only the low end of the spread reaches it, rounds well short splash.
+- The original does not stop the water at the waterline (the owner, 2026-12-13): a holed
+  compartment fills until full unless the hole is repaired. The hole grows only by hits at
+  or below the waterline; water comes in while it is past `Critic Flotation`, at a rate in
+  proportion to it (holed through, the compartment fills in `FloodingTime`; a tenth holed
+  in ten times that, a hundredth in a hundred: a 1 % hole in a pack torpedo room, 90 s,
+  about 9000 s; a 3 % control-room hole about 50 min); repairs shrink the hole and slow,
+  then stop, the water. A pack boat with a couple of light waterline hits has plenty of
+  time; she sinks quickly only when heavy hits tear the same compartments further or
+  several at once. The owner's figures (`Critic Flotation` / `FloodingTime` /
+  `Flotability`), checked against each set's zones file (they match):
+
+| Zone | Stock | OAE and GWX |
+|---|---|---|
+| TorpedoRoomFront | 0.1 / 120 / 30 | 0.01 / 90 / 25 |
+| TorpedoRoomStern | 0.1 / 120 / 20 | 0.01 / 105 / 23 |
+| Quarters1 | 0.2 / 120 / 30 | 0.015 / 140 / 35 |
+| Quarters2 | 0.2 / 120 / 10 | 0.015 / 140 / 35 |
+| CommandRoom | 0.25 / 120 / 30 | 0.03 / 90 / 25 |
+| DieselEngineRoom | 0.15 / 120 / 20 | 0.01 / 80 / 25 |
+| ElectricEngineRoom | 0.15 / 120 / 12 | 0.01 / 80 / 20 |
+| ForeBattery, AftBattery, FuelTanks | `Flotability` 0: never flood | the same |
+
+  (The data also has CommunicationsRoom, stock 0.3 / 120 / 12, OAE and GWX 0.01 / 100 /
+  25; the battery and fuel zones carry 0.3 / 60 / 0 in every set.)
 
 ## In OpenSH
 

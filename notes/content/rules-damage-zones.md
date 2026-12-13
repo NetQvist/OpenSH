@@ -108,10 +108,20 @@ sections per set (`opensh-sim::damage::equipment::compartment_zones`).
 The boat's hull as a whole: the `ColisionableObject` on the root node of the class `.zon`
 (read 2026-12-12; Type VIIC): stock `ArmorLevel` 25, `Hit_Points` 250, `CrashDepth` 346;
 OAE 10, 500, 350; GWX 10, 500, 371. `[Global Params] Armor Level Factor` is 4 in all three
-sets. The owner (2026-12-12): a hit counts against the hull only if its damage reaches the
-armour level × the factor (stock VIIC 100 points, the packs' 40), so light rounds do
-nothing to it. OpenSH applies this to shells (`HullArmour`, `documentation/simulation.md`
-Guns). Merchant-gun effects for comparison: stock 4.7-inch AP 12–28 and HE 15–30 (never
+sets. The owner (2026-12-12): light rounds do nothing to the hull. A first reading held the
+round's damage effect against the armour level × the factor (stock VIIC 100, the packs'
+40); but no stock round short of the 14- and 15-inch has an effect of 100 (the 8-inch
+coastal twin 30–50), and the owner (2026-12-13) reports that stock shore batteries do hurt
+the hull (a handful of heavy hits about 0.9, as in the packs). The zone table calls the
+armour level "compared with the projectile's penetration", and every `AmmoDamageInfo`
+carries one (`AP`, the third value): stock 20 mm 9, 8.8 cm and 3-inch 22, 4-inch and
+4.7-inch 25, 5-inch and 6-inch 30, 8-inch 50, 14- and 15-inch 60–65; the packs' 20 mm: OAE
+11, GWX 9. OpenSH now holds the round's `AP` against the hull's `ArmorLevel` × the factor
+with the equipment's threshold share (2026-12-13, `DamageState::hull_share`): stock 20 mm
+0.09 (nothing), 4.7-inch 0.25, 8-inch 0.5; the packs' 20 mm 0.225–0.275, so OAE's 20 mm
+wears the hull a little. Comparing `AP` with the level alone was tried: it let the stock
+4.7-inch and OAE's 20 mm fully through (both at or over the level) and sank the boat in
+three to six minutes in every set. Merchant-gun effects for comparison: stock 4.7-inch AP 12–28 and HE 15–30 (never
 100); OAE 5-inch AP 35–400 and HE 80–250, 3-inch AP 10–250, 20 mm AP 5–40; GWX 5-inch AP
 20–80 and HE 17–45, 3-inch AP 8–50, 20 mm AP 0.3–7.
 
@@ -162,5 +172,7 @@ Boat equipment (slots, repair classes) and the damage page's data: `damage-page.
 ## Open questions
 - Exact damage resolution formula (multiplier, armor, penetration threshold).
 - Exact semantics of `Critic Flotation` and `Critical Chance` for sinking.
-- Whether `Crash Depth` applies to unit collapse when sinking or to boat crush depth in missions.
+- Whether `Crash Depth` applies to unit collapse when sinking. It does not set the boat's
+  crush depth: the `Crash Depth` keys belong to surface ships' flooding zones and do not
+  apply to the boat's compartments (the owner, 2026-12-13; `notes/observed/hazards.md`).
 - Role of the sections without list ids (`SRRadio` ...) and of zone names without sections.

@@ -164,6 +164,8 @@ pub struct CareerRun {
     had_player: bool,
     /// The men's health at the last check (career id, health), for the end of the patrol.
     crew_health: Vec<(u32, opensh_sim::crew::Health)>,
+    /// The living world's generated objectives (line, done).
+    world_objectives: Vec<(String, bool)>,
 }
 
 impl CareerRun {
@@ -204,6 +206,7 @@ impl CareerRun {
             figures: HashMap::new(),
             had_player: false,
             crew_health: Vec::new(),
+            world_objectives: Vec::new(),
         })
     }
 
@@ -349,9 +352,22 @@ impl CareerRun {
         events
     }
 
+    /// News of the living world (`super::world`): its radio lines go to the patrol's radio
+    /// log, its generated objectives follow the orders' two.
+    pub fn world_news(
+        &mut self,
+        lines: &[(CampaignTime, String)],
+        objectives: Vec<(String, bool)>,
+    ) {
+        self.tracker.radio_log.extend(lines.iter().cloned());
+        self.world_objectives = objectives;
+        self.post();
+    }
+
     fn post(&self) {
         if let Ok(mut b) = self.board.lock() {
             b.objectives = self.tracker.objectives().to_vec();
+            b.objectives.extend(self.world_objectives.iter().cloned());
             b.radio = self.tracker.radio_log.clone();
             b.phase = self.tracker.phase;
             b.revision += 1;

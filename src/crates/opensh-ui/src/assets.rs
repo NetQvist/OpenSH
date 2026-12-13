@@ -87,6 +87,54 @@ pub fn decode_tga(mut bytes: Vec<u8>) -> Result<tga::Image, opensh_formats::Form
     tga::decode(&bytes)
 }
 
+/// Reads and decodes one interface texture (normalised `key`) with its mip chain.
+fn read_texture(vfs: &Vfs, key: &str) -> Result<Texture, String> {
+    let bytes = vfs.read(key).map_err(|e| e.to_string())?;
+    let img = decode_tga(bytes).map_err(|e| e.to_string())?;
+    Ok(Texture::from_rgba(key, img.width, img.height, img.rgba))
+}
+
+/// Reads and decodes the interface textures at the normalised paths `keys` (with their mip
+/// chains) on up to all cores, each worker taking the next key; results in key order (an
+/// error as text). Needs no store, so it can run on a worker thread while the store is in
+/// use; [`TextureStore::add_decoded`] takes the result. For preloading the station pages
+/// behind the loading screen (`documentation/ui.md`, "Preloading").
+pub fn decode_textures(vfs: &Vfs, keys: &[String]) -> Vec<Result<Texture, String>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let threads = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZero::get)
+        .min(keys.len());
+    if threads <= 1 {
+        return keys.iter().map(|k| read_texture(vfs, k)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut parts: Vec<(usize, Result<Texture, String>)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(key) = keys.get(i) else {
+                            break out;
+                        };
+                        out.push((i, read_texture(vfs, key)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| match w.join() {
+                Ok(out) => out,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    });
+    parts.sort_by_key(|(i, _)| *i);
+    parts.into_iter().map(|(_, r)| r).collect()
+}
+
 impl TextureStore {
     /// Loads (once) the TGA at `path`; `None` if missing or undecodable (logged once).
     pub fn load(&mut self, vfs: &Vfs, path: &str) -> Option<TextureId> {
@@ -94,12 +142,8 @@ impl TextureStore {
         if let Some(id) = self.by_path.get(&key) {
             return *id;
         }
-        let id = match vfs
-            .read(&key)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| decode_tga(bytes).map_err(|e| e.to_string()))
-        {
-            Ok(img) => Some(self.insert(Texture::from_rgba(&key, img.width, img.height, img.rgba))),
+        let id = match read_texture(vfs, &key) {
+            Ok(t) => Some(self.insert(t)),
             Err(err) => {
                 tracing::warn!(path = %key, %err, "ui: texture not loaded");
                 None
@@ -107,6 +151,58 @@ impl TextureStore {
         };
         self.by_path.insert(key, id);
         id
+    }
+
+    /// The normalised paths of `paths` not loaded (nor tried) yet, each once, in order.
+    pub fn missing<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        paths
+            .into_iter()
+            .map(opensh_vfs::normalise)
+            .filter(|k| !self.by_path.contains_key(k) && seen.insert(k.clone()))
+            .collect()
+    }
+
+    /// Adds textures decoded elsewhere ([`decode_textures`] of `keys`, possibly on a
+    /// worker thread), in key order; a key already loaded meanwhile is skipped, a failed one
+    /// is logged and remembered as for [`Self::load`]. Returns the number added.
+    pub fn add_decoded(
+        &mut self,
+        keys: Vec<String>,
+        decoded: Vec<Result<Texture, String>>,
+    ) -> usize {
+        let mut added = 0;
+        for (key, result) in keys.into_iter().zip(decoded) {
+            if self.by_path.contains_key(&key) {
+                continue;
+            }
+            let id = match result {
+                Ok(t) => {
+                    added += 1;
+                    Some(self.insert(t))
+                }
+                Err(err) => {
+                    tracing::warn!(path = %key, %err, "ui: texture not loaded");
+                    None
+                }
+            };
+            self.by_path.insert(key, id);
+        }
+        added
+    }
+
+    /// Loads (once) every TGA of `paths` not loaded yet, decoding on all cores
+    /// ([`decode_textures`]); the ids follow the order of `paths`, so the result does not
+    /// depend on the thread count. Returns the number of textures added.
+    pub fn load_many<'a>(&mut self, vfs: &Vfs, paths: impl IntoIterator<Item = &'a str>) -> usize {
+        let keys = self.missing(paths);
+        let decoded = decode_textures(vfs, &keys);
+        self.add_decoded(keys, decoded)
+    }
+
+    /// True if the texture at `path` was loaded (or tried and failed).
+    pub fn is_loaded(&self, path: &str) -> bool {
+        self.by_path.contains_key(&opensh_vfs::normalise(path))
     }
 
     /// Adds a texture and returns its id.
@@ -279,6 +375,15 @@ impl FontStore {
             .as_ref()
     }
 
+    /// Loads every font of the layout (`[Fonts]`) not loaded yet, the atlases decoded in
+    /// parallel ([`TextureStore::load_many`]).
+    pub fn load_all(&mut self, vfs: &Vfs, layout: &MenuLayout, textures: &mut TextureStore) {
+        textures.load_many(vfs, layout.fonts.iter().map(|f| f.path.as_str()));
+        for f in &layout.fonts {
+            self.load(vfs, layout, textures, f.id);
+        }
+    }
+
     fn read(
         vfs: &Vfs,
         layout: &MenuLayout,
@@ -390,6 +495,53 @@ mod tests {
             b.extend_from_slice(&[0, 0, 255, 255]);
         }
         b
+    }
+
+    /// Many textures decode in parallel into the ids a one-by-one load gives; repeats,
+    /// loaded and missing paths are handled as by `load`.
+    #[test]
+    fn load_many_matches_one_by_one() {
+        let dir = std::env::temp_dir().join(format!("opensh-ui-many-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let names: Vec<String> = (0..12).map(|i| format!("t{i}.tga")).collect();
+        for (i, n) in names.iter().enumerate() {
+            std::fs::write(dir.join(n), tga_bytes(4 + i as u16, 2)).unwrap();
+        }
+        let vfs = Vfs::new([&dir]).unwrap();
+        let mut one = TextureStore::default();
+        for n in &names {
+            one.load(&vfs, n);
+        }
+        let mut many = TextureStore::default();
+        let first = many.load(&vfs, &names[3]).unwrap();
+        let mut paths: Vec<&str> = names.iter().map(String::as_str).collect();
+        paths.push("T5.TGA");
+        paths.push("missing.tga");
+        assert_eq!(
+            many.missing(paths.iter().copied()).len(),
+            12,
+            "11 new and the missing one"
+        );
+        assert_eq!(many.load_many(&vfs, paths.iter().copied()), 11);
+        assert!(many.is_loaded("missing.tga"), "a failure is remembered");
+        assert_eq!(many.load(&vfs, &names[3]), Some(first));
+        for n in &names {
+            let a = {
+                let id = one.load(&vfs, n).unwrap();
+                one.get(id).unwrap()
+            };
+            let b = {
+                let id = many.load(&vfs, n).unwrap();
+                many.get(id).unwrap()
+            };
+            assert_eq!(
+                (a.width(), a.levels.len()),
+                (b.width(), b.levels.len()),
+                "{n}"
+            );
+        }
+        assert_eq!(many.load_many(&vfs, paths.iter().copied()), 0, "all loaded");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

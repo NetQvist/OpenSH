@@ -6,7 +6,8 @@
 use anyhow::{Result, bail};
 use glam::Mat4;
 use opensh_assets::crew::{
-    self, BoatState, CrewCues, CrewKit, CrewOrder, CrewSet, MouthPose, Speaking, Station, lips,
+    self, AttackOutcome, BoatState, CompartmentMood, CrewCues, CrewKit, CrewOrder, CrewSet,
+    MouthPose, Speaking, Station, lips,
 };
 use opensh_assets::{AssetCache, UnitOptions, load_unit};
 use opensh_render::import::{CrewInstances, SceneImporter};
@@ -120,6 +121,12 @@ pub enum Cue {
     Speak,
     /// The guns fire (outdoor crews).
     Fire,
+    /// Under fire surfaced (`ReadyForShakeSurface`, a shock every few seconds).
+    Surface,
+    /// The boat's torpedo hit (`Hunter_Success` at the start).
+    Hit,
+    /// A worn-out crew with low morale (every compartment's mood).
+    Tired,
 }
 
 impl Cue {
@@ -132,7 +139,13 @@ impl Cue {
             Some("order") => Cue::Order,
             Some("speak") => Cue::Speak,
             Some("fire") => Cue::Fire,
-            Some(o) => bail!("--crew-cue {o}: expected calm, alarm, shake, order, speak or fire"),
+            Some("surface") => Cue::Surface,
+            Some("hit") => Cue::Hit,
+            Some("tired") => Cue::Tired,
+            Some(o) => bail!(
+                "--crew-cue {o}: expected calm, alarm, shake, order, speak, fire, surface, hit \
+                 or tired"
+            ),
         })
     }
 }
@@ -189,12 +202,30 @@ impl CueRun {
         match self.cue {
             Cue::Calm | Cue::Fire => {}
             Cue::Alarm => cues.state = BoatState::Prey,
-            Cue::Shake => {
-                cues.state = BoatState::ReadyForShake;
+            Cue::Shake | Cue::Surface => {
+                cues.state = if self.cue == Cue::Shake {
+                    BoatState::ReadyForShake
+                } else {
+                    BoatState::ReadyForShakeSurface
+                };
                 // A charge every four seconds.
                 if step.is_multiple_of((4.0 * STEP_RATE) as usize) {
                     cues.shock = Some(60.0);
                 }
+            }
+            Cue::Hit => {
+                if step == 0 {
+                    cues.outcome = Some(AttackOutcome::Success);
+                }
+            }
+            Cue::Tired => {
+                cues.moods = (0..12)
+                    .map(|compartment| CompartmentMood {
+                        compartment,
+                        fatigue: 1.0,
+                        morale: 0.1,
+                    })
+                    .collect();
             }
             Cue::Order => {
                 if step == 0 {

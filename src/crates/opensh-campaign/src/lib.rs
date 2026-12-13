@@ -8,7 +8,8 @@
 //! converts to the sim's mission types ([`SpawnGroup::to_mis_group`]). [`Streamer`]
 //! reports groups entering and leaving a radius around the player as time passes.
 //! [`AirCover`] and [`AirPatrols`] send patrol aircraft from the air bases at the player
-//! (`AirStrike.cfg` sessions).
+//! (`AirStrike.cfg` sessions). [`world`] adds the living world around a patrol: contact
+//! reports, wolfpacks and generated orders, resupply, land defences.
 
 pub mod air;
 mod area;
@@ -29,6 +30,7 @@ pub mod save;
 mod spawn;
 mod stream;
 pub mod time;
+pub mod world;
 
 pub use air::{AirBase, AirCover, AirLaunch, AirPatrols, AirStrikeSettings};
 pub use area::Area;
@@ -36,5 +38,5 @@ pub use campaign::{CAMPAIGN_DIR, Campaign, CampaignError, CampaignReport, RADIUS
 pub use layers::{GroupCategory, Layer, UnitKind};
 pub use route::MotionState;
 pub use spawn::{ESCORT_SCREEN_M, GroupKey, SpawnGroup, SpawnUnit, formation, to_mis_file};
-pub use stream::{StreamUpdate, Streamer};
+pub use stream::{LEAVE_FACTOR, StreamUpdate, Streamer};
 pub use time::CampaignTime;

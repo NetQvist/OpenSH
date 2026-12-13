@@ -5,7 +5,7 @@
 | **Status** | Confirmed for syntax, section types and key sets (parsed in 302/302 files); Likely for most field meanings; a few fields Unknown (see Open questions). |
 | **Provenance** | Bytes of every `.mis` in `assets/{stock,oae,gwx}` (45 / 19 / 238 files); cross-checked against the unit-class files under `data/Roster/` and against the shipped mission-editor manual notes (`notes/manual/mission-editor-*.md`). No community documentation used. |
 | **Files** | Stock 45, OAE 19, GWX 238 (302 total). Under `data/SingleMissions/<Language>/<Mission>/`, `data/MultiMissions/<Language>/<Mission>/`, `data/NavalAcademy/<Course>/<Language>/<Mission>/`, `data/Campaigns/Campaign/` (3 layer files), `data/Menu/Patterns/` (3), `data/Museum/` (1). |
-| **OpenSH parser** | `opensh-sim::mission::mis` (single missions: header, groups, units, waypoints, map zones, objectives, triggers, events; other sections counted); the script that evaluates objectives, triggers and events is `opensh-sim::mission::script` (`documentation/simulation.md`, "Mission script"). Every single, academy and multiplayer mission of all three sets loads with its script, every kind understood but one `ObjState=-1` (`real_missions_script_kinds`; survey below, "Mission script survey"). Every stock/OAE/GWX single mission loads (`opensh-sim/tests/real_missions.rs`). Waypoint `Loop` is read as a 0-based waypoint index: every stock `Loop` value is 0 (42/42 ship waypoints with a loop; GWX 81/98). Campaign layers: `opensh-campaign::layers` (reuses that parser for groups and units, reads the extra keys, random groups and ordnance itself; all 3 layers of all 3 sets load, `opensh-campaign/tests/it/real_campaign.rs`). |
+| **OpenSH parser** | `opensh-sim::mission::mis` (single missions: header, groups, units, waypoints, map zones, objectives, triggers, events; other sections counted); the script that evaluates objectives, triggers and events is `opensh-sim::mission::script` (`documentation/simulation.md`, "Mission script"). Every single, academy and multiplayer mission of all three sets loads with its script, every kind understood (`real_missions_script_kinds`; survey below, "Mission script survey"; the one `ObjState=-1` read as unset, below). Every stock/OAE/GWX single mission loads (`opensh-sim/tests/real_missions.rs`). Waypoint `Loop` is read as a 0-based waypoint index: every stock `Loop` value is 0 (42/42 ship waypoints with a loop; GWX 81/98). Campaign layers: `opensh-campaign::layers` (reuses that parser for groups and units, reads the extra keys, random groups and ordnance itself; all 3 layers of all 3 sets load, `opensh-campaign/tests/it/real_campaign.rs`). |
 
 ## Syntax (file level)
 
@@ -175,6 +175,21 @@ Keys: `Name`, `Class` (`Minefield` 692 / `AntiSubNet` 515, over all sets), `Type
 Geometry is entirely in the waypoints (manual: minefields defined by waypoints, nets start at
 the entity).
 
+Counts over all `.mis` incl. the campaign layers (2026-12-13, `opensh_sim::hazards`):
+stock 78 minefields / 46 nets (all in the campaign layers; stock single missions have none),
+OAE 285 / 218, GWX 329 / 251 (5 minefields in GWX single missions). Usable (a minefield
+with density and a line or radius, a net with a line): stock 122, OAE 501, GWX 572.
+`Side` is 0 on many; the field's owner then follows its `Origin` (the roster's sides, our
+reading). OpenSH's reading, all *Likely* or guesses (`documentation/open-values.md`):
+minefield waypoint `Radius` in km as the width of the field along the line (as other
+waypoint radii); `Density` as the share in percent of the field's squares (the minefield
+object's `SquareLength`, 20 m) that hold a mine: the owner, 2026-12-13, says minefields are
+squares that fill with mines (`notes/observed/hazards.md`). Values over all sets: stock
+mostly 75 (57 of 78) and 1 (12); OAE and GWX 3..100, with 65 and 75 the commonest; 200 in
+2 stock fields (read as two mines a square). Large waypoint radii (5-20 km) go with low
+densities (3-15), harbour approaches (0.2-0.5 km) with high ones. Nets run from the
+entity's `Long`/`Lat` through the waypoints, `Height` (-13..0) the depth of the net's top.
+
 ### [MapZone N] and [MapNote N]
 
 - `MapZone`: `Name`, `Radius` (float 0.75..80), `MaxHeight` / `MinHeight` (optional pair: -10..1000
@@ -236,7 +251,9 @@ weak: values -5..150, mostly 1..12; the stock air-cover mission launches its air
 `ObjState`: 0 in 66 of 67 triggers. Every event waiting on such a trigger congratulates the
 player or moves the course on (academy courses: "this was the minimum to pass" after the 8000 t
 objective, the next leg's instructions after a zone objective), so 0 = completed (Likely). The
-one -1 is a GWX multiplayer trigger (meaning Unknown; never fires in OpenSH).
+one -1 is a GWX multiplayer trigger whose `ObjName` is the mission's title, not an objective,
+and whose event only says a greeting: an editor default left unset (Likely; OpenSH:
+`OBJ_STATE_UNSET`, never fires).
 
 ### [Event N]
 
@@ -374,7 +391,12 @@ settle.
   300..2000 m. How ships and escorts are placed from them is not visible in the data.
 - **`ReportPosMin`/`ReportPosProbability`**: report interval (minutes) and chance; mod sets
   use 96 000 (GWX 922 templates, about 67 days) and 0 heavily. Meaning (contact reports to the
-  player) Likely, not used yet.
+  player) Likely; used so by OpenSH's contact reports (`documentation/campaign.md`, "The
+  living world").
+- **Shadowers in convoy templates** (OAE, GWX): some Allied convoy templates of the random
+  layer list German submarines among their units (Type VIIC/41 boats and the class `Resupply
+  Uboat`, origin German, side 2): boats that sail with the convoy, read by OpenSH as the
+  boats shadowing it (they send its contact reports). Stock has none.
 - **Scripted layer**: stand-alone units dominate stock (1942 units, 1709 under way with
   waypoints; 216 `DockedShip=true` with waypoints too); the mod sets add hundreds of dated
   groups (convoys, task forces, air raids) whose units have staggered entry times within a
@@ -466,7 +488,7 @@ objective at all. No trigger, event or objective kind outside these occurs.
   (and -1) in groups.
 - `ObjType` 3 (read as a bonus objective shown when achieved); `TonnageType` 0..2 names;
   `Trigger.Time` unit and absolute vs relative; `Event.Cmd` Fail=2 and Delete=2 (never in the
-  data); `ObjState` -1 and the value for "failed"; whether events run more than once.
+  data); the `ObjState` value for "failed"; whether events run more than once.
 - 20 GWX references to objectives that do not exist (15 events, 5 triggers): mostly the
   French and German copies naming the English objective text (e.g. a convoy mission's tanker
   events); OpenSH lists them and the event never runs.

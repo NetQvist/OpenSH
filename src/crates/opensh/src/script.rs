@@ -138,6 +138,7 @@ fn parse_order(s: &str) -> Result<Action> {
             }
         },
         "crash" => Action::CrashDive,
+        "blow" => Action::BlowBallast,
         "silent" => Action::SilentRunning(match words.next() {
             None => None,
             Some("on") => Some(true),

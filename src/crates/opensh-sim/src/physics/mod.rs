@@ -11,6 +11,7 @@
 //! sea, an offset on the calm-water pose). Plain `f64` arithmetic in unit order:
 //! deterministic.
 
+pub mod dive;
 pub mod handling;
 pub mod model;
 pub mod orders;
@@ -36,6 +37,10 @@ use crate::tuning::SnorkelLimit;
 pub use handling::{Handling, Machinery};
 use model::SpeedDynamics;
 pub use waves::{HullResponse, WavePose, WaveView};
+
+/// Largest diving-plane angle (30°): the plane dials' range (`notes/formats/interior.md`,
+/// dials 6 and 7, Likely).
+pub const MAX_PLANE_ANGLE: f64 = 30.0 * std::f64::consts::PI / 180.0;
 
 /// A unit's helm: the orders and the rudder. [`PhysicsState::helm`] gives the orders as
 /// given (the player's order indicators, set at once); [`PhysicsState::answered`] the
@@ -89,6 +94,14 @@ struct Row {
     /// Seconds until the planes answer the last depth order (0 = they steer for the
     /// ordered depth).
     planes_wait: f64,
+    /// Seconds a surfacing order's HP blow still waits ([`orders::BLOW_DELAY`]).
+    blow_wait: f64,
+    /// Blowing ballast ([`Command::BlowBallast`]): the HP blow at any depth, up at the full
+    /// angle until the bow breaks.
+    blowing: bool,
+    /// The planes are held hard over for a crash dive, or still coming back from it: the
+    /// path follows the helmsman, not the planes.
+    crash_hold: bool,
     /// The helm was initialised from the spawn body.
     ready: bool,
     /// Orders received before the first update (they win over the spawn defaults).
@@ -128,6 +141,17 @@ struct Row {
     /// Damage water pumped overboard since damage last took it, as a share of the boat's
     /// reserve buoyancy (`damage` removes it from the compartments).
     pumped_out: f64,
+    /// Diving planes `[bow, stern]` (rad, + = rise; [`dive`]).
+    planes: [f64; 2],
+    /// Bow planes rigged out, 0 (folded) ..= 1 ([`dive::rig_bow_planes`]).
+    bow_out: f64,
+    /// An ordinary dive from the surface still on the diesels ([`dive::DIESEL_CHANGEOVER`]).
+    diesel_dive: bool,
+    /// Seconds the boat has been fully submerged in that dive.
+    under_for: f64,
+    /// The last depth order was given on the surface: the dive tank may push her down
+    /// all the way to the depth ([`dive::dive_tank_target`]).
+    surface_dive: bool,
 }
 
 impl Default for Row {
@@ -142,13 +166,16 @@ impl Default for Row {
             path: 0.0,
             planes_target: 0.0,
             planes_wait: 0.0,
+            blow_wait: 0.0,
+            blowing: false,
+            crash_hold: false,
             ready: false,
             telegraph_ordered: false,
             depth_ordered: false,
             depth_pending: false,
             waves: waves::WaveRow::default(),
             engine_dir: 0.0,
-            negative: 0.0,
+            negative: dive::DIVE_TANK_TRIM,
             air: 1.0,
             pumped: 0.0,
             trimmed: false,
@@ -160,6 +187,11 @@ impl Default for Row {
             pumping: false,
             pumps_anyway: false,
             pumped_out: 0.0,
+            planes: [0.0; 2],
+            bow_out: 0.0,
+            diesel_dive: false,
+            under_for: 0.0,
+            surface_dive: false,
         }
     }
 }
@@ -257,6 +289,21 @@ impl PhysicsState {
         ordered
     }
 
+    /// The diving planes' angles `[bow, stern]` (radians, + = set to rise: the bow planes'
+    /// leading edge up, the stern planes' trailing edge up; 0 for units without planes).
+    /// The planes set the path the boat holds ([`dive`]): the stern planes turn at
+    /// [`dive::STERN_PLANE_RATE`], the bow planes only once rigged out.
+    pub fn planes(&self, id: UnitId) -> [f64; 2] {
+        self.rows.get(id.index()).map_or([0.0; 2], |r| r.planes)
+    }
+
+    /// How far the bow planes are rigged out, 0 (folded against the hull) ..= 1 (out).
+    /// Folded flat against the hull surfaced, rigged out in [`dive::BOW_UNFOLD_TIME`] when
+    /// a dive is ordered ([`dive::rig_bow_planes`]).
+    pub fn bow_planes_out(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| r.bow_out)
+    }
+
     /// Battery charge 0..1 (1 for units without a battery).
     pub fn battery(&self, id: UnitId) -> f64 {
         self.rows[id.index()].battery
@@ -279,6 +326,19 @@ impl PhysicsState {
         if let Some(r) = self.rows.get_mut(id.index()) {
             r.air = share.clamp(0.0, 1.0);
         }
+    }
+
+    /// Main ballast tanks flooded, 0 (surfaced trim) ..1 (diving trim; 0 for ships).
+    pub fn main_flooded(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| r.flood)
+    }
+
+    /// The dive (negative) tank flooded, 0..1; [`dive::DIVE_TANK_TRIM`] is neutral (ships
+    /// keep it there).
+    pub fn dive_tank(&self, id: UnitId) -> f64 {
+        self.rows
+            .get(id.index())
+            .map_or(dive::DIVE_TANK_TRIM, |r| r.negative)
     }
 
     /// True while a crash dive is in progress.
@@ -403,7 +463,8 @@ fn shown_order(state: &SimState, order: Order) -> orders::Shown {
             (
                 &p.ship.telegraph,
                 max,
-                Some(vertical::crash_level(&p.depths)),
+                vertical::crash_allowed(&p.depths, p.keel_depth(body))
+                    .then(|| vertical::crash_level(&p.depths)),
             )
         }
         ClassParams::Ship(p) => (&p.telegraph, p.max_speed(), None),
@@ -420,6 +481,7 @@ fn shown_order(state: &SimState, order: Order) -> orders::Shown {
         }
         Command::Course(c) => shown.course = Some(model::wrap_heading(c)),
         Command::Depth(d) => shown.depth = Some(d.max(0.0)),
+        Command::BlowBallast => shown.depth = Some(0.0),
         Command::CrashDive => {
             if let Some(depth) = crash {
                 shown.depth = Some(depth);
@@ -486,13 +548,39 @@ fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>) {
         // then the planes stay as they are and the ballast works for the depth they had.
         // A newer order while they wait keeps them waiting at least
         // `orders::PLANES_REORDER_DELAY`.
-        if let Command::Depth(_) = p.command {
+        let depth_order = match p.command {
+            Command::Depth(d) => Some(d),
+            Command::BlowBallast => Some(0.0),
+            _ => None,
+        };
+        if let Some(d) = depth_order {
+            // On the surface the vents open and the planes swing at once (the owner,
+            // 2026-12-13, `notes/observed/dive-sequence.md`); with the tower still out the
+            // planesmen, already at work, answer in part of their delay.
+            let body = &state.bodies[p.unit.index()];
+            let delay = match &state.class_of(p.unit).params {
+                ClassParams::Submarine(q) if SubmarineParams::surfaced(body) => 0.0,
+                ClassParams::Submarine(q)
+                    if q.keel_depth(body) < q.depths.datum() + q.tower_height() =>
+                {
+                    orders::PLANES_DELAY * dive::TOWER_OUT_DELAY_SHARE
+                }
+                ClassParams::Submarine(q) if q.depths.surfaces(d) => orders::SURFACE_PLANES_DELAY,
+                _ => orders::PLANES_DELAY,
+            };
+            let surfaces = matches!(&state.class_of(p.unit).params,
+                ClassParams::Submarine(q) if q.depths.surfaces(d));
             let row = &mut state.physics.rows[p.unit.index()];
-            row.planes_wait = if row.planes_wait <= 0.0 {
+            if surfaces && delay > 0.0 {
+                row.blow_wait = orders::BLOW_DELAY;
+            }
+            row.planes_wait = if delay <= 0.0 {
+                0.0
+            } else if row.planes_wait <= 0.0 {
                 row.planes_target = row.helm.ordered_depth;
-                orders::PLANES_DELAY
+                delay
             } else {
-                row.planes_wait.max(orders::PLANES_REORDER_DELAY)
+                row.planes_wait.max(orders::PLANES_REORDER_DELAY.min(delay))
             };
         }
         execute_order(
@@ -543,19 +631,38 @@ fn execute_order(state: &mut SimState, order: Order) {
             row.rudder_order = r;
         }
         Command::Depth(d) => {
+            row.surface_dive = SubmarineParams::surfaced(&body);
             row.helm.ordered_depth = d.max(0.0);
             row.crash = false;
+            row.blowing = false;
             row.depth_ordered = true;
             row.depth_pending = moves(row.helm.ordered_depth);
         }
+        Command::BlowBallast => {
+            if sub.is_some() {
+                row.surface_dive = false;
+                row.helm.ordered_depth = 0.0;
+                row.crash = false;
+                row.blowing = true;
+                row.depth_ordered = true;
+                row.depth_pending = moves(0.0);
+            }
+        }
         Command::CrashDive => {
             row.planes_wait = 0.0;
-            if let Some(depth) = sub.as_ref().map(|p| vertical::crash_level(&p.depths)) {
+            // No crash dive from deeper than `CrashDepth` (the owner, 2026-12-13; the data
+            // has no line for it, the order is ignored).
+            if let Some(depth) = sub
+                .as_ref()
+                .filter(|p| vertical::crash_allowed(&p.depths, p.keel_depth(&body)))
+                .map(|p| vertical::crash_level(&p.depths))
+            {
                 row.helm.ordered_depth = depth;
                 row.helm.telegraph = EngineOrder::Flank;
                 row.helm.ordered_speed = None;
                 row.depth_pending = moves(depth);
                 row.crash = true;
+                row.blowing = false;
                 row.depth_ordered = true;
                 row.telegraph_ordered = true;
             }
@@ -757,6 +864,7 @@ fn init_row(row: &mut Row, body: &Body, telegraph: &Telegraph, max_speed: f64, k
     }
     if body.depth() > model::SURFACED_TOLERANCE {
         row.flood = 1.0;
+        row.bow_out = 1.0;
     }
     row.path = body.pitch;
 }
@@ -912,16 +1020,32 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
     let ship = &p.ship;
     let surfaced = SubmarineParams::surfaced(body);
     step_snorkel(p, row, body, surfaced, hurt.snorkel, hurt.no_fuel);
-    // Diving from the surface (vents open, or the crash-dive alarm): the diesels are
-    // stopped and the motors drive the hull, which keeps the surfaced hull's drag until she
-    // is under ([`surfaced_motor_speed`]).
+    // Diving from the surface (vents open, or the crash-dive alarm). A crash dive stops the
+    // diesels at once and the motors drive the hull, which keeps the surfaced hull's drag
+    // until she is under ([`surfaced_motor_speed`]); an ordinary dive goes on on the
+    // diesels until [`dive::DIESEL_CHANGEOVER`] after she is fully submerged.
     let going_down =
         row.crash || (row.flood > 0.0 && row.helm.ordered_depth > p.depths.surface + 0.5);
+    let diesel_dive = going_down
+        && !row.crash
+        && !hurt.no_fuel
+        && (surfaced || row.diesel_dive)
+        && p.electric.max_speed > 0.0;
+    if diesel_dive && p.keel_depth(body) >= p.depths.datum() + p.tower_height() {
+        row.under_for += DT;
+    } else {
+        row.under_for = 0.0;
+    }
+    row.diesel_dive = diesel_dive && row.under_for < dive::DIESEL_CHANGEOVER;
+    // The diesels drive: surfaced, or still in an ordinary dive.
+    let on_diesels = surfaced || row.diesel_dive;
     // Dry tanks: the motors drive the surfaced hull on the battery (`supplies`).
-    let on_motors = surfaced && (going_down || hurt.no_fuel) && p.electric.max_speed > 0.0;
+    let on_motors = surfaced
+        && ((going_down && !row.diesel_dive) || hurt.no_fuel)
+        && p.electric.max_speed > 0.0;
     let max_speed = if on_motors {
         surfaced_motor_speed(p)
-    } else if surfaced {
+    } else if on_diesels {
         ship.max_speed()
     } else if row.snorkelling {
         p.electric.max_speed.min(vertical::SNORKEL_MAX_SPEED)
@@ -941,7 +1065,7 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
             },
             ship.mass,
         )
-    } else if surfaced {
+    } else if on_diesels {
         // The surfaced hull drags more than the power implies (the observed coast).
         let mut d = SpeedDynamics::new(&ship.propulsion, ship.mass);
         d.kappa *= model::SURFACED_DRAG;
@@ -958,12 +1082,12 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
     };
     if row.snorkelling {
         dynamics.max_speed = max_speed;
-    } else if (on_motors || !surfaced) && row.battery <= 0.0 {
+    } else if (on_motors || !on_diesels) && row.battery <= 0.0 {
         dynamics.max_speed = 0.0;
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
     dynamics.astern = Machinery::Submarine.astern_factor();
-    if surfaced && !on_motors {
+    if on_diesels && !on_motors {
         dynamics.bollard = h.surfaced_bollard;
         dynamics.thrust_exponent = model::SURFACED_THRUST_EXPONENT;
     } else {
@@ -989,7 +1113,7 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         Plant {
             machinery: Machinery::Submarine,
             // The electric motors raise their power gradually; the diesels at once.
-            power_ramp: (on_motors || !(surfaced || row.snorkelling))
+            power_ramp: (on_motors || !(on_diesels || row.snorkelling))
                 .then_some(model::MOTOR_POWER_RAMP),
         },
         max_speed,
@@ -1000,7 +1124,7 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
     if let Some(ordered) = capped {
         (row.helm.telegraph, row.helm.ordered_speed) = ordered;
     }
-    row.diesels = (surfaced && !on_motors) || row.snorkelling;
+    row.diesels = (on_diesels && !on_motors) || row.snorkelling;
     step_battery(p, row, row.diesels, hurt.battery_drain);
     // The screws' wash over the rudder and the stern planes (the owner, 2026-12-12).
     let wash = model::wash_speed(row.throttle, dynamics.max_speed);
@@ -1095,16 +1219,18 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         ship.hull.beam,
     );
     let depth = body.depth();
-    // Bow planes rigged out only submerged; the stern planes in the screws' wash.
-    let plane_flow = p
-        .handling
-        .plane_flow(body.speed, wash, depth >= v::AWASH_DEPTH);
+    // The stern planes in the screws' wash, the bow planes as far as rigged out.
+    let flows = p.handling.plane_flows(body.speed, wash);
+    let plane_flow = flows[1] + flows[0] * row.bow_out;
     // Until a new depth order reaches the planes they stay where they are (the dead time
     // of `orders::PLANES_DELAY`). Under water the vents and the air answer the order at
     // once; on the surface the dive itself (opening the vents) waits with the planes.
     let holding = row.planes_wait > 0.0;
     if holding {
         row.planes_wait -= DT;
+    }
+    if row.blow_wait > 0.0 {
+        row.blow_wait -= DT;
     }
     let ordered = if holding && SubmarineParams::surfaced(body) {
         row.planes_target
@@ -1119,6 +1245,14 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         p.depths.reference_depth(to).max(0.0)
     };
     let diving = hurt.diving.max(0.0);
+    // The bow planes rig out for any dive and stay out submerged; surfaced with the
+    // surface ordered they fold once level.
+    row.bow_out = dive::rig_bow_planes(
+        row.bow_out,
+        row.crash || !surfacing || !SubmarineParams::surfaced(body),
+        row.planes[0],
+        DT,
+    );
     // Surfacing: the helmsman comes up on the planes and blows near the surface (or at
     // once when the planes cannot lift her: too slow, or sinking).
     let planes_lift = v::plane_rate(
@@ -1127,22 +1261,29 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     );
     // Sinking: the drift of her out-of-trim weight that the hull's lift does not carry
     // (not the planes' own dive, which the helmsman is already taking off).
-    let heavy = hurt.heavy * vert.reserve + row.pumped + row.negative * vert.negative_weight();
+    let heavy = hurt.heavy * vert.reserve
+        + row.pumped
+        + dive::dive_tank_weight(row.negative, vert.negative_weight());
     let sinking = if depth >= v::AWASH_DEPTH {
         vert.drift(-(heavy - vert.lift(body.speed)).max(0.0))
     } else {
         0.0
     };
-    let blow =
-        depth < v::BLOW_DEPTH || planes_lift < v::BLOW_PLANE_RATE || sinking < -v::BLOW_PLANE_RATE;
+    let blow = row.blowing
+        || depth < v::BLOW_DEPTH
+        || planes_lift < v::BLOW_PLANE_RATE
+        || sinking < -v::BLOW_PLANE_RATE;
     if surfacing {
         // HP air down to the exhaust share (Boyle: more air per tank volume at depth),
-        // then the diesel exhaust finishes on the surface. The blow waits with the planes
-        // for the order's dead time (the owner, 2026-12-12: every depth order starts with
-        // a delay; stopped at periscope depth the gauge does not move for about 10 s).
-        if !blow || holding {
+        // then the diesel exhaust finishes on the surface. The blow waits
+        // `orders::BLOW_DELAY` after the order (the owner, 2026-12-12: every depth order
+        // starts with a delay; stopped at periscope depth the gauge does not move for about
+        // 10 s).
+        if !blow || row.blow_wait > 0.0 {
         } else if row.flood > v::EXHAUST_SHARE && (row.air > 0.0 || !hurt.air_limited) {
-            let step = (diving * DT * (1.0 - v::EXHAUST_SHARE) / v::AIR_BLOW_TIME)
+            // Deeper than the usual blow the same air moves less water (Boyle).
+            let pressure = ((10.0 + v::BLOW_DEPTH) / (10.0 + depth.max(0.0))).min(1.0);
+            let step = (diving * DT * pressure * (1.0 - v::EXHAUST_SHARE) / v::AIR_BLOW_TIME)
                 .min(row.flood - v::EXHAUST_SHARE);
             let cost = if hurt.air_limited {
                 step * (1.0 + depth.max(0.0) / 10.0) / v::AIR_PER_RESERVE
@@ -1160,14 +1301,48 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
             row.flood = (row.flood - DT * v::EXHAUST_SHARE / v::EXHAUST_TIME).max(0.0);
         }
     } else {
-        row.flood = (row.flood + diving * DT / p.handling.flood_time).min(1.0);
+        let share = if row.crash {
+            1.0
+        } else {
+            dive::ORDINARY_FLOOD_SHARE
+        };
+        row.flood = (row.flood
+            + diving * share * DT * dive::flood_share(depth) / p.handling.flood_time)
+            .min(1.0);
     }
-    // The negative tank: flooded for a crash dive, blown below periscope depth.
-    if row.crash && p.keel_depth(body) < p.depths.periscope {
-        row.negative = (row.negative + DT / v::NEGATIVE_FLOOD_TIME).min(1.0);
+    // The dive (negative) tank: full in a crash dive down to periscope depth, then back to
+    // its trim; in an ordinary depth change full to go down, empty to come up, back to the
+    // trim near the depth ([`dive::dive_tank_target`]).
+    let keel = p.keel_depth(body);
+    let tank = if holding && !row.crash {
+        // The chief answers with the planesmen.
+        row.negative
+    } else if row.crash {
+        if keel < p.depths.periscope {
+            1.0
+        } else {
+            dive::DIVE_TANK_TRIM
+        }
+    } else if surfacing {
+        // Surfacing blows the main tanks; the dive tank stays at its trim.
+        dive::DIVE_TANK_TRIM
     } else {
-        row.negative = (row.negative - DT / v::NEGATIVE_BLOW_TIME).max(0.0);
-    }
+        // Flooded to push her down only in a dive ordered on the surface, and only to about
+        // periscope depth: deeper she goes on the planes alone.
+        let tank = dive::dive_tank_target(to - keel, body.vertical_speed);
+        let reach =
+            p.depths.periscope.max(p.depths.datum() + p.tower_height()) + dive::DIVE_TANK_BAND;
+        if !row.surface_dive || keel >= reach {
+            tank.min(dive::DIVE_TANK_TRIM)
+        } else {
+            tank
+        }
+    };
+    row.negative = if tank > row.negative {
+        (row.negative + DT / v::NEGATIVE_FLOOD_TIME).min(tank)
+    } else {
+        (row.negative - DT / v::NEGATIVE_BLOW_TIME).max(tank)
+    };
     // The compressors run surfaced and on the snorkel (the diesels' air).
     if SubmarineParams::surfaced(body) || row.snorkelling {
         row.air = (row.air + DT * v::AIR_RECHARGE).min(1.0);
@@ -1234,7 +1409,8 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         };
     }
     row.trimmed = true;
-    let mut trim = damage_water + row.pumped + row.negative * vert.negative_weight();
+    let mut trim =
+        damage_water + row.pumped + dive::dive_tank_weight(row.negative, vert.negative_weight());
     if !surfacing && depth >= v::AWASH_DEPTH && (-trim).signum() != wanted.signum() {
         trim = trim.signum() * (trim.abs() - vert.lift(body.speed)).max(0.0);
     }
@@ -1251,8 +1427,17 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         down = down.min(afloat);
         up = up.min(afloat);
     }
-    let wanted_pitch = if holding {
-        row.path.clamp(-down, up)
+    // The bow's reference depth: out of the water once above the awash depth.
+    let bow_out = depth - body.pitch.sin() * 0.5 * ship.hull.length < v::AWASH_DEPTH;
+    let wanted_pitch = if surfacing && row.blowing {
+        // Blowing ballast she comes up at the full angle, the bow breaking first, then
+        // levels (the owner, 2026-12-13, screenshots: about 15° bow-up from 60 m to the
+        // surface, level within about 7 s of the bow breaking).
+        if bow_out || depth <= v::AWASH_DEPTH {
+            0.0
+        } else {
+            up
+        }
     } else if surfacing {
         // Up on the planes, easing towards the surface as the helmsman does towards any
         // depth (the blow's lift counts); level once the deck is out.
@@ -1265,10 +1450,63 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
         v::wanted_pitch(wanted, drift, body.speed, (down, up))
     };
     let pitching = authority / inertia;
-    row.path = v::pitch_step(row.path, wanted_pitch, pitching, model::PITCH_TAU, DT);
+    // The planesmen put the planes over by the share of the steepest path they want (both
+    // sets alike; the bow planes only once rigged out), held while the order waits; the
+    // planes turn at their own rates and the path follows what they set.
+    let share = |want: f64, limit: f64| if limit > 0.0 { want / limit } else { 0.0 };
+    // A crash dive holds the planes at full dive until the helmsman starts to take the
+    // angle off before the depth (the owner, 2026-12-13, screenshots: hard over at 12 and
+    // 41 m, straight only in the last few metres).
+    let cruising = wanted <= 1e-6 - (body.speed.abs() * v::PATH_CAP.sin()).min(v::MAX_DEPTH_RATE);
+    if row.crash && cruising {
+        row.crash_hold = true;
+    }
+    let command = if row.crash && cruising {
+        -MAX_PLANE_ANGLE
+    } else {
+        MAX_PLANE_ANGLE
+            * if wanted_pitch >= 0.0 {
+                share(wanted_pitch, up)
+            } else {
+                share(wanted_pitch, down)
+            }
+    };
+    let rate = authority.clamp(v::PITCH_RATE_FLOOR, 1.0);
+    let stern = if holding { row.planes[1] } else { command };
+    let bow = if row.bow_out < 1.0 {
+        0.0
+    } else if holding {
+        row.planes[0]
+    } else {
+        command
+    };
+    row.planes = [
+        dive::slew(row.planes[0], bow, dive::BOW_PLANE_RATE * rate, DT),
+        dive::slew(row.planes[1], stern, dive::STERN_PLANE_RATE * rate, DT),
+    ];
+    let set = dive::deflection(row.planes, flows, row.bow_out);
+    let mut path_target = if set >= 0.0 { set * up } else { set * down };
+    if row.crash_hold {
+        // Hard over, she still goes down no faster than the observed crash dives (about
+        // 1.2 m/s; `vertical::MAX_DEPTH_RATE`): the flooded tanks already carry her; and
+        // as the planes come back after it she answers the helmsman at once.
+        path_target = if row.crash && cruising {
+            path_target.max(wanted_pitch)
+        } else {
+            wanted_pitch
+        };
+        if !(row.crash && cruising) && (row.planes[1] - command).abs() < 1f64.to_radians() {
+            row.crash_hold = false;
+        }
+    }
+    row.path = v::pitch_step(row.path, path_target, pitching, dive::PATH_TAU, DT);
+    // Near the surface she pitches about her stern: the bow goes down no further than
+    // keeps the screws' hub in the water (the owner, 2026-12-13: the stern never rears out
+    // while the bow is still up; from flank only the tips break the surface for a moment).
+    let stern_cap = v::stern_pitch_cap(depth, p.screws);
     body.pitch = v::pitch_step(
         body.pitch,
-        v::hull_pitch(row.path, row.crash),
+        v::hull_pitch(row.path, row.crash, surfacing && row.blowing).max(-stern_cap),
         pitching,
         DT,
         DT,
@@ -1286,6 +1524,9 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     if body.position.y > v::AWASH_DEPTH {
         body.position.y = v::AWASH_DEPTH;
         body.vertical_speed = body.vertical_speed.min(0.0);
+    }
+    if row.blowing && SubmarineParams::surfaced(body) && body.pitch.abs() < 1f64.to_radians() {
+        row.blowing = false;
     }
     if row.crash && (p.keel_depth(body) - v::crash_level(&p.depths)).abs() < model::CRASH_REACHED {
         row.crash = false;
@@ -1452,4 +1693,40 @@ fn step_heel(body: &mut Body, submerged: bool) {
     let sign = if submerged { 1.0 } else { -1.0 };
     let target = (sign * model::HEEL_GAIN * lateral).clamp(-model::MAX_ROLL, model::MAX_ROLL);
     body.roll = model::lag(body.roll, target, model::ROLL_TAU, DT);
+}
+
+/// Drops the dive orders (a depth below the surface, a crash dive) of surfaced boats whose
+/// torpedoes are coming in from a deck container while the data set wants it
+/// (`Tuning::dive_waits_for_transfer`, the packs): the boat reports the time left
+/// ([`SimEventKind::DiveRefused`]) and stays up until the transfer is done (the owner,
+/// 2026-12-13, `notes/observed/dive-sequence.md`: "We must wait … minutes to dive"; the
+/// order does nothing). Runs before the orders are applied.
+pub fn refuse_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
+    if !state.tuning.dive_waits_for_transfer {
+        return;
+    }
+    let tick = state.tick;
+    orders.retain(|o| {
+        let i = o.unit.index();
+        let ClassParams::Submarine(p) = &state.class_of(o.unit).params else {
+            return true;
+        };
+        let crash = matches!(o.command, Command::CrashDive);
+        let dive = crash || matches!(o.command, Command::Depth(d) if d > p.depths.surface);
+        if !dive || !SubmarineParams::surfaced(&state.bodies[i]) {
+            return true;
+        }
+        let Some(transfer) = state.weapons.stores(o.unit).transfer else {
+            return true;
+        };
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::DiveRefused {
+                unit: o.unit,
+                seconds: transfer.seconds_left.max(0.0),
+                crash,
+            },
+        });
+        false
+    });
 }

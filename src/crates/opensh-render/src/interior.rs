@@ -389,7 +389,7 @@ impl InteriorView {
         self.instances.world = world;
         self.instances
             .update(self.pose.part_transforms(&self.interior.model), instances);
-        self.pose_crew(input, world, instances);
+        self.pose_crew(input, world, &camera, instances);
         // Glows turn their face to the eye.
         let parts = self.pose.world();
         for &(p, normal) in &self.billboards {
@@ -426,6 +426,7 @@ impl InteriorView {
         &mut self,
         input: &InteriorInput<'_>,
         world: Mat4,
+        eye: &Camera,
         instances: &mut [DrawInstance],
     ) {
         if self.crew.figures.is_empty() {
@@ -433,6 +434,13 @@ impl InteriorView {
         }
         if input.dt.is_finite() {
             self.crew_time += f64::from(input.dt.max(0.0));
+        }
+        // `Camera on`: the eye looks at the man from close by.
+        let nodes = self.pose.world();
+        for f in &mut self.crew.figures {
+            let socket = world * nodes.get(f.node).copied().unwrap_or(Mat4::IDENTITY);
+            let at = socket.transform_point3(opensh_assets::crew::figure_centre(f));
+            f.runner.camera = watched(eye, at);
         }
         self.crew.update(self.crew_time, &self.crew_cues, |_| None);
         // Orders and shocks are events: seen by one update only.
@@ -499,10 +507,36 @@ impl InteriorView {
     }
 }
 
+/// Distance within which a man notices the player's eye on him (metres; *guess*).
+pub const CAMERA_NOTICE_RANGE: f32 = 3.5;
+/// Half-angle of the eye's look that counts as on him (degrees; *guess*).
+pub const CAMERA_NOTICE_DEGREES: f32 = 15.0;
+
+/// Whether the eye `eye` looks at a man standing at `at` (`Camera on` of the crew's
+/// graphs): close enough and near the centre of the view.
+pub fn watched(eye: &Camera, at: Vec3) -> bool {
+    let to = at - eye.position;
+    let d = to.length();
+    if !(1e-3..=CAMERA_NOTICE_RANGE).contains(&d) {
+        return false;
+    }
+    eye.forward().dot(to / d) >= CAMERA_NOTICE_DEGREES.to_radians().cos()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use glam::Vec2;
+
+    #[test]
+    fn the_eye_on_a_man() {
+        let eye = Camera::look_at(Vec3::ZERO, Vec3::NEG_Z, 1.0, 0.1, 100.0);
+        assert!(watched(&eye, Vec3::new(0.0, 0.2, -2.0)));
+        // Too far, beside the view, behind.
+        assert!(!watched(&eye, Vec3::new(0.0, 0.0, -5.0)));
+        assert!(!watched(&eye, Vec3::new(1.5, 0.0, -2.0)));
+        assert!(!watched(&eye, Vec3::new(0.0, 0.0, 2.0)));
+    }
 
     fn eye(yaw: Option<Vec2>, pitch: Option<Vec2>) -> Eye {
         Eye {

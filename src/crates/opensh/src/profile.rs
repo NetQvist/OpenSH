@@ -320,6 +320,10 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         log_value("WaveDepthFailure", &r);
         t.torpedo.wave_depth_failure = r.value;
     }
+    if let Some(r) = settings.get_bool("TORPEDOES", "DiveWaitsForTransfer") {
+        log_value("DiveWaitsForTransfer", &r);
+        t.dive_waits_for_transfer = r.value;
+    }
     let wind = settings.get_f64("TORPEDOES", "StormReloadWind");
     let depth = hsie
         .as_ref()
@@ -506,6 +510,7 @@ mod tests {
         // The repair factor, failure periods and storm reload depth come from the pack's
         // `hsie.ini` (data; `real_profile_tuning`), not from the built-in profile.
         assert!(oae.hydrophone_deaf_on_snorkel && oae.torpedo.wave_depth_failure);
+        assert!(oae.dive_waits_for_transfer && !stock.dive_waits_for_transfer);
         assert_eq!(oae.silent_seepage.unwrap().depth, 100.0);
         assert!((oae.periscope_max_speed.unwrap() - 7.5 * KNOT).abs() < 1e-12);
         assert!((oae.periscope_blur_speed.unwrap() - 5.0 * KNOT).abs() < 1e-12);
@@ -515,6 +520,7 @@ mod tests {
         assert_eq!(oae.air, AirModel::oxygen(3.5, 1.0));
         let gwx = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Gwx), &limits);
         assert!(!gwx.torpedo.wave_depth_failure);
+        assert!(gwx.dive_waits_for_transfer);
         assert!(gwx.silent_seepage.is_none());
         assert!((gwx.periscope_max_speed.unwrap() - 7.0 * KNOT).abs() < 1e-12);
         assert!((gwx.periscope_blur_speed.unwrap() - 4.5 * KNOT).abs() < 1e-12);

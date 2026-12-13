@@ -42,6 +42,8 @@ current**: add a row when a shared building block appears, change it when one mo
 | Test meshes | `primitives::{quad, cuboid, uv_sphere}` | `opensh-render` |
 | Debug/tool text and panels over a frame | `overlay::OverlayCanvas` + `Renderer::set_overlay` | `opensh-render` |
 | 2D interface on the GPU (textured quads, fills, side extension over the tonemapped frame) | `ui2d::{UiCommand, UiFrame}` + `Renderer::{add_ui_texture, set_ui}`; from a `DrawList` via `opensh_ui::gpu::GpuUi` | `opensh-render`, `opensh-ui` |
+| Interface textures decoded ahead on all cores (a worker thread may decode, the store adds): the paths pages and fonts need, decode, add | `Ui::{preload_paths, add_preloaded}`, `Hud::preload_paths`, `assets::decode_textures`, `TextureStore::{missing, add_decoded, load_many}` (`documentation/ui.md`, "Preloading the stations") | `opensh-ui` |
+| Everything a mission's stations show loaded behind the loading screen (HUD pages, rooms, deck crews, pipeline variants) | `opensh::preload::{Preload, boat_stations}`, `Interiors::{prepare, add_prepared}`, `GameHud::{preload_paths, finish_preload}`, `Renderer::prepare_secondary_view` | `opensh`, `opensh-render` |
 | CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `map_draw::Canvas` (move to `opensh-ui` when it exists) | `opensh` |
 | Map plane ↔ latitude/longitude, map camera, scale bars, grid steps | `map_view::{MapFrame, MapCamera}` | `opensh` |
 | First-person camera | `camera::FlyCamera` (`from_orbit`/`to_orbit`) | `opensh-render` |
@@ -67,9 +69,15 @@ current**: add a row when a shared building block appears, change it when one mo
 | The data's cloud textures for the renderer | `clouds::apply` | `opensh-app` |
 | Keyframe clips, poses, binding to model nodes | `anim::{Clip, ClipBinding, Pose}`, `AssetCache::clips` | `opensh-assets` |
 | Part → instance map for moving parts | `import::ModelInstances` | `opensh-render` |
+| A model's rudders and diving planes with their hinges (from the `.sim` lists, else node names) | `surfaces::{control_surfaces, surface_names, ControlSurface}`; turning them in the game `world::surfaces::SurfaceRig` | `opensh-assets`, `opensh` |
+| Keyframe tracks on scene nodes (no `AnimationObject`); a boat's torpedo-tube doors, mouths and axes; the torpedo launch's bubbles | `anim::node_tracks_from_scene`; `doors::{tube_doors, torpedo_system, TubeDoor}`; posing in the game `world::doors::DoorRig`, `World::tube_mouth`; `opensh_render::launch`, the game's `launch` | `opensh-assets`, `opensh`, `opensh-render` |
 | Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |
 | Sound table, sound files and playback | `opensh_formats::sdl::SoundTable`, `SoundBank`, `Audio` (`play`, `set_listener`, buses), `spatial` (attenuation, pan, Doppler), `SpeechIndex` | `opensh-audio` |
 | Campaign traffic at a time and place, streaming around the player | `Campaign::load`, `spawns_in`, `Area`, `CampaignTime`, `Streamer`, `SpawnGroup::to_mis_group` | `opensh-campaign` |
+| Menu string lines by id with printf-like filling (`%s`, `%d`, `%1.0f`), fallback text | `world::{WorldTexts, fill}` | `opensh-campaign` |
+| Resupply a boat: torpedoes into empty reserve places, part or all of the hull damage repaired | `WeaponsState::restock`, `DamageState::repair_hull` (with `supplies::replenish`) | `opensh-sim` |
+| How much of a shell gets through a boat's hull (its `AP` against armour × factor, threshold share) | `DamageState::hull_share` (equipment: `equipment::Penetration::share`) | `opensh-sim` |
+| Searchlights burning now (ships' and shore, swept), for the picture | `searchlight::beams` → `CombatView::searchlights` → `opensh_render::SearchBeam` | `opensh-sim`, `opensh`, `opensh-render` |
 | A unit model's sound sources (`.dsd`: `SoundSource`, `AmbientVolume`, `ShipSound`) | `unit_sounds::parse_dsd` (move to `opensh-assets` when a second crate needs it) | `opensh` |
 | What the game plays for an event, place, depth band; officers' voice lines for reports | `sound_map`, `speech::{Report, resolve, channel}`, `audio::GameAudio`; the queue and intercom `opensh_audio::speaker` | `opensh` |
 | Memory accounting: heap by subsystem (`scope(Tag::…)` at loading sites, worker threads tag themselves), private bytes; GPU memory | `opensh_memtrack::{Tracking, scope, with_tag, report, private_bytes}` (the one crate with `unsafe`), `Renderer::{gpu_memory, gpu_allocations}`, `opensh::memory::log_report` | `opensh-memtrack` |

@@ -595,6 +595,7 @@ fn stress_render_combat_cost() {
             props: &props,
             trails: &trails,
             crashes: &crashes,
+            beams: &[],
         };
         r.set_combat(on.then_some(&combat));
         r.render_image(&frame, 1920, 1080).unwrap();

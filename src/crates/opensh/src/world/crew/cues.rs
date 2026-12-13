@@ -4,11 +4,14 @@
 //! depth charges, explosions and hits near the boat; the boat's state the graphs'
 //! `UboatState` (which sim state means which is our reading, `documentation/open-values.md`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use glam::DVec3;
-use opensh_assets::crew::{BoatState, CrewCues, CrewOrder, MouthPose, Speaking, Station, lips};
+use opensh_assets::crew::{
+    AttackOutcome, BoatState, CompartmentMood, CrewCues, CrewOrder, MouthPose, Speaking, Station,
+    lips,
+};
 use opensh_audio::speaker::SpeechPlayer;
 use opensh_sim::UnitId;
 use opensh_sim::command::{Command, EngineOrder};
@@ -75,6 +78,7 @@ pub fn order_of(command: &Command) -> Vec<CrewOrder> {
         Command::Depth(d) if *d <= 0.5 => one("Surface", "AnyManeuver", Some(*d)),
         Command::Depth(d) => one("Set_depth", "AnyManeuver", Some(*d)),
         Command::CrashDive => one("Crash_dive", "AnyManeuver", None),
+        Command::BlowBallast => one("Surface", "AnyManeuver", Some(0.0)),
         Command::Snorkel(true) => one("Snorkel_depth", "AnyManeuver", None),
         Command::SilentRunning(true) => one("Rig_for_silent_running", "AnyManeuver", None),
         Command::Fire { .. } => one("Fire", "AnyWeapons", None),
@@ -97,10 +101,15 @@ pub struct CueTracker {
     last_charge: Option<f64>,
     last_damage: Option<f64>,
     last_torpedo: Option<f64>,
+    /// Last shock near the boat (charge, bomb, shell, explosion).
+    last_shock: Option<f64>,
+    /// The boat's torpedoes still running.
+    running: HashSet<UnitId>,
     /// This frame's events.
     orders: Vec<CrewOrder>,
     shock: Option<f32>,
     collision: bool,
+    outcome: Option<AttackOutcome>,
     /// Time of each gun mount's last shot (the player's mounts).
     shots: HashMap<u8, f64>,
 }
@@ -161,8 +170,23 @@ impl CueTracker {
                     self.last_alarm = Some(now);
                 }
                 SimEventKind::DepthChargesInWater { .. } => self.last_alarm = Some(now),
-                SimEventKind::TorpedoFired { shooter, .. } if *shooter == me => {
+                SimEventKind::TorpedoFired {
+                    shooter, torpedo, ..
+                } if *shooter == me => {
                     self.last_torpedo = Some(now);
+                    self.running.insert(*torpedo);
+                }
+                SimEventKind::TorpedoHit {
+                    torpedo, target, ..
+                } if *target != me && self.running.remove(torpedo) => {
+                    self.outcome = Some(AttackOutcome::Success);
+                }
+                SimEventKind::TorpedoDud { torpedo, .. }
+                | SimEventKind::TorpedoRanOut { torpedo }
+                    if self.running.remove(torpedo) =>
+                {
+                    // A hit in the same batch wins.
+                    self.outcome.get_or_insert(AttackOutcome::Failed);
                 }
                 SimEventKind::GunFired { unit, mount, .. } if *unit == me => {
                     self.shots.insert(*mount, now);
@@ -171,6 +195,9 @@ impl CueTracker {
             }
             if let Some(h) = hit {
                 self.shock = Some(self.shock.map_or(h, |s| s.max(h)));
+                if !matches!(e.kind, SimEventKind::Collision { .. }) {
+                    self.last_shock = Some(now);
+                }
             }
         }
     }
@@ -187,6 +214,8 @@ impl CueTracker {
             BoatState::TakingDamage
         } else if !surfaced && within(self.last_charge, SHAKE_SECONDS) {
             BoatState::ReadyForShake
+        } else if surfaced && within(self.last_shock, SHAKE_SECONDS) {
+            BoatState::ReadyForShakeSurface
         } else if crash_diving || within(self.last_alarm, PREY_SECONDS) {
             BoatState::Prey
         } else if within(self.last_torpedo, HUNTER_SECONDS) {
@@ -212,6 +241,12 @@ impl CueTracker {
             shock: self.shock.take(),
             collision: std::mem::take(&mut self.collision),
             speaking,
+            outcome: self.outcome.take(),
+            moods: snap
+                .player
+                .as_ref()
+                .and_then(|p| p.crew.as_ref())
+                .map_or_else(Vec::new, moods),
         }
     }
 
@@ -220,6 +255,32 @@ impl CueTracker {
     fn advance(&mut self, dt: f64) {
         self.time += dt;
     }
+}
+
+/// How the men are per compartment: the living men's mean fatigue and morale (fractions of
+/// their rank's maximum) from the simulation's crew view.
+pub fn moods(crew: &opensh_sim::crew::CrewView) -> Vec<CompartmentMood> {
+    use opensh_sim::crew::Health;
+    crew.compartments
+        .iter()
+        .filter_map(|c| {
+            let alive: Vec<_> = c
+                .crew
+                .iter()
+                .filter_map(|&i| crew.members.get(usize::from(i)))
+                .filter(|m| m.health != Health::Dead)
+                .collect();
+            if alive.is_empty() {
+                return None;
+            }
+            let n = alive.len() as f64;
+            Some(CompartmentMood {
+                compartment: c.compartment.id() as i64,
+                fatigue: (alive.iter().map(|m| m.fatigue).sum::<f64>() / n) as f32,
+                morale: (alive.iter().map(|m| m.morale).sum::<f64>() / n) as f32,
+            })
+        })
+        .collect()
 }
 
 /// The station a speaking officer stands at.
@@ -332,6 +393,97 @@ mod tests {
     }
 
     #[test]
+    fn own_torpedoes_cheer_or_disappoint() {
+        let me = UnitId(0);
+        let fish = UnitId(7);
+        let mut t = CueTracker::new();
+        let at = Some((me, DVec3::ZERO));
+        let fired = |torpedo| {
+            event(SimEventKind::TorpedoFired {
+                shooter: me,
+                torpedo,
+                tube: 0,
+            })
+        };
+        t.on_events(&[fired(fish)], at);
+        assert_eq!(t.outcome, None);
+        t.on_events(
+            &[event(SimEventKind::TorpedoHit {
+                torpedo: fish,
+                target: UnitId(3),
+                position: DVec3::new(900.0, 0.0, 0.0),
+            })],
+            at,
+        );
+        assert_eq!(t.outcome.take(), Some(AttackOutcome::Success));
+        // A torpedo of someone else's running out is nothing to us.
+        t.on_events(
+            &[event(SimEventKind::TorpedoRanOut { torpedo: UnitId(9) })],
+            at,
+        );
+        assert_eq!(t.outcome, None);
+        t.on_events(&[fired(UnitId(8))], at);
+        t.on_events(
+            &[event(SimEventKind::TorpedoRanOut { torpedo: UnitId(8) })],
+            at,
+        );
+        assert_eq!(t.outcome.take(), Some(AttackOutcome::Failed));
+    }
+
+    #[test]
+    fn moods_average_the_living() {
+        use opensh_sim::crew::{
+            Compartment, CompartmentView, CrewMemberView, CrewType, CrewView, EfficiencyLevel,
+            Health,
+        };
+        let man = |fatigue, morale, health| CrewMemberView {
+            name: String::new(),
+            crew_type: CrewType::Sailor,
+            grade: 0,
+            qualifications: Vec::new(),
+            morale,
+            fatigue,
+            health,
+            compartment: Some(Compartment::CommandRoom),
+        };
+        let crew = CrewView {
+            compartments: vec![
+                CompartmentView {
+                    compartment: Compartment::CommandRoom,
+                    capacity: 6,
+                    crew: vec![0, 1, 2],
+                    level: EfficiencyLevel::Normal,
+                    efficiency: 1.0,
+                    bar: 0.5,
+                    fatigue: 0.0,
+                },
+                CompartmentView {
+                    compartment: Compartment::RadioRoom,
+                    capacity: 2,
+                    crew: vec![],
+                    level: EfficiencyLevel::None,
+                    efficiency: 0.0,
+                    bar: 0.0,
+                    fatigue: 0.0,
+                },
+            ],
+            members: vec![
+                man(0.2, 0.4, Health::Healthy),
+                man(0.6, 0.8, Health::Wounded),
+                man(1.0, 0.0, Health::Dead),
+            ],
+            ashore: 0,
+            refusal: None,
+            away: Vec::new(),
+        };
+        let m = moods(&crew);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].compartment, 2);
+        assert!((m[0].fatigue - 0.4).abs() < 1e-6);
+        assert!((m[0].morale - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
     fn charges_shake_then_the_state_decays() {
         let me = UnitId(0);
         let mut t = CueTracker::new();
@@ -345,11 +497,12 @@ mod tests {
             Some((me, at)),
         );
         assert_eq!(t.state(false, false), BoatState::ReadyForShake);
-        assert_eq!(t.state(true, false), BoatState::Prey);
+        assert_eq!(t.state(true, false), BoatState::ReadyForShakeSurface);
         let shock = t.shock.expect("shock");
         assert!((shock - 50.0).abs() < 1e-3, "{shock}");
         t.advance(SHAKE_SECONDS + 1.0);
         assert_eq!(t.state(false, false), BoatState::Prey);
+        assert_eq!(t.state(true, false), BoatState::Prey);
         t.advance(PREY_SECONDS);
         assert_eq!(t.state(false, false), BoatState::Stalker);
         // A far charge shakes nobody.

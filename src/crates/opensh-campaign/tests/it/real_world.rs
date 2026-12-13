@@ -1,0 +1,362 @@
+//! Real-data tests of the living campaign world (`opensh_campaign::world`,
+//! `opensh_sim::land`; `documentation/campaign.md`, "The living world"): the land layer's
+//! defences as simulation sites and their fire, contact reports, orders and the pack, the
+//! supply points. Ignored by default; run with
+//! `cargo test --release -p opensh-campaign -- --ignored --nocapture real_world`.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use opensh_campaign::world::{
+    ContactReports, DockKind, RadioContacts, Reporter, WorldOrders, WorldTexts, site_specs,
+    supply_points,
+};
+use opensh_campaign::{Area, Campaign, CampaignTime, GroupCategory};
+use opensh_core::coords::{GeoPos, WorldPos};
+use opensh_sim::data::UnitCatalog;
+use opensh_sim::event::SimEventKind;
+use opensh_sim::land::{LandCatalog, SiteKind, add_sites};
+use opensh_sim::mission::{self, mis};
+use opensh_sim::{SimState, step};
+use opensh_testkit::par_sets;
+use opensh_vfs::Vfs;
+
+fn load(vfs: &Vfs) -> Campaign {
+    Campaign::load(vfs).expect("campaign loads")
+}
+
+/// A scenario with the player's Type VIIC alone at `at` on `t` (noon), surfaced and stopped.
+fn boat_at(vfs: &Vfs, at: GeoPos, t: CampaignTime) -> SimState {
+    let (year, month, day, hour, minute) = t.ymd_hm();
+    let [long, lat, _] = WorldPos::from_geo(at).to_mission();
+    let file = mis::MisFile {
+        header: mis::MisHeader {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            ..mis::MisHeader::default()
+        },
+        units: vec![mis::MisUnit {
+            section: "player".into(),
+            name: "Player".into(),
+            class: "SSTypeVIIC".into(),
+            type_code: 200,
+            side: 2,
+            commander: true,
+            long,
+            lat,
+            crew_rating: mis::DEFAULT_CREW_RATING,
+            ..mis::MisUnit::default()
+        }],
+        ..mis::MisFile::default()
+    };
+    let catalog = UnitCatalog::build(vfs);
+    let mut scenario = mission::build_scenario(
+        &file,
+        1,
+        |n| catalog.load(vfs, n),
+        |n| mission::submarine_fit(vfs, n, year),
+    );
+    mission::finish_scenario(
+        vfs,
+        &mut scenario.state,
+        t.date_code(),
+        mis::DEFAULT_CREW_RATING,
+    );
+    scenario.state
+}
+
+/// Every land group of the world on 1941-06-01 as simulation sites: batteries, flak and
+/// searchlights by set; then a boat surfaced off the first Allied battery found near a
+/// British naval base, fired on for two minutes.
+#[test]
+#[ignore]
+fn real_world_land_defences() {
+    let t = CampaignTime::parse("1941-06-01T12:00").unwrap();
+    par_sets(|label, vfs| {
+        let started = Instant::now();
+        let campaign = load(vfs);
+        let groups: Vec<_> = campaign
+            .spawns_in(t, &Area::World, 1)
+            .into_iter()
+            .filter(|g| g.category == GroupCategory::Land)
+            .collect();
+        let catalog = LandCatalog::build(vfs);
+        // The sight comes from the data (`AI_Visual`).
+        println!("{label}: AI visual range {} m", catalog.sight());
+        assert!(catalog.sight() > 0.0);
+        let mut state = SimState::new(1);
+        let mut specs = 0;
+        for g in &groups {
+            let s = site_specs(g, WorldPos::ORIGIN);
+            specs += s.len();
+            add_sites(&mut state, vfs, &catalog, t.date_code(), &s);
+        }
+        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+        let mut guns: BTreeMap<String, usize> = BTreeMap::new();
+        for s in &state.land.sites {
+            *kinds
+                .entry(format!("{:?}/{:?}", s.kind, s.side))
+                .or_default() += 1;
+            for g in &s.guns {
+                *guns.entry(g.name.clone()).or_default() += 1;
+            }
+        }
+        println!(
+            "{label}: {} land groups, {specs} land units (not bases), {} land classes, {} defence sites: {kinds:?}; guns {guns:?}; {:.2?}",
+            groups.len(),
+            catalog.len(),
+            state.land.sites.len(),
+            started.elapsed()
+        );
+        let count = |k: SiteKind| state.land.sites.iter().filter(|s| s.kind == k).count();
+        assert!(count(SiteKind::Battery) > 0, "{label}: no battery");
+        assert!(count(SiteKind::Searchlight) > 0, "{label}: no searchlight");
+        assert_eq!(
+            opensh_sim::searchlight::count(&state),
+            count(SiteKind::Searchlight),
+            "{label}: one light per searchlight site"
+        );
+        // A battery of the Allies: its place and a boat 4 km out to sea from it.
+        let site = state
+            .land
+            .sites
+            .iter()
+            .filter(|s| s.kind == SiteKind::Battery && s.side == opensh_sim::state::Side::Allies)
+            .find(|s| {
+                s.guns
+                    .iter()
+                    .any(|g| !g.anti_aircraft && g.max_range > 8000.0)
+            })
+            .expect("an Allied battery");
+        let site_geo = WorldPos::ORIGIN.offset(site.position).to_geo();
+        println!(
+            "  {label}: battery {} ({}) at {:.4}N {:.4}E, guns {:?}",
+            site.name,
+            site.class,
+            site_geo.lat,
+            site_geo.lon,
+            site.guns
+                .iter()
+                .map(|g| (&g.name, g.max_range, g.damage))
+                .collect::<Vec<_>>()
+        );
+        let boat = WorldPos::from_geo(site_geo).travel(270.0, 4000.0).to_geo();
+        let mut sim = boat_at(vfs, boat, t);
+        sim.sensors.environment.visibility = 20_000.0;
+        sim.sensors.environment.daylight = 1.0;
+        sim.sensors.sky = None;
+        let origin = sim.mission_origin.unwrap_or(WorldPos::ORIGIN);
+        let group = groups
+            .iter()
+            .find(|g| g.units.iter().any(|u| u.name == site.name))
+            .expect("the site's group");
+        let added = add_sites(
+            &mut sim,
+            vfs,
+            &catalog,
+            t.date_code(),
+            &site_specs(group, origin),
+        );
+        assert!(!added.is_empty());
+        let mut events = Vec::new();
+        let (mut fired, mut hits) = (0, 0);
+        for _ in 0..120 * 20 {
+            events.clear();
+            step(&mut sim, &[], &mut events);
+            for e in &events {
+                match e.kind {
+                    SimEventKind::LandGunFired { .. } => fired += 1,
+                    SimEventKind::LandShellHit { .. } => hits += 1,
+                    _ => {}
+                }
+            }
+        }
+        let p = sim.player().unwrap();
+        println!(
+            "  {label}: hull armour threshold {}, hull hit points {}, damage events {}",
+            sim.damage.hull_armour(p),
+            sim.damage.hull_hit_points(p),
+            sim.damage.compartments(p).len()
+        );
+        println!(
+            "  {label}: 2 min surfaced 4 km off it: {} sites of its group, {fired} rounds, {hits} hits, hull {:.3}",
+            added.len(),
+            sim.damage.integrity(p)
+        );
+        assert!(fired > 0, "{label}: the battery did not fire");
+        // At night 1.5 km off an Allied searchlight, on the sea side: the site sees her
+        // (the night silhouette) and its light burns on her (the owner, 2026-12-13).
+        let light = state
+            .land
+            .sites
+            .iter()
+            .filter(|s| {
+                s.kind == SiteKind::Searchlight && s.side == opensh_sim::state::Side::Allies
+            })
+            .min_by(|a, b| {
+                a.position
+                    .distance(site.position)
+                    .total_cmp(&b.position.distance(site.position))
+            })
+            .expect("an Allied searchlight");
+        let light_geo = WorldPos::ORIGIN.offset(light.position).to_geo();
+        // Unit names repeat between groups: the group with a site at the light's place.
+        let group = groups
+            .iter()
+            .find(|g| {
+                site_specs(g, WorldPos::ORIGIN).iter().any(|s| {
+                    (s.position.x - light.position.x).hypot(s.position.z - light.position.z) < 50.0
+                })
+            })
+            .expect("the light's group");
+        let mut lit = None;
+        for bearing in (0..360).step_by(30) {
+            let at = WorldPos::from_geo(light_geo)
+                .travel(f64::from(bearing), 1500.0)
+                .to_geo();
+            let mut sim = boat_at(vfs, at, t);
+            let p = sim.player().unwrap();
+            let b = sim.bodies[p.index()].position;
+            if sim.seabed.depth_at(b.x, b.z).is_some_and(|d| d < 10.0) {
+                continue;
+            }
+            sim.sensors.environment.visibility = 20_000.0;
+            sim.sensors.environment.daylight = 0.0;
+            sim.sensors.sky = None;
+            let origin = sim.mission_origin.unwrap_or(WorldPos::ORIGIN);
+            add_sites(
+                &mut sim,
+                vfs,
+                &catalog,
+                t.date_code(),
+                &site_specs(group, origin),
+            );
+            let mut events = Vec::new();
+            for _ in 0..10 * 20 {
+                step(&mut sim, &[], &mut events);
+            }
+            let beams = opensh_sim::searchlight::beams(&sim);
+            println!(
+                "  {label}: night, 1.5 km off searchlight {} at {:.4}N {:.4}E (boat at {:.4}N \
+                 {:.4}E, bearing {bearing}): {} lights of its group burning, hull {:.3}",
+                light.name,
+                light_geo.lat,
+                light_geo.lon,
+                at.lat,
+                at.lon,
+                beams.iter().filter(|b| b.target == p).count(),
+                sim.damage.integrity(p)
+            );
+            lit = Some(!beams.is_empty());
+            break;
+        }
+        assert_eq!(lit, Some(true), "{label}: the searchlight stayed dark");
+    });
+}
+
+/// Four days at each of three places and dates (the western approaches in 1941, the North
+/// Atlantic convoy routes in 1942 and 1943): the contact reports the boat hears (by whom),
+/// the friendly boats near, the intercept orders and their packs.
+#[test]
+#[ignore]
+fn real_world_reports_and_orders() {
+    let places = [
+        ("1941-06-01T00:00", GeoPos::new(-25.0, 52.0, 0.0)),
+        ("1942-10-01T00:00", GeoPos::new(-30.0, 55.0, 0.0)),
+        ("1943-03-10T00:00", GeoPos::new(-35.0, 50.0, 0.0)),
+    ];
+    par_sets(|label, vfs| {
+        let started = Instant::now();
+        let campaign = load(vfs);
+        let texts = WorldTexts::load(vfs, "en");
+        let contacts = RadioContacts::load(vfs);
+        println!("{label}: radio contacts {contacts:?}");
+        let (mut made, mut hq, mut boats, mut friends_max, mut packs, mut issued) =
+            (0, 0, 0, 0, 0, 0);
+        let mut first_boat = None;
+        for (date, at) in places {
+            let t0 = CampaignTime::parse(date).unwrap();
+            let mut reports = ContactReports::new(1);
+            reports.contacts = contacts;
+            let mut orders = WorldOrders::new(1);
+            orders.contacts = contacts;
+            for step in 0..4 * 24 * 2 {
+                let t = t0.plus_minutes(30.0 * f64::from(step));
+                let scan = reports.update(&campaign, t, at, 2);
+                friends_max = friends_max.max(scan.friends.len());
+                for r in &scan.reports {
+                    match r.reporter {
+                        Reporter::Headquarters => hq += 1,
+                        Reporter::Boat(_) => {
+                            boats += 1;
+                            first_boat.get_or_insert_with(|| r.text(&texts));
+                        }
+                    }
+                    let ev = orders.on_report(r, at, &scan.friends, &texts);
+                    if !ev.is_empty() {
+                        println!("  {label} {t}: {}", r.text(&texts));
+                        println!("  {label} {t}: {ev:?}");
+                    }
+                }
+                // The reported group stays where it was reported (out of the boat's sight):
+                // an order stands until it lapses.
+                let last = orders.open().map(|o| WorldPos(o.last_known));
+                let _ = orders.update(t, WorldPos::from_geo(at), |_| last, &texts);
+            }
+            made += reports.made;
+            issued += orders.orders.len();
+            for o in &orders.orders {
+                packs = packs.max(o.pack.boats.len());
+            }
+        }
+        println!(
+            "{label}: 3 x 4 days: {made} reports ({hq} by headquarters, {boats} by boats), up to {friends_max} friendly boats in reach, {issued} orders, largest pack {packs}; first by a boat: {first_boat:?}; {:.2?}",
+            started.elapsed()
+        );
+        assert!(made > 0, "{label}: no contact report");
+        assert!(issued > 0, "{label}: no intercept order");
+        if label != "stock" {
+            assert!(friends_max > 0, "{label}: no friendly boat");
+        }
+    });
+}
+
+/// The supply points of the world on the 1st of June of 1940..1944: home bases, foreign
+/// ports, supply ships, U-tankers.
+#[test]
+#[ignore]
+fn real_world_supply_points() {
+    par_sets(|label, vfs| {
+        let campaign = load(vfs);
+        let mut by: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+        for year in 1940..=1944 {
+            let t = CampaignTime::parse(&format!("{year}-06-01T12:00")).unwrap();
+            for p in supply_points(&campaign.spawns_in(t, &Area::World, 1), 2, "German") {
+                by.entry(format!("{:?}", p.kind))
+                    .or_default()
+                    .insert(p.name);
+            }
+        }
+        let n = |k: DockKind| by.get(&format!("{k:?}")).map_or(0, |s| s.len());
+        println!(
+            "{label}: home bases {}, foreign ports {} {:?}, supply ships {} {:?}, U-tankers {}",
+            n(DockKind::Base),
+            n(DockKind::ForeignPort),
+            by.get("ForeignPort"),
+            n(DockKind::SupplyShip),
+            by.get("SupplyShip"),
+            n(DockKind::Tanker)
+        );
+        assert!(n(DockKind::Base) > 0, "{label}: no home base");
+        if label == "stock" {
+            assert_eq!(n(DockKind::Tanker), 0, "stock has no U-tankers");
+            assert_eq!(n(DockKind::ForeignPort), 0);
+        } else {
+            assert!(n(DockKind::Tanker) > 0, "{label}: no U-tanker");
+            assert!(n(DockKind::ForeignPort) > 0, "{label}: no foreign port");
+        }
+    });
+}

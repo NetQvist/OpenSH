@@ -397,8 +397,45 @@ pub struct CompartmentModel {
     /// Efficiency 0..1 (the green bar).
     pub efficiency: f32,
     /// The crew in it, one figure each: the figure's picture index (0..12 in the stock
-    /// sheet; the game's choice of look, e.g. by rank).
+    /// sheet; the game's choice of look, e.g. by rank and health, [`crew_look`]).
     pub crew: Vec<usize>,
+    /// Per figure the man (the game's index, sent back in
+    /// [`PageCommand::MoveCrewman`]); empty: the figures cannot be dragged.
+    pub members: Vec<u16>,
+    /// Per figure: the man is dead (a click on him asks to bury the dead,
+    /// [`PageCommand::BuryDead`]).
+    pub dead: Vec<bool>,
+    /// Places in the box: the ones beyond the crew show the empty silhouette
+    /// ([`LOOK_EMPTY`]); 0 shows none.
+    pub capacity: usize,
+}
+
+/// The crew figure sheet (`PetSea01`, 16 × 40 px cells; our reading of the picture, Likely):
+/// cell 0 the officer's figure, 2 the sailor's; +1 the same with a light outline (the man
+/// under the pointer or being dragged), +4 wounded (red outline), +8 dead (all red); cell
+/// 12 the empty place's dark silhouette.
+pub const LOOK_OFFICER: usize = 0;
+/// The sailor's figure (see [`LOOK_OFFICER`]).
+pub const LOOK_SAILOR: usize = 2;
+/// Added for the light outline of the man under the pointer.
+pub const LOOK_HIGHLIGHT: usize = 1;
+/// Added for a wounded man.
+pub const LOOK_WOUNDED: usize = 4;
+/// Added for a dead man.
+pub const LOOK_DEAD: usize = 8;
+/// The empty place.
+pub const LOOK_EMPTY: usize = 12;
+
+/// A man's figure on the crew page: officer or sailor, wounded or dead.
+pub fn crew_look(officer: bool, wounded: bool, dead: bool) -> usize {
+    let base = if officer { LOOK_OFFICER } else { LOOK_SAILOR };
+    base + if dead {
+        LOOK_DEAD
+    } else if wounded {
+        LOOK_WOUNDED
+    } else {
+        0
+    }
 }
 
 /// The crew and damage screen.
@@ -453,7 +490,10 @@ pub struct HudModel {
     pub depth: f32,
     /// Ordered depth (metres).
     pub ordered_depth: f32,
-    /// Periscope depth of the class (metres; the periscope's depth-scale marker).
+    /// The periscope height scale's red marker (metres of keel depth): the keel depth at
+    /// which the station's periscope head would stand at the water, i.e. the keel depth plus
+    /// the head's height above the water; the class's periscope depth elsewhere. The scope
+    /// breaks the surface when the marker passes the top of the yellow column (`depth`).
     pub periscope_depth: f32,
     /// Crush depth (metres), if known.
     pub crush_depth: Option<f32>,
@@ -490,6 +530,10 @@ pub struct HudModel {
     pub weapons: Option<WeaponsModel>,
     /// The periscope (or UZO) is up and shows the view; false = covered.
     pub periscope_raised: bool,
+    /// The periscope page's cover (`Cover`: a black sheet with a soft top edge) slid off
+    /// the view by this share, 0 closed (lowered) ..= 1 open; `None`: shown or hidden by
+    /// [`HudModel::periscope_raised`].
+    pub periscope_cover: Option<f32>,
     /// Optic magnification label (`1.5`, `6`).
     pub zoom: f32,
     /// Night lighting (red light in the optics, night filter on the maps).
@@ -531,6 +575,10 @@ pub struct HudModel {
     /// Stations that cannot be manned now (the bridge and the guns while submerged): their
     /// stations-column buttons are disabled (the layout's disabled look, not clickable).
     pub unavailable: Vec<Station>,
+    /// Officers off their posts: their portrait buttons show the layout's disabled
+    /// picture (a silhouette) and their orders do not open (the owner, 2026-12-13,
+    /// screenshot).
+    pub officers_away: Vec<Officer>,
 }
 
 impl Default for HudModel {
@@ -568,6 +616,7 @@ impl Default for HudModel {
             card: TargetCard::default(),
             weapons: None,
             periscope_raised: true,
+            periscope_cover: None,
             zoom: 1.5,
             night: false,
             chronometer: 0.0,
@@ -585,6 +634,7 @@ impl Default for HudModel {
             optic_look: None,
             title: None,
             unavailable: Vec::new(),
+            officers_away: Vec::new(),
         }
     }
 }
@@ -719,6 +769,9 @@ pub enum HudCommand {
     ToggleLock,
     /// Raise or lower the periscope.
     TogglePeriscope,
+    /// The periscope lever: held up (`1`: raise while held), held down (`-1`: lower), or
+    /// let go (`0`: the periscope stops where it is).
+    PeriscopeLever(i8),
     /// Open or close the recognition manual.
     ToggleRecognitionManual,
     /// A TDC dial or switch changed.
@@ -761,6 +814,18 @@ pub enum PageCommand {
         /// Place dropped on.
         to: (super::weapons::WeaponGroup, u8),
     },
+    /// Crew page: a man dragged from his compartment and dropped on another one's box.
+    MoveCrewman {
+        /// The man ([`CompartmentModel::members`]).
+        member: u16,
+        /// The compartment dropped on ([`CompartmentModel::name`]).
+        to: String,
+    },
+    /// Crew page: a dead man was clicked: bury the dead ("Bury dead crew?", string 400).
+    BuryDead,
+    /// Crew page: a compartment's title was double-clicked: man it from the quarters
+    /// ([`CompartmentModel::name`]; the owner, 2026-12-13, screenshots).
+    ManStation(String),
 }
 
 /// The damage page (the crew screen's cutaway overlays, `data/Menu/cfg/game/damage_<n>.cfg`).

@@ -169,11 +169,19 @@ pub fn officer_order(order: &str) -> Vec<GunAction> {
 
 /// The gunner's reply to a gun order (`WO: Firing at will`, from the string table, with
 /// the watch officer's voice line); manning orders are echoed by the crew model's own
-/// reports.
-pub fn reply(command: &Command) -> Option<crate::speech::Report> {
+/// reports. No reply to fire at an uncrewed station: the crew refuses it
+/// (`opensh_sim::crew::posts`, its own report).
+pub fn reply(command: &Command, stations: &[StationView]) -> Option<crate::speech::Report> {
     let Command::Guns(GunCommand::Mode { station, mode }) = command else {
         return None;
     };
+    let crewed = stations
+        .iter()
+        .find(|v| v.station == *station)
+        .is_none_or(|v| v.manned);
+    if *mode == FireMode::FireAtWill && !crewed {
+        return None;
+    }
     Some(crate::speech::Report::GunMode {
         deck: *station == GunStation::Deck,
         fire: *mode == FireMode::FireAtWill,
@@ -323,6 +331,7 @@ mod tests {
             contacts: Vec::new(),
             depth_charges: Vec::new(),
             weather: None,
+            hazards: Default::default(),
         }
     }
 

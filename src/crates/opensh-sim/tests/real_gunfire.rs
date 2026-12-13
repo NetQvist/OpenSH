@@ -448,3 +448,122 @@ fn real_gunfire_open_fire_distances() {
         }
     }
 }
+
+/// Ships' searchlights (`opensh_sim::searchlight`; the owner, 2026-12-13): the `L` mounts of
+/// every ship class's `.eqp` are counted, and the first escort with one is set at night
+/// 1500 m from the surfaced boat: once her lookouts hold the boat the light burns on her,
+/// and by day it stays dark.
+#[test]
+#[ignore]
+fn real_gunfire_escort_searchlights() {
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let Ok(scenario) = opensh_sim::mission::slice_scenario(&vfs, 1) else {
+            eprintln!("{label}: no slice scenario");
+            continue;
+        };
+        let mut lit_classes = Vec::new();
+        let mut classes = 0;
+        for entry in catalog.entries() {
+            if entry.kind != UnitKind::Ship {
+                continue;
+            }
+            let Ok(class) = catalog.load(&vfs, &entry.class_name) else {
+                continue;
+            };
+            classes += 1;
+            let mut state = scenario.state.clone();
+            let c = state.add_class(class.clone());
+            let ship = state.spawn(
+                "ship",
+                UnitKind::Ship,
+                Side::Allies,
+                c,
+                false,
+                Body::default(),
+            );
+            opensh_sim::guns::equip_units(&vfs, &mut state, DATE, &[ship]);
+            let n = state
+                .searchlights
+                .lights
+                .iter()
+                .filter(|l| l.unit == Some(ship.0))
+                .count();
+            let escort =
+                matches!(&class.params, ClassParams::Ship(p) if (3..=4).contains(&p.unit_type));
+            if n > 0 {
+                lit_classes.push((class.name.clone(), n, escort));
+            }
+        }
+        println!(
+            "{label}: {} of {classes} ship classes carry searchlights: {:?}",
+            lit_classes.len(),
+            lit_classes
+                .iter()
+                .map(|(c, n, _)| format!("{c} {n}"))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            !lit_classes.is_empty(),
+            "{label}: no ship carries a searchlight"
+        );
+        // A destroyer if the set has one with a light (her lookouts are the escorts' best).
+        let Some((name, _, _)) = lit_classes
+            .iter()
+            .find(|c| c.2 && c.0.starts_with("DD"))
+            .or_else(|| lit_classes.iter().find(|c| c.2))
+        else {
+            continue;
+        };
+        for night in [true, false] {
+            let class = catalog.load(&vfs, name).expect("class");
+            let mut state = scenario.state.clone();
+            let boat = state.player().expect("boat");
+            for id in state.ids().filter(|&id| id != boat).collect::<Vec<_>>() {
+                state.bodies[id.index()].position = DVec3::new(0.0, 0.0, 80_000.0);
+            }
+            state.bodies[boat.index()].position = DVec3::ZERO;
+            state.bodies[boat.index()].speed = 0.0;
+            state.sensors.sky = None;
+            state.sensors.environment.daylight = if night { 0.0 } else { 1.0 };
+            state.sensors.environment.visibility = 20_000.0;
+            let c = state.add_class(class);
+            let ship = state.spawn(
+                "escort",
+                UnitKind::Ship,
+                Side::Allies,
+                c,
+                false,
+                Body {
+                    position: DVec3::new(0.0, 0.0, -1500.0),
+                    heading: std::f64::consts::FRAC_PI_2,
+                    ..Body::default()
+                },
+            );
+            state
+                .ai
+                .set_route(ship, opensh_sim::ai::Route::new(Vec::new(), 0.0));
+            opensh_sim::guns::equip_units(&vfs, &mut state, DATE, &[ship]);
+            let mut events = Vec::new();
+            let mut lit_at = None;
+            for _ in 0..(60 * opensh_sim::TICKS_PER_SECOND) {
+                step(&mut state, &[], &mut events);
+                let on = opensh_sim::searchlight::beams(&state)
+                    .iter()
+                    .any(|b| b.unit == Some(ship) && b.target == boat);
+                if on && lit_at.is_none() {
+                    lit_at = Some(state.tick.seconds());
+                    assert!(
+                        state.sensors.holds(ship, boat),
+                        "{label}: lit before spotted"
+                    );
+                }
+            }
+            println!(
+                "{label} {name} at 1500 m, {}: light on at {lit_at:?} s",
+                if night { "night" } else { "day" }
+            );
+            assert_eq!(lit_at.is_some(), night, "{label} {name}: night {night}");
+        }
+    }
+}

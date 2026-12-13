@@ -42,7 +42,10 @@ use opensh_formats::scene::{Controller, Mesh};
 use opensh_vfs::Vfs;
 
 pub use face::{FaceRig, FaceState};
-pub use graph::{BoatState, CrewCues, CrewOrder, GraphRunner, Speaking, StateGraph, Sweep};
+pub use graph::{
+    AttackOutcome, BoatState, CompartmentMood, CrewCues, CrewOrder, GraphRunner, Speaking,
+    StateGraph, Sweep,
+};
 pub use lips::MouthPose;
 
 use crate::AssetError;
@@ -87,6 +90,9 @@ pub const SWEEP_HALF_DEGREES: f32 = 45.0;
 /// Turn rate back to the socket's heading (`RotateToRest`; degrees per second, *our
 /// choice*).
 pub const REST_TURN_DEGREES: f32 = 30.0;
+/// How much slower a worn-out man plays his clips (fraction of the pace lost at full
+/// fatigue; *guess*, the owner 2026-12-13: the men show their fatigue).
+pub const TIRED_PACE: f64 = 0.2;
 
 /// The figure sets of the data (`OFF` and `POS` folders).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1038,7 +1044,10 @@ impl CrewFigure {
                     self.clip_time = Wrap::Loop.apply(self.phase, self.clips[p].0.duration());
                 }
             } else {
-                self.advance(&graph, cues, dt);
+                let fatigue = cues
+                    .mood(self.station.compartment())
+                    .map_or(0.0, |m| f64::from(m.fatigue).clamp(0.0, 1.0));
+                self.advance(&graph, cues, dt * (1.0 - TIRED_PACE * fatigue));
             }
             self.clip_time
         } else {
@@ -1057,12 +1066,15 @@ impl CrewFigure {
         self.pose_at(at);
         if let Some(face) = &self.figure.face {
             let speaking = cues.speaking(self.station);
+            let mood = cues.mood(self.station.compartment());
+            let expression = self.runner.expression.to_ascii_lowercase();
             self.face_state = Some(FaceState {
-                expression: self.runner.expression.to_ascii_lowercase(),
+                expression: face::mood_expression(&expression, mood.map(|m| m.morale)).to_string(),
                 lips: self.runner.lips.to_ascii_lowercase(),
                 closed: face
                     .blink
-                    .closed_at(time + self.phase * 3.1, self.socket as u64 + 1),
+                    .closed_at(time + self.phase * 3.1, self.socket as u64 + 1)
+                    .max(mood.map_or(0.0, |m| face::tired_lids(m.fatigue))),
                 mouth: speaking.map_or(MouthPose::REST, |s| s.mouth),
             });
         }

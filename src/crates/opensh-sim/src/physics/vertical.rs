@@ -10,7 +10,7 @@
 //! it. The hull's pitch follows the path up to its own caps ([`hull_pitch`]): the observed
 //! depth rates (2026-12-12) need a path steeper than the historical hull angles.
 
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use super::KNOT;
 use super::model::G;
@@ -32,6 +32,16 @@ pub const RESERVE_SHARE: f64 = 0.135;
 /// while the hull in the external side view is pitched only 11-13°
 /// (`notes/observed/diving.md`): the boat's path is steeper than her hull ([`hull_pitch`]).
 pub const PATH_CAP: f64 = 18.0 * DEG;
+/// Fastest vertical speed the depth helmsman orders (m/s), whatever the speed: a fast boat
+/// glides at a flatter path. Observed (2026-12-12, `notes/observed/diving.md`): 1.2-1.24 m/s
+/// in every dive, crash dive and rise of a stock Type VIIC; *tuning* above 7.6 kt, where
+/// nothing is observed, so that a dive from the surface still on the diesels (the owner,
+/// 2026-12-13, `notes/observed/dive-sequence.md`) does not gather a faster rate than the
+/// observed curves allow (maintain depth pressed at 10 and 23 m in a dive from the surface
+/// at flank, `handling-response.md`); 1.28 brings the agent's rise from 145 m within its
+/// observed series (`diving.md`; 1.25 left it 3.3 m behind at 122 s, 2026-12-13).
+pub const MAX_DEPTH_RATE: f64 = 1.28;
+
 /// Largest bow-down hull angle in a normal dive (12°). *Historical*: "12-15° down
 /// normally" (`notes/history/submarine-hydrodynamics.md` §4), the low end; the observed
 /// crash dive (below) shows the same 11-12°.
@@ -40,6 +50,10 @@ pub const DIVE_PITCH_CAP: f64 = 12.0 * DEG;
 /// up in the side view of a VIIC rising at 1.2 m/s from 60 m to periscope depth (was 8°,
 /// history's "5-10°" and the user's playtest of 15°).
 pub const RISE_PITCH_CAP: f64 = 12.5 * DEG;
+/// Largest bow-up hull angle blowing to the surface (15°). The owner, 2026-12-13,
+/// screenshots: a VIIC blown from 60 m rises at about 15° bow-up (14-16°) through 47 and
+/// 18 m, the bow breaking the surface first.
+pub const BLOW_PITCH_CAP: f64 = 15.0 * DEG;
 /// Largest bow-down hull angle in a crash dive (12°). Observed (2026-12-12): 11-12° bow
 /// down in the side view of a VIIC crash-diving at 1.2 m/s (was 15°, the top of history's
 /// 12-15°).
@@ -87,16 +101,18 @@ pub const NEGATIVE_SHARE: f64 = 0.004;
 pub const NEGATIVE_FLOOD_TIME: f64 = 5.0;
 /// Time to blow the negative tank (s). *Tuning.*
 pub const NEGATIVE_BLOW_TIME: f64 = 10.0;
-/// Time to flood the main ballast tanks with the vents open (s), the stock VIIC's; other
-/// boats scale it with their museum dive time or their reserve over `ManBT_flood_speed`
+/// Time to flood the main ballast tanks at their full rate (s), the stock VIIC's; they
+/// fill at [`super::dive::flood_share`] of it (a third surfaced, faster as she goes down);
+/// other boats scale it with their main ballast over `ManBT_flood_speed`
 /// ([`SubmarineHandling::flood_time`](super::handling::SubmarineHandling::flood_time)).
-/// *Tuning* to the owner's runs on the stock game at 1×, default realism, Type VIIC,
-/// 2026-12-12 (`notes/observed/handling-response.md`): crash-diving from 10 kn she is awash
-/// after about 15 s and fully under after about 25 s (model 14 s and 26 s), and from the
-/// surface to periscope depth under after about 20 s; with the per-boat law the IXC and IIA
-/// crash dives from flank (45-46 m at 75 s) come out within 0.4 m. Was 10 s (the agent's
-/// crash dive, `notes/observed/diving.md`: awash at 10-15 s).
-pub const FLOOD_TIME: f64 = 13.0;
+/// *Tuning* (2026-12-13, with the owner's filling curve) to the owner's runs on the stock
+/// game at 1×, default realism, Type VIIC, 2026-12-12 (`notes/observed/handling-response.md`:
+/// crash-diving from 10 kn awash after about 15 s, fully under after about 25 s) and the
+/// agent's crash dive from 10 kt (`notes/observed/diving.md`). The owner's reading of the
+/// data (2026-12-13, `notes/observed/dive-sequence.md`: the OAE VIIC "about 12 s at full
+/// rate") would be 10.4 s here; that leaves the VIIC's crash dives far too slow (awash
+/// 28 s), open. Was 13 s (the mean rate, before the filling curve), 10 s before that.
+pub const FLOOD_TIME: f64 = 5.72;
 /// Time to blow the main tanks with HP air down to [`EXHAUST_SHARE`] at the surface (s).
 /// Observed (2026-12-12): a VIIC at periscope depth stopped and ordered up rises only
 /// about 3 m per 10 s (12, 9, 6 m at 10, 20, 30 s; `notes/observed/orders.md`); was a
@@ -154,7 +170,17 @@ pub const SNORKEL_SHUT_TIME: f64 = 10.0;
 /// 58-61 m on the gauge, the data's crash depth being 70 m (the agent's run,
 /// `notes/observed/diving.md`, had slowed to 1.0 m/s by 58 m). Whether the original reads
 /// the crash depth at another point of the hull or ends the dive early is not known.
-pub const CRASH_LEVEL_MARGIN: f64 = 9.0;
+/// 8.5 since the planes turn at their own rates (2026-12-13; model 61.5 m): the agent's
+/// periscope-depth order at 58 m found her still going down (`diving.md`), the owner's
+/// run 7 m further (`handling-response.md`); was 9.
+pub const CRASH_LEVEL_MARGIN: f64 = 8.5;
+
+/// Whether a crash dive may be ordered at keel depth `keel`: not from deeper than the
+/// data's `CrashDepth`, the crash dive's target (the owner, 2026-12-13: "the game won't
+/// start a crash dive if she's already deeper").
+pub fn crash_allowed(depths: &super::params::Depths, keel: f64) -> bool {
+    keel <= depths.crash
+}
 
 /// The keel depth a crash dive levels off at: the data's `CrashDepth` less
 /// [`CRASH_LEVEL_MARGIN`], no shallower than 10 m below periscope depth (odd data).
@@ -263,14 +289,19 @@ pub fn path_limits(flow: f64, authority: f64) -> (f64, f64) {
 
 /// The hull's pitch for the path angle `path` (+ = up): the path, but no steeper than the
 /// hull caps ([`DIVE_PITCH_CAP`], [`CRASH_PITCH_CAP`] in a crash dive, [`RISE_PITCH_CAP`]
-/// up; historical and the user's playtest).
-pub fn hull_pitch(path: f64, crash: bool) -> f64 {
+/// up, [`BLOW_PITCH_CAP`] blowing to the surface).
+pub fn hull_pitch(path: f64, crash: bool, surfacing: bool) -> f64 {
     let down = if crash {
         CRASH_PITCH_CAP
     } else {
         DIVE_PITCH_CAP
     };
-    path.clamp(-down, RISE_PITCH_CAP)
+    let up = if surfacing {
+        BLOW_PITCH_CAP
+    } else {
+        RISE_PITCH_CAP
+    };
+    path.clamp(-down, up)
 }
 
 /// The angle limit while the boat still floats (reference depth above [`AWASH_DEPTH`]):
@@ -298,6 +329,26 @@ pub fn pitch_step(pitch: f64, wanted: f64, authority: f64, tau: f64, dt: f64) ->
     pitch + (lagged - pitch).clamp(-rate * dt, rate * dt)
 }
 
+/// Water kept over the screws' hub as she pitches about her stern near the surface (m).
+/// *Guess* (about the blades' reach: the tips may break the surface, the hub does not).
+pub const SCREW_COVER: f64 = 0.5;
+
+/// Steepest bow-down hull pitch (rad) at reference depth `depth` (m below the surfaced
+/// waterline) that keeps the screws' hub [`SCREW_COVER`] under: `asin((d − h − c)/a)` with `screws` =
+/// [aft of midships `a`, height `h` above the surfaced waterline]
+/// ([`SubmarineParams::screws`](super::SubmarineParams::screws)); no limit without them or
+/// once the hub is deep enough. Near the surface the boat pitches about her stern (the
+/// owner, 2026-12-13, `notes/observed/dive-sequence.md`: the screws never clear the water
+/// for seconds, nor does the stern rear while the bow is still on the surface).
+pub fn stern_pitch_cap(depth: f64, screws: Option<[f64; 2]>) -> f64 {
+    match screws {
+        Some([aft, height]) if aft > 1.0 => ((depth.max(0.0) - height - SCREW_COVER) / aft)
+            .clamp(0.0, 1.0)
+            .asin(),
+        _ => FRAC_PI_2,
+    }
+}
+
 /// The depth helmsman's wanted vertical speed (m/s, up positive) for a depth error `error`
 /// (m, positive when the ordered depth is deeper) at vertical speed `w` and speed `u`:
 /// `−error / DEPTH_TAU`, but no faster than he can still check before the depth. He takes
@@ -308,7 +359,7 @@ pub fn helmsman_rate(error: f64, w: f64, u: f64, authority: f64, brake: f64) -> 
     use super::model::{DEPTH_TAU, VERTICAL_TAU};
     // Never more than the planes' steepest path gives: the helmsman takes out-of-trim
     // drift (the negative tank) off the angle instead of adding it.
-    let steepest = u.abs() * PATH_CAP.sin();
+    let steepest = (u.abs() * PATH_CAP.sin()).min(MAX_DEPTH_RATE);
     let wanted = (-error / DEPTH_TAU).clamp(-steepest, steepest);
     let closing = (-w * error.signum()).max(0.0);
     let brake =
@@ -372,10 +423,11 @@ mod tests {
         assert_eq!(path_limits(fast * fast, 1.0), (PATH_CAP, PATH_CAP));
         const { assert!(CRASH_PITCH_CAP <= 20.0 * DEG && RISE_PITCH_CAP <= 13.0 * DEG) };
         // The hull keeps its own caps while the path is steeper.
-        assert_eq!(hull_pitch(-PATH_CAP, false), -DIVE_PITCH_CAP);
-        assert_eq!(hull_pitch(-PATH_CAP, true), -CRASH_PITCH_CAP);
-        assert_eq!(hull_pitch(PATH_CAP, false), RISE_PITCH_CAP);
-        assert_eq!(hull_pitch(-5.0 * DEG, false), -5.0 * DEG);
+        assert_eq!(hull_pitch(-PATH_CAP, false, false), -DIVE_PITCH_CAP);
+        assert_eq!(hull_pitch(-PATH_CAP, true, false), -CRASH_PITCH_CAP);
+        assert_eq!(hull_pitch(PATH_CAP, false, false), RISE_PITCH_CAP);
+        assert_eq!(hull_pitch(PATH_CAP, false, true), BLOW_PITCH_CAP);
+        assert_eq!(hull_pitch(-5.0 * DEG, false, false), -5.0 * DEG);
         assert!((afloat_pitch(0.0) - 2.0 * DEG).abs() < 1e-12);
         assert!((afloat_pitch(1.0) - 10.0 * DEG).abs() < 1e-12);
         // A wanted rise is clamped at the cap.

@@ -164,11 +164,17 @@ pub struct AudioFrame<'a> {
     pub time: f64,
 }
 
+/// The lifeboats' loop in the packs' sound table (linked by the lifeboat library's sound
+/// file; stock has no lifeboats).
+pub const LIFEBOAT_SOUND: &str = "Particles.P33_#LifeBoat1";
+
 /// A looping voice on a unit.
 #[derive(Debug, Clone)]
 struct Loop {
     name: String,
     kind: LoopKind,
+    /// What it is on the own boat (`sound_map::OwnBoat::mix`).
+    own: sound_map::OwnLoop,
     gains: ChannelGains,
     table_gain: f32,
     table_pitch: f32,
@@ -255,6 +261,8 @@ pub struct GameAudio {
     director: MusicDirector,
     muted: bool,
     sinking: Vec<Sinking>,
+    /// Lifeboats sounding ([`LIFEBOAT_SOUND`]): survivor key and voice.
+    lifeboats: Vec<(u64, VoiceId)>,
     /// The crew message table (priorities and timeouts of the reports).
     speech_messages: MessageTable,
     /// Voice set per officer.
@@ -443,6 +451,7 @@ impl GameAudio {
             director: MusicDirector::default(),
             muted: false,
             sinking: Vec::new(),
+            lifeboats: Vec::new(),
             speech_messages,
             cast: VoiceCast::default(),
             speaker: SpeechPlayer::new(SpeechSettings::default()),
@@ -898,6 +907,7 @@ impl GameAudio {
                 let def = bank.get(&name)?;
                 (def.looping && def.path.is_some()).then(|| Loop {
                     kind: LoopKind::of(&name),
+                    own: sound_map::OwnLoop::of(&name),
                     gains,
                     table_gain: def.gain,
                     table_pitch: def.pitch,
@@ -959,6 +969,7 @@ impl GameAudio {
         }
         self.update_units(frame);
         self.update_sinking(frame);
+        self.update_lifeboats(frame);
         self.update_beds(ears.listening);
         self.update_boat_state(frame);
         self.speaker.update(&mut self.audio, f64::from(dt.max(0.0)));
@@ -996,6 +1007,7 @@ impl GameAudio {
         for s in &mut self.sinking {
             s.voice = None;
         }
+        self.lifeboats.clear();
         self.speaker.stop_all(&mut self.audio, fade);
         self.limiter.clear();
     }
@@ -1056,11 +1068,17 @@ impl GameAudio {
                 let (vol, pitch) = if !u.alive {
                     (0.0, 1.0)
                 } else if is_player {
-                    own_loop(l, player, u.speed, ears.listening, self.weather.0)
+                    own_loop(l, player, u.speed, ears.listening)
                 } else {
                     unit_loop(l, u.kind, u.speed, standby, submerged)
                 };
                 let vol = vol * l.gains.gain(submerged, ears.listening);
+                // The own boat's engine loops switch at once (diesels ↔ motors).
+                let fade = if is_player && l.own.is_engine() {
+                    sound_map::ENGINE_SWITCH_FADE
+                } else {
+                    0.5
+                };
                 let radius = l.radius.max(1.0);
                 let audible = vol > 0.005
                     && distance
@@ -1079,18 +1097,28 @@ impl GameAudio {
                 let velocity = velocity_of(u.heading, u.speed);
                 match (l.voice, audible) {
                     (Some(v), false) => {
-                        self.audio.stop(v, if u.alive { 0.5 } else { 1.5 });
+                        self.audio.stop(v, if u.alive { fade } else { 1.5 });
                         l.voice = None;
                     }
                     (None, true) => {
+                        // The own boat from inside the hull: muffled, not through the
+                        // hull filter of outside sounds (`sound_map::INTERIOR_OCCLUSION`;
+                        // the volume already holds `INTERIOR_VOLUME`).
+                        let muffled = is_player && inside;
+                        let occlusion = if muffled {
+                            sound_map::INTERIOR_OCCLUSION
+                        } else {
+                            0.0
+                        };
                         let params = PlayParams {
-                            volume: vol,
+                            volume: vol / opensh_audio::spatial::occlusion_gain(occlusion),
                             pitch,
                             position: Some(position),
                             velocity,
                             looping: Some(true),
-                            fade_in: 0.8,
-                            exterior: Some(!(is_player && inside)),
+                            fade_in: if fade < 0.5 { fade } else { 0.8 },
+                            exterior: Some(!muffled),
+                            occlusion,
                             ..PlayParams::default()
                         };
                         l.voice = match self.audio.play(&l.name, params) {
@@ -1106,7 +1134,13 @@ impl GameAudio {
                     (Some(v), true) => {
                         self.audio.set_position(v, position, velocity);
                         if (vol - l.volume).abs() > 0.01 {
-                            self.audio.set_volume(v, l.table_gain * vol, 0.5);
+                            let occlusion = if is_player && inside {
+                                sound_map::INTERIOR_OCCLUSION
+                            } else {
+                                0.0
+                            };
+                            let gain = opensh_audio::spatial::occlusion_gain(occlusion);
+                            self.audio.set_volume(v, l.table_gain * vol / gain, 0.5);
                             l.volume = vol;
                         }
                         if (pitch - l.pitch).abs() > 0.005 {
@@ -1119,6 +1153,53 @@ impl GameAudio {
             }
             self.units.insert(u.id, entry);
         }
+    }
+
+    /// The lifeboats' own loop (the packs' lifeboat library links [`LIFEBOAT_SOUND`] to the
+    /// boat; looping, heard within its table radius, not inside the hull: its `CameraInterior`
+    /// volume is 0).
+    fn update_lifeboats(&mut self, frame: &AudioFrame) {
+        let ears = frame.ears;
+        let radius = self
+            .audio
+            .bank()
+            .get(LIFEBOAT_SOUND)
+            .map_or(0.0, |d| f64::from(d.max_radius));
+        let inside = ears.listening == Listening::Interior;
+        let near: Vec<(u64, DVec3)> = frame
+            .snapshot
+            .hazards
+            .survivors
+            .iter()
+            .filter(|s| s.kind == opensh_sim::hazards::SurvivorKind::Lifeboat)
+            .filter(|_| radius > 0.0 && !inside)
+            .filter(|s| s.position.distance(ears.position) < radius)
+            .map(|s| (s.key, s.position))
+            .collect();
+        let mut voices = std::mem::take(&mut self.lifeboats);
+        voices.retain(|(key, v)| {
+            let keep = near.iter().any(|(k, _)| k == key);
+            if !keep {
+                self.audio.stop(*v, 1.0);
+            }
+            keep
+        });
+        for (key, at) in near {
+            match voices.iter().find(|(k, _)| *k == key) {
+                Some((_, v)) => self.audio.set_position(*v, to_f32(at), Vec3::ZERO),
+                None => {
+                    let params = PlayParams {
+                        looping: Some(true),
+                        fade_in: 1.0,
+                        ..PlayParams::at(to_f32(at))
+                    };
+                    if let Some(v) = self.play(LIFEBOAT_SOUND, params) {
+                        voices.push((key, v));
+                    }
+                }
+            }
+        }
+        self.lifeboats = voices;
     }
 
     fn update_sinking(&mut self, frame: &AudioFrame) {
@@ -1325,53 +1406,19 @@ fn write_wav(path: &Path, buffer: &PcmBuffer) -> Result<()> {
     std::fs::write(path, encode_wav(buffer)).with_context(|| format!("writing {}", path.display()))
 }
 
-/// Volume and pitch factors of the own boat's loops: diesels on the surface (heard under
-/// water as `DieselUw`), electric motors submerged, both by the telegraph's revolutions;
-/// propeller by speed; wake and wave lap only on the surface.
+/// Volume and pitch factors of the own boat's loops (`sound_map::OwnBoat::mix`: one engine
+/// loop at a time by the simulation's engine state, pitch and volume from the shaft
+/// revolutions, screws alongside, wake and wave lap by depth; the owner, 2026-12-13).
 fn own_loop(
     l: &Loop,
     player: Option<&opensh_sim::snapshot::PlayerView>,
     speed: f64,
     listening: Listening,
-    wind: f64,
 ) -> (f32, f32) {
     let Some(p) = player else {
         return (0.0, 1.0);
     };
-    let rpm = sound_map::shaft_share(p.telegraph);
-    let max = if p.surfaced {
-        p.max_speed_surfaced
-    } else {
-        p.max_speed_submerged
-    };
-    let share = (speed.abs() / max.max(1.0)) as f32;
-    let name = l.name.to_ascii_lowercase();
-    let under = listening == Listening::BelowWater;
-    match l.kind {
-        LoopKind::Engine => {
-            let on = if name.contains("dieseluw") {
-                p.surfaced && under
-            } else if name.contains("diesel") {
-                p.surfaced && !under
-            } else if name.contains("electric") {
-                !p.surfaced
-            } else {
-                true
-            };
-            if !on || rpm <= 0.0 {
-                return (0.0, 1.0);
-            }
-            let (pitch, vol) = sound_map::engine_curve(rpm);
-            (vol, pitch)
-        }
-        LoopKind::Propeller => (sound_map::speed_volume(share), 0.85 + 0.3 * share),
-        LoopKind::Wake if p.surfaced => (sound_map::speed_volume(share), 1.0),
-        LoopKind::Wake => (0.0, 1.0),
-        LoopKind::Other if name.contains("wavelap") && p.surfaced => {
-            (0.3 + 0.7 * (wind / 15.0).clamp(0.0, 1.0) as f32, 1.0)
-        }
-        LoopKind::Other => (0.0, 1.0),
-    }
+    sound_map::OwnBoat::of(p, speed).mix(l.own, listening)
 }
 
 /// Volume and pitch factors of another unit's loops by its speed.
@@ -1457,6 +1504,7 @@ mod tests {
         Loop {
             name: name.into(),
             kind: LoopKind::of(name),
+            own: sound_map::OwnLoop::of(name),
             gains: ChannelGains::default(),
             table_gain: 1.0,
             table_pitch: 1.0,
@@ -1522,25 +1570,40 @@ mod tests {
 
     #[test]
     fn own_boat_engines_follow_the_state() {
+        // A stock VIIC-like boat on the diesels at Full (0.80 of 480 rpm), surfaced.
         let mut p = opensh_sim::snapshot::PlayerView {
             telegraph: opensh_sim::EngineOrder::Full,
             max_speed_surfaced: 8.0,
             max_speed_submerged: 4.0,
+            on_diesels: true,
+            shaft_share: 0.8,
+            rated_rpm: 480.0,
+            keel_depth: 4.8,
+            hull_under_depth: 10.5,
+            depths: opensh_sim::physics::Depths {
+                keel: 4.8,
+                ..p_depths()
+            },
             ..Default::default()
         };
         let diesel = lp("Submarine.UB9.Engine.DieselEx");
         let electric = lp("Submarine.UB9.Engine.ElectricEx");
         let wake = lp("Submarine.Shipwake");
         let above = Listening::AboveWater;
-        assert!(own_loop(&diesel, Some(&p), 6.0, above, 5.0).0 > 0.5);
-        assert_eq!(own_loop(&electric, Some(&p), 6.0, above, 5.0).0, 0.0);
-        assert!(own_loop(&wake, Some(&p), 6.0, above, 5.0).0 > 0.5);
+        assert!(own_loop(&diesel, Some(&p), 6.0, above).0 > 0.5);
+        assert_eq!(own_loop(&electric, Some(&p), 6.0, above).0, 0.0);
+        assert!(own_loop(&wake, Some(&p), 6.0, above).0 > 0.5);
+        // Submerged on the motors (the simulation's switch), heard inside.
         p.surfaced = false;
-        assert_eq!(own_loop(&diesel, Some(&p), 3.0, above, 5.0).0, 0.0);
-        assert!(own_loop(&electric, Some(&p), 3.0, above, 5.0).0 > 0.5);
-        assert_eq!(own_loop(&wake, Some(&p), 3.0, above, 5.0).0, 0.0);
-        p.telegraph = opensh_sim::EngineOrder::Stop;
-        assert_eq!(own_loop(&electric, Some(&p), 0.0, above, 5.0).0, 0.0);
+        p.on_diesels = false;
+        p.rated_rpm = 290.0;
+        p.keel_depth = 40.0;
+        let inside = Listening::Interior;
+        assert_eq!(own_loop(&diesel, Some(&p), 3.0, inside).0, 0.0);
+        assert!(own_loop(&electric, Some(&p), 3.0, inside).0 > 0.5);
+        assert_eq!(own_loop(&wake, Some(&p), 3.0, inside).0, 0.0);
+        p.shaft_share = 0.0;
+        assert_eq!(own_loop(&electric, Some(&p), 0.0, inside).0, 0.0);
         // Faster ships: higher engine pitch, louder propellers.
         let engine = lp("Ship.Cargo.Engine");
         let prop = lp("Ship.Cargo.Propeller");
@@ -1548,6 +1611,10 @@ mod tests {
         let fast = unit_loop(&engine, UnitKind::Ship, 8.0, 0.8, false);
         assert!(fast.1 > slow.1);
         assert_eq!(unit_loop(&prop, UnitKind::Ship, 0.0, 0.8, false).0, 0.0);
+    }
+
+    fn p_depths() -> opensh_sim::physics::Depths {
+        opensh_sim::snapshot::PlayerView::default().depths
     }
 
     #[test]

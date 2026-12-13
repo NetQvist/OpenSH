@@ -3,21 +3,27 @@
 //! This is the single place where the original's conventions are converted to the engine's
 //! (ADR 0011): coordinate frame and units ([`frame`]), meshes with normals and UV sets
 //! ([`model`]), texture lookup and decoding ([`textures`]), unit assembly with mounted
-//! equipment ([`unit`]), submarine interiors ([`interior`]), crew figures ([`crew`]), and keyframe animation clips and poses ([`anim`]). Output types are engine-neutral; the renderer consumes them through
+//! equipment ([`unit`]), submarine interiors ([`interior`]), crew figures ([`crew`]), control surfaces and their hinges ([`surfaces`]), and keyframe animation clips and poses ([`anim`]). Output types are engine-neutral; the renderer consumes them through
 //! its own scene description.
 
 pub mod anim;
 pub mod crew;
+pub mod doors;
 pub mod frame;
 pub mod interior;
 pub mod lru;
 pub mod masts;
 pub mod model;
+pub mod surfaces;
 pub mod textures;
 pub mod unit;
 
 pub use anim::{Clip, ClipBinding, Pose};
 pub use crew::{CrewFigure, CrewKit, CrewLook, CrewSet, CrewSocket, FigureModel, Station};
+pub use doors::{
+    DoorLeaf, DoorPart, TorpedoSystem, TubeDoor, TubeDoorNames, door_part_of_name, torpedo_system,
+    tube_doors,
+};
 pub use interior::{
     Dial, DialMotion, DialRole, Eye, HullAttitude, Interior, InteriorPose, InteriorState, Room,
 };
@@ -25,6 +31,7 @@ pub use model::{
     AlphaMode, AssetCache, Extensible, Funnel, MaterialAsset, MeshAsset, Model, ModelBuilder,
     ModelNode, MountPoint, Part, Submesh, Turret,
 };
+pub use surfaces::{ControlSurface, SurfaceKind, SurfaceNames, control_surfaces, surface_names};
 pub use textures::{TextureAsset, TextureLibrary};
 pub use unit::{UnitOptions, load_unit};
 

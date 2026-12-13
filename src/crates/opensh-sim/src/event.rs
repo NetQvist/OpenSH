@@ -128,6 +128,14 @@ pub enum SimEventKind {
         /// Decoys left.
         left: u32,
     },
+    /// An order the crew cannot carry out was dropped (an officer off his post, a gun not
+    /// crewed; `crew::posts`).
+    OrderRefused {
+        /// The boat.
+        unit: UnitId,
+        /// Why.
+        reason: crate::crew::CrewRefusal,
+    },
     /// A decoy launch was refused ("Decoys not available!").
     DecoyRefused {
         /// The boat.
@@ -381,6 +389,24 @@ pub enum SimEventKind {
         /// Where (mission frame).
         position: DVec3,
     },
+    /// A land site (`land`) fired a round at a boat.
+    LandGunFired {
+        /// Index of the site in `LandState::sites`.
+        site: u32,
+        /// Where the guns are (mission frame).
+        position: DVec3,
+        /// The boat fired at.
+        target: UnitId,
+    },
+    /// A land site's round struck a boat (the hull damage follows).
+    LandShellHit {
+        /// Index of the site.
+        site: u32,
+        /// The boat hit.
+        target: UnitId,
+        /// Where.
+        position: DVec3,
+    },
     /// A round missed: a splash on the water (`air` false) or a burst in the air.
     ShellBurst {
         /// Where.
@@ -395,6 +421,16 @@ pub enum SimEventKind {
         unit: UnitId,
         /// Delay of the dive (s).
         seconds: f64,
+    },
+    /// A dive was refused: torpedoes are coming in from the deck containers
+    /// (`Tuning::dive_waits_for_transfer`, the packs); the order is dropped.
+    DiveRefused {
+        /// The boat.
+        unit: UnitId,
+        /// Seconds until the transfer is done.
+        seconds: f64,
+        /// The refused order was a crash dive.
+        crash: bool,
     },
     /// A fire started on a unit (`fire`).
     FireStarted {
@@ -513,6 +549,38 @@ pub enum SimEventKind {
         speed: f64,
         /// The contact did damage (a `Damaged` event of the same tick follows).
         damaged: bool,
+    },
+    /// A boat touched a moored or ground mine (`hazards`): an `Explosion` at the same
+    /// point in the same tick does the damage.
+    MineDetonated {
+        /// The boat that touched it.
+        unit: UnitId,
+        /// Where (mission frame).
+        position: DVec3,
+    },
+    /// A submerged boat ran into an anti-submarine net (`hazards`): it is stopped and,
+    /// past a touch, damaged. Once per contact.
+    NetContact {
+        /// The boat.
+        unit: UnitId,
+        /// Where its hull met the net (mission frame).
+        position: DVec3,
+        /// Closing speed into the net (m/s).
+        speed: f64,
+    },
+    /// A sunk ship's crew took to the boats (`hazards::survivors`): lifeboats and men in
+    /// the water near the wreck.
+    SurvivorsLaunched {
+        /// The ship.
+        ship: UnitId,
+        /// Where (mission frame, sea level).
+        position: DVec3,
+        /// Lifeboats put out.
+        lifeboats: u32,
+        /// Men in the water.
+        swimmers: u32,
+        /// The player's boat held a visual contact on the ship.
+        seen: bool,
     },
     /// A mission message reached the player (`mission::script`: a message event).
     MissionMessage {

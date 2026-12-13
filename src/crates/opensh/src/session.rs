@@ -270,6 +270,8 @@ impl Session {
     /// A session from a scenario.
     pub fn new(scenario: Scenario) -> Result<Self> {
         let info = MissionInfo::of(&scenario)?;
+        let mut effects = EffectsTracker::default();
+        effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
         Ok(Self {
             state: scenario.state,
             info,
@@ -278,7 +280,7 @@ impl Session {
             events: Vec::new(),
             weather: scenario.weather,
             attack: AttackUi::default(),
-            effects: EffectsTracker::default(),
+            effects,
             combat: CombatTracker::default(),
             ships: SinkTracker::default(),
             patrol: None,
@@ -375,6 +377,9 @@ impl Session {
             step(&mut self.state, &orders, &mut tick_events);
             if let Some(p) = self.patrol.as_mut() {
                 p.after_tick(&mut self.state);
+                for line in p.take_news() {
+                    self.log.push(self.state.tick, line);
+                }
             }
             // Orders are echoed and arrivals noticed from snapshots: after every order and
             // once per second.
@@ -445,6 +450,9 @@ impl Session {
                     if let Some(text) = out.message {
                         self.log.push(snap.tick, text);
                     }
+                    for text in out.more {
+                        self.log.push(snap.tick, text);
+                    }
                     out.commands
                 }
                 Action::Gun(g) => {
@@ -452,7 +460,7 @@ impl Session {
                     let c = crate::guns_ui::command(g, &stations, &snap, view_bearing);
                     match &c {
                         Some(cmd) => {
-                            if let Some(r) = crate::guns_ui::reply(cmd) {
+                            if let Some(r) = crate::guns_ui::reply(cmd, &stations) {
                                 self.log.report(snap.tick, r);
                             }
                         }
@@ -535,6 +543,16 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
             u.speed * MS_TO_KNOTS,
             -u.position.y,
             u.integrity
+        );
+    }
+    let h = &snap.hazards;
+    if !(h.mines.is_empty() && h.nets.is_empty() && h.survivors.is_empty()) {
+        let _ = writeln!(
+            out,
+            "hazards mines_in_view={} net_panels_in_view={} survivors={}",
+            h.mines.len(),
+            h.nets.len(),
+            h.survivors.len()
         );
     }
     if let Some(p) = &snap.player {

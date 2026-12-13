@@ -134,6 +134,13 @@ The head file's `FacialExpression` controller names the expression clips and the
 (`LowTime`, `HighTime` between blinks, `SpeedDown`, `StayDown`, `SpeedUp`; stock 0.5, 6, 0.08,
 0.04, 0.08 s) and `LipsSync` the speech sets (`MorphSetNames`). Same in OAE and GWX.
 
+### Tracks on nodes (Confirmed for the tube doors, 2026-12-13)
+Some transform tracks (kind 4) target a scene node directly and no `AnimationObject` binds
+them: their position and rotation key tracks (kinds 1 and 2) target the transform track as
+usual. The boats' torpedo-tube doors move this way ([dat.md](dat.md), "Torpedo-tube
+doors"); the clip is the tracks' own time span (5.0 s on every boat). These are among the
+"not referenced by any binding" tracks of the reader check below.
+
 ## Controller classes in `.anm`
 
 The only named class in `.anm` is `AnimationObject` (stock 403 bodies, OAE 537, GWX 455; type-10 target 0); the track controllers have an empty class name and subtypes 1, 2, 4, 5 (stock 999/999/999/403). None of these bodies is a property tree (0 of 3803 stock `.anm` bodies), so the grammar and schemas in [controllers.md](controllers.md) do not apply; `AnimationObject` also occurs in `.dat` (stock 24). The other non-tree bodies, `LipsSyncMng` (lip-sync keys, layout in controllers.md) and `StateMachineClass`, occur only in `.dat`/`.sim`.
@@ -184,6 +191,9 @@ Fewer node/morph tracks than track controllers (stock 1508 transform, 486 morph)
 `AnimationObject`; the rest are not referenced by any binding (not investigated further). All
 samples are finite; at time 0 every bound unit clip reproduces the rest pose except 2 GWX bindings
 (one submarine's deck-gun clips). One interior `.dat` file in OAE and in GWX is empty and does not parse.
+
+`opensh_assets::anim::node_tracks_from_scene` reads such tracks (named after their node);
+the tube doors' check is `real_doors` (every tube of every boat in the three sets).
 
 ## Open questions
 - Flag bits in the kind word; whether `qr` (the parent pivot angles) precede or follow `T(q)`.

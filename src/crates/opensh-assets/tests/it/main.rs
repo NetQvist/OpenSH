@@ -6,6 +6,8 @@
 mod real_anim;
 mod real_assets;
 mod real_crew;
+mod real_doors;
 mod real_interior;
+mod real_surfaces;
 mod real_units;
 mod real_waterline;

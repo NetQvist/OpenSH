@@ -208,7 +208,9 @@ camera following a torpedo (`documentation/game.md`, "Event camera"). Code:
   ignored). Cheaper than the main frame: no sun shadows (0 cascades), no bloom, no
   exposure metering — it is tonemapped with the main view's auto-exposure state (manual
   exposure when the world is given, as the main view's is then the room's), no overlay or
-  interface. MSAA is the renderer's (the pipelines are shared).
+  interface. MSAA is the renderer's (the pipelines are shared). Its picture format
+  needs a tonemap pipeline variant of its own; `prepare_secondary_view()` makes it ahead
+  (the game calls it behind the loading screen), so the first view builds no pipeline.
 - **Frame.** The passes share their per-frame buffers (frame uniforms, ocean and wake
   uniforms, particles, tonemap uniforms) with the main frame, so the secondary frame is
   recorded by `encode_frame` with its own targets into its own command buffer and
@@ -560,7 +562,15 @@ renderer.set_effects(Some(&EffectsFrame {
   widening with age and fading from its oldest end: brightness `e^(−a/25 s)`, smoothly to
   zero between 58 and 90 s, points older than 90 s dropped (`BUBBLE_LIFETIME`,
   `BUBBLE_DECAY`, *open values*; were 180 s and 45 s: the track stood for minutes in play);
-  1 = steam G7a, ≈ 0.05 = electric G7e, `notes/history/torpedoes.md`).
+  the game gives every torpedo 0.2 (the data's bubble emitter is the same for all types),
+  plus `strip: Option<WakeStrip { half_width, time }>`: the thin white surface strip of a
+  steam torpedo, from its model's wake strip in the data (stock 5 s, OAE 7 s, GWX 30 s,
+  half width 0.15 m; electric types have none, `notes/content/weapon-models.md`). The strip
+  is packed as its own wake entry (kind 3) along the young part of the same curve, half
+  width constant, intensity `laid·(1 − a/time)^1.3` (`laid` fading in between 0.2 and 5 m/s,
+  the data's `GlobalTransparency` read as m/s, so a spent, stopped torpedo lays none); the
+  shader widens a line thinner than 0.6 pixel footprints to that and dims it by as much
+  (no flicker, no gaps).
   `heading` is compass radians (0 = −Z = north, ADR 0014). `trail` = recent hull-centre
   positions with ages, newest first (empty: a straight track along the heading; for
   `Bubbles` none: a torpedo's track starts at its launch). A spent torpedo's trail is given
@@ -581,7 +591,7 @@ continuous sources number their puffs by emission slot `⌊time / interval⌋ �
 keeps its randomness for its life. Same input → same bytes, after any history and on a
 fresh renderer (`gpu_effects_deterministic_without_history`).
 
-**Wakes** (ocean pass; drawn only with a sea; at most 32 wakes, 512 trail points, nearest
+**Wakes** (ocean pass; drawn only with a sea; at most 32 wakes, 1024 trail points (64 a wake), nearest
 first; positions relative to the camera, exact far from the origin). The look follows the
 original's wakes at 5, 11 and 15 kn and its warships' (observed by an agent playing the original stock game (2026-12-12), `notes/observed/wake.md`) and the
 data's wake strips (`notes/formats/val.md`, `ShipWake`); the numbers are ours where the data
@@ -616,7 +626,11 @@ has none:
   white water hugging both sides, `min(beam, 9 m)·(0.45 + 0.4 x/L)·entry·(0.4 + 0.6
   opacity) + 0.3 m` wide outside the waterline half breadth (about half a beam each side
   amidships at standard speed, as observed in the same agent play; a fine entry over 0.15 L, narrower at the
-  stern; `entry = 0.25 + 0.75 smoothstep(0, 0.15 L, x)` keeps it narrow at the stem). The
+  stern; `entry = 0.25 + 0.75 smoothstep(0, 0.15 L, x)` keeps it narrow at the stem). At
+  flank (`flank = smoothstep(1.1, 1.25, opacity)`) the band is a collar round the whole
+  outline from the stem, about the same width along the hull (entry from 0.7 over 0.06 L,
+  `0.45 + 0.15 x/L`), hardly broken and drawn as soft foam (the owner's screenshots of the
+  original at flank, 2026-12-13). The
   band is foam from the centre line out (the hull hides the inside), so no strip of open
   water opens between hull and foam whatever the model's exact waterline: a solid white rim
   over the inner 30 %, then broken into patches and lace by the foam pattern and
@@ -628,29 +642,80 @@ has none:
   scattering layer lit through the bright water round it); fully shadowed, the hull's
   shadow read as a band of dark water between hull and foam (observed in the same agent play: the foam along the
   hull stays white).
-- *Trail*: a polyline of stern positions (the given track shifted by half a length) with,
-  per point, age `a`, distance and the speed the hull had there (from the track: distance
-  over time between points, so after a speed change the stern shows the speed of the last
-  stretch and the older trail keeps the old look; a straight track uses the current speed).
-  A surface hull's white strip lasts `T = 30 s·(L/67 m)^1.3` (15–180 s; through the data's
-  strip times 30 s for the 67 m boat, 60 s for a 115 m destroyer, 120 s for a 190 m
-  battleship), so its length is speed × T: about one hull length at 5 kn, three at 15 kn.
-  Half width `0.5 beam + min(beam, 9 m)·(0.75 + 0.6 (1 − e^(−a/0.3T)))` (as wide as the band
-  round the hull at the stern, then spreading like the data's strip texture, which is full
-  width from a third of its length); history samples not astern of the hull's centre now
-  (a frame between two simulation steps given the newer position) are skipped, so the strip
-  never starts beside the hull or ahead of the bow (`trail_never_starts_ahead_of_the_stern`); a band with soft edges (`1 − smoothstep(0.3, 1.2, r)`
-  of the relative distance `r`), a thinner middle (× 0.75 on the centre line, the rims of
-  hull foam brighter), edges and density broken by the streak noise and the patches;
-  foam `0.8·intensity·(0.35 + 0.9 lace)` (lace from the foam pattern, streaks and patches); intensity
-  `opacity·(max(1 − a/T, 0)^1.3 + 0.07 e^(−a/1.5T))`: white, fading and breaking into lace
-  towards the end, then only a faint aerated, smoother band (sub-grid ripple variance ×
-  (1 − 0.6 slick), so the sun glitter shows it) until `4T`. Submerged hulls keep the older
-  model: a pale turquoise aerated band (albedo (0.025, 0.075, 0.08)) for minutes, white only
-  where strong. Edges and foam are broken up by a world-anchored foam pattern (procedural
-  bubble cells and streaks, tiling ≈ 9 m with the smallest wave patch; replaced by the data's
-  foam frame with `set_wake_foam_texture`, which the viewer does with the first frame the
-  unit's wake strip names) and by large ≈ 25 m patches. Foam is lit like the whitecaps.
+- *Trail*: a smooth curve through the stern's positions (the given track shifted by half a
+  length; see *Trail curve* below) with, per point, age `a`, distance and the speed the hull
+  had there (from the track: distance over time between points, so after a speed change the
+  stern shows the speed of the last stretch and the older trail keeps the old look; a
+  straight track uses the current speed). The trail is laid where the stern was and stays
+  there on the sea: in a turn it leaves the stern at an angle and runs off in an arc, after
+  the rudder is reversed it is a hook, and the old arcs lie beside it as broad pale bands
+  (observed by an agent playing the original stock game (2026-12-13), `wake.md`, "Hard
+  turns at flank"). A surface hull's white strip lasts `T = 30 s·(L/67 m)^1.3` (15–180 s;
+  through the data's strip times 30 s for the 67 m boat, 60 s for a 115 m destroyer, 120 s
+  for a 190 m battleship), so its length is speed × T: about one hull length at 5 kn, three
+  at 15 kn. Half width `0.5 beam + min(beam, 9 m)·(0.25 + 0.35 (1 − e^(−a/0.5T)) + 0.6
+  max(a/T − 1, 0)) + w_sweep` (about one and a half beams at the stern, barely spreading
+  while white: observed at flank on a straight run, the trail is about the hull's beam; the
+  pale band spreading by 0.6 beam each side per strip time; `w_sweep` below);
+  history samples not astern of the hull's centre now (a frame between two simulation steps
+  given the newer position) are skipped, so the strip never starts beside the hull or ahead
+  of the bow (`trail_never_starts_ahead_of_the_stern`); a band with soft edges
+  (`1 − smoothstep(0.3, 1.2, r)` of the relative distance `r`), a thinner middle (× 0.75 on
+  the centre line, the rims of hull foam brighter), edges and density broken by the streak
+  noise and the patches; foam `0.85·intensity·mix(0.55 + 0.5 s, 0.45 + 0.65 s,
+  smoothstep(0.35, 0.8, intensity))` with `s` the streak noise stretched along the trail
+  (cells ≈ 16 m × 1.6 m), drawn as a soft sheet (`WakeSample::streaky`: cover = the foam
+  strength shaded by the pattern and patches, not the foam pattern's lace threshold:
+  observed, the trail is smooth and streaky, not patches of white); intensity
+  `opacity·max((1 − a/T)^2.5, 0.5·share(κ)·(1 − smoothstep(2T, 6T, a)))`: white and
+  brightest at the stern, most of the white gone by `T/2` (1.5–2 hull lengths at flank, the
+  owner's screenshots, 2026-12-13), then a pale band (sub-grid ripple variance × (1 − 0.6
+  slick), so the sun glitter shows it) that holds for about a minute and is gone by `6T`
+  (3 min for the boat; *our fit* to the observed old arcs). `share(κ) = 0.2 + 0.8
+  smoothstep(0.0008, 0.0033, κ)` of the path's curvature κ (rad/m, mean over a hull
+  length): a turn's band is broad and plain, a straight run's faint (*guess*). No round
+  cap past the strip's first and last points: beyond them it ends within a third of its
+  half width (a distance to a polyline is a capsule there). Submerged hulls keep the older model: a pale turquoise aerated band (albedo (0.025,
+  0.075, 0.08)) for minutes, white only where strong. Edges and foam are broken up by a
+  world-anchored foam pattern (procedural bubble cells and streaks, tiling ≈ 9 m with the
+  smallest wave patch; replaced by the data's foam frame with `set_wake_foam_texture`, which
+  the viewer does with the first frame the unit's wake strip names) and by large ≈ 25 m
+  patches. Foam is lit like the whitecaps.
+- *Trail curve* (`wake::curve_trail`, every wake kind: ships, the boat, submerged hulls,
+  torpedo tracks). The game samples each unit's position every 5 s of simulation time and,
+  while it turns, whenever its heading has changed by 6° (at most every 0.25 s;
+  `opensh::effects`, `TRAIL_TURN_STEP`), so a hard-over boat gets a sample every 2 s and a
+  torpedo's gyro turn one every 6° of its arc; up to 128 samples a unit reach the renderer.
+  1. *Spline*: a cubic Hermite curve through the stern points `P_i` with Bessel tangents
+     `m_i = normalize((d_i·c_(i−1) + d_(i−1)·c_i) / (d_(i−1) + d_i))` (`c` the unit chords,
+     `d` their lengths: the slope of the parabola through three points parameterised by
+     chord length, so the nearer neighbour counts more), the end tangents reflected about the
+     end chord, `P(t) = h00 P_i + h10 ℓ m_i + h01 P_(i+1) + h11 ℓ m_(i+1)` with `ℓ` the
+     chord; densified to about 1 m. Where a sparse straight run meets a densely sampled turn
+     the straight stays straight (a Catmull–Rom spline, even centripetal, bulged it by
+     1.4 m at a torpedo's gyro turn) and a circle sampled every 35 m stays within 0.3 m of
+     it (`a_circular_stern_path_gives_a_round_arc`, `a_torpedo_gyro_turn_keeps_its_short_arc`).
+  2. *Sweep*: with `κ₁`, `κ₂` the mean curvatures (turning over arc length) over half a hull
+     length before and after a point, `x = |κ₁ − κ₂|·L/2`, `sin β = x/√(1 + x²)`: where the
+     turn changes the after body swings across its own path (the yaw rate the stern has to
+     catch up, `Δω·(L/2)/U`); in a steady turn or straight it follows the path. The band
+     there is wider by `w_sweep = 0.5·(0.5 L)·sin β` (the after body, half the length,
+     swept sideways; none for torpedoes): most where the rudder is reversed (`κ₁ = −κ₂`),
+     the broad smeared patch behind the stern observed (`reversing_the_rudder_lays_a_hook`).
+  3. *Resampling*: by arc length, a point every `step` metres or every 6° of turning
+     (`MAX_STEP_TURN`), whichever comes first, `step = max(length/63, length/16)`, both
+     grown ×1.3 until the points fit the 64 of a wake: the same curve for fast and slow,
+     long and short trails, an arc kept round, a straight trail in about 17 points. Age,
+     speed and distance are carried along.
+  4. *Drawing*: the shader takes the distance to the nearest segment of the polyline
+     (equivalent to a triangle strip with round joins, and it cannot fold on the inside of a
+     tight curl, where a strip's inner edge would cross itself) and the half width and
+     intensity interpolated along it. The streaks follow the curve: per point a world-fixed
+     coordinate along the trail, `u = (t_laid mod 3600 s)·U` (`t_laid` = time − age, `U` the
+     speed there; `WakeUniforms::along`), interpolated on the nearest segment, and the signed
+     distance across it give the streak noise's (along, across) frame, so the streaks run
+     along an arc and stay with the water as the hull runs on (laid along the hull's heading,
+     they ran across an arc and swam as the hull turned).
 - *Hull wash* (particles, `wake::wash`; with `particles` and `wakes` on and a sea; the 8
   nearest surface hulls within 1.5 km faster than 1 m/s): white water heaped against both
   sides, rising with speed to `H = 1.2 U²/2g` (the flow's stagnation height plus spray;
@@ -671,7 +736,14 @@ has none:
   (`wash_hugs_the_hull_and_stays_behind_the_stem`), moving aft with the water for `1.6 L/U` (fading out
   `1.0 … 1.6 L` behind the stem, so the white water runs on into the trail) and sitting
   on the sea surface at their position (`ocean.surface_height`), plus a little spray at the
-  stem. So a low casing goes awash from about standard speed and a high freeboard does not
+  stem. *Bow bursts* (`wake::bow_bursts`): when the bow drives into a crest a cloud of
+  clumpy white spray is thrown up 2–4 m around the stem, wider than the hull, left behind
+  as the hull runs on and gone in 2 s (the data's bow spray generators: `Life` 2 s, emitting
+  only within a height window of the sea, `FastGenHeightControl`; the owner's screenshots,
+  2026-12-13). Each puff is gated by the sea's rise, now, where the stem was when it was
+  thrown, above the hull's mean waterline (the sea at −L/4, 0, L/4): `smoothstep(0.25,
+  0.7 m)` × `smoothstep(2, 7 m/s, U)` (*guess*; in an 8 m/s wind at flank about one moment
+  in four), opacity 0.65 × gate, 40/s. So a low casing goes awash from about standard speed and a high freeboard does not
   (observed by an agent playing the original stock game (2026-12-12), `wake.md`: the boat's deck dry at 5 kn, awash at 11 kn, in white water at 15 kn).
   **The wash stays put in the world while the hull slides through it**, straight or
   turning, at any speed: the slot clock is fixed (as fine as a hull at 12 m/s needs,
@@ -807,8 +879,8 @@ orange fireball and black smoke, plumes drifting downwind and reddened at a low 
 **Suggested game mapping** (`opensh` crate, not done here): per `UnitView` of kind `Ship` →
 `Wake { kind: Hull, heading, speed, beam/length from the unit's class or model bounds }`;
 the player's or an AI `Submarine` → `Hull` when surfaced, else `Submerged { depth: keel
-depth }`; `Torpedo` → `Bubbles { visibility: 1.0 }` for steam types, `0.05` for electric
-ones. Trails from a per-unit ring buffer of positions sampled every ≈ 5 s (ages from sim
+depth }`; `Torpedo` → `Bubbles { visibility: 0.2, strip }` with the class's surface strip
+from the data (`EffectsTracker::set_torpedo_classes`, steam types only). Trails from a per-unit ring buffer of positions sampled every ≈ 5 s (ages from sim
 time); a stopped unit or one no longer reported frees its trail; a spent torpedo's
 (hit, ran out, sank) is kept as a `Bubbles` wake with speed 0 at its end point, fading,
 and freed `TORPEDO_TRAIL_LIFETIME` (90 s, *open value*) after the end
@@ -948,8 +1020,13 @@ renderer.set_screws(Some(&ScrewsFrame {
   `0.35 ω` relaxing over 1 s), pushed aft by the wash (speed `1 + 0.3 v_tip`, at most 7 m/s,
   relaxing over 1.5 s), rising 0.25 m/s, clipped at the surface, 3.5 to 6.5 s life, bigger
   and brighter while young (the cloud at the tips); 12/s milky haze puffs; with churn over
-  0.03, spray (14/s) thrown above the sea and a `Boil` patch stretched aft by the ship's
-  speed (so the hull wake's own foam takes over behind it).
+  0.03, spray (14/s) thrown above the sea and a `ScrewWash` patch: a narrow filled ellipse
+  of churned water (half length `2.2 r + 0.5 v`, half width `1.5 r`) stretched aft by the
+  ship's speed, ragged at its edge, little pale water round it (so the hull wake's own foam
+  takes over behind it). It once used the sinking ships' `Boil` disc (radius the half
+  length, a ring of foam and a pale haze out to about 9 ring widths): a pale cap with a
+  darker smooth middle, wider than the foam band, round the stern (seen by the owner,
+  2026-12-13).
 - Stateless like the other effect sets: closed form in age and seeded random numbers, same
   input, same bytes (`gpu_screws_deterministic_without_history`); `set_screws(None)`, an
   empty frame, a stopped screw or `EffectsSettings::OFF` leave frames byte-identical
@@ -1142,6 +1219,12 @@ own fire texture, smoke shadows, hull damage decals and holes, the camera follow
 sinking ship under water (visibility under water is short; a sunk hull fades within about
 40 m), and the debris library's pieces sorted by ship type.
 
+**Hazards and survivors.** Mines, net panels, lifeboats and men in the water are ordinary
+scene instances (no renderer code of their own): the game uploads the data's models once
+and adds an instance per object each frame (`game.md`, "Hazards"); survivors take the
+ocean's height at their point (the game's `SeaGrids`), mines and nets are posed as the simulation
+places them (a net panel turned so its model +X runs along the net's line).
+
 ## Gun mounts
 
 The deck guns and flak of the boats and the ships' guns train and elevate (game side,
@@ -1182,8 +1265,9 @@ towers also the rotating sleeve and the pennant line).
 
 - **Source**: `UnitView::periscopes` (every unit; the raised share 0..1 of each mast,
   `sensors::periscope::Mast::extension`), the same share the periscope view and the sensors
-  use, moved by the simulation over the mast's `ext_time` (stock 10 s; GWX attack 16.7 s,
-  observation 8.3 s on the VIIC/II). A periscope can stop part way (`periscope stop`). AI
+  use, moved by the simulation over the mast's `ext_time` sped up to the observed rate
+  (`MastSpec::full_time`: stock 7.7 s; GWX attack 12.8 s, observation 6.4 s on the VIIC/II;
+  `simulation.md` Periscopes). A periscope can stop part way (`periscope stop`). AI
   boats' masts move too.
 - **Pose**: the model's rest pose is the housed mast (in all three data sets the head sits at
   the top of the tower's standard, at most 0.6 m above the rest of the tower; `real_masts`,
@@ -1211,6 +1295,129 @@ towers also the rotating sleeve and the pennant line).
   the VII/IX snorkels mount as `SNK` equipment, which OpenSH does not draw, and the
   simulation has no snorkel mast height) and the radar and aerial masts (`obj_Extensible`
   `type` 3 with `max_height` 0: they do not rise).
+
+## Periscope eyepiece
+
+What the periscope stations show besides the 3D view while the scope rises and goes down
+(observed by an agent playing the original stock game, 2026-12-13,
+`notes/observed/periscope-raise.md`; game side `opensh/src/eyepiece.rs`, the page's parts in
+`opensh-ui` `hud::scope`, `ui.md`):
+
+- **Under water**: the camera at the drawn head ("Periscope masts") shows the water volume
+  ("Under water"): the surface as a band above, the own bow standing up into the view below
+  the centre (the casing seen from the head). On top, under the page, about ten small
+  bubbles rise through the lens (0.06–0.14 of the lens a second, a little wobble, radius
+  0.3–0.9 % of the lens, a pale rim with a highlight) while the head is less than 4 m under
+  (`BUBBLE_DEPTH`, *ours*; observed only near the surface).
+- **Breaking the surface**: the camera passes the waterline (the split view of "Under
+  water"); then, for `WET_SECONDS` (1 s, observed: the waterline over the lens settled and
+  cleared over about a second), the lens is milky (a pale veil fading out), runnels of water
+  slide down it and a wavy white front runs from the upper third to the bottom, all fading
+  out. The time since the head came out is tracked per frame (`Eyepiece::observe`); a still
+  of a rising scope (headless) takes it from the head's height over its climb rate.
+- **Black and back**: the page's cover slides over the view (`ui.md`, the cover): black
+  below 0.3 m of raised travel, open from 0.8 m (`COVER_SHUT`, `COVER_CLEAR`, fitted), so the
+  view glows in from the top when raised and darkens from the bottom up when lowered.
+- **Reticle**: the stock pages' engine-drawn cross-hair and rulers are drawn over all of it,
+  the cover included (`ui.md`).
+- The effects are UI commands of `GameHud::present` inside the optic's opening (under the
+  circle mask and the page), three procedural textures made once (bubble, runnels, front).
+- **Still sequence** (`tools/local/game/scope/raise/`, a local helper renders the attack
+  periscope headless every 0.2 s while raising 4 s and lowering 5 s as observed, stock VIIC
+  settled 150 s at periscope depth, calm): black to 0.6 s (observed 0.4 s), the glow from the
+  top at 0.8 s, under water with the bow and bubbles from 1.0 s, the surface broken at 3.4 s
+  (observed 2.4 s: our boat settles at about 12 m on the gauge against the observed 11.3, so
+  the head has about 0.65 m more to rise), the lens clearing to 4.4 s; lowered from 2.6 m,
+  under water from 0.8 s (observed 1.4 s, the same depth difference), darkening from the
+  bottom at 3.2 s, black from 3.4 s (observed 2.8–3.2 s and 3.4 s). Differences left: our
+  water is darker and bluer than the original's green-blue, the own bow is lit pale grey
+  where the original's is a dark shape, the sky at the crossing is overexposed white, and
+  the reticle's `10` labels and bearing strip keep the layout's green where the original's
+  are dark.
+
+## Control surfaces
+
+Rudders and diving planes turn on the model with the simulation (game side,
+`opensh/src/world/surfaces.rs`; data: `notes/formats/dat.md`, "Control surfaces").
+`opensh_assets::surfaces` finds each model's surfaces (the unit `.sim`'s `Rudders`,
+`Front_diveplane` and `Rear_diveplane` node lists; a kind the `.sim` lists none of by node
+name) and their hinges (`ControlSurface::{hinge, axis}`: model Y for a rudder, X for a
+plane, through the node origin on the surface's forward half, else a quarter chord aft of
+the leading edge). `SurfaceRig::of` takes each surface's node subtree with its scene
+instances.
+
+- **Source**: `UnitView::rudder` (every ship and boat: the rudder's actual angle,
+  `physics::Helm::rudder`, + = starboard), `UnitView::planes` (`[bow, stern]`, + = rise;
+  `PhysicsState::planes`). The simulation already moves them at its rates, so the
+  renderer does not smooth them. A surface whose system the damage model destroyed stays
+  where the simulation holds it (the rudder stops with no rate; the planes as the dive
+  model keeps them).
+- **Pose**: `World::draw_list` turns the instances about the hinge, `hinge · R(axis, a) ·
+  hinge⁻¹` (the per-node path of the propellers, guns and masts): a rudder at + swings its
+  trailing edge to starboard, bow planes at + put their leading edge up, stern planes at +
+  their trailing edge up. A ship broken in two keeps them at rest.
+- **Checked**: headless stills of the stock VIIC and the OAE XXI at full port, centre and
+  full starboard, seen from below against the surface (the trailing edges swing to
+  starboard at a starboard rudder), and a VIIC hard dive from the side (the dive model's
+  −30° planes).
+- **Not yet**: the bow planes' fold (`UnitView::bow_planes_out`): the VII, IX and II bow
+  planes are one node across both sides with no fold hinge in the data; only the XXI's are
+  split per side. Boats without plane nodes (two midget boats, the XXIII, one coastal boat
+  and one model with a rudder only) show none; two midget boats' rudder nodes have no
+  geometry.
+
+## Torpedo-tube doors
+
+Each tube's outer shutter and cap open and shut on the model with the simulation (game side,
+`opensh/src/world/doors.rs`; data: `notes/formats/dat.md`, "Torpedo-tube doors").
+`opensh_assets::doors::tube_doors` finds each tube's two door nodes (the unit `.sim`'s
+`wpn_SubTorpedoSys.Tubes[]` names) and their keyframe tracks
+(`anim::node_tracks_from_scene`), the tube's mouth (the cap's middle) and axis (−Z bow, +Z
+stern). `DoorRig::of` takes each door's node subtree with its scene instances.
+
+- **Source**: `UnitView::tube_doors` (tube order, 0 shut .. 1 open; `weapons::Launcher::doors`).
+- **Pose**: the open share is a time on the door's clip (`TubeDoor::time_at`: open × the
+  clip's 5 s), each leaf posed by its track relative to its first key
+  (`DoorLeaf::transform`: `parent · L(t) · L(0)⁻¹ · parent⁻¹`), so the data's shutter swings
+  first and the cap follows. Shut doors are drawn as modelled. A ship broken in two keeps
+  them as modelled.
+- **Checked**: `real_doors` (every tube of every boat of the three sets has both doors; the
+  shut pose is the rest pose, the open pose differs); headless stills of the stock VIIC's
+  bow beside and ahead, shut, open and a four-tube salvo open, and of the stern tube
+  (`tools/local/game/doors/`, local), against the owner's screenshots
+  (`notes/observed/torpedo-camera.md`, "The doors").
+
+## Torpedo launches
+
+A torpedo leaving its tube: a bright patch at the mouth, a puff growing into a burst of
+bubbles, the torpedo coming out slightly upward and a stream of bubbles from its tail back
+to the mouth (`opensh_render::launch`; observed: `notes/observed/torpedo-camera.md`,
+"Opening a tube and firing").
+
+```rust
+renderer.set_launches(Some(&LaunchFrame { launches: &[LaunchVisual {
+    mouth, direction, age, velocity, speed, length, surface, seed,
+}] }));
+```
+
+- **Game side** (`opensh/src/launch.rs`): `record` keeps each `TorpedoFired` event (the
+  effects tracker, for 9 s); `visuals` places each at its tube's mouth on the shooter's model
+  (`World::tube_mouth`) in the render frame, along the tube's axis raised by `LAUNCH_RISE`
+  (6°). The simulation launches the torpedo at once from the bow at its running speed;
+  `adjust_poses` draws it instead coming out of the mouth along the launch path
+  (`launch::travel`: still until 0.65 s, up to speed over 0.3 s) and blends it onto its
+  simulated track between 1.5 and 2.5 s. Only the picture moves.
+- **Particles** (no state; from the age): the patch (to 0.45 s), the burst (56 bubbles
+  born from 0.06 s, thrown 0.4–1.1 m out of the mouth with drag, then rising 0.3 m/s and
+  growing), the stream (45 bubbles a second from the torpedo's tail from 0.65 to 2.2 s,
+  left where the water was). Bubbles fade at the surface. Under the scaled particle
+  density; not indoors.
+- **Values**: every time, size and speed is *our fit* to the observed torpedo-camera
+  pictures (`documentation/open-values.md`). The data's eject particle generator
+  (`eject_effect`) is not read yet.
+- **Checked**: two unit tests (the patch grows into a burst, the stream follows; the
+  torpedo still in the tube until the delay) and a still every 0.25 s for 2 s from ahead of
+  and below the stock VIIC's bow (`tools/local/game/doors/launch_sheet.jpg`, local).
 
 ## Gunfire and air combat
 
@@ -1243,6 +1450,7 @@ renderer.set_combat(Some(&CombatFrame {
 | Propeller disc | 10 radial wedges (stretched, soft) making a translucent disc; the wedge width follows how face-on the disc is, so it thins to a line edge-on. |
 | Smoking aircraft | Puffs every 0.1 s placed where the aircraft was (`falling`: free fall, so the trail curves), grey when only smoking, black when `burning` or falling; flames and a flickering light when burning. |
 | Crash | Water column (about half the span high), a fireball and black smoke (library explosion at `(size/30)^3`), burning fuel on the water for 45 s (flames, a smoke column, a light, a brief blast light). 60 s. |
+| Searchlight | `CombatFrame::beams` (`SearchBeam`: lamp, direction, reach; the sim sweeps it, `simulation.md` "Searchlights"): a cold blue-white glare at the lamp (min. 3 px), 24 stretched glows along the beam widening with a 1.5° half-angle and fading as 1 / (1 + d / 300 m), ending on the sea (or at the reach), and a point light where it falls. At most the 16 nearest (`MAX_BEAMS`). *Guesses* all. |
 
 Additive API only: `EffectsFrame`, `ShipsFrame` and `FrameDesc` are unchanged. A frame with no
 combat, an empty one, `set_combat(None)` or `EffectsSettings::OFF` is byte-identical to a

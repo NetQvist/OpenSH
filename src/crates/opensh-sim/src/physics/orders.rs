@@ -44,24 +44,37 @@ pub const ACK_ENGINES: f64 = 2.7;
 /// game at 1×, default realism, Type VIIC, 2026-12-12 (`notes/observed/handling-response.md`):
 /// the order shows in the log at once. Was 2.7 s steering for the old depth, then 6.5 s.
 pub const ACK_DEPTH: f64 = 0.0;
-/// After a depth order the planes stay where they are this long before the planesmen
-/// steer for the new depth (s; under water the vents and the air answer at once, on the
-/// surface the dive waits with the planes).
+/// After a depth order given submerged the planes stay where they are this long before the
+/// planesmen steer for the new depth (s); then they turn at their own rates
+/// ([`super::dive::STERN_PLANE_RATE`], [`super::dive::BOW_PLANE_RATE`]). On the surface the
+/// vents open and the planes swing at once (the owner, 2026-12-13,
+/// `notes/observed/dive-sequence.md`); with the tower still out
+/// [`super::dive::TOWER_OUT_DELAY_SHARE`] of it.
 /// *Tuning* to the owner's runs on the stock game at 1×, default realism, Type VIIC,
 /// 2026-12-12 (`notes/observed/handling-response.md`): after "maintain depth" pressed at
 /// 42 m in a 1.2 m/s dive the boat goes on down for about 20 s and 17 m (15 m from 23 m,
-/// 9 m from 10 m), and after "dive" the depth barely changes for 10-15 s; with the
-/// planes' turn ([`super::vertical::PITCH_RATE`]) that is a dead time of about 7 s from
-/// the key. Was 6.5 s steering for the old depth (the agent's curves, `diving.md`).
+/// 9 m from 10 m), and after "dive" the depth barely changes for 10-15 s; and to the
+/// agent's dive from periscope depth (`diving.md`). Was 6.5 s steering for the old depth
+/// (the agent's curves, `diving.md`).
 pub const PLANES_DELAY: f64 = 7.2;
+/// The planes' delay after an order to surface given submerged (s). *Tuning* to the
+/// owner's run surfacing from 145 m in a 1.2 m/s dive (`handling-response.md`: 15 m
+/// further; 7.2 s gave 19 m, 2026-12-13); the blow waits longer ([`BLOW_DELAY`]).
+pub const SURFACE_PLANES_DELAY: f64 = 5.0;
+/// An order to surface given submerged blows the main tanks only after this long (s).
+/// *Tuning* to the agent's surfacing from periscope depth stopped (`orders.md`: 12 m at
+/// 10 s, 9 m at 20 s), where the blow, not the planes, lifts her; the owner (2026-12-12):
+/// stopped at periscope depth the gauge does not move for about 10 s.
+pub const BLOW_DELAY: f64 = 7.2;
 /// A depth order given while the planes still wait for the previous one keeps them
 /// waiting at least this long (s). *Tuning* to the agent's run (`diving.md`): surface
-/// ordered 5.1 s after "maintain depth" at 139 m, the boat sank to 160 m (restarting the
-/// whole [`PLANES_DELAY`] gave 163 m, not restarting it 157 m).
-pub const PLANES_REORDER_DELAY: f64 = 4.4;
+/// ordered 5.1 s after "maintain depth" at 139 m, the boat sank to 160 m. Was 4.4 s before
+/// the planes had their own rates (2026-12-13).
+pub const PLANES_REORDER_DELAY: f64 = 4.0;
 /// Delay of a crash dive: the alarm, then the vents open and the planes go hard down at
 /// once (s). Observed (2026-12-12): the message within 5 s, and the depth curve fits the
 /// helm's delay with [`super::vertical::FLOOD_TIME`] (was a 1 s *guess*).
+/// Blowing ballast answers as fast (*guess*: the same emergency drill).
 pub const ACK_CRASH: f64 = 2.7;
 /// Delay of raising or lowering the snorkel mast (s). Not observed: at once (was a 5 s
 /// *guess*; the mast's own travel is not modelled).
@@ -92,7 +105,7 @@ impl Station {
         match command {
             Command::Telegraph(_) | Command::Speed(_) => Some(Station::Engines),
             Command::Course(_) | Command::Rudder(_) => Some(Station::Helm),
-            Command::Depth(_) | Command::CrashDive => Some(Station::Diving),
+            Command::Depth(_) | Command::CrashDive | Command::BlowBallast => Some(Station::Diving),
             Command::Snorkel(_) => Some(Station::Snorkel),
             _ => None,
         }
@@ -112,7 +125,7 @@ impl Station {
 /// (1 = normal): the base delay over the clamped efficiency.
 pub fn delay(command: &Command, efficiency: f64) -> f64 {
     let base = match command {
-        Command::CrashDive => ACK_CRASH,
+        Command::CrashDive | Command::BlowBallast => ACK_CRASH,
         c => match Station::of(c) {
             Some(Station::Engines) => ACK_ENGINES,
             Some(Station::Helm) => ACK_HELM,

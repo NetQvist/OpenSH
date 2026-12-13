@@ -14,7 +14,7 @@ use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
-use super::{Guidance, KNOT, TorpedoParams};
+use super::{Guidance, KNOT, SurfaceWake, TorpedoParams};
 use crate::data::DataError;
 use crate::state::{ClassParams, UnitClass};
 
@@ -87,6 +87,7 @@ pub struct StoreSlots {
 pub fn load_torpedo_classes(vfs: &Vfs) -> Result<Vec<UnitClass>, DataError> {
     let sim = read_scene(vfs, TORPEDO_SIM)?;
     let dat = read_scene(vfs, TORPEDO_DAT).ok();
+    let wakes = dat.as_ref().map(surface_wakes).unwrap_or_default();
     let mut out = Vec::new();
     for c in &sim.controllers {
         let wrapped = match c.class.as_str() {
@@ -109,6 +110,7 @@ pub fn load_torpedo_classes(vfs: &Vfs) -> Result<Vec<UnitClass>, DataError> {
             .map(torpedo_designation)
             .unwrap_or_else(|| format!("type{}", params.type_index));
         params.propulsion = super::Propulsion::of_designation(&name);
+        params.surface_wake = wakes.get(&name.to_ascii_lowercase()).copied();
         out.push(UnitClass {
             name,
             model: TORPEDO_DAT.to_string(),
@@ -123,6 +125,40 @@ pub fn load_torpedo_classes(vfs: &Vfs) -> Result<Vec<UnitClass>, DataError> {
         _ => i32::MAX,
     });
     Ok(out)
+}
+
+/// The surface wake strips of the torpedo library (`ShipWake` controllers), by the
+/// lower-case designation of the node they sit on (`notes/content/weapon-models.md`: the
+/// steam models carry one, the electric ones none).
+fn surface_wakes(dat: &Scene) -> BTreeMap<String, SurfaceWake> {
+    let mut out = BTreeMap::new();
+    for c in dat.controllers.iter().filter(|c| c.class == "ShipWake") {
+        let Some(name) = dat.name(c.target) else {
+            continue;
+        };
+        let Ok(body) = controllers::decode(c) else {
+            continue;
+        };
+        let Some(tree) = body.tree() else { continue };
+        let time = tree.get("TotalWakeTime").and_then(Value::as_f32);
+        let half = tree
+            .get("StartParameters.RightVertex.StartPosition")
+            .and_then(Value::as_vec2)
+            .map(|v| v[0]);
+        if let (Some(time), Some(half)) = (time, half)
+            && time > 0.0
+            && half > 0.0
+        {
+            out.insert(
+                torpedo_designation(name).to_ascii_lowercase(),
+                SurfaceWake {
+                    half_width: f64::from(half),
+                    time: f64::from(time),
+                },
+            );
+        }
+    }
+    out
 }
 
 /// The designation part of a torpedo library node name: the text after `_Torpedo_`

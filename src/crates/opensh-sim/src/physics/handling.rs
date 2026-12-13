@@ -136,8 +136,6 @@ pub mod anchor {
     pub const DRAG_RATIO: f64 = (0.2_f32 as f64) / (0.3_f32 as f64);
     /// Surfaced flank speed (m/s; cfg and `.sim` 17.0 kt).
     pub const SURFACED_SPEED: f64 = 17.0 * KNOT;
-    /// The museum's dive time (s; English museum log, 27 sec).
-    pub const DIVE_TIME: f64 = 27.0;
     /// Surfaced mass (kg; `Surfaced.displacement` 761 t).
     pub const MASS: f64 = 761.0e3;
     /// Length (m; cfg 67.4).
@@ -145,9 +143,13 @@ pub mod anchor {
     /// Submerged flank speed (m/s; `E_propulsion.max_speed` 7.6 kt).
     pub const SUBMERGED_SPEED: f64 = (7.6_f32 as f64) * KNOT;
     /// Seconds to flood the main tanks per second of `reserve / ManBT_flood_speed`:
-    /// the VIIC's 104 t / 10 000 = 10.4 s against the fitted 13 s
-    /// ([`super::super::vertical::FLOOD_TIME`]).
-    pub const FLOOD_RATIO: f64 = 13.0 / 10.4;
+    /// the VIIC's 104 t / 10 000 = 10.4 s against its full-rate flood time
+    /// ([`super::super::vertical::FLOOD_TIME`], *fit* to the observed VIIC crash dives).
+    /// Every boat's flood time is its ballast over its flood rate on this one constant (the
+    /// owner, 2026-12-13: the main ballast, submerged less surfaced displacement, against
+    /// `ManBT_flood_speed` sets the dive; the museum's "Dive time" is description text the
+    /// game does not use; `notes/observed/dive-sequence.md`).
+    pub const FLOOD_RATIO: f64 = super::super::vertical::FLOOD_TIME / 10.4;
 }
 
 /// Authority of a control surface with no propeller wash over it, from the owner
@@ -157,23 +159,8 @@ pub mod anchor {
 pub const NO_WASH_AUTHORITY: f64 = 0.05_f32 as f64;
 
 /// Shortest and longest main-tank flood time from the data (s). *Guess* (keeps odd data
-/// within reason; the three sets' boats lie within 5-48 s, the mods' Type XXIII's museum
-/// 9 s would give less than 0).
-const FLOOD_TIME_RANGE: (f64, f64) = (4.0, 60.0);
-/// Main-tank flood time per second of the museum's dive time above the VIIC's 27 s:
-/// `T_f = T_VIIC + 2.3·(t_museum − 27 s)` (`T_VIIC` = [`super::vertical::FLOOD_TIME`], 13 s). *Fit* to the crash dives from flank of a Type IXC
-/// (museum 37 s; best flood time 35 s, depth within 3.6 m over 75 s) and a Type IIA (35 s;
-/// best 30 s, within 4.1 m) observed by an agent playing the original stock game
-/// (2026-12-12), with the VIIC's then observed 10 s: three boats, two parameters (refit
-/// 2026-12-12 with the VIIC's 13 s from the owner's runs: IXC 38 s and IIA 33 s, both
-/// within 0.4 m of the observed depth at 75 s, test `real_handling_response_crash_dive`;
-/// refit 2026-12-13 to 2.3 under the keel datum, the owner's figures of that day: IXC 36 s
-/// and IIA 31.4 s, within 1.5 m of the owner's 45-46 m at 75 s and within 3.7 / 5.3 m of
-/// the agent's series, `real_handling_observed_classes`; 2.5 left the IIA's series 6.6 m
-/// off, the IIA now reading 1.2 m shallower throughout); the museum time
-/// reads as about 23 s of other phases plus 0.4 × the flood time. The tanks' own data
-/// (`reserve / ManBT_flood_speed`) predicts 8 s and 15 s for these two, far from the fit.
-pub const FLOOD_PER_DIVE_SECOND: f64 = 2.3;
+/// within reason).
+const FLOOD_TIME_RANGE: (f64, f64) = (2.0, 60.0);
 /// Range of the submerged drag factor relative to the VIIC's. *Guess* (the same purpose).
 const SUBMERGED_DRAG_RANGE: (f64, f64) = (0.25, 4.0);
 /// Rudder flow (m/s) a kick of the screws gives a boat at rest or nearly so: the turn rate
@@ -225,11 +212,9 @@ pub struct SubmarineHandling {
     /// divides the planes' pitch rate (never above the VIIC's): big boats are heavier to
     /// swing (the owner, 2026-12-12).
     pub yaw_inertia: f64,
-    /// Main-tank flood time (s): from the museum's dive time (game data) by
-    /// [`FLOOD_PER_DIVE_SECOND`] (fit to the observed IXC and IIA), else
-    /// [`vertical::FLOOD_TIME`](super::vertical::FLOOD_TIME) × (reserve /
-    /// `ManBT_flood_speed`) / (104 t / 10 000) (the VIIC's 104 000 kg / 10 000 = 10.4 s
-    /// against the fitted 13 s; *guess* for other boats), within 4-60 s.
+    /// Main-tank flood time (s): (submerged − surfaced displacement) / `ManBT_flood_speed`
+    /// × [`anchor::FLOOD_RATIO`] (the VIIC's 104 000 kg / 10 000 = 10.4 s against the
+    /// full-rate flood time; the owner, 2026-12-13, for every boat), within 2-60 s.
     pub flood_time: f64,
 }
 
@@ -273,16 +258,9 @@ impl SubmarineHandling {
         let drag_ratio = (ship.drag_surfaced.lr > 0.0 && ship.drag_submerged.lr > 0.0)
             .then(|| ship.drag_submerged.lr / ship.drag_surfaced.lr / anchor::DRAG_RATIO);
         let reserve = p.submerged_mass - ship.mass;
-        // The museum's dive time first (game data), else the tanks' size over their
-        // flood rate.
-        let museum = p
-            .museum_dive_time
-            .filter(|t| *t > 0.0)
-            .map(|t| a.flood_time + FLOOD_PER_DIVE_SECOND * (t - anchor::DIVE_TIME));
-        let tanks = (reserve > 0.0 && p.ballast_flood_speed > 0.0)
-            .then(|| reserve / p.ballast_flood_speed * anchor::FLOOD_RATIO);
-        let flood = museum
-            .or(tanks)
+        // The main ballast (submerged less surfaced displacement) over its flood rate.
+        let flood = (reserve > 0.0 && p.ballast_flood_speed > 0.0)
+            .then(|| reserve / p.ballast_flood_speed * anchor::FLOOD_RATIO)
             .map(|t| t.clamp(FLOOD_TIME_RANGE.0, FLOOD_TIME_RANGE.1));
         // A boat with no plane data keeps the VIIC's wash terms; with data, 0 = no term.
         let has_planes = planes > 0.0;
@@ -362,9 +340,19 @@ impl SubmarineHandling {
     /// own `u²` (they sit far forward, outside the wash; the owner, 2026-12-12). Steady
     /// running ahead submerged gives `u²` for the VIIC.
     pub fn plane_flow(&self, u: f64, wash: f64, bow_out: bool) -> f64 {
+        let [bow, stern] = self.plane_flows(u, wash);
+        if bow_out { bow + stern } else { stern }
+    }
+
+    /// The two planes' shares of [`plane_flow`](Self::plane_flow) `[bow, stern]`
+    /// (m²/s², ≥ 0): the bow planes' as if rigged out, the stern planes' in the screws'
+    /// wash. Each set's lift is its share times its deflection (`physics::dive`).
+    pub fn plane_flows(&self, u: f64, wash: f64) -> [f64; 2] {
         let stern = Self::behind_screws(self.stern_no_wash, u, wash).abs();
-        let bow = if bow_out { u * u } else { 0.0 };
-        self.plane_gain * ((1.0 - self.stern_share) * bow + self.stern_share * stern)
+        [
+            self.plane_gain * (1.0 - self.stern_share) * u * u,
+            self.plane_gain * self.stern_share * stern,
+        ]
     }
 
     /// The boat's turning [`Handling`] at speed `u` and wash speed `wash`, with hard-over
@@ -655,22 +643,26 @@ mod tests {
         p.dive_plane_drag = [f(0.025); 2];
         p.dive_plane_prop_fact = [0.0, f(0.05)];
         p.ballast_flood_speed = 10_000.0;
-        p.museum_dive_time = Some(27.0);
         assert_eq!(SubmarineHandling::derive(&p), SubmarineHandling::VIIC);
-        // A small boat with a weaker rudder and the museum's 35 s.
+        // The museum's dive time is not used (the owner, 2026-12-13).
+        p.museum_dive_time = Some(35.0);
+        assert_eq!(SubmarineHandling::derive(&p), SubmarineHandling::VIIC);
+        // A small boat with a weaker rudder: 49 t of ballast at 6 000 → 8.17 × the ratio.
         p.ship.rudder_drag = f(0.04);
         p.ship.hull.length = 40.9;
         p.ship.mass = 254.0e3;
-        p.museum_dive_time = Some(35.0);
+        p.submerged_mass = 303.0e3;
+        p.ballast_flood_speed = 6_000.0;
         let h = SubmarineHandling::derive(&p);
         assert!((h.rudder_gain - 0.8).abs() < 1e-6);
-        assert!((h.flood_time - 31.4).abs() < 1e-9);
+        assert!((h.flood_time - 49.0 / 6.0 * anchor::FLOOD_RATIO).abs() < 1e-9);
         assert!(h.yaw_inertia < 0.6);
-        // Without the museum, the tanks over their flood rate (104 t / 10 000 → 13 s).
-        p.museum_dive_time = None;
-        p.ship.mass = 761.0e3;
-        p.ballast_flood_speed = 5_000.0;
-        assert!((SubmarineHandling::derive(&p).flood_time - 26.0).abs() < 1e-9);
+        // Half the flood rate, twice the time.
+        p.ballast_flood_speed = 3_000.0;
+        assert!(
+            (SubmarineHandling::derive(&p).flood_time - 49.0 / 3.0 * anchor::FLOOD_RATIO).abs()
+                < 1e-9
+        );
         // `prop_fact` 0 on a boat with planes = no wash term.
         p.dive_plane_prop_fact = [0.0, 0.0];
         assert_eq!(SubmarineHandling::derive(&p).stern_no_wash, 1.0);

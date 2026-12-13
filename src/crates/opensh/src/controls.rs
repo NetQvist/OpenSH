@@ -68,6 +68,8 @@ pub enum Action {
     PeriscopeDepth,
     /// Crash dive.
     CrashDive,
+    /// Blow ballast (emergency surface).
+    BlowBallast,
     /// Fire a torpedo.
     Fire(FireSpec),
     /// Toggle silent running (`Some`: rig or secure explicitly).
@@ -233,6 +235,7 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
         Action::Surface => Command::Depth(0.0),
         Action::PeriscopeDepth => Command::Depth(at.periscope_depth),
         Action::CrashDive => Command::CrashDive,
+        Action::BlowBallast => Command::BlowBallast,
         Action::Fire(spec) => {
             let tube = spec.tube.unwrap_or(fire.tube);
             if !at.player.tubes.is_empty() && tube as usize >= at.player.tubes.len() {

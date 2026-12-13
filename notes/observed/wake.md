@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (observed) for what is visible; interpretation marked "(our note)" |
-| **Provenance** | Observed by an agent playing the original stock game (2026-12-12). Screenshots local only (not in git). |
+| **Provenance** | Observed by an agent playing the original stock game (2026-12-12; hard turns 2026-12-13). Screenshots local only (not in git). |
 
 Stock data, default realism, 1024×768, time compression 1×. A Type VIIC surfaced in a calm to
 moderate sea in the afternoon, overcast light; the free external camera beside the boat, then
@@ -46,6 +46,61 @@ scene (a battleship and destroyers, all at about 15 kn) seen from the side.
 - Relative to the ship, the foam band is narrower on the big ships (a smaller share of the
   beam) than on the boat (our note: it scales with speed more than with size).
 
+## Hard turns at flank, seen from above (2026-12-13)
+
+Observed by an agent playing the original stock game (2026-12-13). One mission: calm sea at
+noon, a Type VIIC surfaced at ahead flank (17 kn) for a minute, then the ship camera on the
+own boat, swung up to look down at about 45° on her side (bow on the left, stern on the
+right). That camera turns with the boat, so the hull stays put in the picture and the wake
+swings. Then hard to port for 60 s, hard to starboard for 60 s, rudder amidships for 40 s,
+a picture every 2 s (local only).
+
+| Phase | Speed (kn) every 10 s | Rudder (readout) |
+|---|---|---|
+| hard to port, 0–60 s | 17, 14, 12, 12, 12, 12, 12 | 40 port from 10 s |
+| hard to starboard, 0–60 s | 12, 14, 12, 12, 12, 12, 12 | 23 starboard at 0 s (still swinging over), 40 from 10 s |
+| amidships, 0–40 s | 12, 15, 16, 17, 17 | 0 |
+
+So a hard turn at flank costs about 5 kn within about 20 s, and the speed is back about 30 s
+after the rudder is put amidships.
+
+- **Straight**: a small white curl at the stem; a band of foam along the waterline on both
+  sides from about the tower aft, widening past the stern into a straight white trail,
+  about as wide as the hull at first and spreading behind.
+- **10 s into the turn**: round the hull nothing much has changed; just behind the stern the
+  trail has begun to bend off to one side.
+- **20–30 s into the turn**: the trail leaves the stern at an angle and runs off in a smooth
+  arc. The band along the hull looks as it does going straight. The trail is brightest close
+  to the stern, greyer and wider further along the arc.
+- **Rudder reversed**: 10 s later the foam right behind the stern is a broad, smeared white
+  patch, wider than the hull, where she swings the other way. Within 20–30 s the new trail
+  bends the other way and grows into a large hook: from the stern it runs back, then curls
+  round in a half circle. The arc of the port turn stays in view further off as a broad pale
+  band, fading.
+- **Amidships**: the trail straightens behind the stern within about 20 s; the hook and the
+  older arcs lie further off as wide, faint grey bands that fade slowly.
+- In every picture the trail follows the path the stern actually took (fixed on the sea, not
+  swinging with the hull); it shows no corners or straight pieces along an arc (our note).
+
+## At flank in a light to moderate sea (the owner, 2026-12-13, screenshots)
+
+The owner, 2026-12-13, screenshots of the original (stock Type VIIC surfaced, ahead flank,
+16 kn, light to moderate sea, late afternoon; five views: from the deck looking forward over
+the bow, from behind and above the tower, from high on the quarter, and from high on the
+starboard quarter farther off). In our words:
+
+- **Spray at the bow**: as the bow meets a wave a burst of soft white mist and droplets is
+  thrown up round the stem, wider than the hull, rising about 2 to 4 m above the deck at
+  the stem and drifting back, briefly.
+- **Foam round the hull**: a white band hugs the hull outline from the stem all the way aft
+  on both sides, about the same width (a few metres) along the whole length, following the
+  waterline closely like a collar, and runs on past the stern into the trail. Smooth, not
+  broken into patches.
+- **Trail on a straight run**: narrow (about the hull's beam, barely spreading), straight,
+  white for only about 1.5 to 2 boat lengths behind the stern (100 to 140 m), fading out
+  smoothly into the sea; nothing of a broad pale band beyond it (unlike the old arcs of a
+  turn above).
+
 ## What it means for OpenSH (our note)
 
 - Wake strength and length grow with speed: little at 5 kn, full white from about 10 kn.
@@ -53,3 +108,10 @@ scene (a battleship and destroyers, all at about 15 kn) seen from the side.
   hull instead of spreading in a wide V.
 - The deck wash is foam at the waterline rising with speed; a low casing goes under it at
   standard speed and above, a high freeboard does not.
+- The trail is laid where the stern was and stays there: in a turn it is an arc behind the
+  stern, a hook after the rudder is reversed, with the old arcs fading as broad pale bands
+  for a couple of minutes; the stern swinging across smears a patch wider than the hull.
+- At flank the foam is a smooth collar round the whole hull from the stem; the straight
+  trail is narrow and its white gone within two hull lengths; the bow throws a short burst
+  of spray when it meets a crest (`documentation/rendering.md`, "Wakes": the trail, the
+  flank collar, *Bow bursts*).

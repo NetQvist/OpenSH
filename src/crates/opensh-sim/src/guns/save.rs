@@ -93,6 +93,7 @@ impl Persist for Mount {
         self.train.save(s, &k("train"));
         self.bias.save(s, &k("bias"));
         self.fired.save(s, &k("fired"));
+        self.volleys.save(s, &k("volleys"));
         save_kind_opt(s, &k("loaded_kind"), self.loaded_kind);
     }
 
@@ -108,6 +109,7 @@ impl Persist for Mount {
         self.train.load(s, &k("train"))?;
         self.bias.load(s, &k("bias"))?;
         self.fired.load(s, &k("fired"))?;
+        self.volleys.load(s, &k("volleys"))?;
         self.loaded_kind = load_kind_opt(s, &k("loaded_kind"))?;
         Ok(())
     }

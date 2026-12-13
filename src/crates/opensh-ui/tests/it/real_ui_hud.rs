@@ -272,6 +272,7 @@ fn crew() -> CrewModel {
         name: name.into(),
         efficiency,
         crew: crew.to_vec(),
+        ..CompartmentModel::default()
     };
     CrewModel {
         date: "September 1, 1939".into(),
@@ -1108,6 +1109,70 @@ fn real_ui_hud_top_strip() {
                  {} commands inside the canvas",
                 cells.len(),
                 only.cmds.len()
+            );
+        }
+    });
+}
+
+/// The attack periscope's lever is held, not clicked (observed by an agent playing the
+/// original stock game, 2026-12-13): held on its upper half it raises, on the lower half it
+/// lowers, let go it stops; a click raises nothing. The cover slides with the model's share.
+#[test]
+#[ignore]
+fn real_ui_hud_periscope_lever() {
+    par_runs(|mut run| {
+        let label = run.label;
+        let mut m = HudModel {
+            station: Station::AttackPeriscope,
+            periscope_cover: Some(0.0),
+            ..Default::default()
+        };
+        run.hud.update(&run.ui, &m);
+        run.draw();
+        let id = run
+            .hud
+            .item_named(&run.ui, "Periscope move")
+            .unwrap_or_else(|| panic!("[{label}] lever item"));
+        let r = run.hud.item_rect(&run.ui, id).expect("lever drawn");
+        let x = (r.x + r.w * 0.5).clamp(1.0, W as f32 - 1.0);
+        let (top, bottom) = (r.y + r.h * 0.25, r.y + r.h * 0.75);
+        run.input(Input::PointerMoved { x, y: top });
+        run.input(Input::PointerDown { x, y: top });
+        assert_eq!(
+            run.take(),
+            vec![HudCommand::PeriscopeLever(1)],
+            "[{label}] held up"
+        );
+        run.input(Input::PointerUp { x, y: top });
+        assert_eq!(
+            run.take(),
+            vec![HudCommand::PeriscopeLever(0)],
+            "[{label}] let go"
+        );
+        run.input(Input::PointerDown { x, y: bottom });
+        run.input(Input::PointerUp { x, y: bottom });
+        assert_eq!(
+            run.take(),
+            vec![
+                HudCommand::PeriscopeLever(-1),
+                HudCommand::PeriscopeLever(0)
+            ],
+            "[{label}] held down"
+        );
+        // The cover's pieces show closed and go when open.
+        if let Some(cover) = run.hud.item_named(&run.ui, "Bottom cover") {
+            run.hud.update(&run.ui, &m);
+            run.draw();
+            assert!(
+                run.hud.item_rect(&run.ui, cover).is_some(),
+                "[{label}] closed"
+            );
+            m.periscope_cover = Some(1.0);
+            run.hud.update(&run.ui, &m);
+            run.draw();
+            assert!(
+                run.hud.item_rect(&run.ui, cover).is_none(),
+                "[{label}] open"
             );
         }
     });

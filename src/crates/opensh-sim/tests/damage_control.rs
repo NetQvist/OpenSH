@@ -184,6 +184,11 @@ impl World {
 
     /// A depth charge `range` m to the side of the boat, set to its depth.
     fn near_miss(&mut self, range: f64) {
+        self.near_miss_at(DVec3::new(range, 0.0, 0.0));
+    }
+
+    /// The stock charge set to the boat's depth, `offset` from its centre.
+    fn near_miss_at(&mut self, offset: DVec3) {
         let boat = self.state.bodies[self.boat.index()].position;
         // The stock charge at its mean effect (200 of 170–230), so runs differ only by
         // distance.
@@ -200,7 +205,7 @@ impl World {
         asw::launch(
             &mut self.state,
             self.escort,
-            boat + DVec3::new(range, 0.0, 0.0),
+            boat + offset,
             -boat.y,
             &params,
             0,
@@ -233,8 +238,11 @@ fn seal_after_near_miss(team: bool) -> (Option<f64>, World) {
             None
         );
     }
-    // About 9 m from the hull: inside the depth charge's reach, short of serious damage.
-    w.near_miss(12.0);
+    // Abreast the control room, about 9 m from the hull: close enough to hole the
+    // compartments nearest it (a hole floods once it passes the zone's Critic Flotation, the
+    // owner, 2026-12-13), short of serious damage. Off the stern quarters, which this crew
+    // leaves empty, so the local crews have men where the holes are.
+    w.near_miss_at(DVec3::new(9.0, 0.0, -8.0));
     let start = w.state.tick.seconds();
     // The charge sinks and explodes.
     let mut hit = false;

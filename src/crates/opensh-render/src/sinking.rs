@@ -642,6 +642,9 @@ pub(crate) enum PatchKind {
     Boil = 1,
     /// An oil slick.
     Oil = 2,
+    /// The churned water right behind a working screw: narrow, stretched along the way the
+    /// ship goes (`screws`).
+    ScrewWash = 3,
 }
 
 /// A sea-surface patch (render frame, x and z).

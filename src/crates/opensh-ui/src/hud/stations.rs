@@ -67,6 +67,10 @@ pub struct ViewArea {
 #[derive(Debug, Default)]
 pub(crate) struct Optic {
     cover: Option<ItemId>,
+    /// The periscope pages' sliding cover ([`super::scope`]).
+    scope_cover: Option<super::scope::ScopeCover>,
+    /// The periscope lever's handle (frames: level, up, down).
+    lever: Option<ItemId>,
     day: Option<ItemId>,
     night: Option<ItemId>,
     zoom: Option<ItemId>,
@@ -339,10 +343,22 @@ impl Optic {
             .find(|c| c.2.starts_with("torpedoes"))
             .map(|c| c.0);
         o.tubes = Tubes::bind(tree, torpedoes.unwrap_or(page), hot);
+        // The periscope lever is held, not clicked ([`super::scope`]).
+        for name in ["Periscope btn", "Periscope move"] {
+            let id = torpedoes
+                .and_then(|t| find::id(tree, t, name))
+                .or_else(|| f(name));
+            if let Some(id) = id {
+                hot.insert(id, Hot::ScopeLever);
+            }
+        }
+        o.lever = torpedoes
+            .and_then(|t| find::id(tree, t, "Periscope btn"))
+            .or_else(|| f("Periscope btn"));
+        o.scope_cover = super::scope::ScopeCover::bind(tree, page);
         for (name, cmd) in [
             ("Torp launch", HudCommand::Fire),
             ("Mark", HudCommand::ToggleLock),
-            ("Periscope btn", HudCommand::TogglePeriscope),
         ] {
             let id = torpedoes
                 .and_then(|t| find::id(tree, t, name))
@@ -357,12 +373,18 @@ impl Optic {
         o
     }
 
-    fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel, sheet: Option<u8>) {
+    fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel, ps: &PageState) {
+        let sheet = ps.sheet;
         for &m in &self.markers {
             state.set_visible(m, false);
         }
-        if let Some(c) = self.cover {
+        if let Some(c) = &self.scope_cover {
+            c.update(state, model);
+        } else if let Some(c) = self.cover {
             state.set_visible(c, !model.periscope_raised);
+        }
+        if let Some(l) = self.lever {
+            state.set_value(l, super::scope::lever_frame(ps.scope_lever));
         }
         if let (Some(day), Some(night)) = (self.day, self.night) {
             state.set_visible(day, !model.night);
@@ -1146,6 +1168,8 @@ pub(crate) struct StationView {
     pub pages: Vec<NodeIndex>,
     optic: Option<Optic>,
     uzo: Option<UzoPage>,
+    /// The stock periscope pages' engine-drawn reticle.
+    scope_reticle: Option<super::scope::ScopeReticle>,
     /// The optic page's bearing strip (`Compass`) when the UZO's own look does not draw it.
     bearing_strip: Option<ItemId>,
     guns: Vec<GunPage>,
@@ -1155,7 +1179,7 @@ pub(crate) struct StationView {
     orders: Option<Orders>,
     log: Option<CaptainLog>,
     pub radio: Option<Radio>,
-    crew: Option<Crew>,
+    pub crew: Option<Crew>,
     /// The damage overlays on the crew page.
     pub(crate) damage: Option<super::damage::DamagePage>,
     /// Orders page: the briefing tab is shown (else the orders).
@@ -1192,6 +1216,7 @@ impl StationView {
                     if name == "page uzo" {
                         v.uzo = UzoPage::bind(tree, p);
                     }
+                    v.scope_reticle = super::scope::ScopeReticle::bind(tree, p);
                     // Every set's optic pages carry a `Compass` strip (stock, OAE, GWX);
                     // the stock UZO draws its own (black, faded), the others scroll it
                     // in the layout's colour.
@@ -1264,7 +1289,7 @@ impl StationView {
 
     pub fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel, ps: &PageState) {
         if let Some(o) = &self.optic {
-            o.update(ui, state, model, ps.sheet);
+            o.update(ui, state, model, ps);
         }
         for g in &self.guns {
             g.update(state, model.gun.as_ref());
@@ -1276,7 +1301,7 @@ impl StationView {
             r.update(state, model, ps.radio_open);
         }
         if let Some(c) = &self.crew {
-            c.update(ui, state, model);
+            c.update(ui, state, model, ps.crew_highlight, ps.crew_info);
         }
         // After the crew page, which hides the overlays' templates.
         if let Some(d) = &self.damage {
@@ -1335,6 +1360,10 @@ impl StationView {
     ) {
         if let Some(u) = &self.uzo {
             u.overlay(ui, placed, model, out);
+        }
+        if let Some(r) = &self.scope_reticle {
+            let cover = self.optic.as_ref().and_then(|o| o.scope_cover.as_ref());
+            r.overlay(ui, placed, cover, out);
         }
         if let (Some(id), Some(look)) = (self.bearing_strip, model.optic_look) {
             scroll_bearing_strip(ui, placed, id, look, StripInk::Layout, out);

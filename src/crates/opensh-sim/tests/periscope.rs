@@ -4,7 +4,9 @@
 
 use glam::DVec3;
 use opensh_sim::physics::{HullDims, Propulsion, ShipParams, SubmarineParams};
-use opensh_sim::sensors::periscope::{FALLBACK_EXT_TIME, MastSpec, Scope, StopReason};
+use opensh_sim::sensors::periscope::{
+    FALLBACK_EXT_TIME, MastSpec, RAISE_SPEED_FACTOR, Scope, StopReason,
+};
 use opensh_sim::state::ClassParams;
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{
@@ -272,10 +274,11 @@ fn periscope_moves_at_the_fallback_rate_and_diving_lowers_it() {
     let (mut state, boat, _) = scenario(5000.0, 3.0);
     let mut events = Vec::new();
     step(&mut state, &[scope(boat, true)], &mut events);
-    run(&mut state, 0.5 * FALLBACK_EXT_TIME, &mut events);
+    let full = FALLBACK_EXT_TIME / RAISE_SPEED_FACTOR;
+    run(&mut state, 0.5 * full, &mut events);
     let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
     assert!((m.extension - 0.5).abs() < 0.02, "{m:?}");
-    run(&mut state, 0.6 * FALLBACK_EXT_TIME, &mut events);
+    run(&mut state, 0.6 * full, &mut events);
     let p = Snapshot::capture(&state).player.unwrap();
     assert_eq!(p.periscopes[0].extension, 1.0);
     assert!(p.periscopes[0].sees && p.periscopes[0].head_height > 0.5);
@@ -453,7 +456,7 @@ fn data_masts_set_travel_time_and_head_and_a_mast_can_stop_midway() {
         &[raise(Scope::Attack, 1.0), raise(Scope::Observation, 1.0)],
         &mut events,
     );
-    run(&mut state, 8.35, &mut events);
+    run(&mut state, 8.35 / RAISE_SPEED_FACTOR, &mut events);
     let p = Snapshot::capture(&state).player.unwrap();
     let (a, o) = (p.periscopes[0], p.periscopes[1]);
     assert_eq!(o.extension, 1.0, "{o:?}");
@@ -474,7 +477,11 @@ fn data_masts_set_travel_time_and_head_and_a_mast_can_stop_midway() {
     assert!((m.extension - a.extension).abs() < 0.01, "{m:?}");
     // Down again over the same time.
     step(&mut state, &[raise(Scope::Attack, 0.0)], &mut events);
-    run(&mut state, 0.5 * 16.7 + 0.1, &mut events);
+    run(
+        &mut state,
+        0.5 * 16.7 / RAISE_SPEED_FACTOR + 0.1,
+        &mut events,
+    );
     let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
     assert_eq!(m.extension, 0.0, "{m:?}");
 }
