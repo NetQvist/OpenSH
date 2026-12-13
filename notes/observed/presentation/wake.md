@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (observed) for what is visible; interpretation marked "(our note)" |
-| **Provenance** | Observed by an agent playing the original stock game (2026-12-12; hard turns 2026-12-13). Screenshots local only (not in git). |
+| **Provenance** | Observed by an agent playing the original stock game (2026-12-12; hard turns and the 16–17 kn views 2026-12-13). Screenshots local only (not in git). |
 
 Stock data, default realism, 1024×768, time compression 1×. A Type VIIC surfaced in a calm to
 moderate sea in the afternoon, overcast light; the free external camera beside the boat, then
@@ -101,6 +101,32 @@ starboard quarter farther off). In our words:
   smoothly into the sea; nothing of a broad pale band beyond it (unlike the old arcs of a
   turn above).
 
+## At 16–17 kn in a moderate sea, overcast (2026-12-13, screenshots)
+
+Observed by an agent playing the original stock game (2026-12-13), from the owner's
+screenshots: the navigation training mission, a Type VIIC surfaced at 16–17 kn, a moderate
+sea under overcast; four views (from high on the quarter looking forward along the side,
+from high astern on the quarter, and two from beside the hull near the water, one towards
+the bow).
+
+- **Foam along the hull**: a sheet of white lying flat on the water from the stem aft, narrow
+  at the stem and about a beam wide by the tower, wider aft. Dense white against the hull;
+  outward it breaks into patches with crisp, hard edges and dark holes of open water (the
+  look of a foam texture cut at a threshold, not soft or misty). Nothing stands up from the
+  water: no fluffy bank or mist along the sides.
+- **Heaped water**: seen from beside the hull, the water along the fore body is heaped into a
+  crest against the side, from the stem to about the tower, highest near the bow; its face
+  towards the camera carries the broken foam, so the white reads as a broad band from near
+  the water. The saddle tanks and the lower casing are partly awash in it; aft of the tower
+  the water lies lower along the side.
+- **Bow**: a small white splash at the stem, low; no spray cloud in these pictures.
+- **Waterline**: the sea meets the hull cleanly, no sea surface through the hull and no
+  hard line.
+- **Trail**: from astern and above, the foam band runs on past the stern into a white trail
+  about as wide as the band there, with the same broken, crisp-edged patches, fading aft.
+- **Sea**: grey-teal near the camera, the far water pale and silvery with the reflected
+  overcast sky, soft broad swells.
+
 ## What it means for OpenSH (our note)
 
 - Wake strength and length grow with speed: little at 5 kn, full white from about 10 kn.
@@ -111,7 +137,11 @@ starboard quarter farther off). In our words:
 - The trail is laid where the stern was and stays there: in a turn it is an arc behind the
   stern, a hook after the rudder is reversed, with the old arcs fading as broad pale bands
   for a couple of minutes; the stern swinging across smears a patch wider than the hull.
-- At flank the foam is a smooth collar round the whole hull from the stem; the straight
+- At speed the foam is dense white against the hull and breaks outward into crisp-edged
+  patches (the 16–17 kn views; the earlier flank views read it as smooth, probably from
+  farther off); it lies flat on the water and on the water heaped along the fore body,
+  nothing stands up from it.
+- At flank the foam is a collar round the whole hull from the stem; the straight
   trail is narrow and its white gone within two hull lengths; the bow throws a short burst
   of spray when it meets a crest (`documentation/rendering/effects.md`, "Wakes": the trail, the
   flank collar, *Bow bursts*).

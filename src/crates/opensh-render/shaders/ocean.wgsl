@@ -433,7 +433,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 + mix(0.75, 0.3, flank) * smoothstep(0.0, mix(0.15, 0.06, flank) * hull_len, xp);
             // (The extra 0.3 m grows in with the entry too: a short hull, a periscope's
             // feather, starts as a V at its stem, not a square-fronted strip.)
-            let margin = min(beam, 9.0) * (0.45 + mix(0.4, 0.15, flank) * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.3 * entry;
+            let margin = min(beam, 9.0) * (0.45 + mix(0.4, 0.7, flank) * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.3 * entry;
             // From the centre line out (the hull hides the inside): no strip of open water
             // between the hull and its foam whatever the hull's exact waterline.
             let off = max(ay - hb, 0.0);
@@ -767,6 +767,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0);
     let footprint_max = max(length(dpdx(in.ref_xz)), length(dpdy(in.ref_xz)));
     let wake_pattern = dot(foam_texel.rgb, vec3<f32>(1.0 / 3.0)) * foam_texel.a;
+    // A second layer of the foam texture, larger (the data's layer sizes 2.0 and 2.5) and
+    // turned, for the crisp hull foam; and how far the texture is below the pixel there.
+    let foam_uv2 = cascade_uv(small, in.ref_xz) * foam_repeats * 0.8;
+    let foam_texel2 = textureSample(foam_tex, ocean_samp, vec2<f32>(0.8 * foam_uv2.x - 0.6 * foam_uv2.y, 0.6 * foam_uv2.x + 0.8 * foam_uv2.y) + vec2<f32>(0.37, 0.61));
+    let wake_pattern2 = dot(foam_texel2.rgb, vec3<f32>(1.0 / 3.0)) * foam_texel2.a;
+    let wake_sheet = 0.6 * wake_pattern + 0.4 * wake_pattern2;
+    let wake_aa = 0.04 + 0.75 * fwidth(wake_sheet);
+    // (the texture's mips soften the cut first; the mean cover takes over once its
+    // patches, about a sixteenth of the tile, are below the pixel)
+    let wake_far = smoothstep(1.0, 4.0, max(length(dpdx(in.ref_xz)), length(dpdy(in.ref_xz))) * 16.0 / WAKE_FOAM_TILE);
     var wake_patches = 0.5;
     if wakes.params.x > 0.5 {
         // Large patches of thicker and thinner foam (tens of metres).
@@ -934,10 +944,18 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // Thin foam is also fainter, not only lacier: the end of a trail fades out.
         let lacy = clamp((pattern + 0.25 - (1.0 - amount)) * 2.5, 0.0, 1.0)
             * smoothstep(0.0, 0.3, amount) * mix(0.35, 1.0, smoothstep(0.0, 0.7, amount));
-        // A trail's foam: a soft sheet as dense as the foam is strong, the pattern and the
-        // large patches only shading it.
-        let soft = min(wake.foam * (0.7 + 0.3 * wake_patches) * (0.8 + 0.3 * pattern), 0.9);
-        let cover = mix(max(lacy, amount * amount * amount), soft, wake.streaky)
+        // A surface hull's foam (the band along the hull and its trail): the foam texture
+        // cut at a threshold that falls as the foam gets stronger, so it is a dense white
+        // sheet where strong and breaks into crisp-edged patches with dark holes as it
+        // thins outward and aft (the original's look: observed by an agent playing the
+        // original stock game, notes/observed/presentation/wake.md). Two layers of the
+        // texture at different scales and turns break up its tiling; where its patches are
+        // finer than the pixel the cut softens into the mean cover.
+        let cut = 1.05 - 0.95 * clamp(wake.foam * (0.8 + 0.4 * wake_patches), 0.0, 1.2);
+        let crisp = smoothstep(cut - wake_aa, cut + wake_aa, wake_sheet);
+        let mean_cover = clamp(1.6 * (1.0 - cut) - 0.1, 0.0, 1.0);
+        let crisp_cover = mix(crisp, mean_cover, wake_far);
+        let cover = mix(max(lacy, amount * amount * amount), crisp_cover, wake.streaky)
             * min(ocean.surface.z, 1.0);
         // A thick, multiply-scattering layer, lit through the bright water round it: a hull's
         // shadow only greys it (fully shadowed, it read as a band of dark water beside the

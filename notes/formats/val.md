@@ -144,6 +144,19 @@ speed × time; the transparency pair is a speed ramp in an unknown unit. OpenSH 
 renderer's strip time is fitted through these times (`documentation/rendering/effects.md`, "Wakes");
 the viewer reads the controller (`opensh-viewer` `wake_data.rs`) and uses the first foam frame.
 
+The Type VIIC's strip in full (stock): `MaxWakeQuads` 20, `FollowShipDistance` −3,
+`FollowShipVTextureCoordinate` 0.3, start vertices at ±0.9 m across and 4.6 along,
+`WakeTextureName` `siaj_submarin.tga` (128×512: a white plume on black, pointed at one end
+and widening and fading along its length, the same image in colour and alpha), four layers of
+the foam frames with `Layer1..4TextureSize` 2.0, 2.5, 1.5, 3.0, `Layer1..4Speed` 12, 9, 10, 11
+and per-layer texture scroll speeds rising with `ShipSpeed` (0, 0.05, 1.5) to about
+(±0.07…0.1, −0.13…−0.18), `Height` −0.45 … 0.15 (fade in 0.7, out 0.1). The foam frames
+(`foam01..12`, 128² stock, 512² in the mods) are white foam with dark holes, alpha the same
+as the grey. Reading (Likely, our note): the strip is a textured ribbon whose shape is the
+wake texture (its pointed end at the hull, the hull covering the first 0.3 of it), filled
+with up to four scrolling layers of the animated foam (`LayerNSpeed` frames per second); the
+layer sizes are tilings in an unknown unit.
+
 | Property | Type | Values |
 |---|---|---|
 | `UseDummyForwardDirection` | bool | true 681 / 681 *(681/682)* |

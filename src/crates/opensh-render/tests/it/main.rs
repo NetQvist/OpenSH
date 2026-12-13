@@ -13,8 +13,6 @@ mod gpu_terrain;
 mod gpu_upload;
 mod gpu_wake_edges;
 mod gpu_wake_hull;
-mod gpu_wash_orbit;
-mod gpu_wash_side;
 mod gpu_weather;
 mod stress_render;
 mod stress_secondary;

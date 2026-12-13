@@ -89,14 +89,15 @@ has none:
   tell; fitted to the 5/11/15 kn wakes observed in play: faint and short, white, brighter).
 - *Bow wave and side wash*: a low white curl at the stem (`e^(−x/0.05 L)`), a short weak
   crest spreading at `|y| ≈ half breadth + 0.15 x` (decaying over 0.2 L), and a band of
-  white water hugging both sides, `min(beam, 9 m)·(0.45 + 0.4 x/L)·entry·(0.4 + 0.6
-  opacity) + 0.3 m` wide outside the waterline half breadth (about half a beam each side
+  white water hugging both sides, `min(beam, 9 m)·(0.45 + k x/L)·entry·(0.4 + 0.6
+  opacity) + 0.3 m` wide (`k` 0.4, at flank 0.7) outside the waterline half breadth (about half a beam each side
   amidships at standard speed, as observed in the same play; a fine entry over 0.15 L, narrower at the
   stern; `entry = 0.25 + 0.75 smoothstep(0, 0.15 L, x)` keeps it narrow at the stem). At
   flank (`flank = smoothstep(1.1, 1.25, opacity)`) the band is a collar round the whole
-  outline from the stem, about the same width along the hull (entry from 0.7 over 0.06 L,
-  `0.45 + 0.15 x/L`), hardly broken and drawn as soft foam (observed screenshots of the
-  original at flank). The
+  outline from the stem (entry from 0.7 over 0.06 L), about half a beam at the stem
+  widening to about a beam each side at the stern, drawn as cut foam (below;
+  observed in the original stock game at 16–17 kn: narrow at the stem, about a beam wide by
+  the tower, wider aft, `notes/observed/presentation/wake.md`). The
   band is foam from the centre line out (the hull hides the inside), so no strip of open
   water opens between hull and foam whatever the model's exact waterline: a solid white rim
   over the inner 30 %, then broken into patches and lace by the foam pattern and
@@ -104,6 +105,19 @@ has none:
   plus a finer octave; `wake_streaks`), with a ragged outer edge; brightest at the bow
   shoulders (≈ 0.15 L), running into the trail. No tall bow sheet: the bow waves observed in play
   stay low.
+- *Cut foam* (a surface hull's band and trail, `WakeSample::streaky`; `fs_main` in
+  `ocean.wgsl`): the foam texture (the data's first foam frame, else the procedural
+  pattern) in two world-anchored layers, the second 1.25× larger and turned (the data's
+  layer sizes 2.0 and 2.5), mixed 0.6/0.4 and cut at a threshold `1.05 − 0.95 f` that falls
+  as the foam strength `f` (× 0.8 … 1.2 by the large patches) rises: dense white where the
+  foam is strong (against the hull, behind the stern), crisp-edged patches with dark holes
+  of open water where it thins (outward, aft, as the trail ages), as observed in the
+  original stock game (`notes/observed/presentation/wake.md`, 16–17 kn). The cut is
+  smoothed over `0.04 + 0.75 fwidth` (no stair-stepping); the texture's mips soften it with
+  distance, and where its patches (a sixteenth of the 9 m tile) are below the pixel (far
+  off, grazing views) it fades into the mean cover
+  `1.6 (1 − threshold) − 0.1` (no shimmer). Two texture reads per sea pixel more; no
+  measurable frame cost (below).
 - *Foam in shadow*: wake foam gets at least 55 % of the sun where a hull shadows it (a thick
   scattering layer lit through the bright water round it); fully shadowed, the hull's
   shadow read as a band of dark water between hull and foam (observed in the same play: the foam along the
@@ -130,9 +144,7 @@ has none:
   the centre line, the rims of hull foam brighter), edges and density broken by the streak
   noise and the patches; foam `0.85·intensity·mix(0.55 + 0.5 s, 0.45 + 0.65 s,
   smoothstep(0.35, 0.8, intensity))` with `s` the streak noise stretched along the trail
-  (cells ≈ 16 m × 1.6 m), drawn as a soft sheet (`WakeSample::streaky`: cover = the foam
-  strength shaded by the pattern and patches, not the foam pattern's lace threshold:
-  observed, the trail is smooth and streaky, not patches of white); intensity
+  (cells ≈ 16 m × 1.6 m), drawn as cut foam (`WakeSample::streaky`, below); intensity
   `opacity·max((1 − a/T)^2.5, 0.5·share(κ)·(1 − smoothstep(2T, 6T, a)))`: white and
   brightest at the stern, most of the white gone by `T/2` (1.5–2 hull lengths at flank, the
   observed screenshots), then a pale band (sub-grid ripple variance × (1 − 0.6
@@ -184,67 +196,21 @@ has none:
      along an arc and stay with the water as the hull runs on (laid along the hull's heading,
      they ran across an arc and swam as the hull turned).
 - *Hull wash* (particles, `wake::wash`; with `particles` and `wakes` on and a sea; the 8
-  nearest surface hulls within 1.5 km faster than 1 m/s): white water heaped against both
-  sides, rising with speed to `H = 1.2 U²/2g` (the flow's stagnation height plus spray;
-  0.4 m at 5 kn, 2.0 m at 11 kn, 3.6 m at 15 kn, at most half the beam), highest at
-  the stem, lower amidships, up again at the stern quarter. Every heap and puff is a sheet
-  **fixed in the world** (`Particle::sheet`), spanned by its length along the hull and a
-  direction leaning outboard from its base on the waterline, so nothing about it moves or
-  turns when only the camera does. Per side a lane of heaps of white water (the procedural
-  foam sprite, dense along the base with a ragged crest; leaning 80° from the horizontal,
-  as tall as 1.5× the water's rise plus the 0.3 m its base reaches under the sea, at least
-  1.2× as long as the tallest heap, opacity 0.8, base on the waterline; heights 0.35–1 ×
-  the local rise and a whole spacing of jitter in place, so side-on they merge into a
-  ragged bank; they settle into the trail's flat foam 0.95–1.3 L behind the stem) and one
-  lane of low puffs lying on the inner half of the foam band (leaning about 17°, base just
-  under the sea, denser and more opaque near the hull; the band itself is the sea's foam:
-  two wide lanes of grey sheets floating over it once read as paper strips beside the hull),
-  spaced `max(0.2 beam, 1.2 m)`, every puff's front edge behind the stem
-  (`wash_hugs_the_hull_and_stays_behind_the_stem`), moving aft with the water for `1.6 L/U` (fading out
-  `1.0 … 1.6 L` behind the stem, so the white water runs on into the trail) and sitting
-  on the sea surface at their position (`ocean.surface_height`), plus a little spray at the
-  stem. *Bow bursts* (`wake::bow_bursts`): when the bow drives into a crest a cloud of
+  nearest surface hulls within 1.5 km faster than 1 m/s): only the spray at the stem.
+  The white water along the hull is the sea's own cut foam (above) lying on the water the
+  hull heaps up (`documentation/rendering/hulls-in-water.md`), not particles: observed in
+  the original stock game at 16–17 kn, nothing stands up from the foam along the sides
+  (`notes/observed/presentation/wake.md`). (Upright sheets of foam sprites heaped along
+  the waterline drew a misty grey bank beside the hull and were removed.) Drops thrown up
+  and out at the stem (up to `0.3` of `1.2 U²/2g`, gone in 1 s) and *bow bursts*
+  (`wake::bow_bursts`): when the bow drives into a crest a cloud of
   clumpy white spray is thrown up 2–4 m around the stem, wider than the hull, left behind
   as the hull runs on and gone in 2 s (the data's bow spray generators: `Life` 2 s, emitting
   only within a height window of the sea, `FastGenHeightControl`; observed screenshots). Each puff is gated by the sea's rise where the stem was when it was
   thrown, above the hull's mean waterline (the sea at −L/4, 0, L/4): `smoothstep(0.25,
   0.7 m)` × `smoothstep(2, 7 m/s, U)` (*guess*; in an 8 m/s wind at flank about one moment
-  in four), opacity 0.65 × gate, 40/s. So a low casing goes awash from about standard speed and a high freeboard does not
-  (observed in the original stock game, `notes/observed/presentation/wake.md`: the boat's deck dry at 5 kn, awash at 11 kn, in white water at 15 kn).
-  **The wash stays put in the world while the hull slides through it**, straight or
-  turning, at any speed: the slot clock is fixed (as fine as a hull at 12 m/s needs,
-  `WASH_SLOT_SPEED`) and a slower hull keeps an evenly spread share `U / 12 m/s` of the
-  slots (a golden-ratio rank, so a higher share keeps a superset); a puff's distance from
-  the stem is the water's travel over its age (the present speed, then the track's
-  speeds), so a change of speed moves no puff that is out (a clock of `spacing / U`
-  renumbered every puff on the slightest change of speed, and late in a run they raced
-  along the hull, forward in a turn as the speed dropped). Behind the stern the puffs
-  follow the stern's path, the circle through the hull's centre and its two newest track
-  samples, not the present heading (`wash_stays_put_in_the_world_straight_and_turning`:
-  8 and 16 kn, straight and turning 2.5°/s, frames 1/20 s and 0.4 s apart: no puff moves
-  forward faster than 0.1 U, none behind the stern faster than 0.1 U;
-  `wash_does_not_jump_when_the_speed_changes`).
-  Stateless (emission slots), about 360 particles for the boat at 15 kn near the camera;
-  the same particles for any camera within full detail (`wash_sheets_are_fixed_in_the_world`).
-  *Level of detail* (`wake::wash_detail`): full count within 180 m of the hull, then
-  `180 m / distance` of it (at least 20 %): emission does not change, a hash per puff
-  thins them out (fading over the cut) and the kept ones grow longer along the hull, both
-  continuously with distance (`wash_thins_out_with_distance`). A sheet fades as the view
-  turns edge-on to it (edge-on fade 0.6 heaps / 0.8 puffs): heaps seen from nearly
-  overhead on their own side, puffs from near the water; the sea's foam band carries the
-  wash there. Seen broadside from the waterline it is a bank, not a row of upright streaks
-  (`gpu_wash_seen_broadside_is_no_picket_fence`: per screen column the rows the wash
-  brightens above the waterline band, no column far taller than its neighbours). Seen
-  from a camera orbiting the hull it stays on the waterline
-  (`gpu_wash_stays_on_the_waterline_as_the_camera_orbits`: yaws ±40°, pitches 3–80°, a
-  dark box for the hull; white just outboard of the waterline, little on the sea 1.2–2 m
-  beyond it, nothing over the deck from above, nothing 14 m out). History: once every
-  stretched quad came out shorter than it was wide (its on-screen axis pointed
-  backwards), and side-on the wash was a picket fence of thin grey stakes 2–5 m tall;
-  then the heaps were quads facing the camera about an axis through a centre lifted above
-  the water, so they swung with the view: from above they lay out on the sea beside the
-  hull (13–23 of the orbit test's 24 sea points, now 0–6) and their dense edge flipped
-  sides.
+  in four), opacity 0.65 × gate, 40/s. Stateless (emission slots): about 60 particles for
+  the boat at 16 kn.
 - *Real data* (`opensh-viewer` `tests/it/real_wake.rs`, `real_wake_strips`, `#[ignore]`):
   wake strips in stock 97 (70 `.val`, strip times 5–120 s, median 30 s), OAE 304 (2–400 s,
   median 60 s), GWX 270 (2–120 s, median 60 s); every strip names foam frames; `foam01`
@@ -292,7 +258,7 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   fragment reads the forward pass's depth (sample 0 with MSAA; stored only when particles
   are drawn), rebuilds the scene distance and fades over 0.35 × size; also fades near the
   camera. Premultiplied alpha with an occlusion share (1 = "over", 0 = additive).
-- **World-fixed sheets** (hull wash): a quad spanned by `streak` (half-length, `v`) and
+- **World-fixed sheets** (`Particle::sheet`; no effect uses them at present): a quad spanned by `streak` (half-length, `v`) and
   `sheet` (half-height, `u` from the base at `−sheet`), not turned towards the camera at
   all; it fades as the view turns edge-on to it (`edge_fade`, `|n·view|` from 0.4 down to
   0.08).
@@ -303,8 +269,8 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   across the quad, `v` along it. An optional edge-on fade (`Particle::edge_fade`, the
   instance's `streak.w`) lowers the opacity as θ falls below about 35° (not used by
   tracers).
-- Sprites: six procedural 128² layers (puff, spray, flame, bubbles, glow, foam) with mips,
-  made at start-up; the first five can be replaced by data textures
+- Sprites: five procedural 128² layers (puff, spray, flame, bubbles, glow) with mips,
+  made at start-up; each can be replaced by data textures
   (`set_effect_sprite`, e.g. the data's shell splash for spray), each drawn by its
   generator's `Blending` (`opensh_app::sinking::data_sprites`: 0 → `SpriteAlpha::Alpha`,
   the texture's alpha is the coverage; 1 → `SpriteAlpha::Luminance`, additive, brightness
@@ -312,9 +278,7 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   blasts, torpedo and sinking bubbles) is the particle library's bubble texture; a 32-bit
   TGA keeps its fourth byte as alpha even when its header declares none
   (`notes/formats/tga.md`, "Alpha bits"; one mod pack's bubble texture is such a file and
-  drew as squares before). The foam heap is never replaced:
-  the hull wash keeps its own shape whatever replaces the spray (a splash column stretched
-  along the hull would stand up as a column).
+  drew as squares before).
 
 **Quality** (`EffectsSettings`): `wakes`, `kelvin_waves`, `particles`,
 `particle_density` (0.1–1, scales every particle count and emission rate, like the
@@ -329,7 +293,12 @@ group, aerial perspective per group, sort); without ≈ 0.03 ms. With the broade
 with the wakes, +5.0 ms with everything, CPU record 4.3 ms (the wash is by far the largest
 particle set of the frame). With the narrower wash and its level of detail (third pass; `stress_render_effects_cost`, same machine): before 2.87 / 3.41 / 7.27 ms
 (off / wakes / all), CPU record 3.76 ms, 5,024 particles; after 2.60 / 3.19 / 4.38 ms, CPU
-record 1.19 ms, 1,943 particles.
+record 1.19 ms, 1,943 particles. With the hull wash reduced to the stem spray and the
+cut foam on the sea (`effects_shot`, best of six runs each, same machine with other GPU
+work running): before 2.63 / 3.83 / 5.43 ms (off / wakes / all), CPU record 1.84 ms,
+2,004 particles; after 2.73 / 3.97 / 5.03 ms, CPU record 1.08 ms, 1,273 particles (the
+cut foam's two texture reads are within the noise; the boat alone at 16 kn draws about 60
+particles instead of about 360).
 
 **Screenshots**: `cargo run --release -p opensh-render --example effects_shot --
 ../tools/local/effects` writes wakes (high, low, sunset, bow, stern views, each also
@@ -356,8 +325,10 @@ a funnel (position from the model's funnel node or above the hull centre, densit
 engine order), `Fire` while a unit is damaged below about 50 % integrity or sinking. `wind`
 from the weather, `time` = sim time in seconds.
 
-**Not yet**: original effect textures for the explosion masks, the animated foam frames and
-the wake streak textures (`notes/content/world/missions-and-misc.md`; one foam frame and the four
+**Not yet**: the foam frames animated (the data names twelve, `foam01..12`, played at
+about 10 frames a second in up to four scrolling layers; one frame is used, static), a
+simulated world-space foam field that persists and spreads (the frame is stateless),
+original effect textures for the explosion masks and the wake streak textures (`notes/content/world/missions-and-misc.md`; one foam frame and the four
 particle sprites can be passed in, the viewer passes the foam frame, "Sinking ships" the
 smoke, flame and bubbles; the streak textures' shape is followed analytically), per-class
 strip widths from the data's wake strips (the renderer derives them from beam and length), lighting by flashes (fires light

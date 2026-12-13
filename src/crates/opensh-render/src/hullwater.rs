@@ -53,11 +53,13 @@ pub const SETTLE_TIME: f32 = 40.0;
 /// own spacing, so a coarse mesh far from the camera draws the map low-passed instead of
 /// catching its crests at random (spikes that came and went with the camera distance).
 pub const MAP_LEVELS: usize = MAP_SIZE.trailing_zeros() as usize + 1;
-/// Share of the highest bow wave (the run-up on the stem face) the map holds beside the
-/// stem: the hull hides the run-up itself, the bow foam and spray are the wake's
-/// (`notes/observed/presentation/wake.md`: a low curl at the stem). *Guess*, fitted to those
-/// observations and the owner's side-by-sides.
-const BOW_SHARE: f32 = 0.33;
+/// Share of the highest bow wave (the run-up on the stem face) the map holds along the fore
+/// body. *Our fit* to the original stock game at 16–17 kn (the water heaped along a Type
+/// VIIC's fore body, its saddle tanks partly awash: `notes/observed/presentation/wake.md`).
+const BOW_SHARE: f32 = 0.8;
+/// The heaped water saturates towards this height (m): the original's big ships keep a low
+/// bow wave at speed (a short curl at the stem, no tall sheet; same note).
+const BOW_MAX: f32 = 0.9;
 /// Length Froude number above which the hull starts to rise over its waves (semi-planing)
 /// and the width of the fall-off beyond it.
 const PLANING_FROUDE: f32 = 0.5;
@@ -83,10 +85,11 @@ fn draught_estimate(beam: f32) -> f32 {
 /// grows like `U²` at low speed and only like `U` at high speed. Past about hull speed
 /// (length Froude number `F_L = U / √(g L)` over 0.5) a light, fast hull rides up and its
 /// wave system stops growing; the map's height falls off as `1 / (1 + ((F_L − 0.5) /
-/// 0.4)²)`. Of that the map holds [`BOW_SHARE`]. Results: a boat of 67 m at 17 kn about
-/// 0.33 m, a destroyer at 30 kn about 1 m, a merchant at 10 kn about 0.3 m, a fast
-/// motor boat of 33 m at 35 kn about 0.5 m (it was ten times that when the height was a
-/// share of `U²/2g` alone).
+/// 0.4)²)`. Of that the map holds [`BOW_SHARE`], saturating towards [`BOW_MAX`]
+/// (`M tanh(a / M)`, before the fall-off). Results: a boat of 67 m at 17 kn about 0.6 m, a
+/// destroyer at 30 kn about 0.9 m, a fast motor boat of 33 m at 35 kn about 0.35 m, a
+/// merchant at 10 kn about 0.6 m
+/// (it was ten times that when the height was a share of `U²/2g` alone).
 pub(crate) fn bow_wave_height(speed: f32, length: f32, beam: f32) -> f32 {
     let u = speed.max(0.0);
     if u <= 0.0 || length <= 0.0 || beam <= 0.0 {
@@ -100,7 +103,7 @@ pub(crate) fn bow_wave_height(speed: f32, length: f32, beam: f32) -> f32 {
     let highest = 2.2 * tan_entry * u * u / G / (1.0 + froude_draught);
     let froude_length = u / (G * length).sqrt();
     let over = (froude_length - PLANING_FROUDE).max(0.0) / PLANING_WIDTH;
-    BOW_SHARE * highest / (1.0 + over * over)
+    BOW_MAX * (BOW_SHARE * highest / BOW_MAX).tanh() / (1.0 + over * over)
 }
 
 /// One hull in the water ([`HullWaterFrame`]).
@@ -346,7 +349,7 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
     // The steady wave system: nothing ahead of the bow wave, nor beyond the widest of its
     // terms (bow, trough, stern, the diverging crests' outer edge).
     let steady_out = x < -0.12 * l || {
-        let bow_reach = if x < 0.3 * l {
+        let bow_reach = if x < 0.6 * l {
             4.0 * (0.6 * b + 0.03 * l)
         } else {
             0.0
@@ -381,16 +384,26 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
         // MIN_FEATURE: a short hull's crests stay as wide as the map can hold.
         let along = (0.07 * l).max(MIN_FEATURE);
         // The bow wave: water heaped against the stem and the bow shoulders.
-        let bow_scale = 0.6 * b + 0.03 * l;
-        let bow = if x < 0.3 * l && outside < 4.0 * bow_scale {
-            let bow_x = gauss((x - 0.04 * l) / along);
+        // Steep on its outer face (the heaped water seen from the side, foam on its face).
+        let bow_scale = 0.35 * b + 0.02 * l;
+        // Steep at the stem, a long crest heaped along the fore body behind it (the water
+        // piled against the sides from the stem to about the tower, the casing awash in
+        // it: the owner's screenshots of the original at 16 kn).
+        let bow = if x < 0.6 * l && outside < 4.0 * bow_scale {
+            let crest_x = (0.1 * l).max(0.5 * along);
+            let run = if x < crest_x {
+                along
+            } else {
+                (0.2 * l).max(along)
+            };
+            let bow_x = gauss((x - crest_x) / run);
             amp * bow_x * (-outside / bow_scale).exp()
         } else {
             0.0
         };
         // The trough along the sides amidships.
-        let trough = if x > 0.15 * l && x < 0.9 * l && outside < 4.0 * b {
-            let mid = smoothstep(0.15 * l, 0.3 * l, x) * (1.0 - smoothstep(0.75 * l, 0.9 * l, x));
+        let trough = if x > 0.3 * l && x < 0.92 * l && outside < 4.0 * b {
+            let mid = smoothstep(0.3 * l, 0.45 * l, x) * (1.0 - smoothstep(0.8 * l, 0.92 * l, x));
             -0.6 * amp * mid * (-outside / (0.9 * b)).exp()
         } else {
             0.0
@@ -733,7 +746,7 @@ mod tests {
         for heading in [0.0, 0.7, 2.9] {
             let h = HullWater { heading, ..boat() };
             let map = map_of(&[h]);
-            // The highest water within a beam of the hull's centre line is at the stem.
+            // The highest water beside the hull is on the fore body, near the stem.
             let mut best = (f32::MIN, 0.0);
             for k in 0..140 {
                 let x = -0.2 * h.length + k as f32;
@@ -746,7 +759,12 @@ mod tests {
                 }
             }
             assert!(best.0 > 0.1, "bow wave {best:?}");
-            assert!(best.1.abs() < 0.12 * h.length, "crest at {} m", best.1);
+            // (heaped along the fore body, highest near the stem)
+            assert!(
+                best.1 > 0.0 && best.1 < 0.25 * h.length,
+                "crest at {} m",
+                best.1
+            );
             // A trough beside the hull amidships.
             let p = world(&h, 0.5 * h.length, 0.5 * h.beam + 1.0);
             assert!(map.height(p.x, p.y) < -0.05, "{}", map.height(p.x, p.y));
@@ -904,7 +922,7 @@ mod tests {
         // waves): the bounds of `documentation/rendering/hulls-in-water.md`, "Hulls in the water".
         let bound = |f: f32| {
             if f < 0.3 {
-                0.7
+                1.0
             } else if f < 0.8 {
                 1.2
             } else {

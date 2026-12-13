@@ -10,7 +10,7 @@ use super::hash_triple;
 /// Edge of each particle sprite (texels).
 pub(crate) const SPRITE_SIZE: u32 = 128;
 /// Sprite layers, in the order of [`SpriteLayer`].
-pub(crate) const SPRITE_LAYERS: u32 = 6;
+pub(crate) const SPRITE_LAYERS: u32 = 5;
 /// Edge of the procedural foam pattern (texels; tiles seamlessly).
 pub(crate) const FOAM_SIZE: u32 = 256;
 
@@ -28,10 +28,6 @@ pub(crate) enum SpriteLayer {
     /// A smooth hot glow (gaussian falloff, no noise): muzzle flashes, tracers, sparks,
     /// bombs and propeller blur.
     Glow = 4,
-    /// White water heaped on the sea against a hull (procedural only, never replaced by a
-    /// data texture): dense along its lower edge (`u` = 0, the bottom of a stretched
-    /// quad), a ragged, lumpy crest, tapering at both ends along `v`.
-    Foam = 5,
 }
 
 impl SpriteLayer {
@@ -150,22 +146,6 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                         // tracer line; round, a flash).
                         let g = (-r * r * 7.0).exp();
                         (0.9, (0.15 * (1.0 - r * r).max(0.0) + g).min(1.0))
-                    }
-                    5 => {
-                        // Foam: x (from u) runs up the heap, y (from v) along the hull.
-                        let up = u;
-                        let crest = 0.45 + 0.4 * fbm(0.37, v, 6, 3, 61);
-                        let taper = (1.0 - y * y).max(0.0).sqrt();
-                        let top = crest * taper;
-                        let body = ((top - up) / 0.18).clamp(0.0, 1.0);
-                        let f = fbm(u, v, 8, 3, 67);
-                        let (d1, _) = worley(u, v, 12, 71);
-                        let clumps = ((f - 0.3) * 2.5).clamp(0.0, 1.0);
-                        let holes = (d1 * 3.0).clamp(0.0, 1.0);
-                        let a = smooth(body) * (0.45 + 0.55 * clumps) * (0.6 + 0.4 * holes);
-                        // Brighter at the crest, greyer low down and in the holes.
-                        let lit = (up / top.max(0.05)).clamp(0.0, 1.0);
-                        (0.65 + 0.3 * lit + 0.2 * (f - 0.5), a.min(1.0))
                     }
                     _ => {
                         // Flame: a tongue narrowing upwards (v = 0 is the top), with
@@ -328,25 +308,6 @@ mod tests {
             assert!(mean > least, "layer {layer} has a body: {mean}");
         }
         assert_eq!(s, particle_sprites(), "deterministic");
-    }
-
-    #[test]
-    fn foam_is_heaped_on_its_lower_edge() {
-        // u (the column) runs up a stretched quad: dense low, clear above the crest.
-        let s = particle_sprites();
-        let n = SPRITE_SIZE as usize;
-        let layer = SpriteLayer::Foam as usize;
-        let band = |i0: usize, i1: usize| -> f32 {
-            let mut sum = 0u32;
-            for j in n / 4..3 * n / 4 {
-                for i in i0..i1 {
-                    sum += u32::from(s[((layer * n + j) * n + i) * 4 + 3]);
-                }
-            }
-            sum as f32 / ((i1 - i0) * n / 2) as f32
-        };
-        let (low, high) = (band(n / 10, n / 4), band(9 * n / 10, n - 2));
-        assert!(low > 100.0 && high < 0.1 * low, "low {low}, high {high}");
     }
 
     #[test]
