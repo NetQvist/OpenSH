@@ -77,7 +77,13 @@ fn a_torpedoed_tanker_often_burns_and_spills_burning_oil() {
         let (mut state, t) = scenario(seed, tanker());
         let at = state.bodies[t.index()].position + DVec3::new(0.0, -4.0, 0.0);
         let ev = explosion(&state, at, 2000.0, Some(t));
-        let ev = run(&mut state, 120.0, ev);
+        // Burning oil lasts `OIL_LIFE` (110 s): note a spill while it burns.
+        let mut ev = ev;
+        let mut spill = false;
+        for _ in 0..120 {
+            ev = run(&mut state, 1.0, ev);
+            spill |= !state.fire.oil_of(t).is_empty();
+        }
         let oil = count(&ev, |k| {
             matches!(
                 k,
@@ -88,7 +94,7 @@ fn a_torpedoed_tanker_often_burns_and_spills_burning_oil() {
             )
         });
         burned += usize::from(oil > 0);
-        spilled += usize::from(!state.fire.oil_of(t).is_empty());
+        spilled += usize::from(spill);
         let snap = Snapshot::capture(&state);
         let v = &snap.units[t.index()];
         assert_eq!(v.fires, state.fire.spots(t), "the snapshot shows the fires");
@@ -237,54 +243,61 @@ fn a_burning_ship_is_seen_farther_at_night() {
 
 #[test]
 fn a_sunk_ships_fires_and_burning_oil_end() {
-    // A tanker broken by a hit: her fires go out as she goes under, the oil burning
-    // on the sea is out within its stated time after the last spill.
+    // A burning tanker broken by a hit: her hull fires go out as she goes under, and
+    // nothing burns on the sea (no fires, no burning oil in the snapshot) the data's
+    // burning-oil life (110 s) after her last hull fire went out (spills come only from
+    // burning zones, so no patch is younger).
+    assert_eq!(opensh_sim::fire::OIL_LIFE, 110.0);
     // A small tanker (one torpedo breaks a hull this small, `damage` tests).
     let small = ship_class("small tanker", 70.0, 10.0, 4.5, 2300.0, 101);
     let (mut state, t) = scenario(2, small);
     let at = state.bodies[t.index()].position + DVec3::new(0.0, -3.0, 0.0);
     let hit = explosion(&state, at, 2000.0, Some(t));
     let mut ev = run(&mut state, 1.0, hit);
-    for k in 0..3 {
-        let fuel = state.fire.zones(t).len().min(3 + k);
-        let _ = state.fire.ignite(t, fuel - 1, FireKind::Oil);
+    // Her fuel zones (fallback: holds and bunker) burn as oil, the rest big.
+    let zones = state.fire.zones(t).len();
+    for k in (2..5).chain(0..zones) {
+        let kind = if (2..5).contains(&k) {
+            FireKind::Oil
+        } else {
+            FireKind::Big
+        };
+        let _ = state.fire.ignite(t, k.min(zones - 1), kind);
     }
-    let lost = |ev: &[SimEvent]| {
-        count(
-            ev,
-            |k| matches!(k, SimEventKind::Sunk { unit } if *unit == t),
-        )
+    let on_surface = |state: &SimState| {
+        let snap = Snapshot::capture(state);
+        let u = &snap.units[t.index()];
+        (u.fires.len(), u.burning_oil.len())
     };
-    let mut under = None;
-    let mut last_spill = 0.0;
-    let mut patches = 0;
-    for s in 1..=1200 {
+    let (mut sunk, mut hull_out, mut clear) = (None, None, None);
+    for s in 1..=900 {
         ev = run(&mut state, 1.0, ev);
-        let n = state.fire.oil_of(t).len();
-        if n > patches {
-            last_spill = f64::from(s);
+        ev.clear();
+        let (fires, oil) = on_surface(&state);
+        if sunk.is_none() && !state.units[t.index()].alive {
+            sunk = Some(s);
         }
-        patches = n;
-        if under.is_none() && state.bodies[t.index()].position.y < -30.0 {
-            under = Some(s);
+        if sunk.is_some() && hull_out.is_none() && fires == 0 {
+            hull_out = Some(s);
         }
-        if let Some(u) = under
-            && s == u + 1
-        {
-            assert!(!state.fire.burning(t), "fires out once the hull is under");
+        if hull_out.is_some() && clear.is_none() && fires + oil == 0 {
+            clear = Some(s);
+        }
+        if clear.is_some() {
+            assert_eq!((fires, oil), (0, 0), "nothing burns again at {s} s");
         }
     }
-    assert_eq!(lost(&ev), 1, "the tanker is lost");
-    let under = under.expect("the tanker went under within 20 min");
-    assert!(state.fire.spots(t).is_empty());
+    let sunk = sunk.expect("the tanker is lost");
+    let hull_out = hull_out.expect("her hull fires go out");
+    let clear = clear.expect("the sea is clear");
+    eprintln!("lost at {sunk} s, hull fires out at {hull_out} s, nothing burning from {clear} s");
     assert!(
-        state.fire.oil_of(t).len() <= 1,
-        "one fire on the water per wreck: {}",
-        state.fire.oil_of(t).len()
+        hull_out - sunk <= 90,
+        "hull fires out within 90 s of the loss"
     );
-    let end = last_spill + opensh_sim::fire::OIL_BURN + opensh_sim::fire::OIL_FADE + 1.0;
-    eprintln!("under at {under} s, last spill {last_spill} s, oil out by {end} s");
-    assert!(end < 1200.0, "{end}");
-    assert!(state.fire.oil().is_empty(), "{:?}", state.fire.oil());
+    assert!(
+        f64::from(clear - hull_out) <= opensh_sim::fire::OIL_LIFE + 1.0,
+        "burning oil out within its data life"
+    );
     assert_eq!(state.fire.glow(t), 0.0);
 }

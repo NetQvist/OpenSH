@@ -134,7 +134,7 @@
     most three (the centre and seeded points at 0.55 of the radius), each `0.6 × radius / n`
     wide (3–8 m; *our fit* to the observed fire on the water: one tall column) × √intensity
     (the flames shrink as it dies down), density the patch's intensity; drawn while the
-    patch burns, after the ship has gone, about 4 min in all (`oil_fires`).
+    patch burns, after the ship has gone, 110 s from the spill (`fire::OIL_LIFE`, the data's burning-oil life; `oil_fires`).
   Window: wind from the sea state; headless: the same, built at the final tick (the log
   line "effects: N wakes, N bursts, N smoke sources").
 - **Sinking ships** (`sinking.rs`, renderer `set_ships`, `rendering/sinking.md` "Sinking ships"):

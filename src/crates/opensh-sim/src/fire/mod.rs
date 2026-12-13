@@ -109,16 +109,17 @@ pub const BURN_DAMAGE: f64 = 20.0;
 pub const OIL_RADIUS_SHARE: f64 = 0.4;
 /// Spreading speed of burning oil (m/s). *Guess.*
 pub const OIL_SPREAD: f64 = 0.3;
-/// Seconds burning oil burns at full intensity, and then dies down over
-/// [`OIL_FADE`]. *Open value*: observed only that oil still burned on the sea by the
-/// broken C2 about 80 s after her loss, after the hull parts had gone
-/// (`notes/observed/combat/sinking.md`); how long it went on was not seen. Chosen so a patch
-/// still burns then and is out about four minutes after the spill (was 1 h + 10 min,
-/// far too long in play).
-pub const OIL_BURN: f64 = 90.0;
-/// Seconds burning oil takes to die down (flames shrink, the smoke thins). *Open value*
-/// (see [`OIL_BURN`]).
-pub const OIL_FADE: f64 = 150.0;
+/// Seconds a patch of burning oil burns from the spill until it is out. *Data*: the
+/// particle library's `#Burnning_oil` generator runs once (`RunMode` 0) for `LifeTime`
+/// 110 s in all three sets (its flame and smoke parts 90 s in stock). Fits the observed
+/// broken C2, whose oil still burned on the sea after her sections had gone
+/// (`notes/observed/combat/sinking.md`).
+pub const OIL_LIFE: f64 = 110.0;
+/// Seconds burning oil takes to die down at the end of [`OIL_LIFE`] (flames shrink, the
+/// smoke thins). *Our choice.*
+pub const OIL_FADE: f64 = 30.0;
+/// Seconds burning oil burns at full intensity before it dies down over [`OIL_FADE`].
+pub const OIL_BURN: f64 = OIL_LIFE - OIL_FADE;
 /// Hull damage to a surfaced boat inside burning oil of intensity 1 (charge units per
 /// second; a VIIC's hull holds about 1100). *Guess*: a boat that stays in the fire is
 /// lost within about 20 minutes; one that dives at once is scorched only.

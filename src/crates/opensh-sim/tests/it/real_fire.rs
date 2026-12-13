@@ -130,8 +130,13 @@ fn real_fire_tanker_torpedoed_in_a_convoy() {
                     },
                 },
             ];
-            for _ in 0..(30 * 60 * 20) {
+            // Burning oil lasts `fire::OIL_LIFE`: note a patch while it burns.
+            let mut spilled = false;
+            for n in 0..(30 * 60 * 20) {
                 step(state, &[], &mut events);
+                if n % 20 == 0 {
+                    spilled |= !state.fire.oil_of(t).is_empty();
+                }
             }
             let fires: Vec<(f64, FireKind)> = events
                 .iter()
@@ -152,7 +157,7 @@ fn real_fire_tanker_torpedoed_in_a_convoy() {
             for (_, k) in &fires {
                 *kinds.entry(format!("{k:?}")).or_insert(0usize) += 1;
             }
-            oil += usize::from(oil_fire && !state.fire.oil_of(t).is_empty());
+            oil += usize::from(oil_fire && spilled);
             lost += usize::from(!state.units[t.index()].alive);
             still += usize::from(state.fire.burning(t));
         }
