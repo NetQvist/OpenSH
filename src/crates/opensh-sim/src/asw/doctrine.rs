@@ -40,8 +40,11 @@ pub struct Doctrine {
     /// (Raspberry). *Historical*: devised at the Western Approaches Tactical Unit
     /// (from February 1942), cancelled May 1943 ([WATU]).
     pub raspberry: bool,
-    /// Screening escorts keep their sonar sweeping on station. *Historical*: the van
-    /// screen's ASDIC mattered and a ship with a failed set weakened it ([CWA]).
+    /// Screening escorts sweep with their sonar on station once the convoy is alerted (an
+    /// escort hunting, a torpedo hit; `convoy::drive::alerted`); before that they listen.
+    /// *Historical*: the van screen's ASDIC mattered and a ship with a failed set weakened
+    /// it ([CWA]); observed (the owner, 2026-12-13): escorts do not ping the boat at a
+    /// mission's start.
     pub screen_pings: bool,
 }
 

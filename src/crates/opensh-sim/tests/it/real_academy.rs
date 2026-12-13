@@ -360,3 +360,139 @@ fn real_academy_sweep_escorts_engage() {
     println!("escorts that never engaged: {silent:?}");
     assert!(silent.is_empty(), "escorts that never engage: {silent:?}");
 }
+
+/// Whether any escort pings, and whether any hostile unit holds the boat on its eyes,
+/// hydrophone or sonar.
+fn boat_noticed(state: &SimState, boat: UnitId, esc: &[UnitId]) -> (bool, bool) {
+    let pinging = esc.iter().any(|&e| state.sensors.acoustic.sonar_active(e));
+    let side = state.units[boat.index()].side;
+    let held = state.ids().any(|o| {
+        opensh_sim::sensors::acoustic::hostile(state.units[o.index()].side, side)
+            && (state.sensors.holds(o, boat)
+                || state.sensors.acoustic.hydrophone_fix(o, boat).is_some()
+                || state.sensors.acoustic.sonar_fix(o, boat).is_some())
+    });
+    (pinging, held)
+}
+
+/// The owner's report (2026-12-13): at the start of the course the escorts ping the boat at
+/// once and it is detected; in the original they do not. The boat starts at periscope
+/// depth 1.2 km off the destroyer, at 3 kn towards the convoy's track. Kept on that course
+/// (the mission's own start) it is neither pinged nor held by any sensor for 2 minutes (it
+/// is then about 700 m off the destroyer); stopped at its start depth, not for 10 minutes
+/// (the screen passes about 1 km off).
+#[test]
+#[ignore]
+fn real_academy_escorts_do_not_ping_at_the_start() {
+    let Some(vfs) = stock() else { return };
+    for (stop, minutes) in [(false, 2.0), (true, 10.0)] {
+        let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
+            .expect("course loads")
+            .state;
+        let boat = state.player().expect("boat");
+        let esc = escorts(&state);
+        let mut events = Vec::new();
+        let orders = if stop {
+            vec![Order {
+                unit: boat,
+                command: Command::Telegraph(EngineOrder::Stop),
+            }]
+        } else {
+            Vec::new()
+        };
+        step(&mut state, &orders, &mut events);
+        let (mut pinged, mut pinging, mut held, mut nearest) = (None, None, None, f64::INFINITY);
+        while state.tick.seconds() < minutes * 60.0 {
+            let first = events.len();
+            step(&mut state, &[], &mut events);
+            let t = state.tick.seconds();
+            if pinged.is_none()
+                && events[first..].iter().any(
+                    |e| matches!(e.kind, SimEventKind::Pinged { target, .. } if target == boat),
+                )
+            {
+                pinged = Some(t);
+            }
+            let (p, h) = boat_noticed(&state, boat, &esc);
+            if p && pinging.is_none() {
+                pinging = Some(t);
+            }
+            if h && held.is_none() {
+                held = Some(t);
+            }
+            nearest = esc
+                .iter()
+                .map(|&e| range(&state, e, boat))
+                .fold(nearest, f64::min);
+        }
+        println!(
+            "stopped {stop}: {minutes} min, pinged {pinged:?}, escort pinging {pinging:?}, held {held:?}, nearest escort {nearest:.0} m, detected {}",
+            opensh_sim::attention::player_detected(&state)
+        );
+        assert!(pinged.is_none(), "not pinged");
+        assert!(pinging.is_none(), "no escort pings");
+        assert!(held.is_none(), "no sensor holds the boat");
+    }
+}
+
+/// A boat that closes the destroyer at periscope depth and standard speed, aiming 2 minutes
+/// ahead of it, is heard, the destroyer hunts it pinging, and the sonar gains it (the
+/// stock 1939 set, 1200 m, forward arc only; a green crew): the screen is quiet, not deaf.
+#[test]
+#[ignore]
+fn real_academy_pinging_escort_finds_a_closing_boat() {
+    let Some(vfs) = stock() else { return };
+    let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
+        .expect("course loads")
+        .state;
+    let boat = state.player().expect("boat");
+    let esc = escorts(&state);
+    let dd = *esc
+        .iter()
+        .find(|&&e| state.asw.ammo(e) > 0)
+        .expect("the destroyer");
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &boat_orders(boat, 12.0, EngineOrder::Standard, false),
+        &mut events,
+    );
+    let (mut heard, mut pinged, mut fix) = (None, None, None);
+    for i in 0..20 * 60 * 15 {
+        let first = events.len();
+        let mut orders = Vec::new();
+        if i % 200 == 0 {
+            let e = state.bodies[dd.index()];
+            let ahead = e.position + e.forward() * e.speed * 120.0;
+            let d = ahead - state.bodies[boat.index()].position;
+            orders.push(Order {
+                unit: boat,
+                command: Command::Course(d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU)),
+            });
+        }
+        step(&mut state, &orders, &mut events);
+        let t = state.tick.seconds();
+        let r = range(&state, dd, boat);
+        if heard.is_none() && state.sensors.acoustic.hydrophone_fix(dd, boat).is_some() {
+            heard = Some((t, r));
+        }
+        if pinged.is_none()
+            && events[first..]
+                .iter()
+                .any(|e| matches!(e.kind, SimEventKind::Pinged { by, target } if by == dd && target == boat))
+        {
+            pinged = Some((t, r));
+        }
+        if fix.is_none() && state.sensors.acoustic.sonar_fix(dd, boat).is_some() {
+            fix = Some((t, r));
+            break;
+        }
+    }
+    println!("heard {heard:?}, pinged {pinged:?}, sonar fix {fix:?} (s, m)");
+    assert!(heard.is_some(), "the hydrophone hears the closing boat");
+    assert!(pinged.is_some(), "the hunting destroyer pings");
+    assert!(
+        fix.is_some_and(|(t, _)| t <= 900.0),
+        "the sonar gains it within 15 min"
+    );
+}

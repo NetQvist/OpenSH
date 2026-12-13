@@ -13,7 +13,7 @@ types the generic sets, 2 racks and 2 K-guns *(guess)*. `AswConfig::load(vfs)`: 
 
 | Step | Rule |
 |------|------|
-| Modes | `Patrol` (route or convoy station; sonar off, or sweeping on a convoy screen) → `Investigate` (run to a datum at 10 kt; within 800 m hold off 1000 ± 300 m bow on at 5 kt for 300 s, then close it; sonar on) → `Search` (alone: star legs through the datum to a circle of 800 m + 1 m/s, 135° apart; with a partner: a box round the datum, the partner on the opposite corner; 5 kt) → `Attack`; `Direct` (holding the contact at 1000 m for a partner's creeping attack). Every step a *guess* unless marked. |
+| Modes | `Patrol` (route or convoy station; sonar off; on a convoy screen sweeping only once the convoy is alerted, "Screen alert" below) → `Investigate` (run to a datum at 10 kt; within 800 m hold off 1000 ± 300 m bow on at 5 kt for 300 s, then close it; sonar on) → `Search` (alone: star legs through the datum to a circle of 800 m + 1 m/s, 135° apart; with a partner: a box round the datum, the partner on the opposite corner; 5 kt) → `Attack`; `Direct` (holding the contact at 1000 m for a partner's creeping attack). Every step a *guess* unless marked. |
 | Triggers | A fresh fix (≤ 5 s), acted on after the crew's reaction delay: visual, radar or sonar → Attack (if armed and the fix is then ≤ 120 s old), hydrophone (or an older fix) → Investigate; a contact once noticed is acted on even if it fades during the delay (a boat heard for a few seconds as she slips past is investigated at her last datum; it used to be forgotten, test `a_brief_hydrophone_contact_is_investigated`); a torpedo hit on own side within 5 km → Investigate at the hit; a partner's call → Investigate at its datum. |
 | Fixes | Best of sonar (exact), visual and radar (exact), hydrophone (bearing exact, range × 0.6..1.4, redrawn every 30 s); a partner's fix when better (voice radio). |
 | Radar | Ships with a dated `.sns` `R` link (`Type271`, `Type286`, `TypeSG` ...: `AI_Sensors.dat` `Type` 1 `MaxRange`, `MinSurface` *(data)*) sweep once a second: a surfaced boat (echo length × 2.5 m) or a raised periscope head above the water (0.1 m²) within `air::radar_range` and the radar horizon 4120 m × (√aerial + √target), aerial 0.8 × mast *(guess)*; detection time 5 s × (1 + r / range), track dropped 30 s after the last echo *(guesses, as the aircraft's)*. |
@@ -68,6 +68,21 @@ away: first charge after 353 s, 10 charges, pattern centre 91 m from the boat. R
 
 Ramming (`tests/asw.rs`): a stopped escort sights a stopped surfaced boat 2 km off and
 rams it after 299 s at 16 kt closing: the boat breaks (integrity 0), the escort keeps 0.75.
+
+**Screen alert** (`convoy::drive::alerted`; test group `real_academy`, stock). A convoy's
+screen pings only once the convoy is alerted: one of its escorts hunts (Investigate or
+beyond), or a torpedo hit one of its ships within the data's lost-contact time (`Sim.cfg`
+`[AI detection]`, stock 15 min); then every screening escort sweeps, and it stops again when
+neither holds (*our choice*, `open-values.md`). Observed
+(`notes/observed/combat/escort-alert.md`): in the original the escorts do not ping the boat at a mission's
+start; they ping once something has alerted them. Now (`real_academy_escorts_do_not_ping_at_the_start`):
+on the mission's own start (3 kn towards the convoy's track) no ping and no sensor holds the
+boat for 2 minutes (it is then about 700 m off the destroyer; the hydrophone hears it at
+about 550 m, after 150 s, and the destroyer investigates, pinging); stopped at the start, the
+screen passes about 600 m off and nothing hears, sees or pings it for 10 minutes. A boat
+closing the destroyer at standard speed (`real_academy_pinging_escort_finds_a_closing_boat`)
+is heard at 1090 m after 36 s, pinged from 72 s and gained by the sonar (the stock 1939 set,
+1200 m, forward arc) at 210 m after 542 s.
 
 **Escorts at night** (test `real_asw_night_surfaced_boat`, stock). Observed in the original stock game: a clear, calm, moonless night, two destroyers
 2.5 and 5.5 km north of a surfaced Type VIIC steaming east at 6 kn with a convoy, the boat
