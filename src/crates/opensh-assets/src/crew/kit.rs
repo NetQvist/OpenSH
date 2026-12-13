@@ -302,7 +302,9 @@ impl CrewKit {
         roster: &[RosterMan],
         fill: impl Fn(&CrewSocket) -> bool,
     ) -> CrewSet {
-        self.crew_on(vfs, cache, &host.crew_sockets, roster, fill)
+        let mut set = self.crew_on(vfs, cache, &host.crew_sockets, roster, fill);
+        set.face_watch(&socket_transforms(host));
+        set
     }
 
     /// [`CrewKit::crew_for`] on a model's sockets ([`Model::crew_sockets`]).

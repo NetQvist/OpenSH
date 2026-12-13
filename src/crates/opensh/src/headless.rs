@@ -369,6 +369,7 @@ fn screenshot(
     opensh_app::foam::apply(vfs, &mut renderer)?;
     let snap = Snapshot::capture(&session.state);
     let mut world = World::new(&mut renderer, session.info.date_yyyymmdd())?;
+    world.set_player_fit(crate::world::fitted::PlayerFit::of(vfs, &session.state));
     world.prepare(&mut renderer, vfs, &snap.units);
     let mut view = *view;
     // The original HUD (unless `--overlay-hud`): its station sets the camera, its optic
@@ -477,7 +478,16 @@ fn screenshot(
         tracing::debug!("weapon {} ({:?}) at {:.1}", w.name, w.kind, w.position);
     }
     let props = world.prop_discs(&snap.units, &poses, frame.origin);
-    let combat = session.combat.build(&CombatInput {
+    // The flashes at the muzzles of the posed guns (a copy: the session stays as it is).
+    let mut tracker = session.combat.clone();
+    tracker.place_flashes(crate::world::guns::flash_muzzles(
+        &world,
+        &snap.units,
+        &poses,
+        &gun_aims,
+        &combat_view.mount_targets,
+    ));
+    let combat = tracker.build(&CombatInput {
         time: snap.tick.seconds(),
         units: &snap.units,
         poses: &poses,

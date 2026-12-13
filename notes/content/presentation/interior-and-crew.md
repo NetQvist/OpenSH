@@ -230,7 +230,7 @@ their 1/16 slots and the turned 16 × 64 px boards their 1/8 × 1/2 slot (Likely
   `IsContactTarget` 22 (lookouts, UZO; the lookouts' graph `POSW`: on it `StopRotate`,
   `RotateToTarget`, clips `PosW_p2p3`, `p3p4`, `idle4`, then state `Stalker_Target` with
   `PlayPhrase WaO_K_Ship_spotted`, then `Stalker_Resume_Looking` turning back and sweeping
-  again), `IsWatchActive` 6, `TimerElapsed` 32, `HullIntegrity`
+  again; details in "Bridge watch" below), `IsWatchActive` 6, `TimerElapsed` 32, `HullIntegrity`
   10, `HasDamageOn`/`NoDamageOn` 4, `HasFlood…`/`NoFlood…` 6 (the last four in the rooms'
   effect graphs `Graph*`: steam, sparks, leaking flanges, not crew).
 - `PlayPhrase` and `EyeballSetTarget` actions (counted 2026-12-13 the same way, the same in
@@ -324,10 +324,50 @@ motion is stored as per-node tracks, and 5-39 clips per file also have a morph t
   `DD_Interior`, `DFA_All` (11 clips, gun spin-up variants `DFA_1m2_*`, `DFA_s1..s3`), `FLG_GE`,
   `FuMO_30`, `UZO`, `ANIM_ROD_ANT`.
 
+## Bridge watch (2026-12-13)
+
+From the bytes (stock `POSW` graph `POSWatch` and `UZO` graph `UzoOfficer`, decoded with
+OpenSH's graph reader; Confirmed as data, meanings Likely unless marked):
+- `POSWatch`: `Start` sets the faces and `StartRotate 6,0` (read as 6°/s, the second value
+  unknown). `Stalker_Idle` branches in order: `UboatState InHarbor` and `InHarborNeutral`
+  (each `StopRotate`, to the harbour states), `UboatState Prey`, `ReadyForShake`,
+  `IsContactTarget` (no argument: `StopRotate`, `RotateToTarget`, `PlayAnimIntr PosW_p2p3`,
+  `PosW_p3p4`, `PosW_idle4` × 4, to `Stalker_Target`), seven polled `random 0.04` fidgets
+  (`PosW_ev1..4` with `StopRotate`, back through `Stalker_Idle_ev` which `StartRotate`s;
+  `PosW_idle1` / `idle3` sequences), then `true` → `PosW_idle2`. `Stalker_Target` plays
+  `PosW_idle4` with `PlayPhrase WaO_K_Ship_spotted`; `Stalker_Resume_Looking` plays
+  `PosW_p4p3` and `StartRotate 6,0`. The harbour states `In_Harbor_Random(_Neutral)` play
+  `POS_out_port_005` (or at 0.04 `POS_out_port_007`), then `In_Harbor` → `Stalker_Idle`
+  (no `StartRotate` on that path). No `RotateToRest` in this graph.
+- `UzoOfficer`: the same `StartRotate 6,0` and harbour branches; `IsContactTarget 0`
+  (`StopRotate`, `RotateToTarget`, `UO_ds_bin180`, `UO_cs_bin180`, to `Stalker_Target_Sea`)
+  and `IsContactTarget 1` (to `Stalker_Target_Air`: `UO_ds_bin30`, `UO_cs_bin30` × 2), each
+  followed by `Stalker_Resume_Looking_Sea/_Air` (`UO_rs_bin180` / `UO_rs_bin30`,
+  `StartRotate`). The target states' messages say `Ship_spotted` and `Aircraft_spotted`:
+  the argument is the contact's kind (0 a ship, 1 an aircraft), not a distance (Likely).
+  The officer's harbour states also carry the two `IsContactTarget` branches; the
+  `ReadyForShake_…` states repeat the pair with the `UO_dp_/cp_` clips.
+- Socket facings (stock playable boats, two conning towers, 2026-12-13): every figure faces
+  its socket's −Y (the lookouts' binoculars lie that way in their idle clips). In the boat's
+  frame `POS_NE` faces the bow, `POS_SE` the starboard beam, `POS_SW` the stern, `POS_NW`
+  the port beam (each within a few degrees), at the tower's front, starboard, aft and port
+  sides; the `UZO` officer's socket faces the starboard beam (Likely: his clips turn him to
+  the UZO; not checked on screen).
+
+The owner, 2026-12-13 (the stock original): when a new contact is spotted on the surface,
+the bridge crew stop their slow scanning, swing round toward its bearing and raise their
+binoculars: a deliberate swing over a second or two (much faster than the scanning sweep,
+not a snap), then binoculars up. Each lookout covers his own sector: the one whose sector
+includes the bearing ends up facing the contact squarely; the others turn only as far as
+their sector lets them (not all four staring over the same rail). When the contact is no
+longer the one they watch, they go back to the slow scanning. In harbour (`UboatState
+InHarbor` / `InHarborNeutral`) they stop rotating and stand idle; nobody turns to contacts
+in port.
+
 ## Open questions
-- When the `POSR_*` / `UZOR` second set is used; which contacts make `IsContactTarget`
-  true and for which lookout; the `TimerElapsed` conditions in play; how close the eye must
-  be for `Camera on`.
+- When the `POSR_*` / `UZOR` second set is used; the `TimerElapsed` conditions in play; how
+  close the eye must be for `Camera on`; the second value of `StartRotate 6,0`; the sweep's
+  width; which contact the original's watch looks at when several are in sight.
 - Exact meaning of `K`/`P`/`S`-like pose codes (`h4`, `p4`, `pz4`, `s1`, `s2` ...) in clip names.
 - Whether the `HA`/`HF`/`PM` stations are helm and planes crew (their sockets are in the CR).
 - How the mod CR models choose between the radio/sonar sockets they now contain (no RR file for types 7/9).

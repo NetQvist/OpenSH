@@ -189,6 +189,53 @@ impl BoatFit {
                 .collect(),
         }
     }
+
+    /// What the fit puts on the boat's model, as `.eqp`-style entries replacing the class's
+    /// dated ones (`opensh_assets::UnitOptions::fitted`): the tower's model on `Z01`
+    /// ([`tower_link`]) and, when the fit names guns, each position's mount
+    /// ([`crate::guns::fitted::mount_name`]) with `NULL` on the positions the fit leaves
+    /// empty (the tower decides which exist; a fit without guns keeps the class's, as
+    /// [`crate::guns::fitted::fit_player`] does). A tower index without a model in the data
+    /// (`NULL`: the XXI's tower is part of its hull) takes the dated tower away, which the
+    /// model never had.
+    pub fn model_links(&self, basic: &Ini) -> Vec<opensh_assets::unit::EquipmentEntry> {
+        let entry = |node: &str, link: String| opensh_assets::unit::EquipmentEntry {
+            node: node.to_string(),
+            link,
+        };
+        let mut out = Vec::new();
+        if let Some(tower) = self.tower {
+            match tower_link(basic, tower) {
+                Some(link) => out.push(entry("Z01", link)),
+                None => tracing::warn!(tower, "fit: no [Z01] model for the tower"),
+            }
+        }
+        if !self.guns.is_empty() {
+            for pos in GunPos::ALL {
+                let link = self
+                    .guns
+                    .get(&pos)
+                    .and_then(|&gun| crate::guns::fitted::mount_name(basic, pos, gun))
+                    .unwrap_or_else(|| "NULL".to_string());
+                out.push(entry(pos.key(), link));
+            }
+        }
+        out
+    }
+}
+
+/// The model of conning tower `tower` (a `[CONING_TYPE<i>]` index): the `Dummy<k>` of the
+/// `[Z01]` entry whose `Idx<k>` is the index (`data/objects/Turm…_hd`, or `NULL` for a tower
+/// that is part of the hull's own model); `None` when `[Z01]` has no such entry
+/// (`notes/content/rules/boats.md`, "Gun kits").
+pub fn tower_link(basic: &Ini, tower: u32) -> Option<String> {
+    let s = basic.section("Z01")?;
+    let n = s.get_i64("NbGuns").unwrap_or(16).clamp(0, 64);
+    (0..n).find_map(|k| {
+        (s.get_i64(&format!("Idx{k}")) == Some(i64::from(tower)))
+            .then(|| s.get(&format!("Dummy{k}")).map(|d| d.trim().to_string()))
+            .flatten()
+    })
 }
 
 /// The fitted systems' factors on the player's boat ([`crate::SimState::boost`]): the
@@ -278,6 +325,42 @@ mod tests {
         // Before the first year: the first row.
         let f = BoatFit::year_default(&ini, (1, 1), 1930).unwrap();
         assert_eq!(f.tower, Some(5));
+    }
+
+    #[test]
+    fn fitted_tower_picks_its_model() {
+        let ini = Ini::parse_str(
+            "[Z01]\nNbGuns=3\nIdx0=5\nDummy0=data/objects/Turm7c_1_hd\n\
+             Idx1=8\nDummy1=data/objects/Turm7c_4_hd\nIdx2=12\nDummy2=NULL;\tdata/objects/T21\n\
+             [S01]\nNbGuns=1\nIdx0=5\nDummy0=quad\n",
+            Comments::Inline,
+        );
+        assert_eq!(tower_link(&ini, 12).as_deref(), Some("NULL"));
+        assert_eq!(tower_link(&ini, 9), None);
+        // The flak tower: its model, its heavy flak, every other position emptied.
+        let fit = BoatFit {
+            tower: Some(8),
+            guns: [(GunPos::S01, 5)].into_iter().collect(),
+            ..BoatFit::default()
+        };
+        let links: Vec<String> = fit
+            .model_links(&ini)
+            .into_iter()
+            .map(|e| format!("{}={}", e.node, e.link))
+            .collect();
+        assert_eq!(
+            links,
+            [
+                "Z01=data/objects/Turm7c_4_hd",
+                "M01=NULL",
+                "A01=NULL",
+                "A02=NULL",
+                "S01=quad",
+                "S02=NULL",
+                "S03=NULL"
+            ]
+        );
+        assert!(BoatFit::default().model_links(&ini).is_empty());
     }
 
     #[test]

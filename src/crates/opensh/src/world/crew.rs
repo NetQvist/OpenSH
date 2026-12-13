@@ -10,9 +10,9 @@
 //! and each frame posed and appended to the world's draw list. They react to the cues
 //! [`cues`] derives from the simulation (the same cues drive the room's crew indoors); the
 //! loaders' firing cycle follows their gun's last shot. Men the crew page sends up or down
-//! walk between the hatch area (the middle of the bridge seats) and their seats; lookouts
-//! turn to a contact the boat gains in their quarter; the eyes of a man the player looks
-//! at follow him.
+//! walk between the hatch area (the middle of the bridge seats) and their seats; the bridge
+//! watch turns to a contact the boat gains, each man within his sector, and scans again
+//! when it is lost; the eyes of a man the player looks at follow him.
 
 pub mod cues;
 
@@ -127,23 +127,13 @@ impl Crews {
             Some((p.id, u.position))
         });
         self.tracker.on_events(events, player);
-        // Contacts the boat gains, for the bridge watch: bearing from the bow.
-        let Some(p) = snap.player.as_ref() else {
-            return;
-        };
-        let Some(me) = snap.units.get(p.id.index()).filter(|u| u.id == p.id) else {
-            return;
-        };
-        for e in events {
-            if let opensh_sim::SimEventKind::ContactGained { observer, target } = e.kind
-                && observer == p.id
-                && let Some(t) = snap.units.get(target.index()).filter(|u| u.id == target)
-            {
-                let bearing = opensh_sim::ai::bearing_of(t.position - me.position);
-                self.tracker
-                    .on_contact(crate::periscope::relative_bearing(bearing, me.heading));
-            }
-        }
+        self.tracker.on_contacts(events, snap);
+    }
+
+    /// The port the boat lies in (`None`: at sea): the bridge watch stands idle there and
+    /// turns to no contact (`cues::CueTracker::set_harbour`).
+    pub fn set_harbour(&mut self, harbour: Option<cues::Harbour>) {
+        self.tracker.set_harbour(harbour);
     }
 
     /// Takes the voice lines the figures' graphs said (`PlayPhrase`), with their stations.
@@ -208,9 +198,10 @@ impl Crews {
         let roster = label
             .map(|l| crew::read_roster(vfs, &crew::roster_path(l, 1)))
             .unwrap_or_default();
-        let crew = self
+        let mut crew = self
             .kit
             .crew_on(vfs, &mut self.cache, &sockets.sockets, &roster, |_| true);
+        crew.face_watch(&sockets.rest);
         let mut importer = SceneImporter::new();
         let mut instances = CrewInstances::add(&mut importer, &crew);
         let scene = renderer.upload_scene(&importer.finish())?;
@@ -362,7 +353,6 @@ impl Crews {
         self.cues.orders.clear();
         self.cues.shock = None;
         self.cues.collision = false;
-        self.cues.contact = None;
         let place = |f: &CrewFigure| {
             if !f.walk.shown() {
                 return None;

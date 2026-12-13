@@ -22,8 +22,7 @@ never from how the packs patch the original program.
   not built (unobserved).
 - **Career between patrols, partial** (`campaign/careers.md` "Between patrols"): the dockyard,
   barracks, awards, aces, transfer and captain's log work from the data with guessed rules
-  (`open-values.md`); missing: the bought conning tower's model on the boat (its guns
-  apply), portraits of petty officers and seamen (the data has officer faces only), the
+  (`open-values.md`); missing: portraits of petty officers and seamen (the data has officer faces only), the
   wound badge (no rule), the barracks and personnel pages not checked against the
   original's.
 - **Saves:** the notepad's running speed clock, the TDC panel's selection and the crew

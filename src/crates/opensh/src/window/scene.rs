@@ -294,6 +294,14 @@ impl Scene3d {
         let (ships, debris) = self.build_ships(renderer, input, wind);
         let world = &self.world;
         let props = self.world.prop_discs(&snap.units, poses, frame.origin);
+        // Flashes of new shots at the muzzles of the posed guns (`lay_guns` laid them).
+        self.combat.place_flashes(crate::world::guns::flash_muzzles(
+            world,
+            &snap.units,
+            poses,
+            &self.gun_aims,
+            &combat_view.mount_targets,
+        ));
         let combat = self.combat.build(&crate::combat::CombatInput {
             time,
             units: &snap.units,

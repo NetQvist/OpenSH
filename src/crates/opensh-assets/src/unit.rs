@@ -60,6 +60,11 @@ pub struct UnitOptions {
     /// Geometry only: no textures are resolved or decoded (the simulation reading mast
     /// heights; materials keep their colours).
     pub geometry_only: bool,
+    /// Fitted equipment (the player's boat in a career: its bought conning tower and guns,
+    /// `opensh_sim::fit::BoatFit::model_links`): each entry replaces whatever the `.eqp`
+    /// chose for its node (`NULL` takes the node's link away); a node the `.eqp` lacks is
+    /// added. Applied after the dates and the loadout. Empty: the `.eqp`'s choice.
+    pub fitted: Vec<EquipmentEntry>,
 }
 
 /// One usable `[Equipment N]` entry.
@@ -72,12 +77,17 @@ pub struct EquipmentEntry {
 }
 
 /// Parses an `.eqp` file and selects the entries for `options`: the base set (last entry per
-/// node wins), then the chosen loadout's entries overriding it per node.
+/// node wins), then the chosen loadout's entries overriding it per node, then the fitted
+/// entries ([`UnitOptions::fitted`]).
 pub fn select_equipment(eqp: &[u8], options: &UnitOptions) -> Vec<EquipmentEntry> {
     let ini = Ini::parse(eqp, Comments::Inline);
     let mut chosen: Vec<EquipmentEntry> = Vec::new();
     for labelled_pass in [false, true] {
         select_pass(&ini, options, labelled_pass, &mut chosen);
+    }
+    for fit in &options.fitted {
+        chosen.retain(|e| !e.node.eq_ignore_ascii_case(&fit.node));
+        chosen.push(fit.clone());
     }
     chosen
         .into_iter()
@@ -474,11 +484,31 @@ fn turret_of(
         f("obj_Turret.Elevation.min").unwrap_or(-10.0),
         f("obj_Turret.Elevation.max").unwrap_or(45.0),
     );
+    let train = find("obj_Turret.Train").unwrap_or(root);
+    let barrel = find("obj_Turret.Barrel");
+    let aim = barrel.unwrap_or(train);
+    let offsets: Vec<Vec3> = t
+        .get("Fire.Muzzles")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|m| {
+                    m.get("position")
+                        .and_then(Value::as_vec3)
+                        .map_or(Vec3::ZERO, |[x, y, z]| Vec3::new(x, y, -z))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let fire = find("Fire.barrel")
+        .filter(|&f| model.is_descendant(f, aim))
+        .unwrap_or(aim);
     Some(Turret {
         name: name.to_string(),
         root,
-        train: find("obj_Turret.Train").unwrap_or(root),
-        barrel: find("obj_Turret.Barrel"),
+        train,
+        barrel,
+        muzzles: muzzles_of(model, fire, aim, &offsets),
         traverse: (traverse.0.min(traverse.1), traverse.0.max(traverse.1)),
         traverse_speed: f("obj_Turret.Traverse.speed")
             .filter(|v| *v > 0.0)
@@ -490,9 +520,145 @@ fn turret_of(
     })
 }
 
+/// A `Fire.Muzzles` offset longer than this is not taken (m; our choice: the mounts'
+/// barrels sit within a metre of each other, and a few mod entries hold tens of metres).
+const MAX_MUZZLE_OFFSET: f32 = 2.0;
+
+/// Model-space transform of node `node` at rest.
+fn node_world(model: &Model, node: usize) -> Mat4 {
+    let mut m = model.nodes[node].local;
+    let mut at = model.nodes[node].parent;
+    while let Some(p) = at {
+        m = model.nodes[p].local * m;
+        at = model.nodes[p].parent.filter(|&q| q < p);
+    }
+    m
+}
+
+/// The muzzles of a gun at rest (model space; see [`Turret::muzzles`]): the farthest point
+/// of the geometry under `fire` along `aim`'s forward (−z) axis, for each of `offsets`
+/// (barrel-node frame; none: one muzzle on the node's axis).
+fn muzzles_of(model: &Model, fire: usize, aim: usize, offsets: &[Vec3]) -> Vec<Vec3> {
+    let fire_world = node_world(model, fire);
+    let to_fire = fire_world.inverse();
+    let forward = to_fire
+        .transform_vector3(node_world(model, aim).transform_vector3(Vec3::NEG_Z))
+        .normalize_or_zero();
+    if forward == Vec3::ZERO {
+        return Vec::new();
+    }
+    let mut tip: Option<f32> = None;
+    for p in model
+        .parts
+        .iter()
+        .filter(|p| model.is_descendant(p.node, fire))
+    {
+        let m = to_fire * p.transform;
+        let (lo, hi) = p.mesh.bounds;
+        let corners = (0..8).map(|i| {
+            Vec3::new(
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            )
+        });
+        let points: Box<dyn Iterator<Item = Vec3>> = if p.mesh.positions.is_empty() {
+            Box::new(corners)
+        } else {
+            Box::new(p.mesh.positions.iter().copied())
+        };
+        for v in points {
+            let d = m.transform_point3(v).dot(forward);
+            tip = Some(tip.map_or(d, |t| t.max(d)));
+        }
+    }
+    let Some(tip) = tip else {
+        return Vec::new();
+    };
+    let offsets = if offsets.is_empty() {
+        &[Vec3::ZERO][..]
+    } else {
+        offsets
+    };
+    offsets
+        .iter()
+        .map(|&o| {
+            let o = if o.length() <= MAX_MUZZLE_OFFSET {
+                o
+            } else {
+                Vec3::ZERO
+            };
+            fire_world.transform_point3(o + forward * (tip - o.dot(forward)))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muzzles_sit_at_the_barrel_tip() {
+        use crate::model::{MeshAsset, ModelNode, Part};
+        // A body 0.85 m up turned to face aft; its barrel hangs 0.3 m in front of the
+        // trunnions and reaches 2.5 m forward of its own origin (half a metre behind it).
+        let body = Mat4::from_rotation_translation(
+            glam::Quat::from_rotation_y(std::f32::consts::PI),
+            Vec3::new(0.0, 0.85, -8.0),
+        );
+        let barrel_local = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.3));
+        let barrel_world = body * barrel_local;
+        let mesh = Arc::new(MeshAsset {
+            positions: vec![Vec3::new(0.0, 0.0, 0.5), Vec3::new(0.0, 0.0, -2.5)],
+            bounds: (Vec3::new(0.0, 0.0, -2.5), Vec3::new(0.0, 0.0, 0.5)),
+            ..MeshAsset::default()
+        });
+        let node = |name: &str, parent, local| ModelNode {
+            name: String::from(name),
+            parent,
+            local,
+        };
+        let model = Model {
+            nodes: vec![
+                node("body", None, body),
+                node("barrel", Some(0), barrel_local),
+            ],
+            parts: vec![Part {
+                name: "barrel".into(),
+                node: 1,
+                transform: barrel_world,
+                mesh,
+            }],
+            ..Model::default()
+        };
+        let tip = muzzles_of(&model, 1, 0, &[]);
+        assert_eq!(tip.len(), 1);
+        // Aft: the tip lies 2.8 m behind the trunnions (+z).
+        assert!(
+            tip[0].abs_diff_eq(Vec3::new(0.0, 0.85, -8.0 + 2.8), 1e-5),
+            "{}",
+            tip[0]
+        );
+        // Two barrels side by side; an offset tens of metres long is not taken.
+        let two = muzzles_of(
+            &model,
+            1,
+            0,
+            &[Vec3::new(-0.1, 0.0, 0.0), Vec3::new(0.0, -23.0, 0.0)],
+        );
+        assert!(
+            two[0].abs_diff_eq(Vec3::new(0.1, 0.85, -5.2), 1e-5),
+            "{}",
+            two[0]
+        );
+        assert!(two[1].abs_diff_eq(tip[0], 1e-5), "{}", two[1]);
+        // No geometry: no muzzle.
+        let bare = Model {
+            parts: Vec::new(),
+            ..model
+        };
+        assert!(muzzles_of(&bare, 1, 0, &[]).is_empty());
+    }
 
     const EQP: &str = "[Equipment 1]\r\nNodeName=B01\r\nLinkName=GunA\r\n\
         StartDate=19380101\r\nEndDate=19421231\r\n\
@@ -526,5 +692,23 @@ mod tests {
             links(&UnitOptions::default()),
             ["B01=GunB", "Z01=data/objects/Tower_1"]
         );
+    }
+
+    #[test]
+    fn fitted_entries_replace_the_dated_ones() {
+        let entry = |node: &str, link: &str| EquipmentEntry {
+            node: node.into(),
+            link: link.into(),
+        };
+        let fitted = UnitOptions {
+            date: Some(19410601),
+            fitted: vec![
+                entry("Z01", "data/objects/Tower_2"),
+                entry("B01", "NULL"),
+                entry("S02", "Quad"),
+            ],
+            ..UnitOptions::default()
+        };
+        assert_eq!(links(&fitted), ["Z01=data/objects/Tower_2", "S02=Quad"]);
     }
 }

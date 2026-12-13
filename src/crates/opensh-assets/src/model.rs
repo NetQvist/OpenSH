@@ -183,6 +183,12 @@ pub struct Turret {
     pub elevation: (f32, f32),
     /// Elevating speed (degrees per second).
     pub elevation_speed: f32,
+    /// The muzzles at rest, model space (engine frame), one per `Fire.Muzzles` entry (at
+    /// least one): the tip of the `Fire.barrel` node's geometry (else the elevating
+    /// node's) along the elevating node's forward (−z) axis, moved across by the entry's
+    /// `position` (metres in the barrel node's frame; our reading). Empty when the barrel
+    /// has no geometry.
+    pub muzzles: Vec<Vec3>,
 }
 
 /// A part that extends and retracts along its up axis: the `obj_Extensible` controller on

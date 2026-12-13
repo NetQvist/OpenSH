@@ -9,15 +9,15 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use opensh_assets::crew::{
-    AttackOutcome, BoatState, CompartmentMood, CrewCues, CrewOrder, MouthPose, Speaking, Station,
-    lips,
+    AttackOutcome, BoatState, CompartmentMood, CrewCues, CrewOrder, MouthPose, Sighting, Speaking,
+    Station, lips,
 };
 use opensh_audio::speaker::SpeechPlayer;
-use opensh_sim::UnitId;
 use opensh_sim::command::{Command, EngineOrder};
 use opensh_sim::event::{SimEvent, SimEventKind};
 use opensh_sim::guns::GunCommand;
-use opensh_sim::snapshot::Snapshot;
+use opensh_sim::snapshot::{Snapshot, UnitView};
+use opensh_sim::{UnitId, UnitKind};
 use opensh_vfs::Vfs;
 
 use opensh_gamesound::speech::Role;
@@ -91,6 +91,15 @@ pub fn order_of(command: &Command) -> Vec<CrewOrder> {
     }
 }
 
+/// The port the boat lies in (`UboatState InHarbor` / `InHarborNeutral`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Harbour {
+    /// A home base (`InHarbor`).
+    Base,
+    /// A neutral or foreign port (`InHarborNeutral`).
+    Neutral,
+}
+
 /// Tracks the player's boat for its crew: collects the events of a frame and keeps the
 /// times that make the boat's state.
 #[derive(Debug, Clone, Default)]
@@ -112,8 +121,11 @@ pub struct CueTracker {
     outcome: Option<AttackOutcome>,
     /// Time of each gun mount's last shot (the player's mounts).
     shots: HashMap<u8, f64>,
-    /// A contact sighted this frame (relative bearing, radians).
-    contact: Option<f32>,
+    /// The contact the bridge watch looks at (the last one gained, until it is lost) and
+    /// whether it flies.
+    watched: Option<(UnitId, bool)>,
+    /// In port: no contacts, the graphs' harbour states.
+    harbour: Option<Harbour>,
 }
 
 impl CueTracker {
@@ -204,12 +216,51 @@ impl CueTracker {
         }
     }
 
-    /// A contact the boat gained, at `bearing` radians from the bow (clockwise), for the
-    /// bridge watch (`IsContactTarget`); the first of a frame counts.
-    pub fn on_contact(&mut self, bearing: f64) {
-        if bearing.is_finite() {
-            self.contact.get_or_insert(bearing as f32);
+    /// The contacts the player's boat gains and loses, for the bridge watch
+    /// (`IsContactTarget`, `RotateToTarget`): the last one gained becomes the watched one
+    /// (torpedoes are not watched; none in port), until it is lost.
+    pub fn on_contacts(&mut self, events: &[SimEvent], snap: &Snapshot) {
+        let Some(me) = player_unit(snap) else { return };
+        for e in events {
+            match e.kind {
+                SimEventKind::ContactGained { observer, target }
+                    if observer == me.id && self.harbour.is_none() =>
+                {
+                    if let Some(t) = unit(snap, target).filter(|t| t.kind != UnitKind::Torpedo) {
+                        self.watched = Some((target, t.kind == UnitKind::Aircraft));
+                    }
+                }
+                SimEventKind::ContactLost { observer, target }
+                    if observer == me.id && self.watched.is_some_and(|w| w.0 == target) =>
+                {
+                    self.watched = None;
+                }
+                _ => {}
+            }
         }
+    }
+
+    /// The port the boat lies in (`None`: at sea). In port the watch stands idle: no
+    /// contacts, the graphs' harbour states.
+    pub fn set_harbour(&mut self, harbour: Option<Harbour>) {
+        self.harbour = harbour;
+        if harbour.is_some() {
+            self.watched = None;
+        }
+    }
+
+    /// The watched contact now (its bearing from the bow); forgets it once it is gone
+    /// from the snapshot or dead.
+    fn watched(&mut self, snap: &Snapshot) -> Option<Sighting> {
+        let b = self.watched.and_then(|(id, air)| {
+            let t = unit(snap, id).filter(|t| t.alive)?;
+            let bearing = relative_bearing(player_unit(snap)?, t)?;
+            Some(Sighting { bearing, air })
+        });
+        if b.is_none() {
+            self.watched = None;
+        }
+        b
     }
 
     /// Seconds since mount `mount`'s last shot (`None` before the first).
@@ -220,6 +271,11 @@ impl CueTracker {
     /// The boat's state for the graphs.
     pub fn state(&self, surfaced: bool, crash_diving: bool) -> BoatState {
         let within = |t: Option<f64>, s: f64| t.is_some_and(|t| self.time - t <= s);
+        let calm = match self.harbour {
+            Some(Harbour::Base) => BoatState::InHarbor,
+            Some(Harbour::Neutral) => BoatState::InHarborNeutral,
+            None => BoatState::Stalker,
+        };
         if within(self.last_damage, DAMAGE_SECONDS) {
             BoatState::TakingDamage
         } else if !surfaced && within(self.last_charge, SHAKE_SECONDS) {
@@ -231,7 +287,7 @@ impl CueTracker {
         } else if within(self.last_torpedo, HUNTER_SECONDS) {
             BoatState::Hunter
         } else {
-            BoatState::Stalker
+            calm
         }
     }
 
@@ -257,7 +313,7 @@ impl CueTracker {
                 .as_ref()
                 .and_then(|p| p.crew.as_ref())
                 .map_or_else(Vec::new, moods),
-            contact: self.contact.take(),
+            watched: self.watched(snap),
             men: snap
                 .player
                 .as_ref()
@@ -271,6 +327,26 @@ impl CueTracker {
     fn advance(&mut self, dt: f64) {
         self.time += dt;
     }
+}
+
+/// The player's boat in the snapshot.
+fn player_unit(snap: &Snapshot) -> Option<&UnitView> {
+    let id = snap.player.as_ref()?.id;
+    unit(snap, id)
+}
+
+/// Unit `id` in the snapshot.
+fn unit(snap: &Snapshot, id: UnitId) -> Option<&UnitView> {
+    snap.units.get(id.index()).filter(|u| u.id == id)
+}
+
+/// Bearing of `target` from `me`, relative to `me`'s bow (radians, clockwise, `0..2π`).
+fn relative_bearing(me: &UnitView, target: &UnitView) -> Option<f32> {
+    let b = crate::periscope::relative_bearing(
+        opensh_sim::ai::bearing_of(target.position - me.position),
+        me.heading,
+    );
+    b.is_finite().then_some(b as f32)
 }
 
 /// How the men are per compartment: the living men's mean fatigue and morale (fractions of
@@ -410,6 +486,27 @@ mod tests {
             tick: Default::default(),
             kind,
         }
+    }
+
+    #[test]
+    fn in_port_the_watch_stands_idle() {
+        let mut t = CueTracker::new();
+        t.set_harbour(Some(Harbour::Neutral));
+        assert_eq!(t.state(true, false), BoatState::InHarborNeutral);
+        t.set_harbour(Some(Harbour::Base));
+        assert_eq!(t.state(true, false), BoatState::InHarbor);
+        // An alarm in port still counts.
+        t.on_events(
+            &[event(SimEventKind::Pinged {
+                target: UnitId(0),
+                by: UnitId(1),
+            })],
+            Some((UnitId(0), DVec3::ZERO)),
+        );
+        assert_eq!(t.state(true, false), BoatState::Prey);
+        t.set_harbour(None);
+        t.advance(PREY_SECONDS + 1.0);
+        assert_eq!(t.state(true, false), BoatState::Stalker);
     }
 
     #[test]

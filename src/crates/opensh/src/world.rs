@@ -44,6 +44,7 @@ use opensh_sim::pose::{UnitPose, pose_point, pose_rotation};
 
 pub mod crew;
 pub mod doors;
+pub mod fitted;
 pub mod guns;
 mod loader;
 pub mod masts;
@@ -576,6 +577,9 @@ pub struct World {
     sprites: Vec<DataSprite>,
     cache: AssetCache,
     options: UnitOptions,
+    /// The player's boat as the career fitted it ([`fitted`]); `None`: the class's dated
+    /// equipment.
+    player_fit: Option<fitted::PlayerFit>,
     /// Where models stream around (mission frame); `None`: every unit's model loads.
     focus: Option<DVec3>,
     /// Mines, net panels and survivors (`crate::hazards`).
@@ -894,6 +898,7 @@ impl World {
                 date: Some(date),
                 ..UnitOptions::default()
             },
+            player_fit: None,
             focus: None,
             hazards: crate::hazards::HazardModels::default(),
             land_sites: crate::land::SiteModels::default(),
@@ -988,7 +993,8 @@ impl World {
         let slot = if unit.kind == UnitKind::Torpedo {
             self.slot_of(&torpedo_key(unit), SlotKind::Weapon)
         } else {
-            self.slot_of(&unit.model, SlotKind::Unit)
+            let key = self.unit_key(unit);
+            self.slot_of(&key, SlotKind::Unit)
         };
         let i = unit.id.index();
         if self.units.len() <= i {
@@ -1012,9 +1018,43 @@ impl World {
         }
         if unit.kind == UnitKind::Torpedo {
             self.by_key.get(&torpedo_key(unit)).copied()
+        } else if let Some(fit) = self.fit_of(unit) {
+            self.by_key.get(&fit.key(&unit.model)).copied()
         } else {
             self.by_key.get(&*unit.model).copied()
         }
+    }
+
+    /// Fits the player's boat ([`fitted::PlayerFit`], a career patrol): its model loads in
+    /// its own slot with the fitted tower and guns. Call before the first
+    /// [`World::prepare`] / [`World::stream`].
+    pub fn set_player_fit(&mut self, fit: Option<fitted::PlayerFit>) {
+        self.player_fit = fit;
+    }
+
+    /// The fit of `unit` when it is the fitted player's boat.
+    fn fit_of(&self, unit: &UnitView) -> Option<&fitted::PlayerFit> {
+        self.player_fit
+            .as_ref()
+            .filter(|f| f.id == unit.id && unit.kind != UnitKind::Torpedo)
+    }
+
+    /// The slot key of a unit's model: its `.dat` path, the fitted player's boat its own.
+    fn unit_key(&self, unit: &UnitView) -> String {
+        match self.fit_of(unit) {
+            Some(fit) => fit.key(&unit.model),
+            None => unit.model.to_string(),
+        }
+    }
+
+    /// The assembly options of `unit`'s model: the world's, with the fitted equipment of
+    /// the player's boat.
+    fn unit_options(&self, unit: &UnitView) -> UnitOptions {
+        let mut options = self.options.clone();
+        if let Some(fit) = self.fit_of(unit) {
+            options.fitted = fit.links.clone();
+        }
+        options
     }
 
     /// The state of `unit`'s model (`None`: never asked for).
@@ -1121,7 +1161,8 @@ impl World {
             if u.kind == UnitKind::Ship && self.debris.is_none() {
                 self.load_debris(renderer, vfs);
             }
-            let loaded = load_model(vfs, &mut self.cache, &u.model, &self.options)
+            let options = self.unit_options(u);
+            let loaded = load_model(vfs, &mut self.cache, &u.model, &options)
                 .and_then(|m| upload(renderer, m));
             self.store(slot, &u.model, loaded);
         }
@@ -1159,6 +1200,7 @@ impl World {
                 loader::Job::Unit {
                     slot,
                     path: u.model.to_string(),
+                    fitted: self.fit_of(u).map(|f| f.links.clone()).unwrap_or_default(),
                 }
             };
             self.request(vfs, slot, job);

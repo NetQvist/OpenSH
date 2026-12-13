@@ -10,6 +10,7 @@ use std::time::Instant;
 use anyhow::{Result, anyhow};
 use glam::Mat4;
 use opensh_app::sinking::{DataSprite, data_sprites, debris_models};
+use opensh_assets::unit::EquipmentEntry;
 use opensh_assets::{AssetCache, UnitOptions};
 use opensh_render::SceneDesc;
 use opensh_render::import::SceneImporter;
@@ -20,8 +21,13 @@ use super::{BuiltModel, ModelHandle, WeaponKind, build_weapon, load_model, weapo
 /// A model to build.
 #[derive(Debug)]
 pub(super) enum Job {
-    /// A unit model (`.dat` path).
-    Unit { slot: ModelHandle, path: String },
+    /// A unit model (`.dat` path) with its fitted equipment (the player's boat in a
+    /// career, [`super::fitted`]; empty: the class's).
+    Unit {
+        slot: ModelHandle,
+        path: String,
+        fitted: Vec<EquipmentEntry>,
+    },
     /// A torpedo class's model from its library.
     Torpedo {
         slot: ModelHandle,
@@ -105,11 +111,22 @@ impl Loader {
 fn run(vfs: &Vfs, cache: &mut AssetCache, options: &UnitOptions, job: Job) -> Done {
     let start = Instant::now();
     match job {
-        Job::Unit { slot, path } => Done::Model {
-            slot,
-            built: load_model(vfs, cache, &path, options).map(Box::new),
-            label: path,
-        },
+        Job::Unit { slot, path, fitted } => {
+            let built = if fitted.is_empty() {
+                load_model(vfs, cache, &path, options)
+            } else {
+                let options = UnitOptions {
+                    fitted,
+                    ..options.clone()
+                };
+                load_model(vfs, cache, &path, &options)
+            };
+            Done::Model {
+                slot,
+                built: built.map(Box::new),
+                label: path,
+            }
+        }
         Job::Torpedo { slot, model, class } => {
             let label = format!("torpedo {class}");
             let built = weapons::torpedo_model(vfs, cache, &model, &class)
@@ -144,7 +161,7 @@ fn failed(job: Job, error: &str) -> Done {
         built: Err(anyhow!("the model loader cannot open the data: {error}")),
     };
     match job {
-        Job::Unit { slot, path } => model(slot, path),
+        Job::Unit { slot, path, .. } => model(slot, path),
         Job::Torpedo { slot, class, .. } => model(slot, format!("torpedo {class}")),
         Job::Weapon { slot, name, .. } => model(slot, format!("weapon {name}")),
         Job::Debris => Done::Debris {

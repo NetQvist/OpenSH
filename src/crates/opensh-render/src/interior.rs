@@ -461,11 +461,10 @@ impl InteriorView {
             f.eye_target = Some(socket.inverse().transform_point3(eye.position));
         }
         self.crew.update(self.crew_time, &self.crew_cues, |_| None);
-        // Orders, shocks and sightings are events: seen by one update only.
+        // Orders and shocks are events: seen by one update only.
         self.crew_cues.orders.clear();
         self.crew_cues.shock = None;
         self.crew_cues.collision = false;
-        self.crew_cues.contact = None;
         let camera = self.eye(input.camera).map(|e| e.camera);
         let hidden = &self.interior.hidden;
         let place = |f: &CrewFigure| {

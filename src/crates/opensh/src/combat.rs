@@ -70,7 +70,10 @@ const BURN_HEALTH: f64 = 0.3;
 pub struct ShellView {
     /// Firing unit.
     pub shooter: UnitId,
-    /// Muzzle at firing (mission frame).
+    /// Its mount that fired.
+    pub mount: u8,
+    /// The simulation's firing point (mission frame; the drawn round starts at the
+    /// muzzle flash of its shot when there is one, [`CombatTracker::place_flashes`]).
     pub origin: DVec3,
     /// Where it ends (mission frame).
     pub end: DVec3,
@@ -196,6 +199,7 @@ impl CombatView {
                 let seed = mix(u64::from(s.shooter.0) << 8 | u64::from(s.mount), s.fired.0);
                 ShellView {
                     shooter: s.shooter,
+                    mount: s.mount,
                     origin: s.origin,
                     end: s.end,
                     fired: s.fired.seconds(),
@@ -286,8 +290,16 @@ struct Pending {
 /// A gun that fired (mission frame).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Flash {
+    unit: UnitId,
+    mount: u8,
+    /// The mount's shot count (picks the barrel of a multi-barrel mount).
+    shot: u32,
+    /// The simulation's firing point until [`CombatTracker::place_flashes`] moves it to the
+    /// muzzle.
     position: DVec3,
     direction: DVec3,
+    /// At the muzzle of the posed barrel (placed once: the smoke stays where it was fired).
+    placed: bool,
     fired: f64,
     calibre: f32,
     seed: u32,
@@ -310,6 +322,11 @@ pub struct CombatTracker {
     crashes: Vec<Crashed>,
     falling: HashSet<UnitId>,
     calibres: HashMap<(UnitId, u8), f32>,
+    /// Shots seen per mount (the barrel of each flash).
+    shots: HashMap<(UnitId, u8), u32>,
+    /// Muzzles of the placed shots whose rounds may still fly (unit, mount, fired):
+    /// the drawn rounds start there.
+    muzzles: Vec<((UnitId, u8, f64), DVec3)>,
     /// Ends and bores of the rounds of the last view (sizes of their splashes).
     ends: Vec<(DVec3, f32)>,
     count: u32,
@@ -438,6 +455,11 @@ impl CombatTracker {
     pub fn observe(&mut self, view: &CombatView, now: f64) {
         self.calibres.extend(view.calibres.iter().copied());
         self.ends = view.shells.iter().map(|s| (s.end, s.calibre)).collect();
+        self.muzzles.retain(|((u, m, t), _)| {
+            view.shells
+                .iter()
+                .any(|s| s.shooter == *u && s.mount == *m && s.fired == *t)
+        });
         self.flashes
             .retain(|f| now - f.fired <= f64::from(FLASH_LIFE));
         self.bursts.retain(|b| now - b.time <= life(b.kind));
@@ -483,9 +505,16 @@ impl CombatTracker {
                         .copied()
                         .unwrap_or(AA_CALIBRE);
                     let seed = self.seed();
+                    let count = self.shots.entry((unit, mount)).or_insert(0);
+                    let shot = *count;
+                    *count = count.wrapping_add(1);
                     self.flashes.push(Flash {
+                        unit,
+                        mount,
+                        shot,
                         position,
                         direction: aim,
+                        placed: false,
                         fired: t,
                         calibre,
                         seed,
@@ -579,6 +608,33 @@ impl CombatTracker {
         }
     }
 
+    /// Moves the flashes not yet placed to the muzzle of their gun's posed barrel:
+    /// `muzzle(unit, mount, shot)` gives the muzzle and the bore's direction (mission frame;
+    /// `World::muzzle`). Each flash is placed once, so its smoke stays where the shot was
+    /// fired; one `muzzle` finds nothing for (no model, an aircraft) keeps the simulation's
+    /// firing point and is tried again next frame.
+    pub fn place_flashes(&mut self, muzzle: impl Fn(UnitId, u8, u32) -> Option<(DVec3, DVec3)>) {
+        for f in self.flashes.iter_mut().filter(|f| !f.placed) {
+            if let Some((p, d)) = muzzle(f.unit, f.mount, f.shot) {
+                f.position = p;
+                if d.length_squared() > 1e-12 {
+                    f.direction = d;
+                }
+                f.placed = true;
+                self.muzzles.push(((f.unit, f.mount, f.fired), p));
+            }
+        }
+    }
+
+    /// The muzzle a drawn round starts at: its shot's placed flash, else the simulation's
+    /// firing point.
+    fn round_origin(&self, s: &ShellView) -> DVec3 {
+        self.muzzles
+            .iter()
+            .find(|((u, m, t), _)| *u == s.shooter && *m == s.mount && *t == s.fired)
+            .map_or(s.origin, |(_, p)| *p)
+    }
+
     /// Flashes, bursts and crashes running (tests, the log).
     pub fn running(&self) -> usize {
         self.flashes.len() + self.bursts.len() + self.crashes.len()
@@ -645,7 +701,7 @@ impl CombatTracker {
             .iter()
             .filter(|s| s.fired <= now && now < s.impact)
             .map(|s| ShellVisual {
-                origin: rel(s.origin),
+                origin: rel(self.round_origin(s)),
                 end: rel(s.end),
                 fired: s.fired,
                 impact: s.impact,
@@ -870,5 +926,74 @@ mod tests {
         assert_eq!(b.bursts[0].kind, BurstKind::Splash);
         t.observe(&view, 100.0);
         assert_eq!(t.running(), 0);
+    }
+
+    #[test]
+    fn flashes_and_rounds_start_at_the_placed_muzzle() {
+        let snap = Snapshot {
+            tick: Tick(0),
+            units: vec![UnitView::default()],
+            player: None,
+            contacts: Vec::new(),
+            depth_charges: Vec::new(),
+            weather: None,
+            hazards: Default::default(),
+            land: Vec::new(),
+        };
+        let fired = |tick: u64| SimEvent {
+            tick: Tick(tick),
+            kind: SimEventKind::GunFired {
+                unit: UnitId(0),
+                mount: 1,
+                position: DVec3::new(0.0, 4.0, 0.0),
+                target: None,
+                time: 2.0,
+            },
+        };
+        let shell = ShellView {
+            shooter: UnitId(0),
+            mount: 1,
+            origin: DVec3::new(0.0, 4.0, 0.0),
+            end: DVec3::new(0.0, 0.0, -1500.0),
+            fired: Tick(20).seconds(),
+            impact: 30.0,
+            calibre: 0.088,
+            tracer: false,
+        };
+        let view = CombatView {
+            shells: vec![shell],
+            ..CombatView::default()
+        };
+        let mut t = CombatTracker::default();
+        t.observe(&view, 0.0);
+        t.on_events(&[fired(20), fired(40)], &snap);
+        // Only the deck gun (unit 0, mount 1) has a muzzle: 10 m forward, a barrel per shot.
+        t.place_flashes(|u, m, shot| {
+            (u == UnitId(0) && m == 1).then(|| {
+                (
+                    DVec3::new(f64::from(shot), 2.6, -10.0),
+                    DVec3::new(0.0, 0.1, -1.0),
+                )
+            })
+        });
+        // Placed once: a later pose does not move the flash (nor its smoke).
+        t.place_flashes(|_, _, _| Some((DVec3::splat(99.0), DVec3::X)));
+        let b = t.build(&CombatInput {
+            time: 2.0,
+            units: &snap.units,
+            poses: &[],
+            origin: DVec3::ZERO,
+            sea: None,
+            wind: DVec2::ZERO,
+            view: &view,
+            props: &[],
+            charges: &[],
+            modelled: &|_| false,
+        });
+        assert_eq!(b.flashes.len(), 2);
+        assert_eq!(b.flashes[0].position, Vec3::new(0.0, 2.6, -10.0));
+        assert_eq!(b.flashes[1].position, Vec3::new(1.0, 2.6, -10.0));
+        assert_eq!(b.flashes[0].direction, Vec3::new(0.0, 0.1, -1.0));
+        assert_eq!(b.shells[0].origin, Vec3::new(0.0, 2.6, -10.0));
     }
 }

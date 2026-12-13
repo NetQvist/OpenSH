@@ -56,8 +56,14 @@ explosion textures and the particle generators' own timings are not used yet; th
 above are stand-ins (marked *guess* in the code).
 
 **Game hook** (per frame): `time` = sim time, `wind` from the weather. `GunFired` ->
-`MuzzleFlash` (position of the muzzle, direction to the target, `calibre` from the gun's
-data) for the next 7 s. Each of `state.guns.shells` still in flight (`fired` <= now <
+`MuzzleFlash` (`calibre` from the gun's data) for the next 7 s. The simulation's firing
+point is the unit's centre raised a few metres, so before building the frame
+`CombatTracker::place_flashes` moves each new flash once to the muzzle of its gun's posed
+barrel and along its bore (`World::muzzle`, `rendering/moving-parts.md`, "Gun mounts":
+the deck gun's flash at its barrel tip on the casing, the flak's at theirs, a ship's turret
+barrels in turn); placed once, its smoke stays where the shot was fired. A unit without a
+rigged gun (aircraft, a model not loaded) keeps the simulation's point and the direction
+to the target. A drawn round starts at its shot's placed muzzle. Each of `state.guns.shells` still in flight (`fired` <= now <
 `impact`) -> `ShellVisual` with `tracer = true` for light flak (every 3rd round) and false
 for the deck gun. `ShellHit` -> `Burst::Hit` on a hull or aircraft; a miss on the sea ->
 `Burst::Splash` at the sea surface (add the wave height) at the impact time; `ShellBurst {

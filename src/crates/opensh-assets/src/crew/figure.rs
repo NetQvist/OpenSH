@@ -264,10 +264,18 @@ impl CrewFigure {
         self.clip_time = 0.0;
     }
 
-    /// The bridge sweep (`StartRotate`): back and forth over ±[`SWEEP_HALF_DEGREES`].
+    /// The bridge sweep (`StartRotate`): back and forth over ±[`SWEEP_HALF_DEGREES`]
+    /// (a man turned further, to a contact, first comes back at the target rate); the
+    /// turn to a contact (`RotateToTarget`) at [`TARGET_TURN_DEGREES`].
     fn sweep(&mut self, dt: f32) {
         let half = SWEEP_HALF_DEGREES.to_radians();
         match self.runner.sweep {
+            Sweep::Sweep(_) if self.yaw.abs() > half => {
+                let step = TARGET_TURN_DEGREES.to_radians() * dt;
+                let back = self.yaw.abs() - half;
+                self.yaw -= self.yaw.signum() * back.min(step);
+                self.sweep_dir = -self.yaw.signum();
+            }
             Sweep::Sweep(rate) => {
                 if self.sweep_dir == 0.0 {
                     self.sweep_dir = 1.0;
@@ -282,10 +290,11 @@ impl CrewFigure {
                 let step = REST_TURN_DEGREES.to_radians() * dt;
                 self.yaw -= self.yaw.clamp(-step, step);
             }
-            Sweep::Target(offset) => {
-                // Positive yaw turns to the left (port), the bearing runs clockwise (*our
-                // reading* of the socket frame).
-                let want = (-offset).clamp(-half, half);
+            Sweep::Target(turn) => {
+                // Positive yaw turns counter-clockwise seen from above (about the socket's
+                // −Z, which is up), the bearing runs clockwise: checked in
+                // `crew::tests::starboard_contact_turns_the_lookouts`.
+                let want = -turn;
                 let step = TARGET_TURN_DEGREES.to_radians() * dt;
                 self.yaw += (want - self.yaw).clamp(-step, step);
             }
@@ -417,6 +426,14 @@ impl CrewFigure {
         self.face_state.as_ref()
     }
 
+    /// The way the figure faces now (the turn included), in the space `socket` maps its
+    /// socket into (horizontal unit vector; [`Watch::facing`]).
+    pub fn facing(&self, socket: Mat4) -> Vec3 {
+        let d = socket
+            .transform_vector3(Mat4::from_rotation_z(-self.yaw).transform_vector3(Vec3::NEG_Y));
+        Vec3::new(d.x, 0.0, d.z).normalize_or_zero()
+    }
+
     /// Part transforms of the current pose in socket space (`model.parts` order).
     pub fn part_transforms(&self) -> impl Iterator<Item = Mat4> + '_ {
         // Up is −Z in socket space (the figure's root turns it upright).
@@ -513,6 +530,16 @@ impl CrewSet {
         for f in &mut self.figures {
             let v = values(f);
             f.update(time, cues, v);
+        }
+    }
+
+    /// Sets each bridge figure's watch centre from the way its socket faces (`rest`: the
+    /// sockets' rest transforms in host model space, by socket index; [`Watch::facing`]).
+    pub fn face_watch(&mut self, rest: &[Mat4]) {
+        for f in &mut self.figures {
+            if let (Some(w), Some(m)) = (f.runner.watch.as_mut(), rest.get(f.socket)) {
+                w.centre = Watch::facing(*m);
+            }
         }
     }
 

@@ -469,3 +469,129 @@ fn baked_frames_are_picked_by_time() {
     assert_eq!(b.frames_around(2.0), (4, 4, 0.0));
     assert_eq!(b.frames_around(9.0), (4, 4, 0.0));
 }
+
+/// A lookout's graph as the data has it (`POSWatch`, cut down): scanning, a contact turns
+/// him to it, he resumes scanning after.
+fn lookout(rest: Mat4) -> CrewFigure {
+    let to = |mut b: GraphBranch, to: i32| {
+        b.to = to;
+        b
+    };
+    let state = |id: i32, name: &str, branches: Vec<GraphBranch>| graph::GraphState {
+        id,
+        name: name.into(),
+        branches,
+    };
+    let graph = StateGraph {
+        name: "POSWatch".into(),
+        states: vec![
+            state(
+                0,
+                "Stalker_Idle",
+                vec![
+                    to(
+                        branch(
+                            graph::KIND_EVENT,
+                            &["IsContactTarget"],
+                            &[
+                                ("StopRotate", ""),
+                                ("RotateToTarget", ""),
+                                ("PlayAnimIntr", "dive"),
+                            ],
+                        ),
+                        1,
+                    ),
+                    branch(graph::KIND_POLL, &["true"], &[("PlayAnim", "idle")]),
+                ],
+            ),
+            state(
+                1,
+                "Stalker_Target",
+                vec![to(
+                    branch(graph::KIND_POLL, &["true"], &[("PlayAnim", "idle")]),
+                    2,
+                )],
+            ),
+            state(
+                2,
+                "Stalker_Resume_Looking",
+                vec![branch(
+                    graph::KIND_POLL,
+                    &["true"],
+                    &[("PlayAnim", "dive"), ("StartRotate", "6,0")],
+                )],
+            ),
+        ],
+    };
+    let mut f = figure(None, false);
+    f.station = Station::Lookout;
+    f.graph = Some(Arc::new(graph));
+    f.runner.watch = Some(Watch {
+        centre: Watch::facing(rest),
+        half: LOOKOUT_SECTOR_HALF_DEGREES.to_radians(),
+    });
+    f
+}
+
+/// World bearing (radians, clockwise from north = −Z) of a horizontal direction.
+fn world_bearing(d: Vec3) -> f32 {
+    d.x.atan2(-d.z).rem_euclid(std::f32::consts::TAU)
+}
+
+/// The turn's direction checked through the whole chain: the stock conning tower's
+/// lookout sockets (rest transforms as the data has them: the bow and starboard-beam
+/// lookouts), the boat's world rotation (as `opensh_sim::pose::pose_rotation`: about +Y by
+/// −heading) and the figure's yaw. A contact on the starboard beam turns the starboard
+/// lookout to face +90° from the bow in world space; the bow lookout turns to the edge of
+/// his sector (+45°); losing the contact sends both back to scanning.
+#[test]
+fn starboard_contact_turns_the_lookouts() {
+    use std::f32::consts::FRAC_PI_2;
+    let socket = |x: Vec3, y: Vec3| {
+        Mat4::from_cols(
+            x.extend(0.0),
+            y.extend(0.0),
+            Vec3::NEG_Y.extend(0.0),
+            Vec3::new(0.4, 3.3, -0.8).extend(1.0),
+        )
+    };
+    let starboard = socket(Vec3::Z, Vec3::NEG_X);
+    let bow = socket(Vec3::X, Vec3::Z);
+    assert!((Watch::facing(starboard) - FRAC_PI_2).abs() < 1e-5);
+    assert!(Watch::facing(bow).abs() < 1e-5);
+    let heading = 30f32.to_radians();
+    let boat = Mat4::from_rotation_y(-heading);
+    let held = CrewCues {
+        watched: Some(Sighting {
+            bearing: FRAC_PI_2,
+            air: false,
+        }),
+        ..CrewCues::default()
+    };
+    for (rest, turn) in [(starboard, 90f32), (bow, 45.0)] {
+        let mut f = lookout(rest);
+        f.update(0.0, &CrewCues::default(), None);
+        f.update(0.05, &held, None);
+        assert!(matches!(f.runner.sweep, Sweep::Target(_)));
+        // Faster than the scan (6°/s), not a snap: a few degrees in two frames, there
+        // within a second or two (the starboard man already faces the beam).
+        f.update(0.1, &held, None);
+        assert!(f.yaw.abs() < 0.1);
+        assert_eq!(f.yaw.abs() > 0.05, turn < 90.0);
+        // Before the graph's hold clips (0.5 + 1 s) have played.
+        for i in 3..=26 {
+            f.update(f64::from(i) * 0.05, &held, None);
+        }
+        let want = heading + turn.to_radians();
+        let got = world_bearing(f.facing(boat * rest));
+        assert!(
+            (got - want).abs() < 1e-3,
+            "facing {:.2}° want {:.2}°",
+            got.to_degrees(),
+            want.to_degrees()
+        );
+        // The contact is lost: the resume state, scanning again.
+        f.update(1.35, &CrewCues::default(), None);
+        assert_eq!(f.runner.sweep, Sweep::Sweep(6.0));
+    }
+}

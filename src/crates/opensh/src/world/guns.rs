@@ -17,7 +17,7 @@ use std::f64::consts::TAU;
 use std::ops::Range;
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 use opensh_assets::Model;
 use opensh_render::DrawInstance;
 use opensh_sim::guns::GunParams;
@@ -27,7 +27,7 @@ use opensh_sim::{SimState, UnitId, UnitKind};
 use super::World;
 use crate::station_eye::{StationEye, StationEyes};
 use crate::view::{View, ViewMode};
-use opensh_sim::pose::UnitPose;
+use opensh_sim::pose::{UnitPose, pose_point, pose_rotation};
 
 /// A gun mount of a loaded model, ready to pose.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +55,10 @@ pub struct GunRig {
     /// Elevation limits (rad) and speed (rad/s).
     elevation: (f64, f64),
     elevation_speed: f64,
+    /// The muzzles at rest (model space; [`opensh_assets::Turret::muzzles`]).
+    muzzles: Vec<Vec3>,
+    /// The bore's direction at rest (model space): the elevating node's forward (−z).
+    bore: Vec3,
 }
 
 /// The nodes `node` and below: pre-order puts a subtree in one run of indices.
@@ -99,8 +103,8 @@ impl GunRig {
                     }
                 }
                 let aim = barrel_pivot.unwrap_or(train_pivot);
-                let (rest_yaw, rest_elevation) =
-                    bearing_elevation(aim.transform_vector3(Vec3::NEG_Z));
+                let bore = aim.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
+                let (rest_yaw, rest_elevation) = bearing_elevation(bore);
                 let (lo, hi) = (f64::from(t.traverse.0), f64::from(t.traverse.1));
                 Some(GunRig {
                     name: t.name.to_ascii_lowercase(),
@@ -119,6 +123,8 @@ impl GunRig {
                         f64::from(t.elevation.1).to_radians(),
                     ),
                     elevation_speed: f64::from(t.elevation_speed).to_radians(),
+                    muzzles: t.muzzles.clone(),
+                    bore,
                 })
             })
             .collect()
@@ -174,6 +180,18 @@ impl GunRig {
         } else {
             None
         }
+    }
+
+    /// The muzzle of shot `shot` (the mount's barrels in turn) and the bore's direction at
+    /// `lay` (model space), if the mount has a muzzle.
+    pub fn muzzle(&self, lay: Lay, shot: u32) -> Option<(Vec3, Vec3)> {
+        let n = self.muzzles.len();
+        let p = *self.muzzles.get((shot as usize).checked_rem(n)?)?;
+        let (_, barrel) = self.transforms(lay);
+        Some((
+            barrel.transform_point3(p),
+            barrel.transform_vector3(self.bore),
+        ))
     }
 
     /// Whether model node `node` hangs on this mount (trains with it).
@@ -357,6 +375,41 @@ impl GunAims {
     }
 }
 
+/// The rig (index into `rigs`) of simulation mount `mount` of unit `id` (`targets`: every
+/// unit's mounts in order): the n-th rig of a gun name is the n-th mount of that name.
+fn mount_rig(rigs: &[GunRig], targets: &[MountTarget], id: UnitId, mount: u8) -> Option<usize> {
+    let mounts = targets.iter().filter(|m| m.unit == id);
+    let name = &mounts.clone().nth(usize::from(mount))?.gun.name;
+    let nth = mounts
+        .take(usize::from(mount))
+        .filter(|m| m.gun.name.eq_ignore_ascii_case(name))
+        .count();
+    rigs.iter()
+        .enumerate()
+        .filter(|(_, r)| r.name.eq_ignore_ascii_case(name))
+        .nth(nth)
+        .map(|(i, _)| i)
+}
+
+/// The muzzles of the frame's posed guns for `CombatTracker::place_flashes`:
+/// `(unit, mount, shot)` → muzzle and bore direction (mission frame; [`World::muzzle`]).
+pub fn flash_muzzles<'a>(
+    world: &'a World,
+    units: &'a [UnitView],
+    poses: &'a [UnitPose],
+    aims: &'a GunAims,
+    targets: &'a [MountTarget],
+) -> impl Fn(UnitId, u8, u32) -> Option<(DVec3, DVec3)> + 'a {
+    move |id, mount, shot| {
+        let unit = units.get(id.index()).filter(|u| u.id == id)?;
+        let pose = poses
+            .get(id.index())
+            .filter(|p| p.id == id)
+            .or_else(|| poses.iter().find(|p| p.id == id))?;
+        world.muzzle(unit, pose, aims, targets, mount, shot)
+    }
+}
+
 /// Bearing from the bow and elevation that lay a gun on `boat` at `target`: the range
 /// table's elevation for a surface target, the line of sight at an aircraft.
 fn lay_on(boat: &UnitPose, target: &UnitPose, gun: &GunParams, air: bool) -> (f64, f64) {
@@ -405,6 +458,33 @@ impl World {
     /// The gun mounts of a unit's model (empty without a model or guns).
     pub fn gun_rigs(&self, unit: &UnitView) -> &[GunRig] {
         self.loaded(unit).map_or(&[], |m| &m.guns)
+    }
+
+    /// The muzzle of simulation mount `mount` of `unit` for shot `shot` and the bore's
+    /// direction (mission frame), from its model's gun posed at `pose` and its current lay
+    /// in `aims` (`targets`: every unit's mounts, [`mount_targets`]; the n-th rig of a gun
+    /// name is the n-th mount of that name, as [`GunAims::update`] lays them). `None`
+    /// without a loaded model or a rig with a muzzle for the mount.
+    pub fn muzzle(
+        &self,
+        unit: &UnitView,
+        pose: &UnitPose,
+        aims: &GunAims,
+        targets: &[MountTarget],
+        mount: u8,
+        shot: u32,
+    ) -> Option<(DVec3, DVec3)> {
+        let rigs = self.gun_rigs(unit);
+        let i = mount_rig(rigs, targets, unit.id, mount)?;
+        let rig = &rigs[i];
+        let lay = aims
+            .of(unit.id)
+            .and_then(|l| l.get(i))
+            .copied()
+            .unwrap_or_default();
+        let (p, d) = rig.muzzle(lay, shot)?;
+        let turn = pose_rotation(pose.heading, pose.pitch, pose.roll);
+        Some((pose_point(pose, p), (turn * d).as_dvec3()))
     }
 
     /// The station eyes of a boat with every camera on a gun moved with the gun's lay.
@@ -479,6 +559,7 @@ mod tests {
                 traverse_speed: 90.0,
                 elevation: (-10.0, 75.0),
                 elevation_speed: 45.0,
+                muzzles: Vec::new(),
             }],
             ..Model::default()
         }
@@ -525,6 +606,103 @@ mod tests {
         assert!(up.transform_point3(cam).y < cam.y);
         // Nodes off the gun do not move.
         assert!(rig.transform_of(4, lay).is_none());
+    }
+
+    /// A deck gun as on the VIIC's casing, 8 m forward of the tower (at z = 0): slot on the
+    /// deck facing the bow, training node, elevating body 0.85 m up, the barrel's tip
+    /// 2.75 m forward of the trunnions; a flak mount on the tower behind it.
+    fn deck_gun_and_flak() -> Model {
+        let slot = Vec3::new(0.0, 1.75, -8.05);
+        Model {
+            nodes: vec![
+                node("cfg#M01", None, Mat4::from_translation(slot)),
+                node("Deck_Rotation", Some(0), Mat4::IDENTITY),
+                node("Deck_Body", Some(1), Mat4::from_translation(0.85 * Vec3::Y)),
+                node(
+                    "cfg#F01",
+                    None,
+                    Mat4::from_translation(Vec3::new(0.0, 3.8, 1.3)),
+                ),
+                node("Flak_Rotation", Some(3), Mat4::IDENTITY),
+            ],
+            turrets: vec![
+                Turret {
+                    name: "88mm_Deck".into(),
+                    root: 0,
+                    train: 1,
+                    barrel: Some(2),
+                    traverse: (0.0, 360.0),
+                    traverse_speed: 10.0,
+                    elevation: (-10.0, 30.0),
+                    elevation_speed: 10.0,
+                    muzzles: vec![slot + Vec3::new(0.0, 0.85, -2.75)],
+                },
+                Turret {
+                    name: "20mm_Flak".into(),
+                    root: 3,
+                    train: 4,
+                    barrel: None,
+                    traverse: (0.0, 360.0),
+                    traverse_speed: 30.0,
+                    elevation: (-10.0, 90.0),
+                    elevation_speed: 30.0,
+                    muzzles: vec![Vec3::new(-0.1, 3.8, 0.3), Vec3::new(0.1, 3.8, 0.3)],
+                },
+            ],
+            ..Model::default()
+        }
+    }
+
+    #[test]
+    fn the_deck_gun_fires_from_its_barrel_tip_forward_of_the_tower() {
+        let rigs = GunRig::of(&deck_gun_and_flak(), &[]);
+        // The simulation lists the flak first: its mount 1 is the deck gun's rig 0.
+        let gun = |name: &str| MountTarget {
+            unit: UnitId(3),
+            gun: Arc::new(GunParams {
+                name: name.into(),
+                ..GunParams::stand_in_deck_gun()
+            }),
+            target: None,
+        };
+        let targets = [gun("20mm_flak"), gun("88mm_Deck")];
+        assert_eq!(mount_rig(&rigs, &targets, UnitId(3), 1), Some(0));
+        assert_eq!(mount_rig(&rigs, &targets, UnitId(3), 0), Some(1));
+        assert_eq!(mount_rig(&rigs, &targets, UnitId(4), 0), None);
+        let pose = UnitPose {
+            id: UnitId(3),
+            position: DVec3::new(100.0, 0.0, 200.0),
+            heading: 0.5 * PI,
+            pitch: 0.0,
+            roll: 0.0,
+        };
+        let at = |lay: Lay| {
+            let (p, d) = rigs[0].muzzle(lay, 0).unwrap();
+            let turn = pose_rotation(pose.heading, pose.pitch, pose.roll);
+            (pose_point(&pose, p), (turn * d).as_dvec3())
+        };
+        let near = |a: DVec3, b: DVec3| a.abs_diff_eq(b, 1e-4);
+        // At rest, heading east: 10.8 m ahead of the boat's centre (the tower), 2.6 m up,
+        // the bore along the bow.
+        let (p, d) = at(Lay::default());
+        assert!(near(p, DVec3::new(110.8, 2.6, 200.0)), "{p}");
+        assert!(near(d, DVec3::X), "{d}");
+        // Trained abeam to starboard: the tip swings 2.75 m to the boat's right, south.
+        let (p, _) = at(rigs[0].lay_for(0.5 * PI, 0.0));
+        assert!(near(p, DVec3::new(108.05, 2.6, 202.75)), "{p}");
+        // Elevated 30°: the tip rises about the trunnions.
+        let (p, d) = at(rigs[0].lay_for(0.0, 30f64.to_radians()));
+        let (s, c) = 30f64.to_radians().sin_cos();
+        assert!(
+            near(p, DVec3::new(108.05 + 2.75 * c, 2.6 + 2.75 * s, 200.0)),
+            "{p}"
+        );
+        assert!((d.y - s).abs() < 1e-5, "{d}");
+        // The flak's two barrels fire in turn.
+        let a = rigs[1].muzzle(Lay::default(), 0).unwrap().0;
+        let b = rigs[1].muzzle(Lay::default(), 1).unwrap().0;
+        assert!((a.x + 0.1).abs() < 1e-6 && (b.x - 0.1).abs() < 1e-6);
+        assert_eq!(rigs[1].muzzle(Lay::default(), 2).unwrap().0, a);
     }
 
     #[test]

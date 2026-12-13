@@ -205,8 +205,8 @@ impl StateGraph {
     }
 
     /// The clips of the branches [`GraphRunner`] can take, reached from the start state
-    /// (the harbour states and branches on conditions it does not model are left out, so
-    /// their clips are not baked).
+    /// (branches on conditions it does not model are left out, so their clips are not
+    /// baked).
     pub fn reachable_clips(&self) -> Vec<String> {
         let mut seen = vec![false; self.states.len()];
         let mut todo = vec![0usize];
@@ -297,8 +297,10 @@ pub enum BoatState {
     ReadyForShakeSurface,
     /// Being hit (`TakingDamage`).
     TakingDamage,
-    /// In port (`InHarbor`).
+    /// In port (`InHarbor`; *our reading*: at a home base).
     InHarbor,
+    /// In a neutral or foreign port (`InHarborNeutral`; *our reading*).
+    InHarborNeutral,
 }
 
 impl BoatState {
@@ -312,8 +314,23 @@ impl BoatState {
             BoatState::ReadyForShakeSurface => "ReadyForShakeSurface",
             BoatState::TakingDamage => "TakingDamage",
             BoatState::InHarbor => "InHarbor",
+            BoatState::InHarborNeutral => "InHarborNeutral",
         }
     }
+
+    /// In port (either kind).
+    pub fn in_harbour(self) -> bool {
+        matches!(self, BoatState::InHarbor | BoatState::InHarborNeutral)
+    }
+}
+
+/// The contact the bridge watch looks at (`IsContactTarget`, `RotateToTarget`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sighting {
+    /// Its bearing relative to the bow now (radians, clockwise).
+    pub bearing: f32,
+    /// An aircraft (`IsContactTarget 1`; ships and boats are `IsContactTarget 0`).
+    pub air: bool,
 }
 
 /// An order as the graphs name it (`Crash_dive`, `Ahead_full`, …), with its group
@@ -387,9 +404,10 @@ pub struct CrewCues {
     pub outcome: Option<AttackOutcome>,
     /// How the men are per compartment (empty: rested, normal morale).
     pub moods: Vec<CompartmentMood>,
-    /// A contact was sighted since the previous update (an event): its bearing relative
-    /// to the bow (radians, clockwise), for the bridge watch's `IsContactTarget`.
-    pub contact: Option<f32>,
+    /// The contact the bridge watch looks at (the last one the boat gained, until it is
+    /// lost; a state, not an event): `IsContactTarget` holds while there is one, and
+    /// `RotateToTarget` follows its bearing. `None`: the watch scans.
+    pub watched: Option<Sighting>,
     /// Living men per compartment (compartment id, count) from the crew page; a
     /// compartment not listed, or an empty list, has every post manned.
     pub men: Vec<(i64, usize)>,
@@ -441,17 +459,19 @@ pub enum Sweep {
     Sweep(f32),
     /// Turning back to the socket's heading.
     Rest,
-    /// Turning to a sighted contact (`RotateToTarget`): its bearing from the socket's own
-    /// heading (radians, clockwise).
+    /// Turning to the watched contact (`RotateToTarget`): the turn from the man's rest
+    /// heading that faces it as far as his sector allows ([`Watch::turn_to`]; radians,
+    /// clockwise).
     Target(f32),
 }
 
-/// The part of the horizon a bridge figure watches (for `IsContactTarget`).
+/// The part of the horizon a bridge figure watches (`IsContactTarget`, `RotateToTarget`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Watch {
-    /// Bearing the socket faces, relative to the bow (radians, clockwise).
+    /// Bearing the man faces at rest, relative to the bow (radians, clockwise).
     pub centre: f32,
-    /// Half-width of the sector the figure reacts to (radians).
+    /// How far he turns from it either way (radians): a contact outside turns him to the
+    /// sector's edge.
     pub half: f32,
 }
 
@@ -459,6 +479,22 @@ impl Watch {
     /// Whether a relative bearing (radians) lies in the sector.
     pub fn covers(&self, bearing: f32) -> bool {
         self.offset(bearing).abs() <= self.half
+    }
+
+    /// The way a figure on a socket with the rest transform `socket` (host model space,
+    /// engine frame: bow −Z, starboard +X) faces at rest, as a bearing from the bow
+    /// (radians, clockwise in `0..2π`). A figure faces its socket's −Y (up is −Z): the
+    /// lookouts' binoculars lie that way in every idle clip (stock conning towers, read
+    /// from the data).
+    pub fn facing(socket: glam::Mat4) -> f32 {
+        let d = socket.transform_vector3(glam::Vec3::NEG_Y);
+        d.x.atan2(-d.z).rem_euclid(std::f32::consts::TAU)
+    }
+
+    /// The turn that faces a relative bearing as far as the sector allows (radians,
+    /// clockwise from the rest heading).
+    pub fn turn_to(&self, bearing: f32) -> f32 {
+        self.offset(bearing).clamp(-self.half, self.half)
     }
 
     /// A relative bearing as seen from the socket's heading (radians, in `-π..π`).
@@ -493,6 +529,9 @@ pub struct GraphRunner {
     pub watch: Option<Watch>,
     /// The contact the figure reacted to last (relative bearing, radians).
     pub contact: Option<f32>,
+    /// The last `StartRotate` rate (degrees per second), to scan again with when the
+    /// watched contact is lost and the graph has no resume state.
+    scan_rate: f32,
     /// The graph has its own surfaced-shake states (else `UboatState Prey` stands in for
     /// `ReadyForShakeSurface`); found on the first update.
     surface_shake: Option<bool>,
@@ -513,6 +552,7 @@ impl GraphRunner {
             eyes_on_camera: false,
             watch: None,
             contact: None,
+            scan_rate: 0.0,
             surface_shake: None,
             rng: seed.wrapping_mul(opensh_core::rng::GOLDEN) | 1,
         }
@@ -525,29 +565,24 @@ impl GraphRunner {
 
     /// Whether the runner can ever take branch `b` (its condition is one it models).
     pub fn models(b: &GraphBranch) -> bool {
-        match b.condition_name() {
-            "UboatState" => !b
-                .condition_arg()
-                .to_ascii_lowercase()
-                .starts_with("inharbor"),
-            c => matches!(
-                c,
-                "true"
-                    | "random"
-                    | "Order"
-                    | "OrderPositiveVal"
-                    | "OrderNegativeVal"
-                    | "OnCollision"
-                    | "OnHitGreaterThan"
-                    | "HitPointsLostGreaterThan"
-                    | "IsTalking"
-                    | "IsNotTalking"
-                    | "HasExtMsg"
-                    | "Camera"
-                    | "TrueDebug"
-                    | "IsContactTarget"
-            ),
-        }
+        matches!(
+            b.condition_name(),
+            "true"
+                | "UboatState"
+                | "random"
+                | "Order"
+                | "OrderPositiveVal"
+                | "OrderNegativeVal"
+                | "OnCollision"
+                | "OnHitGreaterThan"
+                | "HitPointsLostGreaterThan"
+                | "IsTalking"
+                | "IsNotTalking"
+                | "HasExtMsg"
+                | "Camera"
+                | "TrueDebug"
+                | "IsContactTarget"
+        )
     }
 
     /// Does `branch`'s condition hold?
@@ -579,15 +614,21 @@ impl GraphRunner {
             "UboatState" if arg.eq_ignore_ascii_case("Hunter_Failed") => {
                 cues.outcome == Some(AttackOutcome::Failed)
             }
+            // In port: held as long as the boat is there (the graphs loop their harbour
+            // clips through it; *our reading*).
+            "UboatState" if arg.to_ascii_lowercase().starts_with("inharbor") => {
+                let fires = cues.state.in_harbour() && cues.state.name().eq_ignore_ascii_case(arg);
+                if fires {
+                    self.seen = cues.state;
+                }
+                fires
+            }
             "UboatState" => {
                 // A graph without surfaced-shake states takes it as being hunted.
                 let stand_in = cues.state == BoatState::ReadyForShakeSurface
                     && self.surface_shake == Some(false)
                     && arg.eq_ignore_ascii_case("Prey");
-                let fires = cues.state.name().eq_ignore_ascii_case(arg)
-                    || stand_in
-                    || (arg.eq_ignore_ascii_case("InHarborNeutral")
-                        && cues.state == BoatState::InHarbor);
+                let fires = cues.state.name().eq_ignore_ascii_case(arg) || stand_in;
                 if fires && cues.state != self.seen {
                     self.seen = cues.state;
                     true
@@ -603,15 +644,23 @@ impl GraphRunner {
             "IsTalking" => cues.speaking(station).is_some(),
             "IsNotTalking" => cues.speaking(station).is_none(),
             "HasExtMsg" => cues.speaking(station).is_some_and(|s| s.started),
-            // A contact sighted in the figure's sector (*our reading*: the sighting the
-            // watch reports; each lookout covers his quarter).
+            // A contact being watched: every man of the bridge watch turns to it (each
+            // within his sector, `RotateToTarget`; the owner's account, 2026-12-13), and
+            // turns to it again after each hold of his graph while it is watched (*our
+            // reading*: a condition, not an event). The argument picks its kind: `0` a
+            // ship (the watch officer's `…_Target_Sea`), `1` an aircraft (`…_Target_Air`);
+            // none: any.
             "IsContactTarget" => {
-                let hit = match (cues.contact, self.watch) {
-                    (Some(b), Some(w)) => w.covers(b),
+                let hit = match (cues.watched, self.watch) {
+                    (Some(s), Some(_)) => match arg.trim() {
+                        "0" => !s.air,
+                        "1" => s.air,
+                        _ => true,
+                    },
                     _ => false,
                 };
                 if hit {
-                    self.contact = cues.contact;
+                    self.contact = cues.watched.map(|s| s.bearing);
                 }
                 hit
             }
@@ -635,12 +684,13 @@ impl GraphRunner {
                         .next()
                         .and_then(|v| v.trim().parse::<f32>().ok())
                         .unwrap_or(0.0);
+                    self.scan_rate = rate;
                     self.sweep = Sweep::Sweep(rate);
                 }
                 "StopRotate" => self.sweep = Sweep::Hold,
                 "RotateToTarget" => {
                     self.sweep = match (self.contact, self.watch) {
-                        (Some(b), Some(w)) => Sweep::Target(w.offset(b)),
+                        (Some(b), Some(w)) => Sweep::Target(w.turn_to(b)),
                         _ => Sweep::Hold,
                     }
                 }
@@ -666,9 +716,11 @@ impl GraphRunner {
         }
     }
 
-    /// One update: checks the current state's event branches (an event may interrupt the
-    /// clip playing), and when `idle` (the queued clips have played) its polled branches,
-    /// following branches without clips until one queues clips or [`MAX_STEPS`].
+    /// One update: follows the watched contact (or, once it is lost, leaves the target
+    /// states for the graph's resume state), checks the current state's event branches (an
+    /// event may interrupt the clip playing), and when `idle` (the queued clips have played)
+    /// its polled branches, following branches without clips until one queues clips or
+    /// [`MAX_STEPS`].
     pub fn update(
         &mut self,
         graph: &StateGraph,
@@ -686,6 +738,25 @@ impl GraphRunner {
                             .eq_ignore_ascii_case("ReadyForShakeSurface")
                 })
             }));
+        }
+        if matches!(self.sweep, Sweep::Target(_)) {
+            match (cues.watched.map(|s| s.bearing), self.watch) {
+                (Some(b), Some(w)) => {
+                    self.contact = Some(b);
+                    self.sweep = Sweep::Target(w.turn_to(b));
+                }
+                _ => {
+                    self.contact = None;
+                    if self.resume(graph) {
+                        out.interrupt = true;
+                        idle = true;
+                    } else if self.scan_rate > 0.0 {
+                        self.sweep = Sweep::Sweep(self.scan_rate);
+                    } else {
+                        self.sweep = Sweep::Rest;
+                    }
+                }
+            }
         }
         for _ in 0..MAX_STEPS {
             let Some(state) = graph.states.get(self.state) else {
@@ -719,6 +790,35 @@ impl GraphRunner {
             idle = true;
         }
         out
+    }
+
+    /// The watched contact is lost: moves from a target state (`…_Target…`) to the state
+    /// its graph resumes scanning from (`…_Resume_Looking…`, which turns back and
+    /// `StartRotate`s; *our reading*). False when the graph has none.
+    fn resume(&mut self, graph: &StateGraph) -> bool {
+        let is_resume = |to: i32| {
+            graph
+                .state_index(to)
+                .filter(|&i| graph.states[i].name.contains("Resume"))
+        };
+        let Some(state) = graph.states.get(self.state) else {
+            return false;
+        };
+        // Already there, its clip queued behind the hold clips: run it now.
+        if state.name.contains("Resume") {
+            return true;
+        }
+        // `Stalker_Target` → `Stalker_Resume_Looking`, `…_Target_Sea` → `…_Resume_Looking_Sea`.
+        if !state.name.contains("Target") {
+            return false;
+        }
+        match state.branches.iter().find_map(|b| is_resume(b.to)) {
+            Some(i) => {
+                self.state = i;
+                true
+            }
+            None => false,
+        }
     }
 }
 

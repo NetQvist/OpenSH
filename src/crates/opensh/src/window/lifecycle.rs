@@ -78,6 +78,8 @@ impl Game {
         crate::seabed::install(&mut scenario.state, land.as_ref());
         let mut effects = EffectsTracker::default();
         effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
+        // The career's fitted tower and guns on the player's model (before the state goes).
+        let player_fit = crate::world::fitted::PlayerFit::of(vfs, &scenario.state);
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
         let hud_tag = crate::memory::scope(crate::memory::Tag::HUD);
         let messages = Messages::load(vfs);
@@ -89,9 +91,10 @@ impl Game {
         map.goal = board.as_ref().and_then(|b| b.goal());
         let mut log = EventLog::new(messages);
         log.set_visibility(visibility);
-        let world = crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+        let mut world = crate::memory::with_tag(crate::memory::Tag::MODELS, || {
             World::new(renderer, info.date_yyyymmdd())
         })?;
+        world.set_player_fit(player_fit);
         let land = land.and_then(|data| open_land(renderer, vfs, data, &info));
         let scene = Scene3d::new(SceneStart {
             world,

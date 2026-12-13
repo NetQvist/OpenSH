@@ -64,9 +64,12 @@ impl Station {
         matches!(self, Station::Radio | Station::Sonar)
     }
 
-    /// The sector a bridge figure watches (`IsContactTarget`): a lookout his quarter, named
-    /// by his socket (`POS_NE` …; *our reading*: N the bow, E starboard), the watch officer
-    /// all round from the bow.
+    /// The sector a bridge figure watches (`IsContactTarget`, `RotateToTarget`): a lookout
+    /// his quarter, the watch officer all round. The centre is the way the man faces at
+    /// rest: from the socket's transform when known ([`Watch::facing`]), else by the
+    /// socket's name as the stock conning towers have them (`POS_NE` the bow, `SE` the
+    /// starboard beam, `SW` the stern, `NW` the port beam: their sockets' facings, read
+    /// from the data).
     pub fn watch(self, socket_name: &str) -> Option<Watch> {
         use std::f32::consts::PI;
         match self {
@@ -77,10 +80,10 @@ impl Station {
             Station::Lookout => {
                 let n = socket_name.trim().to_ascii_lowercase();
                 let centre = match n.rsplit('_').next()? {
-                    "ne" => 45f32,
-                    "se" => 135.0,
-                    "sw" => 225.0,
-                    "nw" => 315.0,
+                    "ne" => 0f32,
+                    "se" => 90.0,
+                    "sw" => 180.0,
+                    "nw" => 270.0,
                     _ => return None,
                 };
                 Some(Watch {

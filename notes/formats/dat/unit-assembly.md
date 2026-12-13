@@ -128,6 +128,15 @@ the elevating node's x axis. Every turret of the eight playable boats at 13 date
 that node (`real_units_playable_guns_by_date`). The 2 cm guns on the type VIIC's tower
 platform rest facing aft (their slot is turned half round), matching the flak view
 observed by an agent playing the original stock game (2026-12-12, `notes/observed/ui/stations.md`).
+The controller's `Fire.barrel` names a mesh node under the `Barrel` node (stock
+`88mm_UDeck_Gun_High_Barrel`, `20mmSingle_UFlak_High_Barrel `, ships' `…_barrel`), and
+`Fire.Muzzles[].position` one entry per barrel: zero for single barrels, `±0.1` / `0.3`
+across for the 2 cm twins, four corners `0 / −0.52` by `0 / −0.22` for the quadruple
+(read as metres across in that node's frame, Likely from the barrel spacing). The barrel
+node's origin is not the muzzle: on the stock 8.8 cm it sits at the trunnions, the barrel's
+geometry reaching 2.75 m forward of it along −z; on the 2 cm it is the barrel's middle
+(OpenSH takes the geometry's tip, `documentation/rendering/moving-parts.md`, "Gun mounts").
+Bytes-only read of the stock boat-gun library and the VIIC and three ship models, 2026-12-13.
 
 #### Periscope masts (Confirmed travel and time, Likely geometry, 2026-12-12)
 Each boat tower (`Objects/Turm…` models, the XXI's own hull model) has two periscope tube

@@ -1,4 +1,4 @@
-# Rendering: gun mounts, control surfaces, torpedo-tube doors, torpedo launches
+# Rendering: gun mounts, fitted tower, control surfaces, torpedo-tube doors, torpedo launches
 
 ## Gun mounts
 
@@ -26,8 +26,36 @@ model loads.
   moving node with it (the gun cameras are children of the gun's body), so the eye rides
   the gun as it trains and elevates; the view direction stays the station's rest bearing
   plus the look, level, as observed in the original stock game (`notes/observed/ui/stations.md`, surfaced bridge, deck gun and flak).
+- **Muzzles**: each `Turret` carries its muzzles at rest (`Turret::muzzles`, model space):
+  the tip of the `Fire.barrel` node's geometry (else the elevating node's) along the
+  elevating node's −z, one per `Fire.Muzzles` entry, moved across by the entry's `position`
+  (metres in the barrel node's frame; an offset over 2 m is not taken). `GunRig::muzzle`
+  poses a muzzle and the bore with the mount's lay (shots take the barrels in turn);
+  `World::muzzle` maps a simulation mount to its rig (by gun name and order, as the laying
+  does) and carries it by the unit's pose into the mission frame. The muzzle flashes and
+  the drawn rounds start there (`rendering/gunfire.md`, "Game hook").
 
-## Control surfaces
+## Fitted conning tower
+
+In a career the player's boat carries the conning tower and guns of its fit
+(`campaign/careers.md`, "Boat fit"); a single mission's boat keeps the class's dated
+`.eqp` entries. `BoatFit::model_links` (`opensh_sim::fit`) turns the fit into `.eqp`-style
+entries: the tower's model on `Z01` (`[Z01]` of `Basic.cfg`: the `Dummy<k>` whose `Idx<k>`
+is the `[CONING_TYPE]` index, `data/objects/Turm…_hd`; the XXI's `NULL`, its tower being
+part of its hull) and, when the fit names guns, each position's mount (`M01`, `A01`,
+`A02`, `S01`..`S03`, `guns::fitted::mount_name`) with `NULL` on the positions the fit
+leaves empty (the flak tower VIIC/4 has no deck gun). `UnitOptions::fitted` applies them
+after the dates and the loadout, so the fitted tower's own mount points take the fitted
+guns (`notes/formats/dat/unit-assembly.md`). The same index table is used by all three
+sets.
+
+Game side (`opensh/src/world/fitted.rs`): `PlayerFit::of` reads the fit from
+`SimState::fit` when the mission starts, and `World::set_player_fit` gives the player's
+boat its own model slot (other boats of the class keep the class's equipment). Everything
+taken from the model follows the tower: the gun rigs, the periscope and aerial masts, the
+station cameras (bridge, UZO, flak; `StationEyes::of`) and the bridge crew's sockets.
+
+
 
 Rudders and diving planes turn on the model with the simulation (game side,
 `opensh/src/world/surfaces.rs`; data: `notes/formats/dat/unit-assembly.md`, "Control surfaces").
