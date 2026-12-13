@@ -250,7 +250,7 @@ The frame matches the bar observed in the owner's screenshots of the original (2
 picture opaque and fills the inside of that frame (the fill length may be capped by the
 frame; GWX's is shorter than stock's). OpenSH finds the frame per picture
 (`detect_frame`) and fills its inside; `crates/opensh/src/loading.rs`, real-data test
-`tests/real_loading.rs`.
+`tests/it/real_loading.rs`.
 
 ## Menu cfg (UI fragments, `Menu/cfg/...`, `Menu/MouseCurs/Mouse.cfg`)
 Each file is a set of UI element definitions with rectangles and texture crops:

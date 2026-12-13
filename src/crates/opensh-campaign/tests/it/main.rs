@@ -1,0 +1,8 @@
+//! Integration tests of opensh-campaign: one test binary, one module per area
+//! (`instructions/testing.md`, "Layout"). Test paths are `<module>::<test>`; the module
+//! name keeps the file's prefix (`real_<area>`, `gpu_<area>`, `stress_<area>`), which the
+//! nextest filters and `tools/test.py area` rely on.
+
+mod real_campaign;
+mod real_career;
+mod real_convoy;

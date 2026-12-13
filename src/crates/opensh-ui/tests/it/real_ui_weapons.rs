@@ -3,9 +3,7 @@
 //! `tools/local/ui-hud/<set>-weapons-drag.jpg` (repository root). Ignored by default; run
 //! with `cargo test -p opensh-ui --release --test real_ui_weapons -- --ignored --nocapture`.
 
-#[path = "common/data.rs"]
-#[allow(dead_code)]
-mod data;
+use crate::common::data;
 
 use opensh_ui::hud::weapons::WeaponGroup;
 use opensh_ui::hud::{Hud, HudModel, PageCommand, Station, TubeLamp, WeaponsModel, WeaponsTube};

@@ -16,6 +16,10 @@ reporting or committing: `testing.md`.
   every other session and agent working in parallel.
 - Adding a new crate: update `documentation/architecture.md` (diagram + table) in the same
   commit.
+- Integration tests: one test binary per crate, `tests/it/main.rs` with a module per area
+  (`testing.md`, "Layout"). Build profiles, debug info and the linker (`src/Cargo.toml`,
+  `src/.cargo/config.toml`) are tuned for build speed (`documentation/building.md`, "Build
+  speed"); measure before changing them.
 
 ## Dependencies and lints
 - Versions in `[workspace.dependencies]`, crates use `dep.workspace = true`; lints via

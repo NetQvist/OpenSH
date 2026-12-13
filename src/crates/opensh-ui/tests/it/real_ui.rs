@@ -3,9 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "common/data.rs"]
-#[allow(dead_code)] // the helpers other tests use
-mod data;
+use crate::common::data;
 
 use opensh_ui::placement::{PageMode, Viewport, has_backdrop};
 use opensh_ui::state::UiState;

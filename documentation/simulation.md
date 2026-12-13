@@ -1420,7 +1420,7 @@ repair off and twice that with it on (page estimate and run agree); with the pac
 there halves the time and repairs in an empty room. A stock charge 22 m off a boat at
 60 m opens one leak that the team seals in 4450 s (the local crew alone 8880 s); a breach
 of 0.03 m³/s (at 50 m) is held by the pumps down to 67 m, at 30 m nothing stays, at 120 m
-it is reported uncontrolled and the boat fills. On the data (`opensh/tests/real_repair.rs`,
+it is reported uncontrolled and the boat fills. On the data (`opensh/tests/it/real_repair.rs`,
 the slice's VIIC and data crew, all three sets): the factor read from the data, the pump
 at 30 % 45 s × factor, the command room's structure at 30 % 45 s in every set. History
 has repairs at sea from hours (re-welding a seam, 3–4 h) to two days (tanks) and dock
@@ -1601,7 +1601,7 @@ degree across it), the moon's glitter
 path and the bright western sky silhouetting ships after sunset. Tests:
 `sensors::daylight` unit tests (dawn through the twilights, moon, clouds, the clock),
 `tests/mission.rs` (a night mission is dark without setting), `opensh` `sky.rs` (the sim's
-sun is the drawn sun; dusk) and `tests/sim_slice.rs` (a night start in the headless loop).
+sun is the drawn sun; dusk) and `tests/it/sim_slice.rs` (a night start in the headless loop).
 
 ### Visibility
 
@@ -2207,7 +2207,7 @@ hedgehog salvo on a boat 30 m deep explodes only on its hull (2 of 24); star she
 `stress_convoy_40_ships` (`--ignored`, release): 32 merchants + 8 escorts, 1 h: 235 µs per
 tick (≈ 210 × real time) for the whole simulation, all on station, no collision.
 
-Real data (`opensh-campaign/tests/real_convoy.rs`, group `real_convoy`, `--ignored`,
+Real data (`opensh-campaign/tests/it/real_convoy.rs`, group `real_convoy`, `--ignored`,
 release, `OPENSH_CONVOY_SEEDS`, default 6): the largest North Atlantic campaign convoy of
 September 1940 (21 merchants, 4 escorts, 7 kt) and of May 1943 (21 + 7, 8.5 kt) with
 their dated fits, crew rating 3, against a Type VIIC waiting at periscope depth 5-9 km
@@ -2270,7 +2270,7 @@ flank into a floor at 60 m: 1.68 m/s, integrity 0.81, bow planes 0.75; surfaced 
 a 5 % slope she grounds at 1.65 m/s (integrity 0.84), stopped, and backs off astern; the
 cargo ship at 10 kt grounds (5.1 m/s, integrity 0.41, flooding 0.59) and stops; a ship
 below a 5 m floor at its start is exempt; a sunk cargo ship rests with its keel on a 60 m
-floor; two runs are identical. Real data (`opensh` `tests/real_seabed.rs`): see `game.md`.
+floor; two runs are identical. Real data (`opensh` `tests/it/real_seabed.rs`): see `game.md`.
 
 ## Collisions
 

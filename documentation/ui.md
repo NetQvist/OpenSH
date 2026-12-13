@@ -464,7 +464,7 @@ button above the lamp (`Fat and Lut` group); pressing it selects the tube and sw
 `Torp settings` for `FaT/LuT settings` (straight run 0–12 500 m, second gyro angle,
 leg 0–1600 m, pattern angle: the data's dial ranges), pressing again swaps back.
 
-Tests: `tests/real_ui_hud.rs` (ignored, real data): `real_ui_hud_tdc_pattern_dials`
+Tests: `tests/it/real_ui_hud.rs` (ignored, real data): `real_ui_hud_tdc_pattern_dials`
 (FaT/LuT button → pattern dials, straight-run click → `AttackCommand`, all sets); three
 example states (surfaced cruise,
 periscope attack, deep under attack) on every station, close-ups of the dials,
@@ -472,7 +472,7 @@ and scripted interactions (telegraph notch, depth drag, compass click, station b
 officer menu → crash dive, time compression, fire and tube on the periscope, all three
 sets), the 2D pages (captain's log, radio, crew, the manual with a page from the data,
 slid-out stations column and map tools, `map_view` print).
-`tests/real_ui_damage.rs` (ignored): the four damage cfgs parse on all sets and their
+`tests/it/real_ui_damage.rs` (ignored): the four damage cfgs parse on all sets and their
 pictures exist; a damaged Type VII draws its overlays, a click on the stern torpedo room
 of the silhouette sends the team, the clocks are placed.
 Screenshots in `tools/local/ui-hud/`.

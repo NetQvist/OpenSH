@@ -4,9 +4,7 @@
 //! scripted clicks and drags on the dials and buttons. Ignored by default; run with
 //! `cargo test -p opensh-ui --release --test real_ui_hud -- --ignored --nocapture`.
 
-#[path = "common/data.rs"]
-#[allow(dead_code)]
-mod data;
+use crate::common::data;
 
 use opensh_ui::hud::{
     CompartmentModel, CrewModel, DialKind, Hud, HudCommand, HudModel, LogLine, Officer,

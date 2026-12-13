@@ -8,6 +8,13 @@
 #   real-fast  real-data tests without the slow ones (`--run-ignored only`, release).
 #   real-full  every ignored test: real data incl. slow soaks, stress/perf.
 #
+# Test paths: each crate has one integration-test binary (`tests/it/`, one module per area),
+# so a test's path is `<module>::<test>` and the module keeps the old file name. The
+# `(^|::)real_` / `(^|::)gpu_` patterns therefore match every test of a `real_*` or `gpu_*`
+# module as well as `real_*` / `gpu_*` test names. `binary(/^real/)` covers the test
+# binaries still kept separate (`opensh/tests/real_memory.rs`, opensh-sim's files until they
+# move). nextest rejects a `binary(...)` that matches no binary at all.
+#
 # Slow tests: a real-data test is slow when it takes more than about 30 s over the three
 # data sets in release (measured times: `instructions/testing.md`). Name new ones `real_<area>_slow_<what>`; older ones are listed by
 # name in the `real-fast` filter below until they are renamed.
@@ -33,40 +40,41 @@ filter = 'test(/(^|::)real_/) | test(/(^|::)stress_/)'
 test-group = "real-data"
 
 [[profile.default.overrides]]
-filter = 'test(/(^|::)gpu_/) | binary(/^gpu_/)'
+filter = 'test(/(^|::)gpu_/)'
 test-group = "gpu"
 
 [profile.quick]
-default-filter = 'not (test(/(^|::)gpu_/) | binary(/^gpu_/))'
+default-filter = 'not test(/(^|::)gpu_/)'
 
 [profile.real-fast]
 # Ignored tests only (the script passes `--run-ignored only`): real-data tests minus slow
 # and stress ones. Slow = over 30 s in the measured full run (2026-12-12, release, 4
 # threads, three sets); rename them `real_<area>_slow_<what>` when their files are free and
-# drop them from this list.
+# drop them from this list. Each entry matches the test's last path segment
+# (`<module>::<name>` or a bare `<name>`).
 default-filter = '''
 (binary(/^real/) | test(/(^|::)real_/))
 and not test(/(^|::)stress_/)
 and not test(/_slow_/)
 and not (
-    test(=real_fire_tanker_torpedoed_in_a_convoy)
-    | test(=real_convoy_escorts_by_year)
-    | test(=real_audio_decode_every_sound_file)
-    | test(=real_bfd_all_cells)
-    | test(=real_tdc_dud_rates_by_year_match_history)
-    | test(=real_seabed_single_missions)
-    | test(=real_units_playable_guns_by_date)
-    | test(=real_units_ships_assemble_fully)
-    | test(=real_memory_campaign_patrol_stays_within_budget)
-    | test(=real_combat_missions_spawn_aircraft)
-    | test(=real_submarine_telegraph_speeds)
-    | test(=real_missions_single_all_load)
-    | test(=real_damage_one_hit_survey)
-    | test(=real_anim_units)
-    | test(=real_combat_patrol_aircraft_attacks_surfaced_boat)
-    | test(=real_tga_all_files)
-    | test(=real_interior_rooms)
-    | test(=real_shelling_ten_minutes_at_900_m)
+    test(/\breal_fire_tanker_torpedoed_in_a_convoy$/)
+    | test(/\breal_convoy_escorts_by_year$/)
+    | test(/\breal_audio_decode_every_sound_file$/)
+    | test(/\breal_bfd_all_cells$/)
+    | test(/\breal_tdc_dud_rates_by_year_match_history$/)
+    | test(/\breal_seabed_single_missions$/)
+    | test(/\breal_units_playable_guns_by_date$/)
+    | test(/\breal_units_ships_assemble_fully$/)
+    | test(/\breal_memory_campaign_patrol_stays_within_budget$/)
+    | test(/\breal_combat_missions_spawn_aircraft$/)
+    | test(/\breal_submarine_telegraph_speeds$/)
+    | test(/\breal_missions_single_all_load$/)
+    | test(/\breal_damage_one_hit_survey$/)
+    | test(/\breal_anim_units$/)
+    | test(/\breal_combat_patrol_aircraft_attacks_surfaced_boat$/)
+    | test(/\breal_tga_all_files$/)
+    | test(/\breal_interior_rooms$/)
+    | test(/\breal_shelling_ten_minutes_at_900_m$/)
 )
 '''
 

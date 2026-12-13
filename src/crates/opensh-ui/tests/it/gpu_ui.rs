@@ -2,7 +2,7 @@
 //! tier "gpu"; skips without an adapter). With `OPENSH_UI_GPU_OUT=tools/local/ui-gpu`
 //! (relative to the repository root) both images are saved.
 
-mod common;
+use crate::common;
 
 use opensh_ui::assets::{Texture, TextureStore};
 use opensh_ui::draw::{DrawCmd, DrawList};

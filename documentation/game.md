@@ -258,7 +258,7 @@ already is).
   way: the axis is taken pointing aft). Angle += rpm/60 · 2π · seconds of simulation time
   shown, rpm = speed through the water in knots × 28 for submarines, × 8 for ships
   (*guesses*; the data gives no shaft rpm), sign from ahead/astern, and a port screw (name
-  ending `_l`, also `PROPELLER L`) turns the other way. `tests/real_propellers.rs` checks
+  ending `_l`, also `PROPELLER L`) turns the other way. `tests/it/real_propellers.rs` checks
   hubs, axes and radii of the stock models. Torpedo screws: see Weapon models.
 - **Hulls in the water** (`EffectsTracker` → `Renderer::set_hull_water`, `rendering.md`
   "Hulls in the water"): every live ship and every boat less than 15 m down deforms the
@@ -546,7 +546,7 @@ text only) when asked (a navigator officer order with "keel" in its name) and on
 less than 20 m of water is under a submerged boat's keel (*our threshold*; again after more
 than 30 m).
 
-Real data (`tests/real_seabed.rs`, with the sea fill, 2026-12-12): floor depths stock / OAE /
+Real data (`tests/it/real_seabed.rs`, with the sea fill, 2026-12-12): floor depths stock / OAE /
 GWX at Dogger Bank 44 / 33 / 44 m, central North Sea 100 / 74 / 100 m, western Channel
 105 / 69 / 105 m, the open Atlantic and the Biscay abyssal plain 1020 m (byte 0, the fill and
 the shelf ramp), the Paris basin −38 m (land); about 0.1-0.5 ms for a query in a new cell,
@@ -772,7 +772,7 @@ original stock game (2026-12-12; `notes/observed/torpedo-camera.md`, `sinking.md
   `EventCamera.cfg` impact shake and blur, the trail's look under water.
 - Tests: `event_cam.rs` (open on launch, close at the end, a hit lingers, newest and
   fallback, close button and option, others' launches ignored, shots around the torpedo
-  under water); `tests/real_hud.rs`-style layout check `real_eventcam_layout`.
+  under water); `tests/it/real_hud.rs`-style layout check `real_eventcam_layout`.
 
 ### The original HUD (`game_hud.rs`)
 - **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
@@ -1080,7 +1080,7 @@ t=62:tdc send" --screenshot ../tools/local/game/periscope.png`.
 
 **Tests.** Unit tests: optic projection and fov, graduations, stadimeter, mask; notepad →
 TDC commands, speed clock maths, per-tube rows and salvo fan, button hits; manual pages;
-`tdc` script parsing. `tests/attack.rs`: `attack_assisted_lock_tick_and_fire_hits` (lock,
+`tdc` script parsing. `tests/it/attack.rs`: `attack_assisted_lock_tick_and_fire_hits` (lock,
 send, fire), `attack_ticked_card_hits_a_7_knot_crossing_ship_at_500_m` and
 `attack_unticked_card_misses_a_7_knot_crossing_ship_at_500_m` (lock and fire without the
 tick: the TDC aims along the bearing with zero speed and misses), and `attack_manual_stadimeter_clock_send_fire_hits` (manual targeting: lock, identify,
@@ -1411,7 +1411,7 @@ crew as healthy/wounded/dead):
   `cargo run --release -p opensh -- --data ../assets/stock --mission
   "data/SingleMissions/English/Barham/Barham.mis" --seconds 60 --debrief out.jpg`.
 - Tests: `menu::tests::debriefing_to_page_model`, the page's screen test, and
-  `tests/real_debrief.rs` (`python tools/test.py area debrief`: the battleship mission won
+  `tests/it/real_debrief.rs` (`python tools/test.py area debrief`: the battleship mission won
   with scripted torpedo hits fills the model and the page on the stock layout; the harbour
   mission, its warship tonnage credited to the player's record (the file holds only the
   boat), sends its message, which drops time compression and reaches the log).
@@ -1469,7 +1469,7 @@ and the timestamp queries.
   Headless still with the overlay: `cargo run --release -p opensh -- --data ../assets/stock
   --seconds 5 --perf-overlay --screenshot <out.jpg>` (`--width`/`--height` 1024×768,
   1920×1080 and 2560×1080 for 4:3, 16:9 and 21:9).
-- `tests/real_weapon_models.rs` (`#[ignore]`, stock/OAE/GWX, each skipped when its root
+- `tests/it/real_weapon_models.rs` (`#[ignore]`, stock/OAE/GWX, each skipped when its root
   is unset): every torpedo class has its library model (5-9 m along Z, origin inside the
   body, screws aft on the body's axis); every depth charge and hedgehog bomb of the ASW
   library and the four common aircraft stores resolve to a model under 3 m (the list,
@@ -1477,7 +1477,7 @@ and the timestamp queries.
   under water and from above per set, the stock periscope, sinking drums per set, the air
   scenario's depth charges falling).
 
-- `tests/real_combat_game.rs` (`#[ignore]`, stock; `--test-threads 1`): a four-torpedo
+- `tests/it/real_combat_game.rs` (`#[ignore]`, stock; `--test-threads 1`): a four-torpedo
   salvo from the slice breaks the merchant in two (the first seed whose loss is `Break`;
   stock seed 0, sunk at 200 s) with stills 15 s and 70 s after the loss
   (`tools/local/game/sink_break_*.jpg`); the `air` scenario's aircraft attacks the
@@ -1490,13 +1490,13 @@ and the timestamp queries.
   interpolation, cameras, pose transforms, HUD text, propeller phases, effects (wakes by
   kind and depth, trails, bursts from events, fires), messages (`printf` forms, flooding
   levels), the crew screen (rows, selection, buttons).
-- `tests/sim_slice.rs`: `sim_slice_*` run a synthetic two-unit scenario for 60 simulated
+- `tests/it/sim_slice.rs`: `sim_slice_*` run a synthetic two-unit scenario for 60 simulated
   seconds through the scripted loop and check determinism (no data needed);
   `real_game_slice_60s` and `real_game_headless_binary` (`#[ignore]`, `OPENSH_DATA`) run
   the built-in slice scenario on the data, the second through the executable.
 - Map unit tests (`map*::tests`): drawing primitives, camera and frame round trips, tool
   geometry (AOB sign against the TDC's, timed speed), the navigator, keys, both maps drawn
-  without data. `tests/real_map.rs` (`#[ignore]`, needs a data root in `OPENSH_DATA`; passes
+  without data. `tests/it/real_map.rs` (`#[ignore]`, needs a data root in `OPENSH_DATA`; passes
   on stock, OAE and GWX): the slice, AI guns ordered to hold fire (the mod packs arm the
   merchant, whose deck gun otherwise wrecks the surfaced boat within 40 s), with a plotted
   course followed for 600 s, a TDC attack with a torpedo running, and the
@@ -1515,10 +1515,10 @@ and the timestamp queries.
   resolution with mood/set/number fallbacks, text and voice of every report naming the same
   officer, priorities from the message files, intercom choice, order echoes from
   acknowledgements, battery steps, spoken reports from the log, own-boat engine
-  gating, `--audio` parsing. `tests/real_speech.rs` (`#[ignore]`, stock/OAE/GWX): every
+  gating, `--audio` parsing. `tests/it/real_speech.rs` (`#[ignore]`, stock/OAE/GWX): every
   voiced report resolves to existing, decodable files in every speech language and mood, and
   its message entry offers all its phrases; an offline render of a short attack's reports
-  (`tools/local/speech/attack_<set>.wav`). `tests/real_audio.rs` (`#[ignore]`, stock): every unit `.dsd`
+  (`tools/local/speech/attack_<set>.wav`). `tests/it/real_audio.rs` (`#[ignore]`, stock): every unit `.dsd`
   parses (57 files, 382 sources); the slice's 60 s mix has sound every second and is
   identical for the same seed; the escort scenario's 430 s mix has a peak above 5× the
   quiet level at each of its 10 depth-charge detonations (render: 0.4 s / 1 s at 22 kHz,
@@ -1529,23 +1529,23 @@ and the timestamp queries.
   only for the player's hits, defeat sticks).
 - Front end: `menu::tests` (script syntax), `config::tests` (round trip, defaults for
   missing values, bus volumes), `loading::tests` (picture placement).
-  `tests/real_menu.rs` (`#[ignore]`, stock): the menus start the first single mission by
+  `tests/it/real_menu.rs` (`#[ignore]`, stock): the menus start the first single mission by
   script (realism carried into the simulation) and it runs 5 s; the in-game main menu
   resumes and EXIT quits; a video setting changed on its page survives the settings file.
   Screenshots by `--menu-script … shot:` in `tools/local/game/menu-*.png`.
-- `tests/real_campaign.rs` (`#[ignore]`, stock): a 10-minute patrol off Brest streams
+- `tests/it/real_campaign.rs` (`#[ignore]`, stock): a 10-minute patrol off Brest streams
   traffic in (11 updates, 2 groups) and is identical for the same seed; a 20 km patrol
   next to a fast boat sees it leave and removed. `campaign::tests`: `--at`/`--date`
   parsing and the player unit.
 - HUD: `game_hud::tests` (role split, telegraph mapping, HUD commands → actions, stations
-  ↔ cameras, camera aim onto the opening, the mask). `tests/real_hud.rs` (`#[ignore]`,
+  ↔ cameras, camera aim onto the opening, the mask). `tests/it/real_hud.rs` (`#[ignore]`,
   stock): the slice with the original HUD; a click on the telegraph's ahead-full notch and
   a drag of the depth dial to 20 m go through the HUD's input path into the simulation,
   which speeds up and dives; a station button switches the station. Station screenshots
   by `--station <name> --screenshot ../tools/local/game/hud-<name>.png`.
 - Land and sky: `land::tests` (harbour squares), `sky::tests` (mission weather keys, the
   night sky turning), `opensh_app::coast::tests` (ancestor fallback of the draw list).
-  `tests/real_land.rs` (`#[ignore]`, stock, GPU): the Narvik single mission's land settles
+  `tests/it/real_land.rs` (`#[ignore]`, stock, GPU): the Narvik single mission's land settles
   with the per-frame cap (about 35–65 frames: 367 tiles uploaded, the harbour square with
   4,241 instances; the five slowest updates are printed; slowest 11–60 ms over four runs,
   on the frame that completes the harbour's budgeted upload, down from ≈ 190 ms for the
@@ -1626,7 +1626,7 @@ in the row beside the layout's "Extra Reserves" label (string 621: slots `Torped
 original draws the extra torpedoes among the normal reserves, so they can look like normal
 ones (observed by an agent playing the original stock game, 2026-12-12); OpenSH follows the
 layout's group. The plate colour is ours; the OAE layout has no plates, so there the extra places show only by their row. Script: `torpedo auto on|off`, `torpedo move <from>
-<to>`. Tests: `opensh-ui/tests/real_ui_weapons.rs` (drags on the real layouts, a screenshot of
+<to>`. Tests: `opensh-ui/tests/it/real_ui_weapons.rs` (drags on the real layouts, a screenshot of
 a drag in progress in `tools/local/ui-hud/<set>-weapons-drag.jpg`). Open: the deck gun
 ammunition markers; a port state for the in-port rules.
 

@@ -53,7 +53,48 @@ Subcommands: `files`, `ini`, `records`, `scene`, `tga`, `crop` (`--help` for eac
 simulation's class values per unit: `cargo run --release -p opensh-sim --example units --
 ../assets/stock [filter]`.
 
-## Build speed (optional, per machine)
+## Build speed
+Tracked settings (every checkout):
+- **Debug info** (`src/Cargo.toml`): dependencies are built without debug info, our crates
+  with line tables only (`debug = "line-tables-only"`): panics and backtraces keep file and
+  line, a debugger shows no local variables (set `debug = true` locally for a debugging
+  session). On Windows the debug info goes to a `.pdb` next to each binary
+  (`split-debuginfo` packed, the only mode there).
+- **Linker** (`src/.cargo/config.toml`): `rust-lld.exe`, the LLVM linker in the Rust
+  toolchain, for `x86_64-pc-windows-msvc` (also for the release build with thin LTO; the
+  game runs and renders). Cargo reads it when run from `src/`. To fall back to the MSVC
+  linker, override it in the local config: `[target.x86_64-pc-windows-msvc] linker =
+  "link.exe"`.
+- **One integration-test binary per crate** (`tests/it/main.rs`, a module per area;
+  `instructions/testing.md`, "Layout"): 61 test binaries instead of 119 to link. opensh-sim's
+  tests are still separate files until they move.
+- **`realtest` profile** (real-data and stress tests): release without LTO, incremental.
+
+Measured 2026-12-13 (16 cores, sccache, Dev Drive; the machine was shared with other builds
+and a running game, so single runs vary by up to ±30 %: best or median of 2–4 runs).
+`cargo test --workspace --no-run`, dev profile:
+
+| Setup | Cold, empty cache | Cold, dependencies from sccache | Rebuild after a one-line change in opensh-sim / opensh-render | Link time, cold (sum over binaries / wall with a link running) | Target folder |
+|---|---|---|---|---|---|
+| Before: full debug info, MSVC linker, 119 integration-test binaries | 179 s | 97 s | 22 s / 23 s (median 31 s / 40 s) | 400–510 s / 72–76 s | 14 GB (17 GB after rebuilds) |
+| Line tables only | 152 s | 91 s | 11 s / 10 s | 300 s / 59–75 s | 5–6 GB |
+| … and rust-lld | | 88 s | 8 s / 7 s | 115 s / 38 s | 6 GB |
+| … and one test binary per crate (all three) | 125 s | 88–92 s | 6.4 s / 5.4 s (median 7 s / 7 s) | 60 s / 32 s | 4–5 GB |
+| Line tables and one binary per crate, MSVC linker | | 86 s | 7.3 s / 5.7 s (median 9 s / 7 s) | 104 s / 40 s | 4.6 GB |
+
+In a rebuild after a one-line change, linking was 72 % of the build's unit time before
+(218 of 302 s) and is about 30 % after; the rest is our crates' own compile time (the
+`opensh` crate and its unit tests are the largest, ~20 s each cold).
+
+`realtest`, after a one-line change in opensh-sim: all test binaries 52–80 s without
+incremental, 6–10 s with; one `area`-sized build (`-p opensh --test it`) 24–46 s → 3–5 s;
+`-p opensh-sim --test real_tdc` 27 s → 2.3 s. Run time of 13 simulation real-data tests:
+63 s either way (sum of per-test best of two). Without incremental, one binary per crate
+rebuilds slower in release (one large crate instead of many small ones in parallel); with
+it, faster. A release build of the game (thin LTO) takes about 2 minutes from cached
+dependencies.
+
+Optional, per machine:
 - **Compile cache:** `sccache` (`cargo install --locked --no-default-features sccache`: local
   disk only, no remote backends) as the rustc wrapper, set in a gitignored
   `.cargo/config.toml` at the repo root (`[build] rustc-wrapper = "sccache"`). Its cache

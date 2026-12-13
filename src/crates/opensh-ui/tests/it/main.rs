@@ -1,0 +1,13 @@
+//! Integration tests of opensh-ui: one test binary, one module per area
+//! (`instructions/testing.md`, "Layout"). Test paths are `<module>::<test>`; the module
+//! name keeps the file's prefix (`real_<area>`, `gpu_<area>`, `stress_<area>`), which the
+//! nextest filters and `tools/test.py area` rely on.
+
+mod common;
+mod gpu_ui;
+mod real_ui;
+mod real_ui_damage;
+mod real_ui_flow;
+mod real_ui_gpu;
+mod real_ui_hud;
+mod real_ui_weapons;

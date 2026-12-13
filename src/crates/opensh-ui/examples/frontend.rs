@@ -27,7 +27,7 @@ use winit::keyboard::{Key as WKey, NamedKey};
 use winit::window::{Window, WindowId};
 
 // Shared with the real-data tests: realism presets from the simulation, mission list.
-#[path = "../tests/common/data.rs"]
+#[path = "../tests/it/common/data.rs"]
 #[allow(dead_code)] // the test-only helpers
 mod data;
 

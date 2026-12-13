@@ -64,7 +64,7 @@ its evidence level.
   non-escorts put their escorts in the columns.
   In the mission these offsets become the members' stations: the sim's `convoy` module
   keeps the group in formation, zig-zags, turns and scatters it
-  (`documentation/simulation.md`, "Convoys"; real-data test `tests/real_convoy.rs`).
+  (`documentation/simulation.md`, "Convoys"; real-data test `tests/it/real_convoy.rs`).
 - Aircraft groups (`Category=1`, OAE 74 / GWX 116 templates; heights 100..1500 m) are
   returned like ships with `GroupCategory::Air`; the sim does not fly them yet.
 
@@ -127,7 +127,7 @@ API for the game:
    streaming radius with `remove_units` like sea groups.
 4. Call `radio_message_sent`, `player_detected`, `contact_report_sent` on those events.
 
-Numbers (`tests/real_campaign.rs`, `real_campaign_air_biscay_1943`, a boat at 46 N 8 W,
+Numbers (`tests/it/real_campaign.rs`, `real_campaign_air_biscay_1943`, a boat at 46 N 8 W,
 1943-06-01, 24 h, seed 1):
 
 | | stock | OAE | GWX |
@@ -236,7 +236,7 @@ resumes at the start of the next patrol; mid-patrol saves exist only as save typ
    cargo and loadout values.
 
 ## Statistics (real data, North Atlantic 35..65 N, 70..5 W, 1st of each month 12:00, seed 1)
-From `tests/real_campaign.rs` (`real_campaign_monthly_north_atlantic`, `real_campaign_templates`).
+From `tests/it/real_campaign.rs` (`real_campaign_monthly_north_atlantic`, `real_campaign_templates`).
 A "convoy" is a random sea group with at least 5 non-escort ships and at least 1 escort.
 
 | | Stock | OAE | GWX |

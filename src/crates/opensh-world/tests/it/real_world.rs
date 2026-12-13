@@ -13,7 +13,7 @@ use opensh_vfs::Vfs;
 use opensh_world::terrain::{MASK_PER_DEGREE, MaskClass, cells_around};
 use opensh_world::{CellCache, CellId, SeaRegion, SeaRegions, TerrainCell, TerrainDatabase};
 
-/// The configured data sets as (label, VFS); see `opensh-formats/tests/real_formats.rs`.
+/// The configured data sets as (label, VFS); see `opensh-formats/tests/it/real_formats.rs`.
 fn data_sets() -> Vec<(&'static str, Vfs)> {
     let mut out = Vec::new();
     for (label, var) in [

@@ -181,7 +181,7 @@ deterministic.
   cache eviction; speech index; message-table parsing; speech queue order, interrupts,
   per-speaker exclusion, timeouts and capacity; intercom filter band (Goertzel, 60 Hz and
   12 kHz at least 20 dB under 1 kHz); `sdl` round trip, tree and error cases.
-- Streaming and music (`tests/streaming.rs`, default, offline backend with synthetic WAV files in
+- Streaming and music (`tests/it/streaming.rs`, default, offline backend with synthetic WAV files in
   memory and real decoder threads): equal-power curve, a stream plays once and ends, a 120 s
   looping render (resampled 22.05 -> 48 kHz) with zero underruns and no step at the loop point,
   playlist in sequence and as a seeded shuffle bag, debounce / minimum duration / victory

@@ -2,7 +2,7 @@
 //! with `cargo test -p opensh-ui --release -- --ignored --nocapture real_ui_gpu`. Writes
 //! both images of every page to `tools/local/ui-gpu/` for inspection.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

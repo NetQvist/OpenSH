@@ -5,7 +5,7 @@
 | **Status** | Likely (structure and coordinates confirmed by statistics; per-key semantics of flags are inferred) |
 | **Provenance** | Plain-text files, read directly; statistics over all items of all three data sets; cross-checked with the font files (`off.md`), the texture headers, and the string files. Hypotheses on parent-relative coordinates and crop rectangles verified numerically (below). No manual/screenshot was needed for structure. "Observed" in this note means the owner's screenshots of the original (2026-12-11; `notes/observed/front-end-menus.md`, `hud.md`, `stations.md`), which the renders were checked against. |
 | **Files** | `data/Menu/menu_1024_768.ini` (stock 1.1 MB, OAE 1.28 MB, GWX 1.24 MB); `data/Menu/<lang>_menu.txt` (stock en, de; OAE en; GWX en, de, fr); `data/Menu/<lang>_help.txt`; related: `Menu/MouseCurs/Mouse.cfg`, `Menu/cfg/Dials.cfg`. |
-| **OpenSH parser** | `opensh-formats::menu` (`MenuLayout::parse`, `StringTable::parse`); tests `real_menu_*` (tests/real_menu.rs). Placement and drawing: `opensh-ui` (`documentation/ui.md`). |
+| **OpenSH parser** | `opensh-formats::menu` (`MenuLayout::parse`, `StringTable::parse`); tests `real_menu_*` (tests/it/real_menu.rs). Placement and drawing: `opensh-ui` (`documentation/ui.md`). |
 
 The ini file name carries the stock reference resolution (1024x768). It is the only menu
 layout file in all three data sets (no other resolution variants exist), and the mods keep

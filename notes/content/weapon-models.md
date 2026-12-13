@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for where the models are and their sizes (parsed and drawn by OpenSH); Likely for which mesh is the sinking depth charge (read from node names) |
-| **Provenance** | OpenSH's own parsers on `assets/{stock,oae,gwx}` (2026-12-12): `opensh-inspect scene` on the library `.dat`, the real-data group `real_weapon_models` (`src/crates/opensh/tests/real_weapon_models.rs`) and headless stills of the game (`tools/local/game/torpedo/`). Cross-read with `library.md`, `asw-library.md`, `../formats/dat.md`, `../formats/sim.md`. |
+| **Provenance** | OpenSH's own parsers on `assets/{stock,oae,gwx}` (2026-12-12): `opensh-inspect scene` on the library `.dat`, the real-data group `real_weapon_models` (`src/crates/opensh/tests/it/real_weapon_models.rs`) and headless stills of the game (`tools/local/game/torpedo/`). Cross-read with `library.md`, `asw-library.md`, `../formats/dat.md`, `../formats/sim.md`. |
 | **Files** | `data/Library/Torpedo.dat` (+ `.sim`), `Bombs.dat`, `DC_X_H.dat`, `DepthCharges.dat`, the rack libraries `DC_R_KG.dat` (stock, OAE) and GWX's `DepthCharges_ALL.dat`. |
 
 ## How a weapon names its model

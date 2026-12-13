@@ -5,9 +5,7 @@
 //! `tools/local/ui-hud/<set>-damage-crew.png` (repository root). Ignored by default; run
 //! with `cargo test -p opensh-ui --release --test real_ui_damage -- --ignored --nocapture`.
 
-#[path = "common/data.rs"]
-#[allow(dead_code)]
-mod data;
+use crate::common::data;
 
 use opensh_ui::draw::DrawCmd;
 use opensh_ui::hud::damage::{BOAT_TYPES, DamageLayout, cfg_path};

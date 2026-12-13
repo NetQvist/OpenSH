@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Provenance** | `data/Menu/cfg/game/damage_0..3.cfg`, the `Page barracks` items of the menu layout (`notes/formats/menu-ini.md`), the sheets under `data/Menu/Data/Damage/` (converted with `opensh-inspect tga`), `data/Menu/en_menu.txt`, `[SUBMARINEn]` of `data/Cfg/Basic.cfg` and `data/Zones.cfg`, of `assets/{stock,oae,gwx}`; read from the bytes and through `cargo test` (`tests/real_ui_damage.rs`, `tests/real_damage_control.rs`). The manual's damage-control page (`notes/manual/crew-and-damage.md`). No observation of the running original yet. |
+| **Provenance** | `data/Menu/cfg/game/damage_0..3.cfg`, the `Page barracks` items of the menu layout (`notes/formats/menu-ini.md`), the sheets under `data/Menu/Data/Damage/` (converted with `opensh-inspect tga`), `data/Menu/en_menu.txt`, `[SUBMARINEn]` of `data/Cfg/Basic.cfg` and `data/Zones.cfg`, of `assets/{stock,oae,gwx}`; read from the bytes and through `cargo test` (`tests/it/real_ui_damage.rs`, `tests/real_damage_control.rs`). The manual's damage-control page (`notes/manual/crew-and-damage.md`). No observation of the running original yet. |
 | **Files** | `data/Menu/cfg/game/damage_<n>.cfg`, `data/Menu/Data/Damage/*.tga`. |
 | **Used by** | `opensh-ui` `hud::damage`, `opensh-sim` `damage::equipment`, `damage::repair` (`documentation/ui.md`, `documentation/simulation.md` "Damage control"). |
 
@@ -11,7 +11,7 @@
 One INI per boat type: `damage_0` Type II, `damage_1` VII, `damage_2` IX, `damage_3` XXI (the
 `[SUBMARINEn]` index; Confirmed by the comments in each file and the art names). OAE points
 some equipment marks of all four files at a `Subsis70.tga` its data does not hold (2–7 per
-file; `tests/real_ui_damage.rs` lists them); GWX changes `damage_1` and `damage_2` (the
+file; `tests/it/real_ui_damage.rs` lists them); GWX changes `damage_1` and `damage_2` (the
 snorkel sprite and its place). Comments after `;` (Romanian and English).
 
 Positions: `Pos=x,y,w,h` on a 1024 × 768 canvas, **y measured up from the bottom edge to the

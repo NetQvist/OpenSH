@@ -404,7 +404,7 @@ corvette, aircraft, interior panels) and comparing with the user's museum screen
 - **Waterline at y = 0** for ships and boats (draft ≈ −min y × 10, median ratio 1.04).
   Interiors are modelled far above the origin (e.g. a control room around y ≈ 300).
 - **Propeller nodes** (Likely; 103 nodes of the stock boats and ships, OpenSH
-  `tests/real_propellers.rs`): the node's origin is the screw's hub and its local Z the
+  `tests/it/real_propellers.rs`): the node's origin is the screw's hub and its local Z the
   shaft line; the node's mesh includes the shaft, so its bounds centre lies up to ~3 m
   forward of the hub. Twin-screw boats' shafts are toed out about 3° (node Z ≈ ±0.052 in
   X). Some ships' propeller nodes face aft (local Z pointing astern) and hang under a
@@ -499,7 +499,7 @@ origin are left as stored (the IX's at −0.5 m: lifting it would raise a hull t
 sits right). Ships with a `Draft` whose model reaches more than 3 m or a factor 2 off it, as
 stored and not lowered: the Illustrious (11.7–12.7 m vs 8.3 m), the GWX NHSL (12.6 vs 7.5),
 the GWX boom-barrier parts (23–27 m vs 12) and the OAE/GWX HBW (no geometry). Test:
-`opensh-assets/tests/real_waterline.rs`.
+`opensh-assets/tests/it/real_waterline.rs`.
 
 #### Paint-scheme textures (Likely, 2026-12-12)
 Materials named `cfg#TXR_<name>` without a texture of their own are slots filled from the

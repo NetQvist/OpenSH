@@ -170,7 +170,7 @@ Where a drag redraw's time went before (stock, 2560 × 1440): tints 62-66 %, gri
 of it the three fresh layers and their merge), storing the chart 4 %, terrain tiles 2 %.
 After: tints about half, the moved marks layer's blend about a fifth, the rest terrain
 tiles, overlays and the marks refresh. A zoom step still rebuilds everything (new tiles,
-tints, grid). The stress group `stress_map_frame` (`opensh/tests/stress_map.rs`) times
+tints, grid). The stress group `stress_map_frame` (`opensh/tests/it/stress_map.rs`) times
 still, drag, full rebuild, zoom and ×256 redraws at 2560 × 1440 and checks a drag redraw
 against a full rebuild (under 0.8 of it; measured 0.5-0.75) and still / ×256 redraws
 (under 0.3; measured 0.05-0.15), with loose absolute caps.

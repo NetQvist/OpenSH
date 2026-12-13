@@ -202,7 +202,7 @@ degree, 233 MB) give the whole-world relief, with `relief_at` and `height_at`. U
 ## Tests
 - Unit tests: synthetic grids (coastline orientation, saddles, open and closed lines, LRU,
   ring order, geometry and sampling).
-- `real_world` (`tests/real_world.rs`, `#[ignore]`):
+- `real_world` (`tests/it/real_world.rs`, `#[ignore]`):
   - decodes the Brest and Kiel cells, the cell east of Brest and the Lake Ontario cell in
     each set;
   - writes PNGs (mask and relief colours, coastlines in red) to `tools/local/world/`;

@@ -5,7 +5,7 @@
 | **Status** | Grammar and framing Confirmed. Per-class schemas Confirmed structurally (stock 100% of property-tree bodies parse); value meanings Likely or Unknown as marked per class. |
 | **Provenance** | Byte inspection (2026-12-11) of every `.dat .sim .zon .dsd .val .cam .anm` in `assets/{stock,oae,gwx}/data` with throw-away Python (kept under `tools/local/analysis/controllers/`, gitignored). Schemas were inferred from the data of all three sets, then every body was re-parsed strictly with them. Cross-checks against `.cfg`, `.sdl`, `*_menu.txt` and the manual notes are cited per class. No outside documentation. |
 | **Files** | 180126 type-6 bodies over all sets ; 74184 are property trees of 159 classes, the rest are `LipsSyncMng` (87438), animation tracks/`AnimationObject` and `StateMachineClass`. Home extensions: [sim.md](sim.md), [zon.md](zon.md), [dsd.md](dsd.md), [val.md](val.md), [cam.md](cam.md), [anm.md](anm.md); this note holds the `.dat` classes. |
-| **OpenSH parser** | headers and raw bodies in `opensh-formats::scene`; typed bodies in `opensh-formats::controllers` (`decode`): property trees driven by the schemas below (transcribed in `controllers/schema_table.rs`), lip-sync, `AnimationObject` and track bodies; real-data test `tests/real_controllers.rs` (see "OpenSH reader check"). Consumers: `opensh-assets::anim` (`AnimationObject`, tracks, `ExtAnimCtl` binding; [anm.md](anm.md)) |
+| **OpenSH parser** | headers and raw bodies in `opensh-formats::scene`; typed bodies in `opensh-formats::controllers` (`decode`): property trees driven by the schemas below (transcribed in `controllers/schema_table.rs`), lip-sync, `AnimationObject` and track bodies; real-data test `tests/it/real_controllers.rs` (see "OpenSH reader check"). Consumers: `opensh-assets::anim` (`AnimationObject`, tracks, `ExtAnimCtl` binding; [anm.md](anm.md)) |
 
 The record framing, ids and the type-10 header / type-6 data pairing are in [dat.md](dat.md). This note
 documents what is *inside* type-6 bodies and which classes exist.
@@ -122,7 +122,7 @@ tree is ambiguous once the schema is known, and nothing was left over. Optional-
 
 ## OpenSH reader check (2026-12-11)
 
-`tests/real_controllers.rs` decodes every controller of every container file with `opensh-formats::controllers::decode`
+`tests/it/real_controllers.rs` decodes every controller of every container file with `opensh-formats::controllers::decode`
 (release build: about 0.1 / 0.2 / 0.2 s for stock / OAE / GWX on top of the scene parse). Counts are controllers (a
 controller with two data records counts once). Property trees, strict / total:
 
@@ -1856,7 +1856,7 @@ grow strongly in mods (`WaterReflection` 803 -> 4641 / 2569, `WaterInteraction` 
 
 (Answered, OpenSH reader 2026-12-12: the particle library's `BitmapParticles[].Material` ids
 resolve to material records in the library's material file `data/Library/Materials.dat`,
-whose texture names are the particle sprites; `opensh-viewer/tests/real_sink.rs` lists them.)
+whose texture names are the particle sprites; `opensh-viewer/tests/it/real_sink.rs` lists them.)
 
 - `StateMachineClass` layout; the exact meaning of the `LipsSyncMng` shape indices.
 - Meaning of most numeric parameters (marked Likely or Unknown per class); units are only confirmed where a cfg or manual value matched.

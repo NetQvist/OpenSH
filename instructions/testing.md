@@ -8,9 +8,9 @@ introduced.
 | Tier | What | Where / how marked | Run by default |
 |------|------|--------------------|----------------|
 | **unit** | Small, fast, synthetic fixtures (never original bytes) | `#[cfg(test)] mod tests` next to the code | yes (`cargo test`) |
-| **real** | Parser/converter over every relevant file of the data sets, counts compared with the notes | `tests/real_<area>.rs`, every test `#[ignore]`, named `real_<area>_<what>` | no |
-| **gpu** | Headless render checks; skip cleanly without an adapter | `tests/gpu_<area>.rs`, named `gpu_<area>_<what>` | yes, but skip without GPU |
-| **stress / perf** | Large inputs, timings, soak runs, benchmarks | `tests/stress_<area>.rs` or `benches/`, `#[ignore]`, named `stress_<area>_<what>` | no |
+| **real** | Parser/converter over every relevant file of the data sets, counts compared with the notes | `tests/it/real_<area>.rs` (see "Layout"), every test `#[ignore]`, named `real_<area>_<what>` | no |
+| **gpu** | Headless render checks; skip cleanly without an adapter | `tests/it/gpu_<area>.rs`, named `gpu_<area>_<what>` | yes, but skip without GPU |
+| **stress / perf** | Large inputs, timings, soak runs, benchmarks | `tests/it/stress_<area>.rs` or `benches/`, `#[ignore]`, named `stress_<area>_<what>` | no |
 
 - Unit-test fixtures are small synthetic bytes we author ourselves; never commit original
   asset bytes.
@@ -26,14 +26,35 @@ introduced.
   in the `real-fast` filter of `src/.config/nextest.toml` until they are renamed; when you
   add or find one, rename it or add it there. Prefer a short default (one seed, one set,
   one minute) and put the sweep in a `_slow_` test.
-- One integration-test file per area; data roots and per-process caches come from the
-  dev-dependency `opensh-testkit` (`data_sets()`, `first_set()`, `stock_root()`,
-  `shared(key, || load())`), not from a copied `data_sets()` helper.
-- Prefer one test binary per crate for new real-data tests (a module per area under
-  `tests/real/`); see "What costs time".
+- One integration-test module per area (see "Layout"); data roots and per-process caches
+  come from the dev-dependency `opensh-testkit` (`data_sets()`, `first_set()`,
+  `stock_root()`, `shared(key, || load())`), not from a copied `data_sets()` helper.
 - Real-data and stress tests run in `--release` and print timings for their group, so
   regressions are visible; record notable numbers (e.g. "all stock scenes parse in N s") in
   `documentation/` when a milestone is reached.
+
+## Layout
+Each crate has **one integration-test binary**: `tests/it/main.rs` declares one module per
+area, `tests/it/<module>.rs`. Every extra test binary costs a link of the crate and all its
+dependencies (`documentation/building.md`, "Build speed"), so do not add `tests/<name>.rs`
+files.
+
+- **Module names** keep the tier prefix: `real_<area>`, `gpu_<area>`, `stress_<area>`, or the
+  subsystem's name for fast tests (`streaming`, `attack`). A test's path is
+  `<module>::<test>` (`real_tdc::real_tdc_notepad_ranges`); the nextest filters
+  (`(^|::)real_`, `(^|::)gpu_`) and `tools/test.py area` rely on these prefixes.
+- **Adding a test:** add the `#[test]` to the area's module; for a new area create
+  `tests/it/real_<area>.rs` (with a `//!` line saying what it covers and how to run it) and
+  add `mod real_<area>;` to `tests/it/main.rs` (alphabetical).
+- **Shared helpers** are modules of the binary too (`tests/it/common/mod.rs`, more files as
+  `pub mod` of it) and are used as `use crate::common::...`. Data roots and caches come from
+  `opensh-testkit`.
+- **Separate binary only** when a test needs a process of its own: it installs a
+  `#[global_allocator]` or measures the whole process (`opensh/tests/real_memory.rs`). Say
+  why in its `//!` comment.
+- **opensh-sim** still has one file per area (`tests/<name>.rs`) until its tests move;
+  `tools/local/consolidate_tests.py <src> <crate> --docs` (local helper) moves a crate's
+  files into `tests/it/` and fixes the references in docs and notes.
 
 ## Commands (`tools/test.py`)
 Uses `cargo-nextest` when installed (`cargo install --locked cargo-nextest`: per-test times,
@@ -52,8 +73,8 @@ real-data run to those sets, `--target-dir target/<task>` keeps a private build
 | Anyone, wide check | `python tools/test.py real-fast [--sets ...]` | all real-data groups except slow ones and stress |
 
 Area names are the test-name prefix after `real_` (`tdc`, `map`, `breakup`, `shelling`,
-`ui_hud`, …); `area` builds only the test binaries that define such a test (a release build
-of every test binary takes most of an hour, see below).
+`ui_hud`, …); `area` builds only the test binaries that define such a test (the crate's
+`it` binary, or an opensh-sim file).
 
 ## When to run what
 - **While writing new code:** keep tests minimal — enough to exercise the function you are
@@ -94,12 +115,13 @@ Cargo runs tests in the package folder. Build output paths from `CARGO_MANIFEST_
 environment variable: a stray `src/crates/tools/` folder once matched the workspace's
 `crates/*` member glob and broke every cargo command.
 
-## What costs time (measured 2026-12-12, machine shared with other builds)
-- **Building**, not running, is the larger cost: a release build of all ~140 test binaries
-  took 52 min at 4 jobs, because the release profile's thin LTO runs again for every test
-  binary. Relinking opensh-formats' six test binaries: 53 s with LTO, 10 s without; the same
-  six files as modules of one binary (`tests/real/main.rs`): 12 s with LTO, 7 s without. So
-  never build `--workspace --release` tests to run one group.
+## What costs time (measured 2026-12-12/13, machine shared with other builds)
+- **Building**: a release build of all ~140 test binaries took 52 min at 4 jobs, because the
+  release profile's thin LTO runs again for every test binary; never build
+  `--workspace --release` tests to run one group (`tools/test.py` uses `realtest`: no LTO,
+  incremental). With the build settings of `documentation/building.md` ("Build speed"), all
+  test binaries build in about 1.5 min from cached dependencies; a rebuild after a one-line
+  change takes 5–7 s (dev) or 6–10 s (`realtest`), most of it our crates' own compile time.
 - **Running** all 168 ignored tests: 4474 s of test time, 33.5 min wall with nextest at
   4 threads. One test was 31 % of it (a 30-minute convoy simulation × 20 seeds × 3 sets);
   the 18 tests over 30 s took 79 %. `real-fast` (the other 137) ran in 3.7 min wall

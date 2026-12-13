@@ -1,4 +1,6 @@
-//! Shared helpers of the GPU-vs-CPU interface tests.
+//! Shared helpers of the interface tests: GPU-vs-CPU comparison here, data sets in [`data`].
+
+pub mod data;
 
 use opensh_render::{RenderError, Renderer, RendererOptions, RgbaImage};
 

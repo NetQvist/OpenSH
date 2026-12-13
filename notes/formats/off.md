@@ -5,7 +5,7 @@
 | **Status** | Confirmed (layout); Likely (advance/spacing/line-height semantics) |
 | **Provenance** | Bytes of the data files only. Hypothesis built on a few files, checked on every .off in all three sets; glyph rectangles cut out of the paired image and inspected as contact sheets (scratchpad, not tracked). The menu layout file names the font images (see `menu-ini.md`). |
 | **Files** | `data/Menu/Fonts/*.off`: stock 14, OAE 21, GWX 22 (each .off has a .tga of the same stem, except two OAE files, see below). |
-| **OpenSH parser** | `opensh-formats::off` (`Font::parse`); test `real_off_all_files` (tests/real_terrain_fonts.rs). |
+| **OpenSH parser** | `opensh-formats::off` (`Font::parse`); test `real_off_all_files` (tests/it/real_terrain_fonts.rs). |
 
 All integers little-endian. A font is a pair: `<stem>.off` (glyph table) and `<stem>.tga`
 (atlas). The font list in the menu layout file names the `.tga`; the `.off` is found by

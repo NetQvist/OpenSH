@@ -5,7 +5,7 @@
 | **Status** | Container Confirmed; track layouts Confirmed (sizes) / Likely (meaning) |
 | **Provenance** | Byte inspection of every `.anm` in `assets/{stock,oae,gwx}/data` and of the animation records inside `.dat` files (2026-12-11); quaternion, pivot and node-name rules from comparing the decoded tracks with the nodes they drive (OpenSH reader, 2026-12-11). |
 | **Files** | `.anm` stock 18 / OAE 28 / GWX 30. The same track records occur in `.dat` files (stock: 1407 position, 1498 rotation, 1508 transform, 486 morph tracks over `.anm` + `.dat`). |
-| **OpenSH parser** | `opensh-formats::container` (framing), `opensh-formats::scene` (records), `opensh-formats::controllers` (typed `AnimationObject` and track bodies); consumer `opensh-assets::anim` (clips in the engine frame, sampling, binding to model nodes, poses; `documentation/animation.md`); real-data test `opensh-assets/tests/real_anim.rs` (see "OpenSH reader check") |
+| **OpenSH parser** | `opensh-formats::container` (framing), `opensh-formats::scene` (records), `opensh-formats::controllers` (typed `AnimationObject` and track bodies); consumer `opensh-assets::anim` (clips in the engine frame, sampling, binding to model nodes, poses; `documentation/animation.md`); real-data test `opensh-assets/tests/it/real_anim.rs` (see "OpenSH reader check") |
 
 Container and the type-10/type-6 controller pair: see [dat.md](dat.md). `.anm` files use
 signature variant `0x01000002` (stock 18/18), usually without type-0 markers.
@@ -164,7 +164,7 @@ non-increasing times (OAE 4 position, 2 rotation).
 
 ## OpenSH reader check (2026-12-11)
 
-`opensh-assets/tests/real_anim.rs` (`real_anim_*`) loads every clip of every `.anm`/`.dat` and
+`opensh-assets/tests/it/real_anim.rs` (`real_anim_*`) loads every clip of every `.anm`/`.dat` and
 samples it; it binds the clips of every unit:
 
 | | stock | OAE | GWX |

@@ -156,7 +156,7 @@ def slow_tests() -> list[str]:
     except OSError:
         text = ""
     section = text.split("[profile.real-fast]", 1)[-1].split("\n[profile.", 1)[0]
-    return ["_slow_", "stress_", *re.findall(r"test\(=(\w+)\)", section)]
+    return ["_slow_", "stress_", *re.findall(r"test\(/\\b(\w+)\$/\)", section)]
 
 
 # Dependency advisories: fails on a known vulnerability; unmaintained crates only warn.

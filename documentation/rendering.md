@@ -703,7 +703,7 @@ has none:
   the water, so they swung with the view: from above they lay out on the sea beside the
   hull (13–23 of the orbit test's 24 sea points, now 0–6) and their dense edge flipped
   sides.
-- *Real data* (`opensh-viewer` `tests/real_wake.rs`, `real_wake_strips`, `#[ignore]`):
+- *Real data* (`opensh-viewer` `tests/it/real_wake.rs`, `real_wake_strips`, `#[ignore]`):
   wake strips in stock 97 (70 `.val`, strip times 5–120 s, median 30 s), OAE 304 (2–400 s,
   median 60 s), GWX 270 (2–120 s, median 60 s); every strip names foam frames; `foam01`
   decodes (128² stock, 512² in both mods).
@@ -832,7 +832,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   so it does not swim, faded to zero over its outer eighth. Built on the CPU each frame
   (only the hulls' bounding boxes are rasterised) and uploaded once; no hulls, or no sea,
   or `EffectsSettings::wakes` off: the shader skips it (frames are byte-identical to frames
-  without the call, `tests/gpu_hull_water.rs`).
+  without the call, `tests/it/gpu_hull_water.rs`).
 - **Under way** (damped as the deck goes under): a crest beside the stem of height `A`, a
   trough along the sides (−0.6 `A`), the stern wave (0.5 `A`, its crest one crest length
   behind the stern so it rises from the transom) and diverging crests from
@@ -888,7 +888,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   crossing within its rings). One boat under way: about 0.7 ms of CPU (release); ten
   large ships within the map, one surfacing: about 1.8 ms. Uploaded as 683 KiB of
   `Rgba16Float` (with the mips); the shader adds five texture reads per sea fragment inside the map and
-  one per vertex. Stress frame (`tests/stress_render.rs`, 1920×1080, ten hulls): all
+  one per vertex. Stress frame (`tests/it/stress_render.rs`, 1920×1080, ten hulls): all
   effects 7.3 ms (1.7 ms CPU record) without, 12.9 ms (4.6 ms) with the hulls in the
   water on the test machine (whose timings varied by about 2 ms between runs).
 - **Not yet.** Hull shapes from the model's waterline (the footprint is a fixed boat-like
@@ -1796,12 +1796,12 @@ image) and `present_micros` (submit and present) complete `cpu_micros` for windo
 
 ## Tests
 
-- GPU `tests/gpu_secondary.rs` (`gpu_secondary_*`): the view draws a non-empty, opaque
+- GPU `tests/it/gpu_secondary.rs` (`gpu_secondary_*`): the view draws a non-empty, opaque
   picture of its own camera, leaves the main frame byte for byte as without it and keeps
   its stats separate, keeps targets and handle for the same size, is deterministic, shows
   through the interface (within 2 levels per channel, following the picture each frame),
   draws a given world while the main frame is empty, rejects bad sizes;
-  `tests/stress_secondary.rs` (`stress_secondary_cost`).
+  `tests/it/stress_secondary.rs` (`stress_secondary_cost`).
 - GPU `gpu_upload`: a harbour-sized scene uploads in several steps, each under 4 ms; a zero budget still progresses; cancel frees partial uploads; result equals the one-shot upload.
 - Unit tests (CPU): camera (reverse-Z, orientation, framing at 4:3 / 16:9 / 21:9), bounds,
   mesh/texture/scene validation, mipmaps, primitives' winding, batching, handles, GPU struct
@@ -1810,10 +1810,10 @@ image) and `present_micros` (submit and present) complete `cpu_micros` for windo
   vs raymarched transmittance, table parameterisation round trip, multiple scattering,
   daylight consistency, half floats) and the shadow fit (splits, sphere contains the slice,
   coverage of receivers and casters, stable size under camera rotation, off/empty).
-- `tests/gpu_terrain.rs` (`gpu_terrain_*`): a hill tile 6,000 km from the world origin is
+- `tests/it/gpu_terrain.rs` (`gpu_terrain_*`): a hill tile 6,000 km from the world origin is
   drawn and lit, renders the same with another frame origin (f64 offsets), and disappears
   when removed.
-- `tests/gpu_render.rs` (`gpu_render_*`): masked-quad pixels (cut-out shows background, lit
+- `tests/it/gpu_render.rs` (`gpu_render_*`): masked-quad pixels (cut-out shows background, lit
   half red, back face culled), demo determinism, stale handles and bad sizes, the no-adapter
   error, a box's shadow darkens the ground under it and nothing else, shadow determinism,
   the sky background (blue, a vertical gradient), bloom brightens the sky around the sun
@@ -1831,14 +1831,14 @@ image) and `present_micros` (submit and present) complete `cpu_micros` for windo
   see `documentation/ui.md`).
 - Unit tests for the exposure math (bins, trimmed mean, centre weights, target EV,
   adaptation, sanitising settings).
-- `tests/stress_render.rs` (`#[ignore]`): `stress_render_exposure_cost`, manual vs auto
+- `tests/it/stress_render.rs` (`#[ignore]`): `stress_render_exposure_cost`, manual vs auto
   frame time at 1920×1080; `stress_render_ocean_cost`, frame time without and with the sea
   per grid quality and the `set_ocean` cost.
 - Effects: unit tests (input sanitising, heading convention, hashes, sprites fade at the
   rim and the foam tiles, wake widening/decay/depth fade, strip times through the data's, speed from the trail history (lag after a speed change), hull wash rising with speed, straight and history trails,
   camera-relative packing and budgets, particle determinism and back-to-front order, a
   water column rising and ending, smoke trailing downwind, self-shadow, emission slots);
-  GPU tests `tests/gpu_effects.rs` (`gpu_effects_*`): effects off / empty / cleared give the
+  GPU tests `tests/it/gpu_effects.rs` (`gpu_effects_*`): effects off / empty / cleared give the
   old frame byte for byte, no hidden state between frames (also on a fresh renderer), wake
   foam brightens the sea behind a hull and a young fireball saturates, the foam texture is
   replaceable and bad input rejected; `stress_render_effects_cost`.
@@ -1852,9 +1852,9 @@ image) and `present_micros` (submit and present) complete `cpu_micros` for windo
   direction, visibility levels, presets, celestial rotation (pole at the latitude, LST
   turns it), moon phase law, no weather leaves the lighting unchanged, overcast darker and
   greyer, moonlight, cloud map equalisation, particle counts); GPU tests
-  `tests/gpu_weather.rs` (`gpu_weather_*`): 500 m fog hides a block 2 km away, overcast
+  `tests/it/gpu_weather.rs` (`gpu_weather_*`): 500 m fog hides a block 2 km away, overcast
   greys the zenith and the storm draws its particles, a moonlit night is dark with a bright
-  moon disc, stars are sparse points in clear weather; `tests/stress_weather.rs`
+  moon disc, stars are sparse points in clear weather; `tests/it/stress_weather.rs`
   (`stress_weather_cost`, see "Weather and night"); viewer: `--clock` parsing.
 
 ## Path to ADR 0009

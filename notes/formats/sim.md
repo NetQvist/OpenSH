@@ -389,7 +389,7 @@ stock 14, OAE 27, GWX 26):
 | OAE | 5/10: 25 | 5/10: 18; 5.5/10: 7 | 0/10: 34 | 4.97/10: 1 |
 | GWX | 5/10: 13; 5/16.7: 11 | 5/10: 13; 5/16.7: 3; 2.5/8.3: 5; 3/8.3: 3 | 0/10: 32 | 4.97/10: 1 |
 
-Per boat (the class's last tower; `opensh/tests/real_masts.rs`): stock every boat 5 m / 10 s
+Per boat (the class's last tower; `opensh/tests/it/real_masts.rs`): stock every boat 5 m / 10 s
 both; OAE VIIC and IIA 5/10 both, IXB/IXC/IXD2 attack 5/10 and observation 5.5/10 (OAE IID
 observation 5.5); GWX VIIC attack 5/16.7 and observation 2.5/8.3, IIA attack 5/16.7 and
 observation 3/8.3, IXB/IXC/IXD2 5/16.7 both (the GWX IIB, VIIC/41, VIIF, IXB/40-variant and

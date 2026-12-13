@@ -1,0 +1,8 @@
+# Tracked build settings for every checkout (cargo reads this when run from `src/`).
+# Machine-local settings such as the compile cache go in the gitignored
+# `.cargo/config.toml` at the repository root (documentation/building.md, "Build speed").
+
+# Windows: link with the LLVM linker that ships with the Rust toolchain; it links our test
+# binaries 2-3x faster than the MSVC linker (documentation/building.md, "Build speed").
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
