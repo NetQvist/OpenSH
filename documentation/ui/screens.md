@@ -62,7 +62,7 @@ career's renown when every course is passed.
 the roster's class files of `Sea`, `Submarine` and `Air` per country with the unit folders
 that have a model and the `<root>/<Language>Names.cfg` display names; five columns:
 Nationality (`ListNat`, the roster's folder names in their listing order, case-insensitive:
-"RedCross", "Romania", "RSI"; the owner, 2026-12-13), Category (`ListCategory`: Warships,
+"RedCross", "Romania", "RSI"), Category (`ListCategory`: Warships,
 Merchants, U-Boats, Aircraft, strings 1437/1436/1435/1438, in that order), Class
 (`ListClass`: warships from battleships down, the auxiliary cruiser after the light
 cruisers, as observed; then by name; `museum::type_rank`), Versions (Year) (`ListVersions`, 1939–1945 inside
@@ -75,7 +75,7 @@ row of each column (observed: American, Warships, Bogue Escort Carrier; the mods
 Classes are grouped by roster folder and listed when their unit folder has a museum log
 (the props without one are not: stock's icebergs; the mods' logged `Environmental` dock,
 tug, barrier and buoys are); `Sea` types below 100 are warships, 100 and up merchants.
-`screens::career` (flow observed by an agent playing the original stock game (2026-12-12), `notes/observed/career/career.md`): CAREER → `Profiles` (`Page
+`screens::career` (flow observed in the original stock game, `notes/observed/career/career.md`): CAREER → `Profiles` (`Page
 SetPlayerName`: the profiles list from `Settings.profile.names`, a row puts its name in the
 box, Delete profile asks then removes it, Accept or Enter makes the typed name the current
 profile, emits `SettingsChanged` and opens) `CareerMenu` (`Page career new`: NEW CAREER;

@@ -1,6 +1,6 @@
 # Physics review: the submarine model against real hydrodynamics
 
-Status: review and proposal (2026-12-12), no code changed. Compares the current model
+Status: review and proposal, no code changed. Compares the current model
 (`src/crates/opensh-sim/src/physics/{mod,model,params,waves}.rs`, `sea.rs`; described in
 `simulation/physics.md`, "Physics" and "Sea") with the physics and WWII figures collected in
 `../../notes/history/submarine-hydrodynamics.md` (sources there; `[H]` below points to it).
@@ -11,7 +11,7 @@ per tick, no extra sea queries except where noted.
 
 ## What the data gives per boat
 
-Stock values as OpenSH loads them (`data::load_unit_class`; scratch dump 2026-12-12, not
+Stock values as OpenSH loads them (`data::load_unit_class`; scratch dump, not
 kept). Speeds kt, powers hp, masses t, lengths m. `.sim` values win over the cfg.
 
 | Boat | L × B × T | Mass surf / sub | Diesel kt / hp / rpm | E-motor kt / hp / rpm | gc_height | Depths surf / peri / snork / crash / max | Sub. range | `ManBT_flood_speed` |

@@ -98,8 +98,8 @@
     effects particles stay on (the hull wash of surface hulls is particles);
   - hits: `TorpedoHit` → a big water column at the hit (strength 2.5) and two more 14 m
     fore and aft along the hull (1.5; the ship's last heading), plus a fire burst 3 m above
-    (strength 1.0) *(fitted to the C2 hit observed by an agent playing the original stock
-    game, 2026-12-12: a white column and a fire column over about a third of the hull)*; a
+    (strength 1.0) *(fitted to the C2 hit observed in the original stock
+    game: a white column and a fire column over about a third of the hull)*; a
     ship lost within 10 s of its hit (a keel break) bursts again at the hit (strength 2.5)
     and three times more along the hull (14 m aft at 0.8 s, 11 m forward at 1.7 s, 4 m aft
     at 3.2 s; strengths 0.8, 0.6, 0.5; `BREAK_SECONDARIES`) *(our fit to the observation's
@@ -115,9 +115,8 @@
     0.1 s + d / 150 m/s, none below 90 m), a column above 40 m (6 + 34 × (1 − d/40 m)² m)
     or a boil down to 200 m (6 m → 1.2 m), both after 0.4 s + d / 12 m/s (the gas rising);
     nothing on the sea below 200 m (all *guesses* in the spirit of period films; test
-    `a_depth_charge_bursts_at_its_depth_and_the_sea_answers_later`). Until 2026-12-13
-    the column rose at the surface the moment the charge went off and nothing showed at
-    its depth, so charges looked as if they burst on the surface. The data's own effect
+    `a_depth_charge_bursts_at_its_depth_and_the_sea_answers_later`). The column does not rise
+    at the surface the moment the charge goes off (that would make charges look as if they burst on the surface). The data's own effect
     links of the charge (`splash`, `bubbles`, `water_explosion`, `under_explosion`,
     `above_explosion`, `notes/formats/sim/README.md`) are not read yet: no particle-generator
     reader;
@@ -262,7 +261,7 @@
   only when it is within 30 km of the camera, and releases a model with no unit within 40 km
   (its hull shape stays for the simulation). Headless stills load every model. Budget and
   caches: `documentation/architecture.md` "Memory".
-  - Cost (release, RTX 4090, 16 threads, 1920 × 1080, MSAA 4×, 2026-12-12): a harbour
+  - Cost (release, RTX 4090, 16 threads, 1920 × 1080, MSAA 4×): a harbour
     start (Lorient, campaign `--at 47.735N,3.355W`) loads in 0.5–0.7 s (about 300 tiles,
     0.6–0.9 ms each on the workers; one harbour square of 4,241 instances built in
     0.3–0.4 s on the worker, uploaded in 125–150 ms). Headless frame plus readback:
@@ -287,9 +286,8 @@
     straight above the reference point for a model without that mast). Under water when
     lowered or deeper (the camera then sits under the sea level: the under-water look,
     "Under water" in `rendering/under-water.md`). The scope's own tube stays below the eye and out of
-    its view (VIIC stock, OAE, GWX, fore and aft, 2026-12-13); the own boat is
-    drawn (its deck, bow, stern and wake when looking fore or aft, as in the original:
-    owner's report, 2026-12-12); UZO (`U`): the bridge eye (below), own boat drawn (hidden
+    its view (VIIC stock, OAE, GWX, fore and aft); the own boat is
+    drawn (its deck, bow, stern and wake when looking fore or aft, as in the original); UZO (`U`): the bridge eye (below), own boat drawn (hidden
     only for a model without a UZO mount, whose eye would sit inside the tower). Optics, fields and zoom levels: "Periscope and TDC".
   - deck gun (F10) and flak (F11): first person at the gun's camera dummy (below);
     `Tab` or the wheel step the zoom. Horizon level, the eye rides with the boat's pose
@@ -297,7 +295,7 @@
     speed and limits) and its camera dummy moves with it (`rendering/moving-parts.md`, "Gun mounts").
   - eyes from the boat's model (`HullShape::of`, `station_eye.rs`, `View::set_eyes`): the
     bridge eye at the conning-deck dummy (`Dummy_…conning_deck…`) moved 0.3 m to port
-    (*fitted to the observation by an agent playing the original stock game, 2026-12-12*: the UZO straight ahead, `BRIDGE_EYE_FIT`), else 1.6 m
+    (*fitted to the observation in the original stock game*: the UZO straight ahead, `BRIDGE_EYE_FIT`), else 1.6 m
     above the watch mount point (`DMY_…Watch…`); the deck gun at its `DMY_…Deck_Gun…_Camera`
     and, zoomed, its `…_ZoomCamera` dummy (a plain `DMY_Camera` / `DMY_ZoomCamera` counts
     for the gun above it, as on GWX's deck gun); each flak gun at its `DMY_…Flak…_Camera` dummy
@@ -313,5 +311,4 @@
     1/2), `RestrictedRotation`/`AxisRotation` the look-up/down limits (stock deck gun
     −10..70°, bridge −30..90°), `CameraParams.Clip` the near plane. The deck gun's zoom
     steps: 1× at the gun camera, then the sight camera's steps above 1× with the page's
-    sight frame (our reading; the 1× observed by an agent playing the original stock game,
-    2026-12-12, has no frame).
+    sight frame (our reading; the 1× observed in the original stock game, has no frame).

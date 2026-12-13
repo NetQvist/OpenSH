@@ -44,7 +44,7 @@ command and binds no Print Screen.
 | `L` | lock the TDC on the contact nearest the crosshair inside the optic's field (external view: the nearest contact, camera turned to it); again: unlock | yes ("lock view to target") |
 | `N` | recognition manual (Left/Right page, Space identify, `N`/Esc close) | yes (manual p. 17; p. 39 says `M`) |
 | F2 / F3 / F4 | command room (the boat's interior, camera 3) / attack periscope / bridge view (surfaced only, see "Deck stations" below) | yes |
-| Shift+F2 | the command room's second spot at the periscope column (camera 4; else the conning tower) | yes (observed by an agent playing the original stock game, 2026-12-12) |
+| Shift+F2 | the command room's second spot at the periscope column (camera 4; else the conning tower) | yes (observed in the original stock game) |
 | F9 | radio room (camera 8) | yes |
 | Mouse drag / wheel in a room | look round inside the eye point's limits / zoom | yes |
 | F12 | free camera (below) | yes |
@@ -88,7 +88,7 @@ point (the surfaced waterline, `Depths::reference_depth` of the gauge) at most t
 simulation's surfaced tolerance (0.5 m, `sensors::SURFACED_MAX_DEPTH`) under the sea, the
 rule that also sends the bridge watch and the gun crews below (stock VIIC: keel depth up to
 about 5 m). Dived, their keys and stations-column buttons do nothing and the view stays
-(observed by an agent playing the original stock game, 2026-12-12, at 12 m:
+(observed in the original stock game, at 12 m:
 `notes/observed/ui/stations.md`; the UZO and binoculars were not tried, *ours by the same
 rule*). The data has no message for it (the menu strings' "submerged" refusals are for the
 crew screen, burials, repairs, the radio and returning to base), so none is shown; the
@@ -103,7 +103,7 @@ scripted orders included, and any men at the guns are gone, however she went und
 (`guns::update`; they must be manned again after surfacing). The gun page (`opensh-ui` `GunPage`): the four shell pictures with
 the chosen kind lit, the loading bar and the counts (ready in the clip white, the kind's
 rounds aboard grey, in the page's shell-number font), the deck gun's red aim mark at 1×
-(observed by an agent playing the original stock game, 2026-12-12,
+(observed in the original stock game,
 `notes/observed/ui/stations.md`). The officer orders "man
 deck gun", "man flak", "clear deck", "fire at will" and "hold fire" do the same. Orders go
 out as `Command::Guns`; the gunner answers in the log ("WO: Firing at will", strings

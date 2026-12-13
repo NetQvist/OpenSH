@@ -11,15 +11,14 @@
   `opensh_ui::screens::academy::career_bonus`, added when NEW CAREER's Start makes the
   office). Exam scoring: `game/front-end.md`, "Naval academy".
   `Flotilla::patrol_grid(t, patrol, seed)` draws patrol 1's grid, with a seed, among the
-  placeable grids of the pool's first row (two new 1939 careers of the 1st Flotilla got AN47, in the owner's screenshots of the
-  original, 2026-12-11, and AN16, observed by an agent playing the original stock game,
-  2026-12-12: the row's first and last value; `notes/observed/career/career.md`).
+  placeable grids of the pool's first row (two new 1939 careers of the 1st Flotilla got AN47, in screenshots of the
+  original, and AN16, observed in the original stock game: the row's first and last value; `notes/observed/career/career.md`).
   Later patrols draw among all the month's grids that `grid` can place (ours). A new
   career from the menus takes the grid the orders page showed (the menus draw it,
   `CareerStart::draw_grid`).
 - `career::load_berths` reads the naval bases (`Type` 407) of the land layer
   `Campaign_LND.mis`; `CareerData::berth(base_name)` is the German one of the base's name.
-  A career patrol starts there, in harbour, stopped, with the unit's heading (observed by an agent playing the original stock game (2026-12-12, `notes/observed/career/career.md`: the
+  A career patrol starts there, in harbour, stopped, with the unit's heading (observed in the original stock game (`notes/observed/career/career.md`: the
   first patrol starts at a quay in Wilhelmshaven); without one, at the base's departure
   point. The departure point stays where the patrol leaves and ends: the end of patrol is
   measured from it (stock Wilhelmshaven: the naval base lies about 8.6 km from it).
@@ -27,7 +26,7 @@
   into a latitude/longitude box (`parse`), and a position into the square that holds it
   (`at`, `name_at`, 0..4 digits). No data file gives the squares' positions. The rows
   (`grid::BANDS`) are measured from the stock printed campaign map. AN is irregular
-  (`grid::IRREGULAR`): its lines and labels were observed by an agent playing the original stock game (2026-12-12, `notes/observed/ui/navigation-map.md`) on the in-game navigation map
+  (`grid::IRREGULAR`): its lines and labels were observed in the original stock game (`notes/observed/ui/navigation-map.md`) on the in-game navigation map
   (blocks not in reading order, 1.8125° cells in the north, 1.5° in the south, tenth
   places such as `AN09`); `cells_in` and `squares_in` list the cells and labels of a view
   for the map. `notes/content/world/naval-grid.md` has the measurement and the confidence of each
@@ -49,16 +48,16 @@
   the campaign has no mission script.
 - Departure time: a patrol leaves at a seeded random hour:minute of the day, night
   included (`departure_minute(seed, patrol number)`, deterministic with the career seed); no
-  fixed time and no other rule (the owner, 2026-12-12, from play; 03:00 departures in the
+  fixed time and no other rule (observed; 03:00 departures in the
   dark are common). The first patrol's date is the entry month's first day.
-- **Getting home** (the owner, 2026-12-13: ending a patrol, being sent to another flotilla
+- **Getting home** (ending a patrol, being sent to another flotilla
   or base, the orders' grid and whether it was reached feed renown and promotions): the
   tracker ends the patrol at the orders' base; given the flotilla's bases
   (`PatrolTracker::with_bases`, the game does), a boat at sea when its flotilla moves is
   sent to the new base (`PatrolEvent::SentHome`, a headquarters line "The flotilla has
   moved. Return to <base>."; the old base no longer ends the patrol), and the patrol record
   names the base it came home to. Transfers to another flotilla: "Between patrols".
-- **Renown accounting** (the owner, 2026-12-13: sunk tonnage, warship bonuses, orders
+- **Renown accounting** (sunk tonnage, warship bonuses, orders
   carried out, losses with their deductions, from the data's rules):
   `RenownAccount::of(rules, kills, objectives, lost)` gives the patrol's renown item by
   item: merchants, warships and submarines, other kills (count, tonnage, renown: the unit's
@@ -91,7 +90,7 @@ game's `CareerRun::request` carries them out. Rules from the register's OAE desc
 (ADR 0020, `notes/content/mods/oae-behaviour.md`, S); shares *guesses* (`open-values.md`).
 
 - **The day on station** (shared): "Patrol grid X for 24 hours" counts the time inside the
-  orders' square (`STATION_HOURS`, observed; the owner: "about a day expected in it"); it is
+  orders' square (`STATION_HOURS`, observed: "about a day expected in it"); it is
   also what a grid request needs first.
 - **A new patrol grid** (`GridChange`, packs): asked surfaced (else "We must surface to
   transmit.", ours), once a patrol (2921), after the first grid's day on station (2920),
@@ -124,7 +123,7 @@ game's `CareerRun::request` carries them out. Rules from the register's OAE desc
 
 ### Between patrols (`refit`, `barracks`, `awards`, `office`)
 
-The owner's order for the career (the owner, 2026-12-13): getting home, renown accounting,
+The order of work for the career: getting home, renown accounting,
 then the office; crew fatigue resets in port, the wounded return or are replaced,
 qualifications are earned in port; boats are offered by date and flotilla, a new boat
 restarts the fits; fits are bought for renown with the data's date windows. Rules marked
@@ -138,7 +137,7 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `Sonar`, `Radar`, `RadarWarningReceiver`, `Decoy_Launcher`, `SonarCoatings`,
   `RadarCoatings`). `BoatFit::year_default(basic, boat, year)` is the boat's standard fit of
   a year (`[SUBMARINE_AMMO<n>]` keys `Z01_<y>0`, `M01_<y>0`, `<Slot>_<y>0`). The sensors'
-  equipment table (`opensh_sim::sensors::library::EquipmentTable`, the radar agent's) reads
+  equipment table (`opensh_sim::sensors::library::EquipmentTable`, the radar model's) reads
   the same string ids: its `Category::slot()` names the fit slot, and the game turns the
   fit's radar, warning-receiver and decoy ids into an `ElectronicsFit` with
   `EquipmentTable::item(category, id).name_for(boat)` and applies it with
@@ -156,7 +155,7 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   boat of the flotilla). `CareerData::buy(career, item)` changes the fit, the load or the
   boat, takes the renown, adds the item's days in the yard to the stay (the departure moves,
   *ours*) and writes the captain's log. A new boat takes its year's standard fit, its
-  default load and a full crew (the owner: a new boat restarts the fits). A conning tower
+  default load and a full crew (a new boat restarts the fits). A conning tower
   resets the guns to its defaults. A torpedo type replaces one torpedo of the most numerous
   other type (*ours*). Boats are offered only of the types the flotilla sails by the date
   (*ours*: its dated entries).

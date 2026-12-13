@@ -25,7 +25,7 @@ model loads.
 - **Cameras**: `World::posed_station_eyes` moves the station eyes whose dummies hang under a
   moving node with it (the gun cameras are children of the gun's body), so the eye rides
   the gun as it trains and elevates; the view direction stays the station's rest bearing
-  plus the look, level, as observed by an agent playing the original stock game (2026-12-12) (`notes/observed/ui/stations.md`, surfaced bridge, deck gun and flak).
+  plus the look, level, as observed in the original stock game (`notes/observed/ui/stations.md`, surfaced bridge, deck gun and flak).
 
 ## Control surfaces
 

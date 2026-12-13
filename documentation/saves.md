@@ -73,7 +73,7 @@ schema, so the machinery is tested while no real kind has a step.
 
 ### Development phase: base version
 
-Until the owner says versioning starts (ADR 0021, "Development phase"), every kind stays at
+Until versioning starts (ADR 0021, "Development phase"), every kind stays at
 **Format 1**, the base version, with no upgrade steps and no old-format fixtures. Save
 layouts may change freely meanwhile without bumping `Format`; saves from older development
 builds may then fail to load (a missing field is named) and are not migrated. Once
@@ -252,7 +252,7 @@ run) implement `Persist` the same way and are written in the game's patrol save
 ### When saving is allowed
 
 The original lets the player save only on patrol and away from danger, never in the middle
-of an engagement or during a mission's opening (the owner, 2026-12-13). OpenSH's definition
+of an engagement or during a mission's opening. OpenSH's definition
 of danger (`opensh_sim::save::save_block`; the thresholds are *guesses*):
 
 - the first `OPENING_SECONDS` (120 s) of a scenario;

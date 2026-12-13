@@ -6,9 +6,7 @@ Two full-screen 2D plots in the window (`src/crates/opensh/src/map*.rs`), drawn 
 into the overlay image with the HUD over them (the HUD at its small text size, so the chart
 shows); the 3D view keeps running underneath. Sources: `notes/manual/sensors-and-radio.md`
 (navigation map and its tools), `notes/manual/attack-stations.md` (attack map),
-`notes/observed/ui/navigation-map.md` (observed by an agent playing the original stock game,
-2026-12-12) and `notes/observed/ui/stations.md` (the owner's screenshots of the original,
-2026-12-11, and the same agent's play) (look and behaviour); what was not observed is ours.
+`notes/observed/ui/navigation-map.md` (observed in the original stock game) and `notes/observed/ui/stations.md` (observed screenshots of the original, and the same observed play) (look and behaviour); what was not observed is ours.
 
 | Module | Content |
 |--------|---------|
@@ -27,8 +25,8 @@ shows); the 3D view keeps running underneath. Sources: `notes/manual/sensors-and
 chart is the data's flat map space (ADR 0014), so map distances are the simulation's metres
 and the latitude/longitude grid is straight. North is up.
 
-**Navigation map (F5).** Reference: the map observed by an agent playing the original stock
-game (2026-12-12; `notes/observed/ui/navigation-map.md`, stock, 1024 × 768); "observed" in this
+**Navigation map (F5).** Reference: the map observed in the original stock
+game (`notes/observed/ui/navigation-map.md`, stock, 1024 × 768); "observed" in this
 paragraph, under "Navigator" and under "Tools" means that play; side-by-side comparison shots in `tools/local/game/map2/`
 (`real_map_observed_bight`), second pass in `tools/local/game/navmap3/` (side by side with the observation; the chart rectangle is the page's 1024 x 656 layout).
 - **Opening**: centred on the boat in the middle of the page's chart rectangle (not the
@@ -41,7 +39,7 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   shows the same ground at any window size; start at `InitialZoom` (500). Zoom in/out
   buttons, the wheel (one level per notch, at the cursor) and Tab/Shift+Tab (wrapping)
   step through the levels; with no tool in hand a left drag pans.
-- **Second pass (2026-12-12)**: no coast ink; grid lines pixel-snapped; grid squares AA..AC, AP..AS, CL, CM not drawn, BG/BH outline only (`map_grid::NOT_DRAWN`, `OUTLINE_ONLY`), PB/PC added; two-digit numbers only in the boat's and the patrol area's large square; equator and meridian from the plane's zero lines; ports are the land layer's naval bases by name (Locations only as fallback), shown below `CityZoom`; a contact gets a fading tail astern instead of a vector; no hull for the own boat on this map; with a tool in hand a drag never pans (ruler: the far end follows the cursor after the release, a marker lands where the button comes up); ruler labels right-aligned, with a small labelled dot every scale-bar length along the line (observed at four zooms: 125, 25, 5 and 500 km, about 250 px apart; none on a line shorter than one step, none right at the end; `map::ruler_dots`).
+- **Second pass**: no coast ink; grid lines pixel-snapped; grid squares AA..AC, AP..AS, CL, CM not drawn, BG/BH outline only (`map_grid::NOT_DRAWN`, `OUTLINE_ONLY`), PB/PC added; two-digit numbers only in the boat's and the patrol area's large square; equator and meridian from the plane's zero lines; ports are the land layer's naval bases by name (Locations only as fallback), shown below `CityZoom`; a contact gets a fading tail astern instead of a vector; no hull for the own boat on this map; with a tool in hand a drag never pans (ruler: the far end follows the cursor after the release, a marker lands where the button comes up); ruler labels right-aligned, with a small labelled dot every scale-bar length along the line (observed at four zooms: 125, 25, 5 and 500 km, about 250 px apart; none on a line shorter than one step, none right at the end; `map::ruler_dots`).
 - **Chart**: the paper `Gui/StrTactMap.tga` stretched over the chart rectangle (it carries
   the printed header and the compass rose of the observed chart), times a tint per
   channel by the relief byte under the pixel (`Map2`, else `Map1`; 46 = sea level): sea
@@ -136,7 +134,7 @@ course, sir!", or "No course plotted, sir!"). Wording: string table ids 4712, 47
 4723. Headless runs and scripts have no navigator yet.
 
 **Attack map (F6).** Pale blue paper centred on the boat (a pan offset is kept), no grid
-(as in the owner's screenshots of the original, 2026-12-11, `notes/observed/ui/stations.md`); range rings at a 1-2-5 step (labelled) and a bearing fan every 30°; the own
+(as in screenshots of the original, `notes/observed/ui/stations.md`); range rings at a 1-2-5 step (labelled) and a bearing fan every 30°; the own
 hull with the heading line to the edge; contacts as above with a label (type, bearing,
 range, speed if vectors are allowed); the player's torpedo tracks (green, the running
 torpedo labelled with its run time, finished tracks faded; the player's are those whose

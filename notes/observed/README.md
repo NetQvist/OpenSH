@@ -15,6 +15,8 @@ Stock data set, with the version label shown in the main menu; runs with the com
 at 1920×1440 (4:3), full screen. English text and keyboard, German voices. No mod-pack
 branding or third-party overlays visible.
 
+`documentation-attributions.md` lists who observed or decided what, and when, for statements whose attribution was removed from `documentation/`.
+
 ## Subfolders
 
 | Folder | Covers | Read when… |

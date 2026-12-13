@@ -39,7 +39,7 @@ What it draws:
 Hull halves: `is_broken()`, `half_poses()` → `HalfPoses { fore, aft }`,
 `half_motion(half)` → `HalfMotion { pitch, roll, offset }`, `capsizing_half()` (seeded),
 `part_pose(model_z)` for a part by where it is. The break-up follows the C2 observed by an
-agent playing the original stock game (2026-12-12, `notes/observed/combat/sinking.md`); closed
+in the original stock game (`notes/observed/combat/sinking.md`); closed
 form in `since_loss` and `seed` (constants in `sinking::breakup`, *fitted to the
 observation*): the halves part along the hull (3 % of the length, over 10 s from 6 s), each
 turning about its own centre; by 30 s they lie over 30° to opposite sides (over 12 s); one
@@ -47,8 +47,7 @@ half (the seeded `capsizing_half`) then rolls over to 175° between 15 and 27 s 
 red underside, sinking over 40–60 s; the other trims 45° broken end down between 13 and 26 s
 and goes under between 18 and 34 s; by 58–60 s both are gone (the sim body, level for 60 s,
 then goes down, `simulation/damage.md` "Damage", keel). The observation's "three burning pieces"
-are not a third section: a broken ship splits into bow and stern halves only (owner input,
-the owner, 2026-12-12, from play). Re-read against the shots, the third is wreckage thrown
+are not a third section: a broken ship splits into bow and stern halves only (observed). Re-read against the shots, the third is wreckage thrown
 out by the blast trailing fire and smoke and, later, fire on the water beside the sections
 (at 60–77 s a fire at the waterline with its reflection, still burning after the halves
 went, a black column over it at 80 s) *(our reading; a guess)*: OpenSH draws burning

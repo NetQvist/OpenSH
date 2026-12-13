@@ -3,8 +3,8 @@
 ## Periscope and TDC
 
 The attack stations (`periscope.rs`, `tdc_panel.rs`, `recognition_ui.rs`; manual:
-`notes/manual/attack-stations.md`, `torpedo-attacks.md`; observed in the owner's screenshots of the original (2026-12-11)
-and by an agent playing the original stock game (2026-12-12): `notes/observed/ui/stations.md`). Drawn with the overlay canvas, plain and readable; the
+`notes/manual/attack-stations.md`, `torpedo-attacks.md`; observed in screenshots of the original
+and in the original stock game: `notes/observed/ui/stations.md`). Drawn with the overlay canvas, plain and readable; the
 art-styled panels of ADR 0008 come later.
 
 **Optics** (`periscope::Optic`). Zoom levels and field angle are the data set's
@@ -45,8 +45,8 @@ turning it is then ignored until unlocked.
 **Lock.** `L` (or LOCK) locks the TDC (`TdcCommand::Lock`) on the live ship or submarine
 contact closest to the crosshair within half the optic's field; outside the optics on the
 nearest contact. The lock gives the bearing only (the TDC follows it every tick); range,
-course and speed stay what they were until the card is sent. Observed by an agent playing
-the original stock game (2026-12-12): the optics' card (ship, range, AOB, speed) is filled
+course and speed stay what they were until the card is sent. Observed in
+the original stock game: the optics' card (ship, range, AOB, speed) is filled
 from the crosshair's contact before any lock, and only its tick (accept) passes the data to
 the TDC; without it the TDC keeps its previous (or zero) inputs and the shot misses.
 

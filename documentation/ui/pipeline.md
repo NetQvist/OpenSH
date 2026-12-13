@@ -67,7 +67,7 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
   sprite. Metrics not in the files are ours: line height = tallest glyph; advance = glyph
   width (+1 px for proportional faces, whose atlas packs glyphs 1 px apart); space = the
   common width of a fixed-pitch face, else 40 % of the line height. The fixed-pitch
-  typewriter face matches the main-menu text width observed in the owner's screenshots of the original (2026-12-11, `notes/observed/ui/front-end-menus.md`) to about 1 canvas px.
+  typewriter face matches the main-menu text width observed in screenshots of the original (`notes/observed/ui/front-end-menus.md`) to about 1 canvas px.
 - Not yet: MSDF fonts, procedural redraw of dials/needles (ADR 0008 preference 1 and 2).
 
 ## Headless tool

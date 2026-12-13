@@ -15,7 +15,7 @@ Headless: `cargo run --release -p opensh-ui --example page -- --data ../assets/s
 background --page main --gpu --bench 100 --out ../tools/local/ui-gpu/main.png`.
 
 Match with the CPU raster (`real_ui_gpu_matches_cpu`, main menu, attack periscope and TDC at
-1920x1080 and 1440x1080 on all three data sets, 2026-12-12): mean absolute difference
+1920x1080 and 1440x1080 on all three data sets): mean absolute difference
 0.000–0.062 of 255, largest single-channel difference 1–2, no pixel off by more than 2,
 PSNR 60–84 dB; images in `tools/local/ui-gpu/` (`<set>-<screen>-<size>-{cpu,gpu}.png`).
 The synthetic test (`gpu_ui_matches_cpu_raster`) gives mean 0.10, max 1.
@@ -66,7 +66,7 @@ mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
   `stress_stations_first_open` prints the first and second open of every station.
 
 Measured (`stress_stations_first_open`, mission `slice`, 1920×1080, release, RTX 4090
-Vulkan, 2026-12-13; the machine was shared with other builds, so single values vary by
+Vulkan; the machine was shared with other builds, so single values vary by
 ±20 ms): the first frame at a station, before → after. A later visit costs 11–20 ms (the
 navigation map 40–50 ms: its chart is drawn on the CPU).
 

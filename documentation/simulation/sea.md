@@ -29,7 +29,7 @@ different seed, wind direction mapping or cascade set makes the hulls ride invis
 | Key | Stock / OAE / GWX | Reading in OpenSH |
 |-----|-------------------|-------------------|
 | `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Gain of the hull response: the motion is that fraction of the filtered surface motion (1 = the hull follows the filtered waves fully). Scales heave, pitch and roll, not the sea (ADR 0015). *Data; the reading is an assumption.* |
-| `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | The smallest decay rate with depth (1/m): a dived boat's orbital motion takes each wave component × `exp(−max(k, a)·d)` (see Submerged below), so waves longer than 210 m (`k` < 0.03) decay as if they were 210 m long. A surface ship's (and an awash boat's surface share) motion × `exp(−max(a, k_p)·d)` of the reference-point depth (≈ 1 afloat). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. Until 2026-12-13 it decayed the whole surface motion with the reference-point depth (0.83 at periscope depth): the owner found a dived boat moving far too much. |
+| `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | The smallest decay rate with depth (1/m): a dived boat's orbital motion takes each wave component × `exp(−max(k, a)·d)` (see Submerged below), so waves longer than 210 m (`k` < 0.03) decay as if they were 210 m long. A surface ship's (and an awash boat's surface share) motion × `exp(−max(a, k_p)·d)` of the reference-point depth (≈ 1 afloat). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. |
 
 **Hull response** (`HullResponse::for_ship`, per class at spawn). From the data: cfg
 `Length`, `Width`, `Draft`, the mass (`obj_Hydro.mass` / surfaced displacement) and
@@ -64,7 +64,7 @@ sample (dead reckoning 0.25 s ahead) and interpolated linearly in between, so th
 never late. Pitch ±20° and roll ±40° at most. The long hull's stations average out waves
 shorter than itself: the C2 pitches about 0.4 times as much as the VIIC.
 
-**Submerged and awash** (`WaveSea::mode_submarine`, `waves::Ride`; 2026-12-13, the owner:
+**Submerged and awash** (`WaveSea::mode_submarine`, `waves::Ride`, observed:
 "affected by waves even when fully submerged way too much"). A floating hull follows the
 surface through its waterplane; a dived boat has none and moves with the water around it:
 linear deep-water waves move a particle at depth `d` by `η·e^{−kd}` per component, so the

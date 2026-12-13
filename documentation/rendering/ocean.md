@@ -70,8 +70,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     views far too dark), times the sky radiance along the reflected ray from the atmosphere
     model (`atmosphere.wgsl`, 8 steps) with its elevation scaled by 0.5
     (`REFLECTION_FLATTEN`): the original's sea carries its pale horizon colour, not the
-    deep blue of the upper sky (observed in the owner's screenshots of the original,
-    2026-12-11, `notes/observed/presentation/environment.md`, "Sea surface"; the flattening is our fit). No reflections of objects yet;
+    deep blue of the upper sky (observed in screenshots of the original, `notes/observed/presentation/environment.md`, "Sea surface"; the flattening is our fit). No reflections of objects yet;
   - the reflected sky is averaged over a cone around the reflected ray, half-angle
     `√2·α` (`REFLECTION_CONE`: slope s.d. `α/√2` of the glint's roughness, doubled by the
     reflection) plus twice the turn of the shading normal across the pixel (its screen
@@ -80,8 +79,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     (`wx_cloud_level_filtered`: edge `√(0.3² + (2.5σ)²)`, σ from the map's R² channel),
     so the result is the share of the footprint under cloud, not a threshold of its mean.
     The reflected sky also passes the weather's fog out to 200 km as the sky pass draws
-    it, so rays near the horizon carry the visible horizon's colour. Before (2026-12-12,
-    the owner's screenshots under broken cloud): one sharp ray per pixel through the
+    it, so rays near the horizon carry the visible horizon's colour. Before (observed screenshots under broken cloud): one sharp ray per pixel through the
     rippled normals turned the sea into a pixel-sharp mask of flat grey (cloud) and dark
     navy (gap) blotches at every distance, and dotted white lines at grazing views; the
     unfogged far deck behind the horizon drew thin dark lines on wave faces turned away
@@ -120,7 +118,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   (`ocean::body_scale`: the sky 1.5° above the horizon, 4 azimuths, over the sun and sky
   irradiance; cached per lighting), so a body of that reflectance shows the colour's
   brightness relative to the horizon, as the data's colours do, at every sun height and
-  exposure. Default: the original's noon sea as observed in the owner's screenshots of the original (2026-12-11), `notes/observed/presentation/environment.md` (36,55,61 steep, horizon
+  exposure. Default: the original's noon sea as observed in screenshots of the original, `notes/observed/presentation/environment.md` (36,55,61 steep, horizon
   165,177,187; dark 18,33,36 a guess), reflectance 0.02 straight down, 0.9 at grazing,
   exponent 10 (fitted like the data mapping below).
   - From the data (`opensh_app::sea::WaterTables`, `notes/formats/env.md`): the sea
@@ -128,7 +126,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     `FogColor` → `haze`, blended by sun altitude; weather type 0 clear, 1 broken cloud, 2
     overcast/storm, our mapping), `EnvData.ReflBias` → `reflect_min`, the wind band's
     `ReflIntensity` → `reflect_max`, `EnvData.FresnelCoef` → `fresnel_power` (our reading,
-    fitted to the owner's screenshots of the original above; stock: 0, 0.9, 10).
+    fitted to observed screenshots of the original above; stock: 0, 0.9, 10).
   - The game sets it every frame in `sky::MissionSky::apply` (region at the mission origin,
     sun elevation, wind); the viewer once from the Atlantic table at the `--sun-*` or
     `--clock` sun.
@@ -139,7 +137,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
 - **Underwater**: see "Under water" below.
 - **Quality** (`OceanSettings`): `segments` 256 (cheap) / 512 (default) / 1024; `foam` 0
   turns foam off; `curvature`; no ocean at all = `set_ocean(None)`.
-- **Cost of the water look** (2026-12-12): one more derivative sample (the turned copy), a
+- **Cost of the water look**: one more derivative sample (the turned copy), a
   value noise and a few ALU per pixel, paid for by 8 instead of 12 reflection steps;
   `body_scale` 4 CPU sky evaluations when the lighting changes. Measured on a GPU shared
   with other jobs (no ocean 3.6–9 ms between runs), so only bounds: the sea's share at 512
@@ -158,7 +156,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   whitecaps at 15 m/s, almost none at 5 m/s.
 - **Wakes** are part of the ocean shading (see "Effects").
 - **Comparison with the original** (`tools/local/render/ocean/cmp_*.jpg`, observed shots
-  of an agent playing the original stock game, 2026-12-12, beside ours from similar views;
+  of the original stock game, beside ours from similar views;
   `crop_side_before_after.jpg` the mid-distance speckle before and after): steep water,
   its gradient to mid distance and the soft wave shading match within a few levels (calm,
   noon: 27,43,52 vs 32,51,58 near, 50,72,90 vs 46,66,76 at mid distance); our sky is a

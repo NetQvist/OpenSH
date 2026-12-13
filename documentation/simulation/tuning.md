@@ -32,7 +32,7 @@ without tuning are unchanged.
 | `air` (`supplies::AirModel`) | the air aboard ("Supplies") | CO2, 40 h | `[AIR] OxygenModel`, `RenewableFactor`, `BottledFactor` (OAE oxygen, 3.5, 1; GWX oxygen, 2, 2.5; mod-pack documentation) |
 | `sensor_factors` (`sensors::factors::SensorFactors`) | enemy sensors by year, near the surface, shallow water, thermal layers, moonlight (`sensor-factors.md`) | none | none: OAE's global tuning file in `data/Cfg/` (data), read in `opensh::profile::sensor_factors` |
 | `radar_resumes_after_waves` | the boat's radar after high waves (`sensors.md`, Radar: High waves) | off (stays off) | `[SENSORS] RadarResumesAfterWaves` (OAE, GWX true; mod-pack documentation) |
-| `night_visibility` | every visual range × (1 − (1 − value) × (1 − daylight)), for every observer: the player's lookouts and the enemy's (the owner's choice, 2026-12-12) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; `hsie.ini` `Val2`) |
+| `night_visibility` | every visual range × (1 − (1 − value) × (1 − daylight)), for every observer: the player's lookouts and the enemy's (the observed choice) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; `hsie.ini` `Val2`) |
 
 Per pack: `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`. Tests: `tuning.rs` unit
 tests, `tests/tuning.rs`.

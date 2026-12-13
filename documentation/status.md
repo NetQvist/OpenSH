@@ -1,13 +1,13 @@
 # Status
 
-Last reviewed 2026-12-12. Details live in the linked docs; this page is the overview.
+Details live in the linked docs; this page is the overview.
 
 ## Done
 
 ### Repository and tooling
 - Instructions, docs/notes structure, GPL-3.0-or-later licence, decision records 0001-0018.
 - Forbidden-name checker, run by hand before commits (no hosted CI). The guard hook and git
-  hooks were removed 2026-12-12 (ADR 0022); the rules stay.
+  hooks were removed (ADR 0022); the rules stay.
 - Research data (stock, OAE, GWX) and black-box observation of the original install
   (`notes/observed/`, reviewed gameplay videos: ADR 0017); history notes (`notes/history/`).
 

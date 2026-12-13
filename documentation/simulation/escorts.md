@@ -21,11 +21,11 @@ types the generic sets, 2 racks and 2 K-guns *(guess)*. `AswConfig::load(vfs)`: 
 | Creeping attack | Doctrine from June 1943, with a partner: the escort holding its own sonar fix becomes `Direct` (holds 1000 m off, slow, pinging); the partner attacks with its sonar off at 5 kt *(historical: [SON] about 5 kt)* on the director's fix, a pattern of 2 × the doctrine's charges spaced 25 m *(guesses)*. When the partner is done the director attacks itself. |
 | Hedgehog | Fits with `Hhog` (`guns.sim` `wpn_Hedgehog` *(data)*: 10 salvos, `max_range` 172 m, ring `diameter` 61 m, reload 180 s; bomb `DC_X_H`: 7.3 m/s, contact only, range 30 m, impulse 1000). Used instead of a pattern when loaded and the sonar fix is ≤ 20 s old *(guess)*: approach at ≤ 10 kt *(guess)*, fire when the lead point is at the throw range within 20° of the bow; 24 bombs *(historical [HH])* land on the ring; `HedgehogFired { escort, position, count }`. Bombs sink and explode only on a hull (box length × beam, −8..+3 m about the boat's reference *(guess)*), else vanish below 400 m without a sound (manual: no blind zone from misses). |
 | Coordination | From 1941 *(doctrine)* an escort that starts a hunt calls the nearest free escort of its side within 12 km *(guess)*: `EscortCalled { escort, by }`; in a convoy only while hunters ≤ the doctrine's share of its escorts (⅓, from 1943 ½; at least 1). Partners share their best fix. |
-| Give up | After `Lost contact time` *(data: stock 15 min, OAE and GWX 30)* × doctrine persistence (1 / 1.2 / 1.3) × crew (0.25 + 1.75 × skill^4.2, `PERSISTENCE_EXPONENT`: green 0.25, 0.4: 0.29, 0.6: 0.46, veteran 0.94, elite 2; refitted 2026-12-13 for the even skill steps so the stock veteran's give-up times hold, was 0.25 + 1.75 × skill² on the old scale) without a fix, counted from the start of the search *(guesses fitted to the owner's rule of thumb, the owner, 2026-12-12, from play: in stock a destroyer with your datum usually hunts 10–30 min, then gives up and rejoins; elite crews in the big mods can keep at it for hours; was 1 / 2 / 4 × (0.5 + 0.5 × skill), a stock veteran searched 51 min in 1943)*. Test `escorts_give_up_a_lost_hunt_by_data_date_and_crew` (time from losing the boat to the give-up, the attack on the last datum included): stock veteran 26.1 / 28.9 / 30.3 min in 1940 / 1941 / 1943 (on the old scale 25.6 / 28.9 / 30.5; the even steps with the old exponent gave 28.6 / 31.9 / 33.6), a green crew 16.6 min (1941; was 17.8), an elite crew with the packs' 30 min in 1943 90 min (was 90); a convoy escort also when farther than the doctrine's leash (6 / 12 / 25 km) from its station without a fresh contact. `EscortGaveUp { escort }`; the convoy (or the helmsman) brings it back. |
+| Give up | After `Lost contact time` *(data: stock 15 min, OAE and GWX 30)* × doctrine persistence (1 / 1.2 / 1.3) × crew (0.25 + 1.75 × skill^4.2, `PERSISTENCE_EXPONENT`: green 0.25, 0.4: 0.29, 0.6: 0.46, veteran 0.94, elite 2; fitted for the even skill steps so the stock veteran's give-up times hold) without a fix, counted from the start of the search *(guesses fitted to the observed rule of thumb: in stock a destroyer with your datum usually hunts 10–30 min, then gives up and rejoins; elite crews in the big mods can keep at it for hours; was 1 / 2 / 4 × (0.5 + 0.5 × skill), a stock veteran searched 51 min in 1943)*. Test `escorts_give_up_a_lost_hunt_by_data_date_and_crew` (time from losing the boat to the give-up, the attack on the last datum included): stock veteran 26.1 / 28.9 / 30.3 min in 1940 / 1941 / 1943 (on the old scale 25.6 / 28.9 / 30.5; the even steps with the old exponent gave 28.6 / 31.9 / 33.6), a green crew 16.6 min (1941; was 17.8), an elite crew with the packs' 30 min in 1943 90 min (was 90); a convoy escort also when farther than the doctrine's leash (6 / 12 / 25 km) from its station without a fresh contact. `EscortGaveUp { escort }`; the convoy (or the helmsman) brings it back. |
 | Star shells | At night (daylight < 0.3 *(guess)*) a hunting escort fires one star shell a minute *(guess)* over its datum within 6000 m (`Sim.cfg [AI Cannons] Max fire range` *(data)*) while its guns carry `SS` rounds *(data)*; under the Raspberry doctrine (Feb 1942 - May 1943, [WATU]) the escorts of a torpedoed ship's convoy on patrol fire one 1500 m outward. `StarShell { escort, position }`; `AswState::illumination` lights targets within 1500 m for 60 s, taking up to 70 % of the darkness away *(guesses)*; the visual sensors use it like a fire's glow. |
-| Crew | `CrewRating` 0..4 → skill (r + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1 (the owner, 2026-12-13: one rating, one skill for the guns and the escort crew; was the air bases' 0.2 / 0.35 / 0.5 / 0.7 / 1 of `CrewAI.cfg`): reaction delay 60 s × (1 − skill) (veteran 12 s, was 18 s), aim error 20 m + 150 m × (1 − skill) (veteran 50 m, was 65 m), depth error ± 30 m × (1 − skill) (veteran 6 m, was 9 m), search time × (0.25 + 1.75 × skill^4.2) *(guesses)*. `asw::set_crew_rating` (the mission loader calls it). |
+| Crew | `CrewRating` 0..4 → skill (r + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1 (observed: one rating, one skill for the guns and the escort crew): reaction delay 60 s × (1 − skill) (veteran 12 s), aim error 20 m + 150 m × (1 − skill) (veteran 50 m), depth error ± 30 m × (1 − skill) (veteran 6 m), search time × (0.25 + 1.75 × skill^4.2) *(guesses)*. `asw::set_crew_rating` (the mission loader calls it). |
 | Charges | `launch` sets the depth ± the charge's precision *(data: ± 5 m)*, min 2 m; `DepthChargeLaunched`. They sink at the fall speed *(data: 3 m/s)* and detonate at their depth, measured from the still sea level (y = 0), within one tick's sink (0.15 m; test `a_charge_goes_off_at_its_set_depth_after_sinking_there`: 10–150 m settings go off at exactly the setting after depth / 3 m/s) (or on the bottom later): `Explosion` (impulse *(data: 1000)*, `DepthChargeDetonated { position, strength, range }`), acoustic disturbance. Damage: see Damage, shock. |
-| Ramming | A surfaced boat with a fresh fix within 4 km *(guess)*: the escort comes at it at its maximum speed in every mode but patrol, steering the turning-circle tangent onto the intercept point and opening out from a boat inside its circle (`ram::steer`, "Ramming"; it used to aim one closing time ahead and could circle a boat close abeam) (`notes/manual/enemy-threats.md`: surfaced boats face ramming; the owner, 2026-12-12, from play: escorts are the ones that really come at you). `state.ram.target(escort)` shows it. Merchants ram only a boat close off the bow ("Ramming"). |
+| Ramming | A surfaced boat with a fresh fix within 4 km *(guess)*: the escort comes at it at its maximum speed in every mode but patrol, steering the turning-circle tangent onto the intercept point and opening out from a boat inside its circle (`ram::steer`, "Ramming"; it used to aim one closing time ahead and could circle a boat close abeam) (`notes/manual/enemy-threats.md`: surfaced boats face ramming: escorts are the ones that really come at you). `state.ram.target(escort)` shows it. Merchants ram only a boat close off the bow ("Ramming"). |
 | Randomness | Precision and hydrophone range draws from `SimState::seed` (`damage::unit_random`). |
 
 Doctrine (`asw::Doctrine::for_date`, from `AswState::date` = the `equip` date; history in
@@ -68,8 +68,7 @@ away: first charge after 353 s, 10 charges, pattern centre 91 m from the boat. R
 Ramming (`tests/asw.rs`): a stopped escort sights a stopped surfaced boat 2 km off and
 rams it after 299 s at 16 kt closing: the boat breaks (integrity 0), the escort keeps 0.75.
 
-**Escorts at night** (test `real_asw_night_surfaced_boat`, stock). Observed by an agent
-playing the original stock game (2026-12-12): a clear, calm, moonless night, two destroyers
+**Escorts at night** (test `real_asw_night_surfaced_boat`, stock). Observed in the original stock game: a clear, calm, moonless night, two destroyers
 2.5 and 5.5 km north of a surfaced Type VIIC steaming east at 6 kn with a convoy, the boat
 coming north at one third (9–10 kn); the first star shell rose about 64 s after the start,
 "We're under attack" came at 70–76 s, hits from about 80 s, a searchlight on the escort at
@@ -84,19 +83,18 @@ daylight)`, 0.2 at full dark) gave a sighting only after 348 s at 1342 m; the fi
 was first unlimited and let a dark tanker be seen from 13 km, as far as a burning one; the
 range cap keeps a fire's light meaningful): a hull above the water (a ship, a surfaced boat) is
 seen by at least that light, its silhouette against the night sky's horizon ("Sensors",
-Range), while periscope heads keep the full darkness (the owner's rule of thumb that night
+Range), while periscope heads keep the full darkness (the observed rule of thumb that night
 shrinks periscope sightings a great deal stands; `tests/periscope.rs` unchanged). The sim now
 computes its daylight from the mission's clock ("Daylight"); the observed night is about
 0.14 there (starlight), below the silhouette floor, so the fit stands; overcast and moonlit
 nights are open to observation. Not modelled yet (effects and game, later pass): the star shell's light
 in the sky (a soft white disc with a halo, sinking slowly, about half a minute, then the
 next) and the lit sea and hulls under it; the escort's searchlight (a bright disc and beam,
-the hull lit round it; since 2026-12-13 the sim drives ships' lights, "Searchlights"); muzzle flashes and splashes at
+the hull lit round it; the sim drives ships' lights, "Searchlights"); muzzle flashes and splashes at
 night; the boat's "under attack" and damage message lines; the contact dialog that comes back
 after it is answered.
 
-**The academy's convoy course** (test group `real_academy`, stock). The owner's report
-(2026-12-12): surfaced at speed by day in plain view of two escorts 1–3 km off, the boat was
+**The academy's convoy course** (test group `real_academy`, stock). The observed report: surfaced at speed by day in plain view of two escorts 1–3 km off, the boat was
 never attacked. The course's own pages expect the opposite ("The enemy will attack you";
 escorts hunt a detected boat with hydrophones and depth charges). Causes: the convoy group's
 command unit carries the 99-day "until spawned" delay with no event to spawn it, so the
@@ -114,7 +112,7 @@ the English single missions (each boat surfaced and stopped 1500 m abeam of the 
 hostile escort, day, calm) finds every mission with hostile escorts engaging within 30 s;
 the other academy courses and the harbour raid have no hostile escorts at the start.
 
-Checks against the owner's rule of thumb (the owner, 2026-12-12, from play: a stock
+Checks against the observed rule of thumb (observed in play: a stock
 destroyer with your datum hunts 10–30 min, then gives up; elite crews in the big mods for
 hours; active sonar reliably holds the boat inside about 1500–2000 m; at periscope depth the
 boat is exposed to lookouts and noisier moving fast; going deep to 100 m does not hide it in

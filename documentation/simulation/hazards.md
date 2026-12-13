@@ -3,8 +3,8 @@
 ## Hazards and aftermath
 
 Module `hazards` (`src/crates/opensh-sim/src/hazards/`: `field` minefields and nets, `survivors`,
-`save`), run after collisions. What the original does: the owner's account
-(`notes/observed/combat/hazards.md`, the owner, 2026-12-13): minefields guard harbour approaches and
+`save`), run after collisions. What the original does: observed account
+(`notes/observed/combat/hazards.md`): minefields guard harbour approaches and
 channels, touching a mine does heavy damage and often sinks the boat; nets block entrances at
 depth, stop and damage the boat, the way past is the gap or over on the surface; a sinking
 ship puts out lifeboats and men in the water that drift for a while, atmosphere only (no
@@ -24,7 +24,7 @@ pickup). Values: `open-values.md` (Hazards).
   (`notes/formats/mis/README.md`).
 - *Mines* are not stored: `mines_near(state, c, radius)` draws them for the field's squares
   along each segment (side = the minefield object's `SquareLength`, *data*: 20 m in all
-  sets, `MineFieldDummy.dat`; the owner, 2026-12-13: squares that fill with mines): a square
+  sets, `MineFieldDummy.dat`: squares that fill with mines): a square
   holds a mine with the chance `Density`/100 (over 100: one more for the whole part), at a
   random place in it and a random depth in the band (on the floor where that is shallower),
   all from a hash of the scenario seed, field and square. The same mine therefore comes back
@@ -35,13 +35,13 @@ pickup). Values: `open-values.md` (Hazards).
   patrol acts and is drawn from its entry date on, one cleared stops at its exit date
   (`Field::active_at`, read by the mines, the nets and the view). Mission fields have no
   window (the mission's own date filters them). Saved with the field.
-- *Contact*: moored contact mines only, in every set (the owner). A submarine or surface
+- *Contact*: moored contact mines only, in every set. A submarine or surface
   ship whose hull box (keel to tower top or the ship's top, length × beam; a ship's keel at
   its `Draft`, *data*) comes within the mine's body radius (from `NavalMine.dat`, 1.91 m)
   of a live mine of a field whose owner is hostile to it sets it off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
   mine's own record (*data*: `NavalMine.zon` `Explossive` `AmmoDamageInfo`, stock and GWX
-  effect 200–320, full-damage radius 2 m, outer 40 m; OAE 150–200, 10 m, 40 m; the owner
-  gives the same), the effect rolled in its range and applied by `damage` exactly as a depth
+  effect 200–320, full-damage radius 2 m, outer 40 m; OAE 150–200, 10 m, 40 m; observed
+  play agrees), the effect rolled in its range and applied by `damage` exactly as a depth
   charge's record (`boat_depth_charge_damage`: full within `MinRadius`, falling to the
   hull-damage edge; ships `ship_depth_charge_effect` out to `MaxRadius`). The mine is
   remembered as gone (`detonated()`); this tick's blasts are `blasts()`. Own fields do
@@ -49,10 +49,10 @@ pickup). Values: `open-values.md` (Hazards).
   ship only by a field of a known other side (`FieldOwner::threatens_ship`, *guess*: a
   side's shipping keeps to the swept channels and opened gates of its and its friends'
   fields, and the data's harbour traffic is not held at nets of unknown owner). No
-  detection: no report, no sound contact, not on the map (the owner); the crew learns of a
+  detection: no report, no sound contact, not on the map; the crew learns of a
   mine when it goes off.
 - *Nets*: the panels (87.4 m each, from `AntiSubNet.dat`) hang from the net's `Height`
-  (+0.69 m) 37.15 m down or to the floor. A surfaced boat passes over (owner). A submerged
+  (+0.69 m) 37.15 m down or to the floor. A surfaced boat passes over. A submerged
   boat, or a surface ship whose keel reaches the net's top (the data's `Height`s are mostly 0 to
   −7 m, so small craft drawing less pass over, deeper hulls foul it), whose hull box
   overlaps the net's line and depth is pushed back to the side its centre is on and stopped
@@ -61,7 +61,7 @@ pickup). Values: `open-values.md` (Hazards).
   for that energy (`damage::collision_hit`; *guess*: no damage record for a net in any
   set). Under the net's bottom it passes; the gap between two nets is open water.
 - *Survivors* (`survivors()`; `hazards::data`): only when the data has the lifeboat models
-  (`HazardConfig::survivors`, OAE and GWX; stock has none, the owner). A ship that sinks
+  (`HazardConfig::survivors`, OAE and GWX; stock has none, observed). A ship that sinks
   puts out the lifeboats its `.val` names (*data*: one `Lifeboat<size>` node creating a
   group of `Main_dummyLB.dat` with 1-5 slots of two boats: 2-10 boats; 46 OAE and 91 GWX
   ship models; other ships none; `HazardConfig::lifeboats_of`) and `round(L/20)` (2-8) men
@@ -70,8 +70,7 @@ pickup). Values: `open-values.md` (Hazards).
   straight away from the wreck at its raft's mover speed and is gone when the mover's track
   ends (*data*: 325 m in 7200 s, GWX's second raft 540 m); a man floats where he is for
   20 min (*guess*); at most 96 at once. Event `SurvivorsLaunched { ship, position,
-  lifeboats, swimmers, seen }` (`seen`: the player holds the ship as a contact). No pickup
-  (owner).
+  lifeboats, swimmers, seen }` (`seen`: the player holds the ship as a contact). No pickup.
 - *Aftermath*: a wreck rests on the floor (`damage`, "Sinking motion"; "Sea floor"); the oil
   slick and debris from `fire` stay; survivors as above.
 - *View*: `Snapshot.hazards: HazardView { mines (within 400 m of the player), nets (panels
@@ -86,7 +85,7 @@ pickup). Values: `open-values.md` (Hazards).
 - *Saves*: section `hazards` (fields, set-off mines, net contacts, survivors, launched ships;
   the config is rebuilt).
 - *Reports*: the mine and net reports (`opensh::speech`) are text only: no set's speech
-  files have a mine or net line (searched 2026-12-13).
+  files have a mine or net line (searched).
 - *Not done*: the rowing boat of a lifeboat group is drawn as a raft; an AI ship held at a
   net does not steer round it.
 
@@ -108,11 +107,11 @@ at 28 m without orders, three minutes later stock and GWX are lost (after a seco
 OAE (0.22, two mines) is sinking past 83 m; into a net it is held 466 m north, speed 0, integrity 0.96-0.98; a sunk
 merchant (`NKLS_`) puts out 11 survivors (4 lifeboats) in OAE and GWX, none in stock.
 
-Point-blank survey (`real_hazards_point_blank_survey`; the owner, 2026-12-13: a mine hit is a
+Point-blank survey (`real_hazards_point_blank_survey`: a mine hit is a
 depth charge at point-blank range): each set's ship charge (170–230) and mine at the boat's
 centre, surfaced and at 25 / 60 m, seeds 1–4, 20 min, with the zones' flooding rule, the
 per-compartment spread and no depth factor; the damage-control team is manned before the
-blast in every case (rerun 2026-12-13 so surfaced and dived compare fairly). Holding the
+blast in every case (so surfaced and dived compare fairly). Holding the
 depth after the hit loses the boat in every set and case (the damage water makes it heavy
 and it sinks past the crush depth the damage has lowered). Hit dived, then surfacing at
 standard speed: one mine or charge is survived in OAE and GWX (0/4 lost) and in stock 0–2/4
@@ -121,5 +120,5 @@ always. Hit on the surface: OAE 0/4 lost to one or two; GWX 4/4 to one mine or o
 stock 3/4 to a mine, 0/4 to a charge. The team on the surface is 3 men in GWX and 4 in stock
 against 8 in OAE (and 8 dived in every set; why the surfaced crew gives fewer men is not yet
 checked), and that, more than the blast, is why surfaced GWX and stock boats fare worse than dived ones here. Not yet
-as the owner says: GWX should usually be lost to one mine even when surfacing, and a boat hit
+as observed: GWX should usually be lost to one mine even when surfacing, and a boat hit
 on the surface should fare better than one hit dived.

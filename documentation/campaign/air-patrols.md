@@ -28,8 +28,7 @@ API for the game:
    streaming radius with `remove_units` like sea groups.
 4. Call `radio_message_sent`, `player_detected`, `contact_report_sent` on those events.
 
-Numbers (`tests/it/real_campaign.rs`, `real_campaign_air_biscay_1943`, a boat at 46 N 8 W,
-1943-06-01, 24 h, seed 1):
+Numbers (`tests/it/real_campaign.rs`, `real_campaign_air_biscay_1943`, a boat at 46 N 8 W, 24 h, seed 1):
 
 | | stock | OAE | GWX |
 |-|-:|-:|-:|

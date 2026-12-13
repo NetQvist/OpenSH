@@ -1,6 +1,6 @@
 # Missing features (backlog)
 
-Gaps found by the owner playing OpenSH against what is implemented (2026-12-12). `status.md`
+Gaps found by playing OpenSH against what is implemented. `status.md`
 tracks what is done; this file tracks what is not. Remove a line when it lands. Pack items
 are behaviour from the packs' data, `hsie.ini` and their audited documentation (ADR 0020),
 never from how the packs patch the original program.
@@ -19,7 +19,7 @@ never from how the packs patch the original program.
 - **Weather, partial:** the weather changes over missions and patrols and differs by position
   (drifting fronts, `simulation/sensors.md` "Weather"); missing: one sea (wave field) for the
   whole scene, headquarters doing anything with a weather report. Ships slowing in storms is
-  not built (unobserved, the owner 2026-12-13).
+  not built (unobserved).
 - **Career between patrols, partial** (`campaign/careers.md` "Between patrols"): the dockyard,
   barracks, awards, aces, transfer and captain's log work from the data with guessed rules
   (`open-values.md`); missing: the barracks' compartment pictures filled with the career's
@@ -50,7 +50,7 @@ never from how the packs patch the original program.
   groups' rowing boat is drawn as a raft (stock has no survivors, as in the original: `notes/observed/combat/hazards.md`);
   hazards are not drawn in the event camera's second view.
 - **Stations:** TDC values cannot be typed (the dials drag and take the wheel). Interiors: the control room, conning
-  tower and radio room are the original's only walk-around rooms (the owner, 2026-12-13);
+  tower and radio room are the original's only walk-around rooms;
   the torpedo rooms, engines and quarters are 2D (the crew page's boxes, the weapons page).
 - **Crew:** no walking between stations, no eyes following the player (`EyeBall`), the
   lookouts do not turn to a contact (`IsContactTarget`), the cheer's own voice

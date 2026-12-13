@@ -25,8 +25,8 @@ profile around 25 km).
   The sun disc (limb darkening) is added through the air. Its apparent radius is
   `SkyDesc::sun_angular_radius`, default 0.55° (`sky::DEFAULT_SUN_RADIUS_DEG`, about twice
   the real 0.27°, so it reads at game fields of view; our inference: the original also draws
-  its sun larger than life, from a disc about 80 px across at 1920 px in the owner's
-  screenshots of the original, 2026-12-11, `notes/observed/presentation/environment.md`, field of view
+  its sun larger than life, from a disc about 80 px across at 1920 px in the observed
+  screenshots of the original, `notes/observed/presentation/environment.md`, field of view
   not known); its radiance is the sun illuminance over the disc's solid angle, so the size
   does not change the light, and is capped at 30 000 (half-float range). The viewpoint altitude is the camera's y, clamped to 1 m–90 km.
 - **One model, two copies**: `sky.rs` (CPU) and `atmosphere.wgsl` (GPU, shared by the sky

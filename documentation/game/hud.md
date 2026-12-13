@@ -7,7 +7,7 @@ The default is the original's HUD and station pages (`game_hud.rs` on `opensh_ui
 text HUD described further below.
 
 ### Contact dialog (`spotting.rs`)
-The rules are the owner's (2026-12-12; they rank above guesses). When the boat's lookouts
+The rules are observed ones (they rank above guesses). When the boat's lookouts
 gain sight of a hostile unit (`ContactGained` with the player as observer; neutral units
 and torpedoes excepted) the game asks whether to fight it on the surface: the HUD's
 contact dialog ("WARSHIP / MERCHANT / SUBMARINE / AIRCRAFT SPOTTED!",
@@ -24,7 +24,7 @@ contact seen while a box is open is not asked about (it may be on a later sighti
 contact that slips out of sight (`ContactLost`) or sinks before the answer closes its box
 quietly, nothing happens. Each unit is asked about once. While the dialog is open no key
 works and pointer input reaches only its three lines and the tick box (observed by an
-agent playing the original stock game, 2026-12-12: modal, up for 12 minutes, the game
+in the original stock game: modal, up for 12 minutes, the game
 running on behind it; it does not pause the game).
 
 Answers: "Engage target!" sends the gun crew up to fight that contact (`GunCommand::Man`,
@@ -77,8 +77,7 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
 - **Wide screens.** The HUD pieces follow `opensh_ui::placement` (`ui/placement.md`, "Placement"):
   pieces reaching a canvas edge stick to it, the rest move with the centred canvas, so the
   GWX strip (log, four dials, time box) stays one block at any aspect and its chart tabs
-  stay at the right edge (fitted to the owner's side-by-side screenshot with GWX,
-  2026-12-12; stills at 1280x720 and 2576x1040 in `tools/local/game/gwx-hud/`).
+  stay at the right edge (fitted to side-by-side screenshot with GWX; stills at 1280x720 and 2576x1040 in `tools/local/game/gwx-hud/`).
 - **Drawing.** The HUD's draw list goes to the renderer's interface layer (GPU, over the
   tonemapped frame) every frame. Under it: nothing on the 3D stations; on the optics black
   around the page's opening and a circular mask in it (periscopes), the 3D view showing
@@ -149,22 +148,22 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   room and radio room show the boat's interior (see "Interiors"; a boat without the room
   keeps the external camera and the log says so once); the deck and flak gun look from
   the gun (see "Cameras"). The UZO page gets the engine-drawn reticle, the scrolling
-  bearing strip and the lock triangle fitted to the observation by an agent playing the
-  original stock game (2026-12-12, `notes/observed/ui/stations.md`) (`UzoPage`); the
+  bearing strip and the lock triangle fitted to the observation in the
+  original stock game (`notes/observed/ui/stations.md`) (`UzoPage`); the
   periscope and binocular pages' bearing strips scroll with the look too (relative
   bearing, `documentation/ui/hud.md`). The station shown is the last one picked while the camera is
   still the one it set.
-- **Free camera** (F12, label EXTERNAL VIEW; `view.rs` `ViewMode::Free`; the owner's
-  account of 2026-12-13 in `notes/observed/presentation/external-cameras.md`, key names in
+- **Free camera** (F12, label EXTERNAL VIEW; `view.rs` `ViewMode::Free`; the
+  observed account in `notes/observed/presentation/external-cameras.md`, key names in
   `notes/content/rules/commands.md`): starts 3 m over the fore deck (5 m ahead of the
   reference point) looking along the heading, and keeps its place in the water when the boat
   drives on. Up/Down (numpad 8/2) move along the view direction (*our choice*) with a ramp
   that accelerates with the hold time (`FREE_ACCEL` 156 m/s2, distance 78 t^2: 3 / 28 /
   38 m after 0.2 / 0.6 / 0.7 s; top 150 m/s), Left/Right (numpad 4/6) turn at 55 deg/s,
   Home/End (numpad 7/1) move the height smoothly at the original's average rate, 1.5 m per
-  0.1 s held (15 m/s; the original steps, the owner asked for smooth movement, 2026-12-13),
+  0.1 s held (15 m/s; the original steps, smooth movement is wanted),
   numpad 9/3 tilt, a held left drag turns left/right and tilts up/down with the mouse, not
-  inverted (the owner, 2026-12-13), the wheel moves 10 m (*ours*); kept
+  inverted, the wheel moves 10 m (*ours*); kept
   between 300 m below and 50 m above the sea. While it is active those keys move the camera
   (Home/End then do not set the torpedo depth); letter keys stay boat orders. `--view free`
   starts in it (headless: from the external orbit given by `--yaw/--pitch/--distance`).

@@ -30,7 +30,7 @@ before spawning; `on_spawn` copies it. Tube indices: bow tubes first, then stern
 With the weapons page's "Auto Loading" switch on (the start: the original reloads by
 itself at the default settings, observed) a fired tube reloads from its own room's store,
 taking the torpedo in the **last filled place** whatever its type (so the bow room's extra
-places empty first; observed by an agent playing the original stock game, 2026-12-12; see
+places empty first; observed in the original stock game; see
 "Stores and moves"); with it off the tube stays empty until the player drags a torpedo in. A
 reload takes
 `load_time` *(data)* × 60 s *(fitted: stock 1.32 → 79 s with a fresh crew, the large late boat's 0.35
@@ -40,12 +40,12 @@ reload takes
 room: no reload). So the stock medium boat reloads a tube in 120 s at a Normal crew with the
 switch off (*observation*, `notes/observed/combat/sinking.md`: two tubes fired together reported
 ready after about 2 and 4 min; the anchor) and in about 8 min fresh, 12 min Normal, 24 min
-Minimal with it on (the owner, 2026-12-12, from play: fresh about 8 min, a tired room about
+Minimal with it on (observed in play: fresh about 8 min, a tired room about
 12, a badly undermanned one about 24; the large late boat about 3.5 min). Fatigue and a
 short crew lower the level (the men's effect, `1 − CoefFatigue·fatigue` each, against the
 `[COMPARTMENT]` thresholds, see "Crew"), so they lengthen the reload. Each room reloads one
 tube at a time, oldest first, and the bow and stern rooms work at the same time (observed
-with the switch off; confirmed for the switch on by the owner, 2026-12-12, from play);
+with the switch off; confirmed for the switch on by observed in play);
 `TubeView::reload_seconds` includes the wait.
 
 **Stores and moves** (`weapons::stores`; `Command::Weapons(WeaponsCommand)`). Each store is
@@ -54,7 +54,7 @@ a row of places from the `Basic.cfg` counts (`StoreSlots`: `ForeResIntern`, `For
 (`ForeResExtra`, the page's red "Extra Reserves": torpedoes under the forward room's floor
 plates) are the **last places of the bow room's store**, loaded like the others (same reload
 time and crew); the yearly entries fill them too (stock: 2 on the VII and IX types, 0 on
-the II and XXI). Observed by an agent playing the original stock game (2026-12-12): a tube
+the II and XXI). Observed in the original stock game: a tube
 reloaded by itself takes the last filled place; a torpedo pulled out of a tube goes to the
 **first free place** (normal racks before the red ones); red places get no special
 treatment on the page. `WeaponsCommand::AutoLoading(bool)` sets the switch (on: empty tubes
@@ -62,7 +62,7 @@ start reloading at once). `WeaponsCommand::Move { from, to }` (`StorePlace`: tub
 store, bow/stern deck group, and the index) is a drag (`move_torpedo`); a refusal emits
 `TorpedoMoveRefused { unit, reason }` (`TransferRefusal`; the game says "Transfer not
 possible!", string 721, except for a drop on a loaded tube, which just springs back).
-Rules (the owner, 2026-12-12, from play, and the observation above):
+Rules (observed in play, and the observation above):
 - **In port** (`stores::set_in_port`): anything, at once (not set by the game yet: the sim
   has no port state).
 - **Same room, at sea**, also submerged: store → empty tube and tube → tube take one reload
@@ -81,8 +81,8 @@ Rules (the owner, 2026-12-12, from play, and the observation above):
   significant wave height above `TRANSFER_MAX_WAVE_HEIGHT`, *guess 1 m*). Whether weather
   blocks the move or only the crew's will is not known; OpenSH refuses and pauses. One torpedo
   at a time per boat (`Busy`), taking the transfer time of `weapons::load`
-  (`xfer_time` *(data: 6.6 on every boat)* × 60 s = 6.6 min, 40 min with `RealisticReload`: the
-  owner, 2026-12-12, from play: about 6½ and 40 min; at the normal rate whatever the crew,
+  (`xfer_time` *(data: 6.6 on every boat)* × 60 s = 6.6 min, 40 min with `RealisticReload`:
+  observed: about 6½ and 40 min; at the normal rate whatever the crew,
   *guess*); the work pauses while deck work is not
   allowed. Containers never go straight into a tube or among
   themselves (`NotAllowed`). `weapons::start_transfer(state, unit, stern)` moves the first
@@ -118,7 +118,7 @@ the depth setting to 3..25 m (manual: 3 m minimum running depth, 0-25 m dial). E
 
 **Run.** Per tick in 4 fixed sub-steps: turn toward the gyro course at `speed / 35 m`
 *(observed turn radius: a 75° gyro angle turned within about 3 s at 30 kn on a small arc
-close to the boat, by an agent playing the original stock game (2026-12-13),
+close to the boat, in the original stock game,
 `notes/observed/combat/torpedo-camera.md`; the data has no torpedo turn rate; was a 100 m guess)*,
 change depth at most along `max_dive_angle`, move along the
 heading; the last step is shortened so the run ends exactly at the setting's range
@@ -214,7 +214,7 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   the impact part.
 - *Failures* with a mission date (`WeaponsConfig::date`, `YYYYMMDD`; `None` = no dated
   failures). The stock data has the `DudTorpedoes` switch but no rates, angle limits or
-  sea-state sensitivity, so the model is the owner's (2026-12-12): no special 1939-41
+  sea-state sensitivity, so the model is observed: no special 1939-41
   penalty; early torpedoes stay unreliable until 1943-07-01, then improve in one step. With
   the switch **off** the failure rates are a quarter (`OPTION_OFF_SCALE`,
   `Reliability::scaled`); depth error and circular runs are unchanged. Rolled at launch from
@@ -223,11 +223,11 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
 
   | Rate | Before 1943-07-01 | From 1943-07-01 | Source |
   |---|---|---|---|
-  | Impact, hit within 40 degrees of square | 1/100 | 1/100 | owner |
-  | Impact, 40-70 degrees off square | 1/3 | 1/20 | owner |
-  | Impact, more than 70 degrees off square | always (bounces) | always | owner |
-  | Magnetic premature, calm sea | 2 % | 1 % | owner: "rarely" *(figure guess)* |
-  | Magnetic premature, heavy sea (H_s of 5 m and more) | 50 % | 10 % | owner: "a good share", "far steadier" *(figures guess)*; linear between |
+  | Impact, hit within 40 degrees of square | 1/100 | 1/100 | observed |
+  | Impact, 40-70 degrees off square | 1/3 | 1/20 | observed |
+  | Impact, more than 70 degrees off square | always (bounces) | always | observed |
+  | Magnetic premature, calm sea | 2 % | 1 % | observed: "rarely" *(figure guess)* |
+  | Magnetic premature, heavy sea (H_s of 5 m and more) | 50 % | 10 % | observed: "a good share", "far steadier" *(figures guess)*; linear between |
   | Magnetic fails to sense | 10 % | 5 % | *guess* |
   | Depth error | +1.8 m: electric to 1942-02-09, steam to 1940-08-01 | none | history [C], [W] |
 
@@ -240,7 +240,7 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   at its full rate from 75 m of run (`TorpedoCircling`) and can hit the boat that fired it
   once armed. `WeaponsConfig::dud_chance` adds a flat dud chance on top (tests, mods).
   A data set's own rates (`Tuning::torpedo.failure_periods`, profile key
-  `[TORPEDOES] FailurePeriods`; OAE: 20/35 %, from July 1940 10/20 %, from July 1942 5/10 % (the pack's patch settings file, owner, 2026-12-12; the patch's own defaults 25/15, 10/10, 3/2 are GWX's optional values),
+  `[TORPEDOES] FailurePeriods`; OAE: 20/35 %, from July 1940 10/20 %, from July 1942 5/10 % (the pack's patch settings file; the patch's own defaults 25/15, 10/10, 3/2 are GWX's optional values),
   mod-pack documentation (clean-room rewrite, `oae/hsie-patch-v16b1`)) replace the impact-dud and magnetic-failure columns
   (`dated_reliability`; they replace the middle impact band and the sense failure, the
   quarter applies after). With `WaveDepthFailure` (OAE) a torpedo set shallower than

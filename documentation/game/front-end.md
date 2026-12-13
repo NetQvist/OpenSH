@@ -46,7 +46,7 @@ game, all on one renderer and one sound output.
   bar frame at a place that differs per data set (stock bottom left, OAE middle left, GWX
   shorter at the bottom); OpenSH detects the frame in the picture's pixels (cached per
   picture, the stock position as fallback) and fills its inside dark red from the left (the loading
-  screens observed in the owner's screenshots of the original, 2026-12-11,
+  screens observed in screenshots of the original,
   `notes/observed/ui/loading-screens.md`). Their one-bit alpha is clear everywhere,
   so the picture is drawn opaque. Progress: 20 % when the mission file is read (on a
   worker thread), the rest by unit models loaded (one at a time, about 40 ms of loading
@@ -88,8 +88,7 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
 - **Museum** (`screens/museum.rs`, `modes::MuseumView`, `museum_world.rs`, `ui/screens.md`): the
   data's units by country, category, class and year with their museum text; the game
   draws the chosen model under the page's open top (`Capture mouse` area) in the live
-  scene of the data's museum mission (`data/Museum/Museum.mis`, as in the original; the
-  owner, 2026-12-13): its date, time and weather, its sea and sky, its units moving
+  scene of the data's museum mission (`data/Museum/Museum.mis`, as in the original): its date, time and weather, its sea and sky, its units moving
   (stepped on the render thread). The model sits at the scene's origin, a ship or boat
   riding the waves, an aircraft 20 m over its own size above them (*ours*). An orbit
   camera aimed into the area turns slowly (0.15 rad/s, *ours*) until the player drags it
@@ -100,8 +99,8 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   models then load one per frame; no smoke, wakes or crew yet.
   Headless stills: `--menu-script "click:6; row:0x0C00000A:6; shot:<file>"` (the
   `shot:` step draws the museum's model, `modes::Modes::front_image`).
-- **Career** (`screens/career.rs`, `menu.rs` `career_patrol`; flow observed by an agent playing the
-  original stock game (2026-12-12), `notes/observed/career/career.md`): CAREER → PROFILES (the profiles list, Delete profile, a new
+- **Career** (`screens/career.rs`, `menu.rs` `career_patrol`; flow observed in the
+  original stock game, `notes/observed/career/career.md`): CAREER → PROFILES (the profiles list, Delete profile, a new
   name, Accept; the profile names are kept in the settings file) → NEW CAREER → year and
   flotilla (`data/Cfg/Flotilla.cfg`) → Start → the office of the new career (captain =
   the profile's name) → the wall map → the patrol orders page (the first grid drawn from

@@ -33,7 +33,7 @@ Plain CPU types (`opensh_render::scene`), no GPU needed to build them:
     texture as base colour (or no material uses it), otherwise independent (base colour of
     opaque materials only, light maps). Model materials are opaque when their texture's
     alpha is a gloss mask (`notes/formats/dat/README.md`, texture flag bit 15), so ship paint is no longer
-    weighted by its gloss: before (2026-12-12) glossy light patches outweighed dull dark
+    weighted by its gloss: before glossy light patches outweighed dull dark
     ones and distant camouflage came out 10–20 % lighter. `Renderer::add_texture` keeps
     coverage; `add_texture_as` takes the choice.
 - `MaterialDesc<T> { base_color_factor, base_color_texture, light_map, alpha_mode, roughness,
@@ -61,7 +61,7 @@ GPU side (`Renderer`):
 | `write_mesh(handle, &MeshData)` → bool | Rewrites an uploaded mesh's vertices (same vertex count; animated crew bodies and faces). |
 | `remove_*`, `release_scene` | Free resources (slots are reused; textures stay alive while a material uses them). |
 | `upload_scene(&SceneDesc)` → `UploadedScene` | Validates and uploads a whole scene; keeps handles, instances, lighting, bounds. |
-| `SceneUpload::prepare(SceneDesc)` (worker, no GPU) → `step_scene_upload(&mut up, budget)` → `(Option<UploadedScene>, UploadStep)`; `cancel_scene_upload` | Budgeted upload: `prepare` does the CPU work (validation, mip chains, vertex interleave); each render-thread step creates whole resources (texture, mesh, material) until the time budget is spent (at least one), and returns the scene (instances) only when complete. `upload_scene` stays as the one-shot path. Measured on a harbour-sized synthetic scene (4000 instances, 300 meshes, 120 textures at 256/512, 200 materials; optimized dev profile): one-shot `upload_scene` 437 ms, of which about 93 % is CPU mip generation (452 ms in `prepare` on a worker); the GPU copies are 31 ms in total, done in 14 steps of at most 2.8 ms at a 2 ms budget. A step's worst case is a new GPU memory block: the first allocation costs about 0.1 ms per MB, so with 32–64 MB blocks (`MemoryHints::MemoryUsage`) steps stalled 3–6 ms (stress test worst step median 5.4 ms over 12 runs, none under 4 ms); with 8–16 MB blocks (`context.rs`) 2.0–3.4 ms, mean step 1.7–2.0 ms at a 1.5 ms budget (2026-12-13, release). Submitting each step's copies at once made it worse (the submit took the stall). |
+| `SceneUpload::prepare(SceneDesc)` (worker, no GPU) → `step_scene_upload(&mut up, budget)` → `(Option<UploadedScene>, UploadStep)`; `cancel_scene_upload` | Budgeted upload: `prepare` does the CPU work (validation, mip chains, vertex interleave); each render-thread step creates whole resources (texture, mesh, material) until the time budget is spent (at least one), and returns the scene (instances) only when complete. `upload_scene` stays as the one-shot path. Measured on a harbour-sized synthetic scene (4000 instances, 300 meshes, 120 textures at 256/512, 200 materials; optimized dev profile): one-shot `upload_scene` 437 ms, of which about 93 % is CPU mip generation (452 ms in `prepare` on a worker); the GPU copies are 31 ms in total, done in 14 steps of at most 2.8 ms at a 2 ms budget. A step's worst case is a new GPU memory block: the first allocation costs about 0.1 ms per MB, so with 32–64 MB blocks (`MemoryHints::MemoryUsage`) steps stalled 3–6 ms (stress test worst step median 5.4 ms over 12 runs, none under 4 ms); with 8–16 MB blocks (`context.rs`) 2.0–3.4 ms, mean step 1.7–2.0 ms at a 1.5 ms budget (release). Submitting each step's copies at once made it worse (the submit took the stall). |
 | `render_image(&FrameDesc, w, h)` → `RgbaImage` | Headless frame + blocking readback (sRGB RGBA8, top-left origin). |
 | `create_surface(target, w, h)` → `WindowSurface`; `render_to_surface` | Window output (any `wgpu::SurfaceTarget`, e.g. `Arc<winit::Window>`); same frame code. |
 | `set_ocean(Option<&OceanFrame>)` | Uploads the sea surface's wave grids for the following frames (call every frame with that frame's grids), or removes the sea ("Ocean"). |
@@ -210,6 +210,6 @@ camera following a torpedo (`documentation/game/event-camera.md`, "Event camera"
   each frame reads its own values and the main frame is byte for byte as without the view.
   The main frame's stats stay `last_frame_stats()`.
 - **Cost** (RTX 4090, Vulkan, 1920×1080 main frame with the sea and the demo scene, frame
-  plus readback, 2026-12-12, GPU shared with other work so runs vary): a 321×211 view (the
+  plus readback, GPU shared with other work so runs vary): a 321×211 view (the
   event camera at 1080 lines) +0.2 ms in the quietest run, without the sea ±0; CPU record
   30–90 µs for the view (`stress_secondary_cost`).

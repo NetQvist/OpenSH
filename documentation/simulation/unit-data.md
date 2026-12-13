@@ -35,7 +35,7 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units/
 | `dive_plane_drag` / `dive_plane_prop_fact` | `.sim` `Front_diveplane` / `Rear_diveplane` `drag` / `prop_fact` |
 | `drag_surfaced` / `drag_submerged` | `.sim` `obj_Hydro.Surfaced/Submerged.drag` (`LR` used for the submerged drag factor) |
 | `ballast_flood_speed` | `.sim` `Ballast.ManBT_flood_speed` (the main-tank flood time with the ballast) |
-| `museum_dive_time` | the `Dive time:` field of the unit's English museum text (`<stem>_en.log`, `notes/formats/log.md`); description only, unused by the handling (the owner, 2026-12-13) |
+| `museum_dive_time` | the `Dive time:` field of the unit's English museum text (`<stem>_en.log`, `notes/formats/log.md`); description only, unused by the handling |
 | `handling` | `SubmarineHandling::derive` from the above ("Per-boat handling") |
 | raw, unused yet | `gc_height` beyond roll, `drag.UD` |
 
@@ -52,7 +52,7 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units/
   `MaxSpeedSubmerged`; DLF and HBW (both mods) have no submerged speed either. They cannot
   move submerged yet.
 - Telegraph speeds (`real_submarine_telegraph_speeds`, `tests/real_submarines.rs`, all
-  three sets, 2026-12-12): every submarine class from rest, 900 s at each ahead step,
+  three sets): every submarine class from rest, 900 s at each ahead step,
   surfaced and at 30 m; the eight playable boats (`HumanPlayable=YES`) are asserted within
   0.5 kt of `fraction × max` and all reach it (OAE's table has AheadSlow 0.20 / Full 0.85,
   so OAE Full is 14.4 kt on the VIIC against 16.0 on stock and GWX). The table prints for

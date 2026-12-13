@@ -32,7 +32,7 @@ tiles from `opensh_world::TerrainStreamer` (`documentation/world.md`, "Terrain t
   close (fades by 400 m); wet darkening below 1 m. Lighting: Lambert sun with the cascaded
   shadow map, hemisphere ambient; under the waterline the water light and fog of the ocean;
   aerial perspective from the atmosphere model (8 steps), so distant mountains fade into haze.
-- **Cost** (RTX 4090, 1920 × 1080, 4× MSAA, headless frame plus readback, 2026-12-12): a
+- **Cost** (RTX 4090, 1920 × 1080, 4× MSAA, headless frame plus readback): a
   coastal view at 120 km range draws 64–101 tiles, 0.56–0.88 M terrain triangles, and the
   frame with terrain, harbours (2,800–7,400 instances) and sea takes 3.5–6 ms (the
   numbers with and without terrain differ by less than the run-to-run noise when other GPU

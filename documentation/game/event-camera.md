@@ -2,8 +2,8 @@
 
 ### Event camera (`event_cam.rs`)
 A picture-in-picture window at the bottom left following the player's torpedo, and one
-torpedo icon per own torpedo in the water at the top left. Observed by an agent playing the
-original stock game (2026-12-12; `notes/observed/combat/torpedo-camera.md`, `notes/observed/combat/sinking.md`).
+torpedo icon per own torpedo in the water at the top left. Observed in the
+original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/combat/sinking.md`).
 - **When.** A launch by the player opens it on the new torpedo (the newest is followed).
   When the followed torpedo ends it moves to the newest one still running or closes: a
   hit is watched for `HIT_LINGER_S` = 5 s first (*guess*), a dud, premature detonation,

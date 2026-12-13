@@ -108,8 +108,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 - Station title (`Title` group of `Page layout`: dark box and text): up for
   `hud::TITLE_SECONDS` (4 s) after each change of station (or of the shown title, e.g. the
   flak seat), then hidden (`Hud::tick` ages it; headless stills age it by the run's
-  simulated time). Observed in the owner's screenshots of the original (2026-12-11,
-  `notes/observed/ui/hud.md`): there on the first shot after each switch, gone 3 to 5 s
+  simulated time). Observed in screenshots of the original (`notes/observed/ui/hud.md`): there on the first shot after each switch, gone 3 to 5 s
   later. It shares the top-left corner with the launched-torpedo icons (stock `Torp1` at
   canvas 52,7) and the mods' chart tabs (OAE), which then show alone. Real-data test
   `real_ui_hud_top_strip` (all three sets at 1024×768, 1920×1080, 2576×1022): the title
@@ -137,7 +136,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   stern torpedo, electric, diesel and stern quarters boxes share the row up to the command
   room in equal widths (its leader seat is the one the layout parks off the page); the
   flak and deck casing boxes are 20 + 20 px per place wide with their bar over the box (as
-  observed by an agent playing the original stock game, Type VIIC: flak 40 px, casing
+  observed in the original stock game, Type VIIC: flak 40 px, casing
   80 px, `notes/observed/crew/crew-screen.md`); boxes moved so get their figures in rows (step
   20 px) from their own places, then the parked pool, then places other boxes leave
   unused. The page's dark `bb00` swatches (2x2 texels, `No stretch`) are stretched over
@@ -148,16 +147,16 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   `CrewCommand::MoveMember`, the simulation checking slots, depth and sea); a click on a
   dead man asks "Bury dead crew?" (string 400) with Yes / No (10, 11) in the layout's
   message box (`Page message`, centred over the HUD as in the front end; modal, Escape is
-  No; the owner, 2026-12-13: the crew page asks it; the click is our trigger, the layout
+  No: the crew page asks it; the click is our trigger, the layout
   has no button), Yes sends `PageCommand::BuryDead` (the simulation refuses it submerged,
   405; the dead keep their places until buried or in port). `Hud::bury_question` gives the
   buttons (tests). The bar shows the effect also in the "None" state (an empty gun box
-  shows the bridge officer's share; the owner, 2026-12-13). A compartment title under the
+  shows the bridge officer's share). A compartment title under the
   pointer is drawn in its check box's highlighted colour (`StatesColors`, orange) and the
   panel below the row (the first scroll text, widened over the second) shows its title
   and description (strings 180-191) until another title is pointed at; a double click on
   a title (two presses within 0.5 s) sends `PageCommand::ManStation(name)`, the game's
-  `CrewCommand::Station` (the owner, 2026-12-13, screenshots). `Hud::crew_titles` /
+  `CrewCommand::Station` (observed screenshots). `Hud::crew_titles` /
   `crew_description` (tests). `Hud::crew_figures` / `crew_drag`
   give the men's screen rectangles and the drag, `crew_boxes` the boxes' (tests,
   headless). Dropping a man on the flak, deck casing, bridge or damage-control team box
@@ -168,7 +167,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   base-only items (buttons, radio rows, crewman details, the title, the crew counts
   `TOTAL CREW` and their header `Min Max Crt`), place
   markers, badges and compartment overlays are hidden. Matches the stock IIA
-  screen observed in the owner's screenshots of the original (2026-12-11, `notes/observed/ui/stations.md`) except the items listed under gaps.
+  screen observed in screenshots of the original (`notes/observed/ui/stations.md`) except the items listed under gaps.
 - Damage page (`hud::damage`, over the crew page; `notes/content/rules/damage-page.md`): with
   `HudModel.damage` the crew page's overlay templates take the picture, crop and place of
   `data/Menu/cfg/game/damage_<boat_type>.cfg` (`UiState::set_image` with
@@ -189,7 +188,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   `Selection` frame; officer → category → order rows open as in the original. An officer
   off his post (`HudModel.officers_away`, from the crew view's posts not held) has his
   portrait disabled, the button's disabled picture (`OfficerB`, a silhouette), and it opens
-  nothing (the owner, 2026-12-13, screenshot; his orders are refused by the simulation,
+  nothing (observed screenshot; his orders are refused by the simulation,
   "No officer at helms station!" for the helm).
 - `view_area` (after `draw`): the opening of the periscope / UZO / binocular page in
   screen pixels, `circular` for the periscope lens. Stock: between the surround pieces
@@ -204,23 +203,22 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   binoculars, the mods' UZO) the page's `Compass` strip scrolled the same way in the
   layout's own colour (`scroll_bearing_strip`; the strips of all three sets span 0–360°
   from the texture's left edge and wrap; the stock attack periscope was observed with
-  "… 340 350 0 10 20 30" across its strip, `notes/observed/ui/stations.md`). Before (2026-12-12) these strips were static art
+  "… 340 350 0 10 20 30" across its strip, `notes/observed/ui/stations.md`). Before these strips were static art
   showing the texture's first window, 0–60°, at every bearing; on the gun pages (`HudModel.gun`, `GunPanel`) the shells' states (0 dark, 1
   aboard, 2 chosen), the loading bar and the counts in the `ShellsNr` font, and the deck
   gun's red aim mark at 1×; the deck gun's `Range` box gets our range scale (0–5000 m,
   ticks every 500 m) with `GunPanel.range` (the distance to the gun's target) as an
-  orange bar and the metres above it (the original's scale is not observed). Fitted to the views observed by an agent playing the original stock game (2026-12-12, `notes/observed/ui/stations.md`, the 2026-12-12 sections).
+  orange bar and the metres above it (the original's scale is not observed). Fitted to the views observed in the original stock game (`notes/observed/ui/stations.md`, the later sections).
 - Tube lamps: the lamp sheet's cells are grey (slot 0), red (1) and green (2): loaded
   green, reloading red, nothing to load grey; the "sel" twin is the selected tube's ring.
-- Periscope lever, height scale and cover (`hud::scope`; observed by an agent playing the
-  original stock game, 2026-12-13, `notes/observed/handling/periscope-raise.md`):
+- Periscope lever, height scale and cover (`hud::scope`; observed in the
+  original stock game, `notes/observed/handling/periscope-raise.md`):
   - The lever (`Periscope move`, the tooltip area, and `Periscope btn`, the handle) is held,
     not clicked: a press on the upper half of the item sends `PeriscopeLever(1)` (raise
     while held), on the lower half `PeriscopeLever(-1)`; letting go anywhere sends
     `PeriscopeLever(0)` (stop where it is), and so does leaving the station while it is
     held. The handle shows its frame for the state (`BmpState` slot 0 level, 1 tipped up,
-    2 tipped down; the same order in all three sets). A click raises nothing (before,
-    2026-12-13, a click toggled the scope fully up or down).
+    2 tipped down; the same order in all three sets). A click raises nothing (before, a click toggled the scope fully up or down).
   - The height scale (`Water level`): the yellow `Sub level` column rises to the keel depth,
     the red `Periscope level` marker stands at `periscope_depth`, both through the
     `Gradation (4,33)(10,228)(20,412)` points (piecewise linear: the scale's numbers 6–20 are
@@ -239,7 +237,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
     (long 10 px at ±10, short 6 px, −11..11) and one at x 144 with ticks to the right
     (−10..10), 1 px dark ink at 70 %, cut at the lens circle (radius 290), in layout pixels
     fitted to the observation and drawn after the cover, so it shows over the glow and
-    vanishes over black like the original's. Before (2026-12-13) the stock pages drew only
+    vanishes over black like the original's. Before the stock pages drew only
     the `10` labels.
 - Instrument pairs: telegraph/speed, compass/rudder, fine/coarse depth switch with the
   original's toggle buttons inside the HUD (state kept by `Hud`).
@@ -315,8 +313,8 @@ casing place, and the gunner back below (stills in `tools/local/game/crewlife/`,
 back below unmanned, refused dived.
 Screenshots in `tools/local/ui-hud/`.
 
-Gaps (2026-12-12): the slide-out reading (collapsed by default, open on hover) is from
-the stock stations column and map strip observed in the owner's screenshots of the original (2026-12-11, `hud.md`, `notes/observed/ui/stations.md`); for the mods' panels it is Likely
+Gaps: the slide-out reading (collapsed by default, open on hover) is from
+the stock stations column and map strip observed in screenshots of the original (`hud.md`, `notes/observed/ui/stations.md`); for the mods' panels it is Likely
 (nothing else in the layout toggles them); the OAE navigation map's pull-out handles are
 not bound. The compass tape on the optics and the attack-map target symbol
 (`maptarget.tga`, a translucent 479 px plate, meaning Unknown) are not bound beyond
@@ -334,7 +332,7 @@ leader seats are the layout's template. The radio page's lower list has no known
 moves it into `Group messages`): one line by `HudModel.visibility` (none: no fog; bounds
 halfway between GWX's ranges, ours), never by noise; the original's fourth astern step has no simulation order; tube lamp
 slot meanings are Likely. Instrument pairs alternate only when their groups share a place (GWX shows the rudder dial
-beside the compass; its strip defaults to the fine 25 m depth gauge while the owner's
+beside the compass; its strip defaults to the fine 25 m depth gauge while the observed
 screenshot showed the 200 m one: which the original picks is Unknown). GWX: its gauges are not in the chief engineer's menu (a separate
 HUD button, not bound); its big compass overlays inside the strip group are hidden.
 
@@ -349,7 +347,7 @@ fixes their order. `Hud::show_spotting(ui, kind)` opens it (the tick box clear),
 `SpottingAnswer { kind, choice, set_default }`, `close_spotting` closes it unanswered. While
 it is open `Hud::handle` swallows every input (keys included) and only its lines and tick
 box react. Its look (stock: Engage at the top, then Maintain, Dive, the tick box) matches the
-observation by an agent playing the original stock game (2026-12-12). Drawn as the data
+observation in the original stock game. Drawn as the data
 defines it (same in the three sets): `Msg bkgr` fills the 450×300 box with the 50 % black
 swatch `bkgr.tga` (crop `0,0,4,4`: a repeat, `notes/formats/menu-ini/README.md`); the title is a
 scroll text with a transparent `Color` and white state colours (centred, wrapped); the

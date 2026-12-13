@@ -3,8 +3,8 @@
 ## The living world (`world`; the game's `opensh::campaign::world`)
 
 What happens around a patrol besides the traffic: aircraft, shore defences, other boats' and
-headquarters' contact reports, orders to intercept, and resupply. The owner's account of
-the original (2026-12-13, `notes/observed/career/campaign-world.md`) sets the frame; the data gives
+headquarters' contact reports, orders to intercept, and resupply. The observed account of
+the original (`notes/observed/career/campaign-world.md`) sets the frame; the data gives
 the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 
 | Item | API |
@@ -53,7 +53,7 @@ Text: the set's contact report line (stock 4195, GWX 816) prefixed by `BdU:` or 
 name, with the group's grid, course, speed and size. Stock has no friendly boats at sea:
 every report is headquarters'.
 
-**Orders and wolfpacks** (the owner; texts *data*; rules ours). A convoy or task force
+**Orders and wolfpacks** (observed; texts *data*; rules ours). A convoy or task force
 report within 500 km (`INTERCEPT_RANGE_M`, *guess*) when no order is open gives an order
 "Intercept the convoy reported in grid ...". It stands as long as the reported contact:
 `Decay Time For Important Radio Contacts` (*data*: stock 48 h, OAE and GWX 8 h), counted
@@ -73,7 +73,7 @@ ships), grid AK6213 ...", the order, "Good work! Maintain contact. Homing signal
 hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."
 (`wolfpack-oae.jpg`).
 
-**Resupply** (the owner + *data*). Supply points: naval bases (`Type` 407) of the player's
+**Resupply** (observed + *data*). Supply points: naval bases (`Type` 407) of the player's
 side in the land layer, the player's own country's (`Base`) or another's
 (`ForeignPort`: the allies' ports and the packs' Spanish secret ports, Cadiz in OAE and
 GWX, Las Palmas in GWX); the packs' scripted `NavalBase` "U-<ship> Supply Ship" units
@@ -89,12 +89,12 @@ patrol continues unless, while still docked at a home base or a foreign port
 `ForeignPort`; `WorldRun::port`, the board's `port`), the interface posts
 `PatrolRequest::EndAtPort`: the patrol then ends there as at home (the record names the port;
 the career's base rules give the next orders from the flotilla's base, "Careers"). Supply
-ships and U-tankers cannot end a patrol (the owner: "refit and continue, or end it there" is
+ships and U-tankers cannot end a patrol ("refit and continue, or end it there" is
 said of ports). A port or supply ship: a full refit (`supplies::replenish`, every empty reserve
-place loaded, hull repaired). A U-tanker (the owner): 1–4 torpedoes (rolled), a quarter of
+place loaded, hull repaired). A U-tanker: 1–4 torpedoes (rolled), a quarter of
 the hull damage repaired (*guess*: "some hull repair"), fuel up to 30 %, refused when the wind is above the boat's deck-work limit (*data*:
 `StormConditions`, as for manning the guns; 10 m/s, *guess*, only for a boat without one;
-4831), within 14 days of the last U-tanker supply (the owner; 4832), or for Type II and XXI boats (4833); the data's
+4831), within 14 days of the last U-tanker supply (4832), or for Type II and XXI boats (4833); the data's
 "Repairs and refuelling at U-Tanker finished. N Torpedoes loaded." (4830). Stock has no
 U-tankers, no supply ships and no foreign ports. Runs: OAE, the U-tanker UT-461 at 29.68 N
 37.85 W on 1943-02-10 (two tubes fired first): "Dock at: UT-461 ... 1 Torpedoes loaded."
@@ -112,7 +112,7 @@ Numbers (`tests/it/real_world.rs`, seed 1):
 
 ## Other boats attacking (`world::attacks`; the game's `WorldRun`)
 
-The owner: "AI boats sometimes join an attack". The rules are ours (`open-values.md`).
+Observed: "AI boats sometimes join an attack". The rules are ours (`open-values.md`).
 
 **Away from the player** (abstract, at each report scan): a friendly boat of the layers meets
 a hostile convoy when it sails in the convoy's own group (the packs' shadowers, *data*) or is

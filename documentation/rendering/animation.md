@@ -134,7 +134,7 @@ rudder order's sign; a man turns to the player's eye when it is on him (`Camera 
 (`Hunter_Success` / `Hunter_Failed`), the chief crouches under fire while surfaced
 (`ReadyForShakeSurface`; graphs without those states take it as `Prey`), and the talk states
 are left by `TrueDebug` (read as `true`). Tired men play their clips up to 20 % slower
-(`TIRED_PACE`, *guess*); their faces show fatigue and low morale (above). The owner's account of
+(`TIRED_PACE`, *guess*); their faces show fatigue and low morale (above). The observed account of
 the original: `notes/observed/crew/crew-life.md`. Chat (`PlayMsg`, `PlayExtMsg`) and harbour states are not played; the
 game's own speech system says the reports. Faces follow the graph's `FacialChangeSet` /
 `LipsChangeSet`; a speaking man's mouth follows the lip-sync keys of the voice line, or its

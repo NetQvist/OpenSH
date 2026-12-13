@@ -30,8 +30,8 @@ speed stay as they were. **Estimate.** `Estimate(target)` (the stations' card ti
 the held contact's true range, bearing, course and speed once, then auto-update
 dead-reckons them; refused under the realism option `ManualTargetingSystem`
 (`TdcConfig::manual_targeting`), where the player enters range, AOB and speed. Without the
-tick the TDC keeps its previous (or zero) inputs (observed by an agent playing the
-original stock game, 2026-12-12).
+tick the TDC keeps its previous (or zero) inputs (observed in the
+original stock game).
 
 **Solution.** Target speed 0 (after a reset): fire along the bearing ("point and shoot",
 manual p. 40). Otherwise the torpedo leaves the tube mouth (half the hull length ahead,
@@ -46,7 +46,7 @@ catch the target; firing then goes along the bearing.
 **Settings and fire.** Depth dial 0–25 m (default 4 m: the data's default running depth;
 the torpedo runs at ≥ 3 m), speed setting, pistol I/M (see Weapons, "Pistols and
 failures"),
-single tube or salvo (tube bit mask), spread 0–20° *(dial observed in the owner's screenshots of the original, 2026-12-11,
+single tube or salvo (tube bit mask), spread 0–20° *(dial observed in screenshots of the original,
 `notes/observed/ui/stations.md`)*, pattern dials (`PatternSettings`: straight run, leg,
 first-turn side, second gyro angle, pattern angle; commands `StraightRun`, `PatternLeg`,
 `PatternStarboard`, `SecondGyro`, `PatternAngle`; see Weapons, "Programmes"). `Fire`

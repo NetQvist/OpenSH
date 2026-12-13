@@ -47,7 +47,7 @@ towers also the rotating sleeve and the pennant line).
 ## Periscope eyepiece
 
 What the periscope stations show besides the 3D view while the scope rises and goes down
-(observed by an agent playing the original stock game, 2026-12-13,
+(observed in the original stock game,
 `notes/observed/handling/periscope-raise.md`; game side `opensh/src/eyepiece.rs`, the page's parts in
 `opensh-ui` `hud::scope`, `ui/hud.md`):
 

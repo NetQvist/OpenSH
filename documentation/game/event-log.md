@@ -66,7 +66,7 @@ flooding).
 A ship of another unit lost: "Enemy Unit Destroyed" / "Friendly Unit Destroyed" / "Neutral
 Unit Destroyed" (strings 4140–4142, Navigator "NA", no voice; `Report::UnitDestroyed`,
 `events::allegiance`: a neutral side, a side other than the player's, else friendly), as
-observed by an agent playing the original stock game (2026-12-12): "NA: Enemy Unit
+observed in the original stock game: "NA: Enemy Unit
 Destroyed" about 2 s after "WE: Torpedo Impact!" on a C2 broken in two, and no "Ship
 sinking" or tonnage line. `Report::ShipSinking` (SO) stays in the speech table but is no
 longer sent. The TDC card blanks when its target is lost (the lock is released), as

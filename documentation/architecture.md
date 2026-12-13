@@ -73,7 +73,7 @@ bytes (and GPU) are logged. On Windows the private bytes include the GPU memory 
 commits for the process, so they are heap + GPU reserved + about 120–280 MB of driver and
 runtime.
 
-**No fixed budget for now** (the owner, 2026-12-12): cut what is clearly wasted when it
+**No fixed budget for now**: cut what is clearly wasted when it
 costs no frame time or image quality. The measurements below stay as reference.
 
 **Reference** (campaign patrol, 1941-06-01 12:00 at 54.2N 7.5E, 200 km of traffic, boat at
@@ -96,7 +96,7 @@ real-data group `real_memory` (`opensh/tests/real_memory.rs`) holds the headless
 plus the unit models near the boat under 150 MB of heap at load, less than 24 MB of
 growth over 600 s at flank and 300 MB private, on stock, OAE and GWX.
 
-**Worst-case peaks (2026-12-12, OAE, window 1280x720, Vulkan, release `memtrack` build).**
+**Worst-case peaks (OAE, window 1280x720, Vulkan, release `memtrack` build).**
 Private bytes (heap table peak in brackets):
 
 | Scenario | after load | after 1-2 min | GPU alloc / reserved | heap |
@@ -105,7 +105,7 @@ Private bytes (heap table peak in brackets):
 | Single mission "Happy Times" (41 units, flank), before the HUD fix | 1,021-1,044 | 1,393-1,820 (60 s) | 646-785 / 713-875 | 431-434 (peak 501-545), HUD 143-147 |
 | The same, after the HUD fix | 1,023-1,058 | 1,233-1,247 (60 s) | 591-601 / 646 | 333-343 (peak 489-499), HUD 46-56 |
 
-The HUD fix (2026-12-12): the HUD heap grew from 12 to about 145 MB in the first minute,
+The HUD fix: the HUD heap grew from 12 to about 145 MB in the first minute,
 nearly all of it the OAE big bearing ring (a 2772 × 2772 canvas-pixel `Display=5` item):
 its rotated sprite (3921² with mips, 82 MB) and its base image (41 MB with mips) kept their
 CPU pixels, and the base was uploaded too though only the CPU rotation reads it. Now the
@@ -118,7 +118,7 @@ rotation that misses the cache reads a released base again, once). HUD textures 
 to run noise. The variation between runs is whether the boat turned the ring to angles
 not cached. No duplicate uploads were found (one texture per path).
 
-GPU rotation (2026-12-12): turned items are now turned by the GPU from their own texture
+GPU rotation: turned items are now turned by the GPU from their own texture
 (`DrawCmd::Rotated`, `ui/screens.md`), so no rotated sprites exist. The old path rotated the ring
 on the CPU at every new 0.25° step: with the boat turning (full ahead, rudder 30°) the
 bearing dials changed step every frame, about 20 sprites a frame (~0.75 Gpx rotated in
@@ -138,7 +138,7 @@ base (41 MB with mips) is now on the GPU instead of its 82 MB sprite. A night co
 with star shells and fires was not measured (no data mission with a big night convoy
 was found among the 19 mission files; the AI escorts do fire star shells in the simulation).
 
-Map redraws (2026-12-12, "the map screen is extremely laggy"): the navigation map is
+Map redraws ("the map screen is extremely laggy"): the navigation map is
 rasterised on the CPU (`map.rs`, `game/maps.md`, "Maps") and every redraw after a mouse move
 rebuilt the whole chart: the paper times the relief tints (a `powf` per pixel), the naval
 grid through three newly allocated full-screen layers merged pixel by pixel, places and
@@ -191,7 +191,7 @@ against a full rebuild (under 0.8 of it; measured 0.5-0.75) and still / ×256 re
   the built library pieces after each area; `Map2` (233 MB) is read in chunks into one
   land bit per sample (29 MB).
 - wgpu uses `MemoryHints::MemoryUsage` (8–64 MB device blocks instead of 128–256 MB):
-  reserved GPU memory fell from 738 to 495 MB. Since 2026-12-13 the blocks are 8–16 MB
+  reserved GPU memory fell from 738 to 495 MB. The blocks are 8–16 MB
   (`MemoryHints::Manual`; host and staging 4–8 MB): a new block costs about 0.1 ms per MB
   when allocated, and 32–64 MB blocks stalled scene upload steps 3–6 ms (`rendering/gpu.md`,
   the `SceneUpload` row). Reserved memory with the smaller blocks not yet measured.
@@ -244,7 +244,7 @@ sea worker evaluates grids ahead of that time and each frame blends the two arou
 (`opensh_app::sea::SeaWorker::present`, `game/rendering.md`, "Sea"). Headless runs do not use the
 clock (they step and evaluate at exact ticks).
 
-Measured on a fake clock (`interp.rs` tests; temporary probe, 2026-12-12), per frame the
+Measured on a fake clock (`interp.rs` tests; temporary probe), per frame the
 shown-time step divided by wall dt × rate (ideal 1): arrivals 2–32 ms late with 5 % a further
 80 ms ("loaded"), frames ±15 % with 3 % 30 ms hitches; sea evaluations 5–12 ms idle,
 8–30 ms loaded.

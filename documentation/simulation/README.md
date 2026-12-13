@@ -3,7 +3,7 @@
 Design of the simulation core (ADR 0016; maths rules ADR 0013; threads ADR 0010). Each
 system module documents its own model in a file below; owners keep their file current.
 
-**Value sources.** Every constant follows one precedence (user decision 2026-12-12): (1) the
+**Value sources.** Every constant follows one precedence (a user decision): (1) the
 original game's data files (and its manual), (2) black-box observation of the original
 (`notes/observed/`: our own first, then user-approved videos, ADR 0017), (3) real historical
 values from allowed sources (ADR 0012, facts in `notes/history/`), (4) a documented guess

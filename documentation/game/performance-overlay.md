@@ -2,7 +2,7 @@
 
 ## Performance overlay
 
-`perf.rs`; for the owner to see what is heavy when the game lags, and to send a log.
+`perf.rs`; for the player to see what is heavy when the game lags, and to send a log.
 Ctrl+Shift+F12 (window, menus included) or `--perf-overlay` shows a small panel at the top
 right (8×8 text, doubled from 1440 lines up; 40 columns, so it fits 4:3 to 21:9), redrawn
 four times a second:

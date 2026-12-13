@@ -35,7 +35,7 @@ text only) when asked (a navigator officer order with "keel" in its name) and on
 less than 20 m of water is under a submerged boat's keel (*our threshold*; again after more
 than 30 m).
 
-Real data (`tests/it/real_seabed.rs`, with the sea fill, 2026-12-12): floor depths stock / OAE /
+Real data (`tests/it/real_seabed.rs`, with the sea fill): floor depths stock / OAE /
 GWX at Dogger Bank 44 / 33 / 44 m, central North Sea 100 / 74 / 100 m, western Channel
 105 / 69 / 105 m, the open Atlantic and the Biscay abyssal plain 1020 m (byte 0, the fill and
 the shelf ramp), the Paris basin −38 m (land); about 0.1-0.5 ms for a query in a new cell,
@@ -65,9 +65,9 @@ mission's own come with the mission loader.
   sea's height at their point; a man's middle at the surface, *guess*). A model whose data
   `VisibleUnderWater` flag is false is left out below the surface (the mine and the net
   are true: a mine is seen through the periscope or from the bridge in clear water, its
-  only sign, the owner, 2026-12-13). Not yet in the event camera's second view.
+  only sign). Not yet in the event camera's second view.
 - *Reports* (`events.rs`, `speech.rs`; our wording, the data has none, text only: no set's
-  speech files hold a mine or net line, searched 2026-12-13): the
+  speech files hold a mine or net line, searched): the
   weapons officer's "We've hit a mine, sir!" (`Report::MineHit`) and "We're caught in an
   anti-submarine net, sir!" (`NetCaught`), both alarms; the watch officer's "Survivors in
   the water, sir!" (`Survivors`) for a sinking the boat saw.

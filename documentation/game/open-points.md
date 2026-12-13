@@ -12,8 +12,7 @@
   quality are stored but not applied; no resolution choice (the window size); the voice
   and keyboard languages are stored only; texts already on screen change language when
   their page is entered again; the in-game menu is the main menu, whose OPTIONS opens the
-  layout's `Page Ingame Options` dialog while a mission runs, as the original does (the
-  owner, 2026-12-12; "Reset default action" wired, the multiplayer group hidden). OpenSH
+  layout's `Page Ingame Options` dialog while a mission runs, as the original does ("Reset default action" wired, the multiplayer group hidden). OpenSH
   adds one button the layout lacks there, "Options" (string 1928, a copy of the reset
   button placed to its right, item id 0x3D010002), opening the full settings; opened
   mid-mission they grey out (disabled, still shown) what cannot change before a restart

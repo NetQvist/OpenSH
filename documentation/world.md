@@ -66,8 +66,7 @@ bytes, linear between table entries). Evidence and the fits are in
 - **Under the sea mask** the floor is `relief::sea_floor_f`: the byte's sea depth plus
   `SEA_FILL` (15 m), bytes 46 and above counting as 46. Inner waters carry no bathymetry
   (whole sounds and bays hold exactly 46, **Likely**, `bfd.md`, "Sea floor"); the fill depth
-  is fitted to the owner's side-by-side screenshot of the original stock game (2026-12-12:
-  the floor 10–20 m under the surfaced boat's keel at the start of the academy navigation
+  is fitted to side-by-side screenshot of the original stock game (the floor 10–20 m under the surfaced boat's keel at the start of the academy navigation
   course; we give 20 m, 14 m under the keel), **Low**. `metres` keeps the raw byte scale (sea
   level 0 m at 46) for maps and other users.
 

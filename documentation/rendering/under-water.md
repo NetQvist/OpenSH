@@ -32,8 +32,8 @@ from the data ("From the data").
     surfaces dim and take the fog's hue with depth; the water's own glow fades by the
     falloff's luminance;
   - the gain, hue exponent and falloff are fitted by rendering the academy navigation start
-    (`tools/local/game/seafloor/`) against the owner's side-by-side screenshot of the
-    original stock game (2026-12-12): far water 15,24,29, the floor 20 m down at about
+    (`tools/local/game/seafloor/`) against side-by-side screenshot of the
+    original stock game: far water 15,24,29, the floor 20 m down at about
     32,40,43, the hull and the floor in view, dark and grey-blue (guesses, `open-values.md`).
   - The sea floor (terrain below 1 m under sea level) fades to grey silt (`SEABED_GREY`
     0.8 of the ground colour replaced by its luminance over 5 m, `terrain.wgsl`; OpenSH
@@ -55,8 +55,7 @@ from the data ("From the data").
   the irradiance of a uniform cone (half-angle 48.2°) on a tilted surface
   (`window_share`, the horizon-clipped sphere-light form, Snyder 1996, history): about a
   fifth of the upward value facing sideways, none facing more than 138° from the zenith;
-  the rest of the sphere is the water's glow (`water_inscatter` looking down). Before
-  (2026-12-12) a linear blend by the normal gave a vertical side half the sky's light,
+  the rest of the sphere is the water's glow (`water_inscatter` looking down). Before a linear blend by the normal gave a vertical side half the sky's light,
   and the GWX boats' hulls (one light-grey paint texture, sRGB mean about 130, over the
   whole hull and saddle tanks) came out pale blue-white from below, brighter than
   the water around them, while the stock boats' dark-green bottoms hid it; the side now
@@ -65,9 +64,9 @@ from the data ("From the data").
   the window (`cos θ > 0.666`, IOR 1.34, edge smoothed ±0.06) and the water's glow outside
   it (total internal reflection of the water below). Paint meets water, not air: its
   normal-incidence reflectance drops from 4 % to 0.3 % (`(1.5 − 1.34)² / (1.5 + 1.34)²`,
-  history). Before (2026-12-12), a wet, glossy hull bottom seen from below at a grazing
+  history). Before, a wet, glossy hull bottom seen from below at a grazing
   angle reflected the above-water sky at full Fresnel and showed as a smooth, pale
-  blue-white shape (the owner's screenshot of the stock academy navigation course, the
+  blue-white shape (observed screenshot of the stock academy navigation course, the
   destroyer's hull near the surface beside the darker, deeper boat); the hull now shows
   its red bottom paint, dark (`tools/local/game/hullmat/`).
 - **Fog along the view ray**: `color·exp(−c·d) + L_in`, with `L_in` the single scattering of

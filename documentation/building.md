@@ -25,7 +25,7 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 | `OPENSH_MODS` | Optional mod layers over the base root, bottom to top (path list: `;`-separated on Windows, `:` elsewhere); used only when neither `--data` nor `--mod` is given (`decisions/0019-data-profiles.md`). Read-only like the data. |
 | `OPENSH_MOD_DOCS` | Optional: the audited clean-room rewrites of the mod packs' documentation (`decisions/0020-audited-mod-pack-documentation.md`, register `notes/mod-docs/README.md`). Read-only; never copied into the repository. |
 | `OPENSH_PROFILE` | Optional: force the data profile (`stock`, `oae`, `gwx`, `unknown`) instead of detecting it (ADR 0019). |
-| `OPENSH_BUILD` | Optional: root for build output outside the repo (agents' target folders `<root>/<task>`, the commit check `<root>/check`); on the owner's machine a Dev Drive folder. Clean-up rules: `instructions/build-folders.md`. |
+| `OPENSH_BUILD` | Optional: root for build output outside the repo (agents' target folders `<root>/<task>`, the commit check `<root>/check`); on the development machine a Dev Drive folder. Clean-up rules: `instructions/build-folders.md`. |
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
 | `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
 | `OPENSH_FORBIDDEN_NAMES` | Forbidden terms for `tools/name_check.py`, run by hand before commits (private; `instructions/naming.md`). |
@@ -70,7 +70,7 @@ Tracked settings (every checkout):
   tests are still separate files until they move.
 - **`realtest` profile** (real-data and stress tests): release without LTO, incremental.
 
-Measured 2026-12-13 (16 cores, sccache, Dev Drive; the machine was shared with other builds
+Measured (16 cores, sccache, Dev Drive; the machine was shared with other builds
 and a running game, so single runs vary by up to ±30 %: best or median of 2–4 runs).
 `cargo test --workspace --no-run`, dev profile:
 
@@ -106,7 +106,7 @@ Tracked settings (`src/.config/nextest.toml`; how to write fast tests:
   threads of their own) and `par_map` (files, missions, seeds on all cores); geometry-only
   unit loads where textures are not checked.
 
-Measured 2026-12-13 (`realtest`, three data sets, machine shared with other agents' builds):
+Measured (`realtest`, three data sets, machine shared with other builds):
 
 | Run | Before | After |
 |---|---|---|

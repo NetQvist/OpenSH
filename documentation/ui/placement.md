@@ -27,8 +27,8 @@
   in a piece that reaches an edge its piece does not (GWX's chart tabs `Charts` inside the
   log group) gets that edge on that axis. A piece keeps its scaled distance to its edge;
   descendants move with their nearest anchored group. `overrides` (item id → `Anchor`)
-  replace the derived anchor. Fitted to the owner's side-by-side screenshot with GWX
-  (2026-12-12, about 2576 px wide): the whole bottom strip (log, four dials, time box) and
+  replace the derived anchor. Fitted to side-by-side screenshot with GWX
+  (about 2576 px wide): the whole bottom strip (log, four dials, time box) and
   the station title sit at the centred 1920 canvas's offset, the stations column at the
   left edge, the chart tabs and the chronometer at the right edge (until then the thirds
   rule sent the GWX dials to the right edge and left the chart sheets open over them).
@@ -50,9 +50,9 @@ GO TO GAME entry (y 530 in the 1920x1080 sets) overlaps NAVAL ACADEMY (545); the
 hide GO TO GAME without a mission, and the game's menu has no overlap
 (`real_ui_main_menu_entries_and_version`, images in `tools/local/ui/menu-main/`).
 
-## Status (2026-12-12, checked by screenshot at 4:3, 16:9, 21:9 on all three data sets)
+## Status (checked by screenshot at 4:3, 16:9, 21:9 on all three data sets)
 - Correct: main menu (positions, fonts, colours, hover, title alignment match the original as
-  observed in the owner's screenshots of the original (2026-12-11)), periscope and TDC screens, HUD pieces (stations column, officers, dials) at the
+  observed in screenshots of the original), periscope and TDC screens, HUD pieces (stations column, officers, dials) at the
   screen edges, crew screen frame and texts; the front-end flow below.
 - Behaviour per widget (format findings in `notes/formats/menu-ini/README.md`, "Widgets at
   runtime"): `Display` 1/3/4/5, check boxes, list boxes (rows, selection, arrows, wheel),

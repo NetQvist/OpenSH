@@ -2,7 +2,7 @@
 
 Review of how `opensh-sim` moves, turns, rolls, floods and sinks surface ships, against real
 1939–45 ship behaviour (`notes/history/ship-hydrodynamics.md`, plus the class notes it links),
-with a ranked list of problems and a proposed 20 Hz model. Written 2026-12-12; no code was
+with a ranked list of problems and a proposed 20 Hz model. No code was
 changed. Current model: `documentation/simulation/physics.md` (Physics, Sea, Damage, AI, Escorts),
 code in `src/crates/opensh-sim/src/physics/`, `damage.rs`, `ai.rs`, `asw/`.
 
@@ -11,7 +11,7 @@ history, then a guess. Every proposal below says which.
 
 ## What the data gives per class
 
-Stock ship classes as loaded by `data::UnitCatalog` (dumped 2026-12-12 with the crate's own
+Stock ship classes as loaded by `data::UnitCatalog` (dumped with the crate's own
 loader, read only): length, beam, draught, mass (`obj_Hydro.mass`, t), flank speed, power
 (`eng_power`, hp), `eng_rpm`, `gc_height` (read as KG). Samples:
 

@@ -9,8 +9,7 @@ texture and uniforms in `src/pass/ocean.rs` (bindings 6 and 7), the sampling in
 per-frame call; the effects, draw and frame inputs are unchanged). Observations used:
 the low bow wave and foam hugging the hull (`notes/observed/presentation/wake.md`) and the pale patch of
 white water over a boat going under and the boat awash for 10–15 s in a crash dive
-(`notes/observed/handling/diving.md`), observed by an agent playing the original stock game
-(2026-12-12); the rise and sink rates (about 1.2 m/s) from the same note.
+(`notes/observed/handling/diving.md`), observed in the original stock game; the rise and sink rates (about 1.2 m/s) from the same note.
 
 - **Input.** Per hull: centre at the waterline, heading, speed, length, beam, the deck's
   height above the sea level (negative: under water), the vertical speed, seconds since

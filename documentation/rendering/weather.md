@@ -77,14 +77,14 @@ during the mission) belong to the simulation; the renderer only draws the curren
 - **Fog** (all passes): three exponential height layers (fog/haze, precipitation up to the
   cloud base, wind spray, 25 m) with an analytic optical depth along the ray; in-scattered
   light = sky, ground and the light under the clouds (isotropic) plus a Henyey–Greenstein
-  forward lobe around the sun, so fog takes the horizon's colour (observed in the owner's screenshots of the original (2026-12-11),
+  forward lobe around the sun, so fog takes the horizon's colour (observed in screenshots of the original,
   `notes/observed/presentation/storm.md`). Applied to geometry, terrain, the ocean (whose reflected sky is
   already fogged), particles (premultiplied) and the sky (rays out to 200 km).
 - **Clouds**: one 2.5D deck on a sphere shell at the cloud base, ray-intersected per pixel
   (sky) or per reflection (ocean: averaged over the reflected rays' cone, below). Optical depth from the map ×
   kind; opacity 1 − e^−τ, light under it two-stream diffuse transmittance 1 / (1 + 0.1125 τ)
   of the light on top (sun at the deck, sky, moon), greyed towards the overcast
-  tint observed in the owner's storm screenshots of the original (2026-12-11, sRGB ≈ 80, 85, 97), plus a forward-scattered sun rim on thin
+  tint observed in storm screenshots of the original (sRGB ≈ 80, 85, 97), plus a forward-scattered sun rim on thin
   edges. Far away the deck fades into the sky dimmed by its mean transmittance. Cloud
   shadows: the sun's (and moon's) ray to the deck base, e^−0.6τ, on objects, terrain, the
   sea's glint and body light, and particles. The lighting (`sky_color`, `ground_color`)
@@ -102,12 +102,12 @@ during the mission) belong to the simulation; the renderer only draws the curren
   the sea (moon glint) and scatters in the same atmosphere model (8 steps); the disc has
   the real radiance (2.1·10⁻⁶ of the sun), Lommel–Seeliger shading from the true sun
   direction (so the phase is right), a few maria and earthshine. The moonless sky has an
-  art-directed glow tuned to the night sky observed in the owner's screenshots of the original (2026-12-11) (`notes/observed/presentation/environment.md`; sRGB ≈ 4, 5, 7 at the exposure
+  art-directed glow tuned to the night sky observed in screenshots of the original (`notes/observed/presentation/environment.md`; sRGB ≈ 4, 5, 7 at the exposure
   limit). Stars: a procedural catalogue in a celestial cube map (192 cells per face edge,
   3.2 % filled, about 7 000 stars, magnitudes from N(<m) ∝ 10^(m/2)), splatted as one-pixel
   Gaussians, rotated with latitude and sidereal time, dimmed by the air and hidden by
   clouds. Twilight needs nothing extra: the sky model handles the sun below the horizon.
-- **Lightning**: not drawn. It was not seen in the original (no flash in the owner's storm
+- **Lightning**: not drawn. It was not seen in the original (no flash in the observed storm
   screenshots, no texture or string in the data), so it is left out until observed.
 
 ### Values
@@ -118,8 +118,8 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `RAIN_VISIBILITY_M`, `SNOW_VISIBILITY_M` (light → heavy) | 12 → 1.5 km, 4 → 0.5 km | physics (typical ranges) |
 | `SPRAY_WIND`, `SPRAY_VISIBILITY_M` | 11 → 25 m/s, 2.5 km | guess |
 | Cloud optical depths, bases | 10/24/60, 1500/700/450 m | physics (typical cumulus, stratus, nimbostratus) |
-| `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | observed in the owner's storm screenshots of the original (2026-12-11) |
-| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 10⁻³; (1.4, 1.75, 2.5)·10⁻⁵; 4·10⁻⁷ | art direction tuned on the owner's screenshots of the original below (2026-12-11) at the auto-exposure limit (`max_ev` 8) |
+| `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | observed in storm screenshots of the original |
+| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 10⁻³; (1.4, 1.75, 2.5)·10⁻⁵; 4·10⁻⁷ | art direction tuned on observed screenshots of the original below at the auto-exposure limit (`max_ev` 8) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
 
 ### Cost
@@ -152,7 +152,7 @@ is −`--yaw`. Screenshots (`tools/local/weather/`, 1280×720, the 7C unit, ocea
 --weather snow --date 19420115 --clock 12:00 --lat 60 --yaw 35 --pitch 8 --time 10     # snow.png
 ```
 
-Compared with the original's storm (owner's screenshots, 2026-12-11, `notes/observed/presentation/storm.md`): flat blue-grey overcast
+Compared with the original's storm (observed screenshots, `notes/observed/presentation/storm.md`): flat blue-grey overcast
 (ours ≈ 85, 88, 98 at the top), slanted white streaks over the whole view, horizon lost in
 grey haze, no glint, no lightning — matching. Not matching yet: the original's night sea is
 brighter than its sky (sRGB ≈ 9, 17, 24 against 4, 5, 7, `notes/observed/presentation/environment.md`); ours is darker

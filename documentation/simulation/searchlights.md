@@ -3,14 +3,13 @@
 ## Searchlights
 
 Module `searchlight` (`src/crates/opensh-sim/src/searchlight.rs`; state `state.searchlights`,
-saved as `searchlights`). The rule is the owner's (2026-12-13,
-`notes/observed/career/campaign-world.md`), the same in all three sets and for ships and the shore:
+saved as `searchlights`). The rule is the observed one (`notes/observed/career/campaign-world.md`), the same in all three sets and for ships and the shore:
 
 | Item | Rule |
 |------|------|
 | Lights | A ship's: one per `L` mount of her `.eqp` on the date and loadout (*data*: `REF_small`, `REF_big`, `GE_SL_75cm` links; stock 33 sea classes, escorts, cruisers, battleships, carriers, PT boats), registered by `guns::equip_units`. A shore light: one per searchlight site (`land::add_sites`). |
-| On | Only in the dark (daylight below 0.7, as the visual model), when a contact its owner has **spotted** is within 2 km (`REACH_M`, the owner): a ship's held sensor contact, a site's sight (`land`). It takes the nearest such contact (hostile ships, surfaced submarines) and goes dark when none is left within reach or by day. Spotting comes first; the light helps nobody see (night spotting stays the lookouts' `Sim.cfg` `[Visual]` and the sites' sight). The data's `restr_dist = 200` under the turret blocks' `Debug` is not the reach (the owner). |
-| Sweep | Back and forth round the contact's bearing: ± 45° while only vaguely sighted, ± 22° once firmly identified (the owner); "firmly identified" is held 20 s (`IDENTIFY_S`, *guess*: the simulation keeps no identification level); one sweep there and back 8 s (*guess*). |
+| On | Only in the dark (daylight below 0.7, as the visual model), when a contact its owner has **spotted** is within 2 km (`REACH_M`, observed): a ship's held sensor contact, a site's sight (`land`). It takes the nearest such contact (hostile ships, surfaced submarines) and goes dark when none is left within reach or by day. Spotting comes first; the light helps nobody see (night spotting stays the lookouts' `Sim.cfg` `[Visual]` and the sites' sight). The data's `restr_dist = 200` under the turret blocks' `Debug` is not the reach. |
+| Sweep | Back and forth round the contact's bearing: ± 45° while only vaguely sighted, ± 22° once firmly identified; "firmly identified" is held 20 s (`IDENTIFY_S`, *guess*: the simulation keeps no identification level); one sweep there and back 8 s (*guess*). |
 | Picture | `searchlight::beams(state)`: each burning light's origin (a ship's 10 m above her waterline, a site's 5 m above its ground, *guesses*), direction with the sweep, reach. The game passes them through `CombatView::searchlights` to the renderer (`opensh_render::SearchBeam`): a glare at the lamp, a pale cone (1.5° half-angle, *guess*) fading with distance, ending on the sea or at the reach, and a light where it falls. |
 
 Numbers (`opensh-sim` `tests/real_gunfire.rs`, `real_gunfire_escort_searchlights`): stock 32

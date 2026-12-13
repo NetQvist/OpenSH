@@ -41,7 +41,7 @@
   chart near Brest and the Atlantic at 50/500/4000/20 000 m per layout pixel, the course
   (ended by a right click, then followed) with a waypoint a plain drag does not move, marks
   and the patrol square at 10/100/500/2000/10 000; `real_map_observed_bight`: the boat put
-  at the German Bight place observed by an agent playing the original stock game (2026-12-12), the grid labels within 16 px of the observed ones at
+  at the German Bight place observed in the original stock game, the grid labels within 16 px of the observed ones at
   500 and 2000, the ruler, dividers, protractor and marker by mouse, a course plotted and
   ended (ahead standard ordered); writes JPGs to `tools/local/game/map_*.jpg`,
   `tools/local/game/map/` and `tools/local/game/map2/` (the side-by-sides are made from

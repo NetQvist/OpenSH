@@ -5,7 +5,7 @@
 Code: `src/screws.rs` (input types, derivation, unit tests), the particle groups join the
 effects pass (`renderer.rs`), the surface boil is a sea patch of `shaders/ocean.wgsl`
 (the same `Boil` patch "Sinking ships" uses). Observations: bubbles and turbulence behind
-the screw seen from under water (`notes/observed/presentation/environment.md`, `notes/observed/presentation/exterior-rendering.md`; owner's screenshots of the original (2026-12-11));
+the screw seen from under water (`notes/observed/presentation/environment.md`, `notes/observed/presentation/exterior-rendering.md`; observed screenshots of the original);
 the particle library's bubble generators (`notes/formats/controllers/README.md`, 10 s lives) name
 no propeller effect, so the numbers are ours (*guess*) with the physical trend of
 cavitation (strong at the surface and at high tip speed, faint at depth).
@@ -37,8 +37,7 @@ renderer.set_screws(Some(&ScrewsFrame {
   ship's speed, ragged at its edge, little pale water round it (so the hull wake's own foam
   takes over behind it). It once used the sinking ships' `Boil` disc (radius the half
   length, a ring of foam and a pale haze out to about 9 ring widths): a pale cap with a
-  darker smooth middle, wider than the foam band, round the stern (seen by the owner,
-  2026-12-13).
+  darker smooth middle, wider than the foam band, round the stern (observed).
 - Stateless like the other effect sets: closed form in age and seeded random numbers, same
   input, same bytes (`gpu_screws_deterministic_without_history`); `set_screws(None)`, an
   empty frame, a stopped screw or `EffectsSettings::OFF` leave frames byte-identical
