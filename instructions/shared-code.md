@@ -35,7 +35,7 @@ current**: add a row when a shared building block appears, change it when one mo
 | Vector/matrix math | `glam` (no hand-written matrix code); world positions `DVec3`, local hot math `f32` SIMD types, no fast-math (ADR 0013) | workspace dep |
 | Original → engine frame/units conversion | `frame::{point, direction, local_transform}` (ADR 0011) — nowhere else | `opensh-assets` |
 | Controller bodies → typed values | `controllers::decode` (`PropertyTree::get("A.B")`, `Value::as_*`) | `opensh-formats` |
-| Bounding boxes | `bounds::Aabb` (move to `opensh-core` when it exists) | `opensh-render` |
+| Bounding boxes | `bounds::Aabb` (still in the renderer; move to `opensh-core` when a lower crate needs it) | `opensh-render` |
 | Camera, orbit, framing a box | `camera::{Camera, Orbit}` | `opensh-render` |
 | Generational resource handles | `handle::{Handle<K>, Slots<K, V>}` (move to `opensh-core` later) | `opensh-render` |
 | sRGB-correct mip chains | `mipmap::generate` | `opensh-render` |
@@ -44,7 +44,7 @@ current**: add a row when a shared building block appears, change it when one mo
 | 2D interface on the GPU (textured quads, fills, side extension over the tonemapped frame) | `ui2d::{UiCommand, UiFrame}` + `Renderer::{add_ui_texture, set_ui}`; from a `DrawList` via `opensh_ui::gpu::GpuUi` | `opensh-render`, `opensh-ui` |
 | Interface textures decoded ahead on all cores (a worker thread may decode, the store adds): the paths pages and fonts need, decode, add | `Ui::{preload_paths, add_preloaded}`, `Hud::preload_paths`, `assets::decode_textures`, `TextureStore::{missing, add_decoded, load_many}` (`documentation/ui/gpu-backend.md`, "Preloading the stations") | `opensh-ui` |
 | Everything a mission's stations show loaded behind the loading screen (HUD pages, rooms, deck crews, pipeline variants) | `opensh::preload::{Preload, boat_stations}`, `Interiors::{prepare, add_prepared}`, `GameHud::{preload_paths, finish_preload}`, `Renderer::prepare_secondary_view` | `opensh`, `opensh-render` |
-| CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `map_draw::Canvas` (move to `opensh-ui` when it exists) | `opensh` |
+| CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `map_draw::Canvas` (the game's chart canvas; `opensh-render` `overlay::OverlayCanvas` and `opensh-ui` `raster` are separate CPU blenders, to merge into one) | `opensh` |
 | Map plane ↔ latitude/longitude, map camera, scale bars, grid steps | `map_view::{MapFrame, MapCamera}` | `opensh` |
 | First-person camera | `camera::FlyCamera` (`from_orbit`/`to_orbit`) | `opensh-render` |
 | Engine-neutral render input, screenshot image | `scene::SceneDesc`, `RgbaImage` | `opensh-render` |
@@ -54,13 +54,13 @@ current**: add a row when a shared building block appears, change it when one mo
 | Sun shadow quality | `shadow::ShadowSettings` (`Renderer::set_shadow_settings`) | `opensh-render` |
 | Exposure (auto from a luminance histogram, or manual) | `exposure::ExposureSettings` (`Renderer::set_exposure_settings`, `reset_exposure`), `FrameDesc::delta_time` for adaptation | `opensh-render` |
 | Glare around bright pixels | `bloom::BloomSettings` (`Renderer::set_bloom_settings`) | `opensh-render` |
-| Background loading with one owner thread, newest request wins | `worker::LoadWorker` (viewer; move to a shared crate when a second crate needs it) | `opensh-viewer` |
+| Background loading with one owner thread, newest request wins | `worker::LoadWorker` (viewer); duplicate: `ModelLoader` in `opensh/src/modes.rs`, to merge into `opensh-app` | `opensh-viewer`, `opensh` |
 | Logging setup in a binary | `logging::init_logging` | `opensh-app` |
 | Open data roots and mod layers from flags / `OPENSH_DATA` / `OPENSH_MODS` | `data::{open_layers, try_open_layers, open_vfs, try_open_vfs}` | `opensh-app` |
 | Which layer a file comes from, what a layer replaces | `Vfs::{provenance, files_from_layer, overrides_of_layer}` | `opensh-vfs` |
 | Per-set differences (ADR 0019): data first, then detection from the data, then profile settings | `profile::{detect, choose, Profile, ProfileId, ProfileSettings, Resolved, Source}` (layering rule: `code-conventions.md`) | `opensh-app` |
 | Write a screenshot (PNG/JPG) | `image_io::save_image` | `opensh-app` |
-| Wave grids for the ocean pass: worker thread (window) or synchronous (stills), upload once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (the game's `sea.rs` still has its own copy; switch it over) | `opensh-app` |
+| Wave grids for the ocean pass: worker thread (window) or synchronous (stills), upload once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (the game's `sea.rs` re-exports it and adds the mission weather → sea state mapping) | `opensh-app` |
 | Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
 | F1 controls panel | `help::draw_help` | `opensh-app` |
 | Renderer options from flags | `options::renderer_options` | `opensh-app` |

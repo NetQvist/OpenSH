@@ -1,42 +1,55 @@
 # Architecture
 
-OpenSH is a Rust workspace under `src/`: layered library crates plus thin executables.
+OpenSH is a Rust workspace under `src/`: layered library crates plus executables.
 Full decision and rules: `decisions/0006-workspace-layout.md`.
 
+Layers follow the real dependency graph (normal dependencies only; a crate's layer is one
+above the highest layer it depends on):
+
 ```
- executables   opensh (game)   opensh-viewer   opensh-inspect   ...tools
-                     \               |               /
- layer 5                         opensh-app  (window/event loop, headless runner)
- layer 4          opensh-sim   opensh-campaign   opensh-ui
- layer 3          opensh-render    opensh-audio    opensh-input
- layer 2                         opensh-assets
- layer 1          opensh-formats   opensh-vfs      opensh-config   opensh-save
- layer 0                         opensh-core
+ layer 4   opensh  (bin + lib: the game, window loop, headless runner)     opensh-viewer (bin)
+              |  depends on every crate below except opensh-inspect, opensh-testkit
+ layer 3   opensh-campaign      opensh-ui        opensh-app
+              (sim, save,         (formats,        (assets, core, formats, memtrack,
+               core, formats,      render, vfs)     ocean, render, vfs, world)
+               vfs)
+ layer 2   opensh-sim                              opensh-render
+              (assets, core, formats,                 (assets, core)
+               ocean, save, vfs)
+ layer 1   opensh-assets   opensh-audio   opensh-world   opensh-save   opensh-testkit
+              (formats,       (formats,       (core, formats,  (formats)    (vfs; dev-
+               memtrack, vfs)  memtrack, vfs)  memtrack, vfs)               dependency only)
+ layer 0   opensh-core   opensh-vfs   opensh-formats   opensh-ocean   opensh-memtrack
+ tool      opensh-inspect (bin; formats, vfs)
 ```
 
-A crate depends only on crates in lower layers. `opensh-inspect` needs only layers 0–2.
+A crate depends only on crates in lower layers. `opensh-inspect` needs only layer 0.
+The window event loop and the headless scripted runner live in `opensh` (`window.rs`,
+`headless.rs`), not in a shared crate: `opensh-app` is the shell the game and the viewer
+share (logging, data roots, profiles, sea, terrain and harbour setup), not a loop.
+`opensh-ui` depends on the renderer but not on the simulation; `opensh-app` and the renderer
+do not know the simulation or the campaign.
 
 | Crate | Kind | Status |
 |-------|------|--------|
 | `opensh` | bin + lib | the game (`game/README.md`): the vertical slice — simulation thread with time compression and snapshot interpolation, unit models, external/bridge/periscope views, original-style keys, text HUD and event log, headless scripted runs with screenshots and state dumps |
 | `opensh-core` | lib, layer 0 | `coords`: world positions (ADR 0013/0014: `WorldPos` f64 map metres, `GeoPos`, `LocalFrame` origin rebasing, distance/bearing, visual curvature); `astro`: sun and moon positions, moon phase, twilight (`astronomy.md`) |
 | `opensh-ocean` | lib, layer 0 | wave model shared by simulation and rendering (ADR 0015, `ocean.md`): Pierson–Moskowitz/JONSWAP + Mitsuyasu spectrum with swell, seeded FFT cascades (2000/270/37.5 m × 256²) evaluated into GPU-ready displacement and derivative grids, direct point queries (height, normal, velocity, Jacobian) for the simulation; bit-identical across runs and thread counts |
-| `opensh-vfs` | lib, layer 1 | data roots as layers in overlay order (later wins; ADR 0019), case-insensitive lookup with `/` or `\` separators, listing, provenance (which layer a file comes from, which lower layers it hides); read-only |
-| `opensh-formats` | lib, layer 1 | byte-slice parsers: `text` (cp1252), `ini`, `tga`, `container`, `scene`, `controllers` (typed property trees, tracks, lip-sync), `off`, `rl`, `raw`, `bfd` (terrain archive index and cells); never panic, `FormatError` with offsets; real-data tests over all three sets |
+| `opensh-vfs` | lib, layer 0 | data roots as layers in overlay order (later wins; ADR 0019), case-insensitive lookup with `/` or `\` separators, listing, provenance (which layer a file comes from, which lower layers it hides); read-only |
+| `opensh-formats` | lib, layer 0 | byte-slice parsers: `text` (cp1252), `ini`, `tga`, `container`, `scene`, `controllers` (typed property trees, tracks, lip-sync), `off`, `rl`, `raw`, `bfd` (terrain archive index and cells); never panic, `FormatError` with offsets; real-data tests over all three sets |
 | `opensh-save` | lib, layer 1 | save files as structured, versioned documents (ADR 0021, `saves.md`): `[save]` header (format, kind, data profile and layers, build, time), upgrade chain `N → N+1`, `[end]` marker with a checksum, atomic writes, `SaveDoc` with errors naming the missing field; knows no save kind (the career save and the patrol save types live in `opensh-campaign`). Layer 1 because it needs only the INI reader of `opensh-formats`, so any crate that saves can use it |
-| `opensh-assets` | lib, layer 2 | the one place converting original conventions to the engine frame (ADR 0011): `frame`, `model` (`ModelBuilder`, `Model`/`Part`/`MeshAsset`/`MaterialAsset`, normals, material mapping), `textures` (lookup order + decode cache), `unit` (`.eqp` mounting, library index, funnels from the `.sim`, paint-scheme textures; real-data group `real_units`), `anim` (keyframe clips from `.anm`/`.dat` in the engine frame, pivots, sampling, `ExtAnimCtl` binding to the node hierarchy, `Pose`), `interior` (submarine rooms: model, dials, hanging items, eye points from the camera library, room light and fog; real-data group `real_interior`), `crew` (crew figures assembled from the crew data, rosters, station sockets and their idle clips, body morphs baked to meshes; real-data group `real_crew`); `surfaces` (rudders and diving planes from the `.sim` node lists or node names, their hinges; real-data group `real_surfaces`); `AssetCache` shared across builds. All 64 stock ship/submarine units build in ~2.8 s single-threaded |
-| `opensh-world` | lib, layer 2 | the world from the original data (`world.md`): `TerrainDatabase` (one-degree cells decoded on demand, thread-safe, LRU `CellCache`), heights (provisional scale), coastlines (marching squares), sea regions, overview relief maps |
-| `opensh-render` | lib, layer 3 | wgpu renderer v1 (`documentation/rendering/README.md`): engine-neutral `SceneDesc`, generational handles, HDR forward pass (Lambert + GGX sun, hemispheric ambient, light maps, alpha-to-coverage masks), MSAA 4x, ACES tonemap, reverse-Z; headless `render_image` and window surfaces; Vulkan first |
-| `opensh-sim` | lib, layer 4 | deterministic fixed-step simulation (ADR 0013, 0016; `simulation/README.md`): `SimState` tables, 20 Hz ticks, orders → AI → physics → weapons → damage → sensors, events and snapshots; unit classes from `.sim`/`.cfg`, `.mis` missions, AI helmsmen |
-| `opensh-campaign` | lib, layer 4 | campaign world (`campaign/README.md`): the three campaign layers, random/scripted/land groups placed and dead-reckoned at a time and area (deterministic by seed), streaming in and out around the player, as the sim's mission types; depends on `opensh-sim` |
-| `opensh-ui` | lib, layer 4 | 2D interface from the original layout file (`ui/README.md`): item tree with per-page canvas (1024x768 / 1920x1080), ADR 0008 placement (centred screen pages, anchored HUD pieces), textures with mips and bitmap fonts, renderer-neutral draw list, CPU rasterizer (linear premultiplied, trilinear/bicubic), hover/click state and hit-testing; headless `page` example |
-| `opensh-app` | lib, layer 5 | shared application shell: logging setup, data roots and mod layers (`--data` / `OPENSH_DATA`, `--mod` / `OPENSH_MODS`), data profiles (`profile`: stock/OAE/GWX detection, per-profile settings from `profiles/<id>.ini` plus the user's override; ADR 0019), screenshot writing (PNG/JPG), unit-to-scene import, renderer options from flags, F1 controls panel and overlay colours, the sea (wave grids on a worker thread or synchronous), the land in a frame (`coast`: ground textures, `TerrainStream` with an upload cap), harbours (`harbour`: `HarbourKit`, `TerrainGround`) and the data's cloud textures (`clouds`); used by the viewer and the game |
+| `opensh-assets` | lib, layer 1 | the one place converting original conventions to the engine frame (ADR 0011): `frame`, `model` (`ModelBuilder`, `Model`/`Part`/`MeshAsset`/`MaterialAsset`, normals, material mapping), `textures` (lookup order + decode cache), `unit` (`.eqp` mounting, library index, funnels from the `.sim`, paint-scheme textures; real-data group `real_units`), `anim` (keyframe clips from `.anm`/`.dat` in the engine frame, pivots, sampling, `ExtAnimCtl` binding to the node hierarchy, `Pose`), `interior` (submarine rooms: model, dials, hanging items, eye points from the camera library, room light and fog; real-data group `real_interior`), `crew` (crew figures assembled from the crew data, rosters, station sockets and their idle clips, body morphs baked to meshes; real-data group `real_crew`); `surfaces` (rudders and diving planes from the `.sim` node lists or node names, their hinges; real-data group `real_surfaces`); `AssetCache` shared across builds. All 64 stock ship/submarine units build in ~2.8 s single-threaded |
+| `opensh-world` | lib, layer 1 | the world from the original data (`world.md`): `TerrainDatabase` (one-degree cells decoded on demand, thread-safe, LRU `CellCache`), heights (provisional scale), coastlines (marching squares), sea regions, overview relief maps |
+| `opensh-render` | lib, layer 2 | wgpu renderer v1 (`documentation/rendering/README.md`): engine-neutral `SceneDesc`, generational handles, HDR forward pass (Lambert + GGX sun, hemispheric ambient, light maps, alpha-to-coverage masks), MSAA 4x, ACES tonemap, reverse-Z; headless `render_image` and window surfaces; Vulkan first |
+| `opensh-sim` | lib, layer 2 | deterministic fixed-step simulation (ADR 0013, 0016; `simulation/README.md`): `SimState` tables, 20 Hz ticks, orders → AI → physics → weapons → damage → sensors, events and snapshots; unit classes from `.sim`/`.cfg`, `.mis` missions, AI helmsmen |
+| `opensh-campaign` | lib, layer 3 | campaign world (`campaign/README.md`): the three campaign layers, random/scripted/land groups placed and dead-reckoned at a time and area (deterministic by seed), streaming in and out around the player, as the sim's mission types; depends on `opensh-sim` |
+| `opensh-ui` | lib, layer 3 | 2D interface from the original layout file (`ui/README.md`): item tree with per-page canvas (1024x768 / 1920x1080), ADR 0008 placement (centred screen pages, anchored HUD pieces), textures with mips and bitmap fonts, renderer-neutral draw list, CPU rasterizer (linear premultiplied, trilinear/bicubic), hover/click state and hit-testing; headless `page` example |
+| `opensh-app` | lib, layer 3 | shared application shell: logging setup, data roots and mod layers (`--data` / `OPENSH_DATA`, `--mod` / `OPENSH_MODS`), data profiles (`profile`: stock/OAE/GWX detection, per-profile settings from `profiles/<id>.ini` plus the user's override; ADR 0019), screenshot writing (PNG/JPG), unit-to-scene import, renderer options from flags, F1 controls panel and overlay colours, the sea (wave grids on a worker thread or synchronous), the land in a frame (`coast`: ground textures, `TerrainStream` with an upload cap), harbours (`harbour`: `HarbourKit`, `TerrainGround`) and the data's cloud textures (`clouds`); used by the viewer and the game |
 | `opensh-viewer` | bin | orbit and first-person cameras, F1 controls list, model search and swap; demo or data scene, headless `--screenshot` (PNG/JPG) or a winit window with orbit camera; plays model animation clips (`P`, `,`/`.`, `--anim`, `--anim-time`); the model at sea with wake, funnel smoke, fire and torpedo hits (`--ocean`, `--wake`, `--smoke`, `--fire`, `--hit`) |
 | `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `tga` (`--png` writes the decoded image) subcommands over the VFS; `crop` enlarges part of a screenshot (observation work, no data root) |
 | `opensh-memtrack` | lib, layer 0 | memory accounting (see "Memory" below): an optional counting global allocator that charges live heap bytes to subsystem tags, its report, the process's private bytes; the one crate with `unsafe` (`#![deny]` plus a reasoned `allow` on the allocator and the OS calls) |
-| `opensh-audio` | lib, layer 3 | Sound engine (ADR 0018, `audio.md`): sound bank from the data's sound table (lazy decode, LRU byte budget), own real-time mixer in the device callback (voices, buses, 3D pan and attenuation from the table's radii, Doppler, environment/occlusion low-pass), device / null / offline backends, voice-line index; `play` example |
+| `opensh-audio` | lib, layer 1 | Sound engine (ADR 0018, `audio.md`): sound bank from the data's sound table (lazy decode, LRU byte budget), own real-time mixer in the device callback (voices, buses, 3D pan and attenuation from the table's radii, Doppler, environment/occlusion low-pass), device / null / offline backends, voice-line index; `play` example |
 | `opensh-testkit` | lib, dev-dependency only | test support (`instructions/testing.md`): data-set roots from `OPENSH_DATA`/`_OAE`/`_GWX`, each set indexed once per test process (`data_sets`, `first_set`, `stock_root`), a per-process cache of expensive loads (`shared`); depends on `opensh-vfs` only, so every crate's tests may use it; never a dependency of library code |
-| all others | lib / bin | planned |
 
 `opensh-formats` keeps the file-level model raw (ids, stored Euler angles, the original
 left-handed 10 m-unit frame); conversion to engine conventions (transforms, normals,
@@ -46,7 +59,9 @@ texture lookup, unit assembly) belongs to `opensh-assets`. Libraries log through
 Design principles:
 - The engine is data-driven and the original data stays the source of truth;
   OpenSH ships no original content.
-- Executables are thin; all reusable logic is in libraries.
+- `main.rs` files only parse and dispatch; the game crate holds wiring and per-frame
+  orchestration; whatever turns simulation state into pictures, sound or text belongs in a
+  library crate (`instructions/code-conventions.md`).
 - Faithful gameplay and data, improved visuals (`decisions/0009-modern-renderer.md`).
 - Multithreaded: job system, separate simulation/render/audio threads, fixed-step
   deterministic simulation handing immutable snapshots to the renderer, multi-rate

@@ -15,10 +15,19 @@ add it here in the same change; remove rules that no longer hold.
 - Public APIs are small and typed: newtypes for ids and units (`ObjectId`, metres vs original
   units), enums instead of magic numbers or booleans, `Option` instead of sentinel values.
   Keep raw/unknown fields as `unknownNN`-style fields or `Raw` variants rather than guessing.
-- Executables stay thin: they only parse arguments and wire libraries together; logic goes in
-  libraries.
+- Where code lives: `main.rs` only parses arguments and dispatches; the game crate (`opensh`)
+  holds wiring and per-frame orchestration only; anything that turns simulation state into
+  pictures, sound or text belongs in a library crate.
 - Per-set differences (ADR 0019): lower crates never branch on the profile; the executable
   passes values down (`shared-code.md`, `profile`).
+
+## Size limits (targets for new and changed code)
+Existing oversized files are split by the structure refactor; do not add to them.
+- A source file over about 800 non-test lines is split along its seams (one concept per module).
+- Inline tests over about 150 lines move to a sibling `tests.rs` (`#[cfg(test)] mod tests;`),
+  as in `hazards/tests.rs`, `weather/tests.rs`, `save/tests.rs`.
+- A function over about 120 lines is split.
+- More than 7 parameters: pass a context struct instead.
 
 ## Modern techniques (defaults)
 - Data-oriented: contiguous `Vec`s of plain structs, indices/handles instead of pointer
