@@ -137,7 +137,7 @@ sets), `[2DCompartments]` (Sea, Submarine in GWX), `[Loadout N]`, `[AirGroup N]`
 | `[AirGroup N] StartDate` / `EndDate` | YYYYMMDD | validity window of the group |
 | `[Properties]` | `PeriscopeDepth 10.5-15`, `SnorkelDepth 8-15`, `CrashDepth 70-80`, `MaxDepth 150-300`, `SurfaceDepth 5-10`, `TorpLaunchMaxDepth 16-50`, `StormConditions n,f` | metres; storm pair (7,0.1) etc. (Submarine, 24 files = 8 per set) |
 | `[EngineProperties]` | `AllStop`=0, `AheadSlow` 0.2-0.4, `AheadOneThird` 0.4-0.57, `AheadStandard` 0.6-0.8, `AheadFull` 0.85-0.94, `AheadFlank` 1, `BackSlow` -0.26, `BackStandard` -0.4, `BackFull` -0.53, `BackEmergency` -0.66 | engine-order speed fractions |
-| `[Salvo]` | keys `1..N` (164 entries, 24 files): 2-6 comma numbers | torpedo salvo presets (tube group counts); exact fields Unknown |
+| `[Salvo]` | keys `1..N` (164 entries, 24 files): 2-6 comma numbers | torpedo salvo presets: each a list of 1-based tube numbers; row n is position n of the TDC's salvo knob (`Dials.cfg` type 32, 8 positions), whose face shows the list as written ("I, III, II, IV"; observed, `observed/ui/stations.md`); whether the list order is also the firing order is Unknown |
 
 Ordnance cfgs hold only `[Unit] ClassName`, `UnitType` (500/501), `MaxSpeed=0`.
 
@@ -286,7 +286,7 @@ gadgets, `[Dial<n>]` (`Name`, `Type`, `Dial`/`CrtVal`/`NewVal` hex ids, `DialVal
 - OAE/GWX `Locations.cfg` have 740 / 747 locations vs 209 (stock), many with `ShowOnMap`/`LocationName`.
 
 ## Open questions
-- Exact semantics of `[Loadout N] Type`, `[Salvo]` entries, `UnitType` codes 9-16 and 100-105 beyond class-name hints, `CargoType`.
+- Exact semantics of `[Loadout N] Type`, whether the order within a `[Salvo]` list is the firing order, `UnitType` codes 9-16 and 100-105 beyond class-name hints, `CargoType`.
 - Whether the engine matches section/key names case-insensitively (assumed; data never conflicts).
 - `Zones.cfg` zone names are not found as plain strings in the unit binaries; how zones attach to units (by `.zon`/`.val` index?) is for the zon/val notes.
 - Meaning of the `Basic.cfg` id ranges 1260-1305 (look like string-table ids in `*_menu.txt`: to verify against `txt.md`).

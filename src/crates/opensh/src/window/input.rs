@@ -179,6 +179,10 @@ impl Game {
                     return GameSignal::None;
                 }
                 crate::keymap::Resolved::Drop => return GameSignal::None,
+                crate::keymap::Resolved::Report(ask) => {
+                    self.game_op(crate::game_hud::GameOp::EngineerReport(ask));
+                    return GameSignal::None;
+                }
             };
         let saved = (self.input.shift, self.input.ctrl);
         (self.input.shift, self.input.ctrl) = (shift, ctrl);

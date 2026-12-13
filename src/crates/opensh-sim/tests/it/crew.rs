@@ -199,6 +199,26 @@ fn efficiency_states() {
     assert_eq!(EfficiencyLevel::None.factor(), 0.0);
 }
 
+/// GWX's Knight's Cross: a holder raises his compartment's effect sum (largest boost only).
+#[test]
+fn decorated_man_raises_his_compartment() {
+    let r = rules();
+    let at = Compartment::RadioRoom.id() as i64;
+    let decorated = |boost: f64| {
+        let mut m = man(&r, 0, None, at);
+        m.member.compartment_boost = boost;
+        m
+    };
+    let radio = |men: Vec<RosterEntry>| {
+        Crew::new(r.clone(), BoatLayout::full(1), men).status(Compartment::RadioRoom)
+    };
+    // 1 man (Minimal) and a holder at 0.5: 2 × 1.5 = 3 (High).
+    let s = radio(vec![man(&r, 0, None, at), decorated(0.5)]);
+    assert_eq!((s.effect, s.level), (3.0, EfficiencyLevel::High));
+    let s = radio(vec![decorated(0.25), decorated(0.5)]);
+    assert_eq!(s.effect, 3.0);
+}
+
 #[test]
 fn efficiency_for_systems() {
     let w = world();

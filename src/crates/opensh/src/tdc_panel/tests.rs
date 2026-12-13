@@ -37,7 +37,54 @@ fn view() -> TdcView {
             range_ok: true,
         }),
         torpedo_speed: Some(20.0),
+        salvo_presets: {
+            use opensh_sim::weapons::SalvoPreset;
+            let mut p = [SalvoPreset::default(); opensh_sim::tdc::SALVO_PRESETS];
+            p[0] = SalvoPreset::new(&[0, 2, 1, 3]);
+            p[1] = SalvoPreset::new(&[0, 3]);
+            p
+        },
     }
+}
+
+#[test]
+fn the_salvo_knob_sets_a_preset_and_salvo_mode() {
+    let snap = snapshot(Some(view()));
+    let ctx = AttackContext {
+        snap: &snap,
+        view_bearing: 0.0,
+        pick: TargetPick::Crosshair(None),
+    };
+    let mut fire = FireControl::default();
+    let mut ui = AttackUi::default();
+    // The switch: the simulation picks the first preset when no salvo tubes are set.
+    let out = ui.apply(AttackAction::Salvo(true), &ctx, &mut fire);
+    assert_eq!(out.commands, [Command::Tdc(TdcCommand::Salvo(true))]);
+    // The knob's second position: tubes I and IV.
+    let out = ui.apply(AttackAction::SalvoPreset(2), &ctx, &mut fire);
+    assert_eq!(
+        out.commands,
+        [
+            Command::Tdc(TdcCommand::SalvoTubes(0b1001)),
+            Command::Tdc(TdcCommand::Salvo(true)),
+        ]
+    );
+    // No preset there (or position 0): nothing.
+    assert!(
+        ui.apply(AttackAction::SalvoPreset(3), &ctx, &mut fire)
+            .commands
+            .is_empty()
+    );
+    assert!(
+        ui.apply(AttackAction::SalvoPreset(0), &ctx, &mut fire)
+            .commands
+            .is_empty()
+    );
+    let mut v = view();
+    v.tdc.salvo_tubes = 0b1001;
+    assert_eq!(v.salvo_preset(), Some(2));
+    v.tdc.salvo_tubes = 0b0110;
+    assert_eq!(v.salvo_preset(), None);
 }
 
 #[test]

@@ -100,8 +100,8 @@ lines count the breathing cartridges (bottles), which OpenSH's packs reserve is.
   oxygen up to 160 kg/cm². Its range table (`gwx/kc-manual`, km at 12 kn in a 4 m/s wind):
   stock VIIC 12 038 km (= the data's 6 500 nm), GWX 15 000 km (8 099 nm) "+25 %"; our GWX
   data has 9 713 nm (+49 %). The data wins.
-- U-tanker top-up in both packs: fuel to 30 % of capacity, every 2 weeks at most (not
-  modelled).
+- U-tanker top-up in both packs: fuel to 30 % of capacity, every 2 weeks at most
+  (modelled: `documentation/campaign/living-world.md`, "Resupply").
 
 ## Findings
 - Only one speed per boat is in the data, so the fuel law's speed exponent comes from

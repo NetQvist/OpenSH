@@ -107,32 +107,50 @@ impl Game {
         order: &str,
     ) {
         use crate::campaign::career::PatrolRequest as R;
-        if request == R::ContactReport {
-            // The radio page's line, and the board's request on a career patrol.
-            self.apply_pages(vec![opensh_ui::hud::PageCommand::SendContactReport]);
-            return;
+        // The radio page's buttons (its line, and the board's request on a career patrol).
+        match request {
+            R::ContactReport => {
+                self.apply_pages(vec![opensh_ui::hud::PageCommand::SendContactReport]);
+                return;
+            }
+            R::StatusReport => {
+                self.apply_pages(vec![opensh_ui::hud::PageCommand::SendStatusReport]);
+                return;
+            }
+            _ => {}
         }
-        // Stock's "Report contacts" button (2905) is the radio man's contact report; the packs
-        // relabel it "Abandon" and offer the abandon-ship request instead.
-        if request == R::AbandonShip
+        // Stock's "Report contacts" button (2905) names the nearest radio contact heard; the
+        // packs relabel it "Abandon" and offer the abandon-ship request instead.
+        let request = if request == R::AbandonShip
             && order.eq_ignore_ascii_case("report contacts")
             && !self
                 .board
                 .as_ref()
                 .is_some_and(|b| b.switches().abandon_ship)
         {
-            self.apply_pages(vec![opensh_ui::hud::PageCommand::SendContactReport]);
-            return;
-        }
+            R::NearestContact
+        } else {
+            request
+        };
         let offered = self.board.as_ref().is_some_and(|b| {
             let s = b.switches();
             match request {
                 R::NewGrid => s.grid_change,
                 R::AbandonShip => s.abandon_ship,
                 R::EndAtPort => b.port().is_some(),
-                R::ContactReport => true,
+                R::ContactReport | R::StatusReport | R::NearestContact => true,
             }
         });
+        // No career patrol: no radio contact can have been heard (stock's 4810).
+        if request == R::NearestContact
+            && !offered
+            && let Some(snap) = self.link.latest()
+        {
+            self.log
+                .push(snap.tick, "No radio messages received!".into());
+            self.hud.dirty = true;
+            return;
+        }
         match self.board.as_ref() {
             Some(b) if offered => b.request(request),
             _ => self.unavailable(order),

@@ -3,7 +3,8 @@
 //! grades: a new tonnage category of the patrol at 20 000, 40 000, 60 000, 80 000 and
 //! 100 000 t; a single sinking over 15 000, 10 000 or 2 000 t; a neutral or friendly ship
 //! sunk). Stock has none of these lines and gets no replies ([`super::requests::CareerSwitches`]).
-//! When they come is ours: as the sinking is counted, the category line first.
+//! When they come is ours: as the sinking is counted, the category line first. A status
+//! report is answered by the patrol's whole tonnage ([`status_reply`]).
 
 use std::ops::Range;
 
@@ -60,10 +61,50 @@ pub fn replies(
     out.into_iter().map(|l| format!("BdU: {l}")).collect()
 }
 
+/// The packs' "occasional communications" (4851–4858): headquarters' plain
+/// acknowledgements (*data*: the block's comment).
+pub const ACKNOWLEDGEMENTS: std::ops::RangeInclusive<u32> = 4851..=4858;
+
+/// Headquarters' reply to a status report of a patrol that has sunk `tonnage` so far (the
+/// register's OAE description: graded by the tonnage of the whole patrol): the line of the
+/// patrol's tonnage category (4838–4842), below the first category a rolled
+/// acknowledgement (4851–4858; which lines answer a small tonnage is *ours*). `None`
+/// where the set has none of the lines (stock).
+pub fn status_reply(texts: &WorldTexts, seed: u64, n: u64, tonnage: f64) -> Option<String> {
+    let cat = category(tonnage);
+    let line = if cat > 0 {
+        texts.get(TONNAGE_LINES.start + cat as u32 - 1)
+    } else {
+        Some(roll_line(texts, ACKNOWLEDGEMENTS, seed, n, "")).filter(|l| !l.is_empty())
+    }?;
+    Some(format!("BdU: {line}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use opensh_formats::menu::StringTable;
+
+    #[test]
+    fn status_reply_grades_the_patrol() {
+        let t = WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4838=Good results.\t; 20000- 40000t\r\n4840=Distinction.\r\n\
+              4851=Message received.\r\n",
+        ));
+        assert_eq!(
+            status_reply(&t, 1, 0, 25_000.0).as_deref(),
+            Some("BdU: Good results.")
+        );
+        assert_eq!(
+            status_reply(&t, 1, 0, 65_000.0).as_deref(),
+            Some("BdU: Distinction.")
+        );
+        assert_eq!(
+            status_reply(&t, 1, 0, 0.0).as_deref(),
+            Some("BdU: Message received.")
+        );
+        assert!(status_reply(&WorldTexts::default(), 1, 0, 50_000.0).is_none());
+    }
 
     #[test]
     fn replies_follow_the_grades() {

@@ -25,7 +25,8 @@ file next to the settings file. From the data set:
   (`opensh_app::profile::GlobalTuning`, the OAE data), else `[SENSORS] DisturbanceTime`;
   `[SENSORS] HydrophoneDeafOnSnorkel`; `[REPAIR] EquipmentFactor`, `RealisticFactor`;
   `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadWind`/`StormReloadDepth`;
-  `[COMPRESSION RULES] FogChange`; `[CREW] IdleEnginesRest`, `FatigueImmune`. The game's own
+  `[COMPRESSION RULES] FogChange`; `[CREW] IdleEnginesRest`, `FatigueImmune`,
+  `FatigueImmuneQualified`. The game's own
   compression rules (`CompressionLimits`: `[COMPRESSION RULES]` radio, minimum key, dialog,
   fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,
   `[REPORTS]`, set at data opening) come from the same files

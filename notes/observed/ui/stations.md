@@ -174,6 +174,25 @@ whole frame; **no grid**.
 - Boat state: 5 Kts, 0 Port, 8 m.
 - Compared with the manual: the dial set **confirms** (bearing, range in hm, angle on bow, speed with an inset torpedo-speed scale, depth 0–25, pistol I/M, speed S/M/F, spread angle, tube selection knob, gyro angle as **two dials**, FIRE button, tube lamps). **New:** a red "firing solution" and a green time-stamped line; tube type list note; **three** tube lamps for this boat (manual screenshot had five); the map has no visible grid or unit symbols (no contacts in view). **Not observed:** zoom/map-helper buttons (hidden strip), salvo switch details.
 
+### Salvo and single on the TDC page (2026-12-13)
+Observed by an agent playing the original stock game (2026-12-13), from the owner's two
+screenshots of the TDC page (Type VIIC, five tubes; switch at T, then at S):
+- **Single (T):** knob plate label **TUBE SELECTION**; the face's marks are I (bottom), II
+  (lower left), III (left), IV (upper left), V (top), nothing on the right half; handle down
+  at I. Of the five FIRE-panel lamps only I wears the white ring; all five lamps are grey.
+  The mission carries no torpedoes (the owner, 2026-12-13), so grey is the lamp of an
+  empty tube.
+- **Salvo (S):** label **TUBES SELECTION**; the face lists combinations at the same places,
+  going clockwise from the bottom: "I, III, II, IV" (bottom), "I, II, IV", "I, III, IV",
+  "I, IV" (upper left), "II, III" (top), "I, III" (upper right), "II, IV" (right), nothing
+  at the lower right; handle down at "I, III, II, IV". Lamps I–IV wear the white ring, V not.
+  These are the VIIC's `[Salvo]` rows 1–7 in key order, each written as listed (`1=1,3,2,4`
+  → "I, III, II, IV"); the dial's angles (`DialVal=-202.5,158.5` over `RealVal=0.5,8.5`)
+  put position 1 at the bottom, 5 at the top, 8 at the lower right.
+- **Attack map:** single: one green solution track from the boat with a run-time mark
+  (00:30); salvo (spread dial at 5): four tracks fanning out from the boat along the same
+  bearing.
+
 ## Crew and damage management (19:25:26)
 Title label CREW/DAMAGE MANAGEMENT. Background: pale blue-grey blueprint-style drawing of a boat
 (texture) filling the frame.

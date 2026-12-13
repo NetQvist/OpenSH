@@ -31,7 +31,7 @@ use crate::command::{Command, Order};
 use crate::event::SimEvent;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
-use crate::weapons::{self, PatternSettings, Shot, run::wrap_angle};
+use crate::weapons::{self, PatternSettings, SalvoPreset, Shot, run::wrap_angle};
 
 pub use solve::{Launch, Solution, Track};
 
@@ -47,6 +47,10 @@ pub const MAX_SPREAD: f64 = 20.0 * PI / 180.0;
 /// HISTORICAL: seconds between the torpedoes of a salvo: 2.5 s, local firing on the captured
 /// VIIC (`notes/history/torpedoes.md` [R]; the data and the manual give none). To be measured.
 pub const SALVO_INTERVAL: f64 = 2.5;
+
+/// Salvo presets the TDC shows: the salvo knob's eight positions (`Dials.cfg`
+/// `DIAL_TUBES_SALVO_SEL`, `RealVal=0.5,8.5`); no boat of the data has more `[Salvo]` rows.
+pub const SALVO_PRESETS: usize = 8;
 
 pub use crate::weapons::Pistol;
 
@@ -95,7 +99,8 @@ pub enum TdcCommand {
     Pistol(Pistol),
     /// Selected tube for single shots.
     Tube(u8),
-    /// Salvo (true) or single shot.
+    /// Salvo (true) or single shot. Salvo on with no salvo tubes set picks the boat's first
+    /// salvo preset (none: the single-shot tube).
     Salvo(bool),
     /// Tubes of a salvo, as a bit mask (bit n = tube n).
     SalvoTubes(u16),
@@ -229,6 +234,28 @@ pub struct TdcView {
     pub solution: Option<Solution>,
     /// Speed of the selected tube's torpedo at the speed setting (m/s), if loaded.
     pub torpedo_speed: Option<f64>,
+    /// The boat's salvo presets in knob order (empty = no preset there).
+    pub salvo_presets: [SalvoPreset; SALVO_PRESETS],
+}
+
+impl TdcView {
+    /// The salvo knob's position (1-based) of the salvo tubes, if they are a preset.
+    pub fn salvo_preset(&self) -> Option<u8> {
+        let mask = self.tdc.salvo_tubes;
+        (mask != 0)
+            .then(|| self.salvo_presets.iter().position(|p| p.mask() == mask))
+            .flatten()
+            .map(|i| i as u8 + 1)
+    }
+}
+
+/// A boat's salvo presets in the TDC's fixed table (the first [`SALVO_PRESETS`]).
+fn presets_of(salvos: &[SalvoPreset]) -> [SalvoPreset; SALVO_PRESETS] {
+    let mut out = [SalvoPreset::default(); SALVO_PRESETS];
+    for (slot, p) in out.iter_mut().zip(salvos) {
+        *slot = *p;
+    }
+    out
 }
 
 /// TDC table: one row per unit (submarines only).
@@ -308,6 +335,7 @@ pub fn view(state: &SimState, unit: UnitId) -> Option<TdcView> {
         aob: tdc.aob(),
         solution: launch.and_then(|l| tdc.solve(&state.bodies[unit.index()], &l)),
         torpedo_speed: launch.map(|l| l.speed),
+        salvo_presets: presets_of(state.weapons.salvos(unit)),
     })
 }
 
@@ -354,6 +382,8 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         }
         _ => None,
     };
+    // Salvo on with no tubes chosen: the boat's first preset (the knob's first position).
+    let first_preset = state.weapons.salvos(unit).first().map(SalvoPreset::mask);
     let Some(Some(tdc)) = state.tdc.rows.get_mut(unit.index()) else {
         return;
     };
@@ -395,7 +425,12 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         TdcCommand::SpeedSetting(s) => tdc.speed_setting = s,
         TdcCommand::Pistol(p) => tdc.pistol = p,
         TdcCommand::Tube(t) => tdc.tube = t,
-        TdcCommand::Salvo(on) => tdc.salvo = on,
+        TdcCommand::Salvo(on) => {
+            tdc.salvo = on;
+            if on && tdc.salvo_tubes == 0 {
+                tdc.salvo_tubes = first_preset.unwrap_or(1 << tdc.tube.min(15));
+            }
+        }
         TdcCommand::SalvoTubes(mask) => tdc.salvo_tubes = mask,
         TdcCommand::Spread(s) if finite(s) => tdc.spread = s.clamp(0.0, MAX_SPREAD),
         TdcCommand::StraightRun(r) => {

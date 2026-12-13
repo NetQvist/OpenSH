@@ -47,6 +47,7 @@ impl Launcher {
             slots,
             auto_loading: true,
             in_port: false,
+            salvos: fit.salvos.clone(),
         }
     }
 

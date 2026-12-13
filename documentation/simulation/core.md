@@ -18,7 +18,7 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → ramming → dive deferral for gun crews on deck (`guns::defer_dives`) → orders applied → physics → sea floor (`seabed`) → collisions → hazards (mines, nets, survivors: `hazards`) → aircraft (`air`) → weapons → guns → land defences (`land`) → ASW (depth charges, aircraft stores in the water) → damage → sensors → TDC → crew → mission script (`mission::script`), then attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
 | Realism | `SimState::realism` (`realism::Realism`, the 17 switches of `GameplaySettings.cfg`; default and mission default = the data's `[Normal]` preset: limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes; stock 29 %, OAE 32 %, GWX 36 %). Set with `SimState::set_realism`: the TDC takes manual targeting, physics limited batteries (off: no drain); the rest (map contact updates, cameras, noise meter, officer assist) is for the game, shown as `PlayerView::realism`. `RealismSettings::load` gives the four presets and the percentage weights. |
-| Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`. `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`, `answered_telegraph` (`PhysicsState::answered`: the answering needle) and `ordered_rudder` (`PhysicsState::ordered_rudder`); per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
+| Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`, `shaft_rpm` (`snapshot::shaft_rpm`: signed shaft revolutions, engine throttle × the driving plant's rated `eng_rpm`, or flank knots × 28 / 8 without one, *our choice*; for the propellers). `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`, `answered_telegraph` (`PhysicsState::answered`: the answering needle) and `ordered_rudder` (`PhysicsState::ordered_rudder`); per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
 | Randomness | Only from `SimState::seed`, mixed with tick and unit id (no global RNG, no call-order dependence). |
 | Units | SI inside the simulation (m, s, kg, rad, m/s). Knots, feet, degrees only at the data and UI edges. |
 
@@ -60,13 +60,15 @@ Contacts gained and lost over the run are unchanged in every set (stock 1837/288
   a convoy's members on station, the AI's evasions and runners, the alarm's ships and
   alerts, avoidance's hulls and neighbours, collision shapes and last tick's contacts, the
   tick's explosions and hits, the escorts' fixes, alarms, pattern launches, charges going
-  off and radar echoes, the aircraft's radar echoes, the radar intercepts) live in
+  off and radar echoes, the aircraft's radar echoes, the radar intercepts, the men
+  collapsing from foul air) live in
   reusable buffers on the state (`SimState::scratch`, not saved) instead of new `Vec`s
   each tick; gun target choice filters lazily (no lists, no boxed closures); a torpedo
   borrows its class parameters; radar sets are shared (`Arc`; a `RadarSet`'s name is an
   `Arc<str>`, so cloning a set or an aircraft view allocates nothing), warning receivers'
   bands and snorkel use are resolved when the set is fitted; an escort keeps only its
-  sonar's lowest elevation, not a copy of the set; a ship looking for torpedo wakes takes
+  sonar's lowest elevation, not a copy of the set; supplies copy the few class values they
+  need (`supplies::Plant`) instead of cloning the boat's parameters; a ship looking for torpedo wakes takes
   the nearest threat without building the list; the player's boat is cached
   (`SimState::player`: kept by `spawn`, refreshed at each tick's start and after a
   restore); the convoys' reactions and the AI alarm read only the tick's own events
@@ -76,7 +78,7 @@ Contacts gained and lost over the run are unchanged in every set (stock 1837/288
   Counted with a counting allocator with the boat surfaced, firing torpedoes and guns:
   the stock convoy single mission (51 units) 50.5 → 15.3 allocations per tick, the academy
   convoy attack (18 units) 27.2 → 13.5, the night attack multiplayer mission (33 units,
-  escort-heavy) 106.6 → 80.2. What remains is in damage upkeep and flooding, supplies, crew,
+  escort-heavy) 106.6 → 80.2. What remains is in damage upkeep and flooding, crew,
   fire, physics and the convoy guide.
 
 ## Who moves what

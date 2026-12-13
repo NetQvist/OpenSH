@@ -123,6 +123,32 @@ dials name sounds from the sound table (`Menu.TDC.Speed_S/M/F`).
   `Dials.cfg` grows 8.5 KB (stock) -> 35 KB (OAE) / 31 KB (GWX) (more dials), `flotillas.cfg`
   1.7 KB -> 2.3 KB (more home ports).
 
+### The packs' map tools (layout and pictures)
+Inspected the menu layout (`Menu/menu_1024_768.ini`, one file per set) and the tool pictures
+in OAE (`Gui/OKAMapTools`) and GWX (`Gui/charts_and_tools`); stock has none of these.
+- Sheets: single `Drag=true` pictures (type 1031) on the map pages and other station
+  pages. Several OAE sheets share one item id
+  (`0x31000006` four times, `0x26030004` three times). Confirmed.
+- Tools: an invisible `Drag=true` handle (type 1031, no material) carrying `Drag=true`
+  static parts (type 1030): OAE protractor (handle 100×20 over the wooden bar of the
+  388×388 disc `Kompass3`), nomograph (handle 128×17 at the foot of a 128×737 picture) and
+  the region templates; GWX protractor and nomograph with a wooden handle picture
+  (`gwx_wood`). OAE's comments say the parts were made static "to be able to draw over
+  it". Likely: the handle is the grip and the parts let the map tools through.
+- No turning or sliding part exists in either layout: the protractors (`Kompass.tga`
+  256×256 on GWX's attack map and OAE's, `Kompass2/3` 388×388) are one picture each, a
+  degree ring (0 at the top, clockwise) round an inner reversed ring and a cross. Confirmed.
+- The nomograph picture (OAE and GWX alike): three vertical logarithmic scales, knots
+  0.5–30 (x 15), km 0.05–200 (x 50), minutes 0.5–200 (x 86). Measured from the tick
+  marks: knots and minutes 1 at y 103 and 261 px per decade; km 1 at y 300 and 130.5 px
+  per decade, so a straight line from speed to time crosses the distance
+  (speed × time × 1.852 / 60). Confirmed (every major tick within 2 px).
+- GWX's attack map keeps only the Help button: its zoom buttons (and the navigation map's)
+  are emptied sections without a position. Confirmed.
+- The optics' notepad group (`Accept/Reject`, the Ship/Range/Angle on bow/Speed rows) has
+  the same items in GWX as in stock, without the `Bkgr notepad` picture; GWX's accept and
+  reject pictures come from its own optics sheet. Likely (the rows compared by name).
+
 ## Strings and help
 Counts of `<id>=<text>` lines: stock en 2 001 / de 2 001 (ids up to 4 975), OAE en 2 138 (up to
 4 999), GWX en 2 172 / de 2 171 / fr 2 164 (up to 5 019). Help files `<lang>_help.txt`: stock

@@ -104,9 +104,7 @@ impl Career {
             if q == Qualification::Radio {
                 return Err(CrewRefusal::RadioOfficer);
             }
-            // Sub-lieutenant 1, lieutenant jr 2, lieutenant sr 3 (the rosters' counts).
-            let max = usize::from(m.grade.saturating_sub(5)).clamp(1, 3);
-            if m.qualifications.len() >= max {
+            if m.qualifications.len() >= m.max_qualifications() {
                 return Err(CrewRefusal::MaxQualifications);
             }
         }

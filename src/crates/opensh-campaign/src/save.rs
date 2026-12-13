@@ -66,6 +66,7 @@ pub fn end_name(end: Option<&CareerEnd>) -> &'static str {
         Some(CareerEnd::Dismissed) => "dismissed",
         Some(CareerEnd::BoatLost) => "boat lost",
         Some(CareerEnd::Captured) => "captured",
+        Some(CareerEnd::Rescued) => "rescued",
     }
 }
 
@@ -620,6 +621,7 @@ pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
             "dismissed" => Some(CareerEnd::Dismissed),
             "boat lost" => Some(CareerEnd::BoatLost),
             "captured" => Some(CareerEnd::Captured),
+            "rescued" => Some(CareerEnd::Rescued),
             _ => None,
         },
     })

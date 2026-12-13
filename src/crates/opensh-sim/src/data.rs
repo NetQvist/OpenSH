@@ -563,9 +563,6 @@ fn submarine_params(
                 *slot = x;
             }
         }
-        if let Some(x) = engine.get_f64("BackEmergency") {
-            ship.telegraph.back_emergency = x;
-        }
     }
     let sub = |path: &str| tree.and_then(|t| tree_f(t, path));
     let ship_f = |path: &str| ship_tree.and_then(|s| s.f(path));
@@ -675,9 +672,9 @@ mod tests {
         assert_eq!(p.depths.crash, 70.0);
         assert_eq!(p.depths.surface, 5.8);
         assert_eq!(p.depths.max, 300.0);
-        assert_eq!(p.ship.telegraph.fractions[4], 0.2);
-        assert_eq!(p.ship.telegraph.fractions[0], -0.5);
-        assert_eq!(p.ship.telegraph.fractions[8], 1.0);
+        assert_eq!(p.ship.telegraph.fractions[5], 0.2);
+        assert_eq!(p.ship.telegraph.fractions[1], -0.5);
+        assert_eq!(p.ship.telegraph.fractions[9], 1.0);
         assert!(p.ship.mass > 0.0 && p.submerged_mass > p.ship.mass);
     }
 

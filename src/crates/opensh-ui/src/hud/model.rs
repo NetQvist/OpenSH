@@ -113,6 +113,8 @@ impl Station {
 /// Engine telegraph positions (the simulation's `EngineOrder` steps).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Telegraph {
+    /// Emergency astern.
+    EmergencyAstern,
     /// Full astern.
     FullAstern,
     /// Half astern.
@@ -135,7 +137,8 @@ pub enum Telegraph {
 
 impl Telegraph {
     /// Astern to ahead.
-    pub const ALL: [Telegraph; 9] = [
+    pub const ALL: [Telegraph; 10] = [
+        Telegraph::EmergencyAstern,
         Telegraph::FullAstern,
         Telegraph::HalfAstern,
         Telegraph::SlowAstern,
@@ -238,6 +241,12 @@ pub struct TdcModel {
     pub magnetic: bool,
     /// Salvo (false = single shot).
     pub salvo: bool,
+    /// The salvo's tubes (bit n = tube n), lit on the lamp board in salvo mode.
+    pub salvo_tubes: u16,
+    /// The salvo knob's position (1-based boat preset) of the salvo tubes, if a preset.
+    pub salvo_preset: Option<u8>,
+    /// The salvo knob's face, one label per position ("I, III, II, IV"; empty: none).
+    pub salvo_labels: Vec<String>,
     /// Spread angle of a salvo (degrees, 0..20).
     pub spread: f32,
     /// Dead-reckon the target data (`Autoupdate` switch).
@@ -518,6 +527,10 @@ pub struct HudModel {
     /// Visibility in metres for the mods' visibility report (`Fog_*` levels in the stealth
     /// meter's place); `None` shows "no fog".
     pub visibility: Option<f32>,
+    /// Wind speed (m/s) for the visibility report's high-winds level; `None`: calm.
+    pub wind_speed: Option<f32>,
+    /// The visibility report is hidden (GWX's, below about periscope depth).
+    pub visibility_hidden: bool,
     /// Held contacts (for the game's own markers; not shown by the layout).
     pub contacts: usize,
     /// Torpedo tubes, bow tubes first.
@@ -613,6 +626,8 @@ impl Default for HudModel {
             noise: 0.0,
             noise_meter_hidden: false,
             visibility: None,
+            wind_speed: None,
+            visibility_hidden: false,
             contacts: 0,
             tubes: Vec::new(),
             selected_tube: 0,
@@ -717,6 +732,8 @@ pub enum TdcSetting {
     Magnetic(bool),
     /// Salvo (false = single shot).
     Salvo(bool),
+    /// The salvo knob: the boat's salvo preset at this position (1-based).
+    SalvoPreset(u8),
     /// Tube for single shots (0-based).
     Tube(u8),
     /// Spread angle (degrees).

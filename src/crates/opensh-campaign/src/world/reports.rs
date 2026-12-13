@@ -193,6 +193,53 @@ impl ContactReport {
     }
 }
 
+/// The nearest radio contact still standing at `t` among the reports `heard` (stock's
+/// "Report contacts", menu string 2905): a report stands for the data's decay time of its
+/// kind (headquarters' the important contacts', a boat's the opportunity contacts';
+/// [`RadioContacts`]). Returns the true bearing from `boat` (degrees, 0 north, clockwise)
+/// and the range (km) to the reported position (*ours*: the position as reported, not
+/// moved on by its course and speed).
+pub fn nearest_radio_contact(
+    heard: &[ContactReport],
+    t: CampaignTime,
+    boat: WorldPos,
+    contacts: &RadioContacts,
+) -> Option<(f64, f64)> {
+    heard
+        .iter()
+        .filter(|r| {
+            let decay = match r.reporter {
+                Reporter::Headquarters => contacts.important_decay_min,
+                Reporter::Boat(_) => contacts.opportunity_decay_min,
+            };
+            let age = (t.0 - r.at.0) as f64;
+            (0.0..=decay).contains(&age)
+        })
+        .map(|r| {
+            let d = r.position.0 - boat.0;
+            (d.x, d.z, d.x.hypot(d.z))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        // East is +x, south +z: north is -z.
+        .map(|(dx, dz, d)| (dx.atan2(-dz).to_degrees().rem_euclid(360.0), d / 1000.0))
+}
+
+/// The radio man's answer to "Report contacts": the data's "Nearest radio contact at
+/// bearing …, range … Km!" (4809) or "No radio messages received!" (4810), stock's lines;
+/// `None` where the set has no such line (the packs reuse 4809 for abandoning ship).
+pub fn nearest_contact_line(texts: &WorldTexts, nearest: Option<(f64, f64)>) -> Option<String> {
+    let format = texts
+        .get(text_ids::NEAREST_CONTACT)
+        .filter(|f| f.contains('%'))?;
+    match nearest {
+        Some((bearing, km)) => Some(fill(
+            &format,
+            &[format!("{bearing:03.0}"), format!("{km:.1}")],
+        )),
+        None => Some(texts.or(text_ids::NO_RADIO_CONTACT, "No radio messages received!")),
+    }
+}
+
 /// A friendly U-boat of the layers near the player.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FriendlyBoat {
@@ -458,5 +505,48 @@ pub(crate) mod tests {
         // An Allied player hears nothing of an Allied convoy.
         let mut r = ContactReports::new(1);
         assert!(r.update(&c, t, boat, 1).reports.is_empty());
+    }
+
+    #[test]
+    fn the_nearest_standing_radio_contact() {
+        use opensh_formats::menu::StringTable;
+        let t0 = CampaignTime::parse("1941-03-01T00:00").unwrap();
+        let report = |x: f64, z: f64, minutes: i64, reporter: Reporter| ContactReport {
+            at: CampaignTime(t0.0 + minutes),
+            position: WorldPos::new(x, 0.0, z),
+            reporter,
+            ..ContactReport::default()
+        };
+        let heard = vec![
+            // 10 km north, by headquarters, still standing.
+            report(0.0, -10_000.0, 0, Reporter::Headquarters),
+            // 5 km east, by a boat, gone after the opportunity decay (540 min).
+            report(5_000.0, 0.0, 0, Reporter::Boat("U-1".into())),
+            // 30 km east, just heard.
+            report(30_000.0, 0.0, 590, Reporter::Headquarters),
+        ];
+        let now = CampaignTime(t0.0 + 600);
+        let rc = RadioContacts::default();
+        let (bearing, km) = nearest_radio_contact(&heard, now, WorldPos::ORIGIN, &rc).unwrap();
+        assert!(bearing.abs() < 1e-6 && (km - 10.0).abs() < 1e-9);
+        let early = CampaignTime(t0.0 + 10);
+        let (b, km) = nearest_radio_contact(&heard, early, WorldPos::ORIGIN, &rc).unwrap();
+        assert!((b - 90.0).abs() < 1e-6 && (km - 5.0).abs() < 1e-9);
+        let stock = WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4809=Nearest radio contact at bearing %03.0f, range %.1f Km!\r\n\
+              4810=No radio messages received!\r\n",
+        ));
+        assert_eq!(
+            nearest_contact_line(&stock, Some((5.0, 12.34))).as_deref(),
+            Some("Nearest radio contact at bearing 005, range 12.3 Km!")
+        );
+        assert_eq!(
+            nearest_contact_line(&stock, None).as_deref(),
+            Some("No radio messages received!")
+        );
+        let pack = WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4809=Prepare to abandon U-boat!\r\n",
+        ));
+        assert!(nearest_contact_line(&pack, None).is_none());
     }
 }

@@ -16,7 +16,7 @@ use opensh_sim::crew::data::{BoatLayout, CrewRules};
 use opensh_sim::sensors::acoustic::AcousticSet;
 use opensh_sim::sensors::library::{self, Category, ElectronicsFit, EquipmentTable};
 use opensh_sim::state::ClassParams;
-use opensh_sim::tuning::FatigueImmunity;
+use opensh_sim::tuning::CrewTuning;
 use opensh_sim::weapons::load::SubmarineFit;
 use opensh_sim::{SimState, UnitClass, UnitId};
 use opensh_vfs::Vfs;
@@ -140,13 +140,14 @@ pub fn apply_load(fit: &mut SubmarineFit, classes: &[UnitClass], load: &[(usize,
 
 /// The career's men as the boat's crew: the data's rank rules and the boat type's layout;
 /// every man rested (fatigue at his rank's floor; the owner, 2026-12-13: fatigue resets in
-/// port), the wounded back at work; holders of the German Cross immune to fatigue where the
-/// data set's `immunity` says so.
+/// port), the wounded back at work; holders of the German Cross immune to fatigue and
+/// holders of the Knight's Cross raising their compartment where the data set's `tuning`
+/// says so.
 pub fn career_crew(
     basic: &opensh_formats::ini::Ini,
     class: &str,
     men: &[Crewman],
-    immunity: Option<FatigueImmunity>,
+    tuning: CrewTuning,
 ) -> Crew {
     let rules = CrewRules::from_ini(basic);
     let layout = BoatLayout::for_class(basic, class);
@@ -155,10 +156,14 @@ pub fn career_crew(
         .map(|m| {
             let mut e = m.roster_entry(&rules);
             e.member.health = opensh_sim::crew::Health::Healthy;
-            e.member.fatigue_immune = immunity.is_some_and(|i| {
+            e.member.fatigue_immune = tuning.fatigue_immunity.is_some_and(|i| {
                 m.medals.contains(&Medal::GermanCross)
                     && (!i.officers_only || m.group() == Group::Officer)
+                    && (!i.qualified_only || m.fully_qualified())
             });
+            if m.medals.contains(&Medal::KnightsCross) {
+                e.member.compartment_boost = tuning.knights_cross_boost.unwrap_or(0.0);
+            }
             e
         })
         .collect();
@@ -235,8 +240,7 @@ pub fn equip_player(vfs: &Vfs, data: &CareerData, state: &mut SimState, outfit: 
     );
     if !outfit.men.is_empty() {
         let class = state.class_of(player).name.clone();
-        let immunity = state.tuning.crew.fatigue_immunity;
-        let crew = career_crew(&data.basic, &class, &outfit.men, immunity);
+        let crew = career_crew(&data.basic, &class, &outfit.men, state.tuning.crew);
         state.crew.assign(player, crew);
     }
     let _ = vfs;
@@ -290,6 +294,7 @@ mod tests {
             fore_reload_seconds: 1.0,
             aft_reload_seconds: 1.0,
             transfer_seconds: 1.0,
+            salvos: Vec::new(),
             slots: StoreSlots::default(),
         };
         // 4 T II + 3 T I before; the career bought two type 5 for two T II.

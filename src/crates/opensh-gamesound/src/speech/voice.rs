@@ -31,6 +31,7 @@ impl Report {
                 EngineOrder::SlowAstern => "Back_Slow",
                 EngineOrder::HalfAstern => "Back_Standard",
                 EngineOrder::FullAstern => "Back_Full",
+                EngineOrder::EmergencyAstern => "Back_Emergency",
             })],
             // No phrase for these orders: the plain acknowledgement.
             Self::SetSpeed(_) | Self::Snorkel(_) | Self::SecureSilent | Self::Rudder(0) => {
@@ -220,6 +221,9 @@ impl Report {
             | Self::FuelEmpty
             | Self::OxygenLow(_)
             | Self::OxygenReserve(_)
+            | Self::OxygenPercent(_)
+            | Self::OxygenNormal
+            | Self::OxygenLimit
             | Self::AirLow(_)
             | Self::AirEmpty
             | Self::AirReserve(_) => return None,

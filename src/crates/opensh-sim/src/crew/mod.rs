@@ -234,6 +234,10 @@ pub struct CrewMember {
     pub fatigue_ceiling_cut: f64,
     /// He no longer tires (the packs' decoration rule, `tuning::CrewTuning`).
     pub fatigue_immune: bool,
+    /// While he is alive in a compartment, its effect sum × (1 + this) (GWX's Knight's
+    /// Cross, `tuning::CrewTuning::knights_cross_boost`; 0: none). Several holders in one
+    /// compartment: the largest counts.
+    pub compartment_boost: f64,
 }
 
 impl CrewMember {
@@ -256,6 +260,7 @@ impl CrewMember {
             roster_slot: 0,
             fatigue_ceiling_cut: 0.0,
             fatigue_immune: false,
+            compartment_boost: 0.0,
         }
     }
 

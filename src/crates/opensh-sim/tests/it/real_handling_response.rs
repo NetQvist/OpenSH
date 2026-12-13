@@ -373,7 +373,11 @@ fn real_handling_response_stop_and_astern() {
     d.thrust_exponent = model::SURFACED_THRUST_EXPONENT;
     let mut v = 0.0;
     for _ in 0..(300.0 / DT) as usize {
-        v = d.step(v, p.ship.telegraph.back_emergency, DT);
+        v = d.step(
+            v,
+            p.ship.telegraph.fraction(EngineOrder::EmergencyAstern),
+            DT,
+        );
     }
     let emergency = -v / KNOT;
     t.add("VIIC back emergency (law), kn", 9.0, emergency, 0.7);

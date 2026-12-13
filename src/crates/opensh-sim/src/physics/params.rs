@@ -24,27 +24,25 @@ pub struct HullDims {
 
 /// Speed fraction of the maximum per telegraph position (cfg `[EngineProperties]`).
 ///
-/// The nine [`EngineOrder`]s map to the cfg keys `BackFull`, `BackStandard`, `BackSlow`,
-/// `AllStop`, `AheadSlow`, `AheadOneThird`, `AheadStandard`, `AheadFull`, `AheadFlank`.
-/// The tenth key `BackEmergency` has no order yet (kept in [`Telegraph::back_emergency`]).
+/// The ten [`EngineOrder`]s map to the cfg keys `BackEmergency`, `BackFull`,
+/// `BackStandard`, `BackSlow`, `AllStop`, `AheadSlow`, `AheadOneThird`, `AheadStandard`,
+/// `AheadFull`, `AheadFlank`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Telegraph {
-    /// Fractions in [`EngineOrder`] declaration order (full astern … flank).
-    pub fractions: [f64; 9],
-    /// `BackEmergency` (stock −0.66), not reachable through [`EngineOrder`].
-    pub back_emergency: f64,
+    /// Fractions in [`EngineOrder`] declaration order (emergency astern … flank).
+    pub fractions: [f64; 10],
 }
 
 impl Telegraph {
     /// The stock table, shared by all eight stock boats; also used for surface ships
     /// (their cfgs have no `[EngineProperties]`).
     pub const STOCK: Telegraph = Telegraph {
-        fractions: [-0.53, -0.40, -0.26, 0.0, 0.40, 0.57, 0.80, 0.94, 1.0],
-        back_emergency: -0.66,
+        fractions: [-0.66, -0.53, -0.40, -0.26, 0.0, 0.40, 0.57, 0.80, 0.94, 1.0],
     };
 
     /// The cfg keys in [`EngineOrder`] declaration order.
-    pub const KEYS: [&'static str; 9] = [
+    pub const KEYS: [&'static str; 10] = [
+        "BackEmergency",
         "BackFull",
         "BackStandard",
         "BackSlow",
@@ -71,15 +69,16 @@ impl Default for Telegraph {
 /// Index of an order in [`Telegraph::fractions`].
 pub fn order_index(order: EngineOrder) -> usize {
     match order {
-        EngineOrder::FullAstern => 0,
-        EngineOrder::HalfAstern => 1,
-        EngineOrder::SlowAstern => 2,
-        EngineOrder::Stop => 3,
-        EngineOrder::Slow => 4,
-        EngineOrder::OneThird => 5,
-        EngineOrder::Standard => 6,
-        EngineOrder::Full => 7,
-        EngineOrder::Flank => 8,
+        EngineOrder::EmergencyAstern => 0,
+        EngineOrder::FullAstern => 1,
+        EngineOrder::HalfAstern => 2,
+        EngineOrder::SlowAstern => 3,
+        EngineOrder::Stop => 4,
+        EngineOrder::Slow => 5,
+        EngineOrder::OneThird => 6,
+        EngineOrder::Standard => 7,
+        EngineOrder::Full => 8,
+        EngineOrder::Flank => 9,
     }
 }
 
@@ -324,5 +323,44 @@ impl SubmarineParams {
         self.tower_top
             .filter(|t| t.is_finite() && *t > 0.0)
             .unwrap_or(TOWER_HEIGHT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::{handling::SUBMARINE_ASTERN, model::SpeedDynamics};
+
+    /// All four astern orders have their own step, and emergency astern drives hardest.
+    #[test]
+    fn four_astern_orders_emergency_fastest() {
+        let t = Telegraph::STOCK;
+        let astern = [
+            EngineOrder::SlowAstern,
+            EngineOrder::HalfAstern,
+            EngineOrder::FullAstern,
+            EngineOrder::EmergencyAstern,
+        ];
+        let mut d = SpeedDynamics::new(
+            &Propulsion {
+                max_speed: 17.0 * KNOT,
+                power: 6400.0 * HORSEPOWER,
+                rpm: 0.0,
+            },
+            770_000.0,
+        );
+        d.astern = SUBMARINE_ASTERN;
+        let steady = |o: EngineOrder| {
+            let mut v = 0.0;
+            for _ in 0..20_000 {
+                v = d.step(v, t.fraction(o), 0.05);
+            }
+            v
+        };
+        let speeds = astern.map(steady);
+        for w in speeds.windows(2) {
+            assert!(w[1] < w[0] && w[0] < 0.0, "{speeds:?}");
+        }
+        assert_eq!(t.fraction(EngineOrder::EmergencyAstern), -0.66);
     }
 }

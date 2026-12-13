@@ -35,6 +35,9 @@ impl Report {
             | Self::OxygenLow(_)
             | Self::OxygenOut
             | Self::OxygenReserve(_)
+            | Self::OxygenPercent(_)
+            | Self::OxygenNormal
+            | Self::OxygenLimit
             | Self::AirLow(_)
             | Self::AirEmpty
             | Self::AirReserve(_) => ChiefEngineer,
@@ -247,6 +250,9 @@ impl Report {
             | Self::OxygenLow(..)
             | Self::OxygenOut
             | Self::OxygenReserve(..)
+            | Self::OxygenPercent(..)
+            | Self::OxygenNormal
+            | Self::OxygenLimit
             | Self::AirLow(..)
             | Self::AirEmpty
             | Self::AirReserve(..) => Supplies,

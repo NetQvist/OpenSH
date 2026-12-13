@@ -117,22 +117,31 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   weather here in the data's summary, `simulation/sensors.md` Weather); the chief's report
   dials (stock and OAE `CE Report dials`, a click on the dial carrying string 2819, 2821
   or 2822: `GameOp::EngineerReport`, `EventLog::engineer_report`: fuel with the range, the
-  breathing air, the HP air); the radio man's requests (`GameOp::Request`, "Requests
+  breathing air, the HP air; GWX has no report row: a click on its station pages' gauges,
+  `Fuel gauge` 2819, `CA dial` 2822, `O2 dial` 4989, or their needles asks the same,
+  `layout::bind_supply_gauges`; also OpenSH's keys Ctrl+Shift+F / O / A, `game/controls.md`); the radio man's requests (`GameOp::Request`, "Requests
   from the radio room" below); the weapons officer's target and solution orders
   (`GameOp::OfficerSolution`: lock and send his estimate; refused with a log line under
   the realism switch `NoWeaponOfficerAssist`, string 2356); the others log "Not available
   in OpenSH yet".
-- **Requests from the radio room** (`Game::patrol_request`): "Send contact report" (2906)
-  writes the radio page's line and, on a career patrol, posts
-  `PatrolRequest::ContactReport`; the button the packs label "Abandon U-boat!" / "Abandon
-  the boat!" (2905; stock's "Report contacts", OAE `&Report contacts`, GWX `&Abandon`)
-  posts `AbandonShip`; GWX's `&Request_New_grid` (2919) posts `NewGrid`. Each is posted
-  only where the set's `CareerSwitches` offers it (`campaign/careers.md`, "Requests and
-  outcomes at sea"); elsewhere the button logs "Not available". Stock's "Report contacts" (its set offers no
-  abandon request) sends the same contact report as "Send contact report". OAE has the grid strings
-  but no button or key for the request in its layout or keyboard file. Surrender has no
-  button or key: it is how leaving a mission ends while the enemy has the boat detected
-  (`game/patrols.md`, "Leaving a mission").
+- **Requests from the radio room** (`Game::patrol_request`): the radio man's "Report"
+  menu is what the layouts offer (the "Request" and "Radio" buttons have no menu in any
+  set; the strings 2910–2913, air reconnaissance, air strike, supply, escort to base,
+  are in no layout). "Send contact report" (2906) writes the radio page's line and, on a
+  career patrol, posts `PatrolRequest::ContactReport`; "Send patrol report" (2908) and
+  the radio page's "Send Status Report" (4030) post `StatusReport` (outside a career
+  patrol the page's line only); "Send weather report" (2907) is the radio man's weather
+  report. The 2905 button: stock's "Report contacts" posts `NearestContact`, the radio
+  man naming the nearest radio contact heard ("Nearest radio contact at bearing …, range
+  … Km!", 4809, or "No radio messages received!", 4810; `campaign/careers.md`); the
+  packs label it "Abandon U-boat!" / "Abandon the boat!" (OAE `&Report contacts`, GWX
+  `&Abandon`) and it posts `AbandonShip`. GWX's `&Request_New_grid` (2919) and the fixed
+  key Shift+M (the register's OAE description names it; OAE's layout and keyboard file
+  have neither button nor key) post `NewGrid`. Each is posted only where the set's
+  `CareerSwitches` offers it (`campaign/careers.md`, "Requests and outcomes at sea");
+  elsewhere the button logs "Not available". Surrender has no button or key: it is how
+  leaving a mission ends while the enemy has the boat detected (`game/patrols.md`,
+  "Leaving a mission").
 - **Dock prompt**: docked at a port where a career patrol may end (`BoardReader::
   take_dock_prompt`, once per docking), the game pauses under `Page final` with "Dock at:
   <port>" (string 151): Continue mission (575) back to the game, Return to base (576)
@@ -182,7 +191,10 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   hull integrity and the cutaway by class: Type II/VII/IX/XXI; where the layout has the
   hull-integrity ring, GWX's paper mask item `0x…0406` with a ring cut out over the hull
   text, the text takes the ring's colour: grey from 90 %, yellow from 60 %, red below,
-  mod-pack documentation, the shades *our choice*, `hud::pages::hull_ring_colour`), drawn with
+  mod-pack documentation, the shades *our choice*, `hud::pages::hull_ring_colour`; no
+  realism switch governs it: the pack ties the colours to its launcher's "Hull Integrity %"
+  text setting, Show colouring the ring and Hide keeping it grey, and recommends Show, which
+  OpenSH follows), drawn with
   `Hud::draw_except` only for a boat without a crew model (then OpenSH's crew screen shows
   under it); `GameHud::tick` runs the slide-out panels every frame; the recognition page
   shows the original book (`recognition::load_book`) for the open class of our manual

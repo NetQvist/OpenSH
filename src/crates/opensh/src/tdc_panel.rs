@@ -79,8 +79,12 @@ pub enum AttackAction {
     Fire,
     /// Select a tube (0-based).
     Tube(u8),
-    /// Single shot (false) or salvo (true).
+    /// Single shot (false) or salvo (true): the salvo switch. Salvo on with no salvo tubes
+    /// set takes the boat's first salvo preset (the simulation's `TdcCommand::Salvo`).
     Salvo(bool),
+    /// The salvo knob: the boat's salvo preset at this position (1-based, the unit `.cfg`
+    /// `[Salvo]` rows) becomes the salvo tubes; salvo mode on.
+    SalvoPreset(u8),
     /// Add a tube to the salvo or take it out.
     ToggleSalvoTube(u8),
     /// Salvo tubes as a mask (bit n = tube n); salvo mode on (off for an empty mask).
@@ -549,11 +553,14 @@ impl AttackUi {
                 fire.tube = t;
                 out.commands.push(tdc_cmd(TdcCommand::Tube(t)));
             }
-            AttackAction::Salvo(on) => {
-                out.commands.push(tdc_cmd(TdcCommand::Salvo(on)));
-                if on && tdc.is_some_and(|t| t.tdc.salvo_tubes == 0) {
-                    out.commands
-                        .push(tdc_cmd(TdcCommand::SalvoTubes(1 << fire.tube.min(15))));
+            AttackAction::Salvo(on) => out.commands.push(tdc_cmd(TdcCommand::Salvo(on))),
+            AttackAction::SalvoPreset(n) => {
+                let mask = tdc
+                    .and_then(|t| t.salvo_presets.get(usize::from(n).checked_sub(1)?).copied())
+                    .map_or(0, |p| p.mask());
+                if mask != 0 {
+                    out.commands.push(tdc_cmd(TdcCommand::SalvoTubes(mask)));
+                    out.commands.push(tdc_cmd(TdcCommand::Salvo(true)));
                 }
             }
             AttackAction::ToggleSalvoTube(t) => {

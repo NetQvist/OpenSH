@@ -607,7 +607,8 @@ fn init_row(row: &mut Row, body: &Body, telegraph: &Telegraph, max_speed: f64, k
     row.path = body.pitch;
 }
 
-const ALL_ORDERS: [EngineOrder; 9] = [
+const ALL_ORDERS: [EngineOrder; 10] = [
+    EngineOrder::EmergencyAstern,
     EngineOrder::FullAstern,
     EngineOrder::HalfAstern,
     EngineOrder::SlowAstern,

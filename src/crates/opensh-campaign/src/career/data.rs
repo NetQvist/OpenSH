@@ -104,8 +104,10 @@ impl CareerData {
         self.flotillas.get(f)
     }
 
-    /// The orders of patrol `number` for flotilla `f` leaving at `start` in `boat`;
-    /// `None` when the flotilla has no base or no patrol grid that can be placed.
+    /// The orders of patrol `number` for flotilla `f` leaving at `start` in `boat`; a grid
+    /// the flotilla's pool cannot give is replaced
+    /// ([`crate::flotilla::FlotillaTable::replacement_grid`]); `None` when the flotilla has
+    /// no base or no grid can be placed at all.
     pub fn orders(
         &self,
         f: usize,
@@ -116,7 +118,12 @@ impl CareerData {
     ) -> Option<PatrolOrders> {
         let fl = self.flotilla(f)?;
         let base = fl.base_at(year_month_of(start))?;
-        let grid = fl.patrol_grid(start, number.saturating_sub(1), seed)?;
+        let patrol = number.saturating_sub(1);
+        let grid = fl.patrol_grid(start, patrol, seed).or_else(|| {
+            let g = self.flotillas.replacement_grid(f, start, patrol, seed)?;
+            tracing::info!(grid = %g, "no grid in the flotilla's pool: a replacement");
+            Some(g)
+        })?;
         Some(PatrolOrders {
             number,
             start,
@@ -146,11 +153,45 @@ impl CareerData {
         realism: Vec<bool>,
         seed: u64,
     ) -> Option<Career> {
-        let fl = self.flotilla(f)?;
-        let e = fl.entries.get(entry)?;
+        let e = self.flotilla(f)?.entries.get(entry)?;
         let ym = e.from;
         let (year, month) = (ym.div_euclid(12), ym.rem_euclid(12) as u32 + 1);
         let start = Self::departure(year, month, seed);
+        self.career_at(captain, f, e, start, realism, seed)
+    }
+
+    /// A new career for the captain of `old` from `at` (the packs: the crew of an
+    /// abandoned boat picked up by a U-boat starts a new career from the loss date;
+    /// `requests`): the same flotilla, realism and captain, the flotilla's dated entry in
+    /// effect at `at` (its boat and starting renown), the first patrol leaving the next day
+    /// (*ours*).
+    pub fn new_career_from(&self, old: &Career, at: CampaignTime) -> Option<Career> {
+        let seed = old.seed ^ (at.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let e = self.flotilla(old.flotilla)?.entry_at(year_month_of(at))?;
+        let day = CampaignTime(at.0.div_euclid(MINUTES_PER_DAY) * MINUTES_PER_DAY);
+        let start = CampaignTime(day.0 + MINUTES_PER_DAY + departure_minute(seed, 1));
+        self.career_at(
+            &old.captain,
+            old.flotilla,
+            e,
+            start,
+            old.realism.clone(),
+            seed,
+        )
+    }
+
+    /// A career of flotilla `f` from its dated entry `e`, leaving at `start`.
+    fn career_at(
+        &self,
+        captain: &str,
+        f: usize,
+        e: &crate::flotilla::DateEntry,
+        start: CampaignTime,
+        realism: Vec<bool>,
+        seed: u64,
+    ) -> Option<Career> {
+        let fl = self.flotilla(f)?;
+        let (year, ..) = start.ymd_hm();
         let orders = self.orders(f, 1, start, e.boat, seed)?;
         let crew = self
             .rules

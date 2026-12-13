@@ -7,7 +7,7 @@
 //! data's range at its speed comes out exactly and the range at speed `u` is
 //! `R_ref · (u / u_ref)^(1 − k)`.
 
-use crate::physics::{Endurance, SubmarineParams};
+use crate::physics::{Endurance, Propulsion, SubmarineParams};
 
 /// Exponent of the fuel burn per hour on the speed. *Historical*: the Type VIIC's
 /// 8 500 nm at 10 kt against the data's 6 500 nm at 12 kt gives
@@ -53,7 +53,11 @@ pub fn range_at(e: &Endurance, v: f64) -> Option<f64> {
 /// snorkel: the same share of the motors' flank power, `V_s · (u / V_e) · ∛(P_e / P_d)`
 /// (power ∝ speed³ on both hulls). Without power data, `u`.
 pub fn snorkel_equivalent(p: &SubmarineParams, u: f64) -> f64 {
-    let (d, e) = (&p.ship.propulsion, &p.electric);
+    snorkel_speed(&p.ship.propulsion, &p.electric, u)
+}
+
+/// [`snorkel_equivalent`] from the diesel plant `d` and the motors `e`.
+pub fn snorkel_speed(d: &Propulsion, e: &Propulsion, u: f64) -> f64 {
     if d.power > 0.0 && e.power > 0.0 && d.max_speed > 0.0 && e.max_speed > 0.0 {
         d.max_speed * (u.abs() / e.max_speed) * (e.power / d.power).cbrt()
     } else {

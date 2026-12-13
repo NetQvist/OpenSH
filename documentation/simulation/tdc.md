@@ -46,7 +46,9 @@ catch the target; firing then goes along the bearing.
 **Settings and fire.** Depth dial 0–25 m (default 4 m: the data's default running depth;
 the torpedo runs at ≥ 3 m), speed setting, pistol I/M (see Weapons, "Pistols and
 failures"),
-single tube or salvo (tube bit mask), spread 0–20° *(dial observed in screenshots of the original,
+single tube or salvo (tube bit mask; `Salvo(true)` with no salvo tubes takes the boat's
+first `[Salvo]` preset, else the single tube; `TdcView::salvo_presets` and
+`TdcView::salvo_preset()` give the knob its position), spread 0–20° *(dial observed in screenshots of the original,
 `notes/observed/ui/stations.md`)*, pattern dials (`PatternSettings`: straight run, leg,
 first-turn side, second gyro angle, pattern angle; commands `StraightRun`, `PatternLeg`,
 `PatternStarboard`, `SecondGyro`, `PatternAngle`; see Weapons, "Programmes"). `Fire`

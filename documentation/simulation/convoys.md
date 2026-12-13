@@ -10,7 +10,10 @@ own waypoints, ships only, at least two) is formed by the mission loader
 (`convoy::form(state, ids, leader, date)`): each member's station is its start offset
 from the command unit in that unit's heading frame (metres to starboard and ahead). The
 campaign lays the stations out from the data (`ColumnsNo`, `Spacing`; `documentation/
-campaign/layers.md`, "Formation"). Constants `ConvoyConfig` (all *guesses* unless marked).
+campaign/layers.md`, "Formation"). Stations are never laid out again: a convoy keeps its
+layer's spacing for good (OAE's tuning file sets the spacing the original uses when it
+rearranges a convoy, 1000 m for its fixed 500 m; OpenSH has no such rearrangement, so the
+key has nothing to act on). Constants `ConvoyConfig` (all *guesses* unless marked).
 
 | Step | Rule |
 |------|------|

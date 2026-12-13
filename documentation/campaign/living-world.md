@@ -90,9 +90,10 @@ patrol continues unless, while still docked at a home base or a foreign port
 `PatrolRequest::EndAtPort`: the patrol then ends there as at home (the record names the port;
 the career's base rules give the next orders from the flotilla's base, "Careers"). Supply
 ships and U-tankers cannot end a patrol ("refit and continue, or end it there" is
-said of ports). A port or supply ship: a full refit (`supplies::replenish`, every empty reserve
-place loaded, hull repaired). A U-tanker: 1–4 torpedoes (rolled), a quarter of
-the hull damage repaired (*guess*: "some hull repair"), fuel up to 30 %, refused when the wind is above the boat's deck-work limit (*data*:
+said of ports). A port or supply ship: a full refit (`supplies::refit`: `replenish`, every
+empty reserve place loaded, hull repaired). A U-tanker (`supplies::top_up`): 1–4 torpedoes
+(rolled) into the empty reserve places, a quarter of the hull damage repaired (*guess*:
+"some hull repair"), fuel up to 30 % (never lowered; no HP air or oxygen), refused when the wind is above the boat's deck-work limit (*data*:
 `StormConditions`, as for manning the guns; 10 m/s, *guess*, only for a boat without one;
 4831), within 14 days of the last U-tanker supply (4832), or for Type II and XXI boats (4833); the data's
 "Repairs and refuelling at U-Tanker finished. N Torpedoes loaded." (4830). Stock has no

@@ -13,7 +13,7 @@ without tuning are unchanged.
 |---|---|---|---|
 | `attention` (`AttentionCaps`) | "Attention" | the constants | `[TIME COMPRESSION]` (data `Main.cfg` in the packs) |
 | `attention.fog_change`, `attention.fog_change_near_surface` | "Attention": fog setting in or lifting | none | `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` (OAE 16 near the surface, GWX 16) |
-| `crew` (`CrewTuning`) | crew fatigue ("Crew"): idle engine room as rest space, immunity by the German Cross | off, nobody | `[CREW] IdleEnginesRest` (GWX), `FatigueImmune` (OAE officers, GWX all) |
+| `crew` (`CrewTuning`) | crew fatigue ("Crew"): idle engine room as rest space, immunity by the German Cross | off, nobody | `[CREW] IdleEnginesRest` (GWX), `FatigueImmune` (OAE officers, GWX all), `FatigueImmuneQualified` (OAE) |
 | `disturbance_time` | acoustic sensors | 60 s | `[SENSORS] DisturbanceTime` (OAE: data) |
 | `hydrophone_deaf_on_snorkel` | acoustic sensors | off | `[SENSORS] HydrophoneDeafOnSnorkel` |
 | `equipment_repair_factor`, `realistic_repair_factor`, `repair_estimate_step` | damage control (equipment repairs only; every repair with realistic repair on; the page's compartment clocks) | 1, 2, none | `hsie.ini` `Val1` (packs: 60, data) else `[REPAIR] EquipmentFactor`; `[REPAIR] RealisticFactor`; `[REPAIR] EstimateStep` (OAE, GWX: 3600 s) |

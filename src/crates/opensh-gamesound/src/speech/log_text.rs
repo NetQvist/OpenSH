@@ -38,6 +38,7 @@ impl Report {
                     EngineOrder::SlowAstern => (id::BACK_SLOW, "Back slow"),
                     EngineOrder::HalfAstern => (id::BACK_SLOW + 1, "Back standard"),
                     EngineOrder::FullAstern => (id::BACK_SLOW + 2, "Back full"),
+                    EngineOrder::EmergencyAstern => (id::BACK_SLOW + 3, "Back emergency"),
                 };
                 m.text(id, fallback).into()
             }
@@ -389,6 +390,20 @@ impl Report {
                 "Oxygen reserve %d%%, sir!",
                 &[&p.to_string()],
             ),
+            Self::OxygenPercent(p) => m.line(
+                text::OXYGEN_PERCENT,
+                "Oxygen at %02.0f percent.",
+                &[&format!("{p:02}")],
+            ),
+            Self::OxygenNormal => m
+                .text(text::OXYGEN_PERCENT + 1, "Oxygen back to 21 percent.")
+                .into(),
+            Self::OxygenLimit => m
+                .text(
+                    text::OXYGEN_PERCENT + 2,
+                    "Oxygen at the limit; going on the bottles.",
+                )
+                .into(),
             Self::AirLow(p) => m.line(
                 text::AIR_DOWN,
                 "Compressed air down to %d%%, sir!",

@@ -287,6 +287,8 @@ impl Game {
     pub(super) fn drain(&mut self, mut sound: Option<&mut GameAudio>) {
         let now = Instant::now();
         let mut spotted = Vec::new();
+        // The sun clock of the last frame: the smoke report is by day only.
+        self.log.set_night(self.scene.night);
         for p in self.link.sim.drain() {
             let gate = crate::spotting::GunGate::of(&p.snapshot, &p.combat);
             spotted.extend(self.spotting.on_events(&p.events, &p.snapshot, gate));

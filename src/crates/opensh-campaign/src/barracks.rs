@@ -188,6 +188,22 @@ impl Crewman {
         Group::of_grade(self.grade)
     }
 
+    /// The most qualifications his rank allows: officers by rank (sub-lieutenant 1,
+    /// lieutenant jr 2, lieutenant sr 3: the rosters' counts), petty officers 1, seamen 0
+    /// (`notes/content/rules/crew.md`).
+    pub fn max_qualifications(&self) -> usize {
+        match self.group() {
+            Group::Officer => usize::from(self.grade.saturating_sub(5)).clamp(1, 3),
+            Group::Petty => 1,
+            Group::Sailor => 0,
+        }
+    }
+
+    /// Every qualification his rank allows is held (at least one).
+    pub fn fully_qualified(&self) -> bool {
+        self.qualifications.len() >= self.max_qualifications().max(1)
+    }
+
     /// The price to enlist him (renown): his experience (*ours*, matching the observed
     /// value 400 of first-lieutenant recruits, whose rank's `Experience` is 400;
     /// `notes/observed/career/career-menus.md`).

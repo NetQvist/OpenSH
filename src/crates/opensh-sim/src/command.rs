@@ -6,6 +6,8 @@ pub use crate::tdc::TdcCommand;
 /// Engine telegraph positions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EngineOrder {
+    /// Emergency astern (the data's `BackEmergency`, the most astern power).
+    EmergencyAstern,
     /// Full astern.
     FullAstern,
     /// Half astern.

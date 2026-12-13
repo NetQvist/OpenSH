@@ -15,6 +15,7 @@ use crate::command::{Command, EngineOrder};
 use crate::state::UnitId;
 
 persist_enum!(EngineOrder {
+    EmergencyAstern,
     FullAstern,
     HalfAstern,
     SlowAstern,

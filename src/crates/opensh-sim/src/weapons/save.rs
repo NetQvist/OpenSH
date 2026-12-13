@@ -9,8 +9,8 @@
 //! distance run, programme, steering progress, pistol, faults).
 //!
 //! Left out: [`Launcher::kinds`] (the fit's torpedo classes; every saved index into it
-//! refers to the rebuilt list), `fits` (registration data) and `hulls` (set from the class
-//! at spawn).
+//! refers to the rebuilt list) and `Launcher::salvos` (the fit's salvo presets), `fits`
+//! (registration data) and `hulls` (set from the class at spawn).
 
 use opensh_save::persist::{self, join, load_option_with, parse_key, raw, save_option};
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct, persist_variants};

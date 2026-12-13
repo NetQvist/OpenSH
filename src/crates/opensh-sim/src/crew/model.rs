@@ -119,12 +119,20 @@ impl Crew {
     /// Recomputes men, effect sums and states of every compartment.
     pub(super) fn recompute(&mut self) {
         let mut status = [CompartmentStatus::default(); COMPARTMENTS];
+        let mut boost = [0.0f64; COMPARTMENTS];
         for m in &self.members {
             if let Some(c) = m.compartment {
                 let s = &mut status[c.id()];
                 s.men += 1;
                 s.effect += self.effect(m, c);
+                if m.alive() {
+                    boost[c.id()] = boost[c.id()].max(m.compartment_boost);
+                }
             }
+        }
+        // A decorated man raises his compartment's effect (GWX's Knight's Cross).
+        for (s, b) in status.iter_mut().zip(boost) {
+            s.effect *= 1.0 + b.max(0.0);
         }
         // The bridge officer leads the deck stations too: his effect (for each station, with
         // its qualification) adds his share there.

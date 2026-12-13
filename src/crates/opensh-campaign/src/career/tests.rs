@@ -261,3 +261,18 @@ fn the_flotilla_re_equips_by_date() {
     assert_eq!((o.base_name.as_str(), o.grid.as_str()), ("Away", "BE55"));
     assert_eq!(c.crew.seamen, 30);
 }
+
+#[test]
+fn a_rescued_captain_starts_a_new_career_from_the_loss_date() {
+    let d = data();
+    let old = d.new_career("Otto", 0, 0, vec![true], 5).unwrap();
+    let lost = CampaignTime::parse("1941-04-10T13:00").unwrap();
+    let c = d.new_career_from(&old, lost).unwrap();
+    assert_eq!((c.captain.as_str(), c.flotilla), ("Otto", 0));
+    assert_eq!(c.realism, vec![true]);
+    assert_eq!(c.boat, (1, 1), "the dated entry in effect in 1941");
+    assert!(c.started.0 >= lost.0 + MINUTES_PER_DAY - 13 * 60);
+    assert!(c.started.0 < lost.0 + 2 * MINUTES_PER_DAY);
+    assert!(c.patrols.is_empty() && c.ended.is_none());
+    assert_eq!(c.orders.as_ref().map(|o| o.number), Some(1));
+}

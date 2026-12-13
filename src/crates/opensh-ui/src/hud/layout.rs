@@ -246,10 +246,13 @@ impl Hud {
         // Silent running sign and stealth meter (levels listed loudest first).
         show(st, it.silent, model.silent_running);
         if it.fog.iter().any(Option::is_some) {
-            let shown = fog_level(model.visibility);
+            // The packs rename the realism switch `NoNoiseMeter` "No visibility report"
+            // (string 2325, data); GWX hides it deep (`HudModel::visibility_hidden`).
+            let on = !model.noise_meter_hidden && !model.visibility_hidden;
+            let shown = report_level(model.visibility, model.wind_speed);
             for (i, f) in it.fog.iter().enumerate() {
                 if let Some(f) = *f {
-                    st.set_visible(f, i == shown);
+                    st.set_visible(f, on && i == shown);
                 }
             }
         }
@@ -596,8 +599,8 @@ fn same_place(tree: &UiTree, a: ItemId, b: ItemId) -> bool {
 /// The visibility report's level for a visibility (metres; unknown: no fog). Bounds
 /// between the ranges GWX's strings 5014–5017 name (no fog; haze 10–14 km; medium fog
 /// 5–7 km; heavy fog 1.5–2.5 km), split halfway (ours). The high-winds variant (same text
-/// in both mods) is not chosen. Levels: 0 no fog, 1 haze, 2 medium, 3 medium with high
-/// winds, 4 heavy.
+/// in both mods) comes from [`report_level`]. Levels: 0 no fog, 1 haze, 2 medium, 3 medium
+/// with high winds, 4 heavy.
 pub fn fog_level(visibility: Option<f32>) -> usize {
     match visibility {
         None => 0,
@@ -605,6 +608,20 @@ pub fn fog_level(visibility: Option<f32>) -> usize {
         Some(v) if v >= 8_500.0 => 1,
         Some(v) if v >= 3_750.0 => 2,
         Some(_) => 4,
+    }
+}
+
+/// From this wind (m/s) a medium fog shows the report's high-winds level
+/// (`Fog_Medium_High_Winds`; mod-pack documentation, clean-room rewrite,
+/// `oae/stiebler-4c-patch`: medium fog "wind 9+ m/s", GWX's report derived from it).
+pub const HIGH_WINDS: f32 = 9.0;
+
+/// The visibility report's level with the wind: [`fog_level`], medium fog in a wind of
+/// [`HIGH_WINDS`] or more the high-winds level (3).
+pub fn report_level(visibility: Option<f32>, wind_speed: Option<f32>) -> usize {
+    match fog_level(visibility) {
+        2 if wind_speed.is_some_and(|w| w >= HIGH_WINDS) => 3,
+        level => level,
     }
 }
 
@@ -626,6 +643,39 @@ const SUPPLY_REPORTS: [(u32, &str); 3] = [
     (2821, "CO2 Level"),
     (2822, "Compressed Air Level"),
 ];
+
+/// GWX's bottled-oxygen dial's tooltip (*data*: string 4989 "Non-renewable bottled oxygen
+/// supply"), asked as the chief's "CO2 Level".
+const BOTTLED_OXYGEN_TIP: u32 = 4989;
+
+/// The supply gauges outside the order rows (GWX's `Gauges` groups on its station pages:
+/// `Fuel gauge` 2819, `CA dial` 2822, `O2 dial` 4989): a click on a gauge, or on its needle,
+/// asks the chief engineer for that report, whoever's menu is open. Items already bound
+/// (the stock and OAE report row) keep their binding.
+pub(super) fn bind_supply_gauges(tree: &UiTree, hot: &mut HashMap<ItemId, Hot>) {
+    for (n, item) in tree.layout.items.iter().enumerate() {
+        if item.kind != ItemKind::BitmapArray || hot.contains_key(&item.id) {
+            continue;
+        }
+        let order = match item.tooltip_text {
+            Some(BOTTLED_OXYGEN_TIP) => "CO2 Level",
+            Some(t) => match SUPPLY_REPORTS.iter().find(|(id, _)| *id == t) {
+                Some((_, o)) => o,
+                None => continue,
+            },
+            None => continue,
+        };
+        let ask = Hot::Cmd(HudCommand::OfficerOrder {
+            officer: Officer::ChiefEngineer,
+            order: order.to_string(),
+        });
+        for &c in &tree.nodes[n].children {
+            hot.entry(tree.layout.items[c].id)
+                .or_insert_with(|| ask.clone());
+        }
+        hot.insert(item.id, ask);
+    }
+}
 
 /// Binds an order row's item with a [`SUPPLY_REPORTS`] tooltip as that order.
 fn bind_supply_report(tree: &UiTree, n: NodeIndex, id: ItemId, hot: &mut HashMap<ItemId, Hot>) {
@@ -678,6 +728,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn station_gauges_ask_the_chief() {
+        use crate::tree::CanvasPolicy;
+        use opensh_formats::menu::MenuLayout;
+        // GWX's gauges group on a station page: the fuel gauge, the HP-air dial with its
+        // needle, the bottled-oxygen dial, and a bitmap without a report.
+        const L: &str = "[Main groups and pages]\r\nGroupsNo=1\r\n1=40;Page torpedo\r\n\r\n\
+            [G40 I1]\r\nType=1027\r\nItemID=0x40000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\nName=Page torpedo\r\n\
+            [G40 I2]\r\nType=1026\r\nItemID=0x40070000\r\nParentID=0x40000000\r\nPos=0,0,0,0\r\nName=Gauges\r\n\
+            [G40 I3]\r\nType=1031\r\nItemID=0x40070003\r\nParentID=0x40070000\r\nPos=126,0,65,433\r\nName=Fuel gauge\r\nToolTipText=2819\r\n\
+            [G40 I4]\r\nType=1031\r\nItemID=0x40070004\r\nParentID=0x40070000\r\nPos=78,-442,162,203\r\nName=CA dial\r\nToolTipText=2822\r\n\
+            [G40 I5]\r\nType=1031\r\nItemID=0x3F420002\r\nParentID=0x40070004\r\nPos=72,-45,16,124\r\nName=CA level\r\n\
+            [G40 I6]\r\nType=1031\r\nItemID=0x40070010\r\nParentID=0x40070000\r\nPos=78,-667,162,203\r\nName=O2 dial\r\nToolTipText=4989\r\n\
+            [G40 I7]\r\nType=1031\r\nItemID=0x40070011\r\nParentID=0x40070000\r\nPos=0,0,10,10\r\nName=Bkgnd\r\n";
+        let tree = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);
+        let mut hot = HashMap::new();
+        bind_supply_gauges(&tree, &mut hot);
+        let ask = |order: &str| {
+            Some(Hot::Cmd(HudCommand::OfficerOrder {
+                officer: Officer::ChiefEngineer,
+                order: order.into(),
+            }))
+        };
+        let at = |id: u32| hot.get(&ItemId(id)).cloned();
+        assert_eq!(at(0x40070003), ask("Fuel Level"));
+        assert_eq!(at(0x40070004), ask("Compressed Air Level"));
+        assert_eq!(at(0x3F420002), ask("Compressed Air Level"));
+        assert_eq!(at(0x40070010), ask("CO2 Level"));
+        assert_eq!(at(0x40070011), None);
+    }
+
+    #[test]
     fn log_line_without_role() {
         let l = |role: &str| LogLine {
             time: (9, 5),
@@ -695,5 +776,13 @@ mod tests {
         assert_eq!(fog_level(Some(12_000.0)), 1);
         assert_eq!(fog_level(Some(6_000.0)), 2);
         assert_eq!(fog_level(Some(2_000.0)), 4);
+    }
+
+    #[test]
+    fn medium_fog_in_high_winds() {
+        assert_eq!(report_level(Some(6_000.0), Some(HIGH_WINDS)), 3);
+        assert_eq!(report_level(Some(6_000.0), Some(5.0)), 2);
+        assert_eq!(report_level(Some(2_000.0), Some(15.0)), 4);
+        assert_eq!(report_level(None, Some(15.0)), 0);
     }
 }

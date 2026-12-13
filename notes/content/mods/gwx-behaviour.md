@@ -21,7 +21,7 @@ that edition (all on except the torpedo failure model); the GWX profile follows 
 |---|---|---|---|---|
 | Optional mods off by default (16 km atmosphere, light harbour traffic, open hatch, damage effects, integrated orders, regional campaigns) | L | layers a user adds | data (`--mod` layers, ADR 0019) | S |
 | Presets: `[Hard]` gains realistic sinking time; `[Realistic]` without map-update and noise-meter switches | – | `GameplaySettings.cfg` | data | D |
-| Hull integrity hidden at full realism (L); a coloured ring grey 90–100 %, yellow 60–89 %, red below (KC) | L, KC | layout: a paper mask with a ring cut out over the hull text (item `0x…0406`, GWX only) (D) | done: with the mask the hull text takes the band's colour (`documentation/game/hud.md`); hidden at full realism (L): no | S, D |
+| The stock hull-integrity percentage not shown (L); a coloured ring grey 90–100 %, yellow 60–89 %, red below (KC), coloured only with the launcher's "Hull Integrity %" text setting on Show (Hide: the ring stays grey; KC recommends Show); no realism switch is tied to it | L, KC | layout: a paper mask with a ring cut out over the hull text (item `0x…0406`, GWX only) (D) | done: with the mask the hull text takes the band's colour, as with Show (`documentation/game/hud.md`) | S, D |
 | AI lookouts without "night vision"; detection by speed, size, aspect, range, platform stability, crew rating and light | L | `Sensors.cfg`, unit sensors | done in form (the sensor model has these terms) | S |
 | Periscope view blurred above 4.5 kn, periscopes lowered above 7.0 kn, visibility at night × 0.5 | – | the pack's `hsie.ini` at the data root (data): `Val18`, `Val19`, `Val2` | tuning `periscope_blur_speed`, `periscope_max_speed`, `night_visibility`; **data** (`hsie.ini`, read in `load_tuning`), stand-ins in `gwx.ini` `[SENSORS]` when the file is missing (`documentation/simulation/sensors.md` Periscopes) | D |
 
@@ -37,7 +37,7 @@ that edition (all on except the torpedo failure model); the GWX profile follows 
 |---|---|---|---|---|
 | An "8-hour" fatigue model: about one shift change a day instead of about 16 (stock reaches minimum efficiency about 80 minutes after going on duty) | L, KC | `Basic.cfg [FATIGUE_COEF]` | data | S, D |
 | Rates per compartment surfaced / submerged: torpedo rooms 0.045 / 0.045, quarters −0.0000003, radio and control room 0.01 / 0.01, bridge 0.01, diesels 0.01 / 0.00075, motors 0.00075 / 0.01, guns 0.05, damage control 0.02 / 0.02 | L, KC | the same values in `[FATIGUE_COEF]` | data | S, D |
-| Awards raise resilience; the German Cross in Gold makes a man immune to fatigue; the Knight's Cross raises his compartment's efficiency | KC | – | partial: **profile** `[CREW] FatigueImmune=all` (German Cross holders no longer tire); every medal lowers the fatigue ceiling by the data's `DecreaseFatigueMax` 0.1 (data); the Knight's Cross efficiency not modelled | S, D |
+| Awards raise resilience; the German Cross in Gold makes a man immune to fatigue; the Knight's Cross raises his compartment's efficiency | KC | – | **profile** `[CREW] FatigueImmune=all` (German Cross holders no longer tire); every medal lowers the fatigue ceiling by the data's `DecreaseFatigueMax` 0.1 (data); `[CREW] KnightsCrossBoost=0.25` (a holder's compartment effect sum × 1.25; no amount in the documents or the data, our choice) | S, D |
 | The idle engine room serves as rest space | L, KC | – | **profile** `[CREW] IdleEnginesRest=true`: men in an engine room not working recover as in the quarters | S |
 
 The stock statement (minimum efficiency after about 80 minutes on duty) bears on OpenSH's guessed
@@ -64,7 +64,7 @@ of the original decides (`documentation/open-values.md`).
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | Officers' range reports rounded (as OAE) | KC | – | **profile** `[REPORTS] RangeSteps`, OAE's steps | S |
-| Visibility report instead of the stealth meter, hidden below about 13 m | KC | layout | no | S |
+| Visibility report instead of the stealth meter, hidden below about 13 m (a later version of OAE's weather meter, which hid below 20 m: `gwx/kc-dev-team-and-credits`); the realism switch `NoNoiseMeter` renamed "No visibility report" (string 2325), its help (2355) says it shows surfaced or down to about 13 m and does not change renown | KC | layout: `Stealthmeter` children `Fog_None` … `Fog_Heavy` as texts 5014–5017 (D); menu strings 2325, 2355 (D) | done: **profile** `[REPORTS] VisibilityHiddenBelow=13`; the switch hides it (`documentation/ui/hud.md`) | S, D |
 | Radar comes back on after high waves; off after loading | KC | – | **profile** `[SENSORS] RadarResumesAfterWaves=true` | S |
 | Radar warning receivers on the snorkel (from October 1944 about 7.5 km; Type XXI from January 1945 about 9.5 km) | L, KC | equipment data: `[EQUIP5]` FuMB 37 from October 1944; the set in the snorkel's equipment file (D) | data: fitted with the snorkel by the table's date (`EquipmentTable::snorkel_receiver`), listening while snorkelling (not yet checked on the real data); the Type XXI's January 1945 set: no | S, D |
 | Leigh lights on patrol aircraft from the start of the war; aircraft drop depth charges | L | aircraft data | data | S |

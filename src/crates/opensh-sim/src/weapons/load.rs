@@ -71,6 +71,9 @@ pub struct SubmarineFit {
     pub transfer_seconds: f64,
     /// Places of the stores (`Basic.cfg` counts); zero = as many as loaded.
     pub slots: StoreSlots,
+    /// The salvo presets of the unit `.cfg` `[Salvo]` (`1=1,3,2,4` …), in key order: the
+    /// TDC's salvo knob positions (`crate::tdc::SALVO_PRESETS` at most).
+    pub salvos: Vec<SalvoPreset>,
 }
 
 /// Places of a boat's torpedo stores: the `[SUBMARINE_AMMOn]` counts `ForeResIntern`,
@@ -272,6 +275,7 @@ pub fn load_submarine_fit(vfs: &Vfs, name: &str, year: i32) -> Result<SubmarineF
         aft_reload_seconds: sys.aft_load * RELOAD_SECONDS_PER_UNIT,
         transfer_seconds: sys.transfer * RELOAD_SECONDS_PER_UNIT,
         slots: StoreSlots::default(),
+        salvos: salvo_presets(&cfg),
     };
     let basic = read_basic(vfs)?;
     let Some(ammo) = ammo_section(&basic, &class_name) else {
@@ -331,6 +335,73 @@ pub fn load_submarine_fit(vfs: &Vfs, name: &str, year: i32) -> Result<SubmarineF
         );
     }
     Ok(fit)
+}
+
+/// Most tubes in one salvo preset (the data's largest has 6).
+pub const SALVO_TUBES: usize = 8;
+
+/// One `[Salvo]` row: its tubes (0-based) in the order the data lists them, which is the
+/// order the salvo knob's face shows them ("I, III, II, IV"; observed by an agent playing
+/// the original stock game, 2026-12-13, from the owner's screenshots).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SalvoPreset {
+    tubes: [u8; SALVO_TUBES],
+    len: u8,
+}
+
+impl SalvoPreset {
+    /// A preset from 0-based tubes (at most [`SALVO_TUBES`]; tubes above 15 and repeats
+    /// are dropped).
+    pub fn new(tubes: &[u8]) -> Self {
+        let mut p = Self::default();
+        for &t in tubes {
+            if t < 16 && !p.tubes().contains(&t) && usize::from(p.len) < SALVO_TUBES {
+                p.tubes[usize::from(p.len)] = t;
+                p.len += 1;
+            }
+        }
+        p
+    }
+
+    /// The tubes (0-based) in the data's order.
+    pub fn tubes(&self) -> &[u8] {
+        &self.tubes[..usize::from(self.len)]
+    }
+
+    /// The tubes as a mask (bit n = tube n).
+    pub fn mask(&self) -> u16 {
+        self.tubes().iter().fold(0, |m, &t| m | 1 << t)
+    }
+
+    /// No tubes (an empty knob position).
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// The `[Salvo]` presets of a unit `.cfg` by key number (`1`, `2`, …); tube numbers
+/// outside 1..=16 and keys that are not numbers are skipped.
+pub fn salvo_presets(cfg: &Ini) -> Vec<SalvoPreset> {
+    let Some(section) = cfg.section("Salvo") else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(u32, SalvoPreset)> = section
+        .pairs()
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let n = key.trim().parse::<u32>().ok()?;
+            let tubes: Vec<u8> = value
+                .split(',')
+                .filter_map(|t| t.trim().parse::<u8>().ok())
+                .filter(|t| (1..=16).contains(t))
+                .map(|t| t - 1)
+                .collect();
+            let preset = SalvoPreset::new(&tubes);
+            (!preset.is_empty()).then_some((n, preset))
+        })
+        .collect();
+    rows.sort_by_key(|&(n, _)| n);
+    rows.into_iter().map(|(_, m)| m).collect()
 }
 
 /// Values of `wpn_SubTorpedoSys`.
@@ -474,6 +545,21 @@ fn invalid(path: &str, message: impl ToString) -> DataError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn salvo_presets_as_masks() {
+        let ini = Ini::parse_str(
+            "[Unit]\nClassName=X\n[Salvo]\n2=1,4\n1=1,3,2,4\nx=1\n3=0,17\n",
+            Comments::Inline,
+        );
+        let p = salvo_presets(&ini);
+        assert_eq!(
+            p.iter().map(SalvoPreset::mask).collect::<Vec<_>>(),
+            [0b1111, 0b1001]
+        );
+        assert_eq!(p[0].tubes(), [0, 2, 1, 3], "the data's order");
+        assert!(salvo_presets(&Ini::parse_str("[Unit]\n", Comments::Inline)).is_empty());
+    }
 
     #[test]
     fn designation_strips_library_prefix() {

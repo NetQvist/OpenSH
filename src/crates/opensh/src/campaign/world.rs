@@ -110,6 +110,9 @@ pub struct WorldRun {
     port: Option<String>,
     /// The friendly boats of the last report scan.
     friends: Vec<FriendlyBoat>,
+    /// The contact reports heard while they stand (the data's decay times), for stock's
+    /// "Report contacts" (not saved: a loaded patrol starts with none).
+    heard: Vec<world::ContactReport>,
     /// Pack boats brought into the bubble (names).
     pack_spawned: Vec<String>,
     /// AI torpedoes running.
@@ -160,6 +163,7 @@ impl WorldRun {
             stats: WorldStats::default(),
             port: None,
             friends: Vec::new(),
+            heard: Vec::new(),
             pack_spawned: Vec::new(),
             ai_torpedoes: Vec::new(),
             struck: Vec::new(),
@@ -254,6 +258,10 @@ impl WorldRun {
             let reach = self.reports.contacts.reach_m();
             let groups = campaign.spawns_in(t, &Area::around(centre, reach), self.seed);
             let scan = self.reports.scan(&groups, t, boat, PLAYER_SIDE);
+            let c = self.reports.contacts;
+            let keep = c.important_decay_min.max(c.opportunity_decay_min);
+            self.heard.retain(|r| ((t.0 - r.at.0) as f64) <= keep);
+            self.heard.extend(scan.reports.iter().cloned());
             for r in &scan.reports {
                 self.stats.reports += 1;
                 let line = r.text(&self.texts);
@@ -288,6 +296,21 @@ impl WorldRun {
         let friends = self.friends.clone();
         for e in self.orders.on_report(report, centre, &friends, &self.texts) {
             self.order_event(t, e);
+        }
+    }
+
+    /// Stock's "Report contacts" (2905): the radio man names the nearest radio contact
+    /// still standing, or that none was heard (`world::nearest_contact_line`); in a set
+    /// without those lines he says nothing.
+    pub fn nearest_contact(&mut self, t: CampaignTime, centre: GeoPos) {
+        let near = world::nearest_radio_contact(
+            &self.heard,
+            t,
+            WorldPos::from_geo(centre),
+            &self.reports.contacts,
+        );
+        if let Some(line) = world::nearest_contact_line(&self.texts, near) {
+            self.say(t, line);
         }
     }
 
@@ -654,19 +677,20 @@ impl WorldRun {
             let docking = self.texts.or(world::text_ids::DOCKING, "We're docking!");
             self.say(t, docking);
             let got = self.resupply.take_tanker(&self.rules, t);
-            let loaded = state.weapons.restock(player, got.torpedoes as usize) as u32;
-            state.damage.repair_hull(player, got.repair);
-            let fuel = state.supplies.fuel(player).max(got.fuel);
-            state.supplies.set_fuel(player, fuel);
+            let loaded = opensh_sim::supplies::top_up(
+                state,
+                player,
+                got.fuel,
+                got.torpedoes as usize,
+                got.repair,
+            ) as u32;
             let text = got.text(&self.texts, loaded);
             self.say(t, text);
         } else {
             let docking = self.texts.or(world::text_ids::DOCKING, "We're docking!");
             self.say(t, docking);
             self.resupply.take_port();
-            opensh_sim::supplies::replenish(state, player);
-            let loaded = state.weapons.restock(player, usize::MAX);
-            state.damage.repair_hull(player, 1.0);
+            let loaded = opensh_sim::supplies::refit(state, player);
             self.say(
                 t,
                 format!(

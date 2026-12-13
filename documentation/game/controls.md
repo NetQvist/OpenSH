@@ -19,13 +19,17 @@ of the settings file, lines `Command=Key, Key` (command names as in the data, an
 command's keys replace the set's; `;` comments). The keyboard file language follows `en`
 (the `Keyboard` setting is not used yet). **Print Screen** writes a PNG of the frame under
 `$OPENSH_BUILD/screenshots/` (else `tools/local/screenshots/`); the data has no screenshot
-command and binds no Print Screen.
+command and binds no Print Screen. **OpenSH's own commands** (no set's file has them):
+the chief engineer's supply reports, the questions of his report dials (`SupplyReport`,
+`GameOp::EngineerReport`): `Report_fuel_level` Ctrl+Shift+F, `Report_co2_level`
+Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
+`keys.ini` moves them like any command; a set's own command on the same chord wins).
 
 | Key | Action | Original key? |
 |-----|--------|---------------|
 | `` ` `` | all stop | yes |
 | `1`–`5` | ahead slow, 1/3, standard, full, flank | yes |
-| `6`, `7`, `8`/`9` | slow, half, full astern | yes (the original has four astern steps) |
+| `6`, `7`, `8`, `9` | slow, half, full, emergency astern | yes |
 | Up / Down | telegraph one step ahead / astern | new |
 | `[` / `]` / `'` | hard to port / starboard, amidships | yes |
 | Left / Right (Shift) | ordered course −/+10° (1°); in an optic: turn it 1° (10°); in the open manual: page | new (the original turns the periscope with the arrows) |

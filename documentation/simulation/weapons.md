@@ -22,7 +22,10 @@ has 11 classes, types 0..10 (stock: impulse 2000, gyro 135°; OAE: 3000, 135°; 
 or ClassName, year)`): tube count, `Rooms.*.load_time` and `External.*.xfer_time` from
 `wpn_SubTorpedoSys` in the unit `.sim`; bow/stern tubes and the default load of the year
 from `Basic.cfg` `[SUBMARINE_AMMOn]` (version found as the `[SUBMARINEt]` `Name<k>` the
-`ClassName` ends with); `ForeResExtra` counts as bow-room reserve. Launch depth
+`ClassName` ends with); `ForeResExtra` counts as bow-room reserve; the salvo presets
+(`SubmarineFit::salvos`, `SalvoPreset`: the tubes in the data's order and `mask()`) are
+the unit `.cfg` `[Salvo]` rows (`1=1,3,2,4`: 1-based tube numbers) in key order
+(`WeaponsState::salvos`; position n of the TDC's salvo knob). A salvo fires in tube order. Launch depth
 (`TorpLaunchMaxDepth`) and hull dimensions come from `physics` params. Stock VIIC 1940:
 4 bow + 1 stern tube loaded (G7a/G7e), reserve 6 + 1, external 1 + 1. Mod-only AI boats
 without `wpn_SubTorpedoSys` get no fit.

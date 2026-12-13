@@ -41,6 +41,7 @@ fn fit() -> SubmarineFit {
         fore_reload_seconds: 600.0,
         aft_reload_seconds: 600.0,
         transfer_seconds: 396.0,
+        salvos: Vec::new(),
         slots: Default::default(),
     }
 }

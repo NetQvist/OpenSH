@@ -204,3 +204,18 @@ fn the_dead_leave_the_wounded_heal() {
     assert_eq!(e.member.health, Health::Wounded);
     assert_eq!(e.member.roster_slot, 5);
 }
+
+#[test]
+fn fully_qualified_by_rank() {
+    let mut lt = man(1, 7, 400.0, 2);
+    assert_eq!(lt.max_qualifications(), 2);
+    lt.qualifications = vec![1];
+    assert!(!lt.fully_qualified());
+    lt.qualifications.push(3);
+    assert!(lt.fully_qualified());
+    let mut po = man(2, 3, 100.0, 5);
+    assert!(!po.fully_qualified());
+    po.qualifications = vec![4];
+    assert!(po.fully_qualified());
+    assert_eq!(man(3, 0, 0.0, 6).max_qualifications(), 0);
+}

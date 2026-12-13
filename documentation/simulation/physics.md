@@ -11,12 +11,14 @@ and submarines; torpedoes are `weapons`'. Plain `f64`, units in id order, no map
 runs are equal bit for bit (test `deterministic_bit_for_bit`).
 
 **Telegraph.** `EngineOrder` → signed fraction of flank speed from cfg `[EngineProperties]`:
-`FullAstern` = `BackFull`, `HalfAstern` = `BackStandard`, `SlowAstern` = `BackSlow`,
-`Stop` = `AllStop`, `Slow` = `AheadSlow`, `OneThird` = `AheadOneThird`, `Standard` =
-`AheadStandard`, `Full` = `AheadFull`, `Flank` = `AheadFlank` (stock −0.53, −0.40, −0.26, 0,
-0.40, 0.57, 0.80, 0.94, 1.0; OAE ahead 0.2 / 0.4 / 0.6 / 0.85). `BackEmergency` (−0.66;
-the controls card's "back emergency" key) has no `EngineOrder` yet. Ships use the stock
-table. The engine throttle follows the telegraph at the machinery's rate (below; a
+`EmergencyAstern` = `BackEmergency`, `FullAstern` = `BackFull`, `HalfAstern` =
+`BackStandard`, `SlowAstern` = `BackSlow`, `Stop` = `AllStop`, `Slow` = `AheadSlow`,
+`OneThird` = `AheadOneThird`, `Standard` = `AheadStandard`, `Full` = `AheadFull`, `Flank` =
+`AheadFlank` (stock −0.66, −0.53, −0.40, −0.26, 0, 0.40, 0.57, 0.80, 0.94, 1.0, the same
+astern values in OAE and GWX; OAE ahead 0.2 / 0.4 / 0.6 / 0.85). Four astern steps, as the
+data's keyboard file (keys 6–9) and the four red sectors of the telegraph dial; emergency
+astern has the largest astern fraction, so the most power, speed and battery drain. Ships
+use the stock table. The engine throttle follows the telegraph at the machinery's rate (below; a
 submarine's stop to flank in 0.5 s, *observed in the original stock game*, `notes/observed/handling/orders.md`). Until the
 first telegraph order a unit keeps its spawn speed (the helm shows the nearest step).
 `Command::Speed(m/s)` holds an exact speed instead: the throttle fraction is speed / the

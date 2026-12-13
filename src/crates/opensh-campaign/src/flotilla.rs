@@ -199,6 +199,54 @@ impl FlotillaTable {
     pub fn get(&self, f: usize) -> Option<&Flotilla> {
         self.flotillas.get(f)
     }
+
+    /// A replacement patrol grid for flotilla `f` when its own pool has none to place at
+    /// `t` (the packs' rule: a missing grid is replaced by a random one by year and
+    /// flotilla; S, the register's OAE description, whose examples are the 12th Flotilla to
+    /// Cape Town or the Far East, the 29th to the Mediterranean and 1945 to the North
+    /// Atlantic). *Ours*, from the data: the pools at `t` of the flotillas sharing `f`'s
+    /// theatre of operations (`TO<f>`), in 1945 those of the first flotilla's theatre (the
+    /// North Atlantic in all three sets), else any flotilla's; a seeded pick among the
+    /// grids that can be placed.
+    pub fn replacement_grid(
+        &self,
+        f: usize,
+        t: CampaignTime,
+        patrol: u32,
+        seed: u64,
+    ) -> Option<String> {
+        let (year, ..) = t.ymd_hm();
+        let theatre = if year >= 1945 {
+            self.flotillas.first()?.theatre
+        } else {
+            self.flotillas.get(f)?.theatre
+        };
+        let grids = |same: bool| -> Vec<String> {
+            let mut out: Vec<String> = self
+                .flotillas
+                .iter()
+                .filter(|fl| !same || fl.theatre == theatre)
+                .flat_map(|fl| fl.pool_at(t).into_iter().flatten())
+                .filter(|g| GridSquare::parse(g).is_some())
+                .collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        let mut pick = grids(true);
+        if pick.is_empty() {
+            pick = grids(false);
+        }
+        if pick.is_empty() {
+            return None;
+        }
+        let roll = Roll::new(
+            seed,
+            Purpose::PatrolGrid,
+            &[f as u64, u64::from(patrol), t.0 as u64, 1],
+        );
+        Some(pick[roll.u64(0) as usize % pick.len()].clone())
+    }
 }
 
 fn flotilla(s: &Section, f: usize) -> Flotilla {
@@ -344,5 +392,19 @@ pub(crate) mod tests {
         assert_eq!(f.patrol_grid(m41, 1, 7).as_deref(), Some("BE55"));
         let s41 = CampaignTime::parse("1941-09-05T08:00").unwrap();
         assert!(f.patrol_grid(s41, 1, 7).is_some());
+    }
+
+    #[test]
+    fn a_missing_grid_is_replaced_from_the_theatre() {
+        let text = "[Flotilla]\r\nNbFlotilla=3\r\n\
+            Flotilla0=902\r\nTO0=940\r\nNbDate0=1\r\nDate00=1939\r\nMonth00=9\r\nSept0000=AN47\r\n\
+            Flotilla1=907\r\nTO1=944\r\nNbDate1=1\r\nDate10=1939\r\nMonth10=9\r\nSept1000=NOWHERE\r\n\
+            Flotilla2=908\r\nTO2=944\r\nNbDate2=1\r\nDate20=1939\r\nMonth20=9\r\nSept2000=BE55\r\n";
+        let t = FlotillaTable::parse(&Ini::parse(text.as_bytes(), Comments::LineOnly));
+        let sept = CampaignTime::parse("1940-09-01T08:00").unwrap();
+        assert!(t.get(1).unwrap().patrol_grid(sept, 1, 3).is_none());
+        assert_eq!(t.replacement_grid(1, sept, 1, 3).as_deref(), Some("BE55"));
+        let late = CampaignTime::parse("1945-01-01T08:00").unwrap();
+        assert_eq!(t.replacement_grid(1, late, 1, 3).as_deref(), Some("AN47"));
     }
 }

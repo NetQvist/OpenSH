@@ -35,6 +35,7 @@ pub(crate) use orders::line as roll_line;
 pub use orders::{InterceptOrder, OrderEvent, Pack, WorldOrders};
 pub use reports::{
     ContactKind, ContactReport, ContactReports, FriendlyBoat, RadioContacts, ReportScan, Reporter,
+    nearest_contact_line, nearest_radio_contact,
 };
 pub use resupply::{
     DockKind, DockRefusal, ResupplyRules, ResupplyState, SupplyPoint, TankerSupply, is_tanker,
@@ -107,6 +108,15 @@ pub mod text_ids {
     pub const PACK_ASSEMBLED: std::ops::RangeInclusive<u32> = 4881..=4884;
     /// Packs: the pack cannot come (4885..=4888).
     pub const PACK_FAILED: std::ops::RangeInclusive<u32> = 4885..=4888;
+    /// Stock: "Nearest radio contact at bearing %03.0f, range %.1f Km!" (the packs use the
+    /// id for "Prepare to abandon ...").
+    pub const NEAREST_CONTACT: u32 = 4809;
+    /// Stock: "No radio messages received!".
+    pub const NO_RADIO_CONTACT: u32 = 4810;
+    /// "Report sent!" (all sets).
+    pub const REPORT_SENT: u32 = 4811;
+    /// "Could not send report!" (all sets).
+    pub const REPORT_FAILED: u32 = 4812;
 }
 
 /// The data's strings for the world's messages, with our English fallbacks where a set

@@ -353,3 +353,34 @@ pub(in crate::window) mod mission_reset_tests {
         assert_eq!(digest(&shell), want, "B after Exit To Menu differs");
     }
 }
+
+mod telegraph_key_tests {
+    use super::*;
+    use crate::keymap::{KeyMap, Resolved};
+
+    /// The data's four astern commands (keys 6–9 in all three sets) each give their own
+    /// astern order.
+    #[test]
+    fn each_astern_order_has_its_key() {
+        let set = "[Cmd167]\nName=Back_slow\nKey0=0x36,C,\"6\"\n\
+[Cmd168]\nName=Back_standard\nKey0=0x37,C,\"7\"\n\
+[Cmd169]\nName=Back_full\nKey0=0x38,C,\"8\"\n\
+[Cmd170]\nName=Back_emergency\nKey0=0x39,C,\"9\"\n";
+        let map = KeyMap::build(set, None);
+        for (key, order) in [
+            (KeyCode::Digit6, EngineOrder::SlowAstern),
+            (KeyCode::Digit7, EngineOrder::HalfAstern),
+            (KeyCode::Digit8, EngineOrder::FullAstern),
+            (KeyCode::Digit9, EngineOrder::EmergencyAstern),
+        ] {
+            let Resolved::Key(chord) = map.resolve(key, false, false) else {
+                panic!("{key:?} resolves to a key");
+            };
+            assert_eq!(
+                key_action(chord.code, chord.shift),
+                Some(Action::Telegraph(order)),
+                "{key:?}"
+            );
+        }
+    }
+}

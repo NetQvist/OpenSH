@@ -39,7 +39,7 @@ use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Body, ClassId, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND};
 
-pub use load::{StoreSlots, SubmarineFit, load_submarine_fit, load_torpedo_classes};
+pub use load::{SalvoPreset, StoreSlots, SubmarineFit, load_submarine_fit, load_torpedo_classes};
 pub use pattern::{Program, Steering};
 pub use reliability::{Faults, Pistol, Propulsion, Reliability};
 pub use run::{Hull, TorpedoRun};
@@ -413,6 +413,9 @@ struct Launcher {
     auto_loading: bool,
     /// In port: every move on the weapons page is allowed and immediate.
     in_port: bool,
+    /// The fit's salvo presets ([`SubmarineFit::salvos`]); not saved (from the fit, like
+    /// `kinds`).
+    salvos: Vec<SalvoPreset>,
 }
 
 /// Weapons table: one row per unit.
@@ -458,6 +461,14 @@ impl WeaponsState {
         self.reload_rates.push([1.0; 2]);
         self.runs.push(None);
         self.hulls.push(hull);
+    }
+
+    /// The salvo presets of a unit's boat (empty for units without tubes).
+    pub fn salvos(&self, id: UnitId) -> &[SalvoPreset] {
+        match self.launchers.get(id.index()) {
+            Some(Some(l)) => &l.salvos,
+            _ => &[],
+        }
     }
 
     /// The tubes of a unit (empty for units without tubes).
@@ -665,6 +676,7 @@ mod tests {
             fore_reload_seconds: 600.0,
             aft_reload_seconds: 600.0,
             transfer_seconds: 396.0,
+            salvos: Vec::new(),
             slots: load::StoreSlots {
                 fore_intern: 4,
                 aft_intern: 2,

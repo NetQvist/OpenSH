@@ -182,6 +182,14 @@ impl Game {
                         continue;
                     };
                     let t = self.info.time_at(snap.tick.seconds());
+                    // On a career patrol headquarters answers a status report on the radio
+                    // ("Report sent!" or "Could not send report!", the packs' reply).
+                    if c == P::SendStatusReport
+                        && let Some(b) = self.board.as_ref()
+                    {
+                        b.request(crate::campaign::career::PatrolRequest::StatusReport);
+                        continue;
+                    }
                     let text = if c == P::SendStatusReport {
                         "Status report sent to headquarters.".to_string()
                     } else {

@@ -98,7 +98,8 @@ pub(super) fn key_action(code: KeyCode, shift: bool) -> Option<Action> {
         KeyCode::Digit5 => Action::Telegraph(EngineOrder::Flank),
         KeyCode::Digit6 => Action::Telegraph(EngineOrder::SlowAstern),
         KeyCode::Digit7 => Action::Telegraph(EngineOrder::HalfAstern),
-        KeyCode::Digit8 | KeyCode::Digit9 => Action::Telegraph(EngineOrder::FullAstern),
+        KeyCode::Digit8 => Action::Telegraph(EngineOrder::FullAstern),
+        KeyCode::Digit9 => Action::Telegraph(EngineOrder::EmergencyAstern),
         KeyCode::ArrowUp => Action::TelegraphStep(1),
         KeyCode::ArrowDown => Action::TelegraphStep(-1),
         KeyCode::BracketLeft => Action::Rudder(-HARD_RUDDER_DEG),
@@ -237,6 +238,23 @@ impl Game {
 
     /// The original HUD's station keys.
     fn station_key(&mut self, code: KeyCode, _: &mut Option<&mut GameAudio>) -> Option<GameSignal> {
+        // Shift+M: ask headquarters for a new patrol grid where the set offers the request
+        // (the register's OAE description names the key; its keyboard file and layout have
+        // neither key nor button, so the key is fixed; GWX's menu has the button too).
+        if code == KeyCode::KeyM
+            && self.input.shift
+            && !self.input.ctrl
+            && self
+                .board
+                .as_ref()
+                .is_some_and(|b| b.switches().grid_change)
+        {
+            self.patrol_request(
+                crate::campaign::career::PatrolRequest::NewGrid,
+                "Request new grid",
+            );
+            return Some(GameSignal::None);
+        }
         // Shift+F2: the command room's second spot at the periscope column.
         if self.hud.ghud.is_some() && !self.input.ctrl && self.input.shift && code == KeyCode::F2 {
             self.set_station(Station::CommandRoom);

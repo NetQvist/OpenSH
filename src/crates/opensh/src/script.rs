@@ -6,7 +6,7 @@
 //!
 //! | Order | Meaning |
 //! |-------|---------|
-//! | `telegraph <stop\|slow\|third\|standard\|full\|flank\|slow-astern\|half-astern\|full-astern>` | engine telegraph |
+//! | `telegraph <stop\|slow\|third\|standard\|full\|flank\|slow-astern\|half-astern\|full-astern\|emergency-astern>` | engine telegraph |
 //! | `course <deg>` | steer to a compass course |
 //! | `turn <deg>` | ordered course change (positive = starboard) |
 //! | `rudder <deg>` | hold the rudder (positive = starboard, 0 = amidships) |
@@ -99,6 +99,7 @@ pub fn parse_telegraph(name: &str) -> Result<EngineOrder> {
         "slow-astern" => EngineOrder::SlowAstern,
         "half-astern" => EngineOrder::HalfAstern,
         "full-astern" => EngineOrder::FullAstern,
+        "emergency-astern" => EngineOrder::EmergencyAstern,
         other => bail!("unknown telegraph `{other}`"),
     })
 }

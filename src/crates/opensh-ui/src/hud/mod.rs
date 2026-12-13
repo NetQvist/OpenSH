@@ -34,6 +34,7 @@ mod dials;
 mod drag;
 pub mod find;
 mod input;
+pub mod instruments;
 mod layout;
 mod log;
 mod map_tool;
@@ -66,7 +67,7 @@ pub use spotting::{SpottedKind, SpottingAnswer, SpottingChoice};
 pub use stations::ViewArea;
 
 pub use dials::{DialKind, telegraph_at, telegraph_value};
-pub use layout::fog_level;
+pub use layout::{HIGH_WINDS, fog_level, report_level};
 
 use crate::Ui;
 use crate::draw::DrawList;
@@ -201,8 +202,10 @@ pub struct Hud {
     weapons_view: weapons::WeaponsPage,
     /// A torpedo being dragged on it.
     weapon_drag: Option<WeaponDrag>,
-    /// A chart sheet or map tool being dragged.
+    /// A chart sheet or map tool being dragged (moved, its disc turned, its index slid).
     sheet_drag: Option<SheetDrag>,
+    /// The nomograph's index line (the packs' map pages).
+    nomograph: instruments::Nomograph,
     /// A man being dragged on the crew page.
     crew_drag: Option<CrewDrag>,
     /// The last press on a crew page title: (model compartment, [`Self::clock`]).
@@ -258,6 +261,7 @@ impl Hud {
         }
         let manual_view = manual.map(|m| pages::Manual::bind(tree, m, &mut hot));
         let weapons_view = weapons::WeaponsPage::bind(tree, &mut hot);
+        layout::bind_supply_gauges(tree, &mut hot);
         let spotting = layout
             .map(|p| spotting::SpottingDialog::bind(tree, p))
             .unwrap_or_default();
@@ -299,6 +303,7 @@ impl Hud {
             drag: None,
             weapon_drag: None,
             sheet_drag: None,
+            nomograph: instruments::Nomograph::default(),
             crew_drag: None,
             crew_title_click: None,
             clock: 0.0,
@@ -604,6 +609,7 @@ impl Hud {
                 &mut list.cmds,
             );
         }
+        self.instrument_overlay(ui, &list.placed, &mut list.cmds);
         list
     }
 

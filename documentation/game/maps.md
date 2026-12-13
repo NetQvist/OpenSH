@@ -179,6 +179,14 @@ nothing, as observed); Esc does the same and then closes the map; F5/F6 again cl
 F2/F3/F4/F12 leave it for that view. The newest drawing is red, earlier ones black with
 grey writing (observed). Drawings are shared by both maps and stay until erased.
 
+The packs' page tools lie over the chart as HUD pictures (`ui/hud.md`, chart sheets and map
+tools): sheets and tools are dragged and come to the front, a protractor disc turns by its
+degree ring, the nomograph's index line slides along its scales and reads speed, time and
+distance; a press on a tool's own picture away from its handle reaches the chart, so the
+tools above draw over it. GWX's attack map has only the Help button (its zoom buttons, like
+the navigation map's, are empty in its layout: the wheel and Tab zoom), its speed sheet
+and a protractor; OAE's navigation-map tools are pictures on its chart table.
+
 | Tool | Key | Clicks | Shows |
 |------|-----|--------|-------|
 | Mark | Ctrl+M | one | a small X and `Mark <n>` |

@@ -63,7 +63,8 @@ impl EventLog {
         let Some(p) = snapshot.player.as_ref() else {
             return;
         };
-        if !p.surfaced || self.visibility.is_some_and(|v| v < SMOKE_VISIBILITY) {
+        // By day only (the register's description of the add-on).
+        if self.night || !p.surfaced || self.visibility.is_some_and(|v| v < SMOKE_VISIBILITY) {
             return;
         }
         let ships: Vec<&UnitView> = snapshot
@@ -235,6 +236,35 @@ impl EventLog {
             } else {
                 Report::OxygenLow(percent)
             });
+        }
+        if let AirModel::Oxygen { .. } = s.model {
+            self.observe_oxygen(s.atmosphere.oxygen, reports);
+        }
+    }
+
+    /// The packs' oxygen model: the chief reports each whole percent the oxygen falls,
+    /// the limit (17 %, where the bottles take over) and the return to normal (21 %) after
+    /// venting. Rising, he says nothing until it is back to normal.
+    pub(super) fn observe_oxygen(&mut self, oxygen: f64, reports: &mut Vec<Report>) {
+        use opensh_sim::supplies::atmosphere::{O2_BOTTLED, O2_NORMAL};
+        let now = (oxygen + 1e-6).floor().max(0.0) as u32;
+        let normal = O2_NORMAL as u32;
+        let limit = O2_BOTTLED as u32;
+        let Some(said) = self.oxygen_percent else {
+            self.oxygen_percent = Some(now);
+            return;
+        };
+        if now < said {
+            reports.push(if now == limit {
+                Report::OxygenLimit
+            } else {
+                Report::OxygenPercent(now)
+            });
+        } else if now > said && now >= normal {
+            reports.push(Report::OxygenNormal);
+        }
+        if now != said {
+            self.oxygen_percent = Some(now);
         }
     }
 

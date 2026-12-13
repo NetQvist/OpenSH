@@ -137,8 +137,8 @@ impl Tubes {
 
     /// Lamp bitmap per state: the lamp sheet's three cells are grey (slot 0), red (1) and
     /// green (2) (read from the bitmap). Observed (an agent playing the original stock
-    /// game, 2026-12-12): a loaded tube's lamp is green, red after firing; grey is ours
-    /// for a tube with nothing to load.
+    /// game, 2026-12-12): a loaded tube's lamp is green, red after firing; grey for an empty
+    /// tube (a mission without torpedoes, observed 2026-12-13; `notes/observed/ui/stations.md`).
     fn update(&self, state: &mut UiState, model: &HudModel) {
         for (i, &(lamp, sel)) in self.lamps.iter().enumerate() {
             let tube = model.tubes.get(i);
@@ -147,7 +147,14 @@ impl Tubes {
                 Some(TubeLamp::Loading) => 1,
                 Some(TubeLamp::Empty) | None => 0,
             };
-            let selected = tube.is_some() && model.selected_tube == i;
+            // In salvo mode the rings mark the salvo's tubes, in single mode the selected tube
+            // (observed by an agent playing the original stock game, 2026-12-13, the owner's
+            // screenshots: white rings on the TDC page's lamps I–IV of a four-tube salvo).
+            let selected = tube.is_some()
+                && match model.tdc.as_ref().filter(|t| t.salvo) {
+                    Some(t) => i < 16 && t.salvo_tubes & (1 << i) != 0,
+                    None => model.selected_tube == i,
+                };
             // The "sel" twin is a ring drawn over the lamp (observed: a yellow ring around
             // a green lamp).
             state.set_visible(lamp, tube.is_some());
@@ -558,6 +565,10 @@ pub(crate) struct Tdc {
     pattern_settings: Option<ItemId>,
     single: Option<ItemId>,
     salvo: Option<ItemId>,
+    /// The knob faces' position labels (`Sel 1`..`Sel 8`): the single knob's tube numbers,
+    /// the salvo knob's preset tubes.
+    single_marks: Vec<ItemId>,
+    salvo_marks: Vec<ItemId>,
     pattern_switches: Option<ItemId>,
     /// The FaT/LuT buttons above the tube lamps (`Fat/Lut I`..), one per tube.
     pattern_buttons: Vec<ItemId>,
@@ -589,14 +600,32 @@ impl Tdc {
                 pattern_buttons.push(b);
             }
         }
+        // The two tube knobs are siblings; GWX has a second `Tubes single sel` inside its
+        // FaT/LuT settings, so the single knob is looked up beside the salvo knob first.
+        let salvo = f("Tubes salvo sel");
+        let single = salvo
+            .and_then(|id| tree.node(id))
+            .and_then(|n| tree.nodes[n].parent)
+            .and_then(|p| find::id(tree, p, "Tubes single sel"))
+            .or_else(|| f("Tubes single sel"));
+        let marks = |group: Option<ItemId>| -> Vec<ItemId> {
+            let Some(g) = group.and_then(|id| tree.node(id)) else {
+                return Vec::new();
+            };
+            (1..=8)
+                .map_while(|n| find::id(tree, g, &format!("Sel {n}")))
+                .collect()
+        };
         Tdc {
+            single_marks: marks(single),
+            salvo_marks: marks(salvo),
             tubes: find::node(tree, page, "Tubes")
                 .map(|t| Tubes::bind(tree, t, hot))
                 .unwrap_or_default(),
             torp_settings: f("Torp settings"),
             pattern_settings: f("FaT/LuT settings"),
-            single: f("Tubes single sel"),
-            salvo: f("Tubes salvo sel"),
+            single,
+            salvo,
             pattern_switches,
             pattern_buttons,
             auto_update,
@@ -631,6 +660,17 @@ impl Tdc {
         }
         show(state, self.single, !tdc.salvo);
         show(state, self.salvo, tdc.salvo);
+        // The single knob marks the boat's tubes (I..V on a VIIC), the salvo knob each
+        // position's preset ("I, III, II, IV"), as observed by an agent playing the
+        // original stock game (2026-12-13, the owner's screenshots).
+        for (i, &m) in self.single_marks.iter().enumerate() {
+            state.set_visible(m, i < model.tubes.len());
+        }
+        for (i, &m) in self.salvo_marks.iter().enumerate() {
+            let label = tdc.salvo_labels.get(i).map_or("", String::as_str);
+            state.set_visible(m, !label.is_empty());
+            state.set_text(m, label);
+        }
         if let Some(a) = self.auto_update {
             state.set_selected(a, tdc.auto_update);
         }

@@ -49,7 +49,7 @@ one of these):
 1. Which max speed applies when cfg and `.sim` differ (stock IXD2: cfg 19.3 / 6.9, `.sim`
    18.3 / 7.3 kt): steady flank speed of the stock IXD2 surfaced and submerged.
 2. Steady speed at every telegraph step, ahead and astern (confirms the fraction table and
-   the step ↔ key mapping; is `BackEmergency` reachable?).
+   the step ↔ key mapping, emergency astern included).
 3. Time from all stop to 90 % of flank, surfaced and submerged (VIIC; a large merchant).
    *VIIC surfaced from rest, calm sea, observed in the original stock
    game (15 kt, 90 %, at 18 s; 17 kt

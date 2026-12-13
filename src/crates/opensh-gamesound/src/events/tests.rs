@@ -175,6 +175,9 @@ fn mod_added_lines_have_their_situations() {
     far.weather = None;
     assert_eq!(smoke(&mut hazy, &far), 0);
     assert_eq!(smoke(&mut log.clone(), &far), 0);
+    let mut dark = packs.clone();
+    dark.set_night(true);
+    assert_eq!(smoke(&mut dark, &far), 0, "by day only");
     assert_eq!(smoke(&mut packs, &far), 1);
     assert_eq!(smoke(&mut packs, &far), 0);
     assert_eq!(rules_rounding().round_range(1_234.0), 1_200);
@@ -184,7 +187,7 @@ fn rules_rounding() -> ReportRules {
     ReportRules {
         range_steps: vec![(1_000.0, 50.0), (2_000.0, 100.0)],
         range_step_beyond: 2_000.0,
-        smoke: None,
+        ..ReportRules::default()
     }
 }
 
@@ -399,5 +402,26 @@ fn torpedo_fired_then_running_and_battery_steps() {
     assert!(
         log.take_spoken().is_empty(),
         "no voice lines for the battery"
+    );
+}
+
+#[test]
+fn packs_oxygen_reports_each_percent_the_limit_and_normal() {
+    let mut log = EventLog::default();
+    let mut said = Vec::new();
+    for o in [
+        21.0, 20.5, 19.99, 19.2, 18.0, 17.0, 17.0, 18.5, 20.9, 21.0, 21.0,
+    ] {
+        log.observe_oxygen(o, &mut said);
+    }
+    assert_eq!(
+        said,
+        vec![
+            Report::OxygenPercent(20),
+            Report::OxygenPercent(19),
+            Report::OxygenPercent(18),
+            Report::OxygenLimit,
+            Report::OxygenNormal,
+        ]
     );
 }

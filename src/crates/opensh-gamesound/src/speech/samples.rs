@@ -26,6 +26,7 @@ impl Report {
             EngineOrder::SlowAstern,
             EngineOrder::HalfAstern,
             EngineOrder::FullAstern,
+            EngineOrder::EmergencyAstern,
         ] {
             v.push(Self::Telegraph(t));
         }
@@ -225,6 +226,9 @@ impl Report {
             Self::OxygenLow(25),
             Self::OxygenOut,
             Self::OxygenReserve(80),
+            Self::OxygenPercent(19),
+            Self::OxygenNormal,
+            Self::OxygenLimit,
             Self::AirLow(25),
             Self::AirEmpty,
             Self::AirReserve(90),

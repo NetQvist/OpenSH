@@ -109,11 +109,27 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   image (its layers cached, a drag moves the marks layer), set under the page with
   `GameHud::set_under` (borrowed, written into the same texture while the size stays) at
   each redraw.
-- Chart sheets and map tools (`Hud::sheet_drag_*`): a press on a `Drag=true` picture that
-  nothing clickable lies over (the packs' chart sheets, protractor and nomograph on the map
-  pages and the periscope pages; not the weapons and crew pages, which drag their own)
-  picks it up; it follows the pointer through `UiState::set_offset` (a tool's parts move
-  with their parent) and stays where it was let go. Not brought to the front.
+- Chart sheets and map tools (`Hud::sheet_drag_*`, `hud::instruments`): a press on a
+  `Drag=true` picture that nothing clickable lies over (the packs' chart sheets,
+  protractor and nomograph on the map pages and the periscope pages; not the weapons and
+  crew pages, which drag their own) picks it up, brings it to the front
+  (`UiState::raise`: the node's subtree drawn last and hit first, `draw::front_order`) and
+  it follows the pointer (`UiState::set_node_offset`, per node: OAE gives several sheets
+  one item id) and stays where it was let go. A tool is an invisible `Drag=true` handle
+  with `Drag=true` parts: the handle (and a part no bigger than twice its area, GWX's wood)
+  is the grip; the tool's own picture lets a press through to the map, so the map tools
+  draw over it, as OAE's layout comments say. Protractor discs (`Kompass*.tga` or a name
+  with "protractor"): a press on the outer degree ring (from 0.8 of the radius) turns the
+  disc with the pointer about its centre (`UiState::set_turn`, drawn as `DrawCmd::Rotated`
+  for a `Display=2` picture); its reading at the top index (360 − turn) shows above it
+  while turning and comes from `Hud::protractor_reading`; the transparent corners are
+  not the disc. Nomograph (`*nomograph*.tga`): a red index line runs from the knots to the
+  minutes scale; a press within 10 picture pixels of a scale's line slides the line's
+  point there (on the km scale the line turns about its speed end, so the time follows),
+  and speed, time and the distance crossed (kn × min × 1.852 / 60 km) show beside it
+  (`Hud::nomograph`). The scales are those of the picture's marks
+  (`notes/content/presentation/menu-assets.md`); the line is drawn over the page, left out
+  while another sheet lies on the nomograph.
 - Slide-out panels (`hud::slides`): groups with `HorizSlide`/`VertSlide` start pushed off
   by that amount and slide in while the pointer is over their visible sliver or open
   extent, at the layout's `SlidingSpeed` (px/s) when `tick` is called, at once otherwise.
@@ -271,7 +287,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 
 | `HudCommand` | `Command` |
 |---|---|
-| `Telegraph(t)` | `Telegraph(EngineOrder)` (same nine steps) |
+| `Telegraph(t)` | `Telegraph(EngineOrder)` (same ten steps, four astern) |
 | `Speed(kn)` | `Speed(kn × 1852/3600 m/s)` |
 | `Course(deg)` | `Course(rad)` |
 | `Rudder(deg, + stb)` | `Rudder(rad)` |
@@ -280,7 +296,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 | `CrashDive` | `CrashDive` |
 | `EmergencySurface` | blow ballast (`Depth(0)` until the sim has it) |
 | `SilentRunning(b)` | `SilentRunning(b)` |
-| `Tdc(TdcSetting::…)` | `Tdc(TdcCommand::…)` (bearing, range, AOB, speed, depth, speed setting, pistol, spread, auto-update) |
+| `Tdc(TdcSetting::…)` | `Tdc(TdcCommand::…)` (bearing, range, AOB, speed, depth, speed setting, pistol, salvo, spread, auto-update); `SalvoPreset(n)` → the boat's preset `n` as `SalvoTubes` + `Salvo(true)` |
 | `Fire` / `ToggleLock` / `SelectTube(i)` | `Tdc(Fire)` / `Tdc(Lock)` / `Tdc(Tube(i))` |
 | `PeriscopeLever(1 / -1 / 0)` | `Periscope{scope, extension: 1 / 0}` while held, `Periscope{scope, extension: current}` when let go (the station's scope) |
 | `Station(s)`, `TimeCompression(±1)`, `TogglePause`, `TogglePeriscope`, `ToggleRecognitionManual`, `OpenPage`, `MapTool`, `UnknownMapButton`, `Shortcut` | game / camera, not the simulation |
@@ -290,8 +306,9 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 
 Dials (`cfg/Dials.cfg`, bound by `Type`, so the mods' extra dials bind too):
 throttle (type 4) values 0..10 over 45°..345° clockwise, one 30° segment per telegraph
-step (astern four red segments on the right; the simulation's three astern steps use the
-three nearest stop), the current needle (`CrtVal`) at the answered step, the second needle
+step (the four astern steps on the four red segments on the right, emergency astern the
+outermost; the same dial definition in all three sets, so the small HUD telegraph and the
+station's big one alike), the current needle (`CrtVal`) at the answered step, the second needle
 (`NewVal`) at the order; speed (1) in m/s (face in knots); rudder (5) positive = port, the
 second needle at the ordered rudder;
 compass (12) the card turns by −heading, the ordered-course pointer by ordered − heading;
@@ -302,7 +319,19 @@ labels 3–10 hm cover about a third of it; the parameter value 30 is Unknown). 
 a tube whose torpedo runs a pattern (`AttackModel.pattern_tubes`) shows its `Fat/Lut <n>`
 button above the lamp (`Fat and Lut` group); pressing it selects the tube and swaps
 `Torp settings` for `FaT/LuT settings` (straight run 0–12 500 m, second gyro angle,
-leg 0–1600 m, pattern angle: the data's dial ranges), pressing again swaps back.
+leg 0–1600 m, pattern angle: the data's dial ranges), pressing again swaps back. The
+two-position switches, salvo (type 15) and pistol (19), flip on a press anywhere on them
+(`TdcSetting::Salvo` / `Magnetic`), not by the pointer angle. Salvo mode shows the
+`Tubes salvo sel` knob instead of `Tubes single sel` (the one beside it: GWX has a second
+`Tubes single sel` in its FaT/LuT settings); the salvo knob (type 32, positions 1..8) picks
+the boat's `[Salvo]` preset (`TdcSetting::SalvoPreset(n)` → `AttackAction::SalvoPreset`:
+`SalvoTubes(mask)` + `Salvo(true)`) and shows `TdcModel.salvo_preset`; the single knob
+(31) selects a tube. Each knob group has its own label (strings 2771 / 2772, "TUBE
+SELECTION" / "TUBES SELECTION") and face marks `Sel 1`..`Sel 8`: the single knob shows
+only the boat's tubes, the salvo knob's marks get `TdcModel.salvo_labels` (the preset's
+tubes in the data's order, "I, III, II, IV"; empty positions hidden), as in the original
+(`notes/observed/ui/stations.md`). The lamps' `sel` ring marks the selected tube, in salvo
+mode the salvo's tubes (`TdcModel.salvo_tubes`): the tubes `Q` opens and Fire launches.
 
 Gun pages: a click on a shell sheet (`AP_shell` ..) sends `PageCommand::GunShell`
 (`GunCommand::Ammo`); a press or drag in the deck gun page's `Range` box sets the laid range
@@ -314,7 +343,9 @@ the 3D scene (not the interface) while the scope travels or the boat is above th
 speed (`Renderer::set_scene_blur`, a 17-tap blur in the tonemap pass).
 
 Tests: `tests/it/real_ui_hud.rs` (ignored, real data): `real_ui_hud_tdc_pattern_dials`
-(FaT/LuT button → pattern dials, straight-run click → `AttackCommand`, all sets); three
+(FaT/LuT button → pattern dials, straight-run click → `AttackCommand`, all sets);
+`real_ui_hud_tdc_salvo_switch` (switch press → salvo, the salvo knob replaces the single
+knob, knob → preset, press → single; all sets); three
 example states (surfaced cruise,
 periscope attack, deep under attack) on every station, close-ups of the dials,
 and scripted interactions (telegraph notch, depth drag, compass click, station button,
@@ -343,8 +374,7 @@ the stock stations column and map strip observed in screenshots of the original 
 (nothing else in the layout toggles them); the OAE navigation map's pull-out handles are
 not bound. The compass tape on the optics and the attack-map target symbol
 (`maptarget.tga`, a translucent 479 px plate, meaning Unknown) are not bound beyond
-visibility; the salvo tube knob (type 32) selects a tube like the single knob (its salvo
-meaning is Unknown). Crew page: the
+visibility. Crew page: the
 qualification badges and wound/fatigue marks have no model data (hidden); the damage
 overlays of the bridge, deck gun and flak (template items for crew ids 0, 9, 10) have no
 cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAMk]`,
@@ -354,8 +384,16 @@ team panel's texts (`Min Max Crt`, `TOTAL CREW`)
 show their layout defaults, the lower info panel and six-slot grid draw empty; per-type
 leader seats are the layout's template. The radio page's lower list has no known use
 (left empty). OAE and GWX replace the stealth meter by a visibility report (`Fog_*` levels; GWX
-moves it into `Group messages`): one line by `HudModel.visibility` (none: no fog; bounds
-halfway between GWX's ranges, ours), never by noise; the original's fourth astern step has no simulation order; tube lamp
+moves it into `Group messages`): one line by `HudModel.visibility`, the weather's
+sea-level visibility now (none: no fog; bounds halfway between GWX's ranges, ours), medium
+fog in a wind of 9 m/s or more (`HudModel.wind_speed`, `layout::HIGH_WINDS`, mod-pack
+documentation, OAE's weather meter) the `Fog_Medium_High_Winds` level
+(`layout::report_level`), never by noise. The packs rename the realism switch
+`NoNoiseMeter` "No visibility report" (string 2325, data): it hides the report. By depth
+(the officers' report rules, profile `[REPORTS]`): GWX hides it with the keel below 13 m
+(`VisibilityHiddenBelow`, `HudModel.visibility_hidden`; string 2355: surfaced or about
+periscope depth), OAE's meter reads "no fog" below 20 m (`VisibilityClearBelow`; mod-pack
+documentation); tube lamp
 slot meanings are Likely. Instrument pairs alternate only when their groups share a place (GWX shows the rudder dial
 beside the compass; its strip defaults to the fine 25 m depth gauge while the observed
 screenshot showed the 200 m one: which the original picks is Unknown). GWX: its gauges are not in the chief engineer's menu (a separate

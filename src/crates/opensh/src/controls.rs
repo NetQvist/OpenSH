@@ -13,8 +13,9 @@ use opensh_sim::sensors::radar::RadarCommand;
 use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Command, EngineOrder, TdcCommand};
 
-/// Telegraph positions from full astern to flank.
-pub const TELEGRAPH_STEPS: [EngineOrder; 9] = [
+/// Telegraph positions from emergency astern to flank.
+pub const TELEGRAPH_STEPS: [EngineOrder; 10] = [
+    EngineOrder::EmergencyAstern,
     EngineOrder::FullAstern,
     EngineOrder::HalfAstern,
     EngineOrder::SlowAstern,
@@ -319,6 +320,7 @@ pub fn tdc_fire_commands(at: &Instruments<'_>, fire: &FireControl) -> Vec<Comman
 /// Short telegraph name for the HUD.
 pub fn telegraph_name(t: EngineOrder) -> &'static str {
     match t {
+        EngineOrder::EmergencyAstern => "Emergency astern",
         EngineOrder::FullAstern => "Full astern",
         EngineOrder::HalfAstern => "Half astern",
         EngineOrder::SlowAstern => "Slow astern",
@@ -336,7 +338,10 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("", "Helm and engines"),
     ("` (or ~)", "all stop"),
     ("1 2 3 4 5", "ahead slow, 1/3, standard, full, flank"),
-    ("6 7 8 (9)", "slow astern, half astern, full astern"),
+    (
+        "6 7 8 9",
+        "slow astern, half astern, full astern, emergency astern",
+    ),
     ("Up / Down", "telegraph one step ahead / astern"),
     ("[ / ]", "hard to port / hard to starboard"),
     ("'", "rudder amidships"),
@@ -520,6 +525,7 @@ mod tests {
             aob: 0.0,
             solution: None,
             torpedo_speed: None,
+            salvo_presets: Default::default(),
         };
         let mut p = player();
         let fc = FireControl::default();
@@ -554,7 +560,7 @@ mod tests {
         assert_eq!(step_telegraph(EngineOrder::Flank, 3), EngineOrder::Flank);
         assert_eq!(
             step_telegraph(EngineOrder::Slow, -9),
-            EngineOrder::FullAstern
+            EngineOrder::EmergencyAstern
         );
     }
 

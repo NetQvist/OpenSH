@@ -55,8 +55,11 @@ pub enum DialKind {
     Gyro,
     /// 30 gyro angle units.
     GyroUnits,
-    /// 31 / 32 tube selection (single / salvo).
+    /// 31 single tube selection (tube 1..8).
     Tube,
+    /// 32 salvo selection: the boat's salvo preset (knob position 1..8, the unit `.cfg`
+    /// `[Salvo]` rows).
+    SalvoTube,
     /// 33 spread angle.
     Spread,
     /// 34 fuel.
@@ -112,7 +115,8 @@ impl DialKind {
             28 => DialKind::TargetSpeed,
             29 => DialKind::Gyro,
             30 => DialKind::GyroUnits,
-            31 | 32 => DialKind::Tube,
+            31 => DialKind::Tube,
+            32 => DialKind::SalvoTube,
             33 => DialKind::Spread,
             34 => DialKind::Fuel,
             35 => DialKind::Air,
@@ -130,11 +134,11 @@ impl DialKind {
 /// has ten 30° segments: four red astern segments on the right (60°..150°), `Stopp` at
 /// the bottom (180°), five black ahead segments up the left side (210°..330°); a step is
 /// a segment's centre, value `i + 0.5` (Likely: dividers measured at 45° + 30° k on the
-/// rendered face; flank at the upper left as observed). The simulation's three astern
-/// steps take the three red segments nearest stop (the outermost, `Äußerste Kraft`
-/// astern, is the original's emergency astern, which the simulation lacks).
+/// rendered face; flank at the upper left as observed). The four astern steps take the
+/// four red segments, emergency astern (`Äußerste Kraft`) the outermost.
 pub fn telegraph_value(t: Telegraph) -> f32 {
     match t {
+        Telegraph::EmergencyAstern => 0.5,
         Telegraph::FullAstern => 1.5,
         Telegraph::HalfAstern => 2.5,
         Telegraph::SlowAstern => 3.5,
@@ -336,6 +340,9 @@ impl Hud {
             DialKind::Tube => {
                 HudCommand::Tdc(TdcSetting::Tube((v.round().max(1.0) - 1.0).min(7.0) as u8))
             }
+            DialKind::SalvoTube => {
+                HudCommand::Tdc(TdcSetting::SalvoPreset(v.round().clamp(1.0, 8.0) as u8))
+            }
             DialKind::Spread => HudCommand::Tdc(TdcSetting::Spread(v)),
             _ => return,
         };
@@ -407,6 +414,7 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
         DialKind::Gyro => (tdc.map(|t| t.gyro_angle.rem_euclid(360.0)), None),
         DialKind::GyroUnits => (tdc.map(|t| t.gyro_angle.rem_euclid(10.0)), None),
         DialKind::Tube => (Some(m.selected_tube as f32 + 1.0), None),
+        DialKind::SalvoTube => (tdc.map(|t| f32::from(t.salvo_preset.unwrap_or(1))), None),
         DialKind::Spread => (tdc.map(|t| t.spread), None),
         DialKind::Fuel => (m.fuel, None),
         // A share of the capacity on the dial's own scale (`RealVal`, kg/cm²: stock and
@@ -509,7 +517,8 @@ mod tests {
         for t in Telegraph::ALL {
             assert_eq!(telegraph_at(telegraph_value(t)), t);
         }
-        assert_eq!(telegraph_at(0.0), Telegraph::FullAstern);
+        assert_eq!(telegraph_at(0.0), Telegraph::EmergencyAstern);
+        assert_eq!(telegraph_at(1.2), Telegraph::FullAstern);
         assert_eq!(telegraph_at(10.0), Telegraph::Flank);
     }
 
@@ -552,6 +561,8 @@ mod tests {
         assert_eq!(to_face(&linear, 1000.0), 1000.0);
         assert_eq!(DialKind::of(20), DialKind::StraightRun);
         assert_eq!(DialKind::of(23), DialKind::PatternAngle);
+        assert_eq!(DialKind::of(31), DialKind::Tube);
+        assert_eq!(DialKind::of(32), DialKind::SalvoTube);
     }
 
     #[test]

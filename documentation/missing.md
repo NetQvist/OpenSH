@@ -6,9 +6,6 @@ are behaviour from the packs' data, `hsie.ini` and their audited documentation (
 never from how the packs patch the original program.
 
 ## Shared by all three sets (most value first)
-- **Supplies, rest:** the engineer's supply reports on keys and on GWX's station gauges
-  (stock and OAE ask through the chief's report dials, `game/hud.md`); docking and U-tanker
-  resupply.
 - **Radar, warning receivers, decoys, partial** (`simulation/sensors.md` "Radar, warning
   receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for it,
   only the radio room's view); the packs' FuMB 37 sets, read from their other library files,
@@ -34,10 +31,7 @@ never from how the packs patch the original program.
   not in the settings file.
 - **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
   flak, contact reports, intercept orders with packs, U-tanker and port resupply, other
-  boats attacking, ending a patrol at a port, the career requests): no button for OAE's
-  grid request (strings only); stock's "Report
-  contacts" (nearest radio contact) not built (`game/hud.md`, "Requests from the radio
-  room"); AI boats in
+  boats attacking, ending a patrol at a port, the career requests): AI boats in
   the bubble only fire (no diving, evading or shadowing); land sites face north (no heading
   from the layer), a site is targeted only from the gun station's view (no map pick),
   land units that are not defences are neither drawn nor hit; no carriers as
@@ -58,30 +52,19 @@ never from how the packs patch the original program.
 
 ## OAE (on top of the shared gaps)
 - Random weather at campaign start (the campaign layer's weather is used); the pack's random sonar, thermocline and weather options.
-- The air model (21 % falling to 17 %, then breathing apparatus and bottled air).
 - Sensor factors (`simulation/sensor-factors.md`): the thermal layer's random spread and the
   interior sound attenuation keys (meaning open); the moon's light multipliers and night fog
   keys.
-- The gauge faults of silent-running depth creep; fatigue immunity needing
-  "enough qualifications" (any officer with the German Cross now); the smoke report's
-  "by day" (not checked).
-- Career: a replacement grid after a base change, status-report replies, a new career
-  after an abandoned boat's crew is rescued (ours keeps the career), convoy lane spacing;
-  Far East (Monsun) relies on the data only.
-- Interface: the pack's extra keys (UZO, radar, hydrophone, decoys, radio; Shift+N is a fixed key); the
-  weather meter in place of the noise meter.
+- The gauge faults of silent-running depth creep (the gauge not set to the surface by a
+  blow, no shallower order a little above a deep one).
+- Career: Far East (Monsun) relies on the data only.
+- Interface: the pack's extra keys (UZO, radar, hydrophone, decoys, radio; Shift+N and
+  Shift+M are fixed keys).
 
 ## GWX (on top of the shared gaps)
-- The air model with its CO2 gauge; the visibility report in place of
-  the stealth meter fed from the weather (the HUD shows its `Fog_*` line by
-  `HudModel.visibility`, now fed by the weather); the pack's extra keys.
-- Partial: the push of near depth charges has a guessed size; the hull-integrity ring is
-  not hidden at full realism.
-- The Knight's Cross raising a man's compartment efficiency.
-- Interface and content: the packs' chart sheets, protractor and nomograph are dragged but
-  not brought to the front, and their measuring (the nomograph's scale, the protractor's
-  turning) is the picture only; GWX's attack-map tool pieces and the zoomed-map tools
-  beyond the stock zoom buttons not checked; the pack's launcher and
+- The pack's extra keys.
+- Partial: the push of near depth charges has a guessed size.
+- Interface and content: the pack's launcher and
   options selector (optional mods need layers added by hand); some naval-grid squares guessed.
 
 ## Done for OAE and GWX
@@ -90,6 +73,10 @@ overload, periscope blur and auto-lower, snorkel wind limits, night visibility, 
 failure periods, storm reload depth. Compression caps from each pack's `Main.cfg`, fatigue
 rates; OAE's hydrophone deaf on the snorkel and depth-charge disturbance. The packs'
 compression rules (OAE radio ×16, fog ×16, the ×128 minimum key, OAE's contact-dialog rule,
-GWX fatigue only up to ×32: `simulation/attention.md`), fatigue by decorations and the GWX
-idle engine room as rest (`simulation/crew.md`), repair estimates in hours, rounded officer
+GWX fatigue only up to ×32: `simulation/attention.md`), fatigue by decorations, GWX's
+Knight's Cross raising a compartment and the GWX idle engine room as rest
+(`simulation/crew.md`), the oxygen model with bottles, its gauge and the chief's oxygen
+reports (`simulation/supplies.md`), the visibility report in the noise meter's place from
+the weather, hidden by "No visibility report", GWX's hidden and OAE's clear deep
+(`ui/hud.md`), repair estimates in hours, rounded officer
 ranges and "smoke on the horizon" (`game/event-log.md`).

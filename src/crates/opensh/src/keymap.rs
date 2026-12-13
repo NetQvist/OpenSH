@@ -9,6 +9,11 @@
 //! from an implemented command does nothing. A few pack commands with no stock key (radar
 //! sweeps, snorkel up/down) resolve to orders directly.
 //!
+//! OpenSH's own commands (no set has a key for them): the chief engineer's supply reports
+//! `Report_fuel_level` (Ctrl+Shift+F), `Report_co2_level` (Ctrl+Shift+O) and
+//! `Report_compressed_air_level` (Ctrl+Shift+A), the questions of his report dials
+//! ([`OWN_COMMANDS`]); their default chords are free in all three sets' files.
+//!
 //! Overrides: `keys.ini` in the folder of the settings file (`OPENSH_CONFIG`), one line
 //! `Command=Key, Key, ...` (command names as in the data, any case; keys like `F5`,
 //! `Shift+F9`, `Ctrl+PageUp`, `A`, `Numpad4`; an empty list unbinds the command). A listed
@@ -20,6 +25,7 @@ use std::path::Path;
 use winit::keyboard::KeyCode as K;
 
 use crate::controls::Action;
+use opensh_gamesound::events::SupplyReport;
 
 /// A key with its modifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -45,7 +51,21 @@ pub enum Resolved {
     Orders(Vec<Action>),
     /// Do nothing (the set moved this key's command elsewhere).
     Drop,
+    /// Ask the chief engineer for a supply report (OpenSH's own commands).
+    Report(SupplyReport),
 }
+
+/// OpenSH's own commands: name, what they do and their default chord (Ctrl+Shift with a
+/// letter no set binds with both modifiers).
+const OWN_COMMANDS: [(&str, SupplyReport, K); 3] = [
+    ("report_fuel_level", SupplyReport::Fuel, K::KeyF),
+    ("report_co2_level", SupplyReport::Oxygen, K::KeyO),
+    (
+        "report_compressed_air_level",
+        SupplyReport::CompressedAir,
+        K::KeyA,
+    ),
+];
 
 /// The handler's key (the stock default) of every command OpenSH implements.
 fn canonical(name: &str) -> Option<Chord> {
@@ -370,6 +390,12 @@ impl KeyMap {
     /// The table of a command file's text and the override file's text (`None`: none).
     pub fn build(commands: &str, overrides: Option<&str>) -> Self {
         let mut table = parse_commands(commands);
+        // OpenSH's own commands on their default chords unless a file binds them.
+        for (name, _, key) in OWN_COMMANDS {
+            if !table.iter().any(|(n, _)| n == name) {
+                table.push((name.to_string(), vec![chord(key, true, true)]));
+            }
+        }
         if let Some(text) = overrides {
             for line in text.lines() {
                 let line = line.split(';').next().unwrap_or("");
@@ -388,9 +414,11 @@ impl KeyMap {
         let mut bound = HashMap::new();
         let mut moved: Vec<Chord> = Vec::new();
         for (name, chords) in &table {
-            let resolved = match (canonical(name), orders(name)) {
-                (Some(c), _) => Resolved::Key(c),
-                (None, Some(o)) => Resolved::Orders(o),
+            let own = OWN_COMMANDS.iter().find(|(n, _, _)| n == name);
+            let resolved = match (canonical(name), orders(name), own) {
+                (Some(c), _, _) => Resolved::Key(c),
+                (None, Some(o), _) => Resolved::Orders(o),
+                (None, None, Some((_, r, _))) => Resolved::Report(*r),
                 _ => continue,
             };
             if let Resolved::Key(c) = resolved
@@ -405,6 +433,10 @@ impl KeyMap {
                 moved.push(c);
             }
             for &ch in chords {
+                // The set's own commands win over OpenSH's on the same chord.
+                if matches!(resolved, Resolved::Report(_)) && bound.contains_key(&ch) {
+                    continue;
+                }
                 bound.insert(ch, resolved.clone());
             }
         }
@@ -491,6 +523,38 @@ mod tests {
         assert_eq!(
             o.resolve(K::KeyD, false, false),
             Resolved::Key(chord(K::KeyS, false, false))
+        );
+    }
+
+    #[test]
+    fn supply_report_keys_ask_the_chief() {
+        let m = KeyMap::build(SET, None);
+        assert_eq!(
+            m.resolve(K::KeyF, true, true),
+            Resolved::Report(SupplyReport::Fuel)
+        );
+        assert_eq!(
+            m.resolve(K::KeyO, true, true),
+            Resolved::Report(SupplyReport::Oxygen)
+        );
+        assert_eq!(
+            m.resolve(K::KeyA, true, true),
+            Resolved::Report(SupplyReport::CompressedAir)
+        );
+        // Plain F stays the set's (or the handler's) key.
+        assert_eq!(
+            m.resolve(K::KeyF, false, false),
+            Resolved::Key(chord(K::KeyF, false, false))
+        );
+        // The user's file moves one.
+        let o = KeyMap::build(SET, Some("Report_fuel_level=F7\n"));
+        assert_eq!(
+            o.resolve(K::F7, false, false),
+            Resolved::Report(SupplyReport::Fuel)
+        );
+        assert_eq!(
+            o.resolve(K::KeyF, true, true),
+            Resolved::Key(chord(K::KeyF, true, true))
         );
     }
 }

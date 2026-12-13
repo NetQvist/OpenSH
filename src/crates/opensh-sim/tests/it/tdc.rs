@@ -7,7 +7,7 @@ use glam::DVec3;
 use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
 use opensh_sim::state::ClassParams;
 use opensh_sim::tdc::{TdcCommand, solve};
-use opensh_sim::weapons::{Guidance, KNOT, SubmarineFit, TorpedoParams};
+use opensh_sim::weapons::{Guidance, KNOT, SalvoPreset, SubmarineFit, TorpedoParams};
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId,
     UnitKind, step,
@@ -40,6 +40,7 @@ fn fit() -> SubmarineFit {
         fore_reload_seconds: 600.0,
         aft_reload_seconds: 600.0,
         transfer_seconds: 396.0,
+        salvos: vec![SalvoPreset::new(&[0, 2, 1, 3]), SalvoPreset::new(&[0, 3])],
         slots: Default::default(),
     }
 }
@@ -363,6 +364,44 @@ fn point_and_shoot_without_target_speed() {
     let t = fired(&events)[0];
     let r = state.weapons.run(t).unwrap();
     assert!((r.course - bearing).abs() < 1e-12, "{}", r.course);
+}
+
+/// The salvo switch takes the boat's first preset; the attack plot then draws one track
+/// per salvo tube, fanned over the spread (the original's attack map: a fan of four tracks
+/// 5° apart, observed by an agent playing the original stock game, 2026-12-13).
+#[test]
+fn the_salvo_switch_takes_the_first_preset_and_the_plot_fans() {
+    let (mut state, boat, _) = scenario(0.0, DVec3::new(0.0, 0.0, -20_000.0), 0.0, 0.0);
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Bearing(0.0)),
+            tdc(boat, TdcCommand::Range(1500.0)),
+            tdc(boat, TdcCommand::Spread(12f64.to_radians())),
+            tdc(boat, TdcCommand::Salvo(true)),
+        ],
+        &mut events,
+    );
+    let view = opensh_sim::tdc::view(&state, boat).unwrap();
+    assert_eq!(view.tdc.salvo_tubes, 0b1111, "first preset: I, III, II, IV");
+    assert_eq!(view.salvo_preset(), Some(1));
+    let plot = opensh_sim::tdc::plot::attack_plot(&state, boat).unwrap();
+    let fan: Vec<(u8, i64)> = plot
+        .shots
+        .iter()
+        .map(|s| (s.tube, s.offset.to_degrees().round() as i64))
+        .collect();
+    assert_eq!(fan, [(0, -6), (1, -2), (2, 2), (3, 6)]);
+    assert!(plot.shots.iter().all(|s| s.path.len() > 1));
+    // Back to single: one track.
+    step(
+        &mut state,
+        &[tdc(boat, TdcCommand::Salvo(false))],
+        &mut events,
+    );
+    let plot = opensh_sim::tdc::plot::attack_plot(&state, boat).unwrap();
+    assert_eq!(plot.shots.len(), 1);
 }
 
 #[test]

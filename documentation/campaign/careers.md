@@ -15,7 +15,11 @@
   original, and AN16, observed in the original stock game: the row's first and last value; `notes/observed/career/career.md`).
   Later patrols draw among all the month's grids that `grid` can place (ours). A new
   career from the menus takes the grid the orders page showed (the menus draw it,
-  `CareerStart::draw_grid`).
+  `CareerStart::draw_grid`). When the flotilla's pool has no grid that can be placed,
+  `FlotillaTable::replacement_grid` gives one (the packs' rule: a missing grid is
+  replaced by a random one by year and flotilla; *ours*, from the data: the pools of the
+  flotillas of the same theatre of operations, `TO<n>`, in 1945 of the first flotilla's
+  theatre, the North Atlantic; else any flotilla's; all three sets).
 - `career::load_berths` reads the naval bases (`Type` 407) of the land layer
   `Campaign_LND.mis`; `CareerData::berth(base_name)` is the German one of the base's name.
   A career patrol starts there, in harbour, stopped, with the unit's heading (observed in the original stock game (`notes/observed/career/career.md`: the
@@ -109,9 +113,13 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   up to half the men are lost (rolled; marked dead for `Career::crew_returned`), and with a
   chance equal to the hull integrity when the charges were set (*ours*: the description ties
   it to the hull without saying how) a U-boat picks up the rest: the patrol ends (hull 0,
-  not lost) and the career goes on (the packs start a new career from that date: ours keeps
-  the same one); otherwise the enemy does and the career ends (`Captured`). Sunk by the
-  enemy before the charges go off: the boat is lost as usual. Saved as `abandon.*`.
+  not lost), the career ends (`Rescued`, saved as `Ended=rescued`) and a new one starts
+  from the loss date (the packs' rule, S): `CareerData::new_career_from`, the same
+  captain, flotilla and realism, the flotilla's dated entry in effect (its boat and
+  starting renown), the first patrol leaving the next day (*ours*), written as a new save
+  beside the old one (it appears in the careers list); otherwise the enemy does and the
+  career ends (`Captured`). Sunk by the enemy before the charges go off: the boat is lost
+  as usual. Saved as `abandon.*`.
 - **Surrender** is no request: it is how leaving a mission at sea through the pause menu
   ends while an enemy has the boat detected ("U-Boat surrenders.", 568; `game/patrols.md`,
   "Leaving a mission"). Leaving a career patrol at sea, abandoned or surrendered, records
@@ -125,6 +133,18 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   sinking over 15 000 / 10 000 / 2 000 t (4843–4850, rolled), or "only sink hostile ships"
   (4835) for a neutral or own-side ship (the grades are the lines' own comments, *data*;
   when they come is ours). Stock has none of these lines.
+- **Status report** (`StatusReport`, all sets; the radio man's "Send patrol report" and
+  the radio page's "Send Status Report"): sent surfaced ("Report sent!", 4811; submerged
+  "Could not send report!", 4812: *ours*, as the grid request). In the packs headquarters
+  answers at once (*ours*) by the tonnage of the whole patrol so far (S, the register's OAE
+  description; `hq::status_reply`): the line of its tonnage category (4838–4842), below
+  20 000 t a rolled acknowledgement (4851–4858, *ours*).
+- **Report contacts** (`NearestContact`, stock; the world's): the nearest contact report
+  heard that still stands (the data's decay times of important and opportunity radio
+  contacts, `Contacts.cfg`), from the boat: "Nearest radio contact at bearing BBB, range
+  R.R Km!" (4809, true bearing; the reported position, not moved on: *ours*), else "No
+  radio messages received!" (4810). The reports heard are not saved: a loaded patrol has
+  heard none.
 
 ### Between patrols (`refit`, `barracks`, `awards`, `office`)
 

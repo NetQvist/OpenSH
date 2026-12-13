@@ -139,6 +139,7 @@ impl CrewMember {
             roster_slot: 0,
             fatigue_ceiling_cut: 0.0,
             fatigue_immune: false,
+            compartment_boost: 0.0,
         }
     }
 }
@@ -161,6 +162,8 @@ persist_struct!(CrewMember {
     // Saves before the decoration rules lack these (none then).
     fatigue_ceiling_cut [if_saved],
     fatigue_immune [if_saved],
+    // Saves before the Knight's Cross rule lack it (none then).
+    compartment_boost [if_saved],
 });
 
 persist_struct!(Crew {

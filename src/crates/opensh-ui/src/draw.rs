@@ -88,6 +88,40 @@ pub fn rotation_pivot(rect: Rect) -> [f32; 2] {
     [rect.x + rect.w * 0.5, rect.y + rect.h * 0.5]
 }
 
+/// A page's nodes in draw order: the tree's order with each raised node's subtree
+/// (`UiState::raise`, back to front) moved to the end. Parents still come before their
+/// children, so shifts and hiding inherit as before.
+pub fn front_order(
+    tree: &crate::tree::UiTree,
+    page: NodeIndex,
+    front: &[NodeIndex],
+) -> Vec<NodeIndex> {
+    let mut order = tree.subtree(page);
+    for &raised in front {
+        if raised == page || tree.nodes.get(raised).is_none_or(|n| n.root != page) {
+            continue;
+        }
+        let Some(at) = order.iter().position(|&n| n == raised) else {
+            continue;
+        };
+        // A subtree is contiguous in the depth-first order: the raised node and what
+        // follows it while the nodes descend from it.
+        let descends = |mut n: NodeIndex| loop {
+            if n == raised {
+                return true;
+            }
+            match tree.nodes[n].parent {
+                Some(p) => n = p,
+                None => return false,
+            }
+        };
+        let len = order[at..].iter().take_while(|&&n| descends(n)).count();
+        let moved: Vec<NodeIndex> = order.drain(at..at + len).collect();
+        order.extend(moved);
+    }
+    order
+}
+
 /// Clips a source rectangle to the texture and shrinks the destination by the same
 /// proportions (a crop running off the image is cut, not stretched). A negative source
 /// width or height mirrors the image (crops like `u, v, -1.0, 1.0` reuse one corner piece
@@ -455,7 +489,7 @@ impl Ui {
                 .then(|| backdrop(&self.tree, page))
                 .flatten();
             let first_cmd = list.cmds.len();
-            let order = self.tree.subtree(page);
+            let order = front_order(&self.tree, page, state.front());
             let mut hidden: Vec<bool> = vec![false; self.tree.nodes.len()];
             // Accumulated shifts (`UiState::set_offset`) of each node's subtree.
             let mut shift: Vec<(f32, f32)> = vec![(0.0, 0.0); self.tree.nodes.len()];
@@ -472,6 +506,9 @@ impl Ui {
                     .parent
                     .map_or((0.0, 0.0), |p| shift[p]);
                 let own = state.offset(id).unwrap_or((0.0, 0.0));
+                let own = state
+                    .node_offset(node)
+                    .map_or(own, |n| (own.0 + n.0, own.1 + n.1));
                 shift[node] = (inherited.0 + own.0, inherited.1 + own.1);
                 if let Some(target) = state.follow(id).and_then(|t| self.tree.node(t))
                     && self.tree.nodes[target].root == self.tree.nodes[node].root
@@ -686,9 +723,10 @@ impl Ui {
                     image(tex, s.src, s.dst, out);
                 }
             }
-            Display::Rotation if angle.rem_euclid(360.0) > 1e-3 => {
+            Display::Rotation | Display::Linear if angle.rem_euclid(360.0) > 1e-3 => {
                 // The crop stretched over the item, turned about the item's centre (the
                 // layout has no other pivot; the needles' art is centred on its hub).
+                // Stretched pictures turn by `UiState::set_turn` (a protractor disc).
                 // Cut like the unturned image, so 0 and 0.01 degrees look the same.
                 if let Some((src, cut)) = clip_source(crop_px, dst, tw, th) {
                     out.push(DrawCmd::Rotated {
@@ -813,7 +851,12 @@ impl Ui {
                 };
                 if let Some(slot) = slot {
                     let first = out.len();
-                    self.draw_bitmap(node, slot, rect, scale, state.angle(id), out);
+                    let angle = if Display::of(&self.tree.layout.items[node]) == Display::Rotation {
+                        state.angle(id)
+                    } else {
+                        state.turn(node)
+                    };
+                    self.draw_bitmap(node, slot, rect, scale, angle, out);
                     if let Some(t) = state.tint(id) {
                         for c in &mut out[first..] {
                             if let DrawCmd::Image { tint, .. } | DrawCmd::Rotated { tint, .. } = c {
@@ -978,6 +1021,41 @@ impl Ui {
 mod tests {
     use super::*;
     use opensh_formats::off::{Font, Glyph};
+
+    #[test]
+    fn raised_sheets_draw_last_with_their_parts() {
+        use crate::tree::{CanvasPolicy, UiTree};
+        use opensh_formats::menu::MenuLayout;
+        // A page with a sheet, a tool handle with two parts, and a button.
+        const L: &str = "[G31 I1]\r\nType=1027\r\nItemID=0x31000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+            [G31 I2]\r\nType=1031\r\nItemID=0x31000001\r\nParentID=0x31000000\r\nPos=0,768,100,100\r\nDrag=true\r\nMat 0=a.tga\r\n\
+            [G31 I3]\r\nType=1031\r\nItemID=0x31000200\r\nParentID=0x31000000\r\nPos=50,700,100,20\r\nDrag=true\r\n\
+            [G31 I4]\r\nType=1030\r\nItemID=0x31000201\r\nParentID=0x31000200\r\nPos=0,0,100,20\r\nDrag=true\r\nMat 0=w.tga\r\n\
+            [G31 I5]\r\nType=1030\r\nItemID=0x31000202\r\nParentID=0x31000200\r\nPos=0,100,100,100\r\nDrag=true\r\nMat 0=k.tga\r\n\
+            [G31 I6]\r\nType=1032\r\nItemID=0x31000003\r\nParentID=0x31000000\r\nPos=500,768,40,40\r\n";
+        let t = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);
+        let n = |id: u32| t.node(ItemId(id)).expect("node");
+        let page = n(0x3100_0000);
+        let plain = t.subtree(page);
+        assert_eq!(front_order(&t, page, &[]), plain);
+        let mut s = UiState::default();
+        s.raise(n(0x3100_0200));
+        s.raise(n(0x3100_0001));
+        let order = front_order(&t, page, s.front());
+        assert_eq!(order.len(), plain.len());
+        let tail: Vec<u32> = order[order.len() - 4..]
+            .iter()
+            .map(|&i| t.layout.items[i].id.0)
+            .collect();
+        // The handle with its parts, then the sheet raised after it on top.
+        assert_eq!(tail[0], 0x3100_0200);
+        assert!(tail[1..3].contains(&0x3100_0201) && tail[1..3].contains(&0x3100_0202));
+        assert_eq!(tail[3], 0x3100_0001);
+        // Raising the handle again puts it back on top.
+        s.raise(n(0x3100_0200));
+        let order = front_order(&t, page, s.front());
+        assert_eq!(t.layout.items[order[order.len() - 3]].id.0, 0x3100_0200);
+    }
 
     #[test]
     fn screen_pages_are_cut_to_their_canvas() {

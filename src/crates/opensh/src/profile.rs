@@ -221,7 +221,8 @@ impl CompressionLimits {
 
 /// The officers' report rules of a data set (`opensh_gamesound::events::ReportRules`): profile
 /// `[REPORTS]` `RangeSteps` ("bound:step" pairs in metres, ascending, then the step beyond
-/// the last bound), `SmokeRange` (m) and `SmokeGroup` (ships). The data has no answer;
+/// the last bound), `SmokeRange` (m), `SmokeGroup` (ships) and the visibility report's
+/// depths `VisibilityHiddenBelow` / `VisibilityClearBelow` (m). The data has no answer;
 /// stock: none.
 pub fn report_rules(settings: &ProfileSettings) -> opensh_gamesound::events::ReportRules {
     let mut rules = opensh_gamesound::events::ReportRules::default();
@@ -236,6 +237,15 @@ pub fn report_rules(settings: &ProfileSettings) -> opensh_gamesound::events::Rep
                 }
                 None => rules.range_step_beyond = item.trim().parse().unwrap_or(0.0),
             }
+        }
+    }
+    for (key, slot) in [
+        ("VisibilityHiddenBelow", &mut rules.visibility_hidden_below),
+        ("VisibilityClearBelow", &mut rules.visibility_clear_below),
+    ] {
+        if let Some(r) = settings.get_f64("REPORTS", key).filter(|r| r.value > 0.0) {
+            log_value(key, &r);
+            *slot = Some(r.value);
         }
     }
     let range = settings
@@ -319,15 +329,28 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     }
     if let Some(r) = settings.get("CREW", "FatigueImmune") {
         log_value("FatigueImmune", &r);
+        let qualified_only = settings
+            .get_bool("CREW", "FatigueImmuneQualified")
+            .inspect(|q| log_value("FatigueImmuneQualified", q))
+            .is_some_and(|q| q.value);
         t.crew.fatigue_immunity = match r.value.trim() {
             "officers" => Some(FatigueImmunity {
                 officers_only: true,
+                qualified_only,
             }),
             "all" => Some(FatigueImmunity {
                 officers_only: false,
+                qualified_only,
             }),
             _ => None,
         };
+    }
+    if let Some(r) = settings
+        .get_f64("CREW", "KnightsCrossBoost")
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("KnightsCrossBoost", &r);
+        t.crew.knights_cross_boost = Some(r.value);
     }
     let global = GlobalTuning::find(vfs);
     // The pack's `hsie.ini` (data) comes before the profile's stand-ins.
@@ -858,6 +881,20 @@ mod tests {
         assert_eq!(gwx.boat_collision_factor, 8.0);
         assert_eq!(gwx.repair_estimate_step, Some(3600.0));
         assert_eq!(gwx.air, AirModel::oxygen(2.0, 2.5));
+        assert_eq!(gwx.crew.knights_cross_boost, Some(0.25));
+        assert!(oae.crew.knights_cross_boost.is_none());
+        // The visibility report's depths (`[REPORTS]`): GWX hides it, OAE's meter clears.
+        let reports = |id| report_rules(&ProfileSettings::built_in(id));
+        let (g, o) = (reports(ProfileId::Gwx), reports(ProfileId::Oae));
+        assert_eq!(
+            (g.visibility_hidden_below, g.visibility_clear_below),
+            (Some(13.0), None)
+        );
+        assert_eq!(
+            (o.visibility_hidden_below, o.visibility_clear_below),
+            (None, Some(20.0))
+        );
+        assert_eq!(reports(ProfileId::Stock).visibility_hidden_below, None);
         let unknown = load_tuning(
             &vfs,
             &ProfileSettings::built_in(ProfileId::Unknown),

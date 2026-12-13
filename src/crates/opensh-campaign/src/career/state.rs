@@ -17,6 +17,9 @@ pub enum CareerEnd {
     BoatLost,
     /// The crew of the abandoned boat was taken prisoner (`requests`).
     Captured,
+    /// The crew of the abandoned boat was picked up by a U-boat: this career ends and a new
+    /// one starts from that date (the packs, `requests`).
+    Rescued,
 }
 
 /// The career state.

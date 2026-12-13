@@ -159,6 +159,9 @@ pub struct UiState {
     rects: HashMap<ItemId, Rect>,
     follow: HashMap<ItemId, ItemId>,
     offsets: HashMap<ItemId, (f32, f32)>,
+    node_offsets: HashMap<NodeIndex, (f32, f32)>,
+    turns: HashMap<NodeIndex, f32>,
+    front: Vec<NodeIndex>,
     images: HashMap<ItemId, String>,
     crops: HashMap<ItemId, [f32; 4]>,
     highlight: HashMap<ItemId, (usize, [u8; 4])>,
@@ -336,6 +339,50 @@ impl UiState {
     /// The item's own shift (not including its parents').
     pub fn offset(&self, id: ItemId) -> Option<(f32, f32)> {
         self.offsets.get(&id).copied()
+    }
+
+    /// Shifts one node and its subtree, like [`UiState::set_offset`] but for that node
+    /// alone: the packs give several chart sheets the same item id (OAE's lead-angle
+    /// charts, its navigation-map sheets), and each is moved on its own. Adds to the id's
+    /// shift; `None` (or zero) removes it.
+    pub fn set_node_offset(&mut self, node: NodeIndex, shift: Option<(f32, f32)>) {
+        match shift {
+            Some(s) if s != (0.0, 0.0) => self.node_offsets.insert(node, s),
+            _ => self.node_offsets.remove(&node),
+        };
+    }
+
+    /// A node's own shift set by [`UiState::set_node_offset`].
+    pub fn node_offset(&self, node: NodeIndex) -> Option<(f32, f32)> {
+        self.node_offsets.get(&node).copied()
+    }
+
+    /// Turns a stretched picture (`Display=2`, e.g. a protractor disc) by `degrees`
+    /// clockwise about its centre; 0 restores it. `Display=5` items use
+    /// [`UiState::set_angle`].
+    pub fn set_turn(&mut self, node: NodeIndex, degrees: f32) {
+        if degrees.rem_euclid(360.0) == 0.0 {
+            self.turns.remove(&node);
+        } else {
+            self.turns.insert(node, degrees.rem_euclid(360.0));
+        }
+    }
+
+    /// The turn of a node set by [`UiState::set_turn`] (degrees clockwise, 0 by default).
+    pub fn turn(&self, node: NodeIndex) -> f32 {
+        self.turns.get(&node).copied().unwrap_or(0.0)
+    }
+
+    /// Brings a node and its subtree to the front of its page (drawn last, hit first);
+    /// the last raised is front-most.
+    pub fn raise(&mut self, node: NodeIndex) {
+        self.front.retain(|&n| n != node);
+        self.front.push(node);
+    }
+
+    /// The raised nodes, back to front.
+    pub fn front(&self) -> &[NodeIndex] {
+        &self.front
     }
 
     /// Shows the picture at a virtual path (e.g. a ship silhouette) stretched over the

@@ -158,6 +158,8 @@ impl PatrolStreamer {
         for r in requests {
             if r == career::PatrolRequest::ContactReport {
                 self.contact_report(state);
+            } else if r == career::PatrolRequest::NearestContact {
+                self.nearest_contact(state);
             } else if let Some(run) = self.career.as_mut() {
                 run.request(r, state, self.start.time);
             }
@@ -437,6 +439,18 @@ impl PatrolStreamer {
 impl PatrolStreamer {
     /// The player's contact report: the group in play nearest the boat within the data's
     /// long contact range, as headquarters would hear it from her.
+    /// Stock's "Report contacts": the nearest radio contact heard, from the boat.
+    fn nearest_contact(&mut self, state: &SimState) {
+        let Some(player) = state.player() else {
+            return;
+        };
+        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+        let me = state.bodies[player.index()].position;
+        let centre = origin.offset(me).wrapped().to_geo();
+        let t = self.time_at(state.tick.seconds());
+        self.world.nearest_contact(t, centre);
+    }
+
     fn contact_report(&mut self, state: &SimState) {
         use opensh_campaign::world::{ContactKind, ContactReport, Reporter, pack_key};
         use opensh_sim::state::ShipCategory;

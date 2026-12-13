@@ -310,6 +310,7 @@ fn shooting_range(class: UnitClass, off_square: f64) -> (SimState, UnitId) {
             fore_reload_seconds: 600.0,
             aft_reload_seconds: 600.0,
             transfer_seconds: 600.0,
+            salvos: Vec::new(),
             slots: Default::default(),
         },
     );

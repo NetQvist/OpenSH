@@ -498,6 +498,7 @@ impl Interiors {
 /// ahead is 6).
 pub fn telegraph_step(t: EngineOrder) -> f32 {
     match t {
+        EngineOrder::EmergencyAstern => 1.0,
         EngineOrder::FullAstern => 2.0,
         EngineOrder::HalfAstern => 3.0,
         EngineOrder::SlowAstern => 4.0,
@@ -513,7 +514,10 @@ pub fn telegraph_step(t: EngineOrder) -> f32 {
 fn astern(t: EngineOrder) -> bool {
     matches!(
         t,
-        EngineOrder::SlowAstern | EngineOrder::HalfAstern | EngineOrder::FullAstern
+        EngineOrder::SlowAstern
+            | EngineOrder::HalfAstern
+            | EngineOrder::FullAstern
+            | EngineOrder::EmergencyAstern
     )
 }
 

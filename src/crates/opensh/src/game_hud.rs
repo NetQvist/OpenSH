@@ -101,6 +101,7 @@ fn signed_degrees(radians: f64) -> f32 {
 /// The HUD telegraph of a simulation engine order.
 pub fn telegraph_of(t: EngineOrder) -> Telegraph {
     match t {
+        EngineOrder::EmergencyAstern => Telegraph::EmergencyAstern,
         EngineOrder::FullAstern => Telegraph::FullAstern,
         EngineOrder::HalfAstern => Telegraph::HalfAstern,
         EngineOrder::SlowAstern => Telegraph::SlowAstern,
@@ -116,6 +117,7 @@ pub fn telegraph_of(t: EngineOrder) -> Telegraph {
 /// The simulation engine order of a HUD telegraph position.
 pub fn engine_order(t: Telegraph) -> EngineOrder {
     match t {
+        Telegraph::EmergencyAstern => EngineOrder::EmergencyAstern,
         Telegraph::FullAstern => EngineOrder::FullAstern,
         Telegraph::HalfAstern => EngineOrder::HalfAstern,
         Telegraph::SlowAstern => EngineOrder::SlowAstern,
@@ -398,9 +400,22 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     m.silent_running = p.silent_running;
     m.noise = p.noise as f32;
     m.noise_meter_hidden = p.realism.no_noise_meter;
-    // The mods' visibility report (`Fog_*` levels): the mission's sea-level visibility, the
-    // number the sensors and the renderer use (`opensh_core::visibility`, via the log).
-    m.visibility = c.log.visibility().map(|v| v as f32);
+    // The mods' visibility report (`Fog_*` levels): the weather's sea-level visibility, the
+    // number the sensors and the renderer use (via the log, which follows the snapshot's
+    // weather), and its wind for the high-winds level.
+    // Deep, GWX's report hides and OAE's meter reads clear (the profile's `[REPORTS]`).
+    let rules = c.log.rules();
+    let deeper = |d: Option<f64>| d.is_some_and(|d| p.keel_depth > d);
+    m.visibility = if deeper(rules.visibility_clear_below) {
+        None
+    } else {
+        c.log.visibility().map(|v| v as f32)
+    };
+    m.visibility_hidden = deeper(rules.visibility_hidden_below);
+    m.wind_speed = snap
+        .weather
+        .as_ref()
+        .map(|w| w.conditions.wind_speed as f32);
     m.contacts = snap.contacts.len().max(p.sound_contacts.len());
     m.tubes = p
         .tubes
@@ -443,6 +458,9 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
             torpedo_speed: t.torpedo_speed.map_or(0.0, |s| (s * MS_TO_KNOTS) as f32),
             magnetic: t.tdc.pistol == Pistol::Magnetic,
             salvo: t.tdc.salvo,
+            salvo_tubes: t.tdc.salvo_tubes,
+            salvo_preset: t.salvo_preset(),
+            salvo_labels: t.salvo_presets.iter().map(salvo_label).collect(),
             spread: t.tdc.spread.to_degrees() as f32,
             auto_update: t.tdc.auto_update,
             locked: t.tdc.lock.is_some(),
@@ -751,6 +769,7 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
         "co2 level" => engineer(SupplyReport::Oxygen),
         "compressed air level" => engineer(SupplyReport::CompressedAir),
         "send contact report" => request(PatrolRequest::ContactReport),
+        "send patrol report" => request(PatrolRequest::StatusReport),
         // The packs relabel stock's "Report contacts" (2905) "Abandon U-boat!".
         "report contacts" | "abandon" => request(PatrolRequest::AbandonShip),
         "request_new_grid" | "request new grid" => request(PatrolRequest::NewGrid),
@@ -827,6 +846,7 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
                 Pistol::Impact
             })),
             TdcSetting::Salvo(on) => attack(AttackAction::Salvo(on)),
+            TdcSetting::SalvoPreset(n) => attack(AttackAction::SalvoPreset(n)),
             TdcSetting::Tube(t) => attack(AttackAction::Tube(t)),
             TdcSetting::Spread(deg) => attack(AttackAction::SetSpread(f64::from(deg).to_radians())),
             TdcSetting::AutoUpdate(on) => tdc(TdcCommand::AutoUpdate(on)),
@@ -1587,10 +1607,34 @@ impl GameHud {
     }
 }
 
+/// A salvo preset as the knob's face shows it: the tubes in the data's order, in Roman
+/// numerals ("I, III, II, IV"); empty for an empty position.
+fn salvo_label(p: &opensh_sim::weapons::SalvoPreset) -> String {
+    const ROMAN: [&str; 16] = [
+        "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV",
+        "XV", "XVI",
+    ];
+    p.tubes()
+        .iter()
+        .map(|&t| ROMAN[usize::from(t).min(15)])
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use glam::Vec3;
+
+    #[test]
+    fn salvo_labels_keep_the_data_order() {
+        use opensh_sim::weapons::SalvoPreset;
+        assert_eq!(
+            salvo_label(&SalvoPreset::new(&[0, 2, 1, 3])),
+            "I, III, II, IV"
+        );
+        assert_eq!(salvo_label(&SalvoPreset::default()), "");
+    }
 
     #[test]
     fn an_unworked_station_still_shows_the_officers_share() {
@@ -1711,6 +1755,13 @@ mod tests {
             vec![HudOp::Game(GameOp::Request {
                 request: PatrolRequest::AbandonShip,
                 order: "Abandon".into()
+            })]
+        );
+        assert_eq!(
+            op(Officer::Radio, "Send patrol report"),
+            vec![HudOp::Game(GameOp::Request {
+                request: PatrolRequest::StatusReport,
+                order: "Send patrol report".into()
             })]
         );
         assert_eq!(

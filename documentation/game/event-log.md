@@ -43,8 +43,9 @@ names them, so the situations are *our reading*): SO "Incoming torpedo, sir!" wh
 enemy's torpedo is fired from within 6 km running within 15 degrees of the bearing to the
 boat (`IncomingTorpedo`); WO "Smoke on the horizon, sir!" (`SmokeOnHorizon`; the packs
 only, `ReportRules::smoke`, profile `[REPORTS] SmokeRange=25000`, `SmokeGroup=2`): looked
-for every 30 s of game time (`EventLog::observe`), the surfaced boat in visibility of at
-least 10 km, a group of two or more non-Axis ships within 4 km of each other, one of them
+for every 30 s of game time (`EventLog::observe`), by day (not while the game's sun clock
+says night, `EventLog::set_night`; the register's description), the surfaced boat in
+visibility of at least 10 km, a group of two or more non-Axis ships within 4 km of each other, one of them
 within 25 km and none of them a contact yet, reported once per group *(range, interval and
 group radius our choice)*; neither line has a data string, and stock has no voice file for
 the torpedo line (text only there). Ranges the officers report in metres (the sound man's

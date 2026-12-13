@@ -259,16 +259,23 @@ pub struct BadWeatherLimit {
 pub struct FatigueImmunity {
     /// Only officers (OAE); else every man (GWX).
     pub officers_only: bool,
+    /// Only men holding every qualification their rank allows (OAE's "enough
+    /// qualifications"; which number is enough is *ours*).
+    pub qualified_only: bool,
 }
 
 /// Crew rules a data set may tune (`crew`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CrewTuning {
     /// Men in an idle engine room rest as in the quarters (GWX; stock: false).
     pub idle_engines_rest: bool,
     /// Men immune to fatigue by decoration, applied when a career crew is built
     /// (`crew::CrewMember::fatigue_immune`; `None`: nobody, stock).
     pub fatigue_immunity: Option<FatigueImmunity>,
+    /// Holders of the Knight's Cross raise their compartment's effect sum by this share,
+    /// applied when a career crew is built (`crew::CrewMember::compartment_boost`; `None`:
+    /// no effect, stock and OAE).
+    pub knights_cross_boost: Option<f64>,
 }
 
 /// Everything a data set may tune (module docs). `Default` is stock.

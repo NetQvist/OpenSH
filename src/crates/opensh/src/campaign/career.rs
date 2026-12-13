@@ -139,6 +139,12 @@ pub enum PatrolRequest {
     EndAtPort,
     /// Report the convoy in sight to headquarters (a pack may gather on it).
     ContactReport,
+    /// A status (patrol) report to headquarters: sent surfaced, answered in the packs by
+    /// the patrol's tonnage (`opensh_campaign::career::hq::status_reply`).
+    StatusReport,
+    /// Stock's "Report contacts": the radio man names the nearest radio contact heard
+    /// (`opensh_campaign::world::nearest_radio_contact`; the world's).
+    NearestContact,
 }
 
 /// What a career patrol shows: objectives, radio log, the goal, the end.
@@ -320,7 +326,8 @@ impl CareerRun {
     }
 
     /// Carries out a request at simulation state `state` (patrol start `start`).
-    /// [`PatrolRequest::ContactReport`] belongs to the world (`super::PatrolStreamer`).
+    /// [`PatrolRequest::ContactReport`] and [`PatrolRequest::NearestContact`] belong to the
+    /// world (`super::PatrolStreamer`).
     pub fn request(&mut self, req: PatrolRequest, state: &SimState, start: CampaignTime) {
         if self.tracker.phase == PatrolPhase::InBase {
             return;
@@ -367,7 +374,36 @@ impl CareerRun {
                     self.end_as(t, hull, false, None);
                 }
             }
-            PatrolRequest::ContactReport => {}
+            PatrolRequest::StatusReport => {
+                use opensh_campaign::world::text_ids::{REPORT_FAILED, REPORT_SENT};
+                // Sent on the surface only (*ours*, as the grid request).
+                if !surfaced {
+                    let line = self.texts.or(REPORT_FAILED, "Could not send report!");
+                    self.radio(t, line);
+                } else {
+                    let line = self.texts.or(REPORT_SENT, "Report sent!");
+                    self.radio(t, line);
+                    if self.switches.hq_replies {
+                        let tonnage: f64 = self
+                            .tracker
+                            .kills
+                            .iter()
+                            .filter(|k| k.side == KillSide::Allied)
+                            .map(|k| k.tonnage)
+                            .sum();
+                        let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
+                        if let Some(l) = opensh_campaign::career::hq::status_reply(
+                            &self.texts,
+                            seed,
+                            t.0 as u64,
+                            tonnage,
+                        ) {
+                            self.radio(t, l);
+                        }
+                    }
+                }
+            }
+            PatrolRequest::ContactReport | PatrolRequest::NearestContact => {}
         }
         self.post();
     }
@@ -436,13 +472,33 @@ impl CareerRun {
             match fate {
                 AbandonFate::RescuedByUboat { .. } => {
                     self.radio(t, "The crew was picked up by a U-boat.".into());
-                    self.end_as(t, 0.0, false, None);
+                    self.rescued(t);
                 }
                 AbandonFate::Captured { .. } => {
                     self.radio(t, "The crew was taken prisoner.".into());
                     self.end_as(t, 0.0, true, Some(CareerEnd::Captured));
                 }
             }
+        }
+    }
+
+    /// The crew of the abandoned boat is home: this career ends (`CareerEnd::Rescued`) and
+    /// a new one starts from the loss date (the packs' rule; `CareerData::new_career_from`),
+    /// written as a new save next to this one.
+    fn rescued(&mut self, t: CampaignTime) {
+        let next = self.data.new_career_from(&self.career, t);
+        self.end_as(t, 0.0, false, Some(CareerEnd::Rescued));
+        let Some(next) = next else {
+            tracing::warn!("career: no new career from {t:?} (no orders for the flotilla)");
+            return;
+        };
+        let Some(dir) = self.save.as_deref().and_then(Path::parent) else {
+            return;
+        };
+        let path = new_save_path(dir, &next);
+        match write_save(&path, &next, &self.profile) {
+            Ok(()) => tracing::info!("career: a new career from {t:?}: {}", path.display()),
+            Err(e) => tracing::error!("{e:#}"),
         }
     }
 

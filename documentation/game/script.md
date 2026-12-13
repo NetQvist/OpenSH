@@ -15,7 +15,7 @@ and `fire` goes straight to the tube, bypassing the TDC, as headless. Example:
 
 | Order | Meaning |
 |-------|---------|
-| `telegraph stop\|slow\|third\|standard\|full\|flank\|slow-astern\|half-astern\|full-astern` | telegraph |
+| `telegraph stop\|slow\|third\|standard\|full\|flank\|slow-astern\|half-astern\|full-astern\|emergency-astern` | telegraph |
 | `course <deg>` / `turn <deg>` | steer to a course / change the ordered course |
 | `rudder <deg>` | hold the rudder (positive = starboard) |
 | `depth <m>`, `deeper`, `shallower`, `surface`, `periscope`, `crash` | depth orders |

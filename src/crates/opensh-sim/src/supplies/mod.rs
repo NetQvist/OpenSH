@@ -30,7 +30,7 @@ mod save;
 use crate::damage::BoatSystem;
 use crate::damage::equipment::EquipmentDef;
 use crate::event::{SimEvent, SimEventKind};
-use crate::physics::SubmarineParams;
+use crate::physics::{Endurance, Propulsion, SubmarineParams};
 use crate::rng::{Stream, unit_random};
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::DT;
@@ -286,11 +286,63 @@ pub fn replenish(state: &mut SimState, id: UnitId) {
     state.physics.set_battery(id, 1.0);
 }
 
+/// A port's or supply ship's full refit: [`replenish`], every empty reserve place loaded and
+/// the hull repaired. Returns the torpedoes taken aboard.
+pub fn refit(state: &mut SimState, id: UnitId) -> usize {
+    replenish(state, id);
+    state.damage.repair_hull(id, 1.0);
+    state.weapons.restock(id, usize::MAX)
+}
+
+/// Tops a boat up from a U-tanker alongside: fuel up to `fuel` (a share of the tanks; never
+/// down), up to `torpedoes` reloads into the empty reserve places, and `repair` (0..1) of
+/// the hull's damage made good. Returns the torpedoes taken aboard (`opensh_campaign::world`,
+/// resupply; `documentation/campaign/living-world.md`, "Resupply").
+pub fn top_up(state: &mut SimState, id: UnitId, fuel: f64, torpedoes: usize, repair: f64) -> usize {
+    let row = state.supplies.row_mut(id);
+    row.fuel = row.fuel.max(fuel.clamp(0.0, 1.0));
+    state.damage.repair_hull(id, repair);
+    state.weapons.restock(id, torpedoes)
+}
+
+/// The per-tick buffers of [`update`] (`crate::scratch`).
+#[derive(Debug, Default)]
+pub(crate) struct SupplyScratch {
+    /// The men collapsing from foul air this tick: (crew index, damage).
+    losses: Vec<(usize, f64)>,
+}
+
+/// What the tick needs of a boat's class (copied, so the state stays borrowable without
+/// cloning the class).
+#[derive(Debug, Clone, Copy)]
+struct Plant {
+    /// The diesels (`ShipParams::propulsion`).
+    diesel: Propulsion,
+    /// The electric motors.
+    electric: Propulsion,
+    /// The surfaced range point (`Ranges.Surfaced`).
+    range: Endurance,
+    /// Submerged mass (kg).
+    submerged_mass: f64,
+}
+
+impl Plant {
+    fn of(p: &SubmarineParams) -> Self {
+        Plant {
+            diesel: p.ship.propulsion,
+            electric: p.electric,
+            range: p.range_surfaced,
+            submerged_mass: p.submerged_mass,
+        }
+    }
+}
+
 /// One tick for every live submarine (after the crew moved; reads the tick's events from
 /// `first` on): fuel burnt and leaked, HP air for torpedo launches, diesel starts and a
 /// damaged compressor, the air breathed or vented and its effects on the crew.
 pub(crate) fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
     let tick_events = events.get(first..).unwrap_or(&[]);
+    let mut scratch = std::mem::take(&mut state.scratch.supplies);
     for id in state.ids() {
         let info = &state.units[id.index()];
         if !info.alive || info.kind != UnitKind::Submarine {
@@ -299,17 +351,18 @@ pub(crate) fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
         let ClassParams::Submarine(p) = &state.class_of(id).params else {
             continue;
         };
-        let p = p.clone();
+        let plant = Plant::of(p);
         find_items(state, id);
-        burn_fuel(state, id, &p);
+        burn_fuel(state, id, &plant);
         leak(state, id);
         use_air(state, id, tick_events);
-        breathe(state, id, &p);
+        breathe(state, id, &plant, &mut scratch);
     }
+    state.scratch.supplies = scratch;
 }
 
 /// Fuel: the diesels' propulsion by the range table, plus a charging diesel.
-fn burn_fuel(state: &mut SimState, id: UnitId, p: &SubmarineParams) {
+fn burn_fuel(state: &mut SimState, id: UnitId, p: &Plant) {
     if !state.realism.limited_fuel || !state.physics.diesels_running(id) {
         return;
     }
@@ -319,13 +372,13 @@ fn burn_fuel(state: &mut SimState, id: UnitId, p: &SubmarineParams) {
             * p.electric
                 .max_speed
                 .min(crate::physics::vertical::SNORKEL_MAX_SPEED);
-        fuel::snorkel_equivalent(p, u)
+        fuel::snorkel_speed(&p.diesel, &p.electric, u)
     } else {
-        throttle * p.ship.max_speed()
+        throttle * p.diesel.max_speed
     };
-    let mut rate = fuel::burn_rate(&p.range_surfaced, p.ship.max_speed(), v);
+    let mut rate = fuel::burn_rate(&p.range, p.diesel.max_speed, v);
     if state.physics.battery(id) < 1.0 {
-        rate += fuel::charge_rate(&p.range_surfaced);
+        rate += fuel::charge_rate(&p.range);
     }
     let row = state.supplies.row_mut(id);
     row.fuel = (row.fuel - rate * DT).max(0.0);
@@ -372,7 +425,7 @@ fn use_air(state: &mut SimState, id: UnitId, events: &[SimEvent]) {
 
 /// The air: vented surfaced or on the snorkel, breathed submerged; distress tires the crew
 /// and finally costs men.
-fn breathe(state: &mut SimState, id: UnitId, p: &SubmarineParams) {
+fn breathe(state: &mut SimState, id: UnitId, p: &Plant, scratch: &mut SupplyScratch) {
     let model = state.tuning.air;
     let body = &state.bodies[id.index()];
     let fresh = SubmarineParams::surfaced(body) || state.physics.snorkelling(id);
@@ -385,12 +438,12 @@ fn breathe(state: &mut SimState, id: UnitId, p: &SubmarineParams) {
     state.supplies.row_mut(id).air = air;
     let distress = air.distress(model);
     if distress > 0.0 {
-        crew_distress(state, id, distress);
+        crew_distress(state, id, distress, &mut scratch.losses);
     }
 }
 
 /// What the crew is doing, for the breathing rate.
-fn work(state: &SimState, id: UnitId, p: &SubmarineParams) -> atmosphere::Work {
+fn work(state: &SimState, id: UnitId, p: &Plant) -> atmosphere::Work {
     let men = state.crew.get(id).map(|c| {
         c.members
             .iter()
@@ -418,7 +471,7 @@ fn work(state: &SimState, id: UnitId, p: &SubmarineParams) -> atmosphere::Work {
 /// Foul air: every man aboard tires faster ([`atmosphere::DISTRESS_FATIGUE`] × the
 /// distress up to 1); from distress 1 men collapse ([`atmosphere::LOSS_RATE`] per hour ×
 /// the distress, each collapse [`atmosphere::LOSS_DAMAGE`] of his hit points).
-fn crew_distress(state: &mut SimState, id: UnitId, distress: f64) {
+fn crew_distress(state: &mut SimState, id: UnitId, distress: f64, losses: &mut Vec<(usize, f64)>) {
     let (seed, tick) = (state.seed, state.tick);
     let Some(crew) = state.crew.get_mut(id) else {
         return;
@@ -429,7 +482,7 @@ fn crew_distress(state: &mut SimState, id: UnitId, distress: f64) {
     } else {
         0.0
     };
-    let mut losses = Vec::new();
+    losses.clear();
     for (k, m) in crew.members.iter_mut().enumerate() {
         if !m.alive() || m.compartment.is_none() {
             continue;
@@ -443,7 +496,7 @@ fn crew_distress(state: &mut SimState, id: UnitId, distress: f64) {
             losses.push((k, atmosphere::LOSS_DAMAGE * rank.hit_points));
         }
     }
-    for (k, damage) in losses {
+    for &(k, damage) in losses.iter() {
         if let Ok(k) = u16::try_from(k) {
             crew.wound(k, damage);
         }
@@ -509,5 +562,67 @@ mod tests {
         assert_eq!(item_health(&s, id, SupplyItem::FuelTank), 0.0);
         update(&mut s, 0, &[]);
         assert!(s.supplies.fuel(id) < 1.0 && s.physics.air(id) < 1.0);
+    }
+
+    #[test]
+    fn a_tanker_tops_up_fuel_and_torpedoes() {
+        use crate::weapons::{StoreSlots, SubmarineFit};
+        let mut s = SimState::new(1);
+        let torpedo = s.add_class(UnitClass {
+            name: "G7e".into(),
+            model: String::new(),
+            params: ClassParams::Torpedo(Default::default()),
+        });
+        let kind = s.classes[torpedo.0 as usize].clone();
+        s.weapons.register_fit(
+            "boat",
+            SubmarineFit {
+                unit: "boat".into(),
+                class_name: "boat".into(),
+                fore_tubes: 1,
+                aft_tubes: 0,
+                kinds: vec![kind],
+                tubes: vec![Some(0)],
+                fore_reserve: vec![0],
+                aft_reserve: vec![],
+                fore_external: vec![],
+                aft_external: vec![],
+                fore_reload_seconds: 600.0,
+                aft_reload_seconds: 600.0,
+                transfer_seconds: 396.0,
+                salvos: Vec::new(),
+                slots: StoreSlots {
+                    fore_intern: 5,
+                    ..Default::default()
+                },
+            },
+        );
+        let class = s.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let id = s.spawn(
+            "u",
+            UnitKind::Submarine,
+            crate::Side::Axis,
+            class,
+            true,
+            Body::default(),
+        );
+        assert_eq!(s.weapons.reserves(id), (1, 0));
+        s.supplies.set_fuel(id, 0.1);
+        // The packs' tanker: fuel up to 30 %, 3 torpedoes rolled.
+        assert_eq!(top_up(&mut s, id, 0.3, 3, 0.25), 3);
+        assert_eq!(s.supplies.fuel(id), 0.3);
+        assert_eq!(s.weapons.reserves(id), (4, 0));
+        // Never down; only the empty places.
+        s.supplies.set_fuel(id, 0.6);
+        assert_eq!(top_up(&mut s, id, 0.3, 4, 0.25), 1);
+        assert_eq!(s.supplies.fuel(id), 0.6);
+        // A port: everything full.
+        s.supplies.set_fuel(id, 0.2);
+        assert_eq!(refit(&mut s, id), 0);
+        assert_eq!(s.supplies.fuel(id), 1.0);
     }
 }

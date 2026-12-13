@@ -78,6 +78,10 @@ mod text {
     pub const AIR_DOWN: u32 = 4424;
     /// "Oxygen reserve %d%%, sir!", then "Compressed air reserve %d%%, sir!".
     pub const OXYGEN_RESERVE: u32 = 4430;
+    /// The packs' oxygen model: the oxygen content in whole percent, then back to normal
+    /// (21 %), then the limit (17 %, the bottles; OAE asks whether to surface or use the
+    /// breathing cartridges, GWX says the supply is in use). Not in stock's file.
+    pub const OXYGEN_PERCENT: u32 = 4815;
     /// "Range:" (the boat panel's label).
     pub const RANGE: u32 = 113;
     /// "Set speed %.0f knots!"
@@ -495,6 +499,13 @@ pub enum Report {
     OxygenOut,
     /// "Oxygen reserve NN%, sir!" (asked).
     OxygenReserve(u32),
+    /// The packs' oxygen model: the oxygen content fell to NN % (whole percent).
+    OxygenPercent(u32),
+    /// The packs' oxygen model: the oxygen is back to normal (21 %) after venting.
+    OxygenNormal,
+    /// The packs' oxygen model: the oxygen is down to the limit (17 %); the bottles take
+    /// over.
+    OxygenLimit,
     /// "Compressed air down to NN%, sir!"
     AirLow(u32),
     /// "We're out of compressed air, sir!"

@@ -8,7 +8,7 @@
 //! them back at the end of its step, keeping their capacity.
 
 use crate::command::Order;
-use crate::{ai, air, asw, avoid, collision, convoy, damage, guns, sensors, weapons};
+use crate::{ai, air, asw, avoid, collision, convoy, damage, guns, sensors, supplies, weapons};
 
 /// The per-tick buffers of every system.
 #[derive(Default)]
@@ -41,6 +41,8 @@ pub(crate) struct Scratch {
     pub(crate) air: air::AirScratch,
     /// The radar emitters heard (`sensors::intercept::update`).
     pub(crate) intercept: sensors::intercept::InterceptScratch,
+    /// The men collapsing from foul air (`supplies::update`).
+    pub(crate) supplies: supplies::SupplyScratch,
 }
 
 impl Clone for Scratch {

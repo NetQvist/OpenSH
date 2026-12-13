@@ -162,8 +162,8 @@ State: `u` (speed), `throttle` (signed rpm fraction), new `reversing` timer.
 | Turbo-electric | T2-SE-A1 | 0.08 | 15 s | 0.7 | NA, guess |
 | Diesel | motor tankers, `LST`, small craft, S-boats | 0.08 | 20 s | 0.7 | history (modern diesel) + NA |
 
-`Stop` sets the target 0; `BackEmergency` (stock −0.66) should get an `EngineOrder` and map
-to full astern power (fraction −1 of the astern capability).
+`Stop` sets the target 0; `BackEmergency` (stock −0.66) is `EngineOrder::EmergencyAstern`,
+the data's fraction like the other steps.
 
 ### Yaw (physics)
 

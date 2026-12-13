@@ -48,6 +48,7 @@ pub fn order_of(command: &Command) -> Vec<CrewOrder> {
     match command {
         Command::Telegraph(o) => {
             let name = match o {
+                EngineOrder::EmergencyAstern => "Back_emergency",
                 EngineOrder::FullAstern => "Back_full",
                 EngineOrder::HalfAstern => "Back_standard",
                 EngineOrder::SlowAstern => "Back_slow",

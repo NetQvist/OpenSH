@@ -491,14 +491,23 @@ fn real_ui_hud_interaction() {
         let throttle = run.hud.dial_needles(&run.ui, DialKind::Throttle);
         let needle = *throttle.first().expect("throttle needle drawn");
         let def = run.hud.dial_def(needle).unwrap().clone();
-        let a = def.angle(opensh_ui::hud::telegraph_value(Telegraph::Full));
-        let (x, y) = run.dial_point(needle, a);
-        run.click_at(x, y);
-        let got = run.take();
-        assert!(
-            got.contains(&HudCommand::Telegraph(Telegraph::Full)),
-            "[{label}] telegraph notch: {got:?}"
-        );
+        // Every astern sector (four red ones) and an ahead one.
+        for t in [
+            Telegraph::EmergencyAstern,
+            Telegraph::FullAstern,
+            Telegraph::HalfAstern,
+            Telegraph::SlowAstern,
+            Telegraph::Full,
+        ] {
+            let a = def.angle(opensh_ui::hud::telegraph_value(t));
+            let (x, y) = run.dial_point(needle, a);
+            run.click_at(x, y);
+            let got = run.take();
+            assert!(
+                got.contains(&HudCommand::Telegraph(t)),
+                "[{label}] telegraph notch {t:?}: {got:?}"
+            );
+        }
 
         // Depth: drag the fine depth dial from 5 m to 20 m.
         let depth = run.hud.dial_needles(&run.ui, DialKind::Depth);
@@ -652,6 +661,84 @@ fn real_ui_hud_tdc_pattern_dials() {
     });
 }
 
+/// The TDC's salvo switch: a press throws it to salvo, the salvo knob then replaces the
+/// single-tube knob, and the knob picks a salvo preset (all three sets).
+#[test]
+#[ignore]
+fn real_ui_hud_tdc_salvo_switch() {
+    use opensh_ui::hud::TdcSetting;
+    par_runs(|mut run| {
+        let label = run.label;
+        let mut a = attack();
+        a.station = Station::AttackMap;
+        run.hud.update(&run.ui, a.clone());
+        run.draw();
+        let switches = run.hud.dial_needles(&run.ui, DialKind::SalvoMode);
+        let Some(&switch) = switches.first() else {
+            println!("[{label}] no salvo switch on the TDC page");
+            return;
+        };
+        assert!(
+            !run.hud.dial_needles(&run.ui, DialKind::Tube).is_empty()
+                && run
+                    .hud
+                    .dial_needles(&run.ui, DialKind::SalvoTube)
+                    .is_empty(),
+            "[{label}] single mode shows the single-tube knob"
+        );
+        // A press on the lever itself (at its single-shot position) throws it over.
+        let switch_def = run.hud.dial_def(switch).unwrap().clone();
+        let (x, y) = run.dial_point(switch, switch_def.angle(0.0));
+        run.click_at(x, y);
+        let got = run.take();
+        assert_eq!(
+            got,
+            [HudCommand::Tdc(TdcSetting::Salvo(true))],
+            "[{label}] salvo switch"
+        );
+        run.shot(&a, "tdc-single");
+        if let Some(t) = a.tdc.as_mut() {
+            t.salvo = true;
+            t.salvo_tubes = 0b1111;
+            t.salvo_preset = Some(1);
+            t.salvo_labels = [
+                "I, III, II, IV",
+                "I, II, IV",
+                "I, III, IV",
+                "I, IV",
+                "II, III",
+            ]
+            .map(String::from)
+            .to_vec();
+        }
+        run.shot(&a, "tdc-salvo");
+        run.draw();
+        let knobs = run.hud.dial_needles(&run.ui, DialKind::SalvoTube);
+        let knob = *knobs.first().expect("salvo knob shown in salvo mode");
+        assert!(
+            run.hud.dial_needles(&run.ui, DialKind::Tube).is_empty(),
+            "[{label}] single-tube knob hidden in salvo mode"
+        );
+        let def = run.hud.dial_def(knob).unwrap().clone();
+        let (x, y) = run.dial_point(knob, def.angle(3.0));
+        run.click_at(x, y);
+        let got = run.take();
+        assert!(
+            got.contains(&HudCommand::Tdc(TdcSetting::SalvoPreset(3))),
+            "[{label}] salvo knob: {got:?}"
+        );
+        // Pressed again: back to single shots.
+        let (x, y) = run.dial_point(switch, switch_def.angle(1.0));
+        run.click_at(x, y);
+        assert_eq!(
+            run.take(),
+            [HudCommand::Tdc(TdcSetting::Salvo(false))],
+            "[{label}] back to single"
+        );
+        println!("[{label}] salvo switch ok");
+    });
+}
+
 /// Close-ups of the quick-control dials at 4096x3072 (for checking needle angles against
 /// the dial faces): one per telegraph step and one per instrument pair.
 #[test]
@@ -664,6 +751,7 @@ fn real_ui_hud_dial_closeups() {
         let mut m = cruising();
         m.rudder = -20.0;
         for t in [
+            Telegraph::EmergencyAstern,
             Telegraph::FullAstern,
             Telegraph::Stop,
             Telegraph::Slow,

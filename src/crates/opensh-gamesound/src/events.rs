@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use opensh_sim::command::Command;
 use opensh_sim::damage::SystemStatus;
 use opensh_sim::snapshot::UnitView;
-use opensh_sim::supplies::SuppliesView;
+use opensh_sim::supplies::{AirModel, SuppliesView};
 use opensh_sim::{
     EngineOrder, Side, SimEvent, SimEventKind, Snapshot, TICKS_PER_SECOND, Tick, UnitId, UnitKind,
 };
@@ -59,6 +59,12 @@ pub struct ReportRules {
     /// The watch officer reports a group's smoke before its ships are in sight (`None`:
     /// never, stock).
     pub smoke: Option<SmokeRule>,
+    /// The packs' visibility report in the noise meter's place: hidden while the keel is
+    /// deeper than this (m; GWX about periscope depth). `None`: never hidden.
+    pub visibility_hidden_below: Option<f64>,
+    /// The packs' visibility report: reads "no fog" while the keel is deeper than this
+    /// (m; OAE's weather meter). `None`: always the weather.
+    pub visibility_clear_below: Option<f64>,
 }
 
 /// The "smoke on the horizon" report: a group of at least [`SmokeRule::group`] non-Axis
@@ -165,6 +171,9 @@ pub struct EventLog {
     fuel_warned: Option<u32>,
     air_warned: Option<u32>,
     oxygen_warned: Option<u32>,
+    /// The packs' oxygen model: the oxygen content (whole percent) last reported or seen
+    /// ([`Report::OxygenPercent`]); `None` before the first look.
+    oxygen_percent: Option<u32>,
     /// Meteorological visibility (m), `None` when unknown (counts as good).
     visibility: Option<f64>,
     /// The crew order refusal last seen.
@@ -177,6 +186,8 @@ pub struct EventLog {
     smoke_seen: std::collections::HashSet<UnitId>,
     /// Game time (s) of the next look for smoke.
     smoke_next: f64,
+    /// Night (the sun below the game's night elevation): no smoke is seen.
+    night: bool,
 }
 
 /// The next [`EventLog::revision`] (process-wide, so a new log never repeats an old one's).
@@ -315,9 +326,19 @@ impl EventLog {
         self.rules = rules;
     }
 
+    /// The data set's report rules in use.
+    pub fn rules(&self) -> &ReportRules {
+        &self.rules
+    }
+
     /// Sets the visibility the watch officer sees by (m; fog and rain reduce it).
     pub fn set_visibility(&mut self, metres: f64) {
         self.visibility = Some(metres);
+    }
+
+    /// Sets whether it is night (the game's sun clock): the smoke report is by day only.
+    pub fn set_night(&mut self, night: bool) {
+        self.night = night;
     }
 
     /// The visibility the watch officer sees by (m), if set: the mission's sea-level

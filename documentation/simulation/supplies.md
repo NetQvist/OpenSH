@@ -5,8 +5,12 @@
 Module `supplies` (`src/crates/opensh-sim/src/supplies/`; one tick after the TDC, before
 the crew). Fuel, compressed (HP) air and the air the crew breathes, for every submarine.
 Everything starts full; `supplies::replenish` fills fuel, HP air, the oxygen bottles and the
-battery and vents the boat (a base or a supply ship; nothing calls it at sea yet: OpenSH has
-no docking or U-tanker resupply, and a career patrol ends in base and the next starts full).
+battery and vents the boat. At sea the living world's docking calls `supplies::refit` (a
+friendly or foreign port, a supply ship: `replenish`, every empty reserve place loaded, the
+hull repaired) or `supplies::top_up` (a U-tanker: fuel up to a share, never down, a number of
+torpedoes into the empty places, part of the hull damage), both returning the torpedoes
+taken aboard (`campaign/living-world.md`, "Resupply"); a career patrol ends in base and the
+next starts full.
 Each realism switch off makes its supply unlimited (`GameplaySettings.cfg`; the `[Normal]`
 preset limits only O2 of the three). Data and sources: `notes/content/rules/supplies.md`.
 
@@ -92,9 +96,18 @@ to %d%%", OAE "Resource balance of breathing cartridges %d%%", "Compressed air d
 %d%%" and the "out of" lines). Asked (`EventLog::engineer_report` with `SupplyReport`, the
 chief's "Fuel Level", "CO2 Level" and "Compressed Air Level" menu entries 2819, 2821,
 2822): fuel with "Range:" (string 113) in nautical miles at the current speed, "Oxygen
-reserve %d%%" (4430) and "Compressed air reserve %d%%" (4431). Not yet bound to a key or a
-station page.
+reserve %d%%" (4430) and "Compressed air reserve %d%%" (4431). Under the packs' oxygen
+model the chief also reports the oxygen content (`EventLog::observe_oxygen`, strings
+4815–4817 of both packs, not in stock's file): each whole percent it falls (4815, "20",
+"19", "18"), the limit at 17 % where the bottles take over (4817: OAE asks whether to surface
+or use the breathing cartridges, GWX says the supply is in use; the bottles open on their
+own either way), each further percent once they are empty, and the return to 21 % after
+venting (4816); rising he says nothing until normal (*our choice*; the documents: "the Chief
+Engineer reports the oxygen content"). Asked through stock's and
+OAE's report dials in the chief's menu, GWX's gauges on its station pages (`Fuel gauge`,
+`CA dial`, the bottled-oxygen `O2 dial`, string 4989; `opensh_ui::hud::layout::
+bind_supply_gauges`) and OpenSH's own keys Ctrl+Shift+F / O / A (`game/controls.md`).
 
-Open: no docking or U-tanker resupply (the packs' 30 % top-up); the fuel range of a boat
-carrying the snorkel equals its surfaced law; the engineer's report commands are not bound
-to keys or the chief's station page.
+Open: the fuel range of a boat carrying the snorkel equals its surfaced law; a U-tanker
+tops up neither HP air nor the oxygen bottles (the packs name fuel, torpedoes and repairs);
+there is no food or provisions model.

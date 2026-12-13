@@ -85,7 +85,8 @@ with −/+ (100 m, 5°, 0.5 kn; Shift ×10, ×3, ×4) and P/S; buttons:
 
 **TDC panel** (right edge, anchored; text scale chosen so it fits beside the optic; on
 narrow screens the optic shrinks instead of being covered): lock, bearing, range (hm), AOB, target speed; torpedo speed
-at the speed setting, depth, pistol (buttons Spd, Dp−/Dp+, Pistol); single/salvo (S/S) and
+at the speed setting, depth, pistol (buttons Spd, Dp−/Dp+, Pistol); single/salvo (S/S; salvo on with no salvo tubes takes the boat's first `[Salvo]`
+preset; `AttackAction::SalvoPreset(n)` is the TDC page's salvo knob) and
 spread (−/+ 1°, 0–20°); the FaT/LuT pattern dials (straight run with auto, leg with auto,
 first turn P/S; LuT second gyro angle ±180° and pattern angle 0–180°; shown only while a
 tube holds a FaT or LuT torpedo, `TubeView.guidance`, the LuT row only for LuT); "SALVO IN
