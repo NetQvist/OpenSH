@@ -770,7 +770,14 @@ impl<'a> ModelBuilder<'a> {
                 *slot = self.unmapped_material(scene, id, *slot);
             }
         }
-        let fallback = self.fallback_material();
+        // Faces whose material index is past the node's list: with one material they take
+        // it (mod models: OAE 745, GWX 287 such nodes, most of their faces, among them whole
+        // hulls; `dat.md`, "Face material indices out of range"); with several the slot is
+        // unknown and they stay neutral grey.
+        let fallback = match slots[..] {
+            [only] => only,
+            _ => self.fallback_material(),
+        };
         let built = Arc::new(build_mesh(mesh, &slots, fallback, light_channel));
         self.meshes.insert(key, built.clone());
         built
@@ -830,14 +837,17 @@ impl<'a> ModelBuilder<'a> {
         };
         let name = scene.name(id).unwrap_or("");
         let is_host = self.host.as_deref() == Some(key.0.as_str());
-        if m.texture.is_none()
+        // A texture record with an empty file name (mod paint-scheme slots, `dat.md`,
+        // "Paint-scheme textures") names no texture: the slot is filled from the host or the unit folder.
+        let texture = m.texture.as_ref().filter(|t| !t.name.trim().is_empty());
+        if texture.is_none()
             && !is_host
             && let Some(i) = self.host_slot(name, m.diffuse)
         {
             self.materials.insert(key, i);
             return i;
         }
-        let base_texture = match &m.texture {
+        let base_texture = match texture {
             _ if self.geometry_only => None,
             Some(t) => self
                 .cache
@@ -862,7 +872,7 @@ impl<'a> ModelBuilder<'a> {
         // stored diffuse is the slot's grey code, near white (`dat.md`, "Material slots of
         // mounted equipment"), not the surface's colour, so the faces would come out blank
         // white. They get a neutral mid-grey instead (the miss is logged by the library).
-        let wanted = m.texture.is_some()
+        let wanted = texture.is_some()
             || name.to_lowercase().starts_with(PAINT_SCHEME_PREFIX)
             || is_slot_code(name, m.diffuse);
         let base_color = if base_texture.is_some() {

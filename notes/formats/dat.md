@@ -231,6 +231,10 @@ usually does not match the file on disk.
    material embeds it, other materials just name it): stock 551 references, OAE 938, GWX 1232.
    The engine therefore keeps a global name-keyed texture cache (Likely).
 
+A name with blanks round its stem (a GWX iceberg names `iceberg .tga`; the texture folder
+has `iceberg.tga`) is looked up as stored, then trimmed (OpenSH, Likely: the trimmed file is
+the only candidate in the data).
+
 With these rules **891/891 stock** external references resolve (2 more stock references
 name crew textures that live in a crew sub-folder `…/OFF_TGA/`; crew textures are evidently
 swapped at runtime). OAE 40 and GWX 47 references stay unresolved (mod slips, mostly
@@ -511,6 +515,24 @@ The numbered files are most likely alternative paint schemes; which one a ship g
 Unknown (OpenSH: `UnitOptions::texture_variant`, default 1). The unresolved ones are mostly
 mod files whose material names another unit's slot or already carries a texture (OAE 102 of
 186, GWX 30 of 73 resolve by this rule). Without this the slice merchant rendered white.
+Some mod slots carry a texture record whose file name is **empty** (texture flags set, name
+blank: the OAE Flower, River and Black Swan escorts' hull slots `cfg#TXR_<stock folder
+name>`): they name no file and are filled by the same rule from the `.dat`'s own stem
+(`NCO_FlowerV2_T01.tga` and so on; Likely, 2026-12-13). Read as "names a texture" they
+resolved nothing and the hulls drew mid-grey.
+
+#### Face material indices out of range (2026-12-13)
+A face's material byte indexes its node's material list, but in mod models it is often past
+the end: OAE 745 nodes with one material (483 413 of their 838 295 faces), 52 with two,
+3 with three, 1 with 14, 10 with none; GWX 287 / 66 / 10 with one / two / three, 10 with
+none; stock 1 node with one material (320 of 2374 faces) — every `.dat` of each set
+scanned. Whole hulls are among them (OAE: a trawler, a merchant, a cargo ship and others,
+material byte 1 on a node with one material). **One material** (Likely): the out-of-range
+faces take it, whatever the wrap rule would be (wrapping and clamping agree). **Several**
+(Unknown): indices run up to 14 on a node with two materials (an OAE coaster), up to 158 on
+a land model; whether they wrap or clamp is not observed, so OpenSH draws them in the neutral
+grey. Crew figures (255 on all faces of a two-material node) are assembled separately
+(`opensh_assets::crew`, `documentation/animation.md`). OpenSH: `opensh_assets::model`, `ModelBuilder::mesh_for`.
 
 #### Material slots of mounted equipment (Likely, 2026-12-12)
 Library equipment (`platforme.dat` platforms, `guns.dat` guns) uses materials named
@@ -523,7 +545,7 @@ it wears the ship's texture atlas. Rendered that way, the platforms and 4.7-inch
 stock ships check show plausible painted detail instead of blank white (OpenSH: match by
 name, else by diffuse grey). Stock units after this: 9 of 356 used materials untextured.
 A slot material that finds no host (stock: one, a `Shadow` slot on the battleship's radar)
-and a named texture that is absent from the data (OAE 1, GWX 8 unit materials; stock none)
+and a named texture that is absent from the data (OAE 1, GWX 7 unit materials; stock none)
 have no colour of their own: OpenSH draws them mid-grey, not in the grey code
 (`real_units_materials_resolve`, 2026-12-12).
 

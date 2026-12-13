@@ -291,9 +291,10 @@ fn node_world(m: &opensh_assets::Model, node: usize) -> glam::Mat4 {
 }
 
 /// Every unit's used materials (`documentation/rendering.md`, "Surfaces under water" and
-/// "Missing textures"): textures that do not resolve (by unit; none in stock), untextured
-/// materials with a bright base colour (the "blank white hull" symptom; none) and emissive
-/// ones (none).
+/// "Missing textures"): textures that do not resolve (by unit), untextured materials with a
+/// bright base colour (the "blank white hull" symptom; none) and emissive ones (none); and
+/// each unit's hull material (the one covering most of its triangles) has a decoded texture
+/// that is not mostly cut away by its alpha (`notes/formats/tga.md`, "Alpha bits").
 #[test]
 #[ignore]
 fn real_units_materials_resolve() {
@@ -304,6 +305,9 @@ fn real_units_materials_resolve() {
         let mut misses = Vec::new();
         let mut bright = Vec::new();
         let mut emissive = Vec::new();
+        let mut hulls = Vec::new();
+        let mut unknown_slot = Vec::new();
+        let (mut hull_masked, mut worst_cut) = (0, (0.0f32, String::new()));
         for path in unit_paths(&vfs) {
             let before = cache.textures.missing().len();
             let Ok(model) = load_unit(&vfs, &mut cache, &path, &UnitOptions::default()) else {
@@ -314,9 +318,38 @@ fn real_units_materials_resolve() {
                 misses.push(format!("{path}: {name}"));
             }
             let mut used = std::collections::BTreeMap::new();
+            let mut triangles = std::collections::BTreeMap::<usize, u32>::new();
             for p in &model.parts {
                 for s in &p.mesh.submeshes {
                     used.entry(s.material).or_insert(p.name.as_str());
+                    *triangles.entry(s.material).or_default() += s.index_count / 3;
+                }
+            }
+            // The hull: the material over most of the unit's triangles.
+            if let Some((&i, _)) = triangles.iter().max_by_key(|&(&i, &n)| (n, usize::MAX - i)) {
+                let m = &model.materials[i];
+                match &m.base_texture {
+                    // Faces past a multi-material node's list: their slot is unknown (`dat.md`).
+                    None if m.name == "fallback" => {
+                        unknown_slot.push(format!("{path}: hull faces with no material slot"));
+                    }
+                    None => hulls.push(format!("{path}: hull {:?} has no texture", m.name)),
+                    Some(t) => {
+                        let cut = cut_fraction(t);
+                        if cut > worst_cut.0 {
+                            worst_cut = (cut, format!("{path}: {:?}", m.name));
+                        }
+                        if let opensh_assets::AlphaMode::Mask(_) = m.alpha {
+                            hull_masked += 1;
+                            if cut > 0.5 {
+                                hulls.push(format!(
+                                    "{path}: hull {:?} cut out over {:.0} %",
+                                    m.name,
+                                    cut * 100.0
+                                ));
+                            }
+                        }
+                    }
                 }
             }
             used_total += used.len();
@@ -333,13 +366,20 @@ fn real_units_materials_resolve() {
         }
         println!(
             "{set}: {units} units, {used_total} used materials; {} texture misses, {} untextured \
-             bright, {} emissive; {:?}",
+             bright, {} emissive, {} hull problems, {} hulls of unknown slot ({hull_masked} \
+             hulls alpha-tested; most transparent hull texture {:.0} % below the cutoff, {}); \
+             {:?}",
             misses.len(),
             bright.len(),
             emissive.len(),
+            hulls.len(),
+            unknown_slot.len(),
+            worst_cut.0 * 100.0,
+            worst_cut.1,
             t.elapsed()
         );
-        for l in misses.iter().chain(&bright).chain(&emissive) {
+        let lines = misses.iter().chain(&bright).chain(&emissive);
+        for l in lines.chain(&hulls).chain(&unknown_slot) {
             println!("  {l}");
         }
         // The data flags no unit material as self-lit (the light-map kind `selfillu` is a
@@ -349,8 +389,34 @@ fn real_units_materials_resolve() {
             "{set}: unit materials are never emissive"
         );
         assert!(bright.is_empty(), "{set}: no blank white unit material");
+        // A miss is a texture absent from the data set (stock none; OAE one, a mod file
+        // naming a texture no folder holds), never one the lookup failed to find.
+        let files: std::collections::HashSet<String> = vfs
+            .files_with_extension("tga")
+            .iter()
+            .filter_map(|e| e.path.rsplit('/').next().map(str::to_lowercase))
+            .collect();
+        let findable: Vec<&String> = misses
+            .iter()
+            .filter(|m| files.contains(&m.rsplit(": ").next().unwrap_or("").to_lowercase()))
+            .collect();
+        assert!(
+            findable.is_empty(),
+            "{set}: textures in the data not found: {findable:?}"
+        );
         if set == "stock" {
             assert!(misses.is_empty(), "stock: every unit texture resolves");
         }
+        assert!(
+            hulls.is_empty(),
+            "{set}: every hull textured and not cut out"
+        );
     }
+}
+
+/// Share of a texture's texels whose alpha is below the mask cutoff (0.5).
+fn cut_fraction(t: &opensh_assets::TextureAsset) -> f32 {
+    let texels = t.rgba.len() / 4;
+    let cut = t.rgba.chunks_exact(4).filter(|p| p[3] < 128).count();
+    cut as f32 / texels.max(1) as f32
 }

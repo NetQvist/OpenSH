@@ -27,7 +27,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--mod <dir>` (repeatable) | a mod layer over the data (a folder laid out like a root), later layers win (ADR 0019, `opensh_app::data::open_layers`) |
 | `--profile stock\|oae\|gwx` | the data set's profile (default `OPENSH_PROFILE`, else detected from the data); see "Data profile" |
 | `--mission <vpath>` | a `.mis` file (window default: the main menu; headless default: the built-in slice scenario) |
-| `--scenario slice\|escort\|air` | built-in scenario when no mission is given (headless default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario`; `air`: the slice with the data's longest-ranged depth-charge patrol aircraft 8 km north at 300 m flying south at 60 m/s, `session::air_scenario`) |
+| `--scenario slice\|escort\|air` | built-in scenario when no mission is given (headless default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario` (the data set's Flower-class corvette, `simulation.md`); `air`: the slice with the data's longest-ranged depth-charge patrol aircraft 8 km north at 300 m flying south at 60 m/s, `session::air_scenario`) |
 | `--menu` | window: start in the main menu (also the default without `--mission`, `--scenario`, `--campaign`) |
 | `--menu-script "<steps>"` | headless: drive the menus first (see "Front end"); a launched mission then runs for `--seconds`/`--ticks` (alone: 0 ticks) |
 | `--config <file>` | the user settings file (see "Settings file"); headless runs read one only when given |

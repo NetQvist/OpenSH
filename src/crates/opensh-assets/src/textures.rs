@@ -101,6 +101,32 @@ impl TextureLibrary {
             };
             return self.decode_cached(source, name, || Some(bytes.to_vec()));
         }
+        // The name as stored, then without blanks round its stem (a mod iceberg names
+        // `iceberg .tga`, the file is `iceberg.tga`; `dat.md`, "External texture lookup").
+        let tidy = tidy_name(name);
+        let names = std::iter::once(name).chain(tidy.as_deref().filter(|t| *t != name));
+        for candidate in names {
+            if let Some(found) = self.lookup(vfs, candidate, dat_path) {
+                return found;
+            }
+        }
+        if !self.missing.contains(&lower) {
+            tracing::warn!("texture not found: {name} (for {dat_path})");
+            self.missing.push(lower);
+        }
+        None
+    }
+
+    /// Looks `name` up as a file (the model's folder, the texture folders), then in the
+    /// embedded index. `None` if no source has it; `Some(None)` if one does but it fails
+    /// to decode.
+    fn lookup(
+        &mut self,
+        vfs: &Vfs,
+        name: &str,
+        dat_path: &str,
+    ) -> Option<Option<Arc<TextureAsset>>> {
+        let lower = name.to_lowercase();
         let dir = dat_path.rsplit_once(['/', '\\']).map_or("", |(d, _)| d);
         let mut folders = vec![dir];
         folders.extend(TEXTURE_FOLDERS);
@@ -108,33 +134,22 @@ impl TextureLibrary {
             let path = format!("{folder}/{name}");
             if vfs.exists(&path) {
                 let source = TextureSource::File(opensh_vfs::normalise(&path));
-                return self.decode_cached(source, name, || vfs.read(&path).ok());
+                return Some(self.decode_cached(source, name, || vfs.read(&path).ok()));
             }
         }
-        let dat = self.embedded_index(vfs).get(&lower).cloned();
-        match dat {
-            Some(dat) => {
-                let source = TextureSource::Embedded {
-                    dat: dat.clone(),
-                    name: lower.clone(),
-                };
-                self.decode_cached(source, name, || {
-                    let data = vfs.read(&dat).ok()?;
-                    let found = scene::embedded_textures(&data).ok()?;
-                    found
-                        .into_iter()
-                        .find(|(n, _)| n.to_lowercase() == lower)
-                        .map(|(_, b)| b.to_vec())
-                })
-            }
-            None => {
-                if !self.missing.contains(&lower) {
-                    tracing::warn!("texture not found: {name} (for {dat_path})");
-                    self.missing.push(lower);
-                }
-                None
-            }
-        }
+        let dat = self.embedded_index(vfs).get(&lower).cloned()?;
+        let source = TextureSource::Embedded {
+            dat: dat.clone(),
+            name: lower.clone(),
+        };
+        Some(self.decode_cached(source, name, || {
+            let data = vfs.read(&dat).ok()?;
+            let found = scene::embedded_textures(&data).ok()?;
+            found
+                .into_iter()
+                .find(|(n, _)| n.to_lowercase() == lower)
+                .map(|(_, b)| b.to_vec())
+        }))
     }
 
     /// Texture names that could not be resolved so far (lower case).
@@ -215,5 +230,27 @@ impl TextureLibrary {
             tracing::debug!("embedded texture index: {} names", index.len());
             index
         })
+    }
+}
+
+/// `name` with blanks trimmed round its stem and extension, if that changes it.
+fn tidy_name(name: &str) -> Option<String> {
+    let tidy = match name.rsplit_once('.') {
+        Some((stem, ext)) => format!("{}.{}", stem.trim(), ext.trim()),
+        None => name.trim().to_string(),
+    };
+    (tidy != name).then_some(tidy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tidy_name;
+
+    #[test]
+    fn blanks_round_the_stem_are_trimmed() {
+        assert_eq!(tidy_name("iceberg .tga").as_deref(), Some("iceberg.tga"));
+        assert_eq!(tidy_name(" hull.tga ").as_deref(), Some("hull.tga"));
+        assert_eq!(tidy_name("hull.tga"), None);
+        assert_eq!(tidy_name("two words.tga"), None);
     }
 }

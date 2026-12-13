@@ -2106,13 +2106,18 @@ hedgehog_salvos, laying, partner, creeping, radar, skill }`, `asw.ammo(id)`, `as
 sensors), `asw.doctrine()`.
 
 `slice_escort_scenario(vfs, seed)` = the slice scenario plus a corvette (`COFlower`, stock
-fit on 1941-06-01: `Type123P`, `Type128A`, 2 K-guns, 2 racks; stand-in without data)
-1500 m ahead of the merchant on its course and speed. `mission::slice_scenario` is unchanged.
+fit on 1941-06-01: `Type123P`, `Type128A`, 2 K-guns, 2 racks) 1500 m ahead of the merchant
+on its course and speed. `mission::slice_scenario` is unchanged. The class comes from
+`asw::slice_escort_class`: `COFlower`; else a corvette (`UnitType` 1) whose class id starts
+with it (OAE: `COFlowerV2`, 1 rack and 1 K-gun); else the data's first corvette by class id;
+the stand-in (no model in a data set without the stock corvette's folder, drawn as the
+missing-model box) only when the data has no corvette.
 
 Numbers (`tests/asw.rs`): a stopped escort with a boat creeping at 5 kt, 60 m deep, 1000 m
 away: first charge after 353 s, 10 charges, pattern centre 91 m from the boat. Real data
 (`tests/real_asw.rs`, group `real_asw`): stock 2 charges / 4 launchers, OAE 8 / 27, GWX
-3 / 21; all three load the slice escort scenario.
+3 / 21; all three load the slice escort scenario with an escort whose model is in the set
+(stock and GWX `COFlower`, OAE `COFlowerV2`).
 
 Ramming (`tests/asw.rs`): a stopped escort sights a stopped surfaced boat 2 km off and
 rams it after 299 s at 16 kt closing: the boat breaks (integrity 0), the escort keeps 0.75.

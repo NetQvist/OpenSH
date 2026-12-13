@@ -145,8 +145,12 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
      whose named texture, paint-scheme slot or equipment slot (`dat.md`) does not resolve
      gets a neutral mid-grey base colour (sRGB 128) and a warning naming the file, never the
      stored diffuse (a slot's grey code near white). Survey `real_units_materials_resolve`:
-     stock 0 misses in 356 used unit materials, OAE 1 in 1951, GWX 8 in 2473 (files absent
-     from the mod data); no unit material is emissive or blank white in any set. Shading: Lambert diffuse + GGX specular (height-correlated Smith,
+     stock 0 misses in 356 used unit materials, OAE 1 in 1900, GWX 7 in 2448 (files absent
+     from the mod data: the test fails on a miss whose file is in the set); no unit material
+     is emissive or blank white in any set. Each unit's hull (the material over most of its
+     triangles) is textured, and no alpha-tested hull is cut out over half its texels, except
+     OAE 1 and GWX 3 hulls whose faces index past a multi-material node's list (unknown
+     slot, `dat.md`, "Face material indices out of range"; drawn in the neutral grey). Shading: Lambert diffuse + GGX specular (height-correlated Smith,
    Schlick Fresnel, F0 = 0.04 mixed to base colour by metalness) from the sun, multiplied by
    the shadow term; hemispheric ambient for diffuse (normal-indexed sky/ground blend) and a
    rough environment estimate for specular (reflection-indexed). Light maps (uv1) multiply

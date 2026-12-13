@@ -649,14 +649,42 @@ pub fn stand_in_escort_class() -> UnitClass {
     }
 }
 
+/// `UnitType` code of a corvette (`notes/content/units.md`, "Unit type codes").
+const CORVETTE: i32 = 1;
+
+/// The slice escort's class from the data: [`SLICE_ESCORT_CLASS`]; in a data set without
+/// that class id (OAE has the corvette as `COFlowerV2`) a corvette whose class id starts with
+/// it, else the data set's first corvette by class id. `None` when the data has no corvette.
+pub fn slice_escort_class(vfs: &Vfs) -> Option<UnitClass> {
+    if let Ok(class) = crate::data::load_unit_class(vfs, SLICE_ESCORT_CLASS) {
+        return Some(class);
+    }
+    let catalog = crate::data::UnitCatalog::build(vfs);
+    let ships = catalog
+        .entries()
+        .iter()
+        .filter(|e| e.kind == UnitKind::Ship);
+    let prefix = SLICE_ESCORT_CLASS.to_lowercase();
+    let (named, others): (Vec<_>, Vec<_>) =
+        ships.partition(|e| e.class_name.to_lowercase().starts_with(&prefix));
+    named.into_iter().chain(others).find_map(|e| {
+        let class = crate::data::load_entry(vfs, e).ok()?;
+        let ClassParams::Ship(ship) = &class.params else {
+            return None;
+        };
+        (ship.unit_type == CORVETTE).then_some(class)
+    })
+}
+
 /// The slice scenario (`mission::slice_scenario`: its units, realism, fits and crew) plus
-/// a corvette escorting the merchant: 1500 m ahead of it on the same course and speed, fitted for 1941-06-01
-/// (stock: Type 123 hydrophone and Type 128 sonar, two racks, two K-guns).
+/// a corvette escorting the merchant: 1500 m ahead of it on the same course and speed,
+/// fitted for 1941-06-01 (stock: Type 123 hydrophone and Type 128 sonar, two racks, two
+/// K-guns). The corvette is [`slice_escort_class`]'s.
 pub fn slice_escort_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError> {
     let mut scenario = crate::mission::slice_units(vfs, seed)?;
     let state = &mut scenario.state;
-    let class = crate::data::load_unit_class(vfs, SLICE_ESCORT_CLASS).unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "slice escort class not loaded; using a stand-in");
+    let class = slice_escort_class(vfs).unwrap_or_else(|| {
+        tracing::warn!("no corvette in the data; the slice escort is a stand-in");
         stand_in_escort_class()
     });
     let class_id = state.add_class(class);

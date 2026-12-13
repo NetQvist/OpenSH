@@ -129,9 +129,21 @@ fn real_asw_slice_escort() {
             .iter()
             .map(|l| l.name.clone())
             .collect();
+        let class = state.class_of(escort);
         println!(
-            "{label}: escort {} hydrophone {h:?} sonar {s:?} launchers {launchers:?}",
-            state.class_of(escort).name
+            "{label}: escort {} ({}) hydrophone {h:?} sonar {s:?} launchers {launchers:?}",
+            class.name, class.model
+        );
+        // A corvette of the data set, never the stand-in whose model another set lacks
+        // (OAE has the corvette under another class id; the stand-in drew a placeholder box).
+        assert!(
+            vfs.exists(&class.model),
+            "{label}: escort model {}",
+            class.model
+        );
+        assert!(
+            !launchers.is_empty(),
+            "{label}: the escort carries depth charges"
         );
         if label == "stock" {
             assert_eq!(h.as_deref(), Some("Type123P"));
