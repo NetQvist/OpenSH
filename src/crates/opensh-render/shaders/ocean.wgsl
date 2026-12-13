@@ -514,15 +514,13 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             let t = clamp(t_raw, 0.0, 1.0);
             let dist = distance(p, p0.xy + ab * t);
             var hw = mix(p0.z, p1.z, t);
-            // No round cap past the ends of the strip (the distance to a polyline is a
-            // capsule there): beyond its first and last points it ends within a third of
-            // its half width.
+            // No round cap past the old end of the strip (the distance to a polyline is a
+            // capsule there): beyond its last point it ends within a third of its half
+            // width. (The cap at the stern lies under the hull and its band of foam, and
+            // carries the white over the stern quarter.)
             var over = 0.0;
-            if i == first {
-                over = max(-t_raw, 0.0);
-            }
             if i + 2u == first + n {
-                over = max(over, t_raw - 1.0);
+                over = max(t_raw - 1.0, 0.0);
             }
             let end_cap = 1.0 - smoothstep(0.0, 0.33 * hw, over * length(ab));
             var cover = 1.0;

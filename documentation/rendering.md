@@ -674,8 +674,9 @@ has none:
   (3 min for the boat; *our fit* to the observed old arcs). `share(κ) = 0.2 + 0.8
   smoothstep(0.0008, 0.0033, κ)` of the path's curvature κ (rad/m, mean over a hull
   length): a turn's band is broad and plain, a straight run's faint (*guess*). No round
-  cap past the strip's first and last points: beyond them it ends within a third of its
-  half width (a distance to a polyline is a capsule there). Submerged hulls keep the older model: a pale turquoise aerated band (albedo (0.025,
+  cap past the strip's old end: beyond its last point it ends within a third of its half
+  width (a distance to a polyline is a capsule there; the cap at the stern stays, under
+  the hull and its band). Submerged hulls keep the older model: a pale turquoise aerated band (albedo (0.025,
   0.075, 0.08)) for minutes, white only where strong. Edges and foam are broken up by a
   world-anchored foam pattern (procedural bubble cells and streaks, tiling ≈ 9 m with the
   smallest wave patch; replaced by the data's foam frame with `set_wake_foam_texture`, which
