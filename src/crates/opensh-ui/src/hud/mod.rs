@@ -362,6 +362,23 @@ struct WeaponDrag {
     moved: bool,
 }
 
+/// Pages whose `Drag=true` pictures are not sheets: the weapons page's torpedoes and the
+/// crew page's men have drags of their own.
+const NOT_SHEET_PAGES: [u8; 2] = [0x40, 0x67];
+
+/// A chart sheet or map tool (the layout's `Drag=true` pictures: the packs' chart sheets,
+/// protractor and nomograph on the map pages) being pulled over the page.
+#[derive(Debug, Clone, Copy)]
+struct SheetDrag {
+    /// The item that moves (the sheet, or the group of a tool's parts).
+    unit: ItemId,
+    /// Pointer at the press (screen pixels), the unit's shift then (canvas pixels) and the
+    /// canvas -> screen scale.
+    start: (f32, f32),
+    base: (f32, f32),
+    scale: f32,
+}
+
 /// A man being dragged on the crew page.
 #[derive(Debug, Clone, Copy)]
 struct CrewDrag {
@@ -428,6 +445,8 @@ pub struct Hud {
     weapons_view: weapons::WeaponsPage,
     /// A torpedo being dragged on it.
     weapon_drag: Option<WeaponDrag>,
+    /// A chart sheet or map tool being dragged.
+    sheet_drag: Option<SheetDrag>,
     /// A man being dragged on the crew page.
     crew_drag: Option<CrewDrag>,
     /// The last press on a crew page title: (model compartment, [`Self::clock`]).
@@ -534,6 +553,7 @@ impl Hud {
             alternative: [false; 3],
             drag: None,
             weapon_drag: None,
+            sheet_drag: None,
             crew_drag: None,
             crew_title_click: None,
             clock: 0.0,
@@ -1098,12 +1118,20 @@ impl Hud {
                     self.drag_moved();
                     return true;
                 }
-                if self.weapon_drag_moved(x, y) || self.crew_drag_moved(x, y) {
+                if self.sheet_drag_moved(x, y)
+                    || self.weapon_drag_moved(x, y)
+                    || self.crew_drag_moved(x, y)
+                {
                     return true;
                 }
                 hovered.is_some()
             }
             Input::PointerDown { x, y } => {
+                if self.sheet_drag_start(ui, x, y) {
+                    self.pressed = None;
+                    self.state.pressed = None;
+                    return true;
+                }
                 let hit = self.hit(ui, x, y);
                 self.pressed = hit;
                 self.state.pressed = hit;
@@ -1149,6 +1177,9 @@ impl Hud {
                     // Let go anywhere: the handle springs back, the periscope stops.
                     self.page_state.scope_lever = 0;
                     self.commands.push(HudCommand::PeriscopeLever(0));
+                    return true;
+                }
+                if self.sheet_drag.take().is_some() {
                     return true;
                 }
                 if self.weapon_drag_end(ui, x, y) || self.crew_drag_end(ui, x, y) {
@@ -1337,6 +1368,57 @@ impl Hud {
         if dir != 0 {
             self.commands.push(HudCommand::PeriscopeLever(dir));
         }
+    }
+
+    /// A press on a draggable picture of the layout (`Drag=true`: the packs' chart sheets,
+    /// protractor and nomograph) that nothing clickable lies over: it is picked up and
+    /// follows the pointer until let go, and stays where it was put. The parts of a tool
+    /// move together (the unit is the part's parent when that is `Drag=true` too).
+    fn sheet_drag_start(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        self.sheet_drag = None;
+        let items = &ui.tree.layout.items;
+        let drags = |i: usize| {
+            items[i]
+                .get("Drag")
+                .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        };
+        for p in self.placed.iter().rev().filter(|p| p.rect.contains(x, y)) {
+            let item = &items[p.node];
+            if self.hot.contains_key(&item.id) {
+                return false;
+            }
+            if !drags(p.node)
+                || NOT_SHEET_PAGES.contains(&item.id.page())
+                || !item.materials.iter().any(Option::is_some)
+            {
+                continue;
+            }
+            let unit = ui.tree.nodes[p.node]
+                .parent
+                .filter(|&q| drags(q))
+                .map_or(item.id, |q| items[q].id);
+            self.sheet_drag = Some(SheetDrag {
+                unit,
+                start: (x, y),
+                base: self.state.offset(unit).unwrap_or((0.0, 0.0)),
+                scale: p.scale.max(1e-3),
+            });
+            return true;
+        }
+        false
+    }
+
+    /// Moves the picked-up sheet with the pointer; true while one is held.
+    fn sheet_drag_moved(&mut self, x: f32, y: f32) -> bool {
+        let Some(d) = self.sheet_drag else {
+            return false;
+        };
+        let shift = (
+            d.base.0 + (x - d.start.0) / d.scale,
+            d.base.1 + (y - d.start.1) / d.scale,
+        );
+        self.state.set_offset(d.unit, Some(shift));
+        true
     }
 
     /// A press on a torpedo of the weapons page may start a drag.

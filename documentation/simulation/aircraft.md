@@ -39,8 +39,9 @@ searches until the rule's time runs out, closing on the boat at `HOMING_SPEED`
 `HEAR_FULL_SPEED` *(guess 3 m/s)*, at most 1, so a stopped boat is never found and a slow
 one later. Within `HIT_RANGE` *(guess 5 m)* of the hull it hits (`HomingTorpedoHit`) for the
 rule's share of the hull's hit points (`damage::collision_hit`: no critical roll, a breach
-as for a charge). Saved with the air table. Not yet: a dedicated warning line and the
-aircraft's own torpedo loadouts (GWX's data has a homing torpedo loadout and store library
+as for a charge). Saved with the air table. The watch officer says
+"Enemy aircraft dropped a homing torpedo, sir!" when it is the player's boat (`Report::
+HomingTorpedoDropped`; no data string, ours). Not yet: the aircraft's own torpedo loadouts (GWX's data has a homing torpedo loadout and store library
 on one torpedo bomber; it is not read as a homing weapon).
 
 Setup: `mission::finish_scenario` and `spawn_group` call `guns::equip`, `asw::equip`,

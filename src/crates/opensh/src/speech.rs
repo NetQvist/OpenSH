@@ -229,6 +229,19 @@ pub enum Allegiance {
     Neutral,
 }
 
+/// A line of the packs' deck-container work (strings 4819-4821, 4824).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeckWork {
+    /// A transfer began.
+    Reloading,
+    /// A transfer is done.
+    Reloaded,
+    /// The sea is too rough to start one.
+    BadWeather,
+    /// The deck is secured after an alarm: the boat may dive.
+    CanDive,
+}
+
 /// One report of the crew.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Report {
@@ -304,6 +317,10 @@ pub enum Report {
     AircraftShotDown,
     /// "Clear the deck! ... diving in N seconds!" (no data string).
     DeckClearing(u32),
+    /// The packs' deck-container lines (no voice); only said where the data has the string.
+    DeckWork(DeckWork),
+    /// "Enemy aircraft dropped a homing torpedo, sir!" (no data string; ours, watch officer).
+    HomingTorpedoDropped,
     /// "Transfer not possible!" (string 721): a refused move on the weapons page.
     TransferNotPossible,
     /// "We must wait N minutes to dive." (strings 4823, with the alarm 4822; the packs): a
@@ -942,6 +959,8 @@ impl Report {
             | Self::AircraftAttacking
             | Self::AircraftShotDown
             | Self::DeckClearing(_)
+            | Self::DeckWork(_)
+            | Self::HomingTorpedoDropped
             | Self::DiveWait { .. }
             | Self::PeriscopeStopped { .. }
             | Self::StarShell
@@ -1211,6 +1230,20 @@ impl Report {
             Self::DeckClearing(s) => {
                 format!("Clear the deck! Gun crews below, diving in {s} seconds!")
             }
+            Self::DeckWork(w) => {
+                let (line, fallback) = match w {
+                    DeckWork::Reloading => (id::DECK_RELOADING, "Reloading external torpedoes."),
+                    DeckWork::Reloaded => (id::DECK_RELOADED, "External torpedoes reloaded."),
+                    DeckWork::BadWeather => (
+                        id::DECK_BAD_WEATHER,
+                        "Bad weather. Cannot reload external torpedoes.",
+                    ),
+                    DeckWork::CanDive => (id::DECK_CAN_DIVE, "We can dive now."),
+                };
+                m.text(line, fallback).into()
+            }
+            // fallback: the data has no line for an aircraft's homing torpedo.
+            Self::HomingTorpedoDropped => "Enemy aircraft dropped a homing torpedo, sir!".into(),
             Self::TransferNotPossible => m
                 .text(id::TRANSFER_NOT_POSSIBLE, "Transfer not possible!")
                 .into(),
@@ -1516,6 +1549,8 @@ impl Report {
             Self::AircraftShotDown
             | Self::WeatherSummary { .. }
             | Self::DeckClearing(_)
+            | Self::DeckWork(_)
+            | Self::HomingTorpedoDropped
             | Self::TransferNotPossible
             | Self::DiveWait { .. }
             | Self::PeriscopeStopped { .. }
@@ -1693,6 +1728,9 @@ impl Report {
             Self::AircraftAttacking,
             Self::AircraftShotDown,
             Self::DeckClearing(25),
+            Self::DeckWork(DeckWork::Reloading),
+            Self::DeckWork(DeckWork::CanDive),
+            Self::HomingTorpedoDropped,
             Self::TransferNotPossible,
             Self::DiveWait {
                 minutes: 7,

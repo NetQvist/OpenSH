@@ -66,8 +66,7 @@ never from how the packs patch the original program.
 - Sensor factors (`simulation/sensor-factors.md`): the thermal layer's random spread and the
   interior sound attenuation keys (meaning open); the moon's light multipliers and night fog
   keys.
-- The aircraft homing torpedo's own warning line; the radar keys; the external reloads'
-  message lines; the gauge faults of silent-running depth creep; fatigue immunity needing
+- The gauge faults of silent-running depth creep; fatigue immunity needing
   "enough qualifications" (any officer with the German Cross now); the smoke report's
   "by day" (not checked).
 - Career: a replacement grid after a base change, status-report replies, a new career
@@ -83,7 +82,10 @@ never from how the packs patch the original program.
 - Partial: the push of near depth charges has a guessed size; the hull-integrity ring is
   not hidden at full realism.
 - The Knight's Cross raising a man's compartment efficiency.
-- Interface and content: notepad, nomograph, zoomed-map tools; the pack's launcher and
+- Interface and content: the packs' chart sheets, protractor and nomograph are dragged but
+  not brought to the front, and their measuring (the nomograph's scale, the protractor's
+  turning) is the picture only; GWX's attack-map tool pieces and the zoomed-map tools
+  beyond the stock zoom buttons not checked; the pack's launcher and
   options selector (optional mods need layers added by hand); some naval-grid squares guessed.
 
 ## Done for OAE and GWX

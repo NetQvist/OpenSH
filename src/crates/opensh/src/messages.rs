@@ -201,6 +201,14 @@ pub mod id {
     pub const DIVE_WAIT_ALARM: u32 = 4822;
     /// "We must wait %2.0f minutes to dive." (the packs only).
     pub const DIVE_WAIT: u32 = 4823;
+    /// "Reloading external torpedoes." (the packs only: a deck transfer began).
+    pub const DECK_RELOADING: u32 = 4819;
+    /// "External torpedoes reloaded." (the packs only).
+    pub const DECK_RELOADED: u32 = 4820;
+    /// "Bad weather. Cannot reload external torpedoes." (the packs only).
+    pub const DECK_BAD_WEATHER: u32 = 4821;
+    /// "We can dive now." (the packs only: the deck is secured).
+    pub const DECK_CAN_DIVE: u32 = 4824;
     /// "Radio Message Received" (the radio man's log line, observed as
     /// `RA: Radio Message Received`).
     pub const RADIO_MESSAGE_RECEIVED: u32 = 4191;
@@ -291,6 +299,11 @@ impl Messages {
     /// The string `id`, or `fallback`.
     pub fn text<'a>(&'a self, id: u32, fallback: &'a str) -> &'a str {
         self.strings.get(&id).map_or(fallback, String::as_str)
+    }
+
+    /// The data set has string `id` (the packs' own lines are absent from stock).
+    pub fn has(&self, id: u32) -> bool {
+        self.strings.contains_key(&id)
     }
 
     /// The string `id` (or `fallback`) with its format specifiers filled from `args`.

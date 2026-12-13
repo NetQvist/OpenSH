@@ -20,7 +20,7 @@ use opensh_sim::{
 };
 
 use crate::messages::{FloodLevel, Messages, id};
-use crate::speech::{Allegiance, Report, Sighting, depth_order, whole_degrees};
+use crate::speech::{Allegiance, DeckWork, Report, Sighting, depth_order, whole_degrees};
 
 /// Lines kept.
 const CAPACITY: usize = 64;
@@ -141,6 +141,8 @@ pub struct EventLog {
     pending_depth: Option<f64>,
     /// Per tube: reloading when last seen.
     reloading: Vec<bool>,
+    /// The deck transfer was running, and the crew securing the deck, when last seen.
+    deck_work: (bool, bool),
     /// Silent running when last seen.
     silent: Option<bool>,
     /// Worst compartment flooding reported.
@@ -527,7 +529,16 @@ impl EventLog {
             SimEventKind::TorpedoMoveRefused { unit, reason }
                 if player(*unit) && *reason != opensh_sim::weapons::TransferRefusal::Occupied =>
             {
-                one(Report::TransferNotPossible)
+                if *reason == opensh_sim::weapons::TransferRefusal::RoughSea
+                    && self.messages.has(id::DECK_BAD_WEATHER)
+                {
+                    one(Report::DeckWork(DeckWork::BadWeather))
+                } else {
+                    one(Report::TransferNotPossible)
+                }
+            }
+            SimEventKind::HomingTorpedoDropped { target, .. } if player(*target) => {
+                one(Report::HomingTorpedoDropped)
             }
             SimEventKind::PeriscopeStopped {
                 unit,
@@ -800,6 +811,19 @@ impl EventLog {
             }
         }
         self.reloading = reloading;
+        // The packs' deck-reload lines, only where the data set has the strings.
+        let deck = (p.stores.transfer.is_some(), p.stores.securing > 0.0);
+        let before = std::mem::replace(&mut self.deck_work, deck);
+        if self.messages.has(id::DECK_RELOADING) {
+            if !before.0 && deck.0 {
+                reports.push(Report::DeckWork(DeckWork::Reloading));
+            } else if before.0 && !deck.0 && !deck.1 && !before.1 {
+                reports.push(Report::DeckWork(DeckWork::Reloaded));
+            }
+            if before.1 && !deck.1 {
+                reports.push(Report::DeckWork(DeckWork::CanDive));
+            }
+        }
         if let Some(before) = self.silent.replace(p.silent_running)
             && before != p.silent_running
         {

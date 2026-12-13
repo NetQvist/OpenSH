@@ -1458,6 +1458,18 @@ impl Game {
             self.apply_pages(vec![opensh_ui::hud::PageCommand::SendContactReport]);
             return;
         }
+        // Stock's "Report contacts" button (2905) is the radio man's contact report; the packs
+        // relabel it "Abandon" and offer the abandon-ship request instead.
+        if request == R::AbandonShip
+            && order.eq_ignore_ascii_case("report contacts")
+            && !self
+                .board
+                .as_ref()
+                .is_some_and(|b| b.switches().abandon_ship)
+        {
+            self.apply_pages(vec![opensh_ui::hud::PageCommand::SendContactReport]);
+            return;
+        }
         let offered = self.board.as_ref().is_some_and(|b| {
             let s = b.switches();
             match request {

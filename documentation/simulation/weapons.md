@@ -99,9 +99,12 @@ Rules (observed in play, and the observation above):
   "4–13 minute interruption" as the securing time); every dive order meanwhile is refused
   with the time left (the crash dive's with the alarm line, "Alaaaarm! We must wait …"), and
   no new transfer starts (`Busy`). The bad-weather limit is the boat's own deck-work limit
-  above. Not yet: the packs' lines "Reloading external torpedoes." / "External torpedoes
+  above. The packs' lines "Reloading external torpedoes." / "External torpedoes
   reloaded." / "Bad weather. Cannot reload external torpedoes." / "We can dive now" (menu
-  strings 4819–4821, 4824).
+  strings 4819–4821, 4824) are the interface's: `EventLog::observe_status` says them when
+  `StoresView.transfer` starts or ends and `securing` runs out (not when an alarm broke the
+  transfer off), and the refused start in a rough sea says 4821 (`Report::DeckWork`); only
+  where the data has the string (stock does not).
 Snapshot: `StoresView` (places as `Option<type index>`, `fore_extra`, `auto_loading`,
 `transfer`, `securing`: seconds left to secure the deck). Tests: `tests/weapons.rs` `deck_transfer_*`, `auto_loading_*`, `moves_*`,
 `a_refused_move_is_reported`, `deck_containers_*`; real data `tests/real_weapons_page.rs`.

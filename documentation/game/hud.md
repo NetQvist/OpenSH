@@ -124,8 +124,8 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   the boat!" (2905; stock's "Report contacts", OAE `&Report contacts`, GWX `&Abandon`)
   posts `AbandonShip`; GWX's `&Request_New_grid` (2919) posts `NewGrid`. Each is posted
   only where the set's `CareerSwitches` offers it (`campaign/careers.md`, "Requests and
-  outcomes at sea"); elsewhere the button logs "Not available" (stock's "Report contacts"
-  is the radio man's nearest-radio-contact report, not built). OAE has the grid strings
+  outcomes at sea"); elsewhere the button logs "Not available". Stock's "Report contacts" (its set offers no
+  abandon request) sends the same contact report as "Send contact report". OAE has the grid strings
   but no button or key for the request in its layout or keyboard file. Surrender has no
   button in any set's layout (strings 566/568 are end-of-mission lines): not offered.
 - **Dock prompt**: docked at a port where a career patrol may end (`BoardReader::

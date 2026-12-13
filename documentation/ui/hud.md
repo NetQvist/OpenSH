@@ -93,6 +93,11 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   Help) to its tools (`documentation/game/maps.md`, "Maps"). The chart itself is the game's CPU
   image (its layers cached, a drag moves the marks layer), set under the page with
   `GameHud::set_under_image` (handed over, not copied) at each redraw.
+- Chart sheets and map tools (`Hud::sheet_drag_*`): a press on a `Drag=true` picture that
+  nothing clickable lies over (the packs' chart sheets, protractor and nomograph on the map
+  pages and the periscope pages; not the weapons and crew pages, which drag their own)
+  picks it up; it follows the pointer through `UiState::set_offset` (a tool's parts move
+  with their parent) and stays where it was let go. Not brought to the front.
 - Slide-out panels (`hud::slides`): groups with `HorizSlide`/`VertSlide` start pushed off
   by that amount and slide in while the pointer is over their visible sliver or open
   extent, at the layout's `SlidingSpeed` (px/s) when `tick` is called, at once otherwise.
