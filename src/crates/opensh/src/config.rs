@@ -272,10 +272,10 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
 
 /// The sound bus volumes for the settings (`documentation/audio.md`: General → master,
 /// Music → music, FX → effects and ambience, Speech → speech; music off → 0).
-pub fn audio_options(s: &Settings) -> crate::audio::AudioOptions {
+pub fn audio_options(s: &Settings) -> opensh_gamesound::audio::AudioOptions {
     let a = &s.audio;
     let v = |x: f32| x.clamp(0.0, 1.0);
-    crate::audio::AudioOptions {
+    opensh_gamesound::audio::AudioOptions {
         master: v(a.general),
         effects: v(a.fx),
         ambience: v(a.fx),

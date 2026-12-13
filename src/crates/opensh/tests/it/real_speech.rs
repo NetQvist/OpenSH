@@ -12,12 +12,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use opensh::speech::{self, Mood, Part, Report, Sighting, VoiceCast};
 use opensh_audio::pcm::{PcmBuffer, encode_wav};
 use opensh_audio::speaker::{Channel, SpeechPlayer, SpeechSettings};
 use opensh_audio::{
     Audio, MessageTable, MixerSettings, SHARED_SET, SoundBank, SoundFiles, SpeechIndex,
 };
+use opensh_gamesound::speech::{self, Mood, Part, Report, Sighting, VoiceCast};
 use opensh_sim::EngineOrder;
 use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView, SpeedClass};
 use opensh_testkit::data_sets;
@@ -209,8 +209,8 @@ fn real_speech_voice_languages() {
     for (label, vfs) in data_sets() {
         let bank = bank(&vfs);
         // The game's own choice per language (no fallback to the other one).
-        let english = opensh::audio::speech_index(&bank, false);
-        let german = opensh::audio::speech_index(&bank, true);
+        let english = opensh_gamesound::audio::speech_index(&bank, false);
+        let german = opensh_gamesound::audio::speech_index(&bank, true);
         println!(
             "[{label}] voice languages: English {} lines in {} sets, German {} lines in {} sets",
             english.len(),

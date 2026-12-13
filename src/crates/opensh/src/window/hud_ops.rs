@@ -29,7 +29,8 @@ impl Game {
                 if let Some(snap) = self.link.latest()
                     && let Some(d) = snap.player.as_ref().and_then(|p| p.depth_under_keel)
                 {
-                    let r = crate::speech::Report::DepthUnderKeel(d.max(0.0).round() as u32);
+                    let r =
+                        opensh_gamesound::speech::Report::DepthUnderKeel(d.max(0.0).round() as u32);
                     self.log.report(snap.tick, r);
                     self.hud.dirty = true;
                 }
@@ -42,7 +43,7 @@ impl Game {
                 {
                     let l = opensh_sim::weather::levels_of(&w.conditions);
                     let lv = |v: i64| v.clamp(0, 3) as u8;
-                    let r = crate::speech::Report::WeatherSummary {
+                    let r = opensh_gamesound::speech::Report::WeatherSummary {
                         fog: lv(l.fog),
                         clouds: lv(l.clouds),
                         precip: lv(l.precip),

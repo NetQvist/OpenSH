@@ -5,8 +5,8 @@
 use opensh_ui::hud::{LogLine, SharedList};
 
 use super::{LOG_LINES, split_role};
-use crate::events::EventLog;
 use crate::session::MissionInfo;
+use opensh_gamesound::events::EventLog;
 
 /// The HUD's message log lines, kept between frames.
 #[derive(Debug, Default)]

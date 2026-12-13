@@ -4,7 +4,7 @@
 |-|-|
 | **Provenance** | The owner, 2026-12-13 (account in words, from play of the original); sound names, files, volumes and pitches from the sound definition table (`.sdl`) of all three sets (stock, OAE, GWX); rated revolutions from each boat's `.sim` (`Propulsion.eng_rpm`, `E_propulsion.eng_rpm`). |
 | **Confidence** | Likely (the owner's account; figures approximate). Curve shapes between the given points are *our choice*. |
-| **Code** | `opensh::sound_map::{OwnBoat, OwnLoop, engine_pitch, engine_volume}`, `opensh::audio` (`own_loop`); the snapshot's `PlayerView::{on_diesels, shaft_share, rated_rpm, hull_under_depth}`. |
+| **Code** | `opensh_gamesound::sound_map::{OwnBoat, OwnLoop, engine_pitch, engine_volume}`, `opensh_gamesound::audio` (`own_loop`); the snapshot's `PlayerView::{on_diesels, shaft_share, rated_rpm, hull_under_depth}`. |
 
 ## The loops (sound table, all three sets)
 All loop, 3D, recorded pitch 1.0. Volumes (stock / OAE / GWX): `…Engine.DieselEx` 95 / 95 / 95,

@@ -1,0 +1,22 @@
+//! The game's sound and speech (ADR 0018, ADR 0023): what the simulation's snapshots and
+//! events sound like and what the crew says about them, as sound, voice lines and log
+//! text. Built on the sound engine (`opensh-audio`); knows nothing of windows, cameras or
+//! the renderer: the game hands in the listener ([`audio::Ears`]) and the shown poses.
+//!
+//! | Module | Content |
+//! |--------|---------|
+//! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music |
+//! | [`sound_map`] | What plays when: event cues, the listener's place, engine and bed mixes |
+//! | [`unit_sounds`] | A model's sound sources (`.dsd`) |
+//! | [`speech`] | The crew's reports as text and voice |
+//! | [`music`] | The music situation |
+//! | [`events`] | The event log: simulation events to reports and log lines |
+//! | [`messages`] | Officer message strings from the data |
+
+pub mod audio;
+pub mod events;
+pub mod messages;
+pub mod music;
+pub mod sound_map;
+pub mod speech;
+pub mod unit_sounds;

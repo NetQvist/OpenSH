@@ -5,8 +5,8 @@
 //! (outside or the room) for the frame.
 
 use super::*;
-use crate::interp::UnitPose;
 use crate::view::ViewFrame;
+use opensh_sim::pose::UnitPose;
 
 /// Sea cost counters (wall time, summed) for the exit report.
 #[derive(Debug, Default)]

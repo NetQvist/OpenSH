@@ -92,8 +92,11 @@ current**: add a row when a shared building block appears, change it when one mo
 | Resupply a boat: torpedoes into empty reserve places, part or all of the hull damage repaired | `WeaponsState::restock`, `DamageState::repair_hull` (with `supplies::replenish`) | `opensh-sim` |
 | How much of a shell gets through a boat's hull (its `AP` against armour × factor, threshold share) | `DamageState::hull_share` (equipment: `equipment::Penetration::share`) | `opensh-sim` |
 | Searchlights burning now (ships' and shore, swept), for the picture | `searchlight::beams` → `CombatView::searchlights` → `opensh_render::SearchBeam` | `opensh-sim`, `opensh`, `opensh-render` |
-| A unit model's sound sources (`.dsd`: `SoundSource`, `AmbientVolume`, `ShipSound`) | `unit_sounds::parse_dsd` (move to `opensh-assets` when a second crate needs it) | `opensh` |
-| What the game plays for an event, place, depth band; officers' voice lines for reports | `sound_map`, `speech::{Report, resolve, channel}`, `audio::GameAudio`; the queue and intercom `opensh_audio::speaker` | `opensh` |
+| A unit model's sound sources (`.dsd`: `SoundSource`, `AmbientVolume`, `ShipSound`) | `unit_sounds::parse_dsd` (move to `opensh-assets` when a second crate needs it) | `opensh-gamesound` |
+| A unit's shown pose (position, heading, pitch, roll), its rotation, a model point carried by it | `pose::{UnitPose, pose_rotation, pose_point}` (interpolation between snapshots: `opensh::interp`) | `opensh-sim` |
+| What standard orders stand for: hard over, periscope depth (the class's or the default) | `orders::{HARD_RUDDER_DEG, PERISCOPE_DEPTH, periscope_depth}` | `opensh-sim` |
+| The data's officer strings by menu text id, the event log text | `messages::{Messages, id}`, `events::EventLog` | `opensh-gamesound` |
+| What the game plays for an event, place, depth band; officers' voice lines for reports | `sound_map`, `speech::{Report, resolve, channel}`, `audio::GameAudio`; the queue and intercom `opensh_audio::speaker` | `opensh-gamesound` |
 | Memory accounting: heap by subsystem (`scope(Tag::…)` at loading sites, worker threads tag themselves), private bytes; GPU memory | `opensh_memtrack::{Tracking, scope, with_tag, report, private_bytes}` (the one crate with `unsafe`), `Renderer::{gpu_memory, gpu_allocations}`, `opensh::memory::log_report` | `opensh-memtrack` |
 | A cache capped by bytes (least recently used out first); every long-lived cache uses one (`code-conventions.md`) | `lru::ByteLru` | `opensh-assets` |
 | Land or sea of an overview raster in one bit per sample, read from a file in chunks | `overview::LandBits` | `opensh-world` |

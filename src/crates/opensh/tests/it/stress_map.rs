@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use glam::DVec2;
 use opensh::map::{MapScreen, MapState};
-use opensh::messages::Messages;
 use opensh::session::{Session, load_scenario, open_vfs};
+use opensh_gamesound::messages::Messages;
 use opensh_sim::{Snapshot, TICKS_PER_SECOND, step};
 use winit::event::MouseButton;
 

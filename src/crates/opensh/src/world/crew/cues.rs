@@ -20,7 +20,7 @@ use opensh_sim::guns::GunCommand;
 use opensh_sim::snapshot::Snapshot;
 use opensh_vfs::Vfs;
 
-use crate::speech::Role;
+use opensh_gamesound::speech::Role;
 
 /// Seconds the boat counts as hunted after an alarm event (*guess*).
 pub const PREY_SECONDS: f64 = 120.0;

@@ -16,10 +16,10 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use opensh::combat::CombatView;
-use opensh::sound_map::{self, CueContext};
-use opensh::unit_sounds::Listening;
 use opensh_audio::limit::{Decision, LimitSettings, OneShot, OneShotLimiter};
 use opensh_audio::{SoundBank, SoundFiles};
+use opensh_gamesound::sound_map::{self, CueContext};
+use opensh_gamesound::unit_sounds::Listening;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::guns::GunRole;
 use opensh_sim::state::ClassParams;

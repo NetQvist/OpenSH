@@ -48,7 +48,7 @@
   these). Unit tests of `map::style`,
   `map::grid`, `map::contacts`, `map::font` and the tiles in `map::terrain`; the map's own in
   `map/tests.rs`.
-- Sound unit tests (`sound_map`, `speech`, `unit_sounds`, `audio`, `events`): event →
+- Sound unit tests (`opensh-gamesound`: `sound_map`, `speech`, `unit_sounds`, `audio`, `events`): event →
   sound mapping (depth charges by distance, depth and place; torpedo, damage, ping cues),
   listening places, curves and creak bands, dive/surface cues, utterances and their file
   resolution with mood/set/number fallbacks, text and voice of every report naming the same

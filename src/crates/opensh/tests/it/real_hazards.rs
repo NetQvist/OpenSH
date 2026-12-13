@@ -70,7 +70,7 @@ fn check_set(var: &str) {
     let files: std::sync::Arc<dyn opensh_audio::SoundFiles> = std::sync::Arc::new(vfs);
     let bank = opensh_audio::SoundBank::open(files.clone()).expect("sound table");
     let def = bank
-        .get(opensh::audio::LIFEBOAT_SOUND)
+        .get(opensh_gamesound::audio::LIFEBOAT_SOUND)
         .unwrap_or_else(|| panic!("{var}: no lifeboat sound"));
     let path = def.path.clone().expect("lifeboat sound file");
     let mut source = opensh_audio::stream::open_source(files.read(&path).expect("file"), &path)

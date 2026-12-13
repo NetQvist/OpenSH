@@ -276,7 +276,7 @@ fn in_sight(snapshot: &Snapshot, position: glam::DVec3, range: f64) -> bool {
     let Some(p) = snapshot.player.as_ref() else {
         return false;
     };
-    let looking = p.surfaced || p.keel_depth <= crate::session::periscope_depth(p) + 1.0;
+    let looking = p.surfaced || p.keel_depth <= opensh_sim::orders::periscope_depth(p) + 1.0;
     looking && near(snapshot, position, range)
 }
 

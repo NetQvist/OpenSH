@@ -22,9 +22,9 @@ use opensh_sim::guns::{self, GunParams, GunRole, StationView};
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{SimEvent, SimEventKind, SimState, Snapshot, UnitId, UnitKind};
 
-use crate::interp::UnitPose;
 use crate::sea::SeaGrids;
-use crate::world::pose_rotation;
+use opensh_sim::pose::UnitPose;
+use opensh_sim::pose::pose_rotation;
 
 /// Bore of a gun whose name gives none: surface guns (m). *Guess* (a 4-inch).
 const SURFACE_CALIBRE: f32 = 0.1;
@@ -117,8 +117,8 @@ pub struct CombatView {
     /// Bore of the mounts that fired in the events captured with this view.
     pub calibres: Vec<((UnitId, u8), f32)>,
     /// Muzzle effect and bore of the mounts that fired in those events (the sound picks
-    /// each gun's report by them, `crate::audio::GameAudio::observe_guns`).
-    pub gun_reports: Vec<((UnitId, u8), crate::sound_map::GunReport)>,
+    /// each gun's report by them, `opensh_gamesound::audio::GameAudio::observe_guns`).
+    pub gun_reports: Vec<((UnitId, u8), opensh_gamesound::sound_map::GunReport)>,
     /// The attack map's plot of the player's shots and running torpedoes
     /// (`opensh_sim::tdc::plot`; needs the simulation state, so it is captured here).
     pub attack: Option<opensh_sim::tdc::plot::AttackPlot>,
@@ -225,7 +225,8 @@ impl CombatView {
                 _ => None,
             })
             .collect();
-        let mut gun_reports: Vec<((UnitId, u8), crate::sound_map::GunReport)> = Vec::new();
+        let mut gun_reports: Vec<((UnitId, u8), opensh_gamesound::sound_map::GunReport)> =
+            Vec::new();
         for e in events {
             if let SimEventKind::GunFired { unit, mount: m, .. } = e.kind
                 && !gun_reports.iter().any(|(k, _)| *k == (unit, m))
@@ -233,7 +234,7 @@ impl CombatView {
             {
                 gun_reports.push((
                     (unit, m),
-                    crate::sound_map::GunReport {
+                    opensh_gamesound::sound_map::GunReport {
                         effect: g.gun.muzzle_effect.clone(),
                         calibre: calibre_of(&g.gun),
                     },

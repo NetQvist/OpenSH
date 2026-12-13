@@ -7,18 +7,19 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_core::astro::{JulianDay, UtcDateTime};
 use opensh_sim::mission::{self, Scenario, Weather};
+use opensh_sim::orders::periscope_depth;
 use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, UnitKind, step};
 use opensh_vfs::Vfs;
 
 use crate::combat::{CombatTracker, CombatView};
-use crate::controls::{Action, FireControl, Instruments, PERISCOPE_DEPTH, to_commands};
+use crate::controls::{Action, FireControl, Instruments, to_commands};
 use crate::effects::EffectsTracker;
-use crate::events::EventLog;
 use crate::script::ScriptEntry;
 use crate::sinking::SinkTracker;
 use crate::tdc_panel::{AttackContext, AttackUi, TargetPick};
+use opensh_gamesound::events::EventLog;
 
 /// What the game needs to know about the mission besides the simulation state.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,16 +28,6 @@ pub struct MissionInfo {
     pub start: UtcDateTime,
     /// Latitude and longitude (degrees) of the mission frame's origin.
     pub origin_lat_lon: (f64, f64),
-}
-
-/// The player's periscope depth (keel depth, metres): the class's, or [`PERISCOPE_DEPTH`]
-/// when it gives none (not a submarine).
-pub fn periscope_depth(p: &PlayerView) -> f64 {
-    if p.depths.periscope > 0.0 {
-        p.depths.periscope
-    } else {
-        PERISCOPE_DEPTH
-    }
 }
 
 /// The periscope a view `mode` looks through (the attack periscope for any other mode).
@@ -104,7 +95,7 @@ pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GamePr
     );
     crate::campaign::career::set_running_profile(profile.profile.id);
     crate::periscope::set_optics(crate::profile::read_optics(&vfs));
-    crate::events::set_report_rules(crate::profile::report_rules(&profile.settings));
+    opensh_gamesound::events::set_report_rules(crate::profile::report_rules(&profile.settings));
     crate::station_eye::set_cameras(crate::station_eye::read_cameras(&vfs));
     Ok((vfs, profile))
 }

@@ -1610,6 +1610,7 @@ dependencies = [
  "opensh-campaign",
  "opensh-core",
  "opensh-formats",
+ "opensh-gamesound",
  "opensh-memtrack",
  "opensh-ocean",
  "opensh-render",
@@ -1709,6 +1710,21 @@ dependencies = [
  "opensh-testkit",
  "opensh-vfs",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "opensh-gamesound"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "opensh-assets",
+ "opensh-audio",
+ "opensh-core",
+ "opensh-formats",
+ "opensh-sim",
+ "opensh-vfs",
  "tracing",
 ]
 

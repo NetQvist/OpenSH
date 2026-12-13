@@ -26,13 +26,6 @@ pub const TELEGRAPH_STEPS: [EngineOrder; 9] = [
     EngineOrder::Flank,
 ];
 
-/// Rudder angle of "hard to port/starboard" in degrees: the observed hard over (observed by
-/// an agent playing the original stock game (2026-12-12)); the class's rudder limit belongs
-/// to the physics module.
-pub const HARD_RUDDER_DEG: f64 = 40.0;
-/// Keel depth of "periscope depth" in metres when the boat's class gives none (the
-/// class's `PeriscopeDepth` is 10.5–15 m in the data).
-pub const PERISCOPE_DEPTH: f64 = 11.0;
 /// Depth change of one "deeper"/"shallower" step in metres.
 pub const DEPTH_STEP: f64 = 10.0;
 /// One periscope step (Page Up / Page Down) as a share of the travel. The original raises
@@ -221,9 +214,13 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
     Some(match action {
         Action::Telegraph(t) => Command::Telegraph(t),
         Action::TelegraphStep(n) => Command::Telegraph(step_telegraph(at.player.telegraph, n)),
-        Action::Rudder(deg) => {
-            Command::Rudder(deg.clamp(-HARD_RUDDER_DEG, HARD_RUDDER_DEG).to_radians())
-        }
+        Action::Rudder(deg) => Command::Rudder(
+            deg.clamp(
+                -opensh_sim::orders::HARD_RUDDER_DEG,
+                opensh_sim::orders::HARD_RUDDER_DEG,
+            )
+            .to_radians(),
+        ),
         Action::Course(deg) => Command::Course(wrap_bearing(deg.to_radians())),
         Action::CourseStep(deg) => {
             let base = at.player.ordered_course.unwrap_or(at.heading);
@@ -532,7 +529,7 @@ mod tests {
                     player: p,
                     heading: 0.0,
                     depth: 0.0,
-                    periscope_depth: PERISCOPE_DEPTH,
+                    periscope_depth: opensh_sim::orders::PERISCOPE_DEPTH,
                     view_bearing: 1.0,
                 },
                 &fc,
@@ -568,7 +565,7 @@ mod tests {
             player: &p,
             heading: 350f64.to_radians(),
             depth: 18.0,
-            periscope_depth: PERISCOPE_DEPTH,
+            periscope_depth: opensh_sim::orders::PERISCOPE_DEPTH,
             view_bearing: 1.0,
         };
         let fc = FireControl::default();

@@ -29,11 +29,11 @@ use opensh_formats::music::MusicConfig;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, Tick, UnitId, UnitKind};
 use opensh_vfs::Vfs;
 
-use crate::interp::UnitPose;
 use crate::music::MusicDirector;
 use crate::sound_map::{self, CueContext, DiveState};
 use crate::speech::{self, Mood, Report, VoiceCast};
 use crate::unit_sounds::{self, ChannelGains, Listening, LoopKind, UnitSounds};
+use opensh_sim::pose::UnitPose;
 
 mod ambience;
 mod boat;
@@ -151,20 +151,6 @@ pub struct Ears {
     pub up: Vec3,
     /// Where the listener is.
     pub listening: Listening,
-}
-
-impl Ears {
-    /// The ears at a camera: `frame` from [`crate::view::View::frame`], `station_open` when
-    /// a station screen covers the view (maps, crew screen, recognition manual).
-    pub fn at(frame: &crate::view::ViewFrame, station_open: bool) -> Self {
-        let position = frame.origin + frame.camera.position.as_dvec3();
-        Self {
-            position,
-            forward: frame.camera.forward(),
-            up: frame.camera.rotation * Vec3::Y,
-            listening: sound_map::listening(frame.mode, station_open, position.y),
-        }
-    }
 }
 
 /// Everything one update needs.
@@ -622,24 +608,22 @@ impl GameAudio {
     }
 
     /// One simulation tick of a headless run (no interpolation, real time = simulation
-    /// time): the listener at `view`, then the tick's events and voice lines, then the
+    /// time): the listener's `ears`, then the tick's events and voice lines, then the
     /// offline mix up to the tick's time.
     pub fn tick(
         &mut self,
-        view: &crate::view::View,
-        station_open: bool,
+        ears: Ears,
         snap: &Snapshot,
         events: &[SimEvent],
         log: &mut crate::events::EventLog,
     ) {
-        let poses = crate::headless::snapshot_poses(snap);
-        let frame = view.frame(&poses, snap.player.as_ref().map(|p| p.id));
+        let poses: Vec<UnitPose> = snap.units.iter().map(UnitPose::of).collect();
         let time = snap.tick.seconds();
         self.update(
             &AudioFrame {
                 snapshot: snap,
                 poses: &poses,
-                ears: Ears::at(&frame, station_open),
+                ears,
                 compression: 1,
                 paused: false,
                 time,

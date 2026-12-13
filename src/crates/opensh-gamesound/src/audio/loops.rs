@@ -208,7 +208,7 @@ impl GameAudio {
                 // radius is hundreds of metres, the offset tens).
                 let position = to_f32(
                     l.offset
-                        .map_or(pose.position, |o| crate::world::pose_point(&pose, o)),
+                        .map_or(pose.position, |o| opensh_sim::pose::pose_point(&pose, o)),
                 );
                 let velocity = velocity_of(u.heading, u.speed);
                 match (l.voice, audible) {

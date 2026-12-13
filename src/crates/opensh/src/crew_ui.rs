@@ -13,7 +13,7 @@ use opensh_sim::crew::{Compartment, CrewCommand, CrewView, EfficiencyLevel};
 use opensh_sim::damage::{BOAT_COMPARTMENTS, CompartmentView as ZoneView};
 use opensh_sim::snapshot::PlayerView;
 
-use crate::messages::{FloodLevel, Messages, id, zone_compartment};
+use opensh_gamesound::messages::{FloodLevel, Messages, id, zone_compartment};
 
 const TEXT: [u8; 4] = [235, 235, 235, 255];
 const DIM: [u8; 4] = [160, 170, 180, 255];

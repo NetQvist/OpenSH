@@ -6,7 +6,7 @@ The simulation's body position is the boat's reference point, at sea level when 
 depth orders and the depth gauge use keel depth (`simulation/depth.md`, physics). The game takes
 them from the snapshot's `PlayerView`: `keel_depth` for the gauge, the dump and the order
 echoes, `depths.periscope` for the periscope-depth order (11 m when the class gives none,
-`session::periscope_depth`); the optic camera stands at the head of the periscope looked
+`opensh_sim::orders::periscope_depth`); the optic camera stands at the head of the periscope looked
 through, from the model and the simulation (`session::periscope_camera_height`, "Cameras").
 
 ## Sea floor
@@ -66,13 +66,13 @@ mission's own come with the mission loader.
   `VisibleUnderWater` flag is false is left out below the surface (the mine and the net
   are true: a mine is seen through the periscope or from the bridge in clear water, its
   only sign). Not yet in the event camera's second view.
-- *Reports* (`events.rs`, `speech.rs`; our wording, the data has none, text only: no set's
+- *Reports* (`opensh-gamesound`: `events.rs`, `speech.rs`; our wording, the data has none, text only: no set's
   speech files hold a mine or net line, searched): the
   weapons officer's "We've hit a mine, sir!" (`Report::MineHit`) and "We're caught in an
   anti-submarine net, sir!" (`NetCaught`), both alarms; the watch officer's "Survivors in
   the water, sir!" (`Survivors`) for a sinking the boat saw.
 - *Sound and effects*: a mine goes off with the depth-charge explosion cue and its bursts
-  under water (`sound_map.rs`, `effects.rs`; the data has no mine sound); a net contact plays
+  under water (`sound_map.rs` in `opensh-gamesound`, the game's `effects.rs`; the data has no mine sound); a net contact plays
   the data's `Collisions.AntiSubmarineNet_int` inside the boat, `_ext` outside. Each
   lifeboat within its sound's radius (30 m) plays the packs' lifeboat loop
   (`audio::LIFEBOAT_SOUND`, linked by the lifeboat library's sound file; not inside the

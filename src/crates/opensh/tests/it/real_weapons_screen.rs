@@ -119,7 +119,7 @@ fn real_weapons_screen_slice_boat() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_weapons_screen_strings() {
-    use opensh::messages::{Messages, id};
+    use opensh_gamesound::messages::{Messages, id};
     for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
         let Some(r) = root(var) else {
             eprintln!("{var} not set; skipped");

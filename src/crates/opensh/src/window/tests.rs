@@ -54,8 +54,8 @@ mod voice_tests {
 /// a mission"): the second mission must start as from a fresh program start.
 pub(in crate::window) mod mission_reset_tests {
     use super::*;
-    use crate::audio::{AudioOptions, MissionSounds, Output};
     use clap::Parser;
+    use opensh_gamesound::audio::{AudioOptions, MissionSounds, Output};
     use opensh_sim::{SimEvent, SimEventKind};
     use opensh_ui::hud::{Officer, SpottedKind};
 
@@ -164,7 +164,7 @@ pub(in crate::window) mod mission_reset_tests {
         let audio = AudioFrame {
             snapshot: &snap,
             poses: &poses,
-            ears: Ears::at(&frame, false),
+            ears: frame.ears(false),
             compression: g.link.compression,
             paused: g.link.paused,
             time: snap.tick.seconds(),

@@ -10,19 +10,15 @@ use opensh_sim::{SimEvent, Snapshot};
 use opensh_ui::gpu::GpuUi;
 use opensh_ui::hud::{OrdersModel, Station};
 
-use crate::audio::GameAudio;
 use crate::cli::{Args, audio_options, start_view};
 use crate::combat::{CombatInput, CombatView};
 use crate::crew_ui::CrewScreen;
 use crate::effects::EffectsInput;
-use crate::events::EventLog;
 use crate::game_hud::{GameHud, HudContext, Under};
 use crate::hud::{self, HudInput};
-use crate::interp::UnitPose;
 use crate::land::{Land, LandData};
 use crate::map::{MapScreen, MapState};
 use crate::menu::FrontEnd;
-use crate::messages::Messages;
 use crate::recognition_ui::RecognitionBook;
 use crate::script;
 use crate::sea::{self, SeaUpload};
@@ -31,6 +27,10 @@ use crate::sinking::ShipsInput;
 use crate::sky::{self, MissionSky, mission_weather};
 use crate::view::View;
 use crate::world::{DrawOptions, PropellerPhases, World};
+use opensh_gamesound::audio::GameAudio;
+use opensh_gamesound::events::EventLog;
+use opensh_gamesound::messages::Messages;
+use opensh_sim::pose::UnitPose;
 
 /// Longest wait for the land of a still (terrain tiles and harbours).
 const LAND_TIMEOUT: Duration = Duration::from_secs(120);
@@ -153,7 +153,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
                     let (wind, precip) = sky::sound_weather(w);
                     sound.set_weather(wind, precip);
                 }
-                sound.tick(&view, args.crew, snap, events, log);
+                sound.tick(view.snapshot_ears(snap, args.crew), snap, events, log);
                 event_cam.on_events(events, snap);
             };
             session.run_observed(

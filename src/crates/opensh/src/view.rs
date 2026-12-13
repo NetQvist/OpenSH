@@ -16,9 +16,11 @@ use opensh_render::Camera;
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
 use opensh_sim::UnitId;
 
-use crate::interp::UnitPose;
 use crate::periscope::{self, Optic};
 use crate::station_eye::{self, StationCamera, StationEyes};
+use opensh_gamesound::audio::Ears;
+use opensh_gamesound::sound_map::{self, Vantage};
+use opensh_sim::pose::UnitPose;
 
 /// Bridge eye height above the boat's reference point (at sea level when surfaced) in
 /// metres (our estimate for a medium boat's conning tower).
@@ -160,6 +162,19 @@ impl ViewMode {
     pub fn gun(self) -> bool {
         matches!(self, Self::DeckGun | Self::Flak)
     }
+
+    /// Where this camera hears from: inside the hull at a periscope or when a station
+    /// screen covers the view (`station_open`: maps, crew screen, recognition manual), on
+    /// deck at the bridge, UZO and guns, else outside.
+    pub fn vantage(self, station_open: bool) -> Vantage {
+        if station_open || self.periscope() {
+            Vantage::Station
+        } else if matches!(self, Self::External | Self::Free | Self::Ship) {
+            Vantage::Outside
+        } else {
+            Vantage::Deck
+        }
+    }
 }
 
 /// Camera state.
@@ -282,6 +297,20 @@ pub struct ViewFrame {
     pub hidden: Option<UnitId>,
     /// The mode actually used (first-person modes fall back to external without a boat).
     pub mode: ViewMode,
+}
+
+impl ViewFrame {
+    /// The listener at this camera; `station_open` when a station screen covers the view
+    /// (maps, crew screen, recognition manual).
+    pub fn ears(&self, station_open: bool) -> Ears {
+        let position = self.origin + self.camera.position.as_dvec3();
+        Ears {
+            position,
+            forward: self.camera.forward(),
+            up: self.camera.rotation * Vec3::Y,
+            listening: sound_map::listening(self.mode.vantage(station_open), position.y),
+        }
+    }
 }
 
 /// The compass bearing of a direction in the engine frame (north = −Z, east = +X).
@@ -508,6 +537,14 @@ impl View {
         }
     }
 
+    /// The listener at this camera over a snapshot's own poses (headless runs: no
+    /// interpolation); `station_open` as in [`ViewFrame::ears`].
+    pub fn snapshot_ears(&self, snap: &opensh_sim::Snapshot, station_open: bool) -> Ears {
+        let poses: Vec<UnitPose> = snap.units.iter().map(UnitPose::of).collect();
+        self.frame(&poses, snap.player.as_ref().map(|p| p.id))
+            .ears(station_open)
+    }
+
     /// The viewpoint for the given poses.
     pub fn frame(&self, poses: &[UnitPose], player: Option<UnitId>) -> ViewFrame {
         let own = player.and_then(|p| pose_of(poses, p));
@@ -586,7 +623,7 @@ impl View {
                 } else {
                     DVec3::Y * BRIDGE_EYE_HEIGHT
                 });
-                let eye = crate::world::pose_rotation(boat.heading, boat.pitch, boat.roll)
+                let eye = opensh_sim::pose::pose_rotation(boat.heading, boat.pitch, boat.roll)
                     .as_dquat()
                     * local;
                 // Mounts ride with the hull; a fixed height stays level.

@@ -153,7 +153,7 @@ impl Game {
             player,
             heading: boat.heading,
             depth: player.keel_depth,
-            periscope_depth: crate::session::periscope_depth(player),
+            periscope_depth: opensh_sim::orders::periscope_depth(player),
             view_bearing: self.view_bearing(&snap),
         };
         if let Action::Gun(g) = action {
@@ -317,7 +317,7 @@ impl Game {
                 }
             }
             if let Some(sound) = sound.as_deref_mut() {
-                sound.observe_guns(&p.combat);
+                sound.observe_guns(&p.combat.gun_reports);
                 sound.on_events(&p.events, &p.snapshot);
                 sound.speak(&self.log.take_spoken(), &p.snapshot);
             }

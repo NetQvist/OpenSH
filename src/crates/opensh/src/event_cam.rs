@@ -15,7 +15,7 @@ use opensh_render::Camera;
 use opensh_sim::snapshot::Snapshot;
 use opensh_sim::{SimEvent, SimEventKind, UnitId, UnitKind};
 
-use crate::interp::UnitPose;
+use opensh_sim::pose::UnitPose;
 use opensh_ui::Ui;
 use opensh_ui::draw::{DrawCmd, DrawList};
 use opensh_ui::placement::Viewport;

@@ -2,6 +2,7 @@
 //! [`Game::key_pressed`], a table of stages ([`KEY_STAGES`]) a key press goes through.
 
 use super::*;
+use opensh_sim::orders::HARD_RUDDER_DEG;
 
 /// The gun orders of a key at a gun station (F10 deck gun, F11 flak): Space engages the
 /// locked contact (else the one in view) and fires at will, again holds fire (the

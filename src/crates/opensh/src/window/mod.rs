@@ -37,14 +37,10 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-use crate::audio::{AudioFrame, Ears, GameAudio, VOLUME_STEP};
 use crate::cli::{Args, audio_options_over, audio_output, start_view};
-use crate::controls::{
-    Action, DEPTH_STEP, FireControl, FireSpec, HARD_RUDDER_DEG, Instruments, to_commands,
-};
+use crate::controls::{Action, DEPTH_STEP, FireControl, FireSpec, Instruments, to_commands};
 use crate::crew_ui::{CrewAction, CrewScreen};
 use crate::effects::{EffectsInput, EffectsTracker};
-use crate::events::EventLog;
 use crate::game_hud::{GameHud, GameOp, HudContext, HudOp, Under};
 use crate::headless::renderer_options;
 use crate::hud::{self, HudInput};
@@ -52,7 +48,6 @@ use crate::interp::Interpolator;
 use crate::land::{Land, LandData};
 use crate::map::{MapOutput, MapScreen, MapState};
 use crate::menu::{FrontEnd, LoadingView};
-use crate::messages::Messages;
 use crate::periscope::OpticGeometry;
 use crate::recognition_ui::RecognitionBook;
 use crate::sea::{self, SeaUpload, SeaWorker};
@@ -62,6 +57,9 @@ use crate::sky::{MissionSky, mission_weather};
 use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick, hit};
 use crate::view::{View, ViewMode, cycle};
 use crate::world::{DrawOptions, PropellerPhases, World};
+use opensh_gamesound::audio::{AudioFrame, GameAudio, VOLUME_STEP};
+use opensh_gamesound::events::EventLog;
+use opensh_gamesound::messages::Messages;
 
 mod frame;
 mod hud_layer;

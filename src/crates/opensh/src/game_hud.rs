@@ -31,11 +31,12 @@ use opensh_ui::tree::{CanvasPolicy, Rect};
 use opensh_vfs::Vfs;
 
 use crate::campaign::career::PatrolRequest;
-use crate::controls::{Action, FireControl, FireSpec, HARD_RUDDER_DEG};
-use crate::events::{EventLog, SupplyReport};
+use crate::controls::{Action, FireControl, FireSpec};
 use crate::session::{MS_TO_KNOTS, MissionInfo};
 use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick};
 use crate::view::{View, ViewMode};
+use opensh_gamesound::events::{EventLog, SupplyReport};
+use opensh_sim::orders::HARD_RUDDER_DEG;
 
 mod log_lines;
 pub use log_lines::LogLines;
@@ -143,7 +144,10 @@ pub fn split_role(text: &str) -> (&str, &str) {
 
 /// The crew page's compartment name (menu strings 245–256, `bridge` … `damage control
 /// team`; the layout's check boxes carry the same strings).
-pub fn compartment_key(m: &crate::messages::Messages, c: opensh_sim::crew::Compartment) -> String {
+pub fn compartment_key(
+    m: &opensh_gamesound::messages::Messages,
+    c: opensh_sim::crew::Compartment,
+) -> String {
     const FALLBACK: [&str; 12] = [
         "bridge",
         "sonar radio",
@@ -195,7 +199,7 @@ const MONTHS: [&str; 12] = [
 
 /// The crew compartment a crew page box name stands for (`compartment_key` reversed).
 pub fn compartment_named(
-    m: &crate::messages::Messages,
+    m: &opensh_gamesound::messages::Messages,
     name: &str,
 ) -> Option<opensh_sim::crew::Compartment> {
     opensh_sim::crew::Compartment::ALL.into_iter().find(|&c| {
@@ -374,7 +378,7 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     m.ordered_rudder = p.ordered_rudder.map(|r| r.to_degrees() as f32);
     m.depth = p.keel_depth as f32;
     m.ordered_depth = p.ordered_depth as f32;
-    m.periscope_depth = crate::session::periscope_depth(p) as f32;
+    m.periscope_depth = opensh_sim::orders::periscope_depth(p) as f32;
     // At a periscope: the height scale's marker and the cover (`eyepiece`).
     if matches!(c.station, Station::AttackPeriscope | Station::ObsPeriscope) {
         let v = &p.periscopes[station_scope(c.station).index()];
@@ -664,7 +668,7 @@ pub enum GameOp {
     WeatherReport,
     /// The chief engineer reports a supply (his menu's "Fuel Level", "CO2 Level",
     /// "Compressed Air Level", strings 2819, 2821, 2822).
-    EngineerReport(crate::events::SupplyReport),
+    EngineerReport(opensh_gamesound::events::SupplyReport),
     /// A request to headquarters or an outcome of a career patrol (the radio man's menu);
     /// `order` is the menu entry, done as itself where the set's switch does not offer
     /// the request (stock's "Report contacts" on the button the packs relabel "Abandon").
@@ -1138,7 +1142,7 @@ pub fn crew_image(
     player: &opensh_sim::snapshot::PlayerView,
     integrity: f64,
     screen: &crate::crew_ui::CrewScreen,
-    messages: &crate::messages::Messages,
+    messages: &opensh_gamesound::messages::Messages,
     width: u32,
     height: u32,
 ) -> (RgbaImage, Vec<crate::crew_ui::CrewButton>) {

@@ -1,13 +1,13 @@
 //! Game sound on the stock data (`#[ignore]`, `OPENSH_DATA`; relative roots are resolved
 //! against `src/`).
 
-use opensh::audio::{AudioOptions, GameAudio, Output};
-use opensh::events::EventLog;
 use opensh::session::{Session, load_scenario, open_vfs};
-use opensh::unit_sounds::{dsd_path, parse_dsd};
 use opensh::view::View;
 use opensh::{script, sea};
 use opensh_audio::PcmBuffer;
+use opensh_gamesound::audio::{AudioOptions, GameAudio, Output};
+use opensh_gamesound::events::EventLog;
+use opensh_gamesound::unit_sounds::{dsd_path, parse_dsd};
 use opensh_sim::{SimEvent, SimEventKind, Snapshot};
 use opensh_testkit::stock_root;
 
@@ -67,7 +67,7 @@ fn render(
     scenario.state.set_sea_state(sea::sea_state(&weather));
     scenario.state.sea.prepare();
     let mut session = Session::new(scenario).unwrap();
-    session.log = EventLog::new(opensh::messages::Messages::load(&vfs));
+    session.log = EventLog::new(opensh_gamesound::messages::Messages::load(&vfs));
     let output = Output::Offline {
         path: None,
         sample_rate: RATE,
@@ -84,7 +84,7 @@ fn render(
     let view = View::default();
     let script = script::parse(script_text).unwrap();
     let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
-        sound.tick(&view, false, snap, events, log);
+        sound.tick(view.snapshot_ears(snap, false), snap, events, log);
     };
     session.run_observed(&script, seconds * 20, |_| 0.0, Some(&mut observe));
     let buffer = sound.finish().unwrap().unwrap();
@@ -175,7 +175,7 @@ fn real_audio_music_situations() {
     let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
     let scenario = load_scenario(&vfs, None, "escort", 1).unwrap();
     let mut session = Session::new(scenario).unwrap();
-    session.log = EventLog::new(opensh::messages::Messages::load(&vfs));
+    session.log = EventLog::new(opensh_gamesound::messages::Messages::load(&vfs));
     let output = Output::Offline {
         path: None,
         sample_rate: RATE,
@@ -186,7 +186,7 @@ fn real_audio_music_situations() {
     let view = View::default();
     let mut seen: Vec<(u64, Situation, Option<String>)> = Vec::new();
     let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
-        sound.tick(&view, false, snap, events, log);
+        sound.tick(view.snapshot_ears(snap, false), snap, events, log);
         if snap.tick.0.is_multiple_of(200) {
             let (s, track) = sound.music_state(snap, snap.tick.seconds());
             seen.push((snap.tick.0 / 20, s, track));

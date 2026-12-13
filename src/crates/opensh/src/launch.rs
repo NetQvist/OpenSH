@@ -20,8 +20,9 @@ use opensh_render::launch::{LAUNCH_LIFE, launch_direction, travel};
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{SimEvent, SimEventKind, UnitId};
 
-use crate::interp::UnitPose;
-use crate::world::{TORPEDO_HALF, World, pose_point, pose_rotation};
+use crate::world::{TORPEDO_HALF, World};
+use opensh_sim::pose::UnitPose;
+use opensh_sim::pose::{pose_point, pose_rotation};
 
 /// Seconds after the shot when the drawn torpedo starts to blend from the launch path onto
 /// its simulated track, and when it is fully on it (*our choice*: it has passed the

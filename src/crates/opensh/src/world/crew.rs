@@ -33,8 +33,8 @@ use opensh_vfs::Vfs;
 
 use super::guns::GunAims;
 use super::{World, pose_transform};
-use crate::interp::UnitPose;
 use crate::view::ViewFrame;
+use opensh_sim::pose::UnitPose;
 
 /// Figures are drawn when the camera is within this distance of the boat (m). *Our choice*:
 /// a man is a few pixels tall beyond it.

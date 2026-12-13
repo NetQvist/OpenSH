@@ -21,7 +21,8 @@ use opensh_sim::{Command, Snapshot, TdcCommand, UnitId};
 use crate::controls::{FireControl, Instruments, TORPEDO_DEPTH_RANGE, tdc_fire_commands};
 use crate::periscope::{self, stadimeter_range};
 use crate::recognition_ui::RecognitionBook;
-use crate::session::{MS_TO_KNOTS, periscope_depth};
+use crate::session::MS_TO_KNOTS;
+use opensh_sim::orders::periscope_depth;
 
 mod draw;
 

@@ -13,7 +13,6 @@ use opensh_audio::spatial::{SPEED_OF_SOUND_AIR, SPEED_OF_SOUND_WATER};
 use opensh_sim::{EngineOrder, SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
 use crate::unit_sounds::Listening;
-use crate::view::ViewMode;
 
 /// A depth charge closer than this to the boat is heard through the hull as the near
 /// "interior" blast (metres, *our choice*).
@@ -258,7 +257,7 @@ pub fn mount_source(unit: UnitId, mount: u8) -> u64 {
     (u64::from(unit.0) << 8) | u64::from(mount)
 }
 
-/// What the game knows of a gun that fired (`crate::combat::CombatView::gun_reports`).
+/// What the game knows of a gun that fired (the game's combat view collects them per publish).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GunReport {
     /// The gun's muzzle effect (`opensh_sim::guns::GunParams::muzzle_effect`, *data*).
@@ -352,18 +351,26 @@ pub fn charge_cue(position: DVec3, ctx: &CueContext) -> Cue {
     }
 }
 
-/// Where the listener is: inside the hull at a station (periscopes, maps, TDC, crew
-/// screen), on the bridge, or an outside camera above or below the water (`eye_y`: camera
-/// height in metres, sea level 0).
-pub fn listening(mode: ViewMode, station_open: bool, eye_y: f64) -> Listening {
-    if station_open || mode.periscope() {
-        Listening::Interior
-    } else if eye_y < 0.0 {
-        Listening::BelowWater
-    } else if matches!(mode, ViewMode::External | ViewMode::Free | ViewMode::Ship) {
-        Listening::AboveWater
-    } else {
-        Listening::Deck
+/// Where the camera is, as far as sound goes (the game maps its view modes to this).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vantage {
+    /// Inside the hull at a station: a periscope, or a station screen covering the view
+    /// (maps, TDC, crew screen).
+    Station,
+    /// On the boat's deck: the bridge, the UZO, the guns.
+    Deck,
+    /// An outside camera (external, free, ship camera).
+    Outside,
+}
+
+/// Where the listener is: inside the hull at a station, on the deck, or an outside camera
+/// above or below the water (`eye_y`: camera height in metres, sea level 0).
+pub fn listening(vantage: Vantage, eye_y: f64) -> Listening {
+    match vantage {
+        Vantage::Station => Listening::Interior,
+        _ if eye_y < 0.0 => Listening::BelowWater,
+        Vantage::Outside => Listening::AboveWater,
+        Vantage::Deck => Listening::Deck,
     }
 }
 
@@ -944,16 +951,11 @@ mod tests {
 
     #[test]
     fn places_curves_and_bands() {
-        assert_eq!(
-            listening(ViewMode::Periscope, false, 8.0),
-            Listening::Interior
-        );
-        assert_eq!(listening(ViewMode::Bridge, true, 5.0), Listening::Interior);
-        assert_eq!(listening(ViewMode::Bridge, false, 5.0), Listening::Deck);
-        assert_eq!(
-            listening(ViewMode::External, false, -3.0),
-            Listening::BelowWater
-        );
+        assert_eq!(listening(Vantage::Station, 8.0), Listening::Interior);
+        assert_eq!(listening(Vantage::Station, -3.0), Listening::Interior);
+        assert_eq!(listening(Vantage::Deck, 5.0), Listening::Deck);
+        assert_eq!(listening(Vantage::Outside, 5.0), Listening::AboveWater);
+        assert_eq!(listening(Vantage::Outside, -3.0), Listening::BelowWater);
         assert_eq!(environment(Listening::Interior).exterior_cutoff_hz, 800.0);
         let (p0, v0) = engine_curve(0.3);
         let (p1, v1) = engine_curve(1.0);

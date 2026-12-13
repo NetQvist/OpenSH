@@ -177,7 +177,7 @@ impl Report {
             Self::StarShell => "Star shell, sir!".into(),
             Self::ShallowWaters => m
                 .text(
-                    crate::seabed::SHALLOW_WATERS,
+                    crate::messages::id::SHALLOW_WATERS,
                     "We've touched the bottom, sir!",
                 )
                 .into(),

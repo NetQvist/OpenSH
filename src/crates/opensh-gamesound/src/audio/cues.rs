@@ -150,11 +150,11 @@ impl GameAudio {
         }
     }
 
-    /// Notes the guns that fired in a batch of events (their muzzle effect and bore, from
-    /// the [`crate::combat::CombatView`] captured with the events): each gun then sounds
+    /// Notes the guns that fired in a batch of events (their muzzle effect and bore, keyed by
+    /// unit and gun mount, as the game captured them with the events): each gun then sounds
     /// its own report. Call before [`Self::on_events`] for the same batch.
-    pub fn observe_guns(&mut self, view: &crate::combat::CombatView) {
-        for (key, report) in &view.gun_reports {
+    pub fn observe_guns(&mut self, gun_reports: &[((UnitId, u8), sound_map::GunReport)]) {
+        for (key, report) in gun_reports {
             self.cues.gun_reports.insert(*key, report.clone());
         }
     }

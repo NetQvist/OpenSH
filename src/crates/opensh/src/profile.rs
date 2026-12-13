@@ -219,12 +219,12 @@ impl CompressionLimits {
     }
 }
 
-/// The officers' report rules of a data set (`crate::events::ReportRules`): profile
+/// The officers' report rules of a data set (`opensh_gamesound::events::ReportRules`): profile
 /// `[REPORTS]` `RangeSteps` ("bound:step" pairs in metres, ascending, then the step beyond
 /// the last bound), `SmokeRange` (m) and `SmokeGroup` (ships). The data has no answer;
 /// stock: none.
-pub fn report_rules(settings: &ProfileSettings) -> crate::events::ReportRules {
-    let mut rules = crate::events::ReportRules::default();
+pub fn report_rules(settings: &ProfileSettings) -> opensh_gamesound::events::ReportRules {
+    let mut rules = opensh_gamesound::events::ReportRules::default();
     if let Some(r) = settings.get_list("REPORTS", "RangeSteps") {
         log_value("RangeSteps", &r);
         for item in &r.value {
@@ -246,7 +246,7 @@ pub fn report_rules(settings: &ProfileSettings) -> crate::events::ReportRules {
         let group = settings
             .get_i64("REPORTS", "SmokeGroup")
             .map_or(2, |g| g.value.max(1) as usize);
-        rules.smoke = Some(crate::events::SmokeRule {
+        rules.smoke = Some(opensh_gamesound::events::SmokeRule {
             range: r.value,
             group,
         });

@@ -13,6 +13,8 @@
 //! | [`event`] | `SimEvent` | core |
 //! | [`attention`] | when to slow time compression (`SimEventKind::Attention`) | core |
 //! | [`snapshot`] | immutable `Snapshot` for render, UI and audio | core |
+//! | [`pose`] | `UnitPose`: a unit's position and attitude as shown; pose rotation | core |
+//! | [`orders`] | the numbers behind standard orders: hard over, periscope depth | core |
 //! | [`step`] | the tick: fixed system order | core |
 //! | [`data`] | unit classes from the original data (`.sim`, `.cfg`) | physics |
 //! | [`physics`] | ship and submarine motion, engines, rudder, diving | physics |
@@ -61,7 +63,9 @@ pub mod guns;
 pub mod hazards;
 pub mod land;
 pub mod mission;
+pub mod orders;
 pub mod physics;
+pub mod pose;
 pub mod ram;
 pub mod realism;
 mod rng;

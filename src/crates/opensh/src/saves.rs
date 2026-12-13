@@ -522,7 +522,7 @@ opensh_save::persist_struct!(crate::view::View {
 
 /// Writes the message log, the radio messages page and the captain's log (`[game log]`).
 pub fn save_log(
-    log: &crate::events::EventLog,
+    log: &opensh_gamesound::events::EventLog,
     radio: &[opensh_ui::hud::LogLine],
     captains_log: &[String],
     s: &mut opensh_save::DocSection,
@@ -541,7 +541,7 @@ pub fn save_log(
 /// Reads what [`save_log`] wrote: the log's lines replace those of the game just loaded
 /// (its other state, the reports last seen, starts as at a mission start).
 pub fn load_log(
-    log: &mut crate::events::EventLog,
+    log: &mut opensh_gamesound::events::EventLog,
     radio: &mut opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
     captains_log: &mut opensh_ui::hud::SharedList<String>,
     s: &opensh_save::DocSection,
@@ -549,7 +549,7 @@ pub fn load_log(
     use opensh_save::Persist;
     let mut lines: Vec<(opensh_sim::Tick, String)> = Vec::new();
     lines.load(s, "lines")?;
-    let mut fresh = crate::events::EventLog::new(log.messages().clone());
+    let mut fresh = opensh_gamesound::events::EventLog::new(log.messages().clone());
     if let Some(v) = log.visibility() {
         fresh.set_visibility(v);
     }
@@ -644,8 +644,9 @@ mod tests {
             start: opensh_core::astro::UtcDateTime::new(1941, 6, 1, 12, 0, 0.0).unwrap(),
             origin_lat_lon: (50.0, -20.0),
         };
-        let new_map =
-            || crate::map::MapState::new(&info, None, crate::messages::Messages::default());
+        let new_map = || {
+            crate::map::MapState::new(&info, None, opensh_gamesound::messages::Messages::default())
+        };
         let mut map = new_map();
         let f = |x: f64, t: f64| Fix {
             pos: DVec2::new(x, -x / 3.0),

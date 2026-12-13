@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use glam::{DVec2, DVec3, Mat4, Quat, Vec3, Vec4};
+use glam::{DVec2, DVec3, Mat4, Vec3, Vec4};
 use opensh_app::sinking::{
     DataSprite, apply_sprites, break_z, data_sprites, debris_models, load_halves, node_transforms,
 };
@@ -37,10 +37,10 @@ use opensh_sim::snapshot::UnitView;
 use opensh_sim::{UnitId, UnitKind};
 use opensh_vfs::Vfs;
 
-use crate::interp::UnitPose;
 use crate::sea::SeaGrids;
 use crate::sinking::{ShipsBuffers, SinkModel};
 use crate::view::ViewFrame;
+use opensh_sim::pose::{UnitPose, pose_point, pose_rotation};
 
 pub mod crew;
 pub mod doors;
@@ -79,25 +79,12 @@ pub const AIRCRAFT_PROP_TURNS: f64 = 22.0;
 /// 44 kn; the data gives no shaft speed).
 pub const TORPEDO_RPM_PER_KNOT: f64 = 34.0;
 
-/// Rotation of a unit pose: heading about +Y (compass sense), then pitch (bow up) and roll
-/// (starboard down) about the unit's own axes.
-pub fn pose_rotation(heading: f64, pitch: f64, roll: f64) -> Quat {
-    Quat::from_rotation_y(-heading as f32)
-        * Quat::from_rotation_x(pitch as f32)
-        * Quat::from_rotation_z(-roll as f32)
-}
-
 /// Object → render transform of a pose for a frame with `origin`.
 pub fn pose_transform(pose: &UnitPose, origin: DVec3) -> Mat4 {
     Mat4::from_rotation_translation(
         pose_rotation(pose.heading, pose.pitch, pose.roll),
         (pose.position - origin).as_vec3(),
     )
-}
-
-/// A model point (model space, engine frame) of a unit at `pose`, in the mission frame.
-pub fn pose_point(pose: &UnitPose, local: Vec3) -> DVec3 {
-    pose.position + (pose_rotation(pose.heading, pose.pitch, pose.roll) * local).as_dvec3()
 }
 
 /// What effects and cameras need of a unit model (model space, metres; engine frame: bow

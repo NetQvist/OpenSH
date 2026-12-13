@@ -556,9 +556,9 @@ pub fn whole_degrees(radians: f64) -> u32 {
 /// as a depth in metres (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
 pub fn depth_order(ordered: f64, p: &PlayerView) -> Report {
     const EPSILON: f64 = 0.5;
-    /// The periscope-depth key orders the data's value exactly (`controls`).
+    /// The periscope-depth key orders the data's value exactly (the game's `controls`).
     const EXACT: f64 = 1e-6;
-    let periscope = crate::session::periscope_depth(p);
+    let periscope = opensh_sim::orders::periscope_depth(p);
     if ordered <= EPSILON {
         Report::Surface
     } else if (ordered - periscope).abs() <= EXACT {

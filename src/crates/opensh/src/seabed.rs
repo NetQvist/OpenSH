@@ -19,11 +19,7 @@ use opensh_sim::{SimEvent, SimEventKind, SimState, Snapshot};
 use opensh_world::TerrainDatabase;
 
 use crate::land::LandData;
-use crate::messages::Messages;
-
-/// "We're in shallow waters, sir!" (the navigator's line and voice clip; English string
-/// table). The data has no line for touching the bottom; this is the nearest.
-pub const SHALLOW_WATERS: u32 = 4409;
+use opensh_gamesound::messages::Messages;
 
 /// The floor from the world relief, in the mission frame of `origin`.
 pub struct WorldSeabed {
@@ -77,5 +73,5 @@ pub fn log_line(event: &SimEvent, snapshot: &Snapshot, messages: &Messages) -> O
         return None;
     };
     snapshot.player.as_ref().filter(|p| p.id == unit)?;
-    Some(crate::speech::Report::ShallowWaters.text(messages))
+    Some(opensh_gamesound::speech::Report::ShallowWaters.text(messages))
 }

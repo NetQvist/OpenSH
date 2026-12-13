@@ -288,7 +288,7 @@ pub(super) fn refusal_role(r: CrewRefusal) -> Option<Role> {
 
 /// The rudder angle (degrees) at or beyond which an order is "hard over".
 pub(super) fn is_hard_over(degrees: i32) -> bool {
-    f64::from(degrees.unsigned_abs()) >= crate::controls::HARD_RUDDER_DEG - 0.5
+    f64::from(degrees.unsigned_abs()) >= opensh_sim::orders::HARD_RUDDER_DEG - 0.5
 }
 
 /// The name of the equipment in damage slot `slot` (`451 + slot`).

@@ -1,0 +1,21 @@
+[package]
+name = "opensh-gamesound"
+description = "Layer 3: the game's sound and speech: simulation events to sound, voice lines and log text."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+glam.workspace = true
+opensh-assets.workspace = true
+opensh-audio.workspace = true
+opensh-core.workspace = true
+opensh-formats.workspace = true
+opensh-sim.workspace = true
+opensh-vfs.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -210,7 +210,10 @@ pub fn officer_order(order: &str) -> Vec<GunAction> {
 /// the watch officer's voice line); manning orders are echoed by the crew model's own
 /// reports. No reply to fire at an uncrewed station: the crew refuses it
 /// (`opensh_sim::crew::posts`, its own report).
-pub fn reply(command: &Command, stations: &[StationView]) -> Option<crate::speech::Report> {
+pub fn reply(
+    command: &Command,
+    stations: &[StationView],
+) -> Option<opensh_gamesound::speech::Report> {
     let Command::Guns(GunCommand::Mode { station, mode }) = command else {
         return None;
     };
@@ -221,7 +224,7 @@ pub fn reply(command: &Command, stations: &[StationView]) -> Option<crate::speec
     if *mode == FireMode::FireAtWill && !crewed {
         return None;
     }
-    Some(crate::speech::Report::GunMode {
+    Some(opensh_gamesound::speech::Report::GunMode {
         deck: *station == GunStation::Deck,
         fire: *mode == FireMode::FireAtWill,
     })

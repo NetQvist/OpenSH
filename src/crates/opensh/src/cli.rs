@@ -204,8 +204,11 @@ pub struct Args {
 
 /// The sound output the flags ask for (`headless` picks the default: off headless, the
 /// device in a window).
-pub fn audio_output(args: &Args, headless: bool) -> anyhow::Result<crate::audio::Output> {
-    use crate::audio::Output;
+pub fn audio_output(
+    args: &Args,
+    headless: bool,
+) -> anyhow::Result<opensh_gamesound::audio::Output> {
+    use opensh_gamesound::audio::Output;
     let output = match args.audio.as_deref() {
         Some(s) => Output::parse(s)?,
         None if headless => Output::Off,
@@ -222,17 +225,17 @@ pub fn audio_output(args: &Args, headless: bool) -> anyhow::Result<crate::audio:
 }
 
 /// Bus volumes from the flags (1 where not given).
-pub fn audio_options(args: &Args) -> crate::audio::AudioOptions {
-    audio_options_over(args, crate::audio::AudioOptions::default())
+pub fn audio_options(args: &Args) -> opensh_gamesound::audio::AudioOptions {
+    audio_options_over(args, opensh_gamesound::audio::AudioOptions::default())
 }
 
 /// Bus volumes: `base` (e.g. the settings file's) with the flags given on top.
 pub fn audio_options_over(
     args: &Args,
-    base: crate::audio::AudioOptions,
-) -> crate::audio::AudioOptions {
+    base: opensh_gamesound::audio::AudioOptions,
+) -> opensh_gamesound::audio::AudioOptions {
     let v = |flag: Option<f32>, base: f32| flag.unwrap_or(base).clamp(0.0, 1.0);
-    crate::audio::AudioOptions {
+    opensh_gamesound::audio::AudioOptions {
         master: if args.mute {
             0.0
         } else {

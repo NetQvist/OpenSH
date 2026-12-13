@@ -65,7 +65,7 @@ use self::style::{MapArt, MapSettings};
 use self::terrain::Chart;
 use self::tools::{Drawing, Measurement, ToolState};
 use self::view::{MapCamera, MapFrame};
-use crate::messages::Messages;
+use opensh_gamesound::messages::Messages;
 
 /// Which map is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

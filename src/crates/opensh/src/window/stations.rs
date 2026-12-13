@@ -44,7 +44,7 @@ impl Game {
 
     /// While the TDC is locked, an optic follows the target (manual: "lock view to target"),
     /// from the interpolated poses.
-    pub(super) fn follow_lock(&mut self, snap: &Snapshot, poses: &[crate::interp::UnitPose]) {
+    pub(super) fn follow_lock(&mut self, snap: &Snapshot, poses: &[opensh_sim::pose::UnitPose]) {
         if self.view.optic().is_none() {
             return;
         }

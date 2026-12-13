@@ -12,9 +12,9 @@ use super::palette::{DEEP_TINT, HILL_TINT, LAND_TINT, SEA_TINT};
 use super::text::scale_labels;
 use super::tools::Tool;
 use super::*;
-use crate::messages::Messages;
 use crate::session::MissionInfo;
 use opensh_core::astro::UtcDateTime;
+use opensh_gamesound::messages::Messages;
 use opensh_sim::snapshot::{PlayerView, UnitView};
 use opensh_sim::{EngineOrder, Side};
 

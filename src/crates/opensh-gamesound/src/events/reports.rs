@@ -222,7 +222,7 @@ impl EventLog {
             SimEventKind::FloodingChanged {
                 unit, compartment, ..
             } if player(*unit) => one(Report::FloodingIn(*compartment)),
-            // The boat touched the sea floor (`crate::seabed`).
+            // The boat touched the sea floor (`opensh_sim::seabed`).
             SimEventKind::SeabedContact { unit, .. } if player(*unit) => one(Report::ShallowWaters),
             SimEventKind::MineDetonated { unit, .. } if player(*unit) => one(Report::MineHit),
             SimEventKind::NetContact { unit, .. } if player(*unit) => one(Report::NetCaught),

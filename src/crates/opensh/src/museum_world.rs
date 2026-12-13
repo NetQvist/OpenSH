@@ -321,7 +321,7 @@ impl MuseumWorld {
         renderer: &mut Renderer,
         vfs: &Vfs,
         snap: &Snapshot,
-        poses: &[crate::interp::UnitPose],
+        poses: &[opensh_sim::pose::UnitPose],
         frame: &ViewFrame,
         out: &mut Vec<DrawInstance>,
     ) {

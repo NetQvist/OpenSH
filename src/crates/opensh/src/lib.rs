@@ -21,9 +21,7 @@
 //! | [`controls`] | Player actions → simulation commands, fire control, key list |
 //! | [`script`] | The `--script` order syntax |
 //! | [`interp`] | Pose interpolation between two snapshots |
-//! | [`events`] | Event log text |
 //! | [`event_cam`] | The event camera: the torpedo picture-in-picture and torpedo icons |
-//! | [`messages`] | Officer message strings from the data |
 //! | [`game_hud`] | The original's HUD and station pages bound to the game (the default) |
 //! | [`hud`] | The interim text HUD and help drawn with the overlay canvas (`--overlay-hud`) |
 //! | [`interior`] | The boat's rooms: the station's room and eye point, mouse look, the gauges from the boat |
@@ -46,13 +44,11 @@
 //! | [`sky`] | Sun and sky from the mission date, time and place |
 //! | [`map`] | Navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
-//! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music; [`sound_map`] what plays when, [`unit_sounds`] a model's sound sources, [`speech`] the crew's reports as text and voice, [`music`] the music situation |
 //! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
 //! | [`perf`] | Performance overlay (Ctrl+Shift+F12, `--perf-overlay`) and CSV log (`--perf-log`): stage timers, frame statistics, GPU pass times |
 //! | [`window`] | Window mode (winit): menus, loading screen, game |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
 
-pub mod audio;
 pub mod campaign;
 pub mod cli;
 pub mod combat;
@@ -61,7 +57,6 @@ pub mod controls;
 pub mod crew_ui;
 pub mod effects;
 pub mod event_cam;
-pub mod events;
 pub mod eyepiece;
 pub mod game_hud;
 pub mod guns_ui;
@@ -77,10 +72,8 @@ pub mod loading;
 pub mod map;
 pub mod memory;
 pub mod menu;
-pub mod messages;
 pub mod modes;
 pub mod museum_world;
-pub mod music;
 pub mod perf;
 pub mod periscope;
 pub mod preload;
@@ -95,12 +88,9 @@ pub mod session;
 pub mod sim_thread;
 pub mod sinking;
 pub mod sky;
-pub mod sound_map;
-pub mod speech;
 pub mod spotting;
 pub mod station_eye;
 pub mod tdc_panel;
-pub mod unit_sounds;
 pub mod view;
 pub mod window;
 pub mod world;

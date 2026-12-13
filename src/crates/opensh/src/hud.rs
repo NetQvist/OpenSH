@@ -11,13 +11,13 @@ use opensh_sim::{Snapshot, UnitKind};
 
 use crate::controls::{CONTROLS, FireControl, telegraph_name};
 use crate::crew_ui::{self, CrewButton, CrewScreen};
-use crate::events::EventLog;
-use crate::messages::id;
 use crate::periscope::{self, OpticGeometry, OpticMarks};
 use crate::recognition_ui;
 use crate::session::{MS_TO_KNOTS, MissionInfo, format_elapsed, format_utc};
 use crate::tdc_panel::{self, AttackUi, Button, PanelInput};
 use crate::view::{View, ViewMode};
+use opensh_gamesound::events::EventLog;
+use opensh_gamesound::messages::id;
 
 const TEXT: [u8; 4] = [235, 235, 235, 255];
 const DIM: [u8; 4] = [160, 170, 180, 255];

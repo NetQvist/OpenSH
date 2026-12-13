@@ -6,11 +6,11 @@
 
 use std::path::PathBuf;
 
-use opensh::events::EventLog;
 use opensh::menu::{FrontEnd, debrief_model, realism_model};
-use opensh::messages::Messages;
 use opensh::session::{Session, load_scenario, open_vfs};
 use opensh_formats::menu::ItemId;
+use opensh_gamesound::events::EventLog;
+use opensh_gamesound::messages::Messages;
 use opensh_sim::mission::debrief::Debriefing;
 use opensh_sim::mission::mis::ObjectiveKind;
 use opensh_sim::mission::script::EndReason;

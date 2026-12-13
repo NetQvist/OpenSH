@@ -25,9 +25,9 @@ use opensh_sim::snapshot::UnitView;
 use opensh_sim::{SimState, UnitId, UnitKind};
 
 use super::World;
-use crate::interp::UnitPose;
 use crate::station_eye::{StationEye, StationEyes};
 use crate::view::{View, ViewMode};
+use opensh_sim::pose::UnitPose;
 
 /// A gun mount of a loaded model, ready to pose.
 #[derive(Debug, Clone, PartialEq)]

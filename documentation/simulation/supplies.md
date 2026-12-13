@@ -84,7 +84,7 @@ packs' timelines, foul-air fatigue and losses); real data `real_supplies_viic_fu
 (opensh-sim) and `real_supplies_*` (opensh: each set's air model and timelines with the
 VIIC's roster crew).
 
-**Engineer's reports** (`opensh/src/events.rs`, `speech.rs`; text only, the data has no
+**Engineer's reports** (`opensh-gamesound`: `events.rs`, `speech.rs`; text only, the data has no
 voice lines for them). Unasked, the chief reports fuel, HP air and the air reserve passing
 50, 25 and 10 % downwards and empty (*our choice*; the OAE manual: half and critical
 fuel), with the data's strings 4418–4425 ("Diesel fuel reserve down to %d%%", "Oxygen down

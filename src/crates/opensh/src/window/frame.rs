@@ -5,8 +5,8 @@
 
 use super::scene::SceneInput;
 use super::*;
-use crate::interp::UnitPose;
 use crate::view::ViewFrame;
+use opensh_sim::pose::UnitPose;
 
 /// The original HUD's frame: its draw list, the optic's opening and the map page's view.
 type HudFrame = (
@@ -205,7 +205,7 @@ impl Game {
         let audio = AudioFrame {
             snapshot: snap,
             poses,
-            ears: Ears::at(frame, station),
+            ears: frame.ears(station),
             compression: self.link.compression,
             paused: self.link.paused,
             time,

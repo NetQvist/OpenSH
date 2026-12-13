@@ -21,8 +21,8 @@ use opensh_sim::fire::FireKind;
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
-use crate::interp::UnitPose;
 use crate::world::{HullShape, pose_transform};
+use opensh_sim::pose::UnitPose;
 
 /// A sunk hull deeper than this with no fire left is no longer handed to the renderer
 /// (metres; the renderer's suggestion).

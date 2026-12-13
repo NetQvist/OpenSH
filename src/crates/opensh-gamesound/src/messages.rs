@@ -105,6 +105,9 @@ pub mod id {
     pub const NAMED_REPAIRED: u32 = 707;
     /// "Depth under keel is %d meters" (the navigator).
     pub const DEPTH_UNDER_KEEL: u32 = 4705;
+    /// "We're in shallow waters, sir!" (the navigator's line and voice clip; English string
+    /// table). The data has no line for touching the bottom; this is the nearest.
+    pub const SHALLOW_WATERS: u32 = 4409;
     /// "We cannot stop the flooding!!!"
     pub const FLOODING_UNCONTROLLED: u32 = 4518;
     /// Equipment names by damage slot (`451 + slot`; `damage::EquipmentDef::name_string`).

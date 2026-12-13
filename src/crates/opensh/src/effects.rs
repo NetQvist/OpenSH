@@ -33,9 +33,10 @@ use opensh_sim::snapshot::UnitView;
 use opensh_sim::state::{ClassParams, SimState, UnitClass};
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
-use crate::interp::UnitPose;
 use crate::sea::SeaGrids;
-use crate::world::{HullShape, TORPEDO_HALF, pose_point};
+use crate::world::{HullShape, TORPEDO_HALF};
+use opensh_sim::pose::UnitPose;
+use opensh_sim::pose::pose_point;
 
 /// The periscope's feather: a narrow hull this long and wide (m), its stem this far
 /// behind the front of the scope's head (*our choice*: a small V and a short streak).

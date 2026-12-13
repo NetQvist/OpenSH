@@ -27,7 +27,7 @@ file next to the settings file. From the data set:
   `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadWind`/`StormReloadDepth`;
   `[COMPRESSION RULES] FogChange`; `[CREW] IdleEnginesRest`, `FatigueImmune`. The game's own
   compression rules (`CompressionLimits`: `[COMPRESSION RULES]` radio, minimum key, dialog,
-  fatigue) and the officers' report rules (`report_rules` → `crate::events::ReportRules`,
+  fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,
   `[REPORTS]`, set at data opening) come from the same files
   (keys: ADR 0019; per pack: `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`). Keys a
   profile lacks keep the stock defaults.

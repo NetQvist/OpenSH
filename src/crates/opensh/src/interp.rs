@@ -17,45 +17,18 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use glam::DVec3;
+use opensh_sim::Snapshot;
+use opensh_sim::pose::UnitPose;
 use opensh_sim::snapshot::UnitView;
-use opensh_sim::{Snapshot, UnitId};
 
-/// A unit's interpolated pose (mission frame).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct UnitPose {
-    /// The unit.
-    pub id: UnitId,
-    /// Position (metres).
-    pub position: DVec3,
-    /// Compass heading (radians).
-    pub heading: f64,
-    /// Pitch (radians, bow up positive).
-    pub pitch: f64,
-    /// Roll (radians, starboard down positive).
-    pub roll: f64,
-}
-
-impl UnitPose {
-    /// The pose of a snapshot unit.
-    pub fn of(u: &UnitView) -> Self {
-        Self {
-            id: u.id,
-            position: u.position,
-            heading: u.heading,
-            pitch: u.pitch,
-            roll: u.roll,
-        }
-    }
-
-    fn lerp(p: &UnitView, c: &UnitView, t: f64) -> Self {
-        Self {
-            id: c.id,
-            position: p.position.lerp(c.position, t),
-            heading: lerp_angle(p.heading, c.heading, t),
-            pitch: lerp_angle(p.pitch, c.pitch, t),
-            roll: lerp_angle(p.roll, c.roll, t),
-        }
+/// The pose of a unit between its views `p` and `c` by `t`.
+fn lerp_pose(p: &UnitView, c: &UnitView, t: f64) -> UnitPose {
+    UnitPose {
+        id: c.id,
+        position: p.position.lerp(c.position, t),
+        heading: lerp_angle(p.heading, c.heading, t),
+        pitch: lerp_angle(p.pitch, c.pitch, t),
+        roll: lerp_angle(p.roll, c.roll, t),
     }
 }
 
@@ -93,7 +66,7 @@ fn interpolate_into(
             .units
             .iter()
             .map(|u| match (unit(prev, u), unit(curr, u)) {
-                (Some(p), Some(c)) => UnitPose::lerp(p, c, t),
+                (Some(p), Some(c)) => lerp_pose(p, c, t),
                 (_, Some(c)) => UnitPose::of(c),
                 _ => UnitPose::of(u),
             }),
@@ -340,7 +313,8 @@ impl Interpolator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opensh_sim::{Side, Tick, UnitKind};
+    use glam::DVec3;
+    use opensh_sim::{Side, Tick, UnitId, UnitKind};
 
     fn snap(tick: u64, x: f64, heading: f64) -> Snapshot {
         Snapshot {

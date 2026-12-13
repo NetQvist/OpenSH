@@ -13,16 +13,16 @@ use std::time::Instant;
 
 use glam::DVec2;
 use opensh::controls::FireControl;
-use opensh::events::EventLog;
 use opensh::headless::save_image;
 use opensh::hud::{self, HudInput};
 use opensh::map::tools::{Drawing, Fix, Tool};
 use opensh::map::view::MapFrame;
 use opensh::map::{MapOutput, MapScreen, MapState, compose, hud_size};
-use opensh::messages::Messages;
 use opensh::session::{Session, load_scenario, open_vfs};
 use opensh::view::View;
 use opensh_core::coords::GeoPos;
+use opensh_gamesound::events::EventLog;
+use opensh_gamesound::messages::Messages;
 use opensh_sim::tdc::TdcCommand;
 use opensh_sim::{Command, Order, Snapshot, TICKS_PER_SECOND, step};
 use opensh_testkit::stock_root;

@@ -2,14 +2,18 @@
 
 ## Sound
 
-`audio.rs` (`GameAudio`) over `opensh-audio` (`documentation/audio.md`, ADR 0018); its
+The game's sound lives in the library crate `opensh-gamesound` (ADR 0023): `audio.rs`
+(`GameAudio`) over `opensh-audio` (`documentation/audio.md`, ADR 0018); its
 state is grouped by concern, one child module each under `audio/`: `loops.rs` (unit loops,
 sinking ships, lifeboats), `cues.rs` (event one-shots through the one-shot gate),
 `crew.rs` (reports and crowd lines), `ambience.rs` (beds), `boat.rs` (diving sounds, creaks),
 `music.rs` (menu track and situation music). What plays when is in `sound_map.rs` (pure),
 a model's sound sources in `unit_sounds.rs`, the crew's reports and their voice lines in
 `speech.rs` (`speech/`: `classify.rs` who says it, `log_text.rs` the log text and
-`voice.rs` the voice form by report family, `phrases.rs` the phrase tables). Window: updated every frame from the interpolated poses, events
+`voice.rs` the voice form by report family, `phrases.rs` the phrase tables), the event log
+in `events.rs` and the data's officer strings in `messages.rs`. The game crate hands in the
+listener: `ViewFrame::ears` (`opensh/src/view.rs`) maps the camera to a place
+(`sound_map::Vantage`). Window: updated every frame from the interpolated poses, events
 and voice lines taken as the snapshots arrive. Headless with `--audio offline:…`: one
 update per tick (`Session::run_observed`), the mix rendered up to the tick's time, so the
 WAV is deterministic for a seed (without music, `--music-volume 0`: music streams decode on threads). Thresholds and curves marked *our choice* in the code are

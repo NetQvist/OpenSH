@@ -86,7 +86,7 @@ pickup). Values: `open-values.md` (Hazards).
   true).
 - *Saves*: section `hazards` (fields, set-off mines, net contacts, survivors, launched ships;
   the config is rebuilt).
-- *Reports*: the mine and net reports (`opensh::speech`) are text only: no set's speech
+- *Reports*: the mine and net reports (`opensh_gamesound::speech`) are text only: no set's speech
   files have a mine or net line (searched).
 - *Not done*: men in the water are not tied to the debris pieces (the packs' `debris.dat`
   has `Over_Water_NN` nodes; the debris is drawn on the render side only); the lifeboat
