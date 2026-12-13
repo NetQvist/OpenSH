@@ -29,6 +29,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use crate::{DocSection, SaveError};
 
@@ -118,6 +119,18 @@ impl Persist for String {
     }
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
         *self = raw(s, key)?.to_string();
+        Ok(())
+    }
+}
+
+/// Shared names are written like a [`String`].
+impl Persist for Arc<str> {
+    const LEAF: bool = true;
+    fn save(&self, s: &mut DocSection, key: &str) {
+        s.set(key, &**self);
+    }
+    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
+        *self = raw(s, key)?.into();
         Ok(())
     }
 }
@@ -839,5 +852,17 @@ mod tests {
         let mut back: Vec<u32> = Vec::new();
         back.load(&s, "v").unwrap();
         assert_eq!(back, vec![1, 2]);
+    }
+
+    #[test]
+    fn shared_names_save_like_strings() {
+        let mut a = DocSection::new("t");
+        let mut b = DocSection::new("t");
+        Arc::<str>::from("Type271").save(&mut a, "n");
+        String::from("Type271").save(&mut b, "n");
+        assert_eq!(a.get("n"), b.get("n"));
+        let mut back: Arc<str> = "".into();
+        back.load(&a, "n").unwrap();
+        assert_eq!(&*back, "Type271");
     }
 }

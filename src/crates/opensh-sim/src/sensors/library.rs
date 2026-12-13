@@ -263,7 +263,7 @@ impl ElectronicsLibrary {
                     lib.enemy_radars.insert(
                         name.trim().to_ascii_lowercase(),
                         RadarSet {
-                            name: name.trim().to_string(),
+                            name: name.trim().into(),
                             max_range,
                             min_surface: t.number("MinSurface").unwrap_or(0.0),
                         },

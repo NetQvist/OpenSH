@@ -12,6 +12,7 @@ use crate::air::RadarSet;
 use crate::command::{Command, Order};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::KNOT;
+use crate::scratch::refill;
 use crate::sensors::acoustic::{Fix, hostile};
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
@@ -361,15 +362,16 @@ fn call_help(
     let from = state.bodies[caller.index()].position;
     let datum = state.asw.rows[caller.index()].datum;
     if let Some(convoy) = state.convoy.convoy_of(caller) {
-        let members: Vec<UnitId> = state
-            .ids()
-            .filter(|&u| state.convoy.convoy_of(u) == Some(convoy) && is_escort(state, u.index()))
-            .collect();
-        let hunting = members
-            .iter()
-            .filter(|u| state.asw.rows[u.index()].mode != EscortMode::Patrol)
+        let view: &SimState = state;
+        let members = || {
+            view.ids().filter(move |&u| {
+                view.convoy.convoy_of(u) == Some(convoy) && is_escort(view, u.index())
+            })
+        };
+        let hunting = members()
+            .filter(|u| view.asw.rows[u.index()].mode != EscortMode::Patrol)
             .count();
-        let allowed = (doctrine.hunters_share * members.len() as f64)
+        let allowed = (doctrine.hunters_share * members().count() as f64)
             .floor()
             .max(1.0) as usize;
         if hunting + 1 > allowed {
@@ -407,23 +409,30 @@ fn call_help(
 /// Escorts near a torpedoed ship of their side get a datum (this tick's hits); at night
 /// under the Raspberry doctrine the torpedoed ship's convoy escorts fire star shells
 /// outward.
-pub(crate) fn alarms(state: &mut SimState, events: &mut Vec<SimEvent>) {
+pub(crate) fn alarms(
+    state: &mut SimState,
+    events: &mut Vec<SimEvent>,
+    scratch: &mut super::AswScratch,
+) {
     let tick = state.tick;
     let range = state.asw.config.alarm_range;
     let doctrine = Doctrine::for_date(state.asw.date);
     let night = state.sensors.environment.daylight < NIGHT;
-    let hits: Vec<(UnitId, DVec3)> = events
-        .iter()
-        .filter(|e| e.tick == tick)
-        .filter_map(|e| match &e.kind {
-            SimEventKind::TorpedoHit {
-                target, position, ..
-            } => Some((*target, *position)),
-            _ => None,
-        })
-        .collect();
-    let mut flares = Vec::new();
-    for (target, position) in hits {
+    let super::AswScratch { hits, flares, .. } = scratch;
+    refill(
+        hits,
+        events
+            .iter()
+            .filter(|e| e.tick == tick)
+            .filter_map(|e| match &e.kind {
+                SimEventKind::TorpedoHit {
+                    target, position, ..
+                } => Some((*target, *position)),
+                _ => None,
+            }),
+    );
+    flares.clear();
+    for &(target, position) in hits.iter() {
         let side = state.units[target.index()].side;
         let convoy = state.convoy.convoy_of(target);
         for i in 0..state.units.len() {
@@ -455,7 +464,7 @@ pub(crate) fn alarms(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
         }
     }
-    for (escort, position) in flares {
+    for &(escort, position) in flares.iter() {
         super::fire_star_shell(state, escort, position, events);
     }
 }
@@ -464,7 +473,11 @@ pub(crate) fn alarms(state: &mut SimState, events: &mut Vec<SimEvent>) {
 /// (alternating racks), the throwers once at the middle of the rack sequence (alternating
 /// port and starboard); every second charge set [`super::AswConfig::layer`] deeper. Fires
 /// the hedgehog salvos decided this tick.
-pub(crate) fn run_patterns(state: &mut SimState, events: &mut Vec<SimEvent>) {
+pub(crate) fn run_patterns(
+    state: &mut SimState,
+    launches: &mut Vec<(DVec3, f64, usize)>,
+    events: &mut Vec<SimEvent>,
+) {
     let tick = state.tick;
     let cfg = state.asw.config;
     for i in 0..state.units.len() {
@@ -482,22 +495,17 @@ pub(crate) fn run_patterns(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let body = state.bodies[i];
         let length = state.damage.hull(id).map_or(0.0, |h| h.length);
         let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
-        let mut launches: Vec<(DVec3, f64, super::DepthChargeParams)> = Vec::new();
+        launches.clear();
         let row = &mut state.asw.rows[i];
         if run.racks_left > 0 && tick >= run.next_drop {
-            let racks: Vec<usize> = (0..row.launchers.len())
-                .filter(|&k| {
-                    row.launchers[k].kind == LauncherKind::Rack && row.launchers[k].ammo > 0
-                })
-                .collect();
-            if let Some(&k) = racks.get(run.dropped as usize % racks.len().max(1)) {
+            let launchers = &row.launchers;
+            let racks = (0..launchers.len())
+                .filter(|&k| launchers[k].kind == LauncherKind::Rack && launchers[k].ammo > 0);
+            let n = racks.clone().count();
+            if let Some(k) = racks.clone().nth(run.dropped as usize % n.max(1)) {
                 row.launchers[k].ammo -= 1;
                 let setting = run.setting + if run.dropped % 2 == 1 { cfg.layer } else { 0.0 };
-                launches.push((
-                    body.position - body.forward() * (length / 2.0),
-                    setting,
-                    row.launchers[k].charge.clone(),
-                ));
+                launches.push((body.position - body.forward() * (length / 2.0), setting, k));
                 run.dropped += 1;
                 run.racks_left -= 1;
             } else {
@@ -513,11 +521,7 @@ pub(crate) fn run_patterns(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 }
                 l.ammo -= 1;
                 let setting = run.setting + if k % 2 == 1 { cfg.layer } else { 0.0 };
-                launches.push((
-                    body.position + right * side * l.throw_range(),
-                    setting,
-                    l.charge.clone(),
-                ));
+                launches.push((body.position + right * side * l.throw_range(), setting, k));
                 side = -side;
             }
             run.thrown = true;
@@ -528,7 +532,8 @@ pub(crate) fn run_patterns(state: &mut SimState, events: &mut Vec<SimEvent>) {
             Some(run)
         };
         let attacks = u64::from(row.attacks);
-        for (n, (pos, setting, params)) in launches.into_iter().enumerate() {
+        for (n, &(pos, setting, k)) in launches.iter().enumerate() {
+            let params = state.asw.rows[i].launchers[k].charge.clone();
             launch(
                 state,
                 id,

@@ -81,7 +81,8 @@ pub(crate) fn sweep(state: &mut SimState) {
             _ => DEFAULT_AERIAL,
         };
         let from = state.bodies[i].position;
-        let mut seen: Vec<(UnitId, f64, DVec3, DVec3)> = Vec::new();
+        let mut seen = std::mem::take(&mut state.scratch.asw.seen);
+        seen.clear();
         for t in state.ids() {
             let ti = &state.units[t.index()];
             if !ti.alive || ti.kind != UnitKind::Submarine || !hostile(info.side, ti.side) {
@@ -105,7 +106,7 @@ pub(crate) fn sweep(state: &mut SimState) {
         }
         let row = &mut state.asw.rows[i];
         let step = SWEEP_TICKS as f64 * DT;
-        for (t, time, position, velocity) in seen {
+        for &(t, time, position, velocity) in seen.iter() {
             match row.radar_tracks.iter_mut().find(|k| k.target == t) {
                 Some(k) => {
                     k.progress = (k.progress + step / time).min(1.0);
@@ -126,6 +127,7 @@ pub(crate) fn sweep(state: &mut SimState) {
         }
         row.radar_tracks
             .retain(|k| tick.0.saturating_sub(k.last_seen.0) as f64 * DT <= LOST_TIME);
+        state.scratch.asw.seen = seen;
     }
 }
 

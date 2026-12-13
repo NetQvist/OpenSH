@@ -2,6 +2,8 @@
 //! scenarios, no data).
 
 use glam::DVec3;
+
+use crate::common::boat_class;
 use opensh_sim::asw::{self, AswFit, DepthChargeParams, EscortMode};
 use opensh_sim::damage::BoatSystem;
 use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
@@ -11,34 +13,6 @@ use opensh_sim::{
     Body, Command, EngineOrder, Order, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass,
     UnitId, UnitKind, step,
 };
-
-fn boat_class() -> UnitClass {
-    UnitClass {
-        name: "boat".into(),
-        model: String::new(),
-        params: ClassParams::Submarine(SubmarineParams {
-            ship: ShipParams {
-                hull: HullDims {
-                    length: 67.1,
-                    beam: 6.2,
-                    draught: 4.8,
-                },
-                mass: 761.0e3,
-                propulsion: Propulsion {
-                    max_speed: 17.0 * KNOT,
-                    ..Propulsion::default()
-                },
-                ..ShipParams::default()
-            },
-            electric: Propulsion {
-                max_speed: 7.6 * KNOT,
-                ..Propulsion::default()
-            },
-            submerged_mass: 865.0e3,
-            ..SubmarineParams::default()
-        }),
-    }
-}
 
 fn merchant_class() -> UnitClass {
     UnitClass {

@@ -605,11 +605,14 @@ pub struct DamageState {
     pub keel: keel::KeelState,
 }
 
-/// Applies this tick's hits (from the event list), flooding and sinking.
+/// Applies this tick's hits (from the event list: every event of this tick, also those a
+/// caller queued before the step), flooding and sinking.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
-    let hits = collect_hits(state, events);
-    let mut damaged: Vec<UnitId> = Vec::new();
+    let mut scratch = std::mem::take(&mut state.scratch.damage);
+    collect_hits(state, events, &mut scratch);
+    let HitScratch { hits, damaged, .. } = &mut scratch;
+    damaged.clear();
     for (k, hit) in hits.iter().enumerate() {
         if hit.shock
             && state.damage.rows[hit.unit.index()]
@@ -628,7 +631,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
     }
     damaged.sort();
-    for unit in damaged {
+    for &unit in damaged.iter() {
         events.push(SimEvent {
             tick,
             kind: SimEventKind::Damaged {
@@ -637,6 +640,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             },
         });
     }
+    state.scratch.damage = scratch;
     overload::update(state, events);
     for id in state.ids() {
         if state.units[id.index()].alive {

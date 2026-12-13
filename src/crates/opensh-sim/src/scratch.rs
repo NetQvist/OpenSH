@@ -8,7 +8,7 @@
 //! them back at the end of its step, keeping their capacity.
 
 use crate::command::Order;
-use crate::{convoy, guns, sensors, weapons};
+use crate::{ai, air, asw, avoid, collision, convoy, damage, guns, sensors, weapons};
 
 /// The per-tick buffers of every system.
 #[derive(Default)]
@@ -27,6 +27,20 @@ pub(crate) struct Scratch {
     pub(crate) weapons: weapons::FlightScratch,
     /// The convoys' members on station (`convoy::orders`).
     pub(crate) convoy: convoy::ConvoyScratch,
+    /// The helmsmen's evasions and runners, the alarm's ships and alerts (`ai`).
+    pub(crate) ai: ai::AiScratch,
+    /// The hulls near each other and the restored orders (`avoid::update`).
+    pub(crate) avoid: avoid::AvoidScratch,
+    /// The hull shapes and last tick's contacts (`collision::update`).
+    pub(crate) collision: collision::CollisionScratch,
+    /// The tick's explosions and hits (`damage::update`).
+    pub(crate) damage: damage::HitScratch,
+    /// The escorts' fixes, alarms, patterns, charges and radar echoes (`asw`).
+    pub(crate) asw: asw::AswScratch,
+    /// The aircraft's radar echoes (`air::update`).
+    pub(crate) air: air::AirScratch,
+    /// The radar emitters heard (`sensors::intercept::update`).
+    pub(crate) intercept: sensors::intercept::InterceptScratch,
 }
 
 impl Clone for Scratch {

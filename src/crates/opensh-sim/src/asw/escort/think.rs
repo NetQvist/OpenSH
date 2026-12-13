@@ -3,6 +3,7 @@
 //! all escorts (part of [`super`]).
 
 use super::*;
+use crate::scratch::refill;
 
 /// What every escort's decision this tick shares: the tick, the configuration and
 /// doctrine, which units are escorts and each escort's own best fix, and the night.
@@ -39,7 +40,9 @@ pub(super) struct Situation {
     relayed: bool,
     partner_creeping: bool,
     station: Option<DVec3>,
-    sonar: Option<crate::sensors::acoustic::AcousticSet>,
+    /// The sonar's lowest elevation (`AcousticSet::elevations`, the larger end), if it
+    /// has one.
+    sonar_low: Option<f64>,
     aim_roll: (f64, f64, f64),
     stars: u32,
 }
@@ -51,16 +54,19 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
     let doctrine = Doctrine::for_date(state.asw.date);
     crate::asw::radar::sweep(state);
     let n = state.units.len();
-    let escorts: Vec<bool> = (0..n).map(|i| is_escort(state, i)).collect();
-    let own: Vec<Option<(UnitId, Fix, u8)>> = (0..n)
-        .map(|i| {
+    let mut escorts = std::mem::take(&mut state.scratch.asw.escorts);
+    refill(&mut escorts, (0..n).map(|i| is_escort(state, i)));
+    let mut own = std::mem::take(&mut state.scratch.asw.own);
+    refill(
+        &mut own,
+        (0..n).map(|i| {
             if escorts[i] {
                 best_fix(state, UnitId(i as u32))
             } else {
                 None
             }
-        })
-        .collect();
+        }),
+    );
     let night = state.sensors.environment.daylight < NIGHT;
     let ctx = ThinkCtx {
         tick,
@@ -107,6 +113,8 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
     for (escort, position) in flares {
         crate::asw::fire_star_shell(state, escort, position, events);
     }
+    state.scratch.asw.escorts = ctx.escorts;
+    state.scratch.asw.own = ctx.own;
 }
 
 /// Escort `i` decides (fix, mode, star shells) and steers.
@@ -227,7 +235,11 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         }
     }
     let station = state.convoy.station_position(id);
-    let sonar = state.sensors.acoustic.sonar_set(id).cloned();
+    let sonar_low = state
+        .sensors
+        .acoustic
+        .sonar_set(id)
+        .map(|set| set.elevations.1);
     let attacks = state.asw.rows[i].attacks;
     let aim_roll = (
         roll(state, Tick(u64::from(attacks)), id, 0xA1),
@@ -244,7 +256,7 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         relayed,
         partner_creeping,
         station,
-        sonar,
+        sonar_low,
         aim_roll,
         stars,
     }
@@ -266,9 +278,9 @@ pub(super) fn take_fix(
         (None, Some(r)) if held.is_none_or(|f| age(tick, f.at) > FRESH) => {
             if row.mode == EscortMode::Attack
                 && r < LOST_UNDER_BEAM
-                && let Some(set) = &s.sonar
+                && let Some(low) = s.sonar_low
             {
-                let down = (set.elevations.1 - std::f64::consts::FRAC_PI_2).max(0.01);
+                let down = (low - std::f64::consts::FRAC_PI_2).max(0.01);
                 row.depth = Some(r * down.tan() + s.keel);
             }
             row.sonar_range = None;

@@ -153,8 +153,9 @@ pub trait Persist {
 }
 ```
 
-It is implemented for numbers, `bool`, `String`, `Option`, `Box`, `Vec`, `VecDeque`, arrays,
-tuples, `BTreeMap`/`HashMap` (written in key order) and the glam vectors. A struct lists its
+It is implemented for numbers, `bool`, `String`, `Arc<str>` (written like a `String`),
+`Option`, `Box`, `Vec`, `VecDeque`, arrays, tuples, `BTreeMap`/`HashMap` (written in key
+order) and the glam vectors. A struct lists its
 saved fields once:
 
 ```rust

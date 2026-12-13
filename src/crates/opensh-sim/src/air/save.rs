@@ -86,7 +86,7 @@ impl Default for RadarTrack {
 impl Default for RadarSet {
     fn default() -> Self {
         Self {
-            name: String::new(),
+            name: "".into(),
             max_range: 0.0,
             min_surface: 0.0,
         }

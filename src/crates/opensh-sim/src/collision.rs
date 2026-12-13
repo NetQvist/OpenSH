@@ -18,6 +18,7 @@ use glam::{DVec2, DVec3};
 
 use crate::damage;
 use crate::event::{SimEvent, SimEventKind};
+use crate::scratch::refill;
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 
 /// Coefficient of restitution of a hull collision. *Guess* (ship collisions are almost
@@ -40,6 +41,7 @@ pub const BOW_SHARE: f64 = 0.1;
 /// contact, the push every tick.
 #[derive(Debug, Clone, Default)]
 pub struct Contacts {
+    /// In id order (lower id first in a pair, pairs sorted), as [`update`] finds them.
     pairs: Vec<(UnitId, UnitId)>,
 }
 
@@ -145,8 +147,12 @@ fn overlap(a: &Shape, b: &Shape) -> Option<(DVec2, f64, f64)> {
 
 /// Finds and resolves this tick's collisions (after physics).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
-    let shapes: Vec<Shape> = state.ids().filter_map(|id| shape(state, id)).collect();
-    let before = std::mem::take(&mut state.collisions.pairs);
+    let mut scratch = std::mem::take(&mut state.scratch.collision);
+    let CollisionScratch { shapes, before } = &mut scratch;
+    refill(shapes, state.ids().filter_map(|id| shape(state, id)));
+    // Last tick's contacts, in id order (the pairs are found in that order).
+    std::mem::swap(before, &mut state.collisions.pairs);
+    state.collisions.pairs.clear();
     for i in 0..shapes.len() {
         for j in (i + 1)..shapes.len() {
             let (a, b) = (&shapes[i], &shapes[j]);
@@ -155,12 +161,22 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 continue;
             }
             if let Some((normal, depth, vertical)) = overlap(a, b) {
-                let new = !before.contains(&(a.id, b.id));
+                let new = before.binary_search(&(a.id, b.id)).is_err();
                 state.collisions.pairs.push((a.id, b.id));
                 resolve(state, a, b, (normal, depth, vertical), new, events);
             }
         }
     }
+    state.scratch.collision = scratch;
+}
+
+/// Collision's per-tick buffers (`scratch`).
+#[derive(Default)]
+pub(crate) struct CollisionScratch {
+    /// Every hull's shape this tick.
+    shapes: Vec<Shape>,
+    /// Last tick's contacts.
+    before: Vec<(UnitId, UnitId)>,
 }
 
 fn velocity(state: &SimState, id: UnitId) -> DVec3 {

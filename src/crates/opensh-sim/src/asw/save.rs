@@ -23,45 +23,15 @@ persist_enum!(LauncherKind {
     Hedgehog,
 });
 
-pub(crate) fn save_damage(s: &mut DocSection, key: &str, d: &AmmoDamage) {
-    d.min_effect.save(s, &join(key, "min_effect"));
-    d.max_effect.save(s, &join(key, "max_effect"));
-    d.penetration.save(s, &join(key, "penetration"));
-    d.min_radius.save(s, &join(key, "min_radius"));
-    d.max_radius.save(s, &join(key, "max_radius"));
-}
-
-pub(crate) fn load_damage(s: &DocSection, key: &str, d: &mut AmmoDamage) -> Result<(), SaveError> {
-    d.min_effect.load(s, &join(key, "min_effect"))?;
-    d.max_effect.load(s, &join(key, "max_effect"))?;
-    d.penetration.load(s, &join(key, "penetration"))?;
-    d.min_radius.load(s, &join(key, "min_radius"))?;
-    d.max_radius.load(s, &join(key, "max_radius"))
-}
-
-impl Persist for DepthChargeParams {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        self.name.save(s, &k("name"));
-        self.fall_speed.save(s, &k("fall_speed"));
-        self.default_depth.save(s, &k("default_depth"));
-        self.depth_precision.save(s, &k("depth_precision"));
-        self.explosion_range.save(s, &k("explosion_range"));
-        self.impulse.save(s, &k("impulse"));
-        save_damage(s, &k("damage"), &self.damage);
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        self.name.load(s, &k("name"))?;
-        self.fall_speed.load(s, &k("fall_speed"))?;
-        self.default_depth.load(s, &k("default_depth"))?;
-        self.depth_precision.load(s, &k("depth_precision"))?;
-        self.explosion_range.load(s, &k("explosion_range"))?;
-        self.impulse.load(s, &k("impulse"))?;
-        load_damage(s, &k("damage"), &mut self.damage)
-    }
-}
+persist_struct!(DepthChargeParams {
+    name,
+    fall_speed,
+    default_depth,
+    depth_precision,
+    explosion_range,
+    impulse,
+    damage,
+});
 
 persist_struct!(Launcher {
     name,
@@ -119,25 +89,13 @@ impl Default for Detonation {
     }
 }
 
-impl Persist for Detonation {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        self.position.save(s, &k("position"));
-        self.effect.save(s, &k("effect"));
-        save_damage(s, &k("damage"), &self.damage);
-        self.impulse.save(s, &k("impulse"));
-        self.range.save(s, &k("range"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        self.position.load(s, &k("position"))?;
-        self.effect.load(s, &k("effect"))?;
-        load_damage(s, &k("damage"), &mut self.damage)?;
-        self.impulse.load(s, &k("impulse"))?;
-        self.range.load(s, &k("range"))
-    }
-}
+persist_struct!(Detonation {
+    position,
+    effect,
+    damage,
+    impulse,
+    range,
+});
 
 impl Default for Kick {
     fn default() -> Self {

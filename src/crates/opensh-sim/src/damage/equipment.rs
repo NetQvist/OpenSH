@@ -152,7 +152,7 @@ impl HullArmour {
     /// Reads the class model's `ColisionableObject` (`model` = the class's `.dat` path; the
     /// `.zon` beside it) and the factor from `Zones.cfg`; `None` if the `.zon` has none.
     pub fn load(vfs: &Vfs, model: &str) -> Option<Self> {
-        use opensh_formats::controllers::{self, Value};
+        use opensh_formats::controllers;
         use opensh_formats::scene::Scene;
         let stem = model.rsplit_once('.').map_or(model, |(s, _)| s);
         let zon = Scene::parse(&vfs.read(&format!("{stem}.zon")).ok()?).ok()?;
@@ -173,7 +173,7 @@ impl HullArmour {
             .or(objects.first())?;
         let body = controllers::decode(object).ok()?;
         let tree = body.tree()?;
-        let get = |k: &str| tree.get(k).and_then(Value::as_f32).map(f64::from);
+        let get = |k: &str| tree.number(k);
         let factor = vfs
             .read(ZONES_CFG)
             .ok()

@@ -48,17 +48,22 @@ pub(super) fn charge_approach(
         tick,
         id,
     } = *a;
-    let charge = row
+    // The charge's default depth and sink rate (the stock charge's without one).
+    let (default_depth, fall_speed) = row
         .launchers
         .iter()
         .find(|l| l.ammo > 0 && l.kind != LauncherKind::Hedgehog)
-        .map(|l| l.charge.clone())
-        .unwrap_or_default();
+        .map_or_else(
+            || {
+                let d = crate::asw::DepthChargeParams::default();
+                (d.default_depth, d.fall_speed)
+            },
+            |l| (l.charge.default_depth, l.charge.fall_speed),
+        );
     let err = row.skill.depth_error() * (2.0 * aim_roll.2 - 1.0);
-    let depth =
-        (row.depth.unwrap_or(charge.default_depth) + err).max(charge.default_depth.min(10.0));
+    let depth = (row.depth.unwrap_or(default_depth) + err).max(default_depth.min(10.0));
     let to_datum = horizontal_hypot(row.datum - body.position);
-    let lead = fix_age + to_datum / speed + depth / charge.fall_speed.max(0.1);
+    let lead = fix_age + to_datum / speed + depth / fall_speed.max(0.1);
     let miss = {
         let a = aim_roll.0 * std::f64::consts::TAU;
         heading_vector(a) * row.skill.aim_error() * aim_roll.1

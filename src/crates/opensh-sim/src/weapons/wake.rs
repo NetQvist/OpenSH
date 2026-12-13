@@ -70,23 +70,39 @@ pub fn closest_approach(rel: DVec2, vel: DVec2) -> (f64, f64) {
 ///
 /// [`Propulsion`]: super::Propulsion
 pub fn sighted_torpedoes(state: &SimState, observer: UnitId) -> Vec<WakeSighting> {
-    let Some(info) = state.units.get(observer.index()) else {
-        return Vec::new();
-    };
-    let own = state.bodies[observer.index()];
-    let watch = info.alive
-        && match info.kind {
-            UnitKind::Ship => true,
-            UnitKind::Submarine => own.depth() < 1.0,
-            _ => false,
-        };
-    if !watch {
-        return Vec::new();
-    }
+    let mut out: Vec<WakeSighting> = sightings(state, observer).collect();
+    out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    out
+}
+
+/// The nearest wake `observer` sees heading for its hull ([`sighted_torpedoes`]'s first
+/// threat), without building the list.
+pub(crate) fn nearest_threat(state: &SimState, observer: UnitId) -> Option<WakeSighting> {
+    sightings(state, observer)
+        .filter(|w| w.threat)
+        .min_by(|a, b| a.distance.total_cmp(&b.distance))
+}
+
+/// [`sighted_torpedoes`] in id order.
+fn sightings(state: &SimState, observer: UnitId) -> impl Iterator<Item = WakeSighting> + '_ {
+    let watch = state.units.get(observer.index()).is_some_and(|info| {
+        info.alive
+            && match info.kind {
+                UnitKind::Ship => true,
+                UnitKind::Submarine => state.bodies[observer.index()].depth() < 1.0,
+                _ => false,
+            }
+    });
+    let own = state
+        .bodies
+        .get(observer.index())
+        .copied()
+        .unwrap_or_default();
     let range = wake_range(&state.sensors.environment, state.sea.significant_height());
     let half = state.weapons.hull(observer).map_or(0.0, |h| h.length / 2.0);
-    let mut out: Vec<WakeSighting> = state
+    state
         .ids()
+        .filter(move |_| watch)
         .filter(|&t| {
             let u = &state.units[t.index()];
             u.alive && u.kind == UnitKind::Torpedo && state.weapons.run(t).is_some()
@@ -95,7 +111,7 @@ pub fn sighted_torpedoes(state: &SimState, observer: UnitId) -> Vec<WakeSighting
             ClassParams::Torpedo(p) => p.propulsion.leaves_wake(),
             _ => false,
         })
-        .filter_map(|t| {
+        .filter_map(move |t| {
             let b = state.bodies[t.index()];
             let rel = plane(b.position) - plane(own.position);
             let distance = rel.length();
@@ -114,9 +130,6 @@ pub fn sighted_torpedoes(state: &SimState, observer: UnitId) -> Vec<WakeSighting
                 threat: time > 0.0 && closest <= half + THREAT_MARGIN,
             })
         })
-        .collect();
-    out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    out
 }
 
 /// The course that combs a torpedo track (turns the bow or the stern onto it, so the hull

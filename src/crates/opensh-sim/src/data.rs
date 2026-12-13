@@ -8,7 +8,7 @@
 //! roster files use an alias stem whose `[UnitClass] ClassName` gives the id
 //! (`notes/content/units/roster.md`). [`UnitCatalog`] maps all three spellings to folders.
 
-use opensh_formats::controllers::{self, PropertyTree, Value};
+use opensh_formats::controllers::{self, PropertyTree};
 use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
@@ -336,9 +336,9 @@ struct UnitTree<'a> {
 impl UnitTree<'_> {
     /// A positive float at `path` below the prefix.
     fn f(&self, path: &str) -> Option<f64> {
-        let v = self.tree.get(&format!("{}{path}", self.prefix))?;
-        let x = f64::from(v.as_f32().or_else(|| v.as_i32().map(|i| i as f32))?);
-        (x.is_finite() && x > 0.0).then_some(x)
+        self.tree
+            .number(&format!("{}{path}", self.prefix))
+            .filter(|x| *x > 0.0)
     }
 }
 
@@ -351,11 +351,7 @@ impl UnitTree<'_> {
 
 /// A finite float of either sign at a tree path (0 if missing).
 fn signed_f(tree: &PropertyTree, path: &str) -> f64 {
-    tree.get(path)
-        .and_then(|v| v.as_f32().or_else(|| v.as_i32().map(|i| i as f32)))
-        .map(f64::from)
-        .filter(|x| x.is_finite())
-        .unwrap_or(0.0)
+    tree.number(path).unwrap_or(0.0)
 }
 
 /// A positive float from a tree path (no prefix).
@@ -503,12 +499,8 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
         drag_surfaced: drag("Surfaced"),
         drag_submerged: drag("Submerged"),
         gc_height: sim
-            .and_then(|s| {
-                s.tree
-                    .get(&format!("{}obj_Hydro.gc_height", s.prefix))
-                    .and_then(Value::as_f32)
-            })
-            .map_or(0.0, f64::from),
+            .and_then(|s| s.tree.number(&format!("{}obj_Hydro.gc_height", s.prefix)))
+            .unwrap_or(0.0),
         unit_type: unit
             .get_i64("UnitType")
             .and_then(|t| i32::try_from(t).ok())

@@ -2,6 +2,7 @@
 //! falloff, and the collision and seabed hits (part of [`super`]).
 
 use super::*;
+use crate::scratch::refill;
 
 /// Effective charge of an explosion of `strength` at `distance` metres from a hull:
 /// full within [`CONTACT_RADIUS`], falling with the square of the distance, zero below
@@ -47,25 +48,45 @@ pub fn depth_charge_effect(strength: f64, distance: f64, range: f64) -> f64 {
     }
 }
 
-/// Turns this tick's `TorpedoHit` and `Explosion` events into hits. A torpedo hit takes the
-/// charge of the explosion at its position (within 2 m) and that explosion then spares the
-/// hit unit; other units get the explosion with distance falloff.
-pub(super) fn collect_hits(state: &SimState, events: &[SimEvent]) -> Vec<Hit> {
-    let now: Vec<&SimEventKind> = events
-        .iter()
-        .filter(|e| e.tick == state.tick)
-        .map(|e| &e.kind)
-        .collect();
-    let explosions: Vec<(DVec3, f64)> = now
-        .iter()
-        .filter_map(|k| match k {
+/// The tick's hit buffers (`scratch`).
+#[derive(Default)]
+pub(crate) struct HitScratch {
+    /// The explosions (position, strength).
+    explosions: Vec<(DVec3, f64)>,
+    /// (explosion, unit) pairs an explosion spares (the torpedo hit took its charge).
+    spared: Vec<(usize, UnitId)>,
+    /// The hits to apply.
+    pub(super) hits: Vec<Hit>,
+    /// The units damaged.
+    pub(super) damaged: Vec<UnitId>,
+}
+
+/// Turns this tick's `TorpedoHit` and `Explosion` events into `scratch.hits`. A torpedo hit takes the charge of the explosion at its
+/// position (within 2 m) and that explosion then spares the hit unit; other units get the
+/// explosion with distance falloff.
+pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut HitScratch) {
+    let HitScratch {
+        explosions,
+        spared,
+        hits,
+        ..
+    } = scratch;
+    let now = || {
+        events
+            .iter()
+            .filter(|e| e.tick == state.tick)
+            .map(|e| &e.kind)
+    };
+    refill(
+        explosions,
+        now().filter_map(|k| match k {
             SimEventKind::Explosion { position, strength } => Some((*position, *strength)),
             _ => None,
-        })
-        .collect();
-    let mut spared: Vec<(usize, UnitId)> = Vec::new();
-    let mut hits = Vec::new();
-    for kind in &now {
+        }),
+    );
+    spared.clear();
+    hits.clear();
+    for kind in now() {
         if let SimEventKind::TorpedoHit {
             torpedo,
             target,
@@ -101,9 +122,9 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent]) -> Vec<Hit> {
     }
     // Depth charges: their damage comes from the charge's damage record and the rolled
     // effect (`asw::Detonation`), never from the impulse of the `Explosion`.
-    let detonations = state.asw.detonations().to_vec();
+    let detonations = state.asw.detonations();
     for (i, (position, strength)) in explosions.iter().enumerate() {
-        let dc = shock_record(state, &detonations, *position);
+        let dc = shock_record(state, detonations, *position);
         for id in state.ids() {
             if !state.units[id.index()].alive || spared.contains(&(i, id)) {
                 continue;
@@ -130,7 +151,6 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent]) -> Vec<Hit> {
             }
         }
     }
-    hits
 }
 
 /// The rolled effect, damage record and range of this tick's depth charge (or mine,

@@ -23,7 +23,7 @@ hull: damage, collisions, sonar, hydrophones and torpedoes ignore them. `AirStat
 | Guns | Aircraft guns (own `.sim` `wpn_Cannon`) fire at the boat under attack within 1200 m *(guess)* during the approach and run, with 10 × a steady mount's dispersion and no hits below the water line (see Guns). |
 
 Outputs: `air.view(id)` / `air.views()` → `AircraftView { mode, phase, target, stores, fuel,
-health, radar }`; `air.stores_in_air()` (`FallingStore`: position, velocity, params) for the
+health, radar }` (`radar`: the fitted set's name, a shared `Arc<str>`); `air.stores_in_air()` (`FallingStore`: position, velocity, params) for the
 renderer; `UnitView` of an aircraft carries `integrity` = its health. Events:
 `AircraftAttacking`, `StoreReleased`, `StoreHit`, `AircraftDamaged`, `AircraftDestroyed`,
 `AircraftCrashed`, `AircraftLanded`, plus `asw`'s `DepthChargeLaunched`/`Detonated`. An

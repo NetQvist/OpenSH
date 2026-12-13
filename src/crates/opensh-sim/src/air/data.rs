@@ -21,6 +21,7 @@
 //!   `MinSurface`).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use opensh_formats::controllers::Value;
 use opensh_formats::ini::{Comments, Ini, Section};
@@ -320,7 +321,7 @@ impl StoreParams {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RadarSet {
     /// Node name.
-    pub name: String,
+    pub name: Arc<str>,
     /// Maximum range (m; `MaxRange`).
     pub max_range: f64,
     /// Smallest echoing area it can see (m²; `MinSurface`; reading Likely: Mark I/II 1.5,
@@ -408,7 +409,7 @@ impl AirLibrary {
                 lib.radars.insert(
                     name.to_ascii_lowercase(),
                     RadarSet {
-                        name: name.to_string(),
+                        name: name.into(),
                         max_range,
                         min_surface: t.number("MinSurface").unwrap_or(0.0),
                     },
@@ -462,7 +463,7 @@ pub fn stock_radar(link: &str) -> Option<RadarSet> {
         _ => return None,
     };
     Some(RadarSet {
-        name: link.to_string(),
+        name: link.into(),
         max_range,
         min_surface,
     })

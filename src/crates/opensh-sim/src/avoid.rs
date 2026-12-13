@@ -16,6 +16,7 @@ mod save;
 use glam::DVec2;
 
 use crate::command::{Command, Order};
+use crate::scratch::refill;
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 
 /// How far ahead the closest point of approach is checked (s). *Guess* (a merchant needs
@@ -160,10 +161,16 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         state.avoid.rows.resize(n, Row::default());
     }
     note_wishes(state, orders);
-    let hulls: Vec<Hull> = state.ids().filter_map(|id| hull(state, id)).collect();
+    let mut scratch = std::mem::take(&mut state.scratch.avoid);
+    let AvoidScratch {
+        hulls,
+        others,
+        extra,
+    } = &mut scratch;
+    refill(hulls, state.ids().filter_map(|id| hull(state, id)));
+    extra.clear();
     let tick = state.tick.0;
-    let mut extra = Vec::new();
-    for me in &hulls {
+    for me in hulls.iter() {
         let i = me.id.index();
         let info = &state.units[i];
         if info.player || (me.submarine && info.kind != UnitKind::Submarine) {
@@ -180,9 +187,9 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             .unwrap_or(state.bodies[i].heading);
         let want_speed = row.want_speed.or(helm.ordered_speed);
         if (tick + i as u64).is_multiple_of(INTERVAL) {
-            let others = neighbours(state, &hulls, me);
+            neighbours(state, hulls, me, others);
             let speed = want_speed.unwrap_or(state.bodies[i].speed.max(0.0));
-            let next = choose(me, &others, want_course, want_speed, speed);
+            let next = choose(me, others, want_course, want_speed, speed);
             let row = &mut state.avoid.rows[i];
             match next {
                 Some((c, s)) => {
@@ -210,10 +217,22 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         }
         let row = state.avoid.rows[i];
         if row.active {
-            replace_orders(orders, &mut extra, me.id, &row, &helm);
+            replace_orders(orders, extra, me.id, &row, &helm);
         }
     }
-    orders.extend(extra);
+    orders.append(extra);
+    state.scratch.avoid = scratch;
+}
+
+/// Avoidance's per-tick buffers (`scratch`).
+#[derive(Default)]
+pub(crate) struct AvoidScratch {
+    /// Every hull this tick.
+    hulls: Vec<Hull>,
+    /// The hulls near the one deciding.
+    others: Vec<Hull>,
+    /// Orders added (restored course and speed, avoiding orders).
+    extra: Vec<Order>,
 }
 
 /// Remembers what the helmsmen want this tick.
@@ -230,12 +249,13 @@ fn note_wishes(state: &mut SimState, orders: &[Order]) {
     }
 }
 
-/// The hulls near enough to matter to `me` (escorts hunting ignore hostile submarines).
-fn neighbours(state: &SimState, hulls: &[Hull], me: &Hull) -> Vec<Hull> {
+/// Fills `out` with the hulls near enough to matter to `me` (escorts hunting ignore
+/// hostile submarines).
+fn neighbours(state: &SimState, hulls: &[Hull], me: &Hull, out: &mut Vec<Hull>) {
     let side = state.units[me.id.index()].side;
     let hunting = state.asw.controls(me.id);
     let range = me.velocity.length() * LOOK_AHEAD + NEIGHBOUR_MARGIN;
-    hulls
+    let near = hulls
         .iter()
         .filter(|o| o.id != me.id)
         .filter(|o| {
@@ -245,8 +265,8 @@ fn neighbours(state: &SimState, hulls: &[Hull], me: &Hull) -> Vec<Hull> {
             let r = range + o.velocity.length() * LOOK_AHEAD;
             o.position.distance_squared(me.position) < r * r
         })
-        .copied()
-        .collect()
+        .copied();
+    refill(out, near);
 }
 
 /// The avoiding (course, speed) for `me`, or `None` when the wanted velocity is safe.

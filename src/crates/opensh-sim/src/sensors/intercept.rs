@@ -15,6 +15,7 @@ use glam::DVec3;
 use super::acoustic::{Fix, hostile};
 use super::radar::{AERIAL_HEIGHT, radar_horizon};
 use crate::event::SimEvent;
+use crate::scratch::refill;
 use crate::state::{ShipCategory, SimState, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
 
@@ -144,16 +145,18 @@ pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
     if state.sensors.intercept.rows.len() < n {
         state.sensors.intercept.rows.resize(n, Vec::new());
     }
+    let mut scratch = std::mem::take(&mut state.scratch.intercept);
+    let InterceptScratch { emitters, heard } = &mut scratch;
     let radar = &state.sensors.radar;
-    let emitters: Vec<(UnitId, DVec3, f64)> = radar
+    let emitting = radar
         .fitted()
         .filter(|id| radar.emitting(*id) && state.units[id.index()].alive)
         .filter_map(|id| {
             let set = radar.radar(id)?;
             let reach = set.max_range * radar.family.range_factor * INTERCEPT_RANGE_FACTOR;
             Some((id, state.bodies[id.index()].position, reach))
-        })
-        .collect();
+        });
+    refill(emitters, emitting);
     for i in 0..n {
         let row_live = listens(state, i);
         let me = UnitId(i as u32);
@@ -163,9 +166,9 @@ pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
         } else {
             SHIP_AERIAL
         };
-        let mut heard: Vec<(UnitId, DVec3)> = Vec::new();
+        heard.clear();
         if row_live {
-            for &(e, at, reach) in &emitters {
+            for &(e, at, reach) in emitters.iter() {
                 if !hostile(state.units[i].side, state.units[e.index()].side) {
                     continue;
                 }
@@ -188,7 +191,7 @@ pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
             }
         }
         let row = &mut state.sensors.intercept.rows[i];
-        for (e, position) in heard {
+        for &(e, position) in heard.iter() {
             match row.iter_mut().find(|k| k.target == e) {
                 Some(k) => {
                     if (tick.0.saturating_sub(k.last.0)) as f64 * DT > 2.0 {
@@ -209,6 +212,16 @@ pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
         }
         row.retain(|k| row_live && (tick.0.saturating_sub(k.last.0)) as f64 * DT <= HOLD_TIME);
     }
+    state.scratch.intercept = scratch;
+}
+
+/// The intercept's per-second buffers (`scratch`).
+#[derive(Default)]
+pub(crate) struct InterceptScratch {
+    /// The emitting radars: unit, position and reach.
+    emitters: Vec<(UnitId, DVec3, f64)>,
+    /// What one listener hears: emitter and its estimated position.
+    heard: Vec<(UnitId, DVec3)>,
 }
 
 #[cfg(test)]

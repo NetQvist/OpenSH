@@ -49,7 +49,7 @@ current**: add a row when a shared building block appears, change it when one mo
 | Bounding boxes | `bounds::Aabb` (still in the renderer; move to `opensh-core` when a lower crate needs it) | `opensh-render` |
 | Camera, orbit, framing a box | `camera::{Camera, Orbit}` | `opensh-render` |
 | Renderer's per-frame copies refilled in place (flat lists, lists of entries with their own lists) | `refill::{copy_filtered, rebuild, refilled}` (crate-private); a frame's working lists in `renderer::prepare::FrameScratch` | `opensh-render` |
-| The simulation's per-tick buffers, refilled in place (not saved; a cloned state starts empty): a system `mem::take`s its buffers from the state, refills them, puts them back | `scratch::{Scratch, refill}` (crate-private, `SimState::scratch`) | `opensh-sim` |
+| The simulation's per-tick buffers, refilled in place (not saved; a cloned state starts empty): a system `mem::take`s its buffers from the state, refills them, puts them back; one struct per system (`ai::AiScratch`, `asw::AswScratch`, `damage::HitScratch`, ...) | `scratch::{Scratch, refill}` (crate-private, `SimState::scratch`) | `opensh-sim` |
 | Generational resource handles | `handle::{Handle<K>, Slots<K, V>}` (move to `opensh-core` later) | `opensh-render` |
 | sRGB-correct mip chains | `mipmap::generate` | `opensh-render` |
 | Test meshes | `primitives::{quad, cuboid, uv_sphere}` | `opensh-render` |

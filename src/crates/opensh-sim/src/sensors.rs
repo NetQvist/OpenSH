@@ -285,7 +285,7 @@ pub(crate) fn sensor_set_value(
     name: &str,
     key: &str,
 ) -> Option<f64> {
-    use opensh_formats::controllers::{self, Value};
+    use opensh_formats::controllers;
     let bytes = vfs
         .read(path)
         .map_err(|e| tracing::warn!("{path}: {e}; visual sensor defaults used"))
@@ -298,7 +298,7 @@ pub(crate) fn sensor_set_value(
             return None;
         }
         let body = controllers::decode(c).ok()?;
-        body.tree()?.get(key).and_then(Value::as_f32).map(f64::from)
+        body.tree()?.number(key)
     });
     if found.is_none() {
         tracing::warn!("{path}: {name} {key} missing; default used");

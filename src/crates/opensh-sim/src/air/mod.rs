@@ -227,8 +227,8 @@ pub struct AircraftView {
     pub fuel: f64,
     /// Health 0..1.
     pub health: f64,
-    /// Radar fitted.
-    pub radar: Option<String>,
+    /// Radar fitted (its name).
+    pub radar: Option<Arc<str>>,
 }
 
 /// Aircraft table: one row per unit, the stores in the air and the air bases.
@@ -615,7 +615,9 @@ fn radar_sweep(state: &mut SimState, id: UnitId) {
     let tick = state.tick;
     let me = state.bodies[i].position;
     let side = state.units[i].side;
-    let mut seen: Vec<(UnitId, f64)> = Vec::new();
+    let mut scratch = std::mem::take(&mut state.scratch.air);
+    let seen = &mut scratch.seen;
+    seen.clear();
     for t in state.ids() {
         let info = &state.units[t.index()];
         if !info.alive || info.kind != UnitKind::Submarine || !hostile(side, info.side) {
@@ -634,7 +636,7 @@ fn radar_sweep(state: &mut SimState, id: UnitId) {
         }
     }
     let row = &mut state.air.rows[i];
-    for (t, time) in &seen {
+    for (t, time) in seen.iter() {
         match row.radar_tracks.iter_mut().find(|k| k.target == *t) {
             Some(k) => {
                 k.progress = (k.progress + 1.0 / time).min(1.0);
@@ -651,6 +653,14 @@ fn radar_sweep(state: &mut SimState, id: UnitId) {
     }
     row.radar_tracks
         .retain(|k| (tick.0 - k.last_seen.0) as f64 * DT <= LOST_TIME / 4.0);
+    state.scratch.air = scratch;
+}
+
+/// The aircraft's per-tick buffer (`scratch`): one radar sweep's echoes (boat, time to
+/// hold it).
+#[derive(Default)]
+pub(crate) struct AirScratch {
+    seen: Vec<(UnitId, f64)>,
 }
 
 /// Whether the aircraft has its target in sight or on radar now.

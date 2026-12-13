@@ -286,7 +286,7 @@ impl AswLibrary {
                 .filter(|c| c.class == "amun_DepthCharge")
             {
                 let Some(t) = tree(c) else { continue };
-                let f = |k: &str| t.get(k).and_then(Value::as_f32).map(f64::from);
+                let f = |k: &str| t.number(k);
                 let d = DepthChargeParams::default();
                 lib.charges.entry(c.target.0).or_insert(DepthChargeParams {
                     name: dat
@@ -359,8 +359,8 @@ impl AswLibrary {
                         .entry(name.to_ascii_lowercase())
                         .or_insert(Launcher {
                             name: name.to_string(),
-                            ranges: get_f(&t, "max_range").map_or(h.ranges.clone(), |r| vec![r]),
-                            reload: get_f(&t, "reload_time").unwrap_or(h.reload),
+                            ranges: t.number("max_range").map_or(h.ranges.clone(), |r| vec![r]),
+                            reload: t.number("reload_time").unwrap_or(h.reload),
                             ammo: field("launches")
                                 .and_then(Value::as_i32)
                                 .map_or(h.ammo, |a| a.max(0) as u32),
@@ -368,7 +368,7 @@ impl AswLibrary {
                                 .and_then(Value::as_id)
                                 .and_then(|id: ObjectId| lib.charges.get(&id.0).cloned())
                                 .unwrap_or(h.charge.clone()),
-                            spread: get_f(&t, "diameter").unwrap_or(h.spread),
+                            spread: t.number("diameter").unwrap_or(h.spread),
                             ..h
                         });
                     continue;
@@ -390,12 +390,9 @@ impl AswLibrary {
                 let ranges = t
                     .get("ranges")
                     .and_then(|v| match v {
-                        Value::Array(a) => Some(
-                            a.iter()
-                                .filter_map(Value::as_f32)
-                                .map(f64::from)
-                                .collect::<Vec<_>>(),
-                        ),
+                        Value::Array(a) => {
+                            Some(a.iter().filter_map(Value::as_number).collect::<Vec<_>>())
+                        }
                         other => other
                             .as_floats()
                             .map(|v| v.into_iter().map(f64::from).collect()),
@@ -407,10 +404,7 @@ impl AswLibrary {
                         name: name.to_string(),
                         kind,
                         ranges,
-                        reload: t
-                            .get("reload_time")
-                            .and_then(Value::as_f32)
-                            .map_or(0.0, f64::from),
+                        reload: t.number("reload_time").unwrap_or(0.0),
                         ammo,
                         charge,
                         spread: 0.0,
@@ -425,14 +419,14 @@ impl AswLibrary {
                 if let Some(set) = ai_set(&t, name) {
                     lib.sets.insert(name.to_ascii_lowercase(), set);
                 } else if t.get("Type").and_then(Value::as_i32) == Some(1)
-                    && let Some(max_range) = get_f(&t, "MaxRange").filter(|r| *r > 0.0)
+                    && let Some(max_range) = t.number("MaxRange").filter(|r| *r > 0.0)
                 {
                     lib.radars.insert(
                         name.to_ascii_lowercase(),
                         RadarSet {
-                            name: name.to_string(),
+                            name: name.into(),
                             max_range,
-                            min_surface: get_f(&t, "MinSurface").unwrap_or(0.0),
+                            min_surface: t.number("MinSurface").unwrap_or(0.0),
                         },
                     );
                 }
@@ -537,10 +531,6 @@ fn tree(c: &opensh_formats::scene::Controller) -> Option<PropertyTree> {
     }
 }
 
-fn get_f(t: &PropertyTree, key: &str) -> Option<f64> {
-    t.get(key).and_then(Value::as_f32).map(f64::from)
-}
-
 /// An `obj_Sensor` (AI): `Type` 2 hydrophone, 3 sonar.
 fn ai_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
     let kind = match t.get("Type").and_then(Value::as_i32)? {
@@ -551,23 +541,23 @@ fn ai_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
     Some(AcousticSet {
         name: name.to_string(),
         kind,
-        min_range: get_f(t, "MinRange").unwrap_or(0.0),
-        max_range: get_f(t, "MaxRange")?,
+        min_range: t.number("MinRange").unwrap_or(0.0),
+        max_range: t.number("MaxRange")?,
         target_heights: (
-            get_f(t, "MinHeight").unwrap_or(-300.0),
-            get_f(t, "MaxHeight").unwrap_or(0.0),
+            t.number("MinHeight").unwrap_or(-300.0),
+            t.number("MaxHeight").unwrap_or(0.0),
         ),
         sensor_heights: None,
         bearings: (
-            get_f(t, "MinBearing").unwrap_or(0.0).to_radians(),
-            get_f(t, "MaxBearing").unwrap_or(180.0).to_radians(),
+            t.number("MinBearing").unwrap_or(0.0).to_radians(),
+            t.number("MaxBearing").unwrap_or(180.0).to_radians(),
         ),
         elevations: (
-            get_f(t, "MinElevation").unwrap_or(0.0).to_radians(),
-            get_f(t, "MaxElevation").unwrap_or(180.0).to_radians(),
+            t.number("MinElevation").unwrap_or(0.0).to_radians(),
+            t.number("MaxElevation").unwrap_or(180.0).to_radians(),
         ),
         beam: 0.0,
-        raw_sensitivity: get_f(t, "Sensitivity").unwrap_or(0.0),
+        raw_sensitivity: t.number("Sensitivity").unwrap_or(0.0),
         rpm_level: 0.0,
     })
 }
@@ -598,19 +588,19 @@ fn boat_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
         name: name.to_string(),
         kind,
         min_range: 0.0,
-        max_range: get_f(t, "MaxRange")?,
+        max_range: t.number("MaxRange")?,
         target_heights: (
-            get_f(t, "MinHeight").unwrap_or(-300.0),
-            get_f(t, "MaxHeight").unwrap_or(0.0),
+            t.number("MinHeight").unwrap_or(-300.0),
+            t.number("MaxHeight").unwrap_or(0.0),
         ),
         sensor_heights: Some((
-            get_f(t, "MinSensorHeight").unwrap_or(-500.0),
-            get_f(t, "MaxSensorHeight").unwrap_or(0.0),
+            t.number("MinSensorHeight").unwrap_or(-500.0),
+            t.number("MaxSensorHeight").unwrap_or(0.0),
         )),
         bearings: (bearings.0.to_radians(), bearings.1.to_radians()),
         elevations: (elevations.0.to_radians(), elevations.1.to_radians()),
-        beam: get_f(t, "SweepArc").unwrap_or(0.0).to_radians(),
+        beam: t.number("SweepArc").unwrap_or(0.0).to_radians(),
         raw_sensitivity: 0.0,
-        rpm_level: get_f(t, "RPMDetLevel").unwrap_or(0.0),
+        rpm_level: t.number("RPMDetLevel").unwrap_or(0.0),
     })
 }

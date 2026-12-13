@@ -27,6 +27,7 @@ use opensh_core::angle::angle_diff;
 use crate::command::{Command, EngineOrder, Order};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::Telegraph;
+use crate::scratch::refill;
 use crate::sensors::acoustic::hostile;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};
@@ -128,18 +129,8 @@ impl ZigZag {
     /// values for merchants in the `.cfg` files of stock, OAE or GWX); the owner's rule of
     /// thumb (2026-12-12, from play): unarmed merchants run and zig-zag.
     pub fn evasive() -> Self {
-        let offset = 30.0_f64.to_radians();
         Self {
-            legs: vec![
-                ZigLeg {
-                    offset,
-                    seconds: 120.0,
-                },
-                ZigLeg {
-                    offset: -offset,
-                    seconds: 120.0,
-                },
-            ],
+            legs: evasive_legs().to_vec(),
         }
     }
 
@@ -162,20 +153,40 @@ impl ZigZag {
 
     /// The course offset `elapsed` seconds into the pattern.
     pub fn offset_at(&self, elapsed: f64) -> f64 {
-        let period: f64 = self.legs.iter().map(|l| l.seconds.max(0.0)).sum();
-        if period.is_nan() || period <= 0.0 {
-            return 0.0;
-        }
-        let mut t = elapsed.max(0.0).rem_euclid(period);
-        for leg in &self.legs {
-            let len = leg.seconds.max(0.0);
-            if t < len {
-                return leg.offset;
-            }
-            t -= len;
-        }
-        self.legs.last().map_or(0.0, |l| l.offset)
+        legs_offset_at(&self.legs, elapsed)
     }
+}
+
+/// The legs of [`ZigZag::evasive`].
+fn evasive_legs() -> [ZigLeg; 2] {
+    let offset = 30.0_f64.to_radians();
+    [
+        ZigLeg {
+            offset,
+            seconds: 120.0,
+        },
+        ZigLeg {
+            offset: -offset,
+            seconds: 120.0,
+        },
+    ]
+}
+
+/// [`ZigZag::offset_at`] of a list of legs.
+fn legs_offset_at(legs: &[ZigLeg], elapsed: f64) -> f64 {
+    let period: f64 = legs.iter().map(|l| l.seconds.max(0.0)).sum();
+    if period.is_nan() || period <= 0.0 {
+        return 0.0;
+    }
+    let mut t = elapsed.max(0.0).rem_euclid(period);
+    for leg in legs {
+        let len = leg.seconds.max(0.0);
+        if t < len {
+            return leg.offset;
+        }
+        t -= len;
+    }
+    legs.last().map_or(0.0, |l| l.offset)
 }
 
 /// What a helmsman follows.
@@ -364,9 +375,7 @@ fn roll_percent(seed: u64, tick: Tick, unit: UnitId, waypoint: usize) -> u8 {
 /// heading for the hull (`weapons::wake`), if any.
 fn evasion(state: &SimState, id: UnitId) -> Option<f64> {
     let heading = state.bodies.get(id.index())?.heading;
-    crate::weapons::wake::sighted_torpedoes(state, id)
-        .into_iter()
-        .find(|w| w.threat)
+    crate::weapons::wake::nearest_threat(state, id)
         .map(|w| crate::weapons::wake::comb_course(heading, w.heading))
 }
 
@@ -378,23 +387,25 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         .units
         .iter()
         .any(|u| u.alive && u.kind == crate::state::UnitKind::Torpedo);
-    let evasions: Vec<Option<f64>> = if torpedoes {
-        (0..state.ai.rows.len())
-            .map(|i| {
-                let id = UnitId(i as u32);
-                (state.ai.rows[i].is_some() && state.units.get(i).is_some_and(|u| !u.player))
-                    .then(|| evasion(state, id))
-                    .flatten()
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut scratch = std::mem::take(&mut state.scratch.ai);
+    let AiScratch {
+        evasions, runners, ..
+    } = &mut scratch;
+    evasions.clear();
+    if torpedoes {
+        evasions.extend((0..state.ai.rows.len()).map(|i| {
+            let id = UnitId(i as u32);
+            (state.ai.rows[i].is_some() && state.units.get(i).is_some_and(|u| !u.player))
+                .then(|| evasion(state, id))
+                .flatten()
+        }));
+    }
     // Alerted unarmed merchants run: from the nearest hostile boat they hold in sight,
     // else from the last threat they knew (`alarm`).
-    let runners: Vec<bool> = (0..state.ai.rows.len())
-        .map(|i| runs_when_alerted(state, UnitId(i as u32)))
-        .collect();
+    refill(
+        runners,
+        (0..state.ai.rows.len()).map(|i| runs_when_alerted(state, UnitId(i as u32))),
+    );
     for (i, &runs) in runners.iter().enumerate() {
         if !runs {
             continue;
@@ -464,11 +475,12 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
             });
             let since = ai.alerted[index].map_or(0, |t| tick.0.saturating_sub(t.0));
             let elapsed = since as f64 / f64::from(TICKS_PER_SECOND) + ZIG_PHASE * index as f64;
-            (flee, ZigZag::evasive().offset_at(elapsed))
+            (flee, legs_offset_at(&evasive_legs(), elapsed))
         });
         let alarm = Alarm { evade, flank, run };
         steer(h, id, *tick, *seed, body, alarm, orders);
     }
+    state.scratch.ai = scratch;
 }
 
 /// Whether a unit is an alerted, unarmed AI merchant on a helmsman's route (it runs from
@@ -494,25 +506,41 @@ fn runs_when_alerted(state: &SimState, id: UnitId) -> bool {
 /// alerted (it has no helmsman). Each attack also records where its threat was
 /// ([`AiState::threat`]: the firing unit, the explosion unless it is the ship's own hit).
 pub fn alarm(state: &mut SimState, first: usize, events: &[SimEvent]) {
+    let mut scratch = std::mem::take(&mut state.scratch.ai);
+    alarm_with(state, first, events, &mut scratch);
+    state.scratch.ai = scratch;
+}
+
+/// [`alarm`] with the tick's buffers.
+fn alarm_with(state: &mut SimState, first: usize, events: &[SimEvent], scratch: &mut AiScratch) {
     let tick = state.tick;
-    let ships: Vec<UnitId> = state
-        .ids()
-        .filter(|&id| {
-            let u = &state.units[id.index()];
-            // Alerted ships too: a new attack tells them where the threat is now.
-            u.alive && !u.player && u.kind == UnitKind::Ship
-        })
-        .collect();
+    let AiScratch {
+        ships,
+        is_ship,
+        alert,
+        threats,
+        ..
+    } = scratch;
+    // Alerted ships too: a new attack tells them where the threat is now.
+    refill(
+        is_ship,
+        state
+            .units
+            .iter()
+            .map(|u| u.alive && !u.player && u.kind == UnitKind::Ship),
+    );
+    refill(ships, state.ids().filter(|id| is_ship[id.index()]));
     if ships.is_empty() {
         return;
     }
+    let is_ship = |id: UnitId| is_ship.get(id.index()).copied().unwrap_or(false);
     let near = |id: UnitId, p: DVec3, range: f64| {
         let q = state.bodies[id.index()].position;
         (p.x - q.x).hypot(p.z - q.z) <= range
     };
     let side = |id: UnitId| state.units[id.index()].side;
-    let mut alert: Vec<UnitId> = Vec::new();
-    let mut threats: Vec<(UnitId, DVec3)> = Vec::new();
+    alert.clear();
+    threats.clear();
     let length = |id: UnitId| match &state.class_of(id).params {
         ClassParams::Ship(p) => p.hull.length,
         _ => 0.0,
@@ -523,21 +551,21 @@ pub fn alarm(state: &mut SimState, first: usize, events: &[SimEvent]) {
                 unit,
                 target: Some(t),
                 ..
-            } if ships.contains(&t) && hostile(side(t), side(unit)) => {
+            } if is_ship(t) && hostile(side(t), side(unit)) => {
                 alert.push(t);
                 threats.push((t, state.bodies[unit.index()].position));
             }
             SimEventKind::ShellHit {
                 shooter, target, ..
-            } if ships.contains(&target) => {
+            } if is_ship(target) => {
                 alert.push(target);
                 if let Some(b) = state.bodies.get(shooter.index()) {
                     threats.push((target, b.position));
                 }
             }
-            SimEventKind::Damaged { unit, .. } if ships.contains(&unit) => alert.push(unit),
+            SimEventKind::Damaged { unit, .. } if is_ship(unit) => alert.push(unit),
             SimEventKind::Explosion { position, .. } => {
-                for &s in &ships {
+                for &s in ships.iter() {
                     if near(s, position, ALARM_EXPLOSION_RANGE) {
                         alert.push(s);
                         if !near(s, position, OWN_HIT_LENGTHS * length(s)) {
@@ -569,14 +597,29 @@ pub fn alarm(state: &mut SimState, first: usize, events: &[SimEvent]) {
     }
     alert.sort();
     alert.dedup();
-    for id in alert {
+    for &id in alert.iter() {
         state.ai.alert(id, tick);
     }
-    for (id, p) in threats {
+    for &(id, p) in threats.iter() {
         if let Some(t) = state.ai.threat.get_mut(id.index()) {
             *t = Some(p);
         }
     }
+}
+
+/// The helmsmen's and the alarm's per-tick buffers (`scratch`).
+#[derive(Default)]
+pub(crate) struct AiScratch {
+    /// Each unit's evasive course while a torpedo runs ([`update`]).
+    evasions: Vec<Option<f64>>,
+    /// Which units run from their threat ([`update`]).
+    runners: Vec<bool>,
+    /// The ships the alarm may alert, in id order, and the same as a mask ([`alarm`]).
+    ships: Vec<UnitId>,
+    is_ship: Vec<bool>,
+    /// The ships alerted this tick and the threats they learnt of ([`alarm`]).
+    alert: Vec<UnitId>,
+    threats: Vec<(UnitId, DVec3)>,
 }
 
 /// What the alarms change in a helmsman's steering ([`steer`]): an evasive course, a
