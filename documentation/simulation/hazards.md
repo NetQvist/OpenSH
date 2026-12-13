@@ -118,8 +118,9 @@ per-compartment spread and no depth factor; the damage-control team is manned be
 blast in every case (so surfaced and dived compare fairly). Holding the
 depth after the hit loses the boat in every set and case (the damage water makes it heavy
 and it sinks past the crush depth the damage has lowered). Hit dived, then surfacing at
-standard speed: one mine or charge is survived in OAE and GWX (0/4 lost) and in stock 0–2/4
-for a charge, 2–4/4 for a mine; two (2 min apart) lose OAE on 0–3 of 4, GWX on 1–4, stock
+standard speed: one mine or charge is survived in OAE and GWX (0/4 lost) and in stock 0–1/4
+for a charge, 2–3/4 for a mine (stock rerun with the mid-compartment spread, the 0.85 share,
+compartments of R / 2 and the crush-depth floor; the OAE and GWX figures predate them); two (2 min apart) lose OAE on 0–3 of 4, GWX on 1–4, stock
 always. Hit on the surface: OAE 0/4 lost to one or two; GWX 4/4 to one mine or one charge;
 stock 3/4 to a mine, 0/4 to a charge. The team on the surface is 3 men in GWX and 4 in stock
 against 8 in OAE (and 8 dived in every set; why the surfaced crew gives fewer men is not yet

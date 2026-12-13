@@ -192,7 +192,7 @@ pub(super) fn keel_of(row: &Row, body: &Body) -> f64 {
 
 /// A depth-charge shock on a submarine (`hit.charge` = [`boat_depth_charge_damage`], hull hit
 /// points): damages the hull and every compartment by the charge's record at the distance
-/// to its nearest part, with their systems; holes them; destroys compartments past their
+/// to the middle of its length ([`compartment_distances`]), with their systems; holes them; destroys compartments past their
 /// hit points. Close charges add up: the hull is not restored at sea.
 pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
     let i = hit.unit.index();
@@ -209,10 +209,10 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
     let share_of_hull = hit.charge / hull.hit_points;
     let charge = hit.charge;
     row.damage += charge;
-    // Every compartment takes the record's effect at the distance to its nearest part (the
-    // owner, 2026-12-13: a close charge abeam hits one or two hard, the neighbours
-    // noticeably, the far ends lightly), against its own `HitPoints`: share effect × fall /
-    // `HitPoints` × [`SHOCK_ZONE_SHARE`] of its strength. Without a record (none known) the
+    // Every compartment takes the record's effect at the distance to the middle of its
+    // length (the owner, 2026-12-13: the compartment abeam a close charge badly holed, the
+    // neighbours 8–15 m away a smaller share, the far ends lightly), against its own
+    // `HitPoints`: share effect × fall / `HitPoints` × [`SHOCK_ZONE_SHARE`] of its strength. Without a record (none known) the
     // nearest takes the hull's share.
     let distances = compartment_distances(&body, &hull.dims, hull.compartments, hit.position);
     let nearest = (0..hull.compartments)

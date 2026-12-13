@@ -41,8 +41,15 @@ pub(super) const REFERENCE_INFLOW: f64 = 6.0;
 pub(super) const BREACH_LENGTH_PER_CBRT: f64 = 1.6;
 /// Breaches only from explosions below this height above the sea (m).
 pub(super) const BREACH_MAX_HEIGHT: f64 = 1.0;
-/// Share of a boat compartment's volume that water can fill.
+/// Share of a surface hull compartment's volume that water can fill (boats:
+/// [`LOST_COMPARTMENTS`]).
 pub(super) const PERMEABILITY: f64 = 0.85;
+/// A boat's floodable compartments together hold this many times half her reserve
+/// buoyancy: with that many average compartments full she is lost. *Fitted* to the owner,
+/// 2026-12-13 (`notes/observed/combat/hazards.md`: lost for good only with two compartments
+/// fully flooded; one part-flooded compartment surfaces heavy). Each compartment's share
+/// follows its `Flotability` (data).
+pub(super) const LOST_COMPARTMENTS: f64 = 2.0;
 /// Reserve buoyancy of a surfaced submarine as a share of its displacement.
 pub(super) const RESERVE_SUBMARINE: f64 = 0.12;
 /// Chance that a contact hit sets off a magazine, boiler or cargo and breaks the hull
@@ -69,12 +76,12 @@ pub(super) const WRECK_SPEED_DECAY: f64 = 30.0;
 /// 7 m of it.
 pub const ZONE_HP_SCALE: f64 = 2.5;
 /// Share of a shock's effect (the record's `MinEF`..`MaxEF` × falloff) a compartment takes
-/// against its `Zones.cfg` `HitPoints`. *Guess*, fitted to the owner's stock rule
-/// (2026-12-12/13: one charge within 4–5 m survivable, two lose the boat, three at 8 m
-/// finish it, a dozen at 20 m do nothing): `tests/damage_control.rs`
-/// `depth_charges_by_distance` holds for 0.4–0.6 and fails at 0.8 (a 200-point stock
-/// compartment then goes with one close charge); no data key relates the two scales.
-pub const SHOCK_ZONE_SHARE: f64 = 0.5;
+/// against its `Zones.cfg` `HitPoints`. *Fitted* to the owner, 2026-12-13
+/// (`notes/observed/combat/hazards.md`: the compartment nearest a stock charge at 4–5 m is
+/// badly holed, about 170–230 of its 200 points, and floods at nearly the full rate): the
+/// stock charge's 170–230 hole it 0.72–0.98, short of destruction, so the team can still
+/// stop it; a second close charge wrecks it. No data key relates the two scales.
+pub const SHOCK_ZONE_SHARE: f64 = 0.85;
 /// Time constant in which the crew stops a leak (s), at Normal damage-control efficiency
 /// (divided by the repair rate: the team's `crew::efficiency(.., Repair)`, at least
 /// [`LOCAL_REPAIR`]; 0 while rigged for silent running). *Guess.*
@@ -157,11 +164,19 @@ pub const CRUSH_ONSET: f64 = 0.8;
 /// damage). Fitted to the owner, 2026-12-12 (VIIC: at about 80 % hull it starts at about
 /// 195 m, at half hull about 125 m; this gives 194 and 125 m).
 pub const CRUSH_LOSS: f64 = 0.77;
+/// The onset never comes shallower than this share of `MaxDepth`, however damaged the hull
+/// (stock VIIC 75 m), so the wear below it no longer lowers the onset further. *Guess*
+/// after the owner, 2026-12-13: a boat left with about a fifth of her hull by one close
+/// charge may keep sinking slowly at 60 m until the damage-control team catches up (the
+/// straight line through the observed points would put the onset at about 55 m and the
+/// wear would feed on itself until the hull broke). The observed points (240, 195, 125 m)
+/// lie above it.
+pub const CRUSH_FLOOR: f64 = 0.25;
 /// Hull wear below the onset: share of the hull's hit points per second at an excess of one
 /// whole `MaxDepth`, × (excess / `MaxDepth`)^[`CRUSH_EXPONENT`]. With the onset rising as
-/// the hull wears, fitted to the owner, 2026-12-12 (a healthy VIIC holding 300 m lasts
-/// 3½–4 min, at 350 m about 2 min; this gives 225 s and 120 s).
-pub const CRUSH_WEAR: f64 = 0.017;
+/// the hull wears down to [`CRUSH_FLOOR`], fitted to the owner, 2026-12-12 (a healthy VIIC
+/// holding 300 m lasts 3½–4 min, at 350 m about 2 min; this gives 225 s and 119 s).
+pub const CRUSH_WEAR: f64 = 0.0178;
 /// Exponent of the excess depth in [`CRUSH_WEAR`] (fitted with it).
 pub const CRUSH_EXPONENT: f64 = 1.7;
 /// Interval of the crush-depth warning event (s).

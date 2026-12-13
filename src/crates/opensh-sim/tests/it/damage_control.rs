@@ -646,3 +646,83 @@ fn the_player_assigns_the_team_and_some_places_wait_for_the_surface() {
     assert_eq!(diesel.status, SystemStatus::Damaged);
     assert_eq!(diesel.name_string, 451 + 9);
 }
+
+/// One stock charge 4.5 m abeam the middle of the diesel room of a boat at 60 m, answered at
+/// once with a blow, flank speed and the planes up (the owner's middle case, 2026-12-13):
+/// the diesel room is badly holed and part-floods before the team stops it, one or two
+/// neighbours leak slowly, the far ends stay dry, and she rises steadily and surfaces heavy.
+#[test]
+fn one_close_charge_answered_at_once_surfaces_heavy() {
+    const DIESELS: usize = 2;
+    let mut w = World::new(60.0);
+    w.run(5.0);
+    let seg = 67.1 / 8.0;
+    let along = -67.1 / 2.0 + (DIESELS as f64 + 0.5) * seg;
+    // The boat heads north (forward is −z); the charge 4.5 m off her side (beam 6.2 m).
+    w.near_miss_at(DVec3::new(4.5 + 3.1, 0.0, -along));
+    let leaked = |w: &World| w.count(|k| matches!(k, SimEventKind::Leak { .. })) > 0;
+    for _ in 0..30 * 20 {
+        if leaked(&w) {
+            break;
+        }
+        w.run(0.05);
+    }
+    assert!(leaked(&w), "the charge holed nothing");
+    let boat = w.boat;
+    w.order(Command::Telegraph(EngineOrder::Flank));
+    w.order(Command::BlowBallast);
+    let start = w.state.bodies[boat.index()].depth();
+    let mut deepest = start;
+    let mut surfaced = None;
+    for s in 1..=300 {
+        w.run(1.0);
+        let depth = w.state.bodies[boat.index()].depth();
+        deepest = deepest.max(depth);
+        if depth < 1.5 {
+            surfaced = Some(s);
+            break;
+        }
+    }
+    let rooms = w.state.damage.compartment_views(boat);
+    let leaks: Vec<usize> = w
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::Leak { compartment, .. } => Some(usize::from(compartment)),
+            _ => None,
+        })
+        .collect();
+    let fills: Vec<String> = rooms.iter().map(|r| format!("{:.2}", r.flooding)).collect();
+    let heavy = w.state.damage.flooding(boat);
+    eprintln!(
+        "surfaced after {surfaced:?} s (from {start:.1} m, deepest {deepest:.1} m), flooding \
+         {heavy:.2} of the reserve, compartments {fills:?}, leaks {leaks:?}"
+    );
+    assert!(w.state.units[boat.index()].alive);
+    assert!(surfaced.is_some(), "she did not surface");
+    assert!(
+        deepest < start + 5.0,
+        "she sank to {deepest:.1} m before rising"
+    );
+    // One part-flooded compartment: the diesel room, neither dry nor full.
+    let main = rooms[DIESELS].flooding;
+    assert!((0.1..0.9).contains(&main), "{main}");
+    // One or two slow leaks, in the neighbours; the rest dry.
+    let others: Vec<usize> = leaks.iter().copied().filter(|&c| c != DIESELS).collect();
+    assert!((1..=2).contains(&others.len()), "{leaks:?}");
+    assert!(
+        others.iter().all(|&c| c.abs_diff(DIESELS) == 1),
+        "{leaks:?}"
+    );
+    for (c, r) in rooms.iter().enumerate() {
+        if c != DIESELS {
+            assert!(
+                r.flooding < 0.5 * main,
+                "{c}: {:.2} vs {main:.2}",
+                r.flooding
+            );
+        }
+    }
+    // Heavy, but well short of the loss.
+    assert!((0.05..0.8).contains(&heavy), "{heavy}");
+}

@@ -336,13 +336,13 @@ impl DamageState {
     }
 
     /// The keel depth below which the sea now wears the boat's hull (m): [`CRUSH_ONSET`]
-    /// of the class's `MaxDepth`, less [`CRUSH_LOSS`] of it with a fully damaged structure.
-    /// `None` for ships.
+    /// of the class's `MaxDepth`, less [`CRUSH_LOSS`] of it with a fully damaged structure,
+    /// never shallower than [`CRUSH_FLOOR`] of it. `None` for ships.
     pub fn crush_depth(&self, id: UnitId) -> Option<f64> {
         let row = self.rows.get(id.index())?;
         let (h, d) = (row.hull?, row.depths?);
         let structure = (row.damage / h.hit_points).clamp(0.0, 1.0);
-        Some(d.max * (CRUSH_ONSET - CRUSH_LOSS * structure))
+        Some(d.max * (CRUSH_ONSET - CRUSH_LOSS * structure).max(CRUSH_FLOOR))
     }
 
     /// True once the unit is lost and its wreck is moving or resting.

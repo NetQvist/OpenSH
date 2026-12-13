@@ -298,7 +298,8 @@ struct Hull {
     reserve: f64,
     /// Number of compartments.
     compartments: usize,
-    /// Floodable volume of one compartment (m³).
+    /// Floodable volume of one compartment (m³; a boat's: half her reserve,
+    /// [`LOST_COMPARTMENTS`], before the `Flotability` weights).
     capacity: f64,
     /// Structural hit points (charge units).
     hit_points: f64,
@@ -320,7 +321,11 @@ impl Hull {
             volume,
             reserve,
             compartments,
-            capacity: volume * (1.0 + RESERVE_SUBMARINE) * PERMEABILITY / compartments as f64,
+            capacity: if submarine {
+                reserve / LOST_COMPARTMENTS
+            } else {
+                volume * (1.0 + RESERVE_SUBMARINE) * PERMEABILITY / compartments as f64
+            },
             hit_points: match &ship {
                 None => HIT_POINTS_PER_SURFACE_SUBMARINE,
                 Some(m) if m.armoured => HIT_POINTS_PER_SURFACE * ARMOUR_FACTOR,

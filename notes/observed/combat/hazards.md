@@ -113,6 +113,49 @@ single mine is still survivable when the boat is hit dived and surfaces, an OAE 
 does not usually end it, and a boat hit on the surface does not yet fare better than one hit
 dived.
 
+### One close charge on a dived boat (the owner, 2026-12-13)
+
+- **Data (stock)**: the ship charge `AmmoDamageInfo` of `DepthCharges.zon`: `MinEF` 170,
+  `MaxEF` 230, `MinRadius` 4.5 m, `MaxRadius` 40 m. The boat's compartments in `Zones.cfg`
+  (command room, both quarters, both torpedo rooms, diesel and electric engine rooms):
+  `HitPoints` 200, `Armor Level` -1, `FloodingTime` 120; `Critic Flotation` 0.1 for the
+  torpedo rooms, 0.15 the engine rooms, 0.2 the quarters, 0.25 the command room.
+- **One charge at 4–5 m, about 60 m deep, does not sink her.** The nearest compartment is
+  badly holed (about 170–230 of its 200 points, often a full hole) and floods at nearly the
+  full rate (it would fill in about 2 min unchecked). The neighbours, 8–15 m from the blast,
+  take a smaller real share, usually enough to pass their low thresholds, so one or two
+  leak slowly at a fraction of the rate. The far end takes light damage, usually below its
+  threshold: dry. The damage-control team goes to the worst hole first and with a
+  reasonable crew usually stops the main leak before the compartment is full: one
+  part-flooded compartment.
+- **Acting at once** (blow, flank, planes up) a Type VIIC with one compartment part-flooded
+  rises steadily and surfaces heavy, down by the damaged end. **Waiting a couple of
+  minutes** she gets heavy enough that blowing alone does not lift her; she needs speed and
+  planes, and may keep sinking slowly at 60 m until the team catches up.
+- **Lost for good only with two compartments fully flooded.** One charge at 4–5 m rarely
+  does that; it takes a second close charge, or one landing between two compartments.
+- **Diagnosis**: a boat that cannot surface even with an immediate blow floods too heavily
+  (check the neighbours' share and the flooding speed); one that surfaces almost dry floods
+  too lightly.
+
+Comparison (2026-12-13, OpenSH against the account above; `documentation/simulation/damage.md`,
+"Shock spread", "Boat compartments", "Crush depth"): before, one stock charge at 4.5 m abeam
+the bulkhead between the aft quarters and the command room holed both by about half, the two
+flooded about a third of the reserve within a minute, the boat ordered up at standard could
+not climb (the HP blow at 60–78 m runs at about 0.2 of its surface rate), and the hull left at
+about a fifth lowered the crush depth to about 40 m, where the wear fed back on the crush depth
+until the hull broke about 180 s after the hit. Our reading, now modelled: each compartment's
+share is taken at the middle of its length (the neighbours of the hit compartment then lie
+8–10 m from the blast, as the owner says; the earlier "nearest part" would put them at 5–7 m
+and flood them nearly as hard as the hit one), the nearest takes about 0.85 of the charge's
+effect against its hit points, the boat's floodable compartments together hold four times
+her reserve buoyancy (two average compartments full lose her), and the crush depth never comes
+shallower than a quarter of `MaxDepth` (the owner's "sinking slowly at 60 m until the team
+catches up" with a hull left at about a fifth). Test `damage_control.rs`
+`one_close_charge_answered_at_once_surfaces_heavy`: a charge 4.5 m abeam the diesel room,
+blow and flank at once, surfaces after 112 s from 60 m (never deeper than 60.6 m), the diesel
+room 37 % flooded, the electric room leaking slowly (2 %), the boat 0.19 of her reserve heavy.
+
 ## Harbour nets
 
 - **Anti-submarine nets block harbour entrances at depth.**

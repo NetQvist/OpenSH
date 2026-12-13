@@ -154,9 +154,11 @@ pub(super) fn shock_record(
         })
 }
 
-/// Distance (m) from `point` to the nearest part of each of a hull's `n` compartments:
-/// equal lengths along the hull, stern first, the hull's beam and height (the compartment
-/// boxes of [`hull_relation`]).
+/// Distance (m) from `point` to each of a hull's `n` compartments (equal lengths along the
+/// hull, stern first): to the middle of the compartment's length, on the hull's side
+/// (beam and height of the box of [`hull_relation`]). A charge abeam a compartment's middle
+/// is at its own distance from it and about a compartment's length from its neighbours;
+/// one abeam a bulkhead is half a compartment along from both.
 pub(super) fn compartment_distances(
     body: &Body,
     dims: &HullProfile,
@@ -170,9 +172,9 @@ pub(super) fn compartment_distances(
     let seg = dims.length / n.max(1) as f64;
     (0..n)
         .map(|c| {
-            let x0 = -dims.length / 2.0 + seg * c as f64;
+            let middle = -dims.length / 2.0 + seg * (c as f64 + 0.5);
             let clamped = DVec3::new(
-                local.x.clamp(x0, x0 + seg),
+                middle,
                 local.y.clamp(-dims.draft, dims.freeboard()),
                 local.z.clamp(-dims.beam / 2.0, dims.beam / 2.0),
             );
