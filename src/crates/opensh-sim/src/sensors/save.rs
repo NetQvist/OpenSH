@@ -2,7 +2,8 @@
 //!
 //! Saved: the environment (daylight, visibility, sea state), the sky clock's changing part
 //! (`daylight/save.rs`), every observer's visual tracks and last positions, and the
-//! hydrophone/sonar, periscope, radar, warning and decoy tables (each in its module).
+//! hydrophone/sonar, periscope, radar, warning, decoy and radar-intercept tables (each in
+//! its module).
 //!
 //! Left out: the visual constants (`visual`: read from the data) and the shared libraries
 //! (`electronics`, `equipment`: `Arc` data tables).
@@ -47,6 +48,7 @@ impl Persist for SensorState {
         self.radar.save(s, &k("radar"));
         self.warning.save(s, &k("warning"));
         self.decoys.save(s, &k("decoys"));
+        self.intercept.save(s, &k("intercept"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -69,7 +71,8 @@ impl Persist for SensorState {
         self.periscopes.load(s, &k("periscopes"))?;
         self.radar.load(s, &k("radar"))?;
         self.warning.load(s, &k("warning"))?;
-        self.decoys.load(s, &k("decoys"))
+        self.decoys.load(s, &k("decoys"))?;
+        self.intercept.load(s, &k("intercept"))
     }
 }
 

@@ -491,28 +491,45 @@ fn leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent() {
 
 #[test]
 fn flooding_makes_the_boat_heavy() {
-    // Hold 40 m with `water` of the reserve buoyancy flooded at `telegraph` for 300 s.
+    // Hold 40 m with `water` of the reserve buoyancy flooded at `telegraph` for 300 s: the
+    // keel depth then and the deepest on the way. The pumps clear the water within the
+    // run and the dive tank then helps her back up (`documentation/simulation/depth.md`),
+    // so how heavy she was shows in the deepest point, not the last.
     let hold = |water: f64, telegraph: EngineOrder| {
         let mut w = World::new(false, 40.0 - 4.7, 30_000.0);
         let reserve = w.state.damage.reserve_buoyancy(w.boat);
         w.state.damage.add_water(w.boat, 4, water * reserve);
         w.order(Command::Telegraph(telegraph));
         w.order(Command::Depth(40.0));
-        w.run(300.0);
-        (w.view().keel_depth, w)
+        let mut deepest = 0.0_f64;
+        for _ in 0..300 {
+            w.run(1.0);
+            deepest = deepest.max(w.view().keel_depth);
+        }
+        (w.view().keel_depth, deepest)
     };
-    let (dry, _) = hold(0.0, EngineOrder::Slow);
+    let (dry, dry_deepest) = hold(0.0, EngineOrder::Slow);
     // 10 % of a 104 t reserve is about the 10 t the planes carry at 6 kt.
-    let (fast, _) = hold(0.1, EngineOrder::Standard);
-    let (slow, _) = hold(0.1, EngineOrder::Slow);
+    let (fast, fast_deepest) = hold(0.1, EngineOrder::Standard);
+    let (_, slow_deepest) = hold(0.1, EngineOrder::Slow);
     eprintln!(
-        "depth hold at 40 m for 300 s: dry {dry:.1} m; 10 % of the reserve flooded: \
-         standard {fast:.1} m, slow {slow:.1} m"
+        "depth hold at 40 m for 300 s (end / deepest): dry {dry:.1} / {dry_deepest:.1} m; \
+         10 % of the reserve flooded: standard {fast:.1} / {fast_deepest:.1} m, slow deepest \
+         {slow_deepest:.1} m"
     );
-    assert!((dry - 40.0).abs() < 1.0, "{dry}");
+    assert!(
+        (dry - 40.0).abs() < 1.0 && dry_deepest < 41.0,
+        "{dry} {dry_deepest}"
+    );
     assert!((fast - 40.0).abs() < 3.0, "{fast}");
-    assert!(slow > fast + 10.0, "{slow}");
+    assert!(
+        slow_deepest > fast_deepest + 10.0,
+        "{slow_deepest} {fast_deepest}"
+    );
     // Blowing the tanks still brings a heavy boat up from 40 m, but later than a dry one.
+    // Deeper the same air moves less water (Boyle, `documentation/simulation/depth.md`): a
+    // stopped boat with 40 % of her reserve flooded sinks faster than the blow catches her,
+    // 30 % goes down to about 140 m before she turns.
     let surface = |water: f64| {
         let mut w = World::new(false, 40.0 - 4.7, 30_000.0);
         let reserve = w.state.damage.reserve_buoyancy(w.boat);
@@ -527,9 +544,9 @@ fn flooding_makes_the_boat_heavy() {
         }
         None
     };
-    let (dry_up, heavy_up) = (surface(0.0), surface(0.4));
+    let (dry_up, heavy_up) = (surface(0.0), surface(0.3));
     eprintln!(
-        "surfacing from 40 m (stopped, blowing at once): dry {dry_up:?} s, 40 % flooded {heavy_up:?} s"
+        "surfacing from 40 m (stopped, blowing at once): dry {dry_up:?} s, 30 % flooded {heavy_up:?} s"
     );
     assert!(heavy_up.unwrap() > dry_up.unwrap());
 }

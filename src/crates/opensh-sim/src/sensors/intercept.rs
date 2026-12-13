@@ -7,8 +7,8 @@
 //! for [`NOTICE_TIME`]; from then it knows roughly where the emitter is (bearing true, the
 //! range off by up to ±[`RANGE_ERROR`]) until [`HOLD_TIME`] after it last heard it. Escorts
 //! hunt that position like a hydrophone bearing (`asw::escort`), patrolling aircraft fly to
-//! it (`air`). Checked once a simulated second; not saved (rebuilt within
-//! [`NOTICE_TIME`] after a load).
+//! it (`air`). Checked once a simulated second; saved with the patrol (a save without the
+//! table loads with no intercepts).
 
 use glam::DVec3;
 
@@ -45,6 +45,18 @@ pub struct Intercept {
     pub noticed: bool,
 }
 
+impl Default for Intercept {
+    fn default() -> Self {
+        Intercept {
+            target: UnitId(0),
+            position: DVec3::ZERO,
+            since: Tick(0),
+            last: Tick(0),
+            noticed: false,
+        }
+    }
+}
+
 /// Every listener's intercepts (rows by unit).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InterceptState {
@@ -76,6 +88,37 @@ impl InterceptState {
             .filter(|i| i.noticed)
             .max_by_key(|i| i.last.0)
             .map(|i| i.position)
+    }
+}
+
+/// The intercepts' part of a patrol save (`crate::save`, `documentation/saves.md`).
+mod save {
+    use opensh_save::persist::join;
+    use opensh_save::{DocSection, Persist, SaveError};
+
+    use super::{Intercept, InterceptState};
+
+    opensh_save::persist_struct!(Intercept {
+        target,
+        position,
+        since,
+        last,
+        noticed,
+    });
+
+    impl Persist for InterceptState {
+        fn save(&self, s: &mut DocSection, key: &str) {
+            self.rows.save(s, &join(key, "rows"));
+        }
+        fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
+            let rows = join(key, "rows");
+            // Saves from before the table have none: no intercepts.
+            self.rows.clear();
+            if s.get(&join(&rows, "n")).is_some() {
+                self.rows.load(s, &rows)?;
+            }
+            Ok(())
+        }
     }
 }
 
@@ -189,5 +232,29 @@ mod tests {
             s.heading_point(UnitId(0)),
             Some(DVec3::new(100.0, 0.0, 0.0))
         );
+    }
+
+    #[test]
+    fn intercepts_are_saved_and_old_saves_load_empty() {
+        use opensh_save::{DocSection, Persist};
+        let a = InterceptState {
+            rows: vec![
+                Vec::new(),
+                vec![Intercept {
+                    target: UnitId(0),
+                    position: DVec3::new(1.5, 0.0, -2.25),
+                    since: Tick(3),
+                    last: Tick(40),
+                    noticed: true,
+                }],
+            ],
+        };
+        let mut b = InterceptState::default();
+        assert_eq!(crate::save::round_trip(&a, &mut b).unwrap(), None);
+        let mut doc = DocSection::new("t");
+        a.save(&mut doc, "intercept");
+        assert!(doc.remove("intercept.rows.n").is_some());
+        b.load(&doc, "intercept").unwrap();
+        assert_eq!(b, InterceptState::default());
     }
 }

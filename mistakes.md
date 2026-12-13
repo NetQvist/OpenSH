@@ -26,3 +26,7 @@ has the history. With no open entries, the section just says _None._
   `newline=''` for both reading and writing.
 - Prevention / migrated to: candidate rule for `instructions/tools.md` (encodings): read and
   write with `newline=''` in Python edit scripts.
+
+## Sharing a cargo target dir between worktrees at different revisions
+- **Mistake:** a bisect worktree and the main tree built into the same target dir; stale fingerprints then broke the main tree's build (missing modules) until a full clean.
+- **Fix:** give every worktree its own `CARGO_TARGET_DIR` and delete it with the worktree.
