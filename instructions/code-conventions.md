@@ -20,6 +20,10 @@ add it here in the same change; remove rules that no longer hold.
   pictures, sound or text belongs in a library crate.
 - Per-set differences (ADR 0019): lower crates never branch on the profile; the executable
   passes values down (`shared-code.md`, `profile`).
+- Video playback, multiplayer and the mission editor are not built unless the owner asks,
+  but nothing may block them: the simulation stays deterministic with commands in and
+  snapshots out (multiplayer), missions load as data through one path that a writer could
+  share (editor), and menus and loading leave room for a video stage.
 
 ## Size limits (targets for new and changed code)
 Existing oversized files are split by the structure refactor; do not add to them.
