@@ -627,8 +627,8 @@ pub enum SimEventKind {
         /// Closing speed into the net (m/s).
         speed: f64,
     },
-    /// A sunk ship's crew took to the boats (`hazards::survivors`): lifeboats and men in
-    /// the water near the wreck.
+    /// A sunk ship's crew took to the boats (`hazards::survivors`): lifeboats near the
+    /// wreck (the men in the water come with the debris, drawn by the game).
     SurvivorsLaunched {
         /// The ship.
         ship: UnitId,
@@ -636,8 +636,6 @@ pub enum SimEventKind {
         position: DVec3,
         /// Lifeboats put out.
         lifeboats: u32,
-        /// Men in the water.
-        swimmers: u32,
         /// The player's boat held a visual contact on the ship.
         seen: bool,
     },

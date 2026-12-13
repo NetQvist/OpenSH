@@ -1,5 +1,5 @@
 //! Per-class property-tree schemas, transcribed from the "Property | Type" tables of
-//! `notes/formats/controllers.md` and the extension notes (`sim.md zon.md dsd.md val.md
+//! `notes/formats/controllers/README.md` and the extension notes (`notes/formats/sim/README.md zon.md dsd.md val.md
 //! cam.md`), in the order of those notes. Review this table against the notes, row by row.
 //!
 //! Format: a class name at column 0, then one indented line per table row:

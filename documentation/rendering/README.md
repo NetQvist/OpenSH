@@ -24,7 +24,7 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback. | touching model animation. |
 | `sinking.md` | Sinking ships. | changing how ships go down visually. |
 | `land-sites.md` | Land sites (batteries, flak, searchlights, structures) drawn with their models, turned to their heading. | changing how land sites are drawn. |
-| `moving-parts.md` | Gun mounts, the fitted conning tower, control surfaces, torpedo-tube doors, torpedo launches. | animating a model part or a torpedo launch; the career tower on the boat. |
+| `moving-parts.md` | Gun mounts, the fitted conning tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches. | animating a model part or a torpedo launch; the career tower on the boat; turning radars. |
 | `periscope.md` | Periscope masts and the eyepiece. | changing periscope raise/lower or the optic overlay. |
 | `gunfire.md` | Gunfire and air combat visuals. | changing muzzle flashes, tracers, shells, aircraft fire. |
 | `lighting.md` | Shadows, bloom, exposure, the fill light on outdoor models. | changing lighting or tonemapping. |

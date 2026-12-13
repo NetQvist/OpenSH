@@ -112,6 +112,10 @@ pub struct UnitView {
     /// stop, for a lost unit, a torpedo or an aircraft): [`shaft_rpm`]. Every screw of the
     /// unit turns at it (the data gives one plant per unit, no per-shaft figures).
     pub shaft_rpm: f64,
+    /// Where the unit's turning radar aerial points (relative bearing, radians clockwise
+    /// from the bow; `sensors::radar::RadarState::aerial`): the model's aerial turns with
+    /// the beam. `None` without a revolving set.
+    pub radar_aerial: Option<f64>,
 }
 
 /// Rated shaft revolutions per minute per knot of the plant's flank speed when the data
@@ -188,6 +192,7 @@ impl Default for UnitView {
             bow_planes_out: 0.0,
             tube_doors: Vec::new(),
             shaft_rpm: 0.0,
+            radar_aerial: None,
         }
     }
 }
@@ -461,6 +466,7 @@ impl Snapshot {
                     bow_planes_out: state.physics.bow_planes_out(id),
                     tube_doors: state.weapons.doors(id),
                     shaft_rpm: shaft_rpm(state, id),
+                    radar_aerial: state.sensors.radar.aerial(id),
                 }
             })
             .collect();

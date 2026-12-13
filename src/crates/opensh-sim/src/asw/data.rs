@@ -311,7 +311,7 @@ impl AswLibrary {
                 let Ok(bytes) = vfs.read(&e.path) else {
                     continue;
                 };
-                if !bytes.windows(14).any(|w| w == b"AmmoDamageInfo") {
+                if !opensh_formats::search::contains(&bytes, b"AmmoDamageInfo") {
                     continue;
                 }
                 let Ok(zon) = Scene::parse(&bytes) else {

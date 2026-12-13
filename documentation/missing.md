@@ -10,7 +10,7 @@ never from how the packs patch the original program.
   receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for it,
   only the radio room's view). The enemy's reaction to the boat's radar, the report that he
   noticed it, weather clutter and decoys plotted apart work by rules of our own
-  (`simulation/sensors.md`); the radar sets on the tower do not turn.
+  (`simulation/sensors.md`).
 - **Weather, partial:** the weather changes over missions and patrols and differs by position
   (drifting fronts, `simulation/sensors.md` "Weather"); missing: one sea (wave field) for the
   whole scene. Ships slowing in storms is not built (unobserved; no set's data has a rule).
@@ -29,9 +29,8 @@ never from how the packs patch the original program.
   flak, contact reports, intercept orders with packs, U-tanker and port resupply, other
   boats attacking, ending a patrol at a port, the career requests): the end-of-patrol
   rule and the AI boats' tactics are our own.
-- **Hazards and aftermath:** men in the water are not tied to the packs' debris pieces (a
-  count by ship length; stock has no survivors, as in the original:
-  `notes/observed/combat/hazards.md`).
+- **Hazards and aftermath:** nobody picks up survivors, and a man in the water does not
+  move (stock has no survivors, as in the original: `notes/observed/combat/hazards.md`).
 - **Stations:** Interiors: the control room, conning
   tower and radio room are the original's only walk-around rooms;
   the torpedo rooms, engines and quarters are 2D (the crew page's boxes, the weapons page).
@@ -39,8 +38,8 @@ never from how the packs patch the original program.
   deck-gun crew's (the data has no other).
 - **Modes:** multiplayer, the mission editor and video playback (intro, tutorials) are out of
   scope until asked for, kept possible (`instructions/code-conventions.md`); the
-  museum's scene appears only after the mission's unit catalogue loads (5–8 s in the mod
-  packs).
+  museum's scene still waits for the museum mission to load (about 0.5 s stock, 2–3 s in
+  the mod packs, `game/front-end.md`).
 
 ## OAE (on top of the shared gaps)
 - Sensor factors (`simulation/sensor-factors.md`): the moon light multiplier (the drawn

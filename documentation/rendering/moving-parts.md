@@ -1,4 +1,4 @@
-# Rendering: gun mounts, fitted tower, control surfaces, torpedo-tube doors, torpedo launches
+# Rendering: gun mounts, fitted tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches
 
 ## Gun mounts
 
@@ -91,9 +91,25 @@ set (not all round: GEMA) on the foremost mount within 0.3 m of the centre line 
 tower's front), a rotating or all-round set on a mount off it (the mast on the port side);
 where the right kind is missing the main set takes any mount, the fixed forward one stays
 off. Checked on the stock VIIC (GEMA on the tower front, 1943) and OAE's fourth VIIC tower (FuMO 61
-on the port mast, GEMA in front). The sets do not turn.
+on the port mast, GEMA in front).
 
+## Radar aerials
 
+`opensh_assets::aerials::radar_aerials` finds a model's turning aerials (data:
+`notes/formats/dat/unit-assembly.md`, "Radar aerials"); the game turns them in the draw list
+(`opensh/src/world/aerials.rs`, after the doors), each subtree with its node:
+
+- **On the beam**: a set whose `Sensors.dat` `SensorData` is `Revolving` (OAE and GWX:
+  FuMO 30, 61, 64, the `<fmo_ant>` node under the mounted set's root) turns about its node's
+  up axis to the radar's relative beam (`UnitView::radar_aerial`, from
+  `RadarState::aerial`: clockwise from the bow; `None` while the set is off or does not
+  revolve, then it rests). Stock's sets and the fixed GEMA do not revolve and stay still.
+- **On a loop**: a ship's node track that turns a full revolution in place (the angles
+  between its keys add up to at least 1.9π, it ends within its widest key step of its start
+  and the position keys stay within 1 cm; *our thresholds*) plays looped on a per-unit clock
+  that runs while the unit is afloat (`PropellerPhases::aerial_time`).
+
+## Control surfaces
 
 Rudders and diving planes turn on the model with the simulation (game side,
 `opensh/src/world/surfaces.rs`; data: `notes/formats/dat/unit-assembly.md`, "Control surfaces").

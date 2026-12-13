@@ -1,4 +1,4 @@
-# `.dat` unit assembly: hull halves, waterline, paint, mounts, periscopes, planes, tube doors, funnels
+# `.dat` unit assembly: hull halves, waterline, paint, mounts, periscopes, planes, tube doors, funnels, radar aerials
 
 Split by topic from the .dat note; status, provenance, file counts and open questions: [overview.md](overview.md).
 
@@ -251,3 +251,25 @@ Engine assembly (`opensh-assets`, 2026-12-11): the stock Type VIIC with its 1941
 carry the visible flag (about 20 in stock), so the name prefix (`SHD_`, `reflect_`, `Pick_`)
 must also exclude them. Equipment on the `SNK` mount point is a sinking/damage mask, not
 part of the intact boat.
+
+#### Radar aerials (Likely, read from the data 2026-12-13)
+Tower sets (`Library/Sensors.dat`, the set's root node mounted on a tower's `cfg#R0n_`):
+- Stock: every radar set's `SensorData` sits on the set's root with `Revolving=false`
+  (FuMO 30/61/64 scan 0–360°, GEMA 340–20°); nothing in the data turns.
+- OAE and GWX: FuMO 30, 61 and 64 carry their `SensorData` on a child node `<fmo_ant>`
+  with `Revolving=true` (sweep period OAE 25 / 20 / 15 s, GWX 15 s); the `.sim` puts a
+  `Dial` (`Type` 55, `Display` 1, a slide: `DispVal` [0, 0.1], `RealVal` [1, 0]) on
+  `<fmo_ant>` and a `StateMachineCtl` graph (`Library/FMO_30.dat`) on the set roots. No
+  rotation track or turning controller: the aerial node is the revolving sensor itself.
+  Read as: `<fmo_ant>` turns about its own up axis with the set's beam (OpenSH's reading;
+  the node's origin as the axis is not checked against the original).
+
+Ships: no ship `.sim` has a turning controller (the classes are `obj_Turret`, `obj_Funnel`,
+`unit_Ship`, `cmdr_AIShip`, `obj_Hydro`…). A few pack ships carry keyframe tracks (track
+controllers on the node, no animation object) that turn the radar node a full 360° in
+place: OAE `NAGC_C2Appalachian` (`AGC1_Antena`), `NCA_Tuscaloosa`
+(`NCA_Northampton_radar`), `T3C` (`T3C_Radar_SK`); GWX `NCA_Tuscaloosa`
+(`NCA_Tusc_F_Radar`, 6 s, 7 keys, its last key 6° short of the full turn),
+`NCVE_Attacker`, `NCVE_Bogue`, `NCVE_Casablanca` (`RadarSK…`, 12 s, 7 keys). The other ship
+tracks move their node (depth-charge drops, barrels). Stock ships have none;
+`AI_Sensors.dat` has no meshes.

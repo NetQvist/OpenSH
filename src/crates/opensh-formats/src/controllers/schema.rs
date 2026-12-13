@@ -1,5 +1,5 @@
 //! Schema model for property trees and the parser of the schema table
-//! ([`super::schema_table::TABLE`], transcribed from `notes/formats/controllers.md` and the
+//! ([`super::schema_table::TABLE`], transcribed from `notes/formats/controllers/README.md` and the
 //! extension notes).
 //!
 //! A schema is a [`Shape`] tree: structs of named fields, arrays of one element shape, and
@@ -21,7 +21,7 @@ pub(crate) enum Word {
     Unknown,
 }
 
-/// A leaf encoding (`controllers.md`, "Leaf encodings").
+/// A leaf encoding (`notes/formats/controllers/overview.md`, "Leaf encodings").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Leaf {
     /// `(empty value)`: zero bytes.

@@ -1,7 +1,8 @@
 //! Hazard models from the data (`#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX`, each skipped when unset): every set has the mine and the net panel;
 //! the sets with lifeboats have both rafts, their crews and both men in the water
-//! (`opensh::hazards`; the sizes are printed).
+//! (`opensh::hazards`; the sizes are printed), and some debris pieces put out men in the
+//! water (stock's none).
 
 use std::path::PathBuf;
 
@@ -45,9 +46,22 @@ fn check_set(var: &str) {
     let s = size(NET_NODE, &net);
     assert!(s.x > 50.0 && s.y > 20.0, "{var}: net panel {s}");
     let sets_lifeboats = vfs.exists(opensh_sim::hazards::LIFEBOAT_MODEL.0);
+    let men = opensh_app::sinking::debris_swimmers(&vfs, &mut cache, &SWIMMER_NODES);
+    let kinds = opensh_app::sinking::debris_models(&vfs, &mut cache).len();
+    println!("  debris men per kind: {men:?}");
+    assert_eq!(men.len(), kinds, "{var}: one list per debris kind");
+    let linked = men.iter().flatten().count();
     if !sets_lifeboats {
         println!("  no lifeboat models");
+        assert_eq!(linked, 0, "{var}: no men in the water without the library");
         return;
+    }
+    assert!(
+        linked >= 3,
+        "{var}: {linked} men in the water on the debris"
+    );
+    for m in men.iter().flatten() {
+        assert!(m.offset.length() < 50.0 && m.variant < 2, "{var}: {m:?}");
     }
     for n in LIFEBOAT_NODES {
         let m = library_model(&vfs, &mut cache, n).unwrap_or_else(|e| panic!("{var} {n}: {e:#}"));

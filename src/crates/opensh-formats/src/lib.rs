@@ -34,6 +34,7 @@ pub mod raw;
 pub mod rl;
 pub mod scene;
 pub mod sdl;
+pub mod search;
 pub mod text;
 pub mod tga;
 

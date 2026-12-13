@@ -316,9 +316,13 @@ impl ElectronicsLibrary {
     /// Looks for sets the tables name but [`BOAT_SENSORS_DAT`] lacks in the other library
     /// `.dat` files that contain the name (the packs keep snorkel receivers elsewhere).
     pub fn resolve_missing(&mut self, vfs: &Vfs, names: &[String]) {
-        let missing: Vec<&String> = names
+        // The decoys (`BoldType…`) are in the tables too but are no sets.
+        let mut missing: Vec<&String> = names
             .iter()
-            .filter(|n| !self.sets.contains_key(&n.to_ascii_lowercase()))
+            .filter(|n| {
+                let key = n.to_ascii_lowercase();
+                !self.sets.contains_key(&key) && !self.decoys.contains_key(&key)
+            })
             .collect();
         if missing.is_empty() {
             return;
@@ -332,13 +336,14 @@ impl ElectronicsLibrary {
             .collect();
         files.sort();
         for path in files {
+            missing.retain(|n| !self.sets.contains_key(&n.to_ascii_lowercase()));
+            if missing.is_empty() {
+                break;
+            }
             let Ok(bytes) = vfs.read(&path) else { continue };
-            let hit = missing.iter().any(|n| {
-                !self.sets.contains_key(&n.to_ascii_lowercase())
-                    && bytes
-                        .windows(n.len())
-                        .any(|w| w.eq_ignore_ascii_case(n.as_bytes()))
-            });
+            let hit = missing
+                .iter()
+                .any(|n| opensh_formats::search::contains_ignore_case(&bytes, n.as_bytes()));
             if !hit {
                 continue;
             }

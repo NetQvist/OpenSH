@@ -409,7 +409,7 @@ impl GunLibrary {
         let mut scenes: Vec<(String, Scene, Option<Scene>)> = Vec::new();
         for path in &files {
             let Ok(bytes) = vfs.read(path) else { continue };
-            let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+            let has = |needle: &[u8]| opensh_formats::search::contains(&bytes, needle);
             if !(has(b"wpn_Cannon") || has(b"amun_Shell") || has(b"AmmoDamageInfo")) {
                 continue;
             }
@@ -425,7 +425,7 @@ impl GunLibrary {
                 .filter(|(_, ext)| !ext.eq_ignore_ascii_case("dat"))
                 .map(|(stem, _)| format!("{stem}.dat"))
                 .and_then(|d| vfs.read(&d).ok())
-                .and_then(|b| Scene::parse(&b).ok());
+                .and_then(|b| Scene::parse_names(&b).ok());
             scenes.push((path.clone(), scene, dat));
         }
         // Damage records first (shells link to them by node id), then shells, then guns.
@@ -467,19 +467,47 @@ impl GunLibrary {
                 });
             }
         }
+        // The first controller of each name wins; the guns' range tables (a few
+        // milliseconds each, hundreds of guns in the packs) are worked out on all cores.
+        let mut trees: Vec<(String, PropertyTree)> = Vec::new();
         for (_, sim, dat) in &scenes {
             for c in sim.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
                 let Some(t) = tree(c) else { continue };
                 let Some(name) = dat.as_ref().unwrap_or(sim).name(c.target) else {
                     continue;
                 };
-                let gun = lib.gun_from_tree(&t, name);
-                lib.guns
-                    .entry(name.to_ascii_lowercase())
-                    .or_insert_with(|| Arc::new(gun));
+                if !trees.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                    trees.push((name.to_string(), t));
+                }
             }
         }
+        let guns = lib.guns_from_trees(&trees);
+        for ((name, _), gun) in trees.iter().zip(guns) {
+            lib.guns.insert(name.to_ascii_lowercase(), Arc::new(gun));
+        }
         lib
+    }
+
+    /// [`Self::gun_from_tree`] for each `(name, tree)`, in order, spread over the cores.
+    fn guns_from_trees(&self, trees: &[(String, PropertyTree)]) -> Vec<GunParams> {
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let chunk = trees.len().div_ceil(threads).max(1);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = trees
+                .chunks(chunk)
+                .map(|part| {
+                    s.spawn(move || {
+                        part.iter()
+                            .map(|(name, t)| self.gun_from_tree(t, name))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        })
     }
 
     /// A gun mount from a `wpn_Cannon` tree (shell links resolved in this library).

@@ -1,5 +1,5 @@
-//! Typed controller bodies (`notes/formats/controllers.md`, with the per-extension schemas in
-//! `sim.md zon.md dsd.md val.md cam.md` and the tracks in `anm.md`).
+//! Typed controller bodies (`notes/formats/controllers/README.md`, with the per-extension schemas in
+//! `notes/formats/sim/README.md zon.md dsd.md val.md cam.md` and the tracks in `anm.md`).
 //!
 //! [`scene::Controller`](crate::scene::Controller) keeps type-6 bodies raw; [`decode`] turns
 //! them into a [`ControllerBody`]:
@@ -39,7 +39,7 @@ pub const ANIMATION_OBJECT_CLASS: &str = "AnimationObject";
 /// Class name of the state-machine graph controller (layout Unknown).
 pub const STATE_MACHINE_CLASS: &str = "StateMachineClass";
 
-/// Type-10 subtypes of keyframe tracks (`anm.md`; 0 = scalar track, `controllers.md`).
+/// Type-10 subtypes of keyframe tracks (`anm.md`; 0 = scalar track, `notes/formats/controllers/README.md`).
 pub const TRACK_SUBTYPES: [u32; 5] = [0, 1, 2, 4, 5];
 
 /// A decoded controller body.

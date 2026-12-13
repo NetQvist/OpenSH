@@ -274,7 +274,7 @@ fn with_lifeboats(w: &mut World) {
 }
 
 #[test]
-fn a_ship_without_lifeboats_puts_out_only_men() {
+fn a_ship_without_lifeboats_puts_out_nobody() {
     let mut w = World::new();
     with_lifeboats(&mut w);
     let class = w.state.add_class(UnitClass {
@@ -292,9 +292,12 @@ fn a_ship_without_lifeboats_puts_out_only_men() {
     );
     w.state.units[ship.index()].alive = false;
     w.run(1.0);
-    let s = w.state.hazards.survivors();
-    assert_eq!(s.len(), 6);
-    assert!(s.iter().all(|s| s.kind == SurvivorKind::Swimmer));
+    // The men in the water come with the debris (the game's): none from the simulation.
+    assert!(w.state.hazards.survivors().is_empty());
+    assert_eq!(
+        w.count(|k| matches!(k, SimEventKind::SurvivorsLaunched { lifeboats: 0, .. })),
+        1
+    );
 }
 
 #[test]
@@ -318,21 +321,18 @@ fn a_sinking_ship_puts_out_lifeboats_that_drift_and_go() {
     assert!(w.state.hazards.survivors().is_empty());
     w.state.units[ship.index()].alive = false;
     w.run(1.0);
-    let launched: Vec<(u32, u32)> = w
+    let launched: Vec<u32> = w
         .events
         .iter()
         .filter_map(|e| match e.kind {
-            SimEventKind::SurvivorsLaunched {
-                lifeboats,
-                swimmers,
-                ..
-            } => Some((lifeboats, swimmers)),
+            SimEventKind::SurvivorsLaunched { lifeboats, .. } => Some(lifeboats),
             _ => None,
         })
         .collect();
-    assert_eq!(launched, vec![(4, 6)]);
+    assert_eq!(launched, vec![4]);
     let s = w.state.hazards.survivors();
-    assert_eq!(s.len(), 10);
+    assert_eq!(s.len(), 4);
+    assert!(s.iter().all(|s| s.kind == SurvivorKind::Lifeboat));
     let start: Vec<DVec3> = s.iter().map(|s| s.position).collect();
     for p in &start {
         // Beside the 17 m wide hull.
@@ -352,15 +352,6 @@ fn a_sinking_ship_puts_out_lifeboats_that_drift_and_go() {
     assert_eq!(
         w.count(|k| matches!(k, SimEventKind::SurvivorsLaunched { .. })),
         1
-    );
-    // The men in the water go first, the boats later.
-    w.run(survivors::SWIMMER_LIFE);
-    assert!(
-        w.state
-            .hazards
-            .survivors()
-            .iter()
-            .all(|s| s.kind == SurvivorKind::Lifeboat)
     );
     w.run(7200.0);
     assert!(w.state.hazards.survivors().is_empty());

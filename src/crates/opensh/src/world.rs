@@ -24,9 +24,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use glam::{DVec2, DVec3, Mat4, Vec3, Vec4};
+use glam::{DVec2, DVec3, Mat4, Quat, Vec3, Vec4};
 use opensh_app::sinking::{
-    DataSprite, apply_sprites, break_z, data_sprites, debris_models, load_halves, node_transforms,
+    DataSprite, DebrisSwimmer, apply_sprites, break_z, data_sprites, debris_models, load_halves,
+    node_transforms,
 };
 use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
 use opensh_render::import::SceneImporter;
@@ -42,6 +43,7 @@ use crate::sinking::{ShipsBuffers, SinkModel};
 use crate::view::ViewFrame;
 use opensh_sim::pose::{UnitPose, pose_point, pose_rotation};
 
+pub mod aerials;
 pub mod crew;
 pub mod doors;
 pub mod fitted;
@@ -357,6 +359,8 @@ struct LoadedModel {
     surfaces: Vec<surfaces::SurfaceRig>,
     /// Torpedo-tube doors that open ([`doors`]).
     doors: Vec<doors::DoorRig>,
+    /// Radar aerials that turn ([`aerials`]).
+    aerials: Vec<aerials::AerialRig>,
     /// Per scene instance (empty: every instance is drawn as is).
     roles: Vec<Role>,
     sink: SinkModel,
@@ -373,6 +377,7 @@ struct BuiltModel {
     masts: Vec<masts::MastRig>,
     surfaces: Vec<surfaces::SurfaceRig>,
     doors: Vec<doors::DoorRig>,
+    aerials: Vec<aerials::AerialRig>,
     roles: Vec<Role>,
     sink: SinkModel,
     crew: Arc<crew::CrewSockets>,
@@ -395,11 +400,14 @@ pub const MODEL_LOAD_RANGE: f64 = 30_000.0;
 /// (hysteresis over [`MODEL_LOAD_RANGE`]). *Our choice*.
 pub const MODEL_KEEP_RANGE: f64 = 40_000.0;
 
-/// Shaft angles of every unit's propellers, advanced with simulation time, and how hard
+/// Shaft angles of every unit's propellers and the clock of its looping aerials, advanced
+/// with simulation time, and how hard
 /// each unit's screws work (from its acceleration).
 #[derive(Debug, Clone, Default)]
 pub struct PropellerPhases {
     angles: HashMap<UnitId, f64>,
+    /// Seconds each afloat unit's looping aerials have turned ([`aerials`]).
+    aerials: HashMap<UnitId, f64>,
     /// Last speed (m/s) and the screw load.
     loads: HashMap<UnitId, (f64, f32)>,
 }
@@ -429,6 +437,9 @@ impl PropellerPhases {
             return;
         }
         for u in units {
+            if u.alive {
+                *self.aerials.entry(u.id).or_insert(0.0) += seconds;
+            }
             let turns = Self::turns_per_second(u) * seconds;
             if turns != 0.0 {
                 let a = self.angles.entry(u.id).or_insert(0.0);
@@ -452,6 +463,11 @@ impl PropellerPhases {
     /// How hard a unit's screws work (0..1; [`SCREW_LOAD_STEADY`] when unknown).
     pub fn load(&self, id: UnitId) -> f32 {
         self.loads.get(&id).map_or(SCREW_LOAD_STEADY, |l| l.1)
+    }
+
+    /// The clock of a unit's looping aerials (s): it runs while the unit is afloat.
+    pub fn aerial_time(&self, id: UnitId) -> f64 {
+        self.aerials.get(&id).copied().unwrap_or(0.0)
     }
 
     /// The shaft angle of a unit (radians).
@@ -566,6 +582,9 @@ pub struct World {
     boat_marker: UploadedScene,
     /// The debris library's pieces (loaded with the first ship).
     debris: Option<Vec<UploadedScene>>,
+    /// The men in the water each debris kind puts out where it lands, and their models
+    /// with their lifts (`crate::hazards::DebrisMen`; loaded with the debris).
+    debris_men: (Vec<Vec<DebrisSwimmer>>, Vec<Option<ManModel>>),
     /// The data's particle sprites (handed to the renderer with the debris).
     sprites: Vec<DataSprite>,
     cache: AssetCache,
@@ -580,6 +599,9 @@ pub struct World {
     /// The land defences' models (`crate::land::SiteModels`).
     land_sites: crate::land::SiteModels,
 }
+
+/// A man in the water's uploaded model and its lift (m).
+type ManModel = (UploadedScene, f32);
 
 fn placeholder(label: &str, half: Vec3, color: Vec4) -> SceneDesc {
     let mut scene = SceneDesc::default();
@@ -625,6 +647,8 @@ fn load_model(
     let names = opensh_assets::surface_names(vfs, cache, path);
     let surface_rigs = surfaces::SurfaceRig::of(&model, &names, &placed.parts);
     let door_rigs = doors::DoorRig::of(&model, tube_doors, &placed.parts);
+    let found = opensh_assets::aerials::radar_aerials(vfs, cache, path, &model);
+    let aerial_rigs = aerials::AerialRig::of(&model, found, &placed.parts);
     let mut roles = Vec::new();
     let mut sink = SinkModel {
         break_z: shape.centre.z,
@@ -684,6 +708,7 @@ fn load_model(
         masts: mast_rigs,
         surfaces: surface_rigs,
         doors: door_rigs,
+        aerials: aerial_rigs,
         roles,
         sink,
         crew: Arc::new(crew::CrewSockets::of(&model)),
@@ -717,6 +742,7 @@ fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltModel {
         masts: Vec::new(),
         surfaces: Vec::new(),
         doors: Vec::new(),
+        aerials: Vec::new(),
         roles: Vec::new(),
         crew: Arc::default(),
     }
@@ -732,6 +758,7 @@ fn upload(renderer: &mut Renderer, m: BuiltModel) -> Result<LoadedModel> {
         masts: m.masts,
         surfaces: m.surfaces,
         doors: m.doors,
+        aerials: m.aerials,
         roles: m.roles,
         sink: m.sink,
         crew: m.crew,
@@ -885,6 +912,7 @@ impl World {
                 Vec4::new(1.0, 0.85, 0.1, 1.0),
             )?,
             debris: None,
+            debris_men: Default::default(),
             sprites: Vec::new(),
             cache: AssetCache::new(),
             options: UnitOptions {
@@ -1236,7 +1264,11 @@ impl World {
                     self.store(slot, &label, loaded);
                 }
             }
-            Ok(Some(loader::Done::Debris { scenes, sprites })) => {
+            Ok(Some(loader::Done::Debris {
+                scenes,
+                sprites,
+                men,
+            })) => {
                 self.debris_pending = false;
                 if self.debris.is_none() {
                     let scenes: Vec<UploadedScene> = scenes
@@ -1254,6 +1286,7 @@ impl World {
                         sprites.len()
                     );
                     self.debris = Some(scenes);
+                    self.set_debris_men(renderer, men);
                     self.set_sprites(renderer, sprites);
                 }
             }
@@ -1365,6 +1398,8 @@ impl World {
         }
         self.sprites = data_sprites(vfs, &mut self.cache);
         apply_sprites(renderer, &self.sprites);
+        let men = crate::hazards::DebrisMen::load(vfs, &mut self.cache);
+        self.set_debris_men(renderer, men);
         tracing::info!(
             "sinking: {} debris kinds, {} data sprites in {:.2?}",
             scenes.len(),
@@ -1372,6 +1407,29 @@ impl World {
             start.elapsed()
         );
         self.debris = Some(scenes);
+    }
+
+    /// Uploads the men in the water of the debris kinds.
+    fn set_debris_men(&mut self, renderer: &mut Renderer, men: crate::hazards::DebrisMen) {
+        let models = men
+            .models
+            .iter()
+            .map(|m| {
+                let (scene, lift) = m.as_ref()?;
+                renderer
+                    .upload_scene(scene)
+                    .inspect_err(|e| tracing::warn!("man in the water upload failed: {e}"))
+                    .ok()
+                    .map(|s| (s, *lift))
+            })
+            .collect();
+        if men.links() > 0 {
+            tracing::info!(
+                "sinking: {} men in the water on the debris pieces",
+                men.links()
+            );
+        }
+        self.debris_men = (men.per_kind, models);
     }
 
     /// Debris kinds loaded.
@@ -1413,6 +1471,9 @@ impl World {
         }
         for d in self.debris.into_iter().flatten() {
             renderer.release_scene(d);
+        }
+        for (m, _) in self.debris_men.1.into_iter().flatten() {
+            renderer.release_scene(m);
         }
         self.hazards.release(renderer);
         self.land_sites.release(renderer);
@@ -1616,6 +1677,11 @@ impl World {
                             let (d, open) = (&m.doors, &unit.tube_doors);
                             doors::pose_instances(out, first, rest, d, open, transform);
                         }
+                        if whole && !m.aerials.is_empty() {
+                            let clock = options.propellers.aerial_time(unit.id);
+                            let a = &m.aerials;
+                            aerials::pose_instances(out, first, rest, a, unit, clock, transform);
+                        }
                     }
                     // On its way from the model loader: nothing until it is in.
                     Some(SlotState::Pending) => {}
@@ -1676,6 +1742,42 @@ impl World {
             let wave = sea.map_or(0.0, |s| s.height(DVec2::new(world.x, world.z)));
             let lift = Mat4::from_translation(Vec3::Y * wave as f32);
             push_scene(out, scene, lift * piece.transform);
+            if piece.afloat > 0.0 {
+                self.push_debris_men(piece, frame.origin, sea, out);
+            }
+        }
+    }
+
+    /// The men in the water a landed debris piece put out: at their place round the piece
+    /// (turned with it about the vertical), on the waves.
+    fn push_debris_men(
+        &self,
+        piece: &DebrisPiece,
+        origin: DVec3,
+        sea: Option<&SeaGrids>,
+        out: &mut Vec<DrawInstance>,
+    ) {
+        let (per_kind, models) = &self.debris_men;
+        let Some(men) = per_kind.get(piece.kind) else {
+            return;
+        };
+        let ahead = piece.transform.transform_vector3(Vec3::NEG_Z);
+        let yaw = Quat::from_rotation_y((-ahead.x).atan2(-ahead.z));
+        let centre = piece.transform.w_axis.truncate();
+        for man in men {
+            let Some((scene, lift)) = models
+                .get(usize::from(man.variant))
+                .and_then(Option::as_ref)
+            else {
+                continue;
+            };
+            let at = centre + yaw * man.offset;
+            let world = origin + at.as_dvec3();
+            let wave = sea.map_or(0.0, |s| s.height(DVec2::new(world.x, world.z))) as f32;
+            // On the sea (the piece's own height is its float or its sinking).
+            let sea_level = -origin.y as f32;
+            let place = Vec3::new(at.x, sea_level + wave + lift, at.z);
+            push_scene(out, scene, Mat4::from_rotation_translation(yaw, place));
         }
     }
 }

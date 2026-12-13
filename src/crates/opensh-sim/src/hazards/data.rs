@@ -115,10 +115,7 @@ pub fn lifeboats_by_model(vfs: &Vfs) -> Vec<(String, u32)> {
         .into_iter()
         .filter_map(|e| {
             let bytes = vfs.read(&e.path).ok()?;
-            if !bytes
-                .windows(8)
-                .any(|w| w.eq_ignore_ascii_case(b"lifeboat"))
-            {
+            if !opensh_formats::search::contains_ignore_case(&bytes, b"lifeboat") {
                 return None;
             }
             let n = ship_boats(&bytes, &groups)?;

@@ -93,4 +93,11 @@ sinking ship under water (visibility under water is short; a sunk hull fades wit
 scene instances (no renderer code of their own): the game uploads the data's models once
 and adds an instance per object each frame (`game/sea-floor-and-hazards.md`, "Hazards"); survivors take the
 ocean's height at their point (the game's `SeaGrids`), mines and nets are posed as the simulation
-places them (a net panel turned so its model +X runs along the net's line).
+places them (a net panel turned so its model +X runs along the net's line). The men in the water
+come with the debris (OAE and GWX): `opensh_app::sinking::debris_swimmers` reads which
+debris kinds put out a man (`debris.dat`'s `Over_Water_NN` nodes whose `WaterInteraction`
+creates `Dummy_Survivor` or `Dummy_Survivor2`; a link to an id no node has, as GWX's
+fifth small box, puts out nobody) and where round the piece, and the world draws each man
+beside a piece of that kind once it is in the water (`DebrisPiece::afloat`), turned with
+the piece and on the waves, until the piece is gone (`World::push_debris_men`). Stock's
+pieces link nobody.

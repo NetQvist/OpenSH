@@ -55,6 +55,7 @@ pub(super) enum Done {
     Debris {
         scenes: Vec<SceneDesc>,
         sprites: Vec<DataSprite>,
+        men: crate::hazards::DebrisMen,
     },
 }
 
@@ -149,6 +150,7 @@ fn run(vfs: &Vfs, cache: &mut AssetCache, options: &UnitOptions, job: Job) -> Do
                 })
                 .collect(),
             sprites: data_sprites(vfs, cache),
+            men: crate::hazards::DebrisMen::load(vfs, cache),
         },
     }
 }
@@ -167,6 +169,7 @@ fn failed(job: Job, error: &str) -> Done {
         Job::Debris => Done::Debris {
             scenes: Vec::new(),
             sprites: Vec::new(),
+            men: crate::hazards::DebrisMen::default(),
         },
     }
 }

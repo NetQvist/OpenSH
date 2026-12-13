@@ -62,7 +62,9 @@ mission's own come with the mission loader.
 - *Drawing* (`World::prepare_hazards`, `draw_hazards`, in the window and headless after the
   units): mines within 400 m of the boat with their chains, net panels within 3 km along
   each net's line, lifeboats with their crew and men in the water riding the waves (the
-  sea's height at their point; a man's middle at the surface, *guess*). A model whose data
+  sea's height at their point; a man's middle at the surface, *guess*); the men in the water
+  of a sinking come with its debris pieces (`hazards::DebrisMen`, loaded with the debris;
+  `rendering/sinking.md`, "Hazards and survivors"). A model whose data
   `VisibleUnderWater` flag is false is left out below the surface (the mine and the net
   are true: a mine is seen through the periscope or from the bridge in clear water, its
   only sign). Not yet in the event camera's second view.

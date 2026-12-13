@@ -66,13 +66,17 @@ pickup). Values: `open-values.md` (Hazards).
   group of `Main_dummyLB.dat` with 1-5 slots of two boats, each of the three models
   `Dmy_Raft01`, `Dmy_Raft02`, `Dummy_Rowboat` (variants 0-2; the rowing boat drifts like
   the first raft when it has no mover): 2-10 boats; 46 OAE and 91 GWX
-  ship models; other ships none; `HazardConfig::lifeboats_of`) and `round(L/20)` (2-8) men
-  in the water (*guess*: in the packs they come from debris pieces landing in the water,
-  which the simulation does not model) beside its hull, alternating sides. A lifeboat moves
-  straight away from the wreck at its raft's mover speed and is gone when the mover's track
-  ends (*data*: 325 m in 7200 s, GWX's second raft 540 m); a man floats where he is for
-  20 min (*guess*); at most 96 at once. Event `SurvivorsLaunched { ship, position,
-  lifeboats, swimmers, seen }` (`seen`: the player holds the ship as a contact). No pickup.
+  ship models; other ships none; `HazardConfig::lifeboats_of`) beside its hull,
+  alternating sides. A lifeboat moves straight away from the wreck at its raft's mover
+  speed and is gone when the mover's track ends (*data*: 325 m in 7200 s, GWX's second raft
+  540 m); at most 96 at once. Event `SurvivorsLaunched { ship, position, lifeboats, seen }`
+  (`seen`: the player holds the ship as a contact). No pickup.
+- *Men in the water* are not the simulation's: in the packs' data the debris pieces put
+  them out where they land (`debris.dat` `Over_Water_NN` nodes creating `Dummy_Survivor` /
+  `Dummy_Survivor2`), and the debris is drawn on the render side, so the game draws each man
+  beside the landed piece that links him (`opensh_app::sinking::debris_swimmers`,
+  `documentation/rendering/sinking.md`, "Hazards and survivors"). `SurvivorKind::Swimmer`
+  remains for older saves (they float for 20 min, *guess*).
 - *Aftermath*: a wreck rests on the floor (`damage`, "Sinking motion"; "Sea floor"); the oil
   slick and debris from `fire` stay; survivors as above.
 - *View*: `Snapshot.hazards: HazardView { mines (within 400 m of the player), nets (panels
@@ -88,9 +92,8 @@ pickup). Values: `open-values.md` (Hazards).
   the config is rebuilt).
 - *Reports*: the mine and net reports (`opensh_gamesound::speech`) are text only: no set's speech
   files have a mine or net line (searched).
-- *Not done*: men in the water are not tied to the debris pieces (the packs' `debris.dat`
-  has `Over_Water_NN` nodes; the debris is drawn on the render side only); the lifeboat
-  crew files seat men on the rafts, so the rowing boat is drawn empty.
+- *Not done*: the lifeboat crew files seat men on the rafts, so the rowing boat is drawn
+  empty.
 - *Steering round*: AI ships and boats keep clear of the nets and minefields that would
   hold or mine them (collision avoidance, `simulation/ai.md`, "Collision avoidance").
 
@@ -110,7 +113,7 @@ lifeboats, rafts 326 m / 7200 s (GWX second 540 m); every ordnance unit reads (c
 sets off a mine after 218-224 s: integrity stock 0.19, OAE 0.61, GWX 0.58; running on
 at 28 m without orders, three minutes later stock and GWX are lost (after a second mine) and
 OAE (0.22, two mines) is sinking past 83 m; into a net it is held 466 m north, speed 0, integrity 0.96-0.98; a sunk
-merchant (`NKLS_`) puts out 11 survivors (4 lifeboats) in OAE and GWX, none in stock.
+merchant (`NKLS_`) puts out 4 lifeboats in OAE and GWX, none in stock.
 
 Point-blank survey (`real_hazards_point_blank_survey`: a mine hit is a
 depth charge at point-blank range): each set's ship charge (170–230) and mine at the boat's

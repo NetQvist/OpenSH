@@ -7,16 +7,18 @@
 //! panel (`Col_AntiSubNet`) in every data set; the lifeboats (`Dmy_Raft01`/`02` and `Dummy_Rowboat`, the rafts with the
 //! seated crews of the lifeboat crew files) and men in the water
 //! (`Dummy_Survivor`/`Survivor2`) in the mod packs only. A model that does not load is not
-//! drawn (logged once).
+//! drawn (logged once). The men in the water come with the debris: [`DebrisMen`] (drawn by
+//! the world beside the debris pieces that put them out).
 
 use std::f64::consts::FRAC_PI_2;
 
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3, Mat4, Quat, Vec3};
+use opensh_app::sinking::{DebrisSwimmer, debris_swimmers};
 use opensh_assets::{AssetCache, Model, ModelBuilder};
 use opensh_campaign::{Campaign, CampaignTime};
 use opensh_render::import::SceneImporter;
-use opensh_render::{DrawInstance, Renderer, UploadedScene};
+use opensh_render::{DrawInstance, Renderer, SceneDesc, UploadedScene};
 use opensh_sim::hazards::{self, HazardView, Ordnance, SurvivorKind};
 use opensh_sim::{Side, SimState};
 use opensh_vfs::Vfs;
@@ -118,6 +120,56 @@ pub struct HazardModels {
     swimmers: Vec<Piece>,
 }
 
+/// How far up a man in the water's model goes so that its middle is at [`SWIMMER_FLOAT`].
+fn swimmer_lift(m: &Model) -> f32 {
+    m.bounds()
+        .map_or(0.0, |(lo, hi)| SWIMMER_FLOAT - 0.5 * (lo.y + hi.y))
+}
+
+/// The men in the water the debris pieces put out where they land
+/// (`opensh_app::sinking::debris_swimmers`, `documentation/simulation/hazards.md`,
+/// "Hazards and aftermath"): per debris kind, and the men's models ([`SWIMMER_NODES`]
+/// order) as scenes with their lifts. Empty in stock (no piece puts out anyone).
+#[derive(Debug, Default)]
+pub struct DebrisMen {
+    /// Per debris kind (the debris models' order).
+    pub per_kind: Vec<Vec<DebrisSwimmer>>,
+    /// Each man's model and lift (`None`: it did not load).
+    pub models: Vec<Option<(SceneDesc, f32)>>,
+}
+
+impl DebrisMen {
+    /// Reads the links and, when any piece puts out a man, builds the men's models.
+    pub fn load(vfs: &Vfs, cache: &mut AssetCache) -> Self {
+        let per_kind = debris_swimmers(vfs, cache, &SWIMMER_NODES);
+        if per_kind.iter().all(Vec::is_empty) {
+            return Self::default();
+        }
+        let models = SWIMMER_NODES
+            .iter()
+            .map(
+                |n| match crate::world::weapons::library_model(vfs, cache, n) {
+                    Ok(m) => {
+                        let mut importer = SceneImporter::new();
+                        importer.add_model(&m, Mat4::IDENTITY);
+                        Some((importer.finish(), swimmer_lift(&m)))
+                    }
+                    Err(e) => {
+                        tracing::info!("debris: no {n} model: {e:#}");
+                        None
+                    }
+                },
+            )
+            .collect();
+        Self { per_kind, models }
+    }
+
+    /// Men put out in all.
+    pub fn links(&self) -> usize {
+        self.per_kind.iter().map(Vec::len).sum()
+    }
+}
+
 /// Model `variant` of `v`, else the first.
 fn pick(v: &[Piece], variant: u8) -> Option<&Piece> {
     v.get(usize::from(variant)).or_else(|| v.first())
@@ -171,11 +223,7 @@ impl HazardModels {
         let lib =
             |cache: &mut AssetCache, n: &str| crate::world::weapons::library_model(vfs, cache, n);
         let zero = |_: &Model| 0.0;
-        // A man in the water: the middle of his model at `SWIMMER_FLOAT`.
-        let swim = |m: &Model| {
-            m.bounds()
-                .map_or(0.0, |(lo, hi)| SWIMMER_FLOAT - 0.5 * (lo.y + hi.y))
-        };
+        let swim = swimmer_lift;
         let (mine_file, net_file) = (hazards::MINE_MODEL.0, hazards::NET_MODEL.0);
         let boat_file = hazards::LIFEBOAT_MODEL.0;
         self.mine = piece(

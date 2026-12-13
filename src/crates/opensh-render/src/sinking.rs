@@ -225,6 +225,8 @@ pub struct DebrisPiece {
     /// Model → render frame: afloat at mean sea level (add the wave height at its x, z),
     /// in flight above it.
     pub transform: Mat4,
+    /// Seconds it has been in the water (0 while in flight).
+    pub afloat: f32,
 }
 
 /// Gravity on thrown debris (m/s²).
@@ -518,6 +520,7 @@ impl ShipVisual<'_> {
                     Quat::from_rotation_y(yaw) * tumble * tilt,
                     pos,
                 ),
+                afloat,
             });
         }
         out

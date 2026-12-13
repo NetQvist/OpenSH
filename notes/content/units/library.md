@@ -96,7 +96,17 @@ the sets that have them:
   (`LB_Mover1`) 540 m over 7200 s; OAE's has no mover.
 - Men in the water (`Dummy_Survivor`, `Dummy_Survivor2`) are created by the packs'
   `debris.dat` pieces when they land in the water (`Over_Water_NN` nodes'
-  `WaterInteraction`, `Depth` 0.1), not by the lifeboat groups.
+  `WaterInteraction`, `Depth` 0.07–0.145, `CreateObject` an id of the lifeboat library),
+  not by the lifeboat groups (read 2026-12-13). The links to a man: `debris_box_large03`
+  `Over_Water_02` → `Dummy_Survivor2` (node at −0.18, 0.15, 1.8 original units from the
+  root), `debris_box_small01` `Over_Water_03` → `Dummy_Survivor` (1.09, 0.15, 3.0),
+  `debris_box_small02` `Over_Water_03` → `Dummy_Survivor` (−1.05, 0.15, −2.08), and in OAE
+  `debris_box_small05` `Over_Water_02` → `Dummy_Survivor2` (0.09, 0.15, 0); GWX's
+  `small05` link names an id no node has (many GWX links end in `…999` and resolve to
+  nothing: read as disabled). Other `Over_Water` links create rafts (`Over_Water_01_LB` →
+  `Dmy_Raft01`/`02`), crates, barrels, the life belt and the rowing boat; OAE adds a second
+  `WaterInteraction` per node creating `&debris_water_explosion` (`particles.dat`). Stock
+  has no lifeboat library, so its pieces put out nobody.
 - The lifeboat sound: `LifeBoat&Debris.dsd` links `Particles.P33_#LifeBoat1` (a looping 3D
   sound, `LifeBoatM.wav`, volume 95, radii 5 / 30 m; `CameraInterior` 0, under water 0.95).
 

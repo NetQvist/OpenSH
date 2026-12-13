@@ -326,6 +326,22 @@ impl Scene {
         Ok(scene)
     }
 
+    /// Reads only the names of a container file (a scene with [`Scene::names`] filled and
+    /// nothing else): for looking up the node names of a model file without its geometry.
+    pub fn parse_names(data: &[u8]) -> Result<Scene, FormatError> {
+        let container = Container::parse(data)?;
+        let mut scene = Scene {
+            variant: container.variant,
+            ..Scene::default()
+        };
+        for rec in container.records.iter().filter(|r| r.kind == kind::NAME) {
+            let mut r = Reader::new(rec.payload, rec.payload_offset());
+            let id = ObjectId(r.u64()?);
+            scene.names.insert(id, r.last_string());
+        }
+        Ok(scene)
+    }
+
     /// Parses one record into the scene.
     fn parse_record(
         &mut self,
@@ -940,6 +956,12 @@ mod tests {
         assert_eq!(s.controllers[0].data[0].body, [7, 7]);
         assert_eq!(s.camera.unwrap()[0], 1.0);
         assert_eq!(s.warnings.len(), 1); // the unknown type 999
+
+        // The names alone, the same as the whole parse's.
+        let names = Scene::parse_names(&file).unwrap();
+        assert_eq!(names.names, s.names);
+        assert!(names.nodes.is_empty() && names.meshes.is_empty());
+        assert_eq!(names.name(ObjectId(0x30)), Some("Hull"));
     }
 
     #[test]

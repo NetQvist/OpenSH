@@ -6,7 +6,9 @@
 //!   skips; [`load_halves`] builds them from the unit's file with the model's materials, and
 //!   [`break_z`] says where they meet.
 //! - **Debris**: the debris library's roots (`data/Library/debris.dat`), one kind each
-//!   ([`debris_models`]).
+//!   ([`debris_models`]), and the men in the water each kind puts out where it lands
+//!   ([`debris_swimmers`]: the packs' `Over_Water_NN` nodes create a man of the lifeboat
+//!   library; stock's pieces create none).
 //! - **Sprites**: the particle library's smoke, flame and bubble generators name their
 //!   materials (`data/Library/particles.dat` → `Materials.dat`); their textures replace the
 //!   renderer's procedural sprites when the data set has them ([`data_sprites`],
@@ -14,7 +16,7 @@
 
 use std::sync::Arc;
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use opensh_assets::model::build_mesh;
 use opensh_assets::{AssetCache, Model, Part, TextureAsset, UnitOptions, load_unit};
 use opensh_formats::container::ObjectId;
@@ -26,6 +28,9 @@ use opensh_vfs::Vfs;
 
 /// The debris library.
 pub const DEBRIS_LIBRARY: &str = "data/Library/debris.dat";
+/// The lifeboat-and-debris library (OAE and GWX) whose men in the water the debris pieces
+/// create.
+pub const LIFEBOAT_LIBRARY: &str = "data/Library/LifeBoat&Debris.dat";
 /// The particle library.
 pub const PARTICLE_LIBRARY: &str = "data/Library/particles.dat";
 /// The library's material file.
@@ -133,43 +138,136 @@ fn material_slot(scene: &Scene, model: &Model, id: ObjectId) -> usize {
         .unwrap_or(0)
 }
 
+/// The debris library assembled, with the root of each debris kind (the roots that draw
+/// something, in node order): the kinds of [`debris_models`] and [`debris_swimmers`].
+fn debris_library(vfs: &Vfs, cache: &mut AssetCache) -> Option<(Model, Vec<usize>)> {
+    if !vfs.exists(DEBRIS_LIBRARY) {
+        return None;
+    }
+    let model = load_unit(vfs, cache, DEBRIS_LIBRARY, &UnitOptions::default()).ok()?;
+    let kinds = (0..model.nodes.len())
+        .filter(|&n| model.nodes[n].parent.is_none())
+        .filter(|&root| model.parts.iter().any(|p| root_of(&model, p.node) == root))
+        .collect();
+    Some((model, kinds))
+}
+
+fn root_of(model: &Model, mut n: usize) -> usize {
+    while let Some(p) = model.nodes[n].parent {
+        n = p;
+    }
+    n
+}
+
 /// The debris library's roots as separate models (parts relative to their root); empty
 /// when the data set has no debris library.
 pub fn debris_models(vfs: &Vfs, cache: &mut AssetCache) -> Vec<Model> {
-    if !vfs.exists(DEBRIS_LIBRARY) {
-        return Vec::new();
-    }
-    let Ok(model) = load_unit(vfs, cache, DEBRIS_LIBRARY, &UnitOptions::default()) else {
+    let Some((model, kinds)) = debris_library(vfs, cache) else {
         return Vec::new();
     };
     let world = node_transforms(&model);
-    let root_of = |mut n: usize| {
-        while let Some(p) = model.nodes[n].parent {
-            n = p;
-        }
-        n
-    };
-    let roots: Vec<usize> = (0..model.nodes.len())
-        .filter(|&n| model.nodes[n].parent.is_none())
-        .collect();
-    roots
+    kinds
         .into_iter()
-        .filter_map(|root| {
+        .map(|root| {
             let inv = world[root].inverse();
             let parts: Vec<Part> = model
                 .parts
                 .iter()
-                .filter(|p| root_of(p.node) == root)
+                .filter(|p| root_of(&model, p.node) == root)
                 .map(|p| Part {
                     transform: inv * p.transform,
                     ..p.clone()
                 })
                 .collect();
-            (!parts.is_empty()).then(|| Model {
+            Model {
                 parts,
                 materials: model.materials.clone(),
                 ..Model::default()
-            })
+            }
+        })
+        .collect()
+}
+
+/// A man in the water that a debris piece puts out where it lands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DebrisSwimmer {
+    /// Where, in the piece's model space (engine metres; the `Over_Water_NN` node).
+    pub offset: Vec3,
+    /// Which man: the index of his library node in the caller's `swimmer_nodes`.
+    pub variant: u8,
+}
+
+/// The men in the water of each debris kind (the kinds of [`debris_models`], in order): an
+/// `Over_Water…` node under the kind's root whose `WaterInteraction` creates one of
+/// `swimmer_nodes` of the lifeboat library (`notes/content/units/library.md`, "Hazard
+/// models"). A link to an id no library node has (GWX's disabled ones) puts out nobody.
+/// Empty lists without the libraries (stock).
+pub fn debris_swimmers(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    swimmer_nodes: &[&str],
+) -> Vec<Vec<DebrisSwimmer>> {
+    let Some((model, kinds)) = debris_library(vfs, cache) else {
+        return Vec::new();
+    };
+    let (Ok(debris), Ok(lifeboats)) = (
+        cache.scene(vfs, DEBRIS_LIBRARY),
+        cache.scene(vfs, LIFEBOAT_LIBRARY),
+    ) else {
+        return vec![Vec::new(); kinds.len()];
+    };
+    // The man each `Over_Water` node creates, by node name under each root name.
+    let mut links: Vec<(String, String, u8)> = Vec::new();
+    for c in debris
+        .controllers
+        .iter()
+        .filter(|c| c.class == "WaterInteraction")
+    {
+        let Some(node) = debris.node(c.target) else {
+            continue;
+        };
+        let name = debris.name(node.id).unwrap_or("").trim();
+        if !name.to_ascii_lowercase().starts_with("over_water") {
+            continue;
+        }
+        let created = controllers::decode(c)
+            .ok()
+            .and_then(|b| b.tree()?.get("CreateObject")?.as_id())
+            .and_then(|id| lifeboats.name(id));
+        let Some(variant) = created.and_then(|n| {
+            swimmer_nodes
+                .iter()
+                .position(|s| s.eq_ignore_ascii_case(n.trim()))
+        }) else {
+            continue;
+        };
+        let mut root = node;
+        while let Some(p) = debris.node(root.parent) {
+            root = p;
+        }
+        let root = debris.name(root.id).unwrap_or("").trim().to_string();
+        links.push((root, name.to_string(), variant as u8));
+    }
+    let world = node_transforms(&model);
+    kinds
+        .iter()
+        .map(|&root| {
+            let root_name = model.nodes[root].name.trim();
+            let inv = world[root].inverse();
+            links
+                .iter()
+                .filter(|(r, _, _)| r.eq_ignore_ascii_case(root_name))
+                .filter_map(|(_, node, variant)| {
+                    let n = (0..model.nodes.len()).find(|&n| {
+                        root_of(&model, n) == root
+                            && model.nodes[n].name.trim().eq_ignore_ascii_case(node)
+                    })?;
+                    Some(DebrisSwimmer {
+                        offset: (inv * world[n]).w_axis.truncate(),
+                        variant: *variant,
+                    })
+                })
+                .collect()
         })
         .collect()
 }

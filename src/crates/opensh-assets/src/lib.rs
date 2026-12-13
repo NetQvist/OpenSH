@@ -6,6 +6,7 @@
 //! equipment ([`unit`]), submarine interiors ([`interior`]), crew figures ([`crew`]), control surfaces and their hinges ([`surfaces`]), and keyframe animation clips and poses ([`anim`]). Output types are engine-neutral; the renderer consumes them through
 //! its own scene description.
 
+pub mod aerials;
 pub mod anim;
 pub mod crew;
 pub mod doors;

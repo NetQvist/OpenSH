@@ -16,6 +16,8 @@ current**: add a row when a shared building block appears, change it when one mo
 |------|-----|-------|
 | Bounds-checked little-endian reading, `FormatError` | `reader::Reader` (crate-private), `FormatError` | `opensh-formats` |
 | cp1252 text (every data text file; never `from_utf8_lossy` or a byte-to-`char` map) | `text::decode_cp1252` | `opensh-formats` |
+| Searching raw file bytes for a name (class names, set names; never a hand-rolled `windows()` scan) | `search::{find, contains, contains_ignore_case}` | `opensh-formats` |
+| A scene file's node names only (no meshes, materials or controllers), for name lookups | `scene::Scene::parse_names` | `opensh-formats` |
 | INI dialect, value parsing (`parse_bool/f64/i64`, `parse_f64_comma` for a decimal comma, `split_list`) | `ini` | `opensh-formats` |
 | A section's value before any `;`, as a number, integer/float with a default, owned text | `ini::Section::{value, num, int_or, float_or, text}` | `opensh-formats` |
 | Images | `tga::decode` → RGBA8 top-left | `opensh-formats` |
@@ -86,6 +88,8 @@ current**: add a row when a shared building block appears, change it when one mo
 | The data's cloud textures for the renderer | `clouds::apply` | `opensh-app` |
 | Keyframe clips, poses, binding to model nodes | `anim::{Clip, ClipBinding, Pose}`, `AssetCache::clips` | `opensh-assets` |
 | Part → instance map for moving parts | `import::ModelInstances` | `opensh-render` |
+| A sinking ship's data: hull halves, the debris library's kinds and the men in the water each kind puts out, the particle sprites | `sinking::{load_halves, break_z, debris_models, debris_swimmers, data_sprites}` | `opensh-app` |
+| A model's turning radar aerials (a revolving tower set's aerial on the beam, a ship's radar keyframe loop) | `aerials::{radar_aerials, Aerial, AerialDrive}`; turning them in the game `world::aerials::AerialRig` | `opensh-assets`, `opensh` |
 | A model's rudders and diving planes with their hinges (from the `.sim` lists, else node names) | `surfaces::{control_surfaces, surface_names, ControlSurface}`; turning them in the game `world::surfaces::SurfaceRig` | `opensh-assets`, `opensh` |
 | Keyframe tracks on scene nodes (no `AnimationObject`); a boat's torpedo-tube doors, mouths and axes; the torpedo launch's bubbles | `anim::node_tracks_from_scene`; `doors::{tube_doors, torpedo_system, TubeDoor}`; posing in the game `world::doors::DoorRig`, `World::tube_mouth`; `opensh_render::launch`, the game's `launch` | `opensh-assets`, `opensh`, `opensh-render` |
 | Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |

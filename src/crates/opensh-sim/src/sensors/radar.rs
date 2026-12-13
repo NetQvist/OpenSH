@@ -250,6 +250,14 @@ impl RadarState {
         self.rows.get(id.index())?.set.as_deref()
     }
 
+    /// Where a unit's turning aerial points (relative bearing, radians clockwise from the
+    /// bow): the beam of a set whose data turns it (`Revolving`); it stands where it
+    /// stopped while the set is off. `None` without a revolving set.
+    pub fn aerial(&self, id: UnitId) -> Option<f64> {
+        let r = self.rows.get(id.index())?;
+        r.set.as_ref().filter(|s| s.revolving).map(|_| r.beam)
+    }
+
     /// Switched on.
     pub fn is_on(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| r.on)
@@ -791,6 +799,23 @@ mod tests {
             ..ElectronicSet::stock_gema()
         };
         assert!((beam_at(&round, 0.25) - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_a_revolving_set_has_a_turning_aerial() {
+        let mut r = RadarState::default();
+        r.rows.resize(2, Row::default());
+        r.set_radar(UnitId(0), Some(ElectronicSet::stock_gema()));
+        let rotating = ElectronicSet {
+            revolving: true,
+            ..ElectronicSet::stock_gema()
+        };
+        r.set_radar(UnitId(1), Some(rotating));
+        r.rows[1].beam = 1.25;
+        assert_eq!(r.aerial(UnitId(0)), None);
+        // It stands where the beam is, on or off.
+        assert_eq!(r.aerial(UnitId(1)), Some(1.25));
+        assert_eq!(r.aerial(UnitId(2)), None);
     }
 
     #[test]

@@ -26,7 +26,6 @@ use std::sync::Arc;
 use opensh_formats::controllers::Value;
 use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::scene::Scene;
-use opensh_formats::text::decode_cp1252;
 use opensh_vfs::Vfs;
 
 use crate::asw::DepthChargeParams;
@@ -349,7 +348,7 @@ impl AirLibrary {
             let Ok(bytes) = vfs.read(&e.path) else {
                 continue;
             };
-            if !decode_cp1252(&bytes).contains("amun_Bomb") {
+            if !opensh_formats::search::contains(&bytes, b"amun_Bomb") {
                 continue;
             }
             let Ok(sim) = Scene::parse(&bytes) else {
@@ -359,7 +358,7 @@ impl AirLibrary {
                 .path
                 .rsplit_once('.')
                 .and_then(|(s, _)| vfs.read(&format!("{s}.dat")).ok())
-                .and_then(|b| Scene::parse(&b).ok());
+                .and_then(|b| Scene::parse_names(&b).ok());
             for c in sim.controllers.iter().filter(|c| c.class == "amun_Bomb") {
                 let Some(t) = tree(c) else { continue };
                 let Some(name) = dat.as_ref().unwrap_or(&sim).name(c.target) else {

@@ -322,7 +322,7 @@ fn real_hazards_a_sinking_puts_out_lifeboats() {
         );
         assert!(sunk, "{label}: the merchant did not sink");
         if state.hazards.config.survivors {
-            assert!(launched && survivors >= 2, "{label}");
+            assert!(launched && survivors == boats, "{label}: lifeboats only");
             assert_eq!(
                 boats as u32,
                 state

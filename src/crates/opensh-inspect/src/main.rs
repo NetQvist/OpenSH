@@ -50,6 +50,9 @@ enum Command {
         /// Also list materials and controllers.
         #[arg(long)]
         full: bool,
+        /// With `--full`: also print each controller's decoded property tree.
+        #[arg(long)]
+        values: bool,
     },
     /// Show a TGA header and check that it decodes.
     Tga {
@@ -102,7 +105,7 @@ fn main() -> Result<()> {
         Command::Files { ext, dir } => files(&vfs, ext.as_deref(), dir.as_deref()),
         Command::Ini { path } => ini(&vfs, &path),
         Command::Records { path } => records(&vfs, &path),
-        Command::Scene { path, full } => scene(&vfs, &path, full),
+        Command::Scene { path, full, values } => scene(&vfs, &path, full, values),
         Command::Tga { path, png } => tga_info(&vfs, &path, png.as_deref()),
         Command::Crop { .. } => unreachable!("handled before the data root"),
     }
@@ -157,7 +160,7 @@ fn records(vfs: &Vfs, path: &str) -> Result<()> {
     Ok(())
 }
 
-fn scene(vfs: &Vfs, path: &str, full: bool) -> Result<()> {
+fn scene(vfs: &Vfs, path: &str, full: bool, values: bool) -> Result<()> {
     let data = vfs.read(path)?;
     let s = Scene::parse(&data)?;
     let faces: usize = s.meshes.iter().map(|m| m.faces.len()).sum();
@@ -217,12 +220,53 @@ fn scene(vfs: &Vfs, path: &str, full: bool) -> Result<()> {
                 s.name(c.target).unwrap_or(""),
                 c.data.len()
             );
+            if values {
+                print_body(c);
+            }
         }
     }
     for w in &s.warnings {
         println!("warning: offset {}: {}", w.offset, w.message);
     }
     Ok(())
+}
+
+/// A controller's decoded body: a property tree's values, a track's keys (first and last).
+fn print_body(c: &opensh_formats::scene::Controller) {
+    use opensh_formats::controllers::{ControllerBody, TrackKeys};
+    match opensh_formats::controllers::decode(c) {
+        Ok(ControllerBody::Tree(tree)) => {
+            for p in &tree.properties {
+                println!("      {} = {:?}", p.name, p.value);
+            }
+        }
+        Ok(ControllerBody::Track(t)) => {
+            let ends = |n: usize, first: String, last: String| {
+                println!("      {n} keys: {first} .. {last}");
+            };
+            match &t.keys {
+                TrackKeys::Position(k) if !k.is_empty() => ends(
+                    k.len(),
+                    format!("{:?}", k[0]),
+                    format!("{:?}", k[k.len() - 1]),
+                ),
+                TrackKeys::Rotation(k) if !k.is_empty() => ends(
+                    k.len(),
+                    format!("{:?}", k[0]),
+                    format!("{:?}", k[k.len() - 1]),
+                ),
+                TrackKeys::Scalar(k) if !k.is_empty() => ends(
+                    k.len(),
+                    format!("{:?}", k[0]),
+                    format!("{:?}", k[k.len() - 1]),
+                ),
+                TrackKeys::Transform(_) => println!("      transform track"),
+                _ => println!("      empty or morph track"),
+            }
+        }
+        Ok(_) => {}
+        Err(e) => println!("      undecoded: {e}"),
+    }
 }
 
 fn print_node(s: &Scene, id: ObjectId, depth: usize) {

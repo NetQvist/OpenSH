@@ -6,10 +6,12 @@
 //!
 //! A ship that sank (not alive, not taken out of the scenario) puts out the lifeboats its
 //! `.val` names (*data*, [`super::data`]: 2 to 10 by the ship's lifeboat group; a ship
-//! without one launches none) and [`swimmers`] men by its length (*guess*) beside its
-//! hull. A lifeboat drifts away from the wreck at its raft's mover speed for the mover's
-//! track time (*data*: OAE and GWX 325 m in 2 h; GWX's second raft 540 m), then is gone;
-//! a man in the water floats where he is for [`SWIMMER_LIFE`] (*guess*).
+//! without one launches none) beside its hull. A lifeboat drifts away from the wreck at its
+//! raft's mover speed for the mover's track time (*data*: OAE and GWX 325 m in 2 h; GWX's
+//! second raft 540 m), then is gone. The men in the water are not the simulation's: in the
+//! packs' data the debris pieces put them out where they land, so the game draws them with
+//! the debris (`opensh_app::sinking::debris_swimmers`). [`SurvivorKind::Swimmer`] stays for
+//! saves that hold men from before.
 
 use glam::DVec3;
 
@@ -20,7 +22,8 @@ use crate::time::{DT, TICKS_PER_SECOND, Tick};
 /// A lifeboat stays this long after the sinking when its raft has no mover track (s).
 /// *Guess*; the data's rafts run 7200 s.
 pub const LIFEBOAT_LIFE: f64 = 7200.0;
-/// A man in the water stays this long (s). *Guess* (the data's men have no track).
+/// A man in the water of an older save stays this long (s). *Guess* (the data's men have
+/// no track).
 pub const SWIMMER_LIFE: f64 = 1200.0;
 /// Lifeboat models: two rafts and the rowing boat (variants 0 to 2); men in the water have
 /// two (variants 0 and 1).
@@ -28,18 +31,13 @@ pub const LIFEBOAT_MODELS: u8 = 3;
 /// Survivors kept at most (the oldest go first).
 pub const MAX_SURVIVORS: usize = 96;
 
-/// Men in the water of a ship of `length` metres: one per 20 m, 2 to 8. *Guess.*
-pub fn swimmers(length: f64) -> u32 {
-    (length / 20.0).round().clamp(2.0, 8.0) as u32
-}
-
 /// A lifeboat or a man in the water.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SurvivorKind {
     /// A lifeboat with its crew.
     #[default]
     Lifeboat,
-    /// A man in the water.
+    /// A man in the water (older saves only: the game draws them with the debris).
     Swimmer,
 }
 
@@ -147,51 +145,31 @@ fn launch(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let fwd = body.forward();
     let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
     let boats = state.hazards.config.lifeboats_of(&state.class_of(id).model);
-    let men = swimmers(length);
     let drift = state.hazards.config.raft_drift;
     let seed = state.seed;
     let tick = state.tick;
     let r =
         |salt: u64| crate::rng::unit_random(seed ^ crate::rng::seed_key::SURVIVORS, tick, id, salt);
     let mut k = 0u64;
-    let mut index = 0u8;
-    for (kind, n) in [
-        (SurvivorKind::Lifeboat, boats),
-        (SurvivorKind::Swimmer, men),
-    ] {
-        for i in 0..n {
-            k += 4;
-            // Alternate sides, spread along the hull, a few metres off it.
-            let side = if (i + u32::from(kind == SurvivorKind::Swimmer)) % 2 == 0 {
-                1.0
-            } else {
-                -1.0
-            };
-            let along = (r(k) - 0.5) * length.max(10.0) * 0.8;
-            let off = beam / 2.0 + 5.0 + 15.0 * r(k + 1);
-            let position = centre + fwd * along + right * (side * off);
-            let away = (right * side + fwd * (r(k + 2) - 0.5) * 0.6).normalize_or_zero();
-            let models = match kind {
-                SurvivorKind::Lifeboat => LIFEBOAT_MODELS,
-                SurvivorKind::Swimmer => 2,
-            };
-            let variant = ((r(k + 3) * f64::from(models)) as u8).min(models - 1);
-            let push = match kind {
-                SurvivorKind::Lifeboat => away * drift[usize::from(variant)].speed(),
-                SurvivorKind::Swimmer => DVec3::ZERO,
-            };
-            state.hazards.survivors.push(Survivor {
-                kind,
-                ship: id,
-                position,
-                heading: away.x.atan2(-away.z),
-                push,
-                since: tick,
-                variant,
-                index,
-            });
-            index = index.wrapping_add(1);
-        }
+    for i in 0..boats {
+        k += 4;
+        // Alternate sides, spread along the hull, a few metres off it.
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let along = (r(k) - 0.5) * length.max(10.0) * 0.8;
+        let off = beam / 2.0 + 5.0 + 15.0 * r(k + 1);
+        let position = centre + fwd * along + right * (side * off);
+        let away = (right * side + fwd * (r(k + 2) - 0.5) * 0.6).normalize_or_zero();
+        let variant = ((r(k + 3) * f64::from(LIFEBOAT_MODELS)) as u8).min(LIFEBOAT_MODELS - 1);
+        state.hazards.survivors.push(Survivor {
+            kind: SurvivorKind::Lifeboat,
+            ship: id,
+            position,
+            heading: away.x.atan2(-away.z),
+            push: away * drift[usize::from(variant)].speed(),
+            since: tick,
+            variant,
+            index: i as u8,
+        });
     }
     let excess = state.hazards.survivors.len().saturating_sub(MAX_SURVIVORS);
     state.hazards.survivors.drain(..excess);
@@ -202,7 +180,6 @@ fn launch(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             ship: id,
             position: centre,
             lifeboats: boats,
-            swimmers: men,
             seen,
         },
     });
