@@ -4,36 +4,12 @@
 //! with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set (relative to `src/`).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glam::{Mat4, Quat};
 use opensh_assets::anim::binding_key;
 use opensh_assets::{AssetCache, Pose, UnitOptions, frame, load_unit};
-use opensh_vfs::Vfs;
-
-/// The data sets whose variable is set (relative roots resolve against `src/`).
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (name, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("OAE", "OPENSH_DATA_OAE"),
-        ("GWX", "OPENSH_DATA_GWX"),
-    ] {
-        let Some(root) = std::env::var_os(var) else {
-            eprintln!("{name}: skipped, set {var}");
-            continue;
-        };
-        let mut root = PathBuf::from(root);
-        if root.is_relative() {
-            root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(root);
-        }
-        out.push((name, Vfs::new([root]).expect("data root readable")));
-    }
-    out
-}
+use opensh_testkit::{data_sets, par_sets};
 
 fn finite(m: Mat4) -> bool {
     m.to_cols_array().iter().all(|v| v.is_finite())
@@ -62,7 +38,7 @@ struct Counts {
 #[test]
 #[ignore]
 fn real_anim_all_clips() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let t0 = Instant::now();
         let mut cache = AssetCache::new();
         let mut c = Counts::default();
@@ -74,7 +50,7 @@ fn real_anim_all_clips() {
             .map(|e| e.path.clone())
             .collect();
         for path in paths {
-            let clips = match cache.clips(&vfs, &path) {
+            let clips = match cache.clips(vfs, &path) {
                 Ok(clips) => clips,
                 Err(e) => {
                     failures.push(format!("{path}: {e}"));
@@ -85,7 +61,7 @@ fn real_anim_all_clips() {
                 continue;
             }
             c.files += 1;
-            let scene = cache.scene(&vfs, &path).expect("parsed above");
+            let scene = cache.scene(vfs, &path).expect("parsed above");
             for clip in clips.iter() {
                 c.clips += 1;
                 c.node_tracks += clip.tracks.len();
@@ -173,13 +149,13 @@ fn real_anim_all_clips() {
             assert_eq!(c.late_start, 0, "stock tracks start at time 0");
             assert_eq!(c.rest_matches_node.0, c.rest_matches_node.1);
         }
-    }
+    });
 }
 
 #[test]
 #[ignore]
 fn real_anim_units() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let t0 = Instant::now();
         let mut cache = AssetCache::new();
         // Clip name → (bindings, bound nodes).
@@ -198,7 +174,12 @@ fn real_anim_units() {
             }
         }
         for path in &paths {
-            let Ok(model) = load_unit(&vfs, &mut cache, path, &UnitOptions::default()) else {
+            // Poses only: no textures decoded.
+            let options = UnitOptions {
+                geometry_only: true,
+                ..UnitOptions::default()
+            };
+            let Ok(model) = load_unit(vfs, &mut cache, path, &options) else {
                 continue;
             };
             units += 1;
@@ -237,7 +218,7 @@ fn real_anim_units() {
                     .count();
                 if moved > 0 {
                     moved_at_zero += 1;
-                    println!("  {path}: {} moves {moved} parts at t=0", b.clip.name);
+                    println!("  {set} {path}: {} moves {moved} parts at t=0", b.clip.name);
                 }
             }
         }
@@ -247,10 +228,10 @@ fn real_anim_units() {
             t0.elapsed()
         );
         for (clip, (n, nodes)) in &by_clip {
-            println!("  {clip}: {n} bindings, {nodes} nodes");
+            println!("  {set} {clip}: {n} bindings, {nodes} nodes");
         }
         assert!(units > 0);
-    }
+    });
 }
 
 #[test]

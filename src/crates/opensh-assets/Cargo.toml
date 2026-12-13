@@ -14,5 +14,8 @@ opensh-vfs.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+opensh-testkit.workspace = true
+
 [lints]
 workspace = true

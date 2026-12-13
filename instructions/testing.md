@@ -29,6 +29,30 @@ introduced.
 - One integration-test module per area (see "Layout"); data roots and per-process caches
   come from the dev-dependency `opensh-testkit` (`data_sets()`, `first_set()`,
   `stock_root()`, `shared(key, || load())`), not from a copied `data_sets()` helper.
+- **Keep real-data tests fast** (the owner's priority, 2026-12-13: less time testing).
+  nextest runs every test in a process of its own, so a per-process cache
+  (`shared`, `data_sets()`) only pays under `cargo test`; what shortens a long test is
+  running its independent parts at once and doing no work the assertions do not use:
+  - **Sets in parallel:** `opensh_testkit::par_sets(|set, vfs| { … })` runs the body once
+    per configured data set, each on a thread of its own (results in set order; a panic
+    re-raised with its message). Inside the closure `continue` becomes `return`. Use it
+    for a survey over all three sets (whole-data decodes, every unit, every room).
+  - **Items in parallel:** `opensh_testkit::par_map(&items, |item| …)` maps files,
+    missions or seeds on all cores (results in item order); each call gets its own state
+    (cache, simulation), so collect per-item results and sum them afterwards
+    (`real_seabed_single_missions`, `real_convoy_escorts_by_year`,
+    `real_audio_decode_every_sound_file`). Over `&data_sets()` it gives each set its own
+    `Arc<Vfs>` when a loader needs one.
+  - The sets' lines interleave: print one summary line per set, and put the set's label in
+    every detail line.
+  - **Load only what is checked:** `UnitOptions { geometry_only: true, .. }` when the test
+    looks at nodes, turrets, animations or bounds, not at textures (decoding a unit's
+    textures is most of its load time).
+  - **Simulated time:** stop as soon as the asserted event is seen, with the old duration
+    as the upper bound (`run_until`-style loops); budget the rest with the tick cost below.
+  - A test still over about 30 s is slow (above); a very long one also gets a `priority`
+    in `src/.config/nextest.toml` so that it starts first instead of running alone at the
+    end of a run.
 - Real-data and stress tests run in `--release` and print timings for their group, so
   regressions are visible; record notable numbers (e.g. "all stock scenes parse in N s") in
   `documentation/` when a milestone is reached.
@@ -122,10 +146,14 @@ environment variable: a stray `src/crates/tools/` folder once matched the worksp
   incremental). With the build settings of `documentation/building.md` ("Build speed"), all
   test binaries build in about 1.5 min from cached dependencies; a rebuild after a one-line
   change takes 5–7 s (dev) or 6–10 s (`realtest`), most of it our crates' own compile time.
-- **Running** all 168 ignored tests: 4474 s of test time, 33.5 min wall with nextest at
-  4 threads. One test was 31 % of it (a 30-minute convoy simulation × 20 seeds × 3 sets);
-  the 18 tests over 30 s took 79 %. `real-fast` (the other 137) ran in 3.7 min wall
-  (191 s of tests); `area tdc --sets stock` in 41 s including the build check.
+- **Running** (2026-12-13, `realtest`, three sets, the settings of `src/.config/nextest.toml`:
+  10 real-data tests at once, longest first, stress tests beside at most one other):
+  `real-fast` 64 s wall (was 187 s), all 226 ignored tests (`real-full`) 355 s (was
+  545 s). The full run's wall time is its longest test, the 30-minute tanker-fire
+  simulation × 20 seeds × 3 sets (`real_fire_tanker_torpedoed_in_a_convoy`, 355 s,
+  sequential); the other slow tests are opensh-sim simulations over every mission, unit
+  or seed, still one after another (candidates for `par_sets` / `par_map`). Per-test
+  times: `src/target/nextest/<profile>/junit.xml`.
 - The simulation step on a 41-unit mission costs about 0.5 ms per tick (physics' wave
   sampling of the hulls 57 %, visual sensors' all-pairs pass 35 %), i.e. 30 simulated
   minutes ≈ 19 s. Budget a test's simulated time with that; long soaks are `_slow_`.

@@ -8,7 +8,6 @@
 //! with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set (relative to `src/`).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use opensh_assets::crew::{
     self, BoatState, CrewCues, CrewKit, CrewOrder, FaceState, Gear, MouthPose, Station, face, lips,
@@ -16,30 +15,8 @@ use opensh_assets::crew::{
 use opensh_assets::interior::{self, Interior};
 use opensh_assets::{AssetCache, Model, Pose, UnitOptions, load_unit};
 use opensh_formats::ini::{Comments, Ini};
+use opensh_testkit::par_sets;
 use opensh_vfs::Vfs;
-
-/// The data sets whose variable is set (relative roots resolve against `src/`).
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (name, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("OAE", "OPENSH_DATA_OAE"),
-        ("GWX", "OPENSH_DATA_GWX"),
-    ] {
-        let Some(root) = std::env::var_os(var) else {
-            eprintln!("{name}: skipped, set {var}");
-            continue;
-        };
-        let mut root = PathBuf::from(root);
-        if root.is_relative() {
-            root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(root);
-        }
-        out.push((name, Vfs::new([root]).expect("data root readable")));
-    }
-    out
-}
 
 /// The playable boats' unit models: submarine folders whose `.cfg` says
 /// `HumanPlayable=YES`.
@@ -70,10 +47,10 @@ fn playable_boats(vfs: &Vfs) -> Vec<String> {
 #[test]
 #[ignore]
 fn real_crew_rosters_assemble() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let mut cache = AssetCache::new();
         let mut kit = CrewKit::new();
-        let parts = kit.parts(&vfs).clone();
+        let parts = kit.parts(vfs).clone();
         println!(
             "{set}: bodies {}, heads {}/{}, helmets {:?}, headset {}",
             parts.bodies.len(),
@@ -90,7 +67,7 @@ fn real_crew_rosters_assemble() {
         let mut looks = std::collections::BTreeSet::new();
         for label in ["II", "VII", "IX", "XXI"] {
             for tier in 1..=3 {
-                let roster = crew::read_roster(&vfs, &crew::roster_path(label, tier));
+                let roster = crew::read_roster(vfs, &crew::roster_path(label, tier));
                 assert!(!roster.is_empty(), "{set}: {label} {tier} has no crew");
                 men += roster.len();
                 looks.extend(roster.iter().map(|m| m.look));
@@ -98,7 +75,7 @@ fn real_crew_rosters_assemble() {
         }
         for look in &looks {
             let f = kit
-                .figure(&vfs, &mut cache, *look, Gear::default())
+                .figure(vfs, &mut cache, *look, Gear::default())
                 .unwrap_or_else(|e| panic!("{set}: {look:?}: {e}"));
             let m = &f.model;
             assert!(f.body.is_some(), "{set}: {look:?} has no body");
@@ -120,16 +97,16 @@ fn real_crew_rosters_assemble() {
                 }
             }
             assert!(
-                parts.skin(&vfs, look).is_some(),
+                parts.skin(vfs, look).is_some(),
                 "{set}: no skin for {look:?}"
             );
         }
         // Gear: headset and binoculars mount.
         let look = *looks.iter().next().unwrap();
-        let bare = kit.figure(&vfs, &mut cache, look, Gear::default()).unwrap();
+        let bare = kit.figure(vfs, &mut cache, look, Gear::default()).unwrap();
         let binoculars = kit
             .figure(
-                &vfs,
+                vfs,
                 &mut cache,
                 look,
                 Gear {
@@ -147,7 +124,7 @@ fn real_crew_rosters_assemble() {
         // The headset replaces the cap (part counts differ between the sets).
         let headset = kit
             .figure(
-                &vfs,
+                vfs,
                 &mut cache,
                 look,
                 Gear {
@@ -173,7 +150,7 @@ fn real_crew_rosters_assemble() {
             looks.len(),
             kit.bytes() as f64 / 1e6
         );
-    }
+    });
 }
 
 /// Every submesh of every part names a material of the model (the importer indexes it).
@@ -224,7 +201,7 @@ fn check_sockets(
         };
         let at = pose.world()[s.node].w_axis.truncate();
         println!(
-            "  {what}: {} {:?}{} graph {:?} clip {:?} clips {:?} at {:.2?}",
+            "  {set} {what}: {} {:?}{} graph {:?} clip {:?} clips {:?} at {:.2?}",
             s.name,
             s.station,
             if s.alternate { " (alt)" } else { "" },
@@ -275,23 +252,15 @@ fn check_sockets(
 #[test]
 #[ignore]
 fn real_crew_sockets_have_clips() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let mut cache = AssetCache::new();
         let mut kit = CrewKit::new();
         let mut counts = BTreeMap::new();
-        for boat in interior::boat_types(&vfs) {
-            for room in interior::rooms_of(&vfs, &boat) {
-                let r = Interior::load(&vfs, &mut cache, &boat, room).expect("room loads");
+        for boat in interior::boat_types(vfs) {
+            for room in interior::rooms_of(vfs, &boat) {
+                let r = Interior::load(vfs, &mut cache, &boat, room).expect("room loads");
                 let what = format!("type {boat} {room:?}");
-                check_sockets(
-                    set,
-                    &what,
-                    &vfs,
-                    &mut cache,
-                    &mut kit,
-                    &r.model,
-                    &mut counts,
-                );
+                check_sockets(set, &what, vfs, &mut cache, &mut kit, &r.model, &mut counts);
                 // The camera files' hide lists name crew sockets.
                 for (node, cams) in &r.hidden {
                     let s = r.model.crew_sockets.iter().find(|s| s.node == *node);
@@ -306,9 +275,9 @@ fn real_crew_sockets_have_clips() {
             date: Some(19410601),
             ..UnitOptions::default()
         };
-        for path in playable_boats(&vfs) {
-            let m = load_unit(&vfs, &mut cache, &path, &options).expect("boat loads");
-            check_sockets(set, &path, &vfs, &mut cache, &mut kit, &m, &mut counts);
+        for path in playable_boats(vfs) {
+            let m = load_unit(vfs, &mut cache, &path, &options).expect("boat loads");
+            check_sockets(set, &path, vfs, &mut cache, &mut kit, &m, &mut counts);
         }
         println!(
             "{set}: sockets by station {counts:?}; baked clips and meshes {:.1} MB",
@@ -322,7 +291,7 @@ fn real_crew_sockets_have_clips() {
         ] {
             assert!(counts.contains_key(&format!("{st:?}")), "{set}: no {st:?}");
         }
-    }
+    });
 }
 
 /// The decoded body morphs keep the body's shape: edge lengths of the mesh change by about
@@ -331,7 +300,7 @@ fn real_crew_sockets_have_clips() {
 #[test]
 #[ignore]
 fn real_crew_body_morphs_decode() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let mut cache = AssetCache::new();
         let mut kit = CrewKit::new();
         let mut checked = 0;
@@ -342,7 +311,7 @@ fn real_crew_body_morphs_decode() {
             "UO_cs_bin180",
             "POS_88_vert",
         ] {
-            let Some(c) = kit.clip(&vfs, &mut cache, name) else {
+            let Some(c) = kit.clip(vfs, &mut cache, name) else {
                 panic!("{set}: no clip {name}");
             };
             let rest = c.rest.as_ref().expect("clip has a body");
@@ -359,7 +328,7 @@ fn real_crew_body_morphs_decode() {
             }
             // Edges against the T-posed rest mesh of the body file.
             let scene = cache
-                .scene(&vfs, &kit.parts(&vfs).bodies[0].clone())
+                .scene(vfs, &kit.parts(vfs).bodies[0].clone())
                 .expect("body");
             let mesh = scene.meshes.first().expect("body mesh");
             let posed = c.body(c.bodies.len() / 2).expect("pose");
@@ -387,7 +356,7 @@ fn real_crew_body_morphs_decode() {
             checked += 1;
         }
         assert_eq!(checked, 5);
-    }
+    });
 }
 
 /// The heads follow the morphed bodies: in every interior station of every command room,
@@ -396,16 +365,16 @@ fn real_crew_body_morphs_decode() {
 #[test]
 #[ignore]
 fn real_crew_heads_follow_bodies() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let mut cache = AssetCache::new();
         let mut kit = CrewKit::new();
         let mut checked = 0;
-        for boat in interior::boat_types(&vfs) {
-            let Ok(room) = Interior::load(&vfs, &mut cache, &boat, interior::Room::Command) else {
+        for boat in interior::boat_types(vfs) {
+            let Ok(room) = Interior::load(vfs, &mut cache, &boat, interior::Room::Command) else {
                 continue;
             };
             let mut crew =
-                kit.crew_for(&vfs, &mut cache, &room.model, &[], |s| s.station.interior());
+                kit.crew_for(vfs, &mut cache, &room.model, &[], |s| s.station.interior());
             for t in [0.0, 0.9, 1.9] {
                 crew.update(t, &CrewCues::default(), |_| None);
                 for f in &crew.figures {
@@ -433,7 +402,7 @@ fn real_crew_heads_follow_bodies() {
         }
         assert!(checked > 0, "{set}: no figure checked");
         println!("{set}: {checked} figure poses have their heads on their necks");
-    }
+    });
 }
 
 /// The command-room crews react: an alarm (the boat hunted), a depth-charge shake and an
@@ -442,17 +411,17 @@ fn real_crew_heads_follow_bodies() {
 #[test]
 #[ignore]
 fn real_crew_graphs_react() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let mut cache = AssetCache::new();
         let mut kit = CrewKit::new();
         let mut reacted = BTreeMap::<&str, usize>::new();
         let mut figures = 0;
-        for boat in interior::boat_types(&vfs) {
-            let Ok(room) = Interior::load(&vfs, &mut cache, &boat, interior::Room::Command) else {
+        for boat in interior::boat_types(vfs) {
+            let Ok(room) = Interior::load(vfs, &mut cache, &boat, interior::Room::Command) else {
                 continue;
             };
             let mut crew =
-                kit.crew_for(&vfs, &mut cache, &room.model, &[], |s| s.station.interior());
+                kit.crew_for(vfs, &mut cache, &room.model, &[], |s| s.station.interior());
             figures += crew.figures.len();
             let calm = CrewCues::default();
             let mut t = 0.0;
@@ -538,7 +507,7 @@ fn real_crew_graphs_react() {
         for name in ["alarm", "shake"] {
             assert!(reacted.contains_key(name), "{set}: nobody reacts to {name}");
         }
-    }
+    });
 }
 
 /// Every head's face decodes: four expressions and four speech sets whose frames move the
@@ -547,14 +516,14 @@ fn real_crew_graphs_react() {
 #[test]
 #[ignore]
 fn real_crew_faces_and_lips() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let mut cache = AssetCache::new();
         let mut kit = CrewKit::new();
-        let parts = kit.parts(&vfs).clone();
+        let parts = kit.parts(vfs).clone();
         let mut faces = face::FaceKit::default();
         let mut heads = 0;
         for head in parts.heads.iter().flatten() {
-            let Some(rig) = faces.rig(&vfs, &mut cache, head) else {
+            let Some(rig) = faces.rig(vfs, &mut cache, head) else {
                 panic!("{set}: {head}: no face rig");
             };
             assert_eq!(rig.counts(), (4, 4), "{set}: {head}");
@@ -593,11 +562,11 @@ fn real_crew_faces_and_lips() {
         let mut tables = 0;
         let mut phrases = 0;
         for speech in ["Speech_En", "Speech"] {
-            let Some(folder) = lips::lips_folder(&vfs, speech) else {
+            let Some(folder) = lips::lips_folder(vfs, speech) else {
                 continue;
             };
             for voice in 1..=6 {
-                let t = lips::LipTable::load(&vfs, &lips::table_path(&folder, voice));
+                let t = lips::LipTable::load(vfs, &lips::table_path(&folder, voice));
                 if t.is_empty() {
                     continue;
                 }
@@ -610,5 +579,5 @@ fn real_crew_faces_and_lips() {
             "{set}: {heads} faces decode ({:.1} MB); {tables} lip-sync tables with {phrases} phrases",
             faces.bytes() as f64 / 1e6
         );
-    }
+    });
 }

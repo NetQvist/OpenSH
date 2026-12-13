@@ -27,6 +27,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 winit.workspace = true
 
+[dev-dependencies]
+opensh-testkit.workspace = true
+
 [features]
 # Counting global allocator: live heap bytes by subsystem in the memory reports
 # (`documentation/architecture.md`, "Memory").

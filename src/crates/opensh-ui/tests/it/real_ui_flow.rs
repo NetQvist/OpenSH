@@ -86,7 +86,7 @@ impl Run {
 #[test]
 #[ignore]
 fn real_ui_flow_front_end() {
-    for (label, vfs) in data::data_sets() {
+    data::par_data_sets(|label, vfs| {
         let t = std::time::Instant::now();
         let data = data::front_end_data(&vfs, "en");
         let missions = data.missions.len();
@@ -261,13 +261,13 @@ fn real_ui_flow_front_end() {
             r.step,
             t.elapsed()
         );
-    }
+    });
 }
 
 #[test]
 #[ignore]
 fn real_ui_flow_dump_message() {
-    for (label, vfs) in data::data_sets() {
+    data::par_data_sets(|label, vfs| {
         let ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
         let root = ui.tree.node(ItemId(0x1000_0000)).expect("message box");
         for n in ui.tree.subtree(root) {
@@ -283,5 +283,5 @@ fn real_ui_flow_dump_message() {
                 i.materials.len()
             );
         }
-    }
+    });
 }

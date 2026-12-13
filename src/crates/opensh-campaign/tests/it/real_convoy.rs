@@ -4,7 +4,6 @@
 //! escape over seeds, 1940 against 1943. Run: `OPENSH_DATA=../assets/stock cargo test -p
 //! opensh-campaign --release --test real_convoy -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glam::DVec2;
@@ -17,17 +16,8 @@ use opensh_sim::mission::mis::{MisHeader, MisUnit};
 use opensh_sim::mission::{self, SLICE_PLAYER_CLASS};
 use opensh_sim::physics::KNOT;
 use opensh_sim::{Command, Order, SimEventKind, SimState, UnitId, UnitKind, step};
+use opensh_testkit::{data_sets, par_map};
 use opensh_vfs::Vfs;
-
-fn stock() -> Option<Vfs> {
-    let mut root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
-    Some(Vfs::new([root]).expect("data root readable"))
-}
 
 const NORTH_ATLANTIC: Area = Area::Box {
     west: -45.0,
@@ -257,7 +247,7 @@ fn check_escorts(state: &SimState, escorts: &[UnitId]) {
 #[test]
 #[ignore]
 fn real_convoy_escorts_by_year() {
-    let Some(vfs) = stock() else {
+    let Some((_, vfs)) = data_sets().into_iter().find(|(label, _)| *label == "stock") else {
         eprintln!("skipped: set OPENSH_DATA");
         return;
     };
@@ -276,11 +266,11 @@ fn real_convoy_escorts_by_year() {
             group.name, g.lat, -g.lon, group.course_deg, group.speed_kn
         );
         let started = Instant::now();
-        let mut all = Vec::new();
-        for seed in 1..=seeds {
-            let o = run(&vfs, &catalog, &group, date, seed);
+        // The seeds run in parallel; their outcomes print in seed order.
+        let seed_list: Vec<u64> = (1..=seeds).collect();
+        let all = par_map(&seed_list, |&seed| run(&vfs, &catalog, &group, date, seed));
+        for (seed, o) in seed_list.iter().zip(&all) {
             eprintln!("  seed {seed}: {o:?}");
-            all.push(o);
         }
         let n = all.len() as f64;
         let share = |f: fn(&Outcome) -> bool| all.iter().filter(|o| f(o)).count() as f64 / n;

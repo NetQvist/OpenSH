@@ -3,34 +3,10 @@
 //! Run: `cargo test -p opensh-assets --release --test real_interior -- --ignored --nocapture`
 //! with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set (relative to `src/`).
 
-use std::path::{Path, PathBuf};
-
 use opensh_formats::controllers::{self, Value};
 use opensh_formats::scene::{NodeKind, Scene};
+use opensh_testkit::{data_sets, par_sets};
 use opensh_vfs::Vfs;
-
-/// The data sets whose variable is set (relative roots resolve against `src/`).
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (name, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("OAE", "OPENSH_DATA_OAE"),
-        ("GWX", "OPENSH_DATA_GWX"),
-    ] {
-        let Some(root) = std::env::var_os(var) else {
-            eprintln!("{name}: skipped, set {var}");
-            continue;
-        };
-        let mut root = PathBuf::from(root);
-        if root.is_relative() {
-            root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(root);
-        }
-        out.push((name, Vfs::new([root]).expect("data root readable")));
-    }
-    out
-}
 
 fn show(v: &Value) -> String {
     match v {
@@ -176,16 +152,16 @@ fn real_interior_survey() {
 fn real_interior_rooms() {
     use opensh_assets::interior::{self, Interior};
     use opensh_assets::{AssetCache, DialRole};
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let t0 = std::time::Instant::now();
         let mut cache = AssetCache::new();
-        let boats = interior::boat_types(&vfs);
+        let boats = interior::boat_types(vfs);
         assert_eq!(boats, ["2", "7", "9", "21"], "{set}: boat folders");
         let mut rooms = 0;
         for boat in &boats {
-            for room in interior::rooms_of(&vfs, boat) {
+            for room in interior::rooms_of(vfs, boat) {
                 let t = std::time::Instant::now();
-                let i = Interior::load(&vfs, &mut cache, boat, room).expect("room loads");
+                let i = Interior::load(vfs, &mut cache, boat, room).expect("room loads");
                 rooms += 1;
                 let other = i
                     .dials
@@ -240,7 +216,7 @@ fn real_interior_rooms() {
             "{set}: {rooms} rooms in {:.1} s",
             t0.elapsed().as_secs_f64()
         );
-    }
+    });
 }
 
 /// Every light-mapped submesh has light-map UVs: meshes without the map's UV channel (the
@@ -251,11 +227,11 @@ fn real_interior_rooms() {
 fn real_interior_light_map_uvs() {
     use opensh_assets::AssetCache;
     use opensh_assets::interior::{self, Interior};
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let mut cache = AssetCache::new();
-        for boat in interior::boat_types(&vfs) {
-            for room in interior::rooms_of(&vfs, &boat) {
-                let i = Interior::load(&vfs, &mut cache, &boat, room).expect("room loads");
+        for boat in interior::boat_types(vfs) {
+            for room in interior::rooms_of(vfs, &boat) {
+                let i = Interior::load(vfs, &mut cache, &boat, room).expect("room loads");
                 let mut mapped = 0;
                 let mut level_lit = 0;
                 for part in &i.model.parts {
@@ -282,5 +258,5 @@ fn real_interior_light_map_uvs() {
                 );
             }
         }
-    }
+    });
 }

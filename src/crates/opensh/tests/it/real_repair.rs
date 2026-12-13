@@ -7,8 +7,6 @@
 //! `OPENSH_DATA_GWX` (relative roots resolved against `src/`). Run from `src/` with
 //! `cargo test -p opensh --release --test real_repair -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
-
 use glam::DVec3;
 use opensh::profile::{CompressionLimits, load_tuning};
 use opensh_app::hsie::Hsie;
@@ -16,30 +14,8 @@ use opensh_app::profile::{self, ProfileSettings};
 use opensh_sim::crew::Compartment;
 use opensh_sim::damage::repair;
 use opensh_sim::{SimEvent, SimEventKind, SimState, UnitId, mission, step};
+use opensh_testkit::par_sets;
 use opensh_vfs::Vfs;
-
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Slot of the main pump (command room) and the command room's hull index.
 const PUMP: u16 = 7;
@@ -76,12 +52,10 @@ fn run_until(s: &mut SimState, limit: f64, done: impl Fn(&SimEventKind) -> bool)
 #[test]
 #[ignore]
 fn real_repair_equipment_and_hull_by_data_set() {
-    for (label, vfs) in data_sets() {
+    par_sets(|label, vfs| {
         // The factor from the data: the packs' `hsie.ini` Val1, stock none (1).
-        let data_factor = Hsie::find(&vfs)
-            .and_then(|h| h.repair_factor)
-            .unwrap_or(1.0);
-        let (mut s, boat) = scenario(&vfs);
+        let data_factor = Hsie::find(vfs).and_then(|h| h.repair_factor).unwrap_or(1.0);
+        let (mut s, boat) = scenario(vfs);
         assert_eq!(s.tuning.equipment_repair_factor, data_factor, "{label}");
         let crew = s.crew.get(boat).expect("data crew");
         let strength = crew.strength(Compartment::CommandRoom);
@@ -114,7 +88,7 @@ fn real_repair_equipment_and_hull_by_data_set() {
             assert!((took - estimate).abs() <= 0.05 * estimate + 0.5, "{label}");
         }
         // Hull: the command room's structure at 30 %, the stock 45 s in every set.
-        let (mut s, boat) = scenario(&vfs);
+        let (mut s, boat) = scenario(vfs);
         s.damage.set_compartment_damage(boat, COMMAND_ROOM, 0.3);
         let took = run_until(&mut s, 300.0, |k| {
             matches!(k, SimEventKind::CompartmentRepaired { compartment: 4, .. })
@@ -123,5 +97,5 @@ fn real_repair_equipment_and_hull_by_data_set() {
         let expected = 45.0 / repair::work_speed(strength, Some(team));
         println!("{label}: command room structure from 30 % repaired after {took:.1} s");
         assert!((took - expected).abs() <= 0.05 * expected + 0.5, "{label}");
-    }
+    });
 }

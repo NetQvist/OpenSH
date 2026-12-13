@@ -6,24 +6,12 @@
 //! real_waterline -- --ignored --nocapture` with `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` set (relative to `src/`); each set is skipped if unset.
 
-use std::path::PathBuf;
-
 use opensh_assets::unit::waterline_lift;
 use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::scene::Scene;
+use opensh_testkit::par_sets;
 use opensh_vfs::Vfs;
-
-fn root(var: &str) -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os(var)?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
 
 /// Unit models: `data/{Sea,Submarine}/<Unit>/<Unit>.dat` with a `.cfg`.
 fn unit_paths(vfs: &Vfs) -> Vec<String> {
@@ -61,17 +49,11 @@ fn wake_height(model: &Model) -> Option<f32> {
 #[test]
 #[ignore = "needs OPENSH_DATA / OPENSH_DATA_OAE / OPENSH_DATA_GWX"]
 fn real_waterline_hulls_sit_at_their_reference_point() {
-    let mut checked = 0;
-    let mut lifted = 0;
-    let mut outliers = Vec::new();
-    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
-        let Some(root) = root(var) else {
-            eprintln!("{var} not set; skipped");
-            continue;
-        };
-        let vfs = Vfs::new([root]).unwrap();
+    // Per set: (units checked, units lowered, outliers); the sets run in parallel.
+    let per_set = par_sets(|var, vfs| {
+        let (mut checked, mut lifted, mut outliers) = (0, 0, Vec::new());
         let mut cache = AssetCache::new();
-        for path in unit_paths(&vfs) {
+        for path in unit_paths(vfs) {
             let Ok(Ok(scene)) = vfs.read(&path).map(|d| Scene::parse(&d)) else {
                 continue;
             };
@@ -80,7 +62,7 @@ fn real_waterline_hulls_sit_at_their_reference_point() {
                 geometry_only: true,
                 ..UnitOptions::default()
             };
-            let Ok(model) = load_unit(&vfs, &mut cache, &path, &options) else {
+            let Ok(model) = load_unit(vfs, &mut cache, &path, &options) else {
                 continue;
             };
             let Some((bottom, top)) = model.bounds() else {
@@ -135,7 +117,11 @@ fn real_waterline_hulls_sit_at_their_reference_point() {
             }
             checked += 1;
         }
-    }
+        (checked, lifted, outliers)
+    });
+    let checked: usize = per_set.iter().map(|s| s.0).sum();
+    let lifted: usize = per_set.iter().map(|s| s.1).sum();
+    let outliers: Vec<&String> = per_set.iter().flat_map(|s| &s.2).collect();
     println!("outliers against the cfg draft ({}):", outliers.len());
     for o in &outliers {
         println!("  {o}");

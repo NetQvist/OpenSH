@@ -18,6 +18,7 @@ tracing.workspace = true
 [dev-dependencies]
 clap.workspace = true
 glam.workspace = true
+opensh-testkit.workspace = true
 opensh-world.workspace = true
 
 [lints]

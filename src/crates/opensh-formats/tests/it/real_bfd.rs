@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use opensh_formats::bfd::{self, BfdIndex, CellId};
-use opensh_testkit::data_sets;
+use opensh_testkit::{data_sets, par_sets};
 
 const BFI: &str = "data/Terrain/Data/TerrainData.BFI";
 const BFD: &str = "data/Terrain/Data/TerrainData.BFD";
@@ -15,7 +15,7 @@ const BFD: &str = "data/Terrain/Data/TerrainData.BFD";
 #[test]
 #[ignore]
 fn real_bfd_all_cells() {
-    for (label, vfs) in data_sets() {
+    par_sets(|label, vfs| {
         let t = Instant::now();
         let index = BfdIndex::parse(&vfs.read(BFI).unwrap()).unwrap();
         let t_index = t.elapsed();
@@ -92,7 +92,7 @@ fn real_bfd_all_cells() {
             assert_eq!((sea_relief, zero_relief), (34_767, 33_876));
             assert_eq!(relief_max, 255);
         }
-    }
+    });
 }
 
 /// Neighbouring cells share their edge: the mask's last column equals the east

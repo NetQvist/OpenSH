@@ -252,20 +252,18 @@ impl Run {
     }
 }
 
-fn runs() -> Vec<Run> {
-    data::data_sets()
-        .into_iter()
-        .map(|(label, vfs)| {
-            let ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
-            let hud = Hud::new(&ui);
-            Run {
-                label,
-                ui,
-                hud,
-                commands: Vec::new(),
-            }
-        })
-        .collect()
+/// Runs `f` once per configured data set with that set's interface, the sets in parallel.
+fn par_runs(f: impl Fn(Run) + Sync) {
+    data::par_data_sets(|label, vfs| {
+        let ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let hud = Hud::new(&ui);
+        f(Run {
+            label,
+            ui,
+            hud,
+            commands: Vec::new(),
+        });
+    });
 }
 
 /// The crew of a small boat in seven compartments (as observed on the crew screen).
@@ -298,7 +296,7 @@ fn crew() -> CrewModel {
 #[test]
 #[ignore]
 fn real_ui_hud_pages() {
-    for mut run in runs() {
+    par_runs(|mut run| {
         let book = opensh_ui::recognition::load_book(&run.ui.vfs, "en");
         println!("[{}] recognition manual: {} pages", run.label, book.len());
         assert!(book.len() > 20, "[{}] book", run.label);
@@ -398,14 +396,14 @@ fn real_ui_hud_pages() {
             run.label,
             run.hud.slides().list.len()
         );
-    }
+    });
 }
 
 /// Every station in the three states; the optics report their view opening.
 #[test]
 #[ignore]
 fn real_ui_hud_screens() {
-    for mut run in runs() {
+    par_runs(|mut run| {
         let t = std::time::Instant::now();
         let mut shots = 0;
         // Surfaced: command room with the chief engineer's menu, bridge, maps, crew.
@@ -473,7 +471,7 @@ fn real_ui_hud_screens() {
         run.shot(&m2, "deep");
         shots += 1;
         println!("[{}] {shots} screenshots, {:?}", run.label, t.elapsed());
-    }
+    });
 }
 
 /// Clicks and drags: telegraph notch, depth dial drag, station and officer menus, time
@@ -481,7 +479,7 @@ fn real_ui_hud_screens() {
 #[test]
 #[ignore]
 fn real_ui_hud_interaction() {
-    for mut run in runs() {
+    par_runs(|mut run| {
         let label = run.label;
         let m = cruising();
         run.hud.update(&run.ui, &m);
@@ -581,7 +579,7 @@ fn real_ui_hud_interaction() {
             "[{label}] periscope"
         );
         println!("[{label}] interaction ok");
-    }
+    });
 }
 
 /// The TDC page's FaT/LuT button swaps in the pattern dials, and a click on the straight
@@ -590,7 +588,7 @@ fn real_ui_hud_interaction() {
 #[ignore]
 fn real_ui_hud_tdc_pattern_dials() {
     use opensh_ui::hud::{AttackCommand, AttackModel, PatternModel};
-    for mut run in runs() {
+    par_runs(|mut run| {
         let label = run.label;
         let mut a = attack();
         a.station = Station::AttackMap;
@@ -610,7 +608,7 @@ fn real_ui_hud_tdc_pattern_dials() {
         run.draw();
         if !run.click_named("Fat/Lut I") {
             println!("[{label}] no FaT/LuT button on the TDC page");
-            continue;
+            return;
         }
         let got = run.take();
         assert!(
@@ -649,7 +647,7 @@ fn real_ui_hud_tdc_pattern_dials() {
                 .is_empty()
         );
         println!("[{label}] pattern dials ok");
-    }
+    });
 }
 
 /// Close-ups of the quick-control dials at 4096x3072 (for checking needle angles against
@@ -658,7 +656,7 @@ fn real_ui_hud_tdc_pattern_dials() {
 #[ignore]
 fn real_ui_hud_dial_closeups() {
     let (w, h) = (4096u32, 3072u32);
-    for mut run in runs() {
+    par_runs(|mut run| {
         let dir = data::repo_root().join("tools/local/ui-hud/closeups");
         std::fs::create_dir_all(&dir).expect("output folder");
         let mut m = cruising();
@@ -703,7 +701,7 @@ fn real_ui_hud_dial_closeups() {
         let path = dir.join(format!("{}-gauges.png", run.label));
         opensh_app::image_io::save_image(&path, &crop(&img, x0, y0, w * 60 / 100, h * 50 / 100))
             .expect("close-up");
-    }
+    });
 }
 
 fn crop(
@@ -759,7 +757,7 @@ fn real_ui_hud_spotting_dialog() {
             })
             .collect()
     };
-    for mut run in runs() {
+    par_runs(|mut run| {
         let label = run.label;
         let mut m = cruising();
         m.station = Station::AttackPeriscope;
@@ -819,7 +817,7 @@ fn real_ui_hud_spotting_dialog() {
             "[{label}] answer"
         );
         println!("[{label}] contact dialog ok, box {bx:?}");
-    }
+    });
 }
 
 /// The quick-control dials on the bridge and in the command room at 1280x720 and at a very
@@ -833,7 +831,7 @@ fn real_ui_hud_spotting_dialog() {
 #[ignore]
 fn real_ui_hud_strip_dials_wide() {
     let bg = [40u8, 60, 72, 255];
-    for mut run in runs() {
+    par_runs(|mut run| {
         let label = run.label;
         for (w, h) in [(1280u32, 720u32), (2576, 1040)] {
             for station in [Station::Bridge, Station::CommandRoom] {
@@ -959,7 +957,7 @@ fn real_ui_hud_strip_dials_wide() {
                 }
             }
         }
-    }
+    });
 }
 
 /// The top-left strip of the attack periscope (the station title, the launched-torpedo
@@ -977,7 +975,7 @@ fn real_ui_hud_top_strip() {
     use opensh_ui::tree::Rect;
     use std::collections::HashMap;
 
-    for run in runs() {
+    par_runs(|run| {
         let Run { label, mut ui, .. } = run;
         for (w, h) in [(1024, 768), (1920, 1080), (2576, 1022)] {
             let vp = Viewport::new(w, h);
@@ -1112,5 +1110,5 @@ fn real_ui_hud_top_strip() {
                 only.cmds.len()
             );
         }
-    }
+    });
 }

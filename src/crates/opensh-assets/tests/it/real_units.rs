@@ -4,37 +4,14 @@
 //! Run: `cargo test -p opensh-assets --release --test real_units -- --ignored --nocapture`
 //! with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set (relative to `src/`).
 
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use opensh_assets::unit::select_equipment;
 use opensh_assets::{AssetCache, UnitOptions, load_unit};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::scene::Scene;
+use opensh_testkit::{data_sets, par_sets};
 use opensh_vfs::Vfs;
-
-/// The data sets whose variable is set (relative roots resolve against `src/`).
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (name, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("OAE", "OPENSH_DATA_OAE"),
-        ("GWX", "OPENSH_DATA_GWX"),
-    ] {
-        let Some(root) = std::env::var_os(var) else {
-            eprintln!("{name}: skipped, set {var}");
-            continue;
-        };
-        let mut root = PathBuf::from(root);
-        if root.is_relative() {
-            root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(root);
-        }
-        out.push((name, Vfs::new([root]).expect("data root readable")));
-    }
-    out
-}
 
 /// Unit models: `data/{Sea,Submarine}/<Unit>/<Unit>.dat`.
 fn unit_paths(vfs: &Vfs) -> Vec<String> {
@@ -69,14 +46,14 @@ fn funnel_controllers(vfs: &Vfs, dat: &str) -> usize {
 #[test]
 #[ignore]
 fn real_units_ships_assemble_fully() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let t = Instant::now();
         let mut cache = AssetCache::new();
         let (mut units, mut failures, mut parts) = (0, Vec::new(), 0usize);
         let (mut controllers, mut funnels, mut smoke) = (0, 0, 0);
         let (mut materials, mut untextured) = (0, 0);
-        for path in unit_paths(&vfs) {
-            let model = match load_unit(&vfs, &mut cache, &path, &UnitOptions::default()) {
+        for path in unit_paths(vfs) {
+            let model = match load_unit(vfs, &mut cache, &path, &UnitOptions::default()) {
                 Ok(m) => m,
                 Err(e) => {
                     failures.push(format!("{path}: {e}"));
@@ -85,7 +62,7 @@ fn real_units_ships_assemble_fully() {
             };
             units += 1;
             parts += model.parts.len();
-            controllers += funnel_controllers(&vfs, &path);
+            controllers += funnel_controllers(vfs, &path);
             funnels += model.funnels().len();
             smoke += model.funnels().iter().filter(|f| f.smoke.is_some()).count();
             for f in model.funnels() {
@@ -110,11 +87,11 @@ fn real_units_ships_assemble_fully() {
             t.elapsed()
         );
         for f in failures.iter().take(10) {
-            println!("  {f}");
+            println!("  {set} {f}");
         }
         assert!(failures.is_empty(), "{set}: units fail to load");
         assert!(funnels * 10 >= controllers * 9, "{set}: funnels resolve");
-    }
+    });
 }
 
 #[test]
@@ -201,10 +178,10 @@ fn real_units_playable_guns_by_date() {
         .flat_map(|y| [y * 10000 + 101, y * 10000 + 701])
         .filter(|&d| d >= 19390901 || d == 19390701)
         .collect();
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let t = Instant::now();
         let mut cache = AssetCache::new();
-        let boats = playable_boats(&vfs);
+        let boats = playable_boats(vfs);
         assert_eq!(boats.len(), 8, "{set}: playable boats {boats:?}");
         let (mut checked, mut decks, mut turrets, mut forward) = (0, 0, 0, 0);
         let mut problems = Vec::new();
@@ -213,8 +190,10 @@ fn real_units_playable_guns_by_date() {
             let class = path.rsplit('/').next().unwrap_or(path);
             let mut last = String::new();
             for &date in &dates {
+                // Turrets and mount points only: no textures decoded.
                 let options = UnitOptions {
                     date: Some(date),
+                    geometry_only: true,
                     ..UnitOptions::default()
                 };
                 let want: Vec<String> = select_equipment(&eqp, &options)
@@ -222,7 +201,7 @@ fn real_units_playable_guns_by_date() {
                     .filter(|e| e.node.eq_ignore_ascii_case("M01"))
                     .map(|e| e.link)
                     .collect();
-                let m = load_unit(&vfs, &mut cache, path, &options).unwrap();
+                let m = load_unit(vfs, &mut cache, path, &options).unwrap();
                 checked += 1;
                 let guns: Vec<&str> = m.turrets.iter().map(|t| t.name.as_str()).collect();
                 let line = format!("{guns:?}");
@@ -268,10 +247,10 @@ fn real_units_playable_guns_by_date() {
             t.elapsed()
         );
         for p in problems.iter().take(20) {
-            println!("  {p}");
+            println!("  {set} {p}");
         }
         assert!(problems.is_empty(), "{set}: {} problems", problems.len());
-    }
+    });
 }
 
 /// A path without its extension.
@@ -298,7 +277,7 @@ fn node_world(m: &opensh_assets::Model, node: usize) -> glam::Mat4 {
 #[test]
 #[ignore]
 fn real_units_materials_resolve() {
-    for (set, vfs) in data_sets() {
+    par_sets(|set, vfs| {
         let t = Instant::now();
         let mut cache = AssetCache::new();
         let (mut units, mut used_total) = (0, 0);
@@ -308,9 +287,9 @@ fn real_units_materials_resolve() {
         let mut hulls = Vec::new();
         let mut unknown_slot = Vec::new();
         let (mut hull_masked, mut worst_cut) = (0, (0.0f32, String::new()));
-        for path in unit_paths(&vfs) {
+        for path in unit_paths(vfs) {
             let before = cache.textures.missing().len();
-            let Ok(model) = load_unit(&vfs, &mut cache, &path, &UnitOptions::default()) else {
+            let Ok(model) = load_unit(vfs, &mut cache, &path, &UnitOptions::default()) else {
                 continue;
             };
             units += 1;
@@ -380,7 +359,7 @@ fn real_units_materials_resolve() {
         );
         let lines = misses.iter().chain(&bright).chain(&emissive);
         for l in lines.chain(&hulls).chain(&unknown_slot) {
-            println!("  {l}");
+            println!("  {set} {l}");
         }
         // The data flags no unit material as self-lit (the light-map kind `selfillu` is a
         // baked light map, `dat.md`), and a texture miss draws mid-grey, never white.
@@ -411,7 +390,7 @@ fn real_units_materials_resolve() {
             hulls.is_empty(),
             "{set}: every hull textured and not cut out"
         );
-    }
+    });
 }
 
 /// Share of a texture's texels whose alpha is below the mask cutoff (0.5).

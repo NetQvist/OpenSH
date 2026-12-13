@@ -3,7 +3,6 @@
 //! `cargo test -p opensh-audio --release -- --ignored --nocapture real_audio`.
 //! Expected counts come from `notes/formats/sdl.md` and `media.md`. No sound is played.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,33 +10,8 @@ use glam::Vec3;
 use opensh_audio::{
     Audio, Listener, MixerSettings, PlayParams, SoundBank, SoundFiles, SpeechIndex,
 };
+use opensh_testkit::{data_sets, par_map};
 use opensh_vfs::Vfs;
-
-fn data_sets() -> Vec<(&'static str, Arc<Vfs>)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((
-                label,
-                Arc::new(Vfs::new([root]).expect("data root readable")),
-            ));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 fn bank(vfs: &Arc<Vfs>) -> Arc<SoundBank> {
     let files: Arc<dyn SoundFiles> = vfs.clone();
@@ -154,36 +128,44 @@ fn real_audio_decode_all_table_sounds() {
 #[test]
 #[ignore]
 fn real_audio_decode_every_sound_file() {
-    // Every .ogg and .wav of each set (speech, music, sea, UI ...), not only the table's.
+    // Every .ogg and .wav of each set (speech, music, sea, UI ...), not only the table's;
+    // the files are decoded on all cores.
     let mut failures = Vec::new();
     for (label, vfs) in data_sets() {
-        let (mut n, mut frames) = (0usize, 0usize);
-        for e in vfs.files() {
-            let ext = e.extension();
-            if ext != "ogg" && ext != "wav" {
-                continue;
-            }
-            let bytes = vfs.read(&e.path).expect("readable");
-            if ext == "ogg" {
+        let paths: Vec<String> = vfs
+            .files()
+            .into_iter()
+            .filter(|e| matches!(e.extension().as_str(), "ogg" | "wav"))
+            .map(|e| e.path.clone())
+            .collect();
+        // Per file: decoded frames, or the failures.
+        let results = par_map(&paths, |path| {
+            let mut errors = Vec::new();
+            let bytes = vfs.read(path).expect("readable");
+            if opensh_vfs::extension_of(path) == "ogg" {
                 // The streaming path must open it too (and yield a first chunk).
-                match opensh_audio::stream::open_source(bytes.clone(), &e.path) {
+                match opensh_audio::stream::open_source(bytes.clone(), path) {
                     Ok(mut src) => {
                         let mut chunk = Vec::new();
                         if let Err(err) = src.next_chunk(&mut chunk) {
-                            failures.push(format!("[{label}] {}: stream: {err}", e.path));
+                            errors.push(format!("[{label}] {path}: stream: {err}"));
                         }
                     }
-                    Err(err) => failures.push(format!("[{label}] {}: stream: {err}", e.path)),
+                    Err(err) => errors.push(format!("[{label}] {path}: stream: {err}")),
                 }
             }
-            match opensh_audio::pcm::decode(&bytes, &e.path) {
-                Ok(b) => {
-                    n += 1;
-                    frames += b.samples.len() / b.channels.max(1) as usize;
+            let frames = match opensh_audio::pcm::decode(&bytes, path) {
+                Ok(b) => Some(b.samples.len() / b.channels.max(1) as usize),
+                Err(err) => {
+                    errors.push(format!("[{label}] {path}: {err}"));
+                    None
                 }
-                Err(err) => failures.push(format!("[{label}] {}: {err}", e.path)),
-            }
-        }
+            };
+            (frames, errors)
+        });
+        let n = results.iter().filter(|r| r.0.is_some()).count();
+        let frames: usize = results.iter().filter_map(|r| r.0).sum();
+        failures.extend(results.into_iter().flat_map(|r| r.1));
         println!("[{label}] decoded {n} .ogg/.wav files ({frames} frames)");
     }
     assert!(
@@ -338,8 +320,9 @@ fn stream_all(bank: &SoundBank, path: &str) -> (usize, u32) {
 #[test]
 #[ignore]
 fn real_audio_stream_music_matches_full_decode() {
-    for (label, vfs) in data_sets() {
-        let bank = bank(&vfs);
+    // The sets in parallel.
+    par_map(&data_sets(), |(label, vfs)| {
+        let bank = bank(vfs);
         let cfg = music_config(&bank);
         let mut tracks = playable_tracks(&bank, &cfg);
         tracks.sort();
@@ -362,7 +345,7 @@ fn real_audio_stream_music_matches_full_decode() {
             tracks.len(),
             secs / time.as_secs_f64().max(1e-9)
         );
-    }
+    });
 }
 
 #[test]

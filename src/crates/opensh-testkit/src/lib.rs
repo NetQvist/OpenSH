@@ -13,7 +13,9 @@
 //!
 //! Caching is per process: `cargo test` runs a binary's tests in one process and shares
 //! the cache; `cargo nextest` runs each test in its own process and gains nothing (and loses
-//! nothing) from it.
+//! nothing) from it. What shortens a long survey under nextest is running its independent
+//! parts at once: [`par_sets`] (the data sets on threads of their own) and [`par_map`] (files,
+//! missions or seeds on all cores).
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -97,6 +99,87 @@ pub fn first_set() -> Option<DataSet> {
     data_sets().into_iter().next()
 }
 
+/// Runs `check` once per configured data set, each set on a thread of its own, and returns
+/// the results in set order: for whole-data surveys whose sets are independent (the wall time
+/// becomes that of the slowest set instead of the sum). Empty (with a message) when no set is
+/// configured.
+///
+/// Printed lines of the sets interleave; print one summary line per set (with its label)
+/// rather than a running table.
+///
+/// # Panics
+/// Re-raises the first panicking set's panic (its message intact) after every set finished.
+pub fn par_sets<R, F>(check: F) -> Vec<R>
+where
+    R: Send,
+    F: Fn(&'static str, &Vfs) -> R + Sync,
+{
+    let sets = data_sets();
+    let check = &check;
+    let results: Vec<std::thread::Result<R>> = std::thread::scope(|s| {
+        let handles: Vec<_> = sets
+            .iter()
+            .map(|(label, vfs)| {
+                std::thread::Builder::new()
+                    .name(format!("set-{label}"))
+                    .spawn_scoped(s, move || check(label, vfs))
+                    .expect("spawn a data-set thread")
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join()).collect()
+    });
+    results
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+        .collect()
+}
+
+/// Maps `f` over `items` on all cores (scoped threads, items handed out one at a time), the
+/// results in item order: for surveys over many independent files of one set (decoding
+/// every texture or sound). `f` gets no shared mutable state; give each call its own cache.
+///
+/// # Panics
+/// Re-raises the first panic (its message intact) after the other threads finished.
+pub fn par_map<T, R, F>(items: &[T], f: F) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync,
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let threads = std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .min(items.len().max(1));
+    let next = AtomicUsize::new(0);
+    let (f, next) = (&f, &next);
+    let mut out: Vec<Option<R>> = Vec::new();
+    out.resize_with(items.len(), || None);
+    let parts: Vec<std::thread::Result<Vec<(usize, R)>>> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(move || {
+                    let mut done = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break };
+                        done.push((i, f(item)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join()).collect()
+    });
+    for part in parts {
+        for (i, r) in part.unwrap_or_else(|panic| std::panic::resume_unwind(panic)) {
+            out[i] = Some(r);
+        }
+    }
+    out.into_iter()
+        .map(|r| r.expect("every item mapped"))
+        .collect()
+}
+
 /// A value computed once per process and key, then shared: for expensive loads several
 /// tests of one binary need (a unit catalogue per data set, a parsed campaign). The key
 /// should name the value and the data set, e.g. `("catalog", label)` formatted as
@@ -170,6 +253,21 @@ mod tests {
     fn shared_rejects_a_second_type() {
         let _ = shared("test/typed", || 1u32);
         let _ = shared("test/typed", || 1u64);
+    }
+
+    #[test]
+    fn par_map_keeps_item_order() {
+        let items: Vec<u32> = (0..100).collect();
+        let out = par_map(&items, |&i| i * 2);
+        assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+        assert!(par_map(&[] as &[u32], |&i| i).is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "item 7 is bad")]
+    fn par_map_reraises_a_panic_with_its_message() {
+        let items: Vec<u32> = (0..10).collect();
+        par_map(&items, |&i| assert!(i != 7, "item {i} is bad"));
     }
 
     /// What one VFS index costs per data set (the work [`data_sets`] does once per process).

@@ -37,6 +37,31 @@ pub fn data_sets() -> Vec<(&'static str, Vfs)> {
     out
 }
 
+/// Runs `f` for every configured data set with its own VFS (a `Ui` takes the VFS by value),
+/// the sets in parallel threads; the results in set order. Print lines with the set's label:
+/// the sets' lines interleave.
+///
+/// # Panics
+/// Re-raises the first panicking set's panic (message intact) after every set finished.
+pub fn par_data_sets<R, F>(f: F) -> Vec<R>
+where
+    R: Send,
+    F: Fn(&'static str, Vfs) -> R + Sync,
+{
+    let f = &f;
+    let results: Vec<std::thread::Result<R>> = std::thread::scope(|s| {
+        let handles: Vec<_> = data_sets()
+            .into_iter()
+            .map(|(label, vfs)| s.spawn(move || f(label, vfs)))
+            .collect();
+        handles.into_iter().map(|h| h.join()).collect()
+    });
+    results
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+        .collect()
+}
+
 /// The realism presets and weights of a data set as the simulation reads them.
 pub fn realism_model(vfs: &Vfs) -> RealismModel {
     use opensh_sim::realism::{Preset, RealismSettings};

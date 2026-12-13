@@ -10,7 +10,7 @@ use opensh_formats::container::Container;
 use opensh_formats::ini::{Comments, Ini, WarningKind};
 use opensh_formats::scene::{NodeKind, Scene};
 use opensh_formats::tga;
-use opensh_testkit::data_sets;
+use opensh_testkit::{data_sets, par_sets};
 
 const CONTAINER_EXTS: [&str; 7] = ["dat", "sim", "zon", "dsd", "val", "cam", "anm"];
 
@@ -59,7 +59,7 @@ fn real_ini_all_files() {
 #[test]
 #[ignore]
 fn real_tga_all_files() {
-    for (label, vfs) in data_sets() {
+    par_sets(|label, vfs| {
         let mut ok = 0;
         let mut failures = Vec::new();
         for e in vfs.files_with_extension("tga") {
@@ -73,10 +73,10 @@ fn real_tga_all_files() {
         }
         println!("[{label}] tga: {ok} decoded, {} failed", failures.len());
         for f in &failures {
-            println!("  {f}");
+            println!("  [{label}] {f}");
         }
         assert!(failures.is_empty(), "{label}: TGA decode failures");
-    }
+    });
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn real_container_walk_all_files() {
 #[test]
 #[ignore]
 fn real_scene_all_files() {
-    for (label, vfs) in data_sets() {
+    par_sets(|label, vfs| {
         let mut stats: BTreeMap<&str, usize> = BTreeMap::new();
         let mut failures = Vec::new();
         let mut warned_files = Vec::new();
@@ -141,11 +141,11 @@ fn real_scene_all_files() {
         println!("[{label}] scenes: {stats:#?}");
         println!("[{label}] {} parse failures", failures.len());
         for f in &failures {
-            println!("  {f}");
+            println!("  [{label}] {f}");
         }
         println!("[{label}] {} files with warnings", warned_files.len());
         for f in warned_files.iter().take(20) {
-            println!("  {f}");
+            println!("  [{label}] {f}");
         }
         assert!(failures.is_empty(), "{label}: every scene file must parse");
         if label == "stock" {
@@ -154,7 +154,7 @@ fn real_scene_all_files() {
                 "stock scenes must parse without warnings"
             );
         }
-    }
+    });
 }
 
 /// Cross-checks a parsed scene and counts deviations into `stats`.

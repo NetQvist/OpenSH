@@ -23,9 +23,11 @@
 dir = "target/nextest"
 
 [test-groups]
-# Real-data tests each open whole data sets (hundreds of MB resident); cap how many run at
-# once so a 32 GB machine does not swap.
-real-data = { max-threads = 6 }
+# Real-data tests each open whole data sets (up to a few hundred MB resident) and are
+# CPU-bound; some run their data sets or files on threads of their own (`opensh-testkit`
+# `par_sets` / `par_map`). 10 at once (2026-12-13, 16 logical cores, 32 GB): real-fast
+# 93 s at 6, 71 s at 10, 67 s at 14 (tests slowed by contention), at least 9 GB stayed free.
+real-data = { max-threads = 10 }
 # Headless GPU tests share one adapter.
 gpu = { max-threads = 2 }
 
@@ -35,22 +37,61 @@ slow-timeout = { period = "60s" }
 status-level = "fail"
 final-status-level = "slow"
 
+# Stress/perf tests assert wall-clock budgets: each runs with no other test beside it but
+# one (`threads-required` 15 of the 16 default test threads, so that the single-threaded
+# convoy test below may keep running; nextest caps it at `--test-threads` when fewer are
+# set). In no group of their own (`@global`): a group's `max-threads` would cap them and
+# hold the queue until that group is empty. Early (priority 60), one after another.
 [[profile.default.overrides]]
-filter = 'test(/(^|::)real_/) | test(/(^|::)stress_/)'
+filter = 'test(/(^|::)stress_/)'
+test-group = "@global"
+threads-required = 15
+priority = 60
+
+[[profile.default.overrides]]
+filter = 'test(/(^|::)real_/)'
 test-group = "real-data"
 
 [[profile.default.overrides]]
 filter = 'test(/(^|::)gpu_/)'
 test-group = "gpu"
 
+# Longest tests first, so that none starts last and runs alone at the end (the wall time of
+# a run is at least its longest test plus the time before it started). Measured times:
+# `instructions/testing.md`, "What costs time". Higher priority starts earlier (-100..100).
+[[profile.default.overrides]]
+filter = 'test(/\breal_fire_tanker_torpedoed_in_a_convoy$/)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = '''
+test(/\breal_missions_script_kinds$/) | test(/\breal_gunfire_escort_rates$/)
+| test(/\breal_missions_single_all_load$/) | test(/\breal_combat_missions_spawn_aircraft$/)
+| test(/\breal_tdc_dud_rates_by_period_and_angle$/) | test(/\breal_convoy_escorts_by_year$/)
+| test(/\breal_submarine_telegraph_speeds$/) | test(/\breal_audio_decode_every_sound_file$/)
+| test(/\breal_seabed_single_missions$/)
+'''
+priority = 50
+
+[[profile.default.overrides]]
+filter = '''
+test(/\breal_memory_campaign_patrol_stays_within_budget$/)
+| test(/\breal_combat_patrol_aircraft_attacks_surfaced_boat$/)
+| test(/\breal_shelling_(dive_after_hits|ten_minutes_at_900_m)$/)
+| test(/\breal_damage_one_hit_survey$/)
+| test(/\breal_tdc_slice_manual_attack_hits_within_the_error_band$/)
+'''
+priority = 20
+
 [profile.quick]
 default-filter = 'not test(/(^|::)gpu_/)'
 
 [profile.real-fast]
 # Ignored tests only (the script passes `--run-ignored only`): real-data tests minus slow
-# and stress ones. Slow = over 30 s in the measured full run (2026-12-12, release, 4
-# threads, three sets); rename them `real_<area>_slow_<what>` when their files are free and
-# drop them from this list. Each entry matches the test's last path segment
+# and stress ones. Slow = over 30 s in the measured full run (2026-12-13, `realtest`, the
+# settings above, three sets), or a whole-data survey (every file, cell or unit of the sets:
+# 5-27 s each, +20 s on the real-fast wall together); rename them
+# `real_<area>_slow_<what>` when their files are free and drop them from this list. Each entry matches the test's last path segment
 # (`<module>::<name>` or a bare `<name>`).
 default-filter = '''
 (binary(/^real/) | test(/(^|::)real_/))
@@ -61,19 +102,21 @@ and not (
     | test(/\breal_convoy_escorts_by_year$/)
     | test(/\breal_audio_decode_every_sound_file$/)
     | test(/\breal_bfd_all_cells$/)
-    | test(/\breal_tdc_dud_rates_by_year_match_history$/)
-    | test(/\breal_seabed_single_missions$/)
     | test(/\breal_units_playable_guns_by_date$/)
     | test(/\breal_units_ships_assemble_fully$/)
+    | test(/\breal_anim_units$/)
+    | test(/\breal_tga_all_files$/)
+    | test(/\breal_interior_rooms$/)
+    | test(/\breal_tdc_dud_rates_by_period_and_angle$/)
+    | test(/\breal_gunfire_escort_rates$/)
+    | test(/\breal_missions_script_kinds$/)
+    | test(/\breal_seabed_single_missions$/)
     | test(/\breal_memory_campaign_patrol_stays_within_budget$/)
     | test(/\breal_combat_missions_spawn_aircraft$/)
     | test(/\breal_submarine_telegraph_speeds$/)
     | test(/\breal_missions_single_all_load$/)
     | test(/\breal_damage_one_hit_survey$/)
-    | test(/\breal_anim_units$/)
     | test(/\breal_combat_patrol_aircraft_attacks_surfaced_boat$/)
-    | test(/\breal_tga_all_files$/)
-    | test(/\breal_interior_rooms$/)
     | test(/\breal_shelling_ten_minutes_at_900_m$/)
 )
 '''

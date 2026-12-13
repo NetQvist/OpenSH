@@ -18,6 +18,7 @@ use opensh::session::open_vfs;
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_sim::seabed::SeabedSource;
 use opensh_sim::{SimEventKind, TICKS_PER_SECOND, step};
+use opensh_testkit::par_map;
 use opensh_vfs::Vfs;
 
 fn root(var: &str) -> Option<PathBuf> {
@@ -110,18 +111,20 @@ fn real_seabed_single_missions() {
             .filter(|e| e.extension() == "mis")
             .map(|e| e.path.clone())
             .collect();
-        let (mut units, mut exempt, mut contacts, mut damaged) = (0usize, 0usize, 0usize, 0usize);
-        let (mut player_floor, mut players) = (Vec::new(), 0usize);
         let start = Instant::now();
-        for path in &paths {
+        // The missions run in parallel; per mission: (ships and boats, below the floor,
+        // floor contacts, with damage, the player's water under the keel when a player).
+        let per_mission = par_map(&paths, |path| {
             let Ok(scenario) = opensh_sim::mission::load_mission_with(&vfs, &catalog, path, 1)
             else {
-                continue;
+                return None;
             };
             let mut state = scenario.state;
             opensh::seabed::install(&mut state, Some(&data));
             let mut events = Vec::new();
             step(&mut state, &[], &mut events);
+            let (mut units, mut exempt, mut contacts, mut damaged) =
+                (0usize, 0usize, 0usize, 0usize);
             for id in state.ids() {
                 let kind = state.units[id.index()].kind;
                 if !matches!(
@@ -135,12 +138,9 @@ fn real_seabed_single_missions() {
                     exempt += 1;
                 }
             }
-            if let Some(p) = state.player() {
-                players += 1;
-                if let Some(d) = opensh_sim::seabed::depth_under_keel(&state, p) {
-                    player_floor.push(d);
-                }
-            }
+            let player = state
+                .player()
+                .map(|p| opensh_sim::seabed::depth_under_keel(&state, p));
             for _ in 0..60 * TICKS_PER_SECOND {
                 step(&mut state, &[], &mut events);
             }
@@ -150,7 +150,15 @@ fn real_seabed_single_missions() {
                     damaged += usize::from(d);
                 }
             }
-        }
+            Some((units, exempt, contacts, damaged, player))
+        });
+        let done = per_mission.iter().flatten();
+        let units: usize = done.clone().map(|m| m.0).sum();
+        let exempt: usize = done.clone().map(|m| m.1).sum();
+        let contacts: usize = done.clone().map(|m| m.2).sum();
+        let damaged: usize = done.clone().map(|m| m.3).sum();
+        let players = done.clone().filter(|m| m.4.is_some()).count();
+        let mut player_floor: Vec<f64> = done.filter_map(|m| m.4.flatten()).collect();
         player_floor.sort_by(f64::total_cmp);
         let median = player_floor.get(player_floor.len() / 2).copied();
         println!(

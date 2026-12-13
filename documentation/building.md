@@ -94,6 +94,30 @@ rebuilds slower in release (one large crate instead of many small ones in parall
 it, faster. A release build of the game (thin LTO) takes about 2 minutes from cached
 dependencies.
 
+### Test run time
+Tracked settings (`src/.config/nextest.toml`; how to write fast tests:
+`instructions/testing.md`, "Keep real-data tests fast"):
+- **10 real-data tests at once** (the `real-data` group; was 6): the tests are CPU-bound and
+  small in memory (at least 7 GB of 32 GB stayed free in a full run).
+- **Longest first** (`priority`): the long simulations start at once instead of last.
+- **Stress tests nearly alone** (`threads-required` 15 of 16, group `@global`): they assert
+  wall-clock budgets and failed beside 10 other tests.
+- **Surveys in parallel** inside a test: `opensh_testkit::par_sets` (the three data sets on
+  threads of their own) and `par_map` (files, missions, seeds on all cores); geometry-only
+  unit loads where textures are not checked.
+
+Measured 2026-12-13 (`realtest`, three data sets, machine shared with other agents' builds):
+
+| Run | Before | After |
+|---|---|---|
+| `real-fast` | 187 s wall, 191 tests, 979 s of tests | 64 s wall, 188 tests (3 more over 30 s moved to the slow list) |
+| `real-full` (every ignored test) | 545 s wall, 226 tests | 355 s wall = the longest test (opensh-sim's tanker fire, 355 s) |
+
+nextest runs each test in a process of its own: a per-process cache (`opensh_testkit::shared`,
+`data_sets()`) saves nothing there (indexing a set costs 0.1–0.3 s, about 10 % of the
+real-fast test time); running a crate's tests in one process with `cargo test` shares it but
+loses nextest's scheduling across binaries.
+
 Optional, per machine:
 - **Compile cache:** `sccache` (`cargo install --locked --no-default-features sccache`: local
   disk only, no remote backends) as the rustc wrapper, set in a gitignored

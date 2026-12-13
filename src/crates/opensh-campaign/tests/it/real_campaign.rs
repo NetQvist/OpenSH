@@ -4,35 +4,12 @@
 //! `cargo test --release -p opensh-campaign -- --ignored --nocapture`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use opensh_campaign::{Area, Campaign, CampaignTime, GroupCategory, Layer, SpawnGroup};
 use opensh_core::coords::GeoPos;
+use opensh_testkit::{data_sets, par_sets};
 use opensh_vfs::Vfs;
-
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 fn load(label: &str, vfs: &Vfs) -> Campaign {
     let started = Instant::now();
@@ -109,8 +86,8 @@ fn real_campaign_deterministic() {
 #[test]
 #[ignore]
 fn real_campaign_monthly_north_atlantic() {
-    for (label, vfs) in data_sets() {
-        let c = load(label, &vfs);
+    par_sets(|label, vfs| {
+        let c = load(label, vfs);
         let started = Instant::now();
         eprintln!(
             "{label}: month    | random sea air | scripted sea air | land | convoys ships/convoy escorts/convoy | unresolved"
@@ -177,7 +154,7 @@ fn real_campaign_monthly_north_atlantic() {
             started.elapsed(),
             queries_s * 1000.0 / months as f64
         );
-    }
+    });
 }
 
 #[test]
@@ -250,10 +227,10 @@ fn real_campaign_air_biscay_1943() {
     let at = GeoPos::new(-8.0, 46.0, 0.0);
     let target = WorldPos::from_geo(at);
     let t0 = CampaignTime::parse("1943-06-01T00:00").unwrap();
-    for (label, vfs) in data_sets() {
-        let campaign = load(label, &vfs);
+    par_sets(|label, vfs| {
+        let campaign = load(label, vfs);
         let started = Instant::now();
-        let cover = AirCover::load(&vfs, &campaign);
+        let cover = AirCover::load(vfs, &campaign);
         let date = t0.date_code();
         let alive: Vec<_> = cover
             .bases
@@ -293,7 +270,7 @@ fn real_campaign_air_biscay_1943() {
             started.elapsed().as_secs_f64()
         );
         for b in &in_range {
-            println!("  in range: {b}");
+            println!("  {label} in range: {b}");
         }
         let mut patrols = AirPatrols::new(1);
         patrols.update(&cover, t0, target, 2);
@@ -332,7 +309,7 @@ fn real_campaign_air_biscay_1943() {
             "{label}: aircraft over Biscay in 1943"
         );
         if launches.is_empty() {
-            continue;
+            return;
         }
 
         // Fly the first launch in the sim against a surfaced boat at the target.
@@ -362,18 +339,18 @@ fn real_campaign_air_biscay_1943() {
             }],
             ..mis::MisFile::default()
         };
-        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
         let mut s = mission::build_scenario(
             &file,
             1,
-            |n| catalog.load(&vfs, n),
-            |n| mission::submarine_fit(&vfs, n, y),
+            |n| catalog.load(vfs, n),
+            |n| mission::submarine_fit(vfs, n, y),
         );
         let state = &mut s.state;
-        mission::finish_scenario(&vfs, state, first.at.date_code(), 3);
+        mission::finish_scenario(vfs, state, first.at.date_code(), 3);
         let (ids, report) = mission::spawn_group(
             state,
-            &vfs,
+            vfs,
             &catalog,
             &first.to_mis_group(),
             first.at.date_code(),
@@ -424,5 +401,5 @@ fn real_campaign_air_biscay_1943() {
             arrived.is_some(),
             "{label}: the patrol reaches the boat's area"
         );
-    }
+    });
 }

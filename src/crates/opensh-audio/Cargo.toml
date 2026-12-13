@@ -26,6 +26,7 @@ cpal = { workspace = true, optional = true }
 [dev-dependencies]
 anyhow.workspace = true
 clap.workspace = true
+opensh-testkit.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]
